@@ -120,8 +120,8 @@ impl core::fmt::Debug for FrequencySynthesizer {
 }
 
 impl FrequencySynthesizer {
-    /// The memory with no word stored, each address latching `unwritten`,
-    /// its readiness unanswered.
+    /// The memory with no word stored, each address latching `unwritten`, which the result reads before
+    /// the first latch too, its readiness unanswered: a run that reads it says it.
     pub const fn new(unwritten: u32) -> Self {
         Self::with_readiness(unwritten, FrequencyReadiness::Unanswered)
     }
@@ -303,16 +303,18 @@ impl FrequencySynthesizer {
 
     /// `read` comes: what the device holds then in a word of its own is put into `block`.
     pub fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
-        if let Some(word) = self.found(read) {
-            block.set(read.offset, word);
+        if let Some((said, word)) = self.found(read) {
+            block.put(read.offset, said, word);
         }
     }
 
     /// The word `read` finds if it is the read result behind a read pulse that latched one, or the
     /// parameter status.
-    fn found(&self, read: &Read) -> Option<u32> {
+    fn found(&self, read: &Read) -> Option<(u32, u32)> {
         match read.offset {
-            at if at == offset!(frequency_memory_read_result::OFFSET) => self.result.get(),
+            at if at == offset!(frequency_memory_read_result::OFFSET) => {
+                Some((u32::MAX, self.result.get().unwrap_or(self.unwritten)))
+            }
             at if at == offset!(frequency_parameter_1_status::OFFSET) => {
                 let reads = self.ready_reads.get();
                 self.ready_reads.set(reads.saturating_add(1));
@@ -322,16 +324,11 @@ impl FrequencySynthesizer {
                     FrequencyReadiness::Never => false,
                     FrequencyReadiness::Unanswered => return None,
                 };
-                // The field is read-only: placed at its generated start.
-                use frequency_parameter_1_status::{FREQUENCY_READY_START, FREQUENCY_READY_WIDTH};
-                Some(
-                    if ready {
-                        U32::<FREQUENCY_READY_WIDTH>::ONES
-                    } else {
-                        U32::<FREQUENCY_READY_WIDTH>::ZERO
-                    }
-                    .place::<FREQUENCY_READY_START>(read.word),
-                )
+                use frequency_parameter_1_status::FREQUENCY_READY_MASK;
+                Some((
+                    FREQUENCY_READY_MASK,
+                    if ready { FREQUENCY_READY_MASK } else { 0 },
+                ))
             }
             _ => None,
         }

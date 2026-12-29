@@ -133,6 +133,7 @@ fn models(change: impl FnOnce(&mut PhyDevices<AsWritten>)) -> PhyDevices<AsWritt
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
     devices.fe.estimator = Estimator::new(EstimatorScript {
         ready: Readiness::After(0),
+        beside: 0,
         activity: Activity::First(0),
         accumulators: Accumulators::Constant([0, 0, 0x40]),
         signal: Signal::Constant([0; 4]),
@@ -725,6 +726,7 @@ fn a_failed_rx_gain_ends_in_the_common_branch_s_take_downs() {
             models(|devices| {
                 devices.fe.estimator = Estimator::new(EstimatorScript {
                     ready: Readiness::For(0),
+                    beside: 0,
                     activity: Activity::First(0),
                     accumulators: Accumulators::Constant([0, 0, 0x40]),
                     signal: Signal::Constant([0; 4]),
@@ -830,7 +832,9 @@ fn each_fault_is_recorded_at_the_tracking_s_site() {
             || {
                 models(|devices| {
                     devices.fe.pbus =
-                        oer_ip_espressif_fe_model::pbus::Pbus::new(PbusScript::StuckFrom(0));
+                        oer_soc_espressif_esp32s31_testing_models::phy::devices::pbus_of(
+                            PbusScript::StuckFrom(0),
+                        );
                 })
             },
             fresh,
@@ -853,6 +857,7 @@ fn each_fault_is_recorded_at_the_tracking_s_site() {
                 models(|devices| {
                     devices.fe.estimator = Estimator::new(EstimatorScript {
                         ready: Readiness::For(0),
+                        beside: 0,
                         activity: Activity::First(0),
                         accumulators: Accumulators::Constant([0, 0, 0x40]),
                         signal: Signal::Constant([0; 4]),
@@ -1282,6 +1287,7 @@ fn a_failed_child_ends_the_pass_with_the_calibration_s_error() {
     let mut log = JournalLog::new(models(|devices| {
         devices.fe.estimator = Estimator::new(EstimatorScript {
             ready: Readiness::For(0),
+            beside: 0,
             activity: Activity::First(0),
             accumulators: Accumulators::Constant([0, 0, 0x40]),
             signal: Signal::Constant([0; 4]),

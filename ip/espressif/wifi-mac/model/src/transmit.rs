@@ -306,26 +306,24 @@ impl<A> MacTransmitQueues<A> {
     }
 
     /// The word that `read`, a read of `WIFI_MAC`, finds if a queue owns it.
-    fn found(&self, read: &Read) -> Option<u32> {
+    fn found(&self, read: &Read) -> Option<(u32, u32)> {
         let word = read.offset.get() / 4;
         if word == offset!(complete_state::OFFSET).get() / 4 {
-            return Some(self.place(read.word, COMPLETE_STATE_MASKS, |queue| {
-                queue.completion.get()
-            }));
+            return Some(self.place(COMPLETE_STATE_MASKS, |queue| queue.completion.get()));
         }
         if word == offset!(complete_clear::OFFSET).get() / 4 {
             // SOURCE: HW_WIFIMAC_TX_COMPLETE_CLEAR_READS_ZERO_20261221.
-            return Some(self.place(read.word, COMPLETE_CLEAR_MASKS, |_| false));
+            return Some(self.place(COMPLETE_CLEAR_MASKS, |_| false));
         }
         if word == offset!(queue_state::OFFSET).get() / 4 {
-            let timeouts = self.place(read.word, TIMEOUT_STATE_MASKS, |queue| queue.timeout.get());
-            return Some(self.place(timeouts, COLLISION_STATE_MASKS, |queue| {
-                queue.collision.get()
-            }));
+            let (timeout, timed_out) = self.place(TIMEOUT_STATE_MASKS, |queue| queue.timeout.get());
+            let (collision, collided) =
+                self.place(COLLISION_STATE_MASKS, |queue| queue.collision.get());
+            return Some((timeout | collision, timed_out | collided));
         }
         if let Some(queue) = result_queue(read.offset.get()) {
             let fields = primary::STATUS_MASK | primary::DETAIL_MASK;
-            return Some(read.word & !fields | self.queue(queue).result.get());
+            return Some((fields, self.queue(queue).result.get()));
         }
         if let Some(answer) = self.captured(read) {
             return Some(answer);
@@ -337,11 +335,11 @@ impl<A> MacTransmitQueues<A> {
         // (`HW_WIFIMAC_TX_COMPLETION_RELEASES_20261227`).
         let enable = enable && !matches!(held.is.get(), QueueIs::Ended | QueueIs::Idle);
         let valid = held.is.get() == QueueIs::Published;
-        with_control(queue, read.word, enable, valid)
+        with_control(queue, read.word, enable, valid).map(|word| (u32::MAX, word))
     }
 
     /// The word that `read` finds if it is of a queue's captured BlockAck.
-    fn captured(&self, read: &Read) -> Option<u32> {
+    fn captured(&self, read: &Read) -> Option<(u32, u32)> {
         let (queue, word) = QUEUES
             .into_iter()
             .zip(CAPTURED)
@@ -360,38 +358,26 @@ impl<A> MacTransmitQueues<A> {
         });
         Some(match word {
             CapturedWord::Sequence { mask, start: place } => {
-                read.word & !mask | u32::from(start) << place & mask
+                (mask, u32::from(start) << place & mask)
             }
-            CapturedWord::BitmapLow => u32::try_from(bitmap & u64::from(u32::MAX)).ok()?,
-            CapturedWord::BitmapHigh => u32::try_from(bitmap >> 32).ok()?,
-            CapturedWord::Received { mask } => {
-                if captured.is_some() {
-                    read.word | mask
-                } else {
-                    read.word & !mask
-                }
+            CapturedWord::BitmapLow => {
+                (u32::MAX, u32::try_from(bitmap & u64::from(u32::MAX)).ok()?)
             }
+            CapturedWord::BitmapHigh => (u32::MAX, u32::try_from(bitmap >> 32).ok()?),
+            CapturedWord::Received { mask } => (mask, if captured.is_some() { mask } else { 0 }),
         })
     }
 
-    /// The read-only bits of each queue in `masks`, set where `raised`
-    /// says, over the word as written.
-    fn place(
-        &self,
-        written: u32,
-        masks: [u32; QUEUES.len()],
-        raised: impl Fn(&Queue) -> bool,
-    ) -> u32 {
-        each_queue(masks).fold(
-            written & !masks.iter().fold(0, |all, mask| all | mask),
-            |word, (queue, mask)| {
-                if raised(self.queue(queue)) {
-                    word | mask
-                } else {
-                    word
-                }
-            },
-        )
+    /// The read-only bits of each queue in `masks`, and those of them that stand: where `raised`
+    /// says.
+    fn place(&self, masks: [u32; QUEUES.len()], raised: impl Fn(&Queue) -> bool) -> (u32, u32) {
+        each_queue(masks).fold((0, 0), |(all, stands), (queue, mask)| {
+            let stands = match raised(self.queue(queue)) {
+                true => stands | mask,
+                false => stands,
+            };
+            (all | mask, stands)
+        })
     }
 }
 
@@ -406,9 +392,9 @@ impl<A: Answers> Answers for MacTransmitQueues<A> {
 
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         if read.region == self.region
-            && let Some(word) = self.found(read)
+            && let Some((said, word)) = self.found(read)
         {
-            block.set(read.offset, word);
+            block.put(read.offset, said, word);
             return;
         }
         self.rest.read(block, read);

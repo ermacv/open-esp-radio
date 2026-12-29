@@ -72,6 +72,7 @@ fn models() -> PhyDevices<AsWritten> {
     });
     devices.fe.estimator = Estimator::new(EstimatorScript {
         ready: Readiness::After(0),
+        beside: 0,
         activity: Activity::First(0),
         accumulators: Accumulators::Constant([0, 0, 0x0080_0000]),
         signal: Signal::Constant([0x10, 0x10, 0x10, 0x10]),
@@ -505,6 +506,7 @@ fn a_fault_after_the_gain_s_scope_takes_down_the_calibration_mode_alone() {
         let mut devices = models();
         devices.fe.estimator = Estimator::new(EstimatorScript {
             ready: Readiness::Never,
+            beside: 0,
             activity: Activity::First(0),
             accumulators: Accumulators::Constant([0, 0, 0x0080_0000]),
             signal: Signal::Constant([0x10, 0x10, 0x10, 0x10]),
@@ -919,7 +921,9 @@ fn bluetooth_s_gain_faults_are_recorded_at_bluetooth_s_sites() {
     let mut sites = std::collections::BTreeSet::new();
     for from in 0..400 {
         let mut devices = models();
-        devices.fe.pbus = oer_ip_espressif_fe_model::pbus::Pbus::new(PbusScript::StuckFrom(from));
+        devices.fe.pbus = oer_soc_espressif_esp32s31_testing_models::phy::devices::pbus_of(
+            PbusScript::StuckFrom(from),
+        );
         if let Some((site, _)) = bluetooth_gain_last(devices) {
             sites.insert(std::format!("{site:?}"));
         }

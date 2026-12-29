@@ -400,6 +400,18 @@ pub struct Field {
     /// hardware does not take: the field gets a setter of the quantity.
     #[serde(default)]
     pub window: Option<Window>,
+    /// What a read of the field gives whatever was written, where a record showed it. The class says
+    /// what code may do with the field, this what the chip answers.
+    #[serde(default)]
+    pub reads: Option<Reads>,
+}
+
+/// The value that every read of a field gives, as its sources state.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Reads {
+    pub value: u32,
+    pub sources: Vec<String>,
 }
 
 /// The quantity a field is a window of, as its sources state: its integer

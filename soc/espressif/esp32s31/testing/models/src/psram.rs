@@ -16,7 +16,7 @@ use core::cell::Cell;
 use oer_portable_bus_contracts_command_port::Dummy;
 
 use oer_ip_ap_memory_octal_psram_model::{Command, Die, REGISTERS};
-use oer_portable_machine_model::{Answers, BlockWords, Read, Write};
+use oer_portable_machine_model::{Answers, BlockFacts, BlockWords, Read, Region, Write};
 use oer_soc_espressif_esp32s31_ip_memspi3_model::{CommandPort, Completion};
 
 use crate::regions::memspi3::REGION as MEMSPI3;
@@ -112,5 +112,9 @@ impl Answers for Psram {
 
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         Self::written(self, block, write);
+    }
+
+    fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
+        crate::facts::of(region)
     }
 }

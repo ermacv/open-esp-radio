@@ -78,6 +78,8 @@ pub struct ExpandedField {
     pub low: Index<32>,
     pub width: Length<32>,
     pub class: FieldClass,
+    /// What every read of the field gives, where a record showed it.
+    pub reads: Option<u32>,
     /// The field's named values, its dictionary's when it has one.
     pub values: Vec<Value>,
     /// The dictionary those values are, if they are one.
@@ -1292,6 +1294,7 @@ fn expand(
                     low,
                     width,
                     class: field.class,
+                    reads: field.reads.as_ref().map(|reads| reads.value),
                     values: field.values.clone(),
                     dictionary: field.dictionary.clone(),
                 });

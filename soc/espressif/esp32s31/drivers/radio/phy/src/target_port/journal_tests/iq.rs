@@ -41,6 +41,7 @@ use oer_portable_machine_model::{Answers, AsWritten};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_soc_espressif_esp32s31_testing_models::phy::devices::pbus_of;
 use std::vec::Vec;
 
 /// The chip's blocks over the models.
@@ -72,6 +73,7 @@ fn models(estimator: EstimatorScript) -> PhyDevices<AsWritten, Space> {
 fn estimating(power: i32, signal: Signal) -> EstimatorScript {
     EstimatorScript {
         ready: Readiness::After(0),
+        beside: 0,
         activity: Activity::First(0),
         accumulators: Accumulators::Constant([0, 0, power]),
         signal,
@@ -1069,7 +1071,6 @@ fn the_root_nests_its_levels_and_converts_its_coefficient() {
 /// analog bus, the DC offset's estimate for the estimator.
 #[test]
 fn every_fault_of_the_root_takes_its_levels_down() {
-    use oer_ip_espressif_fe_model::pbus::Pbus;
     use oer_ip_espressif_fe_model::pbus::PbusScript;
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
@@ -1103,7 +1104,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
         let (result, record) = rooted(
             || {
                 let mut devices = clean();
-                devices.fe.pbus = Pbus::new(PbusScript::StuckFrom(stuck));
+                devices.fe.pbus = pbus_of(PbusScript::StuckFrom(stuck));
                 devices
             },
             root_parameters(),
@@ -1198,7 +1199,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
                     HostScript::StuckFrom(commands - 1),
                     CountedSpace::new(synthesizer as fn(Address, u32) -> Option<u8>),
                 );
-                devices.fe.pbus = Pbus::new(pbus);
+                devices.fe.pbus = pbus_of(pbus);
                 devices
             },
             root_parameters(),
@@ -1232,7 +1233,6 @@ fn every_fault_of_the_root_takes_its_levels_down() {
 /// offset's at the offset's.
 #[test]
 fn every_force_fault_of_the_search_keeps_its_site() {
-    use oer_ip_espressif_fe_model::pbus::Pbus;
     use oer_ip_espressif_fe_model::pbus::PbusScript;
     // The loopback's gain seven, the DC offset's four and its round's two,
     // the tone's two.
@@ -1240,7 +1240,7 @@ fn every_force_fault_of_the_search_keeps_its_site() {
         let (result, record) = same(
             || {
                 let mut devices = models(estimating(0x0008_0000, Signal::Constant(A)));
-                devices.fe.pbus = Pbus::new(PbusScript::StuckFrom(stuck));
+                devices.fe.pbus = pbus_of(PbusScript::StuckFrom(stuck));
                 devices
             },
             |counter, hardware, record| {

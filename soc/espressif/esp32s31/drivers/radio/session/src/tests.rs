@@ -127,6 +127,7 @@ impl Devices {
         });
         ready.fe.estimator = Estimator::new(EstimatorScript {
             ready: Readiness::After(0),
+            beside: 0,
             activity: Activity::First(0),
             accumulators: Accumulators::Constant([0, 0, 0x0080_0000]),
             signal: Signal::Constant([0x10, 0x10, 0x10, 0x10]),

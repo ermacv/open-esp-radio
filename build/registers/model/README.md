@@ -352,6 +352,20 @@ values, a range, a pointer, a family or flags, or that is not written. A
 cut the vendor's code makes and the hardware does not ask for is not a
 window: it is the policy's (`vendor-narrowings`).
 
+A field whose reads a record showed to give one value, whatever was written, says so in `reads`, beside
+its class: the class says what code may do with the field, `reads` what the chip answers.
+
+```toml
+[[registers.fields]]
+name = "BIT_9_OPAQUE"
+bits = "9"
+class = "plain"
+reads = { value = 0, sources = ["SRC"] }
+```
+
+It changes nothing in the PAC. The tests' journal takes it (`Chip::words`, below). Loading refuses it on a
+field whose class has no read, and a value wider than the field.
+
 Every field has one `class` from a closed set. The class fixes the admitted access and replay behavior; there is no
 separate access key. `read-observed` records a limited CPU access contract,
 without claiming hardware read-only behavior or arbitrary writable storage.

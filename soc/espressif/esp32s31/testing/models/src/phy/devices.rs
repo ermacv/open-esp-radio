@@ -12,7 +12,7 @@
 //! levels it forces) the front end passes them by name. PBUS's modem
 //! enables are a model of their own region.
 
-use oer_portable_machine_model::{Answers, BlockWords, Read, Region, Write, offset};
+use oer_portable_machine_model::{Answers, BlockFacts, BlockWords, Read, Region, Write, offset};
 use oer_soc_espressif_esp32s31_pac::analog_i2c;
 
 use crate::analog_bus::{AnalogAsWritten, AnalogMaster, AnalogSpace};
@@ -85,11 +85,22 @@ pub struct FrontEnd {
     pub tx_dc: TxDcMeasurement,
 }
 
+/// What the BB group's two results read, the first path's and the second's: as a board had them behind
+/// a registration. That they stand so whatever a run forces is made up for the tests.
+///
+/// SOURCE: HW_S31_PBUS_RESULTS_AFTER_A_REGISTRATION_20261218.
+pub const BB_RESULTS: [u16; 2] = [0x189, 0x17c];
+
+/// PBUS scripted by `script`, its results [`BB_RESULTS`].
+pub const fn pbus_of(script: PbusScript) -> Pbus {
+    Pbus::with_bb_results(script, Some(BB_RESULTS))
+}
+
 impl FrontEnd {
     /// PBUS scripted by `pbus`, every other device as its default says.
     pub const fn new(pbus: PbusScript) -> Self {
         Self {
-            pbus: Pbus::new(pbus),
+            pbus: pbus_of(pbus),
             pbus_table: PbusTable::new(),
             frequency: FrequencySynthesizer::new(0),
             estimator: Estimator::new(EstimatorScript::QUIET),
@@ -122,9 +133,9 @@ impl FrontEnd {
 #[derive(Clone, Copy, Debug)]
 enum Route {
     Analog,
+    Baseband,
     FrontEnd,
     Modem,
-    Pmu,
     Temperature,
 }
 
@@ -133,9 +144,9 @@ impl Route {
     const fn region(self) -> Region {
         match self {
             Self::Analog => regions::i2c_ana_mst::REGION,
+            Self::Baseband => regions::wifi_bb::REGION,
             Self::FrontEnd => regions::fe::REGION,
             Self::Modem => regions::modem_syscon::REGION,
-            Self::Pmu => regions::pmu::REGION,
             Self::Temperature => regions::lp_tsens::REGION,
         }
     }
@@ -152,15 +163,15 @@ const fn base(route: Route) -> u32 {
 /// model's whole region, its name and bytes too.
 fn route(region: Region) -> Option<Route> {
     const ANALOG: u32 = base(Route::Analog);
+    const BASEBAND: u32 = base(Route::Baseband);
     const FRONT_END: u32 = base(Route::FrontEnd);
     const MODEM: u32 = base(Route::Modem);
-    const PMU: u32 = base(Route::Pmu);
     const TEMPERATURE: u32 = base(Route::Temperature);
     let route = match region.base().get() {
         ANALOG => Route::Analog,
+        BASEBAND => Route::Baseband,
         FRONT_END => Route::FrontEnd,
         MODEM => Route::Modem,
-        PMU => Route::Pmu,
         TEMPERATURE => Route::Temperature,
         _ => return None,
     };
@@ -194,32 +205,28 @@ impl<A, S: AnalogSpace> PhyDevices<A, S> {
     }
 }
 
-/// The PMU's immediate clock-power ties, `IMM_HP_CK_POWER_0`: every field
-/// a write trigger, so the word holds nothing written and reads zero.
-/// SOURCE: HW_S31_PMU_TIE_BB_I2C_READS_ZERO_20261212 (a stand run read the
-/// word as zero after a write of bit 28 and after the vendor's clearing
-/// write).
-fn pmu_written(block: &mut BlockWords<'_>, write: &Write) {
-    use oer_soc_espressif_esp32s31_pac::pmu::imm_hp_ck_power_0::OFFSET;
-    if write.offset.get() / 4 == offset!(OFFSET).get() / 4 {
-        block.set(write.offset, 0);
-    }
-}
-
 impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         match route(read.region) {
             Some(Route::Analog) => self.analog.read(block, read),
+            Some(Route::Baseband) => {
+                crate::phy::baseband::read(block, read);
+                self.rest.read(block, read);
+            }
             Some(Route::FrontEnd) => self.fe.read(block, read),
             Some(Route::Modem) => self.modem.read(block, read),
             Some(Route::Temperature) => self.temperature.read(block, read),
-            Some(Route::Pmu) | None => self.rest.read(block, read),
+            None => self.rest.read(block, read),
         }
+    }
+
+    fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
+        crate::facts::of(region)
     }
 
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         match route(write.region) {
-            Some(Route::Analog) => self.analog.written(block, write),
+            Some(Route::Analog) => self.analog.written(write),
             Some(Route::FrontEnd) => {
                 self.fe.written(write);
                 if let Some(record) = self.fe.frequency.switched_to_by(write) {
@@ -231,11 +238,7 @@ impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
             Some(Route::Modem) => self.modem.written(write),
             // The sensor's output is read-only: it keeps nothing written.
             Some(Route::Temperature) => {}
-            Some(Route::Pmu) => {
-                pmu_written(block, write);
-                self.rest.written(block, write);
-            }
-            None => self.rest.written(block, write),
+            Some(Route::Baseband) | None => self.rest.written(block, write),
         }
     }
 }
@@ -251,7 +254,10 @@ mod tests {
     use oer_portable_machine_model::{Answers, BlockWords, JournalLog, Read, Region, Width, Write};
     use oer_portable_values_address_space::Offset;
     use oer_soc_espressif_esp32s31_pac::{
-        analog_i2c, i2c_ana_mst::ana_conf1, modem_syscon::wifi_bb_cfg, pmu::imm_hp_ck_power_0,
+        analog_i2c,
+        i2c_ana_mst::{ana_conf1, i2c_mask},
+        modem_syscon::wifi_bb_cfg,
+        pmu::imm_hp_ck_power_0,
     };
 
     use super::{PbusScript, PhyDevices, WifiBaseband};
@@ -334,29 +340,21 @@ mod tests {
         assert_eq!(elsewhere.answers().rest.0.get(), 1);
     }
 
-    /// The PMU's tie word keeps nothing written; the PMU's other words and
-    /// the same offset elsewhere keep the word as written.
+    /// What a write leaves is by the facts: a trigger's bits hold nothing, and the same offset of another
+    /// block keeps the word.
+    ///
+    /// SOURCE: HW_S31_PMU_TIE_BB_I2C_READS_ZERO_20261212 (a stand run read the PMU's word as zero after a
+    /// write of bit 28).
     #[test]
     fn the_pmu_tie_word_keeps_nothing_written() {
         let routed = journal();
-        assert_eq!(
-            write(
-                &routed,
-                regions::pmu::Instance,
-                imm_hp_ck_power_0::OFFSET,
-                ONES
-            ),
-            0
+        let ties = write(
+            &routed,
+            regions::pmu::Instance,
+            imm_hp_ck_power_0::OFFSET,
+            ONES,
         );
-        assert_eq!(
-            write(
-                &routed,
-                regions::pmu::Instance,
-                imm_hp_ck_power_0::OFFSET + 4,
-                ONES
-            ),
-            u32::MAX
-        );
+        assert_eq!(ties & imm_hp_ck_power_0::FIELDS, 0);
         assert_eq!(
             write(
                 &routed,
@@ -364,7 +362,7 @@ mod tests {
                 imm_hp_ck_power_0::OFFSET,
                 ONES
             ),
-            u32::MAX
+            ONES
         );
     }
 
@@ -454,32 +452,13 @@ mod tests {
         }
     }
 
-    /// The high byte of the master's read mask is a status: it holds nothing
-    /// written, and no other word of the master loses a bit.
+    /// The high byte of the master's read mask is a status, which reads zero: it holds nothing
+    /// written, and a word of plain fields loses no bit.
     #[test]
     fn the_read_mask_s_status_byte_keeps_nothing_written() {
         let devices = journal();
-        assert_eq!(
-            write(
-                &devices,
-                regions::i2c_ana_mst::Instance,
-                ana_conf1::OFFSET,
-                ONES
-            ),
-            0x00ff_ffff
-        );
-        assert_eq!(
-            write(
-                &devices,
-                regions::i2c_ana_mst::Instance,
-                ana_conf1::OFFSET + 4,
-                ONES
-            ),
-            u32::MAX
-        );
-        assert_eq!(
-            write(&devices, regions::fe::Instance, ana_conf1::OFFSET, ONES),
-            u32::MAX
-        );
+        let master = |offset| write(&devices, regions::i2c_ana_mst::Instance, offset, ONES);
+        assert_eq!(master(ana_conf1::OFFSET), 0x00ff_ffff);
+        assert_eq!(master(i2c_mask::OFFSET), ONES);
     }
 }

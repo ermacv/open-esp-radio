@@ -21,8 +21,8 @@ use alloc::{collections::BTreeMap, vec::Vec};
 use core::cell::Cell;
 
 use oer_portable_machine_model::{
-    Access, Answers, BlockWords, Direction, Entry, EntryIndex, Read, Region, RunInstant, Width,
-    Write, offset,
+    Access, Answers, BlockFacts, BlockWords, Direction, Entry, EntryIndex, Read, Region,
+    RunInstant, Width, Write, offset,
 };
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
@@ -136,18 +136,6 @@ impl AnalogSpace for AnalogAsWritten {
                 self.fill
             }
         })
-    }
-}
-
-/// What `write` of the master's leaves in `block`: as written, but for the
-/// high byte of `ANA_CONF1`, which is a status and holds nothing written.
-///
-/// SOURCE: HW15_S31_I2C_20261027, HW_S31_SDM_HOLDS_THE_CHANNEL_20261226: the
-/// byte reads 0 behind a store of 0xff.
-fn left(block: &mut BlockWords<'_>, write: &Write) {
-    use ana_conf1::{ANA_CONF1_MASK, OFFSET};
-    if write.region == I2C_ANA_MST && write.offset.get() / 4 == offset!(OFFSET).get() / 4 {
-        block.put(write.offset, !ANA_CONF1_MASK, 0);
     }
 }
 
@@ -276,8 +264,7 @@ impl<S: AnalogSpace> AnalogMaster<S> {
     ///
     /// SOURCE: ROM_REV0_PHY_I2C (`phy_i2c_master_reset` stores that bit alone and spins on the busy
     /// bit behind it). How long it is busy the script makes up.
-    pub fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
-        left(block, write);
+    pub fn written(&self, write: &Write) {
         let Some(host) = host_of(write.region, write.offset) else {
             return;
         };
@@ -364,8 +351,12 @@ impl<S: AnalogSpace> Answers for AnalogMaster<S> {
         Self::read(self, block, read);
     }
 
-    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
-        Self::written(self, block, write);
+    fn written(&self, _: &mut BlockWords<'_>, write: &Write) {
+        Self::written(self, write);
+    }
+
+    fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
+        crate::facts::of(region)
     }
 }
 

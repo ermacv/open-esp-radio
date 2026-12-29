@@ -6,7 +6,7 @@ use std::vec::Vec;
 
 use oer_ip_espressif_fe_model::estimator::{Estimator, EstimatorScript, Readiness};
 use oer_ip_espressif_fe_model::frequency::{FrequencyReadiness, FrequencySynthesizer};
-use oer_ip_espressif_fe_model::pbus::{Pbus, PbusScript};
+use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_fe_model::power_detector::{Conversion, Sar, SarScript};
 use oer_ip_espressif_fe_model::transmit_dc_offset::{Measurement, TxDcMeasurement, TxDcScript};
 use oer_portable_machine_model::host_idle::HostIdle;
@@ -115,7 +115,9 @@ fn every_force_test_ends_it_at_its_site() {
     assert_eq!(
         sites(|command| {
             let mut devices = models(HostIdle::AtFirstRead);
-            devices.fe.pbus = Pbus::new(PbusScript::StuckFrom(command));
+            devices.fe.pbus = oer_soc_espressif_esp32s31_testing_models::phy::devices::pbus_of(
+                PbusScript::StuckFrom(command),
+            );
             devices
         }),
         at(

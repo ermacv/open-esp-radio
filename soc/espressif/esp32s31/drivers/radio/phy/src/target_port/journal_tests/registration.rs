@@ -11,7 +11,6 @@ use oer_ip_espressif_fe_model::estimator::Readiness;
 use oer_ip_espressif_fe_model::estimator::Signal;
 use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
-use oer_ip_espressif_fe_model::pbus::Pbus;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_fe_model::power_detector::Conversion;
 use oer_ip_espressif_fe_model::power_detector::Samples;
@@ -80,6 +79,7 @@ pub(super) const TX_DC: TxDcScript = TxDcScript {
 /// The estimator ready with a steady signal.
 pub(super) const ESTIMATOR: EstimatorScript = EstimatorScript {
     ready: Readiness::After(0),
+    beside: 0,
     activity: Activity::First(0),
     accumulators: Accumulators::Constant([0, 0, 0x0080_0000]),
     signal: Signal::Constant([0x10, 0x10, 0x10, 0x10]),
@@ -280,7 +280,9 @@ fn a_busy_master_ends_the_prelude_with_the_force_s_take_down_alone() {
 #[test]
 fn a_fault_of_the_rf_init_takes_down_the_three_levels_in_order() {
     let mut devices = models(HostIdle::AtFirstRead);
-    devices.fe.pbus = Pbus::new(PbusScript::Idle(HostIdle::NeverAfterCommand));
+    devices.fe.pbus = oer_soc_espressif_esp32s31_testing_models::phy::devices::pbus_of(
+        PbusScript::Idle(HostIdle::NeverAfterCommand),
+    );
     let (answer, places, record) = registered(devices);
     assert_eq!(answer, Err(PhyFault));
     assert_eq!(

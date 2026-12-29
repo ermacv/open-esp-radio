@@ -21,6 +21,7 @@ extern crate alloc;
 
 pub mod analog_bus;
 pub mod counter;
+pub mod facts;
 pub mod phy;
 pub mod psram;
 pub mod regions;

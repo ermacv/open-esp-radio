@@ -11,6 +11,7 @@ use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
+use oer_soc_espressif_esp32s31_testing_models::phy::devices::pbus_of;
 
 use oer_ip_espressif_fe_model::estimator::Accumulators;
 use oer_ip_espressif_fe_model::estimator::Activity;
@@ -79,6 +80,7 @@ const WORDS: [i32; 4] = [0x0004_5678, -0x0001_2345, 0x0002_3456, 0x0003_4567];
 fn script(ready: Readiness, active: u32) -> EstimatorScript {
     EstimatorScript {
         ready,
+        beside: 0,
         activity: Activity::First(active),
         accumulators: Accumulators::Constant(DC),
         signal: Signal::Constant(WORDS),
@@ -102,9 +104,15 @@ fn devices_with(pbus: Pbus, estimator: EstimatorScript) -> Devices {
 /// says.
 fn devices(estimator: EstimatorScript) -> Devices {
     devices_with(
-        Pbus::new(PbusScript::Idle(HostIdle::AtFirstRead)),
+        quiet_bus(PbusScript::Idle(HostIdle::AtFirstRead)),
         estimator,
     )
+}
+
+/// PBUS scripted by `script`, both of its results zero: no gain is forced, so the offset's threshold is the
+/// least.
+fn quiet_bus(script: PbusScript) -> Pbus {
+    Pbus::with_bb_results(script, Some([0; 2]))
 }
 
 /// The vendor's `phy_iq_est_enable` at `control`: the configuration and
@@ -626,7 +634,7 @@ mod rx_dc_offset {
         let rounds = moving(INITIAL[1], |_| (4_192, 4_192_u16.wrapping_neg()));
         for stuck in [0, 3, 4, 9] {
             let (result, record) = run(
-                || devices_with(Pbus::new(PbusScript::StuckFrom(stuck)), constant(FAR)),
+                || devices_with(quiet_bus(PbusScript::StuckFrom(stuck)), constant(FAR)),
                 INITIAL[1],
                 &rounds,
                 Some(stuck),
@@ -725,7 +733,7 @@ mod rx_saturation {
                     PbusScript::StuckFrom(stuck)
                 });
                 let (result, record) = same(
-                    || devices_with(Pbus::new(pbus), script(Readiness::Never, active)),
+                    || devices_with(quiet_bus(pbus), script(Readiness::Never, active)),
                     |counter, hardware, record| {
                         crate::rx::saturation::rx_saturation::<_>(
                             counter,
@@ -976,7 +984,7 @@ mod crystal_duty {
                 rest: AnalogAsWritten::behind_the_sensor_s_power_on(),
             },
         );
-        devices.fe.pbus = Pbus::new(pbus);
+        devices.fe.pbus = pbus_of(pbus);
         devices.fe.estimator = Estimator::new(EstimatorScript {
             signal: power.signal(),
             ..script(ready, 0)
@@ -1494,7 +1502,7 @@ mod ends {
     /// The models with the estimator never ready and every force test idle
     /// as `pbus` says.
     fn never_ready(pbus: PbusScript) -> Devices {
-        devices_with(Pbus::new(pbus), script(Readiness::Never, 0))
+        devices_with(quiet_bus(pbus), script(Readiness::Never, 0))
     }
 
     /// A force test idle at its window's last read.
@@ -1543,7 +1551,7 @@ mod ends {
             ..script(Readiness::After(0), 0)
         };
         let run = ended(
-            devices_with(Pbus::new(longest()), far),
+            devices_with(quiet_bus(longest()), far),
             |counter, registers, record| {
                 crate::rx::dc_offset::rx_dco::<_>(
                     counter,

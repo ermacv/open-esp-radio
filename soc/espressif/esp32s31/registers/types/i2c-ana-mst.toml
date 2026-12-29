@@ -496,6 +496,7 @@ write-range = { min = 0x0, max = 0xffffff }
 name = "ANA_STATUS1"
 bits = "31:24"
 class = "read-only"
+reads = { value = 0, sources = ["HW15_S31_I2C_20261027", "HW_S31_SDM_HOLDS_THE_CHANNEL_20261226"] }
 description = "High byte of the complete complemented PHY-I2C read-mask publication. Reads zero in the scoped s31-b transport probe despite the sourced publication writing ones to this lane; this does not establish ignored writes versus a transient effect."
 
 [[registers]]

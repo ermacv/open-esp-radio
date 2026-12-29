@@ -18,6 +18,7 @@ use oer_ip_espressif_fe_block::pbus_memory::{DcCode, EncodedReceiveGain, MixerDi
 use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::pbus::Published;
 use oer_portable_time_values::Duration;
+use oer_soc_espressif_esp32s31_testing_models::phy::devices::pbus_of;
 
 mod memory;
 
@@ -127,6 +128,7 @@ fn faulty(receiver: Receiver, fault: Fault) -> Devices {
             Fault::Estimator(ready) => Readiness::For(ready),
             _ => Readiness::After(0),
         },
+        beside: 0,
         activity: Activity::First(0),
         accumulators: Accumulators::Constant(receiver.accumulators()),
         signal: Signal::Constant([0; 4]),
@@ -139,7 +141,7 @@ fn faulty(receiver: Receiver, fault: Fault) -> Devices {
         },
     );
     match fault {
-        Fault::Pbus(stuck) => devices.fe.pbus = Pbus::new(PbusScript::StuckFrom(stuck)),
+        Fault::Pbus(stuck) => devices.fe.pbus = pbus_of(PbusScript::StuckFrom(stuck)),
         Fault::Analog(stuck) => {
             devices.analog = AnalogMaster::new(
                 HostScript::StuckFrom(stuck),
@@ -903,6 +905,7 @@ fn measuring(accumulators: Accumulators, results: Option<[u16; 2]>) -> Devices {
     devices.fe.pbus = Pbus::with_bb_results(PbusScript::Idle(HostIdle::AtFirstRead), results);
     devices.fe.estimator = Estimator::new(EstimatorScript {
         ready: Readiness::After(0),
+        beside: 0,
         activity: Activity::First(0),
         accumulators,
         signal: Signal::Constant([0; 4]),
@@ -1000,6 +1003,7 @@ fn a_radio_minimum_without_an_estimate_answers_the_last_measurement() {
     let mut devices = measuring(Accumulators::Constant(radio_i(4)), None);
     devices.fe.estimator = Estimator::new(EstimatorScript {
         ready: Readiness::After(1),
+        beside: 0,
         activity: Activity::FromEstimate(first_radio + 1),
         accumulators: Accumulators::Constant(radio_i(4)),
         signal: Signal::Constant([0; 4]),
@@ -1168,7 +1172,7 @@ fn each_fine_search_starts_from_the_last_one_s_codes() {
 #[test]
 fn searches_that_accept_no_round_end_after_their_last() {
     let mut devices = models(Receiver::Loud);
-    devices.fe.pbus = Pbus::new(PbusScript::Idle(HostIdle::AfterEachCommand(
+    devices.fe.pbus = pbus_of(PbusScript::Idle(HostIdle::AfterEachCommand(
         oer_portable_time_values::Duration::from_micros(
             crate::wait::poll::OBSERVATION.limit().as_micros() + 1,
         ),

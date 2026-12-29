@@ -416,15 +416,88 @@ impl<M> Between<M> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unmarked {}
 
+/// What a chip's facts say of a block, for the memory that a journal makes of it.
+#[derive(Debug)]
+pub struct BlockFacts {
+    /// The instance, for a message.
+    pub name: &'static str,
+    /// Its words, by their offset.
+    pub words: &'static [WordFacts],
+}
+
+impl BlockFacts {
+    /// The word at `offset`; none where the facts know no register there.
+    fn word(&self, offset: Offset) -> Option<&'static WordFacts> {
+        let at = self
+            .words
+            .binary_search_by_key(&offset, |word| word.offset)
+            .ok()?;
+        self.words.get(at)
+    }
+}
+
+/// What the facts say of one word.
+#[derive(Debug)]
+pub struct WordFacts {
+    /// The byte offset of the word in its block.
+    pub offset: Offset,
+    /// Its register, for a message.
+    pub name: &'static str,
+    /// The bits that no write reaches: the hardware alone writes them, or they give one value whatever
+    /// is written.
+    pub hardware: u32,
+    /// The bits that start something and hold nothing: they read zero.
+    pub triggers: u32,
+    /// The value at the reset in the bits of `known`.
+    pub reset: u32,
+    /// The bits whose value at the reset the facts give.
+    pub known: u32,
+}
+
 /// The memory of one block: the words its device holds.
 struct Memory {
     region: Region,
+    /// The block's name in the facts, where they know it.
+    name: Option<&'static str>,
     words: Box<[Word]>,
 }
 
-#[derive(Default)]
 struct Word {
     value: Cell<u32>,
+    /// The bits that nobody has said yet.
+    unknown: Cell<u32>,
+    facts: Option<&'static WordFacts>,
+}
+
+impl Word {
+    /// A word that begins at `fill`, or by its `facts` where the test says no fill.
+    fn begins(fill: Option<u32>, facts: Option<&'static WordFacts>) -> Self {
+        let (value, unknown) = match (fill, facts) {
+            (Some(fill), _) => (fill, 0),
+            (None, Some(facts)) => (facts.reset, facts.hardware & !facts.known),
+            (None, None) => (0, 0),
+        };
+        Self {
+            value: Cell::new(value),
+            unknown: Cell::new(unknown),
+            facts,
+        }
+    }
+
+    /// The bits of `mask` are those of `bits`, and are known from here on.
+    fn put(&self, mask: u32, bits: u32) {
+        self.value.set((self.value.get() & !mask) | (bits & mask));
+        self.unknown.set(self.unknown.get() & !mask);
+    }
+
+    /// The code's write of `word`: what no write reaches stays, and a trigger holds nothing.
+    fn store(&self, word: u32) {
+        let (hardware, triggers) = self
+            .facts
+            .map_or((0, 0), |facts| (facts.hardware, facts.triggers));
+        self.value
+            .set((self.value.get() & hardware) | (word & !(hardware | triggers)));
+    }
 }
 
 /// One memory of a [`JournalLog`], as [`JournalLog::block`] made it.
@@ -448,30 +521,32 @@ impl BlockWords<'_> {
             .map_or(0, |word| word.value.get())
     }
 
-    /// The word at `offset` is `word` from now on.
+    /// The word at `offset` is `word` from now on, every bit of it known.
     pub fn set(&mut self, offset: Offset, word: u32) {
-        if let Some(held) = self.memory.and_then(|memory| word_at(memory, offset)) {
-            held.value.set(word);
-        }
+        self.put(offset, u32::MAX, word);
     }
 
-    /// The bits of `mask` of the word at `offset` are those of `bits` from now on.
+    /// The bits of `mask` of the word at `offset` are those of `bits` from now on, and are known: a
+    /// model says so what its hardware writes.
     pub fn put(&mut self, offset: Offset, mask: u32, bits: u32) {
-        self.set(offset, (self.word(offset) & !mask) | (bits & mask));
+        if let Some(held) = self.memory.and_then(|memory| word_at(memory, offset)) {
+            held.put(mask, bits);
+        }
     }
 
     /// Every word is `word` from now on.
     pub fn fill(&mut self, word: u32) {
         for held in self.memory.into_iter().flat_map(|memory| &memory.words) {
-            held.value.set(word);
+            held.put(u32::MAX, word);
         }
     }
 
-    /// The words are `image`'s from now on, from the first.
+    /// The words are `image`'s from now on, from the first. A bit that nobody has said is known where the
+    /// image changed it, and stays unknown elsewhere.
     pub fn replace(&mut self, image: &[u32]) {
         let words = self.memory.into_iter().flat_map(|memory| &memory.words);
         for (held, word) in words.zip(image) {
-            held.value.set(*word);
+            held.put(!held.unknown.get() | (held.value.get() ^ word), *word);
         }
     }
 
@@ -532,6 +607,11 @@ pub trait Answers {
     /// Told of `write` as it is made, after `block` holds it. A device whose written bits
     /// hold nothing (a write-trigger word) puts there what it reads instead.
     fn written(&self, block: &mut BlockWords<'_>, write: &Write);
+    /// What the facts say of the block at `region`: a memory begins from them where its test says no
+    /// fill. None unless the models are of a chip.
+    fn facts(&self, _region: Region) -> Option<&'static BlockFacts> {
+        None
+    }
     /// The blocks that `write`, made and told, puts through their reset: a line that lies in the words of
     /// another block. None unless a model says so.
     fn resets(&self, _write: &Write) -> &'static [Region] {
@@ -565,9 +645,12 @@ impl Answers for AsWritten {
 /// test's marks of type `M` among them, and the labels of its steps.
 pub struct JournalLog<A: Answers, M = Unmarked> {
     memories: Cell<Vec<Rc<Memory>>>,
-    /// What every word of a memory holds that is made from now on.
-    fill: Cell<u32>,
+    /// What every word of a memory holds that is made from now on, where the test said it.
+    fill: Cell<Option<u32>>,
     answers: A,
+    /// The run read a bit that nobody has said: its test fails once, and what a scope's end still
+    /// reads is no second failure.
+    failed: Cell<bool>,
     /// The run's time.
     time: RunTime,
     /// The last readings of its clock ([`Self::read_time`]).
@@ -593,8 +676,9 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
     pub fn marked(answers: A) -> Self {
         Self {
             memories: Cell::new(Vec::new()),
-            fill: Cell::new(0),
+            fill: Cell::new(None),
             answers,
+            failed: Cell::new(false),
             time: RunTime::default(),
             readings: Cell::new(None),
             accesses: Cell::new(Vec::new()),
@@ -603,25 +687,38 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         }
     }
 
-    /// Fill the memories that are made from now on with `fill`, every word; with zero until it is said.
+    /// Fill the memories that are made from now on with `fill`, every word and every bit of it, whatever the facts
+    /// say. Until it is said, a memory begins from the facts ([`Answers::facts`]) and at zero where there are none.
     pub fn fill(&self, fill: u32) {
-        self.fill.set(fill);
+        self.fill.set(Some(fill));
     }
 
     /// Make the memory of `region`, every word `fill`: before a block of its instance stands over it, where it is
     /// filled otherwise than the rest, and for code that reaches it by address. None where a memory has one of its
     /// addresses already.
     pub fn block(&self, region: Region, fill: u32) -> Option<JournalBlock> {
+        self.made(region, Some(fill))
+    }
+
+    /// The memory of `region`, which begins at `fill`, or from the facts.
+    fn made(&self, region: Region, fill: Option<u32>) -> Option<JournalBlock> {
+        let facts = self.answers.facts(region);
         let mut memories = self.memories.take();
         let index = memories.len();
         let is_free = !memories.iter().any(|held| held.region.overlaps(region));
         if is_free {
             let words = (0..region.bytes.saturating_add(3) / 4)
-                .map(|_| Word {
-                    value: Cell::new(fill),
+                .map(|index| {
+                    let offset = Offset::of_usize(index.saturating_mul(4));
+                    let facts = facts.zip(offset).and_then(|(block, at)| block.word(at));
+                    Word::begins(fill, facts)
                 })
                 .collect();
-            memories.push(Rc::new(Memory { region, words }));
+            memories.push(Rc::new(Memory {
+                region,
+                name: facts.map(|facts| facts.name),
+                words,
+            }));
         }
         self.memories.set(memories);
         is_free.then_some(JournalBlock { index })
@@ -880,10 +977,43 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             now: self.time.now(),
         };
         self.answers.read(&mut block, &read);
+        if let Some(memory) = held.as_deref() {
+            self.said(memory, offset, width);
+        }
         let word = block.word(offset);
         match width {
             Width::Word => word,
             Width::Byte => (word >> byte_shift(offset)) & 0xff,
+        }
+    }
+
+    /// A read of `width` at `offset` of `memory` finds no bit that nobody has said: one that only the hardware
+    /// writes, whose value at the reset the facts do not give. Its model says it ([`BlockWords::put`]), or asks its
+    /// test for it.
+    #[expect(
+        clippy::panic,
+        reason = "the failure of the test whose journal it is: no value stands for the bit"
+    )]
+    fn said(&self, memory: &Memory, offset: Offset, width: Width) {
+        let Some(word) = word_at(memory, offset) else {
+            return;
+        };
+        let read = match width {
+            Width::Word => u32::MAX,
+            Width::Byte => 0xff << byte_shift(offset),
+        };
+        let unknown = word.unknown.get() & read;
+        if let (Some(facts), 1..) = (word.facts, unknown)
+            && !self.failed.replace(true)
+        {
+            panic!(
+                "{block}.{register} is read, and nobody has said its bits {unknown:#010x}, which only the \
+                 hardware writes: the model of {block} in `{models}` has to{step}",
+                block = memory.name.unwrap_or("a block"),
+                register = facts.name,
+                models = core::any::type_name::<A>(),
+                step = Step(self.label_at(self.count_entries())),
+            );
         }
     }
 
@@ -933,7 +1063,7 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
                     (told.before & !(0xff << shift)) | (value << shift)
                 }
             };
-            word.value.set(told.word);
+            word.store(told.word);
         }
         let mut accesses = self.accesses.take();
         accesses.push(Access {
@@ -1018,7 +1148,7 @@ impl<A: Answers, M: Copy> Hook for JournalLog<A, M> {
             .iter()
             .position(|held| held.region == region);
         held.map(|index| JournalBlock { index })
-            .or_else(|| self.block(region, self.fill.get()))
+            .or_else(|| self.made(region, self.fill.get()))
             // Another region has its addresses: no memory is it.
             .unwrap_or(JournalBlock { index: usize::MAX })
     }
@@ -1041,6 +1171,18 @@ impl<A: Answers, M: Copy> Hook for JournalLog<A, M> {
 
     fn fence(&self, fence: Fence) {
         self.stand(Between::Fence(fence));
+    }
+}
+
+/// The step of a run that a failure lies in, for its message.
+struct Step(Option<&'static str>);
+
+impl core::fmt::Display for Step {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.0 {
+            Some(step) => write!(formatter, " (in the step: {step})"),
+            None => Ok(()),
+        }
     }
 }
 

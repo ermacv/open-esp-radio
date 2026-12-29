@@ -1,0 +1,13 @@
+//! Renders what the chip's facts say of each word (`../../registers/` and the units it names), by the
+//! register model's tool.
+use std::path::{Path, PathBuf};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    println!("cargo:rerun-if-changed=build.rs");
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").ok_or("cargo sets OUT_DIR")?);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../..");
+    for input in oer_build_registers_model::render_words_into(&root, "esp32s31", &out)? {
+        println!("cargo:rerun-if-changed={}", input.display());
+    }
+    Ok(())
+}

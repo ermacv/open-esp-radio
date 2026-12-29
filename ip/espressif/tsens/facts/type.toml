@@ -241,12 +241,14 @@ description = "Tsens regbank clock gating enable. Temperature-sensor register-ba
 name = "BIT_9_OPAQUE"
 bits = "9"
 class = "plain"
+reads = { value = 0, sources = ["HW31_S31_TSENS_COLD_DAC_20261027", "HW31_S31_TSENS_INJECTION_20261027"] }
 description = "Pinned phy_tsens_read_init fresh-reads CLK_CONF at +0x26 and sets bit9 at +0x2c after the bit23 update. In HW11 forced-power observations it reads zero after writes of zero and one. Storage, transient effects and ignored writes remain unresolved; no individual conversion role is established. HW31 cold omission and timed injection arms retain positive DAC15/11/15 OUT response while this lane reads0; no command, gate or lasting effect is identified in the tested forced-power mode. SOURCE: HW31_S31_TSENS_COLD_DAC_20261027, HW31_S31_TSENS_INJECTION_20261027."
 
 [[registers.fields]]
 name = "BIT_23_OPAQUE"
 bits = "23"
 class = "plain"
+reads = { value = 0, sources = ["HW31_S31_TSENS_COLD_DAC_20261027", "HW31_S31_TSENS_INJECTION_20261027"] }
 description = "Pinned phy_tsens_read_init fresh-reads CLK_CONF at +0x1c and sets bit23 at +0x24 before the bit9 update. In HW11 forced-power observations it reads zero after writes of zero and one. Storage, transient effects and ignored writes remain unresolved; no individual readout role is established. HW31 cold omission and timed injection arms retain positive DAC15/11/15 OUT response while this lane reads0; no command, gate or lasting effect is identified in the tested forced-power mode. SOURCE: HW31_S31_TSENS_COLD_DAC_20261027, HW31_S31_TSENS_INJECTION_20261027."
 
 [[registers]]

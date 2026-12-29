@@ -110,6 +110,7 @@ fn models(sar2: Sar2) -> Devices {
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
     devices.fe.estimator = Estimator::new(EstimatorScript {
         ready: Readiness::After(0),
+        beside: 0,
         activity: Activity::First(0),
         accumulators: Accumulators::Constant([0, 0, 0x0080_0000]),
         // The low pass's third candidate's four samples low, every other
@@ -310,9 +311,9 @@ fn the_sar2_is_initialized_on_a_zero_code_alone() {
 fn a_fault_ends_the_procedure_and_leaves_the_results_unmeasured() {
     let stuck = || {
         let mut devices = models(Sar2::Zero);
-        devices.fe.pbus = oer_ip_espressif_fe_model::pbus::Pbus::new(PbusScript::Idle(
-            HostIdle::NeverAfterCommand,
-        ));
+        devices.fe.pbus = oer_soc_espressif_esp32s31_testing_models::phy::devices::pbus_of(
+            PbusScript::Idle(HostIdle::NeverAfterCommand),
+        );
         devices
     };
     let difference = compare_runs(
