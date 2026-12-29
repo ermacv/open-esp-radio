@@ -4,7 +4,7 @@ use std::{
 };
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{Answers, JournalLog, Read, Write};
+use oer_portable_machine_model::{Answers, BlockWords, JournalLog, Read, Write};
 use oer_soc_espressif_esp32s31_ip_cache_model::{
     self as model, Caches as Model, Completion, Core, Fetch, Flag,
 };
@@ -24,8 +24,8 @@ struct Stand {
 }
 
 impl Answers for Stand {
-    fn written(&self, write: &Write) {
-        if let Some(started) = self.caches.written(write) {
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        if let Some(started) = self.caches.written(block, write) {
             let mut all = self.started.borrow_mut();
             all.push(started);
             if all.len() == self.endless.get() {
@@ -34,8 +34,8 @@ impl Answers for Stand {
         }
     }
 
-    fn answer(&self, read: &Read) -> u32 {
-        self.caches.answer(read).unwrap_or_else(|| read.written())
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        self.caches.read(block, read);
     }
 }
 
@@ -96,19 +96,23 @@ fn a_take_opens_the_clocks_then_writes_the_two_arbitrations() {
         ByTheLoader,
     }
     let over = |log: &mut Log, left: Left, run: &dyn Fn(&Log)| {
-        let log = &*log;
-        let mut words = CacheBoot::new(Block::hooked_at(log, instances::Cache));
-        words.modify_l1_dcache_ctrl(|w| {
-            w.set_l1_dcache_shut_dbus1();
-        });
-        if let Left::ByTheLoader = left {
-            words.modify_l1_icache_ctrl(|w| {
-                w.set_l1_icache_arbitration(CacheArbitration::Random);
-            });
+        log.lend(instances::Cache, |block| {
+            let mut image = block.image();
+            let mut words = CacheBoot::host(&mut image).expect("host memory holds it");
             words.modify_l1_dcache_ctrl(|w| {
-                w.set_l1_dcache_arbitration(CacheArbitration::Random);
+                w.set_l1_dcache_shut_dbus1();
             });
-        }
+            if let Left::ByTheLoader = left {
+                words.modify_l1_icache_ctrl(|w| {
+                    w.set_l1_icache_arbitration(CacheArbitration::Random);
+                });
+                words.modify_l1_dcache_ctrl(|w| {
+                    w.set_l1_dcache_arbitration(CacheArbitration::Random);
+                });
+            }
+            drop(words);
+            block.replace(&image);
+        });
         run(log);
     };
     for left in [Left::ByTheRom, Left::ByTheLoader] {

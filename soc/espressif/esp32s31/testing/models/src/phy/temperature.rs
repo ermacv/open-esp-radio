@@ -4,7 +4,7 @@
 //! written.
 
 use oer_ip_espressif_tsens_block::registers::ctrl;
-use oer_portable_machine_model::{Read, offset};
+use oer_portable_machine_model::{BlockWords, Read, offset};
 use oer_portable_values_bounded::bits::U32;
 
 /// What the sensor's output reads (made up for a test: the code is the
@@ -42,15 +42,15 @@ impl TemperatureSensor {
         Self { output }
     }
 
-    /// The answer of `read` if it reads the control word with a code
-    /// scripted: the word as written, the code in its output field.
-    pub fn answer(&self, read: &Read) -> Option<u32> {
-        let SensorOutput::Code(code) = self.output else {
-            return None;
-        };
-        if read.offset != offset!(ctrl::OFFSET) {
-            return None;
+    /// `read` comes: the control word holds the code
+    /// scripted in its output field.
+    pub fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        if let SensorOutput::Code(code) = self.output
+            && read.offset == offset!(ctrl::OFFSET)
+        {
+            let word =
+                U32::<{ ctrl::OUT_WIDTH }>::from(code).place::<{ ctrl::OUT_START }>(read.word);
+            block.set(read.offset, word);
         }
-        Some(U32::<{ ctrl::OUT_WIDTH }>::from(code).place::<{ ctrl::OUT_START }>(read.written()))
     }
 }

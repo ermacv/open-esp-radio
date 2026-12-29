@@ -21,7 +21,8 @@ use alloc::{collections::BTreeMap, vec::Vec};
 use core::cell::Cell;
 
 use oer_portable_machine_model::{
-    Access, Answers, Direction, Entry, EntryIndex, Read, Region, RunInstant, Width, Write, offset,
+    Access, Answers, BlockWords, Direction, Entry, EntryIndex, Read, Region, RunInstant, Width,
+    Write, offset,
 };
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
@@ -138,17 +139,15 @@ impl AnalogSpace for AnalogAsWritten {
     }
 }
 
-/// The word that `write` of the master's leaves: as written, but for the
+/// What `write` of the master's leaves in `block`: as written, but for the
 /// high byte of `ANA_CONF1`, which is a status and holds nothing written.
 ///
 /// SOURCE: HW15_S31_I2C_20261027, HW_S31_SDM_HOLDS_THE_CHANNEL_20261226: the
 /// byte reads 0 behind a store of 0xff.
-pub fn kept(write: &Write) -> u32 {
-    if write.offset.get() / 4 == offset!(ana_conf1::OFFSET).get() / 4 {
-        U32::<{ ana_conf1::ANA_CONF1_WIDTH }>::field::<{ ana_conf1::ANA_CONF1_START }>(write.word)
-            .get()
-    } else {
-        write.word
+fn left(block: &mut BlockWords<'_>, write: &Write) {
+    use ana_conf1::{ANA_CONF1_MASK, OFFSET};
+    if write.region == I2C_ANA_MST && write.offset.get() / 4 == offset!(OFFSET).get() / 4 {
+        block.put(write.offset, !ANA_CONF1_MASK, 0);
     }
 }
 
@@ -277,7 +276,8 @@ impl<S: AnalogSpace> AnalogMaster<S> {
     ///
     /// SOURCE: ROM_REV0_PHY_I2C (`phy_i2c_master_reset` stores that bit alone and spins on the busy
     /// bit behind it). How long it is busy the script makes up.
-    pub fn written(&self, write: &Write) {
+    pub fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        left(block, write);
         let Some(host) = host_of(write.region, write.offset) else {
             return;
         };
@@ -304,11 +304,13 @@ impl<S: AnalogSpace> AnalogMaster<S> {
         });
     }
 
-    /// The answer of `read` if it reads a host's control word: the command
+    /// `read` comes: a host's control word holds the command
     /// as written, busy as the script says, and idle after a read command
     /// the space's byte in its data field.
-    pub fn answer(&self, read: &Read) -> Option<u32> {
-        let host = host_of(read.region, read.offset)?;
+    pub fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        let Some(host) = host_of(read.region, read.offset) else {
+            return;
+        };
         let state = self.state(host);
         let idle = match self.script {
             HostScript::Idle(idle) => idle.idle(read.now, state.command_at),
@@ -327,13 +329,15 @@ impl<S: AnalogSpace> AnalogMaster<S> {
             }
         };
         self.busy_at_last_read.set(Some(!idle));
-        let (direction, address, data) = command(read.written(), host)?;
+        let Some((direction, address, data)) = command(read.word, host) else {
+            return;
+        };
         let data = match (idle, state.read) {
             (true, Some(byte)) => byte,
             _ => data,
         };
         let word = word(host, direction, address, data);
-        Some(if idle { word } else { with_busy(host, word) })
+        block.set(read.offset, if idle { word } else { with_busy(host, word) });
     }
 
     fn state(&self, host: Host) -> HostState {
@@ -356,12 +360,12 @@ impl<S: AnalogSpace> AnalogMaster<S> {
 
 /// The master alone: the words it does not own read as written.
 impl<S: AnalogSpace> Answers for AnalogMaster<S> {
-    fn written(&self, write: &Write) {
-        Self::written(self, write);
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        Self::read(self, block, read);
     }
 
-    fn answer(&self, read: &Read) -> u32 {
-        Self::answer(self, read).unwrap_or_else(|| read.written())
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        Self::written(self, block, write);
     }
 }
 

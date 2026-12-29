@@ -28,7 +28,7 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     layouts::{WifiRxDmaDescriptor, WifiRxDmaDescriptorControl},
     rx_control, rx_descriptor_base, rx_last_descriptor, rx_next_descriptor,
 };
-use oer_portable_machine_model::{Answers, Read, Region, Write, offset};
+use oer_portable_machine_model::{Answers, BlockWords, Read, Region, Write, offset};
 use oer_portable_memory_dma::{
     DmaWindow, DmaWindowAddress,
     arena::{Brand, Device, Refused},
@@ -235,15 +235,7 @@ const LAST: Offset = offset!(rx_last_descriptor::OFFSET);
 const NEXT: Offset = offset!(rx_next_descriptor::OFFSET);
 
 impl<R: Reached, A: Answers> Answers for MacReceiveWalker<R, A> {
-    fn kept(&self, write: &Write) -> u32 {
-        match self.is(write.region, write.offset, CONTROL) {
-            // The doorbell is taken at once.
-            true => write.word & !rx_control::APPEND_DESCRIPTOR_RELOAD_MASK,
-            false => self.rest.kept(write),
-        }
-    }
-
-    fn written(&self, write: &Write) {
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         if self.is(write.region, write.offset, BASE) {
             self.base.set(write.word);
         }
@@ -253,7 +245,8 @@ impl<R: Reached, A: Answers> Answers for MacReceiveWalker<R, A> {
                 self.next.set(self.base.get());
             }
             self.enabled.set(enabled);
-            // The memory keeps no doorbell: it is told by the value.
+            // The doorbell is taken at once: the word keeps none.
+            block.put(write.offset, rx_control::APPEND_DESCRIPTOR_RELOAD_MASK, 0);
             let rung = write.value & rx_control::APPEND_DESCRIPTOR_RELOAD_MASK != 0;
             if rung
                 && self.next.get() == 0
@@ -262,18 +255,23 @@ impl<R: Reached, A: Answers> Answers for MacReceiveWalker<R, A> {
                 self.next.set(link);
             }
         }
-        self.rest.written(write);
+        self.rest.written(block, write);
     }
 
-    fn answer(&self, read: &Read) -> u32 {
-        let word = self.rest.answer(read);
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        self.rest.read(block, read);
         if self.is(read.region, read.offset, LAST) {
             self.looks.set(self.looks.get().wrapping_add(1));
-            return self.last.get() & rx_last_descriptor::ADDRESS_LOW_MASK;
+            block.set(
+                read.offset,
+                self.last.get() & rx_last_descriptor::ADDRESS_LOW_MASK,
+            );
         }
-        match self.is(read.region, read.offset, NEXT) {
-            true => self.next.get() & rx_next_descriptor::ADDRESS_LOW_MASK,
-            false => word,
+        if self.is(read.region, read.offset, NEXT) {
+            block.set(
+                read.offset,
+                self.next.get() & rx_next_descriptor::ADDRESS_LOW_MASK,
+            );
         }
     }
 }

@@ -14,7 +14,7 @@ use oer_portable_bus_contracts_command_port::Dummy;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{
-    Answers, Direction, Entry, JournalLog, Read, Region, RunDuration, Write, offset,
+    Answers, BlockWords, Direction, Entry, JournalLog, Read, Region, RunDuration, Write, offset,
 };
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
@@ -171,8 +171,8 @@ struct Timed {
     caches: Caches,
     /// The sync engine's commands.
     synced: RefCell<Vec<cache::Started>>,
-    /// The pads' words as written, and the points at which the port hears the die.
-    pads: RefCell<Vec<u32>>,
+    /// How the pads stand, and the points at which the port hears the die.
+    pads: core::cell::Cell<Pads>,
     heard: Vec<u32>,
     /// The strobe's delay was changed since the port's last transaction: its next reads wrong
     /// (HW_S31_PSRAM_READ_BEHIND_A_CHANGE_20261227).
@@ -182,19 +182,18 @@ struct Timed {
     writes: RefCell<Vec<(Region, oer_portable_values_address_space::Offset, u64)>>,
 }
 
-impl Timed {
+/// What the pads' words say of the port's timing.
+#[derive(Clone, Copy)]
+struct Pads {
     /// The strobe's delay, in steps.
-    fn strobe(&self) -> u32 {
-        let mut words = self.pads.borrow().clone();
-        let pads = IomuxMspiPsramPins::host(&mut words).unwrap();
-        pads.read_psram_dqs_0_pin0()
-            .reg_psram_dqs_0_delay_90()
-            .get()
-    }
-
+    strobe: u32,
     /// The point of the walk that the pads stand at; none where the delays name none.
-    fn point(&self) -> Option<u32> {
-        let mut words = self.pads.borrow().clone();
+    point: Option<u32>,
+}
+
+impl Pads {
+    /// As the block's `words` say.
+    fn of(mut words: Vec<u32>) -> Self {
         let pads = IomuxMspiPsramPins::host(&mut words).unwrap();
         let strobe = pads.read_psram_dqs_0_pin0();
         let data = [
@@ -214,40 +213,46 @@ impl Timed {
         let alike = strobe.reg_psram_dqs_0_phase() == RegPsramDqs0Phase::Deg67
             && strobe.reg_psram_dqs_0_delay_270().get() == delay
             && data.iter().all(|one| *one == data[0]);
-        (alike && (delay == 0 || data[0] == 0)).then(|| 15 + data[0] - delay)
+        Self {
+            strobe: delay,
+            point: (alike && (delay == 0 || data[0] == 0)).then(|| 15 + data[0] - delay),
+        }
     }
 }
 
 impl Answers for Timed {
-    fn written(&self, write: &Write) {
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         if write.region == regions::iomux_mspi_pin::REGION {
-            let before = self.strobe();
-            self.pads.borrow_mut()[write.offset.get() as usize / 4] = write.word;
-            if self.strobe() != before {
+            let before = self.pads.replace(Pads::of(block.image()));
+            if self.pads.get().strobe != before.strobe {
                 self.changed.set(true);
             }
         }
         let heard = self
-            .point()
+            .pads
+            .get()
+            .point
             .is_some_and(|point| self.heard.contains(&point));
         self.model.read_wrong(!heard || self.changed.get());
         let started = self.model.transactions().len();
-        self.model.written(write);
+        self.model.written(block, write);
         if self.model.transactions().len() != started {
             self.changed.set(false);
         }
-        self.analog.written(write);
-        self.synced.borrow_mut().extend(self.caches.written(write));
+        self.analog.written(block, write);
+        self.synced
+            .borrow_mut()
+            .extend(self.caches.written(block, write));
         self.writes
             .borrow_mut()
             .push((write.region, write.offset, write.now.as_micros()));
     }
-    fn answer(&self, read: &Read) -> u32 {
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         if self.forgets_pages.get()
             && read.region == regions::memspi2::REGION
             && read.offset == CONTENT
         {
-            return 0;
+            return block.set(read.offset, 0);
         }
         if read.region == regions::hp_sys_clkrst::REGION && read.offset == CALIBRATIONS {
             use ana_pll_ctrl0::{REG_MSPI_CAL_END_START, REG_MSPI_CAL_END_WIDTH};
@@ -270,12 +275,14 @@ impl Answers for Timed {
             } else {
                 U32::ZERO
             };
-            return ended.place::<REG_MSPI_CAL_END_START>(read.written());
+            return block.set(
+                read.offset,
+                ended.place::<REG_MSPI_CAL_END_START>(read.word),
+            );
         }
-        self.analog
-            .answer(read)
-            .or_else(|| self.caches.answer(read))
-            .unwrap_or_else(|| Answers::answer(&self.model, read))
+        self.analog.read(block, read);
+        self.caches.read(block, read);
+        self.model.read(block, read);
     }
 }
 
@@ -317,7 +324,9 @@ fn journal_heard(
             },
         ),
         synced: RefCell::new(Vec::new()),
-        pads: RefCell::new(std::vec![PADS_BEFORE; regions::iomux_mspi_pin::REGION.bytes() / 4]),
+        pads: core::cell::Cell::new(Pads::of(
+            std::vec![PADS_BEFORE; regions::iomux_mspi_pin::REGION.bytes() / 4],
+        )),
         heard,
         changed: core::cell::Cell::new(false),
         forgets_pages: core::cell::Cell::new(false),
@@ -1209,17 +1218,18 @@ struct EveryStepRefusedOnce {
 }
 
 impl Answers for EveryStepRefusedOnce {
-    fn written(&self, _: &Write) {}
+    fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
 
-    fn answer(&self, read: &Read) -> u32 {
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         if read.offset != offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET) {
-            return read.written();
+            return;
         }
         let reads = self.reads.get();
         self.reads.set(reads + 1);
         const USR: u32 = 1 << 18;
         // Bit 17 is another command's, which a start waits out.
-        [USR, 0, 1 << 17, 0, USR].get(reads).copied().unwrap_or(0)
+        let word = [USR, 0, 1 << 17, 0, USR].get(reads).copied().unwrap_or(0);
+        block.set(read.offset, word);
     }
 }
 
@@ -1268,19 +1278,20 @@ struct BusyBeforeAndAfter {
 }
 
 impl Answers for BusyBeforeAndAfter {
-    fn written(&self, _: &Write) {}
+    fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
 
-    fn answer(&self, read: &Read) -> u32 {
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         if read.offset != offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET) {
-            return read.written();
+            return;
         }
         let reads = self.reads.get();
         self.reads.set(reads + 1);
         const USR: u32 = 1 << 18;
-        [USR, USR, USR, 0, 0, USR, USR, USR]
+        let word = [USR, USR, USR, 0, 0, USR, USR, USR]
             .get(reads)
             .copied()
-            .unwrap_or(0)
+            .unwrap_or(0);
+        block.set(read.offset, word);
     }
 }
 
@@ -1349,7 +1360,7 @@ fn a_start_reads_at_the_middle_of_the_window_it_found() {
         let run = run(&log, profile(16 * MIB));
         assert!(run.answered.is_ok(), "{:?}", run.answered);
         assert_eq!(run.taken.map(numbers), Some(taken));
-        assert_eq!(log.answers().point(), Some(taken.2));
+        assert_eq!(log.answers().pads.get().point, Some(taken.2));
         let commands: Vec<_> = log
             .answers()
             .model
@@ -1422,7 +1433,7 @@ fn a_window_under_the_least_width_refuses_the_start() {
         };
         assert_eq!(told.map(ends), found);
         assert!(run.mapped.is_none() && run.owner_returned);
-        assert_eq!(log.answers().point(), Some(15));
+        assert_eq!(log.answers().pads.get().point, Some(15));
         assert!(read_behind_the_last_change(&log));
     }
     // Nine points are enough where nine are asked for, and not where ten are.

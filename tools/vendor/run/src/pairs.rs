@@ -23,8 +23,8 @@ use oer_analysis_journal_run::{
 use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
 use oer_ip_espressif_wifi_mac_model::{activity::MacActivityModel, interrupts::MacInterruptBank};
 use oer_portable_machine_model::{
-    Access, Answers as DeviceAnswers, AsWritten, Direction, Entry, EntryIndex, JournalLog, Read,
-    Region, RunDuration, Write,
+    Access, Answers as DeviceAnswers, AsWritten, BlockWords, Direction, Entry, EntryIndex,
+    JournalLog, Read, Region, RunDuration, Write,
 };
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Address as Analog;
@@ -100,17 +100,17 @@ pub enum Activity {
 }
 
 impl DeviceAnswers for Activity {
-    fn written(&self, write: &Write) {
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         match self {
             Self::AsWritten => {}
-            Self::Busy(mac) => mac.written(write),
+            Self::Busy(mac) => mac.read(block, read),
         }
     }
 
-    fn answer(&self, read: &Read) -> u32 {
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         match self {
-            Self::AsWritten => read.written(),
-            Self::Busy(mac) => mac.answer(read),
+            Self::AsWritten => {}
+            Self::Busy(mac) => mac.written(block, write),
         }
     }
 }

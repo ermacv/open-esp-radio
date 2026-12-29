@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{Answers, Direction, JournalLog, Read, Write};
+use oer_portable_machine_model::{Answers, BlockWords, Direction, JournalLog, Read, Write};
 use oer_portable_time_model::VirtualCounter;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
@@ -44,7 +44,7 @@ impl Chip {
 }
 
 impl Answers for Chip {
-    fn written(&self, write: &Write) {
+    fn written(&self, _: &mut BlockWords<'_>, write: &Write) {
         let at = usize::try_from(write.offset.get()).expect("an offset fits");
         if write.region == regions::lp_periclkrst::REGION
             && at == rng_ctrl::OFFSET
@@ -65,9 +65,9 @@ impl Answers for Chip {
         }
     }
 
-    fn answer(&self, read: &Read) -> u32 {
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         if read.region != regions::trng::REGION {
-            return read.written();
+            return;
         }
         match usize::try_from(read.offset.get()).expect("an offset fits") {
             int_raw::OFFSET => {
@@ -77,10 +77,10 @@ impl Answers for Chip {
                         self.flag.set(true);
                     }
                 }
-                u32::from(self.flag.get())
+                block.set(read.offset, u32::from(self.flag.get()));
             }
-            crc_sync_data::OFFSET => WORD,
-            _ => read.written(),
+            crc_sync_data::OFFSET => block.set(read.offset, WORD),
+            _ => {}
         }
     }
 }

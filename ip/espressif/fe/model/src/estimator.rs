@@ -12,7 +12,7 @@ use oer_ip_espressif_fe_block::registers::{
     power_accumulator, signal_power_difference_i, signal_power_difference_q, signal_power_sum_i,
     signal_power_sum_q, word_08d0_opaque,
 };
-use oer_portable_machine_model::{Read, Write, offset};
+use oer_portable_machine_model::{BlockWords, Read, Write, offset};
 use oer_portable_values_bounded::bits::U32;
 
 use crate::pbus::Pbus;
@@ -291,9 +291,16 @@ impl Estimator {
         }
     }
 
-    /// The answer of `read` if it reads one of the estimator's answered
-    /// words, the DCO codes and the level read from `pbus`.
-    pub fn answer(&self, read: &Read, pbus: &Pbus) -> Option<u32> {
+    /// `read` comes: what the device holds then in a word of its own is put into `block`.
+    pub fn read(&self, block: &mut BlockWords<'_>, read: &Read, pbus: &Pbus) {
+        if let Some(word) = self.found(read, pbus) {
+            block.set(read.offset, word);
+        }
+    }
+
+    /// The word `read` finds if it is one of the estimator's, the DCO codes and the level taken from
+    /// `pbus`.
+    fn found(&self, read: &Read, pbus: &Pbus) -> Option<u32> {
         let bump = |cell: &Cell<u32>| cell.set(cell.get().saturating_add(1));
         let word = |value: i32| Some(value.cast_unsigned());
         let signal = |word: Answered, at: fn([i32; 4]) -> i32| {
@@ -323,7 +330,7 @@ impl Estimator {
                     } else {
                         U32::<READY_WIDTH>::ZERO
                     }
-                    .place::<READY_START>(read.written()),
+                    .place::<READY_START>(read.word),
                 )
             }
             at if at == offset!(word_08d0_opaque::OFFSET) => {
@@ -339,7 +346,7 @@ impl Estimator {
                     } else {
                         U32::<BITS_20_21_OPAQUE_WIDTH>::ZERO
                     }
-                    .place::<BITS_20_21_OPAQUE_START>(read.written()),
+                    .place::<BITS_20_21_OPAQUE_START>(read.word),
                 )
             }
             at if at == offset!(dc_i_accumulator::OFFSET) => {

@@ -17,13 +17,15 @@
 //! address and its bytes, by which two are the same, and a name for a
 //! difference's message alone.
 //!
-//! - A write stores its value in the memory, then tells the answers of it
-//!   ([`Answers::written`]) with the run's time, so a model keeps its
-//!   device's state as the writes make it.
-//! - A read is answered by [`Answers::answer`], which sees the read: its
-//!   word as written and the run's time, nothing else. A model keeps what
-//!   it needs of the past itself, told of the writes; what one device
-//!   needs of another the composition passes, named.
+//! - The memory of a block is what its device holds. A write stores its value
+//!   there, then the answers are told of it ([`Answers::written`]); before a
+//!   read they may change it ([`Answers::read`]), and the read finds what stands
+//!   there. Each is lent the words of the block the access reaches
+//!   ([`BlockWords`]) and of no other, with the run's time; what one device
+//!   needs of another the composition passes, named. So a model keeps no
+//!   copy of its words.
+//! - What an earlier stage left in a block a test says before its run
+//!   ([`JournalLog::lend`]): no entry, and no model is told of a write.
 //!
 //! - A fence the code asks of one of its blocks (`Block::order`) is an entry
 //!   among the accesses it orders ([`Entry::Fence`]), so that two runs of which
@@ -414,8 +416,7 @@ impl<M> Between<M> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unmarked {}
 
-/// The memory of one block: each word's value and how many times it was
-/// read.
+/// The memory of one block: the words its device holds.
 struct Memory {
     region: Region,
     words: Box<[Word]>,
@@ -432,6 +433,55 @@ pub struct JournalBlock {
     index: usize,
 }
 
+/// The words of one block, lent to its model with an access of the block: what the device holds,
+/// to read and to change. A word is named by the byte offset of any of its bytes; one outside the
+/// block reads zero and holds nothing.
+pub struct BlockWords<'a> {
+    memory: Option<&'a Memory>,
+}
+
+impl BlockWords<'_> {
+    /// The word at `offset`.
+    pub fn word(&self, offset: Offset) -> u32 {
+        self.memory
+            .and_then(|memory| word_at(memory, offset))
+            .map_or(0, |word| word.value.get())
+    }
+
+    /// The word at `offset` is `word` from now on.
+    pub fn set(&mut self, offset: Offset, word: u32) {
+        if let Some(held) = self.memory.and_then(|memory| word_at(memory, offset)) {
+            held.value.set(word);
+        }
+    }
+
+    /// The bits of `mask` of the word at `offset` are those of `bits` from now on.
+    pub fn put(&mut self, offset: Offset, mask: u32, bits: u32) {
+        self.set(offset, (self.word(offset) & !mask) | (bits & mask));
+    }
+
+    /// Every word is `word` from now on.
+    pub fn fill(&mut self, word: u32) {
+        for held in self.memory.into_iter().flat_map(|memory| &memory.words) {
+            held.value.set(word);
+        }
+    }
+
+    /// The words are `image`'s from now on, from the first.
+    pub fn replace(&mut self, image: &[u32]) {
+        let words = self.memory.into_iter().flat_map(|memory| &memory.words);
+        for (held, word) in words.zip(image) {
+            held.value.set(*word);
+        }
+    }
+
+    /// A copy of the words, over which a view of the block reads its fields.
+    pub fn image(&self) -> Vec<u32> {
+        let words = self.memory.into_iter().flat_map(|memory| &memory.words);
+        words.map(|word| word.value.get()).collect()
+    }
+}
+
 /// A write the journal tells its [`Answers`] of, after the memory holds it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Write {
@@ -443,17 +493,19 @@ pub struct Write {
     pub width: Width,
     /// The value written; a byte's is zero-extended.
     pub value: u32,
-    /// The whole word at the offset as it stands now: told to
-    /// [`Answers::kept`], the word with the write applied.
+    /// The whole word at the offset with the write applied, as the memory holds it when the model
+    /// is told.
     pub word: u32,
+    /// The whole word at the offset as the write found it: what a word that takes no write holds on,
+    /// and what an edge is seen against.
+    pub before: u32,
     /// The run's time when it was made.
     pub now: RunInstant,
 }
 
-/// A read the journal asks its [`Answers`] for: its word as written and
-/// the run's time, nothing else. What a model needs of the past it keeps
-/// itself, told of the writes; what one device needs of another the
-/// composition passes, named.
+/// A read of a block, as its model sees it before it is made: what the word reads is what
+/// stands in the block's [`BlockWords`] behind the model.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Read {
     /// The region of the memory read.
     pub region: Region,
@@ -461,57 +513,52 @@ pub struct Read {
     pub offset: Offset,
     /// Word or byte.
     pub width: Width,
+    /// The whole word at the offset as the memory holds it when the model is asked.
+    pub word: u32,
     /// The run's time when it is made.
     pub now: RunInstant,
-    written: u32,
 }
 
-impl Read {
-    /// The value this read finds in memory: what was last written there,
-    /// or the memory's fill. A byte's is its byte, zero-extended.
-    pub fn written(&self) -> u32 {
-        self.written
-    }
-}
-
-/// How a journal answers its reads: the device models of a test.
+/// The device models of a test: what changes the words of a block beside the code's own writes.
 ///
 /// Both methods take `&self`: every block placed over the journal reaches
-/// it, and through it the answers, by `&`, so a model is never lent
-/// `&mut`. A model keeps what its device holds now in cells of `Copy`
-/// values; what happened is the journal's record, not the model's.
+/// it, and through it the models, by `&`, so a model is never lent
+/// `&mut`. What its device holds in a word stands in `block`; what it holds beside its words (a run
+/// that is under way, a count of reads left) a model keeps in cells of `Copy`
+/// values. What happened is the journal's record, not the model's.
 pub trait Answers {
-    /// What the word holds after `write`, whose `word` is the word with the
-    /// write applied: by default that word. A device whose written bits
-    /// hold nothing (a write-trigger word) keeps what it reads instead.
-    fn kept(&self, write: &Write) -> u32 {
-        write.word
+    /// `read` comes: the device's words as it finds them are put into `block` first.
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read);
+    /// Told of `write` as it is made, after `block` holds it. A device whose written bits
+    /// hold nothing (a write-trigger word) puts there what it reads instead.
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write);
+    /// The blocks that `write`, made and told, puts through their reset: a line that lies in the words of
+    /// another block. None unless a model says so.
+    fn resets(&self, _write: &Write) -> &'static [Region] {
+        &[]
     }
-    /// Told of `write` as it is made, after the memory holds it.
-    fn written(&self, write: &Write);
-    /// The value `read` is answered.
-    fn answer(&self, read: &Read) -> u32;
+    /// The block at `region` goes through its reset ([`Self::resets`]): `block`, its words, is put at the
+    /// values that the reset leaves.
+    fn reset(&self, _region: Region, _block: &mut BlockWords<'_>) {}
 }
 
-/// A function of the read is answers that keep no state.
+/// A function of the read is a model that keeps no state: the word read is what it gives.
 impl<F: Fn(&Read) -> u32> Answers for F {
-    fn written(&self, _: &Write) {}
-
-    fn answer(&self, read: &Read) -> u32 {
-        self(read)
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        block.set(read.offset, self(read));
     }
+
+    fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
 }
 
-/// The answers of a memory: every read finds what was written.
+/// No device: every read finds what was written.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AsWritten;
 
 impl Answers for AsWritten {
-    fn written(&self, _: &Write) {}
+    fn read(&self, _: &mut BlockWords<'_>, _: &Read) {}
 
-    fn answer(&self, read: &Read) -> u32 {
-        read.written()
-    }
+    fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
 }
 
 /// The journal: the memories, the answers and the record of accesses, the
@@ -578,6 +625,20 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         }
         self.memories.set(memories);
         is_free.then_some(JournalBlock { index })
+    }
+
+    /// What an earlier stage left in the block of `instance`, said by `leave` over its words, or what stands there, read
+    /// by a test: no entry of the record, and
+    /// no access that a model is told of. The memory is made, at the journal's fill, where none stands yet.
+    pub fn lend<I: Instance, R>(
+        &self,
+        _instance: I,
+        leave: impl FnOnce(&mut BlockWords<'_>) -> R,
+    ) -> R {
+        let held = self.memory_of(self.memory::<I>());
+        leave(&mut BlockWords {
+            memory: held.as_deref(),
+        })
     }
 
     /// The memories, as they are now.
@@ -804,19 +865,25 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         self.memory_of(block).map_or(UNHELD, |memory| memory.region)
     }
 
-    /// The models' answer to a read of `width` at `offset` of `memory`,
+    /// What a read of `width` at `offset` of `memory` finds, the models asked first,
     /// at the run's time.
     fn answer(&self, memory: JournalBlock, offset: Offset, width: Width) -> u32 {
+        let held = self.memory_of(memory);
+        let mut block = BlockWords {
+            memory: held.as_deref(),
+        };
         let read = Read {
             region: self.region(memory),
             offset,
             width,
+            word: block.word(offset),
             now: self.time.now(),
-            written: value_at(self.memory_of(memory).as_deref(), offset, width),
         };
+        self.answers.read(&mut block, &read);
+        let word = block.word(offset);
         match width {
-            Width::Word => self.answers.answer(&read),
-            Width::Byte => self.answers.answer(&read) & 0xff,
+            Width::Word => word,
+            Width::Byte => (word >> byte_shift(offset)) & 0xff,
         }
     }
 
@@ -855,6 +922,7 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             width,
             value,
             word: 0,
+            before: word.map_or(0, |word| word.value.get()),
             now: self.time.now(),
         };
         if let Some(word) = word {
@@ -862,10 +930,9 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
                 Width::Word => value,
                 Width::Byte => {
                     let shift = byte_shift(offset);
-                    (word.value.get() & !(0xff << shift)) | (value << shift)
+                    (told.before & !(0xff << shift)) | (value << shift)
                 }
             };
-            told.word = self.answers.kept(&told);
             word.value.set(told.word);
         }
         let mut accesses = self.accesses.take();
@@ -877,7 +944,24 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             value,
         });
         self.accesses.set(accesses);
-        self.answers.written(&told);
+        self.answers.written(
+            &mut BlockWords {
+                memory: held.as_deref(),
+            },
+            &told,
+        );
+        for &region in self.answers.resets(&told) {
+            let held = self
+                .standing()
+                .into_iter()
+                .find(|held| held.region == region);
+            self.answers.reset(
+                region,
+                &mut BlockWords {
+                    memory: held.as_deref(),
+                },
+            );
+        }
     }
 }
 
@@ -969,17 +1053,6 @@ fn word_at(memory: &Memory, offset: Offset) -> Option<&Word> {
 /// The shift of byte `offset` within its word.
 fn byte_shift(offset: Offset) -> u32 {
     (offset.get() % 4).wrapping_mul(8)
-}
-
-/// The value at `offset` of `memory`, of `width`.
-fn value_at(memory: Option<&Memory>, offset: Offset, width: Width) -> u32 {
-    let word = memory
-        .and_then(|memory| word_at(memory, offset))
-        .map_or(0, |word| word.value.get());
-    match width {
-        Width::Word => word,
-        Width::Byte => (word >> byte_shift(offset)) & 0xff,
-    }
 }
 
 /// Where two records part: the index of the first entry that differs, the

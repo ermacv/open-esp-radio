@@ -8,7 +8,7 @@ use oer_ip_espressif_sha_block::registers::{
 };
 use oer_portable_crypto_modes::conformance;
 use oer_portable_machine_mmio::{Block as Registers, hook::Hooked};
-use oer_portable_machine_model::{Answers, JournalLog, Read, Write};
+use oer_portable_machine_model::{Answers, BlockWords, JournalLog, Read, Write};
 use std::vec::Vec;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -148,7 +148,7 @@ fn element(at: usize, offset: usize, count: usize) -> Option<usize> {
 }
 
 impl Answers for Chip {
-    fn written(&self, write: &Write) {
+    fn written(&self, _: &mut BlockWords<'_>, write: &Write) {
         assert_eq!(self.gate.get(), Gate::On, "a store with no clock");
         let at = usize::try_from(write.offset.get()).unwrap();
         if let Some(index) = element(at, m::OFFSET, 16) {
@@ -188,7 +188,7 @@ impl Answers for Chip {
         }
     }
 
-    fn answer(&self, read: &Read) -> u32 {
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         assert_eq!(self.gate.get(), Gate::On, "a read with no clock");
         let at = usize::try_from(read.offset.get()).unwrap();
         if at == busy::OFFSET {
@@ -196,16 +196,16 @@ impl Answers for Chip {
             if self.answer != Answer::Stuck {
                 self.busy_left.set(self.busy_left.get().saturating_sub(1));
             }
-            return u32::from(busy);
+            return block.set(read.offset, u32::from(busy));
         }
         if let Some(index) = element(at, h::OFFSET, 8) {
             assert!(!self.is_busy(), "the state of a calculation that runs");
             self.step(Step::Read(1));
-            return self.state.get()[index];
+            return block.set(read.offset, self.state.get()[index]);
         }
         match at {
             // The reset's values: the hash is SHA-1, nothing is enabled or held.
-            mode::OFFSET | int_ena::OFFSET | free::OFFSET => 0,
+            mode::OFFSET | int_ena::OFFSET | free::OFFSET => block.set(read.offset, 0),
             other => panic!("a read at {other:#x}"),
         }
     }

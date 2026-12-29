@@ -46,7 +46,7 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     tx_block_ack_transmitter_address_high_q2, tx_block_ack_transmitter_address_high_q3,
     tx_block_ack_transmitter_address_high_q4,
 };
-use oer_portable_machine_model::{Answers, Read, Region, Write, offset};
+use oer_portable_machine_model::{Answers, BlockWords, Read, Region, Write, offset};
 use oer_portable_memory_dma::DmaWindow;
 use oer_portable_values_bounded::bits::U32;
 
@@ -305,44 +305,42 @@ impl<A> MacTransmitQueues<A> {
         held.is.set(is);
     }
 
-    /// The answer of `read`, a read of `WIFI_MAC`, if a queue owns its word.
-    fn answer(&self, read: &Read) -> Option<u32> {
+    /// The word that `read`, a read of `WIFI_MAC`, finds if a queue owns it.
+    fn found(&self, read: &Read) -> Option<u32> {
         let word = read.offset.get() / 4;
         if word == offset!(complete_state::OFFSET).get() / 4 {
-            return Some(self.place(read.written(), COMPLETE_STATE_MASKS, |queue| {
+            return Some(self.place(read.word, COMPLETE_STATE_MASKS, |queue| {
                 queue.completion.get()
             }));
         }
         if word == offset!(complete_clear::OFFSET).get() / 4 {
             // SOURCE: HW_WIFIMAC_TX_COMPLETE_CLEAR_READS_ZERO_20261221.
-            return Some(self.place(read.written(), COMPLETE_CLEAR_MASKS, |_| false));
+            return Some(self.place(read.word, COMPLETE_CLEAR_MASKS, |_| false));
         }
         if word == offset!(queue_state::OFFSET).get() / 4 {
-            let timeouts = self.place(read.written(), TIMEOUT_STATE_MASKS, |queue| {
-                queue.timeout.get()
-            });
+            let timeouts = self.place(read.word, TIMEOUT_STATE_MASKS, |queue| queue.timeout.get());
             return Some(self.place(timeouts, COLLISION_STATE_MASKS, |queue| {
                 queue.collision.get()
             }));
         }
         if let Some(queue) = result_queue(read.offset.get()) {
             let fields = primary::STATUS_MASK | primary::DETAIL_MASK;
-            return Some(read.written() & !fields | self.queue(queue).result.get());
+            return Some(read.word & !fields | self.queue(queue).result.get());
         }
         if let Some(answer) = self.captured(read) {
             return Some(answer);
         }
         let queue = control_queue(read.offset.get())?;
         let held = self.queue(queue);
-        let (enable, _) = control_fields(queue, read.written())?;
+        let (enable, _) = control_fields(queue, read.word)?;
         // The MAC clears both as the chain ends
         // (`HW_WIFIMAC_TX_COMPLETION_RELEASES_20261227`).
         let enable = enable && !matches!(held.is.get(), QueueIs::Ended | QueueIs::Idle);
         let valid = held.is.get() == QueueIs::Published;
-        with_control(queue, read.written(), enable, valid)
+        with_control(queue, read.word, enable, valid)
     }
 
-    /// The answer of `read` if it is of a queue's captured BlockAck.
+    /// The word that `read` finds if it is of a queue's captured BlockAck.
     fn captured(&self, read: &Read) -> Option<u32> {
         let (queue, word) = QUEUES
             .into_iter()
@@ -362,15 +360,15 @@ impl<A> MacTransmitQueues<A> {
         });
         Some(match word {
             CapturedWord::Sequence { mask, start: place } => {
-                read.written() & !mask | u32::from(start) << place & mask
+                read.word & !mask | u32::from(start) << place & mask
             }
             CapturedWord::BitmapLow => u32::try_from(bitmap & u64::from(u32::MAX)).ok()?,
             CapturedWord::BitmapHigh => u32::try_from(bitmap >> 32).ok()?,
             CapturedWord::Received { mask } => {
                 if captured.is_some() {
-                    read.written() | mask
+                    read.word | mask
                 } else {
-                    read.written() & !mask
+                    read.word & !mask
                 }
             }
         })
@@ -398,27 +396,22 @@ impl<A> MacTransmitQueues<A> {
 }
 
 impl<A: Answers> Answers for MacTransmitQueues<A> {
-    fn kept(&self, write: &Write) -> u32 {
-        // A word of the queues is kept as it is written; the model under it has words of the same
-        // block.
-        self.rest.kept(write)
-    }
-
-    fn written(&self, write: &Write) {
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         if write.region == self.region {
             Self::written(self, write);
         }
         // The model under it has words of the same block.
-        self.rest.written(write);
+        self.rest.written(block, write);
     }
 
-    fn answer(&self, read: &Read) -> u32 {
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         if read.region == self.region
-            && let Some(answer) = Self::answer(self, read)
+            && let Some(word) = self.found(read)
         {
-            return answer;
+            block.set(read.offset, word);
+            return;
         }
-        self.rest.answer(read)
+        self.rest.read(block, read);
     }
 }
 

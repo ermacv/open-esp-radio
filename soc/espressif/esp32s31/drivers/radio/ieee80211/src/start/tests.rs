@@ -5,7 +5,7 @@ use oer_ip_espressif_wifi_mac_block::MacAddress;
 use oer_ip_espressif_wifi_mac_model::words;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
-use oer_portable_machine_model::{Answers, JournalLog, Read, Unmarked, Write};
+use oer_portable_machine_model::{Answers, BlockWords, JournalLog, Read, Unmarked, Write};
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_model::SkipClock;
 use oer_portable_time_values::Instant;
@@ -24,18 +24,19 @@ struct Edge {
 }
 
 impl Answers for Edge {
-    fn written(&self, _: &Write) {}
+    fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
 
-    fn answer(&self, read: &Read) -> u32 {
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         if read.region != regions::wifi_mac::REGION || read.offset != words::COLD_HANDSHAKE {
-            return read.written();
+            return;
         }
         // The request's own read before its write is the first.
         self.looks.set(self.looks.get() + 1);
-        match self.at {
+        let word = match self.at {
             Some(at) if self.looks.get() > at => u32::MAX,
             _ => 0,
-        }
+        };
+        block.set(read.offset, word);
     }
 }
 

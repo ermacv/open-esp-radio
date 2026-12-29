@@ -3,8 +3,8 @@
 //! names no device behind it.
 //!
 //! - A write of the command word that sets its user command starts a
-//!   transaction. The model takes it from the port's words as written,
-//!   read by the PAC's accessors over a copy of the block: the command
+//!   transaction. The model takes it from the block's words,
+//!   read by the PAC's accessors: the command
 //!   phase's value, the address, the data words and the dummy
 //!   cycles ([`Started`]). The composition hands it to the device behind
 //!   the port and gives the port what the device answered
@@ -17,21 +17,15 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-extern crate alloc;
-
-use alloc::{boxed::Box, vec::Vec};
 use core::cell::Cell;
 use oer_portable_bus_contracts_command_port::Dummy;
 
-use oer_portable_machine_model::{Read, Region, Write, offset};
+use oer_portable_machine_model::{BlockWords, Read, Region, Write, offset};
 use oer_portable_values_bounded::{Index, bits::U32};
-use oer_soc_espressif_esp32s31_pac::{instances, spi1_mem_s::Memspi3Psram};
+use oer_soc_espressif_esp32s31_pac::spi1_mem_s::Memspi3Psram;
 
 #[cfg(test)]
 mod tests;
-
-/// The words of the block a copy holds: its window.
-const WORDS: usize = instances::memspi3::SIZE / 4;
 
 /// The data words of the port's buffer.
 pub const DATA_WORDS: usize = 16;
@@ -78,7 +72,6 @@ fn last<const WIDTH: u32, const N: usize>(field: U32<WIDTH>) -> Option<Index<N>>
 pub struct CommandPort {
     region: Region,
     completion: Completion,
-    words: Box<[Cell<u32>]>,
     state: Cell<State>,
     /// The data words the device answered; none when it answered nothing.
     input: Cell<Option<[u32; DATA_WORDS]>>,
@@ -91,31 +84,23 @@ impl CommandPort {
         Self {
             region,
             completion,
-            words: (0..WORDS).map(|_| Cell::new(0)).collect(),
             state: Cell::new(State::Idle { word: None }),
             input: Cell::new(None),
         }
     }
 
-    /// Told of `write`: a write of the block keeps its word; one of the
+    /// Told of `write`, which stands in `block`: one of the
     /// command word that sets the user command starts a transaction, which
     /// it returns.
-    pub fn written(&self, write: &Write) -> Option<Started> {
+    pub fn written(&self, block: &BlockWords<'_>, write: &Write) -> Option<Started> {
         if write.region != self.region {
             return None;
-        }
-        let index = write.offset.get() / 4;
-        if let Some(word) = usize::try_from(index)
-            .ok()
-            .and_then(|index| self.words.get(index))
-        {
-            word.set(write.word);
         }
         if write.offset != offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET) {
             return None;
         }
-        let mut copy: Vec<u32> = self.words.iter().map(Cell::get).collect();
-        let view = Memspi3Psram::host(&mut copy).ok()?;
+        let mut image = block.image();
+        let view = Memspi3Psram::host(&mut image).ok()?;
         if !view.cmd_usr_busy() {
             return None;
         }
@@ -145,23 +130,24 @@ impl CommandPort {
         self.input.set(input);
     }
 
-    /// The answer of `read` when it reads the block's command word or
-    /// one of its data words.
-    pub fn answer(&self, read: &Read) -> Option<u32> {
+    /// `read` comes: the command word, or one of the data words that the device answered,
+    /// is put into `block`.
+    pub fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         if read.region != self.region {
-            return None;
+            return;
         }
         if read.offset == offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET) {
-            return Some(self.command_word(read.written()));
+            block.set(read.offset, self.command_word(read.word));
+            return;
         }
         let first = offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::w::OFFSET);
-        let index = usize::try_from(read.offset.get().checked_sub(first.get())? / 4).ok()?;
-        let index = Index::<DATA_WORDS>::new(index).ok()?;
-        Some(
-            self.input
-                .get()
-                .map_or_else(|| read.written(), |input| index.read(&input)),
-        )
+        let data = read.offset.get().checked_sub(first.get());
+        let data = data.and_then(|bytes| usize::try_from(bytes / 4).ok());
+        if let Some(index) = data.and_then(|index| Index::<DATA_WORDS>::new(index).ok())
+            && let Some(input) = self.input.get()
+        {
+            block.set(read.offset, index.read(&input));
+        }
     }
 
     fn command_word(&self, written: u32) -> u32 {

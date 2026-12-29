@@ -88,7 +88,7 @@ fn stored(first: u32, second: u32) -> u32 {
         match reads.get() {
             1 => first,
             2 => second,
-            _ => read.written(),
+            _ => read.word,
         }
     };
     let mut log = JournalLog::new(answers);

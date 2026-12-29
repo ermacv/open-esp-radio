@@ -16,7 +16,7 @@ use core::cell::Cell;
 use oer_portable_bus_contracts_command_port::Dummy;
 
 use oer_ip_ap_memory_octal_psram_model::{Command, Die, REGISTERS};
-use oer_portable_machine_model::{Answers, Read, Write};
+use oer_portable_machine_model::{Answers, BlockWords, Read, Write};
 use oer_soc_espressif_esp32s31_ip_memspi3_model::{CommandPort, Completion};
 
 use crate::regions::memspi3::REGION as MEMSPI3;
@@ -71,10 +71,10 @@ impl Psram {
         transactions
     }
 
-    /// Told of `write`: the port keeps its word, and a transaction it
+    /// Told of `write`, which stands in `block`: a transaction that it
     /// starts runs on the die.
-    pub fn written(&self, write: &Write) {
-        let Some(started) = self.port.written(write) else {
+    pub fn written(&self, block: &BlockWords<'_>, write: &Write) {
+        let Some(started) = self.port.written(block, write) else {
             return;
         };
         let command = Command::of(started.opcode);
@@ -98,20 +98,19 @@ impl Psram {
         self.port.load(answer);
     }
 
-    /// The answer of `read` when it reads the port's command word or one
-    /// of its data words.
-    pub fn answer(&self, read: &Read) -> Option<u32> {
-        self.port.answer(read)
+    /// `read` comes: the port's command word and its data words are put into `block`.
+    pub fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        self.port.read(block, read);
     }
 }
 
 /// The port alone: the words it does not own read as written.
 impl Answers for Psram {
-    fn written(&self, write: &Write) {
-        Self::written(self, write);
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        Self::read(self, block, read);
     }
 
-    fn answer(&self, read: &Read) -> u32 {
-        Self::answer(self, read).unwrap_or_else(|| read.written())
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        Self::written(self, block, write);
     }
 }

@@ -1,6 +1,5 @@
 //! The CPU clock's four blocks as device models for the journal of
-//! register accesses. The models keep a copy of each block's words as the
-//! writes leave them, answer the reads of the words with a handshake, and
+//! register accesses. The models put their handshakes into the words, and
 //! note what the hardware saw, in order: each update started with the root
 //! and the dividers staged at its start, the CPU PLL's pair, its ties, its
 //! gate, its active-state power, and its calibration's start and stop.
@@ -18,7 +17,7 @@
 use core::cell::{Cell, RefCell};
 use std::{vec, vec::Vec};
 
-use oer_portable_machine_model::{Answers, Read, Region, RunInstant, Write};
+use oer_portable_machine_model::{Answers, BlockWords, Read, Region, RunInstant, Write};
 use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
@@ -119,17 +118,12 @@ pub struct ClockTree {
     running: Cell<u32>,
     /// When the calibration's end was first read.
     ended_at: Cell<Option<RunInstant>>,
-    hp: RefCell<Vec<u32>>,
-    aon: RefCell<Vec<u32>>,
-    alive: RefCell<Vec<u32>>,
-    pmu: RefCell<Vec<u32>>,
     seen: RefCell<Vec<Seen>>,
 }
 
 impl ClockTree {
-    /// The blocks with every word `fill`.
-    pub fn new(fill: u32, update: Update, calibration: Calibration, selector: Selector) -> Self {
-        let words = |region: Region| vec![fill; region.bytes() / 4];
+    /// The blocks with no handshake under way but the earlier stage's update.
+    pub fn new(update: Update, calibration: Calibration, selector: Selector) -> Self {
         Self {
             update,
             calibration,
@@ -139,10 +133,6 @@ impl ClockTree {
                 Update::Completes | Update::NeverEnds => 0,
             }),
             ended_at: Cell::new(None),
-            hp: RefCell::new(words(HP_SYS_CLKRST)),
-            aon: RefCell::new(words(LP_AON_CLKRST)),
-            alive: RefCell::new(words(HP_ALIVE_SYS)),
-            pmu: RefCell::new(words(PMU)),
             seen: RefCell::new(Vec::new()),
         }
     }
@@ -156,8 +146,8 @@ impl ClockTree {
         self.seen.borrow_mut().push(seen);
     }
 
-    fn staged(&self) -> (CpuRoot, BusDividers) {
-        let mut words = self.hp.borrow().clone();
+    /// The root and the dividers in the `words` of `HP_SYS_CLKRST`.
+    fn staged(mut words: Vec<u32>) -> (CpuRoot, BusDividers) {
         let clocks = BootClocks::new(
             HpSysClkrstBootClock::host(&mut words).expect("the copy holds the block"),
         );
@@ -169,22 +159,22 @@ impl ClockTree {
         )
     }
 
-    fn pair(&self) -> CpllDividers {
-        let mut words = self.aon.borrow().clone();
+    /// The pair in the `words` of `LP_AON_CLKRST`.
+    fn pair(mut words: Vec<u32>) -> CpllDividers {
         CpllDivider::new(LpAonClkrstCpll::host(&mut words).expect("the copy holds the block"))
             .dividers()
     }
 
-    fn cpll_gate(&self) -> bool {
-        let mut words = self.alive.borrow().clone();
+    /// Whether the gate is open in the `words` of `HP_ALIVE_SYS`.
+    fn cpll_gate(mut words: Vec<u32>) -> bool {
         HpAliveSysPllClock::host(&mut words)
             .expect("the copy holds the block")
             .read_hp_clk_ctrl()
             .hp_cpll_300m_clk_en()
     }
 
-    fn cpll_active(&self) -> bool {
-        let mut words = self.pmu.borrow().clone();
+    /// Whether the PLL is powered in the `words` of `PMU`.
+    fn cpll_active(mut words: Vec<u32>) -> bool {
         let word = PmuActiveCkPower::host(&mut words)
             .expect("the copy holds the block")
             .read_hp_active_hp_ck_power();
@@ -200,20 +190,16 @@ impl ClockTree {
             .reg_cpu_pll_cal_stop()
     }
 
-    fn told(&self, write: &Write) {
-        let index = write.offset.get() as usize / 4;
-        let copy = match write.region {
-            region if region == HP_SYS_CLKRST => &self.hp,
-            region if region == LP_AON_CLKRST => &self.aon,
-            region if region == HP_ALIVE_SYS => &self.alive,
-            region if region == PMU => &self.pmu,
-            _ => return,
+    fn told(&self, block: &BlockWords<'_>, write: &Write) {
+        // Whether the write is what makes `holds` true of the block's words.
+        let rises = |holds: fn(Vec<u32>) -> bool| {
+            let mut before = block.image();
+            before[write.offset.get() as usize / 4] = write.before;
+            holds(block.image()) && !holds(before)
         };
-        let before = (self.cpll_gate(), self.cpll_active());
-        copy.borrow_mut()[index] = self.kept(write);
         if write.region == HP_SYS_CLKRST && write.offset == ROOT_CLK_CTRL0 {
             if update_bit(write.value) {
-                let (root, dividers) = self.staged();
+                let (root, dividers) = Self::staged(block.image());
                 self.note(Seen::Update(root, dividers));
             }
         } else if write.region == HP_SYS_CLKRST && write.offset == ANA_PLL_CTRL0 {
@@ -227,11 +213,11 @@ impl ClockTree {
                     });
                 self.note(Seen::CalibrationStopped(settled));
             } else {
-                self.note(Seen::CalibrationStarted(self.staged().0));
+                self.note(Seen::CalibrationStarted(Self::staged(block.image()).0));
             }
         } else if write.region == LP_AON_CLKRST {
-            self.note(Seen::Pair(self.pair()));
-        } else if write.region == HP_ALIVE_SYS && self.cpll_gate() && !before.0 {
+            self.note(Seen::Pair(Self::pair(block.image())));
+        } else if write.region == HP_ALIVE_SYS && rises(Self::cpll_gate) {
             self.note(Seen::CpllGate);
         } else if write.region == PMU && write.offset == IMM_HP_CK_POWER_1 {
             use imm_hp_ck_power_1::{
@@ -265,7 +251,7 @@ impl ClockTree {
                     self.note(Seen::OtherTie);
                 }
             }
-        } else if write.region == PMU && self.cpll_active() && !before.1 {
+        } else if write.region == PMU && rises(Self::cpll_active) {
             self.note(Seen::CpllActive);
         } else {
             // Every other write changes nothing the tests look at.
@@ -276,13 +262,16 @@ impl ClockTree {
         let running = self.running.get();
         if running > 0 {
             self.running.set(running - 1);
-            return with_update(read.written());
+            return with_update(read.word);
         }
-        read.written()
+        match self.update {
+            Update::RunsFor(_) => without_update(read.word),
+            Update::Completes | Update::NeverEnds => read.word,
+        }
     }
 
     fn calibration_word(&self, read: &Read) -> u32 {
-        let word = without_calibration_end(read.written());
+        let word = without_calibration_end(read.word);
         if self.calibration == Calibration::Ends && !Self::calibration_stopped(word) {
             if self.ended_at.get().is_none() {
                 self.ended_at.set(Some(read.now));
@@ -325,32 +314,29 @@ const fn without_calibration_end(word: u32) -> u32 {
 }
 
 impl Answers for ClockTree {
-    fn kept(&self, write: &Write) -> u32 {
-        if write.region == HP_SYS_CLKRST
-            && write.offset == ROOT_CLK_CTRL0
-            && self.update != Update::NeverEnds
-        {
-            return without_update(write.word);
-        }
-        write.word
-    }
-
-    fn written(&self, write: &Write) {
-        self.told(write);
-    }
-
-    fn answer(&self, read: &Read) -> u32 {
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         if read.region != HP_SYS_CLKRST {
-            return read.written();
+            return;
         }
-        match read.offset {
+        let word = match read.offset {
             offset if offset == ROOT_CLK_CTRL0 => self.update_word(read),
             offset if offset == ANA_PLL_CTRL0 => self.calibration_word(read),
             offset if offset == SOC_CLK_SEL && self.selector == Selector::StuckAtCrystal => {
                 U32::<{ soc_clk_sel::REG_SOC_CLK_SEL_WIDTH }>::ZERO
-                    .place::<{ soc_clk_sel::REG_SOC_CLK_SEL_START }>(read.written())
+                    .place::<{ soc_clk_sel::REG_SOC_CLK_SEL_START }>(read.word)
             }
-            _ => read.written(),
+            _ => return,
+        };
+        block.set(read.offset, word);
+    }
+
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        if write.region == HP_SYS_CLKRST
+            && write.offset == ROOT_CLK_CTRL0
+            && self.update != Update::NeverEnds
+        {
+            block.set(write.offset, without_update(write.word));
         }
+        self.told(block, write);
     }
 }

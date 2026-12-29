@@ -2,12 +2,13 @@
 //! block's two write protections: a store to a guarded word lands only
 //! while its write-protect word holds the key.
 
-use core::cell::Cell;
 use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{Answers, Direction, JournalLog, Read, Unmarked, Write, offset};
+use oer_portable_machine_model::{
+    Answers, BlockWords, Direction, JournalLog, Read, Unmarked, Write, offset,
+};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_pac::rtc_wdt::{
     LpWdt, LpWdtSwd, config0, config1, config2, feed, swd_config, swd_wprotect, wprotect,
@@ -27,80 +28,27 @@ const SWD_CONFIG: Offset = offset!(swd_config::OFFSET);
 /// SOURCE: ESP-IDF 4d80c1b2 `rwdt_ll.h:25-27`.
 const UNLOCK: u32 = 0x50D8_3AA1;
 
-/// One write protection: its key's word, the words it guards and what
-/// they hold.
-struct Lock<const N: usize> {
-    key: Offset,
-    guarded: [Offset; N],
-    unlocked: Cell<bool>,
-    held: [Cell<u32>; N],
-}
-
-impl<const N: usize> Lock<N> {
-    fn new(key: Offset, guarded: [Offset; N], fill: u32) -> Self {
-        Self {
-            key,
-            guarded,
-            unlocked: Cell::new(fill == UNLOCK),
-            held: core::array::from_fn(|_| Cell::new(fill)),
-        }
-    }
-
-    /// What the word holds after `write`, or `None` for a word it does not
-    /// know.
-    fn kept(&self, write: &Write) -> Option<u32> {
-        if write.offset == self.key {
-            self.unlocked.set(write.word == UNLOCK);
-            return Some(write.word);
-        }
-        let index = self
-            .guarded
-            .iter()
-            .position(|offset| *offset == write.offset)?;
-        if self.unlocked.get() {
-            self.held[index].set(write.word);
-            Some(write.word)
-        } else {
-            // The hardware drops a store to a locked word.
-            Some(self.held[index].get())
-        }
-    }
-}
-
-/// The block's two protections.
-struct Protection {
-    rtc: Lock<3>,
-    swd: Lock<1>,
-}
-
-impl Protection {
-    fn new(fill: u32) -> Self {
-        Self {
-            rtc: Lock::new(KEY, [CONFIG0, CONFIG1, CONFIG2], fill),
-            swd: Lock::new(SWD_KEY, [SWD_CONFIG], fill),
-        }
-    }
-}
+/// The block's two protections: each key's word with the words that it guards.
+struct Protection;
 
 impl Answers for Protection {
-    fn kept(&self, write: &Write) -> u32 {
-        self.rtc
-            .kept(write)
-            .or_else(|| self.swd.kept(write))
-            .unwrap_or(write.word)
-    }
+    fn read(&self, _: &mut BlockWords<'_>, _: &Read) {}
 
-    fn written(&self, _: &Write) {}
-
-    fn answer(&self, read: &Read) -> u32 {
-        read.written()
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        let locked = |key: Offset, guarded: &[Offset]| {
+            guarded.contains(&write.offset) && block.word(key) != UNLOCK
+        };
+        if locked(KEY, &[CONFIG0, CONFIG1, CONFIG2]) || locked(SWD_KEY, &[SWD_CONFIG]) {
+            // The hardware drops a store to a locked word.
+            block.set(write.offset, write.before);
+        }
     }
 }
 
 type Log = JournalLog<Protection, Unmarked>;
 
 fn journal(fill: u32) -> Log {
-    let log = JournalLog::new(Protection::new(fill));
+    let log = JournalLog::new(Protection);
     log.fill(fill);
     log
 }

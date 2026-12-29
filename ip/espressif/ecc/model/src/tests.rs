@@ -97,7 +97,8 @@ struct Reset<'a>(&'a Log);
 
 impl ResetLine<resets::Block> for Reset<'_> {
     fn assert(&self) {
-        self.0.answers().reset(now(self.0));
+        self.0
+            .lend(Unit, |block| self.0.answers().reset(block, now(self.0)));
     }
     fn release(&self) {}
 }
@@ -129,6 +130,13 @@ fn pass(log: &Log, micros: u64) {
 
 fn now(log: &Log) -> RunInstant {
     log.time().now()
+}
+
+/// The scalar as the hardware holds it.
+fn scalar(log: &Log) -> Number {
+    log.lend(Unit, |block| {
+        log.answers().number(block, Memory::K, now(log))
+    })
 }
 
 /// The answer in `Px` and `Py`.
@@ -250,13 +258,13 @@ fn the_reset_ends_a_product_with_no_status_and_leaves_the_scalar() {
         let reset = Reset(log);
         let running = accelerator.raise(calculation(WorkMode::PointMultiply), &reset);
         pass(log, 100);
-        log.answers().reset(now(log));
+        Reset(log).assert();
         pass(log, 10_000);
         assert!(!log.answers().raises(now(log)) && !log.answers().runs(now(log)));
-        assert_eq!(log.answers().number(Memory::K, now(log)), TWO);
+        assert_eq!(scalar(log), TWO);
         // The guard erases what the reset leaves, and the next one is as the first.
         drop(running);
-        assert_eq!(log.answers().number(Memory::K, now(log)), ZERO);
+        assert_eq!(scalar(log), ZERO);
         accelerator.load(Memory::K, &TWO);
         accelerator.load(Memory::Px, &G.0);
         accelerator.load(Memory::Py, &G.1);
@@ -264,7 +272,7 @@ fn the_reset_ends_a_product_with_no_status_and_leaves_the_scalar() {
         pass(log, 7_444);
         assert_eq!(answer(&accelerator), TWICE);
         accelerator.erase();
-        assert_eq!(log.answers().number(Memory::K, now(log)), ZERO);
+        assert_eq!(scalar(log), ZERO);
     });
 }
 

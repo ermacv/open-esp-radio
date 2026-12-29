@@ -25,7 +25,7 @@ use oer_ip_espressif_tsens_driver::{Powered, Settled, SwitchedOff, TemperatureSe
 use oer_ip_espressif_wifi_mac_block::receive::WalkerEdge;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{
-    Answers, AsWritten, JournalLog, Read, RunInstant, Unmarked, Write, first_difference,
+    Answers, AsWritten, BlockWords, JournalLog, Read, RunInstant, Unmarked, Write, first_difference,
 };
 use oer_portable_memory_hand_over::AtomicWaker;
 use oer_portable_memory_hand_over::exchange::{Asking, Exchange, LetGo};
@@ -143,19 +143,14 @@ impl Devices {
 }
 
 impl Answers for Devices {
-    fn kept(&self, write: &Write) -> u32 {
-        self.ready.kept(write)
-    }
-    fn written(&self, write: &Write) {
-        self.ready.written(write);
-    }
-    fn answer(&self, read: &Read) -> u32 {
-        if let Bus::Stuck = self.bus.get()
-            && let Some(busy) = self.busy.answer(read)
-        {
-            return busy;
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        self.ready.read(block, read);
+        if let Bus::Stuck = self.bus.get() {
+            self.busy.read(block, read);
         }
-        self.ready.answer(read)
+    }
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        self.ready.written(block, write);
     }
 }
 

@@ -14,7 +14,7 @@ use oer_ip_espressif_fe_model::{
 };
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{
-    Answers, AsWritten, JournalLog, Read, Write, compare_runs, host_idle::HostIdle,
+    Answers, BlockWords, JournalLog, Read, Write, compare_runs, host_idle::HostIdle,
 };
 
 /// The tests' instance of the block.
@@ -63,22 +63,20 @@ impl Devices {
 }
 
 impl Answers for Devices {
-    fn written(&self, write: &Write) {
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        self.pbus.read(block, read);
+        self.estimator.read(block, read, &self.pbus);
+        self.frequency.read(block, read);
+        self.sar.read(block, read, &self.pbus);
+        self.tx_dc.read(block, read);
+    }
+
+    fn written(&self, _: &mut BlockWords<'_>, write: &Write) {
         self.pbus.written(write);
         self.estimator.written(write);
         self.frequency.written(write);
         self.sar.written(write);
         self.tx_dc.written(write);
-    }
-
-    fn answer(&self, read: &Read) -> u32 {
-        self.pbus
-            .answer(read)
-            .or_else(|| self.estimator.answer(read, &self.pbus))
-            .or_else(|| self.frequency.answer(read))
-            .or_else(|| self.sar.answer(read, &self.pbus))
-            .or_else(|| self.tx_dc.answer(read))
-            .unwrap_or_else(|| AsWritten.answer(read))
     }
 }
 

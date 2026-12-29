@@ -72,15 +72,22 @@ the journal records, answers and compares.
 - **Labels.** `JournalLog::label` names the step that begins at the next
   entry; a label is for the message of a difference and takes no part in
   equality.
-- **Device models.** `Answers::written` is told of each write after the
-  memory holds it, and `Answers::answer` answers each read. Both take
-  `&self`: every block reaches the journal by `&`, so a model keeps what
-  its device holds now in cells of `Copy` values and no list of what
-  happened, which is the record's. A read gives a model its word as
-  written (`Read::written`) and the run's time, nothing else: what a
-  device needs of another, the composition that holds both passes it by
-  name, and a composition routes each region's accesses to that region's
+- **Device models.** The memory of a block is what its device holds, and its
+  model is lent those words (`BlockWords`): `Answers::read` before a read, to put there
+  what the read finds, and `Answers::written` behind a write, which stands there
+  already. It is lent the block of the access and no other. So a model keeps no
+  copy of its words, a reset puts its block at the reset values, and
+  `JournalLog::word` and `JournalLog::memories` give what the device holds, its
+  status bits as they were read last among them. Both methods take
+  `&self`: every block reaches the journal by `&`, so what a device holds beside
+  its words stands in cells of `Copy` values, with no list of what
+  happened, which is the record's. An access carries its word and the run's
+  time; what a device needs of another, the composition that holds both passes
+  it by name, and a composition routes each region's accesses to that region's
   one model.
+- **What stood there before.** A test says by `JournalLog::lend` what an earlier
+  stage left in a block. It is no entry of the record, and no model takes it for
+  a write.
 - **Comparison.** `compare_runs(make, first, second)` runs each side on a
   journal of its own over answers `make` builds fresh, and returns the
   first entry where the records part with the label in force there

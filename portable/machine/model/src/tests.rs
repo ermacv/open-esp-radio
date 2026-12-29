@@ -5,9 +5,9 @@ use oer_portable_machine_mmio::{Block, Fence, Registers, hook::Hooked, sharing::
 
 use super::*;
 
-struct Words;
+struct Pair;
 
-impl Registers for Words {
+impl Registers for Pair {
     type Sharing = Owned;
     const WORDS: &'static [usize] = &[0, 4];
     const BYTES: &'static [usize] = &[9];
@@ -43,7 +43,7 @@ const REGION: Region = Region::of::<Unit>();
 /// A block of the tests over the unit's memory of `log`.
 fn placed<A: Answers, M: Copy>(
     log: &JournalLog<A, M>,
-) -> Block<Hooked<'_, JournalLog<A, M>, Unit>, Words> {
+) -> Block<Hooked<'_, JournalLog<A, M>, Unit>, Pair> {
     Block::hooked(log)
 }
 
@@ -86,15 +86,16 @@ fn every_access_is_recorded_in_order_with_its_value() {
 }
 
 #[test]
-fn a_read_is_answered_by_the_tests_function_of_its_word_as_written() {
-    // Word 4 answers what was written there plus one; word 0 as written.
+fn a_read_finds_what_the_test_s_function_makes_of_its_word() {
+    // Word 4 counts its reads on what was written there; word 0 stands as written.
     let answers = |read: &Read| match read.offset.get() {
-        4 => read.written().wrapping_add(1),
-        _ => read.written(),
+        4 => read.word.wrapping_add(1),
+        _ => read.word,
     };
     let log = log(answers, 0);
     let mut block = placed(&log);
-    assert_eq!(block.read::<4>(), 1);
+    assert_eq!((block.read::<4>(), block.read::<4>()), (1, 2));
+    assert_eq!(log.word(REGION, at(4)), Some(2), "the memory holds it");
     block.write::<4>(41);
     block.write::<0>(7);
     assert_eq!((block.read::<4>(), block.read::<0>()), (42, 7));
@@ -123,7 +124,7 @@ fn an_instance_has_one_memory_and_no_other_s() {
     }
     let log = log(AsWritten, 3);
     let mut unit = placed(&log);
-    let mut beside = Block::<Hooked<'_, _, Beside>, Words>::hooked(&log);
+    let mut beside = Block::<Hooked<'_, _, Beside>, Pair>::hooked(&log);
     unit.write::<0>(1);
     beside.write::<0>(2);
     assert_eq!((placed(&log).read::<0>(), beside.read::<0>()), (1, 2));
@@ -145,7 +146,7 @@ fn an_instance_over_another_s_addresses_has_no_memory_and_compares_to_nothing() 
     }
     let run = |log: &mut JournalLog<AsWritten>| {
         placed(log).write::<0>(1);
-        Block::<Hooked<'_, _, Over>, Words>::hooked(log).write::<0>(1);
+        Block::<Hooked<'_, _, Over>, Pair>::hooked(log).write::<0>(1);
     };
     let difference = compare_runs(|| AsWritten, run, run).expect("no memory is no agreement");
     assert_eq!(difference.index, EntryIndex::new(1));
@@ -230,17 +231,16 @@ struct Counter {
 }
 
 impl Answers for Counter {
-    fn written(&self, write: &Write) {
-        if write.offset.get() / 4 == 0 {
-            self.writes.set(self.writes.get().saturating_add(1));
-            self.last_word.set(write.word);
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        if read.offset == at(4) {
+            block.set(at(4), self.writes.get());
         }
     }
 
-    fn answer(&self, read: &Read) -> u32 {
-        match read.offset.get() {
-            4 => self.writes.get(),
-            _ => read.written(),
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        if write.offset.get() / 4 == 0 {
+            self.writes.set(self.writes.get().saturating_add(1));
+            self.last_word.set(block.word(write.offset));
         }
     }
 }
@@ -249,18 +249,12 @@ impl Answers for Counter {
 struct TriggerAtFour;
 
 impl Answers for TriggerAtFour {
-    fn kept(&self, write: &Write) -> u32 {
+    fn read(&self, _: &mut BlockWords<'_>, _: &Read) {}
+
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         if write.offset.get() / 4 == 1 {
-            0
-        } else {
-            write.word
+            block.set(write.offset, 0);
         }
-    }
-
-    fn written(&self, _: &Write) {}
-
-    fn answer(&self, read: &Read) -> u32 {
-        read.written()
     }
 }
 
@@ -547,13 +541,12 @@ struct Clocked {
 }
 
 impl Answers for Clocked {
-    fn written(&self, write: &Write) {
-        self.writes.borrow_mut().push((write.offset, write.now));
+    fn read(&self, _: &mut BlockWords<'_>, read: &Read) {
+        self.reads.borrow_mut().push((read.offset, read.now));
     }
 
-    fn answer(&self, read: &Read) -> u32 {
-        self.reads.borrow_mut().push((read.offset, read.now));
-        0
+    fn written(&self, _: &mut BlockWords<'_>, write: &Write) {
+        self.writes.borrow_mut().push((write.offset, write.now));
     }
 }
 
@@ -669,12 +662,13 @@ fn a_sample_is_answered_by_the_models_and_not_recorded() {
     /// Answers each read with the run's time.
     struct Clocked;
     impl Answers for Clocked {
-        fn written(&self, _: &Write) {}
-        fn answer(&self, read: &Read) -> u32 {
-            u32::try_from(read.now.as_micros())
-                .unwrap()
-                .wrapping_add(read.written())
+        fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+            block.set(
+                read.offset,
+                u32::try_from(read.now.as_micros()).unwrap() + 0x10,
+            );
         }
+        fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
     }
     let log = log(Clocked, 0x10);
     log.time().advance(RunDuration::from_micros(3));
@@ -687,6 +681,78 @@ fn a_sample_is_answered_by_the_models_and_not_recorded() {
         0x13
     );
     assert_eq!(log.entries(), []);
+}
+
+/// A block that a line in the first word of another puts through its reset.
+struct Neighbours;
+
+/// The other block, which is reset.
+struct Other;
+impl Instance for Other {
+    const BASE: usize = 0x6000_2000;
+    const BYTES: usize = 8;
+}
+const RESET: [Region; 1] = [Region::of::<Other>()];
+
+impl Answers for Neighbours {
+    fn read(&self, _: &mut BlockWords<'_>, _: &Read) {}
+
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        // The third word takes no write.
+        if write.offset == at(8) {
+            block.set(at(8), write.before);
+        }
+    }
+
+    fn resets(&self, write: &Write) -> &'static [Region] {
+        match write.region == REGION && write.offset == at(0) && write.word == 1 {
+            true => &RESET,
+            false => &[],
+        }
+    }
+
+    fn reset(&self, region: Region, block: &mut BlockWords<'_>) {
+        assert_eq!(region, Region::of::<Other>());
+        block.fill(0);
+        block.set(at(4), 0x30);
+    }
+}
+
+#[test]
+fn a_line_of_one_block_puts_the_words_of_another_through_their_reset() {
+    let log = log(Neighbours, 0x55);
+    let mut unit = placed(&log);
+    log.lend(Other, |block| block.set(at(4), 7));
+    let other = || log.lend(Other, |block| block.image());
+    unit.write::<0>(2);
+    assert_eq!(other(), [0x55, 7]);
+    unit.write::<0>(1);
+    assert_eq!(other(), [0, 0x30]);
+    assert_eq!(log.word(REGION, at(4)), Some(0x55), "its own words stand");
+}
+
+#[test]
+fn a_model_sees_the_word_that_a_write_found() {
+    let log = log(Neighbours, 0x55);
+    log.write_at(log.memory::<Unit>(), at(8), Width::Word, 9);
+    assert_eq!(log.word(REGION, at(8)), Some(0x55));
+    assert_eq!(log.accesses().len(), 1);
+}
+
+#[test]
+fn what_stood_before_is_no_entry_and_no_model_is_told_of_it() {
+    let log = log(Counter::default(), 0x55);
+    log.lend(Unit, |block| {
+        block.set(at(0), 7);
+        block.put(at(8), 0xf0, 0xff);
+        // Outside the block nothing is held.
+        block.set(at(16), 1);
+        assert_eq!(block.word(at(16)), 0);
+    });
+    assert_eq!(log.entries(), []);
+    assert_eq!(log.answers().writes.get(), 0);
+    let read = placed(&log).read::<0>();
+    assert_eq!((read, log.word(REGION, at(8))), (7, Some(0xf5)));
 }
 
 #[test]

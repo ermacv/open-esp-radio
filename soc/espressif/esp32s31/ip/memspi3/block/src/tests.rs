@@ -10,7 +10,9 @@ use std::vec::Vec;
 use oer_ip_ap_memory_octal_psram_model::Command;
 use oer_portable_bus_contracts_command_port::Opcode;
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{Answers, AsWritten, Direction, JournalLog, Read, Write, offset};
+use oer_portable_machine_model::{
+    Answers, AsWritten, BlockWords, Direction, JournalLog, Read, Write, offset,
+};
 use oer_soc_espressif_esp32s31_ip_memspi3_model::Completion;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{DdrCommandEdge, MspiClockDivision},
@@ -231,15 +233,15 @@ struct BusyAtSecondRead {
 }
 
 impl Answers for BusyAtSecondRead {
-    fn written(&self, _: &Write) {}
+    fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
 
-    fn answer(&self, read: &Read) -> u32 {
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         if read.offset != offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET) {
-            return read.written();
+            return;
         }
         let reads = self.reads.get();
         self.reads.set(reads + 1);
-        if reads == 0 { 0 } else { self.busy }
+        block.set(read.offset, if reads == 0 { 0 } else { self.busy });
     }
 }
 

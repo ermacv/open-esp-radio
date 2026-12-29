@@ -14,11 +14,12 @@ use core::cell::Cell;
 use std::{boxed::Box, vec, vec::Vec};
 
 use oer_portable_machine_mmio::{
-    Block, Instance,
+    Block, Host, Instance,
     hook::{Hook, Hooked},
 };
 use oer_portable_machine_model::{
-    Access as Entry, Answers, Direction, JournalLog, Read, ReadTime, Region, Width, Write, offset,
+    Access as Entry, Answers, BlockWords, Direction, JournalLog, Read, ReadTime, Region, Width,
+    Write, offset,
 };
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::{Index, bits::U32};
@@ -142,8 +143,6 @@ struct Stand {
     /// open.
     draining: Cell<Option<u32>>,
     port: PortModel,
-    /// SPI0's words the reset gave and nothing wrote since.
-    spi0: Vec<Cell<Option<u32>>>,
     /// Whether the keeper's word holds the resets asserted.
     asserted: Cell<bool>,
     /// The resets pulsed so far.
@@ -152,8 +151,6 @@ struct Stand {
     closes: Cell<u32>,
     /// The caches, core 0's instruction fetch among them.
     caches: Caches,
-    /// Whether the driver runs: the test's own writes are not judged.
-    driven: Cell<bool>,
     /// The candidates whose direct reads the flash answers whole; the
     /// others' come back corrupted.
     direct_good: Cell<u16>,
@@ -169,14 +166,10 @@ impl Stand {
             transfers: Cell::new(Transfers::EndAfterReads(2)),
             draining: Cell::new(None),
             port: PortModel::new(SPI1, Completion::AfterBusyReads(1)),
-            spi0: (0..instances::spi0::SIZE / 4)
-                .map(|_| Cell::new(None))
-                .collect(),
             asserted: Cell::new(false),
             pulses: Cell::new(0),
             closes: Cell::new(0),
             caches: Caches::new(CACHE, CommandEnd::Never),
-            driven: Cell::new(false),
             direct_good: Cell::new(u16::MAX),
             applied: Cell::new(0),
             transactions: Cell::new(Vec::new()),
@@ -226,10 +219,10 @@ impl Stand {
 }
 
 impl Answers for Stand {
-    fn written(&self, write: &Write) {
-        let command = self.caches.written(write);
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        let command = self.caches.written(block, write);
         assert_eq!(command, None, "the flash's driver syncs no cache");
-        if self.driven.get() && Self::needs_rest(write) {
+        if Self::needs_rest(write) {
             assert_eq!(
                 (self.caches.fetch(Core::Zero), self.draining.get()),
                 (Fetch::Suspended, Some(0)),
@@ -239,22 +232,6 @@ impl Answers for Stand {
         }
         if write.region == SPI0 && write.offset == offset!(spi_mem_din_mode::OFFSET) {
             self.applied.set(self.applied.get() + 1);
-        }
-        if write.region == KEEPER && write.offset == offset!(flash_ctrl0::OFFSET) {
-            let now = asserted(write.word);
-            if self.asserted.get() && !now {
-                // The release: both controllers hold their reset values,
-                // SPI0's interface closed among them.
-                self.draining.set(Some(0));
-                self.port.reset();
-                for (word, reset) in self.spi0.iter().zip(spi0_reset()) {
-                    if reset.is_some() {
-                        word.set(reset);
-                    }
-                }
-                self.pulses.set(self.pulses.get() + 1);
-            }
-            self.asserted.set(now);
         }
         if write.region == SPI0 && write.offset == offset!(spi_mem_cache_fctrl::OFFSET) {
             let before = self.draining.get();
@@ -273,12 +250,7 @@ impl Answers for Stand {
             }
             self.draining.set(now);
         }
-        if write.region == SPI0
-            && let Some(word) = self.spi0.get(write.offset.get() as usize / 4)
-        {
-            word.set(None);
-        }
-        if let Some(started) = self.port.written(write) {
+        if let Some(started) = self.port.written(block, write) {
             let mut transactions = self.transactions.take();
             transactions.push((started.address, started.input));
             self.transactions.set(transactions);
@@ -286,13 +258,39 @@ impl Answers for Stand {
         }
     }
 
-    fn answer(&self, read: &Read) -> u32 {
-        if let Some(word) = self.port.answer(read).or_else(|| self.caches.answer(read)) {
-            return word;
+    fn resets(&self, write: &Write) -> &'static [Region] {
+        if write.region != KEEPER || write.offset != offset!(flash_ctrl0::OFFSET) {
+            return &[];
         }
+        let now = asserted(write.word);
+        if self.asserted.replace(now) && !now {
+            // The release: both controllers hold their reset values,
+            // SPI0's interface closed among them.
+            self.draining.set(Some(0));
+            self.pulses.set(self.pulses.get() + 1);
+            return &[SPI0, SPI1];
+        }
+        &[]
+    }
+
+    fn reset(&self, region: Region, block: &mut BlockWords<'_>) {
+        if region == SPI1 {
+            self.port.reset(block);
+            return;
+        }
+        let mut words = block.image();
+        for (word, reset) in words.iter_mut().zip(spi0_reset()) {
+            *word = reset.unwrap_or(*word);
+        }
+        block.replace(&words);
+    }
+
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        self.port.read(block, read);
+        self.caches.read(block, read);
         if read.region == SPI0 && read.offset == offset!(spi_smem_axi_addr_ctrl::OFFSET) {
             let idle = 1_u32 << spi_smem_axi_addr_ctrl::SPI_ALL_AXI_TRANS_AFIFO_EMPTY_START;
-            return match self.draining.get() {
+            let word = match self.draining.get() {
                 Some(0) => idle,
                 Some(u32::MAX) | None => 0,
                 Some(left) => {
@@ -300,16 +298,8 @@ impl Answers for Stand {
                     0
                 }
             };
+            block.set(read.offset, word);
         }
-        if read.region == SPI0
-            && let Some(word) = self
-                .spi0
-                .get(read.offset.get() as usize / 4)
-                .and_then(Cell::get)
-        {
-            return word;
-        }
-        read.written()
     }
 }
 
@@ -383,10 +373,12 @@ impl Board {
         let log = JournalLog::new(Stand::new());
         let board = Self { log };
         for (offset, word) in SET_UP_WORDS {
-            board.write::<instances::Spi0>(offset, word);
+            board.left(instances::Spi0, offset, word);
         }
-        board.spi0_view().modify_spi_mem_timing_cali(|w| {
-            w.set_spi_mem_timing_clk_ena();
+        board.left_spi0(|spi0| {
+            spi0.modify_spi_mem_timing_cali(|w| {
+                w.set_spi_mem_timing_clk_ena();
+            });
         });
         for (offset, word) in [
             (spi1_words::ctrl::OFFSET, 0x00ac_200c),
@@ -396,28 +388,53 @@ impl Board {
             (spi1_words::user2::OFFSET, 0x7000_0000),
             (spi1_words::timing_cali::OFFSET, 0),
         ] {
-            board.write::<instances::Spi1>(offset, word);
+            board.left(instances::Spi1, offset, word);
         }
-        board.clock().set(clock);
+        board.changed(instances::HpSysClkrst, |words| {
+            let words = HpSysClkrstFlashClock::host(words).expect("host memory holds it");
+            FlashControllerClock::new(words).set(clock);
+        });
         board
     }
 
     /// The words a tuning leaves, as the probe's record of this board
     /// reads them after the bootstrap's.
     fn tuned(&self) {
-        self.write::<instances::Spi0>(spi_mem_din_mode::OFFSET, 0x0249_2492);
-        self.write::<instances::Spi0>(spi_mem_din_num::OFFSET, 0x0001_5555);
-        self.spi0_view().modify_spi_mem_timing_cali(|w| {
-            w.set_spi_mem_timing_cali()
-                .set_spi_mem_extra_dummy_cyclelen(U32::constant::<2>());
+        self.left(instances::Spi0, spi_mem_din_mode::OFFSET, 0x0249_2492);
+        self.left(instances::Spi0, spi_mem_din_num::OFFSET, 0x0001_5555);
+        self.left_spi0(|spi0| {
+            spi0.modify_spi_mem_timing_cali(|w| {
+                w.set_spi_mem_timing_cali()
+                    .set_spi_mem_extra_dummy_cyclelen(U32::constant::<2>());
+            });
         });
-        self.write::<instances::Spi1>(spi1_words::timing_cali::OFFSET, 0x0000_000a);
+        self.left(
+            instances::Spi1,
+            spi1_words::timing_cali::OFFSET,
+            0x0000_000a,
+        );
     }
 
-    fn write<I: Instance>(&self, offset: usize, word: u32) {
+    /// An earlier stage left `word` at `offset`.
+    fn left<I: Instance>(&self, instance: I, offset: usize, word: u32) {
         let offset = Offset::of_usize(offset).expect("a block's offset");
-        self.log
-            .write_at(self.log.memory::<I>(), offset, Width::Word, word);
+        self.log.lend(instance, |block| block.set(offset, word));
+    }
+
+    /// An earlier stage made `change` of the block of `instance`, over a copy of its words.
+    fn changed<I: Instance>(&self, instance: I, change: impl FnOnce(&mut [u32])) {
+        self.log.lend(instance, |block| {
+            let mut image = block.image();
+            change(&mut image);
+            block.replace(&image);
+        });
+    }
+
+    /// An earlier stage made `change` of SPI0's words.
+    fn left_spi0(&self, change: impl FnOnce(&mut Spi0Flash<Host<'_>>)) {
+        self.changed(instances::Spi0, |words| {
+            change(&mut Spi0Flash::host(words).expect("host memory holds it"));
+        });
     }
 
     /// The word at `offset` of `memory` as a read finds it now, unrecorded.
@@ -552,7 +569,7 @@ impl Board {
         self.log.answers().caches.fetch(Core::Zero)
     }
 
-    /// `operation` of the driver under a deadline, its writes judged.
+    /// `operation` of the driver under a deadline.
     fn drive<T>(
         &self,
         operation: impl FnOnce(
@@ -567,11 +584,7 @@ impl Board {
         let ticking = self.log.read_time();
         let deadline =
             BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&ticking, budget());
-        let stand = self.log.answers();
-        stand.driven.set(true);
-        let result = operation(&mut self.flash(), &deadline);
-        stand.driven.set(false);
-        result
+        operation(&mut self.flash(), &deadline)
     }
 
     /// The take as the bootstrap composes it: fetch suspended for a
@@ -663,27 +676,33 @@ fn a_take_that_finds_either_controller_otherwise_resets_both_and_sets_both_up() 
             "the ROM's chip-select times on SPI0",
             (|board| {
                 // The ROM: setup 1 and hold 2.
-                board.spi0_view().modify_spi_mem_ctrl2(|w| {
-                    w.set_spi_mem_cs_setup_time(U32::constant::<1>())
-                        .set_spi_mem_cs_hold_time(U32::constant::<2>());
+                board.left_spi0(|spi0| {
+                    spi0.modify_spi_mem_ctrl2(|w| {
+                        w.set_spi_mem_cs_setup_time(U32::constant::<1>())
+                            .set_spi_mem_cs_hold_time(U32::constant::<2>());
+                    });
                 });
             }) as fn(&Board),
         ),
         ("a divided clock on SPI1", |board| {
-            board.write::<instances::Spi1>(spi1_words::clock::OFFSET, 0x0003_0103);
+            board.left(instances::Spi1, spi1_words::clock::OFFSET, 0x0003_0103);
         }),
         ("the timing of a tuning before", Board::tuned),
         ("an input's delay on SPI0 alone", |board| {
-            board.write::<instances::Spi0>(spi_mem_din_mode::OFFSET, 0x0249_2492);
+            board.left(instances::Spi0, spi_mem_din_mode::OFFSET, 0x0249_2492);
         }),
         ("the extra dummy on SPI1 alone", |board| {
-            board.write::<instances::Spi1>(spi1_words::timing_cali::OFFSET, 0x0000_000a);
+            board.left(
+                instances::Spi1,
+                spi1_words::timing_cali::OFFSET,
+                0x0000_000a,
+            );
         }),
         ("the MMU's pages of the reset", |board| {
-            board.write::<instances::Spi0>(spi_mem_mmu_power_ctrl::OFFSET, 0x1320_0000);
+            board.left(instances::Spi0, spi_mem_mmu_power_ctrl::OFFSET, 0x1320_0000);
         }),
         ("the interface closed", |board| {
-            board.write::<instances::Spi0>(spi_mem_cache_fctrl::OFFSET, 0xc000_0005);
+            board.left(instances::Spi0, spi_mem_cache_fctrl::OFFSET, 0xc000_0005);
         }),
     ] {
         let board = Board::after_the_loader(START_CLOCK);
@@ -709,6 +728,13 @@ fn a_take_that_finds_either_controller_otherwise_resets_both_and_sets_both_up() 
         );
         // The keeper's clock, already the start's, is not written.
         assert_eq!(board.writes(from), SET_UP_WRITES, "{name}");
+        // The pulse reaches both controllers: a word of SPI1's that the set-up does not write is
+        // the reset's.
+        assert_eq!(
+            board.word::<instances::Spi1>(spi1_words::ctrl::OFFSET),
+            0x002c_a00c,
+            "{name}"
+        );
         the_reset_waits_for_the_controller_at_rest_and_the_open_is_last(&board, from);
         assert_eq!(board.log.answers().pulses.get(), 1, "one pulse");
         assert!(!board.log.answers().asserted.get(), "the resets released");
@@ -820,8 +846,10 @@ fn the_reset_waits_for_the_controller_at_rest_and_the_open_is_last(board: &Board
 fn a_controller_that_never_comes_to_rest_is_not_reset_and_its_interface_is_open_again() {
     // The take: it finds the ROM's chip-select times and another clock.
     let board = Board::after_the_loader(LOADER_CLOCK);
-    board.spi0_view().modify_spi_mem_ctrl2(|w| {
-        w.set_spi_mem_cs_setup_time(U32::constant::<1>());
+    board.left_spi0(|spi0| {
+        spi0.modify_spi_mem_ctrl2(|w| {
+            w.set_spi_mem_cs_setup_time(U32::constant::<1>());
+        });
     });
     board.log.answers().transfers.set(NEVER);
     let found = board.word::<instances::Spi0>(spi_mem_ctrl2::OFFSET);

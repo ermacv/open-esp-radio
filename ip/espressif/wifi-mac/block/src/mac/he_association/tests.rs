@@ -5,7 +5,7 @@ use core::cell::RefCell;
 use std::collections::BTreeMap;
 
 use oer_portable_machine_mmio::hook::Hooked;
-use oer_portable_machine_model::{Answers, JournalLog, Read, Unmarked, Write, offset};
+use oer_portable_machine_model::{Answers, BlockWords, JournalLog, Read, Unmarked, Write, offset};
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::{Index, bits::U32};
 
@@ -186,18 +186,18 @@ fn a_connection_matches_the_bssid_and_takes_the_scan_s_color() {
 /// A MAC of one BSSID, whatever its other bits.
 fn of_one_bssid(read: &Read) -> u32 {
     if read.offset == offset!(multi_bssid_control::OFFSET) {
-        read.written() & !multi_bssid_control::MULTI_BSSID_ENABLE_MASK
+        read.word & !multi_bssid_control::MULTI_BSSID_ENABLE_MASK
     } else {
-        read.written()
+        read.word
     }
 }
 
 /// A MAC of several, whatever its other bits.
 fn of_several_bssids(read: &Read) -> u32 {
     if read.offset == offset!(multi_bssid_control::OFFSET) {
-        read.written() | multi_bssid_control::MULTI_BSSID_ENABLE_MASK
+        read.word | multi_bssid_control::MULTI_BSSID_ENABLE_MASK
     } else {
-        read.written()
+        read.word
     }
 }
 
@@ -339,18 +339,19 @@ const STARTED: [(Offset, u32); 15] = [
 ];
 
 /// A MAC whose words are [`STARTED`]'s until they are written: what each holds now.
-struct Words(RefCell<BTreeMap<Offset, u32>>);
+struct Left(RefCell<BTreeMap<Offset, u32>>);
 
-impl Answers for Words {
-    fn written(&self, write: &Write) {
+impl Answers for Left {
+    fn written(&self, _: &mut BlockWords<'_>, write: &Write) {
         self.0.borrow_mut().insert(write.offset, write.word);
     }
 
-    fn answer(&self, read: &Read) -> u32 {
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         let words = self.0.borrow();
-        *words
+        let word = words
             .get(&read.offset)
-            .expect("a word that the start is known to leave")
+            .expect("a word that the start is known to leave");
+        block.set(read.offset, *word);
     }
 }
 
@@ -358,7 +359,7 @@ impl Answers for Words {
 /// is not among them fails by its first read.
 #[test]
 fn a_removal_leaves_what_the_start_left() {
-    let connected = |mac: &mut Mac<Hooked<'_, JournalLog<Words, Unmarked>, Unit>>| {
+    let connected = |mac: &mut Mac<Hooked<'_, JournalLog<Left, Unmarked>, Unit>>| {
         mac.connect_he_bss(
             MacHeBssColor::from_bits(COLOR),
             BssColorEnable::Enabled,
@@ -376,7 +377,7 @@ fn a_removal_leaves_what_the_start_left() {
     let none: Option<MacHeAssociation> = None;
     for installed in [none, Some(association()), Some(several)] {
         let started = BTreeMap::from(STARTED);
-        let log = JournalLog::new(Words(RefCell::new(started.clone())));
+        let log = JournalLog::new(Left(RefCell::new(started.clone())));
         let mut mac = Mac::hooked(&log);
         connected(&mut mac);
         if let Some(association) = installed {

@@ -1,7 +1,7 @@
 use std::{vec, vec::Vec};
 
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{Answers, JournalLog, Read, Write};
+use oer_portable_machine_model::{Answers, BlockWords, JournalLog, Read, Write};
 use oer_soc_espressif_esp32s31_ip_spi1_mem_c_model::{CommandPort, Completion};
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
@@ -303,14 +303,14 @@ impl Flash {
 }
 
 impl Answers for Flash {
-    fn written(&self, write: &Write) {
-        if self.port.written(write).is_some() {
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        if self.port.written(block, write).is_some() {
             self.port.load(Some(self.input));
         }
     }
 
-    fn answer(&self, read: &Read) -> u32 {
-        self.port.answer(read).unwrap_or_else(|| read.written())
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        self.port.read(block, read);
     }
 }
 

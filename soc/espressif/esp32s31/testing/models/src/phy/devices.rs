@@ -12,7 +12,7 @@
 //! levels it forces) the front end passes them by name. PBUS's modem
 //! enables are a model of their own region.
 
-use oer_portable_machine_model::{Answers, Read, Region, Write, offset};
+use oer_portable_machine_model::{Answers, BlockWords, Read, Region, Write, offset};
 use oer_soc_espressif_esp32s31_pac::analog_i2c;
 
 use crate::analog_bus::{AnalogAsWritten, AnalogMaster, AnalogSpace};
@@ -108,15 +108,13 @@ impl FrontEnd {
         self.tx_dc.written(write);
     }
 
-    /// The answer of `read`, a read of the front end's, if a device owns
-    /// its word.
-    fn answer(&self, read: &Read) -> Option<u32> {
-        self.pbus
-            .answer(read)
-            .or_else(|| self.frequency.answer(read))
-            .or_else(|| self.estimator.answer(read, &self.pbus))
-            .or_else(|| self.sar.answer(read, &self.pbus))
-            .or_else(|| self.tx_dc.answer(read))
+    /// `read` comes, a read of the front end's: each device puts what it holds then into `block`.
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        self.pbus.read(block, read);
+        self.frequency.read(block, read);
+        self.estimator.read(block, read, &self.pbus);
+        self.sar.read(block, read, &self.pbus);
+        self.tx_dc.read(block, read);
     }
 }
 
@@ -201,25 +199,27 @@ impl<A, S: AnalogSpace> PhyDevices<A, S> {
 /// SOURCE: HW_S31_PMU_TIE_BB_I2C_READS_ZERO_20261212 (a stand run read the
 /// word as zero after a write of bit 28 and after the vendor's clearing
 /// write).
-fn pmu_kept(write: &Write) -> Option<u32> {
-    (write.offset.get() / 4
-        == offset!(oer_soc_espressif_esp32s31_pac::pmu::imm_hp_ck_power_0::OFFSET).get() / 4)
-        .then_some(0)
+fn pmu_written(block: &mut BlockWords<'_>, write: &Write) {
+    use oer_soc_espressif_esp32s31_pac::pmu::imm_hp_ck_power_0::OFFSET;
+    if write.offset.get() / 4 == offset!(OFFSET).get() / 4 {
+        block.set(write.offset, 0);
+    }
 }
 
 impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
-    fn kept(&self, write: &Write) -> u32 {
-        match route(write.region) {
-            Some(Route::Pmu) => pmu_kept(write).unwrap_or_else(|| self.rest.kept(write)),
-            Some(Route::Analog) => crate::analog_bus::kept(write),
-            Some(Route::FrontEnd | Route::Modem | Route::Temperature) => write.word,
-            None => self.rest.kept(write),
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        match route(read.region) {
+            Some(Route::Analog) => self.analog.read(block, read),
+            Some(Route::FrontEnd) => self.fe.read(block, read),
+            Some(Route::Modem) => self.modem.read(block, read),
+            Some(Route::Temperature) => self.temperature.read(block, read),
+            Some(Route::Pmu) | None => self.rest.read(block, read),
         }
     }
 
-    fn written(&self, write: &Write) {
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         match route(write.region) {
-            Some(Route::Analog) => self.analog.written(write),
+            Some(Route::Analog) => self.analog.written(block, write),
             Some(Route::FrontEnd) => {
                 self.fe.written(write);
                 if let Some(record) = self.fe.frequency.switched_to_by(write) {
@@ -231,19 +231,12 @@ impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
             Some(Route::Modem) => self.modem.written(write),
             // The sensor's output is read-only: it keeps nothing written.
             Some(Route::Temperature) => {}
-            Some(Route::Pmu) | None => self.rest.written(write),
+            Some(Route::Pmu) => {
+                pmu_written(block, write);
+                self.rest.written(block, write);
+            }
+            None => self.rest.written(block, write),
         }
-    }
-
-    fn answer(&self, read: &Read) -> u32 {
-        match route(read.region) {
-            Some(Route::Analog) => self.analog.answer(read),
-            Some(Route::FrontEnd) => self.fe.answer(read),
-            Some(Route::Modem) => self.modem.answer(read),
-            Some(Route::Temperature) => self.temperature.answer(read),
-            Some(Route::Pmu) | None => None,
-        }
-        .unwrap_or_else(|| self.rest.answer(read))
     }
 }
 
@@ -254,7 +247,9 @@ mod tests {
     use oer_ip_espressif_fe_block::registers::{
         estimator_control, frequency_control, frequency_memory_data,
     };
-    use oer_portable_machine_model::{Answers, Read, Region, Width, Write};
+    use oer_portable_machine_mmio::{Instance, hook::Hook};
+    use oer_portable_machine_model::{Answers, BlockWords, JournalLog, Read, Region, Width, Write};
+    use oer_portable_values_address_space::Offset;
     use oer_soc_espressif_esp32s31_pac::{
         analog_i2c, i2c_ana_mst::ana_conf1, modem_syscon::wifi_bb_cfg, pmu::imm_hp_ck_power_0,
     };
@@ -268,90 +263,129 @@ mod tests {
     struct Counted(Cell<u32>);
 
     impl Answers for Counted {
-        fn written(&self, _: &Write) {
+        fn read(&self, _: &mut BlockWords<'_>, _: &Read) {}
+
+        fn written(&self, _: &mut BlockWords<'_>, _: &Write) {
             self.0.set(self.0.get() + 1);
         }
-
-        fn answer(&self, read: &Read) -> u32 {
-            read.written()
-        }
     }
 
-    /// A write of every bit set at `offset` of `region`.
-    fn ones(region: Region, offset: usize) -> Write {
-        Write {
-            region,
-            offset: oer_portable_values_address_space::Offset::of_usize(offset).unwrap(),
-            width: Width::Word,
-            value: u32::MAX,
-            word: u32::MAX,
-            now: oer_portable_machine_model::RunInstant::EPOCH,
-        }
-    }
-
-    fn devices() -> PhyDevices<Counted> {
-        PhyDevices::new(
+    /// The journal of the devices, every word zero.
+    fn journal() -> JournalLog<PhyDevices<Counted>> {
+        let devices = PhyDevices::new(
             PbusScript::Idle(HostIdle::AtFirstRead),
             WifiBaseband::Disabled,
             Counted::default(),
-        )
+        );
+        JournalLog::new(devices)
     }
+
+    /// A write of `word` at `offset` of the block of `I`: the word that stands there behind it.
+    fn write<I: Instance>(
+        log: &JournalLog<PhyDevices<Counted>>,
+        _instance: I,
+        offset: usize,
+        word: u32,
+    ) -> u32 {
+        let offset = Offset::of_usize(offset).unwrap();
+        log.write_at(log.memory::<I>(), offset, Width::Word, word);
+        log.word(Region::of::<I>(), offset).unwrap()
+    }
+
+    const ONES: u32 = u32::MAX;
 
     /// A model is told of its region's writes alone: the same offset in
     /// another region reaches the rest, not the model.
     #[test]
     fn a_write_reaches_its_region_s_model_alone() {
-        let routed = devices();
-        routed.written(&ones(regions::fe::REGION, estimator_control::OFFSET));
-        routed.written(&ones(regions::modem_syscon::REGION, wifi_bb_cfg::OFFSET));
-        assert_eq!(routed.fe.estimator.enables(), (true, true));
-        assert_eq!(routed.modem.wifi_baseband(), WifiBaseband::Enabled);
-        assert_eq!(routed.rest.0.get(), 0);
+        let routed = journal();
+        write(
+            &routed,
+            regions::fe::Instance,
+            estimator_control::OFFSET,
+            ONES,
+        );
+        write(
+            &routed,
+            regions::modem_syscon::Instance,
+            wifi_bb_cfg::OFFSET,
+            ONES,
+        );
+        assert_eq!(routed.answers().fe.estimator.enables(), (true, true));
+        assert_eq!(
+            routed.answers().modem.wifi_baseband(),
+            WifiBaseband::Enabled
+        );
+        assert_eq!(routed.answers().rest.0.get(), 0);
 
-        let elsewhere = devices();
-        elsewhere.written(&ones(regions::wifi_bb::REGION, estimator_control::OFFSET));
-        elsewhere.written(&ones(regions::fe::REGION, wifi_bb_cfg::OFFSET));
-        assert_eq!(elsewhere.fe.estimator.enables(), (false, false));
-        assert_eq!(elsewhere.modem.wifi_baseband(), WifiBaseband::Disabled);
-        assert_eq!(elsewhere.rest.0.get(), 1);
+        let elsewhere = journal();
+        write(
+            &elsewhere,
+            regions::wifi_bb::Instance,
+            estimator_control::OFFSET,
+            ONES,
+        );
+        write(&elsewhere, regions::fe::Instance, wifi_bb_cfg::OFFSET, ONES);
+        assert_eq!(elsewhere.answers().fe.estimator.enables(), (false, false));
+        assert_eq!(
+            elsewhere.answers().modem.wifi_baseband(),
+            WifiBaseband::Disabled
+        );
+        assert_eq!(elsewhere.answers().rest.0.get(), 1);
     }
 
     /// The PMU's tie word keeps nothing written; the PMU's other words and
     /// the same offset elsewhere keep the word as written.
     #[test]
     fn the_pmu_tie_word_keeps_nothing_written() {
-        let routed = devices();
+        let routed = journal();
         assert_eq!(
-            routed.kept(&ones(regions::pmu::REGION, imm_hp_ck_power_0::OFFSET)),
+            write(
+                &routed,
+                regions::pmu::Instance,
+                imm_hp_ck_power_0::OFFSET,
+                ONES
+            ),
             0
         );
         assert_eq!(
-            routed.kept(&ones(regions::pmu::REGION, imm_hp_ck_power_0::OFFSET + 4)),
+            write(
+                &routed,
+                regions::pmu::Instance,
+                imm_hp_ck_power_0::OFFSET + 4,
+                ONES
+            ),
             u32::MAX
         );
         assert_eq!(
-            routed.kept(&ones(regions::fe::REGION, imm_hp_ck_power_0::OFFSET)),
+            write(
+                &routed,
+                regions::fe::Instance,
+                imm_hp_ck_power_0::OFFSET,
+                ONES
+            ),
             u32::MAX
         );
     }
 
-    /// A write of `word` at `offset` of the front end.
-    fn front_end(offset: usize, word: u32) -> Write {
-        Write {
-            value: word,
-            word,
-            ..ones(regions::fe::REGION, offset)
-        }
-    }
-
-    /// `devices` with `words` stored in the frequency memory, each at its address.
-    fn with_memory(words: &[(u32, u32)]) -> PhyDevices<Counted> {
-        let devices = devices();
+    /// The devices with `words` stored in the frequency memory, each at its address.
+    fn with_memory(words: &[(u32, u32)]) -> JournalLog<PhyDevices<Counted>> {
+        let devices = journal();
         for &(address, data) in words {
-            devices.written(&front_end(frequency_memory_data::OFFSET, data));
+            write(
+                &devices,
+                regions::fe::Instance,
+                frequency_memory_data::OFFSET,
+                data,
+            );
             let pulse = frequency_control::MEMORY_WRITE_PULSE_MASK
                 | address << frequency_control::MEMORY_ADDRESS_LOW_START;
-            devices.written(&front_end(frequency_control::OFFSET, pulse));
+            write(
+                &devices,
+                regions::fe::Instance,
+                frequency_control::OFFSET,
+                pulse,
+            );
         }
         devices
     }
@@ -366,8 +400,13 @@ mod tests {
     #[test]
     fn a_channel_switch_sets_the_analog_registers_of_its_record() {
         let devices = with_memory(&RECORD);
-        assert!(devices.analog.space().written_bytes().is_empty());
-        devices.written(&front_end(frequency_control::OFFSET, SWITCH));
+        assert!(devices.answers().analog.space().written_bytes().is_empty());
+        write(
+            &devices,
+            regions::fe::Instance,
+            frequency_control::OFFSET,
+            SWITCH,
+        );
         let bytes = [
             (analog_i2c::rfpll::capacitor_low::ADDRESS, 0x11),
             (analog_i2c::rfpll::capacitor_high::ADDRESS, 0x22),
@@ -379,12 +418,15 @@ mod tests {
         ];
         for (address, byte) in bytes {
             assert_eq!(
-                devices.analog.space().byte(address),
+                devices.answers().analog.space().byte(address),
                 Some(byte),
                 "{address:?}"
             );
         }
-        assert_eq!(devices.analog.space().written_bytes().len(), bytes.len());
+        assert_eq!(
+            devices.answers().analog.space().written_bytes().len(),
+            bytes.len()
+        );
     }
 
     /// The registers stay the software's without the pulse, while software
@@ -399,9 +441,14 @@ mod tests {
             (&RECORD[..2], SWITCH),
         ] {
             let devices = with_memory(memory);
-            devices.written(&front_end(frequency_control::OFFSET, control));
+            write(
+                &devices,
+                regions::fe::Instance,
+                frequency_control::OFFSET,
+                control,
+            );
             assert!(
-                devices.analog.space().written_bytes().is_empty(),
+                devices.answers().analog.space().written_bytes().is_empty(),
                 "{control:#x}"
             );
         }
@@ -411,17 +458,27 @@ mod tests {
     /// written, and no other word of the master loses a bit.
     #[test]
     fn the_read_mask_s_status_byte_keeps_nothing_written() {
-        let devices = devices();
+        let devices = journal();
         assert_eq!(
-            devices.kept(&ones(regions::i2c_ana_mst::REGION, ana_conf1::OFFSET)),
+            write(
+                &devices,
+                regions::i2c_ana_mst::Instance,
+                ana_conf1::OFFSET,
+                ONES
+            ),
             0x00ff_ffff
         );
         assert_eq!(
-            devices.kept(&ones(regions::i2c_ana_mst::REGION, ana_conf1::OFFSET + 4)),
+            write(
+                &devices,
+                regions::i2c_ana_mst::Instance,
+                ana_conf1::OFFSET + 4,
+                ONES
+            ),
             u32::MAX
         );
         assert_eq!(
-            devices.kept(&ones(regions::fe::REGION, ana_conf1::OFFSET)),
+            write(&devices, regions::fe::Instance, ana_conf1::OFFSET, ONES),
             u32::MAX
         );
     }

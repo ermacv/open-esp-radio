@@ -3,7 +3,7 @@ use std::{cell::RefCell, vec::Vec};
 
 use oer_portable_machine_mmio::Block;
 use oer_portable_machine_mmio::hook::Hooked;
-use oer_portable_machine_model::{Answers, Direction, JournalLog, Read, Write};
+use oer_portable_machine_model::{Answers, BlockWords, Direction, JournalLog, Read, Write};
 use oer_soc_espressif_esp32s31_ip_cache_model::{
     self as model, Caches as Model, Core, Fetch, Flag,
 };
@@ -19,12 +19,14 @@ struct Stand {
 }
 
 impl Answers for Stand {
-    fn written(&self, write: &Write) {
-        self.started.borrow_mut().extend(self.caches.written(write));
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        self.started
+            .borrow_mut()
+            .extend(self.caches.written(block, write));
     }
 
-    fn answer(&self, read: &Read) -> u32 {
-        self.caches.answer(read).unwrap_or_else(|| read.written())
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        self.caches.read(block, read);
     }
 }
 

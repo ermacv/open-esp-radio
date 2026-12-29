@@ -29,7 +29,7 @@ fn over(log: &mut Log, fill: u32, run: impl FnOnce(&mut Registers<'_>)) {
 
 /// A word answers what was written.
 fn as_written(read: &Read) -> u32 {
-    read.written()
+    read.word
 }
 
 /// `operation` makes the accesses `expected` makes, fences among them, in its

@@ -3,7 +3,7 @@
 
 use core::cell::Cell;
 
-use oer_portable_machine_model::{Read, Write, offset};
+use oer_portable_machine_model::{BlockWords, Read, Write, offset};
 use oer_soc_espressif_esp32s31_pac::{
     instances,
     modem_syscon::{ModemSysconRadio, wifi_bb_cfg},
@@ -63,22 +63,20 @@ impl ModemEnables {
             });
     }
 
-    /// The answer of `read` if it reads the configuration word: what was
+    /// `read` comes: the configuration word holds what was
     /// written, with the Wi-Fi baseband's enable as it stands.
-    pub fn answer(&self, read: &Read) -> Option<u32> {
+    pub fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         if read.offset.get() / 4 != offset!(wifi_bb_cfg::OFFSET).get() / 4 {
-            return None;
+            return;
         }
-        let mut words = [0; MODEM_SYSCON_WORDS];
-        *words.get_mut(wifi_bb_cfg::OFFSET / 4)? = read.written();
-        ModemSysconRadio::host(&mut words)
-            .ok()?
-            .modify_wifi_bb_cfg(|w| {
-                w.set_wifi_enable(match self.wifi_baseband.get() {
-                    WifiBaseband::Enabled => wifi_bb_cfg::WifiEnable::Enabled,
-                    WifiBaseband::Disabled => wifi_bb_cfg::WifiEnable::Disabled,
-                });
-            });
-        words.get(wifi_bb_cfg::OFFSET / 4).copied()
+        let enable = match self.wifi_baseband.get() {
+            WifiBaseband::Enabled => wifi_bb_cfg::WifiEnable::Enabled,
+            WifiBaseband::Disabled => wifi_bb_cfg::WifiEnable::Disabled,
+        };
+        block.put(
+            read.offset,
+            wifi_bb_cfg::WIFI_ENABLE_MASK,
+            enable.register_bits(),
+        );
     }
 }

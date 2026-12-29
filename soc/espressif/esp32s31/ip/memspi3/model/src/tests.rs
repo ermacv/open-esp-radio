@@ -33,8 +33,8 @@ struct Fixture {
 }
 
 impl Answers for Fixture {
-    fn written(&self, write: &Write) {
-        if let Some(started) = self.port.written(write) {
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        if let Some(started) = self.port.written(block, write) {
             let mut seen = self.started.take();
             seen.push(started);
             self.started.set(seen);
@@ -42,8 +42,8 @@ impl Answers for Fixture {
         }
     }
 
-    fn answer(&self, read: &Read) -> u32 {
-        self.port.answer(read).unwrap_or_else(|| read.written())
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        self.port.read(block, read);
     }
 }
 
@@ -109,6 +109,26 @@ fn a_start_takes_the_command_address_output_and_dummy_from_the_words() {
         0x0d05,
         "the device's answer"
     );
+}
+
+/// A phase that an earlier stage left on is the transaction's, though the code never wrote its word.
+#[test]
+fn a_start_takes_what_an_earlier_stage_left_in_the_words() {
+    let log = journal(Completion::AfterBusyReads(0), None);
+    log.lend(instances::Memspi3, |block| {
+        let mut image = block.image();
+        let mut words = Memspi3Psram::host(&mut image).unwrap();
+        words.modify_user(|w| {
+            w.set_usr_dummy();
+        });
+        words.modify_user1(|w| {
+            w.set_usr_dummy_cyclelen(U32::constant::<15>());
+        });
+        drop(words);
+        block.replace(&image);
+    });
+    assert!(words(&log).start_cmd_usr().is_ok());
+    assert_eq!(started(&log)[0].dummy, Dummy::constant::<16>());
 }
 
 #[test]
