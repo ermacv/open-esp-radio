@@ -3,10 +3,8 @@
 extern crate std;
 
 use oer_portable_machine_model::{JournalLog, Unmarked};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
-    MacParts, with_mac_parts,
-};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
+use oer_soc_espressif_esp32s31_testing_radio::{MacParts, with_mac_parts};
 use std::vec::Vec;
 
 use super::*;

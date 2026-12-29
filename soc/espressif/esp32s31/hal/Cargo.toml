@@ -8,17 +8,12 @@ repository.workspace = true
 description = "Ownership and async HAL boundaries for the ESP32-S31 radio"
 
 [features]
-# Synthetic Wi-Fi observations and DMA bindings for explicit test builds.
-# The registers of the radio over a journal of accesses, over which its
-# operations run on the host.
+# What a test takes beside the public constructors: a MAC in a state that it did not come to, and the
+# host's words of the generator, of the sleep and of the cores.
 test-support = [
-    "oer-ip-espressif-wifi-mac-block/test-support",
     "oer-portable-machine-riscv/test-support",
-    "oer-portable-machine-mmio/test-support",
     "oer-portable-memory-dma/test-support",
     "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block/test-support",
-    "oer-soc-espressif-esp32s31-pac/test-support",
-    "dep:oer-portable-machine-model",
 ]
 
 [dependencies]
@@ -43,7 +38,6 @@ oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
 oer-soc-espressif-family-interrupt-table = { path = "../../family/interrupt-table" }
 oer-soc-espressif-family-contracts-layout.workspace = true
 oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
-oer-portable-machine-model = { path = "../../../../portable/machine/model", optional = true }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics", "zeroable_atomics", "zeroable_maybe_uninit"] }
 oer-portable-bus-byte-registers = { path = "../../../../portable/bus/byte-registers" }
 oer-portable-memory-dma = { path = "../../../../portable/memory/dma" }

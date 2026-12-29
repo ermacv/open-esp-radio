@@ -1,10 +1,7 @@
 //! What is for tests alone reaches tests alone.
 
 use crate::roles::{ProtocolRole, Role, role, role_allows, role_by_package};
-use crate::tree::{
-    dependency_entries, feature_enables_test_support, feature_names_dependency, packages,
-    read_toml, root,
-};
+use crate::tree::{dependency_entries, feature_enables_test_support, packages, read_toml, root};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -13,9 +10,8 @@ use std::path::Path;
 pub(crate) const TEST_SUPPORT: &str = "test-support";
 
 /// What the package at `path` breaks of the test-support rules:
-/// - only the HAL has a normal edge to a [`Role::TestSupport`] package; the
-///   edge is optional, and only the HAL's own `test-support` feature names
-///   it, as `dep:`;
+/// - no product package has a normal edge to a [`Role::TestSupport`] package,
+///   an optional one included;
 /// - outside the host tools and the test-support packages, a dependency's
 ///   `test-support` is enabled only by a dev-dependency or by the package's
 ///   own `test-support` feature, and `default` does not contain it, so no
@@ -46,7 +42,7 @@ fn test_support_breaches(
     };
     let mut breaches = Vec::new();
     let entries = dependency_entries(manifest, workspace);
-    for (alias, package, entry) in &entries {
+    for (alias, package, _) in &entries {
         // A host tool reaches no image: it takes test support as a normal
         // dependency (`tools/vendor/run` runs the HAL's models).
         if !matches!(
@@ -71,23 +67,7 @@ fn test_support_breaches(
         ) {
             continue;
         }
-        if role(path) != Some(Role::Hal) {
-            breaches.push(format!("{path}: only the HAL takes {alias}"));
-        }
-        if entry.get("optional").and_then(toml::Value::as_bool) != Some(true) {
-            breaches.push(format!("{path}: {alias} is not optional"));
-        }
-        for (name, _) in &features {
-            let names = feature_entries(name)
-                .iter()
-                .any(|value| feature_names_dependency(value, alias));
-            if names && name != TEST_SUPPORT {
-                breaches.push(format!("{path}: feature {name} names {alias}"));
-            }
-        }
-        if !feature_entries(TEST_SUPPORT).contains(&format!("dep:{alias}")) {
-            breaches.push(format!("{path}: {TEST_SUPPORT} does not name dep:{alias}"));
-        }
+        breaches.push(format!("{path}: takes {alias}, which is a test's"));
     }
     // The radios of a test are a test's own code, which no product package
     // reaches (`no_product_package_depends_on_a_conformance_suite_or_a_model`).
@@ -171,20 +151,19 @@ fn the_radio_of_a_test_is_taken_by_tests_and_host_tools() {
     assert!(!taken(driver, "dependencies", true).is_empty());
     assert!(taken(driver, "dev-dependencies", false).is_empty());
     assert!(taken("tools/vendor/run", "dependencies", false).is_empty());
-    // The HAL's own `test-support` may name a model; what stands on the HAL it never takes.
     assert!(!role_allows(Role::Hal, Role::ChipRadio, radio));
     assert!(!role_allows(Role::HardwareDriver, Role::ChipRadio, radio));
     assert!(!role_allows(Role::Composition, Role::ChipRadio, radio));
 }
 
 #[test]
-fn only_the_hal_takes_test_support() {
+fn no_product_package_takes_test_support() {
     let journal = "portable/machine/model";
     assert_eq!(role(journal), Some(Role::TestSupport));
-    assert!(role_allows(Role::Hal, Role::TestSupport, journal));
     for from in [
         Role::Facts,
         Role::Pac,
+        Role::Hal,
         Role::HardwareDriver,
         Role::ChipAdapter,
         Role::CoreSidePolicy,
@@ -226,18 +205,25 @@ fn a_test_support_edge_or_feature_outside_tests_is_refused() {
     };
     let kept = r#"
 [features]
-test-support = ["dep:support", "below/test-support"]
+test-support = ["below/test-support"]
 [dependencies]
-support = { path = "s", optional = true }
 below = { path = "b" }
 [dev-dependencies]
+support = { path = "s" }
 below = { path = "b", features = ["test-support"] }
 "#;
     assert!(breaches(hal, kept).is_empty());
-    assert_eq!(
-        breaches("soc/espressif/esp32s31/drivers/radio/phy", kept),
-        ["soc/espressif/esp32s31/drivers/radio/phy: only the HAL takes support"]
-    );
+    // An optional edge is one too, whichever feature names it.
+    let optional = r#"
+[features]
+test-support = ["dep:support"]
+[dependencies]
+support = { path = "s", optional = true }
+"#;
+    let taken = |path: &str| format!("{path}: takes support, which is a test's");
+    for path in [hal, "soc/espressif/esp32s31/drivers/radio/phy"] {
+        assert_eq!(breaches(path, optional), [taken(path)]);
+    }
     // A host tool takes test support as a normal dependency, with a
     // dependency's test-support; a package that is not one may not.
     let tool = r#"
@@ -250,44 +236,14 @@ below = { path = "b", features = ["test-support"] }
     // test support of the chip.
     let radios = "protocols/ieee80211/testing/radios";
     let found = breaches(radios, tool);
-    assert!(found.contains(&format!("{radios}: only the HAL takes support")));
+    assert!(found.contains(&taken(radios)));
     assert!(!found.contains(&format!("{radios}: below is taken with test-support")));
     assert_eq!(
         breaches("soc/espressif/esp32s31/drivers/radio/phy", tool),
         [
-            "soc/espressif/esp32s31/drivers/radio/phy: only the HAL takes support",
-            "soc/espressif/esp32s31/drivers/radio/phy: support is not optional",
-            "soc/espressif/esp32s31/drivers/radio/phy: test-support does not name dep:support",
+            "soc/espressif/esp32s31/drivers/radio/phy: takes support, which is a test's",
             "soc/espressif/esp32s31/drivers/radio/phy: below is taken with test-support",
         ]
-    );
-    assert_eq!(
-        breaches(
-            hal,
-            r#"
-[features]
-test-support = []
-[dependencies]
-support = { path = "s" }
-"#
-        ),
-        [
-            "soc/espressif/esp32s31/hal: support is not optional",
-            "soc/espressif/esp32s31/hal: test-support does not name dep:support"
-        ]
-    );
-    assert_eq!(
-        breaches(
-            hal,
-            r#"
-[features]
-test-support = ["dep:support"]
-journal = ["support?/record"]
-[dependencies]
-support = { path = "s", optional = true }
-"#
-        ),
-        ["soc/espressif/esp32s31/hal: feature journal names support"]
     );
     assert_eq!(
         breaches(
@@ -539,7 +495,7 @@ fn features_reaching(
 }
 
 /// The HAL's `test-support` feature is the door of its host constructors,
-/// `ResetMac::for_journal` among them, which make what only an
+/// `RadioAccess::modelled` among them, which make what only an
 /// operation on the hardware may make. No normal or build dependency of
 /// any package turns it on, directly or through a feature of its own that
 /// forwards to it, and no package turns such a feature on by default; a

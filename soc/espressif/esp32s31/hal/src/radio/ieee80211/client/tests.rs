@@ -1,11 +1,12 @@
 //! Wi-Fi's level over a journal: its order up and down, its end on every way
 //! out, and a second life as the first.
 
-use super::{LendsRadio as _, OpenMac, WifiOff, WifiOn};
+use super::{LendsRadio as _, WifiOff, WifiOn};
 use crate::radio::domain::WifiBusHeld;
-use crate::radio::ieee80211::registers::journal::{MacParts, wifi_off, with_mac_parts};
+use crate::radio::over_journal::running;
+use crate::radio::over_journal::{MacParts, wifi_off, with_mac_parts};
 use crate::radio::over_journal::{with_domain, with_phy_module};
-use crate::radio::partitions::{RadioHardware, RadioParts, reference_over};
+use crate::radio::partitions::RadioHardware;
 use crate::radio::phy::PhyChannelWidth;
 use core::future::Future as _;
 use core::task::{Context, Poll, Waker};
@@ -82,8 +83,9 @@ fn pulse<L: ResetLine<resets::Mac>>(line: &L) {
 fn wifi_off_returns_its_partition() {
     let log = Log::marked(FromFacts);
     let mut place = core::mem::MaybeUninit::uninit();
-    let (_radio, partitions) = RadioHardware::compose(RadioParts::hooked(&log), 0..0)
-        .split(&mut place, reference_over(&log));
+    let (_radio, partitions) =
+        RadioHardware::compose(crate::radio::over_journal::parts(&log), 0..0)
+            .split(&mut place, crate::radio::over_journal::reference(&log));
     let (off, rx_dma) = WifiOff::from_partition(partitions.wifi);
     let _partition = off.into_partition(rx_dma);
 }
@@ -312,9 +314,9 @@ fn a_stop_s_reset_ends_with_the_keys_erased() {
             ..
         } = parts;
         let edge = WalkerEdge::of_modelled_ring(&mut walker);
-        let halted = OpenMac::for_journal(access).halt(edge, log);
+        let halted = running(access).halt(edge, log);
         let from = writes(log).len();
-        let _mac = WifiOn::for_journal(&mut radio).reset_halted(halted, WIDTH);
+        let _mac = WifiOn::opened(&mut radio, &()).reset_halted(halted, WIDTH);
         let made = writes(log).split_off(from);
         let erasure = erasure(FILL);
         let (before, last) = made.split_at(made.len() - erasure.len());

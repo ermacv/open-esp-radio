@@ -136,7 +136,7 @@ instance.
 
 A group is a subject, and holds all of it: a subject's interfaces are its
 `contracts/`, and what stands in for it in a test is its `model`, which a product
-takes for tests alone (the HAL under its `test-support` feature). A group stands
+takes for tests alone. A group stands
 on `values/` and on itself, which the layer tests hold; `machine/model`, whose
 devices take time, stands on the time's too. A test is a reader as any other: the
 software curve serves the tests of four packages. A library that answers none

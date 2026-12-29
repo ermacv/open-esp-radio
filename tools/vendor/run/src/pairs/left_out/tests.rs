@@ -236,7 +236,7 @@ fn the_other_banks_of_an_interrupt_part() {
             gone.iter().filter(|gone| **gone == status).count()
         })
         .collect();
-    assert_eq!(looks, [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0]);
+    assert_eq!(looks, [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0]);
     for &case in mac_interrupt::PAIR.cases {
         let gone = mac_interrupt::gone(case);
         parts_on_each(of_case(&mac_interrupt::PAIR, case), &made(&gone, 0));

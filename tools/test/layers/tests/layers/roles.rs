@@ -149,8 +149,8 @@ pub(crate) enum Role {
     UnitModel,
     /// `soc/<vendor>/<soc>/testing/models`: a chip's device models over the
     /// register journal, read by the tests of more than one crate. Like
-    /// test support, a product package takes it only as a dev-dependency or
-    /// the HAL under its `test-support` feature ([`test_support_breaches`]).
+    /// test support, a product package takes it only as a dev-dependency
+    /// ([`test_support_breaches`]).
     ChipModels,
     /// `soc/<vendor>/<soc>/testing/radio`: the chip's radio over the register journal, put together of the
     /// HAL's own values and lent to the tests of the drivers above it. It alone of the test's packages stands on the
@@ -355,8 +355,7 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 )
         }
         // The HAL implements the register ports of the family drivers; it
-        // runs no chip driver and no protocol. It alone takes test support,
-        // under its `test-support` feature.
+        // runs no chip driver and no protocol.
         Role::Hal => {
             family_driver
                 || matches!(
@@ -368,8 +367,6 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                         | Role::Facts
                         | Role::Portable
                         | Role::HardwareAccess
-                        | Role::TestSupport
-                        | Role::ChipModels
                 )
         }
         // Test support records what hooked placements load and store, and

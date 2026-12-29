@@ -6,6 +6,7 @@ extern crate std;
 
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::{MacBackoff, with_open};
+use oer_soc_espressif_esp32s31_testing_radio::at_reset;
 use std::boxed::Box;
 use std::vec::Vec;
 
@@ -36,10 +37,8 @@ use oer_protocols_ieee80211_wire::phy::{
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxMetadataEntry;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
-    MacParts, with_mac_parts,
-};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
+use oer_soc_espressif_esp32s31_testing_radio::{MacParts, with_mac_parts};
 
 /// The placement of these tests' MAC: the journal over the queues' model.
 type Journal<'l> = JournalPlaces<'l, MacTransmitQueues<FromFacts>, Unmarked>;
@@ -527,8 +526,7 @@ fn bench<B: Brand<Window = DmaWindow>, R>(
         oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::Instance,
         |mac| {
             let mut mac = mac.transmit();
-            let reset =
-                with_mac_parts(log, |MacParts { access, .. }| ResetMac::for_journal(access));
+            let reset = with_mac_parts(log, |MacParts { access, .. }| at_reset(access));
             let mut installation = installation(stock.arena);
             let mut place = MaybeUninit::uninit();
             let mut air = TxAir::build(&mut place);

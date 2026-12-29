@@ -123,8 +123,7 @@ impl PhyStateRight<ChipPhy> {
 /// requires_clone::<RadioDomain>();
 /// ```
 ///
-/// Its placement is the chip's; a host test of the HAL's `test-support`
-/// places it over a journal.
+/// Its placement is the chip's; `testing/radio` places it over a journal.
 #[must_use = "dropping the radio domain permanently loses the shared registers"]
 pub struct RadioDomain<P: RadioPlaces = ChipPlaces> {
     state: SharedRadioState<P>,
@@ -132,7 +131,7 @@ pub struct RadioDomain<P: RadioPlaces = ChipPlaces> {
 
 impl<P: RadioPlaces> RadioDomain<P> {
     /// Place the shared owner in one domain. This performs no MMIO.
-    pub(crate) fn new(registers: SharedRadioRegisters<P>, reference: Reference) -> Self {
+    pub fn new(registers: SharedRadioRegisters<P>, reference: Reference) -> Self {
         Self {
             state: SharedRadioState {
                 registers,

@@ -700,11 +700,11 @@ fn a_reservation_and_a_close_are_served_behind_the_sends_before_them() {
             {
                 let mut run = pin!(service.run(clock, &mut seen));
                 pass(&mut run);
-                socket.reserve_ahead(2);
-                assert!(socket.try_reserve().unwrap().is_none());
-                pass(&mut run);
-                socket.reserve_ahead(1);
-                let blocks = [(); 2].map(|()| socket.try_reserve().unwrap());
+                let blocks = [(); 2].map(|()| {
+                    assert!(socket.try_reserve().unwrap().is_none());
+                    pass(&mut run);
+                    socket.try_reserve().unwrap()
+                });
                 let mut blocks = Vec::from(blocks);
                 let mut sent = Vec::new();
                 for ask in asks {

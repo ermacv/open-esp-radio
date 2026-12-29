@@ -3,6 +3,7 @@
 //! and its chain of descriptors.
 
 use oer_ip_espressif_wifi_mac_block::with_open;
+use oer_soc_espressif_esp32s31_testing_radio::at_reset;
 use std::vec::Vec;
 
 use oer_ip_espressif_wifi_mac_block::TX_FCS_BYTES;
@@ -330,8 +331,7 @@ fn over_the_device<B: Brand<Window = DmaWindow>>(
         oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::Instance,
         |mac| {
             let mut mac = mac.transmit();
-            let reset =
-                with_mac_parts(log, |MacParts { access, .. }| ResetMac::for_journal(access));
+            let reset = with_mac_parts(log, |MacParts { access, .. }| at_reset(access));
             let mut book = BookPlace::EMPTY;
             let (book, mut installation) =
                 transmit_side(stock.arena, stock.rooms.into_iter(), &mut book);

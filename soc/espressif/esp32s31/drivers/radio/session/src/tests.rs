@@ -8,6 +8,7 @@ use core::cell::Cell;
 use core::future::{Future, poll_fn};
 use core::pin::{Pin, pin};
 use core::task::{Context, Poll, Waker};
+use oer_soc_espressif_esp32s31_testing_radio::running;
 use std::boxed::Box;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -48,10 +49,7 @@ use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     SAR_I2C_RESET_SETTLE, SensorSupply,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{
-    HaltedMac, MacAtRest, OpenMac, ResetMac, UnresetMac, WifiOff, WifiOn,
-};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
-    MacParts, wifi_off, with_mac_parts,
+    HaltedMac, MacAtRest, ResetMac, UnresetMac, WifiOff, WifiOn,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
@@ -62,6 +60,7 @@ use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_esp32s31_testing_radio::with_phy_module;
+use oer_soc_espressif_esp32s31_testing_radio::{MacParts, wifi_off, with_mac_parts};
 
 use super::{
     After, OnBusy, Radio, Release, RfPolicy, Run, Thresholds, Turned, With, phy_channel, session,
@@ -356,7 +355,7 @@ impl Rig {
             (access, walker)
         });
         let edge = WalkerEdge::of_modelled_ring(&mut walker);
-        OpenMac::for_journal(access).halt(edge, self.log)
+        running(access).halt(edge, self.log)
     }
 
     fn wifi(&self) -> WifiOff<Placed> {
