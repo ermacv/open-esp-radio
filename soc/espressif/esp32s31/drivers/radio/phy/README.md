@@ -153,6 +153,14 @@ once, in the reverse of its set-up: a failed registration, its future let go,
 or the guard's end. No path of failure is written, and no fact is stored of
 how far a set-up came.
 
+A take-down's own wait can run out as well, and then a field stays on that it
+would have switched off. So a registration does not lean on the end before it:
+ahead of its first calibration it writes the eight fields that a calibration
+could meet on, or not written, each at its known value and without a look at what
+stands there (`target_port/known_values.rs`). The journal tests of
+`journal_tests/behind_a_failure.rs` make a wait run out at each stage and hold
+the next registration against one that nothing failed before.
+
 RF's state lies in the place and nowhere else: open or closed, with the
 channel tuned last, or out. `Phy::rf` lends the view of the state it is in,
 and a view has that state's operations alone (the chip-ui cases
