@@ -4,7 +4,6 @@
 use core::pin::Pin;
 
 use super::*;
-use crate::RESERVE_AHEAD;
 
 /// Which of two goes first.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

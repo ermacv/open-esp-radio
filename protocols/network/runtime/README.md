@@ -79,10 +79,10 @@ comes after its command ended `Accepted`, which says that the port took the fram
 `LendingSocket` gives it as `Received::Undelivered`, and a producer hears `Produce::undelivered`.
 
 A block comes from the service, which takes a turn. `reserve_ahead` lets a socket hold
-up to `RESERVE_AHEAD` ready, so a sender runs a batch on one turn. A socket asks for
-what it lacks in one request, of at most `RESERVE_AHEAD` blocks. Taking a block
+as many ready as it says, so a sender runs a batch on one turn. A socket asks for
+what it lacks in one request. Taking a block
 asks again once half the look-ahead is out, ready or asked for, so the next request
-goes while the rest still cover the sender. With the look-ahead of sixteen, a sender
+goes while the rest still cover the sender. With a look-ahead of sixteen, a sender
 taking the same c blocks between two turns of the service never finds none ready after
 its first for c of 1 to 10, 12 and 16. Other bursts, and a larger burst after a smaller
 one (sixteen after nine), can still find none and wait for the next request. A
@@ -97,7 +97,12 @@ was still owed, and what it was granted stays its own.
 ## Publishing
 
 A turn's publishing first raises the ready work at the port, then fills each buffer that the port
-lends, until it lends none or the turn's eight frames are spent. The port chooses the station and the
+lends, until it lends none or the turn's 32 frames are spent; a turn that wrote a frame of video or
+voice ends at eight. The port is told of what was written at the end of the turn, before the service
+yields: so no other task's turn lies between a frame and the port's hearing of it. A turn takes as many
+commands of a socket as it may publish, for a frame goes in the turn that took its command, and each
+answer to the port counts what lies in the socket's lane yet, so that the port lends for all of it at
+once. The port chooses the station and the
 priority; among the works that one buffer is for the first goes that the core lists: control
 first as listed, then the sockets in turn from the one whose turn it is, one
 datagram each. The network chooses no air: a frame that is written goes in the port's queue,
@@ -146,9 +151,9 @@ none. Groups belong to the pool and
 outlive services: the composition names them where it claims the pool (`NewPool::groups`), each
 with its limit, and every service over that pool binds the same `Group` values.
 
-A turn first reads the port's link into the core, then takes commands (four a
+A turn first reads the port's link into the core, then takes commands (32 a
 lane), the returns and received frames (eight), then, once it has
-read them all, asks its producer for offers, chooses work and publishes it (eight,
+read them all, asks its producer for offers, chooses work and publishes it (32,
 over the transmit plan below),
 evicts under memory pressure, then hands results and datagrams back. Each part is bounded, so no lane and no port
 starves the others, and sockets waiting for blocks take turns. Every exit of a

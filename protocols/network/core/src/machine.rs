@@ -187,6 +187,19 @@ impl<B> Grant<B> {
     pub(crate) const fn goes_to(&self) -> (Eui48, Dscp) {
         (self.peer, self.dscp)
     }
+
+    /// The flow of the socket whose datagram it is; none of any other work.
+    pub(crate) const fn flow(&self) -> Option<Flow> {
+        match self.work {
+            Work::Datagram { socket, .. } => Some(Flow::socket(socket)),
+            Work::Segment { .. }
+            | Work::Reply { .. }
+            | Work::Request { .. }
+            | Work::Dhcp { .. }
+            | Work::Leasing { .. }
+            | Work::Echo { .. } => None,
+        }
+    }
 }
 
 /// A frame ready to write, as values.

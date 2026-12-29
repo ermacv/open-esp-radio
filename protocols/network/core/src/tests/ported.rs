@@ -134,7 +134,7 @@ impl<
         count: &C,
     ) -> Result<Transmitted<B, T>, Unsent> {
         self.net
-            .publish(&mut self.port, now, expected, produce, goes, count)
+            .publish(&mut self.port, now, expected, produce, (goes, |_| 0), count)
     }
 
     pub(crate) fn transmit<C: Count + ?Sized>(

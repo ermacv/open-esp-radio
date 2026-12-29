@@ -14,31 +14,16 @@ use oer_protocols_network_core::{Arrival, Block, BlockLane, Outcome, Remote, Sen
 pub(crate) use lent::LendingService;
 pub use lent::{LendingLanes, LendingSocket, Lent, Received, RestingLendingLanes};
 
-/// The most blocks a socket holds or asks for ahead of its sends.
-pub const RESERVE_AHEAD: usize = 16;
-
-/// How many blocks one reservation asks for: one to [`RESERVE_AHEAD`]. Its
+/// How many blocks one reservation asks for, from one to 255. Its
 /// constructors clamp to that range or shrink within it, so no request asks
-/// for none or for more than a socket may hold ahead.
+/// for none.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Batch(u8);
 
 impl Batch {
-    /// The most a request asks for.
-    const MOST: Self = {
-        if RESERVE_AHEAD == 0 || RESERVE_AHEAD > u8::MAX as usize {
-            panic!("a reservation counts its blocks in one byte, at least one");
-        }
-        Self(RESERVE_AHEAD as u8)
-    };
-
-    /// `blocks`, held to one and [`RESERVE_AHEAD`].
+    /// `blocks`, held to that range.
     fn clamped(blocks: usize) -> Self {
-        match u8::try_from(blocks) {
-            Ok(0) => Self(1),
-            Ok(blocks) if usize::from(blocks) <= RESERVE_AHEAD => Self(blocks),
-            _ => Self::MOST,
-        }
+        Self(u8::try_from(blocks).unwrap_or(u8::MAX).max(1))
     }
 
     /// What `self` leaves beyond `out`, none when nothing.
@@ -842,7 +827,7 @@ impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CRED
 impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CREDITS: usize>
     Socket<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>
 {
-    /// Hold up to `blocks` ready, at most [`RESERVE_AHEAD`] and at least one,
+    /// Hold up to `blocks` ready, 255 at the most and at least one,
     /// so a sender runs a batch without a turn of the service for each block.
     /// Taking a block asks again once half of them are gone, ready or asked
     /// for.
@@ -968,7 +953,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
 
 #[cfg(test)]
 mod tests {
-    use super::{Batch, Credits, Held, RESERVE_AHEAD};
+    use super::{Batch, Credits, Held};
 
     /// Every tag of the most credits a socket may have is given out, the last
     /// among them.
@@ -985,15 +970,16 @@ mod tests {
 
     #[test]
     fn a_batch_asks_for_one_to_the_look_ahead() {
+        const MOST: usize = u8::MAX as usize;
         assert_eq!(Batch::clamped(0).blocks(), 1);
         assert_eq!(Batch::clamped(5).blocks(), 5);
-        assert_eq!(Batch::clamped(usize::MAX).blocks(), RESERVE_AHEAD);
-        let ahead = Batch::clamped(RESERVE_AHEAD);
+        assert_eq!(Batch::clamped(usize::MAX).blocks(), MOST);
+        let ahead = Batch::clamped(MOST);
         assert_eq!(ahead.beyond(0), Some(ahead));
-        assert_eq!(ahead.beyond(3).map(Batch::blocks), Some(RESERVE_AHEAD - 3));
-        assert_eq!(ahead.beyond(RESERVE_AHEAD), None, "nothing left to ask");
-        assert_eq!(ahead.beyond(RESERVE_AHEAD + 1), None, "more out than ahead");
-        assert_eq!(ahead.half(), RESERVE_AHEAD / 2);
+        assert_eq!(ahead.beyond(3).map(Batch::blocks), Some(MOST - 3));
+        assert_eq!(ahead.beyond(MOST), None, "nothing left to ask");
+        assert_eq!(ahead.beyond(MOST + 1), None, "more out than ahead");
+        assert_eq!(ahead.half(), MOST.div_ceil(2));
         assert_eq!(Batch::clamped(1).half(), 1);
         assert_eq!(Batch::clamped(5).half(), 3);
     }

@@ -34,6 +34,8 @@ pub struct Transmitted<B, T> {
     pub ended: Option<(WorkId, T)>,
     /// What goes next, as the port was told that more waits.
     pub goes_next: Option<Grant<B>>,
+    /// The DSCP that its header has.
+    pub dscp: Dscp,
 }
 
 /// What a look for a received frame found.
@@ -244,8 +246,9 @@ impl<
     /// producer's one outcome, which no later end tells again. `count` hears the frame once it
     /// was written whole ([`Count::materialised`]).
     ///
-    /// The port is told whether more waits that the buffer could have held, of the works that
-    /// `goes` admits; the first of them comes back, to be expected next.
+    /// The port is told how many more wait that the buffer could have held: of the works that `goes`
+    /// admits the first comes back, to be expected next, and what its source has is counted, with what
+    /// `behind` says lies on its way to that socket and was not taken yet.
     ///
     /// # Errors
     /// [`Unsent`].
@@ -255,7 +258,7 @@ impl<
         now: Instant,
         expected: Option<Grant<B>>,
         produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
-        goes: impl Fn(&Demand<B>) -> bool,
+        (goes, behind): (impl Fn(&Demand<B>) -> bool, impl Fn(Flow) -> usize),
         count: &C,
     ) -> Result<Transmitted<B, T>, Unsent> {
         let picks = |core: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
@@ -268,7 +271,7 @@ impl<
                     core.first(now, takes, count).map(Demand::grant)
                 })
         };
-        self.fill(port, now, picks, produce, &goes, count)
+        self.fill(port, now, picks, produce, (&goes, &behind), count)
     }
 
     /// Send the granted work and no other, if the port lends a buffer for it now: for a port with
@@ -294,7 +297,7 @@ impl<
                      asked: Asked| {
             Some(grant).filter(|grant| is_for::<P>(asked, grant.goes_to()))
         };
-        self.fill(port, now, picks, produce, &goes, count)
+        self.fill(port, now, picks, produce, (&goes, &|_| 0), count)
     }
 
     /// Fill the next buffer that the port lends with the work that `picks` finds for it.
@@ -307,7 +310,7 @@ impl<
             Asked,
         ) -> Option<Grant<B>>,
         produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
-        goes: impl Fn(&Demand<B>) -> bool,
+        (goes, behind): (impl Fn(&Demand<B>) -> bool, impl Fn(Flow) -> usize),
         count: &C,
     ) -> Result<Transmitted<B, T>, Unsent> {
         let Self { core, pool } = self;
@@ -322,16 +325,19 @@ impl<
             match core.write_frame(now, &grant, slot, produce) {
                 Some(Ok(frame)) => {
                     counted(count, Count::materialised);
+                    let (flow, (_, dscp)) = (grant.flow(), grant.goes_to());
                     let ended = core.commit(now, grant, pool);
                     let takes =
                         |demand: &Demand<B>| is_for::<P>(asked, demand.goes_to()) && goes(demand);
                     let next = core.first(now, takes, count).map(Demand::grant);
-                    let more = next
-                        .as_ref()
-                        .map_or(More::NONE, |next| More::of(core.source_of(next)));
+                    let runs = next.as_ref().map_or(0, |next| core.source_of(next));
+                    let of = next.as_ref().map_or(flow, Grant::flow);
+                    let lies = u8::try_from(of.map_or(0, &behind)).unwrap_or(u8::MAX);
+                    let more = More::of(runs.saturating_add(lies));
                     sent = Ok(Transmitted {
                         ended,
                         goes_next: next,
+                        dscp,
                     });
                     Answer::Written { frame, more }
                 }

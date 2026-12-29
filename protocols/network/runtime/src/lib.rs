@@ -1,7 +1,3 @@
-#![expect(
-    clippy::cast_possible_truncation,
-    reason = "the pump, the entry and the images"
-)]
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -38,8 +34,8 @@ pub use observation::{
 };
 pub use service::{BindRefused, FRAMES_BETWEEN_LOOKS, MemoryPolicy, Opening, Service, StopLane};
 pub use socket::{
-    LendingLanes, LendingSocket, Lent, Observer, RESERVE_AHEAD, Received, Refusal, Refused,
-    RestingLanes, RestingLendingLanes, Sent, Socket, SocketClosed, SocketLanes,
+    LendingLanes, LendingSocket, Lent, Observer, Received, Refusal, Refused, RestingLanes,
+    RestingLendingLanes, Sent, Socket, SocketClosed, SocketLanes,
 };
 pub use streams::{
     Acknowledged, Birth, Born, BornSeats, Client, Connection, Datagrams, Kept, Listen, Listens,
