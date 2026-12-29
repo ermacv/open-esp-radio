@@ -27,7 +27,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     HardwareIs, Ieee80211Capabilities, PairwiseAt, PortBase, PortRates, Sent, SentOf, Settlement,
     SingleEnd, SingleOutcome, SupportedEdca, TxContender, TxEstimate, TxOutcome, TxPort, VifRole,
 };
-use oer_protocols_ieee80211_core_upper_mac::block_ack::{self, EarlyBits, Told};
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{self, Told};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{AloneLeft, BlockAckTally};
 use oer_protocols_ieee80211_wire::ampdu::{AmpduLength, PsduOctets};
 use oer_protocols_ieee80211_wire::frame::{set_more_data, set_retry_bit};
@@ -1112,14 +1112,24 @@ pub(crate) fn whole<K, B, D, Q>(
             };
             let first = ended.head.sequence;
             let run = usize::from(first.forward_distance(ended.last.sequence)).saturating_add(1);
-            let told = Told::of(*report, newest);
+            // Where the chain's first bit lies in the bitmap; past it for a number before its start.
+            let at = usize::from(report.start_sequence.forward_distance(first));
+            let all = FrameSet::prefix(ended.count).bits();
+            // The bitmap from its bit `at` on; the two questions of it are shifts, and no walk.
+            let bits = |at: usize| {
+                let at = u32::try_from(at).unwrap_or(u32::MAX);
+                report.bitmap.checked_shr(at).unwrap_or(0)
+            };
             run == ended.count.get()
-                && matches!(told, Told::OfThem(_))
-                && EarlyBits::of(*report, newest).is_none()
-                && (0..run).all(|at| {
-                    let at = u16::try_from(at).unwrap_or(u16::MAX);
-                    told.of_frame(first.wrapping_add(at)) == block_ack::Fate::Delivered
-                })
+                && at.saturating_add(run) <= CHAIN_FRAMES
+                && bits(at) & all == all
+                && matches!(Told::of(*report, newest), Told::OfThem(_))
+                // None of a number that did not go.
+                && bits(usize::from(
+                    report
+                        .start_sequence
+                        .forward_distance(newest.wrapping_add(1)),
+                )) == 0
         }
         Sent::Aggregate { .. } => false,
     }
