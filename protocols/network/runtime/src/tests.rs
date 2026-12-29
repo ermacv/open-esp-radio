@@ -52,6 +52,8 @@ pub(crate) const AGE: oer_protocols_network_core::Age =
         Some(age) => age,
         None => panic!("it is some time"),
     };
+/// The commands that a turn takes and the frames that it publishes, of a service that is told of no other bound.
+pub(crate) const LONGEST: usize = crate::LongestTurn::CHAIN.frames();
 /// The blocks that the senders of these tests hold ahead.
 pub(crate) const RESERVE_AHEAD: usize = 16;
 /// Passes of a test before it counts as spinning.
@@ -354,6 +356,29 @@ fn answer_of(frame: &[u8]) -> Option<Vec<u8>> {
         reply.extend_from_slice(&packet);
         reply
     })
+}
+
+/// The peer asks for us: the service owes it a reply.
+fn peer_asks() -> Vec<u8> {
+    let mut frame = EthernetHeader {
+        destination: Eui48::new([0xFF; 6]),
+        source: Eui48::new(PEER),
+        ether_type: EtherType::ARP,
+    }
+    .to_bytes()
+    .to_vec();
+    let mut packet = [0; arp::PACKET_LEN];
+    Arp {
+        operation: Operation::Request,
+        sender_hardware: Eui48::new(PEER),
+        sender_protocol: Ipv4Address::new(PEER_IP),
+        target_hardware: Eui48::new([0; 6]),
+        target_protocol: Ipv4Address::new(OUR_IP),
+    }
+    .write(&mut packet)
+    .unwrap();
+    frame.extend_from_slice(&packet);
+    frame
 }
 
 fn udp_frame(destination_port: u16, data: &[u8]) -> Vec<u8> {

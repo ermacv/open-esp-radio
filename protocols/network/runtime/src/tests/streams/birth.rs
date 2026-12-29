@@ -39,6 +39,7 @@ fn a_network_serves_from_its_birth_and_its_next_run_opens_the_same_again() {
             interface: Interface::new(Eui48::new(LOCAL), ipv4.unwrap(), Mtu::ETHERNET, AGE),
             tcp,
             memory: MemoryPolicy::KEEP,
+            turn: crate::LongestTurn::CHAIN,
             stop: stopping,
             producer: (),
             diagnostics: (),

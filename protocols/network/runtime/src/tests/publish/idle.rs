@@ -7,7 +7,6 @@ use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_core::Mtu;
-use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::dhcp::MessageType;
 
 use super::super::probe::Probe;
@@ -26,29 +25,6 @@ fn turns_after(policy: &Planned, mark: usize) -> Vec<Vec<Step>> {
 /// A turn that sent nothing, and one that sent one frame.
 const NOTHING: &[Step] = &[Step::Published(PublishEnd::Chose)];
 const ONE_FRAME: &[Step] = &[Step::Accepted, Step::Published(PublishEnd::Chose)];
-
-/// The peer asks for us: the service owes it a reply.
-fn peer_asks() -> Vec<u8> {
-    let mut frame = EthernetHeader {
-        destination: Eui48::new([0xFF; 6]),
-        source: Eui48::new(PEER),
-        ether_type: EtherType::ARP,
-    }
-    .to_bytes()
-    .to_vec();
-    let mut packet = [0; arp::PACKET_LEN];
-    Arp {
-        operation: Operation::Request,
-        sender_hardware: Eui48::new(PEER),
-        sender_protocol: Ipv4Address::new(PEER_IP),
-        target_hardware: Eui48::new([0; 6]),
-        target_protocol: Ipv4Address::new(OUR_IP),
-    }
-    .write(&mut packet)
-    .unwrap();
-    frame.extend_from_slice(&packet);
-    frame
-}
 
 fn is_arp_reply(frame: &[u8]) -> bool {
     let (header, payload) = EthernetHeader::parse(frame).unwrap();
