@@ -125,15 +125,15 @@ pub(super) fn vendor_enable<A: Answers>(
     hardware: &mut Journalled<'_, '_, A>,
     control: u16,
 ) {
-    use oer_ip_espressif_fe_block::registers::estimator_control::MeasurementEnable as PhyEstimatorMeasurement;
-    use oer_ip_espressif_fe_block::registers::estimator_control::StartEnable as PhyEstimatorStart;
+    use oer_ip_espressif_fe_block::registers::estimator_control::EstimatorEnable as PhyEstimatorEnable;
+    use oer_ip_espressif_fe_block::registers::estimator_control::MeasurementStart as PhyEstimatorMeasurement;
     oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware)
         .configure(oer_portable_values_bounded::bits::U16::new(control).expect("fifteen bits"));
     oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware)
-        .set_start_enabled(PhyEstimatorStart::Enabled);
+        .set_estimator_enabled(PhyEstimatorEnable::Enabled);
     settle(counter, Duration::from_micros(1));
     oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware)
-        .set_measurement_enabled(PhyEstimatorMeasurement::Enabled);
+        .set_measurement_started(PhyEstimatorMeasurement::Started);
 }
 
 /// The vendor's wait for the estimator: here `not_ready` samples not
@@ -165,13 +165,13 @@ pub(super) fn vendor_disable<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
     hardware: &mut Journalled<'_, '_, A>,
 ) {
-    use oer_ip_espressif_fe_block::registers::estimator_control::MeasurementEnable as PhyEstimatorMeasurement;
-    use oer_ip_espressif_fe_block::registers::estimator_control::StartEnable as PhyEstimatorStart;
+    use oer_ip_espressif_fe_block::registers::estimator_control::EstimatorEnable as PhyEstimatorEnable;
+    use oer_ip_espressif_fe_block::registers::estimator_control::MeasurementStart as PhyEstimatorMeasurement;
     oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware)
-        .set_measurement_enabled(PhyEstimatorMeasurement::Disabled);
+        .set_measurement_started(PhyEstimatorMeasurement::Stopped);
     settle(counter, Duration::from_micros(1));
     oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware)
-        .set_start_enabled(PhyEstimatorStart::Disabled);
+        .set_estimator_enabled(PhyEstimatorEnable::Disabled);
 }
 
 /// The vendor's `phy_dc_iq_est` at `control`: the enable, the poll (here
@@ -798,10 +798,10 @@ mod signal_power {
     /// The vendor's power of `words` at `shift`: each word shifted right
     /// by the shift less two (five bits of it), the sums of I and Q and
     /// the difference of their differences squared and added.
-    fn power(shift: u8, [sum_i, difference_i, difference_q, sum_q]: [i32; 4]) -> i64 {
+    fn power(shift: u8, [first, second, third, fourth]: [i32; 4]) -> i64 {
         let right = u32::from(shift.wrapping_sub(2)) & 0x1f;
-        let sum = i64::from((sum_i >> right).wrapping_add(sum_q >> right));
-        let difference = i64::from((difference_i >> right).wrapping_sub(difference_q >> right));
+        let sum = i64::from((first >> right).wrapping_add(fourth >> right));
+        let difference = i64::from((second >> right).wrapping_sub(third >> right));
         sum.wrapping_mul(sum)
             .wrapping_add(difference.wrapping_mul(difference))
     }

@@ -30,7 +30,7 @@ use super::behind_a_failure::{
 use super::run;
 use crate::channel::{CHANNEL_14, ChannelRequest, REGISTRATION_CHANNEL};
 use crate::target_port::{NoopPhyObserver, PhyFault, PhyPlace, Rf, register};
-use crate::tracking::decision::{Branch, TrackingDecision};
+use crate::tracking::decision::{Branch, Busy, Common, TrackingDecision};
 
 /// What the PHY does between its registration and its end.
 #[derive(Clone, Copy, Debug)]
@@ -148,7 +148,7 @@ fn behind_uses(uses: &[Use], late: Late, bits: Bits) -> Behind {
 const EVERY: TrackingDecision = TrackingDecision {
     rfpll: Branch::Run,
     tx_power: Branch::Run,
-    common: Branch::Run,
+    common: Common::Run(Busy::GoOn),
     transmit: Branch::Run,
 };
 

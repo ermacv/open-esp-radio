@@ -41,7 +41,7 @@ use crate::{
     fault::PhyFault,
     record::WaitSite,
     target_port::{NoopPhyObserver, PhyGrantProtectPort, tracking::calibration},
-    tracking::decision::{Branch, Decided, Measured, TrackingDecision},
+    tracking::decision::{Branch, Busy, Common, Decided, Measured, TrackingDecision},
     tracking::parameters::CalibrationProgress,
 };
 
@@ -82,7 +82,10 @@ fn vendor_decided(state: &PhyState, measured: Measured, calibration: u16) -> Dec
     measured.decide(TrackingDecision {
         rfpll: at(inputs.rfpll, 15),
         tx_power: at(inputs.tx_power, 10),
-        common: at(inputs.common, calibration),
+        common: match at(inputs.common, calibration) {
+            Branch::Run => Common::Run(Busy::GoOn),
+            Branch::Keep => Common::Keep,
+        },
         transmit: at(inputs.transmit, calibration),
     })
 }
@@ -99,7 +102,7 @@ enum Decide {
 const ALL: TrackingDecision = TrackingDecision {
     rfpll: Branch::Run,
     tx_power: Branch::Run,
-    common: Branch::Run,
+    common: Common::Run(Busy::GoOn),
     transmit: Branch::Run,
 };
 
@@ -107,7 +110,7 @@ const ALL: TrackingDecision = TrackingDecision {
 const NONE: TrackingDecision = TrackingDecision {
     rfpll: Branch::Keep,
     tx_power: Branch::Keep,
-    common: Branch::Keep,
+    common: Common::Keep,
     transmit: Branch::Keep,
 };
 
@@ -473,7 +476,7 @@ fn vendor_order<A: Answers>(
         release(hardware, grant);
         steps?;
         state.commit_common_reference(decided_at);
-        progress.common = crate::tracking::parameters::Commit::Committed;
+        progress.common = crate::tracking::parameters::CommonProgress::Committed { heard: None };
     }
     grant.request();
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
@@ -559,7 +562,7 @@ fn both_branches_trace_the_vendor_s_order() {
     assert_eq!(
         ours.answer,
         Ok(CalibrationProgress {
-            common: crate::tracking::parameters::Commit::Committed,
+            common: crate::tracking::parameters::CommonProgress::Committed { heard: None },
             transmit: crate::tracking::parameters::Commit::Committed,
         })
     );
@@ -591,7 +594,7 @@ fn the_transmit_branch_s_reference_is_the_temperature_that_decided_it() {
     assert_eq!(
         ran.answer,
         Ok(CalibrationProgress {
-            common: crate::tracking::parameters::Commit::Committed,
+            common: crate::tracking::parameters::CommonProgress::Committed { heard: None },
             transmit: crate::tracking::parameters::Commit::Committed,
         })
     );
@@ -612,7 +615,7 @@ fn the_transmit_branch_alone_traces_the_vendor_s_order() {
     assert_eq!(
         ours.answer,
         Ok(CalibrationProgress {
-            common: crate::tracking::parameters::Commit::NotRun,
+            common: crate::tracking::parameters::CommonProgress::NotRun,
             transmit: crate::tracking::parameters::Commit::Committed,
         })
     );
@@ -917,7 +920,7 @@ fn the_transmit_branch_is_decided_by_the_threshold_given() {
         assert_eq!(
             ran.answer,
             Ok(CalibrationProgress {
-                common: crate::tracking::parameters::Commit::NotRun,
+                common: crate::tracking::parameters::CommonProgress::NotRun,
                 transmit: if runs {
                     crate::tracking::parameters::Commit::Committed
                 } else {
@@ -1121,7 +1124,7 @@ fn the_pass_traces_the_vendor_s_order_and_reports_each_child() {
     assert_eq!(
         outcome.calibration,
         CalibrationProgress {
-            common: crate::tracking::parameters::Commit::Committed,
+            common: crate::tracking::parameters::CommonProgress::Committed { heard: None },
             transmit: crate::tracking::parameters::Commit::Committed,
         }
     );
@@ -1175,7 +1178,7 @@ fn the_policy_s_calibration_threshold_decides_the_branch() {
         assert_eq!(
             outcome.calibration,
             CalibrationProgress {
-                common: crate::tracking::parameters::Commit::NotRun,
+                common: crate::tracking::parameters::CommonProgress::NotRun,
                 transmit: if runs {
                     crate::tracking::parameters::Commit::Committed
                 } else {
@@ -1308,7 +1311,7 @@ fn a_failed_child_ends_the_pass_with_the_calibration_s_error() {
 fn a_disabled_child_does_not_run() {
     let disabled = Decide::Fixed(TrackingDecision {
         rfpll: Branch::Keep,
-        common: Branch::Keep,
+        common: Common::Keep,
         transmit: Branch::Keep,
         ..ALL
     });
@@ -1907,9 +1910,10 @@ fn every_child(outcome: crate::tracking::parameters::PhyParamTrackingOutcome) {
 /// behind the light pass's children.
 #[test]
 fn a_pass_runs_the_calibration_branches_that_are_due() {
-    use crate::tracking::parameters::Commit::{Committed, NotRun};
+    use crate::tracking::parameters::{Commit, CommonProgress};
+    let committed = CommonProgress::Committed { heard: None };
     let none = Decide::Fixed(TrackingDecision {
-        common: Branch::Keep,
+        common: Common::Keep,
         transmit: Branch::Keep,
         ..ALL
     });
@@ -1926,18 +1930,73 @@ fn a_pass_runs_the_calibration_branches_that_are_due() {
         (passed(warm, none), CalibrationProgress::default()),
         (
             passed(only_common, Decide::Vendor(THRESHOLD)),
-            progress(Committed, NotRun),
+            progress(committed, Commit::NotRun),
         ),
         (
             passed(only_transmit, Decide::Vendor(THRESHOLD)),
-            progress(NotRun, Committed),
+            progress(CommonProgress::NotRun, Commit::Committed),
         ),
         (
             passed(warm, Decide::Fixed(ALL)),
-            progress(Committed, Committed),
+            progress(committed, Commit::Committed),
         ),
     ] {
         every_child(outcome);
         assert_eq!(outcome.calibration, due);
     }
+}
+
+/// The common branch told to keep the codes of a busy channel: the D-codes are new, the RX gain's tables and the
+/// branch's reference are as they were, so the next pass finds it due; told to go on, or over a quiet channel, it
+/// calibrates. The channel's restore and the levels' ends are the same in all.
+#[test]
+fn a_common_branch_kept_for_a_busy_channel_stays_due() {
+    use crate::calibration::estimator::WholeDb;
+    use crate::tracking::parameters::CommonProgress;
+    let common = |busy| {
+        Decide::Fixed(TrackingDecision {
+            common: Common::Run(busy),
+            ..NONE
+        })
+    };
+    let loud = || {
+        models(|devices| {
+            devices.fe.estimator = Estimator::new(EstimatorScript {
+                ready: Readiness::After(0),
+                beside: 0,
+                activity: Activity::First(0),
+                accumulators: Accumulators::Constant([0, 0, 0x7fff_ffff]),
+                signal: Signal::Constant([0; 4]),
+            });
+        })
+    };
+    let made = |make: &dyn Fn() -> PhyDevices<FromFacts>, busy| {
+        let ran = pass(&mut JournalLog::new(make()), warm, common(busy));
+        let outcome = ran.answer.expect("the pass ends");
+        (
+            outcome.calibration.common,
+            results(&ran.state),
+            ran.edges.len(),
+        )
+    };
+    let (kept, after, edges) = made(&loud, Busy::Keep);
+    let CommonProgress::Kept { heard } = kept else {
+        panic!("{kept:?}")
+    };
+    assert!(heard > WholeDb::new(20));
+    let (gone_on, calibrated, whole) = made(&loud, Busy::GoOn);
+    assert_eq!(gone_on, CommonProgress::Committed { heard: None });
+    let (quiet, _, _) = made(&ready, Busy::Keep);
+    assert!(matches!(
+        quiet,
+        CommonProgress::Committed { heard: Some(_) }
+    ));
+    let mut before = PhyState::new(PhyConfig::production());
+    warm(&mut before);
+    assert_eq!(after.0[1], before.calibration_references()[1]);
+    assert_ne!(calibrated.0[1], after.0[1]);
+    assert_eq!(after.3, before.rx_gain_tables());
+    assert_eq!(after.1, calibrated.1, "the D-codes are new in both");
+    assert_ne!(after.1, before.tx_results().dcode());
+    assert_eq!(edges, whole);
 }

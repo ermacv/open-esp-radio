@@ -302,8 +302,17 @@ pub struct Moved {
     /// The number behind the highest.
     pub next: u32,
     pub us: u32,
-    /// How long of it hart 0 waited for an interrupt; `None` in an image that keeps no account.
+    /// How long of it the network's hart waited for an interrupt; `None` in an image that keeps no account.
     pub idle_us: Option<u32>,
+    /// The same of the console's hart, where the network has one of its own.
+    pub beside: Option<Beside>,
+}
+
+/// The console's hart, from the host's question to its answer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Beside {
+    pub us: u32,
+    pub idle_us: u32,
 }
 
 /// Ask how the chains ended that the station sent, since the installation began.

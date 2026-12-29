@@ -37,23 +37,32 @@ provenance = "observed"
 accuracy = "positional"
 completeness = "partial"
 
+[review.entity."TX_STAGE_CAPACITORS"]
+sources = ["BLOB_LIBPHY_PHY_I2C", "BLOB_S31_TX_STAGE_CAPACITORS_20261228"]
+
+[review.entity."TX_STAGE_CAPACITORS.STAGE_1_CAPACITOR"]
+sources = ["BLOB_S31_TX_STAGE_CAPACITORS_20261228"]
+
+[review.entity."TX_STAGE_CAPACITORS.STAGE_2_CAPACITOR"]
+sources = ["BLOB_S31_TX_STAGE_CAPACITORS_20261228"]
+
 [[registers]]
-name = "TX_CAPACITOR_LOW"
+name = "TX_STAGE_CAPACITORS"
 offset = 0x2
 width = 8
 read-safe = { epoch = "r1-calibrated-radio", comparison-mask = 0xff, sources = ["HIL_S31_R1_ANALOG_CAPTURE"] }
 
 [[registers.fields]]
-name = "TX_CAPACITOR_LOW"
+name = "STAGE_1_CAPACITOR"
 bits = "3:0"
 class = "plain"
-description = "Low transmit-capacitor bank field."
+description = "The load capacitor code of the transmit chain's first tuned stage, the vendor's DCAP_STG1."
 
 [[registers.fields]]
-name = "TX_CAPACITOR_HIGH"
+name = "STAGE_2_CAPACITOR"
 bits = "7:4"
 class = "plain"
-description = "High transmit-capacitor bank field."
+description = "The load capacitor code of the transmit chain's second tuned stage, the vendor's DCAP_STG2."
 
 [[registers]]
 name = "WIFI_TX_TEMPERATURE_TRACKING_0"

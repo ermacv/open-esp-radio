@@ -677,12 +677,14 @@ of it in the port (`DataLoss::LeftBehind`);
 `DataPlane::withdraw_unpublished` withdraws every frame, keeping the link,
 before a pairwise key is removed or first installed. `DataPlane::edca` takes another set the BSS announced: the chains that start from then on contend by it,
 and each category's window is held inside its new bounds. Each category has one contention
-window (`WindowExponent`), whichever peer its chains go to: at ECWmin from the
+window (`ContentionWindow`), whichever peer its chains go to: at ECWmin from the
 BSS's data on, and again once the radio stopped; each settlement moves its category's window
 (doubled after a chain that delivered nothing and kept a frame, back to
 ECWmin otherwise), and each publication's start draws its backoff in it
 from the source its caller lends (`BackoffSource`, the engine's
-`Turn::draws`). A start's lifetime is the largest remaining lifetime
+`Turn::draws`). Behind a chain that delivered nothing, its frame kept or given up, the draw counts from its start (`CountsFrom::Start`),
+and else from the idle medium: two of ours that sent in one slot do the same work behind it, and would start in one slot
+again, their counts run out before. A start's lifetime is the largest remaining lifetime
 among the chain's frames, of its category in the set
 (`SupportedEdca::remaining`).
 

@@ -1,6 +1,7 @@
 //! The front end's own settings, each operation against the generated accessors with literal values on
 //! a second journal, over memory of no bits and of every bit set.
 
+use oer_ip_espressif_fe_block::registers::dictionaries::IqCoefficientSource;
 use oer_ip_espressif_fe_block::{
     front_end::AdcRate,
     registers::{
@@ -42,12 +43,12 @@ fn the_front_end_suffix_writes_its_twelve_edges() {
                 w.set_bit_2_opaque();
             });
             f.modify_iq_correction_control(|w| {
-                w.set_rx_iq_correction_mode_low()
-                    .set_rx_iq_correction_mode_high();
+                w.set_rx_iq_correction_enable()
+                    .set_rx_iq_coefficient_source(IqCoefficientSource::GainMemory);
             });
             f.modify_iq_correction_aux(|w| {
-                w.set_tx_iq_correction_mode_low()
-                    .set_tx_iq_correction_mode_high();
+                w.set_tx_iq_correction_enable()
+                    .set_tx_iq_coefficient_source(IqCoefficientSource::GainMemory);
             });
             f.modify_front_end_clear_control(|w| {
                 w.clear_bit_11_opaque();

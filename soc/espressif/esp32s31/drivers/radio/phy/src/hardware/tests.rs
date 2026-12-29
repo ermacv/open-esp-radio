@@ -1,3 +1,4 @@
+use oer_ip_espressif_fe_block::registers::dictionaries::IqCoefficientSource;
 use oer_ip_espressif_wifi_bb_block::agc::GainIndex;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::{AgcUpdate, BssCbw40Digital};
 
@@ -114,7 +115,7 @@ fn vendor_register_init(
     parameter_120: GainIndex,
 ) {
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-        .enable_iq_correction_modes();
+        .enable_iq_corrections();
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers)
         .initialize_limits(parameter_121);
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_agc(registers)
@@ -405,13 +406,13 @@ fn the_root_correction_s_end_raises_the_high_modes_lowers_the_receive_low_and_th
         |hardware| {
             let fe = front_end_baseband(hardware);
             fe.modify_iq_correction_control(|w| {
-                w.set_rx_iq_correction_mode_high();
+                w.set_rx_iq_coefficient_source(IqCoefficientSource::GainMemory);
             });
             fe.modify_iq_correction_aux(|w| {
-                w.set_tx_iq_correction_mode_high();
+                w.set_tx_iq_coefficient_source(IqCoefficientSource::GainMemory);
             });
             fe.modify_iq_correction_control(|w| {
-                w.clear_rx_iq_correction_mode_low();
+                w.clear_rx_iq_correction_enable();
             });
             pbus(hardware).modify_status_clock_force(|w| {
                 w.set_bit_15_opaque(Bit15Opaque::Disabled);

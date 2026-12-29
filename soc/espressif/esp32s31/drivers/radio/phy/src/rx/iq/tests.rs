@@ -2,13 +2,13 @@ use super::*;
 use oer_ip_espressif_fe_block::estimator::Accumulated;
 
 /// The sum of I, the difference of I, the difference of Q and the sum of Q.
-fn signal(words: [i32; 4]) -> SignalPowerSnapshot {
-    let [sum_i, difference_i, difference_q, sum_q] = words.map(Accumulated::new);
-    SignalPowerSnapshot {
-        sum_i,
-        difference_i,
-        difference_q,
-        sum_q,
+fn signal(words: [i32; 4]) -> Correlations {
+    let [first, second, third, fourth] = words.map(Accumulated::new);
+    Correlations {
+        first,
+        second,
+        third,
+        fourth,
     }
 }
 

@@ -133,12 +133,12 @@ impl<P: Placement> Configuration<P> {
             w.set_measure_repeat();
         });
         // SOURCE(esp32s31): ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
-        self.modify_noise_floor_enable_0(|w| {
+        self.modify_noise_floor_auto(|w| {
             w.set_bit_0_opaque();
         });
         // SOURCE(esp32s31): ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
-        self.modify_noise_floor_enable_1(|w| {
-            w.set_bit_0_opaque();
+        self.modify_noise_floor_strobe(|w| {
+            w.set_strobe();
         });
     }
 

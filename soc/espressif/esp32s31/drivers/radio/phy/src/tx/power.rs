@@ -297,7 +297,7 @@ const ENTRY_TARGETS: [TargetSlots; TX_POWER_ENTRY_COUNT] = {
     table
 };
 
-const TX_CAP_ADDRESS: Address = analog_i2c::txrf::tx_capacitor_low::ADDRESS;
+const TX_CAP_ADDRESS: Address = analog_i2c::txrf::tx_stage_capacitors::ADDRESS;
 /// The channels the power control's points are measured on: 1, 6, 11.
 const CHANNEL_FREQUENCIES: [TableFrequency; 3] = [
     table_frequency!(1),

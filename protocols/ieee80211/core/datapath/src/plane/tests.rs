@@ -13,7 +13,7 @@ use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::InterfaceProtection;
 use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, BackoffDraw, BackoffSource, ChainLength, EdcaParameterSet, FrameSet,
+    AggregateEnd, BackoffDraw, BackoffSource, ChainLength, CountsFrom, EdcaParameterSet, FrameSet,
     SingleResponse, Station, SupportedEdca, TxEstimate, TxOutcome, TxPort, TxResponse,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -546,6 +546,7 @@ cases! {
     each_start_has_a_draw_of_its_own => draws_apart,
     a_failed_start_widens_its_categorys_window_and_a_delivery_takes_it_back_to_ecw_min => window_moves,
     a_set_changed_while_a_chain_is_on_the_air_governs_the_next_start => edca_while_on_air,
+    a_draw_behind_a_failure_counts_from_its_start_and_so_does_one_behind_a_frame_given_up => counts_from,
     a_set_change_moves_each_window_inside_its_bounds_before_the_next_start => edca_holds_the_window,
     a_full_block_ack_releases_every_frame_in_order_and_moves_the_window => full_block_ack,
     a_partial_block_ack_keeps_the_missing_frames_first_in_the_book => partial_block_ack,
@@ -734,6 +735,33 @@ fn window_moves(model: Installed<'_>) {
     world.taken(1, BE);
     world.publish();
     assert_eq!(last_backoff(&world), 15, "back to ECWmin");
+}
+
+fn counts_from(model: Installed<'_>) {
+    let mut world = World::new(model, link());
+    world.plan = times(world.single, 2);
+    let last = |world: &World<'_>| {
+        let went = world.port.published().last().unwrap();
+        (went.backoff.get(), went.counts)
+    };
+    world.taken(0, BE);
+    world.publish();
+    assert_eq!(last(&world), (15, CountsFrom::Idle));
+    world.answer(Air::NoAck);
+    assert!(world.settle().lost.is_empty(), "kept for its retry");
+    world.publish();
+    assert_eq!(last(&world), (31, CountsFrom::Start));
+    // The frame is given up: the window is the least again, and the next frame parts by its draw too.
+    world.answer(Air::NoAck);
+    world.settle();
+    world.taken(1, BE);
+    world.publish();
+    assert_eq!(last(&world), (15, CountsFrom::Start));
+    world.answer(Air::Ack);
+    world.settle();
+    world.taken(2, BE);
+    world.publish();
+    assert_eq!(last(&world), (15, CountsFrom::Idle));
 }
 
 /// A single, its retry, another single and an aggregate each take the next draw, and one alone: two

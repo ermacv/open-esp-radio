@@ -13,8 +13,8 @@
 //! only from externally delivered readiness/timer completions.
 
 use oer_ip_espressif_fe_block::estimator::{Accumulated, DcIqAccumulatorSnapshot};
-use oer_ip_espressif_fe_block::registers::estimator_control::MeasurementEnable as PhyEstimatorMeasurement;
-use oer_ip_espressif_fe_block::registers::estimator_control::StartEnable as PhyEstimatorStart;
+use oer_ip_espressif_fe_block::registers::estimator_control::EstimatorEnable as PhyEstimatorEnable;
+use oer_ip_espressif_fe_block::registers::estimator_control::MeasurementStart as PhyEstimatorMeasurement;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_values_bounded::{Index, bits::U16};
 use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
@@ -147,7 +147,7 @@ pub struct PhyDcIqEstimateOutcome {
 /// writes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyDcIqEnable {
-    Start(PhyEstimatorStart),
+    Estimator(PhyEstimatorEnable),
     Measurement(PhyEstimatorMeasurement),
 }
 
@@ -156,13 +156,13 @@ pub(crate) fn set_enable_target(
     enable: PhyDcIqEnable,
 ) {
     match enable {
-        PhyDcIqEnable::Start(start) => {
+        PhyDcIqEnable::Estimator(enable) => {
             oer_soc_espressif_esp32s31_hal::radio::phy::estimator(registers)
-                .set_start_enabled(start);
+                .set_estimator_enabled(enable);
         }
         PhyDcIqEnable::Measurement(measurement) => {
             oer_soc_espressif_esp32s31_hal::radio::phy::estimator(registers)
-                .set_measurement_enabled(measurement);
+                .set_measurement_started(measurement);
         }
     }
 }
@@ -231,11 +231,14 @@ pub(crate) fn enable<K: SettleCounter + ?Sized>(
     window: Window,
 ) {
     oer_soc_espressif_esp32s31_hal::radio::phy::estimator(registers).configure(window.0);
-    set_enable_target(registers, PhyDcIqEnable::Start(PhyEstimatorStart::Enabled));
+    set_enable_target(
+        registers,
+        PhyDcIqEnable::Estimator(PhyEstimatorEnable::Enabled),
+    );
     crate::wait::short_settle(counter, ENABLE_SETTLE);
     set_enable_target(
         registers,
-        PhyDcIqEnable::Measurement(PhyEstimatorMeasurement::Enabled),
+        PhyDcIqEnable::Measurement(PhyEstimatorMeasurement::Started),
     );
 }
 
@@ -247,10 +250,13 @@ pub(crate) fn disable<K: SettleCounter + ?Sized>(
 ) {
     set_enable_target(
         registers,
-        PhyDcIqEnable::Measurement(PhyEstimatorMeasurement::Disabled),
+        PhyDcIqEnable::Measurement(PhyEstimatorMeasurement::Stopped),
     );
     crate::wait::short_settle(counter, ENABLE_SETTLE);
-    set_enable_target(registers, PhyDcIqEnable::Start(PhyEstimatorStart::Disabled));
+    set_enable_target(
+        registers,
+        PhyDcIqEnable::Estimator(PhyEstimatorEnable::Disabled),
+    );
 }
 
 /// One DC/IQ estimate, whole: rev0 ROM `phy_dc_iq_est`. The estimator's
@@ -339,6 +345,11 @@ pub struct WholeDb(i16);
 impl WholeDb {
     pub const fn new(decibels: i16) -> Self {
         Self(decibels)
+    }
+
+    /// The decibels, for a record that leaves the chip.
+    pub const fn get(self) -> i16 {
+        self.0
     }
 }
 

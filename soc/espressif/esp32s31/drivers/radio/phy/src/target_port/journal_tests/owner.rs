@@ -27,7 +27,7 @@ use crate::fault::PhyFault;
 use crate::record::{PhyRecord, Transaction, WaitSite};
 use crate::target_port::owner::RfState;
 use crate::target_port::{NoopPhyObserver, Phy, PhyPlace, Rf, RfClosed, RfOpen, register};
-use crate::tracking::decision::{Branch, TrackingDecision};
+use crate::tracking::decision::{Branch, Busy, Common, TrackingDecision};
 use crate::{PhyConfig, PhyState};
 
 type Placement<'l> = JournalPlaces<'l, Devices, Unmarked>;
@@ -199,7 +199,7 @@ fn is_out(phy: &mut Guard<'_, '_, '_>) -> bool {
 const EVERY: TrackingDecision = TrackingDecision {
     rfpll: Branch::Run,
     tx_power: Branch::Run,
-    common: Branch::Run,
+    common: Common::Run(Busy::GoOn),
     transmit: Branch::Run,
 };
 
@@ -358,7 +358,7 @@ fn a_tracking_pass_without_wifi_holds_the_arbiter_s_clock_alone() {
     ready(|log, place, sensor| {
         let phy = registered(place, sensor);
         let decision = TrackingDecision {
-            common: Branch::Keep,
+            common: Common::Keep,
             transmit: Branch::Keep,
             ..EVERY
         };

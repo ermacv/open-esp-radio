@@ -270,7 +270,7 @@ fn a_bus_wait_of_the_bluetooth_control_that_runs_out_is_kept_in_the_record() {
     assert!(
         matches!(
             record.last().map(|last| (last.site, last.transaction)),
-            Some((WaitSite::BluetoothTxPowerControl, Transaction::AnalogBus(_)))
+            Some((WaitSite::BluetoothTxFilter, Transaction::AnalogBus(_)))
         ),
         "{record:?}"
     );
@@ -319,7 +319,7 @@ fn the_power_level_s_take_down_runs_the_exit_after_the_control_s_fault() {
     assert_eq!(control_record.count(), 1, "{control_record:?}");
     assert_eq!(
         control_record.last().map(|wait| wait.site),
-        Some(WaitSite::BluetoothTxPowerControl)
+        Some(WaitSite::BluetoothTxFilter)
     );
     assert_eq!(exit_alone, Err(PhyFault));
     assert_eq!(answer, Err(PhyFault));

@@ -3,13 +3,12 @@
 
 use crate::on_journal;
 use oer_ip_espressif_fe_block::{
-    pbus::{PbusPoint, PhyClockPair},
+    pbus::{PbusPoint, PhyClockPair, SidesForce},
     registers::{
+        dictionaries::SideForce,
         mode::WorkModeEnable,
         pbus_command::{DebugModeEnable, Path as PbusPath, Selector},
-        status_clock_force::{
-            Bit14Opaque, Bit15Opaque, Bits8_11Opaque as PhyForceTxRxPhase, TxClockEnablePair,
-        },
+        status_clock_force::{Bit14Opaque, Bit15Opaque, TxClockEnablePair},
     },
 };
 use oer_portable_machine_model::{JournalLog, OneBlock, compare_runs};
@@ -30,20 +29,20 @@ fn same_accesses(
 }
 
 #[test]
-fn a_force_txrx_phase_replaces_its_four_bits() {
+fn a_force_of_the_sides_replaces_both_fields_at_once() {
     // SOURCE(esp32s31): ROM_REV0_PHY_CLOCK_FORCE (`phy_force_txrx_off` at
-    // 0x2f827bb0: a fresh read and replacement of bits 11:8 a phase).
-    for phase in [
-        PhyForceTxRxPhase::EnableInitialPhase,
-        PhyForceTxRxPhase::EnableFinalPhase,
-        PhyForceTxRxPhase::DisableInitialPhase,
-        PhyForceTxRxPhase::DisableFinalPhase,
+    // 0x2f827bb0: a fresh read and replacement of bits 11:8, the values 8, 10, 2 and 0).
+    for (transmit, receive) in [
+        (SideForce::Off, SideForce::Released),
+        (SideForce::Off, SideForce::Off),
+        (SideForce::Released, SideForce::Off),
+        (SideForce::Released, SideForce::Released),
     ] {
         same_accesses(
-            |hardware| hardware.pbus.set_force_txrx_mode(phase),
+            |hardware| hardware.pbus.force_sides(SidesForce { transmit, receive }),
             |hardware| {
                 hardware.pbus.modify_status_clock_force(|w| {
-                    w.set_bits_8_11_opaque(phase);
+                    w.set_rx_force(receive).set_tx_force(transmit);
                 });
             },
         );

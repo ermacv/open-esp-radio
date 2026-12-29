@@ -4,12 +4,14 @@
 
 use super::*;
 use crate::calibration::baseband::PhyRxGainMemoryParameters;
+use crate::calibration::estimator::WholeDb;
 use crate::journal_runs::work_mode;
 use crate::record::Cause;
 use crate::rx::{
     gain::PhyRxGainInitParameters,
     gain_calibration::{PhyRxGainDcParameters, PhyRxGainTables},
 };
+use crate::tracking::{decision::Busy, parameters::CommonProgress};
 use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
 use oer_ip_espressif_fe_block::iq_correction::IqCorrection;
@@ -447,18 +449,20 @@ fn bank_take_down<A: Answers>(
 
 /// The shared bank's calibration: its first BB result forced with bit 1
 /// set, its enable off around its eleven gains (each with its mixer and
-/// its baseband search), on again whatever they did.
+/// its baseband search), on again whatever they did; `ahead` is made before the first.
 fn shared_bank<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
     hardware: &mut Journalled<'_, '_, A>,
     receiver: Receiver,
+    ahead: impl FnOnce(&runs::RunCounter<'_, A>, &mut Journalled<'_, '_, A>) -> Run,
 ) -> Run {
     let (rounds, _) = receiver.rounds();
     let first = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
         .read_result(PbusPoint::new(Bb, First));
     forced(counter, hardware, &[(Bb, First, first.get() | 2)])?;
-    let mut gains = || {
+    let gains = || {
         shared_field(counter, hardware, 0)?;
+        ahead(counter, hardware)?;
         for (value, mixer) in SHARED_GAINS.into_iter().zip(SHARED_MIXERS) {
             gain(counter, hardware, value)?;
             forced(counter, hardware, &[(Rfrx, Second, mixer)])?;
@@ -522,7 +526,9 @@ fn calibrate<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
     hardware: &mut Journalled<'_, '_, A>,
     receiver: Receiver,
+    ahead: impl FnOnce(&runs::RunCounter<'_, A>, &mut Journalled<'_, '_, A>) -> Run,
 ) -> Run {
+    let mut ahead = Some(ahead);
     for shared in [true, false] {
         counter.label(if shared {
             "the shared bank"
@@ -530,8 +536,8 @@ fn calibrate<A: Answers>(
             "the Wi-Fi bank"
         });
         let run = bank_set_up(counter, hardware).and_then(|()| {
-            if shared {
-                shared_bank(counter, hardware, receiver)
+            if let Some(ahead) = ahead.take() {
+                shared_bank(counter, hardware, receiver, ahead)
             } else {
                 wifi_bank(counter, hardware, receiver)
             }
@@ -594,8 +600,22 @@ fn vendor<A: Answers>(
     receiver: Receiver,
     tables: [[u16; 2]; 2],
 ) -> Run {
+    vendor_behind(counter, hardware, receiver, tables, |_, _| Ok(()))
+}
+
+/// The pairs that a calibration from the unset codes ends at.
+const UNSET_CODES: [[u16; 2]; 2] = [[0x100; 2]; 2];
+
+/// [`vendor`] with `ahead` before its first search.
+fn vendor_behind<A: Answers>(
+    counter: &runs::RunCounter<'_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
+    receiver: Receiver,
+    tables: [[u16; 2]; 2],
+    ahead: impl FnOnce(&runs::RunCounter<'_, A>, &mut Journalled<'_, '_, A>) -> Run,
+) -> Run {
     oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(hardware).clear_control();
-    let run = calibrate(counter, hardware, receiver);
+    let run = calibrate(counter, hardware, receiver, ahead);
     oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(hardware).leave_control();
     run?;
     counter.label("the publication");
@@ -620,7 +640,7 @@ fn vendor<A: Answers>(
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
         .configure_rx_gain_limits(oer_portable_values_bounded::Index::constant::<0x47>());
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-        .enable_iq_correction_modes();
+        .enable_iq_corrections();
     Ok(())
 }
 
@@ -1206,4 +1226,105 @@ fn searches_that_accept_no_round_end_after_their_last() {
             + 2 * radio
             + 2 * 2 * 7
     );
+}
+
+/// The estimate by which the calibration listens, at the shared bank's eighth gain under the codes that `dc` holds
+/// there: the gain's set-up and its mixer, the codes at the first paths, the settle, one estimate.
+fn listening<A: Answers>(
+    counter: &runs::RunCounter<'_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
+    dc: u16,
+) -> Run {
+    gain(counter, hardware, 0x7b)?;
+    forced(
+        counter,
+        hardware,
+        &[(Rfrx, Second, 0xb8), (DcoA, First, dc), (DcoB, First, dc)],
+    )?;
+    settle(counter, Duration::from_micros(10));
+    estimate(counter, hardware)
+}
+
+/// The procedure told to keep the codes of a busy channel, over `lent`: what it answered and the tables it left.
+fn keeping<A: Answers>(
+    counter: &runs::RunCounter<'_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
+    record: &mut PhyRecord,
+    mut lent: PhyRxGainTables,
+) -> (Result<CommonProgress, PhyFault>, PhyRxGainTables) {
+    let answer = crate::rx::gain::rx_gain_unless_busy::<_, _>(
+        counter,
+        hardware,
+        WHOLE,
+        &mut lent,
+        record,
+        Busy::Keep,
+    );
+    (answer, lent)
+}
+
+/// A channel with a source: the shared bank is set up, one estimate is made, and everything is taken down. No
+/// table is written, no gain memory and no limit, and the record has no search.
+#[test]
+fn a_busy_channel_leaves_the_codes_and_takes_every_level_down() {
+    let ((answer, left), record) = same(
+        || models(Receiver::Loud),
+        |counter, hardware, record| keeping(counter, hardware, record, LENT),
+        |counter, hardware| {
+            oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(hardware).clear_control();
+            let _run = bank_set_up(counter, hardware);
+            let first = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
+                .read_result(PbusPoint::new(Bb, First));
+            let _run = forced(counter, hardware, &[(Bb, First, first.get() | 2)]);
+            let _run = shared_field(counter, hardware, 0);
+            let _run = listening(counter, hardware, 0x111);
+            let _run = shared_field(counter, hardware, 1);
+            let _run = bank_take_down(counter, hardware);
+            oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(hardware).leave_control();
+        },
+    );
+    let Ok(CommonProgress::Kept { heard }) = answer else {
+        panic!("{answer:?}")
+    };
+    assert!(heard > WholeDb::new(20), "{heard:?}");
+    assert_eq!(left, LENT);
+    assert_eq!(record.rx_dc(), crate::record::RxDcSearches::Converged);
+}
+
+/// A channel without one: the steps are the vendor's with the listening ahead of the first search, and the
+/// tables are the calibration's.
+#[test]
+fn a_quiet_channel_is_listened_to_once_and_calibrated() {
+    let ((answer, left), record) = same(
+        || models(Receiver::Quiet),
+        |counter, hardware, record| keeping(counter, hardware, record, LENT),
+        |counter, hardware| {
+            let _run = vendor_behind(counter, hardware, Receiver::Quiet, UNSET_CODES, |c, h| {
+                listening(c, h, 0x111)
+            });
+        },
+    );
+    let Ok(CommonProgress::Committed { heard: Some(heard) }) = answer else {
+        panic!("{answer:?}")
+    };
+    assert!(heard <= WholeDb::new(15), "{heard:?}");
+    assert_eq!(left, UNSET);
+    assert_eq!(record.rx_dc(), crate::record::RxDcSearches::Converged);
+}
+
+/// An estimate that never ends is a fault of the listening, and the levels are taken down behind it.
+#[test]
+fn a_listening_that_fails_is_a_fault() {
+    let ((answer, left), record) = same(
+        || faulty(Receiver::Quiet, Fault::Estimator(0)),
+        |counter, hardware, record| keeping(counter, hardware, record, LENT),
+        |counter, hardware| {
+            let _run = vendor_behind(counter, hardware, Receiver::Quiet, UNSET_CODES, |c, h| {
+                listening(c, h, 0x111)
+            });
+        },
+    );
+    assert_eq!(answer, Err(PhyFault));
+    assert_eq!(left, LENT);
+    assert!(record.last().is_some());
 }

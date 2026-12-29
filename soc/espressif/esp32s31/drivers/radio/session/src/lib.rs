@@ -19,7 +19,7 @@
 //!    is home.
 //!
 //! The session holds no number of its own: when to track, at which shifts of
-//! the temperature a branch runs and when RF closes are its [`Policy`]'s. It
+//! the temperature a branch runs and when RF closes are its [`RfPolicy`]'s. It
 //! never tries again by itself: a refused start ends its question, and whoever
 //! asked decides on the next.
 //!
@@ -63,7 +63,7 @@ mod policy;
 mod powers;
 
 pub use channel::phy_channel;
-pub use policy::{Policy, Thresholds};
+pub use policy::{OnBusy, RfPolicy, Thresholds};
 pub use powers::PhyTargets;
 
 #[cfg(test)]
@@ -82,7 +82,7 @@ pub struct With<'w, 's, T, P: RadioPlaces, O> {
     /// The application level's timer.
     pub timer: &'w T,
     /// When to track, and at which shifts.
-    pub policy: &'w Policy,
+    pub policy: &'w RfPolicy,
     /// The PHY's observer.
     pub observer: O,
 }
@@ -376,7 +376,7 @@ where
     let measured =
         open.measure_temperature(with.sensor.settled(with.timer).await, &mut observer)?;
     let inputs = open.state().tracking_inputs(&measured, with.timer.now());
-    let decided = measured.decide(with.policy.thresholds.decide(&inputs));
+    let decided = measured.decide(with.policy.decide(&inputs));
     let (_open, outcome) = open.track(with.sensor.settled(with.timer).await, observer, decided)?;
     Ok(outcome)
 }
@@ -459,7 +459,7 @@ pub async fn session<T, P, N, R, O>(
     wifi: WifiOff<P>,
     link: &mut SessionLink<N, P>,
     release: &mut Answers<Release, (), R>,
-    policy: &Policy,
+    policy: &RfPolicy,
     observer: O,
 ) -> !
 where

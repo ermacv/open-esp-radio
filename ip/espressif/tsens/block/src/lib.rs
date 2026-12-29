@@ -266,4 +266,9 @@ impl TemperatureShift {
     pub const fn from_degrees(degrees: u16) -> Self {
         Self(degrees)
     }
+
+    /// Whether it is the longer of the two, for a check as the code builds.
+    pub const fn exceeds(self, other: Self) -> bool {
+        self.0 > other.0
+    }
 }

@@ -56,6 +56,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
 use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::PhyTimer;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{NoopPhyObserver, PhyPlace};
 use oer_soc_espressif_esp32s31_drivers_radio_session::{self as session, Release};
+pub use oer_soc_espressif_esp32s31_drivers_radio_session::{OnBusy, RfPolicy, Thresholds};
+pub use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift;
 use oer_soc_espressif_esp32s31_hal::radio::domain::Reference;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_esp32s31_hal::system::root::RadioHardware;
@@ -85,8 +87,8 @@ pub struct Settings {
     pub first: On,
     /// The most that is sent at, beside what the domain, the board and the PHY allow.
     pub power_cap: Option<Mbm>,
-    /// How long RF stays open for nobody. The PHY is tracked at the vendor's period and thresholds.
-    pub rf_idle: Duration,
+    /// When the PHY is tracked and what a pass does, and how long RF stays open for nobody.
+    pub rf: RfPolicy,
     pub failing: &'static RadioPolicy,
     pub station: StationPolicy,
     /// How visits of other channels lie beside the link.
@@ -207,7 +209,7 @@ pub struct Session<T: Table> {
     parts: SessionParts,
     link: SessionLink<T::Notify>,
     release: Answering<'static, Release, ()>,
-    policy: session::Policy,
+    policy: session::RfPolicy,
     cycles: CycleCounter,
 }
 
@@ -373,7 +375,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
             parts,
             link: session_link,
             release,
-            policy: session::Policy::vendor(settings.rf_idle),
+            policy: settings.rf,
             cycles,
         },
         controller: Controller {

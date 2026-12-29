@@ -138,7 +138,7 @@ pub(crate) fn publish_phy_tx_cap(
     use oer_soc_espressif_esp32s31_hal::analog_i2c;
     oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers).write_command_slot(
         oer_portable_values_bounded::Index::constant::<1>(),
-        analog_i2c::txrf::tx_capacitor_low::ADDRESS,
+        analog_i2c::txrf::tx_stage_capacitors::ADDRESS,
         read_back.get(),
     );
 }
@@ -231,7 +231,7 @@ pub(crate) fn configure_phy_registers(
     parameters: crate::calibration::baseband::PhyRegisterInitParameters,
 ) {
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-        .enable_iq_correction_modes();
+        .enable_iq_corrections();
     initialize_phy_agc(registers, parameters);
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers)
         .initialize_saturation_gain();

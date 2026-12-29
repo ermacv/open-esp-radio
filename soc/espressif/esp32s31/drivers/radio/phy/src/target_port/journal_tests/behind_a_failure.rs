@@ -524,13 +524,13 @@ pub(super) fn settings() -> Vec<(Place, u32)> {
         // The crystal's duty, written as each pass of its search begins.
         analog(ulp_bod::xtal_duty_candidate::ADDRESS),
         // The transmitter's capacitor, filters and powers, before the first stage of the analog settings.
-        analog(txrf::tx_capacitor_low::ADDRESS),
-        analog(bbtop::byte_18_opaque::ADDRESS),
-        analog(bbtop::byte_19_opaque::ADDRESS),
-        analog(bbtop::byte_1c_opaque::ADDRESS),
-        analog(bbtop::byte_1d_opaque::ADDRESS),
-        analog(bbtop::bluetooth_tx_power_high_0::ADDRESS),
-        analog(bbtop::bluetooth_tx_power_high_1::ADDRESS),
+        analog(txrf::tx_stage_capacitors::ADDRESS),
+        analog(bbtop::bluetooth_filter_capacitor_4::ADDRESS),
+        analog(bbtop::bluetooth_filter_capacitor_5::ADDRESS),
+        analog(bbtop::bluetooth_tx_filter_capacitor_0::ADDRESS),
+        analog(bbtop::bluetooth_tx_filter_capacitor_1::ADDRESS),
+        analog(bbtop::bluetooth_tx_filter_capacitor_2::ADDRESS),
+        analog(bbtop::bluetooth_tx_filter_capacitor_3::ADDRESS),
         // PBUS's command, each written before it is given.
         (front_end(fe::pbus_command::OFFSET), u32::MAX),
     ]
@@ -654,7 +654,7 @@ fn a_command_of_the_bus_that_runs_out_leaves_nothing_for_the_next_calibration() 
             WaitSite::BasebandTemperatureFirst,
             WaitSite::BasebandTemperatureSecond,
             WaitSite::BluetoothTxCapField,
-            WaitSite::BluetoothTxPowerControl,
+            WaitSite::BluetoothTxFilter,
             WaitSite::BluetoothTxPowerField,
             WaitSite::ChannelFrequencyInit,
             WaitSite::ChannelTemperature,

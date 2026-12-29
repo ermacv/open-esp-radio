@@ -243,8 +243,8 @@ pub struct PhyTxCapSearchOutcome {
 
 /// The two banks' fields, low and high.
 const TX_CAP_FIELDS: [crate::analog::i2c::Field; 2] = [
-    analog_i2c::txrf::tx_capacitor_low::TX_CAPACITOR_LOW,
-    analog_i2c::txrf::tx_capacitor_low::TX_CAPACITOR_HIGH,
+    analog_i2c::txrf::tx_stage_capacitors::STAGE_1_CAPACITOR,
+    analog_i2c::txrf::tx_stage_capacitors::STAGE_2_CAPACITOR,
 ];
 
 const fn tx_cap_max(bank: TxCapBank) -> TxCapCandidate {
@@ -821,8 +821,8 @@ pub(crate) fn tx_cap<
                     crate::record::WaitSite::TxCapFrequency,
                 )?;
                 for largest in [
-                    routed!(analog_i2c::txrf::tx_capacitor_low::TX_CAPACITOR_LOW, 7),
-                    routed!(analog_i2c::txrf::tx_capacitor_low::TX_CAPACITOR_HIGH, 13),
+                    routed!(analog_i2c::txrf::tx_stage_capacitors::STAGE_1_CAPACITOR, 7),
+                    routed!(analog_i2c::txrf::tx_stage_capacitors::STAGE_2_CAPACITOR, 13),
                 ] {
                     crate::analog::i2c::write_field(
                         counter,

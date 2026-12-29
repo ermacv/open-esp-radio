@@ -140,8 +140,10 @@ pub use analog::i2c::{SdmStability, open_i2c_power, open_i2c_xpd};
 pub use analog::pbus::ForceTxRxDepth;
 pub use analog::pbus::memory::pbus_memory;
 pub use analog::pbus::pbus_clear;
+pub use calibration::estimator::WholeDb;
 pub use hardware::ToneSelector;
 pub use rx::dc_offset::ControlCleared;
+pub use rx::gain::{PhyRxGainInitParameters, rx_gain_unless_busy};
 pub use scope::{Level, within};
 pub use state::{
     Channel14Mic, PhyCalibrationSnapshot, PhyCommonCalibration, PhyConfig, PhyState,
@@ -182,7 +184,7 @@ pub use {
     channel::{ChannelNumber, ChannelRequest, REGISTRATION_CHANNEL},
     rx::{
         dc_offset::{ReceiveDcCode, ReceiveDcPair},
-        gain_calibration::PhyRxGainDcQuality,
+        gain_calibration::{PhyRxGainDcQuality, PhyRxGainTables},
         saturation::RxSaturation,
     },
 };
