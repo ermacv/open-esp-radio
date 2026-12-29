@@ -841,11 +841,17 @@ impl RadioHardware {
     /// Measure the arbiter's registers behind `CLK_COEX_EN`: with the gate open a store and a load, with it shut a load, a
     /// store and a load, with it open again a load. `step` is told each access before it is made, and `read` each word.
     pub fn measure_arbiter(&mut self, mut step: impl FnMut(u32), mut read: impl FnMut(u32)) {
+        use crate::power::clock::Dependency;
         use oer_portable_machine_mmio::Fence;
         use oer_portable_values_bounded::bits::U32;
         use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
-        let bus = crate::radio::domain::WithPhy::held();
+        use oer_soc_espressif_family_radio_modem_clock::RegisterPort as _;
         let shared = &mut self.partitions.shared;
+        // What the product's hold of the coexistence's module does, in its order.
+        let bus = shared.radio_phy.publish_power_state();
+        shared
+            .radio_phy
+            .open(Dependency::Pll160AndModemSource, &bus);
         let mut clocks = shared
             .radio_phy
             .peripherals
@@ -886,6 +892,10 @@ impl RadioHardware {
             w.set_primary_tick_image(U32::constant::<0>());
         });
         gate(ClockGate::Disabled);
+        shared
+            .radio_phy
+            .close(Dependency::Pll160AndModemSource, &bus);
+        shared.radio_phy.withdraw_power_state(bus);
         step(9);
     }
 
