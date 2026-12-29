@@ -149,6 +149,7 @@ pub use state::{
 pub use target_port::bluetooth::BluetoothTxPowerLevel;
 pub use target_port::calibration::TxDcPwdetFields;
 pub use target_port::channel::channel;
+pub use target_port::known_values::known_values;
 pub use target_port::pass::{measure, pass};
 pub use target_port::tracking::{calibration, disable_hardware_frequency, rfpll, tx_power};
 pub use target_port::{NoopPhyObserver, PhyGrantProtectPort, PhyObserver};

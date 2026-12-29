@@ -232,9 +232,53 @@ pub(crate) fn sar2_initialization<K: SettleCounter + WaitTally + ?Sized>(
         analog_i2c::saradc::adc_sar2_initial_code_high_addr::ADC_SAR2_INITIAL_CODE_HIGH_ADDR,
         0x05
     );
-    const LOW: Byte = routed_byte!(analog_i2c::saradc::adc_sar2_initial_code_low_addr::ADDRESS);
     write_field(counter, registers, HIGH, record, site)?;
+    sar2_initial_code_low(counter, registers, record, site)
+}
+
+/// The low byte of the SAR2's initial code.
+fn sar2_initial_code_low<K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<(), PhyFault> {
+    const LOW: Byte = routed_byte!(analog_i2c::saradc::adc_sar2_initial_code_low_addr::ADDRESS);
     write_byte(counter, registers, LOW, 0x78, record, site)
+}
+
+/// The five analog fields that a registration begins from, each at one known value
+/// ([`crate::target_port::known_values`]): RF closed, the TX IQ's loopback off, the RC calibration's
+/// output path and its enable off, the low byte of the SAR2's initial code.
+///
+/// # Errors
+///
+/// [`PhyFault`]: a write's wait ran out; the writes after it did not run,
+/// and the record keeps its byte and `site`.
+pub(crate) fn known_analog_values<K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<(), PhyFault> {
+    const CLOSE_CONTROL: Byte = routed_byte!(analog_i2c::bbtop::rf_close_control::ADDRESS);
+    const LOOPBACK_OFF: FieldValue = routed!(
+        analog_i2c::bbtop::tx_iq_loopback_enable::TX_IQ_LOOPBACK_ENABLE,
+        0
+    );
+    write_byte(
+        counter,
+        registers,
+        CLOSE_CONTROL,
+        super::RF_CLOSED,
+        record,
+        site,
+    )?;
+    write_field(counter, registers, LOOPBACK_OFF, record, site)?;
+    for value in RC_END {
+        write_field(counter, registers, value, record, site)?;
+    }
+    sar2_initial_code_low(counter, registers, record, site)
 }
 
 /// The high field of the SAR2's initial code.

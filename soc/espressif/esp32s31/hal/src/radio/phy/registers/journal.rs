@@ -354,6 +354,12 @@ pub mod words {
     /// The SAR's analog I2C out of reset (`RSTB_PERIF_I2C`).
     pub const SAR_RESET_RELEASED: u32 = pac::pmu::ana_peri_pwr_ctrl::RSTB_PERIF_I2C_MASK;
 
+    /// `LP_AON_CLKRST.RTC_SAR2_PWDET_CCT`: the SAR2's mode as the power detector.
+    pub const POWER_DETECTOR_MODE: Word = Word {
+        region: regions::lp_aon_clkrst::REGION,
+        offset: offset!(pac::lp_aonclkrst::rtc_sar2_pwdet_cct::OFFSET),
+    };
+
     /// `LP_PERI_CLKRST.TSENS_CTRL`: the sensor's clock and reset.
     pub const SENSOR_CLOCK_RESET: Word = Word {
         region: regions::lp_periclkrst::REGION,

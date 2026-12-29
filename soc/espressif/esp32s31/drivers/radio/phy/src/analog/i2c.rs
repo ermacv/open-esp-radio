@@ -26,8 +26,8 @@ pub(crate) use settings::{RF_CLOSED, StageTwoPair};
 pub use procedure::{RcCalibration, RcResult, SdmStability, open_i2c_power, open_i2c_xpd};
 pub(crate) use procedure::{
     Sar2InitialCode, adc_rate, bias_registers, enable_bbpll_calibration, filter_dcap, i2c_init1,
-    rc_calibration, rc_calibration_settings, read_charge_pump, read_sar2_initial_code,
-    rfpll_charge_pump, sar2_initialization,
+    known_analog_values, rc_calibration, rc_calibration_settings, read_charge_pump,
+    read_sar2_initial_code, rfpll_charge_pump, sar2_initialization,
 };
 
 /// The SDM sample's value once the analog supply has settled.
