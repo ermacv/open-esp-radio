@@ -22,12 +22,14 @@ const SLOT_MICROS: NonZeroU64 = match NonZeroU64::new(9) {
     Some(micros) => micros,
     None => panic!("a slot is no nought"),
 };
-/// From a frame's end on the air to the port's read of the end that no answer came for: the MAC's wait for it, the
-/// handler and the wake. 98 to 103 us were seen, and this is the next whole slot above them: more costs the
-/// repeat a slot each, and less lets the smallest draws run out before the start.
+/// From the end of the MAC's wait for an answer that did not come to the port's read of that end: the handler and the
+/// wake. The slots begin behind that wait (IEEE Std 802.11-2024, 10.23.2.4, c)), which is 39 us at the least
+/// (10.23.2.2: SIFS, a slot and aRxPHYStartDelay). From the frame's end to the read 98 to 103 us were seen, so this is
+/// their difference at its upper side: more costs the repeat time, and less lets the smallest draws run out
+/// before the start.
 ///
 /// SOURCE(esp32s31): HW_WIFIMAC_TX_END_READ_20261229.
-const UNSEEN: Duration = Duration::from_micros(108);
+const UNSEEN: Duration = Duration::from_micros(64);
 
 /// The number of `contention` for a start `behind` which the last end was read so long ago; none since the opening.
 ///
@@ -50,7 +52,7 @@ pub(super) fn number<K: Ieee80211Capabilities>(
     MacBackoff::slots(sum.unwrap_or(draw))
 }
 
-/// The slots of an idle medium that the MAC counted from a frame's end to a start `behind` whose read, an AIFS
+/// The slots of an idle medium that the MAC counted from a frame's unanswered end to a start `behind` whose read, an AIFS
 /// of `aifsn` slots before them.
 fn slots(behind: Duration, aifsn: u8) -> u64 {
     let aifs = u64::from(aifsn).saturating_mul(SLOT_MICROS.get());
