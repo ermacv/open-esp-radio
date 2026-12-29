@@ -68,7 +68,7 @@ pub const fn overriding_elements(
         c4,
         c5,
     ] = rsne;
-    let [first, _] = capabilities.to_bytes();
+    let [first, _, _] = capabilities.to_bytes();
     [
         VENDOR,
         RSNE_BODY,

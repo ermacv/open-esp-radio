@@ -102,7 +102,7 @@ pub const AP_WPA2_AND_WPA3_RSN_ELEMENT: [u8; RSN_TRANSITION_ELEMENT_LEN] = rsn_t
 
 /// RSNXE of an access point that offers SAE hash to element.
 pub const AP_SAE_H2E_RSNX_ELEMENT: RsnxElement =
-    rsnx_element(RsnExtendedCapabilities::from_bytes([0; 2]).with_sae_h2e(true));
+    rsnx_element(RsnExtendedCapabilities::NONE.with_sae_h2e(true));
 
 const WPA3_ELEMENTS: BssSecurityElements =
     match BssSecurityElements::new(&AP_WPA3_RSN_ELEMENT, AP_SAE_H2E_RSNX_ELEMENT.as_bytes()) {
@@ -132,7 +132,7 @@ pub const AP_OVERRIDDEN_RSN_ELEMENT: [u8; RSN_SINGLE_SUITE_ELEMENT_LEN] = rsn_si
 /// Override that announces hash to element. There is no RSNXE.
 pub const AP_OVERRIDING_ELEMENTS: [u8; OVERRIDING_CAPACITY] = overriding_elements(
     AP_WPA3_RSN_ELEMENT,
-    RsnExtendedCapabilities::from_bytes([0; 2]).with_sae_h2e(true),
+    RsnExtendedCapabilities::NONE.with_sae_h2e(true),
 );
 
 const OVERRIDDEN_ELEMENTS: BssSecurityElements =

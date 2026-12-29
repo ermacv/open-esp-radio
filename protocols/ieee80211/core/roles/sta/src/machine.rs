@@ -1861,7 +1861,7 @@ impl ConnectedRsn {
     #[inline(never)]
     fn receive_eapol<E: Engines, R: RandomSource>(
         &mut self,
-        eapol: EapolKeyFrame<'_>,
+        (eapol, name): (EapolKeyFrame<'_>, &[u8]),
         protection: EapolProtection,
         (now, message3): (Instant, Duration),
         lent: &mut StaLent<'_, E, R>,
@@ -1881,7 +1881,7 @@ impl ConnectedRsn {
                 return Ok(());
             }
             (EapolKeyMessage::PairwiseMessage3, _) => {
-                match self.supplicant.on_message3(eapol, lent.engines)? {
+                match self.supplicant.on_message3(eapol, name, lent.engines)? {
                     RsnConnectedMessage3::Renewed(keys) => self.renewed(keys, (now, message3)),
                     RsnConnectedMessage3::Again(keys) => {
                         self.message3_again(Arrived { keys, protection });
@@ -2010,7 +2010,10 @@ const fn end_code<S>(end: &RsnStaEnd<S>) -> ReasonCode {
             | RsnFrameError::MissingRsnxe
             | RsnFrameError::UnexpectedRsnxe
             | RsnFrameError::UnexpectedOverride
-            | RsnFrameError::OverriddenMismatch,
+            | RsnFrameError::OverriddenMismatch
+            | RsnFrameError::MissingName
+            | RsnFrameError::DuplicateName
+            | RsnFrameError::NameMismatch,
         ) => ReasonCode::HANDSHAKE_ELEMENT_MISMATCH,
         RsnStaEnd::KeyDataTooLong
         | RsnStaEnd::KeyUnwrap(_)
@@ -4390,7 +4393,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     return Err(RxDropReason::Protection.into());
                 };
                 let message3 = self.config.policy.message3;
-                match rsn.receive_eapol(packet, protection, (now, message3.get()), lent) {
+                let named = (packet, self.profile.ssid.as_slice());
+                match rsn.receive_eapol(named, protection, (now, message3.get()), lent) {
                     Ok(()) => Change::Keep,
                     Err(EapolRefused::Drops(error)) => return Err(error.into()),
                     Err(EapolRefused::Ends(reason, code)) => {
@@ -5074,9 +5078,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         };
         let message = eapol.message();
         // Message 3's key data is unwrapped here, in the step that takes it.
-        let received = handshake
-            .supplicant
-            .on_eapol(eapol, &handshake.pmk, engines);
+        let received =
+            handshake
+                .supplicant
+                .on_eapol(eapol, (&handshake.pmk, &self.profile.ssid), engines);
         match received {
             Ok(RsnStaEapol::Answer) => {
                 // The first Message 1 begins the wait for Message 3. One that comes again, which

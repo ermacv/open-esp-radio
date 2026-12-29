@@ -82,7 +82,17 @@ pub enum LaptopNetwork {
         security: RouterSecurity,
         coexistence: LaptopCoexistence,
         beacons: LaptopBeacons,
+        name: LaptopName,
     },
+}
+
+/// Whether the laptop's network says its name in Message 3 of the 4-way handshake to a station that asks for it (IEEE
+/// Std 802.11-2024, 12.7.6.4).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LaptopName {
+    Unsaid,
+    Protected,
 }
 
 /// Whether the laptop's network protects its beacons.

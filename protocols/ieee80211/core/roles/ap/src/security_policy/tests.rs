@@ -74,14 +74,16 @@ fn the_personal_profile_advertises_its_recorded_element() {
 
 #[test]
 fn wpa2_admits_a_psk_client_and_keeps_its_exact_elements() {
-    let rsnxe = [244, 1, 0x20];
-    let admitted = admit_psk(&ApAssociationSecurityObservation {
-        rsnxe: ElementOccurrence::Once(&rsnxe),
-        ..request(ElementOccurrence::Once(&PSK))
-    })
-    .unwrap();
-    assert_eq!(admitted.ies.as_bytes(), [&PSK[..], &rsnxe].concat());
-    assert_eq!(admitted.management, FrameProtection::Unprotected);
+    // Of one octet of capabilities and of three: what of them we do not know is kept with the rest.
+    for rsnxe in [&[244, 1, 0x20][..], &[244, 3, 0x02, 0, 0x20]] {
+        let admitted = admit_psk(&ApAssociationSecurityObservation {
+            rsnxe: ElementOccurrence::Once(rsnxe),
+            ..request(ElementOccurrence::Once(&PSK))
+        })
+        .unwrap();
+        assert_eq!(admitted.ies.as_bytes(), [&PSK[..], rsnxe].concat());
+        assert_eq!(admitted.management, FrameProtection::Unprotected);
+    }
     // One that is able to protect its management frames does, whether it asks for it or not, and
     // whether it names the cipher or not.
     let mut asks = PSK_ABLE;
@@ -139,14 +141,17 @@ fn wpa2_refuses_what_it_does_not_offer() {
 fn wpa3_admits_sae_that_protects_its_management_and_nothing_else() {
     let mut capable = SAE;
     capable[20] = 0x80;
-    let rsnxe = [244, 1, 0x20];
-    for element in [SAE, capable] {
+    for (element, rsnxe) in [
+        (SAE, &[244, 1, 0x20][..]),
+        (capable, &[244, 1, 0x20]),
+        (SAE, &[244, 3, 0x22, 0, 0x20]),
+    ] {
         let admitted = admit_sae(&ApAssociationSecurityObservation {
-            rsnxe: ElementOccurrence::Once(&rsnxe),
+            rsnxe: ElementOccurrence::Once(rsnxe),
             ..request(ElementOccurrence::Once(&element))
         })
         .unwrap();
-        assert_eq!(admitted.ies.as_bytes(), [&element[..], &rsnxe].concat());
+        assert_eq!(admitted.ies.as_bytes(), [&element[..], rsnxe].concat());
         assert!(admitted.sae_h2e);
     }
     for (rsnxe, h2e) in [

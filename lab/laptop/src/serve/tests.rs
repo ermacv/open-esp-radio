@@ -12,6 +12,7 @@ fn ht(security: RouterSecurity, coexistence: LaptopCoexistence) -> LaptopNetwork
         security,
         coexistence,
         beacons: LaptopBeacons::Open,
+        name: LaptopName::Unsaid,
     }
 }
 
@@ -112,19 +113,32 @@ fn a_line_of_another_interface_says_nothing_of_ours() {
 /// frames.
 #[test]
 fn protected_beacons_come_with_an_address_of_nobody() {
-    let of = |security, beacons| {
+    let of = |security, beacons, name| {
         let network = LaptopNetwork::Ht {
             width: RouterChannelWidth::Mhz20,
             security,
             coexistence: LaptopCoexistence::Ignored,
             beacons,
+            name,
         };
         Served::new("ours", KEY, 9, network, "DE")
     };
-    let protected = of(RouterSecurity::Wpa3, LaptopBeacons::Protected).unwrap();
+    let protected = of(
+        RouterSecurity::Wpa3,
+        LaptopBeacons::Protected,
+        LaptopName::Protected,
+    )
+    .unwrap();
     let file = protected.configuration("wlan0");
     assert!(has(&file, "beacon_prot=1") && has(&file, "wpa_group_rekey=30"));
-    let open = of(RouterSecurity::Wpa3, LaptopBeacons::Open).unwrap();
-    assert!(!open.configuration("wlan0").contains("beacon_prot"));
-    assert!(of(PLAIN, LaptopBeacons::Protected).is_err());
+    let open = of(
+        RouterSecurity::Wpa3,
+        LaptopBeacons::Open,
+        LaptopName::Unsaid,
+    )
+    .unwrap();
+    assert!(has(&file, "ssid_protection=1"));
+    let other = open.configuration("wlan0");
+    assert!(!other.contains("beacon_prot") && !other.contains("ssid_protection"));
+    assert!(of(PLAIN, LaptopBeacons::Protected, LaptopName::Unsaid).is_err());
 }

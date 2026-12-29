@@ -259,15 +259,18 @@ fn five_minutes(cx: &mut Cx<'_>) -> Result<(), Failure> {
 fn protected_beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let (network, serves) = Network::of_the_laptop(cx)?;
     names(cx, &network, Security::Wpa3, network.passphrase())?;
+    let listens = network::Listens::by_the_router(cx)?;
     let linked = joins(cx, LINK)?;
     let address = leases_in(cx, LINK, SERVED_ADDRESS)?;
     let before = stands(cx)?;
+    let heard = listens.ends(Eui48::new(before.own))?;
     let answered = traffic::of_the_laptop(cx, address)?;
     let now = stands(cx)?;
     cx.measure(
         "protected-beacons",
         json!({
             "protection": format!("{:?}", linked.protection),
+            "heard": heard,
             "answered": answered,
             "beacons": format!("{:?}", now.beacons),
             "news": now.beacon_news,
@@ -284,7 +287,14 @@ fn protected_beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )?;
     leaves(cx)?;
     serves.end(ANSWER)?;
-    Ok(())
+    // The network said that its Message 3 has the name, and the station's request that it wants it so.
+    match heard.asks {
+        Some(said) if said[2] & 0x20 != 0 => Ok(()),
+        Some(said) => Err(Failure::Fail(format!(
+            "the request does not ask for the network's name: {said:02x?}"
+        ))),
+        None => Err(Failure::Incomplete("the ear missed the request".to_owned())),
+    }
 }
 
 /// The station in a fresh network of WPA2 and WPA3, by WPA3.

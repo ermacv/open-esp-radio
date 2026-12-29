@@ -86,7 +86,7 @@ fn renew(
     frame: Packet,
 ) -> Result<Option<RsnPairwiseKeys>, RsnConnectedSupplicantError<Infallible>> {
     connected
-        .on_message3(frame.key_frame(), &mut software())
+        .on_message3(frame.key_frame(), b"ssid", &mut software())
         .map(|message3| match message3 {
             RsnConnectedMessage3::Renewed(renewal) => Some(renewal),
             RsnConnectedMessage3::Again(_) => None,
@@ -177,7 +177,7 @@ fn a_renewal_begun_leaves_the_old_keys_in_use() {
         bytes[9..17].copy_from_slice(&4_u64.to_be_bytes());
     });
     let Ok(RsnConnectedMessage3::Again(request)) =
-        connected.on_message3(again.key_frame(), &mut software())
+        connected.on_message3(again.key_frame(), b"ssid", &mut software())
     else {
         panic!("the completed Message 3 is still the one completed");
     };
@@ -288,4 +288,36 @@ fn a_renewal_with_other_elements_ends() {
         )),
         RsnConnectedSupplicantError::RenewalEnded(RsnStaEnd::KeyData(RsnFrameError::RsnIeMismatch))
     );
+}
+
+/// A renewal of the key names the network as the first handshake does.
+#[test]
+fn a_renewal_that_names_another_network_ends() {
+    for (name, connects) in [(&b"\0\x04ssid"[..], true), (b"\0\x04SSID", false)] {
+        let (mut connected, _, _) = completed_connected();
+        let own = [&RSN[..], &NAMED].concat();
+        connected.association.association_security_ies =
+            OwnedAssociationSecurityIes::try_copy_bytes(&own).unwrap();
+        begin(
+            &mut connected,
+            &message1(3, NEW_ANONCE, crate::frames::SecureBit::Set),
+            NEW_SNONCE,
+        )
+        .unwrap();
+        let new = ptk_of(NEW_ANONCE, NEW_SNONCE);
+        let plain = plain_with(&[], &[name]);
+        let wrapped = software_wrap(new.kek().as_bytes(), &plain).unwrap();
+        let frame = RsnTxFrame::<512>::message3(
+            crate::Akm::Psk,
+            Eui48::new(LOCAL),
+            ReplayCounter::new(4),
+            NEW_ANONCE,
+            [0; 8],
+            wrapped.as_bytes(),
+        )
+        .unwrap()
+        .authenticate(&new, &mut software())
+        .unwrap();
+        assert_eq!(renew(&mut connected, owned(&frame)).is_ok(), connects);
+    }
 }

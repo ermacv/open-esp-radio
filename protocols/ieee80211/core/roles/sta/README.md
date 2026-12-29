@@ -85,6 +85,12 @@ room for. The request and Message 2 name the element (RSN Selection), each SNonc
 access point to say all of them in its Message 3, and that Message 3 is compared with the digest. So whoever takes the
 stronger element out of a beacon, or changes one, ends the handshake with reason 17, and so does one that puts it in.
 
+**The network's name is asked for in Message 3** where the access point's RSNXE offers it (IEEE Std 802.11-2024, 12.7.6.4),
+and to no other the station shows that bit: one that does not know it may refuse a longer RSNXE. A Message 3 without the
+name of the Association Request, or with another, ends the handshake and the link. It closes the way of whoever relays a station
+to another network of the same password: hash to element and the pre-shared key of a passphrase have the name in their key,
+the loop of SAE has not.
+
 **A network may say that its transition to WPA3 is over** (the same document, 9): the KDE comes in a Message 3, and it is
 heard of a link by SAE alone. As that link stands the station's profile of both modes becomes `StaSecurity::Wpa3`, the
 pre-shared key erased, and `StaNotice::TransitionOver` says so, once. The station stores nothing: the next

@@ -16,8 +16,8 @@ use crate::{
     Akm, EapolKeyFrame, Kek, Pmk, Ptk, PtkContext, RsnKeyConfirmationKey,
     frames::{
         KeyDataUnread, OwnedAssociationSecurityIes, RsnBigtk, RsnFrameError, RsnGroupKeys, RsnIgtk,
-        RsnSigned, SecureBit, group_message2, message2, message4, parse_group_gtk_key_data,
-        parse_gtk_key_data,
+        RsnSigned, SecureBit, group_message2, is_named, message2, message4,
+        parse_group_gtk_key_data, parse_gtk_key_data,
     },
     keys::RsnKeyInstall,
     nonce::SupplicantNonce,
@@ -31,6 +31,7 @@ use oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData;
 use oer_protocols_ieee80211_wire::eapol::{KeyInformation, Nonce, ReplayCounter};
 use oer_protocols_ieee80211_wire::security::GroupManagementCipher;
 use oer_protocols_ieee80211_wire::security::overriding::RsnVariant;
+use oer_protocols_ieee80211_wire::security::rsn::rsnx_capabilities;
 use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -471,7 +472,7 @@ impl RsnConnectedSupplicant {
         }
     }
 
-    /// Authenticate a Message 3. One of the renewal under way gives its keys
+    /// Authenticate a Message 3 in the network `name`, the SSID of the station's Association Request. One of the renewal under way gives its keys
     /// ([`RsnConnectedMessage3::Renewed`]); any other is the completed handshake's again
     /// and produces no pairwise work: its group keys are taken while the installed PTK
     /// and its frontiers stay.
@@ -486,6 +487,7 @@ impl RsnConnectedSupplicant {
     pub fn on_message3<E: Engines>(
         &mut self,
         key: EapolKeyFrame<'_>,
+        name: &[u8],
         engines: &mut E,
     ) -> Result<RsnConnectedMessage3, RsnConnectedSupplicantError<E::Stop>> {
         if let Renewal::Keyed { keyed, .. } = &self.renewal
@@ -494,7 +496,7 @@ impl RsnConnectedSupplicant {
             if key.replay_counter() <= self.frontier {
                 return Err(RsnConnectedSupplicantError::StaleReplayCounter);
             }
-            let renewal = renewed(&self.association, key, keyed, engines)?;
+            let renewal = renewed(&self.association, (key, name), keyed, engines)?;
             // From here on the supplicant authenticates and unwraps under the
             // new PTK, whose temporal key is yet to be installed.
             (self.key_confirmation, self.key_encryption) = keyed.ptk.connected_keys();
@@ -505,7 +507,7 @@ impl RsnConnectedSupplicant {
         }
         self.completed_message3
             .validate_fields(self.key_confirmation.akm(), key)?;
-        self.group_keys(KeysOf::Message3, key, engines)
+        self.group_keys(KeysOf::Message3(name), key, engines)
             .map(RsnConnectedMessage3::Again)
     }
 
@@ -541,7 +543,7 @@ impl RsnConnectedSupplicant {
     /// any received in a valid message", and its own moves once the MIC is found valid.
     fn group_keys<E: Engines>(
         &mut self,
-        of: KeysOf,
+        of: KeysOf<'_>,
         key: EapolKeyFrame<'_>,
         engines: &mut E,
     ) -> Result<RsnGroupKeyInstallRequest, RsnConnectedSupplicantError<E::Stop>> {
@@ -563,13 +565,8 @@ impl RsnConnectedSupplicant {
         let plain = unwrap_key_data(engines, &self.key_encryption, key.key_data(), &mut buffer)
             .map_err(KeyDataError::into_connected)?;
         let (keys, response) = match of {
-            KeysOf::Message3 => (
-                parse_gtk_key_data(
-                    plain,
-                    self.association.announced.get(),
-                    self.association.group_management,
-                    engines,
-                )?,
+            KeysOf::Message3(name) => (
+                self.association.message3_keys(plain, name, engines)?,
                 RsnStaAnswer::Message4(replay_counter),
             ),
             KeysOf::GroupMessage1 => (
@@ -583,9 +580,9 @@ impl RsnConnectedSupplicant {
 
 /// The message that brings group keys to a connected station.
 #[derive(Clone, Copy)]
-enum KeysOf {
-    /// The completed handshake's again.
-    Message3,
+enum KeysOf<'n> {
+    /// The completed handshake's again, in the network of this name.
+    Message3(&'n [u8]),
     GroupMessage1,
 }
 
@@ -727,7 +724,7 @@ impl Association {
     /// that was verified: the Message 1's proves nothing.
     fn message3<E: Engines>(
         &self,
-        key: EapolKeyFrame<'_>,
+        (key, name): (EapolKeyFrame<'_>, &[u8]),
         keyed: &Keyed,
         engines: &mut E,
     ) -> Result<RsnGroupKeys, Message3Refused<E::Stop>> {
@@ -745,14 +742,29 @@ impl Association {
         let mut buffer = RsnKeyData::new();
         let plain = unwrap_key_data(engines, keyed.ptk.kek(), key.key_data(), &mut buffer)
             .map_err(|error| Message3Refused::End(error.into_end()))?;
-        parse_gtk_key_data(plain, self.announced.get(), self.group_management, engines).map_err(
-            |error| {
-                Message3Refused::End(match error {
-                    KeyDataUnread::Frame(error) => RsnStaEnd::KeyData(error),
-                    KeyDataUnread::Engine(stop) => RsnStaEnd::Engine(stop),
-                })
-            },
-        )
+        self.message3_keys(plain, name, engines).map_err(|error| {
+            Message3Refused::End(match error {
+                KeyDataUnread::Frame(error) => RsnStaEnd::KeyData(error),
+                KeyDataUnread::Engine(stop) => RsnStaEnd::Engine(stop),
+            })
+        })
+    }
+
+    /// The keys of a Message 3's key data `plain`, which repeats what the access point announced and, where both
+    /// sides said so in their RSNXE, names the network `name` that the station asked for (IEEE Std 802.11-2024, 12.7.6.6).
+    /// The station says it behind an access point that did, so its own element tells of both.
+    fn message3_keys<E: Engines>(
+        &self,
+        plain: &[u8],
+        name: &[u8],
+        engines: &mut E,
+    ) -> Result<RsnGroupKeys, KeyDataUnread<E::Stop>> {
+        let keys = parse_gtk_key_data(plain, self.announced.get(), self.group_management, engines)?;
+        let own = rsnx_capabilities(self.association_security_ies.rsnxe());
+        if own.is_some_and(|own| own.ssid_protection()) {
+            is_named(plain, name).map_err(KeyDataUnread::Frame)?;
+        }
+        Ok(keys)
     }
 }
 
@@ -866,7 +878,7 @@ impl RsnStaHandshake {
     }
 
     /// Take one EAPOL-Key frame of the access point with the association's
-    /// `pmk`.
+    /// `pmk` in the network `name`, the SSID of its Association Request.
     ///
     /// A Message 1 derives the PTK in the same step, and Message 2 is owed. A
     /// Message 3 has its MIC verified and its key data unwrapped and parsed on `engines`, all
@@ -889,7 +901,7 @@ impl RsnStaHandshake {
     pub fn on_eapol<E: Engines>(
         &mut self,
         key: EapolKeyFrame<'_>,
-        pmk: &Pmk,
+        (pmk, name): (&Pmk, &[u8]),
         engines: &mut E,
     ) -> Result<RsnStaEapol<E::Stop>, RsnStaError<E::Stop>> {
         if key.key_info().descriptor_version() != self.association.akm.key_descriptor_version() {
@@ -899,7 +911,7 @@ impl RsnStaHandshake {
         }
         match key.message() {
             crate::EapolKeyMessage::PairwiseMessage1 => self.on_message1(key, pmk, engines),
-            crate::EapolKeyMessage::PairwiseMessage3 => self.on_message3(key, pmk, engines),
+            crate::EapolKeyMessage::PairwiseMessage3 => self.on_message3((key, name), pmk, engines),
             _ => Err(RsnStaError::Rejected(RsnStateError::UnsupportedMessage)),
         }
     }
@@ -958,7 +970,7 @@ impl RsnStaHandshake {
 
     fn on_message3<E: Engines>(
         &mut self,
-        key: EapolKeyFrame<'_>,
+        (key, name): (EapolKeyFrame<'_>, &[u8]),
         pmk: &Pmk,
         engines: &mut E,
     ) -> Result<RsnStaEapol<E::Stop>, RsnStaError<E::Stop>> {
@@ -977,7 +989,7 @@ impl RsnStaHandshake {
             .transpose()
             .map_err(RsnStaError::Engine)?;
         let keyed = of_another.as_ref().unwrap_or(keyed);
-        let answered = match self.association.message3(key, keyed, engines) {
+        let answered = match self.association.message3((key, name), keyed, engines) {
             Ok(group) => {
                 let (key_confirmation, key_encryption) = keyed.ptk.connected_keys();
                 RsnStaEapol::Connected(RsnStaConnected {
@@ -1004,11 +1016,11 @@ impl RsnStaHandshake {
 /// `keyed` began.
 fn renewed<E: Engines>(
     association: &Association,
-    key: EapolKeyFrame<'_>,
+    (key, name): (EapolKeyFrame<'_>, &[u8]),
     keyed: &Keyed,
     engines: &mut E,
 ) -> Result<RsnPairwiseKeys, RsnConnectedSupplicantError<E::Stop>> {
-    match association.message3(key, keyed, engines) {
+    match association.message3((key, name), keyed, engines) {
         Ok(group) => Ok(pairwise_keys(association, &keyed.ptk, key, group)),
         Err(Message3Refused::Refused(error)) => Err(error.into()),
         Err(Message3Refused::End(end)) => Err(RsnConnectedSupplicantError::RenewalEnded(end)),

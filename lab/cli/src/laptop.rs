@@ -17,7 +17,7 @@ use oer_lab_records::{
         Claim,
         spectrum::{Emits, Need, Spectrum},
     },
-    laptop::{LaptopBeacons, LaptopCoexistence, LaptopNetwork, LaptopOperation},
+    laptop::{LaptopBeacons, LaptopCoexistence, LaptopName, LaptopNetwork, LaptopOperation},
     readiness::LAPTOP,
     router::{
         CAPTURE_OCTETS, CaptureReport, CaptureWidth, ManagementProtection, RouterChannelWidth,
@@ -105,6 +105,7 @@ impl NetworkArg {
                 (Some(scan_seconds), true) => LaptopCoexistence::HeededUnscanned { scan_seconds },
             },
             beacons: LaptopBeacons::Open,
+            name: LaptopName::Unsaid,
         }
     }
 

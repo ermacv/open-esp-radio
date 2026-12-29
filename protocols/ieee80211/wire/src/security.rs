@@ -163,8 +163,8 @@ pub enum LinkSecurity {
 /// The longest RSN element a BSS advertises here: CCMP, three AKMs, no PMKID
 /// and a group management cipher.
 pub const RSNE_CAPACITY: usize = rsn::RSN_TRANSITION_ELEMENT_LEN;
-/// The longest RSNXE a BSS advertises here: two octets of capabilities.
-pub const RSNXE_CAPACITY: usize = 4;
+/// The longest RSNXE that is written here: three octets of capabilities.
+pub const RSNXE_CAPACITY: usize = 5;
 
 /// The longest elements by which a BSS overrides them here: an RSNE Override and an RSNXE Override.
 pub const OVERRIDING_CAPACITY: usize =

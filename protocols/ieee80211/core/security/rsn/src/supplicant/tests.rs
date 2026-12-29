@@ -52,7 +52,7 @@ fn process(
     frame: Packet,
     pmk: &Pmk,
 ) -> Result<RsnStaEapol<Infallible>, RsnStaError<Infallible>> {
-    handshake.on_eapol(frame.key_frame(), pmk, &mut software())
+    handshake.on_eapol(frame.key_frame(), (pmk, b"ssid"), &mut software())
 }
 
 fn test_pmk() -> Pmk {
@@ -317,7 +317,7 @@ fn a_message3_under_a_counter_that_was_used_is_dropped() {
     });
     for used in [duplicate.clone(), bad_mic, changed, older] {
         // The engine that refuses shows that no MIC is computed.
-        let refused = connected.on_message3(used.key_frame(), &mut refusing(usize::MAX));
+        let refused = connected.on_message3(used.key_frame(), b"ssid", &mut refusing(usize::MAX));
         assert!(matches!(
             refused,
             Err(RsnConnectedSupplicantError::StaleReplayCounter)
@@ -327,7 +327,7 @@ fn a_message3_under_a_counter_that_was_used_is_dropped() {
         bytes[9..17].copy_from_slice(&3_u64.to_be_bytes());
     });
     let Ok(RsnConnectedMessage3::Again(request)) =
-        connected.on_message3(counted.key_frame(), &mut software())
+        connected.on_message3(counted.key_frame(), b"ssid", &mut software())
     else {
         panic!("the authenticator says it again")
     };
@@ -346,7 +346,7 @@ fn connected_duplicate_message3_rejects_changed_protocol_fields() {
         bytes[0] ^= 1;
     });
     assert!(matches!(
-        connected.on_message3(wrong_protocol.key_frame(), &mut software()),
+        connected.on_message3(wrong_protocol.key_frame(), b"ssid", &mut software()),
         Err(RsnConnectedSupplicantError::ProtocolVersionMismatch)
     ));
 
@@ -355,7 +355,7 @@ fn connected_duplicate_message3_rejects_changed_protocol_fields() {
         bytes[5..7].copy_from_slice(&((key_info & !0x0007) | 1).to_be_bytes());
     });
     assert!(matches!(
-        connected.on_message3(wrong_descriptor.key_frame(), &mut software()),
+        connected.on_message3(wrong_descriptor.key_frame(), b"ssid", &mut software()),
         Err(RsnConnectedSupplicantError::UnsupportedDescriptorVersion)
     ));
 
@@ -364,7 +364,7 @@ fn connected_duplicate_message3_rejects_changed_protocol_fields() {
         bytes[5..7].copy_from_slice(&key_info.to_be_bytes());
     });
     assert!(matches!(
-        connected.on_message3(wrong_flags.key_frame(), &mut software()),
+        connected.on_message3(wrong_flags.key_frame(), b"ssid", &mut software()),
         Err(RsnConnectedSupplicantError::UnsupportedMessage)
     ));
 
@@ -372,7 +372,7 @@ fn connected_duplicate_message3_rejects_changed_protocol_fields() {
         bytes[9..17].copy_from_slice(&1_u64.to_be_bytes());
     });
     assert!(matches!(
-        connected.on_message3(wrong_replay.key_frame(), &mut software()),
+        connected.on_message3(wrong_replay.key_frame(), b"ssid", &mut software()),
         Err(RsnConnectedSupplicantError::StaleReplayCounter)
     ));
 
@@ -380,7 +380,7 @@ fn connected_duplicate_message3_rejects_changed_protocol_fields() {
         bytes[17] ^= 1;
     });
     assert!(matches!(
-        connected.on_message3(wrong_anonce.key_frame(), &mut software()),
+        connected.on_message3(wrong_anonce.key_frame(), b"ssid", &mut software()),
         Err(RsnConnectedSupplicantError::AuthenticatorNonceMismatch)
     ));
 }
@@ -585,7 +585,11 @@ fn a_recorded_message3_installs_nothing_behind_the_first() {
     assert_eq!(connected.keys.group.group().key().as_bytes(), &[0x5a; 16]);
     let refused = |handshake: &mut RsnStaHandshake, packet: Packet| {
         // The engine that refuses shows that no MIC is computed.
-        let refused = handshake.on_eapol(packet.key_frame(), &pmk, &mut refusing(usize::MAX));
+        let refused = handshake.on_eapol(
+            packet.key_frame(),
+            (&pmk, b"ssid"),
+            &mut refusing(usize::MAX),
+        );
         assert!(matches!(
             refused,
             Err(RsnStaError::Rejected(RsnStateError::UnexpectedMessage))
@@ -640,7 +644,11 @@ fn failed_message3_key_data_unwrap_ends_the_handshake_with_the_engine_error() {
     // Under PSK the MIC is HMAC-SHA1 and takes no engine: only the unwrap
     // meets the refusal.
     assert!(matches!(
-        handshake.on_eapol(message3.key_frame(), &pmk, &mut refusing(usize::MAX)),
+        handshake.on_eapol(
+            message3.key_frame(),
+            (&pmk, b"ssid"),
+            &mut refusing(usize::MAX)
+        ),
         Ok(RsnStaEapol::End(RsnStaEnd::KeyUnwrap(REFUSED)))
     ));
 }
@@ -662,7 +670,7 @@ fn message3_key_data_beyond_the_bound_ends_the_handshake() {
     .unwrap();
     let message3 = Packet::of(message3.as_bytes());
     assert!(matches!(
-        handshake.on_eapol(message3.key_frame(), &pmk, &mut software()),
+        handshake.on_eapol(message3.key_frame(), (&pmk, b"ssid"), &mut software()),
         Ok(RsnStaEapol::End(RsnStaEnd::KeyDataTooLong))
     ));
 }
@@ -675,6 +683,76 @@ fn message3_key_data_that_does_not_parse_ends_the_handshake() {
         process(&mut handshake, message3, &pmk),
         Ok(RsnStaEapol::End(RsnStaEnd::KeyData(_)))
     ));
+}
+
+/// The RSNXE of an access point that has the name in Message 3, and of a station that asks for it.
+const NAMED: [u8; 5] = [244, 3, 0x02, 0, 0x20];
+
+/// A Message 3's key data: the RSN element, `rsnxe`, a group key and `behind` it.
+fn plain_with(rsnxe: &[u8], behind: &[&[u8]]) -> std::vec::Vec<u8> {
+    let kde = group_kde(2, 0x5a);
+    let mut plain = [&RSN[..], rsnxe, &kde, &behind.concat()].concat();
+    // Padded as the key wrap asks (12.7.2).
+    if plain.len() % 8 != 0 {
+        plain.push(0xdd);
+        plain.resize(plain.len().next_multiple_of(8), 0);
+    }
+    plain
+}
+
+/// Where both sides said that Message 3 has the network's name, it has the one that was asked for, once: else no key
+/// is taken (IEEE Std 802.11-2024, 12.7.6.6). Where they did not, a name there is passed over.
+#[test]
+fn a_message3_names_the_network_that_was_asked_for() {
+    const OURS: &[u8] = b"\0\x04ssid";
+    let named = [&RSN[..], &NAMED].concat();
+    let ends = |own: &[u8], announced: &[u8], said: &[u8], behind: &[&[u8]]| {
+        let pmk = test_pmk();
+        let ptk = pmk
+            .derive_ptk(crate::Akm::Psk, context(), &mut software())
+            .done();
+        let association = RsnStaAssociation {
+            own_elements: own,
+            announced: AnnouncedParameters::Plain {
+                rsn_ie: &RSN,
+                rsnxe: announced,
+            },
+            ..association()
+        };
+        let mut handshake = RsnStaHandshake::new(association, drawn(SNONCE)).unwrap();
+        assert!(matches!(
+            process(&mut handshake, unsigned_message1(1, ANONCE), &pmk),
+            Ok(RsnStaEapol::Answer)
+        ));
+        let message3 = encrypted_message3(&ptk, [0; 8], &plain_with(said, behind));
+        match process(&mut handshake, message3, &pmk) {
+            Ok(RsnStaEapol::Connected(_)) => None,
+            Ok(RsnStaEapol::End(RsnStaEnd::KeyData(why))) => Some(why),
+            _ => panic!("a Message 3 connects, or ends the handshake"),
+        }
+    };
+    let agreed = |behind: &[&[u8]]| ends(&named, &NAMED, &NAMED, behind);
+    assert_eq!(agreed(&[OURS]), None);
+    assert_eq!(agreed(&[]), Some(RsnFrameError::MissingName));
+    assert_eq!(agreed(&[OURS, OURS]), Some(RsnFrameError::DuplicateName));
+    for other in [&b"\0\x04SSID"[..], b"\0\x03ssi", b"\0\x05ssidx", b"\0\0"] {
+        assert_eq!(
+            agreed(&[other]),
+            Some(RsnFrameError::NameMismatch),
+            "{other:?}"
+        );
+    }
+    // An access point without it: what a Message 3 says all the same is passed over.
+    assert_eq!(ends(&RSN, &[], &[], &[b"\0\x04SSID"]), None);
+    // Somebody took the bit out of the beacon, so the station asked for no name.
+    assert_eq!(
+        ends(&RSN, &[], &NAMED, &[b"\0\x04SSID"]),
+        Some(RsnFrameError::UnexpectedRsnxe)
+    );
+    assert_eq!(
+        ends(&RSN, &[244, 1, 0], &NAMED, &[b"\0\x04SSID"]),
+        Some(RsnFrameError::RsnxeMismatch)
+    );
 }
 
 /// A Group Message 1 whose MIC verifies and whose key data is no key gives nothing to install and nothing to answer,
@@ -754,7 +832,7 @@ fn a_forged_key_message_moves_no_counter() {
         bytes[9..17].copy_from_slice(&u64::MAX.to_be_bytes());
     });
     assert!(matches!(
-        connected.on_message3(forged.key_frame(), &mut software()),
+        connected.on_message3(forged.key_frame(), b"ssid", &mut software()),
         Err(RsnConnectedSupplicantError::InvalidMic)
     ));
     assert_eq!(connected.replay_counter().get(), 2);
@@ -1169,7 +1247,7 @@ fn a_stop_at_a_message1_leaves_the_handshake_as_it_was() {
     let mut handshake = handshake();
     let message1 = unsigned_message1(1, ANONCE);
     assert!(matches!(
-        handshake.on_eapol(message1.key_frame(), &pmk, &mut refusing(0)),
+        handshake.on_eapol(message1.key_frame(), (&pmk, b"ssid"), &mut refusing(0)),
         Err(RsnStaError::Engine(_))
     ));
     assert!(handshake.owed().is_none());
