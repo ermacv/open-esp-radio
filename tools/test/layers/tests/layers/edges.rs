@@ -68,29 +68,36 @@ fn with_build_edges(members: Vec<Member>) -> Vec<Member> {
         .collect()
 }
 
-/// The one image another may take: `hil/images/<image>-two-harts` is the image of its
-/// name with another start, since the number of harts is a word of the manifest, and what
-/// the two start is the library of the first.
-pub(crate) fn the_same_image_on_two_harts(from: &str, to: &str) -> bool {
-    to.starts_with("hil/images/") && from.strip_suffix("-two-harts") == Some(to)
+/// The one image another may take: `hil/images/<image>-two-harts` and `hil/images/<image>-small` are the image of its
+/// name in another form, since the number of harts and the memory of a radio are words of the manifest, and what
+/// they start is the library of the first.
+pub(crate) fn a_form_of_the_same_image(from: &str, to: &str) -> bool {
+    to.starts_with("hil/images/")
+        && ["-two-harts", "-small"]
+            .into_iter()
+            .any(|form| from.strip_suffix(form) == Some(to))
 }
 
 fn image_or_program(from: &Member, to: &Member) -> bool {
-    (image_path(&to.path) && !the_same_image_on_two_harts(&from.path, &to.path))
+    (image_path(&to.path) && !a_form_of_the_same_image(&from.path, &to.path))
         || (on_the_developers_machine(&to.path) && to.executable)
 }
 
 #[test]
-fn an_image_is_taken_by_its_form_on_two_harts_alone() {
+fn an_image_is_taken_by_its_forms_alone() {
     let image = "hil/images/example";
-    assert!(the_same_image_on_two_harts(
-        "hil/images/example-two-harts",
-        image
-    ));
-    for from in ["hil/images/other-two-harts", "hil/images/other", image] {
-        assert!(!the_same_image_on_two_harts(from, image), "{from}");
+    for form in ["hil/images/example-two-harts", "hil/images/example-small"] {
+        assert!(a_form_of_the_same_image(form, image), "{form}");
     }
-    assert!(!the_same_image_on_two_harts(
+    for from in [
+        "hil/images/other-two-harts",
+        "hil/images/other-small",
+        "hil/images/other",
+        image,
+    ] {
+        assert!(!a_form_of_the_same_image(from, image), "{from}");
+    }
+    assert!(!a_form_of_the_same_image(
         "hil/probes/example-two-harts",
         "hil/probes/example"
     ));

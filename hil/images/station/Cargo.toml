@@ -12,6 +12,9 @@ description = "The HIL image of a Wi-Fi station: it joins the network that the h
 ## For the figures of speed: the chains that the station sent are counted, and the time that hart 0 waits, and a
 ## run may ask for the hart's profile.
 speed = []
+## The start of an image whose network shares hart 0 with the radio. One with a start of its own leaves it out.
+one-hart = []
+default = ["one-hart"]
 
 [dependencies]
 oer = { path = "../../../oer", features = ["station"] }
@@ -33,6 +36,9 @@ oer-hil-services-profile = { path = "../../services/profile" }
 [dev-dependencies]
 oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
 
+[build-dependencies]
+oer-build-image-radio = { path = "../../../build/image/radio" }
+
 [lints]
 workspace = true
 
@@ -45,7 +51,7 @@ instrumentation = ["trace", "cpu-load", "profile"]
 
 # What it chooses of its radio's memory; the rest follows from it.
 [package.metadata.open-radio.radio]
-receive-window = 16
+receive-window = 32
 longest-chain = 32
 gathers = "beside-the-air"
 ring = 32

@@ -1,7 +1,7 @@
 //! An image names its chip in one place, and nobody takes an image's source.
 
 use crate::edges::{
-    Deviation, Edge, ROOTS, deviation_differences, forbidden_edges, the_same_image_on_two_harts,
+    Deviation, Edge, ROOTS, a_form_of_the_same_image, deviation_differences, forbidden_edges,
 };
 use crate::roles::{Role, image_path, role};
 use crate::source::path_attribute;
@@ -42,7 +42,7 @@ fn outside_the_entry(members: &[Member]) -> BTreeSet<Edge> {
     };
     forbidden_edges(members, |from, to| {
         on_the_entry(from)
-            && !the_same_image_on_two_harts(&from.path, &to.path)
+            && !a_form_of_the_same_image(&from.path, &to.path)
             && match (role(&from.path), role(&to.path)) {
                 (Some(from_role), Some(to_role)) => !beside_the_entry(from_role, to_role),
                 _ => true,
@@ -91,8 +91,9 @@ fn names_a_chip(source: &str, chips: &BTreeSet<String>) -> bool {
     })
 }
 
-/// Of an image one module names the chip, its start: every other takes what the
-/// start hands over.
+/// Of an image its start alone names the chip, and every other module takes what the
+/// start hands over. An image whose library begins another's has that start there, in a file
+/// of the same name.
 #[test]
 fn an_images_start_alone_names_its_chip() {
     let root = root();
@@ -124,7 +125,11 @@ fn an_images_start_alone_names_its_chip() {
             })
             .map(|file| file.file_name().and_then(|name| name.to_str()))
             .collect();
-        assert_eq!(naming, [Some("start.rs")], "{path}");
+        assert!(!naming.is_empty(), "{path} has a start");
+        assert!(
+            naming.iter().all(|file| *file == Some("start.rs")),
+            "{path}: {naming:?}"
+        );
     }
     assert!(images >= 3);
 }

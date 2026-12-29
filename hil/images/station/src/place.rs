@@ -33,12 +33,19 @@ const BEST_EFFORT: Dscp = match Dscp::new(0) {
 pub const SIZE: usize = 1500;
 /// The blocks that the port has to copy into.
 pub const COPIES: usize = 4;
-/// Two chains of 32: one on the air and one that is written meanwhile.
-const DATAGRAMS: usize = 64;
-/// The seat's (4 + 4 + 2), one stranger who waits, the datagrams', and those that the port copies into.
-const POOL: usize = 11 + DATAGRAMS + COPIES;
+/// Two of the radio's longest chains: one on the air and one that is written meanwhile. Sixteen at the least: with
+/// eight, which leave five for the commands and three ahead, a chain of four went half as fast (15.6 Mbit/s for 32.5).
+pub(crate) const DATAGRAMS: usize = if CHAIN > 8 { 2 * CHAIN } else { 16 };
+include!(concat!(env!("OUT_DIR"), "/chain.rs"));
+/// Of their blocks, those that the socket holds ready as it sends; the others are out with its credits. **Both together
+/// are no more than its datagrams**, however fast it sends.
+pub(crate) const AHEAD: usize = DATAGRAMS / 8 * 3;
+/// Beyond them the pool has blocks for a whole chain that comes meanwhile.
+const COMES: usize = CHAIN;
+/// The seat's (4 + 4 + 2), one stranger who waits, the datagrams', what comes, and those that the port copies into.
+const POOL: usize = 11 + DATAGRAMS + COMES + COPIES;
 const NEIGHBORS: usize = 4;
-const CREDITS: usize = DATAGRAMS;
+const CREDITS: usize = DATAGRAMS - AHEAD;
 const RECEIVED: usize = DATAGRAMS;
 /// A command for each credit, one that asks for blocks and the socket's end.
 const REQUESTS: usize = CREDITS + 2;
@@ -66,7 +73,7 @@ struct Shares;
 impl Plan<1> for Shares {
     const SEATS: [Share; 1] = [SHARE];
     const WAITING: Waiting = ONE_WAITS;
-    const DATAGRAMS: usize = DATAGRAMS;
+    const DATAGRAMS: usize = DATAGRAMS + COMES;
 }
 
 /// An acknowledgement waits 40 ms at the most, and a pair rests a minute.
@@ -198,4 +205,17 @@ pub fn network<B: Brand, P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'st
     service.copy_into(Group::shared(), PLACES);
     let ends = Ends { udp, tcp: server };
     Made { service, ends }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A block is out with each command and each is held that may be, and the port and the server have theirs.
+    #[test]
+    fn a_sender_leaves_a_whole_chain_s_blocks_to_what_comes() {
+        let server = GIVEN + WINDOW + READ + 1;
+        let left = POOL - (CREDITS + AHEAD) - COPIES - server;
+        assert!(left >= CHAIN, "{left} of {POOL}");
+    }
 }

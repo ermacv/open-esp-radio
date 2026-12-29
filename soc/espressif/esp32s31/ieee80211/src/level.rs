@@ -35,9 +35,9 @@ use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_radio_ieee80211_policy::block_ack::RX_REORDER_GAP_TIMEOUT;
 
 use crate::memory::{
-    Air, BUFFERS, Buffers, Caps, CountedAnswers, Engine, Fragments, Layout, Meta, OfRadio,
+    Air, BUFFERS, Buffers, Caps, CountedAnswers, Engine, Fragments, HEARD, Layout, Meta, OfRadio,
     OfStation, OfUnits, OwnFrame, PEERS, PLACE, Parts, PortOn, RECEIVE_AGREEMENTS, RingAtRest,
-    RxParts, ServerAtRest, StationPort, Table, TxBook, UNITS, Unit,
+    RxParts, ServerAtRest, StationPort, Table, TxBook, Unit,
 };
 use crate::network::{Draws, Net};
 use crate::numbers::{Gathering, Gathers};
@@ -66,7 +66,7 @@ const RECEIVE: ReceivePolicy = ReceivePolicy {
 pub(crate) struct Lanes {
     pub(crate) radio: radio::RadioEnd<'static, OfRadio, PortOn>,
     pub(crate) station: station::RadioEnd<'static, OfStation, OwnFrame, Caps>,
-    pub(crate) up: Up<'static, OfUnits, Unit, Meta, PEERS, UNITS>,
+    pub(crate) up: Up<'static, OfUnits, Unit, Meta, PEERS, HEARD>,
     /// Tells the controller's task.
     pub(crate) told: &'static AtomicWaker,
 }
