@@ -243,6 +243,35 @@ enum KeyDataContext<'a> {
     GroupMessage1,
 }
 
+/// Whether the key data `bytes` of a Message 3 names the network `name`, once.
+///
+/// # Errors
+///
+/// It names none, another, or several.
+///
+/// SOURCE: IEEE Std 802.11-2024, 12.7.6.6: the SSID element "bitwise matches the SSID indicated in the SSID element in
+/// the (Re)Association Request frame".
+pub(crate) fn is_named(bytes: &[u8], name: &[u8]) -> Result<(), RsnFrameError> {
+    let mut named = Err(RsnFrameError::MissingName);
+    for element in KeyDataElements::new(bytes) {
+        let element = element.map_err(|_| RsnFrameError::MalformedKeyData)?;
+        let [first, _, ssid @ ..] = element else {
+            return Err(RsnFrameError::MalformedKeyData);
+        };
+        if ElementId::new(*first) != ElementId::SSID {
+            continue;
+        }
+        if named.is_ok() {
+            return Err(RsnFrameError::DuplicateName);
+        }
+        if ssid != name {
+            return Err(RsnFrameError::NameMismatch);
+        }
+        named = Ok(());
+    }
+    named
+}
+
 /// Parse the decrypted key-data body of pairwise Message 3. With a
 /// negotiated `group_management` cipher, the IGTK KDE is required; without
 /// one, refused. What else it carries is passed over: a station ignores the

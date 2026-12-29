@@ -452,4 +452,26 @@ fn a_joining_is_told_by_its_frames_in_the_open() {
     assert_eq!(heard.sae, ways(1, 1));
     assert_eq!(heard.open, ways(1, 0));
     assert_eq!(heard.eapol, ways(1, 1));
+    assert_eq!(heard.asks, None);
+}
+
+/// What the station asks for is the RSNXE of its last Association Request.
+#[test]
+fn a_request_tells_its_extended_capabilities() {
+    let request = |from, rsnxe: &[u8]| {
+        let body = [&[0x11, 0, 1, 0][..], &[0, 1, b'n'], rsnxe].concat();
+        between([0, 0], from, RECEIVER, &body)
+    };
+    let asks = |frames: &[Vec<u8>]| {
+        let file = frames
+            .iter()
+            .fold(File::new(), |file, frame| file.heard(Ppdu::Alone, frame, 0));
+        joining(&file.octets, Eui48::new(SENDER)).unwrap().asks
+    };
+    let one = request(SENDER, &[244, 1, 0x20]);
+    let three = request(SENDER, &[244, 3, 0x22, 0, 0x20]);
+    assert_eq!(asks(std::slice::from_ref(&one)), Some([0x20, 0, 0]));
+    assert_eq!(asks(&[one, three.clone()]), Some([0x22, 0, 0x20]));
+    assert_eq!(asks(&[request(SENDER, &[])]), None);
+    assert_eq!(asks(&[request(STRANGER, &three[31..])]), None);
 }

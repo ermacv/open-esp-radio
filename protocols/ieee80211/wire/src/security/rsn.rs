@@ -491,10 +491,10 @@ pub const fn rsn_transition_element(
 pub struct RsnxElement([u8; super::RSNXE_CAPACITY]);
 
 impl RsnxElement {
-    /// The element: its second octet of capabilities is there where it says something.
+    /// The element: an octet of capabilities behind its first is there where it or one behind it says something.
     pub const fn as_bytes(&self) -> &[u8] {
         match self.0.as_slice() {
-            [short @ .., 0] => short,
+            [short @ .., 0, 0] | [short @ .., 0] => short,
             whole => whole,
         }
     }
@@ -505,13 +505,14 @@ impl RsnxElement {
 /// SOURCE: IEEE Std 802.11-2024, 9.4.2.240 (RSNXE: the low four bits of the first octet are the
 /// field's length minus one).
 pub const fn rsnx_element(capabilities: RsnExtendedCapabilities) -> RsnxElement {
-    let [_, second] = capabilities.to_bytes();
-    let (body, length) = match second {
-        0 => (1, oer_portable_values_bounded::bits::U8::constant::<0>()),
-        _ => (2, oer_portable_values_bounded::bits::U8::constant::<1>()),
+    let [_, second, third] = capabilities.to_bytes();
+    let (body, length) = match (second, third) {
+        (0, 0) => (1, oer_portable_values_bounded::bits::U8::constant::<0>()),
+        (_, 0) => (2, oer_portable_values_bounded::bits::U8::constant::<1>()),
+        (_, _) => (3, oer_portable_values_bounded::bits::U8::constant::<2>()),
     };
-    let [first, second] = capabilities.with_field_length(length).to_bytes();
-    RsnxElement([ElementId::RSNX.value(), body, first, second])
+    let [first, second, third] = capabilities.with_field_length(length).to_bytes();
+    RsnxElement([ElementId::RSNX.value(), body, first, second, third])
 }
 
 /// The Extended RSN Capabilities of an RSNXE, or `None` for an element
@@ -520,8 +521,10 @@ pub fn rsnx_capabilities(element: &[u8]) -> Option<RsnExtendedCapabilities> {
     let [_, _, first, ref more @ ..] = *element else {
         return None;
     };
-    let second = more.first().copied().unwrap_or(0);
-    Some(RsnExtendedCapabilities::from_bytes([first, second]))
+    let mut more = more.iter().copied();
+    let mut next = || more.next().unwrap_or(0);
+    let (second, third) = (next(), next());
+    Some(RsnExtendedCapabilities::from_bytes([first, second, third]))
 }
 
 oer_portable_values_wire::bitfield! {
@@ -557,13 +560,19 @@ impl RsnField {
     }
 }
 oer_portable_values_wire::bitfield! {
-    /// The first two octets of the field.
+    /// The first three octets of the field.
     /// SOURCE: IEEE Std 802.11-2024, 9.4.2.240, Table 9-373 (Extended RSN Capabilities field).
-    pub struct RsnExtendedCapabilities[2] (little) {
+    pub struct RsnExtendedCapabilities[3] (little) {
         field_length, with_field_length: (u8) = 0..4;
         pub sae_h2e, with_sae_h2e: bool = 5..6;
         pub spp_capable, with_spp_capable: bool = 14..15;
+        /// Of a Message 3 that has the network's name, where both sides say so.
+        pub ssid_protection, with_ssid_protection: bool = 21..22;
     }
+}
+
+impl RsnExtendedCapabilities {
+    pub const NONE: Self = Self::from_bytes([0; 3]);
 }
 
 #[cfg(test)]

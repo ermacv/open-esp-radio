@@ -36,8 +36,7 @@ const ASSOCIATION_RESPONSE_FRAME_CONTROL: crate::frame::FrameControlFields =
 const ASSOCIATION_FIXED_BODY_LEN: usize = 4;
 const SUPPORTED_RATES_ELEMENT_CAPACITY: usize = 8;
 const SELECTED_RSN_IE_LEN: usize = 22;
-/// The RSN element, a PMKID's list, the group management cipher and, under SAE, an RSNXE of one
-/// capability octet.
+/// The RSN element, a PMKID's list, the group management cipher and the RSNXE.
 const SELECTED_SECURITY_IES_CAPACITY: usize =
     SELECTED_RSN_IE_LEN + PMKID_LIST_LEN + 4 + crate::security::RSNXE_CAPACITY;
 /// A PMKID list naming one PMKID.

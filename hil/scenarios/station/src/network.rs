@@ -8,11 +8,11 @@ use oer_hil_host_air::{Joining, joining};
 use oer_hil_host_harness::{Cx, Failure, Need, Operating, Operation};
 use oer_lab_records::{
     claims::spectrum::{self, Emits},
-    laptop::{LaptopBeacons, LaptopCoexistence, LaptopNetwork, LaptopOperation},
+    laptop::{LaptopBeacons, LaptopCoexistence, LaptopName, LaptopNetwork, LaptopOperation},
     readiness::{LAPTOP, ROUTER},
     router::{
-        CAPTURE_OCTETS, CaptureWidth, RouterChannelWidth, RouterCoexistence, RouterFormat,
-        RouterOperation, RouterSecurity,
+        CaptureWidth, RouterChannelWidth, RouterCoexistence, RouterFormat, RouterOperation,
+        RouterSecurity,
     },
 };
 use oer_protocols_ieee802_wire::Eui48;
@@ -33,6 +33,9 @@ pub const NEEDS: [Need; 3] = [
         emits: Emits::Normal,
     },
 ];
+
+/// What is kept of each frame that is heard: radiotap and an Association Request, whole.
+const WHOLE_REQUEST: u16 = 512;
 
 /// How long the router may take to serve another network, and the laptop to listen and to end.
 const SERVED: Duration = Duration::from_secs(120);
@@ -81,8 +84,8 @@ impl Network {
         Ok(given.result.as_u64())
     }
 
-    /// The laptop serves a fresh one of WPA3 whose beacons are protected, and renews its keys every
-    /// [`PROTECTED_REKEY_SECONDS`], as long as the operation runs.
+    /// The laptop serves a fresh one of WPA3 whose beacons are protected and whose name is, and renews its keys
+    /// every [`PROTECTED_REKEY_SECONDS`], as long as the operation runs.
     pub fn of_the_laptop(cx: &mut Cx<'_>) -> Result<(Self, Operating), Failure> {
         let network = Self::drawn()?;
         let serves = cx.operate(
@@ -97,6 +100,7 @@ impl Network {
                         security: RouterSecurity::Wpa3,
                         coexistence: LaptopCoexistence::Ignored,
                         beacons: LaptopBeacons::Protected,
+                        name: LaptopName::Protected,
                     },
                 },
             },
@@ -127,7 +131,7 @@ impl Network {
     }
 }
 
-/// The laptop, listening on the network's channel.
+/// The laptop, or the router beside the laptop's network, listening on the network's channel.
 pub struct Listens(Operating);
 
 impl Listens {
@@ -138,7 +142,30 @@ impl Listens {
                 request: LaptopOperation::Listen {
                     channel: CHANNEL,
                     width: CaptureWidth::Ht20,
-                    octets: CAPTURE_OCTETS,
+                    octets: WHOLE_REQUEST,
+                },
+            },
+        )?;
+        listening.ready(READY)?;
+        Ok(Self(listening))
+    }
+
+    /// The router, whose own network is off the air from here on, for its radio listens where it has none.
+    pub fn by_the_router(cx: &mut Cx<'_>) -> Result<Self, Failure> {
+        cx.operate(
+            "router-off",
+            Operation::Router {
+                request: RouterOperation::StopAccessPoint,
+            },
+        )?
+        .finished(SERVED)?;
+        let listening = cx.operate(
+            "air.pcap",
+            Operation::Router {
+                request: RouterOperation::MonitorCapture {
+                    channel: CHANNEL,
+                    width: CaptureWidth::Ht20,
+                    octets: WHOLE_REQUEST,
                 },
             },
         )?;

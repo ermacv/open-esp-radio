@@ -296,7 +296,7 @@ fn single_suite_elements_round_trip_through_the_parser() {
 
 #[test]
 fn a_one_octet_rsnxe_round_trips_and_a_short_one_is_refused() {
-    let none = RsnExtendedCapabilities::from_bytes([0; 2]);
+    let none = RsnExtendedCapabilities::NONE;
     let element = rsnx_element(none.with_sae_h2e(true));
     let element = element.as_bytes();
     assert_eq!(element, [244, 1, 0x20]);
@@ -310,7 +310,7 @@ fn a_one_octet_rsnxe_round_trips_and_a_short_one_is_refused() {
 /// says so.
 #[test]
 fn an_rsnxe_is_as_long_as_its_capabilities_ask() {
-    let spp = RsnExtendedCapabilities::from_bytes([0; 2]).with_spp_capable(true);
+    let spp = RsnExtendedCapabilities::NONE.with_spp_capable(true);
     assert_eq!(rsnx_element(spp).as_bytes(), [244, 2, 0x01, 0x40]);
     let both = rsnx_element(spp.with_sae_h2e(true));
     assert_eq!(both.as_bytes(), [244, 2, 0x21, 0x40]);
@@ -318,7 +318,12 @@ fn an_rsnxe_is_as_long_as_its_capabilities_ask() {
     assert!(read.sae_h2e() && read.spp_capable());
     // A longer one of another's.
     let longer = rsnx_capabilities(&[244, 3, 0x02, 0x40, 0x20]).unwrap();
-    assert!(!longer.sae_h2e() && longer.spp_capable());
+    assert!(!longer.sae_h2e() && longer.spp_capable() && longer.ssid_protection());
+    // The third octet is there with a second one that says nothing.
+    let named = rsnx_element(RsnExtendedCapabilities::NONE.with_ssid_protection(true));
+    assert_eq!(named.as_bytes(), [244, 3, 0x02, 0, 0x20]);
+    let read = rsnx_capabilities(named.as_bytes()).unwrap();
+    assert!(read.ssid_protection() && !read.spp_capable() && !read.sae_h2e());
 }
 
 #[test]

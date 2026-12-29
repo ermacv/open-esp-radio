@@ -643,9 +643,10 @@ const fn capabilities(management: crate::security::ManagementProtection) -> u16 
 }
 
 fn h2e() -> crate::security::rsn::RsnExtendedCapabilities {
-    crate::security::rsn::RsnExtendedCapabilities::from_bytes([0; 2])
+    crate::security::rsn::RsnExtendedCapabilities::NONE
         .with_sae_h2e(true)
         .with_spp_capable(true)
+        .with_ssid_protection(true)
 }
 
 #[test]
@@ -688,7 +689,7 @@ fn a_selection_encodes_one_suite_and_the_chosen_capabilities() {
     );
     // MFPC, MFPR and SPP A-MSDU capable, then the RSNXE announcing H2E and SPP.
     assert_eq!(&sae.as_bytes()[20..22], &[0xc0, 4]);
-    assert_eq!(&sae.as_bytes()[22..], &[244, 2, 0x21, 0x40]);
+    assert_eq!(&sae.as_bytes()[22..], &[244, 3, 0x22, 0x40, 0x20]);
     let AssociationSecurity::Rsn(association) = sae.security() else {
         panic!("an RSN association");
     };
@@ -719,7 +720,7 @@ fn a_resumed_sae_selection_lists_its_pmkid_before_the_rsnxe_once() {
     assert_eq!(&bytes[2..22], &selected.as_bytes()[2..22]);
     assert_eq!(&bytes[22..24], &[1, 0]);
     assert_eq!(&bytes[24..40], &[0x5a; 16]);
-    assert_eq!(&bytes[40..], &[244, 2, 0x21, 0x40]);
+    assert_eq!(&bytes[40..], &[244, 3, 0x22, 0x40, 0x20]);
     // A second PMKID and a non-SAE selection are refused.
     assert_eq!(resumed.with_pmkid(Pmkid::from_octets([0xa5; 16])), None);
     assert_eq!(
@@ -767,7 +768,7 @@ fn a_selection_names_the_group_management_cipher_behind_its_pmkids() {
         let count = [u8::from(!pmkids.is_empty()), 0];
         let expected = [&count[..], pmkids, &[0, 0x0f, 0xac, 6]].concat();
         assert_eq!(element[22..], expected);
-        assert_eq!(bytes[element.len()..], [244, 2, 0x21, 0x40]);
+        assert_eq!(bytes[element.len()..], [244, 3, 0x22, 0x40, 0x20]);
         let parsed = RsnElement::parse(element).unwrap();
         assert_eq!(
             parsed.group_management_cipher(),
@@ -776,7 +777,7 @@ fn a_selection_names_the_group_management_cipher_behind_its_pmkids() {
     }
     assert_eq!(resumed.as_bytes().len(), SELECTED_SECURITY_IES_CAPACITY);
     let without = selected(crate::security::ManagementProtection::Disabled);
-    assert_eq!(without.as_bytes().len(), SELECTED_RSN_IE_LEN + 4);
+    assert_eq!(without.as_bytes().len(), SELECTED_RSN_IE_LEN + 5);
 }
 
 #[test]

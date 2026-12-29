@@ -13,7 +13,7 @@ use std::time::Duration;
 use oer_lab_capture::channel::{ChannelWidth, Ghz2_4Channel, Tuned};
 use oer_lab_capture::{Machine, quote};
 use oer_lab_records::laptop::{
-    LaptopBeacons, LaptopCoexistence, LaptopNetwork, LaptopServed, PROTECTED_BSSID,
+    LaptopBeacons, LaptopCoexistence, LaptopName, LaptopNetwork, LaptopServed, PROTECTED_BSSID,
     PROTECTED_REKEY_SECONDS, SERVED_ADDRESS,
 };
 use oer_lab_records::router::{
@@ -160,8 +160,12 @@ impl Served {
                 security,
                 coexistence,
                 beacons,
+                name,
                 ..
             } => {
+                if name == LaptopName::Protected {
+                    say("ssid_protection=1");
+                }
                 if beacons == LaptopBeacons::Protected {
                     say("beacon_prot=1");
                     say(&format!("wpa_group_rekey={PROTECTED_REKEY_SECONDS}"));

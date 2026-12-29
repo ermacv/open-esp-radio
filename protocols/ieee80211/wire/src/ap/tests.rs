@@ -166,7 +166,7 @@ fn wmms_parameters_answer_wmms_element_alone() {
 fn a_refusal_for_now_names_its_comeback_time() {
     use crate::tsf::ComebackTime;
     let time = ComebackTime::new(1_000);
-    let longest = crate::security::BssSecurityElements::new(&[], &[244, 2, 0x20, 0]).unwrap();
+    let longest = crate::security::BssSecurityElements::new(&[], &[244, 3, 0x22, 0, 0x20]).unwrap();
     let mut frame = [0; AP_ASSOCIATION_RESPONSE_LEN];
     let length = ApAssociationResponse {
         elements: longest,

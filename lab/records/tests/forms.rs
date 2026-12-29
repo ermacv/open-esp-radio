@@ -274,7 +274,7 @@ fn the_stand_s_report_names_every_part() {
 #[test]
 fn a_laptop_operation_keeps_its_form() {
     use oer_lab_records::laptop::{
-        LaptopBeacons, LaptopCoexistence, LaptopNetwork, LaptopOperation, LaptopServed,
+        LaptopBeacons, LaptopCoexistence, LaptopName, LaptopNetwork, LaptopOperation, LaptopServed,
     };
     let serve = |network| LaptopOperation::Serve {
         ssid: "s".to_owned(),
@@ -291,10 +291,11 @@ fn a_laptop_operation_keeps_its_form() {
         security: RouterSecurity::Wpa3,
         coexistence: LaptopCoexistence::HeededUnscanned { scan_seconds: 30 },
         beacons: LaptopBeacons::Protected,
+        name: LaptopName::Protected,
     });
     form(
         &wide,
-        r#"{"laptop":"serve","ssid":"s","passphrase":"a-secret","channel":9,"network":{"ht":{"width":"mhz40-below","security":"wpa3","coexistence":{"heeded-unscanned":{"scan_seconds":30}},"beacons":"protected"}}}"#,
+        r#"{"laptop":"serve","ssid":"s","passphrase":"a-secret","channel":9,"network":{"ht":{"width":"mhz40-below","security":"wpa3","coexistence":{"heeded-unscanned":{"scan_seconds":30}},"beacons":"protected","name":"protected"}}}"#,
     );
     assert!(!format!("{wide:?}").contains("a-secret"));
     form(

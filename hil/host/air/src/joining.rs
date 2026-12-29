@@ -1,6 +1,7 @@
 //! What a capture heard of a station's joining, before its keys are there.
 
 use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee80211_wire::element::{ElementId, Elements};
 use oer_protocols_ieee80211_wire::frame::{AddressFields, FrameType, ManagementSubtype};
 
 use crate::pcap::{Records, Refusal};
@@ -10,6 +11,9 @@ use crate::radiotap::{self, Fcs};
 const EAPOL: [u8; 8] = [0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e];
 /// The octets of an 802.11 header of three addresses, and with a QoS Control field.
 const HEADERS: [usize; 2] = [24, 26];
+/// The octets before the elements of an Association Request: its header, its capabilities and its listen interval
+/// (IEEE Std 802.11-2024, 9.3.3.5).
+const ASSOCIATION_REQUEST: usize = HEADERS[0] + 4;
 /// SAE's Authentication Algorithm Number (IEEE Std 802.11-2024, 9.4.1.1).
 const SAE: [u8; 2] = 3_u16.to_le_bytes();
 
@@ -29,6 +33,9 @@ pub struct Joining {
     pub open: Ways,
     /// EAPOL in the open: Messages 1 to 4 of the first handshake.
     pub eapol: Ways,
+    /// The first three octets of the Extended RSN Capabilities that its last Association Request had in an RSNXE,
+    /// those that it had not as zeroes (IEEE Std 802.11-2024, 9.4.2.240); none of a request without one.
+    pub asks: Option<[u8; 3]>,
 }
 
 /// The joinings of `station` in the capture `octets`.
@@ -63,6 +70,17 @@ pub fn joining(octets: &[u8], station: Eui48) -> Result<Joining, Refusal> {
                     true => &mut heard.sae,
                     false => &mut heard.open,
                 });
+            }
+            FrameType::Management
+                if control.management_subtype() == ManagementSubtype::AssociationRequest
+                    && addresses.transmitter() == Some(station) =>
+            {
+                heard.asks = Elements::new(behind(ASSOCIATION_REQUEST))
+                    .find(|element| element.id == ElementId::RSNX)
+                    .map(|element| {
+                        let mut octets = element.body.iter().copied();
+                        core::array::from_fn(|_| octets.next().unwrap_or(0))
+                    });
             }
             FrameType::Data
                 if !control.protected()

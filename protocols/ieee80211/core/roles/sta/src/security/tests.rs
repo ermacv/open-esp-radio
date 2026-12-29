@@ -344,9 +344,7 @@ fn a_wpa3_access_point_profile_selects_sae_with_hash_to_element() {
     let mut record = access_point_with_rsn(&[[0, 0x0f, 0xac, 8]], 0);
     record.set_rsn_ie(&rsne).unwrap();
     record
-        .set_rsnxe(
-            rsnx_element(RsnExtendedCapabilities::from_bytes([0; 2]).with_sae_h2e(true)).as_bytes(),
-        )
+        .set_rsnxe(rsnx_element(RsnExtendedCapabilities::NONE.with_sae_h2e(true)).as_bytes())
         .unwrap();
     for policy in [StaSecurityPolicy::Wpa3, StaSecurityPolicy::Wpa2AndWpa3] {
         let selected = select_association_rsn(&record, policy).unwrap();
@@ -394,7 +392,7 @@ fn a_personal_selection_advertises_spp_and_the_protection_it_negotiates() {
     };
     let psk = super::personal_rsn(
         AssociationAkm::Psk,
-        SppOffer::Nowhere,
+        (SppOffer::Nowhere, NameProtection::Nowhere),
         ManagementProtection::Disabled,
         GroupManagementSuite::Omitted,
     );
@@ -405,7 +403,7 @@ fn a_personal_selection_advertises_spp_and_the_protection_it_negotiates() {
 
     let sae = super::personal_rsn(
         AssociationAkm::Sae(SaePwe::HashToElement),
-        SppOffer::RsnCapabilities,
+        (SppOffer::RsnCapabilities, NameProtection::Nowhere),
         ManagementProtection::Required,
         GroupManagementSuite::Omitted,
     );
@@ -421,12 +419,37 @@ fn a_personal_selection_advertises_spp_and_the_protection_it_negotiates() {
     // Management protection without SAE: MFPC, no MFPR, no RSNXE.
     let psk_mfp = super::personal_rsn(
         AssociationAkm::PskSha256,
-        SppOffer::Nowhere,
+        (SppOffer::Nowhere, NameProtection::Nowhere),
         ManagementProtection::Capable,
         GroupManagementSuite::Omitted,
     );
     assert_eq!(&psk_mfp.as_bytes()[20..22], &[0x80, 4]);
     assert_eq!(psk_mfp.as_bytes().len(), 22);
+}
+
+/// The station asks for the name in Message 3 of an access point that offers it, by whichever key it joins, and shows
+/// the bit to no other: one that has no RSNXE is shown none under a pre-shared key.
+#[test]
+fn the_name_in_message_3_is_asked_of_who_offers_it() {
+    const SAE: [u8; 4] = [0, 0x0f, 0xac, 8];
+    const PSK: [u8; 4] = [0, 0x0f, 0xac, 2];
+    let asked = |akm, said: Option<RsnExtendedCapabilities>| {
+        let mut record = access_point_with_rsn(&[akm], 0x80);
+        if let Some(said) = said {
+            record.set_rsnxe(rsnx_element(said).as_bytes()).unwrap();
+        }
+        let selected = select_association_rsn(&record, StaSecurityPolicy::Wpa2AndWpa3).unwrap();
+        selected.as_bytes()[22..].to_vec()
+    };
+    let none = RsnExtendedCapabilities::NONE;
+    let named = none.with_ssid_protection(true);
+    assert_eq!(asked(PSK, None), []);
+    assert_eq!(asked(PSK, Some(none)), []);
+    assert_eq!(asked(PSK, Some(named)), [244, 3, 0x02, 0, 0x20]);
+    // By the loop too, which has no name in its key.
+    assert_eq!(asked(SAE, None), [244, 1, 0x20]);
+    assert_eq!(asked(SAE, Some(none)), [244, 1, 0x20]);
+    assert_eq!(asked(SAE, Some(named)), [244, 3, 0x22, 0, 0x20]);
 }
 
 /// An open profile takes an open network alone: none that has an RSN element, nor one of WPA.

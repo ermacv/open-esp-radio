@@ -135,6 +135,16 @@ fn select_personal_rsn(
     } else {
         SppOffer::Nowhere
     };
+    // DEPARTURE: IEEE Std 802.11-2024, 9.4.2.240, Table 9-373: a STA that supports the protected exchange of the
+    // SSID "sets this field to 1" in every RSNXE. Ours says it to an access point that said it, and to no other: one
+    // that reads a single octet of the element, or takes more for an error, would refuse the association. A bit that
+    // somebody took out of the beacon is found in Message 3, which repeats the access point's RSNXE under its MIC. The
+    // owner's word, 2026-12-29.
+    let name = if extended.is_some_and(|extended| extended.ssid_protection()) {
+        NameProtection::Offered
+    } else {
+        NameProtection::Nowhere
+    };
     let management = if capabilities.mfpc() {
         policy.management_protection()
     } else {
@@ -181,7 +191,7 @@ fn select_personal_rsn(
     // Capabilities 0x0400 in the successful HE association request.
     Ok(personal_rsn(
         akm,
-        offer,
+        (offer, name),
         management,
         if rsn.group_management_cipher().is_some() {
             GroupManagementSuite::Named
@@ -202,20 +212,28 @@ pub enum SppOffer {
     Rsnxe,
 }
 
+/// Whether an access point shows that its Message 3 has the network's name (IEEE Std 802.11-2024, 12.7.6.4).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NameProtection {
+    Nowhere,
+    Offered,
+}
+
 /// The RSN element of a personal association negotiating `akm`, and its RSNXE where it says
-/// something: hash to element under SAE, and SPP A-MSDUs. `suite` says whether the RSN element names
+/// something: hash to element under SAE, SPP A-MSDUs, and the name in Message 3. `suite` says whether the RSN element names
 /// the group management cipher.
 ///
 /// The station shows SPP A-MSDUs in its RSN Capabilities to everybody, and in its RSNXE to an access
 /// point that does so itself. The two then agree on them wherever the access point shows them, by
-/// the same place, and no other access point sees an RSNXE under a PSK, which it may not know.
+/// the same place. The name in Message 3 is asked of one that offers it. No other access point sees an
+/// RSNXE under a PSK, which it may not know.
 ///
 /// DEPARTURE: the edition of 2024 reserves the bit of the RSN Capabilities (9.4.2.23), and a reserved
 /// bit is sent as zero. Ours is set: an access point of the edition before has no other to go by. The
 /// owner's word, 2026-12-24.
 pub fn personal_rsn(
     akm: AssociationAkm,
-    offer: SppOffer,
+    (offer, name): (SppOffer, NameProtection),
     management: ManagementProtection,
     suite: GroupManagementSuite,
 ) -> SelectedRsn {
@@ -240,10 +258,11 @@ pub fn personal_rsn(
             pmkid: None,
         },
         capabilities,
-        (sae || extended_spp).then(|| {
-            RsnExtendedCapabilities::from_bytes([0; 2])
+        (sae || extended_spp || name == NameProtection::Offered).then(|| {
+            RsnExtendedCapabilities::NONE
                 .with_sae_h2e(sae)
                 .with_spp_capable(extended_spp)
+                .with_ssid_protection(name == NameProtection::Offered)
         }),
         suite,
     )

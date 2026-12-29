@@ -57,7 +57,7 @@ fn message2_with(rsn: &[u8], ptk: &Ptk, replay: u64, secure: crate::frames::Secu
         oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(replay),
         SNONCE,
         secure,
-        &OwnedAssociationSecurityIes::<64>::try_copy(rsn, &[]).unwrap(),
+        &OwnedAssociationSecurityIes::<64>::try_copy_bytes(rsn).unwrap(),
     )
     .unwrap()
     .authenticate(ptk, &mut software())
@@ -199,6 +199,24 @@ fn forged(frame: &Packet) -> Packet {
 
 const STALE: Result<RsnApEapol, RsnApError<core::convert::Infallible>> =
     Err(RsnApError::Rejected(RsnStateError::ReplayCounterMismatch));
+
+/// A client's RSNXE of three octets is compared whole, what of it nobody here knows too.
+#[test]
+fn a_message2_repeats_a_long_rsnxe_whole() {
+    let said = [&STATION_RSN[..], &[244, 3, 0x22, 0, 0x20]].concat();
+    let ptk = ptk();
+    let mut kept = handshake(&said);
+    assert_eq!(
+        receive(&mut kept, &message2(&said, &ptk)),
+        Ok(RsnApEapol::Keyed)
+    );
+    let changed = [&STATION_RSN[..], &[244, 3, 0x22, 0, 0]].concat();
+    for other in [&changed[..], &STATION_RSN] {
+        let mut kept = handshake(&said);
+        let taken = receive(&mut kept, &message2(other, &ptk));
+        assert_ne!(taken, Ok(RsnApEapol::Keyed));
+    }
+}
 
 #[test]
 fn a_verified_message2_keys_and_message3_carries_the_numbers_of_its_own_moment() {

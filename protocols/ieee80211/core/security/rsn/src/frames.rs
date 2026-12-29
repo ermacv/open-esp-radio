@@ -43,6 +43,11 @@ pub enum RsnFrameError {
     UnexpectedOverride,
     /// The elements of an access point with RSN overriding are not those of its beacon.
     OverriddenMismatch,
+    /// The network's name was agreed on for Message 3, which has none.
+    MissingName,
+    DuplicateName,
+    /// It is another network's than the station asked for.
+    NameMismatch,
 }
 
 mod key_data;
@@ -51,6 +56,7 @@ mod transmit;
 #[cfg(any(test, feature = "test-support"))]
 mod tx_frame;
 
+pub(crate) use key_data::is_named;
 pub use key_data::{
     Igtk, KeyDataUnread, RsnBigtk, RsnGroupKeys, RsnGtk, RsnIgtk, RsnIntegrityKey, RsnPlainKeyData,
     parse_group_gtk_key_data, parse_gtk_key_data,
