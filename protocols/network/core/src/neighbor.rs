@@ -95,6 +95,18 @@ pub(crate) enum Learned {
 /// The count of known-entry changes past which a finding never holds again.
 const EXHAUSTED: u32 = u32::MAX;
 
+/// How often a neighbor was written until a moment: found, moved, or known for longer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NeighborWrites(u32);
+
+impl NeighborWrites {
+    /// Whether none was written from `then` until this: every datagram that waited for its neighbor waits still.
+    /// Past the last write that is counted it says so of no two moments.
+    pub const fn none_since(self, then: Self) -> bool {
+        self.0 != EXHAUSTED && self.0 == then.0
+    }
+}
+
 /// What a look at the table found of an address, and while it holds: until
 /// its entry expires, as long as no known entry changed meanwhile.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -204,6 +216,11 @@ impl<const N: usize> Neighbors<N> {
             }),
             _ => None,
         })
+    }
+
+    /// The writes of known entries until now.
+    pub(crate) const fn writes(&self) -> NeighborWrites {
+        NeighborWrites(self.known)
     }
 
     /// Whether a look that found `holds` still holds at `now`: no known

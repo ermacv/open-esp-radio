@@ -74,10 +74,10 @@ pub struct PhyTakeDown {
 
 /// The right to the PHY's one state place.
 ///
-/// [`RadioHardware::split`](crate::system::root::RadioHardware::split) makes
+/// [`RadioHardware::split`](crate::radio::partitions::RadioHardware::split) makes
 /// it once, beside the domain, in
-/// [`ProtocolPartitions`](crate::system::root::ProtocolPartitions);
-/// [`RadioHardware::reunite`](crate::system::root::RadioHardware::reunite)
+/// [`ProtocolPartitions`](crate::radio::partitions::ProtocolPartitions);
+/// [`RadioHardware::reunite`](crate::radio::partitions::RadioHardware::reunite)
 /// takes it back. The PHY's owner makes its place from it, so one split has
 /// one place.
 ///
@@ -326,9 +326,10 @@ impl<P: RadioPlaces> RadioDomain<P> {
 #[cfg(test)]
 mod tests;
 
+use crate::places::ChipPlaces;
 use crate::radio::ieee80211::registers::MacResetLine;
 use crate::radio::modem::SharedRadioRegisters;
-use crate::radio::places::{ChipPlaces, RadioPlaces};
+use crate::radio::places::RadioPlaces;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::SlowSource;
 use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::{LowPowerGates, LowPowerSources, WifiSource};
 use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;

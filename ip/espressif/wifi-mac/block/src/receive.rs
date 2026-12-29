@@ -165,7 +165,7 @@ pub struct RxRingParts<B: Brand, const BYTES: usize, const N: usize, W> {
 /// ```compile_fail,E0382
 /// use oer_ip_espressif_wifi_mac_block::receive::{RxRing, Walker, WalkerStart};
 /// use oer_portable_memory_dma::arena::Brand;
-/// fn twice<B: Brand, const BYTES: usize, const N: usize, W: Walker>(
+/// fn twice<B: Brand, const BYTES: usize, const N: usize, W: Walker<B::Window>>(
 ///     ring: &mut RxRing<B, BYTES, N, W>,
 ///     start: WalkerStart<W::Placement>,
 /// ) {
@@ -189,7 +189,7 @@ pub struct WalkerStart<P>(PhantomData<fn() -> P>);
 /// ```compile_fail,E0382
 /// use oer_portable_memory_dma::arena::Brand;
 /// use oer_ip_espressif_wifi_mac_block::receive::{RxRing, Walker, WalkerEnabled};
-/// fn twice<B: Brand, const BYTES: usize, const N: usize, W: Walker>(
+/// fn twice<B: Brand, const BYTES: usize, const N: usize, W: Walker<B::Window>>(
 ///     ring: &mut RxRing<B, BYTES, N, W>,
 ///     enabled: WalkerEnabled<W::Placement>,
 /// ) {

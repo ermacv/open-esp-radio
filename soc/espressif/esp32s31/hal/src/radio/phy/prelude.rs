@@ -5,7 +5,7 @@
 
 use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::PhyTick;
 
-use crate::system::owner::{SharedPhyAccess, clocked_blocks_mut};
+use crate::radio::owner::{SharedPhyAccess, clocked_blocks_mut};
 
 /// Configure the fixed ESP32-S31 40 MHz crystal-derived tick value.
 ///

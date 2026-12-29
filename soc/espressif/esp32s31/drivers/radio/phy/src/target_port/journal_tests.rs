@@ -200,7 +200,7 @@ fn on<A: Answers, R>(
     log: &mut JournalLog<A>,
     body: impl FnOnce(
         &RunCounter<'_, A>,
-        &mut oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware<
+        &mut oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware<
             '_,
             oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces<
                 '_,
@@ -632,7 +632,7 @@ fn wake_take_downs() -> std::vec::Vec<Place> {
 /// The wake's three take-downs, written out.
 fn write_wake_take_downs<P: oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces>(
     timer: &(impl oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally),
-    hardware: &mut oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware<
+    hardware: &mut oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware<
         '_,
         P,
         oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,

@@ -39,7 +39,7 @@ use oer_ip_espressif_fe_block::{
     registers::pbus_command::{Path as PbusPath, Selector},
 };
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
-use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext;
+use oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext;
 
 /// Fixed gain encodings depend only on the hardware bank. They are generated
 /// once at compile time; measured DC corrections remain in each PHY owner.

@@ -2480,6 +2480,11 @@ name = "VALUE"
 bits = "31:0"
 class = "write-only"
 write-range = { min = 0x0, max = 0xffffffff }
+carries = [
+    "PHY_RECEIVE_GAIN_ENTRY.RECEIVE_DATA_0",
+    "PHY_TRANSMIT_GAIN_ENTRY.TRANSMIT_DATA_0",
+    "PHY_PBUS_MEMORY_WORD.PBUS_DATA",
+]
 
 [[registers]]
 name = "DATA_1"
@@ -2492,6 +2497,10 @@ name = "VALUE"
 bits = "31:0"
 class = "write-only"
 write-range = { min = 0x0, max = 0xffffffff }
+carries = [
+    "PHY_RECEIVE_GAIN_ENTRY.RECEIVE_DATA_1",
+    "PHY_TRANSMIT_GAIN_ENTRY.TRANSMIT_DATA_1",
+]
 
 [[registers]]
 name = "DATA_2"
@@ -2504,6 +2513,10 @@ name = "VALUE"
 bits = "31:0"
 class = "write-only"
 write-range = { min = 0x0, max = 0xffffffff }
+carries = [
+    "PHY_RECEIVE_GAIN_ENTRY.RECEIVE_DATA_2",
+    "PHY_TRANSMIT_GAIN_ENTRY.TRANSMIT_DATA_2",
+]
 
 [[registers]]
 name = "GROUP_BOUNDARY%s"

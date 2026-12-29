@@ -56,7 +56,7 @@ pub const fn tx_cfr_data(place: Index<TX_CFR_ENTRIES>) -> u32 {
 /// its place. Nothing waits and nothing can fail.
 ///
 /// SOURCE: BLOB_LIBPHY_PHY_SET_TX_CFR_MEM.
-pub fn tx_cfr(registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess) {
+pub fn tx_cfr(registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess) {
     let base =
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(registers).table_base_index();
     for place in Index::<TX_CFR_ENTRIES>::every() {

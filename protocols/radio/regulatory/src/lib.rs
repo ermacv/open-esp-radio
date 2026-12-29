@@ -11,9 +11,9 @@
 //! Without a domain nothing is permitted.
 //!
 //! ```compile_fail,E0451
-//! # use oer_protocols_radio_regulatory::{Country, Permitted, Initiate};
+//! # use oer_protocols_radio_regulatory::{Country, Initiate, Mbm, Permitted};
 //! # fn make<C>(channel: C) -> Permitted<C> {
-//! Permitted { channel, country: Country::new(*b"DE").unwrap(), ceiling: Mbm(2000), initiate: Initiate::Allowed, indoor_only: false }
+//! Permitted { channel, country: Country::new(*b"DE").unwrap(), ceiling: Mbm::new(2000), initiate: Initiate::Allowed, indoor_only: false }
 //! # }
 //! ```
 

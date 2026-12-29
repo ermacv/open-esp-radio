@@ -17,7 +17,7 @@
 
 use oer_ip_espressif_fe_block::registers::frequency_control::HardwareFrequencyDisable as PhyFrequencyControl;
 use oer_soc_espressif_esp32s31_hal::{
-    analog_i2c::Host, radio::phy::prelude, system::owner::CalibrationAccess,
+    analog_i2c::Host, radio::owner::CalibrationAccess, radio::phy::prelude,
     types::PhyBbpllCalibration,
 };
 
@@ -208,7 +208,7 @@ pub(super) async fn registration<T, R, O>(
 ) -> Result<(), PhyFault>
 where
     T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + CalibrationAccess,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess + CalibrationAccess,
     O: PhyObserver,
 {
     let held = ForceHeld::<T, R> { timer, registers };

@@ -17,7 +17,7 @@ use crate::{
     state::PhyState,
     tracking::{decision::Decided, parameters::PhyParamTrackingOutcome},
 };
-use oer_soc_espressif_esp32s31_hal::system::owner::{
+use oer_soc_espressif_esp32s31_hal::radio::owner::{
     SharedPhyAccess, SharedPhyContext, WifiBusAccess,
 };
 
@@ -37,7 +37,7 @@ pub fn measure<T, R, O>(
 ) -> Result<crate::tracking::decision::Measured, super::PhyFault>
 where
     T: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + SharedPhyAccess,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess + SharedPhyAccess,
     O: PhyObserver,
 {
     let temperature = crate::analog::temperature::temperature(
@@ -84,7 +84,7 @@ where
     T: oer_portable_time_contracts_clock::Clock
         + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess
         + SharedPhyAccess
         + SharedPhyContext
         + WifiBusAccess,

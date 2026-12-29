@@ -80,13 +80,13 @@ pub(crate) const POLICY: oer_soc_espressif_esp32s31_drivers_radio_session::RfPol
 /// Split the radio between its two tasks, its domain in `place`. No register is written.
 pub(crate) fn split(
     place: &'static mut MaybeUninit<Radio>,
-    radio: oer_soc_espressif_esp32s31_hal::system::root::RadioHardware,
+    radio: oer_soc_espressif_esp32s31_hal::radio::partitions::RadioHardware,
     reference: oer_soc_espressif_esp32s31_hal::radio::domain::Reference,
     identity: Identity,
     cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
 ) -> (SessionParts, PortParts) {
     let (radio, partitions) = radio.split(place, reference);
-    let oer_soc_espressif_esp32s31_hal::system::root::ProtocolPartitions {
+    let oer_soc_espressif_esp32s31_hal::radio::partitions::ProtocolPartitions {
         wifi,
         phy: right,
         analog: bus,

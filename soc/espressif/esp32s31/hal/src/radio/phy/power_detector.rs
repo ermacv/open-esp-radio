@@ -5,7 +5,7 @@
 
 use oer_portable_values_bounded::bits::U32;
 
-use crate::{phy_blocks_mut, system::owner::SharedPhyAccess};
+use crate::radio::owner::{SharedPhyAccess, phy_blocks_mut};
 
 /// Complete power-detector initialization and enable bodies select circuit
 /// mode four.
@@ -47,7 +47,7 @@ mod tests {
     use oer_portable_values_bounded::bits::U32;
 
     use crate::{
-        phy_blocks_mut,
+        radio::owner::phy_blocks_mut,
         radio::phy::on_journal::{quiet, same_accesses},
     };
 

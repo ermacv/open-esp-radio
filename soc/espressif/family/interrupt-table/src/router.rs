@@ -351,6 +351,7 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
     /// A controller of another hart than the router's fails to compile too:
     ///
     /// ```compile_fail,E0080
+    /// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
     /// # oer_soc_espressif_family_interrupt_table::__fake_controller!();
     /// use oer_soc_espressif_family_interrupt_table::{NoBindings, Router};
     /// let _ = Router::<_, 0, _>::install(FakeController::<1>::new(), NoBindings);
@@ -412,7 +413,7 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
     ///
     /// An entry of another hart than the router's fails to compile too:
     ///
-    /// ```compile_fail,E0080
+    /// ```compile_fail,E0271
     /// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
     /// # oer_soc_espressif_family_interrupt_table::__fake_controller!();
     /// # pub fn on_timer(_: &mut TimerIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }

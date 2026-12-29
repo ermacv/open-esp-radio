@@ -39,14 +39,14 @@ pub enum Reload {
 /// }
 /// ```
 ///
-/// What a preparation writes in its control word is written over a MAC of the same placement whose
+/// What a preparation writes in its control word is the preparation's alone, which is one of a MAC whose
 /// core was not opened, so over no published ring:
 ///
-/// ```compile_fail,E0308
-/// use oer_ip_espressif_wifi_mac_block::{Open, receive::ReceiveWalker};
+/// ```compile_fail,E0624
+/// use oer_ip_espressif_wifi_mac_block::receive::ReceiveWalker;
 /// use oer_portable_machine_mmio::Placement;
-/// fn cleared<P: Placement>(walker: &mut ReceiveWalker<P>, mac: &mut Open<P>) {
-///     walker.clear_enable(mac);
+/// fn cleared<P: Placement>(walker: &mut ReceiveWalker<P>) {
+///     walker.clear_enable();
 /// }
 /// ```
 ///

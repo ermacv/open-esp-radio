@@ -19,7 +19,7 @@ use oer_soc_espressif_esp32s31_hal::radio::domain::{RadioDomain, Reference};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::WifiOff;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{MacColdStartConfig, MacDelayEntropy};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
-use oer_soc_espressif_esp32s31_hal::system::root::{ProtocolPartitions, RadioHardware};
+use oer_soc_espressif_esp32s31_hal::radio::partitions::{ProtocolPartitions, RadioHardware};
 use oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_soc_espressif_esp32s31_platform_board as board;

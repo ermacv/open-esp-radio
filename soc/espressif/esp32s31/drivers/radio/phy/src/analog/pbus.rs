@@ -4,7 +4,7 @@
 //! to its last; one that waits for its hardware is lent the PHY's record
 //! too and writes there the wait that ran out.
 
-use oer_ip_espressif_fe_block::pbus::PathValue;
+use oer_ip_espressif_fe_block::pbus::{PathValue, TransmitPathSetting, transmit_power_value};
 use oer_ip_espressif_fe_block::{
     pbus::{ForceTest, PbusPoint, SidesForce},
     registers::{
@@ -15,7 +15,7 @@ use oer_ip_espressif_fe_block::{
 };
 use oer_portable_time_contracts_settle::{SettleCounter, Wait};
 use oer_soc_espressif_esp32s31_hal::{
-    system::owner::{SharedPhyAccess, SharedPhyContext},
+    radio::owner::{SharedPhyAccess, SharedPhyContext},
     types::PhyWifiEnable,
 };
 
@@ -42,14 +42,15 @@ pub(crate) const BB_SECOND: PbusPoint = PbusPoint::new(Selector::Bb, PbusPath::S
 pub(crate) const RX_PATH: PathValue = PathValue::new(0xbf);
 /// The Wi-Fi transmit path's value. SOURCE: `phy_param[18]`, by its position
 /// among the TX paths (a pointer argument, no direct load).
-pub(crate) const TX_PATH: PathValue = PathValue::new(0x1f);
+pub(crate) const TX_PATH: TransmitPathSetting = TransmitPathSetting::constant::<0x1f>();
 /// The Bluetooth power path's value. SOURCE: `phy_param[19]`, read by
 /// `phy_bt_tx_pwctrl_init`.
-pub(crate) const BLUETOOTH_POWER_PATH: PathValue = PathValue::new(0x16);
+pub(crate) const BLUETOOTH_POWER_PATH: TransmitPathSetting =
+    TransmitPathSetting::constant::<0x16>();
 /// The Bluetooth transmit path's value. SOURCE: `phy_param[20]`, read by
 /// `phy_bt_tx_pwctrl_init`, `phy_bt_txdc_cal_new` and
 /// `phy_txdc_cal_pwdet_init`.
-pub(crate) const BLUETOOTH_TX_PATH: PathValue = PathValue::new(1);
+pub(crate) const BLUETOOTH_TX_PATH: TransmitPathSetting = TransmitPathSetting::constant::<1>();
 /// The twelve force tests of `phy_pbus_clear_reg`, in its order: every
 /// point the debug printer names, and selector 5 on path 2.
 ///
@@ -120,7 +121,7 @@ pub(crate) const fn tx_on(path: TransmitPath) -> [ForceTest; 11] {
         crate::tx::dc_offset::TransmitDcPoints::MIDDLE.forces();
     let path = match path {
         TransmitPath::Wifi => TX_PATH,
-        TransmitPath::DcCalibration => PathValue::new(15),
+        TransmitPath::DcCalibration => TransmitPathSetting::constant::<15>(),
     };
     [
         at(Selector::Rfrx, PbusPath::First, 0x80),
@@ -133,7 +134,11 @@ pub(crate) const fn tx_on(path: TransmitPath) -> [ForceTest; 11] {
         b_second,
         at(Selector::Bb, PbusPath::Second, 0),
         at(Selector::RftxA, PbusPath::First, 0x0b),
-        at(Selector::RftxB, PbusPath::First, 0x1c0 | path.forced()),
+        at(
+            Selector::RftxB,
+            PbusPath::First,
+            transmit_power_value(path).get(),
+        ),
     ]
 }
 

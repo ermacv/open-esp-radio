@@ -17,7 +17,7 @@ use oer_ip_espressif_fe_block::registers::estimator_control::EstimatorEnable as 
 use oer_ip_espressif_fe_block::registers::estimator_control::MeasurementStart as PhyEstimatorMeasurement;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_values_bounded::{Index, bits::U16};
-use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
+use oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess;
 
 use crate::{
     fault::PhyFault,
@@ -152,7 +152,7 @@ pub enum PhyDcIqEnable {
 }
 
 pub(crate) fn set_enable_target(
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
     enable: PhyDcIqEnable,
 ) {
     match enable {
@@ -168,7 +168,7 @@ pub(crate) fn set_enable_target(
 }
 
 pub(crate) fn read_accumulators_target(
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
 ) -> DcIqAccumulatorSnapshot {
     oer_soc_espressif_esp32s31_hal::radio::phy::estimator(registers).read_dc_iq_accumulators()
 }

@@ -11,7 +11,7 @@
 //! the machine's it replaces, block for block against the vendor
 //! (`cargo vendor-run registration`).
 
-use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext;
+use oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext;
 
 use super::Timer;
 use crate::{
@@ -228,7 +228,7 @@ where
     ) -> Result<(), PhyFault> {
         self.force(ForceTest::new(
             PbusPoint::new(Selector::RftxB, PbusPath::First),
-            BLUETOOTH_POWER_PATH.forced() | 0x1c0,
+            oer_ip_espressif_fe_block::pbus::transmit_power_value(BLUETOOTH_POWER_PATH).get(),
         ))?;
         self.force(ForceTest::new(
             PbusPoint::new(Selector::Bb, PbusPath::Second),
@@ -239,7 +239,7 @@ where
         self.force(ForceTest::new(FORCED_PATH, value.with_bit_1()))?;
         self.force(ForceTest::new(
             PbusPoint::new(Selector::RftxA, PbusPath::Second),
-            BLUETOOTH_TX_PATH.forced() << 3,
+            oer_ip_espressif_fe_block::pbus::transmit_path_value(BLUETOOTH_TX_PATH).get(),
         ))?;
         for command in dco.forces() {
             self.force(command)?;

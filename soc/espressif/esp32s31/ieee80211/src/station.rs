@@ -59,8 +59,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_session::{self as session, Release}
 pub use oer_soc_espressif_esp32s31_drivers_radio_session::{OnBusy, RfPolicy, Thresholds};
 pub use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift;
 use oer_soc_espressif_esp32s31_hal::radio::domain::Reference;
+use oer_soc_espressif_esp32s31_hal::radio::partitions::RadioHardware;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
-use oer_soc_espressif_esp32s31_hal::system::root::RadioHardware;
 use oer_soc_espressif_family_radio_ieee80211_policy::station::association;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::Book;
 

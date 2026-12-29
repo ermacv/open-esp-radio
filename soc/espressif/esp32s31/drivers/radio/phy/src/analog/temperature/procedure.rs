@@ -13,7 +13,7 @@
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::temperature_sensor::{Code, Range, Temperature},
-    system::owner::SensorAccess,
+    radio::owner::SensorAccess,
 };
 
 use super::{PhyTemperatureOutcome, temperature_from_code};

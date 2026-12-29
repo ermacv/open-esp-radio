@@ -324,6 +324,7 @@ impl FrameSource for WirePort {
         LinkSnapshot {
             state: LinkState::Up,
             epoch: 1,
+            changes: 0,
         }
     }
 }
@@ -2682,6 +2683,7 @@ mod publish;
 mod reserve;
 mod rx_load;
 mod streams;
+mod told;
 mod turns;
 mod two_networks;
 mod undelivered;

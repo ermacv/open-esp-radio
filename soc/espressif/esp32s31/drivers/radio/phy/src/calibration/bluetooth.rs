@@ -19,9 +19,9 @@ use crate::tx::{
 /// `0x1c`: indices one and two encode 0x80 and 0x100, every other zero; its
 /// callers pass the three indices.
 pub(crate) const BLUETOOTH_GAIN_BASEBAND: [u16; 3] = [
-    BasebandGain::Zero.word(),
-    BasebandGain::Half.word(),
-    BasebandGain::Full.word(),
+    BasebandGain::Zero.word().get(),
+    BasebandGain::Half.word().get(),
+    BasebandGain::Full.word().get(),
 ];
 
 // ESP32-S31 BT/154 gain profile from `phy_bt_get_tx_tab_new` in esp-phy-lib
@@ -31,9 +31,9 @@ pub(crate) const BLUETOOTH_GAIN_BASEBAND: [u16; 3] = [
 // LOW/MID encode RF/baseband settings; HIGH contains signed gain references.
 // Physical gain units are not established. This profile retains subtractive
 // attenuation and is independent of the current Wi-Fi profile and adjustment.
-const BLUETOOTH_TX_GAIN_TABLE_LOW: [u16; 18] = [
-    0x003f, 0x002f, 0x001f, 0x0016, 0x000f, 0x000e, 0x000d, 0x000d, 0x000c, 0x000b, 0x0005, 0x0004,
-    0x0003, 0x0002, 0x0001, 0x0001, 0x0000, 0x0000,
+const BLUETOOTH_TX_GAIN_TABLE_LOW: [oer_portable_values_bounded::bits::U8<6>; 18] = crate::tx::gain::radio_gains![
+    0x3f, 0x2f, 0x1f, 0x16, 0x0f, 0x0e, 0x0d, 0x0d, 0x0c, 0x0b, 0x05, 0x04, 0x03, 0x02, 0x01, 0x01,
+    0x00, 0x00,
 ];
 const BLUETOOTH_TX_GAIN_TABLE_MID: [BasebandGain; 18] = {
     use BasebandGain::{Full, Half, Zero};

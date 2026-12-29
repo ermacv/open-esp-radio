@@ -322,7 +322,7 @@ pub(crate) fn enter_debug<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
     parameters: PhyTxCalibrationParameters,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
@@ -348,7 +348,7 @@ pub(crate) fn force_dco<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
     parameters: PhyTxCalibrationParameters,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
@@ -362,7 +362,7 @@ pub(crate) fn force_dco<
 /// The calibration path on: the TX clock, the power detector and its
 /// calibration mode.
 pub(crate) fn calibration_path_on(
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
 ) {
     oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
         .set_tx_clock_pair(PhyClockPair::Enabled);
@@ -378,7 +378,7 @@ pub(crate) fn calibration_path_off<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<(), PhyFault> {
@@ -407,7 +407,7 @@ pub(crate) fn enter_tx_calibration<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
     parameters: PhyTxCalibrationParameters,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
@@ -425,7 +425,7 @@ pub(crate) fn exit_tx_calibration<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<(), PhyFault> {
@@ -470,7 +470,7 @@ impl<'a, K: ?Sized, R> PbusDebug<'a, K, R> {
 
 impl<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
 > crate::scope::Level for PbusDebug<'_, K, R>
 {
     type SetUpFault = crate::fault::PhyFault;
@@ -525,7 +525,7 @@ impl<'a, K: ?Sized, R> CalibrationPath<'a, K, R> {
 
 impl<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
 > crate::scope::Level for CalibrationPath<'_, K, R>
 {
     type SetUpFault = crate::fault::PhyFault;
@@ -578,7 +578,7 @@ impl<'a, K: ?Sized, R> TxCalibration<'a, K, R> {
 
 impl<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
 > crate::scope::Level for TxCalibration<'_, K, R>
 {
     type SetUpFault = crate::fault::PhyFault;
@@ -632,7 +632,7 @@ pub(crate) fn power_attenuation<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
     request: PhyPowerAttenuationRequest,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
@@ -721,7 +721,7 @@ pub(crate) fn tx_cap_search<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
     request: PhyTxCapSearchRequest,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
@@ -794,7 +794,7 @@ pub(crate) fn tx_cap<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
     parameters: &PhyTxCapParameters,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,

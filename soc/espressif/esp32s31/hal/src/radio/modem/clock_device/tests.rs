@@ -7,8 +7,8 @@ use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerSources;
 
 use super::*;
 use crate::{
-    phy_pac_mut,
     power::clock::{ModemClockModule, ModemClocks},
+    radio::owner::phy_pac_mut,
     radio::phy::{
         on_journal::{Placement, same_accesses},
         registers::RadioPhyParts,

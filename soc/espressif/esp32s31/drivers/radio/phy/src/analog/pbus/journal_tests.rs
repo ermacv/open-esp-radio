@@ -6,7 +6,7 @@
 
 use crate::analog::pbus::force_test;
 use oer_ip_espressif_fe_block::pbus::SidesForce;
-use oer_ip_espressif_fe_block::pbus_memory::PbusMemoryGroupBoundary;
+use oer_ip_espressif_fe_block::pbus_memory::{PbusMemoryGroupBoundary, PbusMemoryWord};
 use oer_ip_espressif_fe_block::registers::dictionaries::SideForce;
 use oer_ip_espressif_fe_block::registers::{mode::WorkModeEnable, pbus_command::DebugModeEnable};
 use oer_ip_espressif_fe_model::pbus::PbusScript;
@@ -14,10 +14,10 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{JournalLog, Place, RunInstant, Unmarked, compare_runs};
 use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::Offset;
+use oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_hal::radio::phy::pbus;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
-use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
@@ -544,79 +544,87 @@ fn the_table_programs_its_sixty_entries_by_index_each_group_s_boundary_at_its_fi
 /// and 6 (`phy_param[2]`, 0xbf) and the third of group 8 (`phy_param[20]`, 1).
 ///
 /// SOURCE: ROM_REV0_PHY_SET_PBUS_MEM. The comparison `registration` holds each to the vendor's.
-const WORDS: [&[u32]; 12] = [
+const WORDS: [&[PbusMemoryWord]; 12] = [
     &[
-        0x0009_7fff,
-        0x0044_01ff,
-        0x0017_13ff,
-        0x0048_03ff,
-        0x0054_01ff,
-        0x0004_87ff,
-        0x00f5_0000,
-        0x00f6_0000,
+        PbusMemoryWord::constant::<0x0009_7fff>(),
+        PbusMemoryWord::constant::<0x0044_01ff>(),
+        PbusMemoryWord::constant::<0x0017_13ff>(),
+        PbusMemoryWord::constant::<0x0048_03ff>(),
+        PbusMemoryWord::constant::<0x0054_01ff>(),
+        PbusMemoryWord::constant::<0x0004_87ff>(),
+        PbusMemoryWord::constant::<0x00f5_0000>(),
+        PbusMemoryWord::constant::<0x00f6_0000>(),
     ],
     &[
-        0x0004_01ff,
-        0x0008_01ff,
-        0x0014_01ff,
-        0x0018_01ff,
-        0x0048_01ff,
+        PbusMemoryWord::constant::<0x0004_01ff>(),
+        PbusMemoryWord::constant::<0x0008_01ff>(),
+        PbusMemoryWord::constant::<0x0014_01ff>(),
+        PbusMemoryWord::constant::<0x0018_01ff>(),
+        PbusMemoryWord::constant::<0x0048_01ff>(),
     ],
     &[
-        0x0005_01ff,
-        0x0014_f9ff,
-        0x0048_01ff,
-        0x0044_17ff,
-        0x00f0_0000,
-        0x00f1_0000,
-        0x00f2_0000,
-        0x00f4_0000,
+        PbusMemoryWord::constant::<0x0005_01ff>(),
+        PbusMemoryWord::constant::<0x0014_f9ff>(),
+        PbusMemoryWord::constant::<0x0048_01ff>(),
+        PbusMemoryWord::constant::<0x0044_17ff>(),
+        PbusMemoryWord::constant::<0x00f0_0000>(),
+        PbusMemoryWord::constant::<0x00f1_0000>(),
+        PbusMemoryWord::constant::<0x00f2_0000>(),
+        PbusMemoryWord::constant::<0x00f4_0000>(),
     ],
     &[
-        0x0004_01ff,
-        0x0048_01ff,
-        0x0014_01ff,
-        0x0018_01ff,
-        0x0044_01ff,
-    ],
-    &[0x0014_f9ff, 0x0057_81ff, 0x00f3_0000],
-    &[0x0054_01ff],
-    &[
-        0x0009_7fff,
-        0x0044_01ff,
-        0x0017_17ff,
-        0x0048_03ff,
-        0x0054_01ff,
-        0x0004_87ff,
-        0x00f5_0000,
-        0x00f6_0000,
+        PbusMemoryWord::constant::<0x0004_01ff>(),
+        PbusMemoryWord::constant::<0x0048_01ff>(),
+        PbusMemoryWord::constant::<0x0014_01ff>(),
+        PbusMemoryWord::constant::<0x0018_01ff>(),
+        PbusMemoryWord::constant::<0x0044_01ff>(),
     ],
     &[
-        0x0004_01ff,
-        0x0008_01ff,
-        0x0014_01ff,
-        0x0018_01ff,
-        0x0048_01ff,
+        PbusMemoryWord::constant::<0x0014_f9ff>(),
+        PbusMemoryWord::constant::<0x0057_81ff>(),
+        PbusMemoryWord::constant::<0x00f3_0000>(),
+    ],
+    &[PbusMemoryWord::constant::<0x0054_01ff>()],
+    &[
+        PbusMemoryWord::constant::<0x0009_7fff>(),
+        PbusMemoryWord::constant::<0x0044_01ff>(),
+        PbusMemoryWord::constant::<0x0017_17ff>(),
+        PbusMemoryWord::constant::<0x0048_03ff>(),
+        PbusMemoryWord::constant::<0x0054_01ff>(),
+        PbusMemoryWord::constant::<0x0004_87ff>(),
+        PbusMemoryWord::constant::<0x00f5_0000>(),
+        PbusMemoryWord::constant::<0x00f6_0000>(),
     ],
     &[
-        0x0005_01ff,
-        0x0014_fdff,
-        0x0048_11ff,
-        0x0044_17ff,
-        0x00f0_0000,
-        0x00f1_0000,
-        0x00f2_0000,
-        0x00f4_0000,
+        PbusMemoryWord::constant::<0x0004_01ff>(),
+        PbusMemoryWord::constant::<0x0008_01ff>(),
+        PbusMemoryWord::constant::<0x0014_01ff>(),
+        PbusMemoryWord::constant::<0x0018_01ff>(),
+        PbusMemoryWord::constant::<0x0048_01ff>(),
     ],
     &[
-        0x0004_01ff,
-        0x0048_01ff,
-        0x0014_01ff,
-        0x0018_01ff,
-        0x0044_01ff,
+        PbusMemoryWord::constant::<0x0005_01ff>(),
+        PbusMemoryWord::constant::<0x0014_fdff>(),
+        PbusMemoryWord::constant::<0x0048_11ff>(),
+        PbusMemoryWord::constant::<0x0044_17ff>(),
+        PbusMemoryWord::constant::<0x00f0_0000>(),
+        PbusMemoryWord::constant::<0x00f1_0000>(),
+        PbusMemoryWord::constant::<0x00f2_0000>(),
+        PbusMemoryWord::constant::<0x00f4_0000>(),
     ],
-    &[0x0014_fdff, 0x0057_81ff, 0x00f3_0000],
-    &[0x0054_01ff],
+    &[
+        PbusMemoryWord::constant::<0x0004_01ff>(),
+        PbusMemoryWord::constant::<0x0048_01ff>(),
+        PbusMemoryWord::constant::<0x0014_01ff>(),
+        PbusMemoryWord::constant::<0x0018_01ff>(),
+        PbusMemoryWord::constant::<0x0044_01ff>(),
+    ],
+    &[
+        PbusMemoryWord::constant::<0x0014_fdff>(),
+        PbusMemoryWord::constant::<0x0057_81ff>(),
+        PbusMemoryWord::constant::<0x00f3_0000>(),
+    ],
+    &[PbusMemoryWord::constant::<0x0054_01ff>()],
 ];
 
 #[test]

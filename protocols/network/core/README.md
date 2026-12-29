@@ -42,7 +42,10 @@ no age, since their bound is the connection's own (`user_timeout`).
 **The port chooses who goes next, and the core what goes.** `raise` tells the port of every work that
 may go, by the station it goes to and the priority that the port gives its DSCP, and hears whether
 there is a way: a work for a station that no link reaches ends at once (`Outcome::Unreachable`), and
-one whose interface has its one link down waits. A buffer comes with whom it is for (`Asked`: one
+one whose interface has its one link down waits. The port keeps what it hears, so a datagram is told once,
+as the core takes it (`tell`), and `raise` tells of each source's first at a turn; of every one
+(`Tells::All`) where many change at once: a neighbor was written, a link of the port came or went
+(`LinkSnapshot::changes`), or a buffer went back without its frame. A buffer comes with whom it is for (`Asked`: one
 station, the groups or everyone, and some priorities), and gets the first of `demands` that belongs
 there, or goes back unused. The table of the links is the port's, so the core has no size for it.
  Every end at

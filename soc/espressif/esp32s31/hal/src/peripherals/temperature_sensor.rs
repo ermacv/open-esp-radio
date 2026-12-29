@@ -7,7 +7,7 @@
 //! range. The split hands both to the composition with the sensor. It is switched on and off, and
 //! its waits are held, by the unit's driver (`ip/espressif/tsens/driver`). The reading's procedure
 //! (rev0 ROM `phy_tsens_temp_read`) is the PHY's, over
-//! [`SensorAccess`](crate::system::owner::SensorAccess).
+//! [`SensorAccess`](crate::radio::owner::SensorAccess).
 //!
 //! SOURCE: pinned IDF S31 `regi2c_ctrl_ll.h` (the power and reset edges), rev0 ROM
 //! `phy_tsens_temp_read` (the reading).
@@ -19,7 +19,9 @@ use oer_soc_espressif_esp32s31_ip_lp_periclkrst_block::SensorClock;
 use oer_soc_espressif_esp32s31_ip_pmu_block::SarSide;
 use oer_soc_espressif_esp32s31_pac::analog_i2c;
 
-use crate::radio::places::{ChipPlaces, Places, RadioPlaces};
+use crate::places::{ChipPlaces, Places, sealed};
+use oer_ip_espressif_tsens_block::registers::clocks;
+use oer_portable_machine_mmio::{At, StandsOn};
 use oer_soc_espressif_esp32s31_pac::instances;
 
 pub use oer_ip_espressif_tsens_block::{
@@ -27,14 +29,26 @@ pub use oer_ip_espressif_tsens_block::{
 };
 pub use oer_soc_espressif_esp32s31_ip_pmu_block::SAR_I2C_RESET_SETTLE;
 
-#[cfg(test)]
-mod tests;
+/// The places of the sensor and of what it stands on: the chip's, or a journal's in a test.
+pub trait SensorPlaces:
+    sealed::Sealed + Places<At<instances::LpTsens> = <Self as SensorPlaces>::Sensor>
+{
+    /// The placement of the sensor, whose clock runs while its supply's guard lives.
+    type Sensor: StandsOn<clocks::Peripheral, SensorClocked>;
+}
+
+impl SensorPlaces for ChipPlaces {
+    type Sensor = At<instances::LpTsens>;
+}
+
+/// The sensor's supply opens its clock, and closes it at its guard's end.
+impl StandsOn<clocks::Peripheral, SensorClocked> for At<instances::LpTsens> {}
 
 /// Where the chip's sensor lies.
 pub type SensorPlacement = <ChipPlaces as Places>::At<instances::LpTsens>;
 
 /// What the sensor stands on here: its clock and reset, and the analog side.
-pub struct SensorSupply<P: RadioPlaces = ChipPlaces> {
+pub struct SensorSupply<P: SensorPlaces = ChipPlaces> {
     clock: SensorClock<P::At<instances::LpPericlkrst>>,
     side: SarSide<P::At<instances::Pmu>>,
 }
@@ -52,7 +66,7 @@ pub(crate) fn parts(
     )
 }
 
-impl<P: RadioPlaces> SensorSupply<P> {
+impl<P: SensorPlaces> SensorSupply<P> {
     /// Over its two devices.
     pub(crate) const fn new(
         clock: SensorClock<P::At<instances::LpPericlkrst>>,
@@ -68,7 +82,7 @@ impl<P: RadioPlaces> SensorSupply<P> {
     }
 }
 
-impl<P: RadioPlaces> Supply for SensorSupply<P> {
+impl<P: SensorPlaces> Supply for SensorSupply<P> {
     type Place = P::Sensor;
     type Clocked = SensorClocked;
     type On<'s>
@@ -99,19 +113,19 @@ impl<P: RadioPlaces> Supply for SensorSupply<P> {
 
 /// The proof that the sensor's clock is open: only [`SensorOn`] has one.
 ///
-/// ```compile_fail,E0423
+/// ```compile_fail,E0603
 /// let _forged = oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorClocked(());
 /// ```
 pub struct SensorClocked(());
 
 /// The sensor's clock open. Its end closes the clock, then takes the analog side's power off.
 #[must_use = "the clock closes with its guard"]
-pub struct SensorOn<'s, P: RadioPlaces = ChipPlaces> {
+pub struct SensorOn<'s, P: SensorPlaces = ChipPlaces> {
     supply: &'s mut SensorSupply<P>,
     clocked: SensorClocked,
 }
 
-impl<P: RadioPlaces> Supplied for SensorOn<'_, P> {
+impl<P: SensorPlaces> Supplied for SensorOn<'_, P> {
     type Supply = SensorSupply<P>;
     type Clocked = SensorClocked;
 
@@ -124,7 +138,7 @@ impl<P: RadioPlaces> Supplied for SensorOn<'_, P> {
     }
 }
 
-impl<P: RadioPlaces> Drop for SensorOn<'_, P> {
+impl<P: SensorPlaces> Drop for SensorOn<'_, P> {
     fn drop(&mut self) {
         self.supply.clock.close();
         self.supply.side.switch_off();

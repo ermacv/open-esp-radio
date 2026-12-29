@@ -34,7 +34,7 @@ use crate::diagnostics::{Count, counted};
 use crate::echo::{Echoes, IcmpDrop, Owed};
 use crate::interface::{Addressing, Interface, Ipv4, Station, is_unicast};
 use crate::loans::{Lender, LoansRefused, NotLent};
-use crate::neighbor::{Holds, Learned, Look, Neighbors};
+use crate::neighbor::{Holds, Learned, Look, NeighborWrites, Neighbors};
 use crate::payload::Payload;
 use crate::places::{
     Declared, Place, PlaceAt, PlaceNumber, Places, Protection, Run, Sending, Vacant, Waits,
@@ -238,6 +238,13 @@ enum Data<'a, T> {
     Stored(&'a [u8]),
     /// Its producer's, who has the tag.
     Produced(T),
+}
+
+/// Whether a link of the port came or went since it was looked at last.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LinkNews {
+    AsBefore,
+    Changed,
 }
 
 /// One declared work, unique for its brand's life: no two open works share
@@ -1525,11 +1532,14 @@ impl<
     /// neither, though its address may be the same there. What waits for a
     /// neighbor asks for it once more, and ends as ever if nobody answers.
     /// One that goes down stops the client's messages until it is up.
-    pub fn link(&mut self, now: Instant, link: LinkSnapshot) {
-        if link == self.link {
-            return;
+    ///
+    /// It says whether a link of the port came or went, this one or a client's of an access point.
+    pub fn link(&mut self, now: Instant, link: LinkSnapshot) -> LinkNews {
+        let news = self.link_news(link);
+        let was = core::mem::replace(&mut self.link, link);
+        if (link.state, link.epoch) == (was.state, was.epoch) {
+            return news;
         }
-        self.link = link;
         if link.state == LinkState::Up {
             self.neighbors.on_another_link(now);
             self.replies.clear();
@@ -1545,6 +1555,16 @@ impl<
             self.forget_unneeded();
         }
         self.configured();
+        news
+    }
+
+    /// Whether `link` says of a link that came or went since [`Self::link`].
+    pub(crate) fn link_news(&self, link: LinkSnapshot) -> LinkNews {
+        if link == self.link {
+            LinkNews::AsBefore
+        } else {
+            LinkNews::Changed
+        }
     }
 
     /// The address a send may use at `now`: none past its lease's end, even
@@ -3243,6 +3263,24 @@ impl<
         })
     }
 
+    /// The work `work` of `socket` among [`Self::demands`]; `None`: it is not ready, or no more.
+    pub(crate) fn demand_of(
+        &self,
+        now: Instant,
+        socket: &SocketId<B>,
+        work: WorkId,
+    ) -> Option<Demand<B>> {
+        let index: Index<SOCKETS> = socket.index.within();
+        let of = index.entry(&self.sockets);
+        let (number, place) = of.places.of(work.place, work.serial)?;
+        self.datagram_demand(now, index, of, number, place)
+    }
+
+    /// The writes of its neighbors until now.
+    pub(crate) const fn neighbor_writes(&self) -> NeighborWrites {
+        self.neighbors.writes()
+    }
+
     /// How many places the connections have.
     fn connections(&self) -> usize {
         self.tcp.places()
@@ -4230,6 +4268,35 @@ impl<
             now: self.now,
             count: self.count,
             at: self.at,
+        }
+    }
+}
+
+impl<
+    'm,
+    B,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    T: Copy,
+    C: Count + ?Sized,
+    S: Serves,
+    X: Streams<'m, B, SIZE>,
+> Demands<'_, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S, X>
+{
+    /// Leave out what else waits in the socket whose datagram came last.
+    pub(crate) fn next_source(&mut self) {
+        if let DemandAt::Datagrams {
+            offset,
+            at: Some(_),
+        } = self.at
+        {
+            self.at = DemandAt::Datagrams {
+                offset: offset.saturating_add(1),
+                at: None,
+            };
         }
     }
 }

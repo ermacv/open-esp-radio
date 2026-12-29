@@ -1,0 +1,4 @@
+#!/bin/sh
+# The error code beside a `compile_fail` example is compared by a rustdoc that takes unstable parts alone; without
+# it any error passes the example.
+RUSTC_BOOTSTRAP=1 exec rustdoc "$@"

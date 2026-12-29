@@ -14,7 +14,7 @@ use oer_ip_espressif_fe_block::iq_correction::IqCorrection;
 use oer_ip_espressif_fe_block::pbus::PhyClockPair;
 use oer_ip_espressif_fe_block::tones::TxIqMismatchPolarity;
 use oer_portable_time_contracts_settle::SettleCounter;
-use oer_soc_espressif_esp32s31_hal::system::owner::{SharedPhyAccess, SharedPhyContext};
+use oer_soc_espressif_esp32s31_hal::radio::owner::{SharedPhyAccess, SharedPhyContext};
 
 use super::{
     MismatchRatio, PhyTxIqCalibrationOutcome, PhyTxIqCalibrationRequest, PhyTxIqCalibrationVariant,
@@ -665,7 +665,7 @@ pub(crate) fn write_external_dcodes<K: SettleCounter + WaitTally + ?Sized>(
 pub(crate) fn tx_iq_init<
     'a,
     K: SettleCounter + WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + SharedPhyContext,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess + SharedPhyContext,
 >(
     counter: &K,
     registers: &mut R,

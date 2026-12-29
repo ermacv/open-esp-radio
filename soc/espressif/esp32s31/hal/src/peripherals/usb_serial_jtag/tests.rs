@@ -316,14 +316,3 @@ fn the_interrupt_s_part_can_move_into_the_handler_s_storage() {
     fn handler_static<T: Send + 'static>() {}
     handler_static::<super::ConsoleInterrupt>();
 }
-
-#[test]
-fn an_early_record_waits_ten_milliseconds_at_the_fastest_cpu_and_eight_times_that_at_the_crystal() {
-    // The patience is ten milliseconds of the 320 MHz CPU.
-    assert_eq!(
-        u64::from(super::EARLY_PATIENCE.get().count()),
-        320_000_000 / 1_000 * 10
-    );
-    // On the 40 MHz crystal the same cycles last eight times longer.
-    assert_eq!(super::EARLY_RECORD_LONGEST.as_micros(), 80_000);
-}

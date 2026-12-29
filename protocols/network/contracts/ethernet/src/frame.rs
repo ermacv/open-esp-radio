@@ -174,6 +174,9 @@ pub enum Way {
 /// [`More`] of one and up set it, a buffer that is lent for it clears it, and so does the end of the link.
 /// [`More::NONE`] clears nothing: a work raised right after it was said would be lost.
 ///
+/// **So the network raises a work once**, as it comes, and all that waits where many change at once: a neighbor is
+/// found, or [`LinkSnapshot::changes`] moved.
+///
 /// The links are the port's, and so is their table: the network names a station by its address and
 /// hears whether there is a way.
 pub trait FramePort {

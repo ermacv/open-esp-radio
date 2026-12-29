@@ -47,7 +47,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     wifi::{Port, PortParts, PortTypes, ReceiveSide, RxSide, TxSide},
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
-use oer_soc_espressif_esp32s31_hal::radio::places::ChipPlaces;
+use oer_soc_espressif_esp32s31_hal::places::ChipPlaces;
 use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow, radio::ieee80211::registers::WifiRxDmaRegisters,
     system::cycles::CycleCounter,

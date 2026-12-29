@@ -67,7 +67,7 @@ pub fn track<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
     state: &mut crate::state::PhyState,
 ) -> Result<super::parameters::Updated, crate::fault::PhyFault> {
     let band = PhyWifiI2cTrackingBand::for_temperature(state.temperature());

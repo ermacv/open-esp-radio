@@ -13,7 +13,7 @@
 //!
 //! ```compile_fail,E0308
 //! use oer_soc_espressif_esp32s31_drivers_radio_phy::wake::{SoftwareFrequency, configure_i2c_master_registers};
-//! fn outside<R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess>(
+//! fn outside<R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess>(
 //!     software: &mut SoftwareFrequency<'_, R>,
 //! ) {
 //!     configure_i2c_master_registers(software);
@@ -44,7 +44,7 @@ use oer_ip_espressif_fe_block::registers::{
     frequency_control::HardwareFrequencyDisable as PhyFrequencyControl,
     frequency_parameter_1_status::BasebandMode,
 };
-use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
+use oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess;
 use oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration;
 
 use crate::scope::Level;
@@ -258,7 +258,7 @@ pub(crate) fn frequency_ready<R: SharedPhyAccess>(
 pub(crate) mod bus {
     use oer_ip_espressif_fe_block::front_end::AdcRate as PhyAdcRate;
     use oer_portable_time_contracts_settle::SettleCounter;
-    use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
+    use oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess;
 
     use super::BbpllCalibrating;
     use crate::analog::i2c::PhyRfInitParameterSnapshot;

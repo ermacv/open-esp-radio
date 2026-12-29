@@ -9,7 +9,7 @@
 //! `phy_set_chan_freq_sw_start`, `phy_wait_freq_set_busy`, `phy_nrx_freq_set`).
 
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
-use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
+use oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess;
 
 use analog_i2c::rfpll::capacitor_search_status::CapacitorSearchStatus;
 

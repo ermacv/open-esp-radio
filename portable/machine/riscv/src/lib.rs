@@ -116,8 +116,8 @@ pub use hart::{OnHart, OtherHart};
 /// type; the spans do, for one clock drives them both where a chip has it so.
 ///
 /// ```compile_fail,E0277
-/// fn leaves<T: Send>(_: T) {}
-/// leaves(oer_portable_values_counter::Reading::<oer_portable_machine_riscv::HartCycles>::new(0));
+/// fn leaves<T: Send>() {}
+/// leaves::<oer_portable_machine_riscv::HartCycles>();
 /// ```
 ///
 /// SOURCE: RISC-V Privileged Architecture, "Hardware Performance Monitor":

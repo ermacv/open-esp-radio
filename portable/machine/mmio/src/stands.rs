@@ -34,7 +34,7 @@ use crate::{
 ///
 /// Another value shows nothing of it:
 ///
-/// ```compile_fail,E0277
+/// ```compile_fail,E0308
 /// # use oer_portable_machine_mmio::{At, Instance, Placement, StandsOn};
 /// # enum Bus {}
 /// # struct Engine;

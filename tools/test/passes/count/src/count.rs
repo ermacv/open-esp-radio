@@ -21,6 +21,7 @@ use oer_portable_values_address_space::Offset;
 
 use crate::Result;
 use crate::chip::Chip;
+use crate::copies::{self, Around, Copies, Copy};
 use crate::image::{self, At, Image};
 use crate::names::{Group, Writer, group, path, short, writer};
 
@@ -98,6 +99,8 @@ pub(crate) struct Case {
     pub(crate) placed: BTreeMap<String, Of>,
     /// The engine's functions as they were written, wherever they are inlined.
     pub(crate) written: BTreeMap<String, Of>,
+    /// The copies that the engine made.
+    pub(crate) copies: Copies,
 }
 
 /// What an address of the program is.
@@ -110,6 +113,8 @@ struct Place {
     written: Option<(Rc<str>, Writer)>,
     group: Option<Group>,
     steps: InSteps,
+    /// Whether the function that holds it copies memory.
+    copies: bool,
 }
 
 /// A caller that waits for its callee.
@@ -127,6 +132,8 @@ pub(crate) struct Seen {
     /// A transfer: its target, and the return address then.
     called: Cell<Option<(u32, u32)>>,
     marked: Cell<Option<u32>>,
+    /// The third argument then: the octets of a copy.
+    octets: Cell<u32>,
 }
 
 impl Seen {
@@ -134,6 +141,7 @@ impl Seen {
     pub(crate) fn calls(&self, target: At, registers: &Registers, mark: u32) {
         let back = registers.get(Reg::RA).unwrap_or(0);
         self.called.set(Some((target.get(), back)));
+        self.octets.set(registers.get(Reg::A2).unwrap_or(0));
         if target.get() == mark {
             self.marked.set(registers.get(Reg::A0));
         }
@@ -241,6 +249,8 @@ struct Counting<'a> {
     lines: BTreeSet<u32>,
     placed: Lines,
     written: Lines,
+    /// The copy whose instructions run.
+    copying: Option<Copy>,
 }
 
 impl Counting<'_> {
@@ -281,6 +291,7 @@ impl Counting<'_> {
             written: None,
             group: None,
             steps: 0,
+            copies: copies::copies(&path(name)),
         };
         for path in &around {
             let by = writer(path);
@@ -298,6 +309,26 @@ impl Counting<'_> {
         }
         self.places.insert(pc, place.clone());
         place
+    }
+
+    /// The copy that the instruction at `from` calls or jumps to.
+    fn copy(&self, from: u32) -> Copy {
+        // The call that waits last is the copy's own, unless it was jumped to.
+        let own = |caller: &&Caller| caller.back.wrapping_sub(from) <= 4;
+        let callers = self.callers.iter().rev().skip_while(own);
+        let sites = core::iter::once(from).chain(callers.map(|caller| caller.back.wrapping_sub(2)));
+        let around = sites.flat_map(|site| {
+            let frames = self.image.symbolizer.frames(At::new(site));
+            frames.unwrap_or_default().into_iter().filter_map(|frame| {
+                let file = frame.file.unwrap_or_default();
+                let file = file.rsplit('/').next().unwrap_or("");
+                Some(Around {
+                    name: frame.function?,
+                    at: format!("{file}:{}", frame.line.unwrap_or(0)),
+                })
+            })
+        });
+        copies::copy(around, self.seen.octets.get())
     }
 
     /// The callers of the instruction at `pc`, which runs behind [`Self::last`].
@@ -340,7 +371,7 @@ impl Watch for Counting<'_> {
     fn runs(&mut self, pc: At, _: u32) {
         let pc = pc.get();
         self.follow(pc);
-        self.last = pc;
+        let before = core::mem::replace(&mut self.last, pc);
         if !self.counts {
             return;
         }
@@ -357,6 +388,23 @@ impl Watch for Counting<'_> {
             self.case.around = self.case.around.saturating_add(1);
             return;
         };
+        if place.copies {
+            let copy = match self.copying.take() {
+                Some(copy) => copy,
+                None => {
+                    let copy = self.copy(before);
+                    let times = &mut self.case.copies.entry(copy.clone()).or_default().times;
+                    *times = times.saturating_add(1);
+                    copy
+                }
+            };
+            if let Some(copied) = self.case.copies.get_mut(&copy) {
+                copied.instructions = copied.instructions.saturating_add(1);
+            }
+            self.copying = Some(copy);
+        } else {
+            self.copying = None;
+        }
         let line = pc / LINE;
         self.lines.insert(line);
         self.placed.ran(&place.placed, line);
@@ -439,6 +487,7 @@ pub(crate) fn count(
         lines: BTreeSet::new(),
         placed: Lines::default(),
         written: Lines::default(),
+        copying: None,
     };
     for _ in 0..MOST {
         match machine.run_watched(&mut port, &mut counting, 1) {

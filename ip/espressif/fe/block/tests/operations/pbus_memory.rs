@@ -3,14 +3,16 @@
 
 use crate::on_journal;
 use oer_ip_espressif_fe_block::iq_correction::IqCorrection;
-use oer_ip_espressif_fe_block::pbus::PathValue;
+use oer_ip_espressif_fe_block::pbus::{PathValue, transmit_path_value, transmit_power_value};
 use oer_ip_espressif_fe_block::pbus_memory::{
     DcCode, EncodedReceiveGain, MixerDigitalGain, PbusMemoryCommand, PbusMemoryGroupBoundary,
-    PhyGainMemoryEntry, TableMemoryIndex, TransmitGain, pbus_memory_parameter_002_data,
-    pbus_memory_parameter_014_data,
+    PbusMemoryWord, PhyGainMemoryEntry, TableMemoryIndex, TransmitGain,
 };
 use oer_portable_machine_model::{JournalLog, OneBlock};
-use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::{
+    Index,
+    bits::{U8, U16},
+};
 
 type Hardware<'l> = on_journal::FrontEnd<'l, OneBlock>;
 
@@ -57,12 +59,12 @@ fn receive(auxiliary: IqCorrection, encoded: u32) -> PhyGainMemoryEntry {
 }
 
 /// The entry 1 of a transmit gain with no digital correction.
-fn transmit(radio: u16, baseband: u16, seed: [u16; 4], config: IqCorrection) -> PhyGainMemoryEntry {
+fn transmit(radio: u8, baseband: u16, seed: [u16; 4], config: IqCorrection) -> PhyGainMemoryEntry {
     PhyGainMemoryEntry::transmit(
         TableMemoryIndex::new(1),
         TransmitGain {
-            radio,
-            baseband,
+            radio: U8::new(radio).expect("six bits"),
+            baseband: U16::new(baseband).expect("nine bits"),
             digital: 0,
         },
         codes(seed),
@@ -119,7 +121,9 @@ fn an_entry_writes_its_boundary_then_its_data_then_its_command() {
     same_accesses(
         |hardware| {
             hardware.memory.set_group_boundary(boundary(1, 8, 12));
-            hardware.memory.write_entry(0x0004_01ff, command(0x208));
+            hardware
+                .memory
+                .write_entry(PbusMemoryWord::constant::<0x0004_01ff>(), command(0x208));
         },
         |hardware| {
             hardware
@@ -131,7 +135,11 @@ fn an_entry_writes_its_boundary_then_its_data_then_its_command() {
         },
     );
     same_accesses(
-        |hardware| hardware.memory.write_entry(0x0054_01ff, command(0x13b)),
+        |hardware| {
+            hardware
+                .memory
+                .write_entry(PbusMemoryWord::constant::<0x0054_01ff>(), command(0x13b))
+        },
         |hardware| expected_entry(hardware, 0x0054_01ff, 0x3b, true, false),
     );
 }
@@ -180,8 +188,8 @@ fn a_transmit_gain_entry_writes_its_packed_words_then_its_command() {
                 .write_gain_entry(PhyGainMemoryEntry::transmit(
                     TableMemoryIndex::new(0x33),
                     TransmitGain {
-                        radio: 0x1ab,
-                        baseband: 0x2cd,
+                        radio: U8::constant::<0x2b>(),
+                        baseband: DcCode::constant::<0xcd>(),
                         digital: 0x7e,
                     },
                     codes([0x101, 0x003, 0x105, 0x007]),
@@ -249,8 +257,8 @@ fn each_packed_field_keeps_its_width_with_every_input_bit_set() {
     let transmit = PhyGainMemoryEntry::transmit(
         TableMemoryIndex::new(0x01),
         TransmitGain {
-            radio: u16::MAX,
-            baseband: u16::MAX,
+            radio: U8::constant::<0x3f>(),
+            baseband: DcCode::constant::<0x1ff>(),
             digital: u8::MAX,
         },
         codes([0x1ff; 4]),
@@ -287,8 +295,8 @@ fn each_packed_field_alone_lands_in_its_own_bits() {
         (receive(NONE, u32::MAX), [0, 0x07fe_0000, 0xfc]),
         (receive(EVERY_BIT, 0), [0x1fff, 0, 0]),
         (transmit(0, 0, none, NONE), [0, 0x1000_0000, 0x7f80]),
-        (transmit(u16::MAX, 0, none, NONE), [0, 0x9000_0000, 0x7f9f]),
-        (transmit(0, u16::MAX, none, NONE), [0, 0x13fe_0000, 0x7f80]),
+        (transmit(0x3f, 0, none, NONE), [0, 0x9000_0000, 0x7f9f]),
+        (transmit(0, 0x1ff, none, NONE), [0, 0x13fe_0000, 0x7f80]),
         (
             transmit(0, 0, [0, 0x1ff, 0, 0], NONE),
             [0x8000_0000, 0x1000_00ff, 0x7f80],
@@ -380,21 +388,53 @@ fn the_table_base_index_is_one_read_of_its_field_and_reads_what_was_written() {
 }
 
 #[test]
-fn the_parameter_words_are_the_rom_s_fixed_images_with_the_parameter_ored_in() {
-    // SOURCE(esp32s31): ROM_REV0_PHY_SET_PBUS_MEM: group 0's first word 0x0008_01ff
-    // with the parameter at bit 9; group 8's third 0x0048_01ff with the
-    // parameter at bit 12. The vendor run's journal writes 0x0048_11ff for
-    // parameter 1.
-    assert_eq!(
-        pbus_memory_parameter_014_data(PathValue::new(1)),
-        0x0048_11ff
-    );
-    assert_eq!(
-        pbus_memory_parameter_014_data(PathValue::new(0)),
-        0x0048_01ff
-    );
-    assert_eq!(
-        pbus_memory_parameter_002_data(PathValue::new(0xbf)),
-        0x0008_01ff | (0xbf << 9)
-    );
+fn a_word_of_the_pbus_memory_is_stored_as_its_image_and_a_setting_lies_in_it() {
+    // SOURCE(esp32s31): ROM_REV0_PHY_SET_PBUS_MEM: group 0's first word is 0x0008_01ff with the
+    // receive path's setting at bit 9, group 8's third 0x0048_01ff with the transmit path's at
+    // bit 12.
+    let (receive, transmit) = (PbusMemoryWord::receive_path, |setting: u8| {
+        PbusMemoryWord::transmit_path(U8::new(setting).expect("six bits"))
+    });
+    for (word, image) in [
+        (PbusMemoryWord::constant::<0x0004_87ff>(), 0x0004_87ff),
+        (PbusMemoryWord::constant::<0x00f6_0000>(), 0x00f6_0000),
+        (PbusMemoryWord::constant::<0x00ff_ffff>(), 0x00ff_ffff),
+        (receive(PathValue::new(0)), 0x0008_01ff),
+        (receive(PathValue::new(0xbf)), 0x0009_7fff),
+        (transmit(0), 0x0048_01ff),
+        (transmit(1), 0x0048_11ff),
+        (transmit(0x3f), 0x004b_f1ff),
+    ] {
+        same_over_fills(
+            |hardware| hardware.memory.write_entry(word, command(0x208)),
+            |hardware| {
+                hardware.memory.write_data_0(|w| {
+                    w.set_value(image);
+                });
+                hardware.memory.modify_memory_command(|w| {
+                    w.set_memory_index(8)
+                        .clear_gain_write_or_pbus_command_bit_8()
+                        .set_pbus_command_bit_9();
+                });
+            },
+        );
+    }
+}
+
+/// Each value of a point, as the vendor's shifts make it.
+#[test]
+fn a_point_s_value_has_its_setting_where_the_vendor_shifts_it() {
+    // SOURCE(esp32s31): ROM_REV0_PHY_PBUS_PATHS_20261229.
+    for setting in 0..0x40_u16 {
+        let path = U8::new(u8::try_from(setting).expect("six bits")).expect("six bits");
+        assert_eq!(transmit_power_value(path).get(), setting + 0x1c0);
+        assert_eq!(transmit_path_value(path).get(), setting << 3);
+    }
+    for word in [0, 0x0001_f8a7, 0x0003_f3f5, u32::MAX] {
+        let gain = EncodedReceiveGain::new(word);
+        let baseband = ((word << 6) & 0x1c0) | ((word >> 4) & 0x3f);
+        let radio = ((word >> 12) & 0x3f) | 0x40;
+        assert_eq!(u32::from(gain.baseband_value().get()), baseband);
+        assert_eq!(u32::from(gain.radio_value().get()), radio);
+    }
 }

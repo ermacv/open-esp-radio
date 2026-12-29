@@ -105,7 +105,7 @@ impl<'h> Supply for AesSupply<'h> {
 
 /// The proof that AES's gate is open: only [`AesOn`] has one.
 ///
-/// ```compile_fail,E0423
+/// ```compile_fail,E0603
 /// let _forged = oer_soc_espressif_esp32s31_hal::peripherals::aes::AesClocked(());
 /// ```
 pub struct AesClocked(());

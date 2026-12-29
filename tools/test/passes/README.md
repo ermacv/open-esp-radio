@@ -78,6 +78,13 @@ number and no time**, for each waits for a bus.
 - **Functions of the image**: each instruction once too, by the function that
   holds it, with its size. `#[hot]` moves these. The engine's largest ones have
   most of a pass in them, and what lies in them is told by the list above.
+- **Copies**: what a frame moves by calls of `memcpy` and `memmove`, who asked
+  for each, how many octets and how often, the largest first. The program's
+  state stands apart from the frames' octets: a copy is of a frame where a slice
+  of octets was asked for, and of state where a value moves. What the compiler
+  copies in place by loads and stores is no call and is not seen; the image's
+  own reports have the largest of those
+  ([image checks](../../../build/image/checks/README.md)).
 - **Lines**: how many lines of 64 octets of the function's code one pass of the
   case runs through. Two functions may share a line.
 

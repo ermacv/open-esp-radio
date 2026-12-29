@@ -183,6 +183,7 @@ impl oer_protocols_network_contracts_ethernet::FrameSource for Port {
             |epoch| oer_protocols_network_contracts_ethernet::LinkSnapshot {
                 state: oer_protocols_network_contracts_ethernet::LinkState::Up,
                 epoch,
+                changes: 0,
             },
         )
     }

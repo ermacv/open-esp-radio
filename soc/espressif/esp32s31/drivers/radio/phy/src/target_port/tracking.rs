@@ -39,7 +39,7 @@ use oer_ip_espressif_fe_block::registers::{
     frequency_parameter_1_status::BasebandMode,
     table_memory_index_source::ForceDigitalGainEnable as PhyForcedDigitalGain,
 };
-use oer_soc_espressif_esp32s31_hal::system::owner::{
+use oer_soc_espressif_esp32s31_hal::radio::owner::{
     SharedPhyAccess, SharedPhyContext, WifiBusAccess,
 };
 
@@ -396,7 +396,7 @@ pub fn calibration<K, R, G, O>(
 ) -> Result<CalibrationProgress, crate::fault::PhyFault>
 where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess
         + SharedPhyContext
         + WifiBusAccess,
     G: PhyGrantProtectPort,
@@ -443,7 +443,7 @@ fn common<K, R, G, O>(
 ) -> Result<crate::tracking::parameters::CommonProgress, crate::fault::PhyFault>
 where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess
         + SharedPhyContext
         + WifiBusAccess,
     G: PhyGrantProtectPort,

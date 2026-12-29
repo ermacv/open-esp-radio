@@ -30,8 +30,9 @@ use oer_portable_memory_hand_over::{AtomicWaker, QueueNotify};
 use oer_portable_memory_hand_over::{Latch, LatchRaise, LatchTake};
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 use oer_protocols_radio_regulatory::QuarterDbm;
+use oer_soc_espressif_esp32s31_hal::places::ChipPlaces;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, MacAtRest, ResetMac};
-use oer_soc_espressif_esp32s31_hal::radio::places::{ChipPlaces, RadioPlaces};
+use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 
 /// The port's question for its MAC: a run is to begin.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

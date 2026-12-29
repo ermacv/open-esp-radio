@@ -4,10 +4,10 @@
 use super::{LendsRadio as _, OpenMac, WifiOff, WifiOn};
 use crate::radio::domain::WifiBusHeld;
 use crate::radio::ieee80211::registers::journal::{MacParts, wifi_off, with_mac_parts};
+use crate::radio::partitions::RadioHardware;
 use crate::radio::phy::PhyChannelWidth;
 use crate::radio::phy::registers::journal::{with_domain, with_phy_module};
 use crate::radio::places::journal::JournalPlaces;
-use crate::system::root::RadioHardware;
 use core::future::Future as _;
 use core::task::{Context, Poll, Waker};
 use oer_ip_espressif_wifi_mac_block::Mac;
@@ -81,8 +81,8 @@ fn pulse<L: ResetLine<resets::Mac>>(line: &L) {
 #[test]
 fn wifi_off_returns_its_partition() {
     let (_radio, partitions) = RadioHardware::for_host_test().split(
-        crate::system::root::host_place(),
-        crate::system::root::host_reference(),
+        crate::radio::partitions::host_place(),
+        crate::radio::partitions::host_reference(),
     );
     let (off, rx_dma) = WifiOff::from_partition(partitions.wifi);
     let _partition = off.into_partition(rx_dma);

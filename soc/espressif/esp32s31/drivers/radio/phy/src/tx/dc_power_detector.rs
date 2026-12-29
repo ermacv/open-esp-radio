@@ -105,7 +105,7 @@ fn force_dco<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
     points: TransmitDcPoints,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
@@ -155,7 +155,7 @@ pub fn tx_dc_pwdet_search<
     W: crate::tx::sar::Watch,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
     request: PhyTxDcPwdetSearchRequest,
     watch: &mut W,
     record: &mut crate::record::PhyRecord,
@@ -223,7 +223,7 @@ struct PwdetPath<'a, K: ?Sized, R> {
 
 impl<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
 > crate::scope::Level for PwdetPath<'_, K, R>
 {
     type SetUpFault = crate::fault::PhyFault;
@@ -289,7 +289,7 @@ pub(crate) fn tx_dc_pwdet<
     W: crate::tx::sar::Watch,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
     dc: &mut crate::tx::dc_offset::TxDc,
     mode: PhyTxDcPwdetMode,
     watch: &mut W,
@@ -328,7 +328,10 @@ pub(crate) fn tx_dc_pwdet<
                     ),
                     ForceTest::new(
                         PbusPoint::new(Selector::RftxA, PbusPath::Second),
-                        crate::analog::pbus::BLUETOOTH_TX_PATH.forced() << 3,
+                        oer_ip_espressif_fe_block::pbus::transmit_path_value(
+                            crate::analog::pbus::BLUETOOTH_TX_PATH,
+                        )
+                        .get(),
                     ),
                 ] {
                     force(counter, registers, command, record, site)?;

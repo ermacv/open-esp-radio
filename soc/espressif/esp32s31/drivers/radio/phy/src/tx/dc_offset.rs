@@ -335,7 +335,10 @@ impl Search {
 const fn bluetooth_tx_path_transaction() -> ForceTest {
     ForceTest::new(
         PbusPoint::new(Selector::RftxA, PbusPath::Second),
-        crate::analog::pbus::BLUETOOTH_TX_PATH.forced() << 3,
+        oer_ip_espressif_fe_block::pbus::transmit_path_value(
+            crate::analog::pbus::BLUETOOTH_TX_PATH,
+        )
+        .get(),
     )
 }
 
@@ -389,7 +392,7 @@ struct Entered<'a, K: ?Sized, R> {
 
 impl<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
 > crate::scope::Level for Entered<'_, K, R>
 {
     type SetUpFault = crate::fault::PhyFault;
@@ -448,7 +451,7 @@ struct Exiting<'a, K: ?Sized, R> {
 
 impl<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
 > crate::scope::Level for Exiting<'_, K, R>
 {
     type SetUpFault = crate::fault::PhyFault;
@@ -492,7 +495,7 @@ struct Tone<'a, K: ?Sized, R> {
 
 impl<
     K: oer_portable_time_contracts_settle::SettleCounter + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
 > crate::scope::Level for Tone<'_, K, R>
 {
     type SetUpFault = crate::fault::PhyFault;
@@ -544,7 +547,7 @@ fn await_ready<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<(), crate::fault::PhyFault> {
@@ -589,7 +592,7 @@ pub fn tx_dc<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
     mode: PhyTxDcMode,
     place: &'a mut TxDc,
     record: &mut crate::record::PhyRecord,

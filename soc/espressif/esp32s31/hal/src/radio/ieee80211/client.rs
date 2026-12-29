@@ -54,13 +54,14 @@ use oer_portable_memory_dma::arena::Brand;
 use oer_portable_memory_placement::Occupied;
 
 use crate::layouts::DmaWindow;
+use crate::places::ChipPlaces;
 use crate::radio::domain::WifiBusHeld;
 use crate::radio::ieee80211::registers::{
     MacPowerInterrupts, RadioAccess, WifiRxDmaRegisters, WithMac,
 };
 use crate::radio::phy::PhyChannelWidth;
-use crate::radio::places::{ChipPlaces, RadioPlaces};
-use crate::{radio::domain::RadioDomain, system::root::WifiPartition};
+use crate::radio::places::RadioPlaces;
+use crate::{radio::domain::RadioDomain, radio::partitions::WifiPartition};
 
 /// What Wi-Fi's level stands on: the owner of the radio's domain while Wi-Fi
 /// is on. The registered PHY's guard is one; a host test's is the domain
@@ -124,7 +125,7 @@ impl<M: RadioPlaces> WifiOff<M> {
     ///
     /// ```no_run
     /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{LendsRadio, WifiOff};
-    /// use oer_soc_espressif_esp32s31_hal::radio::places::ChipPlaces;
+    /// use oer_soc_espressif_esp32s31_hal::places::ChipPlaces;
     /// async fn powered<R: LendsRadio<Placement = ChipPlaces>>(wifi: WifiOff, phy: &mut R) -> WifiOff {
     ///     let (wifi, ()) = wifi.on(phy, async |_on, mac| (mac.into(), ())).await;
     ///     wifi
@@ -135,7 +136,7 @@ impl<M: RadioPlaces> WifiOff<M> {
     ///
     /// ```compile_fail,E0308
     /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{LendsRadio, WifiOff};
-    /// use oer_soc_espressif_esp32s31_hal::radio::places::ChipPlaces;
+    /// use oer_soc_espressif_esp32s31_hal::places::ChipPlaces;
     /// async fn powered<R: LendsRadio<Placement = ChipPlaces>>(wifi: WifiOff, phy: &mut R) {
     ///     let _ = wifi.on(phy, async |_on, _mac| ()).await;
     /// }
@@ -145,7 +146,7 @@ impl<M: RadioPlaces> WifiOff<M> {
     ///
     /// ```compile_fail,E0505
     /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{LendsRadio, WifiOff};
-    /// use oer_soc_espressif_esp32s31_hal::radio::places::ChipPlaces;
+    /// use oer_soc_espressif_esp32s31_hal::places::ChipPlaces;
     /// async fn powered<R: LendsRadio<Placement = ChipPlaces>>(wifi: WifiOff, mut phy: R) {
     ///     let on = wifi.on(&mut phy, async |_on, mac| (mac.into(), ()));
     ///     drop(phy);
@@ -293,7 +294,7 @@ pub type UnresetMac<M = ChipPlaces> = RadioAccess<M, Unreset<<M as RadioPlaces>:
 ///
 /// Only [`WifiOn`]'s resets make one:
 ///
-/// ```compile_fail,E0451
+/// ```compile_fail,E0616
 /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
 /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::RadioAccess;
 /// fn made(open: RadioAccess) -> ResetMac {
@@ -367,7 +368,7 @@ impl<M: RadioPlaces> RadioAccess<M, AtReset<M::WifiMac>> {
 /// }
 /// ```
 ///
-/// ```compile_fail,E0451
+/// ```compile_fail,E0616
 /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::PreparedMac;
 /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::RadioAccess;
 /// fn made(open: RadioAccess) -> PreparedMac {
