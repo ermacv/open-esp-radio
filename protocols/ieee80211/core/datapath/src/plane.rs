@@ -577,15 +577,18 @@ impl<X> Linked<X> {
         self.let_go = now;
     }
 
-    /// The most frames `tid`'s next publication takes: the port's subframes
-    /// under an agreement on an HT link, one without. The time an aggregate
+    /// The most frames `tid`'s next publication takes: the port's subframes and no more than the
+    /// window under an agreement on an HT link, one without. The time an aggregate
     /// lasts at the rate it goes at may cut it shorter: what it leaves waits
     /// in the list.
     fn publication_size<K: Ieee80211Capabilities>(&self, tid: WmmUserPriority) -> usize {
-        if self.link.ht.is_none() || tid.select(&self.link.windows).is_none() {
-            return 1;
+        match tid.select(&self.link.windows) {
+            Some(window) if self.link.ht.is_some() => {
+                let subframes = K::CAPS.ampdu.max_subframes.get();
+                subframes.min(usize::from(window.size.get()))
+            }
+            Some(_) | None => 1,
         }
-        K::CAPS.ampdu.max_subframes.get()
     }
 
     /// Whether a buffer may be lent for the next frame of `queue`, which is the link's
@@ -607,6 +610,11 @@ impl<X> Linked<X> {
         // that the next chain is ready at the end of this one. Another queue
         // of its category with frames that wait, or that are being written, has the
         // next chain.
+        //
+        // The TID's window is not asked. It bounds what is submitted for transmission (IEEE Std
+        // 802.11-2024, 10.25.6.7), and a frame that lies is not: so a whole publication is gathered
+        // while a chain as long as the window is out, and the publication holds the window. A number
+        // lies one publication past its end at the most, far from half of the number space.
         let mut others = rivals.each_of(queue.category());
         let barred = others.any(|other| other != queue && engaged(port, other));
         let now = port.queue(queue.list());
@@ -615,11 +623,6 @@ impl<X> Linked<X> {
             || now.waiting().get().saturating_add(lent) >= self.publication_size::<P::Caps>(tid)
         {
             return Err(Waits::Queue);
-        }
-        if let (Some(next), Some(window)) = (self.numbers.next(tid), tid.select(&self.link.windows))
-            && window.ahead(next.wrapping_add(Length::<FRAMES>::clamped(lent).to_u16()))
-        {
-            return Err(Waits::Window);
         }
         Ok(self.link.ends.under(rule.protection()).prefix_len())
     }
@@ -1233,9 +1236,6 @@ pub enum Waits {
     /// and lent for it fills its next publication: the category's next settlement
     /// frees it.
     Queue,
-    /// Its next sequence number lies beyond its TID's window: only that TID
-    /// waits, until a settlement or a new agreement moves the window.
-    Window,
 }
 
 /// How a publication goes on the air, as the plane planned it; the caller
@@ -1712,9 +1712,8 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     }
 
     /// Whether a buffer may be lent for the next frame of `queue`, and how long its
-    /// front is: `queue`'s link has it, one publication of an access category is laid
-    /// behind the chain it has out, and the frame's sequence number lies
-    /// inside its TID's window. What is lent counts as what is laid: it comes back as
+    /// front is: `queue`'s link has it, and one publication of an access category is laid
+    /// behind the chain it has out, past its TID's window too: the publication holds that. What is lent counts as what is laid: it comes back as
     /// frames, in their order. A queue of `rivals`, another of the category, holds it back
     /// while a frame of it waits or is being written.
     ///
@@ -2346,6 +2345,13 @@ where
             self.head = Head::Expired(head.sequence);
             return None;
         }
+        // No chain of the category is out, so the head is the oldest number of the TID that is not
+        // settled: the window begins at it, whatever the last chain left of it. So a head that goes
+        // alone is never past the end, and the others are asked as they join.
+        let window = tid.select(&link.windows).map(|mut window| {
+            window.moves_to(head.sequence);
+            window
+        });
         let (policy, kept) = (self.policy, &self.linked.kept);
         let next = match self.form {
             Form::Fits => next,
@@ -2357,7 +2363,7 @@ where
         // MPDU otherwise, at its plan's stage. The bound is computed here,
         // of the rate the aggregate goes at and the set its category
         // contends by now, so that neither is ever an earlier one's.
-        if let (Some(window), Some(ht), Some(next)) = (*tid.select(&link.windows), link.ht, next)
+        if let (Some(window), Some(ht), Some(next)) = (window, link.ht, next)
             && !window.ahead(next.sequence)
             && !window.doubts(head.sequence)
             && let Some((AggregateRates { rate }, ahead)) =

@@ -57,6 +57,7 @@ pub(crate) fn place<'r, 'e, 'p, 'id>(
     let own = identity.station;
     Some(Engine::place(
         room,
+        oer_protocols_ieee80211_core_datapath::engine::OneShare,
         BUDGET,
         RECEIVE,
         (own, policy(steady)),

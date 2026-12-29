@@ -1319,25 +1319,33 @@ fn lifetime(model: Installed<'_>) {
 }
 
 fn past_window(model: Installed<'_>) {
+    const WINDOW: u8 = 8;
     let mut world = World::new(model, link());
-    world.agree(BE, 2);
-    world.taken(0, BE);
-    world.taken(1, BE);
-    world.publish();
-    world.block_ack(FrameSet::prefix(ChainLength::constant::<2>()));
+    world.agree(BE, WINDOW.into());
+    let chain = |world: &mut World<'_>, came: &[u8]| {
+        let (_, frames) = world.publish();
+        world.block_ack(positions(came));
+        world.settle();
+        let numbers = frames.iter().map(|frame| sequence(frame));
+        numbers.collect::<Vec<u16>>()
+    };
+    for number in 0..WINDOW {
+        world.taken(number, BE);
+    }
+    // The window is on the air whole. What lies behind it is past its end, one publication and no more.
+    let (_, first) = world.publish();
+    assert_eq!(first.len(), usize::from(WINDOW));
+    for number in WINDOW..2 * WINDOW {
+        world.taken(number, BE);
+    }
+    assert_eq!(world.take(99, BE), Intake::Wait(Waits::Queue));
+    // Its first frame is missed: the window stays at it, and it goes alone.
+    world.block_ack(positions(&[1, 2, 3, 4, 5, 6, 7]));
     world.settle();
-    assert_eq!(
-        world.plane.window(QueueOf::of_tid(BE)).unwrap().head.get(),
-        2
-    );
-    world.taken(2, BE);
-    world.taken(3, BE);
-    // Sequence number 4 lies past the window [2, 4): it waits, its number
-    // not drawn.
-    assert_eq!(world.take(4, BE), Intake::Wait(Waits::Window));
-    assert_eq!(world.next(BE).get(), 4);
-    let (_, frames) = world.publish();
-    assert_eq!(sequence(&frames[0]), 2);
+    assert_eq!(chain(&mut world, &[0]), [0]);
+    // The window moves past the whole of it, and the next one goes whole.
+    let whole: Vec<u16> = (WINDOW..2 * WINDOW).map(u16::from).collect();
+    assert_eq!(chain(&mut world, &[0, 1, 2, 3, 4, 5, 6, 7]), whole);
 }
 
 fn other_tid(model: Installed<'_>) {

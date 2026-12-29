@@ -1584,7 +1584,16 @@ fn an_engine_runs_on_the_port() {
         rights: InterfaceRights<'id, Station, 1, MODEL_GROUPS, MODEL_AGREEMENTS>,
         gate: TransmitGate<'id>,
     ) -> Occupied<'r, Engine<'r, 'p, 'id, H>> {
-        Engine::place(room, 1, policy, of, rights, gate, &mut [])
+        Engine::place(
+            room,
+            oer_protocols_ieee80211_core_datapath::engine::OneShare,
+            1,
+            policy,
+            of,
+            rights,
+            gate,
+            &mut [],
+        )
     }
     let _ = placed::<Nowhere>;
     enum Nowhere {}

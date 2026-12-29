@@ -164,6 +164,7 @@ fn both_of<'e, 'id, const LENT: usize, const P: usize, const W: usize>(
     let own = (addresses(), interface(BssData::unknown()), interface(bss));
     let engine = held(BothEngine::place(
         slot,
+        OneShare,
         4,
         POLICY,
         own,
@@ -913,6 +914,7 @@ fn an_interfaces_peers_share_its_own_banks() {
         );
         let engine = held(BothEngine::place(
             &mut slot,
+            OneShare,
             4,
             POLICY,
             own,
@@ -957,6 +959,7 @@ fn the_ports_facts_are_taken_while_no_data_flows() {
         let own = (addresses(), interface(bss), interface(bss));
         let engine = held(BothEngine::place(
             &mut slot,
+            OneShare,
             4,
             POLICY,
             own,

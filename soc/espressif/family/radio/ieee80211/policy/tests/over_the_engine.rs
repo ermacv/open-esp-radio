@@ -259,6 +259,7 @@ fn linked(body: impl for<'r, 'id> FnOnce(World<'r, 'id>)) {
             let mut fragments = [const { FragmentContext::new() }; 3];
             let engine = Engine::place(
                 &mut room,
+                oer_protocols_ieee80211_core_datapath::engine::OneShare,
                 8,
                 policy,
                 (address(OWN), interface),
