@@ -383,7 +383,7 @@ where
             crate::analog::i2c::Address::new(0x63, 0),
         )
     {
-        state.record_mut().trial_sdm = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::read_byte(
+        let read = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::read_byte(
             oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master(
                 &mut clocked.hardware(),
             ),
@@ -391,6 +391,10 @@ where
             crate::wait::poll::observation_settle(*timer),
         )
         .ok();
+        let kept = state.record_mut().trial_loopback;
+        state.record_mut().trial_loopback = kept
+            .zip(read)
+            .map(|(loopback, sdm)| (loopback & 0x40) | (sdm & 0x08));
     }
     let channel = result?;
     // REDUNDANT: `WIFI_ENABLE` written 1 at the open's end, as ESP-IDF's
