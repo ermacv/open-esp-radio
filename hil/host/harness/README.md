@@ -15,7 +15,8 @@ role's image built with exactly those features); `main` then:
    (`--no-default-features`, `--features <role>=<feature>`, repeated or
    comma-separated; a bare `--features <feature>` for a scenario of one
    device, refused by name for one of several; a role the scenario does not
-   have is refused; the package's defaults otherwise) and every image
+   have is refused; the package's defaults otherwise), at the product's level or that of speed
+   (`--level speed`), and every image
    shuffled by the one seed of `--layout-seed <number>`, if it is given
    ([layout seed](../../../soc/espressif/family/contracts/layout/README.md#layout-seed)).
    An image that breaks a check goes on no board: the run ends here and names the check,

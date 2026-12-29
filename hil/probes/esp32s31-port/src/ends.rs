@@ -6,6 +6,7 @@ use core::{
     cell::Cell,
     mem::MaybeUninit,
     num::{NonZeroU8, NonZeroU16},
+    sync::atomic::{AtomicBool, Ordering},
     task::{Context, Poll},
 };
 
@@ -144,6 +145,37 @@ impl Ends {
     }
 }
 
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    /// Whether the radio's level traps as it takes the next frame.
+    static TRAPS: AtomicBool = AtomicBool::new(false), in critical_data "port_probe_traps";
+}
+
+/// Have the radio's level trap as it takes the next frame.
+pub(crate) fn trap_at_the_next_frame() {
+    TRAPS.store(true, Ordering::SeqCst);
+}
+
+/// Whether it is to: a call that comes back, so that its caller keeps its way back on the stack, as a
+/// function does that faults in the middle of its work.
+#[inline(never)]
+fn traps() -> bool {
+    TRAPS.load(Ordering::SeqCst)
+}
+
+#[inline(never)]
+fn trap_in_the_level() {
+    if traps() {
+        oer_portable_machine_riscv::illegal_instruction()
+    }
+}
+
+/// The engine handed the network a frame.
+#[inline(never)]
+fn took_a_frame() {
+    trap_in_the_level();
+    core::hint::black_box(());
+}
+
 /// The network as the engine sees it: the bridge's end on this level, and who has a link.
 pub(crate) struct Net {
     bridge: NetEnd,
@@ -203,10 +235,12 @@ impl Receives<Loan<Home, PLACE>, PEERS> for Net {
 
     fn lent(&mut self, permit: LendPermit, data: LentData<Loan<Home, PLACE>, PEERS>) {
         self.bridge.lent(permit, data);
+        took_a_frame();
     }
 
     fn copied(&mut self, peer: Peer<PEERS>, permit: CopyPermit, msdu: MsduParts<'_>) {
         self.bridge.copied(peer, permit, msdu);
+        took_a_frame();
     }
 }
 
