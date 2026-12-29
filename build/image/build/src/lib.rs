@@ -315,7 +315,7 @@ fn runtime_command(
             None => command.env_remove(name),
         };
     }
-    radio::hand(parent, &mut command, &spec.root, &application.package)?;
+    radio::hand(parent, &mut command, &spec.root, application)?;
     hand_seed(&mut command, spec.layout_seed);
     link_inputs(&mut command, profile);
     crate::compiler::configure(

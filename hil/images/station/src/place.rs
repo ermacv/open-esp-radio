@@ -33,8 +33,8 @@ const BEST_EFFORT: Dscp = match Dscp::new(0) {
 pub const SIZE: usize = 1500;
 /// The blocks that the port has to copy into.
 pub const COPIES: usize = 4;
-/// Two chains of 32: one on the air and one that is written meanwhile.
-const DATAGRAMS: usize = 64;
+/// Two of the radio's longest chains: one on the air and one that is written meanwhile.
+pub(crate) const DATAGRAMS: usize = if cfg!(feature = "small") { 8 } else { 64 };
 /// The seat's (4 + 4 + 2), one stranger who waits, the datagrams', and those that the port copies into.
 const POOL: usize = 11 + DATAGRAMS + COPIES;
 const NEIGHBORS: usize = 4;
