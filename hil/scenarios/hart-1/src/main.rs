@@ -102,6 +102,10 @@ const AHEAD_STEP: u32 = 2;
 
 const CASES: &[Case] = &[
     Case {
+        name: "psram-over-a-reset",
+        run: psram_over_a_reset,
+    },
+    Case {
         name: "wakes-cross",
         run: wakes_cross,
     },
@@ -1255,6 +1259,93 @@ fn unlike_through_both(chain: Option<&CrashChain>, hart: Which) -> Option<String
     });
     (!through)
         .then(|| format!("{hart:?}: expected a whole chain through {NESTED_IN:?}, read {chain:?}"))
+}
+
+fn psram_over_a_reset(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let ask = |cx: &mut Cx<'_>, work, octets| {
+        cx.call(
+            Upkeep {
+                work,
+                octets,
+                hart0: Other::Rests,
+            },
+            Duration::from_secs(5),
+        )
+    };
+    let mut differ = Vec::new();
+    let ends = [
+        "exception",
+        "exception-in-the-cache",
+        "watchdog-narrow",
+        "watchdog-wide",
+        "host",
+        "power",
+    ];
+    for (number, end) in (1_u32..).zip(ends) {
+        cx.reset()?;
+        let work = if end == "exception-in-the-cache" {
+            Work::KeepInTheCache
+        } else {
+            Work::Keep
+        };
+        let kept = ask(cx, work, number)?;
+        let same = ask(cx, Work::Compare, number)?;
+        let began = Instant::now();
+        match end {
+            "exception" | "exception-in-the-cache" => {
+                cx.call(
+                    Crash::TrapBeside {
+                        peer: Peer::Rests,
+                        stop: Stop::Taken,
+                    },
+                    ANSWER,
+                )?;
+            }
+            "watchdog-narrow" => {
+                let (hart, then) = (Which::Hart0, Then::TrapsAgain);
+                cx.call(Crash::TrapInNestedInterrupts { hart, then }, ANSWER)?;
+            }
+            "watchdog-wide" => {
+                cx.call(Lock, ANSWER)?;
+            }
+            "host" => {
+                cx.reset()?;
+            }
+            _ => {
+                cx.power_cycle()?;
+            }
+        }
+        if number <= 4 {
+            cx.leaves_its_boot(BOTH_STAGES.end().saturating_add(ANSWER))?;
+            cx.follow_restart()?;
+        }
+        let after = began.elapsed();
+        let told = cx.call(GetBootStatus, ANSWER)?;
+        let next = ask(cx, Work::Compare, number)?;
+        let other = ask(cx, Work::Compare, number + 100)?;
+        let show = |kept: &Kept| {
+            format!(
+                "{} of {} differ, first {:#x} holds {:#x}",
+                kept.loads.reads, kept.done, kept.least_cycles, kept.longest_cycles
+            )
+        };
+        cx.measure(
+            format!("psram-{end}"),
+            serde_json::json!({
+                "cause": told.raw_reset_reason,
+                "after_ms": after.as_millis(),
+                "write_back": [u64::from(kept.loads.longest_cycles), kept.loads.cycles],
+                "before": show(&same),
+                "next": show(&next),
+                "by_another_number": show(&other),
+            }),
+        );
+        let expected = matches!(end, "exception-in-the-cache" | "power");
+        if (next.loads.reads != 0) != expected || same.loads.reads != 0 {
+            differ.push(format!("{end}: {}", show(&next)));
+        }
+    }
+    all_as_expected(&differ)
 }
 
 fn a_trap_in_nested_interrupts(cx: &mut Cx<'_>) -> Result<(), Failure> {

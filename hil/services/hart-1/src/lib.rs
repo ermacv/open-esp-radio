@@ -722,6 +722,12 @@ pub enum Work {
     WriteBackClean,
     /// Lines are dropped.
     Drop,
+    /// The last 64 KB of the PSRAM are written by `octets` as a number, and written back.
+    Keep,
+    /// The same, and not written back.
+    KeepInTheCache,
+    /// They are compared.
+    Compare,
 }
 
 pub const UPKEEPS: u32 = 64;

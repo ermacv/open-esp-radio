@@ -502,9 +502,66 @@ fn drop_lines(cache: &mut L1Cache, memory: Memory) -> Option<Ticks<HartCycles>> 
 /// that none finds the lines of another's in the cache.
 static LOADS: AtomicU32 = AtomicU32::new(0);
 
+/// `done`: the words; `loads.reads`: those that differ; `least_cycles`, `longest_cycles`: the first of
+/// them and what it holds; `loads.cycles`: the cycles of the write-back.
+#[expect(unsafe_code, reason = "a measure, not merged")]
+fn at_the_end(cache: &mut L1Cache, work: Work, number: u32) -> Kept {
+    const PIECE: u32 = 16_384;
+    let end = oer_soc_espressif_esp32s31_platform_layout::LAYOUT
+        .psram
+        .end();
+    let start = end - 4 * PIECE;
+    let mut kept = Kept {
+        done: 0,
+        least_cycles: 0,
+        longest_cycles: 0,
+        loads: WalkBy {
+            reads: 0,
+            longest_cycles: 0,
+            cycles: 0,
+        },
+    };
+    let mut at = start;
+    while at < end {
+        let word: *mut u32 = core::ptr::with_exposed_provenance_mut(at as usize);
+        let due = at.wrapping_mul(0x9e37_79b1) ^ number;
+        if matches!(work, Work::Compare) {
+            // SAFETY: a measure: a mapped word of the PSRAM behind the program.
+            let read = unsafe { word.read_volatile() };
+            if read != due {
+                if kept.loads.reads == 0 {
+                    kept.least_cycles = at;
+                    kept.longest_cycles = read;
+                }
+                kept.loads.reads += 1;
+            }
+        } else {
+            // SAFETY: as above; nobody else has it.
+            unsafe { word.write_volatile(due) }
+        }
+        kept.done += 1;
+        at += 4;
+    }
+    if matches!(work, Work::Keep) {
+        for piece in 0..4 {
+            if let Some(took) = Lines::cover(start + piece * PIECE, PIECE)
+                .ok()
+                .and_then(|lines| run(cache, WriteBack(lines), || {}))
+            {
+                kept.loads.cycles += u64::from(took.count());
+                kept.loads.longest_cycles += 1;
+            }
+        }
+    }
+    kept
+}
+
 /// The cache's work over the first `octets` of the memory behind it, [`UPKEEPS`] times, each
 /// over lines it holds.
 pub fn upkeep(cache: &mut L1Cache, work: Work, asked: u32, hart0: Other) -> Kept {
+    if matches!(work, Work::Keep | Work::KeepInTheCache | Work::Compare) {
+        return at_the_end(cache, work, asked);
+    }
     let lines = asked.min(MOST_KEPT) as usize / A_LINE;
     let memory = BEHIND.to.get(..lines).unwrap_or_default();
     let mut kept = Kept {
@@ -547,6 +604,7 @@ pub fn upkeep(cache: &mut L1Cache, work: Work, asked: u32, hart0: Other) -> Kept
                     .and_then(|lines| run(cache, WriteBack(lines), &mut meanwhile))
             }
             Work::Drop => given_up(memory).and_then(|given| run(cache, given, &mut meanwhile)),
+            Work::Keep | Work::KeepInTheCache | Work::Compare => None,
         };
         if let Some(took) = took {
             kept.done = kept.done.saturating_add(1);
