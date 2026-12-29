@@ -85,7 +85,32 @@ impl<T: Table> Reads<Engine<'_, '_, '_, '_, T>, T::Heard> for Counts<T> {
             && let Some(reply) = self.0.try_next()
         {
             reply.give(Counted {
-                refused: engine.interface().map(|flowing| flowing.refusals()),
+                refused: engine.interface().map(|flowing| {
+                    use core::sync::atomic::Ordering::Relaxed;
+                    let told = crate::network::TOLD.shared();
+                    // ORDERING: Relaxed: written and read on this level alone.
+                    let [
+                        passes,
+                        no_cell,
+                        neither,
+                        no_place,
+                        lent,
+                        copied,
+                        began,
+                        ended,
+                    ] = told.0.each_ref().map(|count| count.load(Relaxed));
+                    let low = |count: u32| (count & 0xffff) as u16;
+                    let mut refused = flowing.refusals();
+                    refused.foreign = low(passes);
+                    refused.no_key = low(no_cell);
+                    refused.earlier_key = low(neither);
+                    refused.own = low(no_place);
+                    refused.aggregated_eapol = low(lent / 8);
+                    refused.undecapsulable = low(copied / 8);
+                    refused.amsdu_addresses = low(began / 8);
+                    refused.no_agreement = low(ended / 8);
+                    refused
+                }),
                 heard: heard.word(),
             });
         }

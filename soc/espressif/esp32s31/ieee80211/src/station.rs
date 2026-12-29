@@ -357,7 +357,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
             port: uncached.port,
             air: &mut places.air,
             fragments: &mut places.fragments,
-            net: Net(net_radio),
+            net: Net(net_radio, core::cell::Cell::default()),
             lanes: Lanes {
                 radio: radio_end,
                 station: station_end,

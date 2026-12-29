@@ -120,6 +120,11 @@ pub struct Room {
 }
 
 impl Room {
+    /// What it was made with.
+    pub const fn seen(&self) -> (u8, u8) {
+        (self.lend, self.copy)
+    }
+
     /// Room to borrow `lend` units and to copy `copy` frames.
     pub const fn new(lend: u8, copy: u8) -> Self {
         Self { lend, copy }
