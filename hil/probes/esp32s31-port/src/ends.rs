@@ -127,11 +127,12 @@ impl Ends {
     }
 
     /// A section's turn over `port`.
-    pub(crate) const fn turn<'t, 'e, 'p, 'id>(
+    pub(crate) fn turn<'t, 'e, 'p, 'id>(
         &'t mut self,
         port: &'t mut ProbePort<'e, 'p, 'id>,
         now: Instant,
     ) -> Lent<'t, 'e, 'p, 'id> {
+        oer_portable_machine_riscv::measure::section();
         Turn {
             port,
             network: self.net,
@@ -228,11 +229,16 @@ impl Sends<Buffer, PEERS, MSDU> for Net {
     }
 
     fn grant(&mut self, grant: Grant<Buffer, PEERS, MSDU>) {
+        oer_portable_machine_riscv::measure::grants();
         self.bridge.grant(grant);
     }
 
     fn answer(&mut self) -> Option<Answer<Buffer, PEERS, MSDU>> {
-        self.bridge.answer()
+        let answer = self.bridge.answer();
+        if answer.is_some() {
+            oer_portable_machine_riscv::measure::answered();
+        }
+        answer
     }
 }
 
@@ -391,7 +397,9 @@ impl RateControl for Steadily {
         }
     }
 
-    fn aggregate_ended(&mut self, _: Instant, _: BlockAckTally, _: Option<Snr>) {}
+    fn aggregate_ended(&mut self, _: Instant, tally: BlockAckTally, _: Option<Snr>) {
+        oer_portable_machine_riscv::measure::row(3, tally.attempted().get().into());
+    }
 
     fn aggregate_settled<B: BlockAckSnr, D>(
         &mut self,

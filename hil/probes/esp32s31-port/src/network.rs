@@ -499,11 +499,15 @@ impl Network {
                     }
                     Work::Offers(_) | Work::Nothing => {}
                 }
+                let mut written = 0_u32;
                 while side
                     .port
                     .lend(|asked, slot| work.write(ways, (own, asked), slot, now))
                     == Lent::One
-                {}
+                {
+                    written = written.wrapping_add(1);
+                }
+                oer_portable_machine_riscv::measure::row(2, written);
                 side.port.flush();
                 if side.port.register(cx).is_pending() {
                     break;

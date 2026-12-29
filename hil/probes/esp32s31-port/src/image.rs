@@ -109,7 +109,10 @@ pub(crate) fn slots(
     let seen = oer_hil_services_wifi_port::SlotsSeen::Seen {
         spans: taken(&words.spans),
         gaps: taken(&words.gaps),
-        drew: taken(&words.drew),
+        drew: words
+            .drew
+            .each_ref()
+            .map(|row| row.each_ref().map(|bin| bin.swap(0, Relaxed))),
         tries: words.tries.each_ref().map(|count| count.swap(0, Relaxed)),
         least: words.least.swap(u32::MAX, Relaxed),
         most: words.most.swap(0, Relaxed),

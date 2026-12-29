@@ -549,8 +549,10 @@ pub enum SlotsSeen {
         spans: [[u32; 32]; 2],
         /// The second.
         gaps: [[u32; 32]; 2],
-        /// The first numbers that the engine drew.
-        drew: [[u32; 32]; 2],
+        /// How often so many, from one up: buffers granted a section, answers taken a section, frames
+        /// written a turn of the network, frames a chain; and from the last grant to an answer in bins
+        /// of 16 us.
+        drew: [[u32; 32]; 5],
         /// The frames that left by their attempts: acknowledged, then not.
         tries: [u32; 16],
         /// The least span, in cycles.

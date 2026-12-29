@@ -332,7 +332,9 @@ pub mod measure {
         /// How many numbers the engine drew, and the first of them since the count began anew.
         pub drawn: AtomicU32,
         /// They.
-        pub drew: [AtomicU32; BINS],
+        pub drew: [[AtomicU32; 32]; 5],
+        /// The grants and the answers of the section that runs, and when a buffer was granted last.
+        pub now: [AtomicU32; 3],
         /// From a start to its end.
         pub spans: [AtomicU32; BINS],
         /// From an end to the next start.
@@ -353,7 +355,8 @@ pub mod measure {
         attempts: AtomicU32::new(0),
         tries: [const { AtomicU32::new(0) }; 16],
         drawn: AtomicU32::new(0),
-        drew: [const { AtomicU32::new(0) }; BINS],
+        drew: [const { [const { AtomicU32::new(0) }; 32] }; 5],
+        now: [const { AtomicU32::new(0) }; 3],
         ended: AtomicU32::new(0),
         spans: [const { AtomicU32::new(0) }; BINS],
         gaps: [const { AtomicU32::new(0) }; BINS],
@@ -377,10 +380,43 @@ pub mod measure {
     /// The engine drew `number`.
     #[inline(always)]
     pub fn draws(number: u32) {
-        let at = WORDS.drawn.fetch_add(1, Relaxed) as usize;
-        if let Some(place) = WORDS.drew.get(at) {
-            place.store(number, Relaxed);
+        let _ = number;
+    }
+
+    /// One more of `count` in the row `at`: of nought none.
+    #[inline(always)]
+    pub fn row(at: usize, count: u32) {
+        if let Some(count) = count.checked_sub(1)
+            && let Some(row) = WORDS.drew.get(at)
+            && let Some(bin) = row.get(if count < 32 { count as usize } else { 31 })
+        {
+            bin.fetch_add(1, Relaxed);
         }
+    }
+
+    /// The engine granted a buffer.
+    #[inline(always)]
+    pub fn grants() {
+        WORDS.now[0].fetch_add(1, Relaxed);
+        WORDS.now[2].store(now() | 1, Relaxed);
+    }
+
+    /// The engine took an answer.
+    #[inline(always)]
+    pub fn answered() {
+        WORDS.now[1].fetch_add(1, Relaxed);
+        let granted = WORDS.now[2].load(Relaxed);
+        if granted != 0 {
+            // Bins of 16 us.
+            row(4, now().wrapping_sub(granted) / 5_120 + 1);
+        }
+    }
+
+    /// A section of the engine begins: what the last one did is counted.
+    #[inline(always)]
+    pub fn section() {
+        row(0, WORDS.now[0].swap(0, Relaxed));
+        row(1, WORDS.now[1].swap(0, Relaxed));
     }
 
     /// A chain was given to the hardware.
