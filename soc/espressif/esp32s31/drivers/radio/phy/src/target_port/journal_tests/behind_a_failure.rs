@@ -5,7 +5,7 @@
 //! result, every place of the chip is as a cold chip's registration has it there, or as one behind a
 //! good one has it: but for the settings of [`SETTINGS`], none of which a result depends on.
 
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::vec::Vec;
 
@@ -29,7 +29,9 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
     with_phy_module, words::POWER_DETECTOR_MODE,
 };
 use oer_soc_espressif_esp32s31_testing_models::{
-    analog_bus::{AnalogMaster, AnalogSpace, Command, HostScript, ReadWrite, command_of},
+    analog_bus::{
+        AnalogAsWritten, AnalogMaster, AnalogSpace, Command, HostScript, ReadWrite, command_of,
+    },
     facts,
     phy::{devices::pbus_of, modem::resets_the_baseband},
     regions,
@@ -41,7 +43,7 @@ use crate::target_port::{NoopPhyObserver, PhyPlace, register};
 
 /// The wait of the first registration that runs out, counted from 0.
 #[derive(Clone, Copy, Debug)]
-enum Late {
+pub(super) enum Late {
     None,
     /// The completion of this command of the analog bus.
     Command(usize),
@@ -125,10 +127,58 @@ fn devices(late: Late) -> Devices {
 
 /// One chip under two registrations: the devices of each are told of every write, and those of the
 /// one that runs answer.
-struct Chip {
+pub(super) struct Chip {
     first: Devices,
     next: Devices,
     runs: Cell<Runs>,
+    /// The bits to turn over in each block as the second registration first reaches it, by the word's offset.
+    turned: RefCell<Turned>,
+}
+
+/// Bits of words, by the block's name and the word's offset.
+pub(super) type Turned = BTreeMap<&'static str, BTreeMap<Offset, u32>>;
+
+impl Chip {
+    /// The first registration's waits as `late` has them, and the second's good.
+    pub(super) fn new(late: Late) -> Self {
+        Self {
+            first: devices(late),
+            next: devices(Late::None),
+            runs: Cell::new(Runs::First),
+            turned: RefCell::default(),
+        }
+    }
+
+    /// The second registration comes next, and finds the bits of `turned` turned over.
+    pub(super) fn begins_the_next(&self, turned: Turned) {
+        self.runs.set(Runs::Next);
+        self.turned.replace(turned);
+    }
+
+    /// The analog registers.
+    pub(super) fn analog(&self) -> &AnalogAsWritten {
+        &self.next.analog.space().0
+    }
+
+    /// The commands of the analog bus and the force tests of PBUS that the first devices were given.
+    pub(super) fn given(&self) -> [usize; 2] {
+        [
+            self.first.analog.commands(),
+            self.first.fe.pbus.published().len(),
+        ]
+    }
+
+    /// The bits of `region` turned over, if it is reached for the first time; `written` is the word that a
+    /// store has just made.
+    fn turn_over(&self, block: &mut BlockWords<'_>, region: Region, written: Option<Offset>) {
+        let words = self.turned.borrow_mut().remove(region.name());
+        for (offset, bits) in words.into_iter().flatten() {
+            if written != Some(offset) {
+                let word = block.word(offset);
+                block.put(offset, bits, !word);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -147,6 +197,7 @@ impl Answers for Chip {
     }
 
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        self.turn_over(block, read.region, None);
         match self.runs.get() {
             Runs::First => self.first.read(block, read),
             Runs::Next => self.next.read(block, read),
@@ -154,6 +205,7 @@ impl Answers for Chip {
     }
 
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        self.turn_over(block, write.region, Some(write.offset));
         self.first.written(block, write);
         self.next.written(block, write);
     }
@@ -178,21 +230,21 @@ impl Answers for Chip {
 /// A place of the chip: a word of a block, by the block's name and the byte offset, or an analog
 /// register.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum Place {
+pub(super) enum Place {
     Word(&'static str, u32),
     Analog(Address),
 }
 
 /// The blocks of the analog bus's master: their words carry its commands, of which each is a step of its register's.
-const BUS: [Region; 2] = [
+pub(super) const BUS: [Region; 2] = [
     regions::i2c_ana_mst::REGION,
     regions::i2c_ana_mst_mem::REGION,
 ];
 
-type State = BTreeMap<Place, u32>;
+pub(super) type State = BTreeMap<Place, u32>;
 
 /// What the chip holds.
-fn state(log: &JournalLog<Chip>) -> State {
+pub(super) fn state(log: &JournalLog<Chip>) -> State {
     let blocks = log
         .memories()
         .into_iter()
@@ -216,19 +268,15 @@ fn state(log: &JournalLog<Chip>) -> State {
 }
 
 /// A registration of the two: what the chip held before it, and what it made.
-struct Registration {
-    before: State,
-    accesses: Vec<Access>,
+pub(super) struct Registration {
+    pub(super) before: State,
+    pub(super) accesses: Vec<Access>,
 }
 
 /// The registration in which `late` runs out, and the good one behind it; the stage at which
 /// the first failed, if it did.
-fn behind(late: Late) -> (Registration, Registration, Option<WaitSite>) {
-    let log = JournalLog::<Chip>::new(Chip {
-        first: devices(late),
-        next: devices(Late::None),
-        runs: Cell::new(Runs::First),
-    });
+pub(super) fn behind(late: Late) -> (Registration, Registration, Option<WaitSite>) {
+    let log = JournalLog::<Chip>::new(Chip::new(late));
     let log = &log;
     with_phy_module(log, |module, (mut sensor, mut supply)| {
         let mut sensor = TemperatureSensor::take(&mut sensor, &mut supply);
@@ -244,7 +292,7 @@ fn behind(late: Late) -> (Registration, Registration, Option<WaitSite>) {
             (Registration { before, accesses }, ended.err().and(last))
         };
         let (first, failed) = register();
-        log.answers().runs.set(Runs::Next);
+        log.answers().begins_the_next(Turned::new());
         let (next, failed_too) = register();
         assert_eq!(failed_too, None, "behind {late:?}");
         (first, next, failed)
@@ -267,7 +315,7 @@ fn is_a_wait(place: Place) -> bool {
 }
 
 /// The place of the word at `offset` of the front end's block.
-fn front_end(offset: usize) -> Place {
+pub(super) fn front_end(offset: usize) -> Place {
     word_at(
         regions::fe::REGION,
         Offset::of_usize(offset).expect("an offset in a block"),
@@ -275,7 +323,7 @@ fn front_end(offset: usize) -> Place {
 }
 
 /// The place of the word at `offset` of `region`.
-fn word_at(region: Region, offset: Offset) -> Place {
+pub(super) fn word_at(region: Region, offset: Offset) -> Place {
     Place::Word(region.name(), offset.get())
 }
 
@@ -333,17 +381,32 @@ fn steps(accesses: &[Access]) -> Vec<Step> {
 
 /// A registration followed from result to result, the chip's places beside it.
 #[derive(Clone)]
-struct Walk {
+pub(super) struct Walk {
     state: State,
     steps: std::vec::IntoIter<Step>,
 }
 
 impl Walk {
-    fn of(registration: Registration) -> Self {
+    pub(super) fn of(registration: Registration) -> Self {
         Self {
             state: registration.before,
             steps: steps(&registration.accesses).into_iter(),
         }
+    }
+
+    /// The places where this chip holds other than `usual`, with the bits.
+    pub(super) fn parts_from(&self, usual: &Self) -> BTreeMap<Place, u32> {
+        let places = self.state.keys().chain(usual.state.keys()).copied();
+        places
+            .map(|place| (place, self.holds(place) ^ usual.holds(place)))
+            .filter(|(_, bits)| *bits != 0)
+            .collect()
+    }
+
+    /// To its end.
+    pub(super) fn ended(mut self) -> Self {
+        while self.next_result(&mut BTreeSet::new()).is_some() {}
+        self
     }
 
     /// To the next result, the places written on the way told to `touched`; none at the end.
@@ -370,7 +433,7 @@ impl Walk {
         }
     }
 
-    fn holds(&self, place: Place) -> u32 {
+    pub(super) fn holds(&self, place: Place) -> u32 {
         self.state
             .get(&place)
             .copied()
@@ -388,7 +451,7 @@ impl Walk {
 /// them has one value in a cold chip and another behind a registration, and both calibrate through it;
 /// or it is written before the first result that it can touch. A field that switches something on is none of
 /// them.
-fn settings() -> Vec<(Place, u32)> {
+pub(super) fn settings() -> Vec<(Place, u32)> {
     use fe::{
         agc_parameter_control as agc, data_0, data_1, data_2, estimator_control as estimator,
         frequency_control as frequency, memory_command, power_detector_reference as reference,
@@ -452,8 +515,52 @@ fn settings() -> Vec<(Place, u32)> {
     ]
 }
 
-/// The registration behind each of `failures`, held against that of a cold chip and that behind a good
-/// one, from result to result; the stages that failed.
+/// `next`, held against `references`, a cold chip's registration and that behind a good one, from result to
+/// result: while a result is read, every place is as in one of them, but for the bits of `settings`. What the
+/// chip holds at its end.
+pub(super) fn begins_from_one_state(
+    next: Registration,
+    references: &[Walk; 2],
+    settings: &BTreeMap<Place, u32>,
+    behind: &str,
+) -> Walk {
+    let [cold, usual] = references.clone();
+    let mut walks = [Walk::of(next), cold, usual];
+    let mut to_compare: BTreeSet<Place> = walks
+        .iter()
+        .flat_map(|walk| walk.state.keys().copied())
+        .collect();
+    let mut other = BTreeSet::new();
+    let mut results = 0;
+    loop {
+        let read = walks
+            .each_mut()
+            .map(|walk| walk.next_result(&mut to_compare));
+        let [ours, cold, usual] = &walks;
+        for place in core::mem::take(&mut to_compare) {
+            let held = ours.holds(place);
+            let allowed = settings.get(&place).copied().unwrap_or(0);
+            let bits = (held ^ cold.holds(place)) & (held ^ usual.holds(place)) & !allowed;
+            if bits == 0 {
+                other.remove(&place)
+            } else {
+                other.insert(place)
+            };
+        }
+        assert_eq!(read, [read[0]; 3], "one order of results behind {behind}");
+        let Some(read) = read[0] else { break };
+        results += 1;
+        assert!(
+            other.is_empty(),
+            "behind {behind}, result {results}, of {read:x?}, is read with other than usual: {other:x?}"
+        );
+    }
+    assert!(results > 0);
+    let [ours, ..] = walks;
+    ours
+}
+
+/// The registration behind each of `failures` begins from one state; the stages that failed.
 fn each_begins_from_one_state(
     failures: impl IntoIterator<Item = Late>,
 ) -> BTreeSet<std::string::String> {
@@ -464,38 +571,8 @@ fn each_begins_from_one_state(
     for late in failures {
         let (_, next, failed) = behind(late);
         stages.extend(failed.map(|stage| std::format!("{stage:?}")));
-        let [cold, usual] = references.clone();
-        let mut walks = [Walk::of(next), cold, usual];
-        let mut to_compare: BTreeSet<Place> = walks
-            .iter()
-            .flat_map(|walk| walk.state.keys().copied())
-            .collect();
-        let mut other = BTreeSet::new();
-        let mut results = 0;
-        loop {
-            let read = walks
-                .each_mut()
-                .map(|walk| walk.next_result(&mut to_compare));
-            let [ours, cold, usual] = &walks;
-            for place in core::mem::take(&mut to_compare) {
-                let held = ours.holds(place);
-                let allowed = settings.get(&place).copied().unwrap_or(0);
-                let bits = (held ^ cold.holds(place)) & (held ^ usual.holds(place)) & !allowed;
-                if bits == 0 {
-                    other.remove(&place)
-                } else {
-                    other.insert(place)
-                };
-            }
-            assert_eq!(read, [read[0]; 3], "one order of results behind {late:?}");
-            let Some(read) = read[0] else { break };
-            results += 1;
-            assert!(
-                other.is_empty(),
-                "behind {late:?}, failed at {failed:?}, result {results}, of {read:x?}, is read with other than usual: {other:x?}"
-            );
-        }
-        assert!(results > 0);
+        let behind = std::format!("{late:?}, failed at {failed:?}");
+        let _end = begins_from_one_state(next, &references, &settings, &behind);
     }
     stages
 }
