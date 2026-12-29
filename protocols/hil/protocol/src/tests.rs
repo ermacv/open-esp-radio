@@ -76,7 +76,7 @@ fn the_largest_end_fits_a_frame() {
             failed_access: None,
         },
         observed: Some(TrapObservation {
-            stopped: true,
+            stop_confirmed: true,
             mtvec: u32::MAX,
             mtvt: u32::MAX,
             pending: [u32::MAX; TRAP_SOURCE_WORDS],

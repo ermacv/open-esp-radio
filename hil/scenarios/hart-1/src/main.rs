@@ -1131,20 +1131,20 @@ const BESIDE: [(Peer, Stop); 3] = [
 ];
 
 /// What the start behind a trap of hart 0 beside hart 1 was told is not as `stop` has it; none
-/// where it is. A hart that waits for an interrupt is not told as stopped.
+/// where it is. A hart that waits for an interrupt does not confirm its stop.
 fn unlike_a_stop(told: &BootEvidence, peer: Peer, stop: Stop) -> Option<String> {
-    let stopped = stop == Stop::Taken && peer == Peer::Computes;
+    let confirmed = stop == Stop::Taken && peer == Peer::Computes;
     let lawful = matches!(
         &told.end,
         End::Exception(fault)
             if fault.trap.hart == 0
                 && fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION
-                && fault.observed.as_ref().is_some_and(|read| read.stopped == stopped)
+                && fault.observed.as_ref().is_some_and(|read| read.stop_confirmed == confirmed)
     ) && told.raw_reset_reason == RESET_THE_CHIP;
     (!lawful).then(|| {
         format!(
-            "{peer:?}, {stop:?}: expected hart 0's illegal instruction, hart 1 told as stopped: \
-             {stopped}, and the cause {RESET_THE_CHIP:#04x}; read {:#04x} and {:?}",
+            "{peer:?}, {stop:?}: expected hart 0's illegal instruction, hart 1's stop confirmed: \
+             {confirmed}, and the cause {RESET_THE_CHIP:#04x}; read {:#04x} and {:?}",
             told.raw_reset_reason, told.end
         )
     })
@@ -1502,8 +1502,8 @@ mod tests {
 
     const UNTOLD: [Stood; 2] = [Stood::Untold; 2];
 
-    /// What a start is told behind an exception of `hart`: `observed` is whether the other was
-    /// stopped, where that was read.
+    /// What a start is told behind an exception of `hart`: `observed` is whether the other
+    /// confirmed its stop, where that was read.
     fn trapped(hart: u8, cause: u8, observed: Option<bool>) -> BootEvidence {
         BootEvidence {
             reset_reason: ResetReason::Other,
@@ -1521,8 +1521,8 @@ mod tests {
                     mscratch: 0x200,
                     failed_access: None,
                 },
-                observed: observed.map(|stopped| TrapObservation {
-                    stopped,
+                observed: observed.map(|stop_confirmed| TrapObservation {
+                    stop_confirmed,
                     mtvec: 0,
                     mtvt: 0,
                     pending: [0; TRAP_SOURCE_WORDS],
@@ -1636,14 +1636,14 @@ mod tests {
 
     #[test]
     fn a_stop_is_told_as_it_was_answered() {
-        for ((peer, stop), stopped) in BESIDE.into_iter().zip([true, false, false]) {
-            let told = |stopped| trapped(0, RESET_THE_CHIP, stopped);
-            assert_eq!(unlike_a_stop(&told(Some(stopped)), peer, stop), None);
+        for ((peer, stop), confirmed) in BESIDE.into_iter().zip([true, false, false]) {
+            let told = |confirmed| trapped(0, RESET_THE_CHIP, confirmed);
+            assert_eq!(unlike_a_stop(&told(Some(confirmed)), peer, stop), None);
             for other in [
-                told(Some(!stopped)),
+                told(Some(!confirmed)),
                 told(None),
-                trapped(1, RESET_THE_CHIP, Some(stopped)),
-                trapped(0, WATCHDOG_OF_ALL, Some(stopped)),
+                trapped(1, RESET_THE_CHIP, Some(confirmed)),
+                trapped(0, WATCHDOG_OF_ALL, Some(confirmed)),
             ] {
                 assert!(
                     unlike_a_stop(&other, peer, stop).is_some(),

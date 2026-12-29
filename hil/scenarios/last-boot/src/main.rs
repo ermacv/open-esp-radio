@@ -872,7 +872,7 @@ mod tests {
             |fault: &evidence::ExceptionFault| Told::of(&evidence::End::Exception(fault.clone()));
         assert_eq!(told(&fault), Told::IllegalInstructionAlone);
         fault.observed = Some(evidence::TrapObservation {
-            stopped: false,
+            stop_confirmed: false,
             mtvec: 0,
             mtvt: 0,
             pending: [0; evidence::TRAP_SOURCE_WORDS],

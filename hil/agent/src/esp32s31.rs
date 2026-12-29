@@ -184,7 +184,7 @@ fn exception(trap: &PreviousException, observed: Option<&exception::Observed>) -
             failed_access: trap.failed_access,
         },
         observed: observed.map(|observed| TrapObservation {
-            stopped: observed.stopped,
+            stop_confirmed: observed.stop_confirmed,
             mtvec: observed.mtvec,
             mtvt: observed.mtvt,
             pending: observed.pending,
