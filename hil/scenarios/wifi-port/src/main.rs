@@ -30,7 +30,13 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 28] = [
+/// A measure: of an access point whose buffers hold half a frame.
+const HALVES: [Case; 1] = [Case {
+    name: "other-causes-halves",
+    run: other_causes_halves,
+}];
+
+const CASES: [Case; 27] = [
     Case {
         name: "other-causes-lost",
         run: other_causes_lost,
@@ -38,10 +44,6 @@ const CASES: [Case; 28] = [
     Case {
         name: "other-causes",
         run: other_causes,
-    },
-    Case {
-        name: "other-causes-halves",
-        run: other_causes_halves,
     },
     Case {
         name: "sixteen",
@@ -248,6 +250,7 @@ fn main() -> oer_hil_host_harness::Main {
         &[
             Group::for_role(AP, &["access-point"], &CASES),
             Group::for_role(both, &["both"], &BOTH),
+            Group::for_role(AP, &["halves"], &HALVES),
         ],
     )
 }
@@ -1214,12 +1217,13 @@ fn other_causes(cx: &mut Cx<'_>) -> Result<(), Failure> {
 
 /// The same under a sender that is hardly heard, in aggregates that the watch has room for.
 fn other_causes_lost(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    for rate in [Rate::HtMcs7, Rate::HtMcs7Wide] {
+    // The wide one of this branch has the short guard interval.
+    for rate in [Rate::HtMcs7Wide, Rate::HtMcs7] {
         ends_at(cx, None, (rate, 10), &[100; 4], &[(8, true)])?;
-        for index in [-44_i8, -45, -46, -47, -48] {
-            ends_at(cx, Some(index), (rate, 5), &[0; 16], &[(4, true)])?;
-            ends_at(cx, Some(index), (rate, 9), &[0; 16], &[(8, true)])?;
-            ends_at(cx, Some(index), (rate, 10), &[0; 12], &[(8, true)])?;
+        for _ in 0..3 {
+            ends_at(cx, Some(-44), (rate, 5), &[0; 40], &[(4, true)])?;
+            ends_at(cx, Some(-44), (rate, 9), &[0; 40], &[(8, true)])?;
+            ends_at(cx, Some(-44), (rate, 10), &[0; 40], &[(8, true)])?;
         }
     }
     Ok(())

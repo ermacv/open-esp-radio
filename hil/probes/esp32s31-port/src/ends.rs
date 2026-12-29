@@ -419,7 +419,7 @@ const HE: oer_protocols_ieee80211_wire::phy::HeRate = {
 
 /// MCS 7 at 40 MHz.
 const WIDE_HT: HtRate = match HtMcs::new(7) {
-    Some(mcs) => match HtRate::new(mcs, PpduBandwidth::Mhz40, HtGuardInterval::Normal) {
+    Some(mcs) => match HtRate::new(mcs, PpduBandwidth::Mhz40, HtGuardInterval::Short) {
         Some(rate) => rate,
         None => panic!("HT has 40 MHz"),
     },
