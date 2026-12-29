@@ -12,6 +12,7 @@ description = "The one image pipeline: build(ImageSpec) -> ImageBundle, with the
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-analysis-elf = { path = "../../../analysis/elf" }
 oer-build-image-stack = { path = "../stack" }
+oer-build-image-radio = { path = "../radio" }
 oer-build-image-taken = { path = "../taken" }
 oer-build-image-bundle = { path = "../bundle" }
 oer-build-image-report = { path = "../report" }

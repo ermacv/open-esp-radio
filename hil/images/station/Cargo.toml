@@ -43,6 +43,13 @@ workspace = true
 [package.metadata.open-radio.features.speed]
 instrumentation = ["trace", "cpu-load", "profile"]
 
+# What it chooses of its radio's memory; the rest follows from it.
+[package.metadata.open-radio.radio]
+receive-window = 16
+longest-chain = 32
+gathers = "beside-the-air"
+ring = 32
+
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each a
 # report with a target of 0, never a build gate.

@@ -30,12 +30,24 @@ are still taken down: a register is reached only behind the MAC, which the sessi
 
 | What | Where it lies |
 | --- | --- |
-| the buffers, 122 of 1 664 octets, and the two tables of descriptors | in the window of the DMA (`arena!`, `dma_static!`) |
+| the buffers of 1 664 octets and the two tables of descriptors | in the window of the DMA (`arena!`, `dma_static!`) |
 | the order of the ring, the staging places, what lies between the ring's server and the port, the port's parts, the lanes of the bridge to the network, the way home of a received unit | uncached (`uncached_static!`): `Uncached`, from the table, and `Lent` |
 | the engine, the frames on the air, the station's machine, the lanes of its controller | the image's one static of `Places` |
 
-66 buffers are the transmit side's: a chain of 32 on the air, another that is gathered, and one frame each of
-the engine and of the station. 56 are the receive side's: 32 in the ring, 21 staged and three spares. The two
+**The image chooses how much of it there is**, by four numbers in its manifest
+([`build/image/radio`](../../../../build/image/radio/src/lib.rs)), which this package's recipe renders as
+constants. There is no other value for an image that names none: it does not build.
+
+| Number | What follows |
+| --- | --- |
+| `receive-window` | a staging place for each frame of it, for each of the four units that the network holds, and one; at 1 the station has no receive agreement |
+| `longest-chain` | the transmit side's buffers: a chain on the air, and one frame each of the engine and of the station; what the network fills at once, a chain and four; at 1 it sends no aggregate |
+| `gathers` | `beside-the-air`, the buffers of a second chain, gathered while the first is on the air; `behind-the-air`, none |
+| `ring` | the descriptors, each with its buffer, and with the window how many units come for one interrupt |
+
+The receive side has three spares beside the ring's buffers and the staging places. A set that cannot work does
+not compile, with a text that says what is short. With 16, 32, `beside-the-air` and 32 there are 56 buffers to
+receive and 66 to send. The two
 sizes that hang on the image's table, the engine's and the port's, are constants of its own
 (`engine_octets`, `parts_octets`).
 

@@ -1,5 +1,5 @@
-//! What the radio is made over: the types of the port and of its engine, the memory of each, and the image's
-//! numbers of it.
+//! What the radio is made over: the types of the port and of its engine, and the memory of each, by the numbers
+//! that the image chose ([`WINDOW`], [`CHAIN`], [`Gathers`], [`RING`]).
 
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
@@ -61,6 +61,7 @@ use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::EspressifRateControl;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Block, Book, BookPlace, Chain, Room};
 
+use crate::numbers::{CHAIN, Gathering, Gathers, RING, WINDOW};
 use crate::parts::Sources;
 
 /// What the radio takes of the interrupt table of its image.
@@ -77,31 +78,17 @@ pub trait Table: 'static {
     type Heard: Hears;
 }
 
-/// The ring's descriptors, the staging places and, with a reserve of three, the receive side's buffers,
-/// one MPDU a buffer.
-pub const RING: usize = 32;
-pub const STAGING: usize = 21;
-const RECEIVED: usize = 56;
-/// The longest chain that is sent.
-const CHAIN: usize = 32;
-/// The transmit side's buffers: a chain on the air and one that is gathered meanwhile, and a frame of the
-/// engine's own and one of the station's.
-pub const BUFFERS: usize = 66;
+/// The staging places: with every unit out and a whole window behind a frame that is missing, one is free.
+pub const STAGING: usize = WINDOW + UNITS + 1;
+/// The receive side's buffers, one MPDU a buffer: the ring's, one for each staging place, and three spares.
+const RECEIVED: usize = RING + STAGING + 3;
+/// The transmit side's buffers: a chain on the air, one that is gathered meanwhile where it is, and a frame of
+/// the engine's own and one of the station's.
+pub const BUFFERS: usize = Gathers::CHAINS * CHAIN + OWN;
+/// The buffers of one frame of the engine's own and one of the station's.
+const OWN: usize = 2;
 /// The octets of all of them.
 pub(crate) const PLACE: usize = Buffers::COUNT * Buffers::SIZE;
-const _: () = {
-    if Buffers::COUNT != RECEIVED + BUFFERS {
-        panic!("every buffer is one of a side's");
-    }
-    if BUFFERS < 2 * CHAIN + 2 {
-        panic!(
-            "a chain is gathered while another is on the air, beside a frame of the engine's own and one of the station's"
-        );
-    }
-    if RECEIVED != RING + STAGING + 3 {
-        panic!("a buffer lies in the ring, is staged or is a spare");
-    }
-};
 /// The places of a unit over several buffers, and the octets of each: the longest A-MSDU that the
 /// station's HT Capabilities allow, which [`ASSOCIATION`](crate::ASSOCIATION) compares.
 const LONG: usize = 2;
@@ -124,17 +111,16 @@ pub const PEERS: usize = 1;
 /// The group keys and the receive agreements of its interface.
 pub(crate) const GROUPS: usize = 2;
 const AGREEMENTS: usize = 1;
-pub(crate) const RECEIVE_AGREEMENTS: u8 = 1;
-const _: () = {
-    if RECEIVE_AGREEMENTS as usize != AGREEMENTS {
-        panic!("the station's peer has every receive agreement");
-    }
-};
-/// The receive window of an agreement: with every unit out and a frame that comes, staging places are free.
-pub const WINDOW: usize = 16;
+/// Its one peer has every receive agreement. Where each frame comes alone it is refused each: the engine has the
+/// place of one for all that.
+pub(crate) const RECEIVE_AGREEMENTS: u8 = if WINDOW > 1 { AGREEMENTS as u8 } else { 0 };
 /// The buffers that the network fills at once: a chain's, so that one way there and back brings the next
-/// one, and four for a higher category, which so waits for no chain to be written.
-pub const LENT: usize = CHAIN + 4;
+/// one, and four for a higher category, which so waits for no chain to be written; no more than there are.
+pub const LENT: usize = if CHAIN + 4 < BUFFERS - OWN {
+    CHAIN + 4
+} else {
+    BUFFERS - OWN
+};
 /// The received units that the network has at once, and its places to copy into: two MSDUs of 1 500 octets
 /// for each long place, since an A-MSDU is copied whole or not at all.
 pub const UNITS: usize = 4;
@@ -143,7 +129,7 @@ const LANE: usize = LENT + PEERS + UNITS + COPIES + 1;
 
 oer_portable_memory_dma::arena! {
     /// The port's buffers, of both sides.
-    pub Buffers: window DmaWindow, count 122, size 1_664, floor 56,
+    pub Buffers: window DmaWindow, count RECEIVED + BUFFERS, size 1_664, floor 56,
         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "wifi_buffers", for OfBuffers;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
@@ -203,7 +189,11 @@ impl Ieee80211Capabilities for Caps {
         },
         ampdu: AmpduCapabilities {
             max_subframes: ChainLength::constant::<CHAIN>(),
-            formats: PhyFormat::Ht.set(),
+            formats: if CHAIN > 1 {
+                PhyFormat::Ht.set()
+            } else {
+                Set::EMPTY
+            },
             ..CAPS.ampdu
         },
         max_mpdu_length: MpduOctets::constant::<MPDU>(),

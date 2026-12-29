@@ -12,9 +12,7 @@ use oer_portable_memory_placement::{Ground, Uncached, pinned};
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::{Duration, NonZeroDuration};
 use oer_protocols_ieee80211_contracts_lower_mac::{Install, PortPools};
-use oer_protocols_ieee80211_core_datapath::engine::{
-    InterfacePolicy, Lending, ReceivePolicy, TwoShares,
-};
+use oer_protocols_ieee80211_core_datapath::engine::{InterfacePolicy, Lending, ReceivePolicy};
 use oer_protocols_ieee80211_core_datapath::plane::BssData;
 use oer_protocols_ieee80211_core_installation::keeper::Keeper;
 use oer_protocols_ieee80211_core_installation::mover::Mover;
@@ -42,6 +40,7 @@ use crate::memory::{
     RxParts, ServerAtRest, StationPort, Table, TxBook, UNITS, Unit,
 };
 use crate::network::{Draws, Net};
+use crate::numbers::{Gathering, Gathers};
 use crate::parts::{self, Identity};
 
 /// How the engine lends its buffers. A section lends half a chain: a grant is some 3 300 cycles and the
@@ -206,7 +205,7 @@ pub fn radio_level<T: Table, const ENGINE: usize, const PORT: usize>(
                     let mut port = StationPort::<'_, '_, '_, T>::over(Rights::new(key), tx, parts);
                     let mut engine = Engine::<'_, '_, '_, '_, T>::place(
                         engine.lay(),
-                        (TwoShares, LENDING),
+                        (Gathers::SHARES, LENDING),
                         RECEIVE,
                         (
                             identity.addresses.station,
