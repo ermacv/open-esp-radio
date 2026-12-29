@@ -1148,3 +1148,100 @@ fn one_block_begins_from_its_facts() {
     let memory = Hook::memory::<Unit>(&log);
     assert_eq!(log.read_at(memory, at(4), Width::Word), 0x10);
 }
+
+/// The second word's low half, as a typed reader gives a field.
+fn low_half(probe: &Probe) -> u32 {
+    Block::<Hooked<'_, Probe, Unit>, Pair>::hooked(probe).read::<4>() & 0xffff
+}
+
+/// The byte register at 9.
+fn byte(probe: &Probe) -> u32 {
+    Block::<Hooked<'_, Probe, Unit>, Pair>::hooked(probe).read_byte::<9>()
+}
+
+/// Each write of the register that is named, and of no other: by its place among all entries, and by the field.
+#[test]
+fn a_write_is_named_by_the_read_of_its_field() {
+    let log = log(AsWritten, 0x55);
+    let mut block = placed(&log);
+    block.write::<0>(1);
+    block.write::<4>(0xabcd_0002);
+    block.order(Fence::All);
+    block.read::<4>();
+    block.write::<4>(0x1234_0002);
+    block.write::<4>(3);
+    assert_eq!(
+        log.writes_of(low_half),
+        [
+            (EntryIndex::new(1), 2),
+            (EntryIndex::new(4), 2),
+            (EntryIndex::new(5), 3)
+        ]
+    );
+    // The upper half's change is none of the field's.
+    assert_eq!(
+        log.changes_of(low_half),
+        [(EntryIndex::new(1), 2), (EntryIndex::new(5), 3)]
+    );
+}
+
+/// What a read finds is what stood before a write; a value that the hardware changed is no change of the code's.
+#[test]
+fn a_change_is_a_write_of_another_value_than_stood() {
+    let log =
+        JournalLog::<_, Unmarked>::new(|read: &Read| if read.word == 2 { 7 } else { read.word });
+    log.fill(5);
+    let mut block = placed(&log);
+    block.read::<4>();
+    block.write::<4>(5);
+    block.write::<4>(2);
+    block.read::<4>();
+    block.write::<4>(7);
+    assert_eq!(log.changes_of(low_half), [(EntryIndex::new(2), 2)]);
+    assert_eq!(log.writes_of(low_half).len(), 3);
+}
+
+/// A byte's register and a word's that hold one octet are each named by its own bits.
+#[test]
+fn a_byte_is_named_by_its_own_lane() {
+    let log = log(AsWritten, 0);
+    let mut block = placed(&log);
+    block.write_byte::<9>(0x1ab);
+    block.write::<4>(0xffff_ffff);
+    assert_eq!(log.writes_of(byte), [(EntryIndex::new(0), 0xab)]);
+}
+
+/// Another instance's register at the same offset is another's.
+#[test]
+fn a_register_is_named_with_its_instance() {
+    struct Other;
+    impl Instance for Other {
+        const BASE: usize = 0x6000_2000;
+        const BYTES: usize = 16;
+    }
+    let log = log(AsWritten, 0);
+    placed(&log).write::<4>(1);
+    let other = |probe: &Probe| Block::<Hooked<'_, Probe, Other>, Pair>::hooked(probe).read::<4>();
+    assert_eq!(log.writes_of(other), []);
+}
+
+#[test]
+#[should_panic(expected = "an access is named by one read of one register")]
+fn a_question_that_reads_two_registers_is_refused() {
+    let log = log(AsWritten, 0);
+    log.writes_of(|probe| {
+        let block = Block::<Hooked<'_, Probe, Unit>, Pair>::hooked(probe);
+        block.read::<0>() | block.read::<4>()
+    });
+}
+
+#[test]
+#[should_panic(expected = "an access is named by one read of one register")]
+fn a_question_that_writes_is_refused() {
+    let log = log(AsWritten, 0);
+    log.writes_of(|probe| {
+        let mut block = Block::<Hooked<'_, Probe, Unit>, Pair>::hooked(probe);
+        block.write::<4>(1);
+        block.read::<4>()
+    });
+}

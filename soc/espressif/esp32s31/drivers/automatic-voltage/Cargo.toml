@@ -17,7 +17,6 @@ oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contr
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 
 [dev-dependencies]
-oer-portable-values-address-space = { path = "../../../../../portable/values/address-space" }
 oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
 oer-soc-espressif-esp32s31-knowledge = { path = "../../knowledge" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }

@@ -3,7 +3,15 @@
 use super::{LoopDistance, VoltageMonitor};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_knowledge::supply::CodeDistance;
-use oer_soc_espressif_esp32s31_pac::{instances, pvt::PvtLoop};
+use oer_soc_espressif_esp32s31_pac::{
+    instances,
+    pvt::{
+        PvtLoop, clk_cfg, comb_pd_site2_unit0_vt1_conf1, comb_pd_site2_unit0_vt1_conf2,
+        comb_pd_site2_unit1_vt1_conf1, comb_pd_site2_unit2_vt1_conf1, dbias_channel_sel0,
+        dbias_channel0_sel, dbias_channel1_sel, dbias_channel2_sel, dbias_cmd0, dbias_cmd1,
+        dbias_cmd2, dbias_timer, pmup_bitmap_low0, pmup_channel_cfg, pmup_drv_cfg,
+    },
+};
 use std::{vec, vec::Vec};
 
 fn memory(fill: u32) -> Vec<u32> {
@@ -47,13 +55,9 @@ fn the_loop_s_distance_is_eight_codes_less_than_the_measured_one_and_held_at_min
 /// SOURCE: HW_S31_VOLTAGE_MONITOR_20261224, `evidence/748/voltage/vendor-s31-b.log`.
 #[test]
 fn a_block_set_up_and_running_has_the_words_of_the_vendor_s_program() {
-    let mut words = memory(0);
-    for (offset, reset) in [(0x28, 0x100), (0x34, 0x8102_0400), (0x64, 0x7fff_a000)] {
-        words[offset / 4] = reset;
-    }
-    for offset in [0xd8, 0xdc, 0xe0] {
-        words[offset / 4] = 0x50;
-    }
+    let mut words = oer_soc_espressif_esp32s31_testing_models::facts::at_reset(
+        oer_soc_espressif_esp32s31_testing_models::regions::pvt::REGION,
+    );
     let mut monitor = VoltageMonitor::new(PvtLoop::host(&mut words).expect("holds the block"));
     monitor.open();
     monitor.set_up_loop(LoopDistance::of(CodeDistance::Minus(U32::constant::<6>())));
@@ -62,23 +66,39 @@ fn a_block_set_up_and_running_has_the_words_of_the_vendor_s_program() {
     monitor.start_pump();
     drop(monitor);
     for (name, offset, vendor) in [
-        ("CLK_CFG", 0x30, 0x0000_0100),
-        ("SEL0", 0x34, 0x4296_0400),
-        ("channel 0", 0x3c, 0x0001_1fff),
-        ("channel 1", 0x40, 0x0001_7fff),
-        ("channel 2", 0x44, 0x0001_0000),
-        ("command 0", 0x50, 0x0001_7024),
-        ("command 1", 0x54, 0x0001_7005),
-        ("command 2", 0x58, 0x0001_7427),
-        ("the timer", 0x64, 0xffff_a000),
+        ("CLK_CFG", clk_cfg::OFFSET, 0x0000_0100),
+        ("SEL0", dbias_channel_sel0::OFFSET, 0x4296_0400),
+        ("channel 0", dbias_channel0_sel::OFFSET, 0x0001_1fff),
+        ("channel 1", dbias_channel1_sel::OFFSET, 0x0001_7fff),
+        ("channel 2", dbias_channel2_sel::OFFSET, 0x0001_0000),
+        ("command 0", dbias_cmd0::OFFSET, 0x0001_7024),
+        ("command 1", dbias_cmd1::OFFSET, 0x0001_7005),
+        ("command 2", dbias_cmd2::OFFSET, 0x0001_7427),
+        ("the timer", dbias_timer::OFFSET, 0xffff_a000),
         // Without the count and its flag, which the hardware writes.
-        ("monitor 0", 0xd8, 0x0000_025d),
-        ("monitor 1", 0xdc, 0x0000_0234),
-        ("monitor 2", 0xe0, 0x0000_0218),
-        ("the edge", 0x198, 0x0000_0001),
-        ("the pump", 0x28, 0x0000_0300),
-        ("the pump's channel", 0x2c, 0x0800_0000),
-        ("the pump's monitors", 0x14, 0x0040_0000),
+        (
+            "monitor 0",
+            comb_pd_site2_unit0_vt1_conf1::OFFSET,
+            0x0000_025d,
+        ),
+        (
+            "monitor 1",
+            comb_pd_site2_unit1_vt1_conf1::OFFSET,
+            0x0000_0234,
+        ),
+        (
+            "monitor 2",
+            comb_pd_site2_unit2_vt1_conf1::OFFSET,
+            0x0000_0218,
+        ),
+        (
+            "the edge",
+            comb_pd_site2_unit0_vt1_conf2::OFFSET,
+            0x0000_0001,
+        ),
+        ("the pump", pmup_drv_cfg::OFFSET, 0x0000_0300),
+        ("the pump's channel", pmup_channel_cfg::OFFSET, 0x0800_0000),
+        ("the pump's monitors", pmup_bitmap_low0::OFFSET, 0x0040_0000),
     ] {
         assert_eq!(words[offset / 4], vendor, "{name}");
     }
@@ -101,14 +121,20 @@ fn a_stopped_block_leaves_the_monitor_s_enable_alone() {
         .filter(|(_, word)| **word != 0)
         .map(|(index, word)| (index * 4, *word))
         .collect();
-    assert_eq!(set, [(0xd8, 1)]);
+    assert_eq!(
+        set,
+        [(
+            comb_pd_site2_unit0_vt1_conf1::OFFSET,
+            comb_pd_site2_unit0_vt1_conf1::MONITOR_EN_VT1_PD_SITE2_UNIT0_MASK
+        )]
+    );
 }
 
 #[test]
 fn the_count_is_the_field_the_hardware_writes() {
     let mut words = memory(0);
     // The vendor's program on s31-b: 148.
-    words[0xd8 / 4] = 0xca00_025d;
+    words[comb_pd_site2_unit0_vt1_conf1::OFFSET / 4] = 0xca00_025d;
     let monitor = VoltageMonitor::new(PvtLoop::host(&mut words).expect("holds the block"));
     assert_eq!(monitor.count().get(), 148);
 }

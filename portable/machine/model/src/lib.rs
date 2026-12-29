@@ -36,6 +36,9 @@
 //! - A fill that a test says is every bit of every word, whatever the facts say:
 //!   for a test that holds an operation against memories of zeroes and of ones.
 //!
+//! - An access is named by a typed read ([`JournalLog::writes_of`],
+//!   [`JournalLog::changes_of`]): the read says which register and which field, so
+//!   a test has no offset, mask or shift of its own.
 //! - A fence the code asks of one of its blocks (`Block::order`) is an entry
 //!   among the accesses it orders ([`Entry::Fence`]), so that two runs of which
 //!   one lost a fence, or has it elsewhere, differ. A fence asked of the
@@ -79,6 +82,9 @@
 extern crate alloc;
 
 pub mod host_idle;
+mod named;
+
+pub use named::Probe;
 
 use alloc::{boxed::Box, rc::Rc, vec::Vec};
 use core::{cell::Cell, fmt::Debug};
