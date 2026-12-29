@@ -33,8 +33,28 @@ pub struct ReferenceCodes {
 /// A sample and the reference, each above the offset and not below zero.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SignalReference {
-    pub(crate) signal: i16,
-    pub(crate) reference: i16,
+    pub(crate) signal: AboveOffset,
+    pub(crate) reference: AboveOffset,
+}
+
+/// How far a reading of the converter lies above its reading of nothing, in its codes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct AboveOffset(i16);
+
+impl AboveOffset {
+    /// How far `code` lies above `offset`, zero where it does not.
+    const fn of(code: u16, offset: SarCode) -> Self {
+        Self(if code >= offset.get() {
+            code.wrapping_sub(offset.get()).cast_signed()
+        } else {
+            0
+        })
+    }
+
+    /// The codes, as the halfword that the vendor keeps signed.
+    pub(crate) const fn get(self) -> i16 {
+        self.0
+    }
 }
 
 impl ReferenceCodes {
@@ -66,18 +86,9 @@ impl ReferenceCodes {
     /// `phy_get_sar_sig_ref`: `sample` and the reference against the offset.
     pub(crate) const fn signal_reference(self, sample: SarCode) -> SignalReference {
         SignalReference {
-            signal: above(sample.get().wrapping_add(25), self.offset),
-            reference: above(self.reference.get(), self.offset),
+            signal: AboveOffset::of(sample.get().wrapping_add(25), self.offset),
+            reference: AboveOffset::of(self.reference.get(), self.offset),
         }
-    }
-}
-
-/// How far `code` lies above `offset`, zero where it does not.
-const fn above(code: u16, offset: SarCode) -> i16 {
-    if code >= offset.get() {
-        code.wrapping_sub(offset.get()).cast_signed()
-    } else {
-        0
     }
 }
 

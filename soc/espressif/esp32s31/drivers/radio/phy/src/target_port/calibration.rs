@@ -68,7 +68,7 @@ pub(crate) fn tx_dc_pwdet<
     mode: crate::tx::dc_power_detector::PhyTxDcPwdetMode,
     watch: &mut W,
     record: &mut crate::record::PhyRecord,
-) -> Result<u16, crate::fault::PhyFault> {
+) -> Result<(), crate::fault::PhyFault> {
     within(TxDcPwdetFields::new(registers), |level| {
         crate::tx::dc_power_detector::tx_dc_pwdet::<K, W>(
             counter,
@@ -187,7 +187,7 @@ where
         record,
         WaitSite::TxPower,
     )?;
-    let (dc, _) = dc.revise(|dc| {
+    let dc = dc.revise(|dc| {
         tx_dc_pwdet::<K, _>(
             counter,
             registers,

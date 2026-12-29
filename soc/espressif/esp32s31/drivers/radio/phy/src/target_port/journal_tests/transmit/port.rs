@@ -454,7 +454,6 @@ fn an_observer_is_told_every_conversion_of_the_search() {
                 watch,
                 record,
             )
-            .map(|_| ())
         });
     }
     for (ready, seen) in [
