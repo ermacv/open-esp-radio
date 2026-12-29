@@ -187,17 +187,15 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - name: Portable and chip libraries for the chip target
         # Libraries of protocols/, portable/ and soc/ build for the chip,
-        # except the host-only (std) network model and IEEE 802.11 model and
-        # conformance suite, covered by the host job;
+        # except the tests' models and radios of protocols/ (its `testing` folders), which are the
+        # host's alone and covered by the host job;
         # the platform packages (the board, the chip's bootstrap and the
         # staged runtime and bootstrap) are checked with the images.
         # soc/espressif/family/interrupt-table is included by the soc/ selection.
         run: |
           packages=$(cargo metadata --format-version 1 --no-deps --locked \
             | jq -r '.packages[] | select(.manifest_path | test("/(protocols|portable|soc)/"))
-              | select(.name != "oer-protocols-network-testing-model"
-                and .name != "oer-protocols-ieee80211-testing-model"
-                and .name != "oer-protocols-ieee80211-testing-conformance")
+              | select(.manifest_path | test("/protocols/.*/testing/") | not)
               | select(.manifest_path | test("/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/") | not) | "-p " + .name')
           cargo check --locked --target riscv32imafc-unknown-none-elf $packages
       - name: Clippy for the chip target
