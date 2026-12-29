@@ -14,7 +14,7 @@ use oer_ip_espressif_wifi_mac_model::{
     interrupts::MacInterruptBank,
 };
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Direction, JournalLog, RunSteps};
+use oer_portable_machine_model::{JournalLog, RunSteps};
 use oer_portable_time_contracts_settle::{Ask, SettleCounter, SettleLimit};
 use oer_portable_values_counter::{Reading, Ticks};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
@@ -24,6 +24,7 @@ use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
+use super::left_out::{Gone, left_out};
 use super::{Activity, Devices, Made, Pair, Start, Step};
 
 /// How the MAC answers the request to stop.
@@ -158,6 +159,13 @@ fn run_ours<'c>(
     })
 }
 
+/// The word whose activity the vendor's stop asks: `CONTROL`.
+const CONTROL: oer_portable_values_address_space::Offset =
+    oer_portable_values_address_space::Offset::new(0xcac);
+
+/// The vendor's two reads of the activity that ours leaves out.
+pub(super) const COUNTED: [Gone; 2] = [Gone::Read((regions::wifi_mac::REGION, CONTROL)); 2];
+
 /// How ours differs from the vendor's `hal_mac_deinit`, computed from the
 /// vendor's steps:
 ///
@@ -175,14 +183,7 @@ fn run_ours<'c>(
 ///    only a MAC that it found busy, so the poll's first read is a second access of the word. The
 ///    vendor's loop reads it in one place.
 fn expected(vendor: &[Step]) -> Vec<Step> {
-    let counted = vendor
-        .iter()
-        .take(2)
-        .take_while(
-            |step| matches!(step, Step::Access(access) if access.direction == Direction::Read),
-        )
-        .count();
-    let steps = vendor.get(counted..).unwrap_or_default();
+    let steps = left_out(vendor, &COUNTED);
     let mut ours = Vec::with_capacity(steps.len().saturating_add(1));
     for (at, step) in steps.iter().enumerate() {
         // The wait follows the read that began it.

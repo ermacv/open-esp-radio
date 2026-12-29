@@ -17,6 +17,7 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 
+use super::left_out::{Gone, left_out};
 use super::{Devices, Pair, Start, Step};
 
 /// Which call of the vendor's a case makes: ours is the level the call
@@ -127,6 +128,15 @@ fn of_fe(step: &Step, offset: Offset, direction: Direction) -> bool {
         if access.region == oer_soc_espressif_esp32s31_testing_models::regions::fe::REGION && access.offset == offset && access.direction == direction)
 }
 
+/// The vendor's two reads at the entry, which ours leaves out.
+pub(super) const KEPT: [Gone; 2] = {
+    let fe = oer_soc_espressif_esp32s31_testing_models::regions::fe::REGION;
+    [
+        Gone::Read((fe, Offset::new(0x814))),
+        Gone::Read((fe, Offset::new(0x808))),
+    ]
+};
+
 /// How ours differs from the vendor's `phy_txdc_cal_pwdet_init`, computed
 /// from the vendor's steps (its frame: what its callees do is answered):
 /// the vendor's, but
@@ -152,14 +162,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
         POWER_DETECTOR_REGISTRATION_CALIBRATION as CALIBRATION,
         POWER_DETECTOR_REGISTRATION_TABLE as TABLE,
     };
-    let entry = vendor
-        .iter()
-        .take(2)
-        .filter(|step| {
-            of_fe(step, Offset::new(0x814), Direction::Read)
-                || of_fe(step, Offset::new(0x808), Direction::Read)
-        })
-        .count();
+    let vendor = left_out(vendor, &KEPT);
     let last = |offset| {
         vendor
             .iter()
@@ -169,7 +172,6 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     vendor
         .iter()
         .enumerate()
-        .skip(entry)
         .map(|(at, step)| match step {
             Step::Access(access) if Some(at) == table_at => Step::Access(RawAccess {
                 value: (access.value & !0xff) | u32::from(TABLE),

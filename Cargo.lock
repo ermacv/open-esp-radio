@@ -5331,6 +5331,7 @@ dependencies = [
  "oer-ip-espressif-modem-pwr-block",
  "oer-ip-espressif-systimer-access-order",
  "oer-ip-espressif-systimer-block",
+ "oer-ip-espressif-tsens-block",
  "oer-ip-espressif-tsens-driver",
  "oer-ip-espressif-tsens-model",
  "oer-ip-espressif-wifi-mac-block",
