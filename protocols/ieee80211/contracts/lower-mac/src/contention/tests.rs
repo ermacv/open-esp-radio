@@ -258,5 +258,7 @@ fn a_draw_counts_from_its_start_behind_a_failure_alone() {
     assert_eq!(counts(failed), CountsFrom::Start);
     let held = set.within(WmmAccessCategory::Voice, failed);
     assert_eq!(counts(held), CountsFrom::Start);
-    assert_eq!(counts(set.least(best_effort)), CountsFrom::Idle);
+    let given_up = set.given_up(best_effort);
+    assert_eq!(given_up.get(), least.get());
+    assert_eq!(counts(given_up), CountsFrom::Start);
 }
