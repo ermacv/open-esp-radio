@@ -591,6 +591,8 @@ pub struct Slots {
     pub width: u32,
     /// The octets of each frame's payload, or [`PAYLOAD`] at nought.
     pub octets: u32,
+    /// The attempts of a frame that goes alone, or its own at nought.
+    pub attempts: u8,
 }
 
 /// What was counted since the last.
@@ -602,6 +604,8 @@ pub enum SlotsSeen {
         spans: [[u32; 32]; 2],
         /// The second.
         gaps: [[u32; 32]; 2],
+        /// The frames that left by their attempts: acknowledged, then not.
+        tries: [u32; 16],
         /// The least span, in cycles.
         least: u32,
         /// The longest.

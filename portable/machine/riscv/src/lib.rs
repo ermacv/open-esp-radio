@@ -324,7 +324,10 @@ pub mod measure {
         /// The octets of a frame's payload, or its own at nought.
         pub octets: AtomicU32,
         started: AtomicU32,
-        ended: AtomicU32,
+        /// The attempts of a frame, or its own at nought.
+        pub attempts: AtomicU32,
+        /// The frames that left, by their attempts: those acknowledged, then the others.
+        pub tries: [AtomicU32; 16],
         /// From a start to its end.
         pub spans: [AtomicU32; BINS],
         /// From an end to the next start.
@@ -342,7 +345,8 @@ pub mod measure {
         width: AtomicU32::new(2_880),
         octets: AtomicU32::new(0),
         started: AtomicU32::new(0),
-        ended: AtomicU32::new(0),
+        attempts: AtomicU32::new(0),
+        tries: [const { AtomicU32::new(0) }; 16],
         spans: [const { AtomicU32::new(0) }; BINS],
         gaps: [const { AtomicU32::new(0) }; BINS],
         least: AtomicU32::new(u32::MAX),
@@ -354,36 +358,43 @@ pub mod measure {
         crate::cycle64().low().count()
     }
 
-    #[inline(always)]
-    fn into(bins: &[AtomicU32; BINS], cycles: u32) {
-        let bin = cycles.checked_div(WORDS.width.load(Relaxed)).unwrap_or(0) as usize;
-        if let Some(bin) = bins.get(if bin < BINS { bin } else { BINS - 1 }) {
-            bin.fetch_add(1, Relaxed);
-        }
-    }
+    /// Whether the last end that was read had no answer, and when it was read; and whether the chain that is out
+    /// went behind such a one.
+    #[expect(unsafe_code, reason = "a measure")]
+    #[unsafe(link_section = ".critical.data.measure")]
+    static LAST: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
 
-    /// A chain was given to the hardware.
-    #[inline(always)]
+    /// A chain was given to the hardware. Behind an end without an answer the least and the longest time since
+    /// that was read are kept.
     pub fn starts() {
         let now = now();
-        let ended = WORDS.ended.swap(0, Relaxed);
-        if ended != 0 {
-            into(&WORDS.gaps, now.wrapping_sub(ended));
+        let repeat = LAST[0].swap(0, Relaxed);
+        LAST[2].store(repeat, Relaxed);
+        if repeat != 0 {
+            let gap = now.wrapping_sub(LAST[1].load(Relaxed));
+            WORDS.least.fetch_min(gap, Relaxed);
+            WORDS.most.fetch_max(gap, Relaxed);
         }
         WORDS.started.store(now | 1, Relaxed);
     }
 
-    /// The handler saw a chain's end.
-    #[inline(always)]
-    pub fn ends() {
+    /// The port read a chain's end: first tries that nobody answered, those that were, repeats that nobody
+    /// answered and those that were, a row each, by 4.5 us and repeats by 9.
+    pub fn reads(unanswered: bool) {
         let now = now();
         let started = WORDS.started.swap(0, Relaxed);
         if started != 0 {
             let span = now.wrapping_sub(started);
-            into(&WORDS.spans, span);
-            WORDS.least.fetch_min(span, Relaxed);
-            WORDS.most.fetch_max(span, Relaxed);
+            let repeat = LAST[2].load(Relaxed) != 0;
+            let width = if repeat { 2_880 } else { 1_440 };
+            let row = 2 * usize::from(repeat) + usize::from(!unanswered);
+            ROWS[row][((span / width) as usize).min(BINS - 1)].fetch_add(1, Relaxed);
         }
-        WORDS.ended.store(now | 1, Relaxed);
+        LAST[0].store(u32::from(unanswered), Relaxed);
+        LAST[1].store(now, Relaxed);
     }
+
+    #[expect(unsafe_code, reason = "a measure")]
+    #[unsafe(link_section = ".critical.data.measure")]
+    pub static ROWS: [[AtomicU32; BINS]; 4] = [const { [const { AtomicU32::new(0) }; BINS] }; 4];
 }

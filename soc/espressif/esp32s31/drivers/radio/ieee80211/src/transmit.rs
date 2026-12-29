@@ -1313,6 +1313,8 @@ where
         };
         let program = ready.vector.program(protection, settings, powers);
         mac.start_chain_tx(queue, view.parts.installation, ready.head, program);
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::measure::starts();
         const {
             let longest = TxPsdu::<BYTES>::of(Length::constant::<BYTES>(), TxMic::Ccmp128);
             if !bound::fits(octets(longest)) {
@@ -1523,6 +1525,11 @@ where
                     view.held_until_reset(chain, aborted(ppdu), TxAnomaly::Completion(tx));
                     return None;
                 };
+                #[cfg(target_arch = "riscv32")]
+                oer_portable_machine_riscv::measure::reads(matches!(
+                    read(tx.status()),
+                    Read::End(EndIs::AckTimeout | EndIs::CtsTimeout)
+                ));
                 view.settled(busy);
                 // What the completion and its BlockAck say lies in `sent` by now: the next start writes
                 // over the queue's words of them.

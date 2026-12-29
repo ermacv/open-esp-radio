@@ -106,17 +106,20 @@ pub(crate) fn slots(
         let mut bins = bins.iter().map(|bin| bin.swap(0, Relaxed));
         [(); 2].map(|()| [(); 32].map(|()| bins.next().unwrap_or(0)))
     };
+    let rows = &oer_portable_machine_riscv::measure::ROWS;
+    let pair = if asked.octets == 0 { 0 } else { 2 };
     let seen = oer_hil_services_wifi_port::SlotsSeen::Seen {
-        spans: taken(&words.spans),
-        gaps: taken(&words.gaps),
+        spans: taken(&rows[pair]),
+        gaps: taken(&rows[pair + 1]),
+        tries: words.tries.each_ref().map(|count| count.swap(0, Relaxed)),
         least: words.least.swap(u32::MAX, Relaxed),
         most: words.most.swap(0, Relaxed),
     };
+    words.attempts.store(asked.attempts.into(), Relaxed);
     words
         .field
         .store(asked.field.map_or(u32::MAX, u32::from), Relaxed);
     words.width.store(asked.width, Relaxed);
-    words.octets.store(asked.octets, Relaxed);
     seen
 }
 
@@ -146,9 +149,6 @@ impl MacEvents for Counted<'_> {
             MacInterruptSeen::TxTimeout,
             MacInterruptSeen::TxQueueCollision,
         ];
-        if seen.contains(MacInterruptSeen::TxComplete) {
-            oer_portable_machine_riscv::measure::ends();
-        }
         if ends.into_iter().any(|end| seen.contains(end)) {
             // ORDERING: as at `ends`.
             ENDS.fetch_add(1, Ordering::Relaxed);

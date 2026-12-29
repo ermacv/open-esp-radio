@@ -397,7 +397,15 @@ impl RateControl for Steadily {
                 service::Rate::HtMcs0 => PhyRate::Ht(SLOW_HT),
                 service::Rate::Dsss1M => PhyRate::Legacy(LegacyRate::Dsss1M),
             },
-            transmissions: self.0.attempts.get(),
+            transmissions: {
+                let asked = oer_portable_machine_riscv::measure::WORDS
+                    .attempts
+                    .load(core::sync::atomic::Ordering::Relaxed);
+                u8::try_from(asked & 0x7f)
+                    .ok()
+                    .and_then(core::num::NonZeroU8::new)
+                    .unwrap_or(self.0.attempts.get())
+            },
         })
     }
 
@@ -413,7 +421,23 @@ impl RateControl for Steadily {
         SoundingReport::Ofdm6M
     }
 
-    fn alone_ended(&mut self, _: Instant, _: NonZeroU16, _: MpduOutcome, _: Option<Snr>) {}
+    fn alone_ended(
+        &mut self,
+        _: Instant,
+        attempts: NonZeroU16,
+        outcome: MpduOutcome,
+        _: Option<Snr>,
+    ) {
+        let at = usize::from(attempts.get().min(7));
+        let at = if matches!(outcome, MpduOutcome::Acknowledged) {
+            at
+        } else {
+            at.saturating_add(8)
+        };
+        if let Some(count) = oer_portable_machine_riscv::measure::WORDS.tries.get(at) {
+            count.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        }
+    }
 
     fn aggregate_ended(&mut self, _: Instant, _: BlockAckTally, _: Option<Snr>) {}
 
