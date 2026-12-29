@@ -1570,13 +1570,21 @@ impl<
     }
 
     /// The port's link at `now`. A link that comes up anew, at another
-    /// epoch, starts the DHCP client's next exchange; one that goes down
-    /// stops its messages until it is up.
+    /// epoch, may be another network's: it starts the DHCP client's next
+    /// exchange, and nobody is known to be where they were, the router
+    /// neither, though its address may be the same there. What waits for a
+    /// neighbor asks for it once more, and ends as ever if nobody answers.
+    /// One that goes down stops the client's messages until it is up.
     pub fn link(&mut self, now: Instant, link: LinkSnapshot) {
         if link == self.link {
             return;
         }
         self.link = link;
+        if link.state == LinkState::Up {
+            self.neighbors.on_another_link(now);
+            self.replies.clear();
+            self.neighbors_moved();
+        }
         if let Some(client) = self.address.client_mut() {
             match link.state {
                 LinkState::Up => client.link_up(now, link.epoch, &mut self.serial),

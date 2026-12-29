@@ -16,7 +16,7 @@ use oer_protocols_network_wire::transport::Ports;
 
 use super::super::dhcp::{answered, asked};
 use super::super::{
-    LOCAL, OUR_IP, PEER, PEER_IP, Port, PortFault, arp_frame, at, best_effort, interface,
+    LOCAL, MOVED, OUR_IP, PEER, PEER_IP, Port, PortFault, arp_frame, at, best_effort, interface,
     unproduced,
 };
 use super::bench::{
@@ -402,5 +402,27 @@ fn a_connection_behind_every_socket_has_its_turn() {
             sent(&mut net).into_iter().map(|sent| sent.text).collect();
         texts.sort();
         assert_eq!(texts, [b"one", b"two"]);
+    });
+}
+
+/// A connection outlives a link whose address stays: its next text asks for the way again and goes.
+#[test]
+fn a_connection_asks_for_its_way_again_on_another_link() {
+    bench(|b| {
+        b.net.port_mut().up = Some(1);
+        b.net.observe_link(at(b.now));
+        let id = b.open();
+        b.net.port_mut().up = Some(2);
+        b.net.observe_link(at(b.now));
+        b.neighbor = Neighbor::Silent;
+        b.gives(&id, &text(0, 10));
+        b.none();
+        let answer = arp_frame(Operation::Reply, (MOVED, PEER_IP), OUR_IP);
+        b.net.input(at(b.now), &answer, &mut b.events);
+        b.net.tick(at(b.now), &mut b.events);
+        let demand = b.net.poll_demand(at(b.now)).expect("the text goes");
+        assert_eq!(demand.ready().peer, Eui48::new(MOVED));
+        assert_eq!(demand.ready().class, Class::Data);
+        assert!(b.ended(&id).is_none());
     });
 }

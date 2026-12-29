@@ -160,6 +160,25 @@ impl<const N: usize> Neighbors<N> {
         self.moved();
     }
 
+    /// The link is another one at `now`, and may be another network's: nobody is known to be where they were. What
+    /// was known is past its life, so work that needs it asks for it again, and what was asked for is asked for
+    /// from the first request on.
+    pub(crate) fn on_another_link(&mut self, now: Instant) {
+        for entry in &mut self.entries {
+            match entry {
+                Entry::Known { expires, .. } => *expires = now,
+                Entry::Asking {
+                    requests,
+                    next,
+                    owed,
+                    ..
+                } => (*requests, *next, *owed) = (0, now, true),
+                Entry::Free => {}
+            }
+        }
+        self.moved();
+    }
+
     fn moved(&mut self) {
         // Saturating, never wrapping: a count that came back would make an
         // old finding hold again for an address now elsewhere.
