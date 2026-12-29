@@ -3989,10 +3989,10 @@ fn quiet<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
 where
     P: EngineTx<'id, PEERS, BYTES, FRAMES>,
 {
-    let held = port.held().data;
+    let held = port.held();
     WmmUserPriority::ALL
         .into_iter()
         .map(|tid| QueueId::new(peer, tid))
-        .filter(|queue| held.has(*queue))
+        .filter(|queue| held.data.has(*queue))
         .all(|queue| port.queue(queue.list()).out.get() == 0)
 }

@@ -1616,7 +1616,8 @@ where
         if let Some(ahead) = ahead {
             asking.remove(ahead);
         }
-        for queue in port.held().data.both(&goers.now).each() {
+        let held = port.held();
+        for queue in held.data.each_both(&goers.now) {
             if here(port, queue) != 0 {
                 asking.insert(queue);
             }
@@ -1682,8 +1683,8 @@ where
         let waiting = self
             .parts
             .grantees(&self.waiting(|queue| queue.peer() == peer));
-        let held = port.held().data;
-        let here = |queue| held.has(queue) && here(port, queue) != 0;
+        let held = port.held();
+        let here = |queue| held.data.has(queue) && here(port, queue) != 0;
         WmmUserPriority::ALL
             .into_iter()
             .map(|tid| QueueId::new(peer, tid))
@@ -2294,7 +2295,8 @@ where
     ) {
         for category in WmmAccessCategory::ALL {
             let contender = TxContender::Category(category);
-            let held = turn.port.held().data;
+            let port = &*turn.port;
+            let held = || port.held().data.each_of(category);
             // It is whole when frames of it wait, no buffer is out for more, and none is to be lent.
             let gathered = |queue: QueueId<PEERS>| {
                 let now = turn.port.queue(queue.list());
@@ -2302,7 +2304,7 @@ where
             };
             if turn.port.air(contender) == HardwareIs::Free
                 || turn.port.ready(contender).is_some()
-                || !held.each_of(category).any(gathered)
+                || !held().any(gathered)
             {
                 continue;
             }
@@ -2315,9 +2317,7 @@ where
             for queue in asking.each_of(category) {
                 among.insert(queue);
             }
-            let mut out = held
-                .each_of(category)
-                .filter(|queue| turn.port.queue(queue.list()).out.get() != 0);
+            let mut out = held().filter(|queue| turn.port.queue(queue.list()).out.get() != 0);
             let next = match out.next() {
                 Some(out) if among.each().nth(1).is_some() => {
                     self.queues.level(&asking);
@@ -4160,11 +4160,11 @@ fn more_than<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize
 where
     P: EngineTx<'id, PEERS, BYTES, FRAMES>,
 {
-    let held = port.held().data;
+    let held = port.held();
     let laid = WmmUserPriority::ALL
         .into_iter()
         .map(|tid| QueueId::new(peer, tid))
-        .filter(|queue| held.has(*queue))
+        .filter(|queue| held.data.has(*queue))
         .map(|queue| here(port, queue))
         .fold(0, usize::saturating_add);
     if queues.waits().of(peer) || laid > without {

@@ -47,6 +47,7 @@ extern crate std;
 #[cfg(test)]
 mod tests;
 
+use core::ops::Deref;
 use oer_portable_memory_dma::arena::{Home, Keeps, Loan};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -863,8 +864,8 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const H: usize, const QUE
     Book<Q, R, M, L, N, H, QUEUES>
 {
     /// [`TxPort::held`].
-    pub fn held(&self) -> Q::Set {
-        self.held.clone()
+    pub const fn held(&self) -> &Q::Set {
+        &self.held
     }
 
     /// [`TxPort::queue`], `air` what [`Device::air_is`] answers.
@@ -1222,7 +1223,7 @@ where
         Some(settlement)
     }
 
-    fn held(&self) -> Q::Set {
+    fn held(&self) -> impl Deref<Target = Q::Set> {
         self.book.held()
     }
 
