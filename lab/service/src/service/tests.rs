@@ -389,7 +389,7 @@ fn a_client_of_protocol_5_is_refused_at_its_hello_before_any_operation() {
         panic!("not refused");
     };
     assert!(
-        reason.contains("protocol 5") && reason.contains("service 18"),
+        reason.contains("protocol 5") && reason.contains("service 19"),
         "{reason}"
     );
     // The connection ends: its end, or a reset for the request the

@@ -381,12 +381,14 @@ impl<M: Machine> Radio<M> {
         )
     }
 
+    /// It is the one server there: a station that asks for its address of another network is refused it, and asks anew
+    /// (RFC 2131, 4.3.2).
     fn addresses_script(&self) -> String {
         let [a, b, c, _] = SERVED_ADDRESS.octets();
         format!(
             "set -e\nip address add {SERVED_ADDRESS}/24 dev {interface}\n\
              exec dnsmasq --keep-in-foreground --conf-file=/dev/null --port=0 --interface={interface} --bind-interfaces \
-             --dhcp-range={a}.{b}.{c}.100,{a}.{b}.{c}.199,1h --dhcp-leasefile={state}/served/leases \
+             --dhcp-authoritative --dhcp-range={a}.{b}.{c}.100,{a}.{b}.{c}.199,1h --dhcp-leasefile={state}/served/leases \
              --pid-file= --log-facility=/dev/null\n",
             state = self.state,
             interface = self.interface,
