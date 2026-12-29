@@ -23,6 +23,29 @@ pub enum Branch {
     Keep,
 }
 
+/// What the common branch does about a channel that is busy where it calibrates: at 2 484 MHz, whatever
+/// channel the radio is on. The application's value, given before the pass.
+///
+/// A source that goes on makes the gain's calibration three to four times as long, up to 26 ms, in which the
+/// radio neither sends nor receives (SOURCE: HW_S31_BUSY_BEFORE_THE_GAIN_20261229). When a branch that kept its
+/// codes is asked for again is the policy's: its shift stays, so the next pass finds it due.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Busy {
+    /// Calibrate whatever is heard: the vendor's, which does not listen, and so nor does this.
+    GoOn,
+    /// Listen for one estimate before the search, 58 us, and keep the codes where a source is heard.
+    Keep,
+}
+
+/// What the calibration's common branch does.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Common {
+    /// It runs, and does so about a busy channel.
+    Run(Busy),
+    /// It does not run; what it keeps stays as it is.
+    Keep,
+}
+
 /// The policy's answer: what each branch of the pass does. The Wi-Fi
 /// PHY-I2C band is not among them: it is a table of the temperature,
 /// written when the band changes, on every pass.
@@ -35,7 +58,7 @@ pub struct TrackingDecision {
     /// differs).
     pub tx_power: Branch,
     /// The calibration's common branch (`phy_cal_param_track`'s first).
-    pub common: Branch,
+    pub common: Common,
     /// The calibration's transmit branch (its second).
     pub transmit: Branch,
 }
@@ -44,7 +67,7 @@ pub struct TrackingDecision {
 /// temperature they were decided at, which each commits as its reference.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CalibrationBranches {
-    pub common: Branch,
+    pub common: Common,
     pub transmit: Branch,
     pub decided_at: Temperature,
 }
@@ -94,8 +117,7 @@ impl Measured {
     }
 }
 
-/// A decision with the measurement it was made on, for one pass: six
-/// bytes.
+/// A decision with the measurement it was made on, for one pass.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Decided {
     temperature: Temperature,

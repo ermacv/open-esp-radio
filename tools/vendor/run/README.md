@@ -243,6 +243,7 @@ another.
 | `crystal-duty` | the library's `phy_xtal_duty_cal_init`, over the duty of a power cycle and over one that a calibration chose | `crystal_duty` | the duty that stands there is not read; every search begins at 63, a power cycle's |
 | `dco-xtal-duty` | `phy_xtal_duty_cal`, every call it makes answered | `ControlCleared` within | the RX DCO's control field is not read before it is cleared; it is left at zero in place of the read value |
 | `dco-rx-gain-table` | `phy_set_rx_gain_table`, the same | the same, the AGC's two limits behind it | the same |
+| `rx-gain-heard` | the library's `phy_set_rx_gain_table`, whole, over a quiet channel and a busy one | `rx_gain_unless_busy`, told to keep the codes | ours listens before the first search; a busy channel ends it there; the RX DCO's control as in `dco-rx-gain-table` |
 | `dco-one-step` | `phy_pbus_rx_dco_cal_1step_new`, the same | `ControlCleared` within | the same |
 | `dco-whole` | the ROM's `phy_pbus_rx_dco_cal`, the same | `ControlCleared` within | the same |
 | `bt-tx-pwctrl` | `phy_bt_tx_pwctrl_init`, the TX power's search and its index answered | `BluetoothTxPowerLevel` within, its paths and DC codes between | the control's two bytes not read at the entry; the exit writes the registration's byte in place of the read ones |

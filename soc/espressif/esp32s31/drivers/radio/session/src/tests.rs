@@ -63,7 +63,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
-use super::{After, Policy, Radio, Release, Run, Thresholds, Turned, With, phy_channel, session};
+use super::{After, Policy, Radio, Release, Run, Turned, With, phy_channel, session};
 
 /// The analog registers as written, but the SDM's sample, which reads stable.
 struct SdmStable(AnalogAsWritten);
@@ -670,7 +670,7 @@ fn track(rig: &Rig, phy: &mut Up<'_, '_>, sensor: &Sensor<'_>) -> Op {
         return Op::Failed;
     };
     let inputs = open.state().tracking_inputs(&measured, rig.time.now());
-    let decided = measured.decide(Thresholds::VENDOR.decide(&inputs));
+    let decided = measured.decide(POLICY.decide(&inputs));
     sensor
         .settled(rig, |settled| open.track(settled, NoopPhyObserver, decided))
         .into()
@@ -1282,7 +1282,9 @@ fn a_release_takes_down_what_is_up() {
 /// Each branch runs from its own threshold on, and not below it.
 #[test]
 fn a_branch_runs_from_its_threshold_on() {
-    use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::{Branch, TrackingInputs};
+    use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::{
+        Branch, Busy, Common, TrackingInputs,
+    };
     use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift;
     let inputs = |rfpll, tx_power, common, transmit| {
         let rig = Rig::new();
@@ -1310,17 +1312,31 @@ fn a_branch_runs_from_its_threshold_on() {
             ..made.expect("measured")
         }
     };
-    let below = Thresholds::VENDOR.decide(&inputs(14, 9, 29, 29));
+    let below = POLICY.decide(&inputs(14, 9, 29, 29));
     assert_eq!(
         (below.rfpll, below.tx_power, below.common, below.transmit),
-        (Branch::Keep, Branch::Keep, Branch::Keep, Branch::Keep)
+        (Branch::Keep, Branch::Keep, Common::Keep, Branch::Keep)
     );
-    let at = Thresholds::VENDOR.decide(&inputs(15, 10, 30, 30));
+    let at = POLICY.decide(&inputs(15, 10, 30, 30));
     assert_eq!(
         (at.rfpll, at.tx_power, at.common, at.transmit),
-        (Branch::Run, Branch::Run, Branch::Run, Branch::Run)
+        (
+            Branch::Run,
+            Branch::Run,
+            Common::Run(Busy::GoOn),
+            Branch::Run
+        )
     );
-    let transmit_alone = Thresholds::VENDOR.decide(&inputs(0, 0, 0, 30));
-    assert_eq!(transmit_alone.common, Branch::Keep);
+    let transmit_alone = POLICY.decide(&inputs(0, 0, 0, 30));
+    assert_eq!(transmit_alone.common, Common::Keep);
     assert_eq!(transmit_alone.transmit, Branch::Run);
+    let keeping = Policy {
+        busy: Busy::Keep,
+        ..POLICY
+    };
+    assert_eq!(
+        keeping.decide(&inputs(0, 0, 30, 0)).common,
+        Common::Run(Busy::Keep)
+    );
+    assert_eq!(keeping.decide(&inputs(0, 0, 29, 0)).common, Common::Keep);
 }

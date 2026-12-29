@@ -4,7 +4,7 @@
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::owner::TRACKING_PERIOD;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::{
-    Branch, TrackingDecision, TrackingInputs,
+    Branch, Busy, Common, TrackingDecision, TrackingInputs,
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift;
 
@@ -15,6 +15,9 @@ pub struct Policy {
     pub tracking_period: Duration,
     /// The shifts at which a pass's branches run.
     pub thresholds: Thresholds,
+    /// What a pass does about a channel that is busy where the receiver's gain is calibrated. A pass that kept the
+    /// codes is made again a [`Self::tracking_period`] later.
+    pub busy: Busy,
     /// How long RF stays open with nobody needing it.
     pub rf_idle: Duration,
 }
@@ -26,7 +29,33 @@ impl Policy {
         Self {
             tracking_period: TRACKING_PERIOD,
             thresholds: Thresholds::VENDOR,
+            busy: Busy::GoOn,
             rf_idle,
+        }
+    }
+
+    /// The decision on `inputs`.
+    pub fn decide(&self, inputs: &TrackingInputs) -> TrackingDecision {
+        let at = |shift: TemperatureShift, threshold: TemperatureShift| {
+            if shift >= threshold {
+                Branch::Run
+            } else {
+                Branch::Keep
+            }
+        };
+        let Thresholds {
+            rfpll,
+            tx_power,
+            calibration,
+        } = self.thresholds;
+        TrackingDecision {
+            rfpll: at(inputs.rfpll, rfpll),
+            tx_power: at(inputs.tx_power, tx_power),
+            common: match at(inputs.common, calibration) {
+                Branch::Run => Common::Run(self.busy),
+                Branch::Keep => Common::Keep,
+            },
+            transmit: at(inputs.transmit, calibration),
         }
     }
 }
@@ -55,21 +84,4 @@ impl Thresholds {
         // SOURCE: libphy `phy_cal_param_track`'s default, 30 degrees.
         calibration: TemperatureShift::from_degrees(30),
     };
-
-    /// The decision on `inputs`.
-    pub fn decide(&self, inputs: &TrackingInputs) -> TrackingDecision {
-        let at = |shift: TemperatureShift, threshold: TemperatureShift| {
-            if shift >= threshold {
-                Branch::Run
-            } else {
-                Branch::Keep
-            }
-        };
-        TrackingDecision {
-            rfpll: at(inputs.rfpll, self.rfpll),
-            tx_power: at(inputs.tx_power, self.tx_power),
-            common: at(inputs.common, self.calibration),
-            transmit: at(inputs.transmit, self.calibration),
-        }
-    }
 }

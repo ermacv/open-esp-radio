@@ -398,17 +398,21 @@ where
     G: PhyGrantProtectPort,
     O: PhyObserver,
 {
-    use crate::tracking::decision::{Branch, CalibrationBranches};
+    use crate::tracking::decision::{Branch, CalibrationBranches, Common};
+    use crate::tracking::parameters::CommonProgress;
     let CalibrationBranches {
         common,
         transmit,
         decided_at,
     } = branches;
     let mut progress = CalibrationProgress::default();
-    if let Branch::Run = common {
-        self::common::<_, _, _, _>(counter, registers, grant, observer, state, channel)?;
-        state.commit_common_reference(decided_at);
-        progress.common = crate::tracking::parameters::Commit::Committed;
+    if let Common::Run(busy) = common {
+        progress.common =
+            self::common::<_, _, _, _>(counter, registers, grant, observer, state, channel, busy)?;
+        // A branch that kept its codes stays due.
+        if let CommonProgress::Committed { .. } = progress.common {
+            state.commit_common_reference(decided_at);
+        }
     }
     if let Branch::Run = transmit {
         self::transmit::<_, _, _, _>(counter, registers, grant, observer, state, channel)?;
@@ -419,7 +423,11 @@ where
 }
 
 /// The common branch: the PBUS clear and the D-code under the force, the
-/// RX gain and the channel's restore under the baseband off.
+/// RX gain and the channel's restore under the baseband off. Where `busy` has it keep the RX gain, the rest is as
+/// ever: the D-codes are new, and the channel is restored, for the gain's calibration left it to listen.
+///
+/// DEPARTURE from the vendor's `phy_cal_param_track`, by the owner's word of 2026-12-29, where the policy says
+/// [`Busy::Keep`](crate::tracking::decision::Busy::Keep): its calibration does not listen.
 fn common<K, R, G, O>(
     counter: &K,
     registers: &mut R,
@@ -427,7 +435,8 @@ fn common<K, R, G, O>(
     observer: &mut O,
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
-) -> Result<(), crate::fault::PhyFault>
+    busy: crate::tracking::decision::Busy,
+) -> Result<crate::tracking::parameters::CommonProgress, crate::fault::PhyFault>
 where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + SharedPhyContext,
@@ -457,7 +466,7 @@ where
                             registers: &mut *forced.registers,
                         },
                         |off: &mut BasebandOff<'_, R>| {
-                            rx_gain::<_, _>(counter, off.registers, state)?;
+                            let done = rx_gain::<_, _>(counter, off.registers, state, busy)?;
                             let request = channel;
                             // The common branch holds the outermost pair; the
                             // restore's pairs are nested in it.
@@ -468,7 +477,8 @@ where
                                 state,
                                 ForceTxRxDepth::Outermost.nested(),
                                 request,
-                            )
+                            )?;
+                            Ok(done)
                         },
                     )
                 },
@@ -573,21 +583,24 @@ where
     )
 }
 
-/// The RX gain, whole, over the state's tables: written in their place, as
+/// The RX gain, whole or kept as `busy` says, over the state's tables: written in their place, as
 /// the registration's. Its common reference is the branch's, written at the
 /// branch's end.
 fn rx_gain<K, R>(
     counter: &K,
     registers: &mut R,
     state: &mut PhyState,
-) -> Result<(), crate::fault::PhyFault>
+    busy: crate::tracking::decision::Busy,
+) -> Result<crate::tracking::parameters::CommonProgress, crate::fault::PhyFault>
 where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
     let parameters = state.rx_gain_init_parameters();
     let (tables, record) = state.rx_gain_tables_and_record();
-    crate::rx::gain::rx_gain::<K, R>(counter, registers, parameters, tables, record)
+    crate::rx::gain::rx_gain_unless_busy::<K, R>(
+        counter, registers, parameters, tables, record, busy,
+    )
 }
 
 /// Under the baseband off at bandwidth 0: the TX DC through the power

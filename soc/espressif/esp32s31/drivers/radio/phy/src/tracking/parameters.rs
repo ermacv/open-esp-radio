@@ -8,6 +8,8 @@
 //! incomplete hardware execution ends the pass with its error, and the
 //! PHY's core, dropped with it, takes the PHY down.
 
+use crate::calibration::estimator::WholeDb;
+
 /// Whether a calibration branch ran and committed its references.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Commit {
@@ -23,10 +25,21 @@ pub enum Updated {
     Unchanged,
 }
 
+/// What the calibration's common branch heard and did.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CommonProgress {
+    #[default]
+    NotRun,
+    /// It calibrated and committed its reference. The power it heard before, where it was told to listen.
+    Committed { heard: Option<WholeDb> },
+    /// The channel was busy: the codes and the reference are the last calibration's.
+    Kept { heard: WholeDb },
+}
+
 /// Committed calibration branches, not merely invocation of their wrapper.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct CalibrationProgress {
-    pub common: Commit,
+    pub common: CommonProgress,
     /// The transmit references were committed.
     pub transmit: Commit,
 }

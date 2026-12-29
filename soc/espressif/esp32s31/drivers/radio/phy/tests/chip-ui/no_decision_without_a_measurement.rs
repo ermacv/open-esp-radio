@@ -1,10 +1,12 @@
 #![no_std]
-use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::{Branch, TrackingDecision};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::{
+    Branch, Busy, Common, TrackingDecision,
+};
 
 const ALL: TrackingDecision = TrackingDecision {
     rfpll: Branch::Run,
     tx_power: Branch::Run,
-    common: Branch::Run,
+    common: Common::Run(Busy::GoOn),
     transmit: Branch::Run,
 };
 

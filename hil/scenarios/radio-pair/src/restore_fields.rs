@@ -105,10 +105,11 @@ fn boot(cx: &mut Cx<'_>, name: &str) -> Result<Result<(), String>, Failure> {
 /// A tracking pass at threshold zero after the bring-up's channel, the vendor's
 /// policy set again after it.
 fn tracked(cx: &mut Cx<'_>) -> Result<bool, Failure> {
-    use service::{PassThreshold, Passes, PassesSet, SetPasses};
+    use service::{BusyChannel, PassThreshold, Passes, PassesSet, SetPasses};
     let passes = Passes::Every {
         millis: 1,
         threshold: PassThreshold::Zero,
+        busy: BusyChannel::GoOn,
     };
     let device = cx.device(RECEIVER)?;
     device.call(SetPasses { passes }, STEP)?;

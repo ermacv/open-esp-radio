@@ -3,7 +3,7 @@ use super::*;
 const ALL: TrackingDecision = TrackingDecision {
     rfpll: Branch::Run,
     tx_power: Branch::Keep,
-    common: Branch::Run,
+    common: Common::Run(Busy::GoOn),
     transmit: Branch::Keep,
 };
 

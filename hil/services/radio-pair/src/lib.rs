@@ -1643,7 +1643,7 @@ pub struct TrackingPass {
     /// The Wi-Fi TX power's gain base.
     pub tx_power: Child,
     /// The calibration's common branch (the RX gain's recalibration).
-    pub calibration_common: Branch,
+    pub calibration_common: CommonBranch,
     /// The calibration's transmit branch (the transmit references).
     pub calibration_transmit: Branch,
 }
@@ -1653,6 +1653,20 @@ pub struct TrackingPass {
 pub enum Child {
     Unchanged,
     Updated,
+}
+
+/// What the calibration's common branch heard, in the estimator's whole decibels, and did.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum CommonBranch {
+    NotRun,
+    /// It calibrated; what it heard before, where it was told to listen.
+    Committed {
+        heard: Option<i16>,
+    },
+    /// The channel was busy: the codes are the last calibration's.
+    Kept {
+        heard: i16,
+    },
 }
 
 /// Whether a calibration branch ran and committed.
@@ -2152,7 +2166,17 @@ pub enum Passes {
     Every {
         millis: u32,
         threshold: PassThreshold,
+        busy: BusyChannel,
     },
+}
+
+/// What a pass does about a channel that is busy where the receiver's gain is calibrated.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum BusyChannel {
+    /// Calibrate, and do not listen: the vendor's.
+    GoOn,
+    /// Listen, and keep the codes.
+    Keep,
 }
 
 /// The answer to [`SetPasses`].
@@ -2170,6 +2194,8 @@ pub struct PassTally {
     pub passes: u32,
     /// Those that recalibrated: the common branch or the transmit one ran.
     pub recalibrated: u32,
+    /// Those that kept the receiver's gain for a busy channel.
+    pub kept: u32,
     /// The longest pass that recalibrated nothing, from its first temperature
     /// read's end to the pass's, in microseconds, what entered above it among it.
     pub longest_light_micros: u32,
