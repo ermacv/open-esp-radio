@@ -282,17 +282,44 @@ impl Offers {
         self.number = self.number.wrapping_add(1);
         self.left = self.left.saturating_sub(1);
         if let Pace::Every { micros } = self.pace {
-            // Behind the last one's time and not behind this turn, which what comes from the air wakes
-            // as well: two boards that hear the same would come to one step by it.
-            self.due = self
-                .due
-                .saturating_add(Duration::from_micros(micros.into()));
+            // A measure: behind this turn, as it was, or behind the last one's time.
+            let loose = oer_portable_machine_riscv::measure::WORDS
+                .attempts
+                .load(core::sync::atomic::Ordering::Relaxed)
+                & 0x80
+                != 0;
+            let from = if loose { now } else { self.due };
+            self.due = from.saturating_add(Duration::from_micros(micros.into()));
         }
         let more = match self.pace {
             Pace::AtOnce => More::of(u8::try_from(self.left).unwrap_or(u8::MAX)),
             Pace::Every { .. } if self.goes(now) => More::of(1),
             Pace::Every { .. } => More::NONE,
         };
+        let octets = oer_portable_machine_riscv::measure::WORDS
+            .octets
+            .load(core::sync::atomic::Ordering::Relaxed);
+        if octets > 0 {
+            // By blocks: the network's writing is not what is measured.
+            let room = slot.octets();
+            let [a, b, ..] = payload;
+            for (at, part) in [&self.to[..], &own, &service::ETHERTYPE, &[a, b]]
+                .into_iter()
+                .scan(0_usize, |at, part| {
+                    let from = *at;
+                    *at = from.saturating_add(part.len());
+                    Some((from, part))
+                })
+            {
+                if let Some(room) = room.get_mut(at..at.saturating_add(part.len())) {
+                    room.copy_from_slice(part);
+                }
+            }
+            return match slot.filled(HEADER.saturating_add(octets as usize)) {
+                Some(frame) => Answer::Written { frame, more },
+                None => Answer::Unused,
+            };
+        }
         write(slot, (self.to, own), &payload, more)
     }
 }
@@ -472,11 +499,15 @@ impl Network {
                     }
                     Work::Offers(_) | Work::Nothing => {}
                 }
+                let mut written = 0_u32;
                 while side
                     .port
                     .lend(|asked, slot| work.write(ways, (own, asked), slot, now))
                     == Lent::One
-                {}
+                {
+                    written = written.wrapping_add(1);
+                }
+                oer_portable_machine_riscv::measure::row(2, written);
                 side.port.flush();
                 if side.port.register(cx).is_pending() {
                     break;

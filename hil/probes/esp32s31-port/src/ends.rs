@@ -127,11 +127,12 @@ impl Ends {
     }
 
     /// A section's turn over `port`.
-    pub(crate) const fn turn<'t, 'e, 'p, 'id>(
+    pub(crate) fn turn<'t, 'e, 'p, 'id>(
         &'t mut self,
         port: &'t mut ProbePort<'e, 'p, 'id>,
         now: Instant,
     ) -> Lent<'t, 'e, 'p, 'id> {
+        oer_portable_machine_riscv::measure::section();
         Turn {
             port,
             network: self.net,
@@ -228,11 +229,16 @@ impl Sends<Buffer, PEERS, MSDU> for Net {
     }
 
     fn grant(&mut self, grant: Grant<Buffer, PEERS, MSDU>) {
+        oer_portable_machine_riscv::measure::grants();
         self.bridge.grant(grant);
     }
 
     fn answer(&mut self) -> Option<Answer<Buffer, PEERS, MSDU>> {
-        self.bridge.answer()
+        let answer = self.bridge.answer();
+        if answer.is_some() {
+            oer_portable_machine_riscv::measure::answered();
+        }
+        answer
     }
 }
 
@@ -344,10 +350,19 @@ impl RateControl for Steadily {
             rate: match self.0.at.get() {
                 service::Rate::Ofdm24M => PhyRate::Legacy(LegacyRate::Ofdm24M),
                 service::Rate::HtMcs7 => PhyRate::Ht(HT),
+                service::Rate::HtMcs7Wide => PhyRate::Ht(WIDE_HT),
                 service::Rate::HtMcs0 => PhyRate::Ht(SLOW_HT),
                 service::Rate::Dsss1M => PhyRate::Legacy(LegacyRate::Dsss1M),
             },
-            transmissions: self.0.attempts.get(),
+            transmissions: {
+                let asked = oer_portable_machine_riscv::measure::WORDS
+                    .attempts
+                    .load(core::sync::atomic::Ordering::Relaxed);
+                u8::try_from(asked & 0x7f)
+                    .ok()
+                    .and_then(core::num::NonZeroU8::new)
+                    .unwrap_or(self.0.attempts.get())
+            },
         })
     }
 
@@ -355,6 +370,7 @@ impl RateControl for Steadily {
     fn aggregate(&self, _: Width) -> PhyRate {
         PhyRate::Ht(match self.0.at.get() {
             service::Rate::HtMcs0 => SLOW_HT,
+            service::Rate::HtMcs7Wide => WIDE_HT,
             service::Rate::Ofdm24M | service::Rate::HtMcs7 | service::Rate::Dsss1M => HT,
         })
     }
@@ -363,9 +379,27 @@ impl RateControl for Steadily {
         SoundingReport::Ofdm6M
     }
 
-    fn alone_ended(&mut self, _: Instant, _: NonZeroU16, _: MpduOutcome, _: Option<Snr>) {}
+    fn alone_ended(
+        &mut self,
+        _: Instant,
+        attempts: NonZeroU16,
+        outcome: MpduOutcome,
+        _: Option<Snr>,
+    ) {
+        let at = usize::from(attempts.get().min(7));
+        let at = if matches!(outcome, MpduOutcome::Acknowledged) {
+            at
+        } else {
+            at.saturating_add(8)
+        };
+        if let Some(count) = oer_portable_machine_riscv::measure::WORDS.tries.get(at) {
+            count.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        }
+    }
 
-    fn aggregate_ended(&mut self, _: Instant, _: BlockAckTally, _: Option<Snr>) {}
+    fn aggregate_ended(&mut self, _: Instant, tally: BlockAckTally, _: Option<Snr>) {
+        oer_portable_machine_riscv::measure::row(3, tally.attempted().get().into());
+    }
 
     fn aggregate_settled<B: BlockAckSnr, D>(
         &mut self,
@@ -386,6 +420,15 @@ const HT: HtRate = match HtMcs::new(7) {
     Some(mcs) => match HtRate::new(mcs, PpduBandwidth::Mhz20, HtGuardInterval::Normal) {
         Some(rate) => rate,
         None => panic!("HT has 20 MHz"),
+    },
+    None => panic!("HT has MCS 7"),
+};
+
+/// MCS 7 at 40 MHz.
+const WIDE_HT: HtRate = match HtMcs::new(7) {
+    Some(mcs) => match HtRate::new(mcs, PpduBandwidth::Mhz40, HtGuardInterval::Normal) {
+        Some(rate) => rate,
+        None => panic!("HT has 40 MHz"),
     },
     None => panic!("HT has MCS 7"),
 };

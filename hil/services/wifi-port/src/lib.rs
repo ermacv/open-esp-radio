@@ -28,7 +28,7 @@ pub const BEACON_UNITS: u16 = 100;
 /// The same in microseconds.
 pub const BEACON_MICROS: u32 = BEACON_UNITS as u32 * 1_024;
 /// The most frames one [`Send`] goes with, so that its answer comes within the console's patience.
-pub const MOST_FRAMES: u16 = 200;
+pub const MOST_FRAMES: u16 = 2_000;
 /// The clients that an access point has places for.
 pub const CLIENTS: usize = 4;
 /// The most peers a board has: a radio that is both has its own access point besides, which is its
@@ -82,6 +82,8 @@ oer_protocols_host_link_wire::messages! {
     topic RateSet = "port/rate-set";
     endpoint WatchChannel = "port/watch-channel" => ChannelWatched;
     topic ChannelWatched = "port/channel-watched";
+    endpoint Slots = "port/slots" => SlotsSeen;
+    topic SlotsSeen = "port/slots-seen";
     endpoint Relay = "port/relay" => Relays;
     topic Relays = "port/relays";
     endpoint EndRelay = "port/end-relay" => Relayed;
@@ -500,6 +502,8 @@ pub enum Rate {
     Ofdm24M,
     /// HT at MCS 7, 20 MHz, the long guard interval.
     HtMcs7,
+    /// The same at 40 MHz.
+    HtMcs7Wide,
     /// HT at MCS 0, else the same.
     HtMcs0,
     /// DSSS at 1 Mb/s, the slowest: a frame of [`PAYLOAD`] octets takes 2 ms.
@@ -519,6 +523,46 @@ pub enum RateSet {
     /// It is the rate.
     Set,
     /// It is not.
+    Refused(Refusal),
+}
+
+/// A measure: write `field` as each chain's backoff from now on, and count anew in bins of `width`
+/// cycles.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Slots {
+    /// The field, or the engine's own.
+    pub field: Option<u16>,
+    /// The cycles of a bin.
+    pub width: u32,
+    /// The octets of each frame's payload, or [`PAYLOAD`] at nought.
+    pub octets: u32,
+    /// The attempts of a frame that goes alone, or its own at nought.
+    pub attempts: u8,
+}
+
+/// What was counted since the last.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum SlotsSeen {
+    /// From a chain's start to its end, and from an end to the next start, in bins.
+    Seen {
+        /// The first.
+        spans: [[u32; 32]; 2],
+        /// The second.
+        gaps: [[u32; 32]; 2],
+        /// How often so many, from one up: buffers granted a section, answers taken a section, frames
+        /// written a turn of the network, frames a chain; and from the last grant to an answer in bins
+        /// of 16 us.
+        drew: [[u32; 32]; 5],
+        /// The frames that left by their attempts: acknowledged, then not.
+        tries: [u32; 16],
+        /// How long the hart waited since the last, and how long that is, in microseconds.
+        load: [u32; 2],
+        /// The least span, in cycles.
+        least: u32,
+        /// The longest.
+        most: u32,
+    },
+    /// The radio is down.
     Refused(Refusal),
 }
 
@@ -1012,6 +1056,7 @@ oer_protocols_host_link_device::service! {
         Send(Send) => command send,
         SetRate(SetRate) => command set_rate,
         WatchChannel(WatchChannel) => command watch_channel,
+        Slots(Slots) => command slots,
         Relay(Relay) => command relay,
         EndRelay(EndRelay) => command end_relay,
         Take(Take) => command take,
