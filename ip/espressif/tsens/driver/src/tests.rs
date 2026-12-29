@@ -191,8 +191,8 @@ fn the_registration_s_power_on_opens_the_phy_s_readout_first() {
             [
                 Step::Readout(clk_conf::CLK_EN_MASK),
                 Step::ClockOpen,
-                Step::Readout(1 << 23),
-                Step::Readout(1 << 9),
+                Step::Readout(clk_conf::BIT_23_OPAQUE_MASK),
+                Step::Readout(clk_conf::BIT_9_OPAQUE_MASK),
             ]
         );
         assert_eq!(rest, [&ON[..], &OFF[..]].concat());
