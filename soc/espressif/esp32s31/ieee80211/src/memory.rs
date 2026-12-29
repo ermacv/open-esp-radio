@@ -4,6 +4,7 @@
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
+use oer_ip_espressif_wifi_mac_block::RxUnitsPerInterrupt;
 use oer_ip_espressif_wifi_mac_block::receive::{RxDescriptors, RxRing, RxRingParts, RxTable};
 use oer_ip_espressif_wifi_mac_block::transmit::{TxRoom, TxTable, longest_mpdu};
 use oer_portable_crypto_contracts_engine::curve::{Completion, Question};
@@ -49,7 +50,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::{
     Port, PortParts, PortTypes, ReceiveSide, RxSide, TxSide,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
-    ClosedLine, OwnRing, ReceiveQueues, RingRest,
+    ClosedLine, OwnRing, ReceiveQueues, RingRest, units_per_interrupt,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::{PhyTargets, Release};
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
@@ -228,6 +229,7 @@ impl<'h, T: Table> PortTypes for PortOf<'h, T> {
     type Notify = T::Notify;
     type Platform = Sources;
     type Targets = PhyTargets;
+    const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt = units_per_interrupt::<RING, WINDOW>();
 }
 
 /// The port's parts, which every installation's port borrows.

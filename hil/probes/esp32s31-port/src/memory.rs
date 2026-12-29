@@ -3,6 +3,7 @@
 
 use core::{marker::PhantomData, mem::MaybeUninit};
 
+use oer_ip_espressif_wifi_mac_block::RxUnitsPerInterrupt;
 use oer_ip_espressif_wifi_mac_block::receive::{RxDescriptors, RxRing, RxRingParts, RxTable};
 use oer_ip_espressif_wifi_mac_block::transmit::{TxRoom, TxTable, longest_mpdu};
 use oer_portable_memory_dma::{
@@ -44,6 +45,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     server::TaskServer,
     staged::Staging,
     transmit::{CONTENDER_QUEUES, TX_QUEUES, TxAir, TxLaid},
+    units_per_interrupt,
     wifi::{Port, PortParts, PortTypes, ReceiveSide, RxSide, TxSide},
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
@@ -158,6 +160,8 @@ impl<'e> PortTypes for Types<'e> {
     type Notify = crate::image::RadioNotify;
     type Platform = crate::radio::Sources;
     type Targets = PhyTargets;
+    const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt =
+        units_per_interrupt::<RING, { crate::role::WINDOW }>();
 }
 
 /// What the probe takes of the port: HT at 20 MHz and no HE, aggregates of its own buffers.

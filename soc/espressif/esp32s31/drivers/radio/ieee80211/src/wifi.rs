@@ -30,6 +30,7 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
 use core::task::{Context, Poll};
+use oer_ip_espressif_wifi_mac_block::RxUnitsPerInterrupt;
 
 use crate::transmit::ResponseSnr;
 use oer_ip_espressif_modem_pwr_block::MacTime;
@@ -142,9 +143,7 @@ impl<
     /// The parts put together. `ROOMS` of the arena's buffers are its transmit side's, and none is
     /// where that has an arena of its own. The others are the ring's, one a staging place and a
     /// reserve, and the queue down has a cell for every one that is not in the ring and for each
-    /// long place: so no unit's way down is ever full, and a place is what a unit waits for. The ring
-    /// takes [`UNITS_PER_INTERRUPT`](crate::UNITS_PER_INTERRUPT) units beside the descriptor it holds
-    /// and its tail: the MAC tells of none before.
+    /// long place: so no unit's way down is ever full, and a place is what a unit waits for.
     ///
     /// ```
     /// # use oer_portable_memory_dma::arena::{Arena, HandleSet, Home};
@@ -241,11 +240,6 @@ impl<
             let Some(beyond) = received.checked_sub(ring) else {
                 panic!("the arena has the ring's buffers");
             };
-            // One descriptor is held and the tail takes no addressed frame.
-            let told = crate::UNITS_PER_INTERRUPT as usize;
-            if ring < told + 2 {
-                panic!("the ring holds every unit that comes before the MAC tells of one");
-            }
             if beyond < STAGING {
                 panic!("the arena has a buffer a staging place beyond the ring's");
             }
@@ -558,6 +552,9 @@ pub trait PortTypes {
     type Targets: PowerTargets;
     /// The line of the MAC's handler, closed.
     type Line: ClosedLine;
+    /// How many units of one PPDU the MAC receives for one interrupt: the composition's, by its ring and its
+    /// receive window ([`units_per_interrupt`](crate::units_per_interrupt)).
+    const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt;
 }
 
 /// What each cold start of the MAC takes, held for the port's life.
@@ -644,8 +641,16 @@ impl<'r, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'id, C, T, W> {
     /// its release alone
     /// ([`Released`](oer_protocols_ieee80211_contracts_lower_mac::Released)).
     ///
-    /// The image's set of capabilities lies in the port's ([`crate::capabilities`]), or it does not build.
+    /// The image's set of capabilities lies in the port's ([`crate::capabilities`]), or it does not build; and
+    /// the ring takes the units of an interrupt beside the descriptor it holds and its tail, for the MAC tells
+    /// of none before.
     pub const fn over(rights: Rights<'id>, tx: T, parts: &'r mut PortParts<C, W>) -> Self {
+        const {
+            let ring = <W::Ring as KeeperRing>::DESCRIPTORS;
+            if ring < C::UNITS_PER_INTERRUPT as usize + 2 {
+                panic!("the ring holds every unit that comes before the MAC tells of one");
+            }
+        }
         crate::capabilities::narrowed::<C::Caps>();
         Self { rights, tx, parts }
     }
