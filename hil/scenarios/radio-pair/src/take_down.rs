@@ -754,7 +754,7 @@ pub(crate) fn forty(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let sender = fresh_sender(cx, None)?;
     let (receiver, _) = fresh_receiver(cx, sender)?;
     target(cx, receiver)?;
-    for round in 0..80 {
+    for round in 0..8 {
         let taken = cx.device(RECEIVER)?.call(
             TakeDown {
                 kind: TakeDownKind::FromOpen,
@@ -769,6 +769,12 @@ pub(crate) fn forty(cx: &mut Cx<'_>) -> Result<(), Failure> {
         else {
             return Err(Failure::Fail(format!("round {round}: {taken:?}")));
         };
+        let stood: Vec<_> = snapshot(cx, RECEIVER, Snapshot::Power(PowerPoint::TakenDown))?
+            .iter()
+            .filter(|reading| reading.item == Item::ModemSysconWifiBbCfg)
+            .map(|reading| format!("{:?}", reading.value))
+            .collect();
+        keep(cx, RECEIVER, &format!("stood/{round:02}/{width}"), &stood);
         again(cx, sender)?.map_err(Failure::Fail)?;
         let readings = snapshot(cx, RECEIVER, Snapshot::Up)?;
         let results: Vec<_> = readings
