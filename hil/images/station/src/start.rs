@@ -169,7 +169,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             radio: chip.radio,
             reference: shares.radio,
             mac_events: chip.mac_events,
-            alarm: chip.timg0_alarm,
+            alarm: chip.timg0_alarm.take(),
             ecc: chip.ecc,
             pend_lines: chip.pend_lines,
             cycles: chip.cycles,
@@ -191,7 +191,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     #[cfg(oer_profile)]
     let (rest, mut ticks) = {
         let (memory, _rights) = rights.next();
-        sampler::sampler(SAMPLER.take(memory), chip.timg1_alarm, sample, &hart)
+        sampler::sampler(SAMPLER.take(memory), chip.timg1_alarm.take(), sample, &hart)
     };
     #[cfg(not(oer_profile))]
     drop(rights);

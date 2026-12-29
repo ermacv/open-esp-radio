@@ -30,8 +30,14 @@ struct Chip<'l> {
 }
 
 impl ClocksAndReset for Chip<'_> {
-    fn compare(&self) -> Found {
-        self.stands
+    type Open = ();
+
+    fn found_open(&self) -> Option<()> {
+        Some(())
+    }
+
+    fn compare(&self) -> Option<()> {
+        (self.stands == Found::AsWanted).then_some(())
     }
 
     fn open(&mut self) {
@@ -65,7 +71,7 @@ fn with(
         let words = Block::hooked_at(log, Unit);
         run(
             log,
-            &mut Device::new(Wiring::new(Pads::new(words)), Chip { log, stands }),
+            &mut Device::new(ShutPads::new(Pads::new(words)), Chip { log, stands }),
         );
     }
     did(&log)
@@ -167,7 +173,7 @@ fn the_pads_are_read_only_where_the_chip_s_part_stands() {
         stands: Found::Differs,
     };
     assert_eq!(
-        Device::new(Wiring::new(Pads::new(words)), chip).compare(),
+        Device::new(ShutPads::new(Pads::new(words)), chip).compare(),
         Found::Differs
     );
     assert!(log.accesses().is_empty());

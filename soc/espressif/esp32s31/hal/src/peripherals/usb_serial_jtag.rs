@@ -16,7 +16,7 @@
 //! `Send`; the image's interrupt table routes that handler to the driver's
 //! hart. The events' enable is the task's own: alone it lets nobody in.
 
-use oer_ip_espressif_usb_serial_jtag_block::{Fifo, Handler, Wiring};
+use oer_ip_espressif_usb_serial_jtag_block::{Handler, registers};
 use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_counter::{Hertz, Reading, Ticks};
 use oer_soc_espressif_esp32s31_pac::{
@@ -31,7 +31,7 @@ use oer_soc_espressif_family_drivers_usb_serial_jtag::device::{self, ClocksAndRe
 use oer_soc_espressif_family_drivers_usb_serial_jtag::early::{self, Patience, Waits};
 
 use crate::system::boot::{FASTEST_CPU, SLOWEST_CPU};
-use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement, StandsOn};
 use oer_portable_machine_riscv::HartCycles;
 
 #[cfg(test)]
@@ -134,10 +134,10 @@ pub(crate) const fn parts(peripherals: UsbSerialJtagPeripherals) -> ConsoleParts
         usb_serial_jtag_phy_clock_reset,
     } = peripherals;
     early::Parts {
-        fifo: Fifo::new(usb_serial_jtag_task),
+        fifo: usb_serial_jtag_task,
         handler: Handler::new(usb_serial_jtag_irq),
         device: device::Device::new(
-            Wiring::new(usb_serial_jtag_pads),
+            usb_serial_jtag_pads,
             UsbClocks {
                 bus: usb_serial_jtag_bus_clock,
                 phy: usb_serial_jtag_phy_clock_reset,
@@ -160,21 +160,30 @@ pub type UsbClockShare = oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::Shar
     oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::holder::Console,
 >;
 
+/// The proof that the console's bus clock is open: [`UsbClocks`] alone makes one, as it opens the clock or finds it
+/// open.
+pub struct UsbOpen(());
+
+/// [`UsbClocks`] has the gate of this instance.
+impl StandsOn<registers::clocks::Bus, UsbOpen> for UsbSerialJtagPlacement {}
+
 impl<B: Placement, C: Placement> ClocksAndReset for UsbClocks<B, C> {
-    fn compare(&self) -> Found {
-        let phy = self.phy.read_sys_hp_usb_device_ctrl();
+    type Open = UsbOpen;
+
+    fn found_open(&self) -> Option<UsbOpen> {
         let bus = self.bus.read_usb_device_ctrl0();
-        if bus.reg_usb_device_apb_clk_en() == ClockGate::Enabled
-            && phy.sys_usb_device_48m_clk_en() == ClockGate::Enabled
-            && phy.sys_usb_device_rst_en() == Reset::Released
-        {
-            Found::AsWanted
-        } else {
-            Found::Differs
-        }
+        (bus.reg_usb_device_apb_clk_en() == ClockGate::Enabled).then_some(UsbOpen(()))
     }
 
-    fn open(&mut self) {
+    fn compare(&self) -> Option<UsbOpen> {
+        let phy = self.phy.read_sys_hp_usb_device_ctrl();
+        self.found_open().filter(|_| {
+            phy.sys_usb_device_48m_clk_en() == ClockGate::Enabled
+                && phy.sys_usb_device_rst_en() == Reset::Released
+        })
+    }
+
+    fn open(&mut self) -> UsbOpen {
         self.bus.modify_usb_device_ctrl0(|w| {
             w.set_reg_usb_device_apb_clk_en(ClockGate::Enabled);
         });
@@ -182,6 +191,7 @@ impl<B: Placement, C: Placement> ClocksAndReset for UsbClocks<B, C> {
             w.set_sys_usb_device_48m_clk_en(ClockGate::Enabled)
                 .set_sys_usb_device_rst_en(Reset::Released);
         });
+        UsbOpen(())
     }
 
     /// The reset gives the block's pads back, and masks every event.

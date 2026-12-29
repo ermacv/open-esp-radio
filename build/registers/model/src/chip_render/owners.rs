@@ -25,6 +25,12 @@ use crate::{
     chip_policy::{ChipPolicy, Claim, Holder, Part, PartId},
 };
 
+/// A clock's gate that keeps the registers of its instance.
+pub(super) struct Gate {
+    role: String,
+    sources: Vec<String>,
+}
+
 /// One part and where it lives.
 pub(super) struct Owner<'p> {
     pub(super) id: PartId,
@@ -39,9 +45,8 @@ pub(super) struct Owner<'p> {
     /// The part is a division of its instance's unit, whose crate has its
     /// type and its accessors: the module of them and the division.
     pub(super) unit: Option<(String, &'p str)>,
-    /// The clock's role behind whose gate the part's registers stand, as the unit's type of it: the part is given out
-    /// shut.
-    pub(super) shut: Option<String>,
+    /// The gate that the part's registers stand behind: the part is given out shut.
+    pub(super) shut: Option<Gate>,
     /// The interrupt sources the policy names for the part.
     pub(super) sources: Vec<u16>,
     /// Whether each hart reaches its own copy of the part's words.
@@ -405,8 +410,7 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
 ///
 /// # Errors
 ///
-/// A part behind a gate whose instance is no unit's and not named as `not-shut-yet`, for no type names its clock's role;
-/// an instance so named that has no such part.
+/// An instance named as `not-shut-yet` that has no such part.
 fn shut_behind_gates(
     model: &ChipModel,
     policy: &ChipPolicy,
@@ -420,9 +424,9 @@ fn shut_behind_gates(
         .collect::<BTreeSet<_>>();
     let mut found = BTreeSet::new();
     for instance in model.instances() {
-        let Some((role, from)) = instance.clocks.iter().find_map(|clock| {
+        let Some((role, from, sources)) = instance.clocks.iter().find_map(|clock| {
             let behind = clock.registers.as_ref()?;
-            Some((&clock.role, Offset::new(behind.from)))
+            Some((&clock.role, Offset::new(behind.from), &behind.sources))
         }) else {
             continue;
         };
@@ -441,15 +445,10 @@ fn shut_behind_gates(
                 found.insert(instance.name.as_str());
                 continue;
             }
-            let Some((module, _)) = &owner.unit else {
-                return Err(Error::new(
-                    &format!("{}.{}", owner.partition, owner.part.name),
-                    format!(
-                        "its words lie behind the gate of `{role}`, which no unit's type names"
-                    ),
-                ));
-            };
-            owner.shut = Some(format!("{module}::clocks::{}", names::camel(role)));
+            owner.shut = Some(Gate {
+                role: role.clone(),
+                sources: sources.clone(),
+            });
         }
     }
     not_yet.retain(|instance| !found.contains(instance));
@@ -471,6 +470,28 @@ pub(super) fn render_type_owners(
     model: &ChipModel,
     policy: &ChipPolicy,
 ) -> Result<(), Error> {
+    let gates = ownership
+        .owners
+        .iter()
+        .filter(|owner| owner.type_name == plan.name && owner.unit.is_none())
+        .filter_map(|owner| owner.shut.as_ref())
+        .map(|gate| (gate.role.as_str(), gate.sources.join(", ")))
+        .collect::<BTreeMap<_, _>>();
+    if !gates.is_empty() {
+        output.push_str(
+            "/// The clocks whose gate keeps the block's registers, a type each: the gate's owner says of which\n\
+             /// value it is the proof that one is open (`oer_portable_machine_mmio::StandsOn`).\n\
+             pub mod clocks {\n",
+        );
+        for (role, sources) in gates {
+            let _ = writeln!(
+                output,
+                "/// The clock `{role}`.\n///\n/// SOURCE: {sources}.\npub enum {} {{}}",
+                names::camel(role)
+            );
+        }
+        output.push_str("}\n\n");
+    }
     let mut names = BTreeSet::new();
     let mut claim = |name: String, entity: &str| -> Result<(), Error> {
         if names.insert(name.clone()) {
@@ -720,11 +741,17 @@ pub(super) fn render_root(
                      pub {field}: [{path}; super::HARTS],",
                     owner.name(),
                 );
-            } else if let Some(role) = &owner.shut {
+            } else if let Some(gate) = &owner.shut {
+                // The role's type is its unit's, or lies beside the type of a chip's own block.
+                let module = owner.unit.as_ref().map_or_else(
+                    || format!("super::{}", module(&owner.type_name)),
+                    |(module, _)| module.clone(),
+                );
+                let role = names::camel(&gate.role);
                 let _ = writeln!(
                     output,
                     "/// The `{}` part, whose registers its clock's proof opens.\n\
-                     pub {field}: oer_portable_machine_mmio::Shut<{path}, {role}>,",
+                     pub {field}: oer_portable_machine_mmio::Shut<{path}, {module}::clocks::{role}>,",
                     owner.name()
                 );
             } else {

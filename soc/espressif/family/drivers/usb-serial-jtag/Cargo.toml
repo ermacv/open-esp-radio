@@ -10,6 +10,7 @@ description = "The USB Serial/JTAG console of Espressif chips over the chip HAL'
 
 [dependencies]
 oer-ip-espressif-usb-serial-jtag-block = { path = "../../../../../ip/espressif/usb-serial-jtag/block" }
+oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
 oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }

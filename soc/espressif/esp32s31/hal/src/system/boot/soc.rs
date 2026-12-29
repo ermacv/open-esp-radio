@@ -105,8 +105,14 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement, C>
         });
     }
 }
-impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement> soc::Registers
-    for Soc<P, Q, R, S, T>
+impl<P, Q, R, S, T> soc::Registers for Soc<P, Q, R, S, T>
+where
+    P: Placement,
+    Q: Placement,
+    R: Placement,
+    S: Placement,
+    T: Placement,
+    Generator<S, T>: oer_soc_espressif_family_boot::drivers::entropy::Registers,
 {
     type Generator = Generator<S, T>;
     fn generator(&mut self) -> &mut Self::Generator {

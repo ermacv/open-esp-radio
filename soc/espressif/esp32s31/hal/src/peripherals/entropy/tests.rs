@@ -6,9 +6,13 @@ use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_time_model::VirtualCounter;
 use oer_portable_values_counter::{Reading, Ticks};
-use oer_soc_espressif_esp32s31_pac::instances;
+use oer_soc_espressif_esp32s31_pac::{
+    dictionaries::ClockGate, instances, lp_peri_clkrst::LpPericlkrstRngInit,
+};
 
-use super::{Entropy, EntropyError, EntropyRegisters, EntropyStatus, PROFILE, READ_GAP, State};
+use super::{
+    Entropy, EntropyError, EntropyRegisters, EntropyStatus, PROFILE, READ_GAP, RngOpen, State,
+};
 
 /// A generator word whose bit 0, the health-error flag in the generator's
 /// status word, is clear.
@@ -23,12 +27,23 @@ fn memory(bytes: usize, fill: u32) -> Vec<u32> {
     vec![fill; bytes.div_ceil(4)]
 }
 
+/// The words of the generator's clock as the bootstrap leaves them: open.
+fn clocked() -> Vec<u32> {
+    let mut words = memory(instances::lp_periclkrst::SIZE, 0);
+    LpPericlkrstRngInit::host(&mut words)
+        .expect("host memory holds the block")
+        .modify_rng_ctrl(|w| {
+            w.set_lp_rng_clk_en(ClockGate::Enabled);
+        });
+    words
+}
+
 /// Where the counter of a running generator's owner stood at its last read.
 fn last<K: SettleCounter, P: Placement, Q: Placement>(
     entropy: &Entropy<K, P, Q>,
 ) -> Reading<K::Counter> {
     match entropy.state {
-        State::Running { last } => last,
+        State::Running { last, .. } => last,
         State::Stopped => panic!("the generator runs"),
     }
 }
@@ -36,7 +51,7 @@ fn last<K: SettleCounter, P: Placement, Q: Placement>(
 #[test]
 fn every_read_keeps_the_gap_the_first_from_the_owner_s_making() {
     let mut trng = memory(instances::trng::SIZE, HEALTHY);
-    let mut clock_words = memory(instances::lp_periclkrst::SIZE, 0);
+    let mut clock_words = clocked();
     let clock = VirtualCounter::new(100, 1);
     let mut entropy = Entropy::new(
         EntropyRegisters::host(&mut trng, &mut clock_words).expect("host memory holds the blocks"),
@@ -54,7 +69,7 @@ fn every_read_keeps_the_gap_the_first_from_the_owner_s_making() {
 #[test]
 fn bytes_come_four_from_each_word_little_endian() {
     let mut trng = memory(instances::trng::SIZE, HEALTHY);
-    let mut clock_words = memory(instances::lp_periclkrst::SIZE, 0);
+    let mut clock_words = clocked();
     let clock = VirtualCounter::new(0, 1);
     let mut entropy = Entropy::new(
         EntropyRegisters::host(&mut trng, &mut clock_words).expect("host memory holds the blocks"),
@@ -66,7 +81,7 @@ fn bytes_come_four_from_each_word_little_endian() {
 #[test]
 fn a_health_error_refuses_the_word_and_clears_the_bytes() {
     let mut trng = memory(instances::trng::SIZE, FAILED);
-    let mut clock_words = memory(instances::lp_periclkrst::SIZE, 0);
+    let mut clock_words = clocked();
     let clock = VirtualCounter::new(0, 1);
     let mut entropy = Entropy::new(
         EntropyRegisters::host(&mut trng, &mut clock_words).expect("host memory holds the blocks"),
@@ -81,7 +96,7 @@ fn a_health_error_refuses_the_word_and_clears_the_bytes() {
 #[test]
 fn a_read_keeps_the_gap_across_the_counter_s_wrap() {
     let mut trng = memory(instances::trng::SIZE, HEALTHY);
-    let mut clock_words = memory(instances::lp_periclkrst::SIZE, 0);
+    let mut clock_words = clocked();
     let clock = VirtualCounter::new(u32::MAX - 1, 1);
     let mut entropy = Entropy::new(
         EntropyRegisters::host(&mut trng, &mut clock_words).expect("host memory holds the blocks"),
@@ -103,9 +118,9 @@ fn a_read_keeps_the_gap_across_the_counter_s_wrap() {
 #[test]
 fn a_running_generator_is_healthy_only_without_a_health_error() {
     let mut trng = memory(instances::trng::SIZE, 0);
-    let mut clock_words = memory(instances::lp_periclkrst::SIZE, 0);
+    let mut clock_words = clocked();
     let clock = VirtualCounter::new(0, 1);
-    let entropy = Entropy::new(
+    let mut entropy = Entropy::new(
         EntropyRegisters::host(&mut trng, &mut clock_words).expect("host memory holds the blocks"),
         &clock,
     );
@@ -134,7 +149,7 @@ fn a_read_sooner_than_the_gap_waits_it_out_and_a_later_one_does_not_wait() {
     }
     let gap = u32::try_from(READ_GAP.as_micros() * 100).expect("a test gap fits");
     let mut trng = memory(instances::trng::SIZE, HEALTHY);
-    let mut clock_words = memory(instances::lp_periclkrst::SIZE, 0);
+    let mut clock_words = clocked();
     let counter = Fast(VirtualCounter::new(1_000, 1));
     let mut entropy = Entropy::new(
         EntropyRegisters::host(&mut trng, &mut clock_words).expect("host memory holds the blocks"),
@@ -164,29 +179,28 @@ fn a_read_sooner_than_the_gap_waits_it_out_and_a_later_one_does_not_wait() {
 
 #[test]
 fn the_generator_is_clocked_only_with_its_clock_enabled_and_its_reset_released() {
-    use oer_soc_espressif_esp32s31_pac::dictionaries::{ClockGate, Reset};
-    use oer_soc_espressif_esp32s31_pac::lp_peri_clkrst::LpPericlkrstRngInit;
-    for (gate, reset, clocked) in [
+    use oer_soc_espressif_esp32s31_pac::dictionaries::Reset;
+    for (gate, reset, is_clocked) in [
         (ClockGate::Enabled, Reset::Released, true),
         (ClockGate::Enabled, Reset::Asserted, false),
         (ClockGate::Disabled, Reset::Released, false),
     ] {
         let mut trng = memory(instances::trng::SIZE, 0);
-        let mut clock_words = memory(instances::lp_periclkrst::SIZE, 0);
+        let mut clock_words = clocked();
         LpPericlkrstRngInit::host(&mut clock_words)
             .expect("host memory holds the block")
             .modify_rng_ctrl(|w| {
                 w.set_lp_rng_clk_en(gate).set_lp_rng_rst_en(reset);
             });
         let counter = VirtualCounter::new(0, 1);
-        let entropy = Entropy::new(
+        let mut entropy = Entropy::new(
             EntropyRegisters::host(&mut trng, &mut clock_words)
                 .expect("host memory holds the blocks"),
             &counter,
         );
         assert_eq!(
             entropy.status() != EntropyStatus::Unclocked,
-            clocked,
+            is_clocked,
             "{gate:?} {reset:?}"
         );
     }
@@ -204,23 +218,22 @@ fn the_status_is_the_first_condition_that_does_not_hold() {
     ] {
         let mut trng = memory(instances::trng::SIZE, 0);
         trng[int_raw::OFFSET / 4] = raised;
-        let mut clock_words = memory(instances::lp_periclkrst::SIZE, 0);
+        let mut clock_words = clocked();
         let counter = VirtualCounter::new(0, 1);
         let mut entropy = Entropy::new(
             EntropyRegisters::host(&mut trng, &mut clock_words)
                 .expect("host memory holds the blocks"),
             &counter,
         );
-        entropy.registers.generator.open_bus_clock();
-        entropy.registers.generator.release_reset();
+        entropy.generator.release_reset();
         assert_eq!(entropy.status(), EntropyStatus::NotSampling);
-        entropy.registers.generator.enable_sampling();
+        let open = RngOpen(());
+        entropy.generator.enable_sampling(&open);
         assert_eq!(entropy.status(), EntropyStatus::Untested);
-        entropy.registers.generator.configure_noise(&PROFILE);
+        entropy.generator.configure_noise(&open, &PROFILE);
         entropy
-            .registers
             .generator
-            .configure_health_test(PROFILE.startup_samples);
+            .configure_health_test(&open, PROFILE.startup_samples);
         assert_eq!(entropy.status(), last);
     }
 }

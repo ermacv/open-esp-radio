@@ -33,6 +33,7 @@ where
     }
     cores::contain(registers);
     access_control::open(registers);
-    entropy::start(registers.generator(), profile);
+    // The generator runs on for the program, which finds its clock open by the clock's word.
+    drop(entropy::start(registers.generator(), profile));
     Ok(())
 }

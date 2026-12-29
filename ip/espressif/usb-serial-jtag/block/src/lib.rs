@@ -20,7 +20,13 @@ use oer_portable_machine_mmio::{At, InterruptSource, SourceNumber};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Set;
 
-use registers::{Endpoint, Events, Outputs, Pads};
+use oer_portable_machine_mmio::Shut;
+use registers::{Endpoint, Events, Outputs, Pads, clocks};
+
+/// The task's words behind the gate of the block's bus clock.
+pub type ShutEndpoint<P> = Shut<Endpoint<P>, clocks::Bus>;
+/// The pads' word behind that gate.
+pub type ShutPads<P> = Shut<Pads<P>, clocks::Bus>;
 
 /// The registers and the divisions, rendered from the unit's facts.
 #[expect(

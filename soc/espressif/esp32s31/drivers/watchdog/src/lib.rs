@@ -39,14 +39,15 @@
 #[cfg(test)]
 extern crate std;
 
-pub use oer_ip_espressif_timg_block::MainWatchdog;
-use oer_portable_machine_mmio::Placement;
+pub use oer_ip_espressif_timg_block::ShutWatchdog;
+use oer_ip_espressif_timg_block::{MainWatchdog, registers::clocks};
+use oer_portable_machine_mmio::{Placement, StandsOn};
 use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_counter::Hertz;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::ClocksGroup;
 pub use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
-    TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running,
+    TimerGroup0Clock, TimerGroup0Kept, TimerGroup1Clock, TimerGroup1Found,
 };
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{TimerGroup0Lent, TimerGroup1Open};
 pub use oer_soc_espressif_esp32s31_ip_lp_wdt_block::{
     ArmedRtcWatchdog, RtcWatchdog, SlowTicks, Stage0Hold, Stage1Hold, SuperWatchdog,
 };
@@ -140,15 +141,26 @@ const fn ticks(rate: Hertz, timeout: Duration) -> SlowTicks {
     )
 }
 
-/// The bootstrap's watchdogs, timer group zero's main watchdog `M` stopped
-/// and the super watchdog `S` fed by the hardware: the RTC watchdog `R` as
+/// The bootstrap's watchdogs, timer group zero's main watchdog `M` stopped, its group
+/// open by the guard `G` for its other user, and the super watchdog `S` fed by the hardware: the RTC watchdog `R` as
 /// the loader left it after [`take_over`], armed by the bootstrap after
-/// [`arm`](Self::arm).
+/// [`arm`](Self::arm), which shuts the group.
 #[must_use = "the armed RTC watchdog resets the chip unless the boot feeds it and hands it on"]
-pub struct BootWatchdogs<M, R, S> {
+pub struct BootWatchdogs<G, M, R, S> {
+    group0: G,
     main0: M,
     rtc: R,
     super_watchdog: S,
+}
+
+/// [`BootWatchdogs`]' place of a group's guard that ended.
+pub struct GroupShut(());
+
+impl<G, M, R, S> BootWatchdogs<G, M, R, S> {
+    /// The proof that timer group zero's bus clock is open, for the group's other user in the bootstrap.
+    pub const fn group0(&self) -> &G {
+        &self.group0
+    }
 }
 
 /// The hold of a reset that is asked for: some 26 ms at the slow clock's usual rate, which
@@ -176,39 +188,44 @@ pub fn reset_all<P: Placement>(rtc: RtcWatchdog<P>) -> ArmedRtcWatchdog<P> {
 }
 
 /// Take the watchdogs over at the bootstrap's start: the super watchdog fed
-/// by the hardware, then timer group zero's main watchdog stopped; the RTC
-/// watchdog left as found.
-pub fn take_over<P: Placement, Q: Placement, R: Placement>(
-    mut main0: MainWatchdog<P>,
+/// by the hardware, then timer group zero opened, before the first word of the group, and its
+/// main watchdog stopped; the RTC watchdog left as found.
+pub fn take_over<G: Placement, P: Placement, Q: Placement, R: Placement>(
+    group0: TimerGroup0Clock<G>,
+    mut main0: ShutWatchdog<P>,
     rtc: RtcWatchdog<Q>,
     mut super_watchdog: SuperWatchdog<R>,
-) -> BootWatchdogs<MainWatchdog<P>, RtcWatchdog<Q>, SuperWatchdog<R>> {
+) -> BootWatchdogs<TimerGroup0Kept<G>, ShutWatchdog<P>, RtcWatchdog<Q>, SuperWatchdog<R>>
+where
+    P: StandsOn<clocks::Bus, TimerGroup0Kept<G>>,
+{
     super_watchdog.feed_automatically();
-    main0.stop();
+    let group0 = group0.into_open();
+    MainWatchdog::new(main0.opened(&group0)).stop();
     BootWatchdogs {
+        group0,
         main0,
         rtc,
         super_watchdog,
     }
 }
 
-impl<P: Placement, Q: Placement, R: Placement>
-    BootWatchdogs<MainWatchdog<P>, RtcWatchdog<Q>, SuperWatchdog<R>>
-{
-    /// Arm the RTC watchdog as the bootstrap's own backstop, `hold` from
+impl<G, M, Q: Placement, S> BootWatchdogs<G, M, RtcWatchdog<Q>, S> {
+    /// Shut timer group zero, whose last use in the bootstrap measured the rate that `hold` comes from, and
+    /// arm the RTC watchdog as the bootstrap's own backstop, `hold` from
     /// now: stage 0 resets the RTC domain, flash boot protection off. It
     /// replaces the loader's arming, its set-up: the hold comes from a rate
     /// the bootstrap measures, so it is written whatever the loader left.
-    pub fn arm(
-        self,
-        hold: Stage0Hold,
-    ) -> BootWatchdogs<MainWatchdog<P>, ArmedRtcWatchdog<Q>, SuperWatchdog<R>> {
+    pub fn arm(self, hold: Stage0Hold) -> BootWatchdogs<GroupShut, M, ArmedRtcWatchdog<Q>, S> {
         let Self {
+            group0,
             main0,
             rtc,
             super_watchdog,
         } = self;
+        drop(group0);
         BootWatchdogs {
+            group0: GroupShut(()),
             main0,
             rtc: rtc.arm(
                 Stage0 {
@@ -222,14 +239,13 @@ impl<P: Placement, Q: Placement, R: Placement>
     }
 }
 
-impl<P: Placement, Q: Placement, R: Placement>
-    BootWatchdogs<MainWatchdog<P>, ArmedRtcWatchdog<Q>, SuperWatchdog<R>>
-{
+impl<M, Q: Placement, S> BootWatchdogs<GroupShut, M, ArmedRtcWatchdog<Q>, S> {
     /// Feed the RTC watchdog, the boot's last write before the jump to stage two. It stays
     /// armed: its hold is counted anew until stage two, which takes the watchdogs over from
     /// the reset's claim, arms it for itself.
     pub fn hand_off(self) {
         let Self {
+            group0: _,
             main0,
             mut rtc,
             super_watchdog,
@@ -239,11 +255,10 @@ impl<P: Placement, Q: Placement, R: Placement>
     }
 }
 
-/// Arm the runtime's watchdogs: timer group zero's T0 on the crystal, timer
-/// group one run from its reset, both main watchdogs stopped (after the
-/// reset, which restores the flash boot protection), then the RTC watchdog
-/// armed with `holds` in the stages of `hang`. Timer group one's
-/// word comes back running, and the RTC watchdog armed. Each main watchdog is that of the
+/// Arm the runtime's watchdogs: each timer group opened, its main watchdog stopped, and the group shut,
+/// timer group one behind a reset (which restores the flash boot protection, so the stop follows it); then
+/// the RTC watchdog armed with `holds` in the stages of `hang`. The groups' clock words
+/// come back shut, for who takes a group's timer. Each main watchdog is that of the
 /// group whose clock word stands beside it; the two exchanged do not compile:
 ///
 /// ```compile_fail,E0277
@@ -251,8 +266,8 @@ impl<P: Placement, Q: Placement, R: Placement>
 /// # use oer_soc_espressif_esp32s31_drivers_watchdog::*;
 /// # use oer_soc_espressif_esp32s31_pac::instances::{Timg0, Timg1};
 /// fn exchanged(
-///     (group0, group1): (&mut TimerGroup0Clock, TimerGroup1Clock),
-///     (main0, main1): (&mut MainWatchdog<At<Timg0>>, &mut MainWatchdog<At<Timg1>>),
+///     (group0, group1): (&mut TimerGroup0Clock, TimerGroup1Found),
+///     (main0, main1): (&mut ShutWatchdog<At<Timg0>>, &mut ShutWatchdog<At<Timg1>>),
 ///     (rtc, holds): (RtcWatchdog, Holds),
 /// ) {
 ///     let _ = arm_runtime(group0, group1, main1, main0, rtc, holds, HangReset::Rtc);
@@ -260,21 +275,19 @@ impl<P: Placement, Q: Placement, R: Placement>
 /// ```
 pub fn arm_runtime<A: Placement, B: Placement, C: Placement, D: Placement, E: Placement>(
     group0: &mut TimerGroup0Clock<A>,
-    group1: TimerGroup1Clock<B>,
-    main0: &mut MainWatchdog<C>,
-    main1: &mut MainWatchdog<D>,
+    group1: TimerGroup1Found<B>,
+    main0: &mut ShutWatchdog<C>,
+    main1: &mut ShutWatchdog<D>,
     rtc: RtcWatchdog<E>,
     holds: Holds,
     hang: HangReset,
-) -> (TimerGroup1Running<B>, ArmedRtcWatchdog<E>)
+) -> (TimerGroup1Clock<B>, ArmedRtcWatchdog<E>)
 where
-    TimerGroup0Clock<A>: ClocksGroup<C>,
-    TimerGroup1Clock<B>: ClocksGroup<D>,
+    C: for<'g> StandsOn<clocks::Bus, TimerGroup0Lent<'g, A>>,
+    D: for<'g> StandsOn<clocks::Bus, TimerGroup1Open<'g, B>>,
 {
-    group0.start_timer0_clock();
-    let group1 = group1.run_from_reset();
-    main0.stop();
-    main1.stop();
+    MainWatchdog::new(main0.opened(&group0.open())).stop();
+    let group1 = group1.from_reset(|open| MainWatchdog::new(main1.opened(open)).stop());
     (group1, arm(rtc, holds, hang))
 }
 

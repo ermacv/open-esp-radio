@@ -562,7 +562,7 @@ const _: () = {
     }
 };
 
-/// Measure RC_SLOW with the low-power clocks' driver over its two devices: a
+/// Measure RC_SLOW with the low-power clocks' driver over its two devices, `group` open: a
 /// wait that ran out is the boot's by its name, a count without a rate the
 /// slow clock's.
 ///
@@ -573,12 +573,14 @@ pub fn measure_slow_clock<
     C: oer_portable_time_contracts_clock::Clock<oer_soc_espressif_family_boot::wait::Boot> + ?Sized,
 >(
     (counter, clock): &mut SlowClockDevices,
+    group: &Group0,
     deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, C>,
 ) -> Result<
     oer_soc_espressif_family_boot::slow_clock::SlowClockRate,
     oer_soc_espressif_family_boot::BootFailure,
 > {
-    slow::measure(counter, clock, &SLOW_CLOCK, deadline).map_err(|failure| match failure {
+    let mut counter = slow::FrequencyCounter::new(counter.opened(group));
+    slow::measure(&mut counter, clock, &SLOW_CLOCK, deadline).map_err(|failure| match failure {
         slow::MeasureFailure::Wait(wait) => oer_soc_espressif_family_boot::BootFailure::Wait(wait),
         slow::MeasureFailure::Count(count) => {
             oer_soc_espressif_family_boot::BootFailure::SlowClock(count)
@@ -586,7 +588,10 @@ pub fn measure_slow_clock<
     })
 }
 
-/// The two devices RC_SLOW is measured with: the counter and its target word.
+/// Timer group zero, open for the bootstrap: for its watchdog's stop and for the counter's one count.
+pub type Group0 = oer_soc_espressif_esp32s31_drivers_watchdog::TimerGroup0Kept;
+
+/// The two devices RC_SLOW is measured with: the counter, whose group is shut without its guard, and its target word.
 pub type SlowClockDevices = (
     oer_soc_espressif_esp32s31_hal::system::root::FrequencyCounter0,
     slow::CalibrationClock,

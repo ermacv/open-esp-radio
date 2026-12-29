@@ -110,7 +110,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (right, _rights) = rights.next();
     let (sampler, ticks) = SAMPLER
         .take(right)
-        .split(chip.timg1_alarm, Harts::Own, &SAMPLED);
+        .split(chip.timg1_alarm.take(), Harts::Own, &SAMPLED);
     let mut ticks = hart.router().bind(sample, ticks);
     let sampler = sampler.on(&mut ticks, &on_hart);
     let console = CONSOLE.device(hart.router(), chip.console, console_usb, shares.console);

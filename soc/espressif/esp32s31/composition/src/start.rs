@@ -52,7 +52,10 @@ use oer_soc_espressif_esp32s31_hal::{
     system::{
         cores::Cores,
         platform::{BOOT_HART, HARTS, Hart, InterruptController, LineEnable, Port},
-        root::{Cpu0Line, Hardware, Hart1Parts, ProgramMemory, Root as ChipRoot, SystemTimerParts},
+        root::{
+            Cpu0Line, Gate, HandedOver, Hardware, Hart1Parts, ProgramMemory, Root as ChipRoot,
+            SystemTimerParts,
+        },
     },
 };
 use oer_soc_espressif_family_boot::boot_clock::BootClock;
@@ -305,6 +308,29 @@ impl Chip {
             .cores
             .leave_lock_ups_to_the_watchdog()
             .map_err(|_| StartFault::Named(name!("cores-not-free"; 32)))?;
+        // What the bootstrap opened for this start and it found shut: opened by now, and the bootstrap's fault.
+        let HandedOver {
+            system_timer,
+            random,
+        } = hardware.found;
+        if system_timer == Gate::Shut {
+            exception::tell(
+                &mut early::Booting::of(&mut hardware),
+                &early_line!(
+                    Error,
+                    "the bootstrap left the system timer's clock shut: its count begins anew"
+                ),
+            );
+        }
+        if random == Gate::Shut {
+            exception::tell(
+                &mut early::Booting::of(&mut hardware),
+                &early_line!(
+                    Error,
+                    "the bootstrap left the random generator's clock shut: the first draw starts it"
+                ),
+            );
+        }
         // It runs since the bootstrap, which wrote the same words.
         if brownout::taken(&mut hardware.brownout) == brownout::Found::Differs {
             exception::tell(

@@ -4,7 +4,7 @@
 use std::boxed::Box;
 
 use oer_ip_espressif_usb_serial_jtag_block::{
-    Fifo, Handler,
+    Handler, ShutEndpoint, ShutPads,
     registers::{Endpoint, Events, Pads, SIZE},
 };
 use oer_ip_espressif_usb_serial_jtag_model::UsbSerialJtag;
@@ -38,14 +38,14 @@ impl Bench {
         }
     }
 
-    pub(crate) fn fifo(self) -> Fifo<Place> {
+    pub(crate) fn fifo(self) -> ShutEndpoint<Place> {
         let words = Block::hooked_at(self.log, Unit);
-        Fifo::new(Endpoint::new(words))
+        ShutEndpoint::new(Endpoint::new(words))
     }
 
-    pub(crate) fn pads(self) -> Pads<Place> {
+    pub(crate) fn pads(self) -> ShutPads<Place> {
         let words = Block::hooked_at(self.log, Unit);
-        Pads::new(words)
+        ShutPads::new(Pads::new(words))
     }
 
     pub(crate) fn handler(self) -> Handler<Place> {
@@ -60,5 +60,16 @@ impl core::ops::Deref for Bench {
 
     fn deref(&self) -> &UsbSerialJtag {
         self.log.answers()
+    }
+}
+
+/// The block's bus clock, which a test's block has open.
+pub(crate) struct Clocked;
+
+impl crate::device::KeepsOpen for Clocked {
+    type Open = ();
+
+    fn open(&self) -> &() {
+        &()
     }
 }

@@ -222,12 +222,14 @@ pub trait BootProfile: Sized {
     /// Leave the loop of `kept` running for the runtime. Writes nothing.
     fn hand_off_voltage(kept: Self::VoltageKept<'_>);
     /// Measure the slow clock the RTC watchdog counts with the chip's slow
-    /// clock driver, over its devices in `owner`.
+    /// clock driver, over its devices in `owner`. What the counter stands on may be `watchdogs`' to keep open, until
+    /// they are armed.
     ///
     /// # Errors
     /// The driver's failure, as the bootstrap reports it.
     fn slow_clock(
         owner: &mut Self::SlowClock,
+        watchdogs: &Self::Watchdogs,
         deadline: &BootDeadline<'_, Self::Monotonic>,
     ) -> Result<oer_soc_espressif_family_boot::slow_clock::SlowClockRate, BootFailure>;
     /// Publish the code of the `bytes` bytes from `start`, written through
@@ -472,7 +474,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     let slow_clock_rate = checked(
         console,
         text!("slow-clock"),
-        B::slow_clock(&mut slow_clock, deadline),
+        B::slow_clock(&mut slow_clock, &watchdogs, deadline),
     );
     crate::slow_clock_measured(console, slow_clock_rate);
     crate::stage_word::slow_clock(slow_clock_rate);

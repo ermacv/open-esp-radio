@@ -23,28 +23,40 @@ use oer_soc_espressif_family_interrupt_table::signal::{IrqSignal, SignalExecutor
 use oer_portable_values_bounded::Set;
 use oer_protocols_host_link_wire::Before;
 
-use oer_ip_espressif_usb_serial_jtag_block::{Bus, Event, Fifo, PACKET, Placement};
+use oer_ip_espressif_usb_serial_jtag_block::{
+    Bus, Event, Fifo, PACKET, Placement, ShutEndpoint, registers::clocks,
+};
+use oer_portable_machine_mmio::{On, StandsOn};
+
+use crate::device::KeepsOpen;
 
 #[cfg(test)]
 mod tests;
 
 /// The console's endpoint over the task's words of the block, woken by the
-/// interrupt's signal of executor `E`. It stays on the hart of its executor:
+/// interrupt's signal of executor `E`. It has the guard `G` under which the block's bus clock is open, and ends before
+/// it. It stays on the hart of its executor:
 ///
 /// ```compile_fail,E0277
 /// use oer_ip_espressif_usb_serial_jtag_block::{Event, Placement};
-/// use oer_soc_espressif_family_drivers_usb_serial_jtag::Endpoint;
+/// use oer_ip_espressif_usb_serial_jtag_block::registers::clocks::Bus;
+/// use oer_soc_espressif_family_drivers_usb_serial_jtag::{Endpoint, device::KeepsOpen};
 /// use oer_soc_espressif_family_interrupt_table::signal::{IrqSignal, SignalExecutor};
 /// fn other_hart<T: Send>(_: T) {}
-/// fn moves<E: SignalExecutor, P: Placement + Send>(endpoint: Endpoint<'_, E, P>)
+/// fn moves<E: SignalExecutor, P: Placement + Send, G>(endpoint: Endpoint<'_, E, P, G>)
 /// where
+///     P: oer_portable_machine_mmio::StandsOn<Bus, G::Open>,
+///     G: KeepsOpen + Send,
 ///     IrqSignal<E, Event>: Sync,
 /// {
 ///     other_hart(endpoint);
 /// }
 /// ```
-pub struct Endpoint<'d, E: SignalExecutor, P: Placement> {
-    registers: &'d mut Fifo<P>,
+pub struct Endpoint<'d, E: SignalExecutor, P, G: KeepsOpen>
+where
+    P: Placement + StandsOn<clocks::Bus, G::Open>,
+{
+    registers: &'d mut ShutEndpoint<P>,
     signal: &'static IrqSignal<E, Event>,
     /// Events taken from the signal and not yet used.
     came: Set<Event>,
@@ -52,12 +64,17 @@ pub struct Endpoint<'d, E: SignalExecutor, P: Placement> {
     before: Before,
     /// Not `Send`.
     hart: PhantomData<*const ()>,
+    /// The block on the host's bus: it ends behind the endpoint's own end.
+    on: G,
 }
 
 /// It masks what it enabled. Its handler's line is closed by then.
-impl<E: SignalExecutor, P: Placement> Drop for Endpoint<'_, E, P> {
+impl<E: SignalExecutor, P, G: KeepsOpen> Drop for Endpoint<'_, E, P, G>
+where
+    P: Placement + StandsOn<clocks::Bus, G::Open>,
+{
     fn drop(&mut self) {
-        self.registers.mask_events();
+        self.fifo().mask_events();
     }
 }
 
@@ -69,22 +86,36 @@ enum HandedOver {
     Lost,
 }
 
-impl<'d, E: SignalExecutor, P: Placement> Endpoint<'d, E, P> {
+impl<'d, E: SignalExecutor, P, G: KeepsOpen> Endpoint<'d, E, P, G>
+where
+    P: Placement + StandsOn<clocks::Bus, G::Open>,
+{
     /// The endpoint over `registers`, which the interrupt that raises
     /// `signal` wakes: it enables the console's interrupts.
     pub fn new(
-        registers: &'d mut Fifo<P>,
+        registers: &'d mut ShutEndpoint<P>,
+        on: G,
         signal: &'static IrqSignal<E, Event>,
         before: Before,
     ) -> Self {
-        registers.enable_events();
+        Fifo::new(registers.opened(on.open())).enable_events();
         Self {
             registers,
             signal,
             came: Set::EMPTY,
             before,
             hart: PhantomData,
+            on,
         }
+    }
+
+    /// The guard under which the endpoint works.
+    pub const fn on(&self) -> &G {
+        &self.on
+    }
+
+    fn fifo(&mut self) -> Fifo<On<'_, P>> {
+        Fifo::new(self.registers.opened(self.on.open()))
     }
 
     /// What the early writer lost and the number of the next frame, once: who writes here first
@@ -131,14 +162,14 @@ impl<'d, E: SignalExecutor, P: Placement> Endpoint<'d, E, P> {
         // IN-empty is an event: only one after this hand-over completes it.
         self.take_events().await;
         self.came = self.came.without(Event::InEmpty.set());
-        self.registers.send();
+        self.fifo().send();
         loop {
             let came = self
                 .wait(Event::InEmpty.set() | Event::BusReset.set())
                 .await;
             // Room tells the host read the packet; the event alone may be
             // the one of an earlier packet that came late.
-            if came.contains(Event::InEmpty) && self.registers.has_room() {
+            if came.contains(Event::InEmpty) && self.fifo().has_room() {
                 return HandedOver::Read;
             }
             if came.contains(Event::BusReset) {
@@ -153,7 +184,7 @@ impl<'d, E: SignalExecutor, P: Placement> Endpoint<'d, E, P> {
     async fn bus_stands(&mut self) {
         self.take_events().await;
         self.came = self.came.without(Event::BusReset.set());
-        poll_fn(|cx| match self.registers.bus() {
+        poll_fn(|cx| match self.fifo().bus() {
             Bus::InReset => again(cx),
             Bus::Stands => Poll::Ready(()),
         })
@@ -187,10 +218,10 @@ impl<'d, E: SignalExecutor, P: Placement> Endpoint<'d, E, P> {
                 let Some((&byte, tail)) = rest.split_first() else {
                     break;
                 };
-                if !self.registers.has_room() {
+                if !self.fifo().has_room() {
                     break;
                 }
-                self.registers.push(byte);
+                self.fifo().push(byte);
                 rest = tail;
             }
             let packet = unread.len().saturating_sub(rest.len());
@@ -230,10 +261,10 @@ impl<'d, E: SignalExecutor, P: Placement> Endpoint<'d, E, P> {
     fn drain(&mut self, buffer: &mut [u8]) -> usize {
         let mut length = 0_usize;
         for slot in buffer.iter_mut() {
-            if !self.registers.has_data() {
+            if !self.fifo().has_data() {
                 break;
             }
-            *slot = self.registers.pop();
+            *slot = self.fifo().pop();
             length = length.saturating_add(1);
         }
         length
@@ -246,11 +277,17 @@ fn again<T>(cx: &Context<'_>) -> Poll<T> {
     Poll::Pending
 }
 
-impl<E: SignalExecutor, P: Placement> embedded_io_async::ErrorType for Endpoint<'_, E, P> {
+impl<E: SignalExecutor, P, G: KeepsOpen> embedded_io_async::ErrorType for Endpoint<'_, E, P, G>
+where
+    P: Placement + StandsOn<clocks::Bus, G::Open>,
+{
     type Error = Infallible;
 }
 
-impl<E: SignalExecutor, P: Placement> embedded_io_async::Write for Endpoint<'_, E, P> {
+impl<E: SignalExecutor, P, G: KeepsOpen> embedded_io_async::Write for Endpoint<'_, E, P, G>
+where
+    P: Placement + StandsOn<clocks::Bus, G::Open>,
+{
     /// As [`Endpoint::send`]: all of `buffer`.
     async fn write(&mut self, buffer: &[u8]) -> Result<usize, Infallible> {
         self.send(buffer).await;
@@ -263,7 +300,10 @@ impl<E: SignalExecutor, P: Placement> embedded_io_async::Write for Endpoint<'_, 
     }
 }
 
-impl<E: SignalExecutor, P: Placement> embedded_io_async::Read for Endpoint<'_, E, P> {
+impl<E: SignalExecutor, P, G: KeepsOpen> embedded_io_async::Read for Endpoint<'_, E, P, G>
+where
+    P: Placement + StandsOn<clocks::Bus, G::Open>,
+{
     /// As [`Endpoint::receive`].
     async fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Infallible> {
         Ok(self.receive(buffer).await.len())

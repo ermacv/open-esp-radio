@@ -6,14 +6,12 @@ use core::{
 };
 use std::{vec, vec::Vec};
 
-use oer_ip_espressif_usb_serial_jtag_block::{Bus, Event};
+use oer_ip_espressif_usb_serial_jtag_block::{Bus, Event, Fifo, ShutPads};
 use oer_portable_values_bounded::Set;
 use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::device;
 
-use super::{
-    Fifo, Found, Handler, UsbClocks, UsbSerialJtagBusClock, UsbSerialJtagPhyClockReset, Wiring,
-};
+use super::{Found, Handler, UsbClocks, UsbSerialJtagBusClock, UsbSerialJtagPhyClockReset};
 use oer_ip_espressif_usb_serial_jtag_block::registers;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{Access, Asked, Direction, Entry, JournalLog, Probe};
@@ -184,7 +182,7 @@ fn on_journal(
     {
         let log = &log;
         let mut console = device::Device::new(
-            Wiring::new(registers::Pads::new(Block::hooked_at(
+            ShutPads::new(registers::Pads::new(Block::hooked_at(
                 log,
                 instances::UsbDevice,
             ))),

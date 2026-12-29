@@ -212,14 +212,15 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             interrupts.radio,
         );
     let pend_lines = chip.pend_lines;
+    let timer = chip.timg0_alarm.take();
     let alarm_line = hart.router().bind(
         interrupts.radio_alarm,
         RadioAlarmPart {
-            part: chip.timg0_alarm.interrupt,
+            part: timer.interrupt,
             pend: RadioPend::of_task(&radio_bound, pend_lines.line::<17>()),
         },
     );
-    let alarm = RadioAlarmProgram::new(chip.timg0_alarm.alarm, alarm_line);
+    let alarm = RadioAlarmProgram::new(timer.alarm, alarm_line);
     let pend = RadioPend::of_task(&radio_bound, pend_lines.line::<17>());
     let asked = RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>()));
     let mut entropy = Entropy::new(chip.entropy, chip.cycles);

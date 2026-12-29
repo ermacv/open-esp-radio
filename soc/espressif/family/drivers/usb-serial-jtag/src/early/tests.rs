@@ -3,7 +3,6 @@
 
 use std::vec::Vec;
 
-use oer_ip_espressif_usb_serial_jtag_block::Wiring;
 use oer_portable_values_counter::Ticks;
 use oer_protocols_host_link_line::early_line;
 use oer_protocols_host_link_wire::{PLACE, Piece, Receiver, Table, Turn};
@@ -36,12 +35,16 @@ impl Waits for Thousand {
     }
 }
 
-/// The chip's part, which an early writer never reaches.
-struct Untouched;
+/// The chip's part, of which an early writer asks one thing: whether the bus clock is open.
+struct Untouched(Option<()>);
 
 impl ClocksAndReset for Untouched {
-    fn compare(&self) -> Found {
-        panic!("a record asks nothing of the chip")
+    type Open = ();
+    fn found_open(&self) -> Option<()> {
+        self.0
+    }
+    fn compare(&self) -> Option<()> {
+        panic!("a record compares nothing")
     }
     fn open(&mut self) {
         panic!("a record opens nothing")
@@ -58,7 +61,7 @@ fn parts(block: Bench) -> Parts<Place, Untouched> {
     Parts {
         fifo: block.fifo(),
         handler: block.handler(),
-        device: Device::new(Wiring::new(block.pads()), Untouched),
+        device: Device::new(block.pads(), Untouched(Some(()))),
     }
 }
 
@@ -277,4 +280,19 @@ fn a_line_that_finds_no_room_waits_the_console_s_patience_once() {
     );
     let waited = cycles_now().wrapping_sub(before);
     assert!((1_000..1_000 + 3).contains(&waited), "{waited} cycles");
+}
+
+/// A record behind a shut bus clock reaches no word of the block and is told as lost by the next that goes out.
+#[test]
+fn a_record_behind_a_shut_clock_is_cut_and_counted() {
+    let block = Bench::new();
+    let shut = Parts {
+        device: Device::new(block.pads(), Untouched(None)),
+        ..parts(block)
+    };
+    let mut early: Early<Place, Untouched, Thousand> = Early::new(shut, Speaks::alone(7));
+    let line = early_line!(Info, "unheard");
+    assert_eq!(early.line(STAGE, Stamp::of_micros(0), &line), Written::Cut);
+    assert!(sent(block).is_empty());
+    assert_eq!(early.before().lost, 1);
 }

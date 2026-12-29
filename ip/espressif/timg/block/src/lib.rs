@@ -108,7 +108,7 @@ mod watchdog;
 
 pub use alarm::{Alarm, AlarmInterrupt, AlarmOn, AlarmParts, Observation, Target};
 pub use timer::{Divider, Microseconds};
-pub use watchdog::MainWatchdog;
+pub use watchdog::{MainWatchdog, ShutWatchdog};
 
 /// The threshold that ends a running periodic calculation at once.
 ///

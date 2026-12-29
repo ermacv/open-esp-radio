@@ -25,14 +25,23 @@ use oer_soc_espressif_family_drivers_usb_serial_jtag::{device, early::Speaks};
 use oer_soc_espressif_family_platform_bootstrap::startup::{BootProfile, Owners, Tuning};
 
 type WatchdogParts = (
+    watchdog::TimerGroup0Clock,
     MainWatchdog0,
     watchdog::RtcWatchdog,
     watchdog::SuperWatchdog,
 );
-type Watchdogs =
-    watchdog::BootWatchdogs<MainWatchdog0, watchdog::RtcWatchdog, watchdog::SuperWatchdog>;
-type ArmedWatchdogs =
-    watchdog::BootWatchdogs<MainWatchdog0, watchdog::ArmedRtcWatchdog, watchdog::SuperWatchdog>;
+type Watchdogs = watchdog::BootWatchdogs<
+    super::Group0,
+    MainWatchdog0,
+    watchdog::RtcWatchdog,
+    watchdog::SuperWatchdog,
+>;
+type ArmedWatchdogs = watchdog::BootWatchdogs<
+    watchdog::GroupShut,
+    MainWatchdog0,
+    watchdog::ArmedRtcWatchdog,
+    watchdog::SuperWatchdog,
+>;
 
 /// The S31 cold-start profile, at the default CPU clock.
 pub struct S31;
@@ -93,6 +102,7 @@ impl BootProfile for S31 {
             radio_power,
             brownout,
             analog,
+            timer_group0,
             main_watchdog0,
             rtc_watchdog,
             super_watchdog,
@@ -137,7 +147,7 @@ impl BootProfile for S31 {
                 flash: flash::Flash::new(flash.controller, flash.port, flash.clock),
                 reference: super::TUNING_REFERENCE.take(reference),
             },
-            watchdogs: (main_watchdog0, rtc_watchdog, super_watchdog),
+            watchdogs: (timer_group0, main_watchdog0, rtc_watchdog, super_watchdog),
             slow_clock: (frequency_counter, calibration_clock),
         }
     }
@@ -179,11 +189,11 @@ impl BootProfile for S31 {
             oer_portable_machine_mmio::read_volatile(&*stood)
         })
     }
-    fn take_watchdogs((main0, rtc, super_watchdog): WatchdogParts) -> Watchdogs {
-        watchdog::take_over(main0, rtc, super_watchdog)
+    fn take_watchdogs((group0, main0, rtc, super_watchdog): WatchdogParts) -> Watchdogs {
+        watchdog::take_over(group0, main0, rtc, super_watchdog)
     }
     fn reset_all(
-        (_main0, rtc, _super_watchdog): WatchdogParts,
+        (_group0, _main0, rtc, _super_watchdog): WatchdogParts,
         _asked: oer_soc_espressif_family_platform_bootstrap::stage_word::WideResetAsked,
     ) {
         drop(watchdog::reset_all(rtc));
@@ -367,12 +377,13 @@ impl BootProfile for S31 {
     }
     fn slow_clock(
         owner: &mut Self::SlowClock,
+        watchdogs: &Self::Watchdogs,
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<
         oer_soc_espressif_family_boot::slow_clock::SlowClockRate,
         oer_soc_espressif_family_boot::BootFailure,
     > {
-        super::measure_slow_clock(owner, deadline)
+        super::measure_slow_clock(owner, watchdogs.group0(), deadline)
     }
     fn publish(
         caches: &mut Self::Caches,

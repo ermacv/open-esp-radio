@@ -16,7 +16,7 @@ use oer_soc_espressif_family_interrupt_table::signal::host::{Host, foreign_signa
 use super::Endpoint;
 use crate::{
     Interrupt,
-    bench::{Bench, Place},
+    bench::{Bench, Clocked, Place},
 };
 use oer_ip_espressif_usb_serial_jtag_block::{Event, PACKET};
 use oer_ip_espressif_usb_serial_jtag_model::Raised;
@@ -25,7 +25,7 @@ use oer_protocols_host_link_wire::Before;
 /// The block, the endpoint over it and its interrupt.
 struct Console {
     block: Bench,
-    endpoint: Endpoint<'static, Host, Place>,
+    endpoint: Endpoint<'static, Host, Place, Clocked>,
     interrupt: &'static Interrupt<Host>,
 }
 
@@ -35,6 +35,7 @@ impl Console {
         let interrupt: &'static Interrupt<Host> = Box::leak(Box::new(Interrupt::for_host_test()));
         let endpoint = Endpoint::new(
             Box::leak(Box::new(block.fifo())),
+            Clocked,
             interrupt.signal(),
             Before::NONE,
         );
@@ -63,6 +64,7 @@ fn the_console_s_interrupts_are_enabled_for_as_long_as_the_endpoint_lives() {
     let interrupt: &'static Interrupt<Host> = Box::leak(Box::new(Interrupt::for_host_test()));
     let endpoint = Endpoint::new(
         Box::leak(Box::new(block.fifo())),
+        Clocked,
         interrupt.signal(),
         Before::NONE,
     );
@@ -326,6 +328,7 @@ fn an_endpoint_outside_its_executor_asks_again() {
     let block = Bench::new();
     let mut endpoint = Endpoint::new(
         Box::leak(Box::new(block.fifo())),
+        Clocked,
         foreign_signal(),
         Before::NONE,
     );
