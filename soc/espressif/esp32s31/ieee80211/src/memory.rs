@@ -79,13 +79,13 @@ pub trait Table: 'static {
 /// The ring's descriptors, the staging places and, with a reserve of three, the receive side's buffers,
 /// one MPDU a buffer.
 pub const RING: usize = 32;
-pub const STAGING: usize = 21;
-const RECEIVED: usize = 56;
+pub const STAGING: usize = 37;
+const RECEIVED: usize = 72;
 /// The longest chain that is sent.
-const CHAIN: usize = 32;
+const CHAIN: usize = 16;
 /// The transmit side's buffers: a chain on the air and one that is gathered meanwhile, and a frame of the
 /// engine's own and one of the station's.
-pub const BUFFERS: usize = 66;
+pub const BUFFERS: usize = 34;
 /// The octets of all of them.
 pub(crate) const PLACE: usize = Buffers::COUNT * Buffers::SIZE;
 const _: () = {
@@ -130,7 +130,7 @@ const _: () = {
     }
 };
 /// The receive window of an agreement: with every unit out and a frame that comes, staging places are free.
-pub const WINDOW: usize = 16;
+pub const WINDOW: usize = 32;
 /// The buffers that the network fills at once: a chain's, so that one way there and back brings the next
 /// one, and four for a higher category, which so waits for no chain to be written.
 pub const LENT: usize = CHAIN + 4;
@@ -142,7 +142,7 @@ const LANE: usize = LENT + PEERS + UNITS + COPIES + 1;
 
 oer_portable_memory_dma::arena! {
     /// The port's buffers, of both sides.
-    pub Buffers: window DmaWindow, count 122, size 1_664, floor 56,
+    pub Buffers: window DmaWindow, count 106, size 1_664, floor 56,
         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "wifi_buffers", for OfBuffers;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
