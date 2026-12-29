@@ -258,6 +258,12 @@ mod tests {
             ] });
             assert_eq!(paint(&metadata, "image").unwrap(), painted, "{dependency}");
         }
+        // One that begins by another's library links it through that.
+        let metadata = json!({ "packages": [
+            { "name": "image", "dependencies": [{ "name": "library" }] },
+            { "name": "library", "dependencies": [{ "name": "image" }, { "name": "oer-hil-agent" }] },
+        ] });
+        assert_eq!(paint(&metadata, "image").unwrap(), StackPaint::Painted);
     }
 
     #[test]

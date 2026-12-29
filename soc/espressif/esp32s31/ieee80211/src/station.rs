@@ -66,9 +66,9 @@ use oer_soc_espressif_family_radio_ieee80211_transmit_book::Book;
 
 use crate::level::{Counts, Lanes, Start};
 use crate::memory::{
-    ARBITER, BUFFERS, Between, Bridge, CONTROLLER, Caps, CountedAsks, Dma, GROUPS,
+    ARBITER, BUFFERS, Between, Bridge, CONTROLLER, Caps, CountedAsks, Dma, GROUPS, HEARD,
     LONGEST_RECEIVED, MACHINE, NetPort, OfImage, OfPlaces, OfRadio, OfStation, OfUnits, On, Places,
-    RECEIVE_BUFFERS, Ring, STAGING, Stages, Station, Table, UNITS,
+    RECEIVE_BUFFERS, Ring, STAGING, Stages, Station, Table,
 };
 use crate::network::Net;
 use crate::numbers::{RING, WINDOW};
@@ -216,7 +216,7 @@ pub struct Session<T: Table> {
 
 /// The controller's side.
 pub struct Controller<T: Table> {
-    program: Program<'static, Station, UNITS>,
+    program: Program<'static, Station, HEARD>,
     grounds: Grounds<'static, ARBITER, MACHINE, CONTROLLER>,
     told: &'static AtomicWaker,
     level: T::Notify,

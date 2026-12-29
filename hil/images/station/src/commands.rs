@@ -85,6 +85,14 @@ impl<'d, K, H: Hears, N, C, I> Commands<'d, K, H, N, C, I> {
     }
 }
 
+impl<K, H: Hears, N: QueueNotify, C, I> Commands<'_, K, H, N, C, I> {
+    /// What the radio refused since its installation began; `None` where no data flows.
+    async fn refused(&mut self) -> Option<Counts> {
+        let refused = self.counted.ask(()).await?.refused?;
+        Some(counts(&refused))
+    }
+}
+
 /// The network of a request; `None` where a length is none's.
 fn network(asked: &NameNetwork) -> Option<Network> {
     Some(Network {
@@ -154,6 +162,7 @@ impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Commands<'_,
     }
 
     async fn move_datagrams(&mut self, asked: MoveDatagrams) -> DatagramsMoved {
+        let earlier = self.refused().await;
         let (begun, before) = (self.clock.now(), self.beside.idle());
         let moved = self.speed.ask(asked).await;
         let us = whole(self.clock.now().saturating_duration_since(begun));
@@ -163,8 +172,16 @@ impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Commands<'_,
                 us,
                 idle_us: whole(after.saturating_sub(before)),
             });
+        // At once: what comes behind the measured time is slower to read, and refused for that.
+        let refused = earlier
+            .zip(self.refused().await)
+            .map(|(earlier, now)| now.since(&earlier));
         match moved {
-            Some(DatagramsMoved::Moved(moved)) => DatagramsMoved::Moved(Moved { beside, ..moved }),
+            Some(DatagramsMoved::Moved(moved)) => DatagramsMoved::Moved(Moved {
+                beside,
+                refused,
+                ..moved
+            }),
             Some(other) => other,
             None => DatagramsMoved::Unserved,
         }

@@ -14,7 +14,7 @@ speed = []
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 oer = { path = "../../../oer", features = ["console", "network-on-hart-1", "station"] }
-oer-hil-images-station = { path = "../station" }
+oer-hil-images-station = { path = "../station", default-features = false }
 oer-hil-services-station = { path = "../../services/station" }
 oer-hil-agent = { path = "../../agent" }
 oer-hil-services-profile = { path = "../../services/profile" }
@@ -35,7 +35,7 @@ instrumentation = ["trace", "cpu-load", "profile"]
 
 # What it chooses of its radio's memory; the rest follows from it.
 [package.metadata.open-radio.radio]
-receive-window = 16
+receive-window = 32
 longest-chain = 32
 gathers = "beside-the-air"
 ring = 32

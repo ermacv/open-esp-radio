@@ -39,6 +39,23 @@ pub struct Numbers {
     ring: u16,
 }
 
+impl Numbers {
+    /// Those that `variable` carries.
+    fn carried(variable: Option<&str>) -> Result<Self, String> {
+        match variable {
+            None => Err(format!(
+                "{VARIABLE} is not set: nothing hands the radio's numbers to this build"
+            )),
+            Some(NONE) => Err(
+                "the image has a radio and names no numbers of it: [package.metadata.open-radio.radio] of its \
+                 manifest says receive-window, longest-chain, gathers and ring"
+                    .to_owned(),
+            ),
+            Some(text) => toml::from_str(text).map_err(|error| format!("{VARIABLE}: {error}")),
+        }
+    }
+}
+
 /// When the next chain is gathered.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -67,23 +84,7 @@ pub fn handed(numbers: Option<Numbers>) -> Result<String, toml::ser::Error> {
 /// The build was handed none, the image declares none, or they are not of the form: with a text for whoever
 /// writes the manifest.
 pub fn rendered(variable: Option<&str>) -> Result<String, String> {
-    let numbers = match variable {
-        None => {
-            return Err(format!(
-                "{VARIABLE} is not set: nothing hands the radio's numbers to this build"
-            ));
-        }
-        Some(NONE) => {
-            return Err(
-                "the image has a radio and names no numbers of it: [package.metadata.open-radio.radio] of its \
-                 manifest says receive-window, longest-chain, gathers and ring"
-                    .to_owned(),
-            );
-        }
-        Some(text) => {
-            toml::from_str::<Numbers>(text).map_err(|error| format!("{VARIABLE}: {error}"))?
-        }
-    };
+    let numbers = Numbers::carried(variable)?;
     let gathers = match numbers.gathers {
         Gathers::BesideTheAir => "BesideTheAir",
         Gathers::BehindTheAir => "BehindTheAir",
@@ -99,6 +100,16 @@ pub fn rendered(variable: Option<&str>) -> Result<String, String> {
          pub const RING: usize = {};\n",
         numbers.receive_window, numbers.longest_chain, numbers.ring
     ))
+}
+
+/// The longest chain alone of the numbers that `variable` carries, for an image's network, whose sockets are as
+/// long as the chains that they fill.
+///
+/// # Errors
+///
+/// As [`rendered`].
+pub fn longest_chain(variable: Option<&str>) -> Result<u16, String> {
+    Numbers::carried(variable).map(|numbers| numbers.longest_chain)
 }
 
 #[cfg(test)]
@@ -120,6 +131,7 @@ mod tests {
         ] {
             assert!(constants.contains(constant), "{constant} in {constants}");
         }
+        assert_eq!(longest_chain(Some(TABLE)), Ok(7));
     }
 
     #[test]
