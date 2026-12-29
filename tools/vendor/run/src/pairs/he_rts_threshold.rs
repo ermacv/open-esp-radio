@@ -46,8 +46,8 @@ use oer_protocols_ieee80211_core_datapath::cost::longest_below;
 use oer_protocols_ieee80211_wire::phy::{
     Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, LegacyRate, PhyRate, PpduBandwidth, SpatialStreams,
 };
+use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
 use super::{Answers, Devices, First, Made, Pair, Start, Step};
 

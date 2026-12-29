@@ -4,9 +4,7 @@
 
 use super::*;
 use crate::record::ExhaustedWait;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::{
-    AnalogAsWritten, AnalogMaster, HostScript,
-};
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{AnalogAsWritten, AnalogMaster, HostScript};
 
 /// A SAR sample two of whose measurements a point averages to `level` with
 /// `codes` and the offset 360: `phy_rfcal_pwrctrl`'s average of two

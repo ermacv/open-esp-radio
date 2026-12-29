@@ -27,7 +27,7 @@ use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogSpace;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::pbus_of;
 use std::vec::Vec;
 
@@ -640,7 +640,7 @@ fn the_calibration_aims_at_0x40_and_covers_at_the_attenuation_found() {
 /// conversion never ready.
 #[test]
 fn every_fault_of_the_calibration_takes_its_levels_down() {
-    use oer_soc_espressif_esp32s31_testing_models::analog_bus::{
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
         AnalogAsWritten, AnalogMaster, HostScript,
     };
     const STOPPED: Measured = Measured {
@@ -760,7 +760,7 @@ fn the_loopback_s_gain_force_fault_keeps_the_tx_iq_s_site() {
 /// record.
 #[test]
 fn the_exit_s_fault_answers_before_the_loopback_s() {
-    use oer_soc_espressif_esp32s31_testing_models::analog_bus::{
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
         AnalogAsWritten, AnalogMaster, HostScript,
     };
     let (result, record) = calibrated(

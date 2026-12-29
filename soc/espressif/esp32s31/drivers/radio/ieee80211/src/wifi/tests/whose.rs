@@ -17,7 +17,7 @@ use oer_ip_espressif_wifi_mac_block::registers::{
 use oer_portable_machine_model::{Access, Direction, Region};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{ChainKey, GroupAt, PairwiseAt, VifRole};
-use oer_soc_espressif_esp32s31_testing_models::regions::{modem_pwr, wifi_mac};
+use oer_soc_espressif_esp32s31_testing_models::{regions::modem_pwr, regions::wifi_mac};
 
 use std::vec::Vec;
 

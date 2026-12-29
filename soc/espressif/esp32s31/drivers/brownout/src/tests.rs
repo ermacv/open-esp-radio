@@ -10,6 +10,9 @@ use oer_portable_machine_model::{
 };
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
+    AnalogAsWritten, Command, HostScript, OnTheBus, bus_view,
+};
 use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::{Address, Host},
@@ -17,10 +20,8 @@ use oer_soc_espressif_esp32s31_pac::{
     i2c_ana_mst_mem::PhyI2cCommandRam,
     lp_ana::LpAnaBrownout,
 };
-use oer_soc_espressif_esp32s31_testing_models::{
-    analog_bus::{AnalogAsWritten, AnalogMaster, Command, HostScript, OnTheBus, bus_view},
-    regions,
-};
+use oer_soc_espressif_esp32s31_testing_models::bus_alone::BusAlone;
+use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline};
 use std::vec::Vec;
 
@@ -48,7 +49,7 @@ fn budget() -> BootBudget {
         .expect("the budget lies below the watchdog")
 }
 
-type Log = JournalLog<AnalogMaster<AnalogAsWritten>, Unmarked>;
+type Log = JournalLog<BusAlone<AnalogAsWritten>, Unmarked>;
 
 /// The policy's run on a journal whose master's hosts idle as `idle`
 /// says, every other word read as written, the boot's deadline started
@@ -63,7 +64,7 @@ fn run_profile(
     idle: HostIdle,
     spent: Duration,
 ) -> (Log, Result<(), Fault<WaitFailure>>) {
-    let log = JournalLog::new(AnalogMaster::new(
+    let log = JournalLog::new(BusAlone::new(
         HostScript::Idle(idle),
         AnalogAsWritten::new(ANSWERED),
     ));
@@ -197,7 +198,7 @@ fn the_threshold_writes_the_level_over_the_byte_it_read_on_host_one() {
             },
         ]
     );
-    assert_eq!(log.answers().space().byte(byte), Some(0b1010_0111));
+    assert_eq!(log.answers().0.space().byte(byte), Some(0b1010_0111));
 }
 
 #[test]
@@ -211,7 +212,7 @@ fn the_profile_s_level_is_the_code_written() {
     };
     let (log, outcome) = run_profile(&profile, HostIdle::AtFirstRead, Duration::ZERO);
     assert_eq!(outcome, Ok(()));
-    assert_eq!(log.answers().space().byte(byte), Some(0b1010_0010));
+    assert_eq!(log.answers().0.space().byte(byte), Some(0b1010_0010));
 }
 
 #[test]
@@ -290,7 +291,7 @@ fn driven(
     before: impl FnOnce(&mut LpAnaBrownout<At<'_>>),
     drive: impl FnOnce(BrownoutDetector<At<'_>>),
 ) -> (Log, Vec<Access>) {
-    let log = JournalLog::new(AnalogMaster::new(
+    let log = JournalLog::new(BusAlone::new(
         HostScript::Idle(HostIdle::AtFirstRead),
         AnalogAsWritten::new(ANSWERED),
     ));

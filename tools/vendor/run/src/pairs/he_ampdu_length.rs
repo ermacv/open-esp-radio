@@ -20,8 +20,8 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_protocols_ieee80211_wire::phy::{
     Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, Nanoseconds, PhyRate, PpduBandwidth, SpatialStreams,
 };
+use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
 use super::{Answers, Devices, Made, Pair, Start, Step};
 

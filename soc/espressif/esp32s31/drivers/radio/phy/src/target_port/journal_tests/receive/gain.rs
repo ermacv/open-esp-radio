@@ -122,9 +122,9 @@ enum Fault {
 /// The models of [`models`] but for `fault`.
 fn faulty(receiver: Receiver, fault: Fault) -> Devices {
     use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
-    use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
-    use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
-    use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
     let mut devices = devices(EstimatorScript {
         ready: match fault {
             Fault::Estimator(ready) => Readiness::For(ready),

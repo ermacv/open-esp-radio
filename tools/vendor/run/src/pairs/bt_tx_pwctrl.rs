@@ -15,13 +15,13 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
 };
 use oer_soc_espressif_esp32s31_hal::analog_i2c::{Address, bbtop};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::Command;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::ReadWrite;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::Command;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::ReadWrite;
+use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
 use super::{Devices, Pair, Start, Step};
 

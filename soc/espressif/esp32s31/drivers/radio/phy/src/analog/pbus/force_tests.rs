@@ -20,11 +20,10 @@ use oer_soc_espressif_esp32s31_hal::{
     },
     types::PhyWifiEnable,
 };
+use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::{
-    counter::Jumping,
-    phy::{devices::PhyDevices, modem::WifiBaseband},
-    regions,
+    counter::Jumping, phy::devices::PhyDevices, regions,
 };
 
 use super::force_test;

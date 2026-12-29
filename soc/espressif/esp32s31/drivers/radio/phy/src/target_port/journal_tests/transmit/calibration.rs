@@ -10,9 +10,9 @@ use crate::tx::calibration::{
     PhyTxCapSearchOutcome, PhyTxCapSearchRequest, enter_tx_calibration, exit_tx_calibration,
 };
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 
 /// A force test the record keeps at `site`.
 fn ran_out(site: WaitSite, (selector, path, value): (Selector, PbusPath, u16)) -> ExhaustedWait {

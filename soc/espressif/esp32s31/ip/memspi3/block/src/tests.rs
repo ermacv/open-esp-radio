@@ -17,7 +17,9 @@ use oer_soc_espressif_esp32s31_pac::{
     spi1_mem_s::{Memspi3Psram, dictionaries::ChipSelect},
 };
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
-use oer_soc_espressif_esp32s31_testing_models::psram::{Psram as Model, Transaction as Started};
+use oer_soc_espressif_esp32s31_testing_models::{
+    psram::Psram as Model, psram::Transaction as Started,
+};
 
 use super::*;
 use oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd;

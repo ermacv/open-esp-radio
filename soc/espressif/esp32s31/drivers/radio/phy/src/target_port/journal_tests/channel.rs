@@ -12,12 +12,12 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
+use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
 use crate::{
     PhyConfig, PhyState,
@@ -643,7 +643,7 @@ struct TxCapReadsBack {
     answer: u8,
 }
 
-impl oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace for TxCapReadsBack {
+impl oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogSpace for TxCapReadsBack {
     fn written(
         &self,
         address: crate::analog::i2c::Address,

@@ -38,6 +38,7 @@ oer-soc-espressif-esp32s31-ip-memspi3-model = { path = "../../ip/memspi3/model" 
 oer-ip-ap-memory-octal-psram-model = { path = "../../../../../ip/ap-memory/octal-psram/model" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
+oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model = { path = "../../ip/i2c-ana-mst/model" }
 oer-portable-values-address-space = { path = "../../../../../portable/values/address-space" }
 oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
 oer-tools-test-ui-cases = { path = "../../../../../tools/test/ui-cases" }

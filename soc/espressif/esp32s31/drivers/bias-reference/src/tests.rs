@@ -7,13 +7,14 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Entry, JournalLog, RunInstant, Unmarked};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
+    AnalogAsWritten, AnalogSpace, Command, HostScript, OnTheBus, bus_view,
+};
 use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::Address, i2c_ana_mst::I2cAnaMst, i2c_ana_mst_mem::PhyI2cCommandRam,
 };
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::{
-    AnalogAsWritten, AnalogMaster, AnalogSpace, Command, HostScript, OnTheBus, bus_view,
-};
+use oer_soc_espressif_esp32s31_testing_models::bus_alone::BusAlone;
 use oer_soc_espressif_family_boot::wait::BootBudget;
 use std::{collections::VecDeque, rc::Rc, vec::Vec};
 
@@ -99,7 +100,7 @@ impl AnalogSpace for Behind {
     }
 }
 
-type Log = JournalLog<AnalogMaster<Behind>, Unmarked>;
+type Log = JournalLog<BusAlone<Behind>, Unmarked>;
 type Bus<'l> = oer_portable_machine_mmio::hook::Hooked<'l, Log, instances::I2cAnaMst>;
 
 /// `steps` over the bus with `reference` behind it: the commands, and what they answered.
@@ -108,7 +109,7 @@ fn over<T>(
     idle: HostIdle,
     steps: impl FnOnce(Master<'_, Bus<'_>>, &BootDeadline<'_, dyn Clock<Boot> + '_>) -> T,
 ) -> (Vec<Command>, T) {
-    let log: Log = JournalLog::new(AnalogMaster::new(
+    let log: Log = JournalLog::new(BusAlone::new(
         HostScript::Idle(idle),
         Behind(Rc::clone(reference)),
     ));
