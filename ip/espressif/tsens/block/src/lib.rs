@@ -62,33 +62,6 @@ impl<P: Placement> Sensor<P> {
         Self { words }
     }
 
-    /// Enable the sensor's register bank.
-    ///
-    /// SOURCE: BLOB_LIBPHY_PHY_TSENS_READ_INIT.
-    pub fn enable_register_bank(&mut self) {
-        self.words.modify_clk_conf(|w| {
-            w.set_clk_en();
-        });
-    }
-
-    /// Enable the readout path as the PHY library does.
-    ///
-    /// SOURCE: BLOB_LIBPHY_PHY_TSENS_READ_INIT.
-    pub fn enable_readout(&mut self) {
-        self.words.modify_clk_conf(|w| {
-            w.set_bit_23_opaque();
-        });
-    }
-
-    /// Enable the conversion path as the PHY library does.
-    ///
-    /// SOURCE: BLOB_LIBPHY_PHY_TSENS_READ_INIT.
-    pub fn enable_conversion(&mut self) {
-        self.words.modify_clk_conf(|w| {
-            w.set_bit_9_opaque();
-        });
-    }
-
     /// Power the sensor up or down.
     ///
     /// SOURCE: ROM_REV0_PHY_TSENS, BLOB_LIBPHY_PHY_TSENS_READ_INIT.
@@ -130,9 +103,6 @@ pub trait Supply {
 pub trait Supplied {
     type Supply;
     type Clocked;
-
-    /// The writes of [`Supply::on`] over a clock that is open already.
-    fn power_on(&mut self, settle: impl FnOnce());
 
     /// The proof that opens the sensor's words (`oer_portable_machine_mmio::Shut::opened`).
     fn clocked(&self) -> &Self::Clocked;

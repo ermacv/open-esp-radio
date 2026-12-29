@@ -165,7 +165,11 @@ fn the_bootstrap_takes_over_arms_its_own_backstop_and_hands_it_on_fed() {
     let log = journal(0);
     {
         let watchdogs = take_over(
-            MainWatchdog::new(Watchdog::new(Block::hooked_at(&log, instances::Timg0))),
+            TimerGroup0Clock::new(HpSysClkrstTimg0::new(Block::hooked_at(
+                &log,
+                instances::HpSysClkrst,
+            ))),
+            ShutWatchdog::new(Watchdog::new(Block::hooked_at(&log, instances::Timg0))),
             RtcWatchdog::new(LpWdt::new(Block::hooked_at(&log, instances::LpWdt))),
             SuperWatchdog::new(LpWdtSwd::new(Block::hooked_at(&log, instances::LpWdt))),
         );
@@ -175,20 +179,30 @@ fn the_bootstrap_takes_over_arms_its_own_backstop_and_hands_it_on_fed() {
             [Step::SuperKey(UNLOCK), Step::SuperConfig, Step::SuperKey(0)]
         );
         assert_eq!(
-            taken[3..],
+            taken[3],
+            Step::GroupClock(0),
+            "then group zero's bus clock, before a word of the group"
+        );
+        assert_eq!(
+            taken[4..],
             stop(0),
-            "then group zero's stop, the RTC watchdog untouched"
+            "then its stop, the RTC watchdog untouched"
         );
         let armed = watchdogs.arm(hold());
         assert_eq!(
-            steps(&log)[7..],
+            steps(&log)[8..9],
+            [Step::GroupClock(0)],
+            "the group is shut behind its last use"
+        );
+        assert_eq!(
+            steps(&log)[9..],
             arm(1_365_795 >> 1, None, [RESET_RTC, OFF], 0)
         );
         armed.hand_off();
     }
     let all = steps(&log);
     assert_eq!(
-        all[13..],
+        all[15..],
         [Step::RtcKey(UNLOCK), Step::RtcFeed, Step::RtcKey(0)],
         "the hand-off's feed is the last store, and the watchdog stays armed"
     );
@@ -206,7 +220,7 @@ fn a_reset_that_is_asked_for_is_the_wide_one_after_the_short_hold() {
 }
 
 #[test]
-fn the_runtime_runs_the_groups_then_stops_both_main_watchdogs_then_arms_the_rtc_watchdog() {
+fn the_runtime_stops_each_main_watchdog_in_its_open_group_and_arms_the_rtc_watchdog_last() {
     let one = arm(1_365_795 >> 1, None, [RESET_RTC, OFF], 0);
     // Four seconds, which the hardware does not double.
     let two = |fill| {
@@ -233,14 +247,14 @@ fn the_runtime_runs_the_groups_then_stops_both_main_watchdogs_then_arms_the_rtc_
             &log,
             instances::HpSysClkrst,
         )));
-        let group1 = TimerGroup1Clock::new(HpSysClkrstTimg1::new(Block::hooked_at(
+        let group1 = TimerGroup1Found::new(HpSysClkrstTimg1::new(Block::hooked_at(
             &log,
             instances::HpSysClkrst,
         )));
-        let mut main0 = MainWatchdog::new(Watchdog::new(Block::hooked_at(&log, instances::Timg0)));
-        let mut main1 = MainWatchdog::new(Watchdog::new(Block::hooked_at(&log, instances::Timg1)));
+        let mut main0 = ShutWatchdog::new(Watchdog::new(Block::hooked_at(&log, instances::Timg0)));
+        let mut main1 = ShutWatchdog::new(Watchdog::new(Block::hooked_at(&log, instances::Timg1)));
         let rtc = RtcWatchdog::new(LpWdt::new(Block::hooked_at(&log, instances::LpWdt)));
-        let (_running, _armed) = arm_runtime(
+        let (_group1, _armed) = arm_runtime(
             &mut group0,
             group1,
             &mut main0,
@@ -250,9 +264,11 @@ fn the_runtime_runs_the_groups_then_stops_both_main_watchdogs_then_arms_the_rtc_
             hang,
         );
         let mut expected = std::vec![Step::GroupClock(0); 1];
-        expected.extend([Step::GroupClock(1); 4]);
         expected.extend(stop(0));
+        expected.push(Step::GroupClock(0));
+        expected.extend([Step::GroupClock(1); 4]);
         expected.extend(stop(1));
+        expected.push(Step::GroupClock(1));
         expected.extend(armed);
         assert_eq!(steps(&log), expected);
     }

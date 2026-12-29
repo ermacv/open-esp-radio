@@ -115,3 +115,8 @@ description = "SOURCE: s31-a rev v0.0, with s31-b as the sender, channel 13, 202
 id = "HW_S31_MASTER_IDLE_BEHIND_A_STOP_20261229"
 kind = "unattested-hil-observation"
 description = "SOURCE: s31-a rev v0.0 with s31-b as the sender, channel 13, 2026-12-29, the probe esp32s31-rx-ring at d212361226, run radio-pair-1798566743020213815, case take-down, results SHA-256 8da771360e3ad00671efc71ec54569179785da8b5f44db1dad6932932356c27b. The registration samples both hosts of the analog-I2C master (I2C0_CTRL.I2C0_BUSY, I2C1_CTRL.I2C1_BUSY) before any command of its own. Behind each of 30 whole stops of the radio in one boot, 10 from RF open, 10 from RF closed and 10 of a registration let go at moments spread over its polls, both hosts were idle. Not shown: a stop with a command on the bus that does not end."
+
+[[sources]]
+id = "HW_S31_TSENS_WITHOUT_THE_READOUT_S_OPENING_20261229"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a rev v0.0 (receiver) with s31-b (sender), 2026-12-29, radio-pair's cases cold-snapshots, bring-up, peer and take-down, four runs in turn: 11372831a, whose registration opened the sensor's readout before its power-on by three stores of LP_TSENS.CLK_CONF, and f6569db2b, which makes none of them. LP_TSENS.CTRL's code once the radio was up: 104 and 106 with the stores, 105 and 106 without. The range's DAC as the first read of a registration found it was 15 in all four, the five reference temperatures of the calibration were equal to the degree, and no PHY record held a wait that ran out. evidence/743-3i, SHA256SUMS. One board at room temperature, one range: the other four ranges were not read."

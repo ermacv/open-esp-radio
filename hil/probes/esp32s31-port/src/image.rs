@@ -415,14 +415,15 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             pend: raise,
         },
     );
+    let timer = chip.timg0_alarm.take();
     let alarm_line = hart.router().bind(
         radio_alarm_token,
         RadioAlarmPart {
-            part: chip.timg0_alarm.interrupt,
+            part: timer.interrupt,
             pend: pend(),
         },
     );
-    let alarm = Timg0LevelAlarm::new(chip.timg0_alarm.alarm, alarm_line);
+    let alarm = Timg0LevelAlarm::new(timer.alarm, alarm_line);
 
     let (_clocks, shares) = chip.clocks.running();
     let (

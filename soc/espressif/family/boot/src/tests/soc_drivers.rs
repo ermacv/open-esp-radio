@@ -68,13 +68,17 @@ impl access_control::Registers for Soc<'_> {
         self.log.push(Event::Memory);
     }
 }
+/// The generator's bus clock, open.
+struct Opened;
 impl entropy::Registers for Soc<'_> {
     type Noise = u8;
     type Cutoff = u16;
-    fn open_bus_clock(&mut self) {
+    type Open = Opened;
+    fn open_bus_clock(&mut self) -> Opened {
         self.log.push(Event::BusClock);
+        Opened
     }
-    fn open_clock(&mut self) {
+    fn open_clock(&mut self, _: &Opened) {
         self.log.push(Event::Clock);
     }
     fn assert_reset(&mut self) {
@@ -83,7 +87,7 @@ impl entropy::Registers for Soc<'_> {
     fn release_reset(&mut self) {
         self.log.push(Event::ReleaseReset);
     }
-    fn configure_noise(&mut self, p: &entropy::Profile<u8, u16>) {
+    fn configure_noise(&mut self, _: &Opened, p: &entropy::Profile<u8, u16>) {
         self.log.push(Event::Noise(
             p.noise_source,
             p.noise_position,
@@ -91,25 +95,25 @@ impl entropy::Registers for Soc<'_> {
             p.adaptive_cutoff,
         ));
     }
-    fn configure_health_test(&mut self, samples: u16) {
+    fn configure_health_test(&mut self, _: &Opened, samples: u16) {
         self.log.push(Event::Health(samples));
     }
-    fn enable_sampling(&mut self) {
+    fn enable_sampling(&mut self, _: &Opened) {
         self.log.push(Event::Sample);
     }
-    fn start_health_test(&mut self) {
+    fn start_health_test(&mut self, _: &Opened) {
         self.log.push(Event::Start);
     }
-    fn end_health_tests(&mut self) {
+    fn end_health_tests(&mut self, _: &Opened) {
         self.log.push(Event::End);
     }
-    fn disable_sampling(&mut self) {
+    fn disable_sampling(&mut self, _: &Opened) {
         self.log.push(Event::NoSample);
     }
-    fn close_clock(&mut self) {
+    fn close_clock(&mut self, _: &Opened) {
         self.log.push(Event::NoClock);
     }
-    fn close_bus_clock(&mut self) {
+    fn close_bus_clock(&mut self, _: Opened) {
         self.log.push(Event::NoBusClock);
     }
 }
@@ -178,7 +182,7 @@ fn the_generator_s_stop_ends_its_tests_first_and_its_bus_clock_last() {
         time: &time,
         advance: Cell::new(false),
     };
-    entropy::stop(&mut registers);
+    entropy::stop(&mut registers, Opened);
     assert_eq!(
         registers.log,
         [

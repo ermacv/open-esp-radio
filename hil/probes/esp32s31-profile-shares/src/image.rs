@@ -94,7 +94,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let AlarmParts {
         mut alarm,
         interrupt,
-    } = chip.timg0_alarm;
+    } = chip.timg0_alarm.take();
     let mut spin = hart.router().bind(spin, interrupt);
     let on_hart = hart.on_hart();
     let alarm = alarm.on();
@@ -102,7 +102,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (writer, rights) = chip.rights.next();
     let (right, _rights) = rights.next();
     let (sampler, ticks) = SAMPLER.take(right).split(
-        chip.timg1_alarm,
+        chip.timg1_alarm.take(),
         Harts::Both(hart1.counter(chip.counters)),
         &SAMPLED,
     );

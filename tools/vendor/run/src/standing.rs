@@ -347,24 +347,42 @@ impl Standing {
 }
 
 /// `state`, the vendor's at its end, as it would be had each call of `calls` whose operation ours
-/// makes before the compared part been made there in the vendor's run too: a word or an analog
-/// register that such a call wrote and another of `steps` wrote as well holds what that step wrote
-/// last. `steps` are the vendor's record's, each with its entry.
-pub fn reordered(mut state: State, steps: &[(EntryIndex, Step)], calls: &[Extent]) -> State {
-    let before = |at: EntryIndex| {
-        calls
-            .iter()
-            .any(|call| call.before.is_some() && call.holds(at))
-    };
-    // The last write of a place in the calls that stand before, or outside them.
-    let last = |moved: bool, of: &dyn Fn(&Step) -> Option<u32>| {
+/// makes before the compared part been made there in the vendor's run too, by what its pair expects of ours: a word or an
+/// analog register that such a call wrote holds what another of `steps` wrote last; where none did, what the
+/// pairs' expectations write there last; and where they write nothing, what stood in `start`, the
+/// vendor's at its beginning. `steps` are the vendor's record's, each with its entry.
+pub fn reordered(
+    mut state: State,
+    start: &State,
+    steps: &[(EntryIndex, Step)],
+    calls: &[Extent],
+) -> State {
+    let calls: Vec<&Extent> = calls.iter().filter(|call| call.before.is_some()).collect();
+    let within = |call: &Extent| {
         steps
             .iter()
-            .rev()
-            .filter(|(at, _)| before(*at) == moved)
-            .find_map(|(_, step)| of(step))
+            .filter(|(at, _)| call.holds(*at))
+            .map(|(_, step)| *step)
+            .collect::<Vec<_>>()
     };
-    for (region, words) in &mut state.memories {
+    let moved: Vec<Step> = calls.iter().flat_map(|call| within(call)).collect();
+    let expected: Vec<Step> = calls
+        .iter()
+        .flat_map(|call| (call.pair.expected)(&within(call)))
+        .collect();
+    let others: Vec<Step> = steps
+        .iter()
+        .filter(|(at, _)| !calls.iter().any(|call| call.holds(*at)))
+        .map(|(_, step)| *step)
+        .collect();
+    // What a place that the calls wrote holds at the end; none where they did not write it.
+    let ends = |of: &dyn Fn(&Step) -> Option<u32>, stood: Option<u32>| {
+        let last = |steps: &[Step]| steps.iter().rev().find_map(of);
+        let written = last(&moved)?;
+        let behind = last(&others).or_else(|| last(&expected)).or(stood)?;
+        Some((written, behind))
+    };
+    for (memory, (region, words)) in state.memories.iter_mut().enumerate() {
         for (index, word) in words.iter_mut().enumerate() {
             let written = |step: &Step| match step {
                 Step::Access(access)
@@ -376,10 +394,15 @@ pub fn reordered(mut state: State, steps: &[(EntryIndex, Step)], calls: &[Extent
                 }
                 _ => None,
             };
-            if let (Some(moved), Some(other)) = (last(true, &written), last(false, &written)) {
+            let stood = start
+                .memories
+                .get(memory)
+                .and_then(|(_, words)| words.get(index))
+                .copied();
+            if let Some((moved, behind)) = ends(&written, stood) {
                 // The bits that the word does not hold as they were written stay as it holds them.
                 let kept = moved ^ *word;
-                *word = other & !kept | *word & kept;
+                *word = behind & !kept | *word & kept;
             }
         }
     }
@@ -392,8 +415,13 @@ pub fn reordered(mut state: State, steps: &[(EntryIndex, Step)], calls: &[Extent
             }
             _ => None,
         };
-        if let (Some(_), Some(other)) = (last(true, &written), last(false, &written)) {
-            *byte = other.to_le_bytes()[0];
+        let stood = start
+            .analog
+            .iter()
+            .find(|(at, _)| at == address)
+            .map(|(_, byte)| u32::from(*byte));
+        if let Some((_, behind)) = ends(&written, stood) {
+            *byte = behind.to_le_bytes()[0];
         }
     }
     state

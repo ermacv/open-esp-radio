@@ -134,17 +134,22 @@ flash's driver (`soc/espressif/esp32s31/drivers/flash`) owns, takes and tunes. T
 knowledge's render of the facts (`oer-soc-espressif-esp32s31-knowledge`'s
 `memory`), which the HAL's `system::memory::map` gives as layout regions.
 
-The watchdog owners retain both timer groups' clock/reset words. Runtime
-startup selects XTAL and enables TIMG0 T0 through a private watchdog operation
-that changes only `T0_SRC_SEL/T0_CLK_EN`; it preserves group reset, APB, T1 and
-watchdog clocks. MWDT0 keeps that authority inside `StoppedMainWatchdog`.
+A timer group is shut while nobody uses it (`TimerGroup0Clock`, `TimerGroup1Clock` of `ip/hp-sys-clkrst`),
+and its registers are given out shut. The start opens each group, stops its main watchdog and shuts the group; group
+one is reset first, group zero never, since a reset gives the watchdog its flash boot protection back.
 The alarms are the timer group's own operations (`ip/espressif/timg`: `Alarm`, off, `AlarmOn`,
 its guard, and `AlarmInterrupt`, the handler's part). `peripherals::timer_group` holds what the chip
 says of them: the two instances, and the crystal that drives each group's timer 0, whose cycles in a
-microsecond are the divider. `Hardware::timg0_alarm` and `timg1_alarm` adopt the parts without a
-write; neither reaches its group's reset. Group zero's alarm is a level task's timer, group one's the
-profiler's, and a T1 has no owner. Runtime startup also selects XTAL for TIMG1 T0 and opens its clock
-in group one's clock word, after the group's reset pulse, and closes T1's.
+microsecond are the divider. `Hardware::timg0_alarm` and `timg1_alarm` are the alarms with their groups shut: `take`
+opens the group for the image's life, its timer 0 from the crystal and no other clock of it, for the alarm lies in the
+interrupt table from then on. Group zero's alarm is a level task's timer, group one's the
+profiler's, and a T1 has no owner.
+
+The system timer and the random generator run since the bootstrap. The adoption reads the clock word of each once,
+before the first read of the counter, and compares it with what the bootstrap opened: equal, it writes nothing;
+different, the system timer is set up as the bootstrap does it, and the generator is a stopped one, which the first draw
+starts. `Hardware::found` says which, and the program's start tells a gate that was found shut as an error. The system
+timer stands open for the image's life, for every context reads its counter.
 
 `Hardware::cache_counters` is the L1 cache's access counters, a device of the chip's cache block
 (`esp32s31/ip/cache`, `counters`), each field named by what the stand saw it count. No product owner
@@ -174,7 +179,8 @@ the analog bus's gate and selects its source by the same two devices, for as lon
 
 Timer group zero's frequency counter is the IP block
 `oer-ip-espressif-timg-block` (`FrequencyCounter`), and its target word is
-`CalibrationClock` of `oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block`: the split makes
+`CalibrationClock` of `oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block`. The bootstrap opens the group before its
+first word of it, for the watchdog's stop, and shuts it behind the count. The split makes
 both for the bootstrap, whose binding lends them to the chip's low-power
 clocks' driver.
 

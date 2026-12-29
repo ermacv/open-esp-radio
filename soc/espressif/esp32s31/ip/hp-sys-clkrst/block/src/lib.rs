@@ -20,7 +20,8 @@
 //! clock's measurement.
 //!
 //! Two more, [`TimerGroup0Clock`] and [`TimerGroup1Clock`], hold the timer
-//! groups' clock and reset words; their user is the watchdogs' driver.
+//! groups' clock and reset words; their users are the watchdogs' driver and who takes a group's
+//! timer.
 //!
 //! One, [`BusMonitorClock`], holds the bus monitor's gate; its user is the runtime's start.
 //!
@@ -82,7 +83,10 @@ pub use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
 pub use oer_soc_espressif_esp32s31_pac::dictionaries::Reset;
 pub use psram::PsramControllerClock;
 pub use shares::{Share, Shares, Trunk, holder, node};
-pub use timer_group::{ClocksGroup, TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running};
+pub use timer_group::{
+    TimerGroup0Clock, TimerGroup0Kept, TimerGroup0Lent, TimerGroup0Open, TimerGroup0Running,
+    TimerGroup1Clock, TimerGroup1Found, TimerGroup1Open, TimerGroup1Running,
+};
 pub use voltage_monitor::VoltageMonitorClock;
 
 /// The CPU's root clocks (`SOC_CLK_SEL`).

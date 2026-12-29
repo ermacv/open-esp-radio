@@ -19,7 +19,7 @@ pub async fn reunite<T>(
         + WaitTally,
 {
     let mut sensor = TemperatureSensor::take(&mut partitions.sensor, &mut partitions.sensor_supply);
-    let mut powered = sensor.power_on_for_registration(|| {}, timer);
+    let mut powered = sensor.power_on(|| {}, timer);
     let settled = powered.settled(timer).await;
     let mut slot = MaybeUninit::uninit();
     let place = PhyPlace::<_>::place(

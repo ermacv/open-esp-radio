@@ -15,12 +15,15 @@
 //! `esp-hal/src/timer/timg.rs:655-669` (the S31 latches its configuration,
 //! a disable included); the unit's `ESP_IDF_4D59230D_S31_TIMG_WDT`.
 
-use oer_portable_machine_mmio::Placement;
+use oer_portable_machine_mmio::{Placement, Shut};
 
-use crate::registers::{Watchdog, wdtwprotect::WdtWkey};
+use crate::registers::{Watchdog, clocks, wdtwprotect::WdtWkey};
 
 #[cfg(test)]
 mod tests;
+
+/// The main watchdog's words behind the gate of its group's bus clock.
+pub type ShutWatchdog<P> = Shut<Watchdog<P>, clocks::Bus>;
 
 /// The group's main watchdog. The ROM may leave it running with flash boot
 /// protection; its owner stops it.

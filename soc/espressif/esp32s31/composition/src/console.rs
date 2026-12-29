@@ -12,7 +12,12 @@ use oer_soc_espressif_family_interrupt_table::{
 use oer_soc_espressif_family_platform_executor::Executor;
 
 /// The console's byte stream, of a task of hart 0's executor, while the console is on.
-pub type Console<'d> = Endpoint<'d, Executor<Esp32s31, 0>, hw::UsbSerialJtagPlacement>;
+pub type Console<'d> = Endpoint<
+    'd,
+    Executor<Esp32s31, 0>,
+    hw::UsbSerialJtagPlacement,
+    device::On<'d, hw::UsbSerialJtagPlacement, hw::UsbClocks>,
+>;
 
 /// What the console's interrupt raises, and its stream waits on.
 type Signal = IrqSignal<Executor<Esp32s31, 0>, hw::Event>;
@@ -34,7 +39,7 @@ pub struct Device<I: Entry> {
 
 impl<I: Entry<Byte: LineByte<0>>> Device<I> {
     /// How the block stands. Writes nothing.
-    pub fn compare(&self) -> hw::Found {
+    pub fn compare(&mut self) -> hw::Found {
         self.block.compare()
     }
 
@@ -53,11 +58,10 @@ impl<I: Entry<Byte: LineByte<0>>> Device<I> {
         } = self;
         let (fifo, device) = block.halves();
         let device = device::on(device, timer).await;
-        let stream = Endpoint::new(fifo, signal, core::mem::take(before));
+        let stream = Endpoint::new(fifo, device, signal, core::mem::take(before));
         On {
             _line: line.open(hart),
             stream,
-            device,
         }
     }
 }
@@ -67,8 +71,8 @@ impl<I: Entry<Byte: LineByte<0>>> Device<I> {
 #[must_use = "the console is on for as long as its guard lives"]
 pub struct On<'d, I: Entry<Byte: LineByte<0>>> {
     _line: Open<'d, I, 0>,
+    /// With the device, which goes off behind the stream's end.
     stream: Console<'d>,
-    device: device::On<'d, hw::UsbSerialJtagPlacement, hw::UsbClocks>,
 }
 
 impl<'d, I: Entry<Byte: LineByte<0>>> On<'d, I> {
@@ -79,7 +83,7 @@ impl<'d, I: Entry<Byte: LineByte<0>>> On<'d, I> {
 
     /// How the console was found as it was switched on.
     pub const fn found(&self) -> hw::Found {
-        self.device.found()
+        self.stream.on().found()
     }
 }
 

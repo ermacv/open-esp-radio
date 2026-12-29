@@ -518,7 +518,7 @@ pub trait LayoutWord {
 mod reset;
 mod stands;
 pub use reset::{ResetBy, ResetLine, Resets};
-pub use stands::{On, RegisterOwner, Shut, StandsOn};
+pub use stands::{On, RegisterOwner, Shut, StandsForGood, StandsOn};
 mod volatile;
 pub use volatile::{read_volatile, write_volatile};
 

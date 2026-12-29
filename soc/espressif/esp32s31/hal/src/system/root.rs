@@ -22,8 +22,12 @@
 //! ```
 
 use core::mem::MaybeUninit;
-use oer_ip_espressif_timg_block::{FrequencyCounter, MainWatchdog};
-use oer_portable_machine_mmio::At;
+use oer_ip_espressif_timg_block::{
+    ShutWatchdog,
+    registers::{Calibration, clocks},
+};
+use oer_portable_machine_mmio::{At, Shut};
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::TimerGroup0Clock;
 
 use oer_portable_memory_placement::{Occupied, Place, Program, Right, Rights};
 use oer_soc_espressif_esp32s31_ip_cache_block::{L1Cache, counters::CacheCounters};
@@ -53,8 +57,8 @@ use crate::{
         entropy::{EntropyRegisters, Generator},
         reset_cause::{ResetCauseRegisters, ResetCauses},
         software_interrupt::{FromCpu1, SoftwareInterrupts, WakeLine},
-        system_timer::{self, BootstrapTimer, SystemTimer},
-        timer_group::{self, AlarmParts, Group0, Group1},
+        system_timer::{BootstrapTimer, SystemTimer, SystimerClock},
+        timer_group::{self, Group0, Group1},
         usb_serial_jtag as usb,
     },
     radio::domain::{RadioDomain, Reference},
@@ -74,11 +78,11 @@ use crate::{
 };
 
 /// Timer group zero's main watchdog, which guards a boot from the flash.
-pub type MainWatchdog0 = MainWatchdog<At<instances::Timg0>>;
+pub type MainWatchdog0 = ShutWatchdog<At<instances::Timg0>>;
 /// Timer group one's main watchdog.
-pub type MainWatchdog1 = MainWatchdog<At<instances::Timg1>>;
-/// Timer group zero's frequency counter, which measures the slow clocks.
-pub type FrequencyCounter0 = FrequencyCounter<At<instances::Timg0>>;
+pub type MainWatchdog1 = ShutWatchdog<At<instances::Timg1>>;
+/// The words of timer group zero's frequency counter, which measures the slow clocks.
+pub type FrequencyCounter0 = Shut<Calibration<At<instances::Timg0>>, clocks::Bus>;
 
 /// Each hart's CLIC pending and enable bytes, in the static place every
 /// context of that hart stores them from: claimed with the root, once. Hart 0's pending bytes lie
@@ -121,8 +125,8 @@ pub struct Root {
 mod adoption;
 pub(crate) mod rights;
 pub use adoption::{
-    FlashParts, Hardware, Hart1Parts, PlatformParts, RuntimePort, RuntimeResources,
-    SystemTimerParts, WatchdogParts, Watchdogs,
+    Armed, FlashParts, Gate, HandedOver, Hardware, Hart1Parts, PlatformParts, RuntimePort,
+    RuntimeResources, SystemTimerParts, WatchdogParts, Watchdogs,
 };
 use oer_soc_espressif_family_contracts_platform::HartLine;
 pub use rights::{
@@ -213,8 +217,7 @@ impl Root {
             lp_periclkrst_rng_init,
             hp_sys_clkrst_systimer,
         } = soc;
-        let SystemTimer { counter, .. } = system_timer::system_timer(system_timer);
-        let timer = BootstrapTimer::new(hp_sys_clkrst_systimer, counter);
+        let timer = BootstrapTimer::new(SystimerClock::new(hp_sys_clkrst_systimer), system_timer);
         let BootPeripherals {
             hp_sys_clkrst_boot_clock,
             hp_sys_clkrst_flash_clock,
@@ -234,14 +237,13 @@ impl Root {
             iomux_mspi_psram_pins,
             lp_ana_brownout,
         } = boot;
-        // The bootstrap leaves timer group one and both groups' clock words
-        // alone: their partition's parts end here.
+        // The bootstrap leaves timer group one alone: its parts end here.
         let WatchdogPeripherals {
             timg0_wdt,
             lp_wdt,
             lp_wdt_swd,
             timg1_wdt: _,
-            hp_sys_clkrst_timg0: _,
+            hp_sys_clkrst_timg0,
             hp_sys_clkrst_timg1: _,
         } = watchdog;
         let (sensor, sensor_supply) =
@@ -280,7 +282,8 @@ impl Root {
                     ),
                 ),
             ),
-            main_watchdog0: MainWatchdog::new(timg0_wdt),
+            timer_group0: TimerGroup0Clock::new(hp_sys_clkrst_timg0),
+            main_watchdog0: timg0_wdt,
             rtc_watchdog: oer_soc_espressif_esp32s31_ip_lp_wdt_block::RtcWatchdog::new(lp_wdt),
             super_watchdog: oer_soc_espressif_esp32s31_ip_lp_wdt_block::SuperWatchdog::new(
                 lp_wdt_swd,
@@ -314,7 +317,7 @@ impl Root {
                     spi1_flash,
                 ),
             },
-            frequency_counter: FrequencyCounter::new(slow_clock_calibration.timg0_calibration),
+            frequency_counter: slow_clock_calibration.timg0_calibration,
             calibration_clock:
                 oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CalibrationClock::new(
                     slow_clock_calibration.hp_sys_clkrst_timg0_calibration,
@@ -425,9 +428,7 @@ impl Root {
             hp_mem_apm_filter: _,
             trng_init,
             lp_periclkrst_rng_init,
-            // The system timer's clock, which the bootstrap opened: the runtime's time
-            // counts by it.
-            hp_sys_clkrst_systimer: _,
+            hp_sys_clkrst_systimer,
         } = soc;
         let WatchdogPeripherals {
             timg0_wdt,
@@ -481,12 +482,12 @@ impl Root {
             },
             debug: adoption::DebugParts(debug, self.debug_status),
             watchdogs: adoption::WatchdogParts {
-                main0: MainWatchdog::new(timg0_wdt),
-                main1: MainWatchdog::new(timg1_wdt),
+                main0: timg0_wdt,
+                main1: timg1_wdt,
                 group0: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::TimerGroup0Clock::new(
                     hp_sys_clkrst_timg0,
                 ),
-                group1: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::TimerGroup1Clock::new(
+                group1: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::TimerGroup1Found::new(
                     hp_sys_clkrst_timg1,
                 ),
                 rtc: oer_soc_espressif_esp32s31_ip_lp_wdt_block::RtcWatchdog::new(lp_wdt),
@@ -524,9 +525,10 @@ impl Root {
                 ),
                 ecc: crate::peripherals::ecc::EccParts::new(ecc),
                 sha: crate::peripherals::sha::ShaParts::new(sha),
-                system_timer: adoption::SystemTimerParts {
-                    timer: system_timer::system_timer(system_timer),
-                    clock: self.clock_counter,
+                system_timer: adoption::ShutSystemTimer {
+                    clock: SystimerClock::new(hp_sys_clkrst_systimer),
+                    timer: system_timer,
+                    counter: self.clock_counter,
                 },
                 timg0_alarm: timer_group::alarm0(timer_group0),
                 timg1_alarm: timer_group::alarm1(timer_group1),
@@ -543,8 +545,8 @@ impl Root {
                 interrupt_matrix,
                 pend_lines: crate::system::platform::PendLines::new(pending0),
                 efuse: AddressFuseRegisters::new(efuse.efuse),
-                entropy: EntropyRegisters::new(
-                    entropy,
+                entropy: (
+                    entropy.trng,
                     Generator::new(trng_init, lp_periclkrst_rng_init),
                 ),
                 sleep: crate::power::sleep::SleepRegisters::new(sleep),
@@ -695,6 +697,8 @@ pub struct Bootstrap {
     /// The analog bus with its master's clock, off, for the bootstrap's
     /// users of the analog registers.
     pub analog: AnalogBus,
+    /// The clock word of timer group zero, whose first word the boot reaches behind its opening.
+    pub timer_group0: TimerGroup0Clock,
     /// Timer group 0's main watchdog's IP device.
     pub main_watchdog0: MainWatchdog0,
     /// The RTC watchdog's IP device, as the loader left it.

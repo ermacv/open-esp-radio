@@ -14,13 +14,19 @@
 #[cfg(test)]
 extern crate std;
 
-/// Where a block lies: who is generic over it names it, and needs no access of its own.
-pub use oer_portable_machine_mmio::Placement;
 use oer_portable_machine_mmio::{At, InterruptSource, SourceNumber};
+/// Where a block lies: who is generic over it names it, and needs no access of its own.
+pub use oer_portable_machine_mmio::{On, Placement, StandsOn};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Set;
 
-use registers::{Endpoint, Events, Outputs, Pads};
+use oer_portable_machine_mmio::Shut;
+use registers::{Endpoint, Events, Outputs, Pads, clocks};
+
+/// The task's words behind the gate of the block's bus clock.
+pub type ShutEndpoint<P> = Shut<Endpoint<P>, clocks::Bus>;
+/// The pads' word behind that gate.
+pub type ShutPads<P> = Shut<Pads<P>, clocks::Bus>;
 
 /// The registers and the divisions, rendered from the unit's facts.
 #[expect(

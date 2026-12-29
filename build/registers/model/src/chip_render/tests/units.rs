@@ -370,6 +370,8 @@ fn a_division_behind_a_gate_is_given_out_shut_and_its_handler_s_is_not() {
             .count(),
         1
     );
+    // The gate's owner knows the instance and no unit.
+    assert!(rust.contains(&format!("pub type Pulse0 = {module}::clocks::Count;")));
     assert!(rust.contains(&format!(
         "pub first0: {module}::FirstInterrupt<{}>,",
         place("Pulse0")

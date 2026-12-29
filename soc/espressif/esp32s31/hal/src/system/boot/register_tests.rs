@@ -8,7 +8,7 @@ use oer_soc_espressif_esp32s31_pac::instances;
 
 #[test]
 fn the_entropy_start_asserts_then_releases_the_generator_s_reset() {
-    use oer_portable_machine_mmio::{Block, hook::Hooked};
+    use oer_portable_machine_mmio::{Block, Shut, hook::Hooked};
     use oer_portable_machine_model::{JournalLog, Probe};
     use oer_soc_espressif_esp32s31_pac::{
         dictionaries::Reset, lp_peri_clkrst::LpPericlkrstRngInit,
@@ -21,11 +21,13 @@ fn the_entropy_start_asserts_then_releases_the_generator_s_reset() {
         log.fill(fill);
         {
             let mut generator = crate::peripherals::entropy::Generator::new(
-                oer_soc_espressif_esp32s31_pac::trng::trng_divide(Block::hooked_at(
-                    &log,
-                    instances::Trng,
-                ))
-                .0,
+                Shut::new(
+                    oer_soc_espressif_esp32s31_pac::trng::trng_divide(Block::hooked_at(
+                        &log,
+                        instances::Trng,
+                    ))
+                    .0,
+                ),
                 LpPericlkrstRngInit::new(Block::hooked_at(&log, instances::LpPericlkrst)),
             );
             entropy::start(

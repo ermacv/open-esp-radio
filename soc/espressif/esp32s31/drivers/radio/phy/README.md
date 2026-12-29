@@ -432,8 +432,8 @@ holding `TemperatureDac` and its code (zero, which the byte reads while the sens
 analog side has no power, among them), and nothing is sampled or written. The final
 temperature child of parameter tracking, the close's observation and the
 registration's reads call it. The sensor's power is its owner's: powered
-before a registration (the vendor's `phy_tsens_read_init` and ESP-IDF's
-override, compared by `cargo vendor-run pair tsens-read-init`), switched
+before a registration (as ESP-IDF's override does inside the vendor's
+`phy_tsens_read_init`, whose own opening of the readout is not made: `cargo vendor-run pair tsens-read-init`), switched
 off after a close and powered again before a wake.
 
 The tracking pass ([`target_port::pass`](src/target_port/pass.rs)) is a

@@ -311,8 +311,9 @@ fn an_operation_before_the_part_is_held_there_and_missed_at_the_call() {
     assert_eq!(ahead(&[]), Some(0));
 }
 
-/// A word that both the moved call and another step wrote ends as the other left it, but for the
-/// bits that it does not hold as written; a word that the call alone wrote stays.
+/// A word that the moved call wrote ends as another step left it, but for the bits that it does not hold as
+/// written; where the call alone wrote it, as the pair expects ours to leave it; and where the pair expects no write of
+/// it, as it stood at the start.
 #[test]
 fn the_vendor_s_end_is_that_of_the_steps_in_our_order() {
     let (vendor, extents) = moved("moved");
@@ -320,10 +321,28 @@ fn the_vendor_s_end_is_that_of_the_steps_in_our_order() {
         memories: vec![(regions::lp_tsens::REGION, vec![word, 0x44])],
         analog: Vec::new(),
     };
+    let stood = at_end(0x20);
     let steps = pairs::numbered_steps(&vendor);
+    let ends = |word, steps: &[_], extents: &[_]| reordered(at_end(word), &stood, steps, extents);
     // Written 9 last, held as 9: ends with the 5 between the calls.
-    assert_eq!(reordered(at_end(9), &steps, &extents), at_end(5));
+    assert_eq!(ends(9, &steps, &extents), at_end(5));
     // Its bit 3 is not held: written 9, held 1.
-    assert_eq!(reordered(at_end(1), &steps, &extents), at_end(5));
-    assert_eq!(reordered(at_end(9), &[], &extents), at_end(9));
+    assert_eq!(ends(1, &steps, &extents), at_end(5));
+    assert_eq!(ends(9, &[], &extents), at_end(9));
+    // The call alone wrote it: the pair expects a 3 of ours, and no 9.
+    let Some((last, _)) = extents.split_last() else {
+        panic!("two calls");
+    };
+    let alone: Vec<_> = steps
+        .iter()
+        .filter(|(at, _)| last.holds(*at))
+        .copied()
+        .collect();
+    assert_eq!(ends(9, &alone, &extents), at_end(3));
+    // A pair that expects nothing of ours there.
+    let mut nothing = extents.clone();
+    for call in &mut nothing {
+        call.pair.expected = |_| Vec::new();
+    }
+    assert_eq!(ends(9, &alone, &nothing), stood);
 }

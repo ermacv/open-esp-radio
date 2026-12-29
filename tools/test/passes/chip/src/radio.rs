@@ -33,7 +33,9 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MacColdStartConfig;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacInterruptEventRegisters;
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_hal::system::platform::Port;
-use oer_soc_espressif_esp32s31_hal::system::root::{ProgramRight, Root, WatchdogParts, Watchdogs};
+use oer_soc_espressif_esp32s31_hal::system::root::{
+    Armed, ProgramRight, Root, WatchdogParts, Watchdogs,
+};
 use oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::early::Speaks;
 use oer_soc_espressif_family_interrupt_table::{Entry, Here, Leaves, Table as _, WithPend};
@@ -86,7 +88,7 @@ const HOLDS: Holds = match Holds::at(SLOW) {
 };
 
 /// The watchdogs as a runtime arms them: the adoption asks for them armed.
-fn armed(parts: WatchdogParts) -> Watchdogs {
+fn armed(parts: WatchdogParts) -> Armed {
     let WatchdogParts {
         mut main0,
         mut main1,
@@ -104,13 +106,15 @@ fn armed(parts: WatchdogParts) -> Watchdogs {
         HOLDS,
         HangReset::Rtc,
     );
-    Watchdogs {
-        main0,
-        main1,
+    Armed {
+        watchdogs: Watchdogs {
+            main0,
+            main1,
+            rtc,
+            super_watchdog,
+        },
         group0,
         group1,
-        rtc,
-        super_watchdog,
     }
 }
 

@@ -106,7 +106,8 @@ on timer group zero's frequency counter, `ip/espressif/timg`, and its target wor
 `CalibrationClock` of `esp32s31/ip/hp-sys-clkrst`), called by the binding's
 `BootProfile::slow_clock`; the runner prints the rate, hands it on to the
 runtime beside the start's number (`stage_word::slow_clock`) and arms the RTC watchdog's
-hold from it. The driver's failure is the boot's
+hold from it. The binding is lent the watchdogs as taken over, which on the S31 keep timer group zero open until they are
+armed. The driver's failure is the boot's
 (`BootFailure::Wait` or `BootFailure::SlowClock`). Its last write before the jump feeds that watchdog and leaves it armed
 (`BootProfile::hand_off_watchdogs`), so no step of a start runs without one: the runtime
 has the whole hold, nine seconds on the S31, until it arms its own.

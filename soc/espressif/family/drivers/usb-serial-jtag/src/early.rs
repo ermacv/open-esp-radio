@@ -16,7 +16,9 @@
 
 use core::marker::PhantomData;
 
-use oer_ip_espressif_usb_serial_jtag_block::{Fifo, Handler, Placement};
+use oer_ip_espressif_usb_serial_jtag_block::{
+    Fifo, Handler, On, Placement, ShutEndpoint, StandsOn, registers::clocks,
+};
 use oer_portable_values_counter::Reading;
 use oer_protocols_host_link_line::{EARLY_VALUES, EarlyLine};
 use oer_protocols_host_link_wire::{
@@ -47,7 +49,7 @@ pub trait Waits {
 /// The console's block as the chip's root gives it.
 #[must_use = "dropping the block permanently loses its register authority"]
 pub struct Parts<P: Placement, C> {
-    pub fifo: Fifo<P>,
+    pub fifo: ShutEndpoint<P>,
     pub handler: Handler<P>,
     pub device: Device<P, C>,
 }
@@ -91,26 +93,26 @@ pub struct Early<P: Placement, C, W> {
 
 /// The block once the early writer gave it up, for the driver's two halves.
 pub struct Block<P: Placement, C> {
-    fifo: Fifo<P>,
+    fifo: ShutEndpoint<P>,
     device: Device<P, C>,
     hart: ThisHart,
 }
 
-impl<P: Placement, C: ClocksAndReset> Block<P, C> {
+impl<P: Placement + StandsOn<clocks::Bus, C::Open>, C: ClocksAndReset> Block<P, C> {
     /// How the block stands. Writes nothing.
-    pub fn compare(&self) -> Found {
+    pub fn compare(&mut self) -> Found {
         self.device.compare()
     }
 
     /// What the driver's two halves work on: the task's words, which have a use while the
     /// device is on, and the device.
-    pub fn halves(&mut self) -> (&mut Fifo<P>, &mut Device<P, C>) {
+    pub fn halves(&mut self) -> (&mut ShutEndpoint<P>, &mut Device<P, C>) {
         (&mut self.fifo, &mut self.device)
     }
 }
 
 /// The task's words as a record is pushed into them.
-struct Pushes<'a, P: Placement, W>(&'a mut Fifo<P>, PhantomData<fn() -> W>);
+struct Pushes<'a, P: Placement, W>(Fifo<On<'a, P>>, PhantomData<fn() -> W>);
 
 impl<P: Placement, W: Waits> crate::fifo::Fifo for Pushes<'_, P, W> {
     type Counter = W::Counter;
@@ -147,7 +149,7 @@ enum Comes {
     AgainAndAgain,
 }
 
-impl<P: Placement, C: ClocksAndReset, W: Waits> Early<P, C, W> {
+impl<P: Placement + StandsOn<clocks::Bus, C::Open>, C: ClocksAndReset, W: Waits> Early<P, C, W> {
     /// The writer over a block that stands as wanted, or that nobody can set up.
     pub const fn new(parts: Parts<P, C>, speaks: Speaks) -> Self {
         Self {
@@ -199,7 +201,8 @@ impl<P: Placement, C: ClocksAndReset, W: Waits> Early<P, C, W> {
     }
 
     /// Push `frames` as one record, and answer how many of them went out whole: none does behind
-    /// one that did not. Each has used its number up.
+    /// one that did not, and none at all behind a shut bus clock, whose word is read for each record: nobody
+    /// lent the writer a proof, for the block may be handed over as it stands. Each has used its number up.
     fn push<'f, const PLACE: usize>(
         &mut self,
         frames: impl Iterator<Item = &'f Sent<'f>> + Clone,
@@ -209,10 +212,11 @@ impl<P: Placement, C: ClocksAndReset, W: Waits> Early<P, C, W> {
         *next = frames
             .clone()
             .fold(first, |number, _| number.wrapping_add(1));
-        let mut record = Record::begin(
-            Pushes::<P, W>(&mut self.parts.fifo, PhantomData),
-            W::PATIENCE,
-        );
+        let Some(open) = self.parts.device.found_open() else {
+            return 0;
+        };
+        let fifo = Fifo::new(self.parts.fifo.opened(&open));
+        let mut record = Record::begin(Pushes::<P, W>(fifo, PhantomData), W::PATIENCE);
         (0..)
             .zip(frames)
             .take_while(|(behind, sent)| {
@@ -249,7 +253,9 @@ impl<P: Placement, C: ClocksAndReset, W: Waits> Early<P, C, W> {
     }
 }
 
-impl<P: Placement, C: ClocksAndReset, W: Waits> EarlyFrames for Early<P, C, W> {
+impl<P: Placement + StandsOn<clocks::Bus, C::Open>, C: ClocksAndReset, W: Waits> EarlyFrames
+    for Early<P, C, W>
+{
     fn line(&mut self, stage: Stage, at: Stamp, line: &EarlyLine) -> Written {
         self.say_line(stage, at, line, Comes::Once)
     }

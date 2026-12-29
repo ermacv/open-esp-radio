@@ -12,7 +12,7 @@ impl Entropy {
     ) -> Self {
         Self(hw::entropy::Entropy::new(registers, counter))
     }
-    pub fn is_healthy(&self) -> bool {
+    pub fn is_healthy(&mut self) -> bool {
         self.0.status().is_healthy()
     }
     pub fn random(&mut self) -> Result<u32, hw::entropy::EntropyError> {

@@ -54,6 +54,20 @@ impl<R, C, H: crate::hook::Hook, I: crate::Instance> StandsOn<R, C>
 {
 }
 
+/// A placement whose role `R` is there for good once a value of `C` exists: the switch's word has no operation left that
+/// takes it away. The owner of the switch says it here, of a value whose holder can shut nothing.
+///
+/// It is for parts that go where no proof can be lent, into an interrupt's entry and to tasks of several levels. An
+/// owner that can hold the proof beside its registers holds it, and asks [`Shut::opened`].
+pub trait StandsForGood<R, C>: StandsOn<R, C> {}
+
+impl<R, C> StandsForGood<R, C> for crate::Host<'_> {}
+#[cfg(any(test, feature = "test-support"))]
+impl<R, C, H: crate::hook::Hook, I: crate::Instance> StandsForGood<R, C>
+    for crate::hook::Hooked<'_, H, I>
+{
+}
+
 /// The place `P` for as long as a proof is borrowed. [`Shut::opened`] alone gives an owner of registers there.
 pub struct On<'c, P> {
     place: P,
@@ -263,10 +277,24 @@ impl<D: RegisterOwner, R> Shut<D, R> {
         self.owner.lent()
     }
 
-    /// The registers behind a gate that may be shut, for a store that a record shows to be lost there and a vendor's order
-    /// makes all the same. The root `clippy.toml` bans it: its site says the record.
+    /// The owner itself, whose gate nobody shuts any more. Nothing is written.
+    ///
+    /// A proof that ends does not give it:
+    ///
+    /// ```compile_fail,E0277
+    /// use oer_portable_machine_mmio::{RegisterOwner, Shut, StandsOn};
+    /// fn work<D: RegisterOwner, C>(owner: Shut<D, ()>, clock: &C) -> D
+    /// where
+    ///     D::Place: StandsOn<(), C>,
+    /// {
+    ///     owner.for_good(clock)
+    /// }
+    /// ```
     #[inline(always)]
-    pub fn behind_a_shut_gate(&mut self) -> D::At<On<'_, D::Place>> {
-        self.owner.lent()
+    pub fn for_good<C>(self, _proof: &C) -> D
+    where
+        D::Place: StandsForGood<R, C>,
+    {
+        self.owner
     }
 }

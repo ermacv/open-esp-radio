@@ -5,7 +5,7 @@ use oer_soc_espressif_esp32s31_pac::instances;
 use std::cell::Cell;
 use std::vec::Vec;
 
-use oer_portable_machine_mmio::{Block, hook::Hooked};
+use oer_portable_machine_mmio::{Block, Shut, hook::Hooked};
 use oer_portable_machine_model::{Access, Answers, BlockWords, Direction, JournalLog, Read, Write};
 use oer_portable_time_model::VirtualCounter;
 use oer_portable_values_bounded::bits::U32;
@@ -16,7 +16,10 @@ use oer_soc_espressif_esp32s31_pac::{
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_family_boot::drivers::entropy;
 
-use super::super::{Entropy, EntropyError, EntropyRegisters, Generator, PROFILE};
+use super::super::{
+    Entropy, EntropyError, EntropyRegisters, EntropyStatus, Gate, Generator, PROFILE, RngOpen,
+};
+use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
 
 const WORD: u32 = 0x0403_0201;
 
@@ -94,30 +97,64 @@ impl Answers for Chip {
 
 type Log = JournalLog<Chip>;
 
-/// `body` over a generator's owner, the journal of its registers and its counter.
+type Owner<'a, 'c> = Entropy<
+    &'c VirtualCounter,
+    Hooked<'a, Log, instances::Trng>,
+    Hooked<'a, Log, instances::LpPericlkrst>,
+>;
+
+/// `body` over a generator's owner, the journal of its registers and its counter: the generator as the bootstrap
+/// left it, its bus clock open.
 fn over<T>(
     chip: Chip,
-    body: impl for<'a> FnOnce(
-        &'a Log,
-        &VirtualCounter,
-        Entropy<
-            &VirtualCounter,
-            Hooked<'a, Log, instances::Trng>,
-            Hooked<'a, Log, instances::LpPericlkrst>,
-        >,
-    ) -> T,
+    body: impl for<'a> FnOnce(&'a Log, &VirtualCounter, Owner<'a, '_>) -> T,
+) -> T {
+    found(chip, ClockGate::Enabled, Gate::Open, body)
+}
+
+/// The same over a bus clock that the start finds as `clock`, which it tells as `gate`.
+fn found<T>(
+    chip: Chip,
+    clock: ClockGate,
+    gate: Gate,
+    body: impl for<'a> FnOnce(&'a Log, &VirtualCounter, Owner<'a, '_>) -> T,
 ) -> T {
     let log = JournalLog::new(chip);
+    let word = || LpPericlkrstRngInit::new(Block::hooked_at(&log, instances::LpPericlkrst));
+    word().modify_rng_ctrl(|w| {
+        w.set_lp_rng_clk_en(clock);
+    });
+    let before = log.entries().len();
     let (init, output) = trng::trng_divide(Block::hooked_at(&log, instances::Trng));
     let counter = VirtualCounter::new(0, 1);
-    let registers = EntropyRegisters {
-        trng: output,
-        generator: Generator::new(
-            init,
-            LpPericlkrstRngInit::new(Block::hooked_at(&log, instances::LpPericlkrst)),
-        ),
-    };
+    let (registers, told) =
+        EntropyRegisters::taken(Shut::new(output), Generator::new(Shut::new(init), word()));
+    assert_eq!(told, gate);
+    assert_eq!(
+        log.entries().len(),
+        before + 1,
+        "one read of the clock's word"
+    );
     body(&log, &counter, Entropy::new(registers, &counter))
+}
+
+/// A generator whose bus clock the bootstrap left shut is a stopped one: no word of it is reached, and the first
+/// draw starts it.
+#[test]
+fn a_generator_found_with_its_clock_shut_is_stopped_and_the_first_draw_starts_it() {
+    found(
+        Chip::new(false, 0, 0),
+        ClockGate::Disabled,
+        Gate::Shut,
+        |log, _, mut entropy| {
+            let before = log.entries().len();
+            assert_eq!(entropy.status(), EntropyStatus::Unclocked);
+            assert_eq!(log.entries().len(), before);
+            assert_eq!(entropy.random(), Ok(WORD));
+            assert_eq!(starts(log), 1);
+            assert!(entropy.status().is_healthy());
+        },
+    );
 }
 
 fn starts(log: &Log) -> u32 {
@@ -154,7 +191,7 @@ fn a_refused_draw_stops_the_generator() {
         let refused = stores(log);
         // The stop alone, of a generator that runs.
         over(Chip::new(false, 0, 0), |log, _, mut entropy| {
-            entropy::stop(&mut entropy.registers.generator);
+            entropy::stop(&mut entropy.generator, RngOpen(()));
             assert_eq!(refused, stores(log), "the stop, whole, and nothing else");
         });
     });
@@ -168,9 +205,9 @@ fn the_next_draw_starts_by_the_bootstrap_s_set_up() {
         let before = stores(log).len();
         assert_eq!(entropy.random(), Ok(WORD));
         let drawn = stores(log).split_off(before);
-        entropy::stop(&mut entropy.registers.generator);
+        entropy::stop(&mut entropy.generator, RngOpen(()));
         let before = stores(log).len();
-        entropy::start(&mut entropy.registers.generator, &PROFILE);
+        entropy::start(&mut entropy.generator, &PROFILE);
         assert_eq!(drawn, stores(log).split_off(before));
     });
 }
@@ -242,12 +279,16 @@ fn a_buffer_filled_from_a_failing_generator_is_zero_and_the_next_is_whole() {
 #[test]
 fn a_start_writes_the_profile_s_cutoffs_over_what_stood() {
     over(Chip::new(true, 0, 0), |_, _, mut entropy| {
-        entropy.registers.generator.words.modify_conf(|w| {
-            w.set_repetition_value_c(U32::constant::<1>());
-        });
+        entropy
+            .generator
+            .words
+            .opened(&RngOpen(()))
+            .modify_conf(|w| {
+                w.set_repetition_value_c(U32::constant::<1>());
+            });
         assert_eq!(entropy.random(), Err(EntropyError::HealthTest));
         assert_eq!(entropy.random(), Ok(WORD));
-        let conf = entropy.registers.trng.read_conf();
+        let conf = entropy.trng.opened(&RngOpen(())).read_conf();
         assert_eq!(conf.repetition_value_c(), PROFILE.repetition_cutoff);
     });
 }

@@ -1,6 +1,6 @@
 //! The pair of `phy_tsens_read_init`: the library's opening of the
 //! temperature sensor's readout and its power, against ours
-//! (`TemperatureSensor::power_on_for_registration`), from the same models.
+//! (`TemperatureSensor::power_on`, that of a wake), from the same models.
 //!
 //! The vendor's run links libphy's weak `phy_set_tsens_power`, which the
 //! firmware never runs: ESP-IDF overrides it. What the vendor's firmware
@@ -36,7 +36,7 @@ const CASES: [Cold; 1] = [Cold];
 pub const PAIR: Pair<Cold> = Pair {
     name: "tsens-read-init",
     vendor: "phy_tsens_read_init",
-    ours: "oer_ip_espressif_tsens_driver::TemperatureSensor::power_on_for_registration",
+    ours: "oer_ip_espressif_tsens_driver::TemperatureSensor::power_on",
     start: Start::InLibrary,
     first: None,
     arguments,
@@ -53,6 +53,7 @@ pub const PAIR: Pair<Cold> = Pair {
     differences: &[
         "phy_set_tsens_power is ESP-IDF's override, from its source",
         "the override's range write is the reading's",
+        "the readout is not opened before the power-on",
         "in a whole run, it stands before the registration",
     ],
     expected: super::Expected::Call(expected),
@@ -108,7 +109,7 @@ fn models(_case: Cold) -> Devices {
     )
 }
 
-/// Ours: the power-on for a registration, its settle on the counter. The
+/// Ours: the power-on, its settle on the counter. The
 /// compared part ends where the power-on returns; the sensor's switch-off,
 /// at the end of the powered guard's scope, follows it.
 fn run_ours<'c>(
@@ -126,7 +127,7 @@ fn run_ours<'c>(
                 SAR_I2C_RESET_SETTLE,
             );
         };
-        let _powered = sensor.power_on_for_registration(settle, log);
+        let _powered = sensor.power_on(settle, log);
         Ok(super::Made::accesses_from(log, begins))
     })
 }
@@ -223,7 +224,7 @@ fn idf_tsens_power_on(before: &[Step]) -> Vec<Step> {
 
 /// How ours differs from the vendor's `phy_tsens_read_init`, computed from
 /// the vendor's steps: the vendor's up to its call of `phy_set_tsens_power`,
-/// then [`idf_tsens_power_on`] in that call's place:
+/// which are not made, then [`idf_tsens_power_on`] in that call's place:
 ///
 /// 1. **`phy_set_tsens_power` is ESP-IDF's override, from its source.** The
 ///    vendor's run executes libphy's weak leaf, which writes the sensor's
@@ -236,6 +237,11 @@ fn idf_tsens_power_on(before: &[Step]) -> Vec<Step> {
 ///    (`I2C_SARADC_TSENS_DAC`) over the analog bus; ours writes no range
 ///    here: every reading writes its range's DAC before its conversion (the
 ///    pair `tsens-temp-read`).
+/// 3. **The readout is not opened before the power-on**, by the owner's word of 2026-12-29. The vendor's body
+///    sets three bits of `LP_TSENS.CLK_CONF`, the first of them behind the sensor's shut clock, and opens that clock.
+///    The first store is lost, and the reset inside the override's power-on clears the other two; it opens the clock
+///    itself. So they leave nothing (SOURCE: HW_S31_TSENS_CLK_CONF_LOST_20261218), and the sensor reads the same without
+///    them (SOURCE: HW_S31_TSENS_WITHOUT_THE_READOUT_S_OPENING_20261229).
 ///
 /// Where ours powers the sensor is [`BEFORE_A_REGISTRATION`]'s.
 fn expected(vendor: &[Step]) -> Vec<Step> {
@@ -249,8 +255,21 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
         })
         .unwrap_or(vendor.len());
     let before = vendor.get(..leaf).unwrap_or(vendor);
-    let mut expected = before.to_vec();
-    expected.extend(idf_tsens_power_on(before));
+    // The opening's words are the readout's and the sensor's clock's, and it reaches no other.
+    let readout = (words::SENSOR_READOUT.region, words::SENSOR_READOUT.offset);
+    let clock = (
+        words::SENSOR_CLOCK_RESET.region,
+        words::SENSOR_CLOCK_RESET.offset,
+    );
+    let mut expected: Vec<Step> = before
+        .iter()
+        .filter(|step| {
+            !matches!(step, Step::Access(access)
+                if [readout, clock].contains(&(access.region, access.offset)))
+        })
+        .copied()
+        .collect();
+    expected.extend(idf_tsens_power_on(&expected));
     expected
 }
 

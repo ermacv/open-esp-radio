@@ -205,7 +205,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             radio: chip.radio,
             reference: shares.radio,
             mac_events: chip.mac_events,
-            alarm: chip.timg0_alarm,
+            alarm: chip.timg0_alarm.take(),
             ecc: chip.ecc,
             pend_lines: chip.pend_lines,
             cycles: chip.cycles,
@@ -232,7 +232,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         let both = Harts::Both(hart1.counter(chip.counters));
         sampler::sampler(
             SAMPLER.take(memory),
-            chip.timg1_alarm,
+            chip.timg1_alarm.take(),
             sample,
             (&hart, both),
         )

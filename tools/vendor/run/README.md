@@ -230,7 +230,7 @@ another.
 | `pbus-memory` | the ROM's `phy_set_pbus_mem` | `pbus_memory` | the six words of the groups' bounds are not read back to be kept for a wake: ours has them as a constant |
 | `tx-iq` | the ROM's `phy_rfcal_txiq` in its two forms | `tx_iq_calibration` | the tone's word is not read ahead of the measurement; the end takes back the arm, the mode and the polarity, where the vendor stores the word that it read |
 | `mac-address` | the ROM's `phy_get_mac_addr` | nothing | the station's address is not read: ours keeps no calibration's data to mark with it |
-| `tsens-read-init` | the library's `phy_tsens_read_init` | `TemperatureSensor::power_on_for_registration` | `phy_set_tsens_power` is ESP-IDF's override, from its source; the override's range write is the reading's; in a registration it stands before it |
+| `tsens-read-init` | the library's `phy_tsens_read_init` | `TemperatureSensor::power_on` | `phy_set_tsens_power` is ESP-IDF's override, from its source; the override's range write is the reading's; the readout is not opened before the power-on, by the owner's word; in a registration it stands before it |
 | `tsens-power` | the library's `phy_set_tsens_power(1)`, which its wake calls | `TemperatureSensor::power_on` | it is ESP-IDF's override, from its source; the override's range write is the reading's; in a wake it stands before it |
 | `txdc-pwdet` | `phy_txdc_cal_pwdet_init`, every call it makes answered | `TxDcPwdetFields` within, the SAR's mode between | the two fields not read at the entry; the exit writes 0x64 and 0x50 in place of the read ones |
 | `ampdu-delimiters` | the ROM's `ppProcTxSecFrame`, the count of an HT subframe's empty delimiters | the port's `TxFree::link_aggregate` | the minimum is what the aggregate's rate sends in the spacing; the count is rounded up |
@@ -309,9 +309,9 @@ with it step by step, as the pair compares its own runs, time included:
   (`pairs::Before`): the vendor's function whose run it is, in which it is the last call of the
   pair's function, and the decision. At that call ours is to make nothing; the pair's
   expectation over the call's steps is held against all that ours made between what the comparison runs
-  first and the compared part, step by step. The vendor's state at its end is taken as it would be with the call
-  made there: a word or an analog register that the call wrote and another step wrote as well holds what
-  that step wrote last.
+  first and the compared part, step by step. The vendor's state at its end is taken as it would be with the pair's
+  expectation made there: a word or an analog register that the call wrote holds what another step wrote last; where none
+  did, what the expectation writes last; and where that writes nothing, what stood at the start.
 - A call may lie inside another's (`phy_txdc_cal_pwdet_new` in `phy_txdc_cal_pwdet_init`,
   `phy_pbus_rx_dco_cal_1step_new` in `phy_set_rx_gain_table`). Its pair's expectation is
   taken first, and the other's pair expects over that.

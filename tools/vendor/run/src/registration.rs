@@ -395,7 +395,7 @@ pub fn with_powered_sensor<'l, A: Answers, M: Copy, R>(
     with_hardware_and_sensor(log, |hardware, sensor, supply| {
         let mut sensor = TemperatureSensor::take(sensor, supply);
         let power_on = log.entries().len();
-        let mut powered = sensor.power_on_for_registration(settle, log);
+        let mut powered = sensor.power_on(settle, log);
         // The vendor's run has no wait here, and the models need none.
         let Ok(mut settled) = powered.settled_by(log, |_| Ok::<_, core::convert::Infallible>(()));
         run(
@@ -519,6 +519,7 @@ pub fn compare(
     let vendor_paired = crate::pairs::extents(&vendor_entries, &standing, "register_chipv7_phy");
     let vendor_end = crate::standing::reordered(
         state(&vendor_log),
+        &vendor_start,
         &crate::pairs::numbered_steps(&vendor_entries),
         &vendor_paired,
     );

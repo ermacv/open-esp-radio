@@ -61,12 +61,8 @@ comparator 0's alone). The timer groups and the system timer are units
 and divisions, and the PAC their instances, the sources of their interrupts and
 the claim of the divisions that have an owner.
 
-The watchdog partition owns each group's clock/reset word. Runtime startup
-selects XTAL and enables T0 through the watchdog owner's narrow operation,
-which changes only T0's source and gate. MWDT0 retains the clock/reset owner inside
-`StoppedMainWatchdog`, so T0 cannot reset the group and restore flash-boot
-watchdog enable. The HAL exposes the two disjoint parts through
-`Hardware::timg0_alarm`, without arming or acknowledging during adoption.
+The watchdog partition owns each group's clock/reset word. The groups' registers are given out shut, and that
+word's owner opens a group for its watchdog's stop and for its timer (`oer-soc-espressif-esp32s31-hal`, `Hardware::timg0_alarm`).
 
 `tests/` exercises the generated layouts over host memory; the renderer's
 own tests prove the accessors' behaviour and what they refuse.

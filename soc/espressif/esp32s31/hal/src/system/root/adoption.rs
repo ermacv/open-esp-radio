@@ -1,18 +1,23 @@
 //! Owned adapters of the family adoption driver. Startup order is not HAL policy.
 use super::rights::{ClockCounter, Cpu1Line, Hart1Mail, Hart1Work};
 use super::{
-    AddressFuseRegisters, AlarmParts, CacheCounters, CoreControlRegisters, EntropyRegisters,
-    Group0, Group1, InterruptBlocks, MacInterruptEventRegisters, MainWatchdog0, MainWatchdog1,
-    RadioHardware, ResetCauseRegisters, SoftwareInterrupts, SystemTimer, Uart0ClockRegisters,
+    AddressFuseRegisters, CacheCounters, CoreControlRegisters, EntropyRegisters, Group0, Group1,
+    InterruptBlocks, MacInterruptEventRegisters, MainWatchdog0, MainWatchdog1, RadioHardware,
+    ResetCauseRegisters, SoftwareInterrupts, SystemTimer, Uart0ClockRegisters,
 };
+use crate::peripherals::entropy::Generator;
 use crate::peripherals::software_interrupt::{FromCpu1, FromCpu1Irq, WakeLine};
+pub use crate::peripherals::system_timer::Gate;
+use crate::peripherals::system_timer::{SystimerClock, system_timer};
+use crate::peripherals::timer_group::{ShutAlarm, ShutAlarm0, ShutAlarm1};
 use crate::peripherals::usb_serial_jtag::EarlyConsole;
 use crate::system::boot::Clocks;
 use crate::system::cores::{self, Cores};
+use oer_portable_machine_mmio::Shut;
 use oer_portable_memory_placement::Right;
 use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
-    TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running,
+    TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Found,
 };
 use oer_soc_espressif_esp32s31_ip_lp_wdt_block::{ArmedRtcWatchdog, RtcWatchdog, SuperWatchdog};
 use oer_soc_espressif_esp32s31_pac::ownership::DebugPeripherals;
@@ -42,21 +47,40 @@ pub struct WatchdogParts {
     pub main0: MainWatchdog0,
     pub main1: MainWatchdog1,
     pub group0: TimerGroup0Clock,
-    pub group1: TimerGroup1Clock,
+    pub group1: TimerGroup1Found,
     pub rtc: RtcWatchdog,
     pub super_watchdog: SuperWatchdog,
 }
 
 /// The watchdogs as the runtime's arming leaves them: both main watchdogs
-/// stopped, timer group one running from its reset, the RTC watchdog
-/// armed, the super watchdog fed by the hardware.
+/// stopped, the RTC watchdog armed, the super watchdog fed by the hardware.
 pub struct Watchdogs {
     pub main0: MainWatchdog0,
     pub main1: MainWatchdog1,
-    pub group0: TimerGroup0Clock,
-    pub group1: TimerGroup1Running,
     pub rtc: ArmedRtcWatchdog,
     pub super_watchdog: SuperWatchdog,
+}
+
+/// What the arming gives: the watchdogs, and the timer groups' clock words, each group shut behind its watchdog's stop.
+pub struct Armed {
+    pub watchdogs: Watchdogs,
+    pub group0: TimerGroup0Clock,
+    pub group1: TimerGroup1Clock,
+}
+
+/// The system timer as the split gives it, no word of it read.
+pub(super) struct ShutSystemTimer {
+    pub(super) clock: SystimerClock,
+    pub(super) timer: oer_soc_espressif_esp32s31_pac::ownership::SystemTimerPeripherals,
+    pub(super) counter: Right<ClockCounter>,
+}
+
+/// How the start found the gates that the bootstrap opened for it. One found shut was opened anew, and is
+/// the bootstrap's fault, which the start tells.
+#[derive(Clone, Copy, Debug)]
+pub struct HandedOver {
+    pub system_timer: Gate,
+    pub random: Gate,
 }
 
 /// Remaining unstarted resources. Interrupt publication stays after arming.
@@ -70,16 +94,22 @@ pub struct RuntimeResources {
     pub(super) crypto_clocks: crate::peripherals::crypto_clocks::CryptoClockWords,
     pub(super) ecc: crate::peripherals::ecc::EccParts,
     pub(super) sha: crate::peripherals::sha::ShaParts,
-    pub(super) system_timer: SystemTimerParts,
-    pub(super) timg0_alarm: AlarmParts<Group0>,
-    pub(super) timg1_alarm: AlarmParts<Group1>,
+    pub(super) system_timer: ShutSystemTimer,
+    pub(super) timg0_alarm: ShutAlarm<Group0, ()>,
+    pub(super) timg1_alarm: ShutAlarm<Group1, ()>,
     pub(super) counters: crate::peripherals::bus_monitor::Counters,
     pub(super) cache_counters: CacheCounters,
     pub(super) software_interrupts: SoftwareInterrupts,
     pub(super) interrupt_matrix: crate::system::platform::interrupt_controller::MatrixParts,
     pub(super) pend_lines: crate::system::platform::PendLines<'static>,
     pub(super) efuse: AddressFuseRegisters,
-    pub(super) entropy: EntropyRegisters,
+    pub(super) entropy: (
+        Shut<
+            oer_soc_espressif_esp32s31_pac::trng::Trng,
+            oer_soc_espressif_esp32s31_pac::trng::clocks::Peripheral,
+        >,
+        Generator,
+    ),
     pub(super) sleep: crate::power::sleep::SleepRegisters,
     pub(super) core_voltage: super::CoreVoltageParts,
     pub(super) reset_cause: ResetCauseRegisters,
@@ -164,8 +194,12 @@ pub struct Hardware {
     pub sha: crate::peripherals::sha::ShaParts,
     pub watchdogs: Watchdogs,
     pub system_timer: SystemTimerParts,
-    pub timg0_alarm: AlarmParts<Group0>,
-    pub timg1_alarm: AlarmParts<Group1>,
+    /// How the start found what the bootstrap handed over running.
+    pub found: HandedOver,
+    /// The alarm of timer group zero, the group shut: its taker opens it.
+    pub timg0_alarm: ShutAlarm0,
+    /// The alarm of timer group one, the group shut.
+    pub timg1_alarm: ShutAlarm1,
     /// Where each hart is while it runs: a HIL image's sampler sees hart 1 by it.
     pub counters: crate::peripherals::bus_monitor::Counters,
     /// The L1 cache's access counters and geometry; no product owner
@@ -203,7 +237,7 @@ impl Port for RuntimePort {
     type Debug = DebugParts;
     type Resources = RuntimeResources;
     type Watchdogs = WatchdogParts;
-    type ArmedWatchdogs = Watchdogs;
+    type ArmedWatchdogs = Armed;
     type Output = PlatformParts;
 
     fn install_core_control(parts: CoreParts) -> Cores {
@@ -222,7 +256,11 @@ impl Port for RuntimePort {
         console: EarlyConsole,
         resources: RuntimeResources,
         cores: Cores,
-        watchdogs: Watchdogs,
+        Armed {
+            watchdogs,
+            group0,
+            group1,
+        }: Armed,
     ) -> PlatformParts {
         let RuntimeResources {
             clocks,
@@ -253,6 +291,14 @@ impl Port for RuntimePort {
             flash,
             cache,
         } = resources;
+        // Before the first read of the counter, which the start's first line makes.
+        let (clock, timer_gate) = system_timer.clock.taken();
+        let system_timer = SystemTimerParts {
+            timer: self::system_timer(system_timer.timer, &clock),
+            clock: system_timer.counter,
+        };
+        let (trng, generator) = entropy;
+        let (entropy, random) = EntropyRegisters::taken(trng, generator);
         PlatformParts {
             table,
             psram,
@@ -270,8 +316,12 @@ impl Port for RuntimePort {
                 sha,
                 watchdogs,
                 system_timer,
-                timg0_alarm,
-                timg1_alarm,
+                found: HandedOver {
+                    system_timer: timer_gate,
+                    random,
+                },
+                timg0_alarm: timg0_alarm.beside(group0),
+                timg1_alarm: timg1_alarm.beside(group1),
                 counters,
                 cache_counters,
                 software_interrupts,

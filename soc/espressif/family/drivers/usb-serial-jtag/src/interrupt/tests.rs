@@ -1,6 +1,7 @@
 //! The handler raises exactly the events it takes, through the part its
 //! entry lends it.
 
+use oer_ip_espressif_usb_serial_jtag_block::Fifo;
 use std::boxed::Box;
 
 use oer_soc_espressif_family_interrupt_table::signal::host::Deferred;
@@ -25,7 +26,7 @@ fn a_handler_without_events_raises_nothing() {
 fn a_raised_event_waits_on_the_signal_for_the_task() {
     let interrupt = interrupt();
     let block = Bench::new();
-    block.fifo().enable_events();
+    Fifo::new(block.fifo().opened(&())).enable_events();
     block.host_sends(b"a");
     interrupt.service(&mut block.handler());
     assert_eq!(
