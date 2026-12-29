@@ -253,6 +253,10 @@ pub struct Counts {
     pub amsdu_addresses: u16,
     pub no_agreement: u16,
     pub reorder: u16,
+    /// Not refused, but counted beside them: the units that the port joined of several buffers, and how
+    /// many of them brought nothing.
+    pub joined: u16,
+    pub joined_dropped: u16,
 }
 
 impl Counts {

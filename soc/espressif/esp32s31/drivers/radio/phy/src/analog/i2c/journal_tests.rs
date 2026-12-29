@@ -69,7 +69,7 @@ fn devices<S: AnalogSpace>(script: HostScript, space: S) -> Devices<S> {
 type Hardware<'h, 'a, S, M> = SensedHardware<
     'h,
     JournalPlaces<'a, Devices<S>, M>,
-    oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+    oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
 >;
 
 /// What a run ended in: its result, its record, the timer's microseconds

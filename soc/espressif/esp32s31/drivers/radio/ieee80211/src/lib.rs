@@ -82,10 +82,13 @@ use oer_portable_values_bounded::Set;
 /// `libnet80211[ieee80211_ht.o]::ht_recv_action_ba_addba_request` grants them under a switch for
 /// tests alone, zero by default.
 ///
-/// SOURCE(esp32s31): an access point of another make lost each one, acknowledged and never
+/// It is a decision, and waits for no run. An HT station announces 3 839 octets at the least, so an access
+/// point that joins full frames would send most of its units longer than a buffer, and each of those is
+/// copied into a long place. What it brings is for short frames, and long ones an A-MPDU joins already.
+///
+/// SOURCE(esp32s31): beside that, an access point of another make lost each one, acknowledged and never
 /// completed (`HW_WIFIMAC_RX_AMSDU_LOST_FROM_MT76_20261101`), where two S31 lose none
-/// (`HW_WIFIMAC_RX_AMSDU_MATRIX_20261118`). It is yes again once an access point of another make
-/// shows them whole.
+/// (`HW_WIFIMAC_RX_AMSDU_MATRIX_20261118`). What it came of is not known.
 pub const RX_AMSDU_IN_AMPDU: bool = false;
 
 /// How many units of one PPDU the MAC receives for one interrupt, over a ring of `RING` descriptors and

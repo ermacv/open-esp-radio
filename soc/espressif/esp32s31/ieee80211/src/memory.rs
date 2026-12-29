@@ -55,7 +55,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::{PhyTargets, Release};
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-use oer_soc_espressif_esp32s31_hal::radio::domain::RadioDomain;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::EspressifRateControl;
@@ -379,7 +378,6 @@ pub(crate) type Fragments = [FragmentContext; LEAST_CONTEXTS];
 /// All that the radio has in memory that a cache may stand before, in one static of the image's. `ENGINE` is
 /// [`engine_octets`].
 pub struct Places<T: Table, const ENGINE: usize> {
-    pub(crate) domain: MaybeUninit<RadioDomain>,
     pub(crate) link: MaybeUninit<Link<T::Notify>>,
     pub(crate) ring: MaybeUninit<RingParts>,
     pub(crate) long: [[u8; LONG_OCTETS]; LONG],
@@ -413,7 +411,6 @@ impl<T: Table, const ENGINE: usize> Places<T, ENGINE> {
     /// The places, empty.
     pub const fn new() -> Self {
         Self {
-            domain: MaybeUninit::uninit(),
             link: MaybeUninit::uninit(),
             ring: MaybeUninit::uninit(),
             long: [[0; LONG_OCTETS]; LONG],

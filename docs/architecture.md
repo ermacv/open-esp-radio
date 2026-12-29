@@ -462,7 +462,7 @@ What the mechanisms guarantee today, which is less than the policy asks, says
 ## Radio system
 
 The radio is two tasks. **The session**, on the application's level, owns the radio's
-domain, the PHY and Wi-Fi's power and clocks; **the port**, on the radio's level, runs
+clocks, the PHY and Wi-Fi's power; **the port**, on the radio's level, runs
 the MAC. The port asks and the session answers: for the MAC (its block's reset), for a
 channel, for the halted MAC's reset; and it sends the MAC home. The one thing the
 session says unasked is that a stop is needed, since the PHY failed under a MAC that

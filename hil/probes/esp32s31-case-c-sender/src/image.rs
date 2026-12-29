@@ -67,7 +67,7 @@ oer_soc_espressif_esp32s31_hal::dma_static! {
     static RX_TABLE: RxDescriptors<DmaWindow, RING> = zeroed in block "case_c_sender_rx_table", for OfRxTable;
 }
 /// The rights of the start's places, behind the radio's.
-type OfHost = Next<First>;
+type OfHost = First;
 type OfLink = Next<OfHost>;
 type OfRelease = Next<OfLink>;
 type OfCommands = Next<OfRelease>;
@@ -83,8 +83,6 @@ type OfQueues = Next<OfTxTable>;
 type OfQueuesTable = Next<OfQueues>;
 type Ring = RxRing<SenderRx, BYTES, RING, WifiRxDmaRegisters>;
 static RING_PLACE: static_cell::StaticCell<MaybeUninit<Ring>> = static_cell::StaticCell::new();
-/// The radio's domain, for the image's life: the program's first place.
-static RADIO: Place<First, MaybeUninit<crate::radio::Radio>> = Place::new(MaybeUninit::uninit());
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
@@ -189,8 +187,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         station,
         access_point: ap,
     } = Addresses::read(chip.efuse).map_err(|_| name!("factory-address"; 32))?;
-    let (radio_place, rights) = chip.rights.next();
-    let (host, rights) = rights.next();
+    let (host, rights) = chip.rights.next();
     let (link, rights) = rights.next();
     let (release, rights) = rights.next();
     let (commands, rights) = rights.next();
@@ -257,13 +254,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         ap,
         slow_clock: oer_soc_espressif_esp32s31_composition::slow_clock_period()?,
     };
-    let (mut session, parts) = split(
-        RADIO.take(radio_place),
-        chip.radio,
-        shares.radio,
-        identity,
-        chip.cycles,
-    );
+    let (mut session, parts) = split(chip.radio, shares.radio, identity, chip.cycles);
     let notify = || RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>()));
     let (link, mut session_link) = LINK.take(link).write(Link::new(notify)).split();
     let (release, mut released) = RELEASE.take(release).split();
@@ -301,8 +292,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let mut phy = MaybeUninit::uninit();
     let phy = PhyPlace::place(
         &mut phy,
-        &mut session.radio,
-        &mut session.right,
+        &mut session.clocks,
+        &mut session.phy,
         &mut session.bus,
         &phy_timer,
     );

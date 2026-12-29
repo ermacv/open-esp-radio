@@ -9,10 +9,7 @@ fn a_split_reunites_into_what_a_split_takes() {
     let mut hardware = RadioHardware::compose(parts(log), 0..0);
     let mut reference = reference(log);
     for _ in 0..2 {
-        let mut place = core::mem::MaybeUninit::uninit();
-        let (shared, partitions) = hardware.split(&mut place, reference);
-        assert_eq!(shared.last_phy_take_down(), None);
-        (hardware, reference) = RadioHardware::reunite(shared, partitions);
+        (hardware, reference) = RadioHardware::reunite(hardware.split(reference));
     }
     let _whole = (hardware, reference);
     assert!(log.accesses().is_empty());

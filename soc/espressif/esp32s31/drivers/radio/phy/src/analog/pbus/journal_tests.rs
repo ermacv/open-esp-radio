@@ -58,7 +58,7 @@ type Devices = PhyDevices<FromFacts>;
 type Hardware<'h, 'a, M> = SensedHardware<
     'h,
     JournalPlaces<'a, Devices, M>,
-    oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+    oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
 >;
 
 /// The models: PBUS as `script` says, the Wi-Fi baseband as `baseband`.

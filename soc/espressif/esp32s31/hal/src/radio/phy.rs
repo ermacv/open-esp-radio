@@ -18,6 +18,12 @@ use crate::radio::owner::{
 /// take-down.
 pub mod own_fields;
 
+mod foreign_words;
+mod lent;
+mod module;
+pub use lent::{LentGrant, LentRequest, PhyHardware, PhyLoan, ShowsWifiBus, WithoutCalibration};
+pub use module::{Calibrating, Clocked, PhyModule, Protecting};
+
 pub mod power_detector;
 
 /// The radio's power, clock and reset words for a diagnostic record.
@@ -34,9 +40,9 @@ pub(crate) mod on_journal;
 
 /// Owned physical register sets for PHY operations.
 pub mod registers;
-pub use registers::RadioPhyRegisters;
+pub use registers::{PhyPartition, RadioPhyRegisters};
 
-/// The width of a tuned channel, which the radio's domain and its MAC's reset are told.
+/// The width of a tuned channel, which the MAC's reset is told.
 pub use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 
 /// The placement of the front end of the PHY that `R` lends.
@@ -206,7 +212,7 @@ pub fn baseband_channel<R: SharedPhyAccess + ?Sized>(
 /// loan has to show.
 ///
 /// ```compile_fail,E0277
-/// use oer_soc_espressif_esp32s31_hal::radio::{domain::Clocked, phy::mac_channel_offset};
+/// use oer_soc_espressif_esp32s31_hal::radio::phy::{Clocked, mac_channel_offset};
 /// fn placed(clocked: &mut Clocked<'_, '_>) {
 ///     let _ = mac_channel_offset(&mut clocked.hardware());
 /// }

@@ -4,11 +4,9 @@
 //! the MAC takes. Shared by the probes of the pair and of the port, which include this file; the
 //! pair's own start and stop are `own_run.rs`'s.
 
-use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::MacAddress;
 use oer_protocols_ieee802_wire::IndividualAddress;
 
-use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel;
 use oer_protocols_ieee80211_wire::channel::{Channel, Ghz2_4Channel};
 use oer_protocols_radio_regulatory::{Country, Mbm, Permitted, PowerLimits, RegulatoryDomain};
@@ -16,19 +14,17 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTxTargetPowerProfile;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     SensorPlacement, SensorSupply, ShutSensor,
 };
-use oer_soc_espressif_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight};
 use oer_soc_espressif_esp32s31_hal::{
-    radio::domain::RadioDomain,
     radio::ieee80211::{
         client::WifiOff,
         init::{MacColdStartConfig, MacDelayEntropy},
         registers::WifiRxDmaRegisters,
     },
+    radio::{clocks::RadioClocks, phy::PhyPartition},
 };
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_soc_espressif_esp32s31_platform_board as board;
 
-pub(crate) type Radio = RadioDomain;
 /// The radio level's one timer: TIMG0 T0's deadline, read on the
 /// application's clock.
 pub(crate) type TaskTimer = oer_soc_espressif_family_platform_executor::LevelTimer<
@@ -44,10 +40,9 @@ pub(crate) type RadioTimer<'t> = oer_soc_espressif_esp32s31_drivers_radio_phy::w
 
 /// The radio split for its two tasks: what the session owns, everything off.
 pub struct SessionParts {
-    /// The radio's domain, in its place.
-    pub(crate) radio: Occupied<'static, Radio>,
-    /// The PHY's right.
-    pub(crate) right: PhyStateRight<ChipPhy>,
+    /// The words by which the modem is clocked, for the PHY and for Wi-Fi.
+    pub(crate) clocks: RadioClocks,
+    pub(crate) phy: PhyPartition,
     /// The analog bus, lent to a registration for its life.
     pub(crate) bus: AnalogBus,
     /// The temperature sensor.
@@ -77,27 +72,26 @@ pub(crate) const POLICY: oer_soc_espressif_esp32s31_drivers_radio_session::RfPol
         oer_portable_time_values::Duration::from_millis(5),
     );
 
-/// Split the radio between its two tasks, its domain in `place`. No register is written.
+/// Split the radio between its two tasks. No register is written.
 pub(crate) fn split(
-    place: &'static mut MaybeUninit<Radio>,
     radio: oer_soc_espressif_esp32s31_hal::radio::partitions::RadioHardware,
-    reference: oer_soc_espressif_esp32s31_hal::radio::domain::Reference,
+    reference: oer_soc_espressif_esp32s31_hal::radio::clocks::Reference,
     identity: Identity,
     cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
 ) -> (SessionParts, PortParts) {
-    let (radio, partitions) = radio.split(place, reference);
-    let oer_soc_espressif_esp32s31_hal::radio::partitions::ProtocolPartitions {
+    let oer_soc_espressif_esp32s31_hal::radio::partitions::RadioPartitions {
+        clocks,
+        phy,
         wifi,
-        phy: right,
         analog: bus,
         sensor,
         sensor_supply,
-    } = partitions;
+    } = radio.split(reference);
     let (wifi, walker) = WifiOff::from_partition(wifi);
     (
         SessionParts {
-            radio,
-            right,
+            clocks,
+            phy,
             bus,
             sensor,
             sensor_supply,

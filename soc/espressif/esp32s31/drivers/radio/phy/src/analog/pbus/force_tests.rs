@@ -15,8 +15,8 @@ use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_hal::{
     radio::{
-        domain::{PhyHardware, WithCalibration},
-        phy::pbus,
+        clocks::WithCalibration,
+        phy::{PhyHardware, pbus},
     },
     types::PhyWifiEnable,
 };

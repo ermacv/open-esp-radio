@@ -387,6 +387,19 @@ const fn buffer_offset<B: Brand>(index: u16) -> u32 {
 
 /// The CPU's custody of one buffer: its index and the span of its CPU bytes,
 /// two words. Neither `Copy` nor `Clone`; made only by this module.
+///
+/// It has no way home: let go, its buffer is out of the arena until the installation is made anew, and
+/// nothing says so at run time. So whoever keeps one gives it on by value on every way out, or keeps a
+/// [`Held`] of it, which goes home by itself.
+///
+/// ```compile_fail
+/// #![deny(unused_must_use)]
+/// # use oer_portable_memory_dma::arena::{Arena, Brand, Released};
+/// fn forgets<B: Brand, const BYTES: usize>(arena: &Arena<B, BYTES>, released: Released<B>) {
+///     arena.reclaim(released);
+/// }
+/// ```
+#[must_use = "a buffer whose handle is let go is out of its arena for good"]
 pub struct Handle<B: Brand> {
     index: u16,
     span: Span<B>,
@@ -697,6 +710,7 @@ impl<B: Brand> IntoIterator for Fresh<B> {
 }
 
 /// The fresh handles that are not given yet, each once, in index order.
+#[must_use = "a buffer without its handle is nobody's"]
 pub struct FreshLeft<B: Brand> {
     next: u16,
     brand: PhantomData<fn() -> B>,

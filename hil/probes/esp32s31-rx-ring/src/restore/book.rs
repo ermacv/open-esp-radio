@@ -2,16 +2,15 @@
 
 use super::Restore;
 use crate::phy::{Phy, Place};
-use crate::radio::Radio;
 use oer_hil_services_radio_pair::{
     BusForRead, FieldsRead, RESTORE_POINTS, RestoreAt, RestoreFieldValues, RestorePoint,
     RestoreTable, ToneArm, ToneControl,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_phy::Rf;
-use oer_soc_espressif_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight};
 use oer_soc_espressif_esp32s31_hal::radio::phy::power_words::ModemBus;
 use oer_soc_espressif_esp32s31_hal::radio::phy::{FrontEndRead, front_end_read};
 use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
+use oer_soc_espressif_esp32s31_hal::radio::{clocks::RadioClocks, phy::PhyPartition};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
 
@@ -39,12 +38,11 @@ impl Book {
 }
 
 impl Restore for Book {
-    fn boot(&mut self, radio: &mut Radio, right: &mut PhyStateRight<ChipPhy>, bus: &mut AnalogBus) {
+    fn boot(&mut self, clocks: &mut RadioClocks, words: &mut PhyPartition, bus: &mut AnalogBus) {
         self.keep(
             RestoreAt::Boot,
             at_rest(|| {
-                radio
-                    .phy_module(right, bus)
+                oer_soc_espressif_esp32s31_hal::radio::phy::PhyModule::over(clocks, words, bus)
                     .read_front_end(|read| values(&read))
             }),
         );
@@ -99,7 +97,7 @@ fn at_rest(read: impl FnOnce() -> RestoreFieldValues) -> FieldsRead {
 /// finds it; nothing opened. RF in another state lends no registers, and reads as
 /// a closed bus.
 fn with_rf_open(phy: &mut Phy<'_, '_, '_>) -> FieldsRead {
-    if let ModemBus::Closed = phy.radio().observe_power().1 {
+    if let ModemBus::Closed = phy.observe_power().1 {
         return FieldsRead::BusClosed;
     }
     match phy.rf() {

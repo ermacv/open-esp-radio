@@ -58,7 +58,7 @@ impl BootProfile for S31 {
     type Timer = system_timer::BootstrapTimer;
     type Monotonic = BootClock<system_timer::SystimerCounter>;
     type Soc = boot::Soc;
-    type RadioPower = oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply;
+    type RadioPower = oer_soc_espressif_esp32s31_hal::system::root::RadioPower;
     type Brownout = oer_soc_espressif_esp32s31_drivers_brownout::BrownoutDetector;
     type AnalogBus = boot::AnalogBus;
     type AnalogBusOn<'a> = boot::AnalogBusOn<'a>;

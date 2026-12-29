@@ -1,6 +1,6 @@
 #![no_std]
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply;
-use oer_soc_espressif_esp32s31_hal::radio::domain::WifiBusHeld;
+use oer_soc_espressif_esp32s31_hal::radio::clocks::WifiBusHeld;
 use oer_ip_espressif_tsens_driver::Settled;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{NoopPhyObserver, RfOpen, wait::WaitTally, tracking::Decided};
 

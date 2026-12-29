@@ -9,6 +9,7 @@ use core::marker::PhantomData;
 use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
 
 use super::registers::RadioPhyRegisters;
+use crate::radio::clocks::ClockParts;
 use crate::radio::places::RadioPlaces;
 
 /// The power and clock words of the radio's PMU and HP_SYS_CLKRST parts,
@@ -87,18 +88,18 @@ pub enum BasebandClosed {
     GatedInReset { clk_conf1: u32 },
 }
 
-impl<P: RadioPlaces> RadioPhyRegisters<P> {
+impl<P: RadioPlaces> ClockParts<P> {
     /// The Wi-Fi baseband open behind the open modem register bus `_bus`:
     /// its proof, or what keeps it closed. Reads `CLK_CONF1` and
     /// `MODEM_RST_CONF`; writes nothing.
-    pub fn observe_baseband<'a>(
+    pub(crate) fn observe_baseband<'a>(
         &'a self,
         _bus: &ModemBusOpen<'a>,
     ) -> Result<BasebandOpen<'a>, BasebandClosed> {
         use oer_soc_espressif_esp32s31_pac::dictionaries::{ClockGate, Reset};
-        let syscon = &self.peripherals.modem_syscon_clocks;
+        let syscon = &self.modem_syscon_clocks;
         let gates = syscon.conf1();
-        let reset = self.peripherals.modem_syscon_resets.lines().rst_wifibb();
+        let reset = self.modem_syscon_resets.lines().rst_wifibb();
         let gated = [
             gates.clk_wifibb_22m_en(),
             gates.clk_wifibb_40m_en(),
@@ -120,7 +121,9 @@ impl<P: RadioPlaces> RadioPhyRegisters<P> {
             (true, Reset::Asserted) => Err(BasebandClosed::GatedInReset { clk_conf1 }),
         }
     }
+}
 
+impl<P: RadioPlaces> RadioPhyRegisters<P> {
     /// The AGC's antenna control word (`AGC_ANTENNA_CONTROL`, its disable
     /// gate bit 29 among its fields) as the hardware holds it, read behind
     /// the open Wi-Fi baseband `_baseband`. Writes nothing.
@@ -132,62 +135,65 @@ impl<P: RadioPlaces> RadioPhyRegisters<P> {
             .phy_agc_oracle_wifi_bb
             .read_agc_antenna_control()
     }
+}
 
-    /// The radio's power words, and the modem register bus: its words and
-    /// its proof when its gate words read open. Writes nothing.
-    pub fn observe_power(&self) -> (RadioPowerWords, ModemBus<'_>) {
-        let parts = &self.peripherals;
-        let ctrl0 = parts.modem_clocks.register_bus();
-        let conf = parts.modem_clocks.source();
-        let open = ctrl0.reg_modem_clk_en() == RegModemClkEn::Enabled
-            && conf.modem_apb_clk_en()
-            && !conf.modem_rst_en();
-        let bus = if open {
-            let proof = ModemBusOpen(PhantomData);
-            let low_power = parts.modem_lpcon_power.read(&proof);
-            let words = ModemWords {
-                syscon_clk_conf: parts.modem_syscon_clocks.conf().record_word(),
-                syscon_clk_conf1: parts.modem_syscon_clocks.conf1().record_word(),
-                syscon_clk_conf_power_st: parts.modem_syscon_clocks.maps().record_word(),
-                syscon_modem_rst_conf: parts.modem_syscon_resets.lines().record_word(),
-                syscon_wifi_bb_cfg: parts.modem_syscon_radio.read().record_word(),
-                lpcon_clk_conf: parts
-                    .modem_lpcon_chip_clocks
-                    .read(&proof)
-                    .read_clk_conf()
-                    .record_word(),
-                lpcon_lp_timer_conf: parts
-                    .bluetooth_lp_timer_clock
-                    .read(&proof)
-                    .read_lp_timer_conf()
-                    .record_word(),
-                lpcon_coex_lp_clk_conf: parts
-                    .coex_lp_clock
-                    .read(&proof)
-                    .read_coex_lp_clk_conf()
-                    .record_word(),
-                lpcon_wifi_lp_clk_conf: low_power.read_wifi_lp_clk_conf().record_word(),
-                lpcon_modem_32k_clk_conf: low_power.read_modem_32k_clk_conf().record_word(),
-                lpcon_clk_conf_power_st: low_power.read_clk_conf_power_st().record_word(),
-                lpcon_tick_conf: parts
-                    .modem_lpcon_phy_tick
-                    .read(&proof)
-                    .read_tick_conf()
-                    .record_word(),
-            };
-            ModemBus::Open { words, proof }
-        } else {
-            ModemBus::Closed
+/// The radio's power words, and the modem register bus: its words and
+/// its proof when its gate words read open. Writes nothing.
+pub(crate) fn observe_power<'c, P: RadioPlaces>(
+    parts: &'c ClockParts<P>,
+    phy: &RadioPhyRegisters<P>,
+) -> (RadioPowerWords, ModemBus<'c>) {
+    let phy = &phy.peripherals;
+    let ctrl0 = parts.modem_clocks.register_bus();
+    let conf = parts.modem_clocks.source();
+    let open = ctrl0.reg_modem_clk_en() == RegModemClkEn::Enabled
+        && conf.modem_apb_clk_en()
+        && !conf.modem_rst_en();
+    let bus = if open {
+        let proof = ModemBusOpen(PhantomData);
+        let low_power = parts.modem_lpcon_power.read(&proof);
+        let words = ModemWords {
+            syscon_clk_conf: parts.modem_syscon_clocks.conf().record_word(),
+            syscon_clk_conf1: parts.modem_syscon_clocks.conf1().record_word(),
+            syscon_clk_conf_power_st: parts.modem_syscon_clocks.maps().record_word(),
+            syscon_modem_rst_conf: parts.modem_syscon_resets.lines().record_word(),
+            syscon_wifi_bb_cfg: phy.modem_syscon_radio.read().record_word(),
+            lpcon_clk_conf: parts
+                .modem_lpcon_chip_clocks
+                .read(&proof)
+                .read_clk_conf()
+                .record_word(),
+            lpcon_lp_timer_conf: parts
+                .bluetooth_lp_timer_clock
+                .read(&proof)
+                .read_lp_timer_conf()
+                .record_word(),
+            lpcon_coex_lp_clk_conf: parts
+                .coex_lp_clock
+                .read(&proof)
+                .read_coex_lp_clk_conf()
+                .record_word(),
+            lpcon_wifi_lp_clk_conf: low_power.read_wifi_lp_clk_conf().record_word(),
+            lpcon_modem_32k_clk_conf: low_power.read_modem_32k_clk_conf().record_word(),
+            lpcon_clk_conf_power_st: low_power.read_clk_conf_power_st().record_word(),
+            lpcon_tick_conf: phy
+                .modem_lpcon_phy_tick
+                .read(&proof)
+                .read_tick_conf()
+                .record_word(),
         };
-        let words = RadioPowerWords {
-            pmu_hp_active_icg_modem: parts.radio_supply.modem_code().record_word(),
-            pmu_hp_active_hp_ck_power: parts.active_power.record_word(),
-            pmu_rf_pwc: parts.radio_supply.rf_circuits().record_word(),
-            hp_sys_clkrst_modem_ctrl0: ctrl0.record_word(),
-            hp_sys_clkrst_modem_conf: conf.record_word(),
-        };
-        (words, bus)
-    }
+        ModemBus::Open { words, proof }
+    } else {
+        ModemBus::Closed
+    };
+    let words = RadioPowerWords {
+        pmu_hp_active_icg_modem: parts.gating.modem_code().record_word(),
+        pmu_hp_active_hp_ck_power: phy.active_power.record_word(),
+        pmu_rf_pwc: phy.radio_supply.rf_circuits().record_word(),
+        hp_sys_clkrst_modem_ctrl0: ctrl0.record_word(),
+        hp_sys_clkrst_modem_conf: conf.record_word(),
+    };
+    (words, bus)
 }
 
 #[cfg(test)]

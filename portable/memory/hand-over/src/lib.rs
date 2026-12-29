@@ -46,7 +46,7 @@ pub use queue::{
     Scope, Ticket, Whole, generation,
 };
 pub use waking::{
-    NotifyCell, QueueNotify, WakingSpscQueue, WakingSpscReceiver, WakingSpscSendPermit,
-    WakingSpscSender,
+    BurstPermit, BurstToAsker, NotifyCell, QueueNotify, WakingSpscQueue, WakingSpscReceiver,
+    WakingSpscSendPermit, WakingSpscSender,
 };
 pub use word::Word;

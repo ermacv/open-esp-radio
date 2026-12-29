@@ -30,7 +30,7 @@ use crate::{
 type Hardware<'a, 'b, A> = SensedHardware<
     'a,
     JournalPlaces<'b, A, oer_portable_machine_model::Unmarked>,
-    oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+    oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
 >;
 
 /// Channel 11 at the primary bandwidth.

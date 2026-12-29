@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 //! The radio's session: one task of the application's level that owns the
-//! radio's domain, the PHY, the sensor's use and Wi-Fi's power and clocks, and
+//! radio's clocks, the PHY, the sensor's use and Wi-Fi's power and clocks, and
 //! answers what the port asks ([`link`](oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link)).
 //!
 //! Three scopes, one inside the other, each a guard whose end takes its level
@@ -52,9 +52,9 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     SAR_I2C_RESET_SETTLE, SensorSupply,
 };
-use oer_soc_espressif_esp32s31_hal::radio::domain::WifiBusHeld;
+use oer_soc_espressif_esp32s31_hal::radio::clocks::{RadioClocks, WifiBusHeld};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{
-    MacAtRest, UnresetMac, WifiOff, WifiOn,
+    LendsRadio, MacAtRest, UnresetMac, WifiOff, WifiOn,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
@@ -74,6 +74,28 @@ mod tests;
 /// looked at between runs, so the application stops the port's run first.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Release;
+
+/// What Wi-Fi's level stands on: the registered PHY's guard, by which it comes to the radio's clocks while the
+/// PHY holds its own, and which has the PHY's words in the MAC's block. The session alone knows both.
+pub struct OnPhy<'g, 'p, 'a, T, P: RadioPlaces>(pub &'g mut Phy<'p, 'a, T, P>)
+where
+    T: Timer + SettleCounter + WaitTally;
+
+impl<T, P> LendsRadio for OnPhy<'_, '_, '_, T, P>
+where
+    T: Timer + SettleCounter + WaitTally,
+    P: RadioPlaces,
+{
+    type Placement = P;
+
+    fn clocks(&mut self) -> &mut RadioClocks<P> {
+        self.0.clocks()
+    }
+
+    fn write_back(&mut self, width: PhyChannelWidth, wifi: &WifiBusHeld) {
+        self.0.write_back_in_the_mac(width, wifi);
+    }
+}
 
 /// What a run is served with: the powered sensor, the timer, the application's
 /// policy and what the PHY's operations are observed by.
@@ -150,7 +172,7 @@ impl Run {
     ///
     /// The MAC back at rest: the question was refused, with what failed.
     pub async fn begin<T, P, N, O>(
-        on: &mut WifiOn<'_, Phy<'_, '_, T, P>>,
+        on: &mut WifiOn<'_, OnPhy<'_, '_, '_, T, P>>,
         mac: UnresetMac<P>,
         asked: Asked<'_, N, P>,
         with: &mut With<'_, '_, T, P, O>,
@@ -165,7 +187,7 @@ impl Run {
             asked.give(Err(failed));
             return Err(mac.into());
         }
-        let tuned = width(on.over());
+        let tuned = width(on.over().0);
         asked.give(Ok(on.first_reset(mac, tuned)));
         Ok(Self {
             phase: Ok(Phase::Lent),
@@ -182,7 +204,7 @@ impl Run {
     /// for something of its own beside it.
     pub async fn turn<T, P, N, O>(
         &mut self,
-        on: &mut WifiOn<'_, Phy<'_, '_, T, P>>,
+        on: &mut WifiOn<'_, OnPhy<'_, '_, '_, T, P>>,
         link: &mut RunLink<N, P>,
         with: &mut With<'_, '_, T, P, O>,
     ) -> Turned<P>
@@ -193,7 +215,7 @@ impl Run {
         O: PhyObserver + Copy,
     {
         let pass = match self.phase {
-            Ok(Phase::Lent) => Some(next_pass(on.over(), with)),
+            Ok(Phase::Lent) => Some(next_pass(on.over().0, with)),
             Ok(Phase::Halted) | Err(PhyFault) => None,
         };
         // Before anything is taken, so that a turn let go here has taken
@@ -241,7 +263,7 @@ impl Run {
                 if let Ok(Phase::Lent) = self.phase {
                     self.phase = Ok(Phase::Halted);
                 }
-                let width = width(on.over());
+                let width = width(on.over().0);
                 reply.answer(|halted| (on.reset_halted(halted, width), ()));
                 Turned::Halted
             }
@@ -285,7 +307,7 @@ impl Run {
 /// One run whole, the body of [`WifiOff::on`]: its beginning, then its turns
 /// until the MAC is home.
 pub async fn serve<T, P, N, O>(
-    on: &mut WifiOn<'_, Phy<'_, '_, T, P>>,
+    on: &mut WifiOn<'_, OnPhy<'_, '_, '_, T, P>>,
     mac: UnresetMac<P>,
     asked: Asked<'_, N, P>,
     link: &mut RunLink<N, P>,
@@ -315,7 +337,7 @@ where
 /// RF open for a run, Wi-Fi's bus with it, and a due pass run, as the vendor asks for one at every
 /// enable.
 async fn ready<T, P, O>(
-    (phy, wifi): (&mut Phy<'_, '_, T, P>, &WifiBusHeld),
+    (OnPhy(phy), wifi): (&mut OnPhy<'_, '_, '_, T, P>, &WifiBusHeld),
     with: &mut With<'_, '_, T, P, O>,
 ) -> Result<(), NoRadio>
 where
@@ -338,7 +360,7 @@ where
         Rf::Out => return Err(NoRadio::Registration),
     }
     match tracking_due(phy.state(), with.timer.now(), with.policy.tracking_period) {
-        Tracking::Due => track((phy, wifi), with)
+        Tracking::Due => track((&mut OnPhy(phy), wifi), with)
             .await
             .map(|_outcome| ())
             .map_err(|PhyFault| NoRadio::Tracking),
@@ -365,7 +387,7 @@ where
 /// pass reads the temperature again where it restores the channel, and the first
 /// reading may have written the range.
 async fn track<T, P, O>(
-    (phy, wifi): (&mut Phy<'_, '_, T, P>, &WifiBusHeld),
+    (OnPhy(phy), wifi): (&mut OnPhy<'_, '_, '_, T, P>, &WifiBusHeld),
     with: &mut With<'_, '_, T, P, O>,
 ) -> Result<PhyParamTrackingOutcome, PhyFault>
 where
@@ -393,7 +415,7 @@ where
 /// The channel tuned, and the PHY's cap on the powers there. The MAC is quiet, or its core not
 /// open.
 fn tune<T, P, O>(
-    (phy, wifi): (&mut Phy<'_, '_, T, P>, &WifiBusHeld),
+    (OnPhy(phy), wifi): (&mut OnPhy<'_, '_, '_, T, P>, &WifiBusHeld),
     channel: oer_soc_espressif_esp32s31_drivers_radio_phy::ChannelRequest,
     sensor: Settled<'_, '_, SensorSupply<P>, T>,
     mut observer: O,
@@ -451,7 +473,7 @@ pub struct Radio<'r, 'a, T, P: RadioPlaces>
 where
     T: Timer + SettleCounter + WaitTally,
 {
-    /// The PHY's place, which holds the radio's domain.
+    /// The PHY's place, which borrows the radio's clocks.
     pub place: &'r mut PhyPlace<'a, T, P>,
     /// The temperature sensor, off.
     pub sensor: TemperatureSensor<'r, SensorSupply<P>>,
@@ -517,8 +539,9 @@ where
                 observer,
             };
             let (off, after) = {
+                let mut over = OnPhy(&mut phy);
                 pinned!(
-                    up = wifi.on(&mut phy, async |on, mac| {
+                    up = wifi.on(&mut over, async |on, mac| {
                         pinned!(served = serve(on, mac, asked, &mut link.run, &mut with));
                         served.await
                     })

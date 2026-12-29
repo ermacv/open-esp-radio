@@ -24,11 +24,11 @@ use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::{Reading, Ticks};
 use oer_protocols_radio_regulatory::QuarterDbm;
 use oer_soc_espressif_esp32s31_hal::layouts::WifiRxDmaDescriptorControl;
-use oer_soc_espressif_esp32s31_hal::radio::domain::RadioDomain;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::WifiOn;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_testing_models::air::Air;
+use oer_soc_espressif_esp32s31_testing_radio::ClocksAndPhy;
 use oer_soc_espressif_esp32s31_testing_radio::{MacParts, with_mac_parts};
 
 use super::asks::{Asks, Events};
@@ -73,7 +73,7 @@ pub(super) struct Session {
     link: RefCell<SessionLink<Asks, Mac>>,
     /// The MAC's registers: a run's own, since the block's reset leaves nothing of the last.
     log: &'static Cell<&'static Log>,
-    radio: RefCell<Option<RadioDomain<Mac>>>,
+    radio: RefCell<Option<ClocksAndPhy<Mac>>>,
     /// Whether each MAC's ready edge comes.
     ready: Cell<bool>,
     /// What each MAC's receive walker reaches.

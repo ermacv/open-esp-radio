@@ -126,8 +126,7 @@ started failure leaves RF out.
 
 The PHY is a guard (the rule *A level is a guard*). Its parts rest in one
 place in the owner's frame, `PhyPlace`: the HAL's `PhyModule` (the
-radio's domain, the one right the radio's split hands out,
-`PhyStateRight<P>`, which the reunion takes back, and the analog bus), the
+radio's clocks, the PHY's own registers, `PhyPartition`, and the analog bus, each borrowed), the
 PHY's state, the timer and RF's state. `PhyPlace::place` makes it where it lives: the
 PHY's take, which writes no register: the grant-protect request is a guard
 that lives inside a tracking pass alone, so none is programmed at the take.
@@ -182,14 +181,14 @@ hold, an operation a case, which clock words each writes: the registration
 and the wake hold them, the close and the guard's end release them, and no
 other operation writes one.
 
-The radio domain, `RadioDomain`, holds the shared registers, the power and
-the modem clocks' accounting; while the PHY is registered it is reached
-through the guard (`radio()`), and the PHY's registers through the view of
-open RF alone (`hardware()`). So nothing else holds the domain while a guard lives, and
-the reunion, which takes the domain's handle and the right by value, does
+The radio's clocks, `RadioClocks`, hold the words by which the modem is clocked and
+their accounting; while the PHY is registered they are reached
+through the guard (`clocks()`), and the PHY's registers through the view of
+open RF alone (`hardware()`). So nothing else holds either while a guard lives, and
+the reunion, which takes both by value, does
 not compile then. The accounting keeps which modules are held. Each hold is a guard's: Wi-Fi's level's,
 the calibration's, the pass's; the PHY's own is this guard's, inside which RF closes and opens
-again, so there the clocks are a state that `PhyModule::clocked` asks of the accounting. Wi-Fi's level stands on the guard (`LendsRadio`), so the PHY does not
+again, so there the clocks are a state that `PhyModule::clocked` asks of the accounting. Wi-Fi's level stands on the guard, by the session's word for it (`OnPhy`, the port's `LendsRadio`), so the PHY does not
 end while Wi-Fi is on.
 
 The operations (`target_port::owner`):
@@ -246,8 +245,8 @@ the baseband's analog-I2C power `HP_ACTIVE_HP_CK_POWER.HP_ACTIVE_XPD_BB_I2C`;
 `RF_PWC.XPD_RF_CIRCUIT` is the close's), leaves configuration (the AGC
 update mode, the 40 MHz state, the tick's target) to the next take, and
 releases `PHY_CALIBRATION` and `PHY`. What its bounded writes did is the
-domain's diagnostic record of the last take-down
-(`RadioDomain::last_phy_take_down`), which a probe reads.
+place's diagnostic record of the last take-down
+(`PhyPlace::last_take_down`), which a probe reads.
 
 `owner::tracking_due(&PhyState, now, period)` answers whether a pass is due: at once
 after a registration, and otherwise once more than the caller's period (the vendor's is `TRACKING_PERIOD`)
