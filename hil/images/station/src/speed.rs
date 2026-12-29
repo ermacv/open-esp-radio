@@ -54,7 +54,8 @@ pub async fn moves<B: Brand>(
                 address: Ipv4Address::new(address),
                 port,
             };
-            sends(udp, (remote, octets), lasts, timer, idles, None).await
+            let pace = Pace::of(asked.kbit_per_s, octets);
+            sends(udp, (remote, octets), (lasts, pace), timer, idles, None).await
         }
         Way::Both { address, port } => {
             let remote = Remote {
@@ -62,7 +63,16 @@ pub async fn moves<B: Brand>(
                 port,
             };
             let meanwhile = Some(Came::default());
-            sends(udp, (remote, octets), lasts, timer, idles, meanwhile).await
+            let pace = Pace::of(asked.kbit_per_s, octets);
+            sends(
+                udp,
+                (remote, octets),
+                (lasts, pace),
+                timer,
+                idles,
+                meanwhile,
+            )
+            .await
         }
         Way::FromTheHost => takes(udp, lasts, timer, idles).await,
     }
@@ -107,12 +117,31 @@ impl<'a, I: Idles> Window<'a, I> {
     }
 }
 
+/// How the device's datagrams follow one another.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Pace {
+    Full,
+    /// One of them each such time, those that are late at once.
+    Every(Duration),
+}
+
+impl Pace {
+    /// That of `kbit_per_s` in texts of `octets`; none, or none at all, is as fast as they go.
+    fn of(kbit_per_s: Option<u32>, octets: usize) -> Self {
+        let bits = u64::try_from(octets).unwrap_or(u64::MAX).saturating_mul(8);
+        // Bits over thousands of bits a second are milliseconds.
+        kbit_per_s
+            .and_then(|rate| bits.saturating_mul(1_000).checked_div(rate.into()))
+            .map_or(Self::Full, |us| Self::Every(Duration::from_micros(us)))
+    }
+}
+
 /// Send to `remote` for `lasts`, a datagram as soon as there is a credit for it, and count what comes meanwhile
 /// where `meanwhile` asks for it.
 async fn sends<B: Brand>(
     udp: &mut Udp<B>,
     (remote, octets): (Remote, usize),
-    lasts: Duration,
+    (lasts, pace): (Duration, Pace),
     timer: &impl Timer,
     idles: &impl Idles,
     mut meanwhile: Option<Came>,
@@ -120,7 +149,30 @@ async fn sends<B: Brand>(
     udp.reserve_ahead(AHEAD);
     let window = Window::from(timer.now(), idles);
     let mut sent = 0_u32;
-    while timer.now().saturating_duration_since(window.begun) < lasts {
+    loop {
+        let goes = timer.now().saturating_duration_since(window.begun);
+        if goes >= lasts {
+            break;
+        }
+        if let Pace::Every(period) = pace
+            && let Some(early) = period
+                .checked_mul(sent.into())
+                .and_then(|due| due.checked_sub(goes))
+                .filter(|early| !early.is_zero())
+        {
+            // What comes is taken meanwhile: the socket holds no more than its datagrams.
+            let until = timer.now().saturating_add(early);
+            match select(timer.wait_until(until), udp.receive()).await {
+                Either::First(()) => {}
+                Either::Second(Ok(arrival)) => {
+                    if let Some(came) = &mut meanwhile {
+                        came.counts(&arrival);
+                    }
+                }
+                Either::Second(Err(_)) => return DatagramsMoved::Unserved,
+            }
+            continue;
+        }
         if udp.credit().await.is_err() {
             return DatagramsMoved::Unserved;
         }
@@ -228,6 +280,15 @@ impl Came {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rate_is_a_time_between_two_datagrams() {
+        assert_eq!(Pace::of(None, 1_472), Pace::Full);
+        // 11 776 bits at 40 Mbit/s.
+        let expected = Pace::Every(Duration::from_micros(294));
+        assert_eq!(Pace::of(Some(40_000), 1_472), expected);
+        assert_eq!(Pace::of(Some(0), 1_472), Pace::Full);
+    }
 
     #[test]
     fn datagrams_are_counted_with_their_octets_and_the_highest_number() {

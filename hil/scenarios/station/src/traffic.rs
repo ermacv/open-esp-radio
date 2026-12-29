@@ -151,3 +151,91 @@ pub fn stream(address: Ipv4Addr, octets: usize) -> Result<Duration, Failure> {
     check(heard == sent, "the stream came back changed")?;
     Ok(begun.elapsed())
 }
+
+/// The lone echoes of [`Echoes`], one each tenth of a second.
+pub const ECHOES: usize = 100;
+
+/// Echoes of a few octets over a connection of their own, one behind the other, while something else goes. A lost one
+/// comes again as TCP has it, and is late for that.
+pub struct Echoes(std::thread::JoinHandle<std::io::Result<Vec<u64>>>);
+
+impl Echoes {
+    pub fn begin(address: Ipv4Addr) -> Result<Self, Failure> {
+        let mut stream = TcpStream::connect_timeout(&SocketAddr::from((address, ECHO)), STEP)
+            .map_err(io("the connection"))?;
+        stream
+            .set_nodelay(true)
+            .and_then(|()| stream.set_read_timeout(Some(STEP)))
+            .map_err(io("the connection"))?;
+        Ok(Self(std::thread::spawn(move || {
+            let mut took = Vec::new();
+            let mut next = Instant::now();
+            for _ in 0..ECHOES {
+                std::thread::sleep(next.saturating_duration_since(Instant::now()));
+                let sent = Instant::now();
+                stream.write_all(&[7; 16])?;
+                stream.read_exact(&mut [0; 16])?;
+                took.push(u64::try_from(sent.elapsed().as_micros()).unwrap_or(u64::MAX));
+                next = next.checked_add(PERIOD).unwrap_or(next);
+            }
+            Ok(took)
+        })))
+    }
+
+    /// The round trips of all, in microseconds.
+    pub fn ended(self) -> Result<Vec<u64>, Failure> {
+        self.0
+            .join()
+            .map_err(|_| Failure::Incomplete("the echoes' thread ended".to_owned()))?
+            .map_err(io("an echo"))
+    }
+}
+
+/// `offered` bits a second for `whole` over one connection, which the device sends back: the octets that went and
+/// those that came back within `whole`.
+pub fn paced_stream(
+    address: Ipv4Addr,
+    offered: u64,
+    whole: Duration,
+) -> Result<(u64, u64), Failure> {
+    const PART: usize = 16 * 1_024;
+    let stream = TcpStream::connect_timeout(&SocketAddr::from((address, ECHO)), STEP)
+        .map_err(io("the connection"))?;
+    stream
+        .set_read_timeout(Some(STEP))
+        .and_then(|()| stream.set_write_timeout(Some(STEP)))
+        .map_err(io("the connection"))?;
+    let mut there = stream.try_clone().map_err(io("the connection"))?;
+    let begun = Instant::now();
+    let sends = std::thread::spawn(move || -> std::io::Result<u64> {
+        let mut went = 0_u64;
+        while begun.elapsed() < whole {
+            let us = u64::try_from(begun.elapsed().as_micros()).unwrap_or(u64::MAX);
+            let due = us.saturating_mul(offered / 8) / 1_000_000;
+            if went >= due {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            }
+            there.write_all(&[0x5a; PART])?;
+            went = went.saturating_add(PART as u64);
+        }
+        there.shutdown(std::net::Shutdown::Write)?;
+        Ok(went)
+    });
+    let (mut back, mut heard) = (0_u64, vec![0; PART]);
+    let mut stream = stream;
+    while begun.elapsed() < whole {
+        let length = stream.read(&mut heard).map_err(io("the stream back"))?;
+        if length == 0 {
+            break;
+        }
+        back = back.saturating_add(u64::try_from(length).unwrap_or(0));
+    }
+    // The rest comes back too, or the connection would end by a reset.
+    while stream.read(&mut heard).map_err(io("the stream back"))? != 0 {}
+    let went = sends
+        .join()
+        .map_err(|_| Failure::Incomplete("the sending thread panicked".to_owned()))?
+        .map_err(io("the stream there"))?;
+    Ok((went, back))
+}

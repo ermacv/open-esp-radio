@@ -49,8 +49,44 @@ const CASES: [Case; 6] = [
     },
 ];
 
+/// Both ways at once at 40 MHz, judged where the network has a hart of its own.
+const BOTH_WAYS: [Case; 3] = [
+    Case {
+        name: "ht40-both-ways",
+        run: measured::ht40_both_ways,
+    },
+    Case {
+        name: "ht40-both-ways-full",
+        run: measured::ht40_both_ways_full,
+    },
+    Case {
+        name: "ht40-stream-both-ways",
+        run: measured::ht40_stream_both_ways,
+    },
+];
+
+/// The same, told: one hart is slower than the air.
+const BOTH_WAYS_TOLD: [Case; 3] = [
+    Case {
+        name: "ht40-both-ways",
+        run: measured::ht40_both_ways_told,
+    },
+    Case {
+        name: "ht40-both-ways-full",
+        run: measured::ht40_both_ways_full_told,
+    },
+    Case {
+        name: "ht40-stream-both-ways",
+        run: measured::ht40_stream_both_ways_told,
+    },
+];
+
 /// Those of the figures of speed, each for an image that counts.
-const SPEED: [Case; 6] = [
+const SPEED: [Case; 7] = [
+    Case {
+        name: "ht40-short",
+        run: measured::ht40_short,
+    },
     Case {
         name: "ht20-both-ways",
         run: measured::ht20_both_ways,
@@ -91,14 +127,26 @@ const ECHOES: u32 = 3_000;
 /// Of those, how many may be missing.
 const MISSING: usize = 30;
 
+/// Whether the figures of both ways at once have a gate.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BothWays {
+    Judged,
+    Told,
+}
+
 /// The program of scenario `name`, which puts `image` through the cases.
-pub fn main(name: &'static str, image: &'static str) -> Main {
+pub fn main(name: &'static str, image: &'static str, both_ways: BothWays) -> Main {
+    let at_40: &'static [Case] = match both_ways {
+        BothWays::Judged => &BOTH_WAYS,
+        BothWays::Told => &BOTH_WAYS_TOLD,
+    };
     let scenario = Scenario::new(name, image, &[Request::KEYS]).using_air_exclusively();
     oer_hil_host_harness::main(
         &scenario,
         &[
             Group::for_role("dut", &[], &CASES).leasing(&network::NEEDS),
             Group::for_role("dut", &["speed"], &SPEED).leasing(&network::WIDE_NEEDS),
+            Group::for_role("dut", &["speed"], at_40).leasing(&network::WIDE_NEEDS),
         ],
     )
 }

@@ -42,16 +42,19 @@ include!(concat!(env!("OUT_DIR"), "/chain.rs"));
 pub(crate) const AHEAD: usize = DATAGRAMS / 8 * 3;
 /// Beyond them the pool has blocks for a whole chain that comes meanwhile.
 const COMES: usize = CHAIN;
-/// The seat's (4 + 4 + 2), one stranger who waits, the datagrams', what comes, and those that the port copies into.
-const POOL: usize = 11 + DATAGRAMS + COMES + COPIES;
+/// The seat's, one stranger who waits, the datagrams', what comes, and those that the port copies into.
+const POOL: usize = GIVEN + WINDOW + READ + 1 + DATAGRAMS + COMES + COPIES;
 const NEIGHBORS: usize = 4;
 const CREDITS: usize = DATAGRAMS - AHEAD;
 const RECEIVED: usize = DATAGRAMS;
 /// A command for each credit, one that asks for blocks and the socket's end.
 const REQUESTS: usize = CREDITS + 2;
-const GIVEN: usize = 4;
-const WINDOW: usize = 4;
+/// What a stream has under way each way, in texts: sixteen, 23 KiB, by which one that comes back at 30 Mbit/s bears a
+/// round trip of 6 ms. Four beside a radio of short chains, whose image is to be small.
+const GIVEN: usize = if CHAIN > 8 { 16 } else { 4 };
+const WINDOW: usize = GIVEN;
 const READ: usize = 2;
+const SEGMENTS: usize = 2 * GIVEN;
 const CONNECTIONS: usize = 2;
 
 const PLACES: CopyPlaces<SIZE> = match CopyPlaces::new(Mtu::ETHERNET) {
@@ -103,7 +106,7 @@ impl Birth<1> for Shares {
 
 type Table<B> = Connections<'static, 'static, B, SIZE>;
 type Storage<B> =
-    ConnectionStorage<'static, 'static, B, SIZE, CONNECTIONS, GIVEN, WINDOW, 8, 2, 2, 1>;
+    ConnectionStorage<'static, 'static, B, SIZE, CONNECTIONS, GIVEN, WINDOW, SEGMENTS, 2, 2, 1>;
 type Lanes<B> = SocketLanes<'static, 'static, B, SIZE, REQUESTS, RECEIVED, CREDITS>;
 /// The network's service, over port `P`.
 pub type Net<B, P> = Service<

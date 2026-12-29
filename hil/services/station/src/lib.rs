@@ -309,6 +309,8 @@ pub struct MoveDatagrams {
     pub octets: u16,
     /// How long: from the command, or from the first of the host's.
     pub ms: u32,
+    /// The thousands of bits a second that the device sends of texts; `None`, as fast as it goes.
+    pub kbit_per_s: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]

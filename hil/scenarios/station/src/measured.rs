@@ -16,7 +16,7 @@ use serde_json::json;
 
 use crate::network::Network;
 use crate::station::{ANSWER, joins, leases, names, stands};
-use crate::traffic::ECHO;
+use crate::traffic::{self, ECHO, ECHOES};
 use crate::{LINK, leaves, none_lost};
 
 /// The text of a datagram that fills an Ethernet's packet.
@@ -80,7 +80,7 @@ const LIGHT: u64 = 10_000_000;
 /// Below what the image carries no frame that the MAC acknowledged is lost, whatever its memory is.
 pub fn ht20_light(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let joined = Joined::to(cx, Wide::Mhz20)?;
-    let taken = to_the_station(cx, &joined.socket, LIGHT)?;
+    let taken = to_the_station(cx, &joined.socket, (LIGHT, OCTETS))?;
     let behind = Network::link(cx, "received-ends", joined.own)?;
     cx.measure("received", taken.told);
     cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
@@ -91,19 +91,141 @@ pub fn ht20_light(cx: &mut Cx<'_>) -> Result<(), Failure> {
 
 /// What the socket holds ready to send leaves blocks for what comes.
 pub fn ht20_both_ways(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let joined = Joined::to(cx, Wide::Mhz20)?;
-    let (told, refused, went, missing) = both_ways(cx, &joined.socket, LIGHT)?;
+    let (both, _) = both_ways_in(cx, Wide::Mhz20, (LIGHT, None))?;
+    none_lost(&told_of(both.refused)?)?;
+    check(
+        both.missing <= both.went / 100,
+        format!(
+            "{} of {} datagrams did not come to the device that was sending",
+            both.missing, both.went
+        ),
+    )
+}
+
+/// 40 Mbit/s each way: at the least 35 each, and 72 together.
+pub fn ht40_both_ways(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let both = ht40_both_ways_told_of(cx)?;
+    check(
+        both.to_it >= 35.0 && both.from_it >= 35.0 && both.to_it + both.from_it >= 72.0,
+        format!(
+            "{} Mbit/s to the device and {} from it",
+            both.to_it, both.from_it
+        ),
+    )
+}
+
+/// The same for an image without a gate.
+pub fn ht40_both_ways_told(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    ht40_both_ways_told_of(cx).map(drop)
+}
+
+fn ht40_both_ways_told_of(cx: &mut Cx<'_>) -> Result<Both, Failure> {
+    let (both, _) = both_ways_in(cx, Wide::Mhz40, (40_000_000, Some(40_000)))?;
+    Ok(both)
+}
+
+/// More each way than the air carries: neither stands still, none that was acknowledged is lost, and 95 of a hundred
+/// echoes are back within 50 ms.
+pub fn ht40_both_ways_full(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (both, echoes) = both_ways_in(cx, Wide::Mhz40, FULL)?;
+    check(
+        both.to_it >= 10.0 && both.from_it >= 10.0,
+        format!(
+            "{} Mbit/s to the device and {} from it",
+            both.to_it, both.from_it
+        ),
+    )?;
+    none_lost(&told_of(both.refused)?)?;
+    let soon = echoes.iter().filter(|us| **us <= 50_000).count();
+    check(
+        soon >= ECHOES / 100 * 95,
+        format!("{soon} of {ECHOES} echoes came back within 50 ms"),
+    )
+}
+
+/// The same for an image without a gate.
+pub fn ht40_both_ways_full_told(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    both_ways_in(cx, Wide::Mhz40, FULL).map(drop)
+}
+
+/// This host offers 100 Mbit/s, and the device all that it can.
+const FULL: (u64, Option<u32>) = (100_000_000, None);
+
+/// Datagrams both ways and lone echoes beside them, in a network as `wide`.
+fn both_ways_in(
+    cx: &mut Cx<'_>,
+    wide: Wide,
+    (offered, device): (u64, Option<u32>),
+) -> Result<(Both, Vec<u64>), Failure> {
+    let joined = Joined::to(cx, wide)?;
+    let echoes = traffic::Echoes::begin(joined.address)?;
+    let both = both_ways(cx, &joined.socket, offered, device)?;
+    let echoes = echoes.ended()?;
     let behind = Network::link(cx, "both-end", joined.own)?;
-    cx.measure("both-ways", told);
-    cx.measure("refused", json!(format!("{refused:?}")));
+    cx.measure("both-ways", both.told.clone());
+    cx.measure("echoes", spread(&echoes));
+    cx.measure("refused", json!(format!("{:?}", both.refused)));
     cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
     cx.measure("the-routers-chains", radio(&joined.quiet, &behind));
     leaves(cx)?;
-    none_lost(&told_of(refused)?)?;
+    Ok((both, echoes))
+}
+
+/// The round trips of `echoes`, in microseconds, by their places in their order.
+fn spread(echoes: &[u64]) -> serde_json::Value {
+    let mut sorted = echoes.to_vec();
+    sorted.sort_unstable();
+    let at = |percent: usize| sorted.get(sorted.len().saturating_mul(percent) / 100);
+    json!({ "came": sorted.len(), "median_us": at(50), "p95_us": at(95), "most_us": sorted.last() })
+}
+
+/// A stream of 30 Mbit/s that the device sends back as it comes: 25 at the least, each way.
+pub fn ht40_stream_both_ways(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let back = ht40_stream_told_of(cx)?;
     check(
-        missing <= went / 100,
-        format!("{missing} of {went} datagrams did not come to the device that was sending"),
+        back >= 25.0,
+        format!("the stream came back at {back} Mbit/s"),
     )
+}
+
+/// The same for an image without a gate.
+pub fn ht40_stream_both_ways_told(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    ht40_stream_told_of(cx).map(drop)
+}
+
+fn ht40_stream_told_of(cx: &mut Cx<'_>) -> Result<f64, Failure> {
+    let joined = Joined::to(cx, Wide::Mhz40)?;
+    let address = joined.address;
+    let stream = std::thread::spawn(move || traffic::paced_stream(address, 30_000_000, NINE));
+    // Beside a few datagrams, whose count has the harts' time and what the radio refused.
+    let beside = to_the_station(cx, &joined.socket, (1_000_000, OCTETS))?;
+    let (there, back) = stream
+        .join()
+        .map_err(|_| Failure::Incomplete("the stream of this host ended".to_owned()))??;
+    let behind = Network::link(cx, "stream-ends", joined.own)?;
+    let us = NINE.as_micros();
+    let back = mbit(back, us).unwrap_or(0.0);
+    cx.measure(
+        "stream",
+        json!({ "mbit_per_s_there": mbit(there, us), "mbit_per_s_back": back }),
+    );
+    cx.measure("beside", beside.told);
+    cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
+    cx.measure("the-routers-chains", radio(&joined.quiet, &behind));
+    leaves(cx)?;
+    Ok(back)
+}
+
+/// Datagrams of 64 octets, as fast as this host and the router send them.
+pub fn ht40_short(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let joined = Joined::to(cx, Wide::Mhz40)?;
+    // 98 000 a second.
+    let taken = to_the_station(cx, &joined.socket, (50_000_000, 64))?;
+    let behind = Network::link(cx, "received-ends", joined.own)?;
+    cx.measure("received", taken.told);
+    cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
+    cx.measure("the-routers-chains", radio(&joined.quiet, &behind));
+    leaves(cx)
 }
 
 fn told_of(refused: Option<Counts>) -> Result<Counts, Failure> {
@@ -113,6 +235,7 @@ fn told_of(refused: Option<Counts>) -> Result<Counts, Failure> {
 /// A station with an address in a network, and how the router's link to it stood behind a quiet time.
 struct Joined {
     own: Eui48,
+    address: Ipv4Addr,
     socket: UdpSocket,
     quiet: StationLink,
     /// The network ends with the case.
@@ -138,6 +261,7 @@ impl Joined {
         socket.connect((address, ECHO)).map_err(io("a socket"))?;
         Ok(Self {
             own,
+            address,
             socket,
             quiet,
             _network: network,
@@ -148,7 +272,7 @@ impl Joined {
 fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     let joined = Joined::to(cx, wide)?;
     let chains = own_chains(cx)?;
-    let (sent, _) = from_the_station(cx, &joined.socket, false)?;
+    let (sent, _) = from_the_station(cx, &joined.socket, Goes::One)?;
     let behind = Network::link(cx, "sent-ends", joined.own)?;
     let now = own_chains(cx)?;
     cx.measure("sent", sent);
@@ -168,7 +292,7 @@ fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
 
 fn receives(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     let joined = Joined::to(cx, wide)?;
-    let taken = to_the_station(cx, &joined.socket, wide.offered())?;
+    let taken = to_the_station(cx, &joined.socket, (wide.offered(), OCTETS))?;
     let behind = Network::link(cx, "received-ends", joined.own)?;
     cx.measure("received", taken.told);
     cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
@@ -193,35 +317,76 @@ fn fastest(rate: Option<&Bitrate>, wide: Wide) -> Result<(), Failure> {
     )
 }
 
-/// The device sends for ten seconds and this host counts, which sends it `offered` bits a second for nine of them
-/// meanwhile, so that the last lies within. What is told, what the device refused, and how many of this host's
-/// did not come.
+/// How long this host sends beside the device's ten seconds, so that the last lies within.
+const NINE: Duration = Duration::from_secs(9);
+
+/// What went both ways at once.
+struct Both {
+    told: serde_json::Value,
+    refused: Option<Counts>,
+    /// This host's datagrams, and those that did not come.
+    went: u32,
+    missing: u32,
+    /// Megabits a second of texts, to the device and from it.
+    to_it: f64,
+    from_it: f64,
+}
+
+/// The device sends for ten seconds, `device` thousands of bits a second or as fast as it goes, and this host counts,
+/// which sends it `offered` bits a second for nine of them meanwhile.
 fn both_ways(
     cx: &mut Cx<'_>,
     socket: &UdpSocket,
     offered: u64,
-) -> Result<(serde_json::Value, Option<Counts>, u32, u32), Failure> {
+    device: Option<u32>,
+) -> Result<Both, Failure> {
     let back = socket.try_clone().map_err(io("a socket"))?;
     let sender = std::thread::spawn(move || {
         // The device begins behind the first echo, which its question follows.
         std::thread::sleep(Duration::from_millis(500));
-        paced(&back, offered, LASTS.saturating_sub(Duration::from_secs(1)))
+        paced(&back, (offered, OCTETS), NINE)
     });
-    let (told, moved) = from_the_station(cx, socket, true)?;
+    let (told, moved) = from_the_station(cx, socket, Goes::Both(device))?;
     let (sent, unsent) = sender
         .join()
         .map_err(|_| Failure::Incomplete("the sender of this host ended".to_owned()))?;
     let went = sent.saturating_sub(unsent);
     let missing = went.saturating_sub(moved.meanwhile.unwrap_or(0));
-    let told = json!({ "sent": told, "sent_to_it": went, "missing_at_it": missing });
-    Ok((told, moved.refused, went, missing))
+    let came = u64::from(moved.meanwhile.unwrap_or(0)).saturating_mul(OCTETS.into());
+    let to_it = mbit(came, NINE.as_micros()).unwrap_or(0.0);
+    let from_it = told
+        .get("mbit_per_s")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(0.0);
+    Ok(Both {
+        told: json!({
+            "sent": told,
+            "sent_to_it": went,
+            "missing_at_it": missing,
+            "mbit_per_s_to_it": to_it,
+        }),
+        refused: moved.refused,
+        went,
+        missing,
+        to_it,
+        from_it,
+    })
 }
 
-/// The device sends for ten seconds, and this host counts; with `both` the device counts what comes meanwhile.
+/// Which way the datagrams go as the device sends.
+#[derive(Clone, Copy)]
+enum Goes {
+    /// From it alone, as fast as it can.
+    One,
+    /// Both ways, the device's at so many thousands of bits a second.
+    Both(Option<u32>),
+}
+
+/// The device sends for ten seconds, and this host counts; both ways, the device counts what comes meanwhile.
 fn from_the_station(
     cx: &mut Cx<'_>,
     socket: &UdpSocket,
-    both: bool,
+    goes: Goes,
 ) -> Result<(serde_json::Value, Moved), Failure> {
     let own = match socket.local_addr().map_err(io("a socket"))? {
         std::net::SocketAddr::V4(own) => own,
@@ -236,7 +401,7 @@ fn from_the_station(
         .set_read_timeout(Some(Duration::from_secs(2)))
         .map_err(io("a socket"))?;
     socket.recv(&mut text).map_err(io("an echo"))?;
-    let posted = cx.device(DUT)?.post(moves(way_to(own, both)))?;
+    let posted = cx.device(DUT)?.post(way_to(own, goes))?;
     let (mut came, mut octets) = (0_u64, 0_u64);
     let mut span: Option<(Instant, Instant)> = None;
     // It ends as nothing comes for the time of the socket.
@@ -258,11 +423,11 @@ fn from_the_station(
     Ok((told, moved))
 }
 
-/// Send `offered` bits a second for `whole`, numbered: how many went, and how many of them this host refused.
-fn paced(socket: &UdpSocket, offered: u64, whole: Duration) -> (u32, u32) {
+/// Send `offered` bits a second in texts of `octets` for `whole`, numbered: how many went, and how many of them this host refused.
+fn paced(socket: &UdpSocket, (offered, octets): (u64, u16), whole: Duration) -> (u32, u32) {
     let begun = Instant::now();
-    let bits = u64::from(OCTETS).saturating_mul(8);
-    let mut text = [0; OCTETS as usize];
+    let bits = u64::from(octets).saturating_mul(8);
+    let mut text = vec![0; octets.into()];
     let (mut number, mut unsent) = (0_u32, 0_u32);
     loop {
         let run = begun.elapsed();
@@ -290,7 +455,11 @@ fn paced(socket: &UdpSocket, offered: u64, whole: Duration) -> (u32, u32) {
 }
 
 /// This host sends `offered` bits a second for a little longer than ten seconds, and the device counts.
-fn to_the_station(cx: &mut Cx<'_>, socket: &UdpSocket, offered: u64) -> Result<Taken, Failure> {
+fn to_the_station(
+    cx: &mut Cx<'_>,
+    socket: &UdpSocket,
+    offered: (u64, u16),
+) -> Result<Taken, Failure> {
     let posted = cx.device(DUT)?.post(moves(Way::FromTheHost))?;
     let (_, unsent) = paced(
         socket,
@@ -301,7 +470,7 @@ fn to_the_station(cx: &mut Cx<'_>, socket: &UdpSocket, offered: u64) -> Result<T
     Ok(Taken {
         told: json!({
             "device": told(&moved),
-            "offered_mbit_per_s": offered / 1_000_000,
+            "offered_mbit_per_s": offered.0 / 1_000_000,
             "unsent": unsent,
             "missing": moved.next.saturating_sub(moved.datagrams),
             "mbit_per_s": mbit(moved.octets.into(), moved.us.into()),
@@ -321,12 +490,14 @@ struct Taken {
 /// The one device of this scenario.
 const DUT: &str = "dut";
 
-fn way_to(own: SocketAddrV4, both: bool) -> Way {
+fn way_to(own: SocketAddrV4, goes: Goes) -> MoveDatagrams {
     let (address, port) = (own.ip().octets(), own.port());
-    if both {
-        Way::Both { address, port }
-    } else {
-        Way::ToTheHost { address, port }
+    match goes {
+        Goes::One => moves(Way::ToTheHost { address, port }),
+        Goes::Both(kbit_per_s) => MoveDatagrams {
+            kbit_per_s,
+            ..moves(Way::Both { address, port })
+        },
     }
 }
 
@@ -335,6 +506,7 @@ fn moves(way: Way) -> MoveDatagrams {
         way,
         octets: OCTETS,
         ms: u32::try_from(LASTS.as_millis()).unwrap_or(u32::MAX),
+        kbit_per_s: None,
     }
 }
 
