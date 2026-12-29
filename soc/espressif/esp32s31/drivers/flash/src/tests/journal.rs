@@ -728,6 +728,13 @@ fn a_take_that_finds_either_controller_otherwise_resets_both_and_sets_both_up() 
         );
         // The keeper's clock, already the start's, is not written.
         assert_eq!(board.writes(from), SET_UP_WRITES, "{name}");
+        // The pulse reaches both controllers: a word of SPI1's that the set-up does not write is
+        // the reset's.
+        assert_eq!(
+            board.word::<instances::Spi1>(spi1_words::ctrl::OFFSET),
+            0x002c_a00c,
+            "{name}"
+        );
         the_reset_waits_for_the_controller_at_rest_and_the_open_is_last(&board, from);
         assert_eq!(board.log.answers().pulses.get(), 1, "one pulse");
         assert!(!board.log.answers().asserted.get(), "the resets released");

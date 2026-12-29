@@ -124,7 +124,7 @@ fn an_instance_has_one_memory_and_no_other_s() {
     }
     let log = log(AsWritten, 3);
     let mut unit = placed(&log);
-    let mut beside = Block::<Hooked<'_, _, Beside>, Words>::hooked(&log);
+    let mut beside = Block::<Hooked<'_, _, Beside>, Pair>::hooked(&log);
     unit.write::<0>(1);
     beside.write::<0>(2);
     assert_eq!((placed(&log).read::<0>(), beside.read::<0>()), (1, 2));
@@ -146,7 +146,7 @@ fn an_instance_over_another_s_addresses_has_no_memory_and_compares_to_nothing() 
     }
     let run = |log: &mut JournalLog<AsWritten>| {
         placed(log).write::<0>(1);
-        Block::<Hooked<'_, _, Over>, Words>::hooked(log).write::<0>(1);
+        Block::<Hooked<'_, _, Over>, Pair>::hooked(log).write::<0>(1);
     };
     let difference = compare_runs(|| AsWritten, run, run).expect("no memory is no agreement");
     assert_eq!(difference.index, EntryIndex::new(1));

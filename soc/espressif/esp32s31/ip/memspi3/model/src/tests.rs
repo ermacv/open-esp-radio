@@ -111,6 +111,26 @@ fn a_start_takes_the_command_address_output_and_dummy_from_the_words() {
     );
 }
 
+/// A phase that an earlier stage left on is the transaction's, though the code never wrote its word.
+#[test]
+fn a_start_takes_what_an_earlier_stage_left_in_the_words() {
+    let log = journal(Completion::AfterBusyReads(0), None);
+    log.lend(instances::Memspi3, |block| {
+        let mut image = block.image();
+        let mut words = Memspi3Psram::host(&mut image).unwrap();
+        words.modify_user(|w| {
+            w.set_usr_dummy();
+        });
+        words.modify_user1(|w| {
+            w.set_usr_dummy_cyclelen(U32::constant::<15>());
+        });
+        drop(words);
+        block.replace(&image);
+    });
+    assert!(words(&log).start_cmd_usr().is_ok());
+    assert_eq!(started(&log)[0].dummy, Dummy::constant::<16>());
+}
+
 #[test]
 fn a_start_without_a_dummy_phase_has_none_and_an_unanswered_one_reads_as_written() {
     let log = journal(Completion::AfterBusyReads(0), None);

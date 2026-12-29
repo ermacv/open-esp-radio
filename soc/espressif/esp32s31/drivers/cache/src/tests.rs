@@ -96,19 +96,23 @@ fn a_take_opens_the_clocks_then_writes_the_two_arbitrations() {
         ByTheLoader,
     }
     let over = |log: &mut Log, left: Left, run: &dyn Fn(&Log)| {
-        let log = &*log;
-        let mut words = CacheBoot::new(Block::hooked_at(log, instances::Cache));
-        words.modify_l1_dcache_ctrl(|w| {
-            w.set_l1_dcache_shut_dbus1();
-        });
-        if let Left::ByTheLoader = left {
-            words.modify_l1_icache_ctrl(|w| {
-                w.set_l1_icache_arbitration(CacheArbitration::Random);
-            });
+        log.lend(instances::Cache, |block| {
+            let mut image = block.image();
+            let mut words = CacheBoot::host(&mut image).expect("host memory holds it");
             words.modify_l1_dcache_ctrl(|w| {
-                w.set_l1_dcache_arbitration(CacheArbitration::Random);
+                w.set_l1_dcache_shut_dbus1();
             });
-        }
+            if let Left::ByTheLoader = left {
+                words.modify_l1_icache_ctrl(|w| {
+                    w.set_l1_icache_arbitration(CacheArbitration::Random);
+                });
+                words.modify_l1_dcache_ctrl(|w| {
+                    w.set_l1_dcache_arbitration(CacheArbitration::Random);
+                });
+            }
+            drop(words);
+            block.replace(&image);
+        });
         run(log);
     };
     for left in [Left::ByTheRom, Left::ByTheLoader] {
