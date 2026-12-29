@@ -532,6 +532,10 @@ pub(crate) struct Linked<X> {
     wants: Priorities,
     /// Of each TID's agreement; without one there is nothing to end.
     idle: [Idle; 8],
+    /// Of each category, how many frames of the length of its last aggregate's the bound of that one
+    /// held: what a publication is lent for at the most, so that a peer that is slow gathers no more
+    /// than goes.
+    held: ByCategory<u8>,
     /// When it was made, or its data was let go last, after it waited: no frame's lifetime
     /// counts from before ([`Frame::could_go`]).
     pub(crate) let_go: Instant,
@@ -547,6 +551,7 @@ impl<X> Linked<X> {
             kept,
             generation,
             under: [Under::Runs; 8],
+            held: ByCategory::from_fn(|_| u8::MAX),
             given: ByCategory::from_fn(|_| first.wrapping_sub(1)),
             wants: Priorities::EMPTY,
             idle: [Idle::Never; 8],
@@ -577,15 +582,18 @@ impl<X> Linked<X> {
         self.let_go = now;
     }
 
-    /// The most frames `tid`'s next publication takes: the port's subframes and no more than the
-    /// window under an agreement on an HT link, one without. The time an aggregate
+    /// The most frames `tid`'s next publication takes: the port's subframes, no more than the window
+    /// and no more than the last aggregate's bound held, under an agreement on an HT link, one without. The time an aggregate
     /// lasts at the rate it goes at may cut it shorter: what it leaves waits
     /// in the list.
     fn publication_size<K: Ieee80211Capabilities>(&self, tid: WmmUserPriority) -> usize {
         match tid.select(&self.link.windows) {
             Some(window) if self.link.ht.is_some() => {
                 let subframes = K::CAPS.ampdu.max_subframes.get();
-                subframes.min(usize::from(window.size.get()))
+                let window = usize::from(window.size.get());
+                // Two at the least, or no aggregate would go that says it anew.
+                let held = usize::from(*self.held.at(tid.access_category())).max(2);
+                subframes.min(window).min(held)
             }
             Some(_) | None => 1,
         }
@@ -795,6 +803,9 @@ impl<X> Linked<X> {
             Published::Sent => {
                 if let Some(last) = head.last() {
                     *self.given.at_mut(category) = last;
+                }
+                if let Head::Joining(joining) = &head {
+                    *self.held.at_mut(category) = joining.held();
                 }
                 if let (Head::Given(id, ..), Some(came)) = (head, came) {
                     *came = Came::Went(id);
@@ -1483,7 +1494,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
                     linked.link,
                     linked.numbers.state_key(),
                     linked.generation,
-                    (linked.let_go, linked.wants, linked.idle),
+                    (linked.let_go, linked.wants, linked.idle, linked.held),
                     kept(&linked.kept)
                 ),
             });
@@ -2181,6 +2192,15 @@ impl Joining {
         let empty = self.length.empty_delimiters(self.minimum);
         let length = self.length.with(empty, record.psdu);
         (length.octets() <= self.limit.octets()).then_some(length)
+    }
+
+    /// How many frames of the length of these the bound holds.
+    fn held(&self) -> u8 {
+        let frames = u32::try_from(self.count).unwrap_or(u32::MAX);
+        let octets = u64::from(self.limit.octets().get()).saturating_mul(frames.into());
+        let held = octets.checked_div(self.length.octets().get().into());
+        held.and_then(|held| u8::try_from(held).ok())
+            .unwrap_or(u8::MAX)
     }
 
     /// What goes ahead of the aggregate as long as it is now.

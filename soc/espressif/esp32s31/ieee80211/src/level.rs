@@ -194,7 +194,10 @@ pub fn radio_level<T: Table, const ENGINE: usize, const PORT: usize>(
                         engine.lay(),
                         (
                             oer_protocols_ieee80211_core_datapath::engine::TwoShares,
-                            BUDGET,
+                            oer_protocols_ieee80211_core_datapath::engine::Lending {
+                                section: BUDGET,
+                                left_free: 4,
+                            },
                         ),
                         RECEIVE,
                         (

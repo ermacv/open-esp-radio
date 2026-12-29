@@ -122,7 +122,7 @@ impl Sends<ModelRoom, 1, MSDU> for Net {
     }
     fn grant(&mut self, mut grant: Grant<ModelRoom, 1, MSDU>) {
         grant.frame()[..ETHERNET].copy_from_slice(&[2, 0, 0, 0, 0, 9, 2, 0, 0, 0, 0, 1, 8, 0]);
-        let answer = grant.written(Length::constant::<40>(), More::Yes);
+        let answer = grant.written(Length::constant::<40>(), More::of(1));
         self.answers.push_back(answer);
     }
     fn answer(&mut self) -> Option<Answer<ModelRoom, 1, MSDU>> {
@@ -259,7 +259,13 @@ fn linked(body: impl for<'r, 'id> FnOnce(World<'r, 'id>)) {
             let mut fragments = [const { FragmentContext::new() }; 3];
             let engine = Engine::place(
                 &mut room,
-                (oer_protocols_ieee80211_core_datapath::engine::OneShare, 8),
+                (
+                    oer_protocols_ieee80211_core_datapath::engine::OneShare,
+                    oer_protocols_ieee80211_core_datapath::engine::Lending {
+                        section: 8,
+                        left_free: 4,
+                    },
+                ),
                 policy,
                 (address(OWN), interface),
                 install.data,

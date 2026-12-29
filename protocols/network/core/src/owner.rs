@@ -326,7 +326,9 @@ impl<
                     let takes =
                         |demand: &Demand<B>| is_for::<P>(asked, demand.goes_to()) && goes(demand);
                     let next = core.first(now, takes, count).map(Demand::grant);
-                    let more = if next.is_some() { More::Yes } else { More::No };
+                    let more = next
+                        .as_ref()
+                        .map_or(More::NONE, |next| More::of(core.source_of(next)));
                     sent = Ok(Transmitted {
                         ended,
                         goes_next: next,

@@ -36,7 +36,7 @@ fn a_place_is_lent_for_what_was_raised() {
         Way::Raised(Asked::ANY)
     );
     for sent in 1..=DEPTH {
-        assert_eq!(port.lend(writes(sent, More::Yes)), Lent::One);
+        assert_eq!(port.lend(writes(sent, More::of(1))), Lent::One);
     }
     assert_eq!(
         port.lend(nothing),
@@ -50,6 +50,6 @@ fn a_place_is_lent_for_what_was_raised() {
     );
     console.came.done();
     assert!(port.register(cx).is_ready(), "what was raised still waits");
-    assert_eq!(port.lend(writes(9, More::No)), Lent::One);
+    assert_eq!(port.lend(writes(9, More::NONE)), Lent::One);
     assert_eq!(port.lend(nothing), Lent::None);
 }

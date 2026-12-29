@@ -230,7 +230,7 @@ impl FramePort for WirePort {
             return Lent::One;
         };
         buffer.truncate(frame.octets());
-        if more == More::Yes {
+        if more != More::NONE {
             wire.switches.on(WireSwitch::Raised);
         }
         let reply = wire

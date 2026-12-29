@@ -288,7 +288,11 @@ impl Offers {
                 .due
                 .saturating_add(Duration::from_micros(micros.into()));
         }
-        let more = if self.goes(now) { More::Yes } else { More::No };
+        let more = if self.goes(now) {
+            More::of(1)
+        } else {
+            More::NONE
+        };
         write(slot, (self.to, own), &payload, more)
     }
 }
@@ -329,9 +333,9 @@ impl Relays {
             return Answer::Unused;
         };
         let more = if way.waiting.is_empty() {
-            More::No
+            More::NONE
         } else {
-            More::Yes
+            More::of(1)
         };
         let payload = match &mut first {
             Waits::Held(held) => match held.view() {

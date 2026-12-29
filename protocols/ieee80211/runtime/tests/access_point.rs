@@ -366,7 +366,13 @@ macro_rules! on_lanes {
                                 let mut fragments = [const { FragmentContext::new() }; 3];
                                 let mut $engine = ApEngine::place(
                                     &mut slot,
-                                    (oer_protocols_ieee80211_core_datapath::engine::OneShare, 8),
+                                    (
+                                        oer_protocols_ieee80211_core_datapath::engine::OneShare,
+                                        oer_protocols_ieee80211_core_datapath::engine::Lending {
+                                            section: 8,
+                                            left_free: 4,
+                                        },
+                                    ),
                                     ReceivePolicy {
                                         late: Duration::from_millis(10),
                                         first: Duration::from_millis(60),

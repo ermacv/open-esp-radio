@@ -222,7 +222,7 @@ impl FramePort for Port {
         if let Answer::Written { frame, more } = answer {
             place.truncate(frame.octets());
             self.sent.push(place);
-            self.raised = more == More::Yes;
+            self.raised = more != More::NONE;
         }
         Lent::One
     }
@@ -652,7 +652,7 @@ fn a_frame_says_whether_more_waits() {
                 Answer::Unused => None,
             })
             .collect();
-        assert_eq!(more, [Some(More::Yes), Some(More::No)]);
+        assert_eq!(more, [Some(More::of(1)), Some(More::NONE)]);
     });
 }
 

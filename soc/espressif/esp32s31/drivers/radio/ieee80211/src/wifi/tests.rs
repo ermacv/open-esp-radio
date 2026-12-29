@@ -1689,7 +1689,13 @@ fn an_engine_runs_on_the_port() {
     ) -> Occupied<'r, Engine<'r, 'p, 'id, H>> {
         Engine::place(
             room,
-            (oer_protocols_ieee80211_core_datapath::engine::OneShare, 1),
+            (
+                oer_protocols_ieee80211_core_datapath::engine::OneShare,
+                oer_protocols_ieee80211_core_datapath::engine::Lending {
+                    section: 1,
+                    left_free: 4,
+                },
+            ),
             policy,
             of,
             rights,

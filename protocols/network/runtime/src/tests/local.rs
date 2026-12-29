@@ -410,7 +410,7 @@ impl FramePort for LocalPort {
         if let Answer::Written { frame, more } = write(Asked::ANY, &mut Slot::new(&mut buffer)) {
             buffer.truncate(frame.octets());
             line.sent.push(buffer);
-            if more == More::Yes {
+            if more != More::NONE {
                 line.switches.on(LineSwitch::Raised);
             }
         }

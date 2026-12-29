@@ -165,7 +165,7 @@ fn a_buffer_gets_the_oldest_work_that_it_is_for() {
             lends(net, &[(ANOTHER, HIGH), (STATION, LOW), (STATION, HIGH)]),
             [(OTHER, b'3'), (PEER, b'1'), (PEER, b'2')]
         );
-        assert_eq!(net.port().more, [More::No, More::Yes, More::No]);
+        assert_eq!(net.port().more, [More::NONE, More::of(1), More::NONE]);
         assert_eq!(lends(net, &[(STATION, LOW)]), [(PEER, b'4')]);
         assert_eq!(net.port().unused, 0);
     });

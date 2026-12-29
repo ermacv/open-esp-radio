@@ -65,7 +65,7 @@ impl<W: QueueNotify, P: QueueNotify> FramePort for HostPort<W, P> {
         {
             frame.holds(written.octets());
             self.plug.out.send();
-            if more == More::Yes {
+            if more != More::NONE {
                 self.raised = Raised::Something;
             }
         }

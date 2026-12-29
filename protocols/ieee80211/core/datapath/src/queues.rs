@@ -436,6 +436,9 @@ pub struct TxQueues<const PEERS: usize> {
     /// asked for. Set by a raise and by an answer that says more waits; cleared by a
     /// grant and by the link's end.
     waits: QueueSet<PEERS>,
+    /// Per queue: how many frames wait at the network that no buffer is out for, by its last answer.
+    /// Of nought its mark in `waits` stands for one.
+    known: [[u8; TIDS]; PEERS],
     /// Who asked for a turn as the accounts were last levelled. [`Self::level`] alone writes
     /// it.
     asked: QueueSet<PEERS>,
@@ -469,6 +472,7 @@ impl<const PEERS: usize> TxQueues<PEERS> {
     pub const fn new() -> Self {
         Self {
             waits: QueueSet::EMPTY,
+            known: [[0; TIDS]; PEERS],
             asked: QueueSet::EMPTY,
             served: [[AirTime::NONE; TIDS]; PEERS],
             peer_served: [[AirTime::NONE; 4]; PEERS],
@@ -482,8 +486,9 @@ impl<const PEERS: usize> TxQueues<PEERS> {
     #[cfg(test)]
     pub(crate) fn key(&self) -> std::string::String {
         std::format!(
-            "{:?}|{:?}|{:?}|{:?}|{:?}",
+            "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
             self.waits,
+            self.known,
             self.asked,
             self.served,
             self.peer_served,
@@ -508,9 +513,31 @@ impl<const PEERS: usize> TxQueues<PEERS> {
         }
     }
 
+    /// The network said that `frames` wait for `queue`, for which no buffer is out.
+    pub fn told(&mut self, queue: QueueId<PEERS>, frames: u8) {
+        *queue
+            .tid()
+            .select_mut(queue.peer().index().slot(&mut self.known)) = frames;
+    }
+
+    /// A buffer is lent for a frame of `queue`, which was asked for by `priorities`: how many more are
+    /// known to wait. With none left the marks are taken.
+    pub fn takes(&mut self, queue: QueueId<PEERS>, priorities: Priorities) -> u8 {
+        let known = queue
+            .tid()
+            .select_mut(queue.peer().index().slot(&mut self.known));
+        *known = known.saturating_sub(1);
+        let left = *known;
+        if left == 0 {
+            self.granted(queue.peer(), priorities);
+        }
+        left
+    }
+
     /// `peer`'s link ended: nothing waits for it. Its accounts stay its place's.
     pub fn left(&mut self, peer: Peer<PEERS>) {
         self.waits.remove_all(peer);
+        *peer.index().slot(&mut self.known) = [0; TIDS];
     }
 
     /// Level the accounts: `asking` are the queues that may go and have something still to

@@ -413,7 +413,13 @@ macro_rules! on_radio {
                 let mut fragments = [const { FragmentContext::new() }; 3];
                 let mut $engine = Engine::place(
                     &mut slot,
-                    (oer_protocols_ieee80211_core_datapath::engine::OneShare, 2),
+                    (
+                        oer_protocols_ieee80211_core_datapath::engine::OneShare,
+                        oer_protocols_ieee80211_core_datapath::engine::Lending {
+                            section: 2,
+                            left_free: 4,
+                        },
+                    ),
                     ReceivePolicy {
                         late: Duration::from_millis(10),
                         first: Duration::from_millis(60),
@@ -766,7 +772,7 @@ fn write(_: Asked, slot: &mut Slot<'_>) -> FrameAnswer {
     octets[14] = 7;
     FrameAnswer::Written {
         frame: slot.filled(15).unwrap(),
-        more: More::No,
+        more: More::NONE,
     }
 }
 
@@ -836,7 +842,7 @@ fn a_buffer_for_a_link_that_the_network_has_not_read_comes_back() {
         let lent = port.lend(|asked, slot| match write(asked, slot) {
             FrameAnswer::Written { frame, .. } => FrameAnswer::Written {
                 frame,
-                more: More::Yes,
+                more: More::of(1),
             },
             unused @ FrameAnswer::Unused => unused,
         });

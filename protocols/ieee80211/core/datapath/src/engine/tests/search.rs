@@ -273,7 +273,13 @@ impl<'w, 'id> World<'w, 'id> {
         Self {
             engine: held(StationEngine::place(
                 slot,
-                (OneShare, BUDGET),
+                (
+                    OneShare,
+                    Lending {
+                        section: BUDGET,
+                        left_free: 4,
+                    },
+                ),
                 POLICY,
                 (station_address(), interface(BssData::unknown())),
                 rights,

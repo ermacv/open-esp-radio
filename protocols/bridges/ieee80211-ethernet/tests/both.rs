@@ -339,7 +339,13 @@ macro_rules! on_radio {
                 let mut fragments = [const { FragmentContext::new() }; 3];
                 let mut $engine = Engine::place(
                     &mut slot,
-                    (oer_protocols_ieee80211_core_datapath::engine::OneShare, 2),
+                    (
+                        oer_protocols_ieee80211_core_datapath::engine::OneShare,
+                        oer_protocols_ieee80211_core_datapath::engine::Lending {
+                            section: 2,
+                            left_free: 4,
+                        },
+                    ),
                     ReceivePolicy {
                         late: Duration::from_millis(10),
                         first: Duration::from_millis(60),
@@ -480,7 +486,7 @@ fn write<const BUFFERS: usize, const LANE: usize>(
         octets[..15].copy_from_slice(&[&to[..], &from, &TYPE, &[number]].concat());
         FrameAnswer::Written {
             frame: slot.filled(15).unwrap(),
-            more: More::No,
+            more: More::NONE,
         }
     });
     port.flush();
