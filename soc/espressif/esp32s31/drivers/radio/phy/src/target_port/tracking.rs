@@ -427,7 +427,7 @@ where
 /// ever: the D-codes are new, and the channel is restored, for the gain's calibration left it to listen.
 ///
 /// DEPARTURE from the vendor's `phy_cal_param_track`, by the owner's word of 2026-12-29, where the policy says
-/// [`Busy::KeepAbove`](crate::tracking::decision::Busy): its calibration does not listen.
+/// [`Busy::Keep`](crate::tracking::decision::Busy::Keep): its calibration does not listen.
 fn common<K, R, G, O>(
     counter: &K,
     registers: &mut R,
