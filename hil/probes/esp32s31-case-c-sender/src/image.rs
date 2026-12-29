@@ -649,11 +649,14 @@ struct Kept {
     rounds: amsdu::Counted,
     /// The last stream's answer, and its peer.
     stream: stream::Kept,
+    /// Where the transmit side's device lies from the bring-up on.
+    air: MaybeUninit<transmit::Air>,
 }
 
 static KEPT: Place<OfKept, Kept> = Place::new(Kept {
     rounds: amsdu::Counted::NONE,
     stream: stream::Kept::NEW,
+    air: MaybeUninit::uninit(),
 });
 
 mod amsdu;
@@ -859,14 +862,13 @@ async fn worker(
     // gate of this run alone.
     pinned!(
         run = branded::<PortPools<installed::Layout>, _>(async |mint, _grant| {
-            let mut air = MaybeUninit::uninit();
             pinned!(
                 ended = serving(
                     bring,
                     &timer,
                     (dma, parts),
                     &mut questions,
-                    (&mut air, kept),
+                    kept,
                     installed::Installed::new(mint)
                 )
             );
@@ -947,7 +949,11 @@ async fn serving<'e, 'id>(
     timer: &RadioTimer<'_>,
     (dma, parts): (Rights<OfRx>, PortParts),
     questions: &mut Questions<RadioNotify>,
-    (air, kept): (&mut MaybeUninit<transmit::Air>, &mut Kept),
+    Kept {
+        rounds,
+        stream,
+        air,
+    }: &mut Kept,
     installed: installed::Installed<'id>,
 ) -> Left<'e> {
     let PortParts {
@@ -1009,7 +1015,6 @@ async fn serving<'e, 'id>(
     });
     // The receiver the host named, absent until its `target`.
     let mut receiver = None;
-    let Kept { rounds, stream } = kept;
     let mut steps = Steps::Open;
     let (stopped, began) = loop {
         let came = {
