@@ -266,6 +266,21 @@ const fn maximum_iterations(stage: PhyRxDcCalibrationStage) -> u8 {
     }
 }
 
+/// The fine part of a receive gain, six bits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct FineCode(u16);
+
+impl FineCode {
+    pub(crate) const NONE: Self = Self(0);
+
+    pub(crate) const fn new(code: u16) -> Self {
+        Self(code)
+    }
+}
+
+/// The generator's step under a fine code.
+pub(crate) type FineStep = oer_portable_values_bounded::Index<6>;
+
 /// A receive gain of the vendor's tables: the radio's and the baseband's settings in one word.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ReceiveGainWord(u16);
@@ -286,11 +301,11 @@ impl ReceiveGainWord {
 
     /// The gain with the generator's fine code and step behind it, as ROM `phy_gen_rx_gain_table`
     /// joins them; a calibration's has neither.
-    pub(crate) const fn encoded(self, fine: u16, step: u8) -> EncodedReceiveGain {
+    pub(crate) const fn encoded(self, fine: FineCode, step: FineStep) -> EncodedReceiveGain {
         EncodedReceiveGain::new(
             ((self.0 as u32) << 12)
-                .wrapping_add((fine as u32) << 4)
-                .wrapping_add(step as u32),
+                .wrapping_add((fine.0 as u32) << 4)
+                .wrapping_add(step.to_u8() as u32),
         )
     }
 }
@@ -338,14 +353,23 @@ impl PhyRxGainTables {
 }
 
 /// Radio control codes `phy_rxdc_fine_cal` forces before each of its searches.
-const FINE_CODE_TABLE: [u16; FINE_CODES] = [0x00, 0x20, 0x30, 0x38, 0x3c];
+const FINE_CODE_TABLE: [FineCode; FINE_CODES] = [
+    FineCode::new(0x00),
+    FineCode::new(0x20),
+    FineCode::new(0x30),
+    FineCode::new(0x38),
+    FineCode::new(0x3c),
+];
 /// Searches of `phy_rxdc_fine_cal`.
 pub const FINE_CODES: usize = 5;
 /// A search of `phy_rxdc_fine_cal`.
 pub(crate) type FinePosition = oer_portable_values_bounded::Index<FINE_CODES>;
 
 pub(crate) fn fine_force(index: FinePosition) -> ForceTest {
-    ForceTest::new(crate::analog::pbus::BB_SECOND, index.read(&FINE_CODE_TABLE))
+    ForceTest::new(
+        crate::analog::pbus::BB_SECOND,
+        index.read(&FINE_CODE_TABLE).0,
+    )
 }
 
 /// Expand complete ROM `phy_pbus_set_rxgain`, size 92, into its three

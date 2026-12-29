@@ -41,9 +41,9 @@ const WIFI_TX_GAIN_TABLE_MID: [BasebandGain; 18] = {
     ]
 };
 
-const WIFI_TX_GAIN_TABLE_HIGH: [i16; 18] = [
+const WIFI_TX_GAIN_TABLE_HIGH: [gain::GainReference; 18] = gain::GainReference::table([
     27, 24, 21, 14, 6, 0, -10, -23, -31, -41, -48, -55, -60, -66, -72, -80, -91, -105,
-];
+]);
 
 /// What a Wi-Fi gain table is generated from, but its seed and its configuration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -81,10 +81,12 @@ pub(crate) fn calculate_wifi_tx_gain(request: WifiTxGainRequest) -> [Gain; WIFI_
 pub(crate) const fn begin_wifi_tx_gain(request: WifiTxGainRequest) -> gain::Generator {
     gain::Generator {
         // The ROM's 16-bit arithmetic: two bytes and a constant, no wrap.
-        target: (request.base.get() as i16)
-            .wrapping_add(0x54)
-            .wrapping_sub(request.adjustment.get() as i16),
-        interpolation: request.curve.at(ChannelNumber::of(request.frequency)).get(),
+        target: gain::GainReference::new(
+            (request.base.get() as i16)
+                .wrapping_add(0x54)
+                .wrapping_sub(request.adjustment.get() as i16),
+        ),
+        interpolation: request.curve.at(ChannelNumber::of(request.frequency)),
         table_index: gain::GainPosition::FIRST,
     }
 }
@@ -97,18 +99,16 @@ pub(crate) fn next_wifi_tx_gain(generator: &mut gain::Generator) -> Gain {
         generator.target,
     );
     generator.table_index = index;
-    let residual = generator
-        .target
-        .wrapping_sub(index.read(&WIFI_TX_GAIN_TABLE_HIGH));
+    let residual = generator.target.above(index.read(&WIFI_TX_GAIN_TABLE_HIGH));
     let gain = Gain {
         radio: index.read(&WIFI_TX_GAIN_TABLE_LOW),
         baseband: index.read(&WIFI_TX_GAIN_TABLE_MID),
         // The ROM's byte store of the residual.
         digital: crate::calibration::math::low_u8(i32::from(
-            residual.wrapping_sub(i16::from(generator.interpolation)),
+            residual.wrapping_sub(i16::from(generator.interpolation.get())),
         )),
     };
-    generator.target = generator.target.wrapping_sub(4);
+    generator.target = generator.target.moved(-4);
     gain
 }
 
@@ -168,21 +168,7 @@ impl ChannelNumber {
     /// The centre of the channel, as rev0 ROM `phy_chan_to_freq`
     /// gives it for the number.
     pub(crate) const fn centre(self) -> crate::analog::rfpll::SynthesizerFrequency {
-        crate::analog::rfpll::SynthesizerFrequency::from_mhz(rom_code_mhz(self.0))
-    }
-}
-
-/// rev0 ROM `phy_chan_to_freq` over its argument word, in which a channel
-/// number (up to 14) and a frequency in MHz (above 14) share one number:
-/// the frequency the word names. [`TableFrequency::new`] reads its constant
-/// as this word.
-pub(crate) const fn rom_code_mhz(code: u16) -> u16 {
-    if code > 14 {
-        code
-    } else if code == 14 {
-        2_484
-    } else {
-        2_407_u16.wrapping_add(code.wrapping_mul(5))
+        crate::analog::rfpll::SynthesizerFrequency::of_rom_code(self.0)
     }
 }
 

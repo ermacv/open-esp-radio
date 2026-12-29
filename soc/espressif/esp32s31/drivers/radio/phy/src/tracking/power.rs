@@ -7,9 +7,9 @@
 //! call is diagnostic-only and has no radio or retained-state effect, so it
 //! is deliberately absent.
 
-use crate::{
-    tracking::{Temperature, TemperatureShift},
-    tx::gain::GainBase,
+use crate::tx::gain::GainBase;
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
+    Temperature, TemperatureShift,
 };
 
 /// The temperature the tracking computes from: the read one, held to -60 and 80. The policy's

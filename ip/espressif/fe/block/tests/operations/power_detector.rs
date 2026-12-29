@@ -2,7 +2,7 @@
 //! the generated accessors with literal values on a second journal, what it returned, and the model's
 //! rules.
 
-use oer_ip_espressif_fe_block::power_detector::DetectorReference;
+use oer_ip_espressif_fe_block::power_detector::{DetectorReference, TxDcPowerDetector};
 use oer_ip_espressif_fe_block::{
     power_detector::{POWER_DETECTOR_REGISTRATION_CALIBRATION, POWER_DETECTOR_REGISTRATION_TABLE},
     registers::{self as fe, Baseband},
@@ -386,7 +386,10 @@ fn an_observation_reads_both_fields_and_writes_nothing() {
     on_journal(&mut log, 0xa5a5_1234, |hardware| {
         assert_eq!(
             hardware.baseband.observe_txdc_power_detector(),
-            (0x34, 0x23)
+            TxDcPowerDetector {
+                table: 0x34,
+                calibration: 0x23,
+            }
         );
     });
     assert!(

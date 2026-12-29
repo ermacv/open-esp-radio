@@ -12,13 +12,11 @@ use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel;
 use oer_protocols_ieee80211_wire::channel::{Channel, Ghz2_4Channel};
 use oer_protocols_radio_regulatory::{Country, Mbm, Permitted, PowerLimits, RegulatoryDomain};
-use oer_soc_espressif_esp32s31_drivers_radio_phy::{
-    PhyTxTargetPowerProfile,
-    owner::{ChipPhy, PhyStateRight},
-};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTxTargetPowerProfile;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     Sensor, SensorPlacement, SensorSupply,
 };
+use oer_soc_espressif_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight};
 use oer_soc_espressif_esp32s31_hal::{
     radio::domain::RadioDomain,
     radio::ieee80211::{

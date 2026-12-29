@@ -728,7 +728,7 @@ pub(crate) fn tx_iq_init<
         counter,
         registers,
         TX_CAP_BYTE,
-        parameters.capacitance.channel_6.command(),
+        parameters.capacitance.channel_6.command().get(),
         record,
         site,
     )?;

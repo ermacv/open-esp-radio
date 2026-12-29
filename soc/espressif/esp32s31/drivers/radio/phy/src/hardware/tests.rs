@@ -259,19 +259,19 @@ fn the_bss_bandwidth_is_the_mac_s_offset_the_modem_s_state_and_the_front_end_s_f
     };
     for (width, offset, state, selection) in [
         (
-            crate::PhyChannelWidth::Mhz20,
+            oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz20,
             U32::constant::<0>(),
             BssCbw40Digital::Disabled,
             U32::constant::<0>(),
         ),
         (
-            crate::PhyChannelWidth::Mhz40SecondaryAbove,
+            oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryAbove,
             U32::constant::<2>(),
             BssCbw40Digital::Enabled,
             U32::constant::<1>(),
         ),
         (
-            crate::PhyChannelWidth::Mhz40SecondaryBelow,
+            oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryBelow,
             U32::constant::<1>(),
             BssCbw40Digital::Enabled,
             U32::constant::<1>(),
@@ -427,13 +427,16 @@ fn the_channel_bandwidth_writes_the_mac_s_offset_then_the_baseband_s_fields() {
     use oer_portable_values_bounded::bits::U32;
     use oer_soc_espressif_esp32s31_hal::radio::phy::{baseband_channel, mac_channel_offset};
     for (width, offset) in [
-        (crate::PhyChannelWidth::Mhz20, U32::constant::<0>()),
         (
-            crate::PhyChannelWidth::Mhz40SecondaryAbove,
+            oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz20,
             U32::constant::<0>(),
         ),
         (
-            crate::PhyChannelWidth::Mhz40SecondaryBelow,
+            oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryAbove,
+            U32::constant::<0>(),
+        ),
+        (
+            oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryBelow,
             U32::constant::<1>(),
         ),
     ] {

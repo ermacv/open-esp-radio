@@ -178,7 +178,7 @@ where
         counter,
         registers,
         TX_CAP,
-        capacitance,
+        capacitance.get(),
         state.record_mut(),
         WaitSite::ChannelTxCap,
     )?;

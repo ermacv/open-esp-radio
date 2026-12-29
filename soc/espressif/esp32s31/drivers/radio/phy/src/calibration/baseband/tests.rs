@@ -2,6 +2,7 @@ use super::{
     IqCorrection, PhyGainMemoryEntry, PhyRxGainBank, PhyRxGainMemoryParameters, ReceiveDcPair,
     TX_CFR_ENTRIES, phy_generated_rx_gain_memory_entry, tx_cfr_data,
 };
+use crate::rx::gain_calibration::{FineCode, FineStep};
 
 #[test]
 fn rx_gain_generator_reproduces_both_cold_parent_tables() {
@@ -81,7 +82,10 @@ fn every_generated_word_records_the_base_gain_it_came_from() {
                     source.read(&super::PHY_RX_GAIN_BASE_BANK_1)
                 }
             };
-            assert_eq!(recorded.encoded(0, 0).get() >> 12, word);
+            assert_eq!(
+                recorded.encoded(FineCode::NONE, FineStep::FIRST).get() >> 12,
+                word
+            );
             entry = at.next();
         }
     }

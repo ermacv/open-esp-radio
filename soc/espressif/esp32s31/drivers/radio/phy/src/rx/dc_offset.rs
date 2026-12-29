@@ -315,20 +315,36 @@ impl ControlPopulation {
     }
 }
 
+/// The three bits above the six of [`ControlPopulation`], of the same result. What they are is not
+/// established.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ControlUpper(u8);
+
+impl ControlUpper {
+    /// Of the result as read.
+    const fn of(result: PbusResult) -> Self {
+        Self(oer_portable_values_bounded::bits::U8::<8>::field_u16::<6>(result.get()).get())
+    }
+
+    /// The bits `bits`, for a test.
+    #[cfg(test)]
+    pub(crate) const fn number(bits: u8) -> Self {
+        Self(bits)
+    }
+}
+
 /// Exact fixed-input compensation helper recovered from
 /// `phy_get_dco_comp(1, 0, measurement, previous, population, upper)`.
 ///
-/// All arithmetic is explicit and stateless. `upper` is the upper byte of
-/// the PBus value after shifting it right by six; its physical field name is
-/// intentionally not guessed.
+/// All arithmetic is explicit and stateless.
 pub(crate) fn rx_dco_compensation_step(
     measurement: DcOffset,
     previous: DcOffset,
     population: ControlPopulation,
-    upper: u8,
+    upper: ControlUpper,
 ) -> CodeStep {
     let (measurement, previous) = (measurement.get(), previous.get());
-    let upper_group = u32::from(upper >= 4);
+    let upper_group = u32::from(upper.0 >= 4);
     let shift = population.get().wrapping_add(upper_group);
     let mut compensation = measurement >> shift;
     let delta = measurement.wrapping_sub(previous).wrapping_abs();
@@ -450,7 +466,7 @@ fn rx_dco_rounds<
     let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
         .read_result(crate::analog::pbus::BB_SECOND);
     let population = ControlPopulation::of(value);
-    let upper = oer_portable_values_bounded::bits::U8::<8>::field_u16::<6>(value.get()).get();
+    let upper = ControlUpper::of(value);
     let threshold = threshold(population);
     let middle = ReceiveDcCode::MIDDLE.get();
     for command in [

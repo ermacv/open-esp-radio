@@ -78,7 +78,7 @@ pub(crate) fn configure_phy_i2c_tx_rate(registers: &mut impl SharedPhyAccess) {
 /// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL.
 pub(crate) fn configure_phy_bss_bandwidth(
     registers: &mut impl SharedPhyAccess,
-    width: crate::PhyChannelWidth,
+    width: oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth,
 ) {
     use oer_ip_espressif_fe_block::frequency::FilterBandwidth;
     use oer_soc_espressif_esp32s31_hal::radio::phy::{
@@ -86,14 +86,22 @@ pub(crate) fn configure_phy_bss_bandwidth(
     };
     mac_channel_offset(registers).set_primary(width.bss_primary_offset());
     modem_baseband(registers).set_40mhz(match width {
-        crate::PhyChannelWidth::Mhz20 => BssCbw40Digital::Disabled,
-        crate::PhyChannelWidth::Mhz40SecondaryAbove
-        | crate::PhyChannelWidth::Mhz40SecondaryBelow => BssCbw40Digital::Enabled,
+        oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz20 => {
+            BssCbw40Digital::Disabled
+        }
+        oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryAbove
+        | oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryBelow => {
+            BssCbw40Digital::Enabled
+        }
     });
     front_end_frequency(registers).configure_bss_filter(match width {
-        crate::PhyChannelWidth::Mhz20 => FilterBandwidth::Mhz20,
-        crate::PhyChannelWidth::Mhz40SecondaryAbove
-        | crate::PhyChannelWidth::Mhz40SecondaryBelow => FilterBandwidth::Mhz40,
+        oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz20 => {
+            FilterBandwidth::Mhz20
+        }
+        oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryAbove
+        | oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryBelow => {
+            FilterBandwidth::Mhz40
+        }
     });
 }
 
@@ -103,7 +111,7 @@ pub(crate) fn configure_phy_bss_bandwidth(
 /// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL.
 pub(crate) fn configure_phy_channel_bandwidth(
     registers: &mut impl SharedPhyAccess,
-    width: crate::PhyChannelWidth,
+    width: oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth,
 ) {
     use oer_soc_espressif_esp32s31_hal::radio::phy::{baseband_channel, mac_channel_offset};
     mac_channel_offset(registers).set_primary(width.primary_offset());

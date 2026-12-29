@@ -86,16 +86,17 @@ pub struct Image<const N: usize> {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Generator {
-    pub target: i16,
-    pub interpolation: i8,
+    pub target: GainReference,
+    /// What the calibration's curve has at the channel.
+    pub interpolation: crate::tx::power::CurvePoint,
     pub table_index: GainPosition,
 }
 
 impl Default for Generator {
     fn default() -> Self {
         Self {
-            target: 0,
-            interpolation: 0,
+            target: GainReference(0),
+            interpolation: crate::tx::power::CurvePoint::ZERO,
             table_index: GainPosition::FIRST,
         }
     }
@@ -120,14 +121,48 @@ impl Gain {
     };
 }
 
+/// A signed gain reference: what the entries of the vendor's third table and the generator's target
+/// are measured in. Its physical unit is not established.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(crate) struct GainReference(i16);
+
+impl GainReference {
+    pub(crate) const fn new(reference: i16) -> Self {
+        Self(reference)
+    }
+
+    /// A table of the vendor's halfwords, as his object holds them.
+    pub(crate) const fn table(halfwords: [i16; 18]) -> [Self; 18] {
+        let mut table = [Self(0); 18];
+        let mut places: &mut [Self] = &mut table;
+        let mut rest: &[i16] = &halfwords;
+        while let ([place, more @ ..], [halfword, later @ ..]) = (places, rest) {
+            *place = Self(*halfword);
+            places = more;
+            rest = later;
+        }
+        table
+    }
+
+    /// How far it lies above `other`, by the ROM's 16-bit arithmetic.
+    pub(crate) const fn above(self, other: Self) -> i16 {
+        self.0.wrapping_sub(other.0)
+    }
+
+    /// Moved by `difference`, by the ROM's 16-bit arithmetic.
+    pub(crate) const fn moved(self, difference: i16) -> Self {
+        Self(self.0.wrapping_add(difference))
+    }
+}
+
 /// A position in a transmit gain table.
 pub(crate) type GainPosition = oer_portable_values_bounded::Index<18>;
 
 /// Walk `table` from `index` to the entry bracketing `target`.
 pub(crate) fn select_gain_position(
-    table: &[i16; 18],
+    table: &[GainReference; 18],
     mut index: GainPosition,
-    target: i16,
+    target: GainReference,
 ) -> GainPosition {
     let mut iteration = 0;
     while iteration != table.len() {

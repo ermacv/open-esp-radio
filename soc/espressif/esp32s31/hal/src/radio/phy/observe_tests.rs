@@ -25,9 +25,10 @@ fn observed_with_ones_at(offset: usize) -> ((u32, (u8, u8), u32), bool) {
     let log = JournalLog::new(answers);
     let observed = with_hardware(&log, |hardware| {
         let tone = front_end_baseband(hardware).read_tone_path_0_control();
+        let detector = front_end_baseband(hardware).observe_txdc_power_detector();
         (
             receive_dc_offset(hardware).observe_control().get(),
-            front_end_baseband(hardware).observe_txdc_power_detector(),
+            (detector.table, detector.calibration),
             u32::from(tone.bits_28_31_opaque()) + u32::from(tone.selector_high()),
         )
     });

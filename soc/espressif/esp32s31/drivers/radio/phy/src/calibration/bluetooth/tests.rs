@@ -39,7 +39,7 @@ fn the_target_is_the_base_less_the_adjustment() {
             adjustment: GainAdjustment::new(adjustment),
             base: GainBase::new(base),
         });
-        assert_eq!(generator.target, target, "{base}");
+        assert_eq!(generator.target, GainReference::new(target), "{base}");
     }
 }
 
