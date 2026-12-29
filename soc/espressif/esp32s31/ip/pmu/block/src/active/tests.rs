@@ -4,7 +4,10 @@ use super::{ActivePower, PllPower, Plls, Power, Radio};
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::WatchdogPause,
     instances,
-    pmu::dictionaries::{CpuStall, PadHold, PowerDown},
+    pmu::{
+        dictionaries::{CpuStall, PadHold, PowerDown},
+        hp_active_bias, hp_active_hp_ck_power, hp_active_hp_sys_cntl, hp_active_sysclk,
+    },
 };
 use std::{vec, vec::Vec};
 
@@ -63,10 +66,11 @@ fn setting_the_pll_power_changes_one_word_and_six_bits_at_most() {
     }
 }
 
-/// The radio's stage powers the front end alone: bits 3:0 and 22, and no
-/// PLL field.
+/// The radio's stage powers the front end alone, and no PLL field.
 #[test]
 fn the_radio_s_stage_writes_the_front_end_s_bits_alone() {
+    const FRONT_END: u32 = hp_active_hp_ck_power::BITS_0_3_OPAQUE_MASK
+        | hp_active_hp_ck_power::HP_ACTIVE_XPD_BB_I2C_MASK;
     for fill in [0, u32::MAX, 0x5a5a_a5a5] {
         let before = memory(fill);
         let mut after = before.clone();
@@ -75,8 +79,8 @@ fn the_radio_s_stage_writes_the_front_end_s_bits_alone() {
         let word = owner.record_word();
         drop(owner);
         let difference = changed(&before, &after);
-        assert!(difference.iter().all(|bits| bits & !0x0040_000f == 0));
-        assert_eq!(word & 0x0040_000f, 0x0040_000f);
+        assert!(difference.iter().all(|bits| bits & !FRONT_END == 0));
+        assert_eq!(word & FRONT_END, FRONT_END);
     }
 }
 
@@ -163,7 +167,11 @@ fn the_active_state_is_the_vendor_s_whole() {
         // Of each word only the fields its list names may change.
         let difference = changed(&before, &after);
         assert_eq!(difference.len(), 3, "three words");
-        let named = [0x3f80_0000, 0xfe00_0000, 0xfc00_0000];
+        let named = [
+            hp_active_hp_sys_cntl::FIELDS,
+            hp_active_bias::FIELDS,
+            hp_active_sysclk::FIELDS,
+        ];
         for (bits, named) in difference.iter().zip(named) {
             assert_eq!(bits & !named, 0, "a reserved bit of {fill:#x}");
         }

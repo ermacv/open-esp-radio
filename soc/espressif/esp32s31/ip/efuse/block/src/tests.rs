@@ -5,8 +5,8 @@ use std::{vec, vec::Vec};
 
 use oer_soc_espressif_esp32s31_pac::{
     efuse::{
-        CoreFuses, Efuse, SupplyFuses, rd_mac_sys0, rd_mac_sys1, rd_mac_sys5,
-        rd_sys_part1_data4 as part,
+        CoreFuses, Efuse, SupplyFuses, rd_mac_sys0, rd_mac_sys1, rd_mac_sys3, rd_mac_sys4,
+        rd_mac_sys5, rd_sys_part1_data4 as part,
     },
     instances,
 };
@@ -40,8 +40,9 @@ fn the_codes_distance_is_none_on_a_chip_of_calibration_version_zero() {
     // The version's minor and major, and the distance's five bits.
     let read = |minor: u32, major: u32, burnt: u32| {
         let mut words = memory(instances::efuse::SIZE, 0);
-        words[0x5c / 4] = minor << 26 | major << 29;
-        words[rd_mac_sys5::OFFSET / 4] = burnt << 7;
+        words[rd_mac_sys3::OFFSET / 4] = minor << rd_mac_sys3::BLK_VERSION_MINOR_START
+            | major << rd_mac_sys3::BLK_VERSION_MAJOR_START;
+        words[rd_mac_sys5::OFFSET / 4] = burnt << rd_mac_sys5::LP_HP_DBIAS_VOL_GAP_START;
         CoreFuseRegisters::new(CoreFuses::host(&mut words).expect("host memory holds the block"))
             .code_distance()
             .map(|distance| distance.codes())
@@ -87,8 +88,9 @@ fn the_bias_code_is_given_of_a_block_of_version_one_to_four_alone() {
     // The version's minor and major, and the code's byte.
     let read = |minor: u32, major: u32, code: u32| {
         let mut words = memory(instances::efuse::SIZE, 0);
-        words[0x5c / 4] = minor << 26 | major << 29;
-        words[0x60 / 4] = code << 8;
+        words[rd_mac_sys3::OFFSET / 4] = minor << rd_mac_sys3::BLK_VERSION_MINOR_START
+            | major << rd_mac_sys3::BLK_VERSION_MAJOR_START;
+        words[rd_mac_sys4::OFFSET / 4] = code << rd_mac_sys4::OCODE_START;
         CoreFuseRegisters::new(CoreFuses::host(&mut words).expect("host memory holds the block"))
             .bias_code()
             .map(|code| code.get())

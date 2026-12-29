@@ -2,7 +2,10 @@
 //! one pattern and checks what the owner reads back and which words it
 //! changed.
 
-use oer_soc_espressif_esp32s31_pac::instances;
+use oer_soc_espressif_esp32s31_pac::{
+    instances,
+    lp_system_reg::{boot_addr_hp_core, sys_ctrl},
+};
 use std::{vec, vec::Vec};
 
 use super::{CoreControlRegisters, HOST_SIZES, Hart, UART0_HOST_SIZE, Uart0ClockRegisters};
@@ -147,9 +150,8 @@ fn the_boot_address_store_replaces_the_whole_word_including_zero() {
             0
         );
     }
-    // SOURCE: pinned lp_system_reg.h:754-764, the boot handoff data word.
     let mut expected = before;
-    expected[4][0x164 / 4] = 0;
+    expected[4][boot_addr_hp_core::OFFSET / 4] = 0;
     assert_eq!(memory.0, expected, "only the boot word was written");
 }
 
@@ -157,11 +159,13 @@ fn the_boot_address_store_replaces_the_whole_word_including_zero() {
 fn the_reset_trigger_keeps_configuration_without_acknowledging_wakeup() {
     // Host memory records the bus store, rather than emulating WTC hardware:
     // zero here proves the wakeup flag was not acknowledged.
-    // SOURCE: pinned lp_system_reg.h:47-120 (WT 1/29, WTC 30).
     for initial in [0, u32::MAX, 0xd55a_5aa5, 0x2000_0000, 0x4000_0000] {
         let mut memory = Memory::filled(initial);
         let mut expected = memory.0.clone();
-        expected[4][0x8 / 4] = (initial & !0x6000_0002) | 2;
+        expected[4][sys_ctrl::OFFSET / 4] = (initial
+            & !(sys_ctrl::LP_CORE_ETM_WAKEUP_FLAG_CLR_MASK
+                | sys_ctrl::LP_CORE_ETM_WAKEUP_FLAG_MASK))
+            | sys_ctrl::SYS_SW_RST_MASK;
         memory.registers().request_system_reset();
         assert_eq!(
             memory.0, expected,

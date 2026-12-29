@@ -192,10 +192,18 @@ fn each_bus_s_overflow_is_its_own() {
             read.dbus1.overflowed,
         ]
     };
-    // The lanes of the raw word: bits 0 and 1, then 4 and 5.
-    for (bit, bus) in [(0, 0), (1, 1), (4, 2), (5, 3)] {
+    use oer_soc_espressif_esp32s31_pac::cache::l1_cache_acs_cnt_int_raw as raw;
+    for (bus, lane) in [
+        raw::L1_IBUS0_OVF_INT_RAW_MASK,
+        raw::L1_IBUS1_OVF_INT_RAW_MASK,
+        raw::L1_DBUS0_OVF_INT_RAW_MASK,
+        raw::L1_DBUS1_OVF_INT_RAW_MASK,
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let mut words = memory(0);
-        words[0x164 / 4] = 1 << bit;
+        words[raw::OFFSET / 4] = lane;
         let mut one = [false; 4];
         one[bus] = true;
         assert_eq!(overflowed(counting(&mut words).snapshot()), one);

@@ -2,7 +2,10 @@
 
 use super::CoreSupply;
 use oer_portable_machine_mmio::Host;
-use oer_soc_espressif_esp32s31_pac::{instances, pmu::PmuCoreSupply};
+use oer_soc_espressif_esp32s31_pac::{
+    instances,
+    pmu::{PmuCoreSupply, hp_active_hp_regulator0},
+};
 use std::{vec, vec::Vec};
 
 fn changed(before: &[u32], after: &[u32]) -> Vec<u32> {
@@ -77,7 +80,7 @@ fn the_lp_system_s_supply_is_the_vendor_s_active_state() {
 fn a_reading_tells_the_harts_code_from_the_lp_system_s() {
     let mut words = memory(0);
     // As read on s31-b and s31-c with the loop running.
-    words[0x34 / 4] = 0xd004_2ff0;
+    words[hp_active_hp_regulator0::OFFSET / 4] = 0xd004_2ff0;
     let codes = supply(&mut words).loop_codes();
     assert_eq!((codes.harts.get(), codes.lp_system.get()), (23, 31));
 }

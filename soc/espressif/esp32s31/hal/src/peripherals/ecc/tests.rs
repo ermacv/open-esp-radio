@@ -36,6 +36,8 @@ enum Store {
     LowPower(bool),
     /// The accelerator's gate and its reset.
     Clocks(ClockGate, Reset),
+    /// The gate of the reference that is the source of all.
+    Reference(ClockGate),
 }
 
 /// The stores of `run` over a supply from `source`, the words `fill` before.
@@ -58,6 +60,13 @@ fn stores(source: CryptoSource, fill: u32, run: impl FnOnce(&mut Supplied<'_, '_
     let before = log.entries().len();
     run(&mut EccSupply::new(clocks.lend().ecc, &mut memories));
     let told = log.told(&[
+        |at| {
+            let word = Reference240Word::<Hooked<'_, Probe, instances::HpSysClkrst>>::new(
+                Block::hooked(at),
+            )
+            .read_ref_240m_ctrl0();
+            Store::Reference(word.reg_ref_240m_clk_en())
+        },
         |at| {
             let word =
                 EccMemoryPower::<Hooked<'_, Probe, instances::HpSys>>::new(Block::hooked(at))
