@@ -7,7 +7,7 @@ use core::task::Context;
 
 use oer_ip_espressif_wifi_mac_block::receive::{RxDescriptors, RxRing, RxRingParts, RxTable};
 use oer_ip_espressif_wifi_mac_block::transmit::{TxRoom, TxTable, longest_mpdu};
-use oer_portable_memory_dma::arena::{Arena, Brand, HandleSet, Home, HomeWaker, Loan};
+use oer_portable_memory_dma::arena::{Arena, Brand, HandleSet, Home, Loan};
 use oer_portable_memory_dma::placed::Placed;
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_placement::{
@@ -33,10 +33,9 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     wifi::{Port, PortParts, PortTypes, ReceiveSide, RxSide, TxSide},
 };
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{
-    MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacDelayEntropy,
-};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{Chip, WifiRxDmaRegisters};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MacDelayEntropy;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
+use oer_soc_espressif_esp32s31_hal::radio::places::ChipPlaces;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, BookPlace, Chain, Room};
 
@@ -83,13 +82,13 @@ impl Home for Lent {
 }
 
 type Ring = RxRing<PortBuffers, PLACE, RING, WifiRxDmaRegisters>;
-type Served = OwnRing<PortBuffers, PLACE, RING, Chip>;
+type Served = OwnRing<PortBuffers, PLACE, RING, ChipPlaces>;
 type Server = TaskServer<Served, LONG_OCTETS>;
 type RxParts = RxSide<'static, Lent, Server, PLACE, LONG_OCTETS, DOWN, LONG, STAGING>;
 type Queue = TxList<PEERS>;
 const QUEUES: usize = Queue::COUNT;
 type TxParts<'p> = TxSide<'p, Queue, Frame, PortBuffers, PLACE, BUFFERS, MPDU, QUEUES>;
-pub(crate) type Air = TxAir<Chain<Queue>>;
+pub(crate) type Air = TxAir<Chain<Queue>, BUFFERS>;
 pub(crate) type TxBuffer = TxRoom<PortBuffers, PLACE, MPDU>;
 type TxBook = Book<Queue, Frame, TxBuffer, TxLaid<MPDU>, BUFFERS, TX_QUEUES, QUEUES>;
 type TxBookPlace = BookPlace<Queue, Frame, TxBuffer, TxLaid<MPDU>, BUFFERS, TX_QUEUES, QUEUES>;
@@ -97,8 +96,10 @@ pub(crate) type Parts = PortParts<Types, RxParts>;
 /// The port that is counted.
 pub(crate) type ChipPort<'p, 'id> = Port<'p, 'id, Types, TxParts<'p>, RxParts>;
 /// What the port lends of a received unit, and for a frame.
+#[expect(dead_code, reason = "wip")]
 pub(crate) type PortLent = Loan<Lent, PLACE>;
-pub(crate) type PortRoom = Room<TxBuffer>;
+#[expect(dead_code, reason = "wip")]
+pub(crate) type PortRoom = Room<TxBuffer, BUFFERS>;
 
 /// What the port is made over.
 pub(crate) struct Types(PhantomData<()>);
@@ -107,7 +108,7 @@ impl PortTypes for Types {
     type Layout = AccessPointLayout<{ PEERS - 1 }, 1, 8>;
     type Counter = CycleCounter;
     type Clock = Stands;
-    type Mac = Chip;
+    type Mac = ChipPlaces;
     type Line = NoHandler;
     type Notify = Nobody;
     type Platform = Sources;
@@ -139,7 +140,7 @@ impl Clock for Stands {
 
 /// Every case polls by itself: nobody is woken.
 #[derive(Clone, Copy)]
-pub(crate) struct Nobody;
+pub struct Nobody;
 impl QueueNotify for Nobody {
     fn register(&self, _: &mut Context<'_>) {}
     fn notify(&self) {}
@@ -147,12 +148,6 @@ impl QueueNotify for Nobody {
 
 /// What a cold start asks of the platform.
 pub(crate) struct Sources;
-impl MacCoexPtiSource for Sources {
-    fn mac_coex_pti(&mut self, event: MacCoexEvent) -> MacCoexPti {
-        let table = oer_soc_espressif_esp32s31_hal::radio::coex::CoexPtiTable::VENDOR;
-        MacCoexPti::from(table.pti(event.coex_event()))
-    }
-}
 impl MacDelayEntropy for Sources {
     fn mac_delay_random(&mut self) -> u32 {
         3
@@ -197,7 +192,7 @@ oer_soc_espressif_family_contracts_layout::uncached_static! {
 }
 static LONG_PLACES: Place<OfPlaces, [[u8; LONG_OCTETS]; LONG]> =
     Place::new([[0; LONG_OCTETS]; LONG]);
-static BOOK: Place<OfBook, TxBookPlace> = Place::new(BookPlace::new(Frame::NONE, TxLaid::NONE));
+static BOOK: Place<OfBook, TxBookPlace> = Place::new(BookPlace::EMPTY);
 static REST: Place<OfRest, MaybeUninit<RxRingParts<PortBuffers, PLACE, RING, WifiRxDmaRegisters>>> =
     Place::new(MaybeUninit::uninit());
 static AIR: Place<OfAirGround, Ground<AIR_OCTETS>> = Place::new(zeroed());
@@ -206,7 +201,7 @@ static AIR: Place<OfAirGround, Ground<AIR_OCTETS>> = Place::new(zeroed());
 pub(crate) struct Memory {
     pub(crate) seen: MacSeen,
     pub(crate) link: PortLink<Nobody>,
-    pub(crate) ring: RingRest<PortBuffers, PLACE, RING, Chip>,
+    pub(crate) ring: RingRest<PortBuffers, PLACE, RING, ChipPlaces>,
     pub(crate) at: <RxParts as ReceiveSide>::Resting,
     pub(crate) rx: RxParts,
     pub(crate) book: &'static mut TxBook,
@@ -235,14 +230,8 @@ impl Memory {
         let (tx_table, rights) = rights.next();
         let (port, rights) = rights.next();
         let (air, _left) = rights.next();
-        let (arena, mut fresh) = Arena::<PortBuffers, PLACE>::claim(buffers);
-        let mut first = heapless::Vec::<_, RING>::new();
-        for buffer in fresh.by_ref().take(RING) {
-            let _full = first.push(buffer).is_err();
-        }
-        let Ok(handles) = first.into_array() else {
-            panic!("the arena has the ring's buffers");
-        };
+        let (arena, fresh) = Arena::<PortBuffers, PLACE>::claim(buffers);
+        let (handles, mut fresh) = fresh.first::<RING>();
         let book = Book::place(BOOK.take(book), CONTENDER_QUEUES);
         for (at, room) in Index::every().zip(fresh.by_ref()) {
             book.give(at, TxRoom::of(arena.whole(room)));
