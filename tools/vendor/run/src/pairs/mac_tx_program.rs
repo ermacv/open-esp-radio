@@ -54,6 +54,7 @@ use oer_portable_values_bounded::bits::{U8, U16, U32};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::CONTENDER_QUEUES;
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxDmaDescriptor;
 
+use super::left_out::{Gone, left_out};
 use super::mac_start::{OPERATING_SYSTEM, operating_system};
 use super::{Datum, Devices, Made, Pair, Start, Step, Structures, Unwritten, structure};
 
@@ -190,7 +191,7 @@ pub const PAIR: Pair<Case> = Pair {
         "nothing is armed for a Trigger",
         "an RTS is asked for after the contention's words",
     ],
-    expected: super::Expected::Call(expected),
+    expected: super::Expected::Case(expected),
 };
 
 /// The pair of a beacon, which the vendor's function is given for voice's queue and ours for queue
@@ -619,31 +620,82 @@ const BSS_COLOR_WORD: Offset = Offset::new(0x020);
 pub(super) const PROTECTION: Offset = Offset::new(0xd54);
 pub(super) const SOFTWARE_RTS: u32 = 1 << 31;
 
+/// The vendor's steps that ours leaves out for `case`, by the items of [`expected`]: an HE PPDU has the color's two
+/// reads, and one of a traffic identifier of the vendor's limit is armed for a Trigger.
+pub(super) fn gone(case: Case) -> Vec<Gone> {
+    let color = Gone::Read((regions::wifi_mac::REGION, BSS_COLOR_WORD));
+    match case {
+        Case::NonHt(_) | Case::Beacon | Case::Ht | Case::HtAlone | Case::HtUnderRts => Vec::new(),
+        Case::He { .. } | Case::HeAlone => vec![color; 2],
+        Case::HeWithoutControl { tid } => {
+            let mut gone = vec![color; 2];
+            if LIMIT.contains(&tid) {
+                gone.extend(ARMED);
+            }
+            gone
+        }
+    }
+}
+
+/// The traffic identifiers of the vendor's limit, three, for which he arms a queue.
+/// SOURCE: `BLOB_LIBPP_MAC_TX_SET_TB`.
+const LIMIT: [u8; 3] = [0, 5, 7];
+
 /// What the vendor does to queue one for a Trigger, with one frame: its
 /// `QUEUE_CONTROL` read, the MU EDCA timer enabled, the tail and the entry of the
 /// table of lengths, `QUEUE_CONTROL` stored, the software's BSR, its validity.
-const ARMED: [(Offset, Direction); 11] = {
-    use Direction::{Read, Write};
-    let control = Offset::new(0xd58);
-    let timer = Offset::new(0xdc0);
-    let tail = Offset::new(0x1480);
-    // The first entry of queue one's part.
-    let entry = Offset::new(0x16f0);
-    let status = Offset::new(0xd80);
-    let valid = Offset::new(0xdb8);
+/// SOURCE: `BLOB_LIBPP_MAC_TX_SET_TB`.
+const ARMED: [Gone; 7] = {
+    const fn at(offset: u32) -> super::left_out::Place {
+        (regions::wifi_mac::REGION, Offset::new(offset))
+    }
     [
-        (control, Read),
-        (timer, Read),
-        (timer, Write),
-        (tail, Read),
-        (tail, Write),
-        (entry, Write),
-        (control, Write),
-        (status, Read),
-        (status, Write),
-        (valid, Read),
-        (valid, Write),
+        Gone::Read(at(0xd58)),
+        Gone::Change {
+            place: at(0xdc0),
+            clears: 0,
+            sets: TIMER_ENABLE,
+        },
+        // The list's end is its first entry.
+        Gone::Change {
+            place: at(0x1480),
+            clears: 0x3f,
+            sets: 0,
+        },
+        // The first entry of queue one's part, and the queue's configuration, as the vendor builds them for this frame.
+        Gone::Store {
+            place: at(0x16f0),
+            value: 0x001f_c000 | ONE_OCTETS,
+        },
+        Gone::Store {
+            place: at(0xd58),
+            value: 0x101c,
+        },
+        // The octets that wait, twenty bits: the frame's own.
+        Gone::Change {
+            place: at(0xd80),
+            clears: 0x000f_ffff,
+            sets: MSDU_OCTETS as u32,
+        },
+        Gone::Change {
+            place: at(0xdb8),
+            clears: 0,
+            sets: QUEUE_ONE,
+        },
     ]
+};
+
+/// The enable of a queue's MU EDCA timer, and queue one's bit of the software's BSRs that are valid.
+const TIMER_ENABLE: u32 = 1 << 8;
+const QUEUE_ONE: u32 = 1 << 1;
+
+/// The PPDU that is armed for a Trigger, from words in which neither [`TIMER_ENABLE`] nor [`QUEUE_ONE`] stands: from
+/// [`FILL`] both do, and that the vendor sets them would not show.
+pub const TRIGGER: Pair<Case> = Pair {
+    name: "mac-tx-program-trigger",
+    cases: &[Case::HeWithoutControl { tid: 0 }],
+    fill: FILL & !(TIMER_ENABLE | QUEUE_ONE),
+    ..PAIR
 };
 
 /// The words of a hardware queue: a group of the contention's and one of the vector's, each by the
@@ -679,7 +731,7 @@ fn moved(offset: Offset, from: MacTxQueueIndex, to: MacTxQueueIndex) -> Option<O
 /// the same word of queue four's, and none of voice's is touched. SOURCE:
 /// `HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227`.
 fn expected_of(case: Case, vendor: &[Step]) -> Vec<Step> {
-    let mut steps = expected(vendor);
+    let mut steps = expected(case, vendor);
     for step in &mut steps {
         if let Step::Access(access) = step
             && access.region == regions::wifi_mac::REGION
@@ -710,35 +762,11 @@ fn expected_of(case: Case, vendor: &[Step]) -> Vec<Step> {
 ///    program, and `Mac::start_chain_mac_tx` raises it before the queue starts. So
 ///    the word holds zero in that bit from its first store on. SOURCE:
 ///    `BLOB_LIBPP_TX_PROTECTION_ARGUMENTS`.
-///
-/// Of the first, two reads and no other: a third would stay expected, and the pair
-/// parts. Of the second, the eleven steps in their order, or none.
-pub(super) fn expected(vendor: &[Step]) -> Vec<Step> {
-    let at = |step: &Step, place: (Offset, Direction)| {
-        matches!(step, Step::Access(access)
-            if access.region == regions::wifi_mac::REGION && (access.offset, access.direction) == place)
-    };
-    let run_of = |places: &[(Offset, Direction)]| {
-        vendor
-            .windows(places.len())
-            .position(|steps| {
-                steps
-                    .iter()
-                    .zip(places)
-                    .all(|(step, place)| at(step, *place))
-            })
-            .map(|first| first..first.saturating_add(places.len()))
-    };
-    let left_out = [
-        run_of(&[(BSS_COLOR_WORD, Direction::Read); 2]),
-        run_of(&ARMED),
-    ];
+pub(super) fn expected(case: Case, vendor: &[Step]) -> Vec<Step> {
     let mut asked = None;
-    vendor
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| !left_out.iter().flatten().any(|steps| steps.contains(index)))
-        .map(|(_, step)| match *step {
+    left_out(vendor, &gone(case))
+        .into_iter()
+        .map(|step| match step {
             Step::Access(mut access)
                 if access.region == regions::wifi_mac::REGION && access.offset == PROTECTION =>
             {

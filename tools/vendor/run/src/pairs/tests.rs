@@ -193,6 +193,33 @@ fn a_stretch_of_own_steps_is_held_by_what_it_leaves() {
     assert!(last.is_err(), "{last:?}");
 }
 
+/// A word of the hardware's is held by the last read of the stretch: within the bounds with the other bits the
+/// expectation's it holds; out of them, with another bit, or unread it parts.
+#[test]
+fn a_stretch_leaves_the_hardware_s_word_as_it_found_it() {
+    let region = regions::fe::REGION;
+    let read = |value| Step::Access(access(region, 4, Direction::Read, value));
+    let expected = [
+        Step::Own,
+        Step::Ends(End::Found {
+            region,
+            offset: oer_portable_values_address_space::Offset::new(4),
+            lanes: 0xff,
+            least: 0x10,
+            greatest: 0x20,
+            rest: 0x100,
+        }),
+    ];
+    for holding in [0x110, 0x118, 0x120] {
+        assert!(holds(&[read(0), read(holding)], &expected), "{holding:#x}");
+    }
+    for parting in [0x10f, 0x121, 0x018] {
+        let departs = matched(&[read(0x118), read(parting)], &expected).expect_err("another");
+        assert_eq!(departs.ours, Some(read(parting)));
+    }
+    assert!(!holds(&[], &expected));
+}
+
 /// Every pair of the PHY's stands in a whole run; one whose expectation
 /// needs its case does not.
 #[test]
@@ -211,6 +238,12 @@ fn a_pair_stands_in_a_whole_run_where_its_expectation_needs_no_case() {
                 | Paired::RateHighest
                 | Paired::ChainTakenBack
                 | Paired::ChainOnAir
+                | Paired::OpenI2cXpdResetReleased
+                | Paired::ChainStarted
+                | Paired::SingleEnded
+                | Paired::AggregateEnded
+                | Paired::MacTxProgram
+                | Paired::MacTxProgramTrigger
                 | Paired::MacInterrupt
                 | Paired::TxError
                 | Paired::RtsError
