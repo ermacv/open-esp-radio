@@ -468,7 +468,10 @@ impl<
 
     #[oer_portable_memory_hot::uncached]
     fn open(&mut self) -> usize {
-        self.staging.open(self.receive.ends.spares)
+        let home = self.staging.open(self.receive.ends.spares);
+        crate::measure::home(home);
+        crate::measure::look(self.receive.ends.spares.resting());
+        home
     }
 
     #[oer_portable_memory_hot::uncached]
@@ -924,6 +927,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
             return;
         };
         let mac = runs.mac.open();
+        crate::measure::mac(mac.mac().receive_statistics().primary.buffer_full);
         // Before the ring is served: what began before it lies there, or runs yet.
         let began = self.parts.writes.round_begins(|| mac.mac_local_time());
         let heard = Heard {
@@ -957,6 +961,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
     }
 
     fn round_lend(&mut self, _: &Sealed, place: Index<PLACES>, held: W::Held) -> W::Lent {
+        crate::measure::lent();
         self.parts.rx.lend(place, held)
     }
 

@@ -124,6 +124,7 @@ pub(crate) fn service<
 ) -> Result<(Stop, Sent), Anomaly<R::Control>> {
     let Service { served, end } = ring.serve(ends);
     record.count(&served);
+    crate::measure::most(6, served.rebound.wrapping_add(served.joined));
     end?;
     let sent = match (served.rebound, served.joined) {
         (0, 0) => Sent::Nothing,

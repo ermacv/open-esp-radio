@@ -85,7 +85,26 @@ impl<T: Table> Reads<Engine<'_, '_, '_, '_, T>, T::Heard> for Counts<T> {
             && let Some(reply) = self.0.try_next()
         {
             reply.give(Counted {
-                refused: engine.interface().map(|flowing| flowing.refusals()),
+                refused: engine.interface().map(|flowing| {
+                    use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::measure::take;
+                    let cap = |count: u32| u16::try_from(count).unwrap_or(u16::MAX);
+                    let mut told = flowing.refusals();
+                    let (mean, most) = oer_protocols_bridges_ieee80211_ethernet::measure::take();
+                    told.fragment = cap(take(0) / 4);
+                    told.link_held = cap(take(1) / 320);
+                    told.unverified = cap(take(2));
+                    told.no_link = cap(take(3));
+                    told.foreign = cap(take(4));
+                    told.duplicate = cap(take(5) / 320);
+                    told.no_key = cap(take(6));
+                    told.aggregated_eapol = cap(take(8));
+                    told.earlier_key = cap(take(9));
+                    told.own = cap(take(10));
+                    told.undecapsulable = cap(take(13));
+                    told.no_agreement = cap(mean);
+                    told.amsdu_addresses = cap(most);
+                    told
+                }),
                 joined: engine.interface().map(|flowing| flowing.joined_units()),
                 heard: heard.word(),
             });

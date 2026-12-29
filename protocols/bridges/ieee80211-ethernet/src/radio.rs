@@ -329,6 +329,7 @@ impl<
 
     fn lent(&mut self, _: LendPermit, data: LentData<L, PEERS>) {
         self.lacked.set(Lacked::Nothing);
+        crate::measure::given();
         // Given for a cell: without one it would go home here.
         if self.units.try_send_held(data).is_ok() {
             self.send(Down::Unit);

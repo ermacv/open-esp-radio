@@ -3542,6 +3542,7 @@ version = "0.1.0"
 dependencies = [
  "heapless",
  "loom",
+ "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",
@@ -4328,6 +4329,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-esp32s31-testing-radio",
+ "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-radio-ieee80211-policy",

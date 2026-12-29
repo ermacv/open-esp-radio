@@ -122,6 +122,70 @@ pub const fn units_per_interrupt<const RING: usize, const WINDOW: usize>() -> Rx
     }
 }
 
+oer_soc_espressif_family_contracts_layout::uncached_static! {
+    /// MEASURE: see `measure`.
+    pub static MEASURE: [core::sync::atomic::AtomicU32; 20] = [const { core::sync::atomic::AtomicU32::new(0) }; 20], shared, in "measure_words";
+}
+/// MEASURE: entries, longest cycles, those of 256, 512 and 1024 us, all cycles / 1024; units at one look; spares at
+/// the last look, least spares, no buffer in all, with spares, the MAC's word before; loans now, most loans.
+pub mod measure {
+    use core::sync::atomic::Ordering::Relaxed;
+    fn with<R>(word: usize, of: impl FnOnce(&core::sync::atomic::AtomicU32) -> R) -> R {
+        let words = super::MEASURE.shared();
+        let [first, ..] = &*words;
+        of(words.get(word).unwrap_or(first))
+    }
+    fn load(word: usize) -> u32 {
+        with(word, |at| at.load(Relaxed))
+    }
+    fn store(word: usize, value: u32) {
+        with(word, |at| at.store(value, Relaxed));
+    }
+    pub fn add(word: usize, by: u32) {
+        store(word, load(word).wrapping_add(by));
+    }
+    pub fn most(word: usize, value: u32) {
+        if value > load(word) {
+            store(word, value);
+        }
+    }
+    pub fn take(word: usize) -> u32 {
+        with(word, |at| at.swap(0, Relaxed))
+    }
+    pub fn pass(cycles: u32) {
+        add(0, 1);
+        most(1, cycles);
+        for (word, us) in [(2, 256), (3, 512), (4, 1024)] {
+            add(word, u32::from(cycles >= us * 320));
+        }
+        add(5, cycles / 1024);
+    }
+    /// The spares are told as their number and one, and so none is a zero.
+    pub fn look(spares: usize) {
+        let told = spares as u32 + 1;
+        store(7, told);
+        let least = load(8);
+        if least == 0 || told < least {
+            store(8, told);
+        }
+    }
+    pub fn mac(no_buffer: u16) {
+        let now = u32::from(no_buffer);
+        let lacked = now.wrapping_sub(with(11, |at| at.swap(now, Relaxed))) & 0xffff;
+        add(9, lacked);
+        if load(7) > 1 {
+            add(10, lacked);
+        }
+    }
+    pub fn lent() {
+        add(12, 1);
+        most(13, load(12));
+    }
+    pub fn home(units: usize) {
+        add(12, (units as u32).wrapping_neg());
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
