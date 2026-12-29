@@ -589,7 +589,7 @@ where
 
     fn left(&mut self, record: &mut Frame) {
         // The one who let the ready chain go found the link current and the frame acknowledged.
-        let _ = self.goes(record);
+        let _: Index<CHAIN_FRAMES> = self.goes(record);
         let tries = match &self.sent {
             Sent::Single { .. } => record.tries().single(Tried::Sent, 1),
             Sent::Aggregate { .. } => record.tries().aggregate(Tried::Sent, 1),

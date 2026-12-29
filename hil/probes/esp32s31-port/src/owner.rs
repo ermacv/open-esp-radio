@@ -8,8 +8,8 @@ use oer_hil_agent::{
 use oer_hil_services_wifi_port::{
     self as service, Agreed, BroughtUp, BssStarted, Category, ChannelWatched, Command, Ending,
     GroupHeard, GroupSent, InterfaceEnded, Joined, Leave, Left, LinesTaken, Listening, Moved,
-    MovedUnder, Pace, Probed, RateSet, Received, Refusal, Reinstalled, Relayed, Relays, Renewed,
-    Sent, Settled, Stopped, Taken,
+    MovedUnder, Next, Pace, Probed, RateSet, Received, Refusal, Reinstalled, Relayed, Relays,
+    Renewed, Sent, Settled, Stopped, Taken,
 };
 use oer_portable_memory_hand_over::{AtomicWaker, WakingSpscSender, exchange::LetGo};
 
@@ -378,6 +378,13 @@ const fn sum(one: &Settled, other: &Settled) -> Settled {
             one.longest
         } else {
             other.longest
+        },
+        next: Next {
+            ready: one.next.ready.saturating_add(other.next.ready),
+            went: one.next.went.saturating_add(other.next.went),
+            missed: one.next.missed.saturating_add(other.next.missed),
+            unanswered: one.next.unanswered.saturating_add(other.next.unanswered),
+            held: one.next.held.saturating_add(other.next.held),
         },
     }
 }

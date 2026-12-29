@@ -292,6 +292,10 @@ enum EndedBy<'d, 'a, 'm, M: RadioPlaces> {
 
 /// A queue's air: the chain value `C` the last start put on it, with what went
 /// of its publication.
+///
+/// Its tag is its own and nought where there is no chain, so that the place of an opening is a clear and
+/// no copy.
+#[repr(u8)]
 enum Air<C, const N: usize> {
     /// No chain.
     Free,
@@ -320,7 +324,6 @@ struct Ready<C, const N: usize> {
     chain: C,
     head: Index<N>,
     ppdu: OnQueue,
-    protection: Protection,
     vector: Vector,
     role: VifRole,
     key: MacKeyEntryIndex,
@@ -351,6 +354,14 @@ pub struct TxLaid<const BYTES: usize> {
     psdu: TxPsdu<BYTES>,
 }
 
+/// The last anomaly of an opening. Its tag is nought where there was none ([`Air`]).
+#[derive(Clone, Copy)]
+#[repr(u8)]
+enum LastAnomaly {
+    None,
+    Was(TxAnomalyRecord),
+}
+
 /// The device's place for the MAC's opening: each queue's air and the
 /// diagnostic of the last anomaly. The right to the queues is the open MAC's,
 /// which lends them to the device for each call ([`TxQueues`]).
@@ -358,7 +369,7 @@ pub struct TxAir<C, const N: usize> {
     queues: [Air<C, N>; TX_QUEUES],
     /// The last anomaly: a record for [`Self::anomaly`], which no
     /// transition reads.
-    anomaly: Option<TxAnomalyRecord>,
+    anomaly: LastAnomaly,
     /// The diagnostic of what ended without a completion's word: no transition reads it.
     counts: TxCounts,
 }
@@ -382,10 +393,17 @@ impl<C: Copy, const N: usize> TxAir<C, N> {
     pub fn build(place: &mut MaybeUninit<Self>) -> Occupied<'_, Self> {
         Occupied::fill(
             place,
-            Self {
-                queues: [Air::Free; TX_QUEUES],
-                anomaly: None,
-                counts: TxCounts::default(),
+            const {
+                Self {
+                    queues: [const { Air::Free }; TX_QUEUES],
+                    anomaly: LastAnomaly::None,
+                    counts: TxCounts {
+                        timed_out: 0,
+                        edge_missed: 0,
+                        gate_closed: 0,
+                        rts_unnamed: 0,
+                    },
+                }
             },
         )
     }
@@ -477,7 +495,10 @@ impl<C: Copy, const N: usize> TxAir<C, N> {
     /// The last thing the hardware did in this opening that it must not:
     /// the diagnostic record, which the reset leaves.
     pub fn anomaly(&self) -> Option<TxAnomalyRecord> {
-        self.anomaly
+        match self.anomaly {
+            LastAnomaly::None => None,
+            LastAnomaly::Was(record) => Some(record),
+        }
     }
 }
 
@@ -624,7 +645,7 @@ where
         R: TxIndication,
     {
         self.becomes(Air::UntilReset { chain, sent });
-        self.parts.air.anomaly = Some(TxAnomalyRecord {
+        self.parts.air.anomaly = LastAnomaly::Was(TxAnomalyRecord {
             queue: self.queue,
             observed,
         });
@@ -1163,7 +1184,6 @@ where
             chain,
             head: self.head,
             ppdu,
-            protection,
             vector: self.vector,
             role: self.role,
             key: key.map_or(MacKeyEntryIndex::FIRST, |key| {
@@ -1239,7 +1259,11 @@ where
         } = self;
         let queue = view.mac_queue();
         let settings = settings(contention, lifetime, interface(ready.role), ready.key);
-        let program = ready.vector.program(ready.protection, settings, powers);
+        let protection = match ready.ppdu {
+            Ppdu::Single(went) => went.protection,
+            Ppdu::Aggregate(went) => went.protection,
+        };
+        let program = ready.vector.program(protection, settings, powers);
         mac.start_chain_tx(queue, view.parts.installation, ready.head, program);
         const {
             let longest = TxPsdu::<BYTES>::of(Length::constant::<BYTES>(), TxMic::Ccmp128);

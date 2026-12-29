@@ -222,8 +222,11 @@ struct Losses(Vec<DataEvent>);
 
 impl EventSink<DataEvent> for Losses {
     fn event(&mut self, event: DataEvent) {
-        // How a chain ended is no loss.
-        if !matches!(event, DataEvent::AloneSettled { .. }) {
+        // How a chain ended is no loss, nor what became of one that was ready.
+        if !matches!(
+            event,
+            DataEvent::AloneSettled { .. } | DataEvent::NextChain(_)
+        ) {
             self.0.push(event);
         }
     }
