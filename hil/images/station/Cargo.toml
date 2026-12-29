@@ -12,6 +12,8 @@ description = "The HIL image of a Wi-Fi station: it joins the network that the h
 ## For the figures of speed: the chains that the station sent are counted, and the time that hart 0 waits, and a
 ## run may ask for the hart's profile.
 speed = []
+## The least memory: a window and a chain of four frames, a ring of eight, and a socket of eight datagrams.
+small = []
 
 [dependencies]
 oer = { path = "../../../oer", features = ["station"] }
@@ -45,10 +47,16 @@ instrumentation = ["trace", "cpu-load", "profile"]
 
 # What it chooses of its radio's memory; the rest follows from it.
 [package.metadata.open-radio.radio]
-receive-window = 16
+receive-window = 32
 longest-chain = 32
 gathers = "beside-the-air"
 ring = 32
+
+[package.metadata.open-radio.features.small.radio]
+receive-window = 4
+longest-chain = 4
+gathers = "beside-the-air"
+ring = 8
 
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each a

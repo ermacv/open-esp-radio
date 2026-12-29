@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Cx, Failure, check};
 use oer_hil_services_station::{
-    Chains, DatagramsMoved, MoveDatagrams, Moved, ReadChains, Security, Way,
+    Chains, Counts, DatagramsMoved, MoveDatagrams, Moved, ReadChains, Security, Way,
 };
 use oer_lab_records::router::{RouterChannelWidth, RouterSecurity};
 use oer_lab_records::station_link::{Bitrate, RateFormat, StationLink};
@@ -17,7 +17,7 @@ use serde_json::json;
 use crate::network::Network;
 use crate::station::{ANSWER, joins, leases, names, stands};
 use crate::traffic::ECHO;
-use crate::{LINK, leaves, refused};
+use crate::{LINK, leaves, none_lost};
 
 /// The text of a datagram that fills an Ethernet's packet.
 const OCTETS: u16 = 1_472;
@@ -72,6 +72,24 @@ pub fn ht40_sends(cx: &mut Cx<'_>) -> Result<(), Failure> {
 
 pub fn ht40_receives(cx: &mut Cx<'_>) -> Result<(), Failure> {
     receives(cx, Wide::Mhz40)
+}
+
+/// Bits a second that every image carries, the least of them too.
+const LIGHT: u64 = 10_000_000;
+
+/// Below what the image carries no frame that the MAC acknowledged is lost, whatever its memory is.
+pub fn ht20_light(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let joined = Joined::to(cx, Wide::Mhz20)?;
+    let taken = to_the_station(cx, &joined.socket, LIGHT)?;
+    let behind = Network::link(cx, "received-ends", joined.own)?;
+    cx.measure("received", taken.told);
+    cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
+    cx.measure("the-routers-chains", radio(&joined.quiet, &behind));
+    leaves(cx)?;
+    let refused = taken
+        .refused
+        .ok_or_else(|| Failure::Fail("the device told nothing of what it refused".to_owned()))?;
+    none_lost(&refused)
 }
 
 /// A station with an address in a network, and how the router's link to it stood behind a quiet time.
@@ -134,12 +152,10 @@ fn receives(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     let joined = Joined::to(cx, wide)?;
     let taken = to_the_station(cx, &joined.socket, wide.offered())?;
     let behind = Network::link(cx, "received-ends", joined.own)?;
-    cx.measure("received", taken);
+    cx.measure("received", taken.told);
     cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
     cx.measure("the-routers-chains", radio(&joined.quiet, &behind));
     cx.measure("rate-to-the-station", json!(behind.tx_bitrate));
-    let lost = refused(cx)?;
-    cx.measure("refused", json!(format!("{lost:?}")));
     leaves(cx)?;
     // The guard interval is the router's choice: it sends the long one to other stations too, whatever they receive.
     fastest(behind.tx_bitrate.as_ref(), wide)
@@ -196,11 +212,7 @@ fn from_the_station(cx: &mut Cx<'_>, socket: &UdpSocket) -> Result<serde_json::V
 }
 
 /// This host sends `offered` bits a second for a little longer than ten seconds, and the device counts.
-fn to_the_station(
-    cx: &mut Cx<'_>,
-    socket: &UdpSocket,
-    offered: u64,
-) -> Result<serde_json::Value, Failure> {
+fn to_the_station(cx: &mut Cx<'_>, socket: &UdpSocket, offered: u64) -> Result<Taken, Failure> {
     let posted = cx.device(DUT)?.post(moves(Way::FromTheHost))?;
     let begun = Instant::now();
     let whole = LASTS.saturating_add(Duration::from_millis(500));
@@ -230,13 +242,24 @@ fn to_the_station(
         std::thread::sleep(Duration::from_micros(500));
     }
     let moved = moved(cx.device(DUT)?.wait(posted, BEHIND)?)?;
-    Ok(json!({
-        "device": told(&moved),
-        "offered_mbit_per_s": offered / 1_000_000,
-        "unsent": unsent,
-        "missing": moved.next.saturating_sub(moved.datagrams),
-        "mbit_per_s": mbit(moved.octets.into(), moved.us.into()),
-    }))
+    Ok(Taken {
+        told: json!({
+            "device": told(&moved),
+            "offered_mbit_per_s": offered / 1_000_000,
+            "unsent": unsent,
+            "missing": moved.next.saturating_sub(moved.datagrams),
+            "mbit_per_s": mbit(moved.octets.into(), moved.us.into()),
+            "refused": format!("{:?}", moved.refused),
+        }),
+        refused: moved.refused,
+    })
+}
+
+/// What the device took of the host's datagrams.
+struct Taken {
+    told: serde_json::Value,
+    /// What its radio refused meanwhile.
+    refused: Option<Counts>,
 }
 
 /// The one device of this scenario.

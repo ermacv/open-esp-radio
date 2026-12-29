@@ -78,8 +78,10 @@ pub trait Table: 'static {
     type Heard: Hears;
 }
 
-/// The staging places: with every unit out and a whole window behind a frame that is missing, one is free.
-pub const STAGING: usize = WINDOW + UNITS + 1;
+/// The staging places: a whole window behind a frame that is missing, the units that the network holds and those
+/// of the controller, and one that is free, through which the ring is read. So none that was acknowledged is
+/// refused for a missing one.
+pub const STAGING: usize = WINDOW + UNITS + HEARD + 1;
 /// The receive side's buffers, one MPDU a buffer: the ring's, one for each staging place, and three spares.
 const RECEIVED: usize = RING + STAGING + 3;
 /// The transmit side's buffers: a chain on the air, one that is gathered meanwhile where it is, and a frame of
@@ -129,6 +131,8 @@ pub const LENT: usize = if CHAIN + 4 < BUFFERS - OWN {
 /// The received units that the network has at once, and its places to copy into: two MSDUs of 1 500 octets
 /// for each long place, since an A-MSDU is copied whole or not at all.
 pub const UNITS: usize = 4;
+/// The received units that the controller has at once.
+pub(crate) const HEARD: usize = 4;
 pub const COPIES: usize = 2 * LONG;
 const LANE: usize = LENT + PEERS + UNITS + COPIES + 1;
 
@@ -365,7 +369,7 @@ pub type CountedAsks<T> = Asking<'static, (), CountedOf<T>, <T as Table>::Notify
 pub(crate) type RadioLane = Circulation<RadioWord<PortOn>, RadioEndWord, RADIO_TICKETS>;
 pub(crate) type StationLane =
     Circulation<StationWord<OwnFrame, Caps>, EndWord<OwnFrame, Caps>, STATION_COMMANDS>;
-pub(crate) type HeardLane = UnitLane<Unit, Meta, PEERS, UNITS>;
+pub(crate) type HeardLane = UnitLane<Unit, Meta, PEERS, HEARD>;
 
 const AIR: usize = size_of::<Air>();
 pub(crate) const ARBITER: usize = size_of::<ArbiterOf<'static, Station>>();
