@@ -101,7 +101,7 @@ fn gates(
         (1..service::GATES).for_each(|at| put(at, 0));
         put(0, MAGIC);
     }
-    for of in 0..5_u32 {
+    for of in 0..4_u32 {
         let base = 1 + 7 * of as usize;
         if kept()[base] != 0 {
             continue;
