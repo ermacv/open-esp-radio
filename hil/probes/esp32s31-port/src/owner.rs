@@ -326,6 +326,7 @@ impl Owner {
             Command::WatchChannel(asked) => {
                 self.whole(command, Ask::WatchChannel(asked.micros)).await?
             }
+            Command::Slots(asked) => Answer::SlotsSeen(crate::image::slots(asked)),
             Command::AskLines(_) => self.whole(command, Ask::Lines).await?,
             Command::Send(asked) => Answer::Sent(self.send(asked).await?),
             Command::SendGroup(asked) => Answer::GroupSent(self.send_group(asked).await?),
@@ -405,6 +406,7 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::EndInterface(_) => Answer::InterfaceEnded(InterfaceEnded::Refused(refusal)),
         Command::Send(_) => Answer::Sent(Sent::Refused(refusal)),
         Command::SetRate(_) => Answer::RateSet(RateSet::Refused(refusal)),
+        Command::Slots(_) => Answer::SlotsSeen(service::SlotsSeen::Refused(refusal)),
         Command::WatchChannel(_) => Answer::ChannelWatched(ChannelWatched::Refused(refusal)),
         Command::Relay(_) => Answer::Relays(Relays::Refused(refusal)),
         Command::EndRelay(_) => Answer::Relayed(Relayed::Refused(refusal)),

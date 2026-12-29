@@ -82,6 +82,8 @@ oer_protocols_host_link_wire::messages! {
     topic RateSet = "port/rate-set";
     endpoint WatchChannel = "port/watch-channel" => ChannelWatched;
     topic ChannelWatched = "port/channel-watched";
+    endpoint Slots = "port/slots" => SlotsSeen;
+    topic SlotsSeen = "port/slots-seen";
     endpoint Relay = "port/relay" => Relays;
     topic Relays = "port/relays";
     endpoint EndRelay = "port/end-relay" => Relayed;
@@ -538,6 +540,36 @@ pub enum RateSet {
     /// It is the rate.
     Set,
     /// It is not.
+    Refused(Refusal),
+}
+
+/// A measure: write `field` as each chain's backoff from now on, and count anew in bins of `width`
+/// cycles.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Slots {
+    /// The field, or the engine's own.
+    pub field: Option<u16>,
+    /// The cycles of a bin.
+    pub width: u32,
+    /// The octets of each frame's payload, or [`PAYLOAD`] at nought.
+    pub octets: u32,
+}
+
+/// What was counted since the last.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum SlotsSeen {
+    /// From a chain's start to its end, and from an end to the next start, in bins.
+    Seen {
+        /// The first.
+        spans: [[u32; 32]; 2],
+        /// The second.
+        gaps: [[u32; 32]; 2],
+        /// The least span, in cycles.
+        least: u32,
+        /// The longest.
+        most: u32,
+    },
+    /// The radio is down.
     Refused(Refusal),
 }
 
@@ -1031,6 +1063,7 @@ oer_protocols_host_link_device::service! {
         Send(Send) => command send,
         SetRate(SetRate) => command set_rate,
         WatchChannel(WatchChannel) => command watch_channel,
+        Slots(Slots) => command slots,
         Relay(Relay) => command relay,
         EndRelay(EndRelay) => command end_relay,
         Take(Take) => command take,
