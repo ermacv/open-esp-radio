@@ -58,7 +58,7 @@ pub(crate) fn place<'r, 'e, 'p, 'id>(
     Some(Engine::place(
         room,
         (
-            oer_protocols_ieee80211_core_datapath::engine::OneShare,
+            oer_protocols_ieee80211_core_datapath::engine::TwoShares,
             oer_protocols_ieee80211_core_datapath::engine::Lending {
                 section: BUDGET,
                 left_free: 4,

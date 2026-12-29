@@ -2191,6 +2191,8 @@ where
             .map(|category| turn.port.ready(TxContender::Category(category)))
             .map(|list| list.and_then(TxList::data));
         let may = self.may_go_next(turn, ready);
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::measure::settled();
         // The chains that are out now, one a hardware queue: one that goes behind an end here has its own
         // in a later section.
         let out = CONTENDERS
