@@ -292,6 +292,8 @@ fn level_entry<H: LevelHost>(_: PollBoundary, hart: OnHart<0>) {
     // What the other hart wrote before it pended the line is read behind the entry that its store
     // made. SOURCE: `HW_S31_DOORS_BETWEEN_HARTS_20261227` ran in this order.
     oer_portable_machine_riscv::fence_o_rw();
+    #[cfg(target_arch = "riscv32")]
+    oer_portable_machine_riscv::passes::enters();
     let place = H::place();
     let waker = level_waker::<H::Binding>(place.wake_data());
     let mut context = Context::from_waker(&waker);
@@ -305,6 +307,8 @@ fn level_entry<H: LevelHost>(_: PollBoundary, hart: OnHart<0>) {
             |future| future.poll(&mut context),
         );
     }
+    #[cfg(target_arch = "riscv32")]
+    oer_portable_machine_riscv::passes::leaves();
 }
 
 /// The level waker of the task whose pend slot's address is `data`, its

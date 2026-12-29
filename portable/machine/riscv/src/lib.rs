@@ -374,6 +374,24 @@ pub mod passes {
         NOW[1].store(NOW[1].load(Relaxed).wrapping_add(1), Relaxed);
     }
 
+    /// An entry of the level's line: 12 counts them, 13 those within 2 us of the last one's end, which was
+    /// pended while that ran.
+    #[expect(unsafe_code, reason = "a measure")]
+    #[unsafe(link_section = ".critical.data.passes")]
+    static ENTRY: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+    pub fn enters() {
+        let gap = (crate::cycle64().count() as u32).wrapping_sub(ENTRY[0].load(Relaxed));
+        let again = gap < 640;
+        add(3, 12, 1);
+        if again {
+            add(3, 13, 1);
+        }
+        ENTRY[1].store(1 + u32::from(again), Relaxed);
+    }
+    pub fn leaves() {
+        ENTRY[0].store(crate::cycle64().count() as u32, Relaxed);
+    }
+
     /// A pass begins.
     pub fn begins() {
         NOW[0].store(0, Relaxed);
@@ -386,6 +404,17 @@ pub mod passes {
         let cause = (NOW[0].load(Relaxed) | port) & 31;
         let took = (crate::cycle64().count() as u32).wrapping_sub(NOW[2].load(Relaxed));
         add(0, cause as usize, 1);
+        // The passes that nothing came for: 14 of an entry behind the last one, 15 of another, 16 of one that
+        // went on; and their time, in 16 cycles, 17 to 19.
+        let of = match ENTRY[1].swap(0, Relaxed) {
+            2 => 14,
+            1 => 15,
+            _ => 16,
+        };
+        if cause == 0 {
+            add(3, of, 1);
+            add(3, of + 3, took / 16);
+        }
         // The passes and their time by the frames that they gave the network.
         let gave = GAVE.swap(0, Relaxed).min(31) as usize;
         add(1, gave, took / 16);
