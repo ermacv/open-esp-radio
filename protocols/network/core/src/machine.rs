@@ -3350,7 +3350,8 @@ impl<
         match grant.work {
             Work::Datagram { socket, .. } => {
                 let index: Index<SOCKETS> = socket.within();
-                index.entry(&self.sockets).places.count_running()
+                let runs = index.entry(&self.sockets).places.count_running();
+                u8::try_from(runs).unwrap_or(u8::MAX)
             }
             Work::Segment { which, .. } => self.tcp.segments(which),
             Work::Reply { .. }

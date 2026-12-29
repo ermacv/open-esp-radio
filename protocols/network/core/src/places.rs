@@ -187,14 +187,13 @@ enum Line<const CREDITS: usize> {
     Of {
         head: PlaceNumber<CREDITS>,
         tail: PlaceNumber<CREDITS>,
-        /// At most [`u8::MAX`]: more are as good as so many.
-        count: u8,
+        count: usize,
     },
 }
 
 impl<const CREDITS: usize> Line<CREDITS> {
     /// How many places are on it.
-    const fn count(self) -> u8 {
+    const fn count(self) -> usize {
         match self {
             Self::Empty => 0,
             Self::Of { count, .. } => count,
@@ -903,7 +902,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
     }
 
     /// How many commands run.
-    pub(crate) const fn count_running(&self) -> u8 {
+    pub(crate) const fn count_running(&self) -> usize {
         self.running.count()
     }
 
@@ -1021,6 +1020,24 @@ mod tests {
             at = places.get(number).next();
             Some(number)
         })
+    }
+
+    /// A socket of more places than an octet counts is counted to its last command.
+    #[test]
+    fn a_long_chain_is_counted_to_its_last() {
+        const CREDITS: usize = 300;
+        let mut places = Places::<'static, (), 64, CREDITS, u8>::new();
+        let mut serials = Serials::new();
+        for started in 1..=CREDITS {
+            let vacant = places.vacant().unwrap();
+            places.start(vacant, serials.next(), declared(0));
+            assert_eq!(places.count_running(), started);
+        }
+        for left in (0..CREDITS).rev() {
+            let number = places.first_running().unwrap();
+            places.end_declared(number, Outcome::Accepted);
+            assert_eq!(places.count_running(), left);
+        }
     }
 
     /// Each telling shortens the ended chain by its head, and after as many
