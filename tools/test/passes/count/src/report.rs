@@ -145,6 +145,24 @@ pub(crate) fn text(now: &[Case], before: Option<&[Case]>, most: usize) -> String
             }
         ));
     }
+    if now.iter().any(|case| case.driver != 0) {
+        text.push_str(
+            "\nOf them, over the chip's own port, with the loads and stores of its registers, which wait for a bus and \
+             are given no price here.\n\n| case | the engine | the driver | loads | stores |\n|---|---:|---:|---:|---:|\n",
+        );
+        for case in now {
+            let [loads, stores] = case.accesses.map(|count| each(count, case.frames));
+            text.push_str(&format!(
+                "| {} | {} | {} | {loads} | {stores} |\n",
+                case.name,
+                each(
+                    case.engine.instructions.saturating_sub(case.driver),
+                    case.frames
+                ),
+                each(case.driver, case.frames),
+            ));
+        }
+    }
     text.push_str(&conditions(now));
     for case in now {
         let was = of(&case.name);

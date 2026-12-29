@@ -11,9 +11,10 @@ use oer_analysis_riscv_decode::Width;
 use oer_analysis_riscv_execute::{Bus, Called, Loaded, Reg, Registers, Repeat, Stored};
 use oer_ip_espressif_wifi_mac_block::receive::FRAME_AT;
 use oer_ip_espressif_wifi_mac_block::registers::layouts::WifiRxDmaDescriptorControl as Control;
+use oer_ip_espressif_wifi_mac_block::registers::status;
 use oer_ip_espressif_wifi_mac_model::Mac;
 use oer_ip_espressif_wifi_mac_model::activity::BusyFor;
-use oer_ip_espressif_wifi_mac_model::transmit::Unrecorded;
+use oer_ip_espressif_wifi_mac_model::transmit::{Captured, Unrecorded};
 use oer_ip_espressif_wifi_mac_model::walker::Reached;
 use oer_ip_espressif_wifi_mac_model::{Air, Fate};
 use oer_portable_machine_mmio::LayoutWord as _;
@@ -110,6 +111,13 @@ impl Reached for Dma {
             .ok_or(Refused::Outside)
     }
 }
+
+/// Where a transmitted frame begins behind its descriptor's address: behind the entry that the hardware reads.
+const MPDU_AT: u32 = 8;
+/// Sequence Control in a header of three addresses.
+///
+/// SOURCE: IEEE Std 802.11-2024, 9.3.2.1.
+const SEQUENCE_CONTROL: u32 = 22;
 
 type Log = JournalLog<Mac<Rc<Dma>, FromFacts>>;
 
@@ -236,6 +244,48 @@ impl Chip<'_> {
             bank.raise(causes);
         }
         Ok(bank.is_up())
+    }
+
+    /// The air takes every chain that is published, and each is acknowledged whole. Whether the MAC's line is up
+    /// for their ends.
+    pub(crate) fn airs(&self) -> Result<bool, String> {
+        let mac = self.log.answers();
+        let started = mac.started();
+        for chain in &started {
+            let first = self
+                .first_number(chain.head)
+                .ok_or("a chain's head is a frame")?;
+            mac.capture(
+                chain.queue,
+                Captured {
+                    start: first,
+                    bitmap: u64::from(u32::MAX),
+                },
+            );
+            mac.take_on_air(chain.queue);
+            mac.end(chain.queue);
+        }
+        let bank = mac.interrupts();
+        if !started.is_empty() {
+            bank.raise(status::TX_COMPLETE_MASK);
+        }
+        Ok(bank.is_up())
+    }
+
+    /// The sequence number of the frame whose descriptor's address has the low bits `head`.
+    fn first_number(&self, head: u32) -> Option<u16> {
+        let window = self.dma.base & !0xf_ffff;
+        let buffer = self.dma.load((window | head).checked_add(4)?, 4)?;
+        // A QoS Data frame, as each one of the cases is.
+        let first = self.dma.load(buffer.checked_add(MPDU_AT)?, 1)?;
+        if first != 0x88 {
+            return None;
+        }
+        let control = self.dma.load(
+            buffer.checked_add(MPDU_AT)?.checked_add(SEQUENCE_CONTROL)?,
+            2,
+        )?;
+        u16::try_from(control >> 4).ok()
     }
 }
 

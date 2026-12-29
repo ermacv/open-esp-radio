@@ -16,7 +16,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::engine::{
     Carrying, Client, EngineData, EngineOfAccessPoint, FragmentContext, InterfacePolicy, Lending,
-    Part, PeerPlace, ReceivePolicy, ReceiveRule, Rest, Turn, TwoShares,
+    NamePlace, Part, PeerPlace, ReceivePolicy, ReceiveRule, Rest, Turn, TwoShares,
 };
 use oer_protocols_ieee80211_core_datapath::heard::{Shares, UnitDesk};
 use oer_protocols_ieee80211_core_datapath::plane::{
@@ -28,23 +28,25 @@ use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
 use oer_protocols_ieee80211_runtime::data::{self, Came};
 use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
+use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, DataLinkEnds, PeerQos};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
-use oer_protocols_ieee80211_wire::phy::LegacyRate;
+use oer_protocols_ieee80211_wire::phy::{
+    HtGuardInterval, HtMcs, HtRate, LegacyRate, PpduBandwidth,
+};
 use oer_protocols_ieee80211_wire::power::Dbm;
+use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
 use crate::port::{AGREEMENTS, BUFFERS, ChipPort, GROUPS, MPDU, PortLent, PortRoom, STAGING};
 
 #[path = "../../program/src/cases/around.rs"]
 mod around;
 use around::{
-    BEHIND, CLIENTS, Controller, Does, Network, NoDraw, PAYLOAD, TYPE, address, client_address,
+    BEHIND, CLIENTS, Controller, Does, Network, NoDraw, PAYLOAD, SHORT, TOGETHER, TYPE, address,
+    client_address,
 };
 pub(crate) use around::{OWN, PEERS};
-
-/// The cases of an aggregate are to come.
-const _: usize = around::SHORT;
 
 const MSDU: usize = MPDU - DataHeaderTemplate::MAX_PREFIX_LEN;
 /// The other interface's, which nobody has here.
@@ -54,6 +56,16 @@ const LENT: usize = 36;
 const LENDING: Lending = Lending {
     section: 32,
     left_free: 4,
+};
+/// An HT rate that aggregates go at.
+const HT: HtRate = {
+    let Some(mcs) = HtMcs::new(6) else {
+        panic!("MCS 6");
+    };
+    match HtRate::new(mcs, PpduBandwidth::Mhz20, HtGuardInterval::Normal) {
+        Some(rate) => rate,
+        None => panic!("HT has 20 MHz"),
+    }
 };
 const WINDOW: usize = STAGING - 1;
 /// The frames before the count begins, and those that are counted.
@@ -121,12 +133,22 @@ fn from_client(client: u8, to: [u8; 6], sequence: u16, payload: usize) -> Vec<u8
     frame
 }
 
+/// The air takes what is published, and it is acknowledged: the evaluator has the MAC end it, and enters its
+/// handler.
+#[inline(never)]
+fn airs() {
+    core::hint::black_box(());
+}
+
 /// What one frame of a case is.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Way {
     /// A pass that finds nothing.
     Nothing,
     Received,
+    Sent,
+    /// [`TOGETHER`] frames of the network's in one aggregate.
+    SentTogether,
 }
 
 pub(crate) fn run<'id>(
@@ -140,7 +162,11 @@ pub(crate) fn run<'id>(
     let (way, linked) = match chosen() {
         0 => (Way::Nothing, 1),
         1 => (Way::Received, 1),
-        _ => (Way::Received, 15),
+        2 => (Way::Received, 15),
+        3 => (Way::Sent, 2),
+        4 => (Way::Sent, 15),
+        5 => (Way::SentTogether, 2),
+        _ => (Way::SentTogether, 15),
     };
     let mut now = Instant::from_micros(1);
     let mut cx = Context::from_waker(Waker::noop());
@@ -161,7 +187,11 @@ pub(crate) fn run<'id>(
                 bss: BssData::unknown(),
                 rts: RtsThreshold::Off,
                 agreements: BankShare::new(AGREEMENTS as u8),
-                rates: PhyRate::Legacy(LegacyRate::Ofdm24M),
+                rates: if way == Way::SentTogether {
+                    PhyRate::Ht(HT)
+                } else {
+                    PhyRate::Legacy(LegacyRate::Ofdm24M)
+                },
             },
         ),
         data,
@@ -173,7 +203,11 @@ pub(crate) fn run<'id>(
         peers: [None; CLIENTS],
         raised: QueueSet::EMPTY,
         own: 0,
-        octets: PAYLOAD,
+        octets: if way == Way::SentTogether {
+            SHORT
+        } else {
+            PAYLOAD
+        },
         held: VecDeque::new(),
         answers: VecDeque::new(),
         heard: 0,
@@ -195,7 +229,6 @@ pub(crate) fn run<'id>(
     macro_rules! passes {
         () => {
             let mut owed = Rest::Event;
-            let mut turns = 0_u32;
             loop {
                 let came = Came::poll(&mut *port, &mut network, &mut cx, now);
                 if came.is_empty() && owed == Rest::Event {
@@ -203,22 +236,6 @@ pub(crate) fn run<'id>(
                 }
                 if came.port.needs_stop.is_raised() {
                     panic!("the port asks for its stop");
-                }
-                turns += 1;
-                if turns > 200 {
-                    if came.port.rx.is_raised() {
-                        panic!("rx");
-                    }
-                    if came.port.tx.is_raised() {
-                        panic!("tx");
-                    }
-                    if came.network.sends.is_raised() {
-                        panic!("sends");
-                    }
-                    if owed == Rest::Round {
-                        panic!("round");
-                    }
-                    panic!("else");
                 }
                 owed = data::turn(&mut engine, owed, came, &mut turn!());
             }
@@ -286,11 +303,28 @@ pub(crate) fn run<'id>(
         };
         let _ = place.link(link, Carrying::Carrying, &mut turn!());
     }
+    if way == Way::SentTogether {
+        let Some(mut data) = engine.access_point() else {
+            panic!("the data flows");
+        };
+        let PeerPlace::Linked(mut second) = data.client(Client::of_index(Index::constant::<1>()))
+        else {
+            panic!("the second client is linked");
+        };
+        let NamePlace::Unnamed(tids) = second.naming() else {
+            panic!("no TID is named");
+        };
+        if tids.name(WmmUserPriority::UP0, &mut turn!()).is_err() {
+            panic!("a link with QoS has TIDs");
+        }
+        let NamePlace::Named(tid) = second.naming() else {
+            panic!("nothing of the TID is on its way");
+        };
+        let _ = tid.tx_agreement(BlockAckWindow::constant::<32>(), &mut turn!());
+    }
     for number in 1..=WARM + COUNTED {
         now = now.saturating_add(Duration::from_millis(1));
-        if way == Way::Received {
-            lands(&from_client(0, BEHIND, number, PAYLOAD));
-        }
+        let frame = from_client(0, BEHIND, number, PAYLOAD);
         if number > WARM {
             mark(1);
         }
@@ -299,6 +333,14 @@ pub(crate) fn run<'id>(
                 let _ = engine.round(&mut turn!());
             }
             Way::Received => {
+                lands(&frame);
+                passes!();
+            }
+            Way::Sent | Way::SentTogether => {
+                network.own += if way == Way::Sent { 1 } else { TOGETHER };
+                network.raises(1);
+                passes!();
+                airs();
                 passes!();
             }
         }
@@ -306,37 +348,41 @@ pub(crate) fn run<'id>(
             mark(2);
         }
     }
-    let expected = match way {
-        Way::Nothing => 0,
+    let received = match way {
         Way::Received => u32::from(WARM + COUNTED),
+        Way::Nothing | Way::Sent | Way::SentTogether => 0,
     };
-    if network.heard != expected {
+    if network.heard != received || network.own != 0 {
         panic!("a frame went another way");
     }
     over()
 }
 
-#[inline(never)]
-fn nothing_with_1_client() {
-    core::hint::black_box(0);
-}
-#[inline(never)]
-fn received_with_1_client() {
-    core::hint::black_box(1);
-}
-#[inline(never)]
-fn received_with_15_clients() {
-    core::hint::black_box(2);
+/// The cases' names, by functions that nobody calls, in the order of [`run`]'s; `$together` frames of each lie between
+/// two marks.
+macro_rules! cases {
+    ($($number:literal $name:ident: $together:expr;)*) => {
+        $(#[inline(never)]
+        fn $name() {
+            core::hint::black_box($number);
+        })*
+
+        // USED-BY: `oer-tools-test-passes-count` reads both tables from the ELF by their names.
+        #[used]
+        static CASES: [fn(); [$($number),*].len()] = [$($name),*];
+        /// The frames of each case between two marks.
+        // USED-BY: `oer-tools-test-passes-count`, as the table above.
+        #[used]
+        static FRAMES: [u32; [$($number),*].len()] = [$($together as u32),*];
+    };
 }
 
-// USED-BY: `oer-tools-test-passes-count` reads both tables from the ELF by their names.
-#[used]
-static CASES: [fn(); 3] = [
-    nothing_with_1_client,
-    received_with_1_client,
-    received_with_15_clients,
-];
-/// The frames of each case between two marks.
-// USED-BY: `oer-tools-test-passes-count`, as the table above.
-#[used]
-static FRAMES: [u32; 3] = [1; 3];
+cases! {
+    0 nothing_with_1_client: 1_u16;
+    1 received_with_1_client: 1_u16;
+    2 received_with_15_clients: 1_u16;
+    3 sent_with_2_clients: 1_u16;
+    4 sent_with_15_clients: 1_u16;
+    5 sent_together_with_2_clients: TOGETHER;
+    6 sent_together_with_15_clients: TOGETHER;
+}
