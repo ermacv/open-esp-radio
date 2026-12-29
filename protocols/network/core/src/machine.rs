@@ -940,6 +940,32 @@ pub struct SendRefused<'m, B, const SIZE: usize> {
     pub block: Block<'m, B, SIZE>,
 }
 
+/// MEASURE.
+pub struct Lost([core::sync::atomic::AtomicU32; 3]);
+pub static LOST: Lost = Lost([const { core::sync::atomic::AtomicU32::new(0) }; 3]);
+impl Lost {
+    pub fn told(&self, event: NetEvent) -> NetEvent {
+        self.count(event);
+        event
+    }
+    pub fn count(&self, event: NetEvent) {
+        let [full, block, limit] = &self.0;
+        let count = match event {
+            NetEvent::ReceiveFull => full,
+            NetEvent::NoBlock => block,
+            NetEvent::GroupLimit => limit,
+            _ => return,
+        };
+        // ORDERING: Relaxed: a count.
+        count.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
+    pub fn read(&self) -> [u32; 3] {
+        self.0
+            .each_ref()
+            .map(|count| count.load(core::sync::atomic::Ordering::Relaxed))
+    }
+}
+
 /// What the core dropped, for a sink that counts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NetEvent {
@@ -2289,17 +2315,19 @@ impl<
     ) -> Result<(), (Block<'m, B, SIZE>, NetEvent)> {
         let socket = socket.slot(&mut self.sockets);
         if socket.received.is_full() {
-            return Err((block, NetEvent::ReceiveFull));
+            return Err((block, LOST.told(NetEvent::ReceiveFull)));
         }
         if block.narrow(begins, length).is_err() {
             return Err((block, NetEvent::Malformed));
         }
         if pool.regroup(&mut block, socket.group).is_err() {
-            return Err((block, NetEvent::GroupLimit));
+            return Err((block, LOST.told(NetEvent::GroupLimit)));
         }
         let datagram = Arrival::Datagram(Datagram { remote, block });
         match socket.received.push_back(datagram) {
-            Err(Arrival::Datagram(datagram)) => Err((datagram.block, NetEvent::ReceiveFull)),
+            Err(Arrival::Datagram(datagram)) => {
+                Err((datagram.block, LOST.told(NetEvent::ReceiveFull)))
+            }
             Ok(()) | Err(Arrival::Undelivered(_)) => Ok(()),
         }
     }
@@ -2602,6 +2630,7 @@ impl<
         let socket = arrived.socket.slot(&mut self.sockets);
         if socket.received.is_full() {
             report(events, || NetEvent::ReceiveFull);
+            LOST.count(NetEvent::ReceiveFull);
             return;
         }
         let mut block = match pool.take_as(socket.group) {
@@ -2628,6 +2657,7 @@ impl<
         {
             pool.give(datagram.block);
             report(events, || NetEvent::ReceiveFull);
+            LOST.count(NetEvent::ReceiveFull);
         }
     }
 
@@ -2753,6 +2783,7 @@ impl<
         };
         if socket.tell(word) == Laid::NoRoom {
             report(events, || NetEvent::ReceiveFull);
+            LOST.count(NetEvent::ReceiveFull);
         }
         Ok(())
     }

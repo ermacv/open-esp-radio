@@ -132,7 +132,7 @@ pub use loans::{LENDERS, Lender, Loan, Loans, LoansRefused, NotLent};
 pub use machine::{
     AddressState, Arrival, Class, CommandId, CommandState, Configuration, Core, Datagram,
     DatagramSize, Declined, Demand, Ends, Evicted, Eviction, FillFailed, FirstSocket, Flow, Grant,
-    LendTo, LinkNews, NetEvent, OpenRefused, Outcome, Queued, Ready, Remote, SendRefusal,
+    LOST, LendTo, LinkNews, NetEvent, OpenRefused, Outcome, Queued, Ready, Remote, SendRefusal,
     SendRefused, SocketId, StaleSocket, TagState, Undelivered, WhyUndelivered, WorkId,
 };
 pub use neighbor::NeighborWrites;

@@ -89,7 +89,13 @@ impl<K, H: Hears, N: QueueNotify, C, I> Commands<'_, K, H, N, C, I> {
     /// What the radio refused since its installation began; `None` where no data flows.
     async fn refused(&mut self) -> Option<Counts> {
         let refused = self.counted.ask(()).await?.refused?;
-        Some(counts(&refused))
+        let [full, block, limit] = oer::network::core::LOST.read();
+        let half = |count: u32| (count / 2 & 0xffff) as u16;
+        let mut told = counts(&refused);
+        told.foreign = half(full);
+        told.no_key = half(block);
+        told.own = half(limit);
+        Some(told)
     }
 }
 
