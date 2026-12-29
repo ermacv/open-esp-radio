@@ -843,6 +843,13 @@ impl<A: Answers> JournalLog<A> {
     }
 }
 
+/// The placement of the blocks of the instance `I` over a journal whose test marks it with `M`.
+pub type InJournal<'a, A, M, I> = oer_portable_machine_mmio::hook::Hooked<'a, JournalLog<A, M>, I>;
+
+/// The place of every block over one journal.
+pub type JournalPlaces<'a, A, M> =
+    oer_portable_machine_mmio::hook::HookedPlaces<'a, JournalLog<A, M>>;
+
 impl<A: Answers, M: Copy> JournalLog<A, M> {
     /// A journal with no memory yet, answering its reads by `answers`,
     /// whose test marks it with values of `M`.

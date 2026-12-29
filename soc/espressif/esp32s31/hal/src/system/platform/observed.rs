@@ -15,14 +15,15 @@ const _: () = if SOURCE_WORDS * 32 > u16::MAX as usize + 1 {
     panic!("every source number the words hold fits a u16");
 };
 
-/// [`Words::flags`]: the other hart was stopped for the reads.
-const STOPPED: u32 = 1 << 0;
+/// [`Words::flags`]: [`Observed::stop_confirmed`].
+const STOP_CONFIRMED: u32 = 1 << 0;
 
 /// What was read of the interrupt blocks after a trap.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Observed {
-    /// Whether the fatal path stopped the other hart before the reads.
-    pub stopped: bool,
+    /// Whether the other hart confirmed its stop before the reads. One that waited in `wfi` does not,
+    /// and stands all the same. SOURCE: `HW_S31_STALL_OF_A_HART_IN_WFI_20261229`.
+    pub stop_confirmed: bool,
     /// `mtvec` and `mtvt` as read.
     pub mtvec: u32,
     pub mtvt: u32,
@@ -56,7 +57,11 @@ impl From<Observed> for Words {
     #[inline(always)]
     fn from(observed: Observed) -> Self {
         Self {
-            flags: if observed.stopped { STOPPED } else { 0 },
+            flags: if observed.stop_confirmed {
+                STOP_CONFIRMED
+            } else {
+                0
+            },
             mtvec: observed.mtvec,
             mtvt: observed.mtvt,
             pending: observed.pending,
@@ -68,8 +73,8 @@ impl Observed {
     /// The observations that `octets` hold; `None` for others' or with unknown flags.
     pub fn of(octets: &[u8]) -> Option<Self> {
         let words: Words = bytemuck::try_pod_read_unaligned(octets).ok()?;
-        (words.flags & !STOPPED == 0).then_some(Self {
-            stopped: words.flags & STOPPED != 0,
+        (words.flags & !STOP_CONFIRMED == 0).then_some(Self {
+            stop_confirmed: words.flags & STOP_CONFIRMED != 0,
             mtvec: words.mtvec,
             mtvt: words.mtvt,
             pending: words.pending,
@@ -82,7 +87,7 @@ impl Observed {
     #[inline(always)]
     pub(super) fn read<Stop, Refused>(stop: &Result<Stop, Refused>) -> Self {
         Self {
-            stopped: stop.is_ok(),
+            stop_confirmed: stop.is_ok(),
             mtvec: super::word(oer_portable_machine_riscv::read_mtvec()),
             mtvt: super::word(oer_portable_machine_riscv::read_mtvt()),
             pending: Hart::new(super::word(oer_portable_machine_riscv::hart_id()))
@@ -96,7 +101,7 @@ impl Observed {
     #[cfg(not(target_arch = "riscv32"))]
     pub(super) fn read<Stop, Refused>(stop: &Result<Stop, Refused>) -> Self {
         Self {
-            stopped: stop.is_ok(),
+            stop_confirmed: stop.is_ok(),
             mtvec: 0,
             mtvt: 0,
             pending: pending(|source| is_pending(Hart::H0, source)),
@@ -123,7 +128,7 @@ mod tests {
     use super::*;
 
     const OBSERVED: Observed = Observed {
-        stopped: true,
+        stop_confirmed: true,
         mtvec: 0x4000_0003,
         mtvt: 0x4000_0400,
         pending: [1, 0, 1 << 7, 0, 0, 1 << 31],
@@ -131,9 +136,9 @@ mod tests {
 
     #[test]
     fn the_observations_survive_their_octets_unchanged() {
-        for stopped in [true, false] {
+        for stop_confirmed in [true, false] {
             let observed = Observed {
-                stopped,
+                stop_confirmed,
                 ..OBSERVED
             };
             let words = Words::from(observed);

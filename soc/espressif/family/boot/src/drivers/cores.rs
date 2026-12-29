@@ -23,7 +23,9 @@ pub fn contain<R: Registers>(registers: &mut R) {
 /// Completed stall-status reads per request. This counts reads, not elapsed
 /// time: ESP-IDF stalls without waiting and waits unboundedly for a run. No
 /// source states hardware latency, and a read that never completes is not
-/// bounded by this budget.
+/// bounded by this budget. A hart in `wfi` is not reported within it, though it runs no
+/// instruction and takes no interrupt from the request on
+/// (SOURCE(esp32s31): `HW_S31_STALL_OF_A_HART_IN_WFI_20261229`).
 pub const STALL_POLLS: u32 = 10_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

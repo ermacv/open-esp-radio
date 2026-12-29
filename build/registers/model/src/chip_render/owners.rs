@@ -719,12 +719,28 @@ pub(super) fn render_root(
             ));
         }
         push_doc(output, &clean(&partition.description), "");
-        let _ = writeln!(output, "pub struct {} {{", partition.name);
-        let mut fields = BTreeSet::new();
-        for owner in ownership
+        // A part of one hart has the address of the other harts' copies, so no memory of a test
+        // stands for it: its partition is the chip's alone.
+        let placed = ownership
             .owners
             .iter()
             .filter(|owner| owner.partition == partition.name)
+            .all(|owner| !owner.hart_local);
+        let of = if placed {
+            "<P: oer_portable_machine_mmio::Places = oer_portable_machine_mmio::ChipPlaces>"
+        } else {
+            ""
+        };
+        let _ = writeln!(output, "pub struct {}{of} {{", partition.name);
+        let mut hooked = String::new();
+        // The divisions whose members the partition has, each with the fields of its members.
+        let mut divided: BTreeMap<usize, BTreeMap<usize, String>> = BTreeMap::new();
+        let mut fields = BTreeSet::new();
+        for (position, owner) in ownership
+            .owners
+            .iter()
+            .enumerate()
+            .filter(|(_, owner)| owner.partition == partition.name)
         {
             let field = names::ident(&names::camel_snake(owner.name()));
             if !fields.insert(field.clone()) {
@@ -733,11 +749,35 @@ pub(super) fn render_root(
                     "its member name is another part's",
                 ));
             }
-            let path = match &owner.unit {
-                Some((module, division)) => {
-                    format!("{module}::{division}<{}>", place(&owner.part.instance))
-                }
+            let named = match &owner.unit {
+                Some((module, division)) => format!("{module}::{division}"),
                 None => format!("super::{}::{}", module(&owner.type_name), owner.name()),
+            };
+            let path = match &owner.unit {
+                _ if placed => {
+                    format!("{named}<P::At<{}>>", instance_path(&owner.part.instance))
+                }
+                Some(_) => format!("{named}<{}>", place(&owner.part.instance)),
+                None => named.clone(),
+            };
+            let made = if let Some(division) = owner.division {
+                divided
+                    .entry(division)
+                    .or_default()
+                    .insert(position, field.clone());
+                field.clone()
+            } else {
+                format!("{named}::new(oer_portable_machine_mmio::Block::hooked(hook))")
+            };
+            let _ = if owner.shut.is_some() {
+                writeln!(
+                    hooked,
+                    "{field}: oer_portable_machine_mmio::Shut::new({made}),"
+                )
+            } else if made == field {
+                writeln!(hooked, "{field},")
+            } else {
+                writeln!(hooked, "{field}: {made},")
             };
             if owner.part.hart_proof.is_some() {
                 let copies = (0..ownership.harts)
@@ -775,6 +815,34 @@ pub(super) fn render_root(
             }
         }
         output.push_str("}\n\n");
+        if placed {
+            let mut divisions = String::new();
+            for (index, given) in &divided {
+                let Some(division) = ownership.divisions.get(*index) else {
+                    continue;
+                };
+                let members = division
+                    .members
+                    .iter()
+                    .map(|member| given.get(member).map_or("_", String::as_str))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let _ = writeln!(
+                    divisions,
+                    "let ({members},) = super::{}::{}_divide(oer_portable_machine_mmio::Block::hooked(hook));",
+                    module(&division.type_name),
+                    division.snake()
+                );
+            }
+            let _ = writeln!(
+                output,
+                "#[cfg(feature = \"test-support\")]\n\
+                 impl<'a, H: oer_portable_machine_mmio::hook::Hook> {}<oer_portable_machine_mmio::hook::HookedPlaces<'a, H>> {{\n\
+                 /// The partition over the memories of `hook`, each part shut where the chip's is.\n\
+                 pub fn hooked(hook: &'a H) -> Self {{\n{divisions}Self {{\n{hooked}}}\n}}\n}}\n",
+                partition.name
+            );
+        }
     }
     // An instance's gate by the instance, for the gate's owner: he knows the instance and no unit.
     let gates = ownership

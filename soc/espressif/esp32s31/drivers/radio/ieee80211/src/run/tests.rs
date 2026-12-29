@@ -8,13 +8,13 @@ use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled};
 use oer_ip_espressif_wifi_mac_block::transmit::Silent;
 use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerIndex, TxPowerPair};
 use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, MacActivityModel};
+use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::{Access, Direction, JournalLog, Place, RunDuration, Unmarked};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, WifiOn};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, with_mac_parts,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
-use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use std::vec::Vec;

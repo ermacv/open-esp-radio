@@ -41,11 +41,11 @@
 use core::mem::MaybeUninit;
 
 use oer_ip_espressif_tsens_driver::Settled;
+use oer_portable_machine_mmio::ChipPlaces;
 use oer_protocols_radio_regulatory::QuarterDbm;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply;
-use oer_soc_espressif_esp32s31_hal::places::ChipPlaces;
 use oer_soc_espressif_esp32s31_hal::radio::domain::{
-    PhyHardware, PhyModule, PhyTakeDown, RadioDomain, WifiBusHeld, Written,
+    PhyHardware, PhyModule, PhyTakeDown, RadioDomain, ShowsWifiBus, Written,
 };
 use oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_hal::radio::phy::FrontEndRead;
@@ -404,7 +404,7 @@ where
         self,
         mut sensor: Settled<'_, '_, SensorSupply<P>, impl oer_portable_time_contracts_clock::Clock>,
         request: ChannelRequest,
-        wifi: &WifiBusHeld,
+        wifi: &impl ShowsWifiBus<P>,
         observer: &mut O,
     ) -> Result<Self, PhyFault> {
         let Self { place, .. } = self;
@@ -479,7 +479,7 @@ where
         mut sensor: Settled<'_, '_, SensorSupply<P>, impl oer_portable_time_contracts_clock::Clock>,
         mut observer: O,
         decided: Decided,
-        wifi: &WifiBusHeld,
+        wifi: &impl ShowsWifiBus<P>,
     ) -> Result<(Self, PhyParamTrackingOutcome), PhyFault> {
         let Self { place, channel } = self;
         place.rf = RfState::Out;

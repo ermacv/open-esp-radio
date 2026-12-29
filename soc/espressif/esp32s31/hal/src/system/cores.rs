@@ -354,7 +354,8 @@ pub enum StopError {
     /// This hart's fatal path took the words before: a second stop.
     Reentered,
     /// The hardware did not confirm the other hart's stall within
-    /// [`STALL_POLLS`].
+    /// [`STALL_POLLS`]: a hart that waits for an interrupt is told as stalled only once it is woken,
+    /// and stands all the same. SOURCE: `HW_S31_STALL_OF_A_HART_IN_WFI_20261229`.
     Unconfirmed,
 }
 

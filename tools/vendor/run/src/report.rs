@@ -15,7 +15,7 @@ use crate::procedures::{Procedures, Tally, WritesParted};
 use crate::{
     pbus_clear::Compared,
     registration::{self, Owner},
-    standing::Standing,
+    standing::{Found, Standing},
 };
 use oer_portable_machine_model::{EntryIndex, RawAccess};
 
@@ -256,7 +256,7 @@ pub fn case<'n>(
         },
         names,
     );
-    let state = state(out, &compared.ours_state, &compared.vendor_state);
+    let state = state(out, &compared.ours_state, &compared.vendor_state, &[]);
     let parted = parts(
         out,
         (&compared.ours_view, &compared.vendor_view),
@@ -718,7 +718,12 @@ pub fn registration<'n>(
         },
         names,
     );
-    let state = state(out, &compared.ours_state, &compared.vendor_state);
+    let state = state(
+        out,
+        &compared.ours_state,
+        &compared.vendor_state,
+        &standing.found,
+    );
     let parted = parts(
         out,
         (ours_view, vendor_view),
@@ -762,10 +767,14 @@ pub fn registration<'n>(
 /// its end, by its value at the end, the first difference of each kind
 /// named; where they part. What neither entry changed (the state each
 /// inherited) is not compared.
+///
+/// A word that a pair's call leaves as each side found it (`found`) is told and held to no more, where it holds at each
+/// side's end what that side's last read in the call found: a word that changed behind it is compared as any other.
 fn state(
     out: &mut String,
     (ours_start, ours): &(registration::State, registration::State),
     (vendor_start, vendor): &(registration::State, registration::State),
+    found: &[Found],
 ) -> StateParts {
     let word = |state: &registration::State, memory: usize, index: usize| {
         state
@@ -786,7 +795,23 @@ fn state(
                 continue;
             }
             changed = changed.saturating_add(1);
-            if ours_end != vendor_end {
+            let last = found.iter().rev().find(|found| {
+                found.region == *region && found.offset.get() as usize == index.saturating_mul(4)
+            });
+            if ours_end == vendor_end {
+                continue;
+            }
+            if last.is_some_and(|found| {
+                (ours_end, vendor_end) == (Some(found.ours), Some(found.vendor))
+            }) {
+                out.push_str(&format!(
+                    "  state    {}+{:#05x} holds each side's last read of it, as its pair says: ours {:#010x}, vendor {:#010x}\n",
+                    region.name(),
+                    index.saturating_mul(4),
+                    ours_end.unwrap_or(0),
+                    vendor_end.unwrap_or(0)
+                ));
+            } else {
                 words.push((region.name(), index.saturating_mul(4), ours_end, vendor_end));
             }
         }

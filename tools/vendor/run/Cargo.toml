@@ -32,6 +32,7 @@ oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }
 oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
 oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../../../soc/espressif/esp32s31/drivers/radio/phy" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../soc/espressif/esp32s31/testing/models" }
+oer-soc-espressif-esp32s31-testing-radio = { path = "../../../soc/espressif/esp32s31/testing/radio" }
 oer-soc-espressif-esp32s31-ip-modem-syscon-model = { path = "../../../soc/espressif/esp32s31/ip/modem-syscon/model" }
 oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model = { path = "../../../soc/espressif/esp32s31/ip/i2c-ana-mst/model" }
 oer-ip-espressif-tsens-model = { path = "../../../ip/espressif/tsens/model" }

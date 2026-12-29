@@ -26,6 +26,7 @@ use oer_ip_espressif_wifi_mac_block::{
     MacAddress, MacCcmpKeyIdentity, MacCryptoInterface, MacInterfaceCipher, MacTxQueueIndex,
     MacTxQueueOwnership, TX_TAIL_BYTES, TxPowerIndex, registers::dictionaries::SppAmsdu,
 };
+use oer_portable_machine_mmio::ChipPlaces;
 use oer_portable_memory_dma::arena::{Arena, Brand};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_clock::Clock;
@@ -57,7 +58,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
     entries,
 };
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-use oer_soc_espressif_esp32s31_hal::places::ChipPlaces;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, ResetMac};
 use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, BookPlace, Chain, Port};

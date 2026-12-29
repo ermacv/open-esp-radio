@@ -319,10 +319,10 @@ fn a_unit_s_type_is_its_crate_s_and_its_instances_are_the_chip_s() {
         "const SECOND: oer_portable_machine_mmio::SourceNumber = super::Interrupt::PULSE1_SECOND.source();"
             .to_owned(),
         format!(
-            "pub counter0: {module}::Counter<oer_portable_machine_mmio::At<super::instances::Pulse0>>,"
+            "pub counter0: {module}::Counter<P::At<super::instances::Pulse0>>,"
         ),
         format!(
-            "pub first1: {module}::FirstInterrupt<oer_portable_machine_mmio::At<super::instances::Pulse1>>,"
+            "pub first1: {module}::FirstInterrupt<P::At<super::instances::Pulse1>>,"
         ),
         // Each claim's block and what the unit divides it into; the second
         // instance's other handler is given to nobody, and its counter,
@@ -357,7 +357,7 @@ fn a_division_behind_a_gate_is_given_out_shut_and_its_handler_s_is_not() {
     let (row, gated) = behind_a_gate(0);
     let rust = with_unit(&[(row, &gated)]).expect("the chip renders");
     let module = "oer_ip_vendor_pulse_block::registers";
-    let place = |instance| format!("oer_portable_machine_mmio::At<super::instances::{instance}>");
+    let place = |instance| format!("P::At<super::instances::{instance}>");
     let counter = format!("{module}::Counter<{}>", place("Pulse0"));
     assert!(
         rust.contains(&format!(
@@ -365,11 +365,15 @@ fn a_division_behind_a_gate_is_given_out_shut_and_its_handler_s_is_not() {
         )),
         "{rust}"
     );
+    // By the root's one partition, and by the same over a test's hook.
     assert_eq!(
         rust.matches("oer_portable_machine_mmio::Shut::new(")
             .count(),
-        1
+        2
     );
+    assert!(rust.contains(&format!(
+        "counter0: oer_portable_machine_mmio::Shut::new({module}::Counter::new("
+    )));
     // The gate's owner knows the instance and no unit.
     assert!(rust.contains(&format!("pub type Pulse0 = {module}::clocks::Count;")));
     assert!(rust.contains(&format!(

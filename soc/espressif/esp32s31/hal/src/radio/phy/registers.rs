@@ -7,11 +7,8 @@ use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
 use oer_portable_machine_mmio::Shut;
 use oer_soc_espressif_esp32s31_pac::{instances, modem_lpcon};
 
-use crate::places::{ChipPlaces, Places};
 use crate::radio::places::RadioPlaces;
-
-#[cfg(any(test, feature = "test-support"))]
-pub mod journal;
+use oer_portable_machine_mmio::{ChipPlaces, Places};
 
 /// The physical PHY and modem parts retained by the shared radio owner. What stands behind a gate is shut: the front
 /// end's parts open by the PHY's module ([`WithPhy`](crate::radio::domain::WithPhy)), the PHY's words in the MAC's block by
@@ -80,11 +77,9 @@ pub struct RadioPhyRegisters<P: RadioPlaces = ChipPlaces> {
     pub(crate) peripherals: RadioPhyParts<P>,
 }
 
-impl RadioPhyRegisters {
+impl<P: RadioPlaces> RadioPhyRegisters<P> {
     /// Consume the generated ownership partition of the PHY.
-    pub(crate) fn new(
-        parts: oer_soc_espressif_esp32s31_pac::ownership::RadioPhyPeripherals,
-    ) -> Self {
+    pub fn new(parts: oer_soc_espressif_esp32s31_pac::ownership::RadioPhyPeripherals<P>) -> Self {
         Self {
             peripherals: RadioPhyParts {
                 phy_agc_oracle_fe: parts.phy_agc_oracle_fe,

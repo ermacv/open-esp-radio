@@ -8,6 +8,7 @@ use oer_ip_espressif_wifi_mac_block::RxUnitsPerInterrupt;
 use oer_ip_espressif_wifi_mac_block::receive::{RxDescriptors, RxRing, RxRingParts, RxTable};
 use oer_ip_espressif_wifi_mac_block::transmit::{TxRoom, TxTable, longest_mpdu};
 use oer_portable_crypto_contracts_engine::curve::{Completion, Question};
+use oer_portable_machine_mmio::ChipPlaces;
 use oer_portable_memory_dma::arena::{Arena, Brand, Fresh, HandleSet, Home, Loan};
 use oer_portable_memory_dma::placed::Placed;
 use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
@@ -54,7 +55,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::{PhyTargets, Release};
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-use oer_soc_espressif_esp32s31_hal::places::ChipPlaces;
 use oer_soc_espressif_esp32s31_hal::radio::domain::RadioDomain;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
@@ -113,7 +113,12 @@ pub(crate) const GROUPS: usize = 2;
 const AGREEMENTS: usize = 1;
 /// Its one peer has every receive agreement. Where each frame comes alone it is refused each: the engine has the
 /// place of one for all that.
-pub(crate) const RECEIVE_AGREEMENTS: u8 = if WINDOW > 1 { AGREEMENTS as u8 } else { 0 };
+pub(crate) const RECEIVE_AGREEMENTS: u8 = if WINDOW > 1 { 1 } else { 0 };
+const _: () = {
+    if RECEIVE_AGREEMENTS as usize > AGREEMENTS {
+        panic!("the engine has a place for each receive agreement");
+    }
+};
 /// The buffers that the network fills at once: a chain's, so that one way there and back brings the next
 /// one, and four for a higher category, which so waits for no chain to be written; no more than there are.
 pub const LENT: usize = if CHAIN + 4 < BUFFERS - OWN {

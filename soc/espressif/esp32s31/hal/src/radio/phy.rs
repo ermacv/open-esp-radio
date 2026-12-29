@@ -1,11 +1,11 @@
 //! phy register and hardware operations.
 
-use crate::places::Places;
 use crate::radio::places::RadioPlaces;
 use oer_ip_espressif_fe_block::registers as fe;
 use oer_ip_espressif_wifi_bb_block::registers as wifi_bb;
 use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
 use oer_portable_machine_mmio::On;
+use oer_portable_machine_mmio::Places;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::BasebandConfig;
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, Radio, RadioSupply};
 use oer_soc_espressif_esp32s31_pac::instances;

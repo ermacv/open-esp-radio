@@ -6,9 +6,9 @@ use oer_portable_machine_model::{Answers, JournalLog, Unmarked, compare_runs};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 use crate::radio::domain::{PhyHardware, WithCalibration};
-use crate::radio::phy::registers::journal::with_hardware;
-use crate::radio::places::journal::JournalPlaces;
+use crate::radio::over_journal::with_hardware;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;

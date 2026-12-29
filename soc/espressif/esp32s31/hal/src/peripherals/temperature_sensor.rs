@@ -19,9 +19,8 @@ use oer_soc_espressif_esp32s31_ip_lp_periclkrst_block::SensorClock;
 use oer_soc_espressif_esp32s31_ip_pmu_block::SarSide;
 use oer_soc_espressif_esp32s31_pac::analog_i2c;
 
-use crate::places::{ChipPlaces, Places, sealed};
 use oer_ip_espressif_tsens_block::registers::clocks;
-use oer_portable_machine_mmio::{At, StandsOn};
+use oer_portable_machine_mmio::{At, ChipPlaces, Places, StandsOn};
 use oer_soc_espressif_esp32s31_pac::instances;
 
 pub use oer_ip_espressif_tsens_block::{
@@ -30,15 +29,16 @@ pub use oer_ip_espressif_tsens_block::{
 pub use oer_soc_espressif_esp32s31_ip_pmu_block::SAR_I2C_RESET_SETTLE;
 
 /// The places of the sensor and of what it stands on: the chip's, or a journal's in a test.
-pub trait SensorPlaces:
-    sealed::Sealed + Places<At<instances::LpTsens> = <Self as SensorPlaces>::Sensor>
-{
+pub trait SensorPlaces: Places<At<instances::LpTsens> = <Self as SensorPlaces>::Sensor> {
     /// The placement of the sensor, whose clock runs while its supply's guard lives.
     type Sensor: StandsOn<clocks::Peripheral, SensorClocked>;
 }
 
-impl SensorPlaces for ChipPlaces {
-    type Sensor = At<instances::LpTsens>;
+impl<P: Places> SensorPlaces for P
+where
+    P::At<instances::LpTsens>: StandsOn<clocks::Peripheral, SensorClocked>,
+{
+    type Sensor = P::At<instances::LpTsens>;
 }
 
 /// The sensor's supply opens its clock, and closes it at its guard's end.
@@ -54,9 +54,9 @@ pub struct SensorSupply<P: SensorPlaces = ChipPlaces> {
 }
 
 /// The sensor of the generated ownership partition and what it stands on. No MMIO.
-pub(crate) fn parts(
-    parts: oer_soc_espressif_esp32s31_pac::ownership::TemperatureSensorPeripherals,
-) -> (ShutSensor<SensorPlacement>, SensorSupply) {
+pub fn parts<P: SensorPlaces>(
+    parts: oer_soc_espressif_esp32s31_pac::ownership::TemperatureSensorPeripherals<P>,
+) -> (ShutSensor<P::Sensor>, SensorSupply<P>) {
     (
         parts.temperature_control,
         SensorSupply::new(

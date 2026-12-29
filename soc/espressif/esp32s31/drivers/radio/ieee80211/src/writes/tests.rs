@@ -7,6 +7,7 @@ use std::vec::Vec;
 
 use oer_ip_espressif_wifi_mac_block::registers::dictionaries::TriggerBasedTid;
 use oer_ip_espressif_wifi_mac_block::{MacKeyEntryIndex, MacRxAgreementIndex};
+use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::{Access, Direction, JournalLog, Place, Unmarked};
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
@@ -18,7 +19,6 @@ use oer_protocols_ieee80211_wire::{
     block_ack::frame::WindowWithin, qos::Tid, sequence::SequenceNumber,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
-use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_testing_models::air::Air;
 use oer_soc_espressif_esp32s31_testing_models::radio::mac_words as words;
 

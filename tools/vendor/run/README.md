@@ -4,8 +4,8 @@ The runs of a vendor's functions against our procedures. `cargo vendor-run
 <comparison>` runs a vendor procedure from its pinned bytes and our
 procedure that follows it, each over the same device models on a journal
 of its own (`oer-portable-machine-model`, the chip's models in
-`soc/espressif/esp32s31/testing/models`, the HAL's parts over the journal by its
-`test-support`), and
+`soc/espressif/esp32s31/testing/models`, the HAL's parts over the journal by
+`soc/espressif/esp32s31/testing/radio`), and
 compares the two records. The run, the planes and their printer are the
 analyzer's ([`journal-run`](../../../analysis/journal-run/README.md)); this
 crate holds what is specific: the functions run, our procedures, the
@@ -208,7 +208,9 @@ names of its stated differences, and its expectation.
   its last value, those that the vendor's steps leave and no other, but for a
   place that the steps behind them write again. How many steps ours makes there
   and what it asks of time are its own. They end where the expectation's next
-  steps follow.
+  steps follow. A word that the hardware writes and neither side does is said by its last read (`End::Found`): the
+  bounds of what it finds and the bits that are the vendor's. A whole run's state admits such a word where it holds
+  at each side's end what that side read there last, and tells it; one that changed since is compared as any other.
 
 A case holds only where both sides ended well: ours without a failure, the
 vendor's returned with its callee-saved registers as given. Otherwise it is
@@ -228,6 +230,7 @@ another.
 | --- | --- | --- | --- |
 | `tsens-temp-read` | the ROM's `phy_tsens_temp_read` | `observe_temperature_with_hal` | a DAC outside the table ends the read with a fault, where the vendor reads past its table; that of a tracking pass stands before the pass and not at its end |
 | `open-i2c-xpd` | the library's `phy_open_i2c_xpd_new` | `open_i2c_xpd` and `known_values` behind it, `open_i2c_power` | the I2C tie's release writes nothing and its set reads nothing; the SAR I2C's power is the sensor's; the SDM poll counts its samples; a registration writes the eight fields that a failed one can leave on or out |
+| `open-i2c-xpd-reset-released` | the same, the power alone | the same | the same, from a SAR whose reset is released: that the vendor holds it shows here |
 | `dis-hw-set-freq` | the library's `phy_dis_hw_set_freq_new` | `disable_hardware_frequency` | the MAC's microsecond counter is not read |
 | `xpd-rf` | the library's `phy_xpd_rf_new`, which its close makes | `power_off_rf` | the word of the immediate clock ties is not read before its store |
 | `frequency-table` | the library's `phy_set_chan_freq_hw_init(2, 4)`, which its registration makes | `channel_frequency_init` | the parameters of the frequency's memory are not read back from their registers, 95 reads: ours has them as constants |
@@ -261,12 +264,14 @@ another.
 | `tx-error` | the ROM's `lmacProcessTxError`, each of the 256 details of a transmission's error, the ends' handlers answered by their numbers | the driver's `transmit::read` | a frame that the stop cut is told as cut, not as a collision; a frame refused before the air is an anomaly, not an ACK timeout |
 | `rts-error` | the ROM's `lmacProcessTxRtsError`, the same of an RTS's error | the same | an error without a name ends the chain unsent, where the vendor gives it no end |
 | `mac-start` | libpp's `hal_init`, the operating system's table given | `ResetMac::begin_cold_start`, `StartingMac::look`, `ReadyMac::configure`, `PreparedMac::open` | the walker is off first; the core is held; the first bank opens last and for the causes with a handler alone, the second stays closed; the receive buffers' words and two shared words are their owners', and of the first the MAC's two limits hold the image's DMA memory, where the vendor's hold the whole SRAM; the powers are written behind the preparation, before the core opens; reads nothing takes are left out; the interface addresses follow and both contexts are closed; the wait for the ready edge has a bound |
+| `mac-start-from-the-other-bits` | the same | the same | the same, from the complement of its words but for the handshake's answer: a bit that stands from the one start as the vendor writes it shows from the other |
 | `move-powers` | libpp's `hal_init_tx_pwr`, the PHY's power of a rate given | `OpenMac::set_powers`, then `OpenMac::resume` | the MAC is let go behind its powers, where the vendor lets it go before them |
 | `mac-stop` | libpp's `hal_deinit` | the halt's close of the MAC's two banks and the key table's erasure | four words are left to the block's reset, which ends every stop of ours; the bank's part is not cleared before the whole; the causes are cleared behind the mask, by a sample; the second bank is closed; the key table is erased |
 | `mac-stop-over-zeros` | the same | the same | the same, from words that are zeros but for the handshake's answer: what the vendor's steps set shows here, as what they clear shows from ones |
 | `ring-published` | libpp's `mac_rxbuf_init`, its pointer to the first descriptor given | `RxRing::publish_cold` | the MAC's two limits are round the image's DMA memory, where the vendor's are round the whole SRAM |
 | `foreign-words` | what libpp's `hal_init` does to the words of the MAC's block that its reset clears and others own, and its discarded read of the baseband's; one case a width of the channel | `WifiOn::first_reset`, behind the pulse | the channel's nibble is written first, behind each reset |
 | `mac-tx-program` | libpp's `hal_mac_tx_set_ppdu`, a frame's structures given: a non-HT PPDU answered by an ACK, by a BlockAck and by nothing; an HT and an HE A-MPDU, HE's with the stack's unwritten octets zeros and ones; an HT MPDU alone, with an RTS asked for and without; an HE one alone under software's HE Control, and without it for a traffic identifier that the vendor arms for a Trigger and for one that it does not | the unit's `TxQueues::program_ppdu` | the BSS color is the program's, not read back; nothing is armed for a Trigger; an RTS is asked for after the contention's words |
+| `mac-tx-program-trigger` | the same, of the frame that he arms for a Trigger | the same | the same, from words in which neither the timer's enable nor the queue's validity stands |
 | `beacon-queue` | the same, a beacon's frame given for voice's queue, the vendor's for the TID 7 | the same, given for queue four | a beacon goes on queue four, not on voice's |
 | `rx-agreement-added` | libpp's `hal_agreement_add_rx_ba`, a station's agreement in each of the eight entries | `writes::add_agreement` | every store follows a read of its word; nothing is read back for a log; the MAC counts the TID, behind the entry |
 | `rx-agreement-ended` | libpp's `hal_agreement_del_rx_ba`, a station's agreement taken out of an entry | `writes::end_agreement` | the MAC counts the TID no more, before the entry goes; every store follows a read of its word; nothing is read for a log |

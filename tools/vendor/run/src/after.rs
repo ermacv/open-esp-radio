@@ -10,6 +10,7 @@ use oer_analysis_journal_run::{
 };
 use oer_analysis_riscv_execute::{Memory, Reg};
 use oer_portable_machine_model::JournalLog;
+use oer_portable_machine_model::JournalPlaces;
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     ChannelRequest, ForceTxRxDepth, NoopPhyObserver, PhyConfig, PhyGrantProtectPort, PhyState,
@@ -24,7 +25,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift;
 use oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware;
-use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 
 use crate::{
     ours::{Counting, to_end},

@@ -22,28 +22,51 @@ pub(crate) enum Of {
     Model,
     /// Over the chip's own port.
     Chip,
+    /// The same with the bridge between the engine and the network.
+    Bridge,
 }
 
 impl Of {
-    /// Both, in the order of the report.
-    pub(crate) const ALL: [Self; 2] = [Self::Model, Self::Chip];
+    /// All, in the order of the report.
+    pub(crate) const ALL: [Self; 3] = [Self::Model, Self::Chip, Self::Bridge];
 
     const fn package(self) -> &'static str {
         match self {
             Self::Model => "oer-tools-test-passes-program",
-            Self::Chip => "oer-tools-test-passes-chip",
+            Self::Chip | Self::Bridge => "oer-tools-test-passes-chip",
+        }
+    }
+
+    /// Its binary, of the package's.
+    const fn binary(self) -> &'static str {
+        match self {
+            Self::Model | Self::Chip => self.package(),
+            Self::Bridge => "oer-tools-test-passes-bridge",
+        }
+    }
+
+    /// Whether it runs over the chip's own port.
+    pub(crate) const fn is_over_the_chip(self) -> bool {
+        matches!(self, Self::Chip | Self::Bridge)
+    }
+
+    /// The file of the package that a checkout has it by.
+    const fn source(self) -> &'static str {
+        match self {
+            Self::Model | Self::Chip => "Cargo.toml",
+            Self::Bridge => "src/bridge.rs",
         }
     }
 
     const fn folder(self) -> &'static str {
         match self {
             Self::Model => "tools/test/passes/program",
-            Self::Chip => "tools/test/passes/chip",
+            Self::Chip | Self::Bridge => "tools/test/passes/chip",
         }
     }
 }
 
-/// What the link of [`Of::Chip`] adds to the linker's own layout: the memory that the MAC reaches lies where it
+/// What the link of a program over the chip's port adds to the linker's own layout: the memory that the MAC reaches lies where it
 /// lies on the chip, and what an image's layout names has a place. No case enters an interrupt's stack, and
 /// no address is looked up in a table of code. No descriptor lies where the bits that the MAC keeps
 /// of an address are nought, which it reads as none. Each has a segment of its own,
@@ -77,9 +100,9 @@ pub(crate) struct Program {
     pub(crate) misaligned: MisalignedAccess,
 }
 
-/// The program `of` the checkout at `root`, built now; none where it has no such package.
+/// The program `of` the checkout at `root`, built now; none where it has no such program.
 pub(crate) fn program(parent: Parent, root: &Path, of: Of) -> Result<Option<Program>> {
-    if !root.join(of.folder()).join("Cargo.toml").is_file() {
+    if !root.join(of.folder()).join(of.source()).is_file() {
         return Ok(None);
     }
     let files = &oer_os_files::Host;
@@ -99,10 +122,10 @@ pub(crate) fn program(parent: Parent, root: &Path, of: Of) -> Result<Option<Prog
         .join(format!("rust-lld{}", std::env::consts::EXE_SUFFIX));
     let cache: PathBuf = root.join("target/passes");
     let level = Level::Size.profile();
-    let elf = cache.join(&target).join(level).join(of.package());
+    let elf = cache.join(&target).join(level).join(of.binary());
     let mut own = Vec::new();
-    if of == Of::Chip {
-        let script = cache.join("chip.ld");
+    if of.is_over_the_chip() {
+        let script = cache.join(of.binary()).with_extension("ld");
         std::fs::create_dir_all(&cache)?;
         // Cargo reads no script of the link: behind another one the program is made anew, for it is not there.
         if std::fs::read_to_string(&script).ok().as_deref() != Some(LAYOUT) {
@@ -130,6 +153,7 @@ pub(crate) fn program(parent: Parent, root: &Path, of: Of) -> Result<Option<Prog
     command
         .current_dir(root)
         .args(["build", "--quiet", "--locked", "-p", of.package()])
+        .args(["--bin", of.binary()])
         .args(["--profile", level, "--target", &target])
         .env("CARGO_TARGET_DIR", &cache)
         .env("CARGO_INCREMENTAL", "0")

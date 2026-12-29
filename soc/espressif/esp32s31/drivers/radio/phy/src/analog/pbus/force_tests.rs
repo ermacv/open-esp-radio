@@ -6,17 +6,17 @@ use oer_ip_espressif_fe_block::registers::{
     mode::WorkModeEnable, pbus_command::DebugModeEnable, status_clock_force,
 };
 use oer_ip_espressif_fe_model::pbus::{PbusScript, Published};
+use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::{
     JournalLog, Place, Unmarked, compare_runs, host_idle::HostIdle, offset,
 };
 use oer_portable_time_contracts_settle::{Ask, Settle, SettleCounter, SettleLimit, Unsettled};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::{
     radio::{
         domain::{PhyHardware, WithCalibration},
-        phy::{pbus, registers::journal::with_hardware},
+        phy::pbus,
     },
     types::PhyWifiEnable,
 };
@@ -25,6 +25,7 @@ use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::{
     counter::Jumping, phy::devices::PhyDevices, regions,
 };
+use oer_soc_espressif_esp32s31_testing_radio::with_hardware;
 
 use super::force_test;
 use oer_ip_espressif_fe_block::{

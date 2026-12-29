@@ -4,15 +4,15 @@
 use super::{LendsRadio as _, OpenMac, WifiOff, WifiOn};
 use crate::radio::domain::WifiBusHeld;
 use crate::radio::ieee80211::registers::journal::{MacParts, wifi_off, with_mac_parts};
-use crate::radio::partitions::RadioHardware;
+use crate::radio::over_journal::{with_domain, with_phy_module};
+use crate::radio::partitions::{RadioHardware, RadioParts, reference_over};
 use crate::radio::phy::PhyChannelWidth;
-use crate::radio::phy::registers::journal::{with_domain, with_phy_module};
-use crate::radio::places::journal::JournalPlaces;
 use core::future::Future as _;
 use core::task::{Context, Poll, Waker};
 use oer_ip_espressif_wifi_mac_block::Mac;
 use oer_ip_espressif_wifi_mac_block::{receive::WalkerEdge, registers::resets};
 use oer_portable_machine_mmio::{Block, ResetLine, hook::Hooked};
+use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::{
     Access, Direction, JournalLog, Probe, Unmarked, compare_runs, offset,
 };
@@ -80,10 +80,10 @@ fn pulse<L: ResetLine<resets::Mac>>(line: &L) {
 /// The partition round-trips through the level's owner without MMIO.
 #[test]
 fn wifi_off_returns_its_partition() {
-    let (_radio, partitions) = RadioHardware::for_host_test().split(
-        crate::radio::partitions::host_place(),
-        crate::radio::partitions::host_reference(),
-    );
+    let log = Log::marked(FromFacts);
+    let mut place = core::mem::MaybeUninit::uninit();
+    let (_radio, partitions) = RadioHardware::compose(RadioParts::hooked(&log), 0..0)
+        .split(&mut place, reference_over(&log));
     let (off, rx_dma) = WifiOff::from_partition(partitions.wifi);
     let _partition = off.into_partition(rx_dma);
 }

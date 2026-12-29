@@ -29,6 +29,7 @@ use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::dis_hw_set_freq::MAC_LOCAL_TIME;
+use super::left_out::{Gone, left_out};
 use super::mac_start::OPERATING_SYSTEM;
 use super::mac_tx_program::{self as program, Case};
 use super::{Datum, Devices, Made, Pair, Start, Step, Structures, structure};
@@ -129,7 +130,7 @@ pub const PAIR: Pair<Case> = Pair {
          for a frame without protection too",
         "the MAC's time is not read: the engine says how long a frame may wait",
     ],
-    expected: super::Expected::Call(expected),
+    expected: super::Expected::Case(expected),
 };
 
 /// The program's structures, with the interface in bits 19:18 of the flags' word at +16, where the
@@ -203,6 +204,9 @@ fn run_ours<'c>(
     Ok(Made::accesses(log))
 }
 
+/// The vendor's one read of the MAC's time.
+pub(super) const TIME: Gone = Gone::Read((regions::modem_pwr::REGION, MAC_LOCAL_TIME));
+
 /// How ours differs from the vendor's start, computed from the vendor's steps:
 ///
 /// 1. **The PPDU's words are `mac-tx-program`'s**, with its three differences ([`program::expected`]).
@@ -211,16 +215,10 @@ fn run_ours<'c>(
 ///    for a CTS: he clears that bit at his start alone. Our engine asks for a CTS to itself, so a
 ///    chain has to take the last one's request off. SOURCE: `BLOB_LIBPP_TX_PROTECTION_ARGUMENTS`.
 /// 3. **The MAC's time is not read.** The vendor takes what is left of the frame's life from it here; ours is
-///    told how long the frame may wait. SOURCE: `lmacSetTxFrame`, its read of `0x2010_d800`. One
-///    read and no other: a second would stay expected, and the pair parts.
-fn expected(vendor: &[Step]) -> Vec<Step> {
-    let mut untimed: Vec<Step> = vendor.to_vec();
-    if let Some(time) = untimed.iter().position(|step| {
-        matches!(step, Step::Access(access) if access.region == regions::modem_pwr::REGION
-            && (access.offset, access.direction) == (MAC_LOCAL_TIME, Direction::Read))
-    }) {
-        untimed.remove(time);
-    }
+///    told how long the frame may wait. The one read is left out ([`TIME`]). SOURCE: `lmacSetTxFrame`, its read of
+///    `0x2010_d800`.
+fn expected(case: Case, vendor: &[Step]) -> Vec<Step> {
+    let untimed = left_out(vendor, &[TIME]);
     let protection_of = |steps: &[Step]| -> Vec<RawAccess> {
         steps
             .iter()
@@ -238,7 +236,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     let rts = protection_of(&untimed)
         .first()
         .map_or(0, |first| first.value & program::SOFTWARE_RTS);
-    let mut steps = program::expected(&untimed);
+    let mut steps = program::expected(case, &untimed);
     // The start is the last read and the last store, of the control word.
     let start = steps.split_off(steps.len().saturating_sub(2));
     if let Some(last) = protection_of(&steps).last() {

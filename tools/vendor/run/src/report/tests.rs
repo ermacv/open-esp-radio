@@ -495,7 +495,7 @@ fn the_state_compares_what_either_entry_changed_and_not_what_it_inherited() {
     let ours = (at(vec![7, 0], vec![]), at(vec![7, 5], vec![(register, 1)]));
     let vendor = (at(vec![9, 0], vec![]), at(vec![9, 5], vec![(register, 1)]));
     let mut out = String::new();
-    assert!(state(&mut out, &ours, &vendor).same(), "{out}");
+    assert!(state(&mut out, &ours, &vendor, &[]).same(), "{out}");
     assert_eq!(
         out,
         "  state    same (1 words and 1 analog registers changed)\n"
@@ -503,7 +503,7 @@ fn the_state_compares_what_either_entry_changed_and_not_what_it_inherited() {
     // The vendor's entry writes word 0 too, and another register byte.
     let vendor = (at(vec![9, 0], vec![]), at(vec![3, 5], vec![(register, 2)]));
     let mut out = String::new();
-    let parts = state(&mut out, &ours, &vendor);
+    let parts = state(&mut out, &ours, &vendor, &[]);
     assert!(!parts.same());
     // The column counts the words and the analog registers together.
     assert_eq!((parts.words, parts.analog, parts.count()), (1, 1, 2));
@@ -514,6 +514,35 @@ fn the_state_compares_what_either_entry_changed_and_not_what_it_inherited() {
         ),
         "{out}"
     );
+}
+
+/// A word that a held call leaves as each side found it is no difference while both hold just that; one that a side
+/// changed behind the call is.
+#[test]
+fn a_word_left_as_each_side_found_it_is_told_and_no_difference() {
+    let region = STATUS;
+    let at = |word| registration::State {
+        memories: vec![(region, vec![0, word])],
+        analog: vec![],
+    };
+    let found = [Found {
+        region,
+        offset: oer_portable_values_address_space::Offset::new(4),
+        ours: 5,
+        vendor: 6,
+    }];
+    let same = |ours, vendor, found: &[Found]| {
+        state(
+            &mut String::new(),
+            &(at(0), at(ours)),
+            &(at(0), at(vendor)),
+            found,
+        )
+        .same()
+    };
+    assert!(same(5, 6, &found));
+    assert!(!same(5, 6, &[]));
+    assert!(!same(5, 7, &found) && !same(4, 6, &found));
 }
 
 #[test]
