@@ -5,10 +5,8 @@
 //!
 //! SOURCE: ESP-IDF b30ad8ba, `esp_hal_security/esp32s31/include/hal/aes_ll.h`.
 
-use std::vec::Vec;
-
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{Direction, JournalLog, OneBlock, compare_runs};
+use oer_portable_machine_model::{JournalLog, OneBlock, Probe, compare_runs};
 
 use super::{
     Accelerator, DmaEnable, Engine, Free, Index, IntEna, Mode, PseudoEn, UseHardwareKey,
@@ -52,19 +50,20 @@ fn same(
     }
 }
 
-/// The words that `operation` stores over zeros, each with its byte offset.
-fn stores(operation: impl FnOnce(&mut Accelerator<Hooked<'_, Log, Unit>>)) -> Vec<(usize, u32)> {
+/// The words for an access that names a register to the journal.
+fn named(probe: &Probe) -> Engine<Hooked<'_, Probe, Unit>> {
+    Engine::new(Block::hooked_at(probe, Unit))
+}
+
+/// What `operation`, one store, leaves in the field that `read` reads.
+fn stored(operation: Operation, read: &dyn Fn(&Probe) -> u32) -> u32 {
     let log = Log::new(OneBlock(&oer_ip_espressif_testing_words::AES));
     log.fill(0);
     operation(&mut Accelerator::new(words(&log)));
-    log.accesses()
-        .into_iter()
-        .filter(|access| access.direction == Direction::Write)
-        .map(|access| {
-            let offset = usize::try_from(access.offset.get()).expect("a small block");
-            (offset, access.value)
-        })
-        .collect()
+    let [(_, stored)] = log.told(&[read])[..] else {
+        panic!("one store")
+    };
+    stored
 }
 
 /// `aes_ll_interrupt_enable`, `aes_ll_dma_enable` and `aes_ll_enable_pseudo_rounds`, each with
@@ -105,14 +104,22 @@ fn what_the_typical_mode_does_without_is_off_by_a_field_each() {
         },
     );
     // Each code is the vendor's zero.
-    let off: [Operation; 4] = [
-        |unit| unit.disable_interrupt(),
-        |unit| unit.disable_dma(),
-        |unit| unit.disable_pseudo_rounds(),
-        |unit| unit.hold(),
+    let off: [(Operation, &dyn Fn(&Probe) -> u32); 4] = [
+        (|unit| unit.disable_interrupt(), &|at| {
+            named(at).read_int_ena().int_ena().bits().get()
+        }),
+        (|unit| unit.disable_dma(), &|at| {
+            named(at).read_dma_enable().dma_enable().bits().get()
+        }),
+        (|unit| unit.disable_pseudo_rounds(), &|at| {
+            named(at).read_pseudo().pseudo_en().bits().get()
+        }),
+        (|unit| unit.hold(), &|at| {
+            named(at).read_free().free().bits().get()
+        }),
     ];
-    for off in off {
-        assert!(stores(off).iter().all(|(_, word)| *word == 0));
+    for (off, code) in off {
+        assert_eq!(stored(off, code), 0);
     }
 }
 
@@ -131,7 +138,8 @@ fn a_direction_is_the_vendor_s_number_with_the_software_s_key() {
                     .set_use_hardware_key(UseHardwareKey::Software);
             });
         });
-        assert_eq!(stores(operation), [(registers::mode::OFFSET, number)]);
+        let mode = |at: &Probe| named(at).read_mode().mode().get();
+        assert_eq!(stored(operation, &mode), number);
     }
 }
 
@@ -149,13 +157,6 @@ fn a_key_and_a_block_are_stored_from_their_first_word() {
         0x1d1e_1f20,
     ];
     const BLOCK: [u32; 4] = [0xa1a2_a3a4, 0xb1b2_b3b4, 0xc1c2_c3c4, 0xd1d2_d3d4];
-    fn placed(from: usize, words: &[u32]) -> Vec<(usize, u32)> {
-        words
-            .iter()
-            .enumerate()
-            .map(|(index, word)| (from + 4 * index, *word))
-            .collect()
-    }
     same(
         |accelerator| accelerator.write_key(&KEY),
         |words| {
@@ -165,10 +166,6 @@ fn a_key_and_a_block_are_stored_from_their_first_word() {
                 });
             }
         },
-    );
-    assert_eq!(
-        stores(|accelerator| accelerator.write_key(&KEY)),
-        placed(registers::key::OFFSET, &KEY)
     );
     same(
         |accelerator| accelerator.write_block(&BLOCK),
@@ -180,10 +177,6 @@ fn a_key_and_a_block_are_stored_from_their_first_word() {
             }
         },
     );
-    assert_eq!(
-        stores(|accelerator| accelerator.write_block(&BLOCK)),
-        placed(registers::text_in::OFFSET, &BLOCK)
-    );
 }
 
 /// `aes_ll_start_transform`: a store of 1, whatever the word reads.
@@ -194,10 +187,6 @@ fn a_start_is_one_store_of_its_trigger() {
         |words| {
             words.trigger_trigger_trigger();
         },
-    );
-    assert_eq!(
-        stores(|unit| unit.start()),
-        [(registers::trigger::OFFSET, 1)]
     );
 }
 

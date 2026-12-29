@@ -1,11 +1,10 @@
 //! The accelerator's atoms over the journal of their accesses and over host
 //! memory: each one's stores, in their order, and what it reads.
 
-use std::{cell::RefCell, vec, vec::Vec};
+use std::{vec, vec::Vec};
 
 use oer_portable_machine_mmio::{Block, Host, ResetLine, hook::Hooked};
-use oer_portable_machine_model::{Direction, JournalLog, OneBlock};
-use oer_portable_values_address_space::Offset;
+use oer_portable_machine_model::{JournalLog, OneBlock, compare_runs};
 use oer_portable_values_bounded::Index;
 
 use super::{
@@ -13,10 +12,9 @@ use super::{
     VerificationResult, WorkMode,
     registers::{
         Engine, SIZE, Status,
-        conf::{self, KeyLength},
-        free::{self, Free},
-        int_clr,
-        int_ena::{self, CalcDoneIntEna},
+        conf::{self, ClkEn, KeyLength, MemClockGateForceOn, Reset, Start},
+        free::Free,
+        int_ena::CalcDoneIntEna,
         resets,
     },
     split,
@@ -31,40 +29,28 @@ fn engine(words: &mut [u32]) -> Engine<Host<'_>> {
     Engine::host(words).expect("the words")
 }
 
-type Log = JournalLog<OneBlock>;
+type Log = JournalLog<OneBlock, Outer>;
+type Placed<'l> = Hooked<'l, Log, Unit>;
 
-/// Where the handler's line and the block's reset show themselves among the
-/// block's stores: past its last word, as neither lies in it.
-const OUTSIDE: usize = SIZE;
-const OPENED: u32 = 1;
-const CLOSED: u32 = 2;
-const HELD: u32 = 3;
-const LET_GO: u32 = 4;
+/// What the handler's line and the block's reset did: they lie outside the block, so each leaves a mark among its
+/// accesses.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Outer {
+    Opened,
+    Closed,
+    Held,
+    LetGo,
+}
 
-/// What a test's line and reset did, after how many stores of the block.
-type Marks = RefCell<Vec<(usize, u32)>>;
-
-/// The line of a test's handler and the block's reset. They lie outside the
-/// block, so each leaves its mark among the stores made so far.
+/// The line of a test's handler and the block's reset.
 #[derive(Clone, Copy)]
-struct Outside<'a> {
-    log: &'a Log,
-    marks: &'a Marks,
-}
-
-impl Outside<'_> {
-    fn mark(&self, what: u32) {
-        self.marks
-            .borrow_mut()
-            .push((written(self.log).len(), what));
-    }
-}
+struct Outside<'a>(&'a Log);
 
 struct Opened<'a>(Outside<'a>);
 
 impl Drop for Opened<'_> {
     fn drop(&mut self) {
-        self.0.mark(CLOSED);
+        self.0.0.mark(Outer::Closed);
     }
 }
 
@@ -75,35 +61,18 @@ impl<'a> Right for Outside<'a> {
         Self: 'l;
 
     fn open(&mut self) -> Opened<'a> {
-        self.mark(OPENED);
+        self.0.mark(Outer::Opened);
         Opened(*self)
     }
 }
 
 impl ResetLine<resets::Block> for Outside<'_> {
     fn assert(&self) {
-        self.mark(HELD);
+        self.0.mark(Outer::Held);
     }
     fn release(&self) {
-        self.mark(LET_GO);
+        self.0.mark(Outer::LetGo);
     }
-}
-
-fn written(log: &Log) -> Vec<(Offset, u32)> {
-    log.accesses()
-        .into_iter()
-        .filter(|access| access.direction == Direction::Write)
-        .map(|access| (access.offset, access.value))
-        .collect()
-}
-
-/// `body` with the block's two parts over one memory filled with `fill`; the
-/// stores it makes, in their order. The split makes none.
-fn stores(
-    fill: u32,
-    body: impl for<'a> FnOnce(Ecc<Hooked<'a, Log, Unit>>, Done<Hooked<'a, Log, Unit>>),
-) -> Vec<(Offset, u32)> {
-    steps(fill, |ecc, done, _outside| body(ecc, done))
 }
 
 /// The tests' instance of the block.
@@ -113,35 +82,45 @@ impl oer_portable_machine_mmio::Instance for Unit {
     const BYTES: usize = SIZE;
 }
 
-/// The same with a line and a reset, each step of which stands at
-/// [`OUTSIDE`] between the stores.
-fn steps(
-    fill: u32,
-    body: impl for<'a> FnOnce(Ecc<Hooked<'a, Log, Unit>>, Done<Hooked<'a, Log, Unit>>, Outside<'a>),
-) -> Vec<(Offset, u32)> {
-    let log = JournalLog::new(OneBlock(&oer_ip_espressif_testing_words::ECC));
-    log.fill(fill);
-    let status = Status::new(Block::hooked_at(&log, Unit));
-    let engine = Engine::new(Block::hooked_at(&log, Unit));
-    let (ecc, done) = split(engine, status);
-    let marks = Marks::default();
-    body(
-        ecc,
-        done,
-        Outside {
-            log: &log,
-            marks: &marks,
-        },
-    );
-    let mut stores = written(&log);
-    for (after, what) in marks.take().into_iter().rev() {
-        stores.insert(after, (at(OUTSIDE), what));
-    }
-    stores
+fn parts(log: &Log) -> (Engine<Placed<'_>>, Status<Placed<'_>>) {
+    (
+        Engine::new(Block::hooked_at(log, Unit)),
+        Status::new(Block::hooked_at(log, Unit)),
+    )
 }
 
-fn at(offset: usize) -> Offset {
-    Offset::of_usize(offset).expect("an offset of the block")
+/// `body` with the block's two parts over one memory filled with `fill`.
+fn over(fill: u32, body: impl for<'a> FnOnce(Ecc<Placed<'a>>, Done<Placed<'a>>)) {
+    let log = Log::marked(OneBlock(&oer_ip_espressif_testing_words::ECC));
+    log.fill(fill);
+    let (engine, status) = parts(&log);
+    let (ecc, done) = split(engine, status);
+    body(ecc, done);
+}
+
+/// `operation` makes the accesses of `expected`, the line's and the reset's steps among them, over zeros and
+/// over ones. The split makes none.
+fn same(
+    operation: impl for<'a> Fn(Ecc<Placed<'a>>, Done<Placed<'a>>, Outside<'a>),
+    expected: impl for<'a> Fn(&mut Engine<Placed<'a>>, &Status<Placed<'a>>, &'a Log),
+) {
+    for fill in [0, u32::MAX] {
+        let parted = compare_runs(
+            || OneBlock(&oer_ip_espressif_testing_words::ECC),
+            |log| {
+                log.fill(fill);
+                let (engine, status) = parts(log);
+                let (ecc, done) = split(engine, status);
+                operation(ecc, done, Outside(log));
+            },
+            |log| {
+                log.fill(fill);
+                let (mut engine, status) = parts(log);
+                expected(&mut engine, &status, log);
+            },
+        );
+        assert_eq!(parted, None, "over {fill:#x}");
+    }
 }
 
 /// A number whose words tell it and themselves apart.
@@ -160,113 +139,114 @@ const PRODUCT: Calculation = Calculation {
     security: SecurityMode::ConstantTime,
 };
 
-/// The stores of a start: the configuration without it, then with it.
-fn started(calculation: Calculation) -> [(Offset, u32); 2] {
-    // The word of `calculation`, by the block's own store of it.
-    let mut words = words(0);
-    engine(&mut words).store_conf(calculation.word(super::Start::Idle));
-    let word = words[conf::OFFSET / 4];
-    let stored = engine(&mut words).read_conf();
-    assert_eq!(stored.key_length(), KeyLength::P256);
-    assert_eq!(stored.work_mode_variant(), Some(calculation.work));
-    assert_eq!(stored.mod_base(), calculation.base);
-    assert_eq!(stored.security_mode(), calculation.security);
-    [
-        (at(conf::OFFSET), word),
-        (at(conf::OFFSET), word | conf::START_MASK),
-    ]
+/// A start behind the status' clear: the configuration without it, then with it, each whole and of no word that
+/// stood there, so nothing keeps the clock's forced gates, the block's own reset or another curve.
+fn started(engine: &mut Engine<Placed<'_>>, status: &Status<Placed<'_>>, calculation: Calculation) {
+    status.trigger_int_clr_calc_done_int_clr();
+    configured(engine, calculation);
 }
 
-const CLEARED: u32 = int_clr::CALC_DONE_INT_CLR_MASK;
+fn configured(engine: &mut Engine<Placed<'_>>, calculation: Calculation) {
+    for start in [Start::Idle, Start::Start] {
+        engine.store_conf(conf::Whole {
+            start,
+            reset: Reset::None,
+            key_length: KeyLength::P256,
+            mod_base: calculation.base,
+            work_mode: calculation.work,
+            security_mode: calculation.security,
+            clk_en: ClkEn::Gated,
+            mem_clock_gate_force_on: MemClockGateForceOn::Gated,
+        });
+    }
+}
 
-/// The stores of an erasure.
-fn erased() -> Vec<(Offset, u32)> {
-    stores(0, |mut ecc, _done| ecc.erase())
+fn enable(engine: &mut Engine<Placed<'_>>, enable: CalcDoneIntEna) {
+    engine.modify_int_ena(|word| {
+        word.set_calc_done_int_ena(enable);
+    });
+}
+
+/// A calculation whose end is raised, from its start to its guard's end.
+fn raised(
+    engine: &mut Engine<Placed<'_>>,
+    status: &Status<Placed<'_>>,
+    log: &Log,
+    calculation: Calculation,
+) {
+    status.trigger_int_clr_calc_done_int_clr();
+    enable(engine, CalcDoneIntEna::Enabled);
+    configured(engine, calculation);
+    log.mark(Outer::Opened);
+    log.mark(Outer::Closed);
+    enable(engine, CalcDoneIntEna::Disabled);
+    status.trigger_int_clr_calc_done_int_clr();
+    log.mark(Outer::Held);
+    log.mark(Outer::LetGo);
+    // Every word of every memory: `an_erasure_leaves_no_word_of_any_memory`.
+    let (engine, status) = parts(log);
+    split(engine, status).0.erase();
 }
 
 #[test]
 fn a_raising_calculation_opens_its_line_last_and_ends_in_the_reverse_order() {
-    let steps = steps(0, |ecc, _done, outside| {
-        let mut ecc = ecc.served(outside);
-        let raising = ecc.raise(PRODUCT, &outside);
-        drop(raising);
-    });
-    let [configured, begun] = started(PRODUCT);
-    let mut expected = vec![
-        (at(int_clr::OFFSET), CLEARED),
-        (at(int_ena::OFFSET), int_ena::CALC_DONE_INT_ENA_MASK),
-        configured,
-        begun,
-        (at(OUTSIDE), OPENED),
-        (at(OUTSIDE), CLOSED),
-        (at(int_ena::OFFSET), 0),
-        (at(int_clr::OFFSET), CLEARED),
-        (at(OUTSIDE), HELD),
-        (at(OUTSIDE), LET_GO),
-    ];
-    expected.extend(erased());
-    assert_eq!(steps, expected);
+    same(
+        |ecc, _done, outside| {
+            let mut ecc = ecc.served(outside);
+            let raising = ecc.raise(PRODUCT, &outside);
+            drop(raising);
+        },
+        |engine, status, log| raised(engine, status, log, PRODUCT),
+    );
 }
 
+/// No poll opens the line, and the right that came back opens it again.
 #[test]
 fn a_block_gives_back_the_right_it_took_and_polls_with_it_or_without() {
-    let steps = steps(0, |ecc, _done, outside| {
-        let mut served = ecc.served(outside);
-        assert!(!served.poll(CHECK).is_ended());
-        let (mut ecc, right): (Ecc<_, Polled>, _) = served.unserved();
-        assert!(!ecc.poll(CHECK).is_ended());
-        drop(ecc.served(right).raise(CHECK, &outside));
-    });
-    let [configured, begun] = started(CHECK);
-    let polled = [(at(int_clr::OFFSET), CLEARED), configured, begun];
-    // No poll opens the line, and the right that came back opens it again.
-    assert_eq!(steps[..3], polled);
-    assert_eq!(steps[3..6], polled);
-    assert_eq!(steps[10], (at(OUTSIDE), OPENED));
+    same(
+        |ecc, _done, outside| {
+            let mut served = ecc.served(outside);
+            served.poll(CHECK).is_ended();
+            let (mut ecc, right): (Ecc<_, Polled>, _) = served.unserved();
+            ecc.poll(CHECK).is_ended();
+            drop(ecc.served(right).raise(CHECK, &outside));
+        },
+        |engine, status, log| {
+            for _ in 0..2 {
+                started(engine, status, CHECK);
+                status.read_int_raw();
+            }
+            raised(engine, status, log, CHECK);
+        },
+    );
 }
 
 #[test]
 fn a_polled_calculation_clears_the_status_and_enables_nothing() {
-    let stores = stores(0, |mut ecc, _done| {
-        let polled = ecc.poll(CHECK);
-        assert!(!polled.is_ended());
-    });
-    let [configured, begun] = started(CHECK);
-    assert_eq!(stores, [(at(int_clr::OFFSET), CLEARED), configured, begun]);
-}
-
-#[test]
-fn a_start_takes_nothing_from_the_word_before_it() {
-    // Every bit stands: a start by a read-modify-write would keep the clock's
-    // forced gates, the block's own reset and another curve.
-    let stores = stores(u32::MAX, |mut ecc, _done| {
-        let _polled = ecc.poll(CHECK);
-    });
-    let mut words = words(0);
-    for (offset, value) in stores {
-        if offset == at(conf::OFFSET) {
-            words[conf::OFFSET / 4] = value;
-            assert_eq!(value & conf::RESET_MASK, 0);
-            let conf = engine(&mut words).read_conf();
-            assert_eq!(conf.work_mode_variant(), Some(CHECK.work));
-            assert_eq!(conf.key_length(), KeyLength::P256);
-            assert_eq!(conf.security_mode(), SecurityMode::Plain);
-        }
-    }
+    same(
+        |mut ecc, _done, _| {
+            ecc.poll(CHECK).is_ended();
+        },
+        |engine, status, _| {
+            started(engine, status, CHECK);
+            status.read_int_raw();
+        },
+    );
+    over(0, |mut ecc, _done| assert!(!ecc.poll(CHECK).is_ended()));
 }
 
 #[test]
 fn the_handler_clears_the_status_and_nothing_else() {
-    assert_eq!(
-        stores(u32::MAX, |_ecc, mut done| done.acknowledge()),
-        [(at(int_clr::OFFSET), CLEARED)]
+    same(
+        |_ecc, mut done, _| done.acknowledge(),
+        |_, status, _| status.trigger_int_clr_calc_done_int_clr(),
     );
 }
 
 #[test]
 fn an_end_is_the_raw_status() {
     let mut ended = false;
-    stores(u32::MAX, |mut ecc, _done| {
+    over(u32::MAX, |mut ecc, _done| {
         ended = ecc.poll(CHECK).is_ended();
     });
     assert!(ended);
@@ -274,7 +254,7 @@ fn an_end_is_the_raw_status() {
 
 #[test]
 fn each_memory_keeps_its_own_number() {
-    stores(0, |mut ecc, _done| {
+    over(0, |mut ecc, _done| {
         for (of, memory) in (1..).zip(Memory::ALL) {
             ecc.load(memory, &number(of));
         }
@@ -309,9 +289,13 @@ fn an_erasure_leaves_no_word_of_any_memory() {
 
 #[test]
 fn the_hold_is_its_bit_alone() {
-    assert_eq!(
-        stores(u32::MAX, |mut ecc, _done| ecc.hold()),
-        [(at(free::OFFSET), !free::FREE_MASK)]
+    same(
+        |mut ecc, _done, _| ecc.hold(),
+        |engine, _, _| {
+            engine.modify_free(|word| {
+                word.set_free(Free::Held);
+            });
+        },
     );
     assert_eq!(Free::Held.bits().get(), 0);
     assert_eq!(CalcDoneIntEna::Disabled.bits().get(), 0);
@@ -323,7 +307,7 @@ fn the_verdict_is_what_the_hardware_shows() {
         (u32::MAX, VerificationResult::OnCurve),
         (0, VerificationResult::OffCurve),
     ] {
-        stores(fill, |ecc, _done| {
+        over(fill, |ecc, _done| {
             assert_eq!(ecc.verdict(), verdict);
         });
     }
