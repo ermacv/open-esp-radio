@@ -15,7 +15,7 @@ use oer_analysis_journal_run::run::Answered;
 use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
 use oer_portable_machine_model::JournalLog;
 use oer_portable_time_values::{Duration, Instant};
-use oer_portable_values_address_space::{Address, Image as Space, Offset};
+use oer_portable_values_address_space::{Address, Image as Space};
 use oer_protocols_ieee80211_wire::power::Snr;
 use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::{
     Aggregates, Judged, Last, RateControlState, RateScheduleState, Standing, SuccessShare,
@@ -28,6 +28,7 @@ use oer_soc_espressif_family_radio_ieee80211_policy::rate_schedule::{
 };
 
 use super::{Devices, Made, Pair, Start, Step, Structures};
+use crate::within;
 
 /// The vendor's clock, which is what every word reads: its microseconds as the next
 /// frame's schedule is picked.
@@ -331,7 +332,7 @@ fn steps(record: u8, trial: bool, fields: [u32; FIELDS.len()]) -> Vec<Step> {
 fn left(memory: &Memory) -> Vec<Step> {
     let word = |at: Address<Space>, length: u32| {
         let mut word = [0; 4];
-        let octets = memory.read(at, Offset::new(length)).unwrap_or_default();
+        let octets = within::read(memory, at, length).unwrap_or_default();
         for (to, from) in word.iter_mut().zip(octets) {
             *to = from;
         }

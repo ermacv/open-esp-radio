@@ -19,7 +19,7 @@ use oer_ip_espressif_tsens_driver::TemperatureSensor;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, EntryIndex, JournalLog, Region, RunInstant};
-use oer_portable_values_address_space::{Address as ImageAddress, Image as Space, Offset};
+use oer_portable_values_address_space::{Address as ImageAddress, Image as Space};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PhyConfig, PhyState, fault::PhyFault, register_state,
 };
@@ -40,6 +40,7 @@ use oer_soc_espressif_esp32s31_testing_models::radio::stand;
 use oer_soc_espressif_esp32s31_testing_radio::with_hardware_and_sensor;
 
 use crate::ours::{Counting, to_end};
+use crate::within::Within;
 
 /// The library's function.
 pub const FUNCTION: &str = "register_chipv7_phy";
@@ -76,7 +77,7 @@ pub const CAL_DATA: ImageAddress<Space> = ImageAddress::new(0xfffc_8000);
 /// `esp_phy_calibration_data_t`: `version[4]`, `mac[6]`, `opaque[1894]`.
 pub const CAL_DATA_BYTES: usize = 4 + 6 + 1894;
 /// The bytes after each of the two addresses a stop is named by.
-const ARGUMENT_BYTES: Offset = Offset::new(0x8000);
+const ARGUMENT_BYTES: u32 = 0x8000;
 /// `cal_mode`: a full calibration.
 ///
 /// SOURCE: ESP-IDF `components/esp_phy/include/esp_phy_init.h`,
@@ -246,9 +247,9 @@ pub fn give(image: &mut Image, init_data: [u8; crate::init_data::LENGTH]) -> Res
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Owner {
     /// `init_data`'s byte at this offset.
-    InitData(Offset),
+    InitData(Within),
     /// `cal_data`'s byte at this offset.
-    CalData(Offset),
+    CalData(Within),
     /// A name of [`OUTSIDE`].
     Outside(&'static str),
     /// Nothing the run was given.
@@ -257,11 +258,7 @@ pub enum Owner {
 
 /// What `address` is.
 pub fn owner(address: ImageAddress<Space>) -> Owner {
-    let within = |base: ImageAddress<Space>| {
-        address
-            .checked_sub(base)
-            .filter(|&offset| offset < ARGUMENT_BYTES)
-    };
+    let within = |base: ImageAddress<Space>| Within::of(address, base, ARGUMENT_BYTES);
     if let Some(offset) = within(INIT_DATA) {
         return Owner::InitData(offset);
     }
@@ -614,17 +611,17 @@ mod tests {
         let at = |base: ImageAddress<Space>, from: i64| {
             ImageAddress::new(u32::try_from(i64::from(base.get()) + from).unwrap())
         };
-        let bytes = i64::from(ARGUMENT_BYTES.get());
-        assert_eq!(owner(INIT_DATA), Owner::InitData(Offset::new(0)));
+        let bytes = i64::from(ARGUMENT_BYTES);
+        assert_eq!(owner(INIT_DATA), Owner::InitData(Within::START));
         assert_eq!(
             owner(at(INIT_DATA, 0x7f)),
-            Owner::InitData(Offset::new(0x7f))
+            Owner::InitData(Within::octets(0x7f))
         );
         assert_eq!(
             owner(at(CAL_DATA, -1)),
-            Owner::InitData(Offset::new(ARGUMENT_BYTES.get() - 1))
+            Owner::InitData(Within::octets(ARGUMENT_BYTES - 1))
         );
-        assert_eq!(owner(at(CAL_DATA, 4)), Owner::CalData(Offset::new(4)));
+        assert_eq!(owner(at(CAL_DATA, 4)), Owner::CalData(Within::octets(4)));
         assert_eq!(owner(at(CAL_DATA, bytes)), Owner::Nothing);
         assert_eq!(owner(at(INIT_DATA, -1)), Owner::Nothing);
         for (name, address) in OUTSIDE {

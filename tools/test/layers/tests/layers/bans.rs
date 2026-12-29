@@ -432,6 +432,26 @@ fn place_by_number_at(tokens: &[TokenTree], at: usize) -> Option<String> {
     matches!(first, Some(TokenTree::Literal(_))).then(|| arguments.to_string())
 }
 
+/// The tool that compares our code with the vendor's.
+const PAIRS_PACKAGE: &str = "tools/vendor/run";
+
+/// Whether `file` of [`PAIRS_PACKAGE`] is the pairs' module or lies in it. The rest of the tool holds no expectation of
+/// a register, and its tests run over invented blocks.
+fn of_the_pairs(file: &std::path::Path) -> bool {
+    let source = root().join(PAIRS_PACKAGE).join("src");
+    file.starts_with(source.join("pairs")) || file == source.join("pairs.rs")
+}
+
+#[test]
+fn the_pairs_files_are_found() {
+    let source = root().join(PAIRS_PACKAGE).join("src");
+    for file in ["pairs.rs", "pairs/mac_start.rs", "pairs/left_out/tests.rs"] {
+        assert!(source.join(file).is_file(), "{file} has moved");
+        assert!(of_the_pairs(&source.join(file)), "{file}");
+    }
+    assert!(!of_the_pairs(&source.join("report/tests.rs")));
+}
+
 #[test]
 fn a_place_in_a_block_is_its_registers_generated_name() {
     // The stacks' offsets are lengths of memory, and no register's.
@@ -439,7 +459,14 @@ fn a_place_in_a_block_is_its_registers_generated_name() {
         (path.starts_with("ip/") || path.starts_with("soc/"))
             && path != "soc/espressif/family/platform/runtime"
     };
-    let numbers = hits_with_the_tests(&blocks, &place_by_number_at);
+    let mut numbers = hits_with_the_tests(&blocks, &place_by_number_at);
+    // The pairs with the vendor's code: a place in his memory is a `Within`, so an `Offset` there is one in a block.
+    let pairs = hits_with_the_tests(&|path| path == PAIRS_PACKAGE, &place_by_number_at);
+    numbers.extend(
+        pairs
+            .into_iter()
+            .filter(|(file, _)| of_the_pairs(std::path::Path::new(file))),
+    );
     assert!(
         numbers.is_empty(),
         "`offset!(register::OFFSET)`, or a typed read (`Place::of`): {numbers:?}"

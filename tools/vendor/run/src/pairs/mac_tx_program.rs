@@ -61,6 +61,7 @@ use oer_soc_espressif_esp32s31_hal::layouts::WifiTxDmaDescriptor;
 use super::left_out::{Gone, left_out};
 use super::mac_start::{OPERATING_SYSTEM, operating_system};
 use super::{Datum, Devices, Made, Pair, Start, Step, Structures, Unwritten, structure};
+use crate::within::Within;
 
 /// What answers a non-HT frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -138,7 +139,7 @@ const fn powers(rate: u32, first: [u8; 2], second: [u8; 2]) -> Datum {
     let ([a, b], [c, d]) = (first, second);
     Datum {
         object: POWERS,
-        offset: Offset::new(rate.wrapping_mul(2)),
+        offset: Within::START.of_element(rate, 2),
         value: u32::from_le_bytes([a, b, c, d]),
     }
 }
@@ -154,7 +155,7 @@ pub(super) const DATA: &[Datum] = &[
     // alone writes it.
     Datum {
         object: "esp_wifi_cert_tx_bcc",
-        offset: Offset::new(0),
+        offset: Within::START,
         value: 0,
     },
 ];

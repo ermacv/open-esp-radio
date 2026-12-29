@@ -31,7 +31,7 @@ use oer_portable_memory_dma::{
     placed::Placed,
 };
 use oer_portable_memory_placement::{OfOneTest as _, Own, own_series, zeroed::ZeroedStatic};
-use oer_portable_values_address_space::{Address, Image as Space, Offset};
+use oer_portable_values_address_space::{Address, Image as Space};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::owner::Station;
 use oer_protocols_ieee80211_contracts_lower_mac::{AggregatePpdu, PhyRate, Seal};
@@ -51,6 +51,7 @@ use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Device as _, Laid, 
 
 use super::rates::{Minted, minting};
 use super::{Devices, Made, Pair, Start, Step, Structures, structure};
+use crate::within;
 
 /// One case: the rate the aggregate is sent at, the recipient's minimum
 /// start spacing, and the octets of the frame's PSDU, its FCS among them.
@@ -256,7 +257,7 @@ fn counts(entry: &[u8]) -> Vec<Step> {
 }
 
 fn left(memory: &Memory) -> Vec<Step> {
-    counts(&memory.read(BUFFER, Offset::new(8)).unwrap_or_default())
+    counts(&within::read(memory, BUFFER, 8).unwrap_or_default())
 }
 
 /// The models: neither side asks a device anything.

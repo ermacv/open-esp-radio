@@ -2,8 +2,9 @@
 //! place, or makes it twice.
 
 use oer_analysis_journal_run::planes::Time;
+use oer_ip_espressif_fe_block::registers::{control, pbus_command};
 use oer_ip_espressif_wifi_mac_model::words;
-use oer_portable_machine_model::{RawAccess, RunDuration, Width};
+use oer_portable_machine_model::{RawAccess, RunDuration, Width, offset};
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Host;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::Command;
 use oer_soc_espressif_esp32s31_testing_models::regions::{self, fe};
@@ -78,7 +79,7 @@ fn other(step: Step) -> Step {
         Step::Access(access) => Step::Access(RawAccess {
             offset: access
                 .offset
-                .checked_add(Offset::new(4))
+                .checked_add(offset!(size_of::<u32>()))
                 .expect("an offset in a block"),
             ..access
         }),
@@ -129,8 +130,12 @@ fn of<C: Copy>(pair: &Pair<C>) -> impl Fn(&[Step]) -> Vec<Step> {
 
 #[test]
 fn a_step_goes_by_its_whole_name_and_the_rest_stays() {
-    let place = (fe::REGION, Offset::new(0x40));
-    let beside = access((fe::REGION, Offset::new(0x44)), Direction::Write, 5);
+    let place = (fe::REGION, offset!(control::OFFSET));
+    let beside = access(
+        (fe::REGION, offset!(pbus_command::OFFSET)),
+        Direction::Write,
+        5,
+    );
     let gone = [Gone::Change {
         place,
         clears: 0xf0,
@@ -154,7 +159,7 @@ fn a_step_goes_by_its_whole_name_and_the_rest_stays() {
 /// A read before a write of its word is no read by itself, and one by itself is not before a write.
 #[test]
 fn a_read_is_told_from_the_one_that_begins_a_change() {
-    let place = (fe::REGION, Offset::new(0x40));
+    let place = (fe::REGION, offset!(control::OFFSET));
     let read = access(place, Direction::Read, 7);
     let write = access(place, Direction::Write, 7);
     let steps = [read, write, read];
