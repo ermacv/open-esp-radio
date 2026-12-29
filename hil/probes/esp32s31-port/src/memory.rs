@@ -64,7 +64,7 @@ use crate::role::{Engine, LENT, Layout, MSDU, PEERS};
 /// The ring's descriptors, the staging places and a reserve of three: the product's geometry, one
 /// MPDU a buffer.
 pub(crate) const RING: usize = 32;
-pub(crate) const STAGING: usize = 21;
+pub(crate) const STAGING: usize = 24;
 /// The receive side's buffers.
 const RECEIVED: usize = 56;
 /// The transmit side's.
