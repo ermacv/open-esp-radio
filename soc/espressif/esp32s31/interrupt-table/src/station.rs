@@ -335,11 +335,12 @@ pub fn start(
 
     let EccParts {
         engine,
+        operands,
         status,
         memories,
         ..
     } = ecc;
-    let (block, done) = split(engine, status);
+    let (block, done) = split(engine, operands, status);
     let right = EccRight::new(router.bind(rows.ecc, done), hart.on_hart());
     radio_line.start(
         resting,

@@ -2415,6 +2415,10 @@ name = "EccEngine"
 instance = "ECC"
 division = "Engine"
 [[partitions.parts]]
+name = "EccOperands"
+instance = "ECC"
+division = "Operands"
+[[partitions.parts]]
 name = "EccStatus"
 instance = "ECC"
 division = "Status"

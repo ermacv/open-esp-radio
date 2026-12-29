@@ -11,7 +11,7 @@ use super::{
     Calculation, Done, Ecc, Memory, ModBase, Number, Polled, Right, SecurityMode,
     VerificationResult, WorkMode,
     registers::{
-        Engine, SIZE, Status,
+        Engine, Operands, SIZE, Status,
         conf::{self, ClkEn, KeyLength, MemClockGateForceOn, Reset, Start},
         free::Free,
         int_ena::CalcDoneIntEna,
@@ -82,6 +82,13 @@ impl oer_portable_machine_mmio::Instance for Unit {
     const BYTES: usize = SIZE;
 }
 
+/// The accelerator over the places of `log`.
+fn placed(log: &Log) -> (Ecc<Placed<'_>>, Done<Placed<'_>>) {
+    let (engine, status) = parts(log);
+    let operands = Operands::new(Block::hooked_at(log, Unit));
+    split(Shut::new(engine), Shut::new(operands), status)
+}
+
 fn parts(log: &Log) -> (Engine<Placed<'_>>, Status<Placed<'_>>) {
     (
         Engine::new(Block::hooked_at(log, Unit)),
@@ -93,8 +100,7 @@ fn parts(log: &Log) -> (Engine<Placed<'_>>, Status<Placed<'_>>) {
 fn over(fill: u32, body: impl for<'a> FnOnce(Ecc<Placed<'a>>, Done<Placed<'a>>)) {
     let log = Log::marked(OneBlock(&oer_ip_espressif_testing_words::ECC));
     log.fill(fill);
-    let (engine, status) = parts(&log);
-    let (ecc, done) = split(Shut::new(engine), status);
+    let (ecc, done) = placed(&log);
     body(ecc, done);
 }
 
@@ -109,8 +115,7 @@ fn same(
             || OneBlock(&oer_ip_espressif_testing_words::ECC),
             |log| {
                 log.fill(fill);
-                let (engine, status) = parts(log);
-                let (ecc, done) = split(Shut::new(engine), status);
+                let (ecc, done) = placed(log);
                 operation(ecc, done, Outside(log));
             },
             |log| {
@@ -184,8 +189,7 @@ fn raised(
     log.mark(Outer::Held);
     log.mark(Outer::LetGo);
     // Every word of every memory: `an_erasure_leaves_no_word_of_any_memory`.
-    let (engine, status) = parts(log);
-    split(Shut::new(engine), status).0.clocked(&()).erase();
+    placed(log).0.clocked(&()).erase();
 }
 
 #[test]
@@ -271,22 +275,26 @@ fn each_memory_keeps_its_own_number() {
 
 #[test]
 fn an_erasure_leaves_no_word_of_any_memory() {
-    let mut words = words(u32::MAX);
-    let mut status = self::words(0);
+    let (mut controls, mut memories, mut status) = (words(0), words(u32::MAX), words(0));
     let status = Status::host(&mut status).expect("the words");
-    split(Shut::new(engine(&mut words)), status)
-        .0
-        .clocked(&())
-        .erase();
-    let engine = engine(&mut words);
+    let operands = Operands::host(&mut memories).expect("the words");
+    split(
+        Shut::new(engine(&mut controls)),
+        Shut::new(operands),
+        status,
+    )
+    .0
+    .clocked(&())
+    .erase();
+    let operands = Operands::host(&mut memories).expect("the words");
     for index in Index::every() {
         for word in [
-            engine.read_k(index).data(),
-            engine.read_px(index).data(),
-            engine.read_py(index).data(),
-            engine.read_qx(index).data(),
-            engine.read_qy(index).data(),
-            engine.read_qz(index).data(),
+            operands.read_k(index).data(),
+            operands.read_px(index).data(),
+            operands.read_py(index).data(),
+            operands.read_qx(index).data(),
+            operands.read_qy(index).data(),
+            operands.read_qz(index).data(),
         ] {
             assert_eq!(word, 0);
         }

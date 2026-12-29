@@ -6,15 +6,15 @@
 use core::marker::PhantomData;
 use oer_ip_espressif_ecc_block::registers::{clocks, resets};
 pub use oer_ip_espressif_ecc_block::{
-    Calculation, Clocked, Done, Ecc, Memory, ModBase, Number, Polled, Polling, Raising, Right,
-    SecurityMode, VerificationResult, WorkMode,
-    registers::{Engine, Status},
+    Calculation, Clocked, Done, Ecc, Memory, ModBase, Number, OperandsStandOn, Polled, Polling,
+    Raising, Right, SecurityMode, VerificationResult, WorkMode,
+    registers::{Engine, Operands, Status},
     split,
 };
 pub use oer_ip_espressif_ecc_block::{Supplied, Supply};
 use oer_portable_machine_mmio::{At, Placement, ResetBy, Shut, StandsOn};
 use oer_portable_values_counter::Hertz;
-pub use oer_soc_espressif_esp32s31_ip_hp_sys_block::EccMemories;
+pub use oer_soc_espressif_esp32s31_ip_hp_sys_block::{EccMemLpEn, EccMemories};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{CryptoSource, EccClock, EccLine};
 use oer_soc_espressif_esp32s31_pac::{efuse, hp_sys_clkrst, instances, ownership::EccPeripherals};
 
@@ -52,7 +52,10 @@ impl<'h, E, C: Placement, M: Placement> EccSupply<'h, E, C, M> {
 
 impl<'h, E, C: Placement, M: Placement> Supply for EccSupply<'h, E, C, M>
 where
-    E: Placement + ResetBy<resets::Block, EccLine<'h, C>> + StandsOn<clocks::Block, EccClocked>,
+    E: Placement
+        + ResetBy<resets::Block, EccLine<'h, C>>
+        + StandsOn<clocks::Block, EccClocked>
+        + StandsOn<OperandsStandOn, EccClocked>,
 {
     type Place = E;
     type Reset = EccLine<'h, C>;
@@ -71,8 +74,8 @@ where
     }
 }
 
-/// The proof that ECC's gate is open, and that its memories have their power. The first alone is what the chip's facts
-/// name; that the second stands before it is held by [`EccSupply`], the one maker.
+/// The proof that ECC's gate is open and that its memories have their power: [`EccSupply`], its one maker, switches both
+/// on before, and [`EccOn`], which lends it, switches them off.
 ///
 /// ```compile_fail,E0603
 /// let _forged = oer_soc_espressif_esp32s31_hal::peripherals::ecc::EccClocked(());
@@ -81,6 +84,9 @@ pub struct EccClocked(());
 
 /// [`EccOn`] opens the gate of this instance.
 impl StandsOn<clocks::Block, EccClocked> for EccPlacement {}
+
+/// And its memories' power behind it.
+impl StandsOn<OperandsStandOn, EccClocked> for EccPlacement {}
 
 /// The accelerator with its memories' power on and its gate open. Its end closes the gate, then
 /// takes the power off.
@@ -126,9 +132,12 @@ impl<C: Placement, M: Placement> Drop for EccOn<'_, C, M> {
 pub struct EccParts {
     /// The driver's words, behind the gate of its clock.
     pub engine: Shut<Engine<EccPlacement>, clocks::Block>,
+    /// The memories of the operands, behind the gate and their own power.
+    pub operands: Shut<Operands<EccPlacement>, OperandsStandOn>,
     /// The status of a calculation, source 57's, of which the driver and the
     /// interrupt's handler each hold a value ([`split`]).
     pub status: Status<EccPlacement>,
+    /// That power.
     pub memories: EccMemories,
     pub surroundings: EccSurroundings,
 }
@@ -147,6 +156,7 @@ impl EccParts {
     pub(crate) fn new(parts: EccPeripherals) -> Self {
         Self {
             engine: parts.ecc_engine,
+            operands: parts.ecc_operands,
             status: parts.ecc_status,
             memories: EccMemories::new(parts.ecc_memory_power),
             surroundings: EccSurroundings {

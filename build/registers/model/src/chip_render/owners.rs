@@ -25,8 +25,10 @@ use crate::{
     chip_policy::{ChipPolicy, Claim, Holder, Part, PartId},
 };
 
-/// A clock's gate that keeps the registers of its instance.
+/// A clock's gate or a power that keeps the registers of its instance.
 pub(super) struct Gate {
+    /// The module of its role's type.
+    kind: &'static str,
     role: String,
     sources: Vec<String>,
 }
@@ -45,8 +47,8 @@ pub(super) struct Owner<'p> {
     /// The part is a division of its instance's unit, whose crate has its
     /// type and its accessors: the module of them and the division.
     pub(super) unit: Option<(String, &'p str)>,
-    /// The gate that the part's registers stand behind: the part is given out shut.
-    pub(super) shut: Option<Gate>,
+    /// What the part's registers stand behind, the clock first: the part is given out shut by all of it.
+    pub(super) shut: Vec<Gate>,
     /// The interrupt sources the policy names for the part.
     pub(super) sources: Vec<u16>,
     /// Whether each hart reaches its own copy of the part's words.
@@ -207,7 +209,7 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
                     .unit_of(&part.instance)
                     .zip(part.division.as_deref())
                     .map(|(placed, division)| (placed.module(), division)),
-                shut: None,
+                shut: Vec::new(),
                 sources,
                 hart_local,
             });
@@ -404,44 +406,64 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
     })
 }
 
-/// Say of each part with a word behind its instance's gate by which role of its unit it is shut. A division with an
-/// interrupt's output is its handler's and stays open: the handler runs while the line is open, and the line is open
-/// while the block's owner holds the proof.
+/// Say of each part with a word behind its instance's gate or its memories' power by which roles of its
+/// unit it is shut. A division with an interrupt's output is its handler's and stays open: the handler runs while the
+/// line is open, and the line is open while the block's owner holds the proof.
 fn shut_behind_gates(model: &ChipModel, owners: &mut [Owner<'_>]) {
     for instance in model.instances() {
-        let Some((role, from, sources)) = instance.clocks.iter().find_map(|clock| {
-            let behind = clock.registers.as_ref()?;
-            Some((&clock.role, Offset::new(behind.from), &behind.sources))
-        }) else {
-            continue;
-        };
-        for owner in owners.iter_mut().filter(|owner| {
-            owner.part.instance == instance.name
-                && owner.part.interrupt.is_empty()
-                && owner
-                    .words
-                    .owned
-                    .iter()
-                    .chain(owner.words.triggers.keys())
-                    .any(|offset| *offset >= from)
-        }) {
-            owner.shut = Some(Gate {
-                role: role.clone(),
-                sources: sources.clone(),
-            });
+        let clocks = instance.clocks.iter().map(|row| (CLOCKS, row));
+        let powers = instance.powers.iter().map(|row| (POWERS, row));
+        for (kind, row) in clocks.chain(powers) {
+            let Some(behind) = &row.registers else {
+                continue;
+            };
+            let from = Offset::new(behind.from);
+            for owner in owners.iter_mut().filter(|owner| {
+                owner.part.instance == instance.name
+                    && owner.part.interrupt.is_empty()
+                    && owner
+                        .words
+                        .owned
+                        .iter()
+                        .chain(owner.words.triggers.keys())
+                        .any(|offset| *offset >= from)
+            }) {
+                owner.shut.push(Gate {
+                    kind,
+                    role: row.role.clone(),
+                    sources: behind.sources.clone(),
+                });
+            }
         }
     }
 }
 
-/// The type of the gate's role that a shut part stands behind: its unit's, or beside the type of a chip's own block,
+/// The modules of the roles that a part is shut by.
+const CLOCKS: &str = "clocks";
+const POWERS: &str = "powers";
+
+/// The type of the role of `gate`, which `owner` stands behind: its unit's, or beside the type of a chip's own block,
 /// whose module `module` gives.
-fn gate_role(owner: &Owner<'_>, module: &impl Fn(&str) -> String) -> Option<String> {
-    let role = names::camel(&owner.shut.as_ref()?.role);
+fn gate_role(owner: &Owner<'_>, gate: &Gate, module: &impl Fn(&str) -> String) -> String {
     let module = owner.unit.as_ref().map_or_else(
         || format!("super::{}", module(&owner.type_name)),
         |(module, _)| module.clone(),
     );
-    Some(format!("{module}::clocks::{role}"))
+    format!("{module}::{}::{}", gate.kind, names::camel(&gate.role))
+}
+
+/// What a shut part stands on: the type of its one role, or of all of them together. None of an open part.
+fn stands_on(owner: &Owner<'_>, module: &impl Fn(&str) -> String) -> Option<String> {
+    let roles: Vec<_> = owner
+        .shut
+        .iter()
+        .map(|gate| gate_role(owner, gate, module))
+        .collect();
+    match roles.as_slice() {
+        [] => None,
+        [role] => Some(role.clone()),
+        roles => Some(format!("({})", roles.join(", "))),
+    }
 }
 
 /// The owner items of the parts on instances of `plan`'s type, inside its
@@ -453,23 +475,36 @@ pub(super) fn render_type_owners(
     model: &ChipModel,
     policy: &ChipPolicy,
 ) -> Result<(), Error> {
-    let gates = ownership
-        .owners
-        .iter()
-        .filter(|owner| owner.type_name == plan.name && owner.unit.is_none())
-        .filter_map(|owner| owner.shut.as_ref())
-        .map(|gate| (gate.role.as_str(), gate.sources.join(", ")))
-        .collect::<BTreeMap<_, _>>();
-    if !gates.is_empty() {
-        output.push_str(
+    for (kind, what, doc) in [
+        (
+            CLOCKS,
+            "clock",
             "/// The clocks whose gate keeps the block's registers, a type each: the gate's owner says of which\n\
-             /// value it is the proof that one is open (`oer_portable_machine_mmio::StandsOn`).\n\
-             pub mod clocks {\n",
-        );
+             /// value it is the proof that one is open (`oer_portable_machine_mmio::StandsOn`).\n",
+        ),
+        (
+            POWERS,
+            "power",
+            "/// The powers that keep the block's memories, a type each: the switch's owner says of which\n\
+             /// value it is the proof that one is on (`oer_portable_machine_mmio::StandsOn`).\n",
+        ),
+    ] {
+        let gates = ownership
+            .owners
+            .iter()
+            .filter(|owner| owner.type_name == plan.name && owner.unit.is_none())
+            .flat_map(|owner| &owner.shut)
+            .filter(|gate| gate.kind == kind)
+            .map(|gate| (gate.role.as_str(), gate.sources.join(", ")))
+            .collect::<BTreeMap<_, _>>();
+        if gates.is_empty() {
+            continue;
+        }
+        let _ = writeln!(output, "{doc}pub mod {kind} {{");
         for (role, sources) in gates {
             let _ = writeln!(
                 output,
-                "/// The clock `{role}`.\n///\n/// SOURCE: {sources}.\npub enum {} {{}}",
+                "/// The {what} `{role}`.\n///\n/// SOURCE: {sources}.\npub enum {} {{}}",
                 names::camel(role)
             );
         }
@@ -734,7 +769,7 @@ pub(super) fn render_root(
             } else {
                 format!("{named}::new(oer_portable_machine_mmio::Block::hooked(hook))")
             };
-            let _ = if owner.shut.is_some() {
+            let _ = if !owner.shut.is_empty() {
                 writeln!(
                     hooked,
                     "{field}: oer_portable_machine_mmio::Shut::new({made}),"
@@ -764,11 +799,11 @@ pub(super) fn render_root(
                      pub {field}: [{path}; super::HARTS],",
                     owner.name(),
                 );
-            } else if let Some(role) = gate_role(owner, &module) {
+            } else if let Some(roles) = stands_on(owner, &module) {
                 let _ = writeln!(
                     output,
-                    "/// The `{}` part, whose registers its clock's proof opens.\n\
-                     pub {field}: oer_portable_machine_mmio::Shut<{path}, {role}>,",
+                    "/// The `{}` part, whose registers the proof of what they stand on opens.\n\
+                     pub {field}: oer_portable_machine_mmio::Shut<{path}, {roles}>,",
                     owner.name()
                 );
             } else {
@@ -813,7 +848,14 @@ pub(super) fn render_root(
     let gates = ownership
         .owners
         .iter()
-        .filter_map(|owner| Some((owner.part.instance.as_str(), gate_role(owner, &module)?)))
+        .flat_map(|owner| owner.shut.iter().map(move |gate| (owner, gate)))
+        .filter(|(_, gate)| gate.kind == CLOCKS)
+        .map(|(owner, gate)| {
+            (
+                owner.part.instance.as_str(),
+                gate_role(owner, gate, &module),
+            )
+        })
         .collect::<BTreeMap<_, _>>();
     if !gates.is_empty() {
         output.push_str(
@@ -1001,7 +1043,7 @@ pub(super) fn render_root(
                 } else {
                     let _ = writeln!(built, "{field}: [{elements}],");
                 }
-            } else if owner.shut.is_some() {
+            } else if !owner.shut.is_empty() {
                 let _ = writeln!(
                     built,
                     "{field}: oer_portable_machine_mmio::Shut::new(owner_{position}),"

@@ -100,8 +100,8 @@ the journal records, answers and compares.
 - **What stood there before.** A test says by `JournalLog::lend` what an earlier
   stage left in a block. It is no entry of the record, and no model takes it for
   a write.
-- **What is off.** The facts of a block (`BlockFacts`) name the gate behind which its registers stand and the
-  reset lines that erase them, where a source shows either. An access behind a shut gate, or to a block held in its
+- **What is off.** The facts of a block (`BlockFacts`) name the gate and the power behind which its registers stand and the
+  reset lines that erase them, where a source shows either. An access behind a shut gate or without the power, or to a block held in its
   reset, is the failure of the test, with the block, the control and the step in its words; so is one that the chip
   would lose in silence. An order that reaches such a word and is known to lose it is said by the device's model
   (`Answers::lost_with_the_clock_shut`), with its `SOURCE:`: the store is recorded and holds nothing. As all lines of a
@@ -109,7 +109,7 @@ the journal records, answers and compares.
   that stands through the reset stays, and the model is told (`Answers::reset`). A line of which the facts say
   nothing is a test's own (`Answers::resets`). A test's fill says every bit of its blocks, a gate's too, and nothing
   is judged by them.
-- **Where a run begins.** The chip of a journal runs, and every gate is open: an operation stands inside a level that
+- **Where a run begins.** The chip of a journal runs, every gate is open and every power on: an operation stands inside a level that
   somebody else set up. A run that has a start says `JournalLog::begins_at_the_reset` before its first block, and
   opens what it reaches.
 - **Comparison.** `compare_runs(make, first, second)` runs each side on a

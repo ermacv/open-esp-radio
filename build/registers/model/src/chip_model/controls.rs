@@ -18,6 +18,8 @@ pub enum ControlKind {
     Clock,
     Reset,
     Mux,
+    /// A bit that as one takes the power of an instance's memories off.
+    Power,
 }
 
 impl ControlKind {
@@ -26,6 +28,7 @@ impl ControlKind {
             Self::Clock => "clock gate",
             Self::Reset => "reset",
             Self::Mux => "mux",
+            Self::Power => "power switch",
         }
     }
 }
@@ -102,7 +105,9 @@ pub(super) fn expand(
                 field.class,
                 FieldClass::Plain | FieldClass::WriteOnly | FieldClass::WriteTrigger
             ),
-            ControlKind::Clock | ControlKind::Mux => field.class == FieldClass::Plain,
+            ControlKind::Clock | ControlKind::Mux | ControlKind::Power => {
+                field.class == FieldClass::Plain
+            }
         };
         if !valid_class || (kind != ControlKind::Mux && field.width != ONE_BIT) {
             return Err(refused(
@@ -120,7 +125,7 @@ pub(super) fn expand(
         let other = match kind {
             ControlKind::Clock => [RESET].as_slice(),
             ControlKind::Reset => &[GATE],
-            ControlKind::Mux => &[GATE, RESET],
+            ControlKind::Mux | ControlKind::Power => &[GATE, RESET],
         };
         if let Some(says) = field
             .dictionary
@@ -180,6 +185,15 @@ pub(super) fn expand(
             .chain(instance.resets.iter().map(|control| {
                 (
                     ControlKind::Reset,
+                    &control.role,
+                    &control.field,
+                    &control.sources,
+                    None,
+                )
+            }))
+            .chain(instance.powers.iter().map(|control| {
+                (
+                    ControlKind::Power,
                     &control.role,
                     &control.field,
                     &control.sources,
@@ -526,7 +540,12 @@ fn preflight(
             count = count.saturating_add(1);
             Ok(())
         };
-        for control in instance.clocks.iter().chain(&instance.resets) {
+        for control in instance
+            .clocks
+            .iter()
+            .chain(&instance.resets)
+            .chain(&instance.powers)
+        {
             link(&control.role, &control.field, &control.sources, 0, 0)?;
         }
         for mux in &instance.muxes {
@@ -640,8 +659,8 @@ fn check_shared(
     Ok(())
 }
 
-/// One clock at most of `instance` keeps its registers, from a word inside its window on; a reset line has them
-/// whole.
+/// One clock at most of `instance` keeps its registers, and one power at most, each from a word inside its window on; a
+/// reset line has them whole.
 fn check_registers_behind(context: Context<'_>, instance: &super::Instance) -> Result<(), Error> {
     let fail = |role: &str, reason: &str| {
         refused(
@@ -650,23 +669,21 @@ fn check_registers_behind(context: Context<'_>, instance: &super::Instance) -> R
             ErrorKind::Control(reason.to_owned()),
         )
     };
-    let mut keeper: Option<&str> = None;
-    for (control, is_clock) in instance
-        .clocks
-        .iter()
-        .map(|clock| (clock, true))
-        .chain(instance.resets.iter().map(|reset| (reset, false)))
-    {
+    let mut keepers = BTreeSet::new();
+    let clocks = instance.clocks.iter().map(|row| (row, ControlKind::Clock));
+    let resets = instance.resets.iter().map(|row| (row, ControlKind::Reset));
+    let powers = instance.powers.iter().map(|row| (row, ControlKind::Power));
+    for (control, kind) in clocks.chain(resets).chain(powers) {
         let Some(behind) = &control.registers else {
             continue;
         };
-        if is_clock && keeper.replace(&control.role).is_some() {
+        if kind != ControlKind::Reset && !keepers.insert(kind) {
             return Err(fail(
                 &control.role,
-                "one gate alone keeps the registers of an instance",
+                "one gate alone keeps the registers of an instance, and one power",
             ));
         }
-        if !is_clock && behind.from != 0 {
+        if kind == ControlKind::Reset && behind.from != 0 {
             return Err(fail(
                 &control.role,
                 "a reset line has the registers of an instance whole",

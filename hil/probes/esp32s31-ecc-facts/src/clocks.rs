@@ -5,7 +5,7 @@ use oer_hil_services_ecc_facts::{Clocks, Level, Reference, Source};
 use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{
     ClockGate, CryptoClocks, CryptoSource, Reset,
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{EccMemories, EccSurroundings};
+use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{EccMemLpEn, EccMemories, EccSurroundings};
 
 /// The words as they lie.
 pub(crate) fn read(
@@ -44,7 +44,10 @@ pub(crate) fn read(
             divider: reference.reg_ref_240m_clk_div_num(),
         },
         memory_mode: memory.ecc_mem_lp_mode().get().to_le_bytes()[0],
-        memory_off_and_forced: [memory.ecc_mem_lp_en(), memory.ecc_mem_lp_force_ctrl()],
+        memory_off_and_forced: [
+            memory.ecc_mem_lp_en() == EccMemLpEn::Off,
+            memory.ecc_mem_lp_force_ctrl(),
+        ],
     }
 }
 

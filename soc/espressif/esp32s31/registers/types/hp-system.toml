@@ -1251,6 +1251,10 @@ name = "ECC_MEM_LP_EN"
 bits = "2"
 class = "plain"
 description = "Set this bit to power down ecc memory."
+values = [
+    { name = "ON", value = 0, description = "The memories have their power.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "HW_S31_ECC_MEMORIES_BEHIND_THEIR_POWER_20261229"] },
+    { name = "OFF", value = 1, description = "The memories have no power: a load reads zero and a store is lost. What they held is there again as the power is back.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "HW_S31_ECC_MEMORIES_BEHIND_THEIR_POWER_20261229"] },
+]
 
 [[registers.fields]]
 name = "ECC_MEM_LP_FORCE_CTRL"

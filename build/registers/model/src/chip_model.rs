@@ -533,6 +533,7 @@ fn check_units(
         for (what, asked, links) in [
             ("clock", &inputs.clocks, &instance.clocks),
             ("reset", &inputs.resets, &instance.resets),
+            ("power", &inputs.powers, &instance.powers),
         ] {
             let mut bound = BTreeSet::new();
             for link in links {
@@ -584,6 +585,7 @@ fn check_units(
             .clocks
             .iter()
             .chain(&instance.resets)
+            .chain(&instance.powers)
             .map(|link| link.field.as_str())
             .chain(instance.muxes.iter().map(|mux| mux.field.as_str()))
     });
