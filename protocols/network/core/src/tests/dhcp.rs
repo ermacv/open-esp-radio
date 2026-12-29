@@ -328,6 +328,12 @@ fn give<B>(stack: &mut Stack<B>, now: Instant, frame: &[u8]) -> Dropped {
 }
 
 fn assert_discover(sent: &Sent) -> u32 {
+    assert_eq!(sent.option(OptionCode::REQUESTED_ADDRESS), None);
+    assert_discovers(sent)
+}
+
+/// A DISCOVER, whatever address it asks for.
+fn assert_discovers(sent: &Sent) -> u32 {
     assert_eq!(sent.kind(), MessageType::Discover);
     assert_eq!(sent.hardware, [0xFF; 6]);
     assert_eq!(sent.source, [0; 4]);
@@ -338,7 +344,6 @@ fn assert_discover(sent: &Sent) -> u32 {
     assert!(!message.fixed.flags.broadcast());
     assert_eq!(&message.fixed.chaddr[..6], &LOCAL);
     assert_eq!(sent.option(OptionCode::SERVER_IDENTIFIER), None);
-    assert_eq!(sent.option(OptionCode::REQUESTED_ADDRESS), None);
     assert_eq!(
         sent.option(OptionCode::CLIENT_IDENTIFIER),
         Some(vec![1, 2, 0, 0, 0, 0, 1])
@@ -1082,72 +1087,205 @@ fn a_nak_to_init_reboot_starts_discovery_without_the_address() {
     });
 }
 
-#[test]
-fn an_unanswered_init_reboot_repeats_on_the_discover_schedule_until_the_lease_ends() {
-    leasing!(|stack| {
-        bound(stack, at(0));
-        link_down(stack);
-        quiet(stack, secs(10));
-        link_up(stack, 2);
-        let first = one(stack, secs(11));
-        // The DISCOVER's schedule: 250 ms doubling to 10 s, each wait less
-        // up to a quarter; the same transaction throughout.
-        let mut last = secs(11);
-        for nominal in [250, 500, 1000, 2000, 4000, 8000, 10_000, 10_000] {
-            let due = stack.poll_deadline().unwrap();
-            let wait = due.as_micros() - last.as_micros();
-            assert!(
-                (nominal * 750..=nominal * 1000).contains(&wait),
-                "{wait} µs for {nominal} ms"
-            );
-            quiet(stack, Instant::from_micros(due.as_micros() - 1));
-            let sent = one(stack, due);
-            assert_eq!(sent.xid(), first.xid());
-            assert_eq!(sent.kind(), MessageType::Request);
-            assert_eq!(sent.message().fixed.ciaddr, Ipv4Address::new([0; 4]));
-            assert_eq!(
-                sent.option(OptionCode::REQUESTED_ADDRESS),
-                Some(OFFERED.to_vec())
-            );
-            assert_eq!(sent.option(OptionCode::SERVER_IDENTIFIER), None);
-            // Unanswered, the client keeps asking, and its address stays in
-            // use, RFC 2131, 3.7, never confirmed: still REBOOTING, and the
-            // lease stays the one the first ACK granted.
-            let configured = configuration(stack);
-            assert!(matches!(
-                configured.address,
-                AddressState::Dhcp(DhcpState::Rebooting(_))
-            ));
-            assert_eq!(configured.ipv4(), Some(leased_ipv4()));
-            assert_eq!(configured.lease().unwrap().expires, secs(1000));
-            last = due;
+/// The link is another one from 11 s on, and nobody lets the client keep its lease, bound at 0: its REQUEST
+/// goes three times, and then a DISCOVER, which is given back with its time.
+fn reselecting<B>(stack: &mut Stack<B>) -> (Instant, Sent) {
+    bound(stack, at(0));
+    link_down(stack);
+    quiet(stack, secs(10));
+    link_up(stack, 2);
+    let first = one(stack, secs(11));
+    // The DISCOVER's schedule: 250 ms doubling, each wait less up to a
+    // quarter; the same transaction throughout.
+    let mut last = secs(11);
+    for (nominal, sends) in [
+        (250, MessageType::Request),
+        (500, MessageType::Request),
+        (1000, MessageType::Discover),
+    ] {
+        let due = stack.poll_deadline().unwrap();
+        let wait = due.as_micros() - last.as_micros();
+        assert!(
+            (nominal * 750..=nominal * 1000).contains(&wait),
+            "{wait} µs for {nominal} ms"
+        );
+        assert!(matches!(
+            configuration(stack).address,
+            AddressState::Dhcp(DhcpState::Rebooting(_))
+        ));
+        quiet(stack, Instant::from_micros(due.as_micros() - 1));
+        let sent = one(stack, due);
+        assert_eq!(sent.kind(), sends);
+        assert_eq!(
+            sent.option(OptionCode::REQUESTED_ADDRESS),
+            Some(OFFERED.to_vec())
+        );
+        assert_eq!(sent.option(OptionCode::SERVER_IDENTIFIER), None);
+        last = due;
+        if sends == MessageType::Discover {
+            assert_ne!(assert_discovers(&sent), first.xid());
+            assert_reselecting(stack);
+            return (due, sent);
         }
-        // Its repeats go on to the lease's end at 1000 s, where the address
-        // goes and discovery starts over.
+        assert_eq!(sent.xid(), first.xid());
+        assert_eq!(sent.message().fixed.ciaddr, Ipv4Address::new([0; 4]));
+    }
+    unreachable!("the last one is the DISCOVER");
+}
+
+/// The client asks anew, and uses its lease, the one that the first ACK granted.
+fn assert_reselecting<B>(stack: &Stack<B>) {
+    let configured = configuration(stack);
+    assert!(matches!(
+        configured.address,
+        AddressState::Dhcp(DhcpState::Reselecting(_))
+    ));
+    assert_eq!(configured.ipv4(), Some(leased_ipv4()));
+    assert_eq!(configured.lease().unwrap().expires, secs(1000));
+}
+
+/// Another network's server has no record of this client and says nothing to its REQUEST: the client asks
+/// anew, and has that network's address once it is granted. The one before is in use until then.
+#[test]
+fn a_client_in_another_network_gets_its_address() {
+    leasing!(|stack| {
+        let (due, discover) = reselecting(stack);
         let version = stack.address_version();
-        let mut now = last;
+        let moved = [10, 9, 8, 7];
+        let gateway = [10, 9, 8, 1];
+        let of_it = |kind| {
+            let mut reply = Reply::new(kind, discover.xid());
+            (reply.yiaddr, reply.to, reply.from) = (moved, moved, gateway);
+            reply.server = Some(gateway);
+            reply.options = with(ack_options(), OptionCode::ROUTER, Some(gateway.to_vec()));
+            reply.frame()
+        };
+        give(stack, due, &of_it(MessageType::Offer));
+        let request = one(stack, due);
+        assert_eq!(request.kind(), MessageType::Request);
+        assert_eq!((request.source, request.destination), ([0; 4], [255; 4]));
+        assert_eq!(
+            request.option(OptionCode::REQUESTED_ADDRESS),
+            Some(moved.to_vec())
+        );
+        assert_eq!(
+            request.option(OptionCode::SERVER_IDENTIFIER),
+            Some(gateway.to_vec())
+        );
+        assert_reselecting(stack);
+        assert_eq!(stack.address_version(), version);
+        give(stack, due, &of_it(MessageType::Ack));
+        assert_ne!(stack.address_version(), version);
+        let configured = configuration(stack);
+        assert!(matches!(
+            configured.address,
+            AddressState::Dhcp(DhcpState::Bound(_))
+        ));
+        assert_eq!(
+            configured.ipv4().unwrap().address(),
+            Ipv4Address::new(moved)
+        );
+    });
+}
+
+/// Our own server was away for a while: it gives the same address again, and nothing that uses it ends.
+#[test]
+fn a_server_that_is_back_gives_the_same_address_and_ends_nothing() {
+    leasing!(|stack| {
+        reselecting(stack);
+        let version = stack.address_version();
+        for _ in 0..4 {
+            let due = stack.poll_deadline().unwrap();
+            assert_discovers(&one(stack, due));
+            assert_reselecting(stack);
+        }
+        let due = stack.poll_deadline().unwrap();
+        let xid = assert_discovers(&one(stack, due));
+        give(stack, due, &Reply::new(MessageType::Offer, xid).frame());
+        assert_selecting_request(&one(stack, due), xid);
+        give(stack, due, &Reply::new(MessageType::Ack, xid).frame());
+        assert_eq!(stack.address_version(), version);
+        let lease = configuration(stack).lease().unwrap();
+        assert_eq!((lease.ipv4, lease.obtained), (leased_ipv4(), due));
+    });
+}
+
+/// Nobody ever answers: the address goes at the lease's end, and no repeat moves that.
+#[test]
+fn a_client_that_nobody_answers_has_its_address_until_the_lease_ends() {
+    leasing!(|stack| {
+        let (mut now, _) = reselecting(stack);
+        let version = stack.address_version();
         let mut passes = Passes::default();
         while now < secs(1000) {
             passes.one();
+            assert_reselecting(stack);
+            assert_eq!(stack.address_version(), version);
             now = stack.poll_deadline().unwrap();
-            let sent = one(stack, now);
-            if now < secs(1000) {
-                assert_eq!(sent.kind(), MessageType::Request);
-                assert!(matches!(
-                    configuration(stack).address,
-                    AddressState::Dhcp(DhcpState::Rebooting(_))
-                ));
-            } else {
-                assert_discover(&sent);
-            }
+            assert_discovers(&one(stack, now));
         }
         assert_eq!(now, secs(1000));
+        assert_ne!(stack.address_version(), version);
         assert_eq!(configuration(stack).ipv4(), None);
         assert_eq!(
             configuration(stack).address,
             AddressState::Dhcp(DhcpState::Selecting)
         );
-        assert_ne!(stack.address_version(), version);
+    });
+}
+
+/// Behind an OFFER the lease is held as before it: until its end, over a REQUEST that nobody answers, and not over
+/// a NAK.
+#[test]
+fn a_lease_is_held_behind_an_offer_too() {
+    for refused in [false, true] {
+        leasing!(|stack| {
+            let (due, discover) = reselecting(stack);
+            give(
+                stack,
+                due,
+                &Reply::new(MessageType::Offer, discover.xid()).frame(),
+            );
+            assert_selecting_request(&one(stack, due), discover.xid());
+            assert_reselecting(stack);
+            if refused {
+                give(
+                    stack,
+                    due,
+                    &Reply::new(MessageType::Nak, discover.xid()).frame(),
+                );
+                assert_eq!(configuration(stack).ipv4(), None);
+                assert_discover(&one(stack, due));
+                return;
+            }
+            for _ in 0..4 {
+                let due = stack.poll_deadline().unwrap();
+                assert_selecting_request(&one(stack, due), discover.xid());
+            }
+            let due = stack.poll_deadline().unwrap();
+            assert_ne!(assert_discovers(&one(stack, due)), discover.xid());
+            assert_reselecting(stack);
+        });
+    }
+}
+
+/// A link that is back once more is asked for the lease again, before anything is discovered.
+#[test]
+fn a_link_back_while_a_client_asks_anew_is_asked_for_the_lease() {
+    leasing!(|stack| {
+        reselecting(stack);
+        link_down(stack);
+        quiet(stack, secs(20));
+        assert_reselecting(stack);
+        link_up(stack, 3);
+        let sent = one(stack, secs(21));
+        assert_eq!(sent.kind(), MessageType::Request);
+        give(
+            stack,
+            secs(21),
+            &Reply::new(MessageType::Ack, sent.xid()).frame(),
+        );
+        assert_eq!(configuration(stack).lease().unwrap().obtained, secs(21));
     });
 }
 
@@ -1159,7 +1297,7 @@ fn an_ack_to_a_late_init_reboot_repeat_confirms_the_lease() {
         link_up(stack, 2);
         let first = one(stack, secs(11));
         let mut due = secs(11);
-        for _ in 0..3 {
+        for _ in 0..2 {
             due = stack.poll_deadline().unwrap();
             one(stack, due);
         }
