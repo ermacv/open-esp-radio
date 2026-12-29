@@ -17,7 +17,7 @@ type Answer = fn(&Read) -> u32;
 type Log = JournalLog<Answered, Unmarked>;
 
 /// The words of the block, each read answered by a test's own rule: a difference names its registers by the facts.
-struct Answered(Answer);
+pub(super) struct Answered(Answer);
 
 impl Answers for Answered {
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
