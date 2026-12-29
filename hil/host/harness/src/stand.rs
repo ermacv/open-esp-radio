@@ -27,6 +27,22 @@ pub(crate) const WAITS: Waits = Waits {
     probe: Duration::from_secs(2),
 };
 
+/// What the command line names of [`oer_build_image_build::Level`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, clap::ValueEnum)]
+pub(crate) enum LevelArg {
+    Size,
+    Speed,
+}
+
+impl From<LevelArg> for oer_build_image_build::Level {
+    fn from(level: LevelArg) -> Self {
+        match level {
+            LevelArg::Size => Self::Size,
+            LevelArg::Speed => Self::Speed,
+        }
+    }
+}
+
 /// The features a scenario asks of its images, by role, in Cargo's words.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Choice {
@@ -35,6 +51,8 @@ pub(crate) struct Choice {
     /// What becomes of a check that an image breaks: a refusal before any board is held, or
     /// its name in the run's last line.
     pub(crate) broken: images::WhenBroken,
+    /// What every image's code is optimised for.
+    pub(crate) level: oer_build_image_build::Level,
     /// The seed every image is shuffled by.
     pub(crate) layout_seed: Option<NonZeroU32>,
 }
@@ -518,7 +536,7 @@ fn build(
         &profile,
         image,
         choice.broken,
-        oer_build_image_build::Level::Size,
+        choice.level,
         choice.layout_seed,
     )?;
     spec.output = output_of(&spec.output, features);

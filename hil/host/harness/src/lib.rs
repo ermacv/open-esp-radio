@@ -756,6 +756,9 @@ struct Arguments {
     /// before a board is held.
     #[arg(long)]
     diagnostic: bool,
+    /// What the code of every image is optimised for: `size`, the product's, or `speed` (level 3).
+    #[arg(long, value_enum, default_value_t = stand::LevelArg::Size)]
+    level: stand::LevelArg,
     /// Shuffle the ordinary code and read-only data of every image by this
     /// number, from 1 up: another placement of the same source.
     #[arg(long, value_name = "NUMBER")]
@@ -831,6 +834,7 @@ fn scenario_main(
         features,
         default_features: !arguments.no_default_features,
         broken,
+        level: arguments.level.into(),
         layout_seed: arguments.layout_seed,
     };
     let selection = stand::Selection {
@@ -905,6 +909,7 @@ fn scenario_main(
                 .map(|device| run::Ran {
                     board: device.board_id().to_owned(),
                     built: device.built().clone(),
+                    level: choice.level,
                     layout_seed: device.layout_seed(),
                     elfs: device
                         .elfs()
