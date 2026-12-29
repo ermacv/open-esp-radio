@@ -8,7 +8,7 @@
 
 mod console;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Case, CrashChain, Cx, Failure, Scenario};
 use oer_hil_services_last_boot::{
@@ -73,6 +73,10 @@ const CASES: &[Case] = &[
         name: "the-supply-is-watched",
         run: watched,
     },
+    Case {
+        name: "a-stack-s-guard-speaks",
+        run: a_stack_s_guard_speaks,
+    },
 ];
 
 /// The cuts of the board's power, one after the other. Whether the host's search for the board
@@ -119,6 +123,10 @@ fn watched(cx: &mut Cx<'_>) -> Result<(), Failure> {
 const CAUSE: u32 = 0xfff;
 const ILLEGAL_INSTRUCTION: u32 = 2;
 const LOAD_ACCESS_FAULT: u32 = 5;
+/// The cause of a trigger that fires: a breakpoint.
+const BREAKPOINT: u32 = 3;
+/// The next start answers within it where the guard ended the program: before the watchdog would.
+const GUARDED: Duration = Duration::from_secs(5);
 /// The bits of an address that [`LOADED_AT`] gives.
 const OFFSET: u32 = 0xfff;
 
@@ -571,6 +579,7 @@ fn untimely(way: Way, after: Duration) -> Option<String> {
         Way::Starved | Way::TrappedTwice => STARVED,
         Way::RefusedStarts(_)
         | Way::Trapped
+        | Way::OverStack
         | Way::TrappedInAnInterrupt
         | Way::Fault
         | Way::Restart
@@ -594,6 +603,54 @@ fn began_untimely(act: Act, started: &Started) -> Option<String> {
     (!expected.contains(&after)).then(|| {
         format!("the program began {after:?} after the bootstrap, expected within {expected:?}")
     })
+}
+
+/// Why `told` is no hit of the guard below the task's stack; none where it is one: a breakpoint, by the
+/// hart's trigger, in a task, whose `sp` is `mscratch` too, and the software's reset.
+fn unlike_a_guard(told: &BootEvidence) -> Option<String> {
+    let lawful = matches!(
+        &told.end,
+        evidence::End::Exception(fault)
+            if fault.trap.mcause & CAUSE == BREAKPOINT
+                && fault.trap.sp == fault.trap.mscratch
+                && fault.observed.is_some()
+    ) && (told.reset_reason, told.raw_reset_reason)
+        == (ResetReason::Software, SOFTWARE);
+    (!lawful).then(|| {
+        format!(
+            "expected a breakpoint in a task and the software's reset; read {:#04x} and {:x?}",
+            told.raw_reset_reason, told.end
+        )
+    })
+}
+
+/// A task goes down its stack by calls: the store that comes to the guard below it ends the
+/// program, and the next start is told where.
+fn a_stack_s_guard_speaks(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    cx.reset()?;
+    cx.call(End(Way::OverStack), ANSWER)?;
+    let ordered = Instant::now();
+    cx.leaves_its_boot(GONE)?;
+    cx.follow_restart()?;
+    let after = ordered.elapsed();
+    let told = cx.call(GetBootStatus, ANSWER)?;
+    cx.measure(
+        "told",
+        serde_json::json!({
+            "cause": told.raw_reset_reason,
+            "end": format!("{:x?}", told.end),
+            "after_ms": after.as_millis(),
+        }),
+    );
+    if let Some(unlike) = unlike_a_guard(&told) {
+        return Err(Failure::Fail(unlike));
+    }
+    if after > GUARDED {
+        return Err(Failure::Fail(format!(
+            "the next start answered after {after:?}"
+        )));
+    }
+    Ok(())
 }
 
 /// Each start after a cut of the power says its Hello.
@@ -709,6 +766,45 @@ mod tests {
 
     /// The whole chip's reset that a program asks for and the one of a watchdog that nobody fed
     /// have one cause: the time tells them apart.
+    /// A hit of the guard is told by its cause and the task's stack; an exception of the same cause on an
+    /// interrupt's stack, and one of another cause, is none.
+    #[test]
+    fn a_guard_s_hit_is_a_breakpoint_in_a_task() {
+        let told = |mcause, sp, cause| BootEvidence {
+            reset_reason: ResetReason::Software,
+            raw_reset_reason: cause,
+            raw_reset_reason_hart1: cause,
+            stood: [Stood::Untold; 2],
+            end: evidence::End::Exception(evidence::ExceptionFault {
+                trap: evidence::TrapState {
+                    hart: 0,
+                    mcause,
+                    mepc: 0,
+                    mtval: 0,
+                    ra: 0,
+                    sp,
+                    mscratch: 0x100,
+                    failed_access: None,
+                },
+                observed: Some(evidence::TrapObservation {
+                    stop_confirmed: false,
+                    mtvec: 0,
+                    mtvt: 0,
+                    pending: [0; evidence::TRAP_SOURCE_WORDS],
+                }),
+            }),
+            starts: 1,
+        };
+        assert_eq!(unlike_a_guard(&told(BREAKPOINT, 0x100, SOFTWARE)), None);
+        for other in [
+            told(ILLEGAL_INSTRUCTION, 0x100, SOFTWARE),
+            told(BREAKPOINT, 0x80, SOFTWARE),
+            told(BREAKPOINT, 0x100, 0x09),
+        ] {
+            assert!(unlike_a_guard(&other).is_some(), "{other:?} passes");
+        }
+    }
+
     #[test]
     fn an_end_is_timely_by_what_makes_it() {
         let nine = Duration::from_millis(9_200);

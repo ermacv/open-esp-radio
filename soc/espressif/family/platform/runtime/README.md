@@ -142,10 +142,15 @@ exception bound plus the largest reached frame fits it (the guard table of
 `interrupt-stack.txt`). The handler (`trap::handle`) commits `mcause`,
 `mepc` and `mtval` as the retained CPU-exception record (`Domain::CpuException`)
 and resets through the platform's reset (`fatal`); the next
-boot's `adoption::run` reports the record. What
-`mtval` holds for a trigger hit on this core is not established. A store
+boot's `adoption::run` reports the record. `mtval`
+is the address of the store. A store
 that lowers `sp` past the guard in one frame, or a write that skips it, is
 not caught.
+
+A trigger watches no more than the chip facts' `debug-trigger-octets`, 256 on the S31
+(`HW_S31_TRIGGER_MATCHES_256_OCTETS_20261229`), so what is watched are the last octets of the guard,
+against the stack's bottom: the first store below the stack is seen. The rest of the guard is room
+for the exception's frame, and a frame larger than what is watched may pass it unseen.
 
 An image may decline the guard of either stack of either hart (`guard =
 "declined"` in its declaration of the hart,

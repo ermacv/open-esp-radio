@@ -41,14 +41,15 @@ fn verdict(
     task: Option<u32>,
     run: fn(&mut crate::Cx<'_>) -> Result<(), Failure>,
 ) -> (Verdict, serde_json::Value) {
-    let (mut verdicts, told) = verdicts(measured, task, [0; 2], &[Case { name: "case", run }]);
+    let bounds = Bounds::of(measured, &[ImageHart::plain(0)]);
+    let (mut verdicts, told) = verdicts(bounds, task, [0; 2], &[Case { name: "case", run }]);
     (verdicts.remove(0), told)
 }
 
-/// Run `cases` over a device whose stacks went `task` and 1 088 octets deep, its image measured as
-/// `measured`; `None`: it does not say. The lines `harts` raised an interrupt that nobody serves.
+/// Run `cases` over a device whose stacks went `task` and 1 088 octets deep, its image's as
+/// `bounds`; `None`: it does not say. The lines `harts` raised an interrupt that nobody serves.
 fn verdicts(
-    measured: &Measurements,
+    bounds: Bounds,
     task: Option<u32>,
     harts: [u64; 2],
     cases: &[Case],
@@ -79,7 +80,7 @@ fn verdicts(
         }
     });
     let board = fakes::FakeBoard::new(Vec::new());
-    let mut dut = [crate::tests::dut(link, &board).with_bounds(Bounds::of(measured))];
+    let mut dut = [crate::tests::dut(link, &board).with_bounds(bounds)];
     let cases = cases.iter().collect::<Vec<_>>();
     let ran = run::cases(
         &mut dut,
@@ -145,16 +146,16 @@ fn a_failed_case_names_its_reason_and_the_stack() {
     );
 }
 
-/// A bound with holes, a size without one and a device that does not say are no success.
+/// A bound with holes, a size that is neither proven nor declared and a device that does not say are no success.
 #[test]
 fn what_was_not_compared_passes_no_case() {
     let open = measured(&[
         ("CPU0 task stack", 5_200, false),
         ("irq hart 0", 1_088, true),
     ]);
-    let mut declared = proven();
-    declared.bounds.remove("CPU0 task stack");
-    for (measured, task) in [(open, Some(40)), (declared, Some(40)), (proven(), None)] {
+    let mut without = proven();
+    without.bounds.remove("CPU0 task stack");
+    for (measured, task) in [(open, Some(40)), (without, Some(40)), (proven(), None)] {
         let (verdict, _) = verdict(&measured, task, |_| Ok(()));
         let Verdict::Incomplete(reason) = verdict else {
             panic!("{verdict:?}");
@@ -164,6 +165,45 @@ fn what_was_not_compared_passes_no_case() {
             "{reason}"
         );
     }
+}
+
+/// A stack whose size the image declares is compared with it where nothing is proven, and one written
+/// to its last word may have gone deeper. A proof stands before a declaration.
+#[test]
+fn a_declared_size_is_what_an_unproven_stack_is_held_against() {
+    let open = [
+        ("CPU0 task stack", 5_200, false),
+        ("irq hart 0", 1_088, true),
+    ];
+    let mut image = ImageHart::plain(0);
+    image.stack.size = StackSize::Declared { bytes: 8_192 };
+    let run = |measured: &[(&str, u64, bool)], task| {
+        let bounds = Bounds::of(&crate::stacks::tests::measured(measured), &[image]);
+        let case = Case {
+            name: "case",
+            run: |_| Ok(()),
+        };
+        let (mut verdicts, told) = verdicts(bounds, Some(task), [0; 2], &[case]);
+        (verdicts.remove(0), told[0][0]["task"].clone())
+    };
+    let (passed, told) = run(&open, 8_188);
+    assert_eq!(passed, Verdict::Pass);
+    assert_eq!(
+        told,
+        serde_json::json!({ "deepest": 8_188, "size": 8_192, "size_is": "declared, not proven" })
+    );
+    let (Verdict::Fail(reason), _) = run(&open, 8_192) else {
+        panic!("a full stack passes");
+    };
+    assert!(
+        reason.contains("8192 octets deep or deeper") && reason.contains("declares 8192"),
+        "{reason}"
+    );
+    let proven = [
+        ("CPU0 task stack", 5_200, true),
+        ("irq hart 0", 1_088, true),
+    ];
+    assert!(matches!(run(&proven, 5_204).0, Verdict::Fail(_)));
 }
 
 /// A failure of the case is not hidden by what was not compared.
@@ -188,7 +228,8 @@ fn an_interrupt_that_nobody_serves_fails_one_case() {
         run: |cx| cx.raises_unserved(1, 30),
     };
     let told = [1 << 5, 1 << 30];
-    let (verdicts, _) = verdicts(&proven(), Some(40), told, &[raises, quiet]);
+    let bounds = Bounds::of(&proven(), &[ImageHart::plain(0)]);
+    let (verdicts, _) = verdicts(bounds, Some(40), told, &[raises, quiet]);
     assert_eq!(
         verdicts,
         [

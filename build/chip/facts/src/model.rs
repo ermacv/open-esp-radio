@@ -778,6 +778,8 @@ pub struct InterruptContract {
     /// The debug triggers each hart has (breakpoints and watchpoints share
     /// them); the platform's runtime names the ones it arms.
     pub debug_triggers: u32,
+    /// The most octets that one of them watches by an address with trailing ones, a power of two.
+    pub debug_trigger_octets: u32,
     /// The exception entries that stand at once on a hart's interrupt stack: one where a
     /// second exception inside the handler locks the hart.
     pub exception_frames: u32,
@@ -847,6 +849,9 @@ impl InterruptContract {
         }
         if self.debug_triggers == 0 {
             return Err("a hart has at least one debug trigger".into());
+        }
+        if self.debug_trigger_octets < 4 || !self.debug_trigger_octets.is_power_of_two() {
+            return Err("a debug trigger watches a power of two of at least four octets".into());
         }
         if self.exception_frames == 0 {
             return Err("an exception has at least one frame".into());

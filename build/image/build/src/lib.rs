@@ -199,6 +199,8 @@ pub fn build(parent: oer_os_process::Parent, spec: &ImageSpec) -> Result<Built> 
 pub struct Built {
     pub bundle: oer_build_image_bundle::ImageBundle,
     pub report: oer_build_image_report::Report,
+    /// The harts that the image runs, with what it says of the stacks of each.
+    pub harts: Vec<oer_build_chip_profile::image_harts::ImageHart>,
 }
 
 /// A runtime check that produces no image for the link-time gates.

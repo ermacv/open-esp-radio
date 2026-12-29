@@ -149,7 +149,8 @@ pub fn run(
     let board = way.board(named, CHANGES)?;
     eprintln!("fw: building {image}, for {}", board.name());
     // Before the board is held: a broken check ends the command here.
-    let image::Built { bundle, report } = image::build(parent, root, image, broken, None, choice)?;
+    let image::Built { bundle, report, .. } =
+        image::build(parent, root, image, broken, None, choice)?;
     image::print_summary(image, &bundle, &report)?;
     let told = told(broken, image, Some(&report));
     let held_board = way.hold(&board)?;
@@ -499,7 +500,7 @@ pub fn build(
     broken: WhenBroken,
     choice: &image::Choice,
 ) -> Result<()> {
-    let image::Built { bundle, report } =
+    let image::Built { bundle, report, .. } =
         image::build(parent, root, image_name, broken, binary, choice)?;
     image::print_tables(&bundle)?;
     for segment in bundle.segments() {
