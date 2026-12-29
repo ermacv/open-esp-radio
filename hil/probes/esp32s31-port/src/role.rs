@@ -106,7 +106,7 @@ pub(crate) fn peers_of(of: Interface) -> core::ops::Range<u8> {
 /// The buffers that are out at once.
 pub(crate) const LENT: usize = 32;
 /// The receive window of an agreement: it leaves staging places free.
-pub(crate) const WINDOW: usize = 20;
+pub(crate) const WINDOW: usize = 17;
 /// The longest payload behind an Ethernet header.
 pub(crate) const MSDU: usize = MPDU - DataHeaderTemplate::MAX_PREFIX_LEN;
 /// The buffers that a section grants at the most.

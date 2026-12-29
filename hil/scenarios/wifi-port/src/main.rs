@@ -1153,8 +1153,8 @@ fn sixteen(cx: &mut Cx<'_>) -> Result<(), Failure> {
             watched(cx, "lone", sizes, Loads::Paced(6, pace))?;
         }
     }
-    // Nothing is lost: aggregates of 16 and of 20.
-    for window in [16, 20] {
+    // Nothing is lost: aggregates of 16 and of 17.
+    for window in [16, 17] {
         aggregating(cx, window)?;
         mcs7(cx)?;
         for _ in 0..4 {
@@ -1166,7 +1166,7 @@ fn sixteen(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     // Some are, on the air.
     let sizes = [(8, true), (16, true), (255, true)];
-    for window in [10, 16, 20] {
+    for window in [10, 16, 17] {
         ends_at(cx, Some(-44), window, &[0; 6], &sizes)?;
     }
     group_told(cx, &sizes, &[1, 10])
