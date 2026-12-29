@@ -429,7 +429,7 @@ fn settings() -> Vec<(Place, u32)> {
         ),
         // The RC calibration's own setting.
         analog(txrf::rc_configuration_1::ADDRESS),
-        // The crystal's duty, the search's start.
+        // The crystal's duty, written as each pass of its search begins.
         analog(ulp_bod::xtal_duty_candidate::ADDRESS),
         // The transmitter's capacitor, filters and powers, before the first stage of the analog settings.
         analog(txrf::tx_capacitor_low::ADDRESS),

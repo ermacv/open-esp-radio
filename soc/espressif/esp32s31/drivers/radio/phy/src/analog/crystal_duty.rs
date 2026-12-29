@@ -33,34 +33,15 @@ impl CrystalDuty {
         Self(duty)
     }
 
-    /// The first of the 24 candidates around this initial duty.
-    ///
-    /// SOURCE: libphy `phy_xtal_duty_cal`.
-    const fn first_candidate(self) -> Self {
-        let initial = self.0;
-        Self(if initial <= 11 {
-            initial
-        } else if initial <= 47 {
-            // Above 11 here: no wrap.
-            initial.wrapping_sub(12)
-        } else {
-            // Above 47 here: no wrap.
-            initial.wrapping_sub(24)
-        })
-    }
-
     /// The candidate `offset` above this first one.
     const fn above(self, offset: u8) -> Self {
         Self(self.0.wrapping_add(offset))
     }
 }
 
-/// The duties of the calibration: the crystal's own, and what the two passes found for the
-/// frequency table's bands.
+/// The duties of the calibration: what the two passes found for the frequency table's bands.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CrystalDuties {
-    /// The field's before the first pass.
-    pub initial: CrystalDuty,
     /// The low pass's: the middle band's.
     pub middle: CrystalDuty,
     /// The high pass's: the other frequencies'.
@@ -70,19 +51,31 @@ pub struct CrystalDuties {
 impl CrystalDuties {
     /// Before a calibration, the vendor's initial data.
     pub(crate) const ZERO: Self = Self {
-        initial: CrystalDuty::ZERO,
         middle: CrystalDuty::ZERO,
         outer: CrystalDuty::ZERO,
     };
 
-    /// The three bytes: initial, middle, outer.
-    pub const fn bytes(self) -> [u8; 3] {
-        [self.initial.0, self.middle.0, self.outer.0]
+    /// The two bytes: middle, outer.
+    pub const fn bytes(self) -> [u8; 2] {
+        [self.middle.0, self.outer.0]
     }
 }
 
+/// The duty that every search begins at: what stands in the hardware behind a power cycle.
+///
+/// The vendor begins at what stands there, which is the outer duty that the calibration before it chose. The power has
+/// several lows, and a window of 24 round a poor one holds no better, so each calibration stayed where
+/// the last one ended: 12 warm registrations in a row chose 28 to 30 for the outer band, where the power is 2.5 dB above what the
+/// first behind a power cycle chose, on the same curve (SOURCE:
+/// HW_S31_CRYSTAL_DUTY_POWERS_20261229). From here each registration searches as the vendor's
+/// first does: a stated difference of the pair `cargo vendor-run pair crystal-duty`.
+const SEARCH_FROM: CrystalDuty = CrystalDuty(63);
 /// The candidates a pass searches.
 const CANDIDATE_COUNT: u8 = 24;
+/// The first of them: a duty above 47 begins as many below itself.
+///
+/// SOURCE: libphy `phy_xtal_duty_cal`.
+const FIRST_CANDIDATE: CrystalDuty = CrystalDuty(SEARCH_FROM.0 - CANDIDATE_COUNT);
 const INITIAL_SAMPLE_COUNT: u8 = 4;
 /// The samples' count as the divisor of their mean: a nonzero constant.
 const SAMPLE_DIVISOR: i64 = INITIAL_SAMPLE_COUNT as i64;
@@ -108,7 +101,7 @@ pub struct XtalDutyCalibrationParameters {
 /// SOURCE: `phy_param[0x19f]`, 0 in the initial data
 /// (BLOB_LIBPHY_PHY_PARAM_INITIAL_20261223); no build runs a crystal-duty
 /// calibration before the cold one.
-pub(crate) const FIRST_PASS: XtalDutyCalibrationParameters = XtalDutyCalibrationParameters {
+pub const FIRST_PASS: XtalDutyCalibrationParameters = XtalDutyCalibrationParameters {
     restore_duty: CrystalDuty::ZERO,
 };
 
@@ -140,16 +133,14 @@ pub struct XtalDutyPassOutcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct XtalDutyCalibrationOutcome {
-    pub initial_duty: CrystalDuty,
     pub low_frequency: XtalDutyPassOutcome,
     pub high_frequency: XtalDutyPassOutcome,
 }
 
 impl XtalDutyCalibrationOutcome {
-    /// The three duties found.
+    /// The two duties found.
     pub(crate) const fn duties(self) -> CrystalDuties {
         CrystalDuties {
-            initial: self.initial_duty,
             middle: self.low_frequency.best_candidate,
             outer: self.high_frequency.best_candidate,
         }
@@ -159,9 +150,6 @@ impl XtalDutyCalibrationOutcome {
 /// The candidate byte the search writes and the pass restores.
 const DUTY: crate::analog::i2c::Byte =
     routed_byte!(crate::analog::i2c::analog_i2c::ulp_bod::xtal_duty_candidate::ADDRESS);
-/// The initial duty the wrapper reads.
-const INITIAL_DUTY: crate::analog::i2c::RoutedField =
-    routed_field!(crate::analog::i2c::analog_i2c::ulp_bod::xtal_duty_initial::XTAL_DUTY_INITIAL);
 /// The calibration path off, written before each pass and by the wrapper.
 const PATH_OFF: crate::analog::i2c::FieldValue = routed!(
     crate::analog::i2c::analog_i2c::ulp_bod::xtal_duty_calibration_path_enable::XTAL_DUTY_CALIBRATION_PATH_ENABLE,
@@ -181,8 +169,8 @@ pub(crate) const CANDIDATE_SETTLE: oer_portable_time_contracts_settle::SettleLim
     oer_portable_time_contracts_settle::SettleLimit::constant::<20>();
 
 /// The crystal-duty calibration, whole: pinned libphy
-/// `phy_xtal_duty_cal_init(0)`. The initial duty's read, the path off,
-/// then the low pass and the high pass, the high pass restoring the low
+/// `phy_xtal_duty_cal_init(0)`, but for his read of the duty that stands there
+/// ([`SEARCH_FROM`]). The path off, then the low pass and the high pass, the high pass restoring the low
 /// pass's best candidate. The direct frequency's waits are written to the
 /// record at [`crate::record::WaitSite::CrystalDutyFrequency`], every
 /// other at `site`.
@@ -191,7 +179,7 @@ pub(crate) const CANDIDATE_SETTLE: oer_portable_time_contracts_settle::SettleLim
 ///
 /// The first fault of a bus command, a force test, the direct frequency,
 /// the RX DCO's estimate or a measurement; the pass's take-down has run.
-pub(crate) fn crystal_duty<
+pub fn crystal_duty<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
@@ -201,28 +189,12 @@ pub(crate) fn crystal_duty<
     site: crate::record::WaitSite,
 ) -> Result<XtalDutyCalibrationOutcome, PhyFault> {
     let [low, high] = PASS_FREQUENCIES;
-    let initial_duty = CrystalDuty(crate::analog::i2c::read_field(
-        counter,
-        registers,
-        INITIAL_DUTY,
-        record,
-        site,
-    )?);
     crate::analog::i2c::write_field(counter, registers, PATH_OFF, record, site)?;
-    let low_frequency = pass::<K>(
-        counter,
-        registers,
-        low,
-        initial_duty,
-        parameter,
-        record,
-        site,
-    )?;
+    let low_frequency = pass::<K>(counter, registers, low, parameter, record, site)?;
     let high_frequency = pass::<K>(
         counter,
         registers,
         high,
-        initial_duty,
         XtalDutyCalibrationParameters {
             restore_duty: low_frequency.best_candidate,
         },
@@ -230,27 +202,25 @@ pub(crate) fn crystal_duty<
         site,
     )?;
     Ok(XtalDutyCalibrationOutcome {
-        initial_duty,
         low_frequency,
         high_frequency,
     })
 }
 
 /// One pass of libphy `phy_xtal_duty_cal` at `frequency`: the path
-/// off, the initial duty, the direct frequency five codes below, the
+/// off, the search's beginning ([`SEARCH_FROM`]), the direct frequency five codes below, the
 /// set-up ([`Prepared`]), the search, the restored duty and the set-up's
 /// take-down.
 fn pass<K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
     frequency: crate::analog::rfpll::SynthesizerFrequency,
-    initial_duty: CrystalDuty,
     parameter: XtalDutyCalibrationParameters,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<XtalDutyPassOutcome, PhyFault> {
     crate::analog::i2c::write_field(counter, registers, PATH_OFF, record, site)?;
-    crate::analog::i2c::write_byte(counter, registers, DUTY, initial_duty.get(), record, site)?;
+    crate::analog::i2c::write_byte(counter, registers, DUTY, SEARCH_FROM.get(), record, site)?;
     crate::analog::rfpll::set_frequency::<K>(
         counter,
         registers,
@@ -277,7 +247,7 @@ fn pass<K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::Wait
                 )
             },
         )?;
-        let search = search::<K>(counter, registers, initial_duty, record, site)?;
+        let search = search::<K>(counter, registers, record, site)?;
         crate::analog::i2c::write_byte(
             counter,
             registers,
@@ -302,11 +272,10 @@ fn search<
 >(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
-    initial_duty: CrystalDuty,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<XtalDutySearchOutcome, PhyFault> {
-    let first = initial_duty.first_candidate();
+    let first = FIRST_CANDIDATE;
     let mut best = XtalDutySearchOutcome {
         best_candidate: first,
         best_filtered_power: candidate_power::<K>(counter, registers, first, record, site)?,
