@@ -420,7 +420,7 @@ trait Dma: Home<Brand: Brand<Window = DmaWindow>> {}
 impl<H: Home<Brand: Brand<Window = DmaWindow>>> Dma for H {}
 
 /// The place of what each queue carries.
-type OnAir = TxAir<Chain<Queue>>;
+type OnAir = TxAir<Chain<Queue>, FRAMES>;
 
 /// What outlives an installation: the port's parts, the buffers' side of its transmit path, and the
 /// hardware under them.
@@ -753,6 +753,10 @@ impl Settlement<Record> for Leave {
     fn frame(&mut self, _: &mut Record) -> Delivery {
         Delivery::Leaves
     }
+    fn left(&mut self, record: &mut Record) {
+        let _ = self.frame(record);
+    }
+
     fn retry(&mut self, _: &Record, _: &mut [u8]) {}
 }
 
@@ -887,26 +891,29 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
     }
     fn settle(&mut self) -> Option<(WmmAccessCategory, suite::Acknowledged)> {
         self.air();
-        let left = self.port.settle(|category, sent| {
-            Leave(
-                category,
-                match sent {
-                    Sent::Single {
-                        outcome: TxOutcome::Ended(SingleEnd::Delivered(SingleResponse::Ack(_))),
-                        ..
-                    } => suite::Acknowledged::Yes,
-                    Sent::Single {
-                        outcome: TxOutcome::Indeterminate(_),
-                        ..
-                    } => suite::Acknowledged::Unknown,
-                    Sent::Single {
-                        outcome: TxOutcome::Withdrawn,
-                        ..
-                    } => suite::Acknowledged::Withdrawn,
-                    _ => suite::Acknowledged::No,
-                },
-            )
-        });
+        let left = self.port.settle(
+            |_| None,
+            |category, sent| {
+                Leave(
+                    category,
+                    match sent {
+                        Sent::Single {
+                            outcome: TxOutcome::Ended(SingleEnd::Delivered(SingleResponse::Ack(_))),
+                            ..
+                        } => suite::Acknowledged::Yes,
+                        Sent::Single {
+                            outcome: TxOutcome::Indeterminate(_),
+                            ..
+                        } => suite::Acknowledged::Unknown,
+                        Sent::Single {
+                            outcome: TxOutcome::Withdrawn,
+                            ..
+                        } => suite::Acknowledged::Withdrawn,
+                        _ => suite::Acknowledged::No,
+                    },
+                )
+            },
+        );
         left.map(|Leave(category, acknowledged)| (category, acknowledged))
     }
     fn lend(&mut self, what: suite::Lent) {

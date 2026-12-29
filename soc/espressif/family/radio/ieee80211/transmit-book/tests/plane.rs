@@ -16,14 +16,15 @@ use oer_protocols_ieee802_wire::ethernet::{EthernetHeader, HEADER_LEN};
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, AggregatePpdu, AggregateWent, AmpduRate, BackoffDraw, BackoffSource,
+    AggregateEnd, AggregatePpdu, AggregateWent, AmpduRate, BackoffDraw, BackoffSource, Behind,
     BlockAckReport, ByCategory, ByContender, ChainKey, Channel, ChannelWidth, Contention,
     EdcaParameterSet, FrameRoom, FrontLength, GateNow, HardwareIs, Ieee80211Capabilities,
     InterfaceProtection, InterfaceRole, Laying, LayingBlock, NoBuffer, NotLaid, OnChannel,
-    OpenGate, PairwiseAt, PhyRate, PortBase, PortPools, PortRate, Ppdu, Protection, Publish,
-    Published, QueueNow, RadioPort, RegulatedChannel, RemainingLifetime, RetryPlan, RetryStage,
-    RuleIs, Seal, Sent, SentOf, Settlement, SingleEnd, SinglePpdu, SingleResponse, SingleWent,
-    StartPoll, Station, SupportedChannel, SupportedEdca, TxContender, TxOutcome, TxPort, TxTypes,
+    OpenGate, PairwiseAt, PhyRate, PortBase, PortPools, PortRate, Ppdu, Prepared, Protection,
+    Publish, Published, QueueNow, RadioPort, RegulatedChannel, RemainingLifetime, RetryPlan,
+    RetryStage, RuleIs, Seal, Sent, SentOf, Settlement, SingleEnd, SinglePpdu, SingleResponse,
+    SingleWent, Start, StartPoll, Station, SupportedChannel, SupportedEdca, TxContender, TxOutcome,
+    TxPort, TxTypes,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
@@ -50,8 +51,8 @@ use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_radio_contracts_installation::Mint;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
-    AirIs, Block, Book, BookPlace, Chain, Device, DeviceTypes, Ended as ChainEnded, Free, Laid,
-    Linked, Linking, Port as BookPort, Room, Settled as ChainSettled,
+    AirIs, Block, Book, BookPlace, Chain, Device, DeviceTypes, Ended as ChainEnded, Laid, Linked,
+    Linking, Links, Next, Port as BookPort, Rests, Room, Settled as ChainSettled,
 };
 
 const STATION: Eui48 = Eui48::new([2, 0, 0, 0, 0, 1]);
@@ -151,9 +152,13 @@ fn ended(ppdu: WentAs, Answered(acked): Answered) -> Sent<(), (), ()> {
 /// gave it.
 enum Queue<C> {
     Free,
-    OnAir(C, WentAs),
-    Ended(C, WentAs, Answered),
+    OnAir(C, WentAs, Option<ReadyChain<C>>),
+    Ended(C, WentAs, Option<ReadyChain<C>>, Answered),
 }
+
+/// A chain that is ready: its value, its frames and how it goes.
+#[derive(Clone)]
+struct ReadyChain<C>(C, Vec<Index<BUFFERS>>, WentAs);
 
 /// The device's model: its buffers' bytes and lengths, its hardware
 /// queues, and each chain's frames as they went.
@@ -181,10 +186,10 @@ impl<C> Model<C> {
     /// acknowledging the frames of `acked`.
     fn end(&mut self, category: WmmAccessCategory, acked: u64) {
         let queue = queue_of(category).slot(&mut self.queues);
-        let Queue::OnAir(chain, ppdu) = core::mem::replace(queue, Queue::Free) else {
+        let Queue::OnAir(chain, ppdu, next) = core::mem::replace(queue, Queue::Free) else {
             panic!("a chain is on the air");
         };
-        *queue = Queue::Ended(chain, ppdu, Answered(acked));
+        *queue = Queue::Ended(chain, ppdu, next, Answered(acked));
     }
 
     /// The bytes of the frame in `buffer`.
@@ -210,6 +215,10 @@ impl<C: Copy> Device<BUFFERS, BYTES, QUEUES, C, ModelCaps> for Model<C> {
         = FreeView<'d, C>
     where
         C: 'd;
+    type Behind<'d>
+        = FreeView<'d, C>
+    where
+        C: 'd;
     type Ended<'d>
         = EndedView<'d, C>
     where
@@ -218,13 +227,33 @@ impl<C: Copy> Device<BUFFERS, BYTES, QUEUES, C, ModelCaps> for Model<C> {
     fn air_is(&self, hardware: Index<QUEUES>) -> AirIs<C> {
         match hardware.entry(&self.queues) {
             Queue::Free => AirIs::Free,
-            Queue::OnAir(chain, _) => AirIs::Sending(*chain),
+            Queue::OnAir(chain, ..) => AirIs::Sending(*chain),
             Queue::Ended(chain, ..) => AirIs::Ended(*chain),
         }
     }
 
     fn free(&mut self, hardware: Index<QUEUES>) -> Option<FreeView<'_, C>> {
         matches!(hardware.entry(&self.queues), Queue::Free).then(|| FreeView(self, hardware))
+    }
+
+    fn ready_is(&self, hardware: Index<QUEUES>) -> Option<C> {
+        match hardware.entry(&self.queues) {
+            Queue::OnAir(.., next) | Queue::Ended(.., next, _) => {
+                next.as_ref().map(|ReadyChain(chain, ..)| *chain)
+            }
+            Queue::Free => None,
+        }
+    }
+
+    fn behind(&mut self, hardware: Index<QUEUES>) -> Option<FreeView<'_, C>> {
+        matches!(hardware.entry(&self.queues), Queue::OnAir(..)).then(|| FreeView(self, hardware))
+    }
+
+    fn unready(&mut self, hardware: Index<QUEUES>) {
+        if let Queue::OnAir(.., next) | Queue::Ended(.., next, _) = hardware.slot(&mut self.queues)
+        {
+            *next = None;
+        }
     }
 
     /// A chain on the air ends only by [`Model::end`].
@@ -257,9 +286,9 @@ impl<C: Copy> Device<BUFFERS, BYTES, QUEUES, C, ModelCaps> for Model<C> {
     }
 }
 
-impl<'d, C> Free<BUFFERS, C, ModelCaps> for FreeView<'d, C> {
-    type Linked<'c> = LinkedView<'d, C>;
-    type Linking<'c> = LinkedView<'d, C>;
+impl<'d, C> Links<BUFFERS, ModelCaps> for FreeView<'d, C> {
+    type Linked = LinkedView<'d, C>;
+    type Linking = LinkedView<'d, C>;
     type Laid = ();
     type Memory = Vec<u8>;
 
@@ -315,29 +344,69 @@ impl<'d, C> Linked<C> for LinkedView<'d, C> {
         lifetime: RemainingLifetime,
     ) {
         let Self(model, hardware, frames, ppdu) = self;
-        let ppdu = match ppdu {
-            Ppdu::Single(went) => Ppdu::Single(SingleWent { protection, ..went }),
-            Ppdu::Aggregate(went) => Ppdu::Aggregate(AggregateWent { protection, ..went }),
-        };
+        let ppdu = behind(ppdu, protection);
         let sent = frames.iter().map(|at| model.frame(*at)).collect();
         model.sent.push(sent);
         model.lifetimes.push(lifetime.time_units().get());
-        *hardware.slot(&mut model.queues) = Queue::OnAir(chain, ppdu);
+        *hardware.slot(&mut model.queues) = Queue::OnAir(chain, ppdu, None);
     }
 }
 
-impl<'d, C> ChainEnded<C> for EndedView<'d, C> {
-    type Sent = Sent<(), (), ()>;
+impl<C> Rests<C> for LinkedView<'_, C> {
+    fn rest(self, chain: C, protection: Protection, _key: Option<ChainKey>) {
+        let Self(model, hardware, frames, ppdu) = self;
+        let ready = ReadyChain(chain, frames, behind(ppdu, protection));
+        if let Queue::OnAir(.., next) = hardware.slot(&mut model.queues) {
+            *next = Some(ready);
+        }
+    }
+}
 
-    fn settle(self) -> Option<ChainSettled<C, Self::Sent>> {
+/// A chain that was ready, its queue free.
+struct NextView<'d, C>(LinkedView<'d, C>, C);
+
+impl<C: Copy> Next<C> for NextView<'_, C> {
+    fn chain(&self) -> C {
+        self.1
+    }
+
+    fn start<K: Ieee80211Capabilities>(
+        self,
+        contention: Contention<K>,
+        lifetime: RemainingLifetime,
+    ) {
+        let protection = match self.0.3 {
+            Ppdu::Single(went) => went.protection,
+            Ppdu::Aggregate(went) => went.protection,
+        };
+        self.0.start(self.1, protection, None, contention, lifetime);
+    }
+}
+
+/// `ppdu` as it goes behind `protection`.
+fn behind(ppdu: WentAs, protection: Protection) -> WentAs {
+    match ppdu {
+        Ppdu::Single(went) => Ppdu::Single(SingleWent { protection, ..went }),
+        Ppdu::Aggregate(went) => Ppdu::Aggregate(AggregateWent { protection, ..went }),
+    }
+}
+
+impl<'d, C: Copy> ChainEnded<C> for EndedView<'d, C> {
+    type Sent = Sent<(), (), ()>;
+    type Next = NextView<'d, C>;
+
+    fn settle(self) -> Option<ChainSettled<C, Self::Sent, Self::Next>> {
         let Self(model, hardware) = self;
-        let Queue::Ended(chain, ppdu, answered) =
+        let Queue::Ended(chain, ppdu, next, answered) =
             core::mem::replace(hardware.slot(&mut model.queues), Queue::Free)
         else {
             panic!("the view is of an ended chain")
         };
         Some(ChainSettled {
             chain,
+            next: next.map(|ReadyChain(chain, frames, ppdu)| {
+                NextView(LinkedView(model, hardware, frames, ppdu), chain)
+            }),
             sent: ended(ppdu, answered),
         })
     }
@@ -427,11 +496,28 @@ impl<'id> TxPort<TxList<1>, Frame, ModelCaps, BYTES, BUFFERS> for Transmit<'_, '
         self.book.publish(queue, publication)
     }
 
+    fn prepare<'c>(
+        &mut self,
+        queue: TxList<1>,
+        publication: &mut impl Publish<'c, Frame, ModelCaps>,
+    ) -> Prepared {
+        self.book.prepare(queue, publication)
+    }
+
+    fn ready(&self, contender: TxContender) -> Option<TxList<1>> {
+        TxPort::<TxList<1>, Frame, ModelCaps, BYTES, BUFFERS>::ready(&self.book, contender)
+    }
+
+    fn unprepare(&mut self, contender: TxContender) {
+        TxPort::<TxList<1>, Frame, ModelCaps, BYTES, BUFFERS>::unprepare(&mut self.book, contender);
+    }
+
     fn settle<T: Settlement<Frame>>(
         &mut self,
+        next: impl FnOnce(Behind<'_, TxList<1>, Frame, SentOf<Self>>) -> Option<Start<ModelCaps>>,
         ended: impl FnOnce(TxList<1>, SentOf<Self>) -> T,
     ) -> Option<T> {
-        self.book.settle(ended)
+        self.book.settle(next, ended)
     }
 
     fn held(&self) -> TxHeld<1> {

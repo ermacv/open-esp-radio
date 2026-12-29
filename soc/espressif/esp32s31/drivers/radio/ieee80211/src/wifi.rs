@@ -48,14 +48,14 @@ use oer_portable_values_bounded::{Index, Length};
 use oer_portable_values_counter::Reading;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Agreement, AgreementSlot, ChainKey, ControlCommands, Facts, FrontLength, GatePort, GroupSlot,
-    HardwareIs, Ieee80211Capabilities, InstalledGroup, InstalledPairwise, InterfaceProtection,
-    InterfaceRole, Laying, LayingBlock, Layout, LinkCommands, NoBuffer, NotLaid, PLACES,
-    PairwiseSlot, PlaceSet, PortBase, PortRates, PortWake, Publish, Published, QueueNow,
-    ReceiveOff, ReceivePort, Receiving, Rest, RingUnits, RxCryptoStatus, RxHead, RxHeader, SentOf,
-    Settlement, Signal, Staged, StagedPlaces, SupportedBlockAck, SupportedChannel, Taken,
-    TsfRunning, TsfStopped, TxContender, TxPort, TxQueue, TxQueuePlace, TxTypes, ValueCommand,
-    data::Sealed,
+    Agreement, AgreementSlot, Behind, ChainKey, ControlCommands, Facts, FrontLength, GatePort,
+    GroupSlot, HardwareIs, Ieee80211Capabilities, InstalledGroup, InstalledPairwise,
+    InterfaceProtection, InterfaceRole, Laying, LayingBlock, Layout, LinkCommands, NoBuffer,
+    NotLaid, PLACES, PairwiseSlot, PlaceSet, PortBase, PortRates, PortWake, Prepared, Publish,
+    Published, QueueNow, ReceiveOff, ReceivePort, Receiving, Rest, RingUnits, RxCryptoStatus,
+    RxHead, RxHeader, SentOf, Settlement, Signal, Staged, StagedPlaces, Start, SupportedBlockAck,
+    SupportedChannel, Taken, TsfRunning, TsfStopped, TxContender, TxPort, TxQueue, TxQueuePlace,
+    TxTypes, ValueCommand, data::Sealed,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, channel::Channel, power::Dbm};
@@ -106,7 +106,7 @@ pub struct TxSide<
     /// The buffers' descriptors.
     pub installation: &'p mut TxInstallation<B, PLACE, N, BYTES>,
     /// What each queue carries.
-    pub air: Occupied<'p, TxAir<Chain<Q>>>,
+    pub air: Occupied<'p, TxAir<Chain<Q>, N>>,
 }
 
 /// The receive side's parts: `STAGING` places over the arena of `H`'s brand, and the server of a
@@ -1135,8 +1135,30 @@ where
         self.transmit(|port| port.publish(queue, publication))
     }
 
-    fn settle<E: Settlement<R>>(&mut self, ended: impl FnOnce(Q, SentOf<Self>) -> E) -> Option<E> {
-        self.transmit(|port| port.settle(ended))
+    fn prepare<'c>(
+        &mut self,
+        queue: Q,
+        publication: &mut impl Publish<'c, R, C::Caps>,
+    ) -> Prepared {
+        self.transmit(|port| port.prepare(queue, publication))
+    }
+
+    fn ready(&self, contender: TxContender) -> Option<Q> {
+        self.tx
+            .book
+            .ready(contender, |hardware| self.tx.air.ready(hardware))
+    }
+
+    fn unprepare(&mut self, contender: TxContender) {
+        self.transmit(|port| port.unprepare(contender));
+    }
+
+    fn settle<E: Settlement<R>>(
+        &mut self,
+        next: impl FnOnce(Behind<'_, Q, R, SentOf<Self>>) -> Option<Start<C::Caps>>,
+        ended: impl FnOnce(Q, SentOf<Self>) -> E,
+    ) -> Option<E> {
+        self.transmit(|port| port.settle(next, ended))
     }
 
     fn held(&self) -> Q::Set {

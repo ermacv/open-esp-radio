@@ -127,8 +127,19 @@ type Lent<'a, 'm, M, B> =
     TxDevice<'a, 'm, M, ModelCaps, Ticking, Raised, Chain, B, PLACE, COUNT, BYTES>;
 
 /// A free queue's view of these tests.
-type Unlinked<'d, 'a, 'm, M, B> =
-    TxFree<'d, 'a, 'm, M, Ticking, Raised, Chain, B, PLACE, COUNT, BYTES>;
+type Unlinked<'d, 'a, 'm, M, B> = TxLinks<
+    'd,
+    'a,
+    Starts<'d, 'a, 'm, M>,
+    ModelCaps,
+    Ticking,
+    Raised,
+    Chain,
+    B,
+    PLACE,
+    COUNT,
+    BYTES,
+>;
 
 /// The frame laid at `at` as the book gives it, its room lent.
 fn given<B: Brand>(
@@ -293,7 +304,7 @@ struct Bench<'a, 'm, M: RadioPlaces, B: Brand<Window = DmaWindow>> {
     installation: &'a mut TxInstallation<B, PLACE, COUNT, BYTES>,
     /// The room of each place's frame, at the place's index.
     rooms: &'a mut Vec<TxRoom<B, PLACE, BYTES>>,
-    air: &'a mut TxAir<Chain>,
+    air: &'a mut TxAir<Chain, COUNT>,
     powers: &'a TxPowerTable,
     counter: &'a Ticking,
     raised: &'a mut Raised,
@@ -1160,9 +1171,7 @@ fn a_start_programs_the_heads_interface_its_keys_entry_and_the_publications_valu
             let psdu = TxPsdu::<BYTES>::of(Length::constant::<24>(), mic(sealed(key)));
             let program = minting(|on| {
                 let ppdu = acked(on, RATE);
-                program::single(
-                    ppdu,
-                    psdu,
+                program::single(ppdu, psdu).program(
                     protection(1),
                     settings(interface(role), entry),
                     bench.powers,
@@ -1262,7 +1271,9 @@ fn assert_programmed<M: RadioPlaces, B: Brand<Window = DmaWindow>>(
     let program = minting(|on| {
         let ppdu = burst(on, burst_rate(), SPACING);
         let settings = settings(contention, lifetime, interface, key);
-        program::aggregate(&ppdu, ampdu, protection(chain), settings, bench.powers)
+        program::burst(&ppdu)
+            .of(ampdu)
+            .program(protection(chain), settings, bench.powers)
     });
     let expected = bench.written(|bench| {
         bench
@@ -1295,6 +1306,66 @@ fn a_stopped_radios_device_settles_and_starts_nothing() {
         assert_eq!(stopped(bench), (Signal::Raised, false, Some(7)));
         assert_eq!(stopped(bench), (Signal::Quiet, false, None));
         assert_eq!(bench.log.accesses().len(), before, "no register is touched");
+    });
+}
+
+/// A chain made ready behind another touches no register, and starts as one that is published there and
+/// then, word for word. What the MAC says of the one ahead is read whole before the first of them, for
+/// they are the same queue's.
+#[test]
+fn a_ready_chain_starts_as_a_published_one_behind_all_that_is_said_of_the_first() {
+    bench!(|bench| {
+        let second = Index::constant::<1>();
+        let end = |bench: &mut Bench<'_, '_, _, _>| {
+            bench.queues.take_on_air(MODEL_QUEUE);
+            bench.queues.end(MODEL_QUEUE);
+        };
+        let send = |bench: &mut Bench<'_, '_, _, _>| {
+            bench.send::<AccessPoint>(QUEUE, second, Some(KEY), ACKED, 8);
+        };
+        bench.send::<Station>(QUEUE, FIRST, None, ACKED, 7);
+        end(bench);
+        assert!(matches!(bench.end(), Ending::Settled(7, _)));
+        let published = bench.written(send);
+        end(bench);
+        assert!(matches!(bench.end(), Ending::Settled(8, _)));
+
+        bench.send::<Station>(QUEUE, FIRST, None, ACKED, 7);
+        let laid = bench.lay::<AccessPoint>(second, Some(KEY), Length::constant::<24>());
+        let mut rooms = core::mem::take(bench.rooms);
+        let before = bench.log.accesses().len();
+        minting(|on| {
+            let mut device = bench.device();
+            let behind = device.behind(QUEUE).expect("a chain is out");
+            let linked = behind.link_single(given(&mut rooms, (second, laid)), &acked(on, RATE));
+            linked.rest(8, protection(8), Some(KEY));
+            assert_eq!(device.ready_is(QUEUE), Some(8));
+        });
+        *bench.rooms = rooms;
+        assert_eq!(bench.log.accesses().len(), before, "no register is touched");
+        assert_eq!(bench.air_is(QUEUE), AirIs::Sending(7));
+
+        end(bench);
+        let (contention, lifetime) = contention();
+        let log = bench.log;
+        let mut device = bench.device();
+        let settled = device.ended().and_then(Ended::settle).expect("it ended");
+        let read = log.accesses().len();
+        assert_eq!(settled.chain, 7);
+        assert!(matches!(
+            settled.sent,
+            Sent::Single { outcome, .. } if is_acked(outcome)
+        ));
+        settled
+            .next
+            .expect("one is ready")
+            .start(contention, lifetime);
+        let started = log.accesses().split_off(read);
+        assert_eq!(started, published, "it writes the start and reads nothing");
+        assert_eq!(bench.air_is(QUEUE), AirIs::Sending(8));
+        assert_eq!(bench.device().ready_is(QUEUE), None);
+        end(bench);
+        assert!(matches!(bench.end(), Ending::Settled(8, _)));
     });
 }
 

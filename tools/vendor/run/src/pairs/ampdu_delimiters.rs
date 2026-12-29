@@ -351,7 +351,7 @@ fn link<'c>(
     let mut installation = MaybeUninit::uninit();
     let mut installation = TxInstallation::claim(&mut installation, *arena, table);
     let mut air = MaybeUninit::uninit();
-    let mut air = TxAir::<u8>::build(&mut air);
+    let mut air = TxAir::<u8, _>::build(&mut air);
     let powers = TxPowerTable::new(
         [TxPowerPair {
             primary: TxPowerIndex::new(0),

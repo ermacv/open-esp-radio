@@ -38,25 +38,85 @@ use oer_protocols_ieee80211_wire::phy::{
     DsssPreamble, FecCoding as Fec, HeGiLtf, HeRate, HtRate, LegacyRate, PpduBandwidth,
 };
 
-/// The program of the single `ppdu` whose frame is `psdu`, behind `protection`, with the
-/// queue's `settings`.
+/// What a PPDU is to the queue's words, as its publication and its linked frames give it: plain values
+/// of the MAC's, that outlive the call which chose them. The rest is of the start ([`Self::program`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Vector {
+    Legacy {
+        rate: MacLegacyRate,
+        length: MacLegacyLength,
+        response: MacLegacyTxResponse,
+    },
+    Ht {
+        rate: MacHtRate,
+        format: MacHtTxFormat,
+        length: MacHtLength,
+        minimum: MacMinimumMpduLength,
+    },
+    He {
+        rate: MacHeRate,
+        color: BssColor,
+        format: MacHeTxFormat,
+        length: MacHeApepLength,
+        minimum: MacMinimumMpduLength,
+    },
+}
+
+impl Vector {
+    /// The PPDU's program behind `protection`, with the queue's `settings`.
+    pub(super) fn program(
+        self,
+        protection: Protection,
+        settings: MacTxQueueSettings,
+        powers: &TxPowerTable,
+    ) -> MacTxProgram {
+        match self {
+            Self::Legacy {
+                rate,
+                length,
+                response,
+            } => MacTxProgram::Legacy(MacLegacyTxProgram::new(MacLegacyTxParameters {
+                control: control(protection, legacy_control(rate), powers),
+                rate,
+                length,
+                data_power: powers.at(rate.power_entry()).primary,
+                response,
+                queue: settings,
+            })),
+            Self::Ht {
+                rate,
+                format,
+                length,
+                minimum,
+            } => ht(rate, format, length, minimum, protection, settings, powers),
+            Self::He {
+                rate,
+                color,
+                format,
+                length,
+                minimum,
+            } => he(
+                (rate, color),
+                format,
+                length,
+                minimum,
+                protection,
+                settings,
+                powers,
+            ),
+        }
+    }
+}
+
+/// The single `ppdu` whose frame is `psdu`.
 pub(super) fn single<K: Ieee80211Capabilities, const BYTES: usize>(
     ppdu: SinglePpdu<'_, K>,
     psdu: TxPsdu<BYTES>,
-    protection: Protection,
-    settings: MacTxQueueSettings,
-    powers: &TxPowerTable,
-) -> MacTxProgram {
-    let legacy = |rate, response| {
-        let rate = legacy(rate);
-        MacTxProgram::Legacy(MacLegacyTxProgram::new(MacLegacyTxParameters {
-            control: control(protection, legacy_control(rate), powers),
-            rate,
-            length: MacLegacyLength::of_psdu(psdu),
-            data_power: powers.at(rate.power_entry()).primary,
-            response,
-            queue: settings,
-        }))
+) -> Vector {
+    let legacy = |rate, response| Vector::Legacy {
+        rate: legacy(rate),
+        length: MacLegacyLength::of_psdu(psdu),
+        response,
     };
     // An HT or an HE PPDU of one frame awaits its ACK: whether one may go awaiting nothing is not known
     // (`PLCP_FORMAT` of the block's facts).
@@ -67,24 +127,19 @@ pub(super) fn single<K: Ieee80211Capabilities, const BYTES: usize>(
     };
     match rate.phy() {
         SinglePhy::Legacy(rate) => legacy(rate, MacLegacyTxResponse::Ack),
-        SinglePhy::Ht(rate) => ht(
-            HtRates::<K>::mac(rate),
-            MacHtTxFormat::SingleMpdu,
-            MacHtLength::of_psdu(psdu),
-            NO_NEXT,
-            protection,
-            settings,
-            powers,
-        ),
-        SinglePhy::He(HeSu { rate, color }) => he(
-            (HeRates::<K>::mac(rate), color),
-            MacHeTxFormat::Smpdu,
-            MacHeApepLength::of_smpdu(psdu),
-            NO_NEXT,
-            protection,
-            settings,
-            powers,
-        ),
+        SinglePhy::Ht(rate) => Vector::Ht {
+            rate: HtRates::<K>::mac(rate),
+            format: MacHtTxFormat::SingleMpdu,
+            length: MacHtLength::of_psdu(psdu),
+            minimum: NO_NEXT,
+        },
+        SinglePhy::He(HeSu { rate, color }) => Vector::He {
+            rate: HeRates::<K>::mac(rate),
+            color,
+            format: MacHeTxFormat::Smpdu,
+            length: MacHeApepLength::of_smpdu(psdu),
+            minimum: NO_NEXT,
+        },
     }
 }
 
@@ -119,35 +174,41 @@ pub(super) fn minimum<K: Ieee80211Capabilities>(
     MacMinimumMpduLength::octets(ppdu.minimum.field::<{ MacMinimumMpduLength::WIDTH }>())
 }
 
-/// The program of the aggregate `ppdu` linked as `ampdu`, behind `protection`, with the queue's
-/// `settings`.
-pub(super) fn aggregate<K: Ieee80211Capabilities>(
-    ppdu: &AggregatePpdu<'_, K>,
-    ampdu: Ampdu,
-    protection: Protection,
-    settings: MacTxQueueSettings,
-    powers: &TxPowerTable,
-) -> MacTxProgram {
-    let Ampdu { octets, count } = ampdu;
+/// An aggregate before its frames are counted.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Burst {
+    Ht(MacHtRate, MacMinimumMpduLength),
+    He(MacHeRate, BssColor, MacMinimumMpduLength),
+}
+
+/// The aggregate `ppdu`, none of its frames linked.
+pub(super) fn burst<K: Ieee80211Capabilities>(ppdu: &AggregatePpdu<'_, K>) -> Burst {
     match ppdu.rate.phy() {
-        AmpduPhy::Ht(rate) => ht(
-            HtRates::<K>::mac(rate),
-            MacHtTxFormat::Ampdu(count),
-            MacHtLength::of_ampdu(octets.get()),
-            minimum(ppdu),
-            protection,
-            settings,
-            powers,
-        ),
-        AmpduPhy::He(HeSu { rate, color }) => he(
-            (HeRates::<K>::mac(rate), color),
-            MacHeTxFormat::Ampdu(count),
-            MacHeApepLength::of_ampdu(octets.get()),
-            minimum(ppdu),
-            protection,
-            settings,
-            powers,
-        ),
+        AmpduPhy::Ht(rate) => Burst::Ht(HtRates::<K>::mac(rate), minimum(ppdu)),
+        AmpduPhy::He(HeSu { rate, color }) => {
+            Burst::He(HeRates::<K>::mac(rate), color, minimum(ppdu))
+        }
+    }
+}
+
+impl Burst {
+    /// The aggregate linked as `ampdu`.
+    pub(super) fn of(self, Ampdu { octets, count }: Ampdu) -> Vector {
+        match self {
+            Self::Ht(rate, minimum) => Vector::Ht {
+                rate,
+                format: MacHtTxFormat::Ampdu(count),
+                length: MacHtLength::of_ampdu(octets.get()),
+                minimum,
+            },
+            Self::He(rate, color, minimum) => Vector::He {
+                rate,
+                color,
+                format: MacHeTxFormat::Ampdu(count),
+                length: MacHeApepLength::of_ampdu(octets.get()),
+                minimum,
+            },
+        }
     }
 }
 
