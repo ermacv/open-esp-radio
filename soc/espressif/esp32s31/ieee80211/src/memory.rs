@@ -125,7 +125,7 @@ pub const LENT: usize = if CHAIN + 4 < BUFFERS - OWN {
 };
 /// The received units that the network has at once, and its places to copy into: two MSDUs of 1 500 octets
 /// for each long place, since an A-MSDU is copied whole or not at all.
-pub const UNITS: usize = 4;
+pub const UNITS: usize = 8;
 /// The received units that the controller has at once.
 pub(crate) const HEARD: usize = 4;
 pub const COPIES: usize = 2 * LONG;
