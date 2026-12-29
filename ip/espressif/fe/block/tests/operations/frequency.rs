@@ -532,32 +532,33 @@ fn the_number_addresses_are_two_in_the_control_and_nine_in_words_written_whole()
     let addresses = PhyFrequencyI2cNumberAddresses::new(
         [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(|address| U32::new(address).expect("five bits")),
     );
-    let packed = |six: [u32; 6]| {
-        six.iter()
-            .rev()
-            .fold(0, |word, address| word << 5 | address)
-    };
-    let mut log = JournalLog::new(quiet());
-    on_journal(&mut log, u32::MAX, |hardware| {
-        hardware.frequency.configure_i2c_number_addresses(addresses);
-        let control = hardware.frequency.read_i2c_number_control();
-        assert_eq!(control.bits_8_12_opaque().get(), 1);
-        assert_eq!(control.bits_13_17_opaque().get(), 2);
-        assert_eq!(
-            control.memory_read_mode().get(),
-            3,
-            "the RMW keeps the read mode"
-        );
-    });
-    let written: Vec<u32> = log
-        .accesses()
-        .iter()
-        .filter(|access| access.direction == oer_portable_machine_model::Direction::Write)
-        .map(|access| access.value)
-        .skip(1)
-        .collect();
-    assert_eq!(
-        written,
-        [packed([3, 4, 5, 6, 7, 8]), packed([9, 10, 11, 0, 0, 0]), 0]
+    same_over_fills(
+        quiet,
+        |hardware| hardware.frequency.configure_i2c_number_addresses(addresses),
+        |hardware| {
+            hardware.frequency.modify_i2c_number_control(|w| {
+                w.set_bits_8_12_opaque(U32::constant::<1>())
+                    .set_bits_13_17_opaque(U32::constant::<2>());
+            });
+            for (index, six) in [[3, 4, 5, 6, 7, 8], [9, 10, 11, 0, 0, 0], [0; 6]]
+                .into_iter()
+                .enumerate()
+            {
+                let [f0, f1, f2, f3, f4, f5] =
+                    six.map(|address| U32::new(address).expect("five bits"));
+                hardware.frequency.write_i2c_number_word(
+                    Index::new(index).expect("three words"),
+                    |w| {
+                        w.set_bits_0_4_opaque(f0)
+                            .set_bits_5_9_opaque(f1)
+                            .set_bits_10_14_opaque(f2)
+                            .set_bits_15_19_opaque(f3)
+                            .set_bits_20_24_opaque(f4)
+                            .set_bits_25_29_opaque(f5)
+                            .set_bits_30_31_opaque(U32::ZERO);
+                    },
+                );
+            }
+        },
     );
 }
