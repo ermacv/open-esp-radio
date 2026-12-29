@@ -71,7 +71,12 @@ pub struct TemperatureSensor<'d, S: Supply> {
 impl<'d, S: Supply> TemperatureSensor<'d, S> {
     /// Take the sensor and switch it off: a program's reset leaves it as the last program had
     /// it, on among others, since its words lie in a domain which keeps them.
+    ///
+    /// Its clock is opened for that, and the switch-off shuts it: the sensor's own power is a word of
+    /// its block, and a store there is lost behind a shut clock. So one state follows whatever was
+    /// left, the sensor's power off among it.
     pub fn take(sensor: &'d mut Sensor<S::Place>, supply: &'d mut S) -> Self {
+        supply.open_clock();
         drop(Core {
             sensor: &mut *sensor,
             supply: &mut *supply,

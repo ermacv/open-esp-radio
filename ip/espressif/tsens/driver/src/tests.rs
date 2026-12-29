@@ -135,7 +135,7 @@ fn with(body: impl for<'l> FnOnce(&'l Log, &mut Sensor<Hooked<'l, Log, Unit>>, &
 fn over(body: impl for<'l> FnOnce(&'l Log, TemperatureSensor<'_, Wired<'l>>)) {
     with(|log, sensor, supply| {
         let sensor = TemperatureSensor::take(sensor, supply);
-        assert_eq!(log.answers().take_steps(), OFF);
+        assert_eq!(log.answers().take_steps(), TAKEN);
         body(log, sensor);
     });
 }
@@ -147,6 +147,13 @@ const ON: [Step; 6] = [
     Step::ClockOpen,
     Step::Reset,
     Step::Power(PowerUp::Enabled),
+];
+/// The take: a switch-off whose first store finds the sensor's clock open.
+const TAKEN: [Step; 4] = [
+    Step::ClockOpen,
+    Step::Power(PowerUp::Disabled),
+    Step::ClockClosed,
+    Step::SideOff,
 ];
 const OFF: [Step; 3] = [
     Step::Power(PowerUp::Disabled),
