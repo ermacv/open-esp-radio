@@ -1,38 +1,37 @@
 //! The numbers of an image's radio, in `[package.metadata.open-radio.radio]`
 //! ([`oer_build_image_radio`]).
 
+use oer_build_image_radio::Numbers;
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::Result;
 
-const KEY: &str = "radio";
+pub(crate) const KEY: &str = "radio";
 
-/// The value that hands the numbers of `package`'s radio in the workspace
-/// `metadata` to its build: of a package that declares none too, by which a
-/// radio's recipe refuses.
+/// The numbers that `package` declares, none where it says nothing.
 ///
 /// # Errors
 ///
-/// The workspace has no `package`, or `radio` is not of its form.
-fn of_metadata(metadata: &Value, package: &str) -> Result<String> {
-    let numbers = crate::manifest::declared(metadata, package, KEY)?
-        .map(oer_build_image_radio::Numbers::deserialize)
+/// `radio` is not of its form.
+pub(crate) fn read(package: &str, declared: Option<&Value>) -> Result<Option<Numbers>> {
+    declared
+        .map(Numbers::deserialize)
         .transpose()
-        .map_err(|error| format!("{package}: `{KEY}`: {error}"))?;
-    Ok(oer_build_image_radio::handed(numbers)?)
+        .map_err(|error| format!("{package}: `{KEY}`: {error}").into())
 }
 
-/// Hand `command`, a build of `package` from the workspace at `root`, the
-/// numbers of its radio, in the place of whatever the environment has.
-pub(crate) fn hand(
-    parent: oer_os_process::Parent,
-    command: &mut oer_os_process::Program,
-    root: &std::path::Path,
-    package: &str,
-) -> Result<()> {
-    let handed = of_metadata(&crate::manifest::workspace_metadata(parent, root)?, package)?;
-    command.env(oer_build_image_radio::VARIABLE, handed);
+/// Hand `command`, a build of an image that declares `numbers`, what its radio's recipe reads, in the place of
+/// whatever the environment has: of an image that declares none too, by which a radio's recipe refuses.
+///
+/// # Errors
+///
+/// The numbers have no text.
+pub(crate) fn hand(command: &mut oer_os_process::Program, numbers: Option<Numbers>) -> Result<()> {
+    command.env(
+        oer_build_image_radio::VARIABLE,
+        oer_build_image_radio::handed(numbers)?,
+    );
     Ok(())
 }
 
@@ -40,11 +39,8 @@ pub(crate) fn hand(
 mod tests {
     use super::*;
 
-    fn handed(open_radio: Value) -> Result<String> {
-        let metadata = serde_json::json!({ "packages": [
-            { "name": "image", "metadata": { "open-radio": open_radio } },
-        ] });
-        of_metadata(&metadata, "image")
+    fn handed(declared: Option<&Value>) -> Result<String> {
+        Ok(oer_build_image_radio::handed(read("image", declared)?)?)
     }
 
     #[test]
@@ -52,7 +48,7 @@ mod tests {
         let table = serde_json::json!({
             "receive-window": 4, "longest-chain": 6, "gathers": "beside-the-air", "ring": 8,
         });
-        let value = handed(serde_json::json!({ "radio": table })).unwrap();
+        let value = handed(Some(&table)).unwrap();
         let constants = oer_build_image_radio::rendered(Some(&value)).unwrap();
         assert!(constants.contains("WINDOW: usize = 4;"), "{constants}");
         assert!(constants.contains("CHAIN: usize = 6;"), "{constants}");
@@ -61,9 +57,9 @@ mod tests {
 
     #[test]
     fn a_radio_without_numbers_is_refused_and_so_is_half_of_them() {
-        let value = handed(serde_json::json!({})).unwrap();
+        let value = handed(None).unwrap();
         assert!(oer_build_image_radio::rendered(Some(&value)).is_err());
-        let half = serde_json::json!({ "radio": { "receive-window": 4 } });
-        assert!(handed(half).is_err());
+        let half = serde_json::json!({ "receive-window": 4 });
+        assert!(handed(Some(&half)).is_err());
     }
 }

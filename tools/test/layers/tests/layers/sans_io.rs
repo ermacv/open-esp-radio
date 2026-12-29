@@ -27,6 +27,33 @@ pub(crate) fn sans_io(manifest: &toml::Value) -> bool {
 /// which [`sans_io`] reads.
 const LAYERS: &[&str] = &["sans-io"];
 
+/// The pipeline refuses a key that nobody knows in the manifest of an image that it builds. Here every package of the
+/// tree is held to the same names: a misspelt `layer` would take a crate out of the rules in silence.
+#[test]
+fn every_key_of_a_package_s_open_radio_table_is_a_known_one() {
+    let mut declared = 0_usize;
+    let mut refused = Vec::new();
+    for (path, manifest) in packages(&root()) {
+        let package = manifest.get("package");
+        let Some(table) = package
+            .and_then(|package| package.get("metadata"))
+            .and_then(|metadata| metadata.get("open-radio"))
+        else {
+            continue;
+        };
+        declared += 1;
+        let name = package
+            .and_then(|package| package.get("name"))
+            .and_then(toml::Value::as_str)
+            .unwrap_or(&path);
+        if let Err(error) = oer_build_image_build::manifest::check(name, table) {
+            refused.push(std::format!("{path}: {error}"));
+        }
+    }
+    assert!(declared > 0, "no package declares anything");
+    assert!(refused.is_empty(), "{refused:#?}");
+}
+
 #[test]
 fn every_declared_layer_is_a_known_one() {
     let unknown = packages(&root())

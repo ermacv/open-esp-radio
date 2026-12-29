@@ -9,15 +9,15 @@ use serde_json::Value;
 
 use crate::Result;
 
-const KEY: &str = "installed-trap";
+pub(crate) const KEY: &str = "installed-trap";
 
-/// The installed traps `package` declares in the workspace `metadata`.
+/// The installed traps that `package` declares, none where it says nothing.
 ///
 /// # Errors
 ///
-/// The workspace has no `package`, or the key is malformed.
-pub(crate) fn of_metadata(metadata: &Value, package: &str) -> Result<Vec<InstalledTrap>> {
-    match crate::manifest::declared(metadata, package, KEY)? {
+/// The key is malformed.
+pub(crate) fn read(package: &str, declared: Option<&Value>) -> Result<Vec<InstalledTrap>> {
+    match declared {
         None => Ok(Vec::new()),
         Some(value) => serde_json::from_value(value.clone()).map_err(|error| {
             format!("{package}: `{KEY}` is a list of {{ entry, installer, holder }}: {error}")
@@ -26,33 +26,18 @@ pub(crate) fn of_metadata(metadata: &Value, package: &str) -> Result<Vec<Install
     }
 }
 
-/// [`of_metadata`] of the checkout at `root`.
-pub(crate) fn declared(
-    parent: oer_os_process::Parent,
-    root: &std::path::Path,
-    package: &str,
-) -> Result<Vec<InstalledTrap>> {
-    of_metadata(&crate::manifest::workspace_metadata(parent, root)?, package)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn metadata(open_radio: Value) -> Value {
-        serde_json::json!({ "packages": [
-            { "name": "image", "metadata": { "open-radio": open_radio } },
-        ] })
-    }
-
     #[test]
     fn each_installed_trap_is_read_with_its_holder_where_named() {
-        let traps = of_metadata(
-            &metadata(serde_json::json!({ KEY: [
+        let traps = read(
+            "image",
+            Some(&serde_json::json!([
                 { "entry": "ext_trap", "installer": "ext_enter", "holder": "ext_vectors" },
                 { "entry": "other", "installer": "install" },
-            ] })),
-            "image",
+            ])),
         )
         .unwrap();
         assert_eq!(
@@ -70,17 +55,13 @@ mod tests {
                 },
             ]
         );
-        assert!(
-            of_metadata(&metadata(serde_json::json!({})), "image")
-                .unwrap()
-                .is_empty()
-        );
+        assert!(read("image", None).unwrap().is_empty());
         // An unknown field or a missing installer is refused.
         for wrong in [
             serde_json::json!([{ "entry": "e", "installer": "i", "vector": "v" }]),
             serde_json::json!([{ "entry": "e" }]),
         ] {
-            assert!(of_metadata(&metadata(serde_json::json!({ KEY: wrong })), "image").is_err());
+            assert!(read("image", Some(&wrong)).is_err());
         }
     }
 }

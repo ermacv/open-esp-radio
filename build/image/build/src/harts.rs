@@ -30,7 +30,7 @@ use serde_json::Value;
 
 use crate::Result;
 
-const KEY: &str = "harts";
+pub(crate) const KEY: &str = "harts";
 /// The HIL's agent on the chip, which answers how deep the stacks went.
 const AGENT: &str = "oer-hil-agent";
 
@@ -80,33 +80,66 @@ impl WrittenStack {
     }
 }
 
-/// What `package`, in the workspace at `root`, says of its harts, ascending.
-///
-/// # Errors
-///
-/// `cargo metadata` fails, or as [`of_metadata`].
-pub(crate) fn declared(
-    parent: oer_os_process::Parent,
-    root: &std::path::Path,
-    application: &crate::Application,
-    profile: &Profile,
-) -> Result<(Vec<ImageHart>, StackPaint)> {
-    let metadata = crate::manifest::workspace_metadata(parent, root)?;
-    Ok((
-        of_metadata(&metadata, &application.package, profile)?,
-        paint(&metadata, &application.package)?,
-    ))
+/// What an image declares of its harts, in the order of its table.
+#[derive(Debug)]
+pub(crate) struct Declared(Vec<Hart>);
+
+#[derive(Debug)]
+struct Hart {
+    /// `boot`, or the hart's number.
+    name: String,
+    region: Option<RuntimeRegion>,
+    stack: ImageStack,
+    isr_stack: ImageStack,
 }
 
-/// The harts `package` declares in the workspace `metadata`, as [`declared`].
+impl Declared {
+    /// What `package` says in its table `declared`.
+    ///
+    /// # Errors
+    ///
+    /// The table or a hart's value in it is malformed.
+    pub(crate) fn read(package: &str, declared: &Value) -> Result<Self> {
+        let entries = declared.as_object().ok_or_else(|| {
+            format!("{package}: `{KEY}` is a table by hart (`boot`, or the hart's number)")
+        })?;
+        let mut harts = Vec::new();
+        for (name, value) in entries {
+            let refused = |error: String| format!("{package}: `{KEY}.{name}`: {error}");
+            let written =
+                Written::deserialize(value).map_err(|error| refused(error.to_string()))?;
+            if written.isr_stack.region.is_some() {
+                return Err(refused(
+                    "`isr-stack` has no `region`: an interrupt stack lies in the SRAM".to_owned(),
+                )
+                .into());
+            }
+            harts.push(Hart {
+                name: name.clone(),
+                region: written.stack.region,
+                stack: written
+                    .stack
+                    .stack()
+                    .map_err(|error| refused(format!("`stack`: {error}")))?,
+                isr_stack: written
+                    .isr_stack
+                    .stack()
+                    .map_err(|error| refused(format!("`isr-stack`: {error}")))?,
+            });
+        }
+        Ok(Self(harts))
+    }
+}
+
+/// The harts of `package`, which declares `declared`, on the chip of `profile`, ascending: the boot hart alone where
+/// it says nothing.
 ///
 /// # Errors
 ///
-/// The workspace has no `package`, or its declaration is malformed, names a
-/// hart outside the chip or one twice, or omits the boot hart.
-pub(crate) fn of_metadata(
-    metadata: &Value,
+/// The declaration names a hart outside the chip or one twice, or omits the boot hart.
+pub(crate) fn of_chip(
     package: &str,
+    declared: Option<&Declared>,
     profile: &Profile,
 ) -> Result<Vec<ImageHart>> {
     let interrupts = profile
@@ -115,18 +148,15 @@ pub(crate) fn of_metadata(
         .as_ref()
         .ok_or("`harts` needs the chip's hart facts")?;
     let boot = interrupts.boot_hart;
-    let Some(declared) = crate::manifest::declared(metadata, package, KEY)? else {
+    let Some(Declared(entries)) = declared else {
         return Ok(vec![ImageHart::plain(boot)]);
     };
-    let entries = declared.as_object().ok_or_else(|| {
-        format!("{package}: `{KEY}` is a table by hart (`boot`, or the hart's number)")
-    })?;
     let mut harts: Vec<ImageHart> = Vec::new();
-    for (name, value) in entries {
-        let hart = match name.as_str() {
+    for entry in entries {
+        let hart = match entry.name.as_str() {
             "boot" => boot,
             number => number.parse::<u32>().map_err(|_| {
-                format!("{package}: `{KEY}` names `{name}`, not `boot` or a hart's number")
+                format!("{package}: `{KEY}` names `{number}`, not `boot` or a hart's number")
             })?,
         };
         if !interrupts.harts.contains(&hart) {
@@ -137,25 +167,11 @@ pub(crate) fn of_metadata(
         if harts.iter().any(|known| known.hart == hart) {
             return Err(format!("{package}: `{KEY}` names hart {hart} twice").into());
         }
-        let refused = |error: String| format!("{package}: `{KEY}.{name}`: {error}");
-        let written = Written::deserialize(value).map_err(|error| refused(error.to_string()))?;
-        if written.isr_stack.region.is_some() {
-            return Err(refused(
-                "`isr-stack` has no `region`: an interrupt stack lies in the SRAM".to_owned(),
-            )
-            .into());
-        }
         harts.push(ImageHart {
             hart,
-            region: written.stack.region,
-            stack: written
-                .stack
-                .stack()
-                .map_err(|error| refused(format!("`stack`: {error}")))?,
-            isr_stack: written
-                .isr_stack
-                .stack()
-                .map_err(|error| refused(format!("`isr-stack`: {error}")))?,
+            region: entry.region,
+            stack: entry.stack,
+            isr_stack: entry.isr_stack,
         });
     }
     if !harts.iter().any(|known| known.hart == boot) {
@@ -185,35 +201,37 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn harts(value: Value) -> Result<Vec<ImageHart>> {
-        let metadata = json!({"packages": [
-            {"name": "image", "metadata": {"open-radio": {"harts": value}}},
-        ]});
-        of_metadata(&metadata, "image", &Profile::tracked("esp32s31").unwrap())
+    fn harts(value: Option<&Value>) -> Result<Vec<ImageHart>> {
+        let declared = value
+            .map(|value| Declared::read("image", value))
+            .transpose()?;
+        of_chip(
+            "image",
+            declared.as_ref(),
+            &Profile::tracked("esp32s31").unwrap(),
+        )
     }
 
     #[test]
     fn an_image_runs_the_boot_hart_unless_it_declares_more() {
-        let plain = json!({"packages": [{"name": "plain", "metadata": null}]});
-        let profile = Profile::tracked("esp32s31").unwrap();
         let boot = ImageHart::plain(0);
-        assert_eq!(of_metadata(&plain, "plain", &profile).unwrap(), [boot]);
-        assert_eq!(harts(json!({ "boot": {} })).unwrap(), [boot]);
+        assert_eq!(harts(None).unwrap(), [boot]);
+        assert_eq!(harts(Some(&json!({ "boot": {} }))).unwrap(), [boot]);
         assert_eq!(
-            harts(json!({ "1": {}, "boot": {} })).unwrap(),
+            harts(Some(&json!({ "1": {}, "boot": {} }))).unwrap(),
             [boot, ImageHart::plain(1)]
         );
     }
 
     #[test]
     fn each_hart_s_stacks_are_its_own() {
-        let read = harts(json!({
+        let read = harts(Some(&json!({
             "boot": {
                 "stack": { "region": "sram", "margin-percent": 0 },
                 "isr-stack": { "bytes": 32768 },
             },
             "1": { "stack": { "bytes": 8192, "guard": "declined" } },
-        }))
+        })))
         .unwrap();
         let mut first = ImageHart::plain(0);
         first.region = Some(RuntimeRegion::Sram);
@@ -279,7 +297,7 @@ mod tests {
                 "no `region`",
             ),
         ] {
-            let error = harts(value.clone()).unwrap_err().to_string();
+            let error = harts(Some(&value)).unwrap_err().to_string();
             assert!(error.contains(says), "{value}: {error}");
         }
     }

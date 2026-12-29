@@ -149,14 +149,16 @@ pub fn run(
     let board = way.board(named, CHANGES)?;
     eprintln!("fw: building {image}, for {}", board.name());
     // Before the board is held: a broken check ends the command here.
-    let image::Built { bundle, report } = image::build(parent, root, image, broken, None, choice)?;
+    let image::Built {
+        console,
+        bundle,
+        report,
+    } = image::build(parent, root, image, broken, None, choice)?;
     image::print_summary(image, &bundle, &report)?;
     let told = told(broken, image, Some(&report));
     let held_board = way.hold(&board)?;
     write_image(image, &bundle, &held_board)?;
-    if oer_build_image_build::console::of_image(parent, root, image)?
-        == oer_build_image_build::console::Console::Hil
-    {
+    if console == oer_build_image_build::console::Console::Hil {
         let code = hil_run(image, held_board, &bundle, timeout)?;
         eprintln!("fw: ran {image}{told}");
         return Ok(code);
@@ -499,7 +501,7 @@ pub fn build(
     broken: WhenBroken,
     choice: &image::Choice,
 ) -> Result<()> {
-    let image::Built { bundle, report } =
+    let image::Built { bundle, report, .. } =
         image::build(parent, root, image_name, broken, binary, choice)?;
     image::print_tables(&bundle)?;
     for segment in bundle.segments() {
