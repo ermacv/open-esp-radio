@@ -8,9 +8,9 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RegModemClkEn;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::modem_bus_clock;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_phy_module;
+use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
 /// The guard's destructor's take-down, from RF open: the module's clock
 /// held before it, as the registration holds it; after it the modem's
@@ -45,7 +45,7 @@ fn the_take_down_disarms_the_baseband_s_watchdog_first() {
         baseband_watchdog_control as control, baseband_watchdog_enable as enable,
     };
     use oer_portable_machine_model::{Direction, Place, Width, offset};
-    use oer_soc_espressif_esp32s31_testing_models::regions::{modem_syscon, wifi_bb};
+    use oer_soc_espressif_esp32s31_testing_models::{regions::modem_syscon, regions::wifi_bb};
     let log = JournalLog::new(PhyDevices::new(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,

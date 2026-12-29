@@ -1,0 +1,18 @@
+[package]
+name = "oer-ip-espressif-tsens-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The host model of Espressif's temperature sensor over a journal of register accesses: its output's code"
+
+[dependencies]
+oer-ip-espressif-tsens-block = { path = "../block" }
+oer-portable-machine-model = { path = "../../../../portable/machine/model" }
+oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+
+[lints]
+workspace = true

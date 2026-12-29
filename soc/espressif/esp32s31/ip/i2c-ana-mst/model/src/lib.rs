@@ -5,7 +5,7 @@
 //! - [`AnalogMaster`], the transport: two hosts, each publishing a command
 //!   at a write of its control word and answering the word's reads, busy as
 //!   its script says, with a read command's byte in the data field. It
-//!   answers MMIO words ([`Answers`]) and names no analog register's
+//!   answers MMIO words and names no analog register's
 //!   behaviour.
 //! - An [`AnalogSpace`], the devices behind the bus: told of each byte a
 //!   write command leaves at its [`Address`], it answers a byte for each
@@ -16,14 +16,18 @@
 //!
 //! The master reads a command through the PAC's host placement over a copy
 //! of the word, never by a mask.
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
 
 use alloc::{collections::BTreeMap, vec::Vec};
 use core::cell::Cell;
 
 use oer_portable_machine_mmio::{Block, Placement, hook::Hooked};
 use oer_portable_machine_model::{
-    Access, Answers, BlockFacts, BlockWords, Direction, Entry, EntryIndex, Probe, Read, Region,
-    RunInstant, Width, Write, offset,
+    Access, BlockWords, Direction, Entry, EntryIndex, Probe, Read, Region, RunInstant, Width,
+    Write, offset,
 };
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
@@ -38,8 +42,10 @@ use oer_soc_espressif_esp32s31_pac::{
 
 use oer_portable_time_values::Duration;
 
-use crate::regions::i2c_ana_mst::REGION as I2C_ANA_MST;
 use oer_portable_machine_model::host_idle::HostIdle;
+
+/// The master's region.
+const I2C_ANA_MST: Region = Region::of::<instances::I2cAnaMst>();
 
 /// The words of the master a copy holds: its block's window.
 const WORDS: usize = instances::i2c_ana_mst::SIZE / 4;
@@ -343,21 +349,6 @@ impl<S: AnalogSpace> AnalogMaster<S> {
             Host::Host1 => change(&mut hosts[1]),
         }
         self.hosts.set(hosts);
-    }
-}
-
-/// The master alone: the words it does not own read as written.
-impl<S: AnalogSpace> Answers for AnalogMaster<S> {
-    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
-        Self::read(self, block, read);
-    }
-
-    fn written(&self, _: &mut BlockWords<'_>, write: &Write) {
-        Self::written(self, write);
-    }
-
-    fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
-        crate::facts::of(region)
     }
 }
 

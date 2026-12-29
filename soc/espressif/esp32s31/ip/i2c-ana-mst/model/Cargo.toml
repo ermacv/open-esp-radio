@@ -1,0 +1,20 @@
+[package]
+name = "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The host model of the ESP32-S31's analog I2C master over a journal of register accesses: its two hosts, the devices behind the bus, and the bus's view of a record"
+
+[dependencies]
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
+oer-portable-machine-model = { path = "../../../../../../portable/machine/model" }
+oer-portable-time-values = { path = "../../../../../../portable/time/values" }
+oer-portable-values-address-space = { path = "../../../../../../portable/values/address-space" }
+oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
+oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
+
+[lints]
+workspace = true

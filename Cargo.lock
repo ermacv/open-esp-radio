@@ -2903,6 +2903,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-ip-espressif-tsens-model"
+version = "0.1.0"
+dependencies = [
+ "oer-ip-espressif-tsens-block",
+ "oer-portable-machine-model",
+ "oer-portable-values-address-space",
+ "oer-portable-values-bounded",
+]
+
+[[package]]
 name = "oer-ip-espressif-usb-serial-jtag-block"
 version = "0.1.0"
 dependencies = [
@@ -2934,6 +2944,15 @@ dependencies = [
  "oer-portable-machine-model",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
+]
+
+[[package]]
+name = "oer-ip-espressif-wifi-bb-model"
+version = "0.1.0"
+dependencies = [
+ "oer-ip-espressif-wifi-bb-block",
+ "oer-portable-machine-model",
+ "oer-portable-values-address-space",
 ]
 
 [[package]]
@@ -4106,6 +4125,7 @@ dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model",
  "oer-soc-espressif-esp32s31-ip-lp-ana-block",
  "oer-soc-espressif-esp32s31-knowledge",
  "oer-soc-espressif-esp32s31-pac",
@@ -4123,6 +4143,7 @@ dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model",
  "oer-soc-espressif-esp32s31-ip-lp-ana-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
@@ -4228,6 +4249,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model",
  "oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block",
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-memspi2-block",
@@ -4289,6 +4311,7 @@ dependencies = [
  "oer-ip-espressif-fe-block",
  "oer-ip-espressif-fe-model",
  "oer-ip-espressif-tsens-driver",
+ "oer-ip-espressif-tsens-model",
  "oer-ip-espressif-wifi-bb-block",
  "oer-ip-espressif-wifi-mac-block",
  "oer-portable-bus-byte-registers",
@@ -4304,7 +4327,9 @@ dependencies = [
  "oer-protocols-radio-regulatory",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model",
  "oer-soc-espressif-esp32s31-ip-modem-syscon-block",
+ "oer-soc-espressif-esp32s31-ip-modem-syscon-model",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-radio-coex",
  "oer-tools-test-ui-cases",
@@ -4331,6 +4356,8 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model",
+ "oer-soc-espressif-esp32s31-ip-modem-syscon-model",
  "oer-soc-espressif-esp32s31-testing-models",
 ]
 
@@ -4370,6 +4397,7 @@ dependencies = [
  "oer-ip-espressif-systimer-block",
  "oer-ip-espressif-timg-block",
  "oer-ip-espressif-tsens-block",
+ "oer-ip-espressif-tsens-model",
  "oer-ip-espressif-usb-serial-jtag-block",
  "oer-ip-espressif-wifi-bb-block",
  "oer-ip-espressif-wifi-mac-block",
@@ -4394,6 +4422,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-hp-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model",
  "oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block",
  "oer-soc-espressif-esp32s31-ip-lp-ana-block",
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
@@ -4403,6 +4432,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-memspi3-block",
  "oer-soc-espressif-esp32s31-ip-modem-lpcon-block",
  "oer-soc-espressif-esp32s31-ip-modem-syscon-block",
+ "oer-soc-espressif-esp32s31-ip-modem-syscon-model",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
  "oer-soc-espressif-esp32s31-ip-pvt-block",
  "oer-soc-espressif-esp32s31-ip-spi-mem-c-block",
@@ -4576,8 +4606,21 @@ dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-time-values",
+ "oer-portable-values-address-space",
+ "oer-portable-values-bounded",
+ "oer-soc-espressif-esp32s31-pac",
 ]
 
 [[package]]
@@ -4691,6 +4734,16 @@ dependencies = [
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-modem-syscon-model"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-values-address-space",
+ "oer-soc-espressif-esp32s31-pac",
 ]
 
 [[package]]
@@ -4820,8 +4873,9 @@ dependencies = [
  "oer-ip-espressif-fe-block",
  "oer-ip-espressif-fe-model",
  "oer-ip-espressif-modem-pwr-block",
- "oer-ip-espressif-tsens-block",
+ "oer-ip-espressif-tsens-model",
  "oer-ip-espressif-wifi-bb-block",
+ "oer-ip-espressif-wifi-bb-model",
  "oer-portable-bus-contracts-command-port",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
@@ -4830,7 +4884,9 @@ dependencies = [
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model",
  "oer-soc-espressif-esp32s31-ip-memspi3-model",
+ "oer-soc-espressif-esp32s31-ip-modem-syscon-model",
  "oer-soc-espressif-esp32s31-pac",
 ]
 
@@ -5233,6 +5289,7 @@ dependencies = [
  "oer-ip-espressif-systimer-access-order",
  "oer-ip-espressif-systimer-block",
  "oer-ip-espressif-tsens-driver",
+ "oer-ip-espressif-tsens-model",
  "oer-ip-espressif-wifi-mac-block",
  "oer-ip-espressif-wifi-mac-model",
  "oer-portable-machine-mmio",
@@ -5253,6 +5310,8 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model",
+ "oer-soc-espressif-esp32s31-ip-modem-syscon-model",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-radio-coex",
  "oer-soc-espressif-family-radio-ieee80211-policy",

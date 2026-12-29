@@ -23,9 +23,9 @@ use oer_portable_machine_model::{Access, Answers, Direction, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
+use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
 use crate::{
     PhyConfig, PhyState,
@@ -880,7 +880,7 @@ fn bluetooth_gain_last(
 #[test]
 fn bluetooth_s_gain_faults_are_recorded_at_bluetooth_s_sites() {
     use crate::record::WaitSite as S;
-    use oer_soc_espressif_esp32s31_testing_models::analog_bus::{
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
         AnalogAsWritten, AnalogMaster, HostScript,
     };
     let mut sites = std::collections::BTreeSet::new();

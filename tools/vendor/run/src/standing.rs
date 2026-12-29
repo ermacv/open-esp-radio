@@ -27,7 +27,7 @@ use oer_analysis_journal_run::planes::{Planed, Viewed};
 use oer_portable_machine_model::{Direction, EntryIndex};
 use oer_portable_values_address_space::{Address, Image};
 
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::ReadWrite;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::ReadWrite;
 
 use crate::{
     blocks::{self, Block, Item, Plane},

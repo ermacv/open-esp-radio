@@ -45,8 +45,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
 };
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxMetadataEntryMut;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
+use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Device as _, Laid, Links as _};
 
 use super::rates::{Minted, minting};

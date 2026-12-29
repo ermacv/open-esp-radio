@@ -11,16 +11,14 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Access, Entry, JournalLog, RunInstant};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::{
-    Command, OnTheBus, ReadWrite, bus_view,
-};
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogSpace;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{Command, OnTheBus, ReadWrite, bus_view};
+use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use std::{collections::BTreeMap, vec::Vec};
 
 use super::{
@@ -894,7 +892,7 @@ pub(crate) fn vendor_direct_frequency<A: oer_portable_machine_model::Answers>(
 fn the_direct_frequency_s_order_is_the_vendor_s() {
     use crate::journal_runs::RunCounter;
     use oer_portable_machine_model::compare_runs_by;
-    use oer_soc_espressif_esp32s31_testing_models::analog_bus::bus_view;
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::bus_view;
     fn journalled<S: AnalogSpace>(
         log: &mut JournalLog<Devices<S>>,
         body: impl FnOnce(&RunCounter<'_, Devices<S>>, &mut JournalHardware<'_, '_, S>),
@@ -994,7 +992,7 @@ fn vendor_track<A: oer_portable_machine_model::Answers>(
 fn the_tracking_search_s_order_is_the_vendor_s() {
     use crate::journal_runs::RunCounter;
     use oer_portable_machine_model::compare_runs_by;
-    use oer_soc_espressif_esp32s31_testing_models::analog_bus::bus_view;
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::bus_view;
     type Short = Devices<CountedSpace<fn(Address, u32) -> Option<u8>>>;
     type Log = JournalLog<Short>;
     fn short(address: Address, earlier: u32) -> Option<u8> {

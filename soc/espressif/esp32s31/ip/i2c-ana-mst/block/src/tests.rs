@@ -7,6 +7,7 @@
 
 use core::cell::Cell;
 use oer_soc_espressif_esp32s31_pac::instances;
+use oer_soc_espressif_esp32s31_testing_models::bus_alone::BusAlone;
 
 use oer_portable_bus_byte_registers::ByteField;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
@@ -25,13 +26,10 @@ use oer_soc_espressif_esp32s31_pac::{
 };
 
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_soc_espressif_esp32s31_testing_models::{
-    analog_bus::{
-        AnalogAsWritten, AnalogMaster, AnalogSpace, Command, HostScript, OnTheBus, bus_view,
-        command_of,
-    },
-    counter::Jumping,
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
+    AnalogAsWritten, AnalogSpace, Command, HostScript, OnTheBus, bus_view, command_of,
 };
+use oer_soc_espressif_esp32s31_testing_models::counter::Jumping;
 
 use super::{
     Fault, Master, ParallelPair, configure_clock_selection, configure_host_map,
@@ -53,14 +51,14 @@ pub(crate) const IDLE: [HostIdle; 3] = [
 
 /// The master's model: its hosts idle as `idle` says, every register read
 /// as written, [`ANSWERED`] before.
-pub(crate) fn answers(idle: HostIdle) -> AnalogMaster<AnalogAsWritten> {
+pub(crate) fn answers(idle: HostIdle) -> BusAlone<AnalogAsWritten> {
     scripted(HostScript::Idle(idle))
 }
 
 /// The master's model: its hosts as `script` says, every register read as
 /// written, [`ANSWERED`] before.
-fn scripted(script: HostScript) -> AnalogMaster<AnalogAsWritten> {
-    AnalogMaster::new(script, AnalogAsWritten::new(ANSWERED))
+fn scripted(script: HostScript) -> BusAlone<AnalogAsWritten> {
+    BusAlone::new(script, AnalogAsWritten::new(ANSWERED))
 }
 
 pub(crate) fn master<'l, A: Answers, M: Copy>(
@@ -392,7 +390,7 @@ fn each_host_reads_busy_as_its_own_script_says() {
 fn the_data_is_one_read_of_the_host_s_data_field() {
     // A read command published on each host, then its data: the register's
     // byte the model gives, through the host's own data field.
-    let read = |master: &mut Logged<'_, AnalogMaster<_>>| {
+    let read = |master: &mut Logged<'_, BusAlone<_>>| {
         master.write_i2c0_ctrl(|w| {
             w.set_slave_addr(0x69)
                 .set_slave_reg_addr(4)
@@ -416,7 +414,7 @@ fn the_data_is_one_read_of_the_host_s_data_field() {
             }
         }
     }
-    let make = || AnalogMaster::new(HostScript::Idle(HostIdle::AtFirstRead), TwoRegisters);
+    let make = || BusAlone::new(HostScript::Idle(HostIdle::AtFirstRead), TwoRegisters);
     let found = same(
         make,
         |master, _| {
@@ -471,8 +469,8 @@ fn command_memory<A: Answers>(
 /// A wait for a host idle at once, on the journal's time: the poll within the
 /// observation settle's 20 us and its one sample.
 fn idle<S: AnalogSpace>(
-    master: &Logged<'_, AnalogMaster<S>>,
-    counter: &JournalLog<AnalogMaster<S>>,
+    master: &Logged<'_, BusAlone<S>>,
+    counter: &JournalLog<BusAlone<S>>,
     host: Host,
 ) {
     assert_eq!(
@@ -484,10 +482,10 @@ fn idle<S: AnalogSpace>(
 /// The atoms of one command on a host idle at once: the wait before the
 /// start, `publish`, the wait for its completion.
 fn command<S: AnalogSpace>(
-    master: &mut Logged<'_, AnalogMaster<S>>,
-    counter: &JournalLog<AnalogMaster<S>>,
+    master: &mut Logged<'_, BusAlone<S>>,
+    counter: &JournalLog<BusAlone<S>>,
     host: Host,
-    publish: impl FnOnce(&mut Logged<'_, AnalogMaster<S>>),
+    publish: impl FnOnce(&mut Logged<'_, BusAlone<S>>),
 ) {
     idle(master, counter, host);
     publish(master);
@@ -644,8 +642,8 @@ fn a_host_never_idle_ends_a_byte_write_at_its_start_within_its_wait() {
     // access a busy sample, one an attempt, the settle's twenty and the one
     // after the limit was seen.
     let model = log.answers();
-    assert_eq!(model.commands(), 0);
-    assert_eq!(model.busy_at_last_read(), Some(true));
+    assert_eq!(model.0.commands(), 0);
+    assert_eq!(model.0.busy_at_last_read(), Some(true));
     assert_eq!(log.accesses().len(), 2 + 20);
 }
 
@@ -661,8 +659,8 @@ fn a_byte_read_publishes_at_once_and_waits_only_for_its_completion() {
     let read = read_byte(Master::new(&mut master), BYTE, settle(counter));
     assert_eq!(read.map_err(|fault| fault.exhausted), Err(Unsettled));
     let model = log.answers();
-    assert_eq!(model.commands(), 1, "the read's command was published");
-    assert_eq!(model.busy_at_last_read(), Some(true));
+    assert_eq!(model.0.commands(), 1, "the read's command was published");
+    assert_eq!(model.0.busy_at_last_read(), Some(true));
 }
 
 #[test]
@@ -701,7 +699,7 @@ fn a_field_write_gives_each_command_its_own_waits() {
     )));
     assert_eq!(written, Ok(()));
     let model = log.answers();
-    assert_eq!(model.commands(), 2);
+    assert_eq!(model.0.commands(), 2);
     // The read of the byte, then its write with the field replaced.
     let address = FIELD.address().address();
     let byte = FIELD
@@ -724,7 +722,7 @@ fn a_field_write_gives_each_command_its_own_waits() {
             },
         ]
     );
-    assert_eq!(model.space().byte(address), Some(byte));
+    assert_eq!(model.0.space().byte(address), Some(byte));
 }
 
 #[test]
@@ -741,8 +739,8 @@ fn a_field_write_whose_read_outlasts_its_wait_ends_there_with_nothing_written() 
         })
     );
     let model = log.answers();
-    assert_eq!(model.commands(), 1, "only the read was published");
-    assert_eq!(model.space().byte(FIELD.address().address()), None);
+    assert_eq!(model.0.commands(), 1, "only the read was published");
+    assert_eq!(model.0.space().byte(FIELD.address().address()), None);
 }
 
 #[test]
@@ -760,11 +758,11 @@ fn a_field_write_whose_write_outlasts_its_wait_ends_at_the_write() {
     );
     let model = log.answers();
     assert_eq!(
-        model.commands(),
+        model.0.commands(),
         2,
         "the write was published and did not end"
     );
-    assert_eq!(model.busy_at_last_read(), Some(true));
+    assert_eq!(model.0.busy_at_last_read(), Some(true));
 }
 
 /// A transaction of the bus over its master and a wait: a byte read, a
@@ -829,7 +827,7 @@ fn a_jump_at_any_sample_leaves_a_transaction_done_with_the_same_accesses() {
 // The model's own rules and the bus's view.
 
 /// A journal over the master and registers read as written.
-type Log = JournalLog<AnalogMaster<AnalogAsWritten>>;
+type Log = JournalLog<BusAlone<AnalogAsWritten>>;
 
 /// The commands of `log`'s record, in order, by the bus's view.
 fn commands(log: &Log) -> std::vec::Vec<Command> {
@@ -844,7 +842,7 @@ fn commands(log: &Log) -> std::vec::Vec<Command> {
 
 #[test]
 fn a_control_word_s_access_holds_its_command_alone() {
-    let log = JournalLog::new(AnalogMaster::idle());
+    let log = JournalLog::new(BusAlone::idle());
     let log = &log;
     let mut master = master(log);
     let counter = log;
@@ -871,7 +869,7 @@ fn a_control_word_s_access_holds_its_command_alone() {
 
 #[test]
 fn the_registers_read_as_written_and_the_fill_before() {
-    let log = JournalLog::new(AnalogMaster::idle());
+    let log = JournalLog::new(BusAlone::idle());
     let log = &log;
     let mut master = master(log);
     let counter = log;
@@ -886,8 +884,8 @@ fn the_registers_read_as_written_and_the_fill_before() {
         Ok(0x5a)
     );
     let model = log.answers();
-    assert_eq!(model.space().byte(address), Some(0x5a));
-    assert_eq!(model.commands(), 3);
+    assert_eq!(model.0.space().byte(address), Some(0x5a));
+    assert_eq!(model.0.commands(), 3);
 }
 
 #[test]
@@ -896,7 +894,7 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
     // a mark, then a write. The map and the read mask stay as accesses;
     // every read of the control word leaves; the read's byte is the idle
     // read's; the mark stays where it was made.
-    let log = JournalLog::<_, u8>::marked(AnalogMaster::new(
+    let log = JournalLog::<_, u8>::marked(BusAlone::new(
         HostScript::Idle(HostIdle::After(Duration::from_micros(5))),
         AnalogAsWritten::new(ANSWERED),
     ));
