@@ -335,7 +335,10 @@ impl Search {
 const fn bluetooth_tx_path_transaction() -> ForceTest {
     ForceTest::new(
         PbusPoint::new(Selector::RftxA, PbusPath::Second),
-        crate::analog::pbus::BLUETOOTH_TX_PATH.forced() << 3,
+        oer_ip_espressif_fe_block::pbus::transmit_path_value(
+            crate::analog::pbus::BLUETOOTH_TX_PATH,
+        )
+        .get(),
     )
 }
 

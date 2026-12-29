@@ -8070,6 +8070,12 @@ code = "58d47e81fb3b0e101934bc3c9208aa7e4e2c14798040ecee33ded66956a68e09"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_pbus_set_rxgain"
+code = "7764b3f89c5611e3812f5eb737d8e98ef61345c5fcd6235b80b98b20d3df7439"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_pbus_xpd_rx_off"
 code = "f121c6cecc19b15d6972f42620414a075b90567b15eb022fa1b3c58db28e66e9"
 

@@ -1,6 +1,7 @@
 //! The correction of I and Q: its modes, for each direction, and its coefficients.
 
 use oer_portable_machine_mmio::Placement;
+use oer_portable_values_bounded::bits::{U8, U16};
 
 use crate::registers::Baseband;
 use crate::registers::dictionaries::IqCoefficientSource;
@@ -44,8 +45,16 @@ impl IqCorrection {
     ///
     /// SOURCE(esp32s31): libphy `phy_rfcal_txiq`.
     pub const fn word(self) -> u16 {
-        ((self.gain.cast_unsigned() as u16 & 0x3f) << 7)
-            | (self.phase.cast_unsigned() as u16 & 0x7f)
+        let (gain, phase) = self.fields();
+        U16::<6>::field::<0>(gain.get() as u16).place::<7>(phase.get() as u16)
+    }
+
+    /// The gain's six bits and the phase's seven, each the low bits of its signed byte.
+    pub(crate) const fn fields(self) -> (U8<6>, U8<7>) {
+        (
+            U8::<6>::field::<0>(self.gain.cast_unsigned()),
+            U8::<7>::field::<0>(self.phase.cast_unsigned()),
+        )
     }
 }
 

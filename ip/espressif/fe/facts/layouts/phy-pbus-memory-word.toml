@@ -1,0 +1,61 @@
+[layout]
+name = "PHY_PBUS_MEMORY_WORD"
+description = "One word of the PBUS memory, as the ROM stores each: no word has a bit above the twenty-third."
+size = 4
+align = 1
+
+[layout.review]
+sources = ["ROM_REV0_PHY_SET_PBUS_MEM"]
+provenance = "derived"
+accuracy = "exact"
+completeness = "partial"
+naming = "descriptive"
+
+[[layout.bytes]]
+name = "PBUS_DATA"
+offset = 0
+size = 4
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "BITS_0_8_OPAQUE"
+bits = "8:0"
+writer = "cpu"
+description = "Set in every word but those that hold bits 23:18 alone; the meaning is unknown."
+opaque = true
+
+[[layout.bytes.fields]]
+name = "VALUE"
+bits = "17:9"
+writer = "cpu"
+description = "Nine bits. The two words that carry a path's setting have it here as a force test of that path's point takes it."
+
+[[layout.bytes.fields]]
+name = "BITS_18_23_OPAQUE"
+bits = "23:18"
+writer = "cpu"
+description = "The meaning is unknown."
+opaque = true
+
+[[review]]
+entity = "PHY_PBUS_MEMORY_WORD"
+sources = ["ROM_REV0_PHY_SET_PBUS_MEM"]
+provenance = "derived"
+accuracy = "exact"
+completeness = "partial"
+
+[[review]]
+entity = "PHY_PBUS_MEMORY_WORD.PBUS_DATA.BITS_0_8_OPAQUE"
+sources = ["ROM_REV0_PHY_SET_PBUS_MEM"]
+provenance = "derived"
+accuracy = "exact"
+completeness = "partial"
+naming = "opaque"
+
+[[review]]
+entity = "PHY_PBUS_MEMORY_WORD.PBUS_DATA.BITS_18_23_OPAQUE"
+sources = ["ROM_REV0_PHY_SET_PBUS_MEM"]
+provenance = "derived"
+accuracy = "exact"
+completeness = "partial"
+naming = "opaque"

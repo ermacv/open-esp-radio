@@ -17,76 +17,83 @@
 //! and `phy_param` ABI cell remain unnecessary.
 
 use oer_ip_espressif_fe_block::{
-    pbus_memory::{PbusMemoryCommand, PbusMemoryGroupBoundary},
+    pbus_memory::{PbusMemoryCommand, PbusMemoryGroupBoundary, PbusMemoryWord},
     registers::group_boundary,
 };
 use oer_portable_values_bounded::Index;
 
-const TABLE_A: [u32; 5] = [
-    0x0004_01ff,
-    0x0008_01ff,
-    0x0014_01ff,
-    0x0018_01ff,
-    0x0048_01ff,
+const TABLE_A: [PbusMemoryWord; 5] = [
+    PbusMemoryWord::constant::<0x0004_01ff>(),
+    PbusMemoryWord::constant::<0x0008_01ff>(),
+    PbusMemoryWord::constant::<0x0014_01ff>(),
+    PbusMemoryWord::constant::<0x0018_01ff>(),
+    PbusMemoryWord::constant::<0x0048_01ff>(),
 ];
 
 /// Its second and third words are the group's.
-const fn table_b(second: u32, third: u32) -> [u32; 8] {
+const fn table_b(second: PbusMemoryWord, third: PbusMemoryWord) -> [PbusMemoryWord; 8] {
     [
-        0x0005_01ff,
+        PbusMemoryWord::constant::<0x0005_01ff>(),
         second,
         third,
-        0x0044_17ff,
-        0x00f0_0000,
-        0x00f1_0000,
-        0x00f2_0000,
-        0x00f4_0000,
+        PbusMemoryWord::constant::<0x0044_17ff>(),
+        PbusMemoryWord::constant::<0x00f0_0000>(),
+        PbusMemoryWord::constant::<0x00f1_0000>(),
+        PbusMemoryWord::constant::<0x00f2_0000>(),
+        PbusMemoryWord::constant::<0x00f4_0000>(),
     ]
 }
 
-const TABLE_C: [u32; 5] = [
-    0x0004_01ff,
-    0x0048_01ff,
-    0x0014_01ff,
-    0x0018_01ff,
-    0x0044_01ff,
+const TABLE_C: [PbusMemoryWord; 5] = [
+    PbusMemoryWord::constant::<0x0004_01ff>(),
+    PbusMemoryWord::constant::<0x0048_01ff>(),
+    PbusMemoryWord::constant::<0x0014_01ff>(),
+    PbusMemoryWord::constant::<0x0018_01ff>(),
+    PbusMemoryWord::constant::<0x0044_01ff>(),
 ];
 
 /// Its third word is the group's.
-const fn first_table(third: u32) -> [u32; 8] {
+const fn first_table(third: PbusMemoryWord) -> [PbusMemoryWord; 8] {
     [
-        oer_ip_espressif_fe_block::pbus_memory::pbus_memory_parameter_002_data(
-            crate::analog::pbus::RX_PATH,
-        ),
-        0x0044_01ff,
+        PbusMemoryWord::receive_path(crate::analog::pbus::RX_PATH),
+        PbusMemoryWord::constant::<0x0044_01ff>(),
         third,
-        0x0048_03ff,
-        0x0054_01ff,
-        0x0004_87ff,
-        0x00f5_0000,
-        0x00f6_0000,
+        PbusMemoryWord::constant::<0x0048_03ff>(),
+        PbusMemoryWord::constant::<0x0054_01ff>(),
+        PbusMemoryWord::constant::<0x0004_87ff>(),
+        PbusMemoryWord::constant::<0x00f5_0000>(),
+        PbusMemoryWord::constant::<0x00f6_0000>(),
     ]
 }
 
 /// The twelve groups' words, in the memory's order.
-const GROUPS: [&[u32]; 12] = [
-    &first_table(0x0017_13ff),
-    &TABLE_A,
-    &table_b(0x0014_f9ff, 0x0048_01ff),
-    &TABLE_C,
-    &[0x0014_f9ff, 0x0057_81ff, 0x00f3_0000],
-    &[0x0054_01ff],
-    &first_table(0x0017_17ff),
+const GROUPS: [&[PbusMemoryWord]; 12] = [
+    &first_table(PbusMemoryWord::constant::<0x0017_13ff>()),
     &TABLE_A,
     &table_b(
-        0x0014_fdff,
-        oer_ip_espressif_fe_block::pbus_memory::pbus_memory_parameter_014_data(
-            crate::analog::pbus::BLUETOOTH_TX_PATH,
-        ),
+        PbusMemoryWord::constant::<0x0014_f9ff>(),
+        PbusMemoryWord::constant::<0x0048_01ff>(),
     ),
     &TABLE_C,
-    &[0x0014_fdff, 0x0057_81ff, 0x00f3_0000],
-    &[0x0054_01ff],
+    &[
+        PbusMemoryWord::constant::<0x0014_f9ff>(),
+        PbusMemoryWord::constant::<0x0057_81ff>(),
+        PbusMemoryWord::constant::<0x00f3_0000>(),
+    ],
+    &[PbusMemoryWord::constant::<0x0054_01ff>()],
+    &first_table(PbusMemoryWord::constant::<0x0017_17ff>()),
+    &TABLE_A,
+    &table_b(
+        PbusMemoryWord::constant::<0x0014_fdff>(),
+        PbusMemoryWord::transmit_path(crate::analog::pbus::BLUETOOTH_TX_PATH),
+    ),
+    &TABLE_C,
+    &[
+        PbusMemoryWord::constant::<0x0014_fdff>(),
+        PbusMemoryWord::constant::<0x0057_81ff>(),
+        PbusMemoryWord::constant::<0x00f3_0000>(),
+    ],
+    &[PbusMemoryWord::constant::<0x0054_01ff>()],
 ];
 
 /// The twelve group boundaries: each group's first and last entry, the
@@ -101,11 +108,11 @@ pub(super) const BOUNDARIES: [PbusMemoryGroupBoundary; GROUPS.len()] = {
     let mut boundaries = [filler; GROUPS.len()];
     // Each place in turn, walked as a slice: one group a place.
     let mut rest: &mut [PbusMemoryGroupBoundary] = &mut boundaries;
-    let mut groups: &[&[u32]] = &GROUPS;
+    let mut groups: &[&[PbusMemoryWord]] = &GROUPS;
     let (mut group, mut first) = (0, 0);
     while let ([place, tail @ ..], [words, later @ ..]) = (rest, groups) {
         let mut size = 0;
-        let mut counted: &[u32] = words;
+        let mut counted: &[PbusMemoryWord] = words;
         while let [_, others @ ..] = counted {
             size += 1;
             counted = others;
@@ -129,14 +136,14 @@ pub(super) const BOUNDARIES: [PbusMemoryGroupBoundary; GROUPS.len()] = {
 #[derive(Clone, Copy)]
 pub(super) struct Slot {
     pub(super) boundary: Option<PbusMemoryGroupBoundary>,
-    pub(super) word: u32,
+    pub(super) word: PbusMemoryWord,
     pub(super) command: PbusMemoryCommand,
 }
 
 /// The slot every place of the table holds before it is built.
 const FILLER: Slot = Slot {
     boundary: None,
-    word: 0,
+    word: PbusMemoryWord::constant::<0>(),
     command: match PbusMemoryCommand::new(0x200) {
         Some(command) => command,
         None => panic!("the first command fits ten bits"),
@@ -145,7 +152,7 @@ const FILLER: Slot = Slot {
 
 /// The number of entries: the sum of the groups' sizes.
 const ENTRY_COUNT: usize = {
-    let mut groups: &[&[u32]] = &GROUPS;
+    let mut groups: &[&[PbusMemoryWord]] = &GROUPS;
     let mut count = 0;
     while let [words, later @ ..] = groups {
         count += words.len();
@@ -161,11 +168,11 @@ pub(super) const SLOTS: [Slot; ENTRY_COUNT] = {
     // group's boundary.
     let mut rest: &mut [Slot] = &mut slots;
     let mut boundaries: &[PbusMemoryGroupBoundary] = &BOUNDARIES;
-    let mut groups: &[&[u32]] = &GROUPS;
+    let mut groups: &[&[PbusMemoryWord]] = &GROUPS;
     let mut entry = 0_u16;
     while let ([boundary, next @ ..], [words, later @ ..]) = (boundaries, groups) {
         let mut published = Some(*boundary);
-        let mut words: &[u32] = words;
+        let mut words: &[PbusMemoryWord] = words;
         while let [word, others @ ..] = words {
             let [place, tail @ ..] = rest else {
                 panic!("the table holds every group's entries");

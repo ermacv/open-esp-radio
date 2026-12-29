@@ -44,7 +44,7 @@ fn the_parameter_words_carry_the_two_phy_param_bytes() {
     assert_eq!(SLOTS[30].word, GROUPS[6][0]);
     assert_eq!(SLOTS[45].word, GROUPS[8][2]);
     // `phy_param[2]` = 0xbf shifted to bit 9, `phy_param[20]` = 1 to bit 12.
-    assert_eq!(GROUPS[0][0], 0x0009_7fff);
-    assert_eq!(GROUPS[6][0], 0x0009_7fff);
-    assert_eq!(GROUPS[8][2], 0x0048_11ff);
+    assert_eq!(GROUPS[0][0], PbusMemoryWord::constant::<0x0009_7fff>());
+    assert_eq!(GROUPS[6][0], PbusMemoryWord::constant::<0x0009_7fff>());
+    assert_eq!(GROUPS[8][2], PbusMemoryWord::constant::<0x0048_11ff>());
 }

@@ -7,7 +7,19 @@ use oer_portable_values_bounded::{
     bits::{U8, U16, U32},
 };
 
-use crate::{iq_correction::IqCorrection, pbus::PathValue, registers::PbusMemory};
+use crate::{
+    iq_correction::IqCorrection,
+    pbus::{PathValue, TransmitPathSetting, transmit_path_value},
+    registers::{
+        PbusMemory,
+        layouts::{
+            PhyPbusMemoryWordPbusData, PhyReceiveGainEntryReceiveData0,
+            PhyReceiveGainEntryReceiveData1, PhyReceiveGainEntryReceiveData2,
+            PhyTransmitGainEntryTransmitData0, PhyTransmitGainEntryTransmitData1,
+            PhyTransmitGainEntryTransmitData2,
+        },
+    },
+};
 
 /// A code of a DC point, the nine bits that the memory and PBUS have for it.
 pub type DcCode = U16<9>;
@@ -36,9 +48,43 @@ impl EncodedReceiveGain {
         self.0
     }
 
+    /// The step below the fine code.
+    const fn step(self) -> U8<3> {
+        U8::field_u32::<0>(self.0)
+    }
+
+    /// The fine code: six bits of a generated gain, seven where the memory's entry takes them.
+    const fn fine<const WIDTH: u32>(self) -> U8<WIDTH> {
+        U8::field_u32::<4>(self.0)
+    }
+
+    /// The six low bits of the gain's word.
+    const fn gain(self) -> U8<6> {
+        U8::field_u32::<12>(self.0)
+    }
+
     /// How many bits of the fine code are set: what names the fine DC pair.
     pub const fn fine_bits(self) -> usize {
-        ((self.0 >> 4) & 0x3f).count_ones() as usize
+        self.fine::<6>().get().count_ones() as usize
+    }
+
+    /// What the baseband's point is forced to on its second path for the gain: the step over the
+    /// fine code.
+    ///
+    /// SOURCE(esp32s31): ROM_REV0_PHY_PBUS_PATHS_20261229 (`phy_pbus_set_rxgain`).
+    pub const fn baseband_value(self) -> U16<9> {
+        U16::field::<0>(
+            U16::<3>::field::<0>(self.step().get() as u16)
+                .place::<6>(self.fine::<6>().get() as u16),
+        )
+    }
+
+    /// What the receiver's point is forced to on its first path for the gain: a one of a meaning
+    /// that is not established over the gain.
+    ///
+    /// SOURCE(esp32s31): ROM_REV0_PHY_PBUS_PATHS_20261229 (`phy_pbus_set_rxgain`).
+    pub const fn radio_value(self) -> U16<7> {
+        U16::field::<0>(U16::<1>::constant::<1>().place::<6>(self.gain().get() as u16))
     }
 }
 
@@ -46,30 +92,54 @@ impl EncodedReceiveGain {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TransmitGain {
     /// The radio's setting (`gain_72`).
-    pub radio: u16,
+    pub radio: U8<6>,
     /// The baseband's (`gain_64`).
-    pub baseband: u16,
+    pub baseband: U16<9>,
     /// The digital correction of what the two leave (`gain_32`).
     pub digital: u8,
 }
 
-/// Parameter-dependent first PBUS table word (`phy_set_pbus_mem`).
-///
-/// SOURCE(esp32s31): ROM_REV0_PHY_SET_PBUS_MEM. ROM ORs the parameter byte, shifted
-/// to bit 9, into the fixed image without narrowing it first.
-pub const fn pbus_memory_parameter_002_data(receive_path: PathValue) -> u32 {
-    0x0008_01ff | ((receive_path.get() as u32) << 9)
-}
+/// One word of the PBUS memory.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PbusMemoryWord(PhyPbusMemoryWordPbusData);
 
-/// Parameter-dependent group-eight PBUS table word (`phy_set_pbus_mem`).
-///
-/// SOURCE(esp32s31): ROM_REV0_PHY_SET_PBUS_MEM. ROM ORs the parameter byte, shifted
-/// to bit 12, into the fixed image without narrowing it first. The fixed
-/// image is `0x0048_01ff` (`lui a4, 1152; addi a4, a4, 511` at
-/// `0x2f82488c`), which the vendor run's journal writes as `0x0048_11ff`
-/// with parameter 1.
-pub const fn pbus_memory_parameter_014_data(transmit_path: PathValue) -> u32 {
-    0x0048_01ff | ((transmit_path.get() as u32) << 12)
+impl PbusMemoryWord {
+    /// The word `IMAGE` of the vendor's tables.
+    pub const fn constant<const IMAGE: u32>() -> Self {
+        const {
+            if IMAGE >> 24 != 0 {
+                panic!("a word of the PBUS memory has twenty-four bits");
+            }
+        }
+        Self(
+            PhyPbusMemoryWordPbusData::ZERO
+                .with_bits_0_8_opaque(U16::field_u32::<0>(IMAGE))
+                .with_value(U16::field_u32::<9>(IMAGE))
+                .with_bits_18_23_opaque(U8::field_u32::<18>(IMAGE)),
+        )
+    }
+
+    /// The first word of a receive group, with the receive path's setting.
+    ///
+    /// SOURCE(esp32s31): ROM_REV0_PHY_SET_PBUS_MEM.
+    pub const fn receive_path(setting: PathValue) -> Self {
+        Self(
+            Self::constant::<0x0008_01ff>()
+                .0
+                .with_value(U16::field::<0>(setting.forced())),
+        )
+    }
+
+    /// The third word of group eight, with the transmit path's setting as a force test has it.
+    ///
+    /// SOURCE(esp32s31): ROM_REV0_PHY_SET_PBUS_MEM, which shifts the setting to bit 12.
+    pub const fn transmit_path(setting: TransmitPathSetting) -> Self {
+        Self(
+            Self::constant::<0x0048_01ff>()
+                .0
+                .with_value(transmit_path_value(setting)),
+        )
+    }
 }
 
 /// One packed PBUS-memory group boundary.
@@ -125,8 +195,23 @@ impl PbusMemoryCommand {
 /// One complete gain-memory entry: its three data words and its index.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub struct PhyGainMemoryEntry {
-    words: [u32; 3],
+    words: EntryWords,
     index: TableMemoryIndex,
+}
+
+/// The three data words of an entry, in the one of its two forms.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum EntryWords {
+    Receive(
+        PhyReceiveGainEntryReceiveData0,
+        PhyReceiveGainEntryReceiveData1,
+        PhyReceiveGainEntryReceiveData2,
+    ),
+    Transmit(
+        PhyTransmitGainEntryTransmitData0,
+        PhyTransmitGainEntryTransmitData1,
+        PhyTransmitGainEntryTransmitData2,
+    ),
 }
 
 impl core::fmt::Debug for PhyGainMemoryEntry {
@@ -135,18 +220,30 @@ impl core::fmt::Debug for PhyGainMemoryEntry {
     }
 }
 
-/// The receive-table initialization's fixed first data word.
+/// The gain that every entry of the receive table's initialization has: every bit of its word and the
+/// fine code 0x20.
 ///
-/// SOURCE(esp32s31): ROM_REV0_PHY_WRITE_GAIN_MEM.
-const RECEIVE_TABLE_DATA_0: u32 = 0x4020_0000;
+/// SOURCE(esp32s31): BLOB_S31_RX_GAIN_ENTRY_20261229 (`phy_rx_table_init`).
+const TABLE_GAIN: EncodedReceiveGain = EncodedReceiveGain::new(0x0003_f200);
+
+/// The middle of a DC point's nine bits.
+const MIDDLE: DcCode = DcCode::constant::<0x100>();
+
+/// A DC point's code apart as an entry has it: its eight upper bits and its lowest.
+const fn split(code: DcCode) -> (u8, bool) {
+    (
+        U8::<8>::field_u16::<1>(code.get()).get(),
+        U16::<1>::field::<0>(code.get()).get() != 0,
+    )
+}
 
 impl PhyGainMemoryEntry {
-    /// Encode one generated receive-gain entry from semantic calibration data.
+    /// The receive entry of a gain, from its calibration.
     ///
-    /// `dc` contains the I and Q calibration components in that order.
+    /// `dc` is the DC point that the gain's fine code selects and `index_dc` that of its base gain,
+    /// each the I code and the Q.
     ///
-    /// SOURCE(esp32s31): ROM_REV0_PHY_WRITE_GAIN_MEM, the receive-gain encoder's
-    /// packing of the three data words.
+    /// SOURCE(esp32s31): BLOB_S31_RX_GAIN_ENTRY_20261229.
     pub const fn generated_receive(
         index: TableMemoryIndex,
         dc: [DcCode; 2],
@@ -156,46 +253,52 @@ impl PhyGainMemoryEntry {
         mixer_digital_gain: MixerDigitalGain,
         receive_path: PathValue,
     ) -> Self {
-        let [dc_i, dc_q] = [dc[0].get(), dc[1].get()];
-        let [index_dc_i, index_dc_q] = [index_dc[0].get(), index_dc[1].get()];
-        let encoded_gain = encoded_gain.get();
-        let data_0 = ((dc_i as u32) << 31)
-            | ((dc_q as u32) << 13)
-            | ((index_dc_q as u32) << 22)
-            | ((auxiliary.word() as u32) & 0x1fff);
-        let data_1 = (((encoded_gain >> 4) & 0x7f) << 20)
-            | ((encoded_gain & 0x7) << 17)
-            | ((index_dc_i as u32) << 8)
-            | ((dc_i as u32) >> 1)
-            | ((mixer_digital_gain.get() as u32) << 29);
-        let data_2 = ((receive_path.get() as u32) >> 6)
-            | (((encoded_gain >> 15) & 0x7) << 5)
-            | (((encoded_gain >> 12) & 0x7) << 2);
+        let [dc_i, dc_q] = dc;
+        let [index_dc_i, index_dc_q] = index_dc;
+        let (dc_i_high, dc_i_low) = split(dc_i);
+        let (gain, phase) = auxiliary.fields();
         Self {
-            words: [data_0, data_1, data_2],
+            words: EntryWords::Receive(
+                PhyReceiveGainEntryReceiveData0::ZERO
+                    .with_iq_phase(phase)
+                    .with_iq_gain(gain)
+                    .with_dc_q(dc_q)
+                    .with_index_dc_q(index_dc_q)
+                    .with_dc_i_low_assigned(dc_i_low),
+                PhyReceiveGainEntryReceiveData1::ZERO
+                    .with_dc_i_high(dc_i_high)
+                    .with_index_dc_i(index_dc_i)
+                    .with_step(encoded_gain.step())
+                    .with_fine(encoded_gain.fine())
+                    .with_mixer_digital_gain(mixer_digital_gain),
+                PhyReceiveGainEntryReceiveData2::ZERO
+                    .with_path_high(U8::field::<6>(receive_path.get()))
+                    .with_gain(encoded_gain.gain()),
+            ),
             index,
         }
     }
 
-    /// Encode one fixed-form receive-table initialization entry.
+    /// The entry of the receive table's initialization: the setting's low bits lie where a
+    /// generated entry has the mixer's digital gain.
     ///
-    /// SOURCE(esp32s31): ROM_REV0_PHY_WRITE_GAIN_MEM.
+    /// SOURCE(esp32s31): BLOB_S31_RX_GAIN_ENTRY_20261229 (`phy_rx_table_init`).
     pub const fn receive_table(index: TableMemoryIndex, receive_path: PathValue) -> Self {
-        let receive_path = receive_path.get() as u32;
-        Self {
-            words: [
-                RECEIVE_TABLE_DATA_0,
-                0x0201_0080 | (receive_path << 29),
-                0x0000_00fc | (receive_path >> 6),
-            ],
+        Self::generated_receive(
             index,
-        }
+            [MIDDLE; 2],
+            [MIDDLE; 2],
+            IqCorrection::NONE,
+            TABLE_GAIN,
+            U8::field::<0>(receive_path.get()),
+            receive_path,
+        )
     }
 
-    /// Encode one transmit-gain entry from the reviewed table components.
+    /// The transmit entry of a gain. `seed` is the row of DC codes of the gain's baseband setting:
+    /// DCO A and B on the first path, then on the second.
     ///
-    /// SOURCE(esp32s31): ROM_REV0_PHY_WRITE_GAIN_MEM, the transmit-gain encoder's
-    /// packing of the three data words.
+    /// SOURCE(esp32s31): BLOB_LIBPHY_PHY_SET_TX_GAIN_MEM_NEW.
     pub const fn transmit(
         index: TableMemoryIndex,
         gain: TransmitGain,
@@ -207,24 +310,29 @@ impl PhyGainMemoryEntry {
             baseband,
             digital,
         } = gain;
-        let [seed_0, seed_1, seed_2, seed_3] =
-            [seed[0].get(), seed[1].get(), seed[2].get(), seed[3].get()];
-        let data_0 = ((config.word() as u32) & 0x1fff)
-            | ((seed_2 as u32) << 22)
-            | ((seed_1 as u32) << 31)
-            | ((seed_3 as u32) << 13);
-        let data_1 = 0x1000_0000
-            | ((seed_0 as u32) << 8)
-            | ((seed_1 as u32) >> 1)
-            | ((((baseband as u32) >> 6) & 0xff) << 17)
-            | (((radio as u32) & 0x7) << 31)
-            | (((baseband as u32) & 0x3f) << 20);
-        let data_2 = 0x0000_7f80
-            | (((radio as u32) >> 1) & 0x3)
-            | (((radio as u32) >> 1) & 0x1c)
-            | ((digital as u32) << 15);
+        let [a_first, b_first, a_second, b_second] = seed;
+        let (b_first_high, b_first_low) = split(b_first);
+        let (iq_gain, iq_phase) = config.fields();
         Self {
-            words: [data_0, data_1, data_2],
+            words: EntryWords::Transmit(
+                PhyTransmitGainEntryTransmitData0::ZERO
+                    .with_iq_phase(iq_phase)
+                    .with_iq_gain(iq_gain)
+                    .with_dco_b_second(b_second)
+                    .with_dco_a_second(a_second)
+                    .with_dco_b_first_low_assigned(b_first_low),
+                PhyTransmitGainEntryTransmitData1::ZERO
+                    .with_dco_b_first_high(b_first_high)
+                    .with_dco_a_first(a_first)
+                    .with_baseband_high(U8::field_u16::<6>(baseband.get()))
+                    .with_baseband_low(U8::field_u16::<0>(baseband.get()))
+                    .with_bit_28_opaque()
+                    .with_radio_low_assigned(U8::<1>::field::<0>(radio.get()).get() != 0),
+                PhyTransmitGainEntryTransmitData2::ZERO
+                    .with_radio_high(U8::field::<1>(radio.get()))
+                    .with_bits_7_14_opaque(u8::MAX)
+                    .with_digital(digital),
+            ),
             index,
         }
     }
@@ -287,9 +395,9 @@ impl<P: Placement> PbusMemory<P> {
     ///
     /// SOURCE(esp32s31): ROM_REV0_PHY_WRITE_PBUS_MEM. The command is ten bits: its low byte
     /// is the memory index, its bits 8 and 9 the two command bits.
-    pub fn write_entry(&mut self, data: u32, command: PbusMemoryCommand) {
+    pub fn write_entry(&mut self, data: PbusMemoryWord, command: PbusMemoryCommand) {
         self.write_data_0(|w| {
-            w.set_value(data);
+            w.set_value_pbus_data(data.0);
         });
         let index = U8::<8>::field_u32::<0>(command.0.get()).get();
         let high = U8::<8>::field_u32::<8>(command.0.get()).get();
@@ -323,16 +431,30 @@ impl<P: Placement> PbusMemory<P> {
     /// SOURCE(esp32s31): ROM_REV0_PHY_WRITE_GAIN_MEM. The final RMW clears the low command
     /// field, writes the index and sets gain-write.
     pub fn write_gain_entry(&mut self, entry: PhyGainMemoryEntry) {
-        let [data_0, data_1, data_2] = entry.words;
-        self.write_data_0(|w| {
-            w.set_value(data_0);
-        });
-        self.write_data_1(|w| {
-            w.set_value(data_1);
-        });
-        self.write_data_2(|w| {
-            w.set_value(data_2);
-        });
+        match entry.words {
+            EntryWords::Receive(data_0, data_1, data_2) => {
+                self.write_data_0(|w| {
+                    w.set_value_receive_data_0(data_0);
+                });
+                self.write_data_1(|w| {
+                    w.set_value_receive_data_1(data_1);
+                });
+                self.write_data_2(|w| {
+                    w.set_value_receive_data_2(data_2);
+                });
+            }
+            EntryWords::Transmit(data_0, data_1, data_2) => {
+                self.write_data_0(|w| {
+                    w.set_value_transmit_data_0(data_0);
+                });
+                self.write_data_1(|w| {
+                    w.set_value_transmit_data_1(data_1);
+                });
+                self.write_data_2(|w| {
+                    w.set_value_transmit_data_2(data_2);
+                });
+            }
+        }
         self.modify_memory_command(|w| {
             w.set_bits_0_10_opaque(U32::constant::<0>())
                 .set_memory_index(entry.index.byte())

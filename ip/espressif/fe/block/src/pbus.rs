@@ -4,7 +4,7 @@
 //! A wait between a command and its end is the caller's.
 
 use oer_portable_machine_mmio::Placement;
-use oer_portable_values_bounded::bits::{U16, U32};
+use oer_portable_values_bounded::bits::{U8, U16, U32};
 
 use crate::registers::{
     Pbus,
@@ -69,6 +69,25 @@ impl PbusResult {
     pub const fn with_bit_1(self) -> u16 {
         self.0.get() | 2
     }
+}
+
+/// The setting of a transmit path, six bits of a byte of the vendor's settings.
+pub type TransmitPathSetting = U8<6>;
+
+/// What selector 5 is forced to on its first path while the transmit path of `setting` is on: three
+/// bits of ones over the setting, of a meaning that is not established.
+///
+/// SOURCE(esp32s31): ROM_REV0_PHY_PBUS_PATHS_20261229.
+pub const fn transmit_power_value(setting: TransmitPathSetting) -> U16<9> {
+    U16::field::<0>(U16::<3>::constant::<7>().place::<6>(setting.get() as u16))
+}
+
+/// What selector 4 is forced to on its second path for the Bluetooth transmit path of `setting`: the
+/// setting, over three bits that are zero.
+///
+/// SOURCE(esp32s31): ROM_REV0_PHY_PBUS_PATHS_20261229.
+pub const fn transmit_path_value(setting: TransmitPathSetting) -> U16<9> {
+    U16::field::<0>(U16::<6>::field::<0>(setting.get() as u16).place::<3>(0))
 }
 
 /// The value of a path of PBUS, a byte of the vendor's settings that its tables and its force tests
