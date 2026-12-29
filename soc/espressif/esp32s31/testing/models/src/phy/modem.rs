@@ -3,14 +3,23 @@
 
 use core::cell::Cell;
 
-use oer_portable_machine_model::{BlockWords, Read, Write, offset};
+use oer_portable_machine_model::{BlockWords, Read, Region, Write, offset};
+use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_pac::{
     instances,
-    modem_syscon::{ModemSysconRadio, wifi_bb_cfg},
+    modem_syscon::{ModemSysconRadio, modem_rst_conf, wifi_bb_cfg},
 };
 
 /// The words of the modem's system configuration a copy holds.
 const MODEM_SYSCON_WORDS: usize = instances::modem_syscon::SIZE / 4;
+
+/// Whether `word` written at `offset` of `region` holds the Wi-Fi baseband's reset line set
+/// (`MODEM_SYSCON.MODEM_RST_CONF.RST_WIFIBB`).
+pub fn resets_the_baseband(region: Region, offset: Offset, word: u32) -> bool {
+    region == crate::regions::modem_syscon::REGION
+        && offset.get() / 4 == offset!(modem_rst_conf::OFFSET).get() / 4
+        && word & modem_rst_conf::RST_WIFIBB_MASK != 0
+}
 
 /// The Wi-Fi baseband's enable: as the modem's owner left it before a run
 /// (made up for a test: the owner's set-up is outside the PHY's runs), then

@@ -29,6 +29,7 @@ use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
+use crate::known_values;
 use crate::{
     PhyConfig, PhyState,
     analog::{
@@ -167,6 +168,8 @@ async fn vendor_until_clear<A: Answers>(
         .set_bbpll_calibration(PhyBbpllCalibration::Enabled);
     bias_registers(timer, hardware, record, I2C)?;
     open_i2c_xpd::<_>(timer, hardware, record, WaitSite::ColdOpenI2c).await?;
+    // Ours, a stated difference of the pair `cargo vendor-run pair open-i2c-xpd`.
+    known_values(timer, hardware, record)?;
     delay::<_>(
         timer,
         Kind::Settle,
