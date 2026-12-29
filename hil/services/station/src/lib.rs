@@ -307,8 +307,16 @@ pub struct MoveDatagrams {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Way {
-    ToTheHost { address: [u8; 4], port: u16 },
+    ToTheHost {
+        address: [u8; 4],
+        port: u16,
+    },
     FromTheHost,
+    /// The device sends as fast as it can, and counts what the host sends it meanwhile.
+    Both {
+        address: [u8; 4],
+        port: u16,
+    },
 }
 
 /// The answer to [`MoveDatagrams`], behind its time.
@@ -335,6 +343,8 @@ pub struct Moved {
     pub idle_us: Option<u32>,
     /// The same of the console's hart, where the network has one of its own.
     pub beside: Option<Beside>,
+    /// The host's datagrams that came while the device sent, where it was asked for both ways.
+    pub meanwhile: Option<u32>,
     /// What the radio refused from the host's question to its answer; `None` where no data flowed.
     pub refused: Option<Counts>,
 }

@@ -14,7 +14,7 @@ speed = []
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 oer = { path = "../../../oer", features = ["console", "network-on-hart-1", "station"] }
-oer-hil-images-station = { path = "../station" }
+oer-hil-images-station = { path = "../station", default-features = false }
 oer-hil-services-station = { path = "../../services/station" }
 oer-hil-agent = { path = "../../agent" }
 oer-hil-services-profile = { path = "../../services/profile" }

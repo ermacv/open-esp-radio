@@ -13,7 +13,8 @@ use crate::place::{DATAGRAMS, SIZE, Udp};
 const HEADERS: usize = 28;
 /// The number at the front of each datagram.
 const NUMBER: usize = 4;
-/// How long the first of the host's may take, and the blocks that the socket holds ready as it sends.
+/// How long the first of the host's may take, and the blocks that the socket holds ready as it sends: a chain
+/// and a half, of the two that the pool has for its datagrams.
 const FIRST: Duration = Duration::from_secs(5);
 const AHEAD: usize = DATAGRAMS / 4 * 3;
 
@@ -55,7 +56,15 @@ pub async fn moves<B: Brand>(
                 address: Ipv4Address::new(address),
                 port,
             };
-            sends(udp, (remote, octets), lasts, timer, idles).await
+            sends(udp, (remote, octets), lasts, timer, idles, None).await
+        }
+        Way::Both { address, port } => {
+            let remote = Remote {
+                address: Ipv4Address::new(address),
+                port,
+            };
+            let meanwhile = Some(Came::default());
+            sends(udp, (remote, octets), lasts, timer, idles, meanwhile).await
         }
         Way::FromTheHost => takes(udp, lasts, timer, idles).await,
     }
@@ -94,18 +103,21 @@ impl<'a, I: Idles> Window<'a, I> {
                 .zip(self.idles.idle())
                 .map(|(before, after)| whole(after.saturating_sub(before))),
             beside: None,
+            meanwhile: None,
             refused: None,
         })
     }
 }
 
-/// Send to `remote` for `lasts`, a datagram as soon as there is a credit for it.
+/// Send to `remote` for `lasts`, a datagram as soon as there is a credit for it, and count what comes meanwhile
+/// where `meanwhile` asks for it.
 async fn sends<B: Brand>(
     udp: &mut Udp<B>,
     (remote, octets): (Remote, usize),
     lasts: Duration,
     timer: &impl Timer,
     idles: &impl Idles,
+    mut meanwhile: Option<Came>,
 ) -> DatagramsMoved {
     udp.reserve_ahead(AHEAD);
     let window = Window::from(timer.now(), idles);
@@ -130,14 +142,24 @@ async fn sends<B: Brand>(
             return DatagramsMoved::Unserved;
         }
         sent = sent.saturating_add(1);
-        // What the host's side says of them is not read.
-        while udp.try_receive().is_some() {}
+        while let Some(arrival) = udp.try_receive() {
+            // What the host's side says of ours is not read.
+            if let Some(came) = &mut meanwhile {
+                came.counts(&arrival);
+            }
+        }
     }
     udp.reserve_ahead(1);
     let all = u32::try_from(octets)
         .unwrap_or(u32::MAX)
         .saturating_mul(sent);
-    window.ends(timer.now(), (sent, all, sent))
+    match window.ends(timer.now(), (sent, all, sent)) {
+        DatagramsMoved::Moved(moved) => DatagramsMoved::Moved(Moved {
+            meanwhile: meanwhile.map(|came| came.datagrams),
+            ..moved
+        }),
+        other => other,
+    }
 }
 
 /// Count what comes for `lasts` from the first datagram on.

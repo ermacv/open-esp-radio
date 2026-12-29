@@ -238,6 +238,10 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "hil/images/station/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/station", classes = ["rust-panic"], stays = "language" }
 "hil/images/station/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "hil/images/station", classes = ["unexpected-hardware"], stays = "start" }
 
+# hil/images/station-small/src/start.rs
+"hil/images/station-small/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/station-small", classes = ["rust-panic"], stays = "language" }
+"hil/images/station-small/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "hil/images/station-small", classes = ["unexpected-hardware"], stays = "start" }
+
 # hil/images/station-two-harts/src/start.rs
 "hil/images/station-two-harts/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/station-two-harts", classes = ["rust-panic"], stays = "language" }
 "hil/images/station-two-harts/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "hil/images/station-two-harts", classes = ["unexpected-hardware"], stays = "start" }

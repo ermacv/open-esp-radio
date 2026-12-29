@@ -346,8 +346,6 @@ jobs:
             cargo fw build "hil-$image" || status=$?
             cargo fw build "hil-$image" --level speed || status=$?
           done <<<"$images"
-          # The station with the least memory of its radio.
-          cargo fw build hil-station --features small || status=$?
           exit "$status"
       - name: Image sizes at both levels
         # One table: each image built at both levels, its `runtime.bin` at
