@@ -358,15 +358,8 @@ pub(crate) fn life<'a, N: QueueNotify>(
         mut wifi,
         cycles,
     } = parts;
-    let book: &'a WaitBook = book.write(WaitBook::default());
-    let timer = SessionTimer::counted(
-        app,
-        crate::trial::Counter {
-            cycles,
-            breaker: &book.breaker,
-        },
-        book,
-    );
+    let book: &'a WaitBook = book.write(WaitBook::new(cycles));
+    let timer = SessionTimer::counted(app, &book.breaker, book);
     let mut kept = Kept {
         book,
         stored: stored.write(Stored {

@@ -34,7 +34,7 @@ pub(crate) type PowerReadings = heapless::Vec<Reading, POWER_READINGS>;
 pub(crate) type SessionTimer<'t> = oer_soc_espressif_esp32s31_drivers_radio_phy::wait::PhyTimer<
     't,
     AppTimer<'t>,
-    crate::trial::Counter<'t>,
+    &'t crate::trial::Breaker,
     &'t WaitBook,
 >;
 /// The PHY's guard, over the session's parts.
@@ -47,7 +47,6 @@ pub(crate) type Place<'a, 't> =
 /// The session's waits and polls of readiness by kind: those since it was
 /// last read, counted in place ([`crate::book::Book`]), and the last
 /// registration's, kept for its request.
-#[derive(Default)]
 pub(crate) struct WaitBook {
     running: crate::book::Book,
     registration: core::cell::Cell<service::Waits>,
@@ -55,6 +54,16 @@ pub(crate) struct WaitBook {
 }
 
 impl WaitBook {
+    pub(crate) fn new(
+        cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
+    ) -> Self {
+        Self {
+            running: crate::book::Book::default(),
+            registration: core::cell::Cell::default(),
+            breaker: crate::trial::Breaker::new(cycles),
+        }
+    }
+
     /// The waits since the last read, and an empty book.
     pub(crate) fn take(&self) -> service::Waits {
         self.running.take()

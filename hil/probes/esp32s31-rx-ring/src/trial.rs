@@ -52,13 +52,21 @@ fn write(address: usize, value: u32) {
 }
 
 /// What makes a registration's poll run out, and how many polls it began.
-#[derive(Default)]
 pub(crate) struct Breaker {
+    cycles: CycleCounter,
     begun: Cell<u32>,
     armed: Cell<Option<(TrialFailure, u32)>>,
 }
 
 impl Breaker {
+    pub(crate) const fn new(cycles: CycleCounter) -> Self {
+        Self {
+            cycles,
+            begun: Cell::new(0),
+            armed: Cell::new(None),
+        }
+    }
+
     pub(crate) fn arm(&self, how: TrialFailure, at: u32) {
         self.begun.set(0);
         self.armed.set(Some((how, at)));
@@ -92,16 +100,10 @@ impl Breaker {
 }
 
 /// The session's settle counter: the hart's cycles, with a poll's limit as the breaker says.
-#[derive(Clone, Copy)]
-pub(crate) struct Counter<'t> {
-    pub(crate) cycles: CycleCounter,
-    pub(crate) breaker: &'t Breaker,
-}
-
-impl SettleCounter for Counter<'_> {
+impl SettleCounter for Breaker {
     type Counter = <CycleCounter as SettleCounter>::Counter;
     fn begin(&self, ask: Ask) -> Ticks<Self::Counter> {
-        if matches!(ask, Ask::Poll(_)) && self.breaker.begins() {
+        if matches!(ask, Ask::Poll(_)) && self.begins() {
             return Ticks::ZERO;
         }
         self.cycles.begin(ask)
