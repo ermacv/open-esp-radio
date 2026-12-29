@@ -89,16 +89,17 @@ impl Default for Registers {
 }
 
 impl Machine {
-    /// Whether this machine reaches a value of `width` at `address`: a misaligned one only in its
-    /// own memory, and only as a hart that does so.
+    /// Whether this machine reaches a value of `width` at `address`: a misaligned one only in
+    /// memory, its own or the bus's, and only as a hart that does so.
     fn reachable(
         &self,
         address: Address<Image>,
         width: Width,
         attempt: Attempt,
+        bus: &impl Bus,
     ) -> Result<(), Stop> {
         match self.runs.misaligned() {
-            Misaligned::Runs if self.memory.holds(address) => Ok(()),
+            Misaligned::Runs if self.memory.holds(address) || bus.is_memory(address) => Ok(()),
             Misaligned::Runs | Misaligned::Stops => aligned(address, width, attempt),
         }
     }
@@ -110,7 +111,7 @@ impl Machine {
         dest: Register,
         bus: &mut impl Bus,
     ) -> Result<u32, Stop> {
-        self.reachable(address, width, Attempt::Load)?;
+        self.reachable(address, width, Attempt::Load, bus)?;
         match self.memory.load(address, width) {
             Some(Ok(value)) => Ok(value),
             Some(Err(Fault::Unwritten(address))) => Err(Stop::UnwrittenStack { address }),
@@ -140,7 +141,7 @@ impl Machine {
         value: u32,
         bus: &mut impl Bus,
     ) -> Result<(), Stop> {
-        self.reachable(address, width, Attempt::Store)?;
+        self.reachable(address, width, Attempt::Store, bus)?;
         self.arrivals.clear();
         let value = value & crate::mask(width);
         match self.memory.store(address, width, value) {

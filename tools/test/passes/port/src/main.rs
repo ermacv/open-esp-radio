@@ -4,6 +4,14 @@
 #![forbid(unsafe_code)]
 
 #[cfg(target_arch = "riscv32")]
+extern crate alloc;
+
+/// What the network of the cases keeps its frames in.
+#[cfg(target_arch = "riscv32")]
+#[global_allocator]
+static HEAP: emballoc::Allocator<0x20_0000> = emballoc::Allocator::new();
+
+#[cfg(target_arch = "riscv32")]
 mod cases;
 #[cfg(target_arch = "riscv32")]
 mod port;

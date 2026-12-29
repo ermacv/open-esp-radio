@@ -17,6 +17,7 @@ use oer_analysis_riscv_execute::{
 };
 
 use oer_build_chip_facts::MisalignedAccess;
+use oer_portable_values_address_space::Offset;
 
 use crate::Result;
 use crate::chip::Chip;
@@ -170,6 +171,13 @@ impl Bus for Behind<'_> {
         match self {
             Self::Model(port) => port.store(at, width, value, pc),
             Self::Chip(chip) => chip.store(at, width, value, pc),
+        }
+    }
+
+    fn is_memory(&self, at: At) -> bool {
+        match self {
+            Self::Model(port) => port.is_memory(at),
+            Self::Chip(chip) => chip.is_memory(at),
         }
     }
 
@@ -429,6 +437,21 @@ pub(crate) fn count(
             .is_some_and(|enters| enters.over == machine.pc().get())
         {
             return Ok(counting.case);
+        }
+        if let (Some(enters), Behind::Chip(chip)) = (image.enters, &port)
+            && machine.pc().get() == enters.lands
+        {
+            let registers = machine.registers_mut();
+            let argument = |register| registers.get(register).unwrap_or(0);
+            let (at, octets) = (argument(Reg::A0), argument(Reg::A1));
+            let frame = machine
+                .memory()
+                .read(At::new(at), Offset::new(octets))
+                .ok_or("a frame that lands lies in the program's memory")?;
+            // The handler returns to where the frame landed.
+            if chip.lands(&frame)? {
+                machine.go_on_at(enters.interrupt);
+            }
         }
         if Some(machine.pc().get()) == image.fails {
             return Err(format!("{} fails: {}", case.name, counting.stands(12)).into());

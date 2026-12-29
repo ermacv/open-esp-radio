@@ -20,7 +20,11 @@ oer-soc-espressif-family-interrupt-table = { path = "../../../../soc/espressif/f
 oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../../../../soc/espressif/esp32s31/drivers/radio/ieee80211" }
 oer-ip-espressif-wifi-mac-block = { path = "../../../../ip/espressif/wifi-mac/block" }
 oer-portable-memory-hand-over = { path = "../../../../portable/memory/hand-over" }
-heapless = "0.9.3"
+emballoc = "0.3"
+oer-protocols-ieee80211-core-upper-mac = { path = "../../../../protocols/ieee80211/core/upper-mac", features = ["test-support"] }
+oer-protocols-ieee80211-runtime = { path = "../../../../protocols/ieee80211/runtime" }
+oer-protocols-ieee80211-wire = { path = "../../../../protocols/ieee80211/wire" }
+oer-protocols-ieee802-wire = { path = "../../../../protocols/ieee802/wire" }
 oer-portable-memory-dma = { path = "../../../../portable/memory/dma" }
 oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }

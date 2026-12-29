@@ -43,10 +43,11 @@ impl Of {
 
 /// What the link of [`Of::Chip`] adds to the linker's own layout: the memory that the MAC reaches lies where it
 /// lies on the chip, and what an image's layout names has a place. No case enters an interrupt's stack, and
-/// no address is looked up in a table of code. Each has a segment of its own,
+/// no address is looked up in a table of code. No descriptor lies where the bits that the MAC keeps
+/// of an address are nought, which it reads as none. Each has a segment of its own,
 /// for between them and the program lie the registers.
 const PORT: &str = "SECTIONS {
-  .dma.bss 0x2f000000 (NOLOAD) : AT(0x2f000000) { *(.dma.bss .dma.bss.*) }
+  .dma.bss 0x2f001000 (NOLOAD) : AT(0x2f001000) { *(.dma.bss .dma.bss.*) }
   .passes.stacks 0x2f100000 (NOLOAD) : AT(0x2f100000) {
     __runtime_stack_hart0_guard_start = .;
     . += 4096;

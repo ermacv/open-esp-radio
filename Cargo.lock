@@ -5123,7 +5123,7 @@ dependencies = [
 name = "oer-tools-test-passes-port"
 version = "0.1.0"
 dependencies = [
- "heapless",
+ "emballoc",
  "oer-ip-espressif-wifi-mac-block",
  "oer-portable-memory-dma",
  "oer-portable-memory-hand-over",
@@ -5132,8 +5132,12 @@ dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+ "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-core-datapath",
+ "oer-protocols-ieee80211-core-upper-mac",
+ "oer-protocols-ieee80211-runtime",
+ "oer-protocols-ieee80211-wire",
  "oer-protocols-radio-contracts-installation",
  "oer-protocols-radio-regulatory",
  "oer-soc-espressif-esp32s31-composition",

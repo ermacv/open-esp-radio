@@ -9,11 +9,13 @@ use std::rc::Rc;
 
 use oer_analysis_riscv_decode::Width;
 use oer_analysis_riscv_execute::{Bus, Called, Loaded, Reg, Registers, Repeat, Stored};
+use oer_ip_espressif_wifi_mac_block::receive::FRAME_AT;
 use oer_ip_espressif_wifi_mac_block::registers::layouts::WifiRxDmaDescriptorControl as Control;
 use oer_ip_espressif_wifi_mac_model::Mac;
 use oer_ip_espressif_wifi_mac_model::activity::BusyFor;
 use oer_ip_espressif_wifi_mac_model::transmit::Unrecorded;
 use oer_ip_espressif_wifi_mac_model::walker::Reached;
+use oer_ip_espressif_wifi_mac_model::{Air, Fate};
 use oer_portable_machine_mmio::LayoutWord as _;
 use oer_portable_machine_model::{JournalLog, RunDuration, Width as Journal};
 use oer_portable_memory_dma::arena::Refused;
@@ -204,6 +206,39 @@ impl<'a> Chip<'a> {
     }
 }
 
+impl Chip<'_> {
+    /// `frame` comes to the MAC, which writes it behind its header in the ring and raises what it raises of a
+    /// PPDU's end. Whether it was stored, and the MAC's line is up for it.
+    pub(crate) fn lands(&self, frame: &[u8]) -> Result<bool, String> {
+        let mac = self.log.answers();
+        let length = |more: usize| {
+            u16::try_from(frame.len().saturating_add(more))
+                .map(u16::to_le_bytes)
+                .map_err(|error| error.to_string())
+        };
+        let mut unit = vec![0; FRAME_AT];
+        // Its FCS, and that with the descriptor's own four octets; no error behind them.
+        if let Some(tail) = unit.last_chunk_mut::<8>() {
+            let ([a, b], [c, d]) = (length(4)?, length(8)?);
+            *tail = [a, b, c, d, 0, 0, 0, 0];
+        }
+        unit.extend_from_slice(frame);
+        unit.resize(unit.len().next_multiple_of(4), 0);
+        let fate = mac.receiver().air(&unit, Air::Addressed);
+        if fate != Fate::Stored {
+            return Err(format!("a frame was not stored: {fate:?}"));
+        }
+        if let [refused, ..] = mac.receiver().refused().as_slice() {
+            return Err(format!("the ring lends what it links: {refused:?}"));
+        }
+        let bank = mac.interrupts();
+        for causes in bank.begins().lands_last() {
+            bank.raise(causes);
+        }
+        Ok(bank.is_up())
+    }
+}
+
 const fn octets(width: Width) -> usize {
     match width {
         Width::Byte => 1,
@@ -257,6 +292,10 @@ impl Bus for Chip<'_> {
         one(&self.accesses[1]);
         self.log.write_at(memory, offset, width, value);
         Stored::Done
+    }
+
+    fn is_memory(&self, at: At) -> bool {
+        self.dma.inside(at.get(), 1).is_some()
     }
 
     fn call(&mut self, target: At, registers: &mut Registers) -> Called {

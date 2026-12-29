@@ -12,7 +12,9 @@ use crate::chip::Dma;
 pub(crate) type At = Address<Space>;
 
 /// Where the link places the memory of the MAC (`build.rs`).
-const DMA_AT: u32 = 0x2f00_0000;
+/// The symbol of the entry of hart 0's line 19, which the program's table gives to the MAC.
+const MAC_INTERRUPT: &str = "__oer_interrupt_h0_l19";
+const DMA_AT: u32 = 0x2f00_1000;
 /// Where the stack of a case lies: behind every address of the program's.
 const STACK: u32 = 0x8000_0000;
 /// It holds the case's own places too.
@@ -48,6 +50,10 @@ pub(crate) struct Enters {
     pub(crate) chosen: u32,
     /// The function that a case ends in.
     pub(crate) over: u32,
+    /// The function that is called with a frame that lands.
+    pub(crate) lands: u32,
+    /// The entry of the MAC's interrupt, as the program's table has it.
+    pub(crate) interrupt: At,
 }
 
 pub(crate) struct Image {
@@ -98,6 +104,8 @@ impl Image {
                 at: At::new(begins("runtime_main")?),
                 chosen: begins("::cases::chosen")?,
                 over: begins("::cases::over")?,
+                lands: begins("::cases::lands")?,
+                interrupt: At::new(begins(MAC_INTERRUPT)?),
             }),
         };
 

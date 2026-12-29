@@ -45,6 +45,9 @@ use crate::radio::OfPort;
 /// The ring's descriptors, the staging places and a reserve of three: the product's.
 const RING: usize = 32;
 pub(crate) const STAGING: usize = 21;
+/// The group's keys and the receive agreements, the bank's.
+pub(crate) const GROUPS: usize = 1;
+pub(crate) const AGREEMENTS: usize = 8;
 const RECEIVED: usize = 56;
 /// Two aggregates and the engine's own.
 pub(crate) const BUFFERS: usize = 72;
@@ -96,16 +99,14 @@ pub(crate) type Parts = PortParts<Types, RxParts>;
 /// The port that is counted.
 pub(crate) type ChipPort<'p, 'id> = Port<'p, 'id, Types, TxParts<'p>, RxParts>;
 /// What the port lends of a received unit, and for a frame.
-#[expect(dead_code, reason = "wip")]
 pub(crate) type PortLent = Loan<Lent, PLACE>;
-#[expect(dead_code, reason = "wip")]
 pub(crate) type PortRoom = Room<TxBuffer, BUFFERS>;
 
 /// What the port is made over.
 pub(crate) struct Types(PhantomData<()>);
 impl PortTypes for Types {
     type Caps = Caps;
-    type Layout = AccessPointLayout<{ PEERS - 1 }, 1, 8>;
+    type Layout = AccessPointLayout<{ PEERS - 1 }, GROUPS, AGREEMENTS>;
     type Counter = CycleCounter;
     type Clock = Stands;
     type Mac = ChipPlaces;
