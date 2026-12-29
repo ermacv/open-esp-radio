@@ -277,11 +277,9 @@ A link's front stands for its life, and a link that ended has disowned its buffe
 buffer that is let go, neither laid nor given back, is out for good, and the
 retirement, which waits for each, never ends.
 
-**A frame without its buffer.** A list holds buffers that are the port's: that is the
-order of the port's own calls, and no type of a list of indices says it. If a buffer of
-a list were out, what lies in it would be another's, so the frame never goes: each call
-that meets it takes it off its queue and tells it, a publication by `Published::Lost`
-with its record, a settlement by `Settlement::lost`, a rewrite by `Waiting::Lost`.
+**A laid frame is with its buffer.** What a list of a queue holds is a buffer that holds its frame:
+its memory, what the device answered of its lay, its seal and its record are one variant, and no
+other state of a buffer has a record. So no call answers that a frame of a queue has no buffer.
 
 An aggregate's outcome carries its BlockAck's report, which names sequence
 numbers: the engine marks a frame acknowledged by its record's number, and

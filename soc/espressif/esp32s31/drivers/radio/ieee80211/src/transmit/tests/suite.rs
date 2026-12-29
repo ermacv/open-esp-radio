@@ -330,7 +330,7 @@ fn over_the_device<B: Brand<Window = DmaWindow>>(
             ResetMac::for_journal(access)
         })
         .expect("the first lending took the same memories");
-        let mut book = BookPlace::new(Record::default(), TxLaid::NONE);
+        let mut book = BookPlace::EMPTY;
         let (book, mut installation) =
             transmit_side(stock.arena, stock.rooms.into_iter(), &mut book);
         let mut air = MaybeUninit::uninit();

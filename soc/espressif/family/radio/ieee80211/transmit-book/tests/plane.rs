@@ -24,7 +24,6 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Published, QueueNow, RadioPort, RegulatedChannel, RemainingLifetime, RetryPlan, RetryStage,
     RuleIs, Seal, Sent, SentOf, Settlement, SingleEnd, SinglePpdu, SingleResponse, SingleWent,
     StartPoll, Station, SupportedChannel, SupportedEdca, TxContender, TxOutcome, TxPort, TxTypes,
-    Waiting,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
@@ -424,7 +423,7 @@ impl<'id> TxPort<TxList<1>, Frame, ModelCaps, BYTES, BUFFERS> for Transmit<'_, '
         &mut self,
         queue: TxList<1>,
         publication: &mut impl Publish<'c, Frame, ModelCaps>,
-    ) -> Published<Frame> {
+    ) -> Published {
         self.book.publish(queue, publication)
     }
 
@@ -451,7 +450,7 @@ impl<'id> TxPort<TxList<1>, Frame, ModelCaps, BYTES, BUFFERS> for Transmit<'_, '
         TxPort::<_, _, ModelCaps, BYTES, BUFFERS>::withdraw(&mut self.book, queue)
     }
 
-    fn rewrite(&mut self, queue: TxList<1>, write: impl FnMut(&mut Frame, Waiting<'_>)) {
+    fn rewrite(&mut self, queue: TxList<1>, write: impl FnMut(&mut Frame, &mut [u8])) {
         TxPort::<_, _, ModelCaps, BYTES, BUFFERS>::rewrite(&mut self.book, queue, write)
     }
 }
@@ -665,7 +664,7 @@ fn over_the_book(body: impl for<'b, 'g, 'id> FnOnce(Bench<'b, 'g, 'id>)) {
             let GateNow::Open(gate) = gate.now() else {
                 panic!("the gate is open");
             };
-            let mut place = BookPlace::new(Frame::NONE, ());
+            let mut place = BookPlace::EMPTY;
             let hardware = ByContender {
                 categories: ByCategory::from_fn(queue_of),
                 beacon: queue_of(WmmAccessCategory::Voice),

@@ -199,7 +199,7 @@ oer_soc_espressif_family_contracts_layout::uncached_static! {
 static LONG_PLACES: Place<OfPlaces, [[u8; LONG_OCTETS]; LONG]> =
     Place::new([[0; LONG_OCTETS]; LONG]);
 type OfBook = Next<OfPlaces>;
-static BOOK: Place<OfBook, TxBookPlace> = Place::new(BookPlace::new(Frame::NONE, TxLaid::NONE));
+static BOOK: Place<OfBook, TxBookPlace> = Place::new(BookPlace::EMPTY);
 type OfRest = Next<OfBook>;
 static REST: Place<OfRest, MaybeUninit<RingParts>> = Place::new(MaybeUninit::uninit());
 

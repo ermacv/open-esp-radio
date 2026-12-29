@@ -1,10 +1,11 @@
 //! The book of a port's transmit buffers.
 //!
 //! The port holds `N` buffers for the installation's life. The book keeps
-//! their order in plain data: the engine's record a buffer and what the
-//! device answered of its lay, carried and never read; a link a buffer; a
+//! their order in plain data: what each buffer is ([`Buffer`]), and of a laid
+//! one its frame whole, the memory, the engine's record and what the device
+//! answered of its lay, carried and never read; a link a buffer; a
 //! list a logical queue of the engine's ([`TxQueuePlace`]), of which there are
-//! `QUEUES`; the free list; where each buffer's memory is ([`Buffer`]). Every buffer
+//! `QUEUES`; the free list. Every buffer
 //! is in exactly one list or lent. A queue's
 //! access category sends through one of the device's `H` hardware queues,
 //! fixed where the book is placed, so several lists send through one: a
@@ -53,7 +54,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Delivery, Elsewhere, Exchange, FrameRoom, FrontLength, HardwareIs, Ieee80211Capabilities,
     InterfaceRole, Joins, Laying, LayingBlock, NoBuffer, NotLaid, Ppdu, Protection, Publish,
     Published, QueueNow, RemainingLifetime, Seal, Sent, SentOf, Settlement, SinglePpdu,
-    TxContender, TxPort, TxQueue, TxQueuePlace, TxQueueSet, TxTypes, UnitOffset, Waiting,
+    TxContender, TxPort, TxQueue, TxQueuePlace, TxQueueSet, TxTypes, UnitOffset,
 };
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 
@@ -300,33 +301,54 @@ impl<const N: usize> List<N> {
     }
 }
 
-/// Where a buffer's memory `M` is, and for which of the engine's queues `Q` it is out.
+/// A frame that lies in its buffer: what a queue's list holds, whole.
+struct Lies<R, M, L> {
+    /// The buffer's memory.
+    memory: M,
+    /// What the device answered of the lay, given with the frame to each chain it goes in: carried
+    /// and never read here.
+    laid: L,
+    /// What it was laid with: every frame of a chain has the same.
+    seal: Seal,
+    /// The engine's record, carried and never read here.
+    record: R,
+}
+
+/// What a buffer is: its memory `M` lies here while it is free or has a frame, and is somebody's
+/// while it is out, for one of the engine's queues `Q` or for none.
 ///
-/// A list holds buffers that are here, and the free list among them. That follows
-/// from the order of the book's own calls (a buffer leaves its list as it is lent,
-/// and enters one as it comes back) and from no type: a list holds indices. So a walk
-/// that needs the memory asks for it ([`Self::here`]), and a frame whose buffer is out
-/// leaves its list and is told as lost: it never goes with what another writes in it.
+/// A queue's list holds buffers with a frame, and the free list free ones: that follows from the
+/// order of the book's own calls, and a list holds indices. Whoever walks a list asks each buffer
+/// for its frame ([`Self::lies`]), and the walk ends where there is none.
 // Its own tag and no gap in `M`'s values: the first variant is zero whatever `M` is.
 #[repr(u8)]
-enum Buffer<Q, M> {
+enum Buffer<Q, R, M, L> {
     /// Out, for nobody: free as it comes back. The first, so that a new book is zeros.
     Disowned,
-    /// Free, laid or in a chain, as its list says.
-    Here(M),
+    /// Free.
+    Free(M),
+    /// Laid, or in a chain.
+    Lies(Lies<R, M, L>),
     /// Out, for this queue's next frame.
     Lent(Q),
     /// Out, for a frame that somebody encodes whole, of no queue yet.
     Block,
 }
 
-impl<Q, M> Buffer<Q, M> {
-    /// The memory of a buffer that a list holds. `None`, which the book's own order
-    /// excludes: it is out.
-    const fn here(&mut self) -> Option<&mut M> {
+impl<Q, R, M, L> Buffer<Q, R, M, L> {
+    /// The frame that lies in it.
+    const fn lies(&self) -> Option<&Lies<R, M, L>> {
         match self {
-            Self::Here(memory) => Some(memory),
-            Self::Lent(_) | Self::Disowned | Self::Block => None,
+            Self::Lies(lies) => Some(lies),
+            Self::Free(_) | Self::Lent(_) | Self::Disowned | Self::Block => None,
+        }
+    }
+
+    /// The same, to be written.
+    const fn lies_mut(&mut self) -> Option<&mut Lies<R, M, L>> {
+        match self {
+            Self::Lies(lies) => Some(lies),
+            Self::Free(_) | Self::Lent(_) | Self::Disowned | Self::Block => None,
         }
     }
 }
@@ -427,17 +449,8 @@ impl<const N: usize> Line<N> {
 /// hardware queues, the engine's records `R`, the device's `L` of each
 /// lay and its memory `M` of each buffer. Placed where it lives and reached by `&mut`.
 pub struct Book<Q: TxQueue, R, M, L, const N: usize, const H: usize, const QUEUES: usize> {
-    /// Where each buffer's memory is.
-    buffers: [Buffer<Q, M>; N],
-    /// Each buffer's record: the engine's, carried and never read here.
-    records: [R; N],
-    /// What the device answered of each buffer's last lay, given with the
-    /// frame to each chain it goes in: carried and never read here. As a
-    /// record, the default stands in a buffer no lay wrote, which no list
-    /// but the free one holds, and so reaches no link.
-    laid: [L; N],
-    /// What each buffer's last frame was laid with: every frame of a chain has the same.
-    seals: [Seal; N],
+    /// What each buffer is, with the frame that lies in it.
+    buffers: [Buffer<Q, R, M, L>; N],
     /// Each buffer's next in its list: read only within the list's length.
     links: [Place<N>; N],
     /// Each queue's list and its buffers lent.
@@ -451,8 +464,7 @@ pub struct Book<Q: TxQueue, R, M, L, const N: usize, const H: usize, const QUEUE
 }
 
 /// A new book where it will live: a constant, so that its static holds it from the start and
-/// nothing makes it in a frame. It is zeros where its record and its lay's answer are, and its
-/// static lies in the zeroed memory then.
+/// nothing makes it in a frame. It is zeros, and its static lies in the zeroed memory.
 pub struct BookPlace<Q: TxQueue, R, M, L, const N: usize, const H: usize, const QUEUES: usize>(
     Book<Q, R, M, L, N, H, QUEUES>,
 );
@@ -460,15 +472,11 @@ pub struct BookPlace<Q: TxQueue, R, M, L, const N: usize, const H: usize, const 
 impl<Q: TxQueue, R: Copy, M, L: Copy, const N: usize, const H: usize, const QUEUES: usize>
     BookPlace<Q, R, M, L, N, H, QUEUES>
 {
-    /// The book of a buffer's `record` and lay's answer `laid` that stand in a buffer no lay
-    /// wrote, every buffer out, for nobody.
-    pub const fn new(record: R, laid: L) -> Self {
+    /// The book of buffers that are all out, for nobody.
+    pub const EMPTY: Self = {
         let first = Index::FIRST;
         Self(Book {
             buffers: [const { Buffer::Disowned }; N],
-            records: [record; N],
-            laid: [laid; N],
-            seals: [Seal::Open; N],
             links: [Place::FIRST; N],
             queues: [Line::EMPTY; QUEUES],
             held: Q::Set::EMPTY,
@@ -483,7 +491,7 @@ impl<Q: TxQueue, R: Copy, M, L: Copy, const N: usize, const H: usize, const QUEU
             },
             free: List::EMPTY,
         })
-    }
+    };
 }
 
 impl<Q: TxQueue, R: Copy, M, L: Copy, const N: usize, const H: usize, const QUEUES: usize>
@@ -504,7 +512,7 @@ impl<Q: TxQueue, R: Copy, M, L: Copy, const N: usize, const H: usize, const QUEU
     /// The buffer at `at` has its `memory` and is free: given once a buffer, by the
     /// device as it is claimed, and again as it comes back.
     pub fn give(&mut self, at: Index<N>, memory: M) {
-        *at.slot(&mut self.buffers) = Buffer::Here(memory);
+        *at.slot(&mut self.buffers) = Buffer::Free(memory);
         self.free.push(&mut self.links, at);
     }
 
@@ -512,21 +520,23 @@ impl<Q: TxQueue, R: Copy, M, L: Copy, const N: usize, const H: usize, const QUEU
     /// lent.
     pub fn memory(&self, at: Index<N>) -> Option<&M> {
         match at.entry(&self.buffers) {
-            Buffer::Here(memory) => Some(memory),
+            Buffer::Free(memory) | Buffer::Lies(Lies { memory, .. }) => Some(memory),
             Buffer::Lent(_) | Buffer::Disowned | Buffer::Block => None,
         }
     }
 
     /// The buffers lent for a queue's frames and not come back, the disowned among them.
     pub fn rooms_out(&self) -> Length<N> {
-        let out = |buffer: &&Buffer<Q, M>| matches!(buffer, Buffer::Lent(_) | Buffer::Disowned);
+        let out =
+            |buffer: &&Buffer<Q, R, M, L>| matches!(buffer, Buffer::Lent(_) | Buffer::Disowned);
         Length::clamped(self.buffers.iter().filter(out).count())
     }
 
     /// The buffers that are out, for whomever: lent for a queue, disowned or a block. An
     /// installation is retired with none.
     pub fn out(&self) -> Length<N> {
-        let out = |buffer: &&Buffer<Q, M>| !matches!(buffer, Buffer::Here(_));
+        let out =
+            |buffer: &&Buffer<Q, R, M, L>| !matches!(buffer, Buffer::Free(_) | Buffer::Lies(_));
         Length::clamped(self.buffers.iter().filter(out).count())
     }
 
@@ -548,7 +558,7 @@ impl<Q: TxQueue, R: Copy, M, L: Copy, const N: usize, const H: usize, const QUEU
 
     /// The first free buffer is out, as `becomes` says: its memory and its place. `None`: none is
     /// free.
-    fn take(&mut self, becomes: Buffer<Q, M>) -> Option<(M, Place<N>)> {
+    fn take(&mut self, becomes: Buffer<Q, R, M, L>) -> Option<(M, Place<N>)> {
         if self.free.length == 0 {
             return None;
         }
@@ -557,10 +567,10 @@ impl<Q: TxQueue, R: Copy, M, L: Copy, const N: usize, const H: usize, const QUEU
         self.free.unlink(&mut self.links, None, at);
         let buffer = at.slot(&mut self.buffers);
         match core::mem::replace(buffer, becomes) {
-            Buffer::Here(memory) => Some((memory, place)),
-            // A buffer of the free list is here, as every list's is.
-            out @ (Buffer::Lent(_) | Buffer::Disowned | Buffer::Block) => {
-                *buffer = out;
+            Buffer::Free(memory) => Some((memory, place)),
+            // The free list holds free buffers.
+            other @ (Buffer::Lies(_) | Buffer::Lent(_) | Buffer::Disowned | Buffer::Block) => {
+                *buffer = other;
                 None
             }
         }
@@ -573,11 +583,34 @@ impl<Q: TxQueue, R: Copy, M, L: Copy, const N: usize, const H: usize, const QUEU
         Q: TxQueuePlace<QUEUES>,
     {
         let (laid, seal, record) = frame;
-        *at.slot(&mut self.buffers) = Buffer::Here(memory);
-        *at.slot(&mut self.laid) = laid;
-        *at.slot(&mut self.seals) = seal;
-        *at.slot(&mut self.records) = record;
+        *at.slot(&mut self.buffers) = Buffer::Lies(Lies {
+            memory,
+            laid,
+            seal,
+            record,
+        });
         self.line(queue, |line, links| line.list.push(links, at));
+    }
+
+    /// The frame in the buffer at `at`, which is of `queue`, behind the one at `before`, leaves it,
+    /// and the buffer is free: its record.
+    fn leaves(&mut self, queue: Q, before: Option<Index<N>>, at: Index<N>) -> Option<R>
+    where
+        Q: TxQueuePlace<QUEUES>,
+    {
+        let buffer = at.slot(&mut self.buffers);
+        match core::mem::replace(buffer, Buffer::Disowned) {
+            Buffer::Lies(Lies { memory, record, .. }) => {
+                self.line(queue, |line, links| line.list.unlink(links, before, at));
+                self.give(at, memory);
+                Some(record)
+            }
+            // A queue's list holds buffers with a frame.
+            other @ (Buffer::Free(_) | Buffer::Lent(_) | Buffer::Disowned | Buffer::Block) => {
+                *buffer = other;
+                None
+            }
+        }
     }
 
     /// The frames of the queue at `queue`, oldest first: their buffers and
@@ -585,10 +618,10 @@ impl<Q: TxQueue, R: Copy, M, L: Copy, const N: usize, const H: usize, const QUEU
     fn frames(&self, queue: Index<QUEUES>) -> impl Iterator<Item = (Index<N>, &R)> + '_ {
         let Line { list, .. } = queue.read(&self.queues);
         let mut at = list.head;
-        (0..list.length).map(move |_| {
+        (0..list.length).map_while(move |_| {
             let here = at.at();
             at = here.read(&self.links);
-            (here, here.entry(&self.records))
+            Some((here, &here.entry(&self.buffers).lies()?.record))
         })
     }
 }
@@ -831,7 +864,7 @@ where
         }
     }
 
-    fn publish<'c>(&mut self, queue: Q, publication: &mut impl Publish<'c, R, K>) -> Published<R> {
+    fn publish<'c>(&mut self, queue: Q, publication: &mut impl Publish<'c, R, K>) -> Published {
         let book = &mut *self.book;
         let place = queue.place();
         let Some(free) = self.device.free(*book.hardware.at(queue.contender())) else {
@@ -842,23 +875,26 @@ where
             return Published::Nothing;
         }
         let first = list.head.at();
-        // A frame whose buffer is out ends the chain before it: it is the head of a
-        // later publication, and lost there.
-        if first.slot(&mut book.buffers).here().is_none() {
-            book.line(queue, |line, links| line.list.unlink(links, None, first));
-            return Published::Lost(first.read(&book.records));
-        }
         let laid = list.length();
-        // So does a frame of another seal than the head's: a chain names one key, or none.
-        let seal = first.read(&book.seals);
-        // The frame behind the one at `at`, the `count`th of the queue.
-        let behind = |book: &Book<Q, R, D::Memory, D::Laid, N, H, QUEUES>, at: Index<N>, count| {
-            let next = (count < laid.get()).then(|| at.read(&book.links).at())?;
-            let joins = book.memory(next).is_some() && next.read(&book.seals) == seal;
-            joins.then_some(next)
+        let Some(head) = first.entry(&book.buffers).lies() else {
+            return Published::Nothing;
         };
-        let next = behind(book, first, 1).map(|next| next.entry(&book.records));
-        let head = first.entry(&book.records);
+        // A frame of another seal than the head's ends the chain before it: a chain names one key,
+        // or none.
+        let seal = head.seal;
+        // The frame behind the one at `at`, the `count`th of the queue, and its record.
+        fn behind<Q: TxQueue, R, M, L, const N: usize, const H: usize, const QUEUES: usize>(
+            book: &Book<Q, R, M, L, N, H, QUEUES>,
+            at: Index<N>,
+            count: usize,
+            (laid, seal): (Length<N>, Seal),
+        ) -> Option<(Index<N>, &R)> {
+            let next = (count < laid.get()).then(|| at.read(&book.links).at())?;
+            let lies = next.entry(&book.buffers).lies()?;
+            (lies.seal == seal).then_some((next, &lies.record))
+        }
+        let next = behind(book, first, 1, (laid, seal)).map(|(_, record)| record);
+        let head = &head.record;
         let Some(ppdu) = publication.first(head, next) else {
             return Published::Nothing;
         };
@@ -866,15 +902,16 @@ where
         // a chain's `CHAIN_FRAMES` in all, so that the count is exact.
         let mut count = ChainLength::constant::<1>();
         // The frame at `at` with its buffer's memory. `None` is not a case: a frame is given that was
-        // seen to be here, and nothing lends a buffer meanwhile.
+        // seen to lie there, and nothing takes it meanwhile.
         fn frame<Q: TxQueue, R, M, L: Copy, const N: usize, const H: usize, const QUEUES: usize>(
             book: &mut Book<Q, R, M, L, N, H, QUEUES>,
             at: Index<N>,
         ) -> Option<Laid<'_, M, L, N>> {
+            let lies = at.slot(&mut book.buffers).lies_mut()?;
             Some(Laid {
                 at,
-                laid: at.read(&book.laid),
-                memory: at.slot(&mut book.buffers).here()?,
+                laid: lies.laid,
+                memory: &mut lies.memory,
             })
         }
         let linked = match &ppdu {
@@ -885,15 +922,15 @@ where
                 free.link_single(frame, plan)
             }
             Ppdu::Aggregate(plan) => {
-                let mut joining = |book: &Book<_, R, _, _, N, H, QUEUES>,
-                                   at,
-                                   count: ChainLength| {
-                    if count.get() >= CHAIN_FRAMES {
-                        return None;
-                    }
-                    behind(book, at, count.get())
-                        .filter(|next| publication.joins(next.entry(&book.records)) == Joins::Yes)
-                };
+                let mut joining =
+                    |book: &Book<_, R, _, _, N, H, QUEUES>, at, count: ChainLength| {
+                        if count.get() >= CHAIN_FRAMES {
+                            return None;
+                        }
+                        behind(book, at, count.get(), (laid, seal))
+                            .filter(|(_, record)| publication.joins(record) == Joins::Yes)
+                            .map(|(next, _)| next)
+                    };
                 let mut next = joining(book, first, count);
                 let Some(head) = frame(book, first) else {
                     return Published::Nothing;
@@ -910,8 +947,9 @@ where
             }
         };
         let book = &*book;
-        let head = first.entry(&book.records);
-        // Every frame that joined is linked: it was seen to be here before it was asked about.
+        let Some((_, head)) = book.frames(place).next() else {
+            return Published::Nothing;
+        };
         let protection = publication.protection();
         // The contention and the lifetime are asked once, here, as the chain
         // starts: one draw a start; the lifetime of the frames it linked.
@@ -958,21 +996,19 @@ where
             let at = next.at();
             next = at.read(&book.links);
             // The settlement writes the record of a frame it keeps.
-            let record = at.slot(&mut book.records);
-            let Some(memory) = at.slot(&mut book.buffers).here() else {
-                settlement.lost(record);
-                book.line(queue, |line, links| line.list.unlink(links, before, at));
-                continue;
+            let Some(lies) = at.slot(&mut book.buffers).lies_mut() else {
+                break;
             };
-            match settlement.frame(record) {
+            match settlement.frame(&mut lies.record) {
                 Delivery::Leaves => {
-                    book.line(queue, |line, links| line.list.unlink(links, before, at));
-                    book.free.push(&mut book.links, at);
+                    book.leaves(queue, before, at);
                 }
                 Delivery::Kept => {
-                    let frame = (at, at.read(&book.laid));
+                    let record = &lies.record;
                     self.device
-                        .rewrite(frame, memory, |mpdu| settlement.retry(record, mpdu));
+                        .rewrite((at, lies.laid), &mut lies.memory, |mpdu| {
+                            settlement.retry(record, mpdu);
+                        });
                     before = Some(at);
                 }
             }
@@ -1009,39 +1045,33 @@ where
             before = Some(at);
             at = at.read(&book.links).at();
         }
-        book.line(queue, |line, links| line.list.unlink(links, before, at));
-        // A buffer that is out is free as it comes back, and not before.
-        if at.slot(&mut book.buffers).here().is_some() {
-            book.free.push(&mut book.links, at);
-        }
-        Some(at.read(&book.records))
+        book.leaves(queue, before, at)
     }
 
-    fn rewrite(&mut self, queue: Q, mut write: impl FnMut(&mut R, Waiting<'_>)) {
+    fn rewrite(&mut self, queue: Q, mut write: impl FnMut(&mut R, &mut [u8])) {
         let now = TxPort::<Q, R, K, BYTES, N>::queue(self, queue);
         let book = &mut *self.book;
         let Line { list, .. } = queue.place().read(&book.queues);
         // The chain's frames, which the hardware reads, are the first: those
         // that wait are after them.
-        let mut before = None;
         let mut next = list.head;
         for position in 0..now.laid.get() {
             let at = next.at();
             next = at.read(&book.links);
             if position < now.out.get() {
-                before = Some(at);
                 continue;
             }
-            let record = at.slot(&mut book.records);
-            let Some(memory) = at.slot(&mut book.buffers).here() else {
-                write(record, Waiting::Lost);
-                book.line(queue, |line, links| line.list.unlink(links, before, at));
-                continue;
+            let Some(Lies {
+                memory,
+                laid,
+                record,
+                ..
+            }) = at.slot(&mut book.buffers).lies_mut()
+            else {
+                break;
             };
-            let frame = (at, at.read(&book.laid));
             self.device
-                .rewrite(frame, memory, |mpdu| write(record, Waiting::Mpdu(mpdu)));
-            before = Some(at);
+                .rewrite((at, *laid), memory, |mpdu| write(record, mpdu));
         }
     }
 }

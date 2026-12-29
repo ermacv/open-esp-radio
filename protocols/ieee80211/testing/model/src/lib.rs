@@ -76,7 +76,6 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     StartFailure, StartPoll, Starting, Station, StationHe, StopFrom, StopPoll, StopRight, Stopped,
     Stopping, SupportedBlockAck, SupportedChannel, Taken, TsfIs, TsfRunning, TsfStopped,
     TxContender, TxOutcome, TxPort, TxQueue, TxQueueSet, TxTypes, UnitsHome, ValueCommand, VifRole,
-    Waiting,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{Elsewhere, Exchange, UnitOffset};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
@@ -699,18 +698,6 @@ struct Laid<R> {
     /// The interface it was laid for.
     role: VifRole,
     seal: Seal,
-    /// Where its buffer is.
-    buffer: BufferIs,
-}
-
-/// Where the buffer of a frame that a list holds is.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum BufferIs {
-    /// The port's.
-    Here,
-    /// Not the port's, which its book excludes: a test says so
-    /// ([`ModelPort::stray`]).
-    Astray,
 }
 
 /// Where a received MPDU lies, by which it can be lent or not.
@@ -1836,16 +1823,6 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize>
             .collect()
     }
 
-    /// The buffer of the frame at `position` of `queue`'s list is not the port's from
-    /// now on, if one is laid there: what the port's own book excludes, for a test of
-    /// what is told then.
-    pub fn stray(&mut self, queue: Q, position: usize) {
-        let list = self.lists.list(queue);
-        if let Some(frame) = list.and_then(|list| list.get_mut(position)) {
-            frame.buffer = BufferIs::Astray;
-        }
-    }
-
     /// The frame `mpdu` of `I` lies at the tail of `queue`: the seal it was laid with is
     /// compared with its header.
     fn lies<I: InterfaceRole>(&mut self, queue: Q, mpdu: Vec<u8>, (seal, record): (Seal, R)) {
@@ -1858,7 +1835,6 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize>
             mpdu,
             role: I::ROLE,
             seal,
-            buffer: BufferIs::Here,
         };
         self.lists.push(queue, frame);
     }
@@ -2646,7 +2622,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
         &mut self,
         queue: Q,
         publication: &mut impl Publish<'c, R, ModelCaps>,
-    ) -> Published<R> {
+    ) -> Published {
         // A publication answers no chain: a chain ends at the next
         // settlement or service, after the time its air took.
         self.call();
@@ -2659,19 +2635,14 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
         let Some(list) = self.lists.list(queue) else {
             return Published::Nothing;
         };
-        if let Some(head) = list.pop_front_if(|head| head.buffer == BufferIs::Astray) {
-            return Published::Lost(head.record);
-        }
         let Some(head) = list.front() else {
             return Published::Nothing;
         };
-        // A frame without its buffer ends the chain before it, and so does one of another seal.
+        // A frame of another seal ends the chain before it.
         let mut frames = list
             .iter()
             .skip(1)
-            .take_while(|frame| {
-                frame.buffer == BufferIs::Here && (any_seal || frame.seal == head.seal)
-            })
+            .take_while(|frame| any_seal || frame.seal == head.seal)
             .peekable();
         let next = frames.peek().map(|frame| &frame.record);
         let Some(ppdu) = publication.first(&head.record, next) else {
@@ -2834,10 +2805,6 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
             .drain(..chain.count.get().min(list.len()))
             .collect::<Vec<_>>()
         {
-            if frame.buffer == BufferIs::Astray {
-                settlement.lost(&mut frame.record);
-                continue;
-            }
             let mut written = frame.record;
             let delivery = settlement.frame(&mut written);
             if fault != Some(Fault::RecordUnwritten) {
@@ -2926,7 +2893,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
         list.remove(at).map(|frame| frame.record)
     }
 
-    fn rewrite(&mut self, queue: Q, mut write: impl FnMut(&mut R, Waiting<'_>)) {
+    fn rewrite(&mut self, queue: Q, mut write: impl FnMut(&mut R, &mut [u8])) {
         self.call();
         let out = self
             .chains
@@ -2941,15 +2908,10 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
         };
         let reached = list.len().saturating_sub(missed);
         for frame in list.iter_mut().take(reached).skip(out) {
-            let found = match frame.buffer {
-                BufferIs::Here => Waiting::Mpdu(&mut frame.mpdu),
-                BufferIs::Astray => Waiting::Lost,
-            };
             let mut copy = frame.record;
             let record = if copied { &mut copy } else { &mut frame.record };
-            write(record, found);
+            write(record, &mut frame.mpdu);
         }
-        list.retain(|frame| frame.buffer == BufferIs::Here);
     }
 }
 

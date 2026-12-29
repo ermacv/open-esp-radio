@@ -12,7 +12,7 @@
 use crate::AggregateRetry;
 use crate::events::{AggregateSettled, AloneEnd, DataEvent, DataLoss};
 use crate::numbers::{Drawn, KeySerial};
-use crate::own::{Came, Fate, Manner, OwnEnd, OwnEnded, OwnId, came};
+use crate::own::{Came, Manner, OwnEnd, OwnEnded, OwnId, came};
 use crate::plane::{PpduPlan, Publishing, RateLesson};
 use crate::queues::{QueueId, QueueSet, TxList};
 use core::num::NonZeroU16;
@@ -119,9 +119,7 @@ pub struct Frame {
 }
 
 /// What a frame is, with what went of it on the air.
-// Its own tag, so that [`Frame::NONE`] is zeros and a book's static lies in the zeroed memory.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u8)]
 pub(crate) enum What {
     /// The network's MSDU.
     Msdu(Tries),
@@ -273,8 +271,7 @@ impl Frame {
 }
 
 impl Frame {
-    /// The record of a buffer that holds no frame, which the book keeps in
-    /// its free slots and never hands out: a lay writes every field.
+    /// The record of a frame that no engine reads: of a probe that lays its frames itself.
     pub const NONE: Self = Self {
         sequence: SequenceNumber::ZERO,
         link: LinkSerial::BEFORE_ANY,
@@ -585,12 +582,7 @@ where
     T: FnMut(PpduPlan<PEERS>) -> u16,
 {
     fn frame(&mut self, record: &mut Frame) -> Delivery {
-        self.settled(record, BufferIs::Here)
-    }
-
-    fn lost(&mut self, record: &mut Frame) {
-        // It leaves whatever is answered.
-        let _: Delivery = self.settled(record, BufferIs::Lost);
+        self.settled(record)
     }
 
     fn retry(&mut self, record: &Frame, mpdu: &mut [u8]) {
@@ -611,15 +603,6 @@ where
     }
 }
 
-/// Where the buffer of a chain's frame is, which its port says.
-#[derive(Clone, Copy)]
-enum BufferIs {
-    /// The port's: the frame may be kept.
-    Here,
-    /// Not the port's: the frame leaves, delivered or lost.
-    Lost,
-}
-
 impl<'a, Caps, E, C, T, K, B, D, const PEERS: usize> ChainEnd<'a, Caps, E, C, T, K, B, D, PEERS>
 where
     Caps: Ieee80211Capabilities,
@@ -627,8 +610,8 @@ where
     C: Fn(QueueId<PEERS>, &Frame) -> Option<Holds>,
     T: FnMut(PpduPlan<PEERS>) -> u16,
 {
-    /// The chain's next frame, whose buffer is `buffer`: whether it leaves.
-    fn settled(&mut self, record: &mut Frame, buffer: BufferIs) -> Delivery {
+    /// The chain's next frame: whether it leaves.
+    fn settled(&mut self, record: &mut Frame) -> Delivery {
         let tally = &mut self.tally;
         // A chain has no more.
         let position = Index::residue(usize::from(tally.went));
@@ -676,10 +659,7 @@ where
         };
         if let (What::Own(id, _), Sent::Single { outcome, .. }) = (record.what, &self.sent) {
             // EAPOL behind its TID's data: its number moves the window as theirs do.
-            let came = match (came(record, id, (outcome, tried), link.manner, now), buffer) {
-                (Came::Stays(id, tries), BufferIs::Lost) => Came::Left(id, Fate::unheard(tries)),
-                (came, BufferIs::Here | BufferIs::Lost) => came,
-            };
+            let came = came(record, id, (outcome, tried), link.manner, now);
             tally.given = came;
             return match came {
                 Came::Stays(..) => {
@@ -766,10 +746,6 @@ where
                 .is_none_or(|retry| tries.aggregates >= retry.attempts)
                 .then_some(DataLoss::RetryLimit),
         };
-        let loss = loss.or(match buffer {
-            BufferIs::Here => None,
-            BufferIs::Lost => Some(DataLoss::BufferLost),
-        });
         match loss {
             Some(loss) => {
                 report(self.events, || DataEvent::DataLost(loss));
@@ -979,13 +955,6 @@ impl<A: Settlement<Frame>, B: Settlement<Frame>> Settlement<Frame> for End<A, B>
         match self {
             Self::Data(end) => end.frame(record),
             Self::Own(end) => end.frame(record),
-        }
-    }
-
-    fn lost(&mut self, record: &mut Frame) {
-        match self {
-            Self::Data(end) => end.lost(record),
-            Self::Own(end) => end.lost(record),
         }
     }
 

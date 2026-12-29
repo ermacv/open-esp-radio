@@ -303,13 +303,6 @@ impl<Caps, C: Fn(&Frame) -> Option<Manner>, K, B, D> Settlement<Frame>
         }
     }
 
-    fn lost(&mut self, record: &mut Frame) {
-        self.came = match self.settle(record) {
-            Came::Stays(id, tries) => Came::Left(id, Fate::unheard(tries)),
-            left => left,
-        };
-    }
-
     fn retry(&mut self, record: &Frame, mpdu: &mut [u8]) {
         // The Retry bit is of data and management frames: a control frame has none (IEEE Std
         // 802.11-2024, 9.2.4.1.6).
@@ -713,7 +706,6 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         let published = port.publish(list, &mut publication);
         match (published, publication.head) {
             (Published::Sent, Head::Goes(id, _)) => Came::Went(id),
-            (Published::Lost(record), _) => left(&record),
             (Published::Nothing, Head::Over) => port
                 .withdraw(list)
                 .map_or(Came::Nothing, |record| left(&record)),
