@@ -4,6 +4,7 @@ use oer_soc_espressif_esp32s31_ip_modem_syscon_block::{AgcUpdate, BssCbw40Digita
 
 use crate::journal_runs::same_over_fills;
 use crate::tx::gain::{BasebandGain, Gain, Image};
+use oer_portable_values_bounded::bits::{U8, U16};
 
 /// The seed's rows, each halfword its own.
 const SEED: [[u16; 4]; 3] = [
@@ -26,7 +27,7 @@ fn image<const N: usize>() -> Image<N> {
         gains: core::array::from_fn(|entry| {
             let entry_byte = u8::try_from(entry).expect("a table's entry");
             Gain {
-                radio: 0x0300 + u16::from(entry_byte),
+                radio: U8::new(entry_byte).expect("six bits"),
                 baseband: GAINS[entry % 3].0,
                 digital: 0x40 + entry_byte,
             }
@@ -54,8 +55,8 @@ fn vendor_bank(
             PhyGainMemoryEntry::transmit(
                 oer_ip_espressif_fe_block::pbus_memory::TableMemoryIndex::new(first + entry),
                 oer_ip_espressif_fe_block::pbus_memory::TransmitGain {
-                    radio: 0x0300 + u16::from(entry),
-                    baseband: gain,
+                    radio: U8::new(entry).expect("six bits"),
+                    baseband: U16::new(gain).expect("nine bits"),
                     digital: 0x40 + entry,
                 },
                 seed.map(|code| {

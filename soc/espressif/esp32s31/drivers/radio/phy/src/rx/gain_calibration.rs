@@ -393,21 +393,14 @@ pub(crate) fn fine_force(index: FinePosition) -> ForceTest {
 /// independently completed PBus commands, in order. The final command's
 /// vendor `phy_param[0x002]` dependency is an explicit Rust-owned input.
 pub(crate) const fn set_rx_gain(gain: EncodedReceiveGain) -> [ForceTest; 3] {
-    let encoded_gain = gain.get();
     [
         ForceTest::new(
             PbusPoint::new(Selector::Bb, PbusPath::Second),
-            oer_portable_values_bounded::bits::U16::<9>::field_u32::<0>(
-                ((encoded_gain << 6) & 0x1c0) | ((encoded_gain >> 4) & 0x3f),
-            )
-            .get(),
+            gain.baseband_value().get(),
         ),
         ForceTest::new(
             PbusPoint::new(Selector::Rfrx, PbusPath::First),
-            oer_portable_values_bounded::bits::U16::<7>::field_u32::<0>(
-                ((encoded_gain >> 12) & 0x38) | ((encoded_gain >> 12) & 7) | 0x40,
-            )
-            .get(),
+            gain.radio_value().get(),
         ),
         ForceTest::new(
             PbusPoint::new(Selector::Rfrx, PbusPath::Second),

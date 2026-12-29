@@ -1,0 +1,109 @@
+[layout]
+name = "PHY_RECEIVE_GAIN_ENTRY"
+description = "The three data words of one receive entry of the shared table memory, as the vendor packs them."
+size = 12
+align = 1
+
+[layout.review]
+sources = ["BLOB_S31_RX_GAIN_ENTRY_20261229", "ROM_REV0_PHY_WRITE_GAIN_MEM"]
+provenance = "derived"
+accuracy = "exact"
+completeness = "partial"
+naming = "descriptive"
+
+[[layout.bytes]]
+name = "RECEIVE_DATA_0"
+offset = 0
+size = 4
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "IQ_PHASE"
+bits = "6:0"
+writer = "cpu"
+description = "The phase of the IQ correction, the low bits of its signed byte."
+
+[[layout.bytes.fields]]
+name = "IQ_GAIN"
+bits = "12:7"
+writer = "cpu"
+description = "The gain of the IQ correction, the low bits of its signed byte."
+
+[[layout.bytes.fields]]
+name = "DC_Q"
+bits = "21:13"
+writer = "cpu"
+description = "The Q code of the DC point that the radio's gain selects."
+
+[[layout.bytes.fields]]
+name = "INDEX_DC_Q"
+bits = "30:22"
+writer = "cpu"
+description = "The Q code of the DC point of the base gain."
+
+[[layout.bytes.fields]]
+name = "DC_I_LOW"
+bits = "31:31"
+writer = "cpu"
+description = "The lowest bit of the I code of the DC point that the radio's gain selects."
+
+[[layout.bytes]]
+name = "RECEIVE_DATA_1"
+offset = 4
+size = 4
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "DC_I_HIGH"
+bits = "7:0"
+writer = "cpu"
+description = "The eight upper bits of that I code."
+
+[[layout.bytes.fields]]
+name = "INDEX_DC_I"
+bits = "16:8"
+writer = "cpu"
+description = "The I code of the DC point of the base gain."
+
+[[layout.bytes.fields]]
+name = "STEP"
+bits = "19:17"
+writer = "cpu"
+description = "The step below the fine code, bits 2 to 0 of the encoded gain."
+
+[[layout.bytes.fields]]
+name = "FINE"
+bits = "26:20"
+writer = "cpu"
+description = "The fine code, bits 10 to 4 of the encoded gain."
+
+[[layout.bytes.fields]]
+name = "MIXER_DIGITAL_GAIN"
+bits = "31:29"
+writer = "cpu"
+description = "The mixer's digital gain; in an entry of the initialization, bits 2 to 0 of the receive path's setting."
+
+[[layout.bytes]]
+name = "RECEIVE_DATA_2"
+offset = 8
+size = 4
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "PATH_HIGH"
+bits = "1:0"
+writer = "cpu"
+description = "Bits 7 and 6 of the receive path's setting."
+
+[[layout.bytes.fields]]
+name = "GAIN"
+bits = "7:2"
+writer = "cpu"
+description = "The six low bits of the gain's word, bits 17 to 12 of the encoded gain."
+
+[[review]]
+entity = "PHY_RECEIVE_GAIN_ENTRY"
+sources = ["BLOB_S31_RX_GAIN_ENTRY_20261229", "ROM_REV0_PHY_WRITE_GAIN_MEM"]
+provenance = "derived"
+accuracy = "exact"
+completeness = "partial"

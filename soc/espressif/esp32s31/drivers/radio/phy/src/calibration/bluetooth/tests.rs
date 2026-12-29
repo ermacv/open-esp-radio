@@ -13,11 +13,11 @@ fn initial_gains() -> [Gain; BLUETOOTH_TX_GAINS] {
 fn bluetooth_gain_image_matches_the_linked_vendor_cold_state() {
     let gains = initial_gains();
     assert_eq!(
-        gains.map(|gain| gain.radio),
+        gains.map(|gain| gain.radio.get()),
         [1, 1, 1, 2, 3, 5, 11, 13, 14, 22, 22, 31, 63, 63, 63, 63]
     );
     assert_eq!(
-        gains.map(|gain| gain.baseband.word()),
+        gains.map(|gain| gain.baseband.word().get()),
         [
             0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x100, 0x100, 0x100, 0x100, 0x100,
             0x100, 0x100, 0x100,

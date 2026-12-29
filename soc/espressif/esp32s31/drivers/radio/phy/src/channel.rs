@@ -29,9 +29,9 @@ pub(crate) const TX_CAP_ADDRESS: Address = analog_i2c::txrf::tx_stage_capacitors
 // values used for interval selection and residual digital correction. Physical
 // gain units are not established. These are Wi-Fi coefficients, not BT/154.
 // Verification executes the real current callback, never a copied oracle table.
-const WIFI_TX_GAIN_TABLE_LOW: [u16; 18] = [
-    0x003f, 0x0037, 0x002f, 0x0027, 0x0027, 0x001f, 0x0017, 0x000f, 0x000f, 0x000d, 0x000c, 0x0007,
-    0x0006, 0x0005, 0x0004, 0x0003, 0x0002, 0x0001,
+const WIFI_TX_GAIN_TABLE_LOW: [oer_portable_values_bounded::bits::U8<6>; 18] = crate::tx::gain::radio_gains![
+    0x3f, 0x37, 0x2f, 0x27, 0x27, 0x1f, 0x17, 0x0f, 0x0f, 0x0d, 0x0c, 0x07, 0x06, 0x05, 0x04, 0x03,
+    0x02, 0x01,
 ];
 const WIFI_TX_GAIN_TABLE_MID: [BasebandGain; 18] = {
     use BasebandGain::{Full, Half, Zero};

@@ -343,7 +343,7 @@ fn vendor_tx_dc_pwdet<A: Answers>(
                     (
                         RftxA,
                         Second,
-                        crate::analog::pbus::BLUETOOTH_TX_PATH.forced() << 3,
+                        u16::from(crate::analog::pbus::BLUETOOTH_TX_PATH.get()) << 3,
                     ),
                 ],
             ) {

@@ -1,6 +1,8 @@
 //! The transmit gains: their base, their adjustment, and the generated table's entries, shared by
 //! the whole table's publisher and the stepped one.
 
+use oer_portable_values_bounded::bits::{U8, U16};
+
 /// The base of the generated transmit gains, on the scale of the gain tables' references: what
 /// the tracking of the temperature moves.
 ///
@@ -52,11 +54,11 @@ pub enum BasebandGain {
 
 impl BasebandGain {
     /// The gain's hardware encoding.
-    pub const fn word(self) -> u16 {
+    pub const fn word(self) -> U16<9> {
         match self {
-            Self::Zero => 0,
-            Self::Half => 0x0080,
-            Self::Full => 0x0100,
+            Self::Zero => U16::constant::<0>(),
+            Self::Half => U16::constant::<0x0080>(),
+            Self::Full => U16::constant::<0x0100>(),
         }
     }
 
@@ -102,11 +104,19 @@ impl Default for Generator {
     }
 }
 
+/// A table of the radio's settings, each six bits, checked as it is built.
+macro_rules! radio_gains {
+    ($($gain:literal),+ $(,)?) => {
+        [$(oer_portable_values_bounded::bits::U8::<6>::constant::<$gain>()),+]
+    };
+}
+pub(crate) use radio_gains;
+
 /// A generated gain: an entry of the memory without its seed and its configuration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Gain {
     /// The radio's setting, the vendor's first table (`gain_72` of the memory's entry).
-    pub(crate) radio: u16,
+    pub(crate) radio: U8<6>,
     pub(crate) baseband: BasebandGain,
     /// The digital correction of what the two settings leave (`gain_32`).
     pub(crate) digital: u8,
@@ -115,7 +125,7 @@ pub struct Gain {
 impl Gain {
     /// A place of a table before it is generated.
     pub(crate) const UNSET: Self = Self {
-        radio: 0,
+        radio: U8::constant::<0>(),
         baseband: BasebandGain::Zero,
         digital: 0,
     };

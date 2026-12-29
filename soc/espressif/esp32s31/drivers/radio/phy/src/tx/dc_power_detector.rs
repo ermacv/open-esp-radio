@@ -328,7 +328,10 @@ pub(crate) fn tx_dc_pwdet<
                     ),
                     ForceTest::new(
                         PbusPoint::new(Selector::RftxA, PbusPath::Second),
-                        crate::analog::pbus::BLUETOOTH_TX_PATH.forced() << 3,
+                        oer_ip_espressif_fe_block::pbus::transmit_path_value(
+                            crate::analog::pbus::BLUETOOTH_TX_PATH,
+                        )
+                        .get(),
                     ),
                 ] {
                     force(counter, registers, command, record, site)?;
