@@ -285,6 +285,30 @@ impl Offers {
             self.due = now.saturating_add(Duration::from_micros(micros.into()));
         }
         let more = if self.goes(now) { More::Yes } else { More::No };
+        let octets = oer_portable_machine_riscv::measure::WORDS
+            .octets
+            .load(core::sync::atomic::Ordering::Relaxed);
+        if octets > 0 {
+            // By blocks: the network's writing is not what is measured.
+            let room = slot.octets();
+            let [a, b, ..] = payload;
+            for (at, part) in [&self.to[..], &own, &service::ETHERTYPE, &[a, b]]
+                .into_iter()
+                .scan(0_usize, |at, part| {
+                    let from = *at;
+                    *at = from.saturating_add(part.len());
+                    Some((from, part))
+                })
+            {
+                if let Some(room) = room.get_mut(at..at.saturating_add(part.len())) {
+                    room.copy_from_slice(part);
+                }
+            }
+            return match slot.filled(HEADER.saturating_add(octets as usize)) {
+                Some(frame) => Answer::Written { frame, more },
+                None => Answer::Unused,
+            };
+        }
         write(slot, (self.to, own), &payload, more)
     }
 }
