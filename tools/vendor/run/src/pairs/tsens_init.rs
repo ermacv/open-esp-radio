@@ -12,17 +12,19 @@ use oer_analysis_journal_run::planes::{Mark, Time};
 use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
+use oer_ip_espressif_tsens_model::words as tsens;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Region, RunDuration, Width};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_hardware_and_sensor;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::words;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_soc_espressif_esp32s31_testing_models::regions::lp_tsens;
+use oer_soc_espressif_esp32s31_testing_models::words;
 
 use super::{Devices, Pair, Start, Step};
 
@@ -206,7 +208,7 @@ fn idf_tsens_power_on(before: &[Step]) -> Vec<Step> {
     let place = |word: words::Word| (word.region, word.offset);
     let pmu = place(words::SAR_POWER_WORD);
     let clock = place(words::SENSOR_CLOCK_RESET);
-    let sensor = place(words::SENSOR_CONTROL);
+    let sensor = (lp_tsens::REGION, tsens::CONTROL);
     let mut sar = last_of(before, pmu.0, pmu.1);
     let mut clocking = last_of(before, clock.0, clock.1);
     let mut control = last_of(before, sensor.0, sensor.1);
@@ -218,7 +220,7 @@ fn idf_tsens_power_on(before: &[Step]) -> Vec<Step> {
     modify(&mut steps, &mut clocking, clock, words::SENSOR_CLOCK, 0);
     modify(&mut steps, &mut clocking, clock, words::SENSOR_RESET, 0);
     modify(&mut steps, &mut clocking, clock, 0, words::SENSOR_RESET);
-    modify(&mut steps, &mut control, sensor, words::SENSOR_POWER, 0);
+    modify(&mut steps, &mut control, sensor, tsens::POWER, 0);
     steps
 }
 
@@ -245,7 +247,7 @@ fn idf_tsens_power_on(before: &[Step]) -> Vec<Step> {
 ///
 /// Where ours powers the sensor is [`BEFORE_A_REGISTRATION`]'s.
 fn expected(vendor: &[Step]) -> Vec<Step> {
-    let sensor = (words::SENSOR_CONTROL.region, words::SENSOR_CONTROL.offset);
+    let sensor = (lp_tsens::REGION, tsens::CONTROL);
     let leaf = vendor
         .iter()
         .rposition(|step| {
@@ -256,7 +258,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
         .unwrap_or(vendor.len());
     let before = vendor.get(..leaf).unwrap_or(vendor);
     // The opening's words are the readout's and the sensor's clock's, and it reaches no other.
-    let readout = (words::SENSOR_READOUT.region, words::SENSOR_READOUT.offset);
+    let readout = (lp_tsens::REGION, tsens::READOUT);
     let clock = (
         words::SENSOR_CLOCK_RESET.region,
         words::SENSOR_CLOCK_RESET.offset,
@@ -284,7 +286,7 @@ fn expected_power_on(vendor: &[Step]) -> Vec<Step> {
         .iter()
         .map(|step| match step {
             Step::Access(access) => Step::Access(RawAccess {
-                value: access.value & !words::SENSOR_POWER,
+                value: access.value & !tsens::POWER,
                 ..*access
             }),
             other => *other,

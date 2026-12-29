@@ -1,6 +1,6 @@
 use super::*;
 use crate::ours::Counting;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::stand;
+use oer_soc_espressif_esp32s31_testing_models::radio::stand;
 
 /// The vendor's thirty entries, MCS 0 to 9 of each guard interval.
 ///

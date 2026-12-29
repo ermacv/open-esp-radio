@@ -5,7 +5,7 @@ use std::vec::Vec;
 
 use super::{SensedHardware, SensorAccess};
 use crate::peripherals::temperature_sensor::{Code, Range, Reader, Sensor, SensorSupply, placed};
-use crate::radio::phy::registers::journal::{with_hardware_and_sensor, words};
+use crate::radio::phy::registers::journal::with_hardware_and_sensor;
 use crate::radio::places::journal::JournalPlaces;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_tsens_block::{RangeSince, Supplied, Supply};
@@ -17,6 +17,7 @@ use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{AnalogAsWritten, AnalogMas
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_soc_espressif_esp32s31_testing_models::words;
 
 type Devices = PhyDevices<FromFacts, AnalogAsWritten>;
 type Log = JournalLog<Devices>;

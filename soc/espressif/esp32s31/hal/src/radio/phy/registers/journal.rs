@@ -3,45 +3,14 @@
 //! the device's words.
 
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{Answers, JournalLog, Region};
+use oer_portable_machine_model::{Answers, JournalLog};
 use oer_soc_espressif_esp32s31_pac::{self as pac, instances};
-use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::{RadioPhyParts, RadioPhyRegisters};
 use crate::peripherals::temperature_sensor::{Reader, Sensor, SensorSupply, ShutSensor};
 use crate::radio::domain::{PhyHardware, WithCalibration};
 use crate::radio::owner::SensedHardware;
 use crate::radio::places::journal::{InJournal, JournalPlaces};
-
-/// Make in `log` the memory of each block that the radio's parts stand over, the PHY's and the MAC's, every word
-/// `fill`: for a run that reaches them by address, as executed code does. Parts that are placed make their own.
-pub fn stand<A: Answers, M: Copy>(log: &JournalLog<A, M>, fill: u32) {
-    log.fill(fill);
-    macro_rules! regions {
-        ($($instance:ident),* $(,)?) => { [$(Region::of::<instances::$instance>()),*] };
-    }
-    for region in regions![
-        BtBb,
-        Coex,
-        Fe,
-        HpSysClkrst,
-        I2cAnaMst,
-        I2cAnaMstMem,
-        LpAonClkrst,
-        LpPericlkrst,
-        LpTsens,
-        ModemDatadump,
-        ModemLpcon,
-        ModemPwr,
-        ModemSyscon,
-        Pmu,
-        WifiBb,
-        WifiMac,
-    ] {
-        // One that a part made already stands.
-        log.block(region, fill);
-    }
-}
 
 /// Lend `run` the PHY's registers over `log`, as the radio domain lends them to the PHY's right.
 pub fn with_hardware<A: Answers, M: Copy, R>(
@@ -183,22 +152,6 @@ fn reference<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> crate::radio::domai
     shares.radio
 }
 
-/// The modem's register bus clock's gate, as [`modem_bus_clock`] reads it.
-pub use pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
-
-/// The modem's register bus clock as `log`'s memory of `HP_SYS_CLKRST`
-/// holds it now: what the PHY module's first hold opens and its last
-/// release closes, last of all. `None` where the journal holds no such
-/// memory.
-pub fn modem_bus_clock<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> Option<RegModemClkEn> {
-    let (_, mut words) = log
-        .memories()
-        .into_iter()
-        .find(|(region, _)| *region == regions::hp_sys_clkrst::REGION)?;
-    let part = pac::hp_sys_clkrst::HpSysClkrstRadio::host(&mut words).ok()?;
-    Some(part.read_modem_ctrl0().reg_modem_clk_en())
-}
-
 /// The modules the parts lie in: the PAC's, and the units' of the front end, of the sensor and of the MAC.
 mod modules {
     pub(super) use oer_ip_espressif_fe_block::registers as fe;
@@ -334,77 +287,4 @@ fn parts<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> Parts<'_, A, M> {
             oer_soc_espressif_esp32s31_ip_pmu_block::SarSide::new(pmu_sar_i2c),
         ),
     }
-}
-
-/// The words a comparison with the vendor's steps names, each by its
-/// journal place (its block's region and its offset) and the bits it
-/// tests: what a tool outside the HAL writes an expectation with.
-pub mod words {
-    use super::{pac, regions};
-    use oer_portable_machine_model::{Region, offset};
-    use oer_portable_values_address_space::Offset;
-
-    /// A word of a block on the journal.
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    pub struct Word {
-        /// Its block's region.
-        pub region: Region,
-        /// Its byte offset in the block.
-        pub offset: Offset,
-    }
-
-    /// `PMU.IMM_HP_CK_POWER_0`: the baseband I2C tie's trigger word.
-    pub const BB_I2C_TIE: Word = Word {
-        region: regions::pmu::REGION,
-        offset: offset!(pac::pmu::imm_hp_ck_power_0::OFFSET),
-    };
-
-    /// `PMU.ANA_PERI_PWR_CTRL`: the SAR's analog I2C power and reset.
-    pub const SAR_POWER_WORD: Word = Word {
-        region: regions::pmu::REGION,
-        offset: offset!(pac::pmu::ana_peri_pwr_ctrl::OFFSET),
-    };
-    /// The SAR's analog I2C powered (`XPD_PERIF_I2C`).
-    pub const SAR_POWERED: u32 = pac::pmu::ana_peri_pwr_ctrl::XPD_PERIF_I2C_MASK;
-    /// The SAR's analog I2C out of reset (`RSTB_PERIF_I2C`).
-    pub const SAR_RESET_RELEASED: u32 = pac::pmu::ana_peri_pwr_ctrl::RSTB_PERIF_I2C_MASK;
-
-    /// `LP_AON_CLKRST.RTC_SAR2_PWDET_CCT`: the SAR2's mode as the power detector.
-    pub const POWER_DETECTOR_MODE: Word = Word {
-        region: regions::lp_aon_clkrst::REGION,
-        offset: offset!(pac::lp_aonclkrst::rtc_sar2_pwdet_cct::OFFSET),
-    };
-
-    /// `LP_PERI_CLKRST.TSENS_CTRL`: the sensor's clock and reset.
-    pub const SENSOR_CLOCK_RESET: Word = Word {
-        region: regions::lp_periclkrst::REGION,
-        offset: offset!(pac::lp_peri_clkrst::tsens_ctrl::OFFSET),
-    };
-    /// The sensor's clock enabled (`LP_TSENS_CLK_EN`).
-    pub const SENSOR_CLOCK: u32 = pac::lp_peri_clkrst::tsens_ctrl::LP_TSENS_CLK_EN_MASK;
-    /// The sensor's reset asserted (`LP_TSENS_RST_EN`).
-    pub const SENSOR_RESET: u32 = pac::lp_peri_clkrst::tsens_ctrl::LP_TSENS_RST_EN_MASK;
-
-    /// `LP_TSENS.CTRL`: the sensor's control word.
-    pub const SENSOR_CONTROL: Word = Word {
-        region: regions::lp_tsens::REGION,
-        offset: offset!(oer_ip_espressif_tsens_block::registers::ctrl::OFFSET),
-    };
-    /// `LP_TSENS.CLK_CONF`: the word of the readout path, which the vendor opens and nobody here.
-    pub const SENSOR_READOUT: Word = Word {
-        region: regions::lp_tsens::REGION,
-        offset: offset!(oer_ip_espressif_tsens_block::registers::clk_conf::OFFSET),
-    };
-    /// The sensor powered (`POWER_UP`).
-    pub const SENSOR_POWER: u32 = oer_ip_espressif_tsens_block::registers::ctrl::POWER_UP_MASK;
-
-    /// `WIFI_MAC.CHANNEL_TX_OFFSET_CONTROL`: the MAC's word that a tuning writes.
-    pub const MAC_CHANNEL: Word = Word {
-        region: regions::wifi_mac::REGION,
-        offset: offset!(
-            oer_ip_espressif_wifi_mac_block::registers::channel_tx_offset_control::OFFSET
-        ),
-    };
-    /// The primary 20 MHz channel's place in it (`PRIMARY_20_CHANNEL_OFFSET`).
-    pub const PRIMARY_PLACE: u32 = oer_ip_espressif_wifi_mac_block::registers::channel_tx_offset_control::PRIMARY_20_CHANNEL_OFFSET_MASK;
 }
