@@ -6,7 +6,7 @@
 //!
 //! Received bytes reach this module; nothing here panics on them.
 
-use crate::element::{ElementId, ElementIdExtension};
+use crate::element::{ElementId, ElementIdExtension, Elements};
 use crate::frame::FrameControlFields;
 use crate::management::AidField;
 use oer_protocols_ieee802_wire::Eui48;
@@ -124,9 +124,17 @@ impl StaBeaconOperation {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaBeaconFrame<'a> {
     pub observation: StaBeaconObservation,
-    /// Its first SSID element's octets.
-    pub ssid: Option<&'a [u8]>,
+    elements: &'a [u8],
     pub erp: Result<ErpElements<'a>, ErpElementsError>,
+}
+
+impl<'a> StaBeaconFrame<'a> {
+    /// The octets of its first SSID element.
+    pub fn ssid(&self) -> Option<&'a [u8]> {
+        Elements::new(self.elements)
+            .find(|element| element.id == ElementId::SSID)
+            .map(|element| element.body)
+    }
 }
 
 /// Parse one beacon from the associated BSS and locate the station's TIM bit.
@@ -196,7 +204,6 @@ pub fn parse_sta_beacon(
     let mut tim = None;
     let mut operation = StaBeaconOperation::default();
     let mut primary = None;
-    let mut ssid = None;
     let mut edca = None;
     let mut remaining = elements;
     while !remaining.is_empty() {
@@ -219,9 +226,6 @@ pub fn parse_sta_beacon(
             && let Some(parameters) = crate::extensions::wmm::parse_wmm_parameter_element(element)
         {
             edca = Some(parameters);
-        }
-        if id == ElementId::SSID {
-            ssid = ssid.or(Some(body));
         }
         if id == ElementId::TIM {
             let &[dtim_count, dtim_period, bitmap_control, ref bitmap @ ..] = body else {
@@ -302,7 +306,7 @@ pub fn parse_sta_beacon(
             edca,
             channel_switch,
         },
-        ssid,
+        elements,
         erp: ErpElements::parse(elements),
     })
 }

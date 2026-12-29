@@ -221,6 +221,12 @@ enum Transition {
     Told,
 }
 
+/// Whether the application is yet to be told how the link's beacons are read.
+enum BeaconsNews {
+    Owed(BeaconsStand),
+    Told,
+}
+
 enum News {
     Linked(Link),
     Interrupted { why: StationFailure, again: Instant },
@@ -281,8 +287,7 @@ struct Side<'id, T: StaTypes, C: InstanceChannel> {
     scan: Asked<'id, kind::Scan, Option<BackgroundScanEnd>>,
     owes: Owes,
     transition: Transition,
-    /// How the link's beacons are read, yet to be told.
-    beacons: Option<BeaconsStand>,
+    beacons: BeaconsNews,
 }
 
 impl<'r, 'id, T: StaTypes, C: InstanceChannel> StationAlone<'r, 'id, T, C> {
@@ -517,7 +522,7 @@ impl<'id, T: StaTypes, C: InstanceChannel> Side<'id, T, C> {
                 return;
             }
             StaNotice::Beacons(stand) => {
-                self.beacons = Some(stand);
+                self.beacons = BeaconsNews::Owed(stand);
                 return;
             }
         };
@@ -536,7 +541,7 @@ impl<'id, T: StaTypes, C: InstanceChannel> Side<'id, T, C> {
             }
         };
         // What was not told yet of a link that is over is no news.
-        self.beacons = None;
+        self.beacons = BeaconsNews::Told;
         // What the application asked for is no failure, though it may want another link by now.
         if why != StaDisconnectReason::Requested {
             self.failed(now, on, StationFailure::Station(why), was);
@@ -558,7 +563,12 @@ impl<'id, T: StaTypes, C: InstanceChannel> Side<'id, T, C> {
             // Behind the link that it came by.
             Owes::Nothing => match core::mem::replace(&mut self.transition, Transition::Told) {
                 Transition::Owed => Some(StationTold::TransitionOver),
-                Transition::Told => self.beacons.take().map(StationTold::Beacons),
+                Transition::Told => {
+                    match core::mem::replace(&mut self.beacons, BeaconsNews::Told) {
+                        BeaconsNews::Owed(stand) => Some(StationTold::Beacons(stand)),
+                        BeaconsNews::Told => None,
+                    }
+                }
             },
             Owes::Tells(News::Linked(link)) => Some(StationTold::Linked(link)),
             Owes::Tells(News::Interrupted { why, again }) => {
@@ -611,7 +621,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
                 scan: Asked::Nothing,
                 owes: Owes::Nothing,
                 transition: Transition::Told,
-                beacons: None,
+                beacons: BeaconsNews::Told,
             },
         }
     }

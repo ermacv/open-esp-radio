@@ -113,15 +113,22 @@ pub(super) enum Beacons {
 /// ends the one before: the access point uses it no more (IEEE Std 802.11-2024, 12.5.3.5), and who left the
 /// network still has it.
 pub(super) struct ProtectedBeacons {
-    /// The key that the last beacon came under.
-    key: BipReceiver<BigtkKeyId>,
-    /// The key of a renewal, of another number, under which none has come yet.
-    next: Option<BipReceiver<BigtkKeyId>>,
+    keys: Keys,
     compared: Compared,
     refused: BeaconRefusals,
     stands: BeaconsStand,
     /// What the application was told of that last.
     told: BeaconsStand,
+}
+
+/// The access point's keys, whose numbers differ.
+enum Keys {
+    One(BipReceiver<BigtkKeyId>),
+    /// A renewal brought the next one, and no beacon came under it yet.
+    Two {
+        last: BipReceiver<BigtkKeyId>,
+        next: BipReceiver<BigtkKeyId>,
+    },
 }
 
 impl Beacons {
@@ -131,15 +138,14 @@ impl Beacons {
         match self {
             Self::Open => {
                 *self = Self::Protected(ProtectedBeacons {
-                    key: BipReceiver::new(bigtk),
-                    next: None,
+                    keys: Keys::One(BipReceiver::new(bigtk)),
                     compared: Compared::NotYet,
                     refused: BeaconRefusals::NONE,
                     stands: BeaconsStand::Open,
                     told: BeaconsStand::Open,
                 });
             }
-            Self::Protected(protected) => protected.install(bigtk),
+            Self::Protected(protected) => protected.keys.install(bigtk),
         }
     }
 
@@ -162,7 +168,7 @@ impl Beacons {
         match management.subtype() {
             ManagementSubtype::Beacon if names => {
                 let verified = if management.is_of(bssid) {
-                    protected.verify(engine, management.frame())?
+                    protected.keys.verify(engine, management.frame())?
                 } else {
                     Err(BeaconRefusal::Unprotected)
                 };
@@ -256,34 +262,28 @@ impl Beacons {
             return Some(BeaconContradiction::Channel);
         }
         let name = beacon
-            .ssid
+            .ssid()
             .filter(|name| name.iter().any(|octet| *octet != 0));
         name.is_some_and(|name| name != asked)
             .then_some(BeaconContradiction::Name)
     }
 }
 
-impl ProtectedBeacons {
+impl Keys {
     fn install(&mut self, bigtk: &RsnBigtk) {
-        for key in [Some(&mut self.key), self.next.as_mut()]
-            .into_iter()
-            .flatten()
-        {
-            if key.is(bigtk) {
-                key.rekey(bigtk);
-                return;
-            }
+        let newest = match self {
+            Self::Two { last, .. } if last.is(bigtk) => last,
+            Self::One(newest) | Self::Two { next: newest, .. } => newest,
+        };
+        if newest.key_id() == bigtk.key_id() {
+            // It is there already, or its number was given anew: nothing comes under the one that had it.
+            newest.rekey(bigtk);
+        } else {
+            *self = Self::Two {
+                last: newest.moved(),
+                next: BipReceiver::new(bigtk),
+            };
         }
-        let last = self.next.as_mut().unwrap_or(&mut self.key);
-        if last.key_id() == bigtk.key_id() {
-            // Its number was given anew: nothing comes under the one that had it.
-            last.rekey(bigtk);
-            return;
-        }
-        if let Some(last) = self.next.take() {
-            self.key = last;
-        }
-        self.next = Some(BipReceiver::new(bigtk));
     }
 
     fn verify<E: Aes128Engine>(
@@ -291,19 +291,17 @@ impl ProtectedBeacons {
         engine: &mut E,
         frame: &[u8],
     ) -> Result<Result<(), BeaconRefusal>, E::Stop> {
-        if let Some(next) = &mut self.next {
-            match refusal(next.verify(engine, frame))? {
-                Err(BeaconRefusal::UnknownKey) => {}
-                Err(why) => return Ok(Err(why)),
+        match self {
+            Self::One(key) => refusal(key.verify(engine, frame)),
+            Self::Two { last, next } => match refusal(next.verify(engine, frame))? {
+                Err(BeaconRefusal::UnknownKey) => refusal(last.verify(engine, frame)),
+                Err(why) => Ok(Err(why)),
                 Ok(()) => {
-                    if let Some(next) = self.next.take() {
-                        self.key = next;
-                    }
-                    return Ok(Ok(()));
+                    *self = Self::One(next.moved());
+                    Ok(Ok(()))
                 }
-            }
+            },
         }
-        refusal(self.key.verify(engine, frame))
     }
 }
 

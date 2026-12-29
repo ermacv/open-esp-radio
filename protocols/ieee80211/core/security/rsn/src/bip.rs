@@ -70,6 +70,16 @@ impl<I: BipKeyId> BipReceiver<I> {
         self.key_id
     }
 
+    /// The same state for another place, whose owner lets this one go: the key that stays here is erased then.
+    #[must_use]
+    pub fn moved(&self) -> Self {
+        Self {
+            key_id: self.key_id,
+            key: self.key.second_owner(),
+            replay: PacketNumberFrontier::new(self.replay.highest()),
+        }
+    }
+
     /// Whether `key` is this one.
     pub fn is(&self, key: &RsnIntegrityKey<I>) -> bool {
         key.key_id() == self.key_id && key.key().same_as(&self.key)

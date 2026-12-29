@@ -1099,7 +1099,7 @@ mod tests {
         // The hello was the only request: no lease, no operation.
         let received = service.join().unwrap();
         assert_eq!(received.len(), 1);
-        assert!(matches!(received[0], Request::Hello { protocol: 18, .. }));
+        assert!(matches!(received[0], Request::Hello { protocol: 19, .. }));
     }
 
     #[test]
