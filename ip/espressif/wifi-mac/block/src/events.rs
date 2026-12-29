@@ -168,12 +168,15 @@ impl MacInterruptSnapshot {
                 sample.tx_queue_collision(),
                 MacInterruptCause::TxQueueCollision,
             ),
-            (sample.rx_success(), MacInterruptCause::RxSuccess),
+            (
+                sample.rx_success()
+                    || sample.rx_associated_auxiliary_5()
+                    || sample.rx_associated_auxiliary_24(),
+                MacInterruptCause::RxSuccess,
+            ),
             (sample.tx_timeout(), MacInterruptCause::TxTimeout),
         ]);
         let unhandled_event = sample.bits_0_4_opaque().get() != 0
-            || sample.rx_associated_auxiliary_5()
-            || sample.rx_associated_auxiliary_24()
             || sample.bit_6_opaque()
             || sample.bits_9_10_opaque().get() != 0
             || sample.watchdog()

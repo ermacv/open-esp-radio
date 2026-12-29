@@ -25,13 +25,23 @@ enum Causes {
 
 /// Every field of the first bank's enable, in one read-modify-write.
 fn enable<P: Placement>(bank: &mut MacWords<P>, causes: Causes) {
+    let (five, twenty_four) = match causes {
+        Causes::None => (
+            RxAssociatedAuxiliary5::Disabled,
+            RxAssociatedAuxiliary24::Disabled,
+        ),
+        Causes::Served => (
+            RxAssociatedAuxiliary5::Enabled,
+            RxAssociatedAuxiliary24::Enabled,
+        ),
+    };
     let (served, success) = match causes {
         Causes::None => (false, RxSuccess::Disabled),
-        Causes::Served => (true, RxSuccess::Enabled),
+        Causes::Served => (true, RxSuccess::Disabled),
     };
     bank.modify_enable(|w| {
         w.set_bits_0_4_opaque(U32::constant::<0>())
-            .set_rx_associated_auxiliary_5(RxAssociatedAuxiliary5::Disabled)
+            .set_rx_associated_auxiliary_5(five)
             .clear_bit_6_opaque()
             .assign_tx_complete(served)
             .assign_tx_queue_collision(served)
@@ -47,7 +57,7 @@ fn enable<P: Placement>(bank: &mut MacWords<P>, causes: Causes) {
             .assign_fatal_assertion(served)
             .clear_bit_22_opaque()
             .clear_bit_23_opaque()
-            .set_rx_associated_auxiliary_24(RxAssociatedAuxiliary24::Disabled)
+            .set_rx_associated_auxiliary_24(twenty_four)
             .set_bits_25_26_opaque(U32::constant::<0>())
             .clear_wdev_timer_0()
             .clear_wdev_timer_1()
