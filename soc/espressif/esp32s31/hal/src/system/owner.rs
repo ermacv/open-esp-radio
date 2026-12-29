@@ -2,16 +2,10 @@
 
 use crate::{Future, RadioPhyRegisters};
 
-use crate::radio::phy::registers::{RadioPhyParts, RadioPlacement};
-use crate::radio::phy::route::PhyRouteState;
-
-pub use crate::radio::phy::registration::{PhyRegistrationEpoch, PhyRegistrationGrant};
-
 use crate::radio::domain::{PhyHardware, WithCalibration, WithoutCalibration};
+use crate::radio::phy::registers::{RadioPhyParts, RadioPlacement};
 
 pub(crate) mod sealed {
-
-    use crate::radio::phy::route::PhyRouteState;
 
     use super::RadioPhyRegisters;
 
@@ -19,11 +13,7 @@ pub(crate) mod sealed {
         /// Where the registers live: the chip's blocks, or a test's memory.
         type Placement: crate::radio::phy::registers::RadioPlacement;
         fn pac(&self) -> &RadioPhyRegisters<Self::Placement>;
-        /// The route PHY software state lent together with the registers.
-        fn route_state(&self) -> &PhyRouteState;
-        /// Borrow the shared PHY registers together with the route's state
-        /// (the PHY's registration epoch).
-        fn parts_mut(&mut self) -> (&mut RadioPhyRegisters<Self::Placement>, &mut PhyRouteState);
+        fn pac_mut(&mut self) -> &mut RadioPhyRegisters<Self::Placement>;
         /// The analog bus the PHY is lent with its registers.
         fn bus(
             &self,
@@ -42,8 +32,6 @@ pub(crate) mod sealed {
 
     pub trait SharedPhyContext {}
 
-    pub trait PhyInitializationAccess {}
-
     pub trait CalibrationAccess: SharedPhyAccess {
         /// The shared PHY registers with the proof of the calibration module's clocks.
         fn clocked_mut(
@@ -59,47 +47,18 @@ pub(crate) mod sealed {
 ///
 /// External crates can borrow a lent [`PhyHardware`] or channel HAL but cannot implement this trait for an arbitrary owner. The
 /// devices of the PHY's blocks are lent out of it one by one ([`crate::radio::phy`]).
-pub trait SharedPhyAccess: sealed::SharedPhyAccess {
-    /// The registration that currently describes this PHY partition.
-    ///
-    /// A registration result held apart from its hardware is valid for this
-    /// borrow only while its recorded epoch equals this value.
-    fn registration_epoch(&self) -> Option<PhyRegistrationEpoch> {
-        sealed::SharedPhyAccess::route_state(self).registration_epoch()
-    }
-}
+pub trait SharedPhyAccess: sealed::SharedPhyAccess {}
 
 /// Shared PHY access of the PHY's lifecycle owner: the PBus work-mode settle
 /// decision and the leaves bounded by it take this owner, and a channel
 /// transaction, which has [`SharedPhyAccess`] alone, cannot reach them.
 pub trait SharedPhyContext: SharedPhyAccess + sealed::SharedPhyContext {}
 
-/// Common PHY-initialization port that tracks temporary Wi-Fi-BB edges.
-///
-/// `register_chipv7_phy` temporarily drives the physical Wi-Fi-BB enable state
-/// even when entered by a concurrent Bluetooth or IEEE 802.15.4 client. Implementations
-/// sample it through the retained PAC owner; this capability conveys no Wi-Fi
-/// MAC or protocol-role ownership.
-pub trait PhyInitializationAccess: SharedPhyContext + sealed::PhyInitializationAccess {
-    /// Begin a registration, retire every earlier epoch of this partition and
-    /// give the registration's one grant.
-    ///
-    /// Registration calls this before its first hardware edge. Any other call
-    /// only invalidates existing registration results; it cannot mint one.
-    fn begin_registration(&mut self) -> PhyRegistrationGrant {
-        PhyRegistrationGrant::new(
-            sealed::SharedPhyAccess::parts_mut(self)
-                .1
-                .begin_registration_epoch(),
-        )
-    }
-}
-
 /// What the PHY calibration module's guard lends
 /// ([`Calibrating`](crate::radio::domain::Calibrating)), its clocks held for the length of the loan:
 /// an operation that reaches a block which needs them, the baseband's receive block
 /// (HW_S31_WIFI_BB_BRX_NEEDS_WIFI_APB_20261226), is asked of it alone.
-pub trait CalibrationAccess: PhyInitializationAccess + sealed::CalibrationAccess {}
+pub trait CalibrationAccess: SharedPhyContext + sealed::CalibrationAccess {}
 
 impl<P: RadioPlacement> sealed::CalibrationAccess for PhyHardware<'_, P, WithCalibration> {
     fn clocked_mut(&mut self) -> (&mut RadioPhyRegisters<P>, &WithCalibration) {
@@ -121,12 +80,8 @@ impl<P: RadioPlacement, C> sealed::SharedPhyAccess for PhyHardware<'_, P, C> {
         self.registers
     }
 
-    fn route_state(&self) -> &PhyRouteState {
-        self.restore
-    }
-
-    fn parts_mut(&mut self) -> (&mut RadioPhyRegisters<P>, &mut PhyRouteState) {
-        (self.registers, self.restore)
+    fn pac_mut(&mut self) -> &mut RadioPhyRegisters<P> {
+        self.registers
     }
 
     fn bus(
@@ -146,10 +101,6 @@ impl<P: RadioPlacement, C> sealed::SharedPhyContext for PhyHardware<'_, P, C> {}
 
 impl<P: RadioPlacement, C> SharedPhyAccess for PhyHardware<'_, P, C> {}
 impl<P: RadioPlacement, C> SharedPhyContext for PhyHardware<'_, P, C> {}
-
-impl<P: RadioPlacement, C> sealed::PhyInitializationAccess for PhyHardware<'_, P, C> {}
-
-impl<P: RadioPlacement, C> PhyInitializationAccess for PhyHardware<'_, P, C> {}
 
 /// The PHY's registers lent with the powered temperature sensor beside
 /// them: what an operation that reads the sensor is lent.
@@ -184,12 +135,8 @@ impl<P: RadioPlacement, C> sealed::SharedPhyAccess for SensedHardware<'_, P, C> 
         sealed::SharedPhyAccess::pac(&self.hardware)
     }
 
-    fn route_state(&self) -> &PhyRouteState {
-        sealed::SharedPhyAccess::route_state(&self.hardware)
-    }
-
-    fn parts_mut(&mut self) -> (&mut RadioPhyRegisters<P>, &mut PhyRouteState) {
-        sealed::SharedPhyAccess::parts_mut(&mut self.hardware)
+    fn pac_mut(&mut self) -> &mut RadioPhyRegisters<P> {
+        sealed::SharedPhyAccess::pac_mut(&mut self.hardware)
     }
 
     fn bus(
@@ -208,8 +155,6 @@ impl<P: RadioPlacement, C> sealed::SharedPhyAccess for SensedHardware<'_, P, C> 
 impl<P: RadioPlacement, C> sealed::SharedPhyContext for SensedHardware<'_, P, C> {}
 impl<P: RadioPlacement, C> SharedPhyAccess for SensedHardware<'_, P, C> {}
 impl<P: RadioPlacement, C> SharedPhyContext for SensedHardware<'_, P, C> {}
-impl<P: RadioPlacement, C> sealed::PhyInitializationAccess for SensedHardware<'_, P, C> {}
-impl<P: RadioPlacement, C> PhyInitializationAccess for SensedHardware<'_, P, C> {}
 
 /// An access that is lent the powered temperature sensor: the sensor's
 /// atoms over the access's analog bus.
@@ -282,7 +227,7 @@ pub(crate) fn phy_pac<A: SharedPhyAccess + ?Sized>(
 pub(crate) fn phy_pac_mut<A: SharedPhyAccess + ?Sized>(
     access: &mut A,
 ) -> &mut RadioPhyRegisters<PlacementOf<A>> {
-    sealed::SharedPhyAccess::parts_mut(access).0
+    sealed::SharedPhyAccess::pac_mut(access)
 }
 
 /// The generated blocks of the radio-PHY partition the access holds.

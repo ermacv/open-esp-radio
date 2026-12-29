@@ -6,9 +6,10 @@
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use oer_portable_machine_riscv::HartCycles;
-use oer_portable_values_counter::Reading;
+use oer_portable_values_counter::{Reading, Ticks};
 
-use crate::stamp::Cycles;
+/// A span of hart 0's cycles.
+pub(crate) type Cycles = Ticks<HartCycles>;
 
 // ORDERING: Relaxed throughout: each word is the probe's diagnostic, written
 // and taken on one hart, a preemption apart; it publishes no data with it.

@@ -7,8 +7,8 @@
 //! The radio's partitions stay together in [`RadioHardware`], the
 //! protocol-neutral radio root: [`RadioHardware::split`] hands every
 //! protocol partition out at once and places the shared partitions in one
-//! [`RadioDomain`]; [`RadioHardware::reunite`] reunites them only after the
-//! shared restore obligations are complete.
+//! [`RadioDomain`]; [`RadioHardware::reunite`] takes them all back and
+//! cannot refuse. What the radio does not use is in none of these partitions.
 //!
 //! Only one root exists per image, since its entry begins the program's rights once:
 //!
@@ -63,7 +63,7 @@ use crate::{
         MacInterruptEventRegisters, RadioAccess, WifiRxDmaRegisters, receive_walker,
     },
     radio::modem::SharedRadioRegisters,
-    radio::phy::{RadioPhyRegisters, registration::PhyRegistration, route::PhyRouteState},
+    radio::phy::RadioPhyRegisters,
     system::boot::{
         AnalogBus, BootClockTree, Clocks, FlashParts as BootFlashParts, PsramParts, Soc,
     },
@@ -369,6 +369,10 @@ impl Root {
             bluetooth: _,
             bluetooth_interrupts: _,
             shared_radio,
+            // The baseband of the two radios that are not in the build, and what of the PHY no
+            // operation reaches: whole, as they came.
+            shared_baseband: _,
+            unreached_phy: _,
             modem_etm: _,
             ieee802154: _,
             boot,
@@ -821,7 +825,6 @@ impl RadioPartitions {
 #[must_use = "dropping the radio root permanently loses the unique hardware capability"]
 pub struct RadioHardware {
     partitions: RadioPartitions,
-    phy_registration: PhyRegistration,
 }
 
 impl RadioHardware {
@@ -874,10 +877,7 @@ impl RadioHardware {
     }
 
     fn new(partitions: RadioPartitions) -> Self {
-        Self {
-            partitions,
-            phy_registration: PhyRegistration::new(),
-        }
+        Self { partitions }
     }
 
     /// A fictitious complete radio root for one host test: no MMIO exists
@@ -931,18 +931,6 @@ impl RadioHardware {
             },
             0..0,
         ))
-    }
-
-    /// Reassemble the neutral root from a returning route.
-    ///
-    /// Leaving the route retires the current PHY registration, so a
-    /// registration result held apart from its hardware cannot describe a
-    /// later route.
-    fn returned(partitions: RadioPartitions, phy: PhyRouteState) -> Self {
-        Self {
-            partitions,
-            phy_registration: phy.into_registration(),
-        }
     }
 }
 
@@ -1007,8 +995,7 @@ impl RadioHardware {
     /// Split the root for concurrently running protocols into `place`. This
     /// performs no MMIO.
     ///
-    /// The shared radio partitions and the shared PHY state are built in
-    /// the place its owner gives, as the [`RadioDomain`] the returned
+    /// The shared radio partitions are built in the place its owner gives, as the [`RadioDomain`] the returned
     /// handle reaches, and every protocol partition goes to
     /// [`ProtocolPartitions`]. The two are separate owners, so a protocol
     /// driver takes its partition while the radio system owns the domain.
@@ -1030,10 +1017,7 @@ impl RadioHardware {
             sensor_supply,
         } = self.partitions;
         (
-            Occupied::fill(
-                place,
-                RadioDomain::new(shared, PhyRouteState::new(self.phy_registration), reference),
-            ),
+            Occupied::fill(place, RadioDomain::new(shared, reference)),
             ProtocolPartitions {
                 wifi,
                 phy: crate::radio::domain::PhyStateRight::issued(),
@@ -1046,10 +1030,9 @@ impl RadioHardware {
 
     /// Reunite a split into the neutral root, emptying the domain's place.
     /// This performs no MMIO and cannot refuse: the PHY's right comes back
-    /// only from the PHY's take-down, which ended every restore obligation
-    /// and the grant-protect request.
+    /// only from the PHY's take-down.
     ///
-    /// Leaving retires the PHY registration, as every route return does. The share of the
+    /// The share of the
     /// reference comes back beside the root: a split takes it again, or the tree's owner.
     pub fn reunite(
         shared: Occupied<'_, RadioDomain>,
@@ -1058,7 +1041,7 @@ impl RadioHardware {
         // The domain leaves its place by value once, at the reunion: what
         // it held becomes the root's again.
         let (domain, _place) = shared.vacate();
-        let (registers, phy, reference) = domain.into_released_parts();
+        let (registers, reference) = domain.into_parts();
         let ProtocolPartitions {
             wifi,
             phy: right,
@@ -1067,16 +1050,13 @@ impl RadioHardware {
             sensor_supply,
         } = partitions;
         right.returned();
-        let hardware = Self::returned(
-            RadioPartitions {
-                shared: registers,
-                wifi,
-                analog,
-                sensor,
-                sensor_supply,
-            },
-            phy,
-        );
+        let hardware = Self::new(RadioPartitions {
+            shared: registers,
+            wifi,
+            analog,
+            sensor,
+            sensor_supply,
+        });
         (hardware, reference)
     }
 }

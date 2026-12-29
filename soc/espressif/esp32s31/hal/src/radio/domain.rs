@@ -1,11 +1,9 @@
 //! The shared radio domain of concurrently running protocols.
 //!
-//! [`RadioDomain`] owns the shared radio registers together with the shared
-//! PHY software state (its registration epoch).
+//! [`RadioDomain`] owns the shared radio registers and the modem clocks' accounting.
 //! Protocol drivers hold only their own register partitions; the one owner of
-//! the domain, the radio system, transfers an owned PHY transaction for
-//! lifecycle and tracking. Client operations take short exclusive borrows;
-//! no lock is shared with an interrupt handler.
+//! the domain, the radio's session, lends it for each operation; no lock is shared with an interrupt
+//! handler.
 //!
 //! No owner of common power exists. Wi-Fi's power-up is Wi-Fi's own three
 //! things (its power gate, its low-power clock, its block's reset); every
@@ -29,17 +27,15 @@
 //! air time.
 
 use crate::power::clock::{ModemClockModule, ModemClocks};
-use crate::{radio::phy::route::PhyRouteState, system::owner::PhyRegistrationEpoch};
 
 mod lent;
 pub use lent::{PhyHardware, PhyLoan, WithCalibration, WithCoexistence, WithoutCalibration};
 mod phy_module;
 pub use phy_module::{Calibrating, Clocked, PhyModule, Protecting};
 
-/// Shared registers and the PHY and clock state that must stay with them.
+/// Shared registers and the clock state that must stay with them.
 struct SharedRadioState<P: RadioPlacement = ChipPlacement> {
     registers: SharedRadioRegisters<P>,
-    phy: PhyRouteState,
     clocks: ModemClocks,
     last_phy_take_down: Option<PhyTakeDown>,
     /// The radio runs from the 160 MHz reference for as long as the domain is: the source of the
@@ -114,8 +110,8 @@ impl PhyStateRight<ChipPhy> {
     }
 }
 
-/// The shared radio domain: the shared radio registers, the shared PHY
-/// software state and the modem clocks' counts, owned by value.
+/// The shared radio domain: the shared radio registers and the modem clocks' accounting, owned by
+/// value.
 ///
 /// ```compile_fail,E0277
 /// use oer_soc_espressif_esp32s31_hal::radio::domain::RadioDomain;
@@ -131,17 +127,11 @@ pub struct RadioDomain<P: RadioPlacement = ChipPlacement> {
 }
 
 impl<P: RadioPlacement> RadioDomain<P> {
-    /// Place the shared owner and its PHY state in one domain. This performs
-    /// no MMIO.
-    pub(crate) fn new(
-        registers: SharedRadioRegisters<P>,
-        phy: PhyRouteState,
-        reference: Reference,
-    ) -> Self {
+    /// Place the shared owner in one domain. This performs no MMIO.
+    pub(crate) fn new(registers: SharedRadioRegisters<P>, reference: Reference) -> Self {
         Self {
             state: SharedRadioState {
                 registers,
-                phy,
                 clocks: ModemClocks::new(),
                 last_phy_take_down: None,
                 reference,
@@ -292,35 +282,14 @@ impl<'r, P: RadioPlacement> WifiClocked<'r, P> {
 }
 
 impl RadioDomain {
-    /// The parts. Nothing keeps them: the PHY's right, which the reunion
-    /// takes beside them, comes back only from the PHY's take-down, which
-    /// ended every restore obligation and the grant-protect request
-    /// ([`Self::end_phy_obligations`]).
-    pub(crate) fn into_released_parts(self) -> (SharedRadioRegisters, PhyRouteState, Reference) {
-        (self.state.registers, self.state.phy, self.state.reference)
-    }
-
-    /// The parts, for a test of the reunion's parts.
-    #[cfg(test)]
-    pub(crate) fn into_parts(self) -> (SharedRadioRegisters, PhyRouteState, Reference) {
-        self.into_released_parts()
-    }
-
-    /// Begin a synthetic registration for a hermetic host ownership model.
-    #[cfg(all(any(test, feature = "test-support"), not(target_arch = "riscv32")))]
-    pub fn begin_registration_for_host_test(
-        &mut self,
-    ) -> crate::system::owner::PhyRegistrationGrant {
-        crate::system::owner::PhyRegistrationGrant::new(self.state.phy.begin_registration_epoch())
+    /// The parts. Nothing keeps them: the PHY's right, which the reunion takes beside them, comes back
+    /// only from the PHY's take-down.
+    pub(crate) fn into_parts(self) -> (SharedRadioRegisters, Reference) {
+        (self.state.registers, self.state.reference)
     }
 }
 
 impl<P: RadioPlacement> RadioDomain<P> {
-    /// The registration that currently describes the shared PHY.
-    pub fn registration_epoch(&self) -> Option<PhyRegistrationEpoch> {
-        self.state().phy.registration_epoch()
-    }
-
     /// Whether each modem clock dependency `module` lists is on, for a test
     /// of the accounting.
     #[cfg(test)]
