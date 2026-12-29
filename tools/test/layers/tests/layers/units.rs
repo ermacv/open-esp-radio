@@ -457,6 +457,8 @@ fn the_models_edges_keep_a_unit_s_model_off_the_chip() {
     assert!(!role_allows(Role::Unit, Role::UnitModel, "ip/v/u/model"));
     let words = "ip/v/testing/words";
     assert!(role_allows(Role::UnitModel, Role::UnitModel, words));
+    let other = "ip/v/other/model";
+    assert!(!role_allows(Role::UnitModel, Role::UnitModel, other));
     assert!(!role_allows(Role::Unit, Role::UnitModel, words));
     assert!(role_allows(
         Role::ChipModels,
