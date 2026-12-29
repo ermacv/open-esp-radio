@@ -997,16 +997,11 @@ mod crystal_duty {
         restore_duty: CrystalDuty::of(0x21),
     };
 
-    /// The vendor's first candidate around the initial duty.
+    /// The duty that stands there behind a power cycle, and the vendor's first candidate round it.
     ///
-    /// SOURCE: BLOB_LIBPHY_PHY_XTAL_DUTY_CAL.
-    const fn first(initial: u8) -> u8 {
-        match initial {
-            0..=11 => initial,
-            12..=47 => initial - 12,
-            _ => initial - 24,
-        }
-    }
+    /// SOURCE: HW_S31_CRYSTAL_DUTY_POWERS_20261229, BLOB_LIBPHY_PHY_XTAL_DUTY_CAL.
+    const BEGINNING: u8 = 63;
+    const FIRST: u8 = BEGINNING - 24;
 
     /// The analog bus's observation of a command, as the vendor's busy
     /// poll: 20 µs, ours.
@@ -1129,7 +1124,8 @@ mod crystal_duty {
             .clear_pbus_work_mode_pulse();
     }
 
-    /// The vendor's `phy_xtal_duty_cal`: the initial duty read, the path
+    /// The vendor's `phy_xtal_duty_cal` as it runs behind a power cycle, without its read of the
+    /// duty that stands there: the path
     /// off; then each pass at 0x988 and 0x9b0: the path off, the initial
     /// duty, the frequency five codes below (its SDM's values `sdm`), the
     /// tone and both clocks on, the debug mode and ten force tests, the RX
@@ -1141,14 +1137,9 @@ mod crystal_duty {
     ///
     /// SOURCE: BLOB_LIBPHY_PHY_XTAL_DUTY_CAL, ROM_REV0_PHY_RX_DCO_CAL,
     /// ROM_REV0_PHY_PBUS.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the vendor run's inputs, each a test's"
-    )]
     fn vendor<A: Answers>(
         counter: &runs::RunCounter<'_, A>,
         hardware: &mut Journalled<'_, '_, A>,
-        initial: u8,
         not_ready: u32,
         measurements: u32,
         sdm: [[u8; 4]; 2],
@@ -1156,21 +1147,11 @@ mod crystal_duty {
         end: End,
     ) {
         use oer_ip_espressif_fe_block::pbus::PhyClockPair::Enabled;
-        use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
-        use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
-        use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
-        let _initial = analog_bus::read_field(
-            analog_master(hardware),
-            routed_field(analog_i2c::ulp_bod::xtal_duty_initial::XTAL_DUTY_INITIAL)
-                .expect("a host serves it"),
-            runs::poll(counter, OBSERVATION),
-        )
-        .expect("the bus is idle");
         path_off(counter, hardware);
         for (pass, restore) in [PARAMETER.restore_duty.get(), won].into_iter().enumerate() {
             counter.label("a pass: the path, the initial duty, the frequency");
             path_off(counter, hardware);
-            duty_write(counter, hardware, initial);
+            duty_write(counter, hardware, BEGINNING);
             vendor_direct_frequency(counter, hardware, sdm[pass]);
             counter.label("the pass's set-up");
             oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
@@ -1210,7 +1191,7 @@ mod crystal_duty {
             }
             counter.label("the candidates");
             for offset in 0..24 {
-                duty_write(counter, hardware, first(initial) + offset);
+                duty_write(counter, hardware, FIRST + offset);
                 settle(counter, Duration::from_micros(20));
                 for _ in 0..measurements {
                     vendor_power(counter, hardware, not_ready);
@@ -1236,7 +1217,6 @@ mod crystal_duty {
     /// The calibration on `make`'s models, against the vendor's order.
     fn calibrated(
         make: impl Fn() -> Crystal,
-        initial: u8,
         not_ready: u32,
         measurements: u32,
         won: u8,
@@ -1254,16 +1234,7 @@ mod crystal_duty {
                 )
             },
             |counter, hardware| {
-                vendor(
-                    counter,
-                    hardware,
-                    initial,
-                    not_ready,
-                    measurements,
-                    SDM,
-                    won,
-                    end,
-                );
+                vendor(counter, hardware, not_ready, measurements, SDM, won, end);
             },
         )
     }
@@ -1273,37 +1244,33 @@ mod crystal_duty {
     /// restores the first's winner.
     #[test]
     fn two_passes_search_their_candidates_and_the_least_power_wins() {
-        // The initial duty puts the first candidate in each of its three
-        // ranges, and on each side of each bound between them.
-        for initial in [0x05, 11, 12, 0x1e, 47, 48, 0x3c] {
+        // Whatever stands there: a power cycle's, and what earlier calibrations chose.
+        for stands in [63, 28, 3, 0] {
             for not_ready in [0, 2] {
-                let first = first(initial);
                 let (result, record) = calibrated(
                     || {
                         crystal(
-                            initial,
+                            stands,
                             Readiness::After(not_ready),
                             Power::Dip(5),
                             PbusScript::Idle(HostIdle::AtFirstRead),
                         )
                     },
-                    initial,
                     not_ready,
                     4,
-                    first + 5,
+                    FIRST + 5,
                     End::Whole,
                 );
                 let outcome = result.expect("the calibration ends");
                 assert_eq!(record, PhyRecord::CLEAN);
-                assert_eq!(outcome.initial_duty.get(), initial);
                 assert_eq!(outcome.low_frequency.frequency.mhz(), 0x988);
-                assert_eq!(outcome.low_frequency.best_candidate.get(), first + 5);
+                assert_eq!(outcome.low_frequency.best_candidate.get(), FIRST + 5);
                 assert_eq!(
                     outcome.low_frequency.best_filtered_power,
                     crate::rx::signal_power::SignalPower::new(1)
                 );
                 assert_eq!(outcome.high_frequency.frequency.mhz(), 0x9b0);
-                assert_eq!(outcome.high_frequency.best_candidate.get(), first);
+                assert_eq!(outcome.high_frequency.best_candidate.get(), FIRST);
                 assert_eq!(
                     outcome.high_frequency.best_filtered_power,
                     crate::rx::signal_power::SignalPower::new(49)
@@ -1327,10 +1294,9 @@ mod crystal_duty {
                     PbusScript::Idle(HostIdle::AtFirstRead),
                 )
             },
-            0x1e,
             0,
             12,
-            first(0x1e),
+            FIRST,
             End::Whole,
         );
         let outcome = result.expect("the calibration ends");
@@ -1358,10 +1324,9 @@ mod crystal_duty {
                     PbusScript::Idle(HostIdle::AtFirstRead),
                 )
             },
-            0x1e,
             0,
             4,
-            first(0x1e),
+            FIRST,
             End::Whole,
         );
         let outcome = result.expect("the calibration ends");
@@ -1409,14 +1374,8 @@ mod crystal_duty {
             ),
         ];
         for (end, ready, pbus, cause, records) in cases {
-            let (result, record) = calibrated(
-                || crystal(0x1e, ready, Power::Flat, pbus),
-                0x1e,
-                0,
-                4,
-                first(0x1e),
-                end,
-            );
+            let (result, record) =
+                calibrated(|| crystal(0x1e, ready, Power::Flat, pbus), 0, 4, FIRST, end);
             assert_eq!(result.map(|_| ()), Err(PhyFault), "{end:?}");
             assert_eq!(record.count(), records, "{end:?}");
             assert_eq!(

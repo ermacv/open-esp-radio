@@ -132,6 +132,7 @@ mod journal_runs;
 // (`tools/vendor/run`), each opened by the comparison that runs
 // it. Each takes `&mut impl SharedPhyContext`, which only the holder of the
 // PHY's state right (or the HAL's journal in a test) is lent.
+pub use analog::crystal_duty::{FIRST_PASS, crystal_duty};
 pub use analog::dcode::dcode;
 pub use analog::frequency::{PhyChannelFrequencyInitRequest, channel_frequency_init};
 pub use analog::i2c::PHY_I2C_SDM_STABLE_VALUE;

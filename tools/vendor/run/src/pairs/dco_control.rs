@@ -260,7 +260,7 @@ fn of_control(step: &Step) -> Option<Access> {
 ///
 /// A call inside a call has its own two differences, and they are the same: the function changes
 /// nothing where it has been applied already.
-fn expected(vendor: &[Step]) -> Vec<Step> {
+pub(super) fn expected(vendor: &[Step]) -> Vec<Step> {
     let of_word: Vec<(usize, Direction)> = vendor
         .iter()
         .enumerate()

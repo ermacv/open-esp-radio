@@ -189,7 +189,7 @@ async fn vendor_until_clear<A: Answers>(
 /// charge pump's byte, the first I2C stage, the charge pump, the command
 /// memory, the SAR2's code and its initialization when zero, the front
 /// end's update, the crystal duty, the channel frequency. The results the
-/// vendor keeps: the parameters and the three duties.
+/// vendor keeps: the parameters and the two duties found.
 async fn vendor_from_clear<A: Answers>(
     timer: &oer_portable_machine_model::JournalLog<A>,
     hardware: &mut Hardware<'_, '_, A>,
@@ -218,7 +218,6 @@ async fn vendor_from_clear<A: Answers>(
     crate::hardware::configure_phy_front_end_update(hardware);
     let found = crystal_duty::<_>(timer, hardware, FIRST_PASS, record, WaitSite::CrystalDuty)?;
     let duty = crate::analog::crystal_duty::CrystalDuties {
-        initial: found.initial_duty,
         middle: found.low_frequency.best_candidate,
         outer: found.high_frequency.best_candidate,
     };
@@ -248,8 +247,7 @@ fn vendor_results(sar2: Sar2) -> ColdResults {
 /// The procedure's journal is the vendor's order on either SAR2 code and
 /// ends at the vendor's time, its waits the vendor's; it ends done, and it
 /// writes its results whole into the state's place: the parameters, then
-/// the initial duty, the low pass's and the high pass's bests, as the
-/// vendor keeps them.
+/// the low pass's and the high pass's bests, as the vendor keeps them.
 #[test]
 fn the_procedure_is_the_vendor_s_order_and_writes_its_results_at_its_end() {
     for sar2 in [Sar2::Zero, Sar2::Set] {

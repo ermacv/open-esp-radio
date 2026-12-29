@@ -46,6 +46,7 @@ pub mod ampdu_delimiters;
 pub mod bt_tx_pwctrl;
 pub mod chain_started;
 pub mod chain_taken_back;
+pub mod crystal_duty;
 pub mod dco_control;
 pub mod dis_hw_set_freq;
 pub mod foreign_words;
@@ -1058,6 +1059,8 @@ pub enum Paired {
     BtTxPwctrl,
     /// `phy_txdc_cal_pwdet_new`, the TX DC's search through the power detector, against ours.
     TxdcSearch,
+    /// `phy_xtal_duty_cal_init` against our calibration of the crystal's duty.
+    CrystalDuty,
     /// `phy_xtal_duty_cal`'s hold of the RX DCO's control, against our level of it.
     DcoXtalDuty,
     /// `phy_set_rx_gain_table`'s hold of it.
@@ -1152,7 +1155,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 54] = [
+    pub const ALL: [Self; 55] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -1167,6 +1170,7 @@ impl Paired {
         Self::TxdcPwdet,
         Self::BtTxPwctrl,
         Self::TxdcSearch,
+        Self::CrystalDuty,
         Self::DcoXtalDuty,
         Self::DcoRxGainTable,
         Self::DcoOneStep,
@@ -1226,6 +1230,7 @@ impl Paired {
             Self::TxdcPwdet => txdc_pwdet::PAIR.name,
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.name,
             Self::TxdcSearch => txdc_search::PAIR.name,
+            Self::CrystalDuty => crystal_duty::PAIR.name,
             Self::DcoXtalDuty => dco_control::XTAL_DUTY.name,
             Self::DcoRxGainTable => dco_control::RX_GAIN_TABLE.name,
             Self::DcoOneStep => dco_control::ONE_STEP.name,
@@ -1286,6 +1291,7 @@ impl Paired {
             Self::TxdcPwdet => txdc_pwdet::PAIR.vendor,
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.vendor,
             Self::TxdcSearch => txdc_search::PAIR.vendor,
+            Self::CrystalDuty => crystal_duty::PAIR.vendor,
             Self::DcoXtalDuty => dco_control::XTAL_DUTY.vendor,
             Self::DcoRxGainTable => dco_control::RX_GAIN_TABLE.vendor,
             Self::DcoOneStep => dco_control::ONE_STEP.vendor,
@@ -1348,6 +1354,7 @@ impl Paired {
             Self::TxdcPwdet => txdc_pwdet::PAIR.standing(),
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.standing(),
             Self::TxdcSearch => txdc_search::PAIR.standing(),
+            Self::CrystalDuty => crystal_duty::PAIR.standing(),
             Self::DcoXtalDuty => dco_control::XTAL_DUTY.standing(),
             Self::DcoRxGainTable => dco_control::RX_GAIN_TABLE.standing(),
             Self::DcoOneStep => dco_control::ONE_STEP.standing(),
@@ -1408,6 +1415,7 @@ impl Paired {
             Self::TxdcPwdet => txdc_pwdet::PAIR.differences.len(),
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.differences.len(),
             Self::TxdcSearch => txdc_search::PAIR.differences.len(),
+            Self::CrystalDuty => crystal_duty::PAIR.differences.len(),
             Self::DcoXtalDuty => dco_control::XTAL_DUTY.differences.len(),
             Self::DcoRxGainTable => dco_control::RX_GAIN_TABLE.differences.len(),
             Self::DcoOneStep => dco_control::ONE_STEP.differences.len(),
@@ -1468,6 +1476,7 @@ impl Paired {
             Self::TxdcPwdet => txdc_pwdet::PAIR.start,
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.start,
             Self::TxdcSearch => txdc_search::PAIR.start,
+            Self::CrystalDuty => crystal_duty::PAIR.start,
             Self::DcoXtalDuty => dco_control::XTAL_DUTY.start,
             Self::DcoRxGainTable => dco_control::RX_GAIN_TABLE.start,
             Self::DcoOneStep => dco_control::ONE_STEP.start,
@@ -1566,6 +1575,9 @@ impl Paired {
                 format!("{case:?}")
             }),
             Self::TxdcSearch => report(&txdc_search::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::CrystalDuty => report(&crystal_duty::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
             Self::DcoXtalDuty => report(&dco_control::XTAL_DUTY, image, functions, hold, |case| {

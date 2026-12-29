@@ -240,6 +240,7 @@ another.
 | `he-packet-padding` | libpp's `hal_he_set_packet_padding_us`, three numbers and the first of five unlike ones | `Mac::set_he_packet_padding` | each constellation has the padding that the peer asks for it |
 | `he-rts-threshold` | libpp's `ic_set_he_rts_threshold_bytes_tab`, then the ROM's `ic_get_he_rts_threshold_bytes` over its table: nine thresholds with each HE-MCS, the guard intervals and the paddings in turn | `cost::longest_below` | the answer has its signal extension; an exchange exactly as long as the threshold is protected; the packet extension is the longest; no result is kept in a half-word |
 | `txdc-search` | the library's `phy_txdc_cal_pwdet_new`, over a detector that reads zero and over a parabola | `tx_dc_pwdet_search` | the least is found by a parabola's fit, its steps ours's own; the four codes found are forced as the vendor forces them |
+| `crystal-duty` | the library's `phy_xtal_duty_cal_init`, over the duty of a power cycle and over one that a calibration chose | `crystal_duty` | the duty that stands there is not read; every search begins at 63, a power cycle's |
 | `dco-xtal-duty` | `phy_xtal_duty_cal`, every call it makes answered | `ControlCleared` within | the RX DCO's control field is not read before it is cleared; it is left at zero in place of the read value |
 | `dco-rx-gain-table` | `phy_set_rx_gain_table`, the same | the same, the AGC's two limits behind it | the same |
 | `dco-one-step` | `phy_pbus_rx_dco_cal_1step_new`, the same | `ControlCleared` within | the same |
