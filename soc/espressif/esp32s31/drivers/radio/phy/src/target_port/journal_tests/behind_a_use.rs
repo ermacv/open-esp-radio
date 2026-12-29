@@ -14,11 +14,9 @@ use oer_portable_machine_model::{Direction, JournalLog, RunInstant};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::{Address, saradc, txrf};
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
-    WIFI_BUS, hold_wifi, release_wifi, with_phy_module,
-};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{AnalogSpace, ReadWrite, command_of};
-use oer_soc_espressif_esp32s31_testing_models::{facts::FromFacts, regions};
+use oer_soc_espressif_esp32s31_testing_models::{facts::FromFacts, radio::open_wifi_bus, regions};
+use oer_soc_espressif_esp32s31_testing_radio::with_phy_module;
 
 use super::behind_a_failure::{
     Chip, Late, Place, Registration, Turned, Walk, begins_from_one_state, behind, front_end,
@@ -88,8 +86,6 @@ fn behind_uses(uses: &[Use], late: Late, bits: Bits) -> Behind {
             let mut powered = sensor.power_on(|| (), log);
             let mut phy = run(register(place, run(powered.settled(log)), NoopPhyObserver))
                 .expect("the use's registration is good");
-            // What tunes RF writes a word of the MAC, so the use stands under Wi-Fi.
-            hold_wifi(&mut phy.0.module);
             let began = log.answers().given();
             let mut every = uses.iter();
             let used = every.try_for_each(|&does| {
@@ -97,14 +93,16 @@ fn behind_uses(uses: &[Use], late: Late, bits: Bits) -> Behind {
                     return Err(PhyFault);
                 };
                 let settled = run(powered.settled(log));
+                // What tunes RF writes a word of the MAC, so the use stands under Wi-Fi.
+                open_wifi_bus(log);
                 match does {
                     Use::Channel(request) => {
-                        open.select_channel(settled, request, &WIFI_BUS, &mut NoopPhyObserver)?;
+                        open.select_channel(settled, request, &(), &mut NoopPhyObserver)?;
                     }
                     Use::Pass => {
                         let measured = open.measure_temperature(settled, &mut NoopPhyObserver)?;
                         let settled = run(powered.settled(log));
-                        open.track(settled, NoopPhyObserver, measured.decide(EVERY), &WIFI_BUS)?;
+                        open.track(settled, NoopPhyObserver, measured.decide(EVERY), &())?;
                     }
                     Use::CloseAndWake => {
                         run(open.close(settled)?.wake())?;
@@ -112,7 +110,6 @@ fn behind_uses(uses: &[Use], late: Late, bits: Bits) -> Behind {
                 }
                 Ok(())
             });
-            release_wifi(&mut phy.0.module);
             (began, used)
         };
         let ended = log.answers().given();

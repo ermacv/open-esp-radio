@@ -11,6 +11,7 @@ use std::vec::Vec;
 
 use oer_ip_espressif_wifi_mac_block::transmit::{TxTable, longest_mpdu};
 use oer_ip_espressif_wifi_mac_model::transmit::{MacTransmitQueues, QueueIs};
+use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::{Access, Direction, JournalLog, Unmarked};
 use oer_portable_memory_dma::{
     arena::{Arena, ArenaPlace},
@@ -38,7 +39,6 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, with_mac_parts,
 };
-use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 /// The placement of these tests' MAC: the journal over the queues' model.

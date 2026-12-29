@@ -5,8 +5,8 @@ use oer_analysis_journal_run::planes::Mark;
 use oer_portable_machine_model::JournalLog;
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::pbus_memory;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_testing_models::regions::fe;
+use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 use super::left_out::{Gone, left_out};
 use super::{Devices, Pair, Start, Step};

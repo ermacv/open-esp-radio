@@ -128,16 +128,15 @@ fn run_ours<'c>(
     >,
 ) -> Result<super::Made, String> {
     let mut state = PhyState::new(PhyConfig::production());
-    oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware(
-        log,
-        |hardware| match (
+    oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware(log, |hardware| {
+        match (
             Range::of_dac(case.dac),
             observe_temperature_with_hal(counter, hardware, &mut state),
         ) {
             (Some(_), Ok(())) | (None, Err(PhyFault)) => Ok(()),
             (_, ended) => Err(format!("{ended:?}")),
-        },
-    )
+        }
+    })
     .map(|()| super::Made::accesses(log))
 }
 

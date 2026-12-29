@@ -69,3 +69,13 @@ pub fn mac_words(
         oer_portable_machine_mmio::Block::hooked(at),
     )
 }
+
+/// The clock of Wi-Fi's register bus (`CLK_WIFI_APB_EN`) opened in `log`'s memory, as Wi-Fi's level holds it
+/// under a tuning: no entry of the record. The model tells whether a run reached a register behind it shut.
+pub fn open_wifi_bus<A: Answers, M: Copy>(log: &JournalLog<A, M>) {
+    use oer_soc_espressif_esp32s31_pac::modem_syscon::clk_conf1;
+    log.lend(instances::ModemSyscon, |words| {
+        let at = offset!(clk_conf1::OFFSET);
+        words.set(at, words.word(at) | clk_conf1::CLK_WIFI_APB_EN_MASK);
+    });
+}

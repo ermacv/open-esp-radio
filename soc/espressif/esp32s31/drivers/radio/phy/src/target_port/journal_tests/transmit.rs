@@ -17,15 +17,15 @@ use oer_ip_espressif_fe_model::transmit_dc_offset::Comparator;
 use oer_ip_espressif_fe_model::transmit_dc_offset::Measurement;
 use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcMeasurement;
 use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcScript;
+use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, JournalLog};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
-use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 use crate::journal_runs::{self as runs, journalled, same, settle, vendor_force, work_mode};
 use crate::{

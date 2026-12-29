@@ -5,11 +5,11 @@ use std::vec::Vec;
 
 use super::{SensedHardware, SensorAccess};
 use crate::peripherals::temperature_sensor::{Code, Range, Reader, Sensor, SensorSupply, placed};
-use crate::radio::phy::registers::journal::with_hardware_and_sensor;
-use crate::radio::places::journal::JournalPlaces;
+use crate::radio::over_journal::with_hardware_and_sensor;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_tsens_block::{RangeSince, Supplied, Supply};
 use oer_ip_espressif_tsens_model::{SensorOutput, TemperatureSensor};
+use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{JournalLog, Probe, Unmarked};
 use oer_portable_time_contracts_settle::{Settle, SettleLimit};

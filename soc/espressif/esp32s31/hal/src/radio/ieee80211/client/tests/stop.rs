@@ -18,7 +18,7 @@ use crate::radio::domain::WifiBusHeld;
 use crate::radio::ieee80211::client::{OpenMac, WifiOn};
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac, with_mac_parts};
 use crate::radio::phy::PhyChannelWidth;
-use crate::radio::places::journal::JournalPlaces;
+use oer_portable_machine_model::JournalPlaces;
 
 type Model = MacActivityModel<MacInterruptBank<FromFacts>>;
 type Log = JournalLog<Model, Unmarked>;

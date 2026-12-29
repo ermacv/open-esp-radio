@@ -10,18 +10,18 @@ use oer_ip_espressif_fe_block::pbus_memory::{PbusMemoryGroupBoundary, PbusMemory
 use oer_ip_espressif_fe_block::registers::dictionaries::SideForce;
 use oer_ip_espressif_fe_block::registers::{mode::WorkModeEnable, pbus_command::DebugModeEnable};
 use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{JournalLog, Place, RunInstant, Unmarked, compare_runs};
 use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_hal::radio::phy::pbus;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
-use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::regions;
+use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 use std::vec::Vec;
 
 use super::{CLEAR, ForceTxRx, force, force_txrx, pbus_clear};

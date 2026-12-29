@@ -9,8 +9,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     PhyChannelFrequencyInitRequest, PhyConfig, PhyState, REGISTRATION_CHANNEL,
     channel_frequency_init, record::PhyRecord,
 };
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_testing_models::regions::fe;
+use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 use oer_analysis_journal_run::planes::Mark;
 

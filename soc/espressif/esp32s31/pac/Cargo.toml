@@ -7,6 +7,10 @@ license.workspace = true
 repository.workspace = true
 description = "The ESP32-S31 PAC: the exact hardware model generated from the chip's register model"
 
+[features]
+# The partitions over a test's memories (`ownership`, `hooked`).
+test-support = ["oer-portable-machine-mmio/test-support"]
+
 [dependencies]
 oer-ip-espressif-aes-block = { path = "../../../../ip/espressif/aes/block" }
 oer-ip-espressif-coex-block = { path = "../../../../ip/espressif/coex/block" }

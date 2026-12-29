@@ -5,7 +5,7 @@ use core::cell::Cell;
 
 use oer_portable_machine_model::{Answers, BlockWords, Direction, JournalLog, Read, Write};
 
-use crate::radio::phy::registers::journal::with_hardware;
+use crate::radio::over_journal::with_hardware;
 use crate::radio::phy::{front_end_baseband, receive_dc_offset};
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
