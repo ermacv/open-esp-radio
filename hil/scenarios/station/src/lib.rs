@@ -190,6 +190,12 @@ fn traffic(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let (_network, _) = in_a_network(cx)?;
     let address = leases(cx, LINK)?;
     let answered = traffic::pings(cx, "pings", address)?;
+    // A measure: a hundred lone echoes.
+    let mut lone = Vec::new();
+    for at in 0..10 {
+        lone.extend(traffic::pings(cx, &format!("lone-{at}"), address)?);
+    }
+    cx.measure("lone-echoes", json!(lone));
     let datagrams = traffic::datagrams(address)?;
     let took = traffic::stream(address, STREAM)?;
     let lost = refused(cx)?;
