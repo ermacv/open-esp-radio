@@ -8,7 +8,7 @@ use oer_hil_host_air::{Joining, joining};
 use oer_hil_host_harness::{Cx, Failure, Need, Operating, Operation};
 use oer_lab_records::{
     claims::spectrum::{self, Emits},
-    laptop::LaptopOperation,
+    laptop::{LaptopBeacons, LaptopCoexistence, LaptopNetwork, LaptopOperation},
     readiness::{LAPTOP, ROUTER},
     router::{
         CAPTURE_OCTETS, CaptureWidth, RouterChannelWidth, RouterCoexistence, RouterFormat,
@@ -49,11 +49,7 @@ pub struct Network {
 impl Network {
     /// The router serves a fresh one, 20 MHz of HT, joined by `security`.
     pub fn served(cx: &mut Cx<'_>, security: RouterSecurity) -> Result<Self, Failure> {
-        let network = Self {
-            name: format!("oer-station-{}", random(4)?),
-            passphrase: random(16)?,
-            another: random(16)?,
-        };
+        let network = Self::drawn()?;
         cx.operate(
             "network",
             Operation::Router {
@@ -83,6 +79,38 @@ impl Network {
             )?
             .finished(READY)?;
         Ok(given.result.as_u64())
+    }
+
+    /// The laptop serves a fresh one of WPA3 whose beacons are protected, and renews its keys every
+    /// [`PROTECTED_REKEY_SECONDS`], as long as the operation runs.
+    pub fn of_the_laptop(cx: &mut Cx<'_>) -> Result<(Self, Operating), Failure> {
+        let network = Self::drawn()?;
+        let serves = cx.operate(
+            "protected-beacons",
+            Operation::Laptop {
+                request: LaptopOperation::Serve {
+                    ssid: network.name.clone(),
+                    passphrase: network.passphrase.clone(),
+                    channel: CHANNEL,
+                    network: LaptopNetwork::Ht {
+                        width: RouterChannelWidth::Mhz20,
+                        security: RouterSecurity::Wpa3,
+                        coexistence: LaptopCoexistence::Ignored,
+                        beacons: LaptopBeacons::Protected,
+                    },
+                },
+            },
+        )?;
+        serves.ready(SERVED)?;
+        Ok((network, serves))
+    }
+
+    fn drawn() -> Result<Self, Failure> {
+        Ok(Self {
+            name: format!("oer-station-{}", random(4)?),
+            passphrase: random(16)?,
+            another: random(16)?,
+        })
     }
 
     pub fn name(&self) -> &str {

@@ -1,5 +1,6 @@
 use super::*;
 use oer_portable_crypto_software_aes::SoftwareAes128;
+use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
 
 const KEY: Aes128Key = Aes128Key::copy_from(&[0x77; 16]);
 /// A management header and a two-octet body.

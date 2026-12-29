@@ -9,18 +9,19 @@ use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Main, Scenario, check};
 use oer_hil_services_station::{
-    Akm, Connect, Connected, Counts, Disconnect, Disconnected, EndRadio, LinkStands, Linked,
-    Management, Protection, RadioEnded, ReadRefused, Refused, Request, Security, Why,
+    Akm, Beacons, Connect, Connected, Counts, Disconnect, Disconnected, EndRadio, LinkStands,
+    Linked, Management, Protection, RadioEnded, ReadRefused, Refused, Request, Security, Why,
 };
+use oer_lab_records::laptop::SERVED_ADDRESS;
 use oer_lab_records::router::{ManagementProtection, RouterSecurity};
 use oer_protocols_host_link_wire::Service as _;
 use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
 use crate::network::Network;
-use crate::station::{ANSWER, joins, leases, names, stands};
+use crate::station::{ANSWER, joins, leases, leases_in, names, stands};
 
-const CASES: [Case; 5] = [
+const CASES: [Case; 6] = [
     Case {
         name: "wpa2",
         run: wpa2,
@@ -40,6 +41,10 @@ const CASES: [Case; 5] = [
     Case {
         name: "five-minutes",
         run: five_minutes,
+    },
+    Case {
+        name: "protected-beacons",
+        run: protected_beacons,
     },
 ];
 
@@ -243,6 +248,43 @@ fn five_minutes(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )?;
     // The radio is down once every buffer is home.
     ends(cx)
+}
+
+/// The laptop's network, which protects its beacons and renews their key three times while the laptop pings the
+/// station a hundred times: the station reads them by the network's key, and the link never falls.
+///
+/// The laptop signs with every second key that it gives, and for the others goes on with the one before
+/// (hostapd 2.12 over an Intel radio, the stand, 2026-12-29), and at the beginning with one that it gave nobody. So the
+/// beacons may be refused until its first renewal, and are proven at the end.
+fn protected_beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (network, serves) = Network::of_the_laptop(cx)?;
+    names(cx, &network, Security::Wpa3, network.passphrase())?;
+    let linked = joins(cx, LINK)?;
+    let address = leases_in(cx, LINK, SERVED_ADDRESS)?;
+    let before = stands(cx)?;
+    let answered = traffic::of_the_laptop(cx, address)?;
+    let now = stands(cx)?;
+    cx.measure(
+        "protected-beacons",
+        json!({
+            "protection": format!("{:?}", linked.protection),
+            "answered": answered,
+            "beacons": format!("{:?}", now.beacons),
+            "news": now.beacon_news,
+        }),
+    );
+    check(
+        now.interrupted == before.interrupted && matches!(now.link, LinkStands::Linked(_)),
+        format!("the link fell: {now:?}"),
+    )?;
+    check(answered >= 95, format!("{answered} of 100 pings came back"))?;
+    check(
+        now.beacons == Beacons::Proven,
+        format!("the beacons are read so: {:?}", now.beacons),
+    )?;
+    leaves(cx)?;
+    serves.end(ANSWER)?;
+    Ok(())
 }
 
 /// The station in a fresh network of WPA2 and WPA3, by WPA3.

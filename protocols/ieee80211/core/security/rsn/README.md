@@ -140,7 +140,7 @@ KDE cases change only its ID to exercise all four wire values, including zero.
 
 Both sides of a handshake pass over the elements and KDEs of Key Data that they do not
 understand (IEEE Std 802.11-2024, 12.7.2): the station in Message 3 and Group Message 1, where
-an access point with beacon protection sends the BIGTK KDE to every station with protected
+an access point with beacon protection sends the BIGTK KDE, which is read, to every station with protected
 management frames (12.7.6.4), the access point in Message 2. What has to be there is refused as
 before where it is missing, doubled or another.
 
@@ -192,7 +192,8 @@ wait and the order of the answers.
 `BipReceiver` retains the last accepted `BipPacketNumber`, a distinct 48-bit
 domain from a CCMP PN. It rejects repeats and rollbacks and commits its
 frontier only after MIC verification; repeated delivery of the same IGTK can
-only raise that frontier. It uses upper-MAC's typed `packet_number` mechanism,
+only raise that frontier. It is of one kind of key by its type, an IGTK's (4, 5) or a BIGTK's (6, 7), whose
+beacons the MIC covers without their Timestamp. It uses upper-MAC's typed `packet_number` mechanism,
 shared with CCMP. The IPN frontier is a public value and is not zeroized; IGTK
 material zeroizes on drop. No role sends a robust group-addressed frame, and
 the sender the tests use is theirs.

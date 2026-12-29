@@ -25,7 +25,10 @@ pub use oer_protocols_ieee80211_core_roles_sta::{
     association::{StaPhyRequest, StaPhyRequestError},
     join::{association::StaAssociationPolicy, sae::StaSaePolicy},
     link_monitor::StaLinkPolicy,
-    machine::{ScanChannel, ScanChannels, ScanEnds, StaDisconnectReason, StaProfile, StaSecurity},
+    machine::{
+        BeaconContradiction, BeaconRefusals, BeaconsStand, ScanChannel, ScanChannels, ScanEnds,
+        StaDisconnectReason, StaProfile, StaSecurity,
+    },
     policy::StaPolicy,
     request::StationListenInterval,
 };
