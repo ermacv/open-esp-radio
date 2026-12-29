@@ -825,6 +825,28 @@ fn a_buffer_of_a_link_that_ended_gets_no_frame() {
     });
 }
 
+/// A frame alone, the air free: one buffer is lent for it, and it goes in the section that hears of its
+/// answer. Nothing waits for a second frame, and the radio hears of nothing before the network tells.
+#[test]
+fn a_frame_alone_goes_in_the_section_that_hears_of_it() {
+    on_radio!(|engine, radio, port, model| {
+        let mut cx = Context::from_waker(Waker::noop());
+        links!(engine, radio, model);
+        assert!(look(port).is_ready());
+        pass!(engine, radio, model, &mut cx);
+        let _way = port.raise(Eui48::BROADCAST, Priority::BEST_EFFORT);
+        pass!(engine, radio, model, &mut cx);
+        assert_eq!(port.lend(write), Lent::One);
+        assert_eq!(port.lend(write), Lent::None, "one was lent for it");
+        assert!(model.published().is_empty());
+        port.flush();
+        let came = Came::poll(&mut model, &mut Wakes(&mut *radio), &mut cx, NOW);
+        assert!(!came.is_empty());
+        let _ = data::turn(&mut engine, Rest::Event, came, &mut turn!(radio, model));
+        assert_eq!(model.published().len(), 1);
+    });
+}
+
 /// The network says "more" over a link that has just ended, and reads neither its end nor the link
 /// that begins. The engine takes the word for the new link and lends for it: that buffer is no
 /// link's that the network knows, and comes back.

@@ -15,7 +15,7 @@ const HEADERS: usize = 28;
 const NUMBER: usize = 4;
 /// How long the first of the host's may take, and the blocks that the socket holds ready as it sends.
 const FIRST: Duration = Duration::from_secs(5);
-const AHEAD: usize = 16;
+const AHEAD: usize = 48;
 
 /// The hart's time in its wait for an interrupt since its start; `None` where the image keeps no account.
 pub trait Idles: Fn() -> Option<Duration> {}

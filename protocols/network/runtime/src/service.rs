@@ -12,7 +12,7 @@ use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
-use oer_protocols_network_contracts_ethernet::{CopyPlace as _, FramePort, FrameSource};
+use oer_protocols_network_contracts_ethernet::{CopyPlace as _, FramePort, FrameSource, Priority};
 use oer_protocols_network_core::{
     CommandId, CommandState, Connects, CopyPlaces, CoreBrand, Count, Demand, Ends, Evicted,
     Eviction, Flow, Grant, Group, Intake, Interface, LentDatagram, LoansRefused, NetEvent,
@@ -33,11 +33,29 @@ use crate::streams::{
 };
 use crate::watch::{ConfigurationWatch, Says, Watch};
 
-/// Commands one turn takes from a lane.
-const TURN_COMMANDS: usize = 4;
-/// Frames one turn takes in, and publishes; offers a producer is asked for in
+/// Commands one turn takes from a lane: as many as it may publish, for a frame is written in the turn
+/// that took its command.
+pub(crate) const TURN_COMMANDS: usize = TURN_PUBLISHES;
+/// Frames one turn takes in; offers a producer is asked for in
 /// one turn, and its declared works open at once.
 pub(crate) const TURN_FRAMES: usize = 8;
+/// Frames one turn publishes, while its port has buffers: the longest chain of the radio's, so that a
+/// stream gives it a whole one at a time.
+///
+/// **The port is told at the end of the turn, before the service yields**, so that no other task's turn
+/// lies between a frame's writing and the port's hearing of it. The other tasks of the executor wait as
+/// long as the turn: 32 datagrams of 1 472 octets took an ESP32-S31 5.2 ms at the longest seen, its
+/// radio's level among them.
+pub(crate) const TURN_PUBLISHES: usize = 32;
+/// Frames one turn publishes, one of video or voice among them: it is not to wait behind a stream.
+const TURN_PROMPT: usize = 8;
+
+/// Whether a frame of `priority` is of video or voice.
+///
+/// SOURCE: IEEE Std 802.11-2024, Table 10-1: the user priorities of AC_VI are 4 and 5, of AC_VO 6 and 7.
+const fn is_prompt(priority: Priority) -> bool {
+    priority.number().get() >= 4
+}
 /// The most received frames, each of the interface's MTU at the most, that a service reads and may
 /// copy between two looks for a buffer at its port ([`FramePort::lend`]); at a look it writes one
 /// more. Every turn looks, behind its intake, whether or not anything waits.
@@ -1469,8 +1487,9 @@ impl<
         let mut moved = false;
         let mut frames = 0_usize;
         let mut next = self.raise(port, now, tally);
+        let mut most = TURN_PUBLISHES;
         let end = loop {
-            if frames == TURN_FRAMES {
+            if frames >= most {
                 break if next.is_some() {
                     PublishEnd::Budget
                 } else {
@@ -1478,16 +1497,37 @@ impl<
                 };
             }
             let waits = next.is_some();
+            // The port's other buffers are for what lies in a lane, which the next turn takes.
+            if !waits && self.bound.iter().flatten().any(|bound| bound.lies() != 0) {
+                break PublishEnd::Chose;
+            }
             let filtered = self.local.filtered();
             let local = &mut self.local;
             let fill = |work, tag, data: &mut Payload<'_>| local.fill(now, work, tag, data);
-            next = match self
-                .owner
-                .publish(port, now, next, fill, sits_in(filtered), tally.steps())
-            {
+            let bound = &self.bound;
+            let behind = |flow| {
+                let of_it = |bound: &&Bound<'_, '_, _, _, _, _, _, _>| {
+                    bound
+                        .stands
+                        .open()
+                        .is_some_and(|open| open.id.flow() == flow)
+                };
+                bound.iter().flatten().find(of_it).map_or(0, Bound::lies)
+            };
+            next = match self.owner.publish(
+                port,
+                now,
+                next,
+                fill,
+                (sits_in(filtered), behind),
+                tally.steps(),
+            ) {
                 Ok(transmitted) => {
                     moved = true;
                     frames = frames.saturating_add(1);
+                    if is_prompt(P::priority(transmitted.dscp)) {
+                        most = TURN_PROMPT;
+                    }
                     report(events, || ServiceEvent::Accepted);
                     // The datagram's one outcome is its producer's now.
                     if let Some((work, tag)) = transmitted.ended {
@@ -1745,6 +1785,11 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
             commands: [const { Commanded::Nothing }; CREDITS],
             delivery: Delivery::Flowing,
         }
+    }
+
+    /// How many requests lie in its lane.
+    fn lies(&self) -> usize {
+        self.ending.0.requests.len()
     }
 
     /// Whether the open socket is owed a block.

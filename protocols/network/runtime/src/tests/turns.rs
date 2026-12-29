@@ -13,11 +13,10 @@ use crate::{PublishEnd, RequestKind, ServiceEvent, TurnEnd};
 
 /// The geometry of a sender that holds blocks ahead: every block it may ask
 /// ahead, and credits and lane room for all of them.
-const FLOW_BLOCKS: usize = 32;
-const FLOW_CREDITS: usize = 16;
-const FLOW_DEPTH: usize = 32;
-/// Requests one turn takes from a lane.
-const TURN_COMMANDS: usize = 4;
+const FLOW_BLOCKS: usize = FLOW_CREDITS + RESERVE_AHEAD;
+const FLOW_CREDITS: usize = TURN_COMMANDS + 8;
+const FLOW_DEPTH: usize = TURN_COMMANDS + 16;
+use crate::service::TURN_COMMANDS;
 
 type FlowSocket<'n, B> = Socket<'n, 'n, B, SIZE, FLOW_DEPTH, RECEIVED, FLOW_CREDITS>;
 type FlowService<'n, B> = Service<
@@ -37,6 +36,39 @@ type FlowService<'n, B> = Service<
 
 fn flow<'n, B: Brand + 'n>(
     right: NetworkClaim<B>,
+) -> (
+    FlowService<'n, B>,
+    FlowSocket<'n, B>,
+    WirePort,
+    Sender<'n, (), 1>,
+) {
+    flow_at(right, 0)
+}
+
+/// Take `count` blocks, the service's turns between.
+fn blocks_ahead<'n, B: Brand + 'n, R: Future>(
+    socket: &mut FlowSocket<'n, B>,
+    run: &mut core::pin::Pin<&mut R>,
+    count: usize,
+) -> Vec<Block<'n, B, SIZE>> {
+    socket.reserve_ahead(RESERVE_AHEAD);
+    let mut blocks = Vec::new();
+    let mut awaited = Awaited::new("block");
+    while blocks.len() < count {
+        match socket.try_reserve().unwrap() {
+            Some(block) => blocks.push(block),
+            None => {
+                awaited.turn();
+                pass(run);
+            }
+        }
+    }
+    blocks
+}
+
+fn flow_at<'n, B: Brand + 'n>(
+    right: NetworkClaim<B>,
+    dscp: u8,
 ) -> (
     FlowService<'n, B>,
     FlowSocket<'n, B>,
@@ -65,7 +97,7 @@ fn flow<'n, B: Brand + 'n>(
     let socket = service
         .bind(
             5000,
-            Dscp::default(),
+            Dscp::new(dscp).unwrap(),
             Group::shared(),
             SocketLanes::place(Box::leak(Box::new_uninit())),
         )
@@ -243,16 +275,11 @@ fn an_unpaced_sender_s_turns_take_its_reserves_and_sends_within_the_budget() {
             "every frame the port took, ARP's among them"
         );
 
-        // What the turns that took a request show: the sends alone still spend
-        // the budget in most, and a reservation a look-ahead leaves more than
+        // A turn takes all that lies there, which a look-ahead bounds, and so spends no budget; and a
+        // reservation a look-ahead leaves more than
         // three datagrams a turn, where one a block left two.
         let busy: Vec<&Turn> = turns.iter().filter(|turn| !turn.took.is_empty()).collect();
-        let spent = busy.iter().filter(|turn| turn.spent != 0).count();
-        assert!(
-            2 * spent > busy.len(),
-            "{spent} of {} busy turns",
-            busy.len()
-        );
+        assert!(turns.iter().all(|turn| turn.spent == 0));
         let sent: usize = busy.iter().map(|turn| turn.took(RequestKind::Send)).sum();
         assert!(
             3 * busy.len() < sent,
@@ -300,12 +327,12 @@ fn a_spent_budget_counts_only_while_the_lane_holds_more() {
         }
         let one = ServiceEvent::Took(RequestKind::Reserve { blocks: 1 });
         assert_eq!(
-            seen.0[seen.0.len() - 7..],
+            seen.0[seen.0.len() - 3 - TURN_COMMANDS..][..TURN_COMMANDS],
+            [one; TURN_COMMANDS]
+        );
+        assert_eq!(
+            seen.0[seen.0.len() - 3..],
             [
-                one,
-                one,
-                one,
-                one,
                 ServiceEvent::Published(PublishEnd::Chose),
                 ServiceEvent::TurnEnded(TurnEnd {
                     blocks: crate::Blocks::Free,
@@ -373,7 +400,11 @@ fn a_turn_says_which_resource_was_out_when_it_ended() {
         }
         let turns = turns(&seen.0);
         let last = turns.last().unwrap();
-        assert_eq!(last.took(RequestKind::Send), TURN_COMMANDS);
+        let sends: usize = turns.iter().map(|turn| turn.took(RequestKind::Send)).sum();
+        assert_eq!(
+            sends, FLOW_CREDITS,
+            "the last took what the budget had left"
+        );
         assert_eq!(last.published, [PublishEnd::NoBuffer]);
         assert_eq!(
             last.end,
@@ -589,7 +620,7 @@ fn ready_work_the_port_has_no_room_for_leaves_the_service_waiting() {
 #[test]
 fn a_spent_publishing_budget_turns_again_unwoken() {
     with_local_network(|right| {
-        const QUEUED: usize = 12;
+        const QUEUED: usize = crate::service::TURN_PUBLISHES + 4;
         let (mut service, mut socket, wire, stop) = flow(right);
         let clock: &VirtualClock = Box::leak(Box::new(VirtualClock::new()));
         let mut seen = Seen::default();
@@ -712,6 +743,43 @@ fn a_reservation_and_a_close_are_served_behind_the_sends_before_them() {
                 took[took.len() - 4..],
                 [first, second, third, RequestKind::Close]
             );
+        });
+    }
+}
+
+/// What lies in the lane goes in one turn, and the port hears of it in that turn, before the service
+/// yields; each answer counts what lies there yet.
+#[test]
+fn a_turn_publishes_what_lies_and_tells_before_it_yields() {
+    for (dscp, frames) in [(0, crate::service::TURN_PUBLISHES), (46, 8)] {
+        with_local_network(|right| {
+            let (mut service, mut socket, wire, _stop) = flow_at(right, dscp);
+            let clock: &VirtualClock = Box::leak(Box::new(VirtualClock::new()));
+            let mut seen = Seen::default();
+            let mut run = pin!(service.run(clock, &mut seen));
+            // The peer's address first, so nothing below waits for ARP.
+            let mut blocks = blocks_ahead(&mut socket, &mut run, FLOW_CREDITS);
+            let mut send = |blocks: &mut Vec<_>| {
+                let mut block: Block<'_, _, SIZE> = blocks.pop().unwrap();
+                block.fill(b"one").unwrap();
+                drop(socket.send(peer(), block).ok().unwrap());
+            };
+            send(&mut blocks);
+            for _ in 0..4 {
+                pass(&mut run);
+            }
+            assert_eq!(datagrams(&wire.0.borrow()).len(), 1);
+            let told = |wire: &WirePort| wire.0.borrow().told;
+            assert_eq!(told(&wire), wire.0.borrow().sent.len());
+            wire.0.borrow_mut().mores.clear();
+            for _ in 0..FLOW_CREDITS - 2 {
+                send(&mut blocks);
+            }
+            pass(&mut run);
+            assert_eq!(datagrams(&wire.0.borrow()).len(), 1 + frames);
+            assert_eq!(told(&wire), wire.0.borrow().sent.len(), "none is untold");
+            // The first says of all the others, the lane's among them.
+            assert_eq!(wire.0.borrow().mores[0], FLOW_CREDITS - 3);
         });
     }
 }

@@ -12,14 +12,15 @@ use oer_protocols_network_core::{Ipv4, Mtu, PrefixLength};
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use super::*;
+use crate::service::TURN_COMMANDS;
 use crate::{RequestKind, ServiceEvent};
 
 /// The pool of these tests.
 const POOL: usize = 8;
 
-type Svc<'n, B> =
-    Service<'n, 'n, B, SIZE, 3, CREDITS, RECEIVED, 2, POOL, DEPTH, RECEIVED, WirePort>;
-type Sock<'n, B> = TestSocket<'n, B>;
+type Svc<'n, B, const D: usize = DEPTH> =
+    Service<'n, 'n, B, SIZE, 3, CREDITS, RECEIVED, 2, POOL, D, RECEIVED, WirePort>;
+type Sock<'n, B, const D: usize = DEPTH> = Socket<'n, 'n, B, SIZE, D, RECEIVED, CREDITS>;
 type Held<'n, B> = Vec<Block<'n, B, SIZE>>;
 
 /// The blocks each reservation the service took asked for, in order.
@@ -40,16 +41,24 @@ impl EventSink<NetEvent> for Asked {
 
 /// A holder in the shared group, and two sockets in groups of their own,
 /// limited to `limits`.
-struct Three<'n, B> {
-    service: Svc<'n, B>,
-    holder: Sock<'n, B>,
-    first: Sock<'n, B>,
-    second: Sock<'n, B>,
+struct Three<'n, B, const D: usize = DEPTH> {
+    service: Svc<'n, B, D>,
+    holder: Sock<'n, B, D>,
+    first: Sock<'n, B, D>,
+    second: Sock<'n, B, D>,
     groups: [Group<B>; 2],
     clock: &'static VirtualClock,
 }
 
 fn three<'n, B: Brand + 'n>(right: NetworkClaim<B>, limits: [usize; 2]) -> Three<'n, B> {
+    three_of(right, limits)
+}
+
+/// The same with lanes of `D` places.
+fn three_of<'n, B: Brand + 'n, const D: usize>(
+    right: NetworkClaim<B>,
+    limits: [usize; 2],
+) -> Three<'n, B, D> {
     let memory = Box::leak(Box::new(BlockStorage::<SIZE, POOL>::uninit()));
     let (pool, brand) = claim(right, memory);
     let (pool, groups) = pool.groups(limits);
@@ -70,15 +79,30 @@ fn three<'n, B: Brand + 'n>(right: NetworkClaim<B>, limits: [usize; 2]) -> Three
     let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
     let dscp = Dscp::default();
     let holder = service
-        .bind(5000, dscp, Group::shared(), storage::<B>())
+        .bind(
+            5000,
+            dscp,
+            Group::shared(),
+            SocketLanes::place(Box::leak(Box::new_uninit())),
+        )
         .ok()
         .unwrap();
     let first = service
-        .bind(5001, dscp, groups[0], storage::<B>())
+        .bind(
+            5001,
+            dscp,
+            groups[0],
+            SocketLanes::place(Box::leak(Box::new_uninit())),
+        )
         .ok()
         .unwrap();
     let second = service
-        .bind(5002, dscp, groups[1], storage::<B>())
+        .bind(
+            5002,
+            dscp,
+            groups[1],
+            SocketLanes::place(Box::leak(Box::new_uninit())),
+        )
         .ok()
         .unwrap();
     Three {
@@ -99,8 +123,8 @@ fn pass<R: Future>(run: &mut core::pin::Pin<&mut R>) {
 
 /// Take `count` blocks into `socket`'s application, one a turn, leaving
 /// nothing asked.
-fn hold<'n, B: 'n, R: Future>(
-    socket: &mut Sock<'n, B>,
+fn hold<'n, B: 'n, R: Future, const D: usize>(
+    socket: &mut Sock<'n, B, D>,
     run: &mut core::pin::Pin<&mut R>,
     count: usize,
 ) -> Held<'n, B> {
@@ -136,7 +160,7 @@ fn ones(count: usize) -> Vec<u8> {
 }
 
 /// After a retirement: `socket` goes, and what lay in its lanes: how many blocks came home.
-fn let_go<'n, B: 'n>(ended: &mut Svc<'n, B>, socket: TestSocket<'n, B>) -> usize {
+fn let_go<'n, B: 'n>(ended: &mut Svc<'n, B>, socket: Sock<'n, B>) -> usize {
     ended.pool().take_home();
     drop(socket);
     ended.pool().take_home()
@@ -144,7 +168,11 @@ fn let_go<'n, B: 'n>(ended: &mut Svc<'n, B>, socket: TestSocket<'n, B>) -> usize
 
 /// After a retirement: everything in hands goes home, and the pool is whole,
 /// with no group charged.
-fn whole<'n, B: 'n>(ended: &mut Svc<'n, B>, groups: [Group<B>; 2], hands: [Held<'n, B>; 3]) {
+fn whole<'n, B: 'n, const D: usize>(
+    ended: &mut Svc<'n, B, D>,
+    groups: [Group<B>; 2],
+    hands: [Held<'n, B>; 3],
+) {
     drop(hands);
     ended.pool().take_home();
     let pool = &*ended.pool();
@@ -316,7 +344,7 @@ fn blocks_granted_while_the_close_waits_in_the_lane_stay_the_socket_s() {
             groups,
             clock,
             ..
-        } = three(right, [POOL, POOL]);
+        } = three_of::<_, { TURN_COMMANDS + 4 }>(right, [POOL, POOL]);
         let mut asked = Asked::default();
         let mut taken = Vec::new();
         let mut held;
@@ -324,10 +352,10 @@ fn blocks_granted_while_the_close_waits_in_the_lane_stay_the_socket_s() {
             let mut run = pin!(service.run(clock, &mut asked));
             held = hold(&mut holder, &mut run, POOL - 3);
             let own = hold(&mut first, &mut run, 3);
-            // Four asked for, each apart, three of its own blocks let go, then a close:
-            // the turn takes its budget of four, grants the three that came
+            // As many asked for as a turn takes, each apart, three of its own blocks let go, then a
+            // close: the turn takes its budget, grants the three that came
             // home, and leaves the close for the next turn.
-            ask_ones(&mut first, 4);
+            ask_ones(&mut first, TURN_COMMANDS);
             drop(own);
             let cx = &mut Context::from_waker(Waker::noop());
             {
@@ -351,7 +379,7 @@ fn blocks_granted_while_the_close_waits_in_the_lane_stay_the_socket_s() {
         }
         assert_eq!(
             asked.0,
-            ones(POOL + 4),
+            ones(POOL + TURN_COMMANDS),
             "a closing socket's takes ask for nothing"
         );
         assert_eq!(taken.len(), 3, "granted before the close was taken");
@@ -563,11 +591,11 @@ fn a_reservation_reports_the_blocks_it_asks_for() {
             for _ in 0..5 {
                 taken.push(first.try_reserve().unwrap().expect("one of the five"));
             }
-            // At most the look-ahead.
+            // At most what a request can say.
             second.reserve_ahead(usize::MAX);
             assert!(second.try_reserve().unwrap().is_none());
             pass(&mut run);
         }
-        assert_eq!(asked.0, [5, 3, 16]);
+        assert_eq!(asked.0, [5, 3, u8::MAX]);
     });
 }

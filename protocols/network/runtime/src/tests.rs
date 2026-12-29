@@ -42,8 +42,8 @@ use oer_protocols_network_wire::dhcp::{
 
 use self::ported::{NetworkOwner, Service};
 use crate::{
-    ConfigurationWatch, MemoryPolicy, Observer, RESERVE_AHEAD, Refusal, RestingLanes, Sent, Socket,
-    SocketClosed, SocketLanes, StopLane,
+    ConfigurationWatch, MemoryPolicy, Observer, Refusal, RestingLanes, Sent, Socket, SocketClosed,
+    SocketLanes, StopLane,
 };
 
 /// Longer than any of these tests: what a work's age does has tests of its own.
@@ -53,6 +53,8 @@ pub(crate) const AGE: oer_protocols_network_core::Age =
         None => panic!("it is some time"),
     };
 /// Passes of a test before it counts as spinning.
+/// The blocks that the senders of these tests hold ahead.
+pub(crate) const RESERVE_AHEAD: usize = 16;
 const POLLS: usize = 100_000;
 const SIZE: usize = 256;
 const BLOCKS: usize = 4;
@@ -138,6 +140,9 @@ struct Wire {
     since_look: usize,
     most_since_look: usize,
     sent: Vec<Vec<u8>>,
+    /// How many of them the port was told of, and how many more each answer said wait.
+    told: usize,
+    mores: Vec<usize>,
     /// The next buffers that hold no frame.
     rejections: usize,
     /// The buffers are this short.
@@ -195,8 +200,18 @@ struct WirePort(Rc<RefCell<Wire>>);
 const BUFFER: usize = 1514;
 
 impl FramePort for WirePort {
-    fn priority(_: Dscp) -> Priority {
-        Priority::BEST_EFFORT
+    /// Expedited Forwarding is voice; the rest is best effort.
+    fn priority(dscp: Dscp) -> Priority {
+        if dscp.value() == 46 {
+            Priority::new(oer_portable_values_bounded::bits::U8::constant::<6>())
+        } else {
+            Priority::BEST_EFFORT
+        }
+    }
+
+    fn flush(&mut self) {
+        let mut wire = self.0.borrow_mut();
+        wire.told = wire.sent.len();
     }
 
     fn sleeps(&self, _: Eui48) -> Duration {
@@ -233,6 +248,7 @@ impl FramePort for WirePort {
         if more != More::NONE {
             wire.switches.on(WireSwitch::Raised);
         }
+        wire.mores.push(usize::from(more.frames()));
         let reply = wire
             .switches
             .has(WireSwitch::Answers)
@@ -686,7 +702,10 @@ pub(crate) fn datagram<B, const SIZE: usize>(
 }
 
 /// Have `socket` ask for `count` blocks, each by a request of its own: it has none ready.
-fn ask_ones<'n, B: 'n>(socket: &mut TestSocket<'n, B>, count: usize) {
+fn ask_ones<'n, B: 'n, const D: usize>(
+    socket: &mut Socket<'n, 'n, B, SIZE, D, RECEIVED, CREDITS>,
+    count: usize,
+) {
     for ahead in 1..=count {
         socket.reserve_ahead(ahead);
         assert!(socket.try_reserve().unwrap().is_none());
