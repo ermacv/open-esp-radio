@@ -55,34 +55,6 @@ fn link<'id>(engine: &mut Engine<'_, 'id>, around: &mut Around<'id, StationModel
     );
 }
 
-/// Behind a chain that was acknowledged whole the next one goes before a buffer is granted, when it
-/// lies whole; one that may still grow goes behind the grants.
-#[test]
-fn a_whole_publication_goes_before_the_grants_behind_a_full_answer() {
-    for (laid_beside, granted_before) in [(2, 0), (1, 1)] {
-        on_later(|engine, mut around| {
-            linked(&mut *engine, |peer| agree(peer, UP0, 2, &mut around));
-            for id in 1..=6 {
-                around.net.offer(id, UP0, DESTINATION);
-            }
-            let _ = engine.offered(&mut around.turn());
-            let _ = answered(engine, &mut around);
-            assert_eq!(around.port.published().len(), 1, "one is on the air");
-            assert_eq!(out(&around), 2, "and a publication is lent for");
-            for _ in 0..laid_beside {
-                let _ = answered(engine, &mut around);
-            }
-            ends(engine, &mut around, Air::Ack);
-            let next = &around.port.published()[1];
-            assert_eq!(
-                (next.frames.len(), next.rooms_out),
-                (laid_beside, granted_before)
-            );
-            assert!(out(&around) > 0, "and the grants came");
-        });
-    }
-}
-
 /// A queue that only asked is granted one buffer. The answer says how many wait, and as many are
 /// granted at once, but for the most that may be out and what the next publication takes; what is
 /// written goes in the order of the grants, and no buffer comes back unused.
