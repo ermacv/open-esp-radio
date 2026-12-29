@@ -21,6 +21,13 @@ impl<P: Placement> SensorClock<P> {
         Self(part)
     }
 
+    /// The measurement's: the clock's gate, and the reset above it.
+    pub fn measured(&self) -> u32 {
+        let word = self.0.read_tsens_ctrl();
+        u32::from(word.lp_tsens_clk_en() == LpTsensClkEn::Enabled)
+            | u32::from(word.lp_tsens_rst_en() == Reset::Asserted) << 1
+    }
+
     /// Open the sensor's clock.
     ///
     /// SOURCE: BLOB_LIBPHY_PHY_TSENS_READ_INIT.

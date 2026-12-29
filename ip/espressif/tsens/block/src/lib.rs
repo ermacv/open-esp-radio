@@ -93,6 +93,12 @@ impl<P: Placement> Sensor<P> {
         });
     }
 
+    /// The measurement's: the power's bit above the code.
+    pub fn measured(&self) -> u32 {
+        let word = self.words.read_ctrl();
+        u32::from(word.power_up() == PowerUp::Enabled) << 8 | u32::from(word.out())
+    }
+
     /// The code: one read. It is a number of the range that stands.
     pub fn code(&self) -> Code {
         Code(self.words.read_ctrl().out())

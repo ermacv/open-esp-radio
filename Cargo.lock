@@ -3990,6 +3990,7 @@ dependencies = [
  "oer-build-chip-facts",
  "oer-build-chip-render",
  "oer-ip-espressif-systimer-access-order",
+ "oer-ip-espressif-tsens-block",
  "oer-ip-espressif-tsens-driver",
  "oer-portable-machine-mmio",
  "oer-portable-memory-placement",

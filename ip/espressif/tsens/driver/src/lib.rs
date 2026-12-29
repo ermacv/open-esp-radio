@@ -144,6 +144,16 @@ pub struct Powered<'s, S: Supply, D: Deadlines = Monotonic> {
     ready: DomainInstant<D>,
 }
 
+impl<S: Supply, D: Deadlines> Powered<'_, S, D> {
+    /// The measurement's: left on, its clock shut or not.
+    pub fn left(self, shut: bool) {
+        let mut left = core::mem::ManuallyDrop::new(self);
+        if shut {
+            left.core.supply.close_clock();
+        }
+    }
+}
+
 /// The sensor switched off and kept for a later power-on: RF closed between a close and a wake.
 #[must_use = "letting the sensor go writes its switch-off again"]
 pub struct SwitchedOff<'s, S: Supply>(Core<'s, S>);

@@ -683,11 +683,13 @@ fn read_window(
 pub fn read_point(
     taken: psram::read_point::ReadPointTaken,
     sensor: SensorCode,
+    words: [u32; 6],
 ) -> oer_soc_espressif_family_boot::psram::ReadPointTaken {
     oer_soc_espressif_family_boot::psram::ReadPointTaken {
         window: read_window(taken.window),
         chosen: taken.point.number().to_u8(),
         sensor,
+        words,
     }
 }
 

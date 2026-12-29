@@ -238,11 +238,14 @@ pub fn psram_read_at(
         Line::PsramWindow,
         &early_line!(
             Info,
-            "psram reads right from {} to {}, read at {}, temperature code {}",
-            taken.window.first,
-            taken.window.last,
-            taken.chosen,
-            taken.sensor.0
+            "sensor code {}, before {} {} {}, behind {} {} {}",
+            taken.sensor.0,
+            taken.words[0],
+            taken.words[1],
+            taken.words[2],
+            taken.words[3],
+            taken.words[4],
+            taken.words[5]
         ),
     );
 }

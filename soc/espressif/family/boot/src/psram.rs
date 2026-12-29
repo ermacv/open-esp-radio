@@ -41,6 +41,8 @@ pub struct ReadPointTaken {
     pub window: ReadWindow,
     pub chosen: u8,
     pub sensor: SensorCode,
+    /// The measurement's words: before the take, behind it.
+    pub words: [u32; 6],
 }
 
 impl PsramFailure {

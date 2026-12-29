@@ -63,6 +63,9 @@ impl<P: RadioPlaces> SensorSupply<P> {
 
     /// The analog side's power and reset word as the record keeps it: a diagnostic's
     /// reading. Writes nothing.
+    pub fn measured_clock(&self) -> u32 {
+        self.clock.measured()
+    }
     pub fn observe_power_word(&self) -> u32 {
         self.side.observe_power_word()
     }

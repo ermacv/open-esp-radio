@@ -457,6 +457,33 @@ impl BootProfile for S31 {
         } = owners;
         // On before the search and read behind it, so that its time is over by then. Its
         // guard switches it off as this function ends, on every way out.
+        use oer_ip_espressif_tsens_block::Supply as _;
+        let look = |sensor: &_, supply: &mut _| {
+            fn look(
+                sensor: &oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Sensor<
+                    oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorPlacement,
+                >,
+                supply: &mut oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply,
+            ) -> [u32; 3] {
+                let clock = supply.measured_clock();
+                let side = supply.observe_power_word();
+                if clock & 1 == 0 {
+                    supply.open_clock();
+                }
+                let own = sensor.measured();
+                if clock & 1 == 0 {
+                    supply.close_clock();
+                }
+                [clock, side, own]
+            }
+            look(sensor, supply)
+        };
+        let before = look(&sensor, &mut sensor_supply);
+        drop(TemperatureSensor::take(&mut sensor, &mut sensor_supply));
+        let behind = look(&sensor, &mut sensor_supply);
+        let words = [
+            before[0], before[1], before[2], behind[0], behind[1], behind[2],
+        ];
         let mut sensor = TemperatureSensor::take(&mut sensor, &mut sensor_supply);
         let mut settled = Ok(());
         let mut sensor = sensor.power_on(
@@ -500,7 +527,17 @@ impl BootProfile for S31 {
             ))
         };
         match started {
-            Ok((memory, taken)) => Ok((memory, super::read_point(taken, code()?))),
+            Ok((memory, taken)) => {
+                let code = code()?;
+                if before[0] & 1 != 0 {
+                    sensor.left(true);
+                } else if before[2] >> 8 == 0 {
+                    sensor.left(false);
+                } else {
+                    drop(sensor);
+                }
+                Ok((memory, super::read_point(taken, code, words)))
+            }
             Err(failure) => Err(super::psram_failure(failure, code)),
         }
     }
