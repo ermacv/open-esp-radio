@@ -31,8 +31,8 @@ are still taken down: a register is reached only behind the MAC, which the sessi
 | What | Where it lies |
 | --- | --- |
 | the buffers, 122 of 1 664 octets, and the two tables of descriptors | in the window of the DMA (`arena!`, `dma_static!`) |
-| the order of the ring, the staging places, what lies between the ring's server and the port, the port's parts, the way home of a received unit | uncached (`uncached_static!`): `Uncached`, from the table, and `Lent` |
-| the engine, the frames on the air, the station's machine, the lanes | the image's one static of `Places` |
+| the order of the ring, the staging places, what lies between the ring's server and the port, the port's parts, the lanes of the bridge to the network, the way home of a received unit | uncached (`uncached_static!`): `Uncached`, from the table, and `Lent` |
+| the engine, the frames on the air, the station's machine, the lanes of its controller | the image's one static of `Places` |
 
 66 buffers are the transmit side's: a chain of 32 on the air, another that is gathered, and one frame each of
 the engine and of the station. 56 are the receive side's: 32 in the ring, 21 staged and three spares. The two
