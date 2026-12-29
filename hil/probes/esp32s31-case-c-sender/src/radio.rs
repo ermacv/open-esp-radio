@@ -72,8 +72,8 @@ pub struct PortParts {
 /// The probes' policy of the radio: the vendor's tracking, and RF open for five
 /// milliseconds with nobody needing it, so that a turn asked again at once finds
 /// it open and one that waits finds it closed.
-pub(crate) const POLICY: oer_soc_espressif_esp32s31_drivers_radio_session::Policy =
-    oer_soc_espressif_esp32s31_drivers_radio_session::Policy::vendor(
+pub(crate) const POLICY: oer_soc_espressif_esp32s31_drivers_radio_session::RfPolicy =
+    oer_soc_espressif_esp32s31_drivers_radio_session::RfPolicy::vendor(
         oer_portable_time_values::Duration::from_millis(5),
     );
 

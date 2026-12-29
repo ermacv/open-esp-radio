@@ -63,7 +63,9 @@ use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
-use super::{After, Policy, Radio, Release, Run, Turned, With, phy_channel, session};
+use super::{
+    After, OnBusy, Radio, Release, RfPolicy, Run, Thresholds, Turned, With, phy_channel, session,
+};
 
 /// The analog registers as written, but the SDM's sample, which reads stable.
 struct SdmStable(AnalogAsWritten);
@@ -438,7 +440,7 @@ const IDLE: Duration = Duration::from_millis(100);
 /// Past the time RF stays open for.
 const PAST_IDLE: Duration = Duration::from_millis(101);
 const MOMENT: Duration = Duration::from_millis(1);
-const POLICY: Policy = Policy::vendor(IDLE);
+const POLICY: RfPolicy = RfPolicy::vendor(IDLE);
 /// Longer than the tracking's period.
 const LONG: Duration = Duration::from_millis(1_010);
 
@@ -446,7 +448,7 @@ const LONG: Duration = Duration::from_millis(1_010);
 /// is looked at first.
 #[track_caller]
 fn makes(
-    policy: Policy,
+    policy: RfPolicy,
     script: impl AsyncFn(&mut Port),
     expected: impl Fn(&'static Rig, &mut Hand<'_, '_>),
 ) {
@@ -1050,7 +1052,7 @@ fn a_failed_wake_is_named_and_takes_the_phy_down() {
 #[test]
 fn a_failed_pass_before_a_run_is_named_and_takes_the_phy_down() {
     makes(
-        Policy::vendor(Duration::from_millis(10_000)),
+        RfPolicy::vendor(Duration::from_millis(10_000)),
         async |port| {
             port.run().await;
             port.pass_time(LONG).await;
@@ -1330,13 +1332,42 @@ fn a_branch_runs_from_its_threshold_on() {
     let transmit_alone = POLICY.decide(&inputs(0, 0, 0, 30));
     assert_eq!(transmit_alone.common, Common::Keep);
     assert_eq!(transmit_alone.transmit, Branch::Run);
-    let keeping = Policy {
-        busy: Busy::Keep,
-        ..POLICY
+    let keeping = const {
+        match POLICY.with(
+            Thresholds::VENDOR,
+            OnBusy::KeepBelow(TemperatureShift::from_degrees(45)),
+        ) {
+            Some(policy) => policy,
+            None => panic!("the limit is above the threshold"),
+        }
     };
-    assert_eq!(
-        keeping.decide(&inputs(0, 0, 30, 0)).common,
-        Common::Run(Busy::Keep)
-    );
-    assert_eq!(keeping.decide(&inputs(0, 0, 29, 0)).common, Common::Keep);
+    for (shift, common) in [
+        (29, Common::Keep),
+        (30, Common::Run(Busy::Keep)),
+        (44, Common::Run(Busy::Keep)),
+        (45, Common::Run(Busy::GoOn)),
+        (46, Common::Run(Busy::GoOn)),
+    ] {
+        assert_eq!(
+            keeping.decide(&inputs(0, 0, shift, 0)).common,
+            common,
+            "{shift}"
+        );
+    }
+}
+
+/// A limit at the calibration's threshold or under it would keep nothing, and is no policy.
+#[test]
+fn a_limit_that_keeps_nothing_is_refused() {
+    use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift;
+    let with = |limit| {
+        POLICY.with(
+            Thresholds::VENDOR,
+            OnBusy::KeepBelow(TemperatureShift::from_degrees(limit)),
+        )
+    };
+    assert_eq!(with(29), None);
+    assert_eq!(with(30), None);
+    assert!(with(31).is_some());
+    assert!(POLICY.with(Thresholds::VENDOR, OnBusy::GoOn).is_some());
 }

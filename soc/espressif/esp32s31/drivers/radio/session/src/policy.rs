@@ -10,27 +10,41 @@ use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature
 
 /// The application's policy of the radio, a constant of its own.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Policy {
+pub struct RfPolicy {
     /// The time from one tracking pass to the next, while a run lasts.
     pub tracking_period: Duration,
     /// The shifts at which a pass's branches run.
-    pub thresholds: Thresholds,
+    thresholds: Thresholds,
     /// What a pass does about a channel that is busy where the receiver's gain is calibrated. A pass that kept the
-    /// codes is made again a [`Self::tracking_period`] later.
-    pub busy: Busy,
+    /// codes is made again a [`Self::tracking_period`] later. Its limit lies above the calibration's threshold.
+    busy: OnBusy,
     /// How long RF stays open with nobody needing it.
     pub rf_idle: Duration,
 }
 
-impl Policy {
+impl RfPolicy {
     /// The vendor's period and thresholds, and RF open for `rf_idle` after the
     /// last run. The vendor closes RF at its last user's end.
     pub const fn vendor(rf_idle: Duration) -> Self {
         Self {
             tracking_period: TRACKING_PERIOD,
             thresholds: Thresholds::VENDOR,
-            busy: Busy::GoOn,
+            busy: OnBusy::GoOn,
             rf_idle,
+        }
+    }
+
+    /// This policy with other `thresholds`, and `busy` about a busy channel; none where the limit of what is kept
+    /// is not above the calibration's threshold, for then no pass would keep anything.
+    #[must_use]
+    pub const fn with(self, thresholds: Thresholds, busy: OnBusy) -> Option<Self> {
+        match busy {
+            OnBusy::KeepBelow(limit) if !limit.exceeds(thresholds.calibration) => None,
+            OnBusy::GoOn | OnBusy::KeepBelow(_) => Some(Self {
+                thresholds,
+                busy,
+                ..self
+            }),
         }
     }
 
@@ -52,10 +66,30 @@ impl Policy {
             rfpll: at(inputs.rfpll, rfpll),
             tx_power: at(inputs.tx_power, tx_power),
             common: match at(inputs.common, calibration) {
-                Branch::Run => Common::Run(self.busy),
+                Branch::Run => Common::Run(self.busy.at(inputs.common)),
                 Branch::Keep => Common::Keep,
             },
             transmit: at(inputs.transmit, calibration),
+        }
+    }
+}
+
+/// What a pass does about a channel that is busy where the receiver's gain is calibrated.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OnBusy {
+    /// Calibrate whatever is heard: the vendor's.
+    GoOn,
+    /// Keep the codes while the temperature has shifted by less than this since they were found, and calibrate
+    /// whatever is heard from there on: a source that never ends does not leave them for good.
+    KeepBelow(TemperatureShift),
+}
+
+impl OnBusy {
+    /// What the PHY is told at `shift`.
+    fn at(self, shift: TemperatureShift) -> Busy {
+        match self {
+            Self::KeepBelow(limit) if shift < limit => Busy::Keep,
+            Self::KeepBelow(_) | Self::GoOn => Busy::GoOn,
         }
     }
 }
