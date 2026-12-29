@@ -611,11 +611,17 @@ fn cuts(cx: &mut Cx<'_>) -> Result<(), Failure> {
 fn two_gates(cx: &mut Cx<'_>) -> Result<(), Failure> {
     for round in 0..2 {
         cx.power_cycle()?;
-        for start in 0..3 {
+        for start in 0..4 {
             let started = cx.call(AskStart, ANSWER)?;
-            for (of, words) in ["syscon", "master", "memory"]
-                .iter()
-                .zip(started.gates.get(1..).unwrap_or_default().chunks(6))
+            for (of, words) in [
+                "syscon",
+                "master",
+                "memory",
+                "master-unforced",
+                "memory-unforced",
+            ]
+            .iter()
+            .zip(started.gates.get(1..).unwrap_or_default().chunks(7))
             {
                 cx.measure(
                     format!("gates/{round}/{start}/{of}"),

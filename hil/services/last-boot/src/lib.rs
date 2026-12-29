@@ -109,7 +109,7 @@ pub struct Started {
     pub gates: [u32; GATES],
 }
 
-pub const GATES: usize = 19;
+pub const GATES: usize = 36;
 
 /// Say that this start is well.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]

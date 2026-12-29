@@ -96,9 +96,15 @@ impl RadioHardware<ChipPlaces> {
         radio.open(Dependency::AnalogI2cMaster, &bus);
         let (at, one, two) = match of {
             0 => (0x2010_9c0c, 0x5555_5500, 0x6666_6600),
-            1 => (0x2010_f824, 0x155, 0x2aa),
+            1 | 3 => (0x2010_f824, 0x155, 0x2aa),
             _ => (0x2010_fc00, 0x1234_5678, 0x0abc_def0),
         };
+        // `MODEM_LPCON.CLK_CONF_FORCE_ON`, whose bit 2 is `CLK_I2C_MST_FO`.
+        let forced = load(0x2010_f01c);
+        read(forced);
+        if of >= 3 {
+            store(0x2010_f01c, forced & !4);
+        }
         step(1);
         let found = load(at);
         read(found);
@@ -127,6 +133,7 @@ impl RadioHardware<ChipPlaces> {
         step(7);
         read(load(at));
         store(at, found);
+        store(0x2010_f01c, forced);
         radio.close(Dependency::AnalogI2cMaster, &bus);
         radio.close(Dependency::Pll160AndModemSource, &bus);
         radio.withdraw_modem_power_state(bus);

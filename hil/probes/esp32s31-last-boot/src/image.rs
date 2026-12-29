@@ -83,7 +83,7 @@ oer_soc_espressif_family_contracts_layout::retained_static! {
     /// The gates' measure: the magic, then of each gate the step before the access and the words read.
     static GATES: [u32; service::GATES];
 }
-const MAGIC: u32 = 0xa7b1_0762;
+const MAGIC: u32 = 0xa7b1_0763;
 
 fn gates(
     radio: &mut oer_soc_espressif_esp32s31_hal::radio::partitions::RadioHardware,
@@ -101,8 +101,8 @@ fn gates(
         (1..service::GATES).for_each(|at| put(at, 0));
         put(0, MAGIC);
     }
-    for of in 0..3_u32 {
-        let base = 1 + 6 * of as usize;
+    for of in 0..5_u32 {
+        let base = 1 + 7 * of as usize;
         if kept()[base] != 0 {
             continue;
         }
