@@ -29,7 +29,7 @@ const SENDER: &str = "sender";
 
 const ROLES: &[Role] = &[
     Role::new(RECEIVER, "esp32s31-rx-ring", &[ReceiverRequest::KEYS]),
-    Role::new(SENDER, "esp32s31-case-c-sender", &[SenderRequest::KEYS]),
+    // MEASURE: the receiver alone.
 ];
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
