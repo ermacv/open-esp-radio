@@ -39,11 +39,11 @@ use crate::{BootClocks, Placed};
 /// each feeds) and `components/esp_hal_clock/esp32s31/include/hal/clk_gate_ll.h` (both
 /// references come from the BBPLL).
 pub mod node {
-    /// The 480 MHz PLL.
+    /// The 480 MHz PLL: `BBPLL`.
     pub enum BasebandPll {}
-    /// The 160 MHz reference, a third of it.
+    /// The 160 MHz reference, a third of it: `PLL_F160M` of the register model.
     pub enum Reference160 {}
-    /// The 240 MHz reference, half of it.
+    /// The 240 MHz reference, half of it: `PLL_F240M`.
     pub enum Reference240 {}
 }
 

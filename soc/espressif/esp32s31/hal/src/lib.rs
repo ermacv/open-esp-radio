@@ -41,6 +41,10 @@ pub(crate) use system::owner::{phy_blocks, phy_blocks_mut};
 /// PAC: the protocol layers above reach them through these types only.
 pub use oer_soc_espressif_esp32s31_pac::layouts;
 
+/// The rates of the clock sources that the chip fixes, the crystal's among them, from the PAC: what
+/// may not depend on it reads them here.
+pub use oer_soc_espressif_esp32s31_pac::clock_sources;
+
 #[doc(hidden)]
 pub use oer_soc_espressif_family_contracts_layout::section;
 

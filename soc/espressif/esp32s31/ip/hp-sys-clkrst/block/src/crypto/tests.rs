@@ -71,7 +71,7 @@ fn changes(offset: Offset, was: u32, is: u32) -> Vec<Step> {
         let word =
             CryptoClock::new(Block::hooked(&log, memory).expect("the word")).read_crypto_ctrl0();
         let reference = Reference240Word::new(Block::hooked(&log, memory).expect("its word"));
-        let open = reference.read_ref_240m_ctrl0().reg_ref_240m_clk_en();
+        let open = reference.read_ref_240m_ctrl0().reg_ref_240m_clk_en() == ClockGate::Enabled;
         let reference_at = log.accesses().last().expect("the read").offset;
         (word, open, reference_at)
     };

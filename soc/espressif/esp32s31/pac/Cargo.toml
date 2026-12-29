@@ -26,6 +26,7 @@ bytemuck = { version = "1.25.2", default-features = false, features = ["derive",
 oer-portable-memory-dma = { path = "../../../../portable/memory/dma" }
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+oer-portable-values-counter = { path = "../../../../portable/values/counter" }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
 oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
 

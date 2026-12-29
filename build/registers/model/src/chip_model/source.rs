@@ -118,7 +118,7 @@ pub struct UnboundControl {
     pub sources: Vec<String>,
 }
 
-/// A clock-tree source; only known frequency and parent facts are stated.
+/// A clock-tree source; only known facts are stated.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ClockSource {
@@ -127,6 +127,12 @@ pub struct ClockSource {
     pub frequency_hz: Option<u64>,
     #[serde(default)]
     pub parent: Option<String>,
+    /// The one bit that opens the source, `INSTANCE.REGISTER.FIELD`.
+    #[serde(default)]
+    pub gate: Option<String>,
+    /// The field that divides the parent, by its code and one.
+    #[serde(default)]
+    pub divider: Option<String>,
     pub sources: Vec<String>,
 }
 
