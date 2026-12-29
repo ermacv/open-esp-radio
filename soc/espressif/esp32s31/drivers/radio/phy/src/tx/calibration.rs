@@ -103,10 +103,10 @@ pub(crate) fn phy_tx_power_db(sample: SarCode, reference_codes: ReferenceCodes) 
     let SignalReference { signal, reference } = reference_codes.signal_reference(sample);
     // The ROM's halfword store of the difference.
     SixteenthDb::new(
-        phy_linear_to_db(i32::from(signal), 3)
+        phy_linear_to_db(i32::from(signal.get()), 3)
             .get()
             .wrapping_add(POWER_OFFSET.get())
-            .wrapping_sub(phy_linear_to_db(i32::from(reference), 3).get()),
+            .wrapping_sub(phy_linear_to_db(i32::from(reference.get()), 3).get()),
     )
 }
 

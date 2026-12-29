@@ -274,8 +274,7 @@ impl<K: ?Sized, R> PwdetPath<'_, K, R> {
 /// tone, in `mode`'s Bluetooth use its path, the SAR's mode, and for each
 /// of the three rows its two force tests and its search
 /// ([`tx_dc_pwdet_search`] at [`crate::record::WaitSite::TxDcPowerDetectorSearch`]),
-/// each row read from `dc` and its result written back there. It answers
-/// the searches' measurements.
+/// each row read from `dc` and its result written back there.
 ///
 /// SOURCE: pinned esp-phy-lib `phy_txdc_cal_pwdet_init`, size 562, in
 /// its cleanup-enabled form.
@@ -296,7 +295,7 @@ pub(crate) fn tx_dc_pwdet<
     watch: &mut W,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
-) -> Result<u16, crate::fault::PhyFault> {
+) -> Result<(), crate::fault::PhyFault> {
     use crate::analog::pbus::force;
     crate::scope::within(
         PwdetPath::<K, _> {
@@ -337,7 +336,6 @@ pub(crate) fn tx_dc_pwdet<
             }
             oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
                 .configure_txdc_power_detector_sar();
-            let mut total_measurements = 0_u16;
             let mut next = Some(Row::FIRST);
             while let Some(row) = next {
                 next = row.next();
@@ -365,10 +363,8 @@ pub(crate) fn tx_dc_pwdet<
                     mode.search_site(),
                 )?;
                 *dc.power_detector_row_mut(row) = outcome.dco;
-                total_measurements =
-                    total_measurements.wrapping_add(u16::from(outcome.measurements));
             }
-            Ok(total_measurements)
+            Ok(())
         },
     )
 }

@@ -76,15 +76,32 @@ const fn saturate_signed_5(step: CodeStep) -> CodeStep {
     CodeStep::new(crate::calibration::math::saturate_signed(step.get(), 5, -5))
 }
 
+/// By how many halvings of an observed offset the code is corrected.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Slope(u32);
+
+impl Slope {
+    /// The radio stage's: `population` less two, and none below that.
+    const fn of(population: crate::rx::dc_offset::ControlPopulation) -> Self {
+        Self(population.get().saturating_sub(2))
+    }
+
+    /// So many halvings, for a test.
+    #[cfg(test)]
+    pub(crate) const fn halvings(halvings: u32) -> Self {
+        Self(halvings)
+    }
+}
+
 /// Exact non-I/O correction arithmetic from `phy_pbus_rx_dco_cal_1step_new`:
 /// an observation below the threshold contributes no correction.
 pub(crate) const fn rx_dc_calibration_correction(
     delta: DcOffset,
     threshold: DcOffset,
-    shift: u32,
+    slope: Slope,
 ) -> CodeStep {
     if delta.size().get() >= threshold.get() {
-        CodeStep::new(delta.get() >> shift)
+        CodeStep::new(delta.get() >> slope.0)
     } else {
         CodeStep::NONE
     }
@@ -151,27 +168,27 @@ impl PhyRxDcCalibrationPolicyState {
         }
         self.measurement = estimate;
 
-        let (delta_i, delta_q, power, shift) = match request.stage {
+        let (delta_i, delta_q, power, slope) = match request.stage {
             PhyRxDcCalibrationStage::Radio => (
                 estimate.i,
                 estimate.q,
                 estimate.power,
-                population.get().max(2).wrapping_sub(2),
+                Slope::of(population),
             ),
             PhyRxDcCalibrationStage::Baseband => (
                 estimate.i.from(self.low.i),
                 estimate.q.from(self.low.q),
                 estimate.power.max(self.low.power),
                 if request.bank == PhyRxGainDcBank::Shared {
-                    SHARED_BASEBAND_SHIFT
+                    SHARED_BASEBAND_SLOPE
                 } else {
-                    WIFI_BASEBAND_SHIFT
+                    WIFI_BASEBAND_SLOPE
                 },
             ),
         };
 
-        let mut correction_i = rx_dc_calibration_correction(delta_i, threshold, shift);
-        let mut correction_q = rx_dc_calibration_correction(delta_q, threshold, shift);
+        let mut correction_i = rx_dc_calibration_correction(delta_i, threshold, slope);
+        let mut correction_q = rx_dc_calibration_correction(delta_q, threshold, slope);
         if request.stage == PhyRxDcCalibrationStage::Baseband {
             if power >= LeastPower::Of(WholeDb::new(45)) {
                 correction_i = CodeStep::NONE;
@@ -224,9 +241,9 @@ impl PhyRxDcCalibrationPolicyState {
     }
 }
 
-/// Right shifts applied to baseband observations of each bank.
-const SHARED_BASEBAND_SHIFT: u32 = 5;
-const WIFI_BASEBAND_SHIFT: u32 = 2;
+/// The slope of the baseband stage, of each bank.
+const SHARED_BASEBAND_SLOPE: Slope = Slope(5);
+const WIFI_BASEBAND_SLOPE: Slope = Slope(2);
 /// Baseband observation thresholds of each bank.
 const SHARED_BASEBAND_THRESHOLD: DcOffset = DcOffset::new(25);
 const WIFI_BASEBAND_THRESHOLD: DcOffset = DcOffset::new(3);

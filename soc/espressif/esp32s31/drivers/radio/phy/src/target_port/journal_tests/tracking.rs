@@ -392,7 +392,7 @@ fn transmit_inner<A: Answers>(
     let mut observer = NoopPhyObserver;
     let slot = crate::target_port::ObserverSlot::new(&mut observer);
     let (dc, record) = state.tx_dc_and_record();
-    let _measurements = crate::target_port::calibration::tx_dc_pwdet::<_, _>(
+    crate::target_port::calibration::tx_dc_pwdet::<_, _>(
         timer,
         hardware,
         dc,

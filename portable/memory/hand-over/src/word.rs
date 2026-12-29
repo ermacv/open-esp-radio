@@ -79,7 +79,9 @@ impl Word for AtomicUsize {
     #[inline]
     fn was_raised(&self) -> bool {
         fence(Ordering::SeqCst);
-        self.swap(0, Ordering::SeqCst) != 0
+        // Read before it is cleared: a word that nobody raised is not written, so what the raiser
+        // orders behind its word is never a zero of this side.
+        self.load(Ordering::SeqCst) != 0 && self.swap(0, Ordering::SeqCst) != 0
     }
 }
 

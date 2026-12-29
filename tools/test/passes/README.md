@@ -48,7 +48,8 @@ MAC up and starts the port, all by the product's own code, and nothing of that c
 | received 1, 4, 8, 12, 16 at once | So many frames of an agreement that one interrupt tells of, by the frame. Two of them give what a pass costs and what a frame does |
 | received and home late | A frame whose unit the network lets go behind the next one's landing |
 | received by a network behind | A frame that finds the network without room, which it has behind that |
-| relayed, sent 1, sent 32 at once | As above |
+| relayed, sent 1 | As above |
+| sent 4, 8, 32 at once | So many frames in one aggregate, by the frame: an image may have chains as short as the first |
 
 The devices are the models of the driver's tests
 ([the MAC's](../../../ip/espressif/wifi-mac/model/src/lib.rs)). They stay on the computer: the evaluator gives them each

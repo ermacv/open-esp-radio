@@ -143,8 +143,8 @@ enum Way {
     /// From the first client to the second, through the network.
     Relayed,
     Sent,
-    /// [`TOGETHER`] frames of the network's in one aggregate.
-    SentTogether,
+    /// So many frames of the network's, in one aggregate.
+    SentTogether(u16),
 }
 
 pub(crate) fn run<'id>(
@@ -180,7 +180,7 @@ pub(crate) fn run<'id>(
                 bss: BssData::unknown(),
                 rts: RtsThreshold::Off,
                 agreements: BankShare::new(AGREEMENTS as u8),
-                rates: if way == Way::SentTogether {
+                rates: if let Way::SentTogether(_) = way {
                     PhyRate::Ht(HT)
                 } else {
                     PhyRate::Legacy(LegacyRate::Ofdm24M)
@@ -195,11 +195,11 @@ pub(crate) fn run<'id>(
         match way {
             Way::Relayed => Does::Relays,
             Way::HomeLate => Does::Keeps,
-            Way::Nothing | Way::Received(_) | Way::Behind | Way::Sent | Way::SentTogether => {
+            Way::Nothing | Way::Received(_) | Way::Behind | Way::Sent | Way::SentTogether(_) => {
                 Does::Reads
             }
         },
-        if way == Way::SentTogether {
+        if let Way::SentTogether(_) = way {
             SHORT
         } else {
             PAYLOAD
@@ -297,7 +297,7 @@ pub(crate) fn run<'id>(
         };
         let _ = place.link(link, Carrying::Carrying, &mut turn!());
     }
-    if way == Way::SentTogether {
+    if let Way::SentTogether(_) = way {
         let Some(mut data) = engine.access_point() else {
             panic!("the data flows");
         };
@@ -325,7 +325,7 @@ pub(crate) fn run<'id>(
         passes!();
     }
     let together = match way {
-        Way::Received(together) => together,
+        Way::Received(together) | Way::SentTogether(together) => together,
         _ => 1,
     };
     for number in 1..=WARM + COUNTED {
@@ -380,8 +380,8 @@ pub(crate) fn run<'id>(
                 interrupts();
                 passes!();
             }
-            Way::Sent | Way::SentTogether => {
-                network.own += if way == Way::Sent { 1 } else { TOGETHER };
+            Way::Sent | Way::SentTogether(_) => {
+                network.own += together;
                 network.raises(1);
                 passes!();
                 airs();
@@ -397,7 +397,7 @@ pub(crate) fn run<'id>(
         Way::Received(_) | Way::HomeLate | Way::Behind | Way::Relayed => {
             u32::from(WARM + COUNTED) * u32::from(together)
         }
-        Way::Nothing | Way::Sent | Way::SentTogether => 0,
+        Way::Nothing | Way::Sent | Way::SentTogether(_) => 0,
     };
     if network.heard != received || network.own != 0 || !network.held.is_empty() {
         panic!("a frame went another way");
@@ -437,6 +437,8 @@ cases! {
     port_received_by_a_network_behind: Way::Behind, 1, 1_u16;
     port_relayed: Way::Relayed, 2, 1_u16;
     port_sent_1: Way::Sent, 2, 1_u16;
-    port_sent_32_at_once: Way::SentTogether, 2, TOGETHER;
-    port_sent_32_with_15_clients: Way::SentTogether, 15, TOGETHER;
+    port_sent_4_at_once: Way::SentTogether(4), 2, 4_u16;
+    port_sent_8_at_once: Way::SentTogether(8), 2, 8_u16;
+    port_sent_32_at_once: Way::SentTogether(TOGETHER), 2, TOGETHER;
+    port_sent_32_with_15_clients: Way::SentTogether(TOGETHER), 15, TOGETHER;
 }

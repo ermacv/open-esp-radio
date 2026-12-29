@@ -13,7 +13,7 @@
 use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
     self as service, Lane, Marked, Marks, Order, PAGE_MARKS, QUEUE_REPEATS, QueueRan, QueueRun,
-    Record, WINDOW_MARKS, Window, Windowed,
+    WINDOW_MARKS, Windowed,
 };
 use serde::Serialize;
 
@@ -27,10 +27,6 @@ const KNOWN: [u8; 2] = [0, 1];
 /// The window: every repeat silent takes its bound of 25 ms and a frame of
 /// queue 0 after it, under this.
 const WINDOW_MS: u32 = 3_500;
-/// The window's head start: a request reaches the receiver's radio task some
-/// tens of milliseconds after the host sends it, and a run's frames take
-/// that long too.
-const HEAD_START: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// The pages of a window's marks.
 const PAGES: u8 = {
@@ -137,13 +133,7 @@ struct Ran {
 
 /// `run` on the sender under the receiver's window.
 fn run(cx: &mut Cx<'_>, run: QueueRun) -> Result<Ran, Failure> {
-    let posted = cx.device(RECEIVER)?.post(Window {
-        millis: WINDOW_MS,
-        record: Record::Counts,
-    })?;
-    std::thread::sleep(HEAD_START);
-    let sent: QueueRan = cx.device(SENDER)?.call(run, within(WINDOW_MS))?;
-    let windowed: Windowed = cx.device(RECEIVER)?.wait(posted, within(WINDOW_MS))?;
+    let (sent, windowed) = crate::under_a_window(cx, WINDOW_MS, run, within(WINDOW_MS))?;
     let Windowed::Counted { counts, .. } = windowed else {
         return Err(Failure::Fail(format!("receiver: window: {windowed:?}")));
     };

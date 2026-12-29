@@ -476,7 +476,7 @@ impl<
             Lacked::Both => (true, true),
         };
         let room = cell && self.units.poll_room(cx).is_ready();
-        let copies = place && self.places.poll_ready(cx).is_ready();
+        let copies = place && self.places.poll_asked(cx).is_ready();
         if room || copies {
             Poll::Ready(())
         } else {

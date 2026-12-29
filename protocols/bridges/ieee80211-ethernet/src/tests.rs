@@ -207,3 +207,32 @@ fn a_place_that_is_given_comes_home() {
         rest(radio, port);
     });
 }
+
+/// The network gives a place while the radio, which lacked one, goes to sleep: it hears of it.
+#[test]
+fn a_place_wakes_a_radio_that_lacked_one() {
+    let mut model = loom::model::Builder::new();
+    model.preemption_bound = Some(PREEMPTIONS);
+    model.check(|| {
+        let (radio, port) = ends();
+        let _ = radio.room(peer());
+        // Each word once by this thread.
+        port.take_places(|| None);
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(radio.poll_receives(&mut cx).is_pending());
+        let network = thread::spawn(move || {
+            port.take_places(|| Some(Place([0; 4])));
+            port
+        });
+        run(poll_fn(|cx| radio.poll_receives(cx)));
+        let port = network.join().unwrap();
+        // The place goes home, and the waker of the wait leaves its own: the radio lacks one again.
+        radio.round_begins();
+        assert!(radio.poll_end_copies(&mut cx).is_pending());
+        let _ = port.register(&mut cx);
+        assert!(radio.poll_end_copies(&mut cx).is_ready());
+        let _ = radio.room(peer());
+        assert!(radio.poll_receives(&mut cx).is_pending());
+        rest(radio, port);
+    });
+}

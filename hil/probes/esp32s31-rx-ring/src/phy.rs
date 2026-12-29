@@ -420,12 +420,16 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
     signed(
         readings,
         Item::WifiTxPowerCurve,
-        wifi.tx_power_curve.points().map(i32::from),
+        wifi.tx_power_curve
+            .points()
+            .map(|point| i32::from(point.get())),
     );
     signed(
         readings,
         Item::WifiTxPowerCorrections,
-        wifi.tx_power_corrections.points().map(i32::from),
+        wifi.tx_power_corrections
+            .points()
+            .map(|point| i32::from(point.get())),
     );
     signed(
         readings,
