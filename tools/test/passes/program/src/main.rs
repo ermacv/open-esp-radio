@@ -1,4 +1,4 @@
-//! Passes of the data engine over the model of a port, for `oer-tools-test-passes-count`, which
+//! Passes of the data engine over the model of a port, and of the network's service over a wire, for `oer-tools-test-passes-count`, which
 //! runs each of [`cases::CASES`] on the evaluator and counts between two marks. Nothing of it runs
 //! on a chip.
 #![cfg_attr(target_arch = "riscv32", no_std, no_main)]
@@ -9,6 +9,8 @@ extern crate alloc;
 
 #[cfg(target_arch = "riscv32")]
 mod cases;
+#[cfg(target_arch = "riscv32")]
+mod network;
 
 /// What the model keeps its queues and its records in.
 #[cfg(target_arch = "riscv32")]

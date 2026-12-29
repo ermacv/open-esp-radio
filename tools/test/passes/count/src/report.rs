@@ -119,8 +119,8 @@ fn functions(
 /// The whole report of `now`, beside `before` where there is one, `most` functions of each list.
 pub(crate) fn text(now: &[Case], before: Option<&[Case]>, most: usize) -> String {
     let mut text = String::from(
-        "Instructions a frame of the data engine, the model of the port and the network of a case \
-         apart. Lines are those of 64 octets of code that one pass of the case runs through.\n\n",
+        "Instructions a frame of the data engine, or of the network's service in its own cases, \
+         the model of the port and the network of a case apart. Lines are those of 64 octets of code that one pass of the case runs through.\n\n",
     );
     let of = |name: &str| before.and_then(|before| before.iter().find(|case| case.name == name));
     let (head, line) = heads(before.is_some());

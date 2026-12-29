@@ -375,8 +375,8 @@ jobs:
               echo "| $image | $small | $fast | $((fast - small)) | $(bounds "$size") | $(bounds "$speed") |"
             done
           } | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: A pass of the engine in instructions
-        # What a pass of the data engine costs on this revision, by its steps
+      - name: A pass of the engine and a turn of the network in instructions
+        # What a pass of the data engine costs on this revision, and a turn of the network, by its steps
         # and its functions (tools/test/passes): a report beside the sizes.
         if: ${{ !cancelled() }}
         # Named, the shell fails a pipe by its first command: a count that was not made.
@@ -534,7 +534,7 @@ jobs:
           cargo vendor-check check interrupts --chip esp32s31
 
   passes:
-    # What a pull request does to the cost of a pass of the data engine: the
+    # What a pull request does to the cost of a pass of the data engine and of a turn of the network: the
     # program of the passes (tools/test/passes) of its base and of its result,
     # counted in instructions beside each other. A report, never a gate: no
     # number fails, only a count that could not be made does.
