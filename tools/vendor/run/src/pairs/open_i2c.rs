@@ -208,7 +208,7 @@ pub(super) fn gone(vendor: &[Step]) -> Vec<Gone> {
 pub(super) const SAR: super::left_out::Place =
     (words::SAR_POWER_WORD.region, words::SAR_POWER_WORD.offset);
 /// The baseband I2C's tie in its word.
-const TIED: u32 = 1 << 28;
+const TIED: u32 = words::BB_I2C_TIED;
 /// The analog register that the SDM's wait samples.
 pub(super) const SDM: Address = analog_i2c::sdm::update_enable::ADDRESS;
 

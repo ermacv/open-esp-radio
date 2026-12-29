@@ -5368,6 +5368,7 @@ dependencies = [
  "oer-ip-espressif-tsens-block",
  "oer-ip-espressif-tsens-driver",
  "oer-ip-espressif-tsens-model",
+ "oer-ip-espressif-wifi-bb-block",
  "oer-ip-espressif-wifi-mac-block",
  "oer-ip-espressif-wifi-mac-model",
  "oer-portable-machine-mmio",

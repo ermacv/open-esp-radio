@@ -33,7 +33,8 @@ const KEY: ChainKey = ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST));
 
 /// What each word holds before: in the validity word, all 25 entries valid, its bits above them
 /// zero, as they are after the MAC's reset.
-pub(super) const EVERY_ENTRY: u32 = 0x01ff_ffff;
+pub(super) const EVERY_ENTRY: u32 =
+    !oer_ip_espressif_wifi_mac_block::registers::key_valid_bitmap::RESERVED_HIGH_MASK;
 
 /// The pair.
 pub const PAIR: Pair<Last> = Pair {

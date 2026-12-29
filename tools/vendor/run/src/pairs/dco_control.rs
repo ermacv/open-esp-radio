@@ -7,8 +7,10 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_journal_run::run::Answered;
 use oer_analysis_riscv_execute::Reg;
+use oer_ip_espressif_fe_block::registers::control;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
+use oer_portable_machine_model::offset;
 use oer_portable_machine_model::{Direction, JournalLog, RawAccess};
 use oer_portable_values_address_space::{Address, Offset};
 use oer_portable_values_bounded::Index;
@@ -233,8 +235,8 @@ fn held(log: &JournalLog<Devices, Mark>, limits: Limits) -> Result<super::Made, 
 }
 
 /// The RX DCO's control word, and its field, which the calibrations clear.
-pub(super) const CONTROL: Offset = Offset::new(0x434);
-pub(super) const FIELD: u32 = 0b11 << 22;
+pub(super) const CONTROL: Offset = offset!(control::OFFSET);
+pub(super) const FIELD: u32 = control::BITS_22_23_OPAQUE_MASK;
 
 /// The access `step` makes of the control word.
 fn of_control(step: &Step) -> Option<RawAccess> {

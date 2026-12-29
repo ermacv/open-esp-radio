@@ -21,7 +21,7 @@ use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_journal_run::run::Answered;
 use oer_analysis_riscv_execute::{Reg, Registers, Segment};
 use oer_ip_espressif_wifi_mac_block::registers::{
-    control_n, queue_state, tx_block_ack_bitmap_high_q2, tx_block_ack_bitmap_low_q2,
+    control_n, primary, queue_state, tx_block_ack_bitmap_high_q2, tx_block_ack_bitmap_low_q2,
     tx_block_ack_control_sequence_q2, tx_block_ack_transmitter_address_high_q2,
     tx_queue_information_q2,
 };
@@ -48,7 +48,8 @@ const QUEUE: MacTxQueueIndex = MacTxQueueIndex::Two;
 /// What each word reads until it is written: the completion of [`QUEUE`] alone, and in the
 /// words of what answered it that a BlockAck came (bit 21). The status is a success, no
 /// queue is in a Trigger's flow, and the vendor's count of a TXOP's frames is none.
-const FILL: u32 = 1 << 21 | 1 << QUEUE as u32;
+const FILL: u32 =
+    tx_block_ack_transmitter_address_high_q2::BLOCK_ACK_RECEIVED_MASK | 1 << QUEUE as u32;
 
 /// The frame's structures.
 const FRAME: Address<Space> = Address::new(0xfff8_1000);
@@ -180,7 +181,7 @@ const BLOCK_ACK: [Offset; 3] = [
 const ANSWERED: Offset = offset!(tx_block_ack_transmitter_address_high_q2::OFFSET);
 /// The words of the queue's end that ours reads once each: what ended it, and its counts.
 const INFORMATION: Offset = offset!(tx_queue_information_q2::OFFSET);
-const COUNTS: Offset = Offset::new(0x1444);
+const COUNTS: Offset = offset!(primary::OFFSET + 5 * primary::STRIDE);
 /// The word of the queue's configuration, two before its control word, by which the vendor
 /// asks whether the queue is armed for a Trigger. The queues' words go down from queue seven's.
 const ARMED: Offset = offset!(control_n::OFFSET + 5 * control_n::STRIDE - 8);

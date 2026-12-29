@@ -17,9 +17,18 @@
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::{Contents, Segment};
+use oer_ip_espressif_wifi_bb_block::registers::agc_init_high_control;
+use oer_ip_espressif_wifi_mac_block::registers::{
+    ack_rate_table, address_high, beamforming, bssid_high, channel_tx_offset_control, control,
+    core_enable_control, cts_rate_table, delay_primary, delay_secondary, enable,
+    interrupt_1_enable, ofdma_tb_and_beamforming, policy, radio_init_control, rx_control,
+    rx_csi_control, rx_descriptor_high_window, rx_descriptor_lower_limit,
+    rx_descriptor_upper_limit, word_007c_opaque,
+};
 use oer_ip_espressif_wifi_mac_block::{MacAddress, RxUnitsPerInterrupt};
 use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerIndex, TxPowerPair, TxPowerTable};
 use oer_ip_espressif_wifi_mac_model::words;
+use oer_portable_machine_model::offset;
 use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Region, Width};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_counter::Hertz;
@@ -31,7 +40,7 @@ use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_esp32s31_testing_radio::at_reset;
 use oer_soc_espressif_esp32s31_testing_radio::with_mac_parts;
 
-use super::left_out::{Gone, Place, left_out};
+use super::left_out::{Gone, left_out};
 use super::{Devices, Made, Pair, Pointee, Start, Step, Structures};
 
 /// The pair's one case: the MAC at its reset, ready at its first question.
@@ -304,70 +313,81 @@ fn run_ours<'c>(
 
 /// The words of the MAC's block the expectation names, by their offsets.
 mod word {
-    use super::Offset;
+    use oer_ip_espressif_wifi_mac_block::registers::{
+        address_low, bssid_high, channel_tx_offset_control, control, core_enable_control,
+        immediate_response, multi_bssid_control, policy, radio_init_control, rx_csi_control,
+        rx_descriptor_base, rx_descriptor_high_window, rx_descriptor_lower_limit,
+        rx_descriptor_upper_limit, tb_ru_power, word_007c_opaque,
+    };
+
+    use super::{Offset, offset};
 
     /// The two interface addresses, two words each.
-    pub const ADDRESSES: Offset = Offset::new(0x5c);
+    pub const ADDRESSES: Offset = offset!(address_low::OFFSET);
     /// `mac_rxbuf_init`'s.
     pub const RECEIVE_BUFFERS: [Offset; 5] = [
-        Offset::new(0xc68),
-        Offset::new(0xc6c),
-        Offset::new(0xc70),
-        Offset::new(0x07c),
-        Offset::new(0x084),
+        offset!(rx_descriptor_upper_limit::OFFSET),
+        offset!(rx_descriptor_lower_limit::OFFSET),
+        offset!(rx_descriptor_high_window::OFFSET),
+        offset!(word_007c_opaque::OFFSET),
+        offset!(rx_descriptor_base::OFFSET),
     ];
     /// The radio's shared initialization word and the PHY's rate on the analog
     /// bus.
-    pub const SHARED: [Offset; 2] = [Offset::new(0xc24), Offset::new(0x400)];
+    pub const SHARED: [Offset; 2] = [
+        offset!(radio_init_control::OFFSET),
+        offset!(channel_tx_offset_control::OFFSET),
+    ];
     /// The words of the MAC's own powers, from the first to the last: `hal_init_tx_pwr`'s.
-    pub const POWERS: core::ops::RangeInclusive<Offset> = Offset::new(0x408)..=Offset::new(0x448);
+    pub const POWERS: core::ops::RangeInclusive<Offset> = offset!(immediate_response::OFFSET)
+        ..=offset!(tb_ru_power::OFFSET + (tb_ru_power::COUNT - 1) * tb_ru_power::STRIDE);
     /// The word both sides read twice before two of its writes.
-    pub const READ_TWICE: Offset = Offset::new(0x020);
+    pub const READ_TWICE: Offset = offset!(multi_bssid_control::OFFSET);
     /// The core's gates and the MAC's control.
-    pub const GATES: Offset = Offset::new(0xc00);
-    pub const CONTROL: Offset = Offset::new(0xcac);
+    pub const GATES: Offset = offset!(core_enable_control::OFFSET);
+    pub const CONTROL: Offset = offset!(control::OFFSET);
     /// The receive control whose second octet says how many units one interrupt tells of.
-    pub const RECEIVE_CONTROL: Offset = Offset::new(0x098);
+    pub const RECEIVE_CONTROL: Offset = offset!(rx_csi_control::OFFSET);
     /// An interface's receive policy and its BSSID's high word, the station's.
-    pub const POLICY: Offset = Offset::new(0x0d8);
-    pub const BSSID_HIGH: Offset = Offset::new(0x004);
+    pub const POLICY: Offset = offset!(policy::OFFSET);
+    pub const BSSID_HIGH: Offset = offset!(bssid_high::OFFSET);
 }
 
 /// The walker's enable in its control word; the core's four gates; the stop
 /// request of the control word; a receive address valid.
-const WALKER_ENABLE: u32 = 0x8000_0000;
-const GATES_CLOSED: u32 = 0x0000_00f0;
-const STOP_REQUEST: u32 = 0x00ff_1000;
-const ADDRESS_VALID: u32 = 0x0001_0000;
+const WALKER_ENABLE: u32 = rx_control::WALKER_ENABLE_MASK;
+const GATES_CLOSED: u32 = core_enable_control::BITS_4_7_OPAQUE_MASK;
+pub(super) const STOP_REQUEST: u32 = control::RX_BLOCK_MASK
+    | control::TX_BLOCK_STOP_REQUEST_LOW_MASK
+    | control::POWER_SAVE_TX_BLOCK_MASK
+    | control::TX_BLOCK_STOP_REQUEST_HIGH_MASK;
+const ADDRESS_VALID: u32 = address_high::RX_POLICY_ENABLE_MASK;
 
 /// A receive policy's bits that `hal_mac_rx_set_policy` and
 /// `hal_mac_set_rxq_policy` change, and those of the BSSID's high word.
-const MANAGEMENT_UNCHECKED: u32 = 0x0000_0400;
-const PASS_BEACON: u32 = 0x0000_0010;
-const DUMP_MANAGEMENT_UNCHECKED: u32 = 0x0000_0040;
-const RECEIVE_UNICAST_CHECK: u32 = 0x0000_0100;
-const DUMP_UNICAST_CHECK: u32 = 0x0000_0002;
-const SOFT_AP: u32 = 0x4000_0000;
-const ADDRESS_CHECK: u32 = 0x8000_0000;
+const MANAGEMENT_UNCHECKED: u32 = policy::RECEIVE_MANAGEMENT_NOT_CHECK_BSSID_MASK;
+const PASS_BEACON: u32 = policy::PASS_BEACON_MASK;
+const DUMP_MANAGEMENT_UNCHECKED: u32 = policy::DUMP_MANAGEMENT_NOT_CHECK_BSSID_MASK;
+const RECEIVE_UNICAST_CHECK: u32 = policy::RECEIVE_UNICAST_CHECK_BSSID_MASK;
+const DUMP_UNICAST_CHECK: u32 = policy::DUMP_UNICAST_CHECK_BSSID_MASK;
+const SOFT_AP: u32 = bssid_high::INTERFACE_IS_SOFT_AP_MASK;
+const ADDRESS_CHECK: u32 = bssid_high::ADDRESS_CHECK_ENABLE_MASK;
 
 /// The vendor's steps that ours leaves out, in the vendor's order, by the numbers of [`expected`]'s items.
 pub(super) const GONE: [Gone; 36] = {
-    const fn at(offset: u32) -> Place {
-        (regions::wifi_mac::REGION, Offset::new(offset))
-    }
-    const fn change(offset: u32, clears: u32, sets: u32) -> Gone {
+    const fn change(offset: Offset, clears: u32, sets: u32) -> Gone {
         Gone::Change {
-            place: at(offset),
+            place: (MAC, offset),
             clears,
             sets,
         }
     }
     const MAC: Region = regions::wifi_mac::REGION;
     // The log's reads of what was just written (6).
-    const A: Gone = Gone::Read(at(0xc58));
-    const B: Gone = Gone::Read(at(0xc54));
-    const C: Gone = Gone::Read(at(0x44c));
-    const D: Gone = Gone::Read(at(0x458));
+    const A: Gone = Gone::Read((MAC, offset!(delay_primary::OFFSET)));
+    const B: Gone = Gone::Read((MAC, offset!(delay_secondary::OFFSET)));
+    const C: Gone = Gone::Read((MAC, offset!(ack_rate_table::OFFSET)));
+    const D: Gone = Gone::Read((MAC, offset!(cts_rate_table::OFFSET)));
     let [limit_high, limit_low, window, offset, base] = word::RECEIVE_BUFFERS;
     let [radio, phy] = word::SHARED;
     [
@@ -400,29 +420,41 @@ pub(super) const GONE: [Gone; 36] = {
         D,
         D,
         // The radio's shared word (5).
-        change(radio.get(), 0xfff, 0x0f0),
+        change(radio, radio_init_control::BITS_0_11_OPAQUE_MASK, 0x0f0),
         // `mac_rxbuf_init` (4): the limits, the window's high part, the buffer's offset, no base.
-        change(limit_high.get(), 0xf_ffff, 0x7_ffff),
-        change(limit_low.get(), 0xf_ffff, 0x4),
-        change(window.get(), 0xfff0_0000, 0x2f00_0000),
-        change(offset.get(), 0xff, 0),
+        change(limit_high, rx_descriptor_upper_limit::OFFSET_MASK, 0x7_ffff),
+        change(limit_low, rx_descriptor_lower_limit::OFFSET_MASK, 0x4),
+        change(
+            window,
+            rx_descriptor_high_window::ADDRESS_HIGH_MASK,
+            0x2f00_0000,
+        ),
+        change(offset, word_007c_opaque::RX_CONTROL_BUFFER_OFFSET_MASK, 0),
         Gone::Store {
             place: (MAC, base),
             value: 0,
         },
         // `hal_init_bf`'s (6).
-        Gone::Read((regions::wifi_bb::REGION, Offset::new(0x128))),
+        Gone::Read((
+            regions::wifi_bb::REGION,
+            offset!(agc_init_high_control::OFFSET),
+        )),
         // The second bank's one cause opened (3).
-        change(words::SECOND_INTERRUPT_ENABLE.get(), 0, COLOR_COLLISION),
+        change(words::SECOND_INTERRUPT_ENABLE, 0, COLOR_COLLISION),
         // The PHY's word (5).
-        change(phy.get(), 0x3f0, 0x350),
-        change(phy.get(), 0, 1 << 17),
+        change(
+            phy,
+            channel_tx_offset_control::MINIMUM_POWER_LOW_MASK
+                | channel_tx_offset_control::MINIMUM_POWER_HIGH_MASK,
+            0x350,
+        ),
+        change(phy, 0, channel_tx_offset_control::BIT_17_OPAQUE_MASK),
         // The last of the three reads of a word that ours reads twice, and the log's at the end (6).
         Gone::Stays((MAC, word::READ_TWICE)),
         Gone::Stays((MAC, word::READ_TWICE)),
         Gone::Read((MAC, word::READ_TWICE)),
-        Gone::Read(at(0xdd4)),
-        Gone::Read(at(0xdd8)),
+        Gone::Read((MAC, offset!(ofdma_tb_and_beamforming::OFFSET))),
+        Gone::Read((MAC, offset!(beamforming::OFFSET))),
     ]
 };
 
@@ -610,21 +642,25 @@ fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
 }
 
 /// The BSS color's collision, the second bank's one named cause.
-const COLOR_COLLISION: u32 = 1 << 12;
+pub(super) const COLOR_COLLISION: u32 = interrupt_1_enable::BSS_COLOR_COLLISION_ENABLE_MASK;
 
 /// The causes that the vendor opens at the end of his start.
 pub(super) const VENDORS_BANK: u32 = 0x19a8_49e0;
 
 /// The causes of the first bank that no handler of ours serves: bits 6, 11, 23, 27 and 28.
-const WITHOUT_A_HANDLER: u32 = 1 << 6 | 1 << 11 | 1 << 23 | 1 << 27 | 1 << 28;
+const WITHOUT_A_HANDLER: u32 = enable::BIT_6_OPAQUE_MASK
+    | enable::WATCHDOG_MASK
+    | enable::BIT_23_OPAQUE_MASK
+    | enable::WDEV_TIMER_0_MASK
+    | enable::WDEV_TIMER_1_MASK;
 
 /// A receive's success: bit 14.
-const RECEIVE_SUCCESS: u32 = 1 << 14;
+const RECEIVE_SUCCESS: u32 = enable::RX_SUCCESS_MASK;
 
 /// The units of one interrupt in the receive control, as the vendor stores them and as ours does.
-const UNITS: u32 = 0x0000_ff00;
-const VENDORS_UNITS: u32 = 0x0000_0100;
-const OUR_UNITS: u32 = 0x0000_0800;
+const UNITS: u32 = rx_csi_control::RX_UNITS_PER_INTERRUPT_MASK;
+const VENDORS_UNITS: u32 = 1 << rx_csi_control::RX_UNITS_PER_INTERRUPT_START;
+const OUR_UNITS: u32 = 8 << rx_csi_control::RX_UNITS_PER_INTERRUPT_START;
 
 /// Append the change of `bits` of the word at `offset` to `value`, over what the
 /// steps so far left in it.

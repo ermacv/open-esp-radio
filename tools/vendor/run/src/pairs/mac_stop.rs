@@ -185,7 +185,7 @@ fn access((offset, direction, value): (Offset, Direction, u32)) -> Step {
 }
 
 /// The BSS color's collision, the second bank's one named cause.
-const COLOR_COLLISION: u32 = 1 << 12;
+const COLOR_COLLISION: u32 = super::mac_start::COLOR_COLLISION;
 
 /// What ours does behind the first bank's mask, over words of `fill`.
 const fn closed_behind_the_mask(fill: u32) -> [(Offset, Direction, u32); 5] {

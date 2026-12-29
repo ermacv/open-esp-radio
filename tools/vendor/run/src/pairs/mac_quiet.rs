@@ -5,6 +5,7 @@
 //! exactly and has no pair.
 
 use core::cell::Cell;
+use oer_portable_machine_model::offset;
 use oer_soc_espressif_esp32s31_testing_radio::running;
 
 use oer_analysis_journal_run::planes::{Mark, Time};
@@ -161,7 +162,7 @@ fn run_ours<'c>(
 
 /// The word whose activity the vendor's stop asks: `CONTROL`.
 const CONTROL: oer_portable_values_address_space::Offset =
-    oer_portable_values_address_space::Offset::new(0xcac);
+    offset!(oer_ip_espressif_wifi_mac_block::registers::control::OFFSET);
 
 /// The vendor's two reads of the activity that ours leaves out.
 pub(super) const COUNTED: [Gone; 2] = [Gone::Read((regions::wifi_mac::REGION, CONTROL)); 2];

@@ -15,7 +15,7 @@ fn command(direction: ReadWrite, dac: u8) -> Step {
 fn master(value: u32) -> Step {
     Step::Access(RawAccess {
         region: regions::i2c_ana_mst::REGION,
-        offset: oer_portable_values_address_space::Offset::new(0x20),
+        offset: oer_soc_espressif_esp32s31_testing_models::words::ANALOG_SELECTION.offset,
         width: Width::Word,
         direction: Direction::Write,
         value,

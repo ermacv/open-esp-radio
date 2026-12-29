@@ -7,8 +7,10 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_journal_run::run::Answered;
 use oer_analysis_riscv_execute::Reg;
+use oer_ip_espressif_fe_block::registers::{power_detector_control, power_detector_table_1};
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
+use oer_portable_machine_model::offset;
 use oer_portable_machine_model::{Direction, JournalLog, RawAccess};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{TxDcPwdetFields, within};
@@ -128,13 +130,14 @@ fn of_fe(step: &Step, offset: Offset, direction: Direction) -> bool {
         if access.region == oer_soc_espressif_esp32s31_testing_models::regions::fe::REGION && access.offset == offset && access.direction == direction)
 }
 
+/// The words of the detector's table and of its control.
+const TABLE_WORD: Offset = offset!(power_detector_table_1::OFFSET);
+const CONTROL_WORD: Offset = offset!(power_detector_control::OFFSET);
+
 /// The vendor's two reads at the entry, which ours leaves out.
 pub(super) const KEPT: [Gone; 2] = {
     let fe = oer_soc_espressif_esp32s31_testing_models::regions::fe::REGION;
-    [
-        Gone::Read((fe, Offset::new(0x814))),
-        Gone::Read((fe, Offset::new(0x808))),
-    ]
+    [Gone::Read((fe, TABLE_WORD)), Gone::Read((fe, CONTROL_WORD))]
 };
 
 /// How ours differs from the vendor's `phy_txdc_cal_pwdet_init`, computed
@@ -168,17 +171,19 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
             .iter()
             .rposition(|step| of_fe(step, offset, Direction::Write))
     };
-    let (table_at, control_at) = (last(Offset::new(0x814)), last(Offset::new(0x808)));
+    let (table_at, control_at) = (last(TABLE_WORD), last(CONTROL_WORD));
     vendor
         .iter()
         .enumerate()
         .map(|(at, step)| match step {
             Step::Access(access) if Some(at) == table_at => Step::Access(RawAccess {
-                value: (access.value & !0xff) | u32::from(TABLE),
+                value: (access.value & !power_detector_table_1::BITS_0_7_OPAQUE_MASK)
+                    | u32::from(TABLE),
                 ..*access
             }),
             Step::Access(access) if Some(at) == control_at => Step::Access(RawAccess {
-                value: (access.value & !0xff0) | (u32::from(CALIBRATION) << 4),
+                value: (access.value & !power_detector_control::BITS_4_11_OPAQUE_MASK)
+                    | (u32::from(CALIBRATION) << power_detector_control::BITS_4_11_OPAQUE_START),
                 ..*access
             }),
             _ => *step,
