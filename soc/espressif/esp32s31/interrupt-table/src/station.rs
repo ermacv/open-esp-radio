@@ -87,7 +87,10 @@ pub struct Table;
 impl radio::Table for Table {
     type Notify = LevelNotify<Esp32s31, RadioTask, RadioAlarmToken, WakeToken, RadioLinePend>;
     type Line<'h> = Closed<'h, WifiToken, 0>;
+    #[cfg(not(feature = "network-on-hart-1"))]
     type Network = radio::BelowTheLevel;
+    #[cfg(feature = "network-on-hart-1")]
+    type Network = radio::OnItsOwnHart;
     type Copied = Away<'static, NetworkBrand, BLOCK>;
     type Heard = Heard;
 }
