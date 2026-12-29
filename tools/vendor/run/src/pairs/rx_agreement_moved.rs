@@ -112,9 +112,8 @@ const BITMAP_LOW: Offset = offset!(rx_block_ack_entry_bitmap_low_load::OFFSET + 
 const BITMAP_HIGH: Offset = offset!(rx_block_ack_entry_bitmap_high_load::OFFSET + TO_LAST);
 const UPDATE: Offset = offset!(rx_block_ack_agreement_update::OFFSET);
 
-/// The control word's bits 30 and 31.
-const VALID: u32 = 1 << 30;
-const WRITE: u32 = 1 << 31;
+/// The entry in force, in its control word.
+const VALID: u32 = rx_block_ack_entry_control::VALID_MASK;
 
 /// How ours differs from the vendor's `hal_agreement_clr_rx_ba`, computed from the vendor's
 /// steps: every word of the entry ends as the vendor's leaves it, and what lies between is ours.
@@ -150,7 +149,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
         (CONTROL, RUNNING & !VALID),
         (BITMAP_LOW, 0),
         (BITMAP_HIGH, 0),
-        (CONTROL, RUNNING & !VALID | WRITE),
+        (CONTROL, RUNNING | VALID),
         (CONTROL, 0),
     ];
     let addition = [

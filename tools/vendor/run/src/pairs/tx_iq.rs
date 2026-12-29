@@ -3,6 +3,8 @@
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
+use oer_ip_espressif_fe_block::registers::tone_path_0_control;
+use oer_portable_machine_model::offset;
 use oer_portable_machine_model::{Direction, JournalLog, RawAccess};
 use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
@@ -116,7 +118,7 @@ fn run_ours<'c>(
 }
 
 /// The control word of the first tone's path.
-const TONE: Offset = Offset::new(0x41c);
+const TONE: Offset = offset!(tone_path_0_control::OFFSET);
 /// The access `step` makes of the word at `offset`.
 fn of(step: &Step, offset: Offset) -> Option<RawAccess> {
     match step {

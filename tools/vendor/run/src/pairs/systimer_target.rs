@@ -7,8 +7,10 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
 use oer_ip_espressif_systimer_access_order::{AlarmTarget as _, Count};
+use oer_ip_espressif_systimer_block::registers::{conf, target_hi, target_lo};
 use oer_ip_espressif_systimer_block::{Target0, registers};
 use oer_portable_machine_mmio::Block;
+use oer_portable_machine_model::offset;
 use oer_portable_machine_model::{Direction, JournalLog, RawAccess};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_soc_espressif_esp32s31_testing_models::regions::systimer::REGION;
@@ -98,10 +100,10 @@ fn run_ours<'c>(
 /// one has a field of 20 bits.
 /// SOURCE: ESP-IDF 4d80c1b2 `systimer_reg.h`, `SYSTIMER_CONF_REG`, `SYSTIMER_TARGET0_HI_REG`,
 /// `SYSTIMER_TARGET0_LO_REG`.
-const CONF: Offset = Offset::new(0);
-const TARGET_HIGH: Offset = Offset::new(0x1c);
-const TARGET_LOW: Offset = Offset::new(0x20);
-const HIGH_BITS: u32 = 0x000f_ffff;
+const CONF: Offset = offset!(conf::OFFSET);
+const TARGET_HIGH: Offset = offset!(target_hi::OFFSET);
+const TARGET_LOW: Offset = offset!(target_lo::OFFSET);
+const HIGH_BITS: u32 = target_hi::HI_MASK;
 
 /// How ours differs from the vendor's `systimer_hal_set_alarm_target`, computed from the
 /// vendor's steps: the vendor's, but

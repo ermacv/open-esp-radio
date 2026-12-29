@@ -2,7 +2,9 @@
 //! the bounds of its twelve groups, against [`pbus_memory`].
 
 use oer_analysis_journal_run::planes::Mark;
+use oer_ip_espressif_fe_block::registers::group_boundary;
 use oer_portable_machine_model::JournalLog;
+use oer_portable_machine_model::offset;
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::pbus_memory;
 use oer_soc_espressif_esp32s31_testing_models::regions::fe;
@@ -47,14 +49,19 @@ fn run_ours<'c>(
 }
 
 /// The six words of the groups' bounds.
-pub(super) const BOUNDS: [Offset; 6] = [
-    Offset::new(0x854),
-    Offset::new(0x858),
-    Offset::new(0x85c),
-    Offset::new(0x860),
-    Offset::new(0x864),
-    Offset::new(0x868),
-];
+pub(super) const BOUNDS: [Offset; group_boundary::COUNT] = {
+    const fn bound(index: usize) -> usize {
+        group_boundary::OFFSET + index * group_boundary::STRIDE
+    }
+    [
+        offset!(bound(0)),
+        offset!(bound(1)),
+        offset!(bound(2)),
+        offset!(bound(3)),
+        offset!(bound(4)),
+        offset!(bound(5)),
+    ]
+};
 
 /// How ours differs from the vendor's `phy_set_pbus_mem`, computed from the vendor's steps: the
 /// vendor's, but

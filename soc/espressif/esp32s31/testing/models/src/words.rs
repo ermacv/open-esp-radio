@@ -23,6 +23,26 @@ pub const BB_I2C_TIE: Word = Word {
     offset: offset!(pac::pmu::imm_hp_ck_power_0::OFFSET),
 };
 
+/// The trigger that ties it.
+pub const BB_I2C_TIED: u32 = pac::pmu::imm_hp_ck_power_0::TIE_HIGH_XPD_BB_I2C_MASK;
+
+/// `I2C_ANA_MST.ANA_CONF2`: which host serves a block of the analog bus.
+pub const ANALOG_SELECTION: Word = Word {
+    region: regions::i2c_ana_mst::REGION,
+    offset: offset!(pac::i2c_ana_mst::ana_conf2::OFFSET),
+};
+/// `I2C_ANA_MST.ANA_CONF1`: a clear bit lets one slave of the analog bus answer.
+pub const ANALOG_SLAVES: Word = Word {
+    region: regions::i2c_ana_mst::REGION,
+    offset: offset!(pac::i2c_ana_mst::ana_conf1::OFFSET),
+};
+
+/// `EFUSE.RD_MAC_SYS0` and `RD_MAC_SYS1`: the station's address, burnt.
+pub const BURNT_ADDRESS: [Offset; 2] = [
+    offset!(pac::efuse::rd_mac_sys0::OFFSET),
+    offset!(pac::efuse::rd_mac_sys1::OFFSET),
+];
+
 /// `PMU.ANA_PERI_PWR_CTRL`: the SAR's analog I2C power and reset.
 pub const SAR_POWER_WORD: Word = Word {
     region: regions::pmu::REGION,

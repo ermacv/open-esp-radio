@@ -16,6 +16,7 @@ use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_journal_run::run::Answered;
 use oer_ip_espressif_modem_pwr_block::registers as power;
 use oer_ip_espressif_wifi_mac_block::events::MacInterruptSeenSet;
+use oer_ip_espressif_wifi_mac_block::registers::interrupt_1_status;
 use oer_ip_espressif_wifi_mac_block::registers::status;
 use oer_ip_espressif_wifi_mac_model::words;
 use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Width, offset};
@@ -165,7 +166,7 @@ fn raw(causes: u32) -> Step {
 }
 
 /// The status of the MAC's second bank.
-const SECOND_STATUS: Offset = Offset::new(0xc34);
+const SECOND_STATUS: Offset = offset!(interrupt_1_status::OFFSET);
 
 /// The power bank's status, its RAW word and the word that clears it.
 const POWER: [Offset; 3] = [
@@ -225,4 +226,4 @@ pub(super) fn gone(case: Causes) -> Vec<Gone> {
 }
 
 /// The BSS color's collision, the second bank's one named cause.
-const COLOR_COLLISION: u32 = 1 << 12;
+const COLOR_COLLISION: u32 = super::mac_start::COLOR_COLLISION;

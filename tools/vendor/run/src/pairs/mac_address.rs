@@ -43,7 +43,7 @@ pub const PAIR: Pair<Read> = Pair {
 };
 
 /// The two words of the address.
-const ADDRESS: [Offset; 2] = [Offset::new(0x50), Offset::new(0x54)];
+const ADDRESS: [Offset; 2] = oer_soc_espressif_esp32s31_testing_models::words::BURNT_ADDRESS;
 
 /// How ours differs from the vendor's `phy_get_mac_addr`, computed from the vendor's steps: the
 /// vendor's, but

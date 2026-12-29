@@ -3,10 +3,14 @@
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
+use oer_ip_espressif_fe_block::registers::{
+    control, estimator_config, pbus_command, word_0800_opaque,
+};
 use oer_ip_espressif_fe_model::estimator::{
     Accumulators, Activity, Estimator, EstimatorScript, Readiness, Signal,
 };
 use oer_ip_espressif_fe_model::frequency::{FrequencyReadiness, FrequencySynthesizer};
+use oer_portable_machine_model::offset;
 use oer_portable_machine_model::{Direction, JournalLog};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
@@ -101,10 +105,10 @@ fn run_ours<'c>(
 /// SOURCE: BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE: `CALIBRATION_CLOCK` is the first that each bank's set-up reads,
 /// `DC_CONTROL` the one that each search clears and leaves, `COMMAND` the PBUS's,
 /// `ESTIMATOR` the first that an estimate's enable reads.
-const CALIBRATION_CLOCK: Offset = Offset::new(0x800);
-const DC_CONTROL: Offset = Offset::new(0x434);
-const COMMAND: Offset = Offset::new(0x884);
-const ESTIMATOR: Offset = Offset::new(0x44c);
+const CALIBRATION_CLOCK: Offset = offset!(word_0800_opaque::OFFSET);
+const DC_CONTROL: Offset = offset!(control::OFFSET);
+const COMMAND: Offset = offset!(pbus_command::OFFSET);
+const ESTIMATOR: Offset = offset!(estimator_config::OFFSET);
 
 /// The shared bank's gains, a search each.
 const SHARED_GAINS: usize = 11;

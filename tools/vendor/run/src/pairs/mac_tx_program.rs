@@ -26,6 +26,10 @@
 //! Trigger, whose further entries of the table of lengths follow the first.
 
 use core::num::NonZeroU16;
+use oer_ip_espressif_wifi_mac_block::registers::{
+    he_buffer_status_control, he_mpdu_length_tail, he_scratch, multi_bssid_control, protection,
+    queue_control, software_bsr, timer,
+};
 use oer_ip_espressif_wifi_mac_block::with_open;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
@@ -115,7 +119,8 @@ pub(super) const CASES: [Case; 11] = [
 
 /// What each word reads first: ones, but the BSS color, which is
 /// [`COLOR`] where the vendor reads it back.
-pub(super) const FILL: u32 = !(0x3f << 21) | COLOR.get() << 21;
+pub(super) const FILL: u32 =
+    !multi_bssid_control::BSS_COLOR_MASK | COLOR.get() << multi_bssid_control::BSS_COLOR_START;
 const COLOR: U32<6> = U32::constant::<0x15>();
 
 /// The PHY's powers, two octets a rate, in the vendor's table: at 54 Mb/s, at
@@ -219,15 +224,46 @@ const HEAD: u32 = 0x2f01_2344;
 /// installation leaves at zero.
 const CONFIGURATION: Address<Space> = Address::new(0);
 
+/// The bits of the vendor's own structures, which are no register's.
+mod flag {
+    // The flags' first word.
+    /// An HE frame.
+    pub const HE: u32 = 1 << 31;
+    /// An HE frame is answered by an ACK or, an aggregate, by a BlockAck.
+    pub const HE_ANSWERED: u32 = 1 << 30;
+    /// A TXOP is held.
+    pub const TXOP: u32 = 1 << 29;
+    /// An aggregate.
+    pub const AGGREGATE: u32 = 1 << 22;
+    /// A BlockAck answers a frame without HE.
+    pub const BLOCK_ACK: u32 = 1 << 19;
+    /// A QoS frame.
+    pub const QOS: u32 = 1 << 14;
+    /// An RTS goes first.
+    pub const RTS: u32 = 1 << 8;
+    /// The frame is a group's.
+    pub const GROUP: u32 = 1 << 1;
+
+    /// The frame's marks: an A-MPDU.
+    pub const A_MPDU: u16 = 1 << 12;
+    /// The flags' word at +8: 40 MHz.
+    pub const MHZ_40: u32 = 1 << 15;
+
+    // The flags' word at +48.
+    /// The BSS has a color.
+    pub const COLOR: u32 = 1 << 19;
+    /// Software's HE Control.
+    pub const SOFTWARE_HE_CONTROL: u32 = 1 << 16;
+    /// DCM.
+    pub const DCM: u32 = 1 << 15;
+}
+
 /// What a case puts into the vendor's structures.
 pub(super) struct Frame {
-    /// The flags' first word: bit 31, HE; 30, an HE frame is answered by an ACK or,
-    /// an aggregate, by a BlockAck; 29, a TXOP is held; 22, an aggregate; 19, a
-    /// BlockAck answers a frame without HE; 14, a QoS frame; 8, an RTS goes first;
-    /// 1, the frame is a group's. A frame without HE awaits an ACK with 30, 19 and
-    /// 1 clear.
+    /// The flags' first word, of [`flag`]. A frame without HE awaits an ACK with
+    /// [`flag::HE_ANSWERED`], [`flag::BLOCK_ACK`] and [`flag::GROUP`] clear.
     flags: u32,
-    /// The frame's marks: bit 12, an A-MPDU.
+    /// The frame's marks: [`flag::A_MPDU`].
     marks: u16,
     /// The PPDU's MPDUs.
     count: u8,
@@ -238,7 +274,7 @@ pub(super) struct Frame {
     /// `HIL_VENDOR_HT20_MCS0_SINGLE_PPDU_2026_07_29`, `HIL_VENDOR_HT_AMPDU_PPDU` and
     /// `HIL_VENDOR_HE20_MCS0_DCM_RAW_2026_07_29`. A frame without HT has no use of it.
     pub(super) ends: u8,
-    /// The flags' word at +8: bit 15, 40 MHz.
+    /// The flags' word at +8: [`flag::MHZ_40`].
     width: u32,
     /// The rate by the library's number.
     rate: u8,
@@ -246,8 +282,7 @@ pub(super) struct Frame {
     key: u8,
     /// The GI and the HE-LTF.
     gi: u8,
-    /// The flags' word at +48: bit 19, the BSS has a color; 16, software's HE
-    /// Control; 15, DCM.
+    /// The flags' word at +48: [`flag::COLOR`], [`flag::SOFTWARE_HE_CONTROL`], [`flag::DCM`].
     he: u32,
     /// Software's HE Control.
     he_control: u32,
@@ -276,8 +311,8 @@ impl Case {
     }
 
     pub(super) const fn frame(self) -> Frame {
-        const AGGREGATE: u32 = 1 << 22 | 1 << 14;
-        const ANSWERED_HE: u32 = 1 << 31 | 1 << 30;
+        const AGGREGATE: u32 = flag::AGGREGATE | flag::QOS;
+        const ANSWERED_HE: u32 = flag::HE | flag::HE_ANSWERED;
         /// A station's MPDU alone, at 54 Mb/s.
         const ALONE: Frame = Frame {
             flags: 0,
@@ -295,11 +330,11 @@ impl Case {
         };
         /// An HE one under software's HE Control.
         const HE_ALONE: Frame = Frame {
-            flags: ANSWERED_HE | 1 << 14,
+            flags: ANSWERED_HE | flag::QOS,
             ends: 1,
             rate: 33,
             gi: 3,
-            he: 1 << 19 | 1 << 16 | 1 << 15,
+            he: flag::COLOR | flag::SOFTWARE_HE_CONTROL | flag::DCM,
             he_control: HE_CONTROL,
             ..ALONE
         };
@@ -307,40 +342,40 @@ impl Case {
             Self::NonHt(answer) => Frame {
                 flags: match answer {
                     Answer::Ack => 0,
-                    Answer::None => 1 << 1,
-                    Answer::BlockAck => 1 << 19,
+                    Answer::None => flag::GROUP,
+                    Answer::BlockAck => flag::BLOCK_ACK,
                 },
                 ..ALONE
             },
             Self::Beacon => Frame {
-                flags: 1 << 1,
+                flags: flag::GROUP,
                 key: 0x51,
                 ..ALONE
             },
             Self::Ht => Frame {
-                flags: 1 << 29 | 1 << 19 | AGGREGATE,
-                marks: 1 << 12,
+                flags: flag::TXOP | flag::BLOCK_ACK | AGGREGATE,
+                marks: flag::A_MPDU,
                 count: 4,
                 ends: 1,
-                width: 1 << 15,
+                width: flag::MHZ_40,
                 rate: 31,
                 key: 0x51,
                 octets: 0,
                 ..ALONE
             },
             Self::HtAlone => Frame {
-                flags: 1 << 14,
+                flags: flag::QOS,
                 rate: 31,
                 ..ALONE
             },
             Self::HtUnderRts => Frame {
-                flags: 1 << 14 | 1 << 8,
+                flags: flag::QOS | flag::RTS,
                 rate: 31,
                 ..ALONE
             },
             Self::He { .. } => Frame {
                 flags: ANSWERED_HE | AGGREGATE,
-                marks: 1 << 12,
+                marks: flag::A_MPDU,
                 count: 4,
                 octets: 0,
                 ..HE_ALONE
@@ -348,7 +383,7 @@ impl Case {
             Self::HeAlone => HE_ALONE,
             Self::HeWithoutControl { tid } => Frame {
                 tid,
-                he: 1 << 19 | 1 << 15,
+                he: flag::COLOR | flag::DCM,
                 he_control: 0,
                 ..HE_ALONE
             },
@@ -615,10 +650,10 @@ fn run_ours<'c>(
 }
 
 /// `MULTI_BSSID_CONTROL`, which holds the BSS color.
-const BSS_COLOR_WORD: Offset = Offset::new(0x020);
+const BSS_COLOR_WORD: Offset = offset!(multi_bssid_control::OFFSET);
 /// Queue one's `PROTECTION`, and in it the RTS that software asks for.
-pub(super) const PROTECTION: Offset = Offset::new(0xd54);
-pub(super) const SOFTWARE_RTS: u32 = 1 << 31;
+pub(super) const PROTECTION: Offset = offset!(protection::OFFSET + 6 * protection::STRIDE);
+pub(super) const SOFTWARE_RTS: u32 = protection::SOFTWARE_RTS_MASK;
 
 /// The vendor's steps that ours leaves out for `case`, by the items of [`expected`]: an HE PPDU has the color's two
 /// reads, and one of a traffic identifier of the vendor's limit is armed for a Trigger.
@@ -646,39 +681,43 @@ const LIMIT: [u8; 3] = [0, 5, 7];
 /// table of lengths, `QUEUE_CONTROL` stored, the software's BSR, its validity.
 /// SOURCE: `BLOB_LIBPP_MAC_TX_SET_TB`.
 const ARMED: [Gone; 7] = {
-    const fn at(offset: u32) -> super::left_out::Place {
-        (regions::wifi_mac::REGION, Offset::new(offset))
+    const fn at(offset: Offset) -> super::left_out::Place {
+        (regions::wifi_mac::REGION, offset)
     }
+    // The words of the queues go down from queue seven's, so queue one's is the last but one.
+    const CONTROL: Offset = offset!(queue_control::OFFSET + 6 * queue_control::STRIDE);
     [
-        Gone::Read(at(0xd58)),
+        Gone::Read(at(CONTROL)),
         Gone::Change {
-            place: at(0xdc0),
+            place: at(offset!(timer::OFFSET + timer::STRIDE)),
             clears: 0,
             sets: TIMER_ENABLE,
         },
         // The list's end is its first entry.
         Gone::Change {
-            place: at(0x1480),
+            place: at(offset!(
+                he_mpdu_length_tail::OFFSET + 6 * he_mpdu_length_tail::STRIDE
+            )),
             clears: 0x3f,
             sets: 0,
         },
         // The first entry of queue one's part, and the queue's configuration, as the vendor builds them for this frame.
         Gone::Store {
-            place: at(0x16f0),
-            value: 0x001f_c000 | ONE_OCTETS,
+            place: at(offset!(he_scratch::OFFSET + 64 * he_scratch::STRIDE)),
+            value: he_scratch::NEXT_LINK_MASK | ONE_OCTETS,
         },
         Gone::Store {
-            place: at(0xd58),
+            place: at(CONTROL),
             value: 0x101c,
         },
         // The octets that wait, twenty bits: the frame's own.
         Gone::Change {
-            place: at(0xd80),
-            clears: 0x000f_ffff,
+            place: at(offset!(software_bsr::OFFSET + software_bsr::STRIDE)),
+            clears: software_bsr::VALUE_MASK,
             sets: MSDU_OCTETS as u32,
         },
         Gone::Change {
-            place: at(0xdb8),
+            place: at(offset!(he_buffer_status_control::OFFSET)),
             clears: 0,
             sets: QUEUE_ONE,
         },
@@ -686,8 +725,8 @@ const ARMED: [Gone; 7] = {
 };
 
 /// The enable of a queue's MU EDCA timer, and queue one's bit of the software's BSRs that are valid.
-const TIMER_ENABLE: u32 = 1 << 8;
-const QUEUE_ONE: u32 = 1 << 1;
+const TIMER_ENABLE: u32 = timer::ENABLE_MASK;
+const QUEUE_ONE: u32 = he_buffer_status_control::VALID_1_MASK;
 
 /// The PPDU that is armed for a Trigger, from words in which neither [`TIMER_ENABLE`] nor [`QUEUE_ONE`] stands: from
 /// [`FILL`] both do, and that the vendor sets them would not show.

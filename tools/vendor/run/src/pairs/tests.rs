@@ -23,11 +23,12 @@ fn access(
 #[test]
 fn a_side_s_steps_are_its_commands_its_other_accesses_and_its_time() {
     let bus = regions::i2c_ana_mst::REGION;
+    let selection = oer_soc_espressif_esp32s31_testing_models::words::ANALOG_SELECTION.offset;
     let sensor = regions::lp_tsens::REGION;
     // A write command of register 0x69/6, byte 0x05: as the master's model
     // reads the word (the trial's recorded value).
     let entries = [
-        Entry::Access(access(bus, 0x20, Direction::Read, 0).recorded()),
+        Entry::Access(access(bus, selection.get(), Direction::Read, 0).recorded()),
         Entry::Access(access(bus, 0, Direction::Write, 0x0505_0669).recorded()),
         Entry::Access(access(bus, 0, Direction::Read, 0x0100_0669).recorded()),
         Entry::Asked(Asked::Hold(RunDuration::from_micros(2))),
@@ -35,9 +36,7 @@ fn a_side_s_steps_are_its_commands_its_other_accesses_and_its_time() {
     ];
     let steps = steps(&entries);
     assert_eq!(steps.len(), 4, "{steps:?}");
-    assert!(
-        matches!(steps.first(), Some(Step::Access(first)) if first.offset == oer_portable_values_address_space::Offset::new(0x20))
-    );
+    assert!(matches!(steps.first(), Some(Step::Access(first)) if first.offset == selection));
     assert!(matches!(steps.get(1), Some(Step::Command(command)) if command.byte == 0x05));
     assert_eq!(
         steps.get(2),

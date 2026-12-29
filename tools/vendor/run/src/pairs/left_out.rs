@@ -103,19 +103,20 @@ impl Gone {
 ///
 /// SOURCE: ROM_REV0_PHY_I2C.
 pub(super) const fn read_of(address: Address, slave: u32) -> [Gone; 4] {
-    use oer_soc_espressif_esp32s31_testing_models::regions::i2c_ana_mst::REGION;
-    /// The word that says which host serves a block, and what the ROM writes there.
-    const SELECTION: (Place, u32) = ((REGION, Offset::new(0x20)), 0x0003_fa00);
-    /// The word whose clear bit lets one slave answer.
-    const SLAVES: Place = (REGION, Offset::new(0x1c));
-    let (selection, hosts) = SELECTION;
+    use oer_soc_espressif_esp32s31_testing_models::words::{ANALOG_SELECTION, ANALOG_SLAVES, Word};
+    const fn place(word: Word) -> Place {
+        (word.region, word.offset)
+    }
+    /// The hosts that serve each block, as the ROM writes them.
+    const HOSTS: u32 = 0x0003_fa00;
+    let selection = place(ANALOG_SELECTION);
     [
         Gone::Store {
             place: selection,
-            value: hosts,
+            value: HOSTS,
         },
         Gone::Store {
-            place: SLAVES,
+            place: place(ANALOG_SLAVES),
             value: !slave,
         },
         Gone::Analog(address),

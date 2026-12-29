@@ -7,6 +7,9 @@
 
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
+use oer_ip_espressif_wifi_bb_block::registers::agc_init_high_control;
+use oer_ip_espressif_wifi_mac_block::registers::{channel_tx_offset_control, radio_init_control};
+use oer_portable_machine_model::offset;
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_portable_machine_model::{Direction, Entry, JournalLog, RawAccess, Region};
@@ -19,16 +22,19 @@ use super::mac_start::{OPERATING_SYSTEM, operating_system};
 use super::{Devices, Made, Pair, Start, Step, Structures};
 
 /// `CHANNEL_TX_OFFSET_CONTROL`: the channel's nibble, the least power of a transmission and bit 17.
-const CHANNEL: Offset = Offset::new(0x400);
+const CHANNEL: Offset = offset!(channel_tx_offset_control::OFFSET);
 /// `RADIO_INIT_CONTROL`.
-const INIT: Offset = Offset::new(0xc24);
+const INIT: Offset = offset!(radio_init_control::OFFSET);
 const WORDS: [(Region, Offset); 3] = [
     (regions::wifi_mac::REGION, CHANNEL),
     (regions::wifi_mac::REGION, INIT),
-    (regions::wifi_bb::REGION, Offset::new(0x128)),
+    (
+        regions::wifi_bb::REGION,
+        offset!(agc_init_high_control::OFFSET),
+    ),
 ];
 /// The channel's nibble.
-const NIBBLE: u32 = 0xf;
+const NIBBLE: u32 = channel_tx_offset_control::PRIMARY_20_CHANNEL_OFFSET_MASK;
 
 /// The pair, a case a width of the tuned channel.
 pub const PAIR: Pair<PhyChannelWidth> = Pair {

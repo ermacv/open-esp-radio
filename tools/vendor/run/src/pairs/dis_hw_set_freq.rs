@@ -7,6 +7,7 @@ use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::JournalLog;
 use oer_portable_machine_model::host_idle::HostIdle;
+use oer_portable_machine_model::offset;
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::disable_hardware_frequency;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
@@ -69,7 +70,8 @@ fn run_ours<'c>(
 
 /// The MAC's local-time counter in its block (`modem_pwr`).
 /// SOURCE: BLOB_LIBPP_MAC_LOCAL_TIME.
-pub(super) const MAC_LOCAL_TIME: Offset = Offset::new(0x800);
+pub(super) const MAC_LOCAL_TIME: Offset =
+    offset!(oer_ip_espressif_modem_pwr_block::registers::counter::OFFSET);
 
 /// How ours differs from the vendor's `phy_dis_hw_set_freq_new`, computed from the
 /// vendor's steps: the vendor's, but

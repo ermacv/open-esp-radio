@@ -7,6 +7,9 @@
 //! table of the MAC's functions is filled first ([`super::MAC_INSTALLER`]).
 
 use oer_analysis_journal_run::planes::Mark;
+use oer_ip_espressif_modem_pwr_block::registers::regdma_control;
+use oer_ip_espressif_wifi_mac_block::registers::control;
+use oer_portable_machine_model::offset;
 use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Region, Width};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_testing_models::regions;
@@ -83,11 +86,11 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
 const MODEM_PWR: Region = oer_soc_espressif_esp32s31_testing_models::regions::modem_pwr::REGION;
 /// The MAC's control word and its stop request; the REGDMA's control word, the link that it goes by
 /// and that of a MAC which saves no power.
-const CONTROL: Offset = Offset::new(0xcac);
-const STOP_REQUEST: u32 = 0x00ff_1000;
-const REGDMA_CONTROL: Offset = Offset::new(0x83c);
-const LINK: u32 = 0xf << 17;
-const WITHOUT_POWER_SAVE: u32 = 4 << 17;
+const CONTROL: Offset = offset!(control::OFFSET);
+const STOP_REQUEST: u32 = super::mac_start::STOP_REQUEST;
+const REGDMA_CONTROL: Offset = offset!(regdma_control::OFFSET);
+const LINK: u32 = regdma_control::ACTIVE_LINK_MASK;
+const WITHOUT_POWER_SAVE: u32 = 4 << regdma_control::ACTIVE_LINK_START;
 
 /// The change of the word at `offset`, every bit of it set, to `written`.
 fn changed(region: Region, offset: Offset, written: u32) -> [Step; 2] {

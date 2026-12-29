@@ -3,7 +3,9 @@
 //! of 85 records and the commands of the analog bus behind it, against [`channel_frequency_init`].
 
 use oer_analysis_riscv_execute::Reg;
+use oer_ip_espressif_fe_block::registers::{frequency_parameter_1_status, word_0024_opaque};
 use oer_portable_machine_model::JournalLog;
+use oer_portable_machine_model::offset;
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     PhyChannelFrequencyInitRequest, PhyConfig, PhyState, REGISTRATION_CHANNEL,
@@ -76,8 +78,8 @@ fn run_ours<'c>(
 
 /// The two words that hold the parameters of the frequency's memory: the base of kind 0, and the stride with
 /// the base of the table's records.
-const KIND_0: Offset = Offset::new(0x24);
-const RECORDS: Offset = Offset::new(0x28);
+const KIND_0: Offset = offset!(word_0024_opaque::OFFSET);
+const RECORDS: Offset = offset!(frequency_parameter_1_status::OFFSET);
 
 /// How many reads of [`RECORDS`] the vendor makes ahead of a write of the memory: 85 records and ten commands.
 const READ_BACK: usize = 95;

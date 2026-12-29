@@ -7,7 +7,7 @@ use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_fe_model::power_detector::Sar;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Direction, JournalLog, offset};
-use oer_portable_values_address_space::{Address, Image, Offset};
+use oer_portable_values_address_space::{Address, Image};
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     PhyTxDcPwdetSearchRequest, TransmitDcPoints, Unwatched,
@@ -114,7 +114,7 @@ fn run_ours<'c>(
 fn samples(step: &Step) -> bool {
     matches!(step, Step::Access(access)
         if access.region == oer_soc_espressif_esp32s31_testing_models::regions::fe::REGION
-            && access.offset == Offset::new(0x81c)
+            && access.offset == offset!(oer_ip_espressif_fe_block::registers::power_detector_sar_result::OFFSET)
             && access.direction == Direction::Read)
 }
 
