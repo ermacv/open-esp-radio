@@ -352,6 +352,16 @@ pub mod passes {
         (at as u8, row.each_ref().map(|count| count.load(Relaxed)))
     }
 
+    #[expect(unsafe_code, reason = "a measure")]
+    #[unsafe(link_section = ".critical.data.passes")]
+    static GAVE: AtomicU32 = AtomicU32::new(0);
+
+    /// The network was given a received frame: 28 lent, 29 copied.
+    pub fn gives(copied: bool) {
+        GAVE.fetch_add(1, Relaxed);
+        add(3, 28 + usize::from(copied), 1);
+    }
+
     /// The engine took an answer.
     pub fn takes() {
         NOW[1].store(NOW[1].load(Relaxed).wrapping_add(1), Relaxed);
@@ -369,7 +379,14 @@ pub mod passes {
         let cause = (NOW[0].load(Relaxed) | port) & 31;
         let took = (crate::cycle64().count() as u32).wrapping_sub(NOW[2].load(Relaxed));
         add(0, cause as usize, 1);
+        // The passes and their time by the frames that they gave the network.
+        let gave = GAVE.swap(0, Relaxed).min(31) as usize;
+        add(1, gave, took / 16);
+        add(2, gave, 1);
+        let _ = cause;
+        #[cfg(any())]
         add(1, cause as usize, took / 16);
+        #[cfg(any())]
         if cause & 12 != 0 {
             add(2, NOW[1].load(Relaxed).min(31) as usize, 1);
         }
