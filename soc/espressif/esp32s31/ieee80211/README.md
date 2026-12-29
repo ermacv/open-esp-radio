@@ -40,20 +40,37 @@ constants. There is no other value for an image that names none: it does not bui
 
 | Number | What follows |
 | --- | --- |
-| `receive-window` | a staging place for each frame of it, for each of the four units that the network holds, and one; at 1 the station has no receive agreement |
+| `receive-window` | a staging place for each frame of it, for each unit that the network and the controller hold, and one; at 1 the station has no receive agreement |
 | `longest-chain` | the transmit side's buffers: a chain on the air, and one frame each of the engine and of the station; what the network fills at once, a chain and four; at 1 it sends no aggregate |
 | `gathers` | `beside-the-air`, the buffers of a second chain, gathered while the first is on the air; `behind-the-air`, none |
 | `ring` | the descriptors, each with its buffer, and with the window how many units come for one interrupt |
 
-The receive side has three spares beside the ring's buffers and the staging places. A set that cannot work does
-not compile, with a text that says what is short. With 16, 32, `beside-the-air` and 32 there are 56 buffers to
-receive and 66 to send. The two
-sizes that hang on the image's table, the engine's and the port's, are constants of its own
+The network holds as many units as come for one interrupt, four at the least, and the controller four. The
+receive side has three spares beside the ring's buffers and the staging places. A set that cannot work does
+not compile, with a text that says what is short.
+
+**Sets that ran**, each `beside-the-air`. Another one builds as well, and nothing is known of it until it has run.
+
+| Window, chain, ring | Buffers to receive, to send | Their SRAM | Harts | HT20: sent, received | HT40: sent, received |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 32, 32, 32 | 80, 66 | 243 KB | 2 | 63, 58 | 117 to 123, 119 |
+| | | | 1 | 64, 59 | 75, 75 |
+| 16, 16, 16 | 44, 34 | 130 KB | 2 | 61, 58 | 108, 110 |
+| | | | 1 | 62, 58 | 58, 59 |
+| 4, 4, 8 | 24, 10 | 57 KB | 1 | 34, 47 | 34, 73 |
+
+Megabits of UDP's text a second, datagrams of 1 472 octets for ten seconds, the network behind the station the HIL
+image's: channel 13, busy by 1 to 6 % before each, the router heard at -30 to -34 dBm, WPA3
+(`HW_S31_STATION_BY_ITS_MEMORY_20261230`). At 10 Mbit/s offered, and with that while the device sent as fast as it
+could, no set refused a frame that it had acknowledged. **One hart is slower than the air at HT40** and then refuses what it has no place for,
+whatever the set.
+
+The two sizes that hang on the image's table, the engine's and the port's, are constants of its own
 (`engine_octets`, `parts_octets`).
 
 ## What it does not do
 
 - HE: the port's set is HT at 20 and 40 MHz (`Caps`).
 - A frame that cannot be lent to the network is copied on the radio's level into one of four places of the
-  network's: a joined A-MSDU, an MSDU of fragments, and any frame while the network holds four units. An
+  network's: a joined A-MSDU, an MSDU of fragments, and any frame while the network holds as many units as it is lent. An
   A-MSDU is copied whole or not at all, so one of more MSDUs than there are places is lost.

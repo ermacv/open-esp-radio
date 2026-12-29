@@ -1,10 +1,16 @@
 #![cfg_attr(target_arch = "riscv32", no_std)]
 #![forbid(unsafe_code)]
 
-//! What the HIL image of a Wi-Fi station is made of. Its start alone names the chip; the rest is here.
+//! What the HIL images of a Wi-Fi station are made of. A start alone names the chip: that of one hart is here, for
+//! the images on one.
 
 pub mod commands;
 pub mod echo;
+#[cfg(all(target_arch = "riscv32", feature = "one-hart"))]
+pub mod one_hart {
+    //! What the images on one hart begin with.
+    pub mod start;
+}
 pub mod place;
 pub mod services;
 pub mod settings;

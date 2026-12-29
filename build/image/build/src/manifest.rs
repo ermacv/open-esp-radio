@@ -322,19 +322,39 @@ fn package_features(metadata: &Value, package: &str) -> Result<std::collections:
     Ok(feature_table(metadata, package)?.keys().cloned().collect())
 }
 
-/// Whether `package` names `dependency` among its own, for whatever target.
+/// Whether `package` takes `dependency`, itself or through another package of
+/// the workspace, for whatever target.
 ///
 /// # Errors
 ///
 /// The workspace has no such package.
 pub(crate) fn depends_on(metadata: &Value, package: &str, dependency: &str) -> Result<bool> {
-    Ok(entry(metadata, package)?
+    let mut seen = std::collections::BTreeSet::new();
+    let mut pending = names(entry(metadata, package)?);
+    while let Some(name) = pending.pop() {
+        if name == dependency {
+            return Ok(true);
+        }
+        // One of outside the workspace has no entry here, and takes nothing of it.
+        if seen.insert(name)
+            && let Ok(entry) = entry(metadata, name)
+        {
+            pending.extend(names(entry));
+        }
+    }
+    Ok(false)
+}
+
+/// The normal dependencies of `entry`, by name.
+fn names(entry: &Value) -> Vec<&str> {
+    entry
         .get("dependencies")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter(|named| named.get("kind").is_none_or(Value::is_null))
-        .any(|named| named.get("name").and_then(Value::as_str) == Some(dependency)))
+        .filter_map(|named| named.get("name").and_then(Value::as_str))
+        .collect()
 }
 
 /// `package`'s entry in `metadata`.
