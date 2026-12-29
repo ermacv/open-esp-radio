@@ -16,7 +16,7 @@ use oer_hil_services_radio_pair::{
 use crate::first_frame::{fresh_sender, target};
 use crate::ring_full::{burst_bound, went_on};
 use crate::take_down::{fresh_receiver, traffic};
-use crate::{RECEIVER, SENDER, STEP, keep, within};
+use crate::{RECEIVER, STEP, keep, within};
 
 /// Each window, and the sender's frames meanwhile, back to back.
 const WINDOW_MS: u32 = 2_000;
@@ -176,13 +176,10 @@ pub(crate) fn tracked(cx: &mut Cx<'_>) -> Result<(), Failure> {
         };
         cx.device(RECEIVER)?.call(drain, within(DRAIN_MS))?;
         set(cx, kind.passes())?;
-        // The window first: nobody gives buffers back before it, and a burst
-        // ahead of it by thirty frames finds none left.
-        let opened = cx.device(RECEIVER)?.post(Window {
-            millis: WINDOW_MS,
-            record: Record::Counts,
-        })?;
-        let sent: Bursted = cx.device(SENDER)?.call(
+        // The window first: nobody gives buffers back before it.
+        let (sent, windowed) = crate::under_a_window(
+            cx,
+            WINDOW_MS,
             Burst {
                 to: To::Receiver { length: LENGTH },
                 frames: kind.frames(),
@@ -191,7 +188,6 @@ pub(crate) fn tracked(cx: &mut Cx<'_>) -> Result<(), Failure> {
             },
             burst_bound(kind.frames()),
         )?;
-        let windowed: Windowed = cx.device(RECEIVER)?.wait(opened, within(WINDOW_MS))?;
         let tally = set(cx, Passes::Vendor)?;
         // Its temperature and what each child of it did.
         let last = cx.device(RECEIVER)?.call(LastPass, STEP)?;

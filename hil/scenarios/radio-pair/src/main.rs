@@ -22,7 +22,7 @@ use oer_hil_services_radio_pair::{
     SenderRequest, Sent, SnapshotCold, SnapshotPage, SnapshotUp, Stall, Stood, Stop, Stopped,
     Target, Targeted, Turn, TurnKind, Turned, TurnedRf, Window, Windowed,
 };
-use oer_protocols_host_link_wire::Service as _;
+use oer_protocols_host_link_wire::{Service as _, Whole};
 
 const RECEIVER: &str = "receiver";
 const SENDER: &str = "sender";
@@ -659,6 +659,32 @@ fn hand_over(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// How long a step of `millis` may take to answer.
 pub(crate) fn within(millis: u32) -> Duration {
     Duration::from_millis(u64::from(millis)).saturating_add(STEP)
+}
+
+/// How long the receiver's window is open before the sender is asked for its frames. Two boards take two
+/// requests in no order of their own, and a window that opens behind the first thirty frames or so finds no
+/// buffer left for the next, which go unanswered.
+///
+/// MEASURED: without a lead the window opened behind the burst's first frames in 6 of 82 windows of `tracked`,
+/// once by 9.5 ms or more (runs of 25 to 29 December 2026); on 22 December a request came up to some 50 ms late.
+const LEAD: Duration = Duration::from_millis(200);
+
+/// `request` made of the sender under the receiver's window of `millis`, open since [`LEAD`]: the sender's answer,
+/// which comes within `bound`, and the window's.
+pub(crate) fn under_a_window<E: Whole>(
+    cx: &mut Cx<'_>,
+    millis: u32,
+    request: E,
+    bound: Duration,
+) -> Result<(E::Response<'static>, Windowed), Failure> {
+    let window = cx.device(RECEIVER)?.post(Window {
+        millis,
+        record: Record::Counts,
+    })?;
+    std::thread::sleep(LEAD);
+    let sent = cx.device(SENDER)?.call(request, bound)?;
+    let windowed = cx.device(RECEIVER)?.wait(window, within(millis))?;
+    Ok((sent, windowed))
 }
 
 /// Whether the receive keeper the stop ended saw no anomaly.
