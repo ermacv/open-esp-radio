@@ -6,6 +6,8 @@
 //! byte that holds the range lies on the chip's analog bus.
 //!
 //! - [`registers`] is rendered from the unit's facts (`../facts/`).
+//! - [`ShutSensor`] is the sensor's words behind its clock's gate: a store there is lost while the
+//!   gate is shut, so the proof of the clock alone opens them.
 //! - [`Sensor`] has the atoms. Their order is the owner's of the device that a chip makes of
 //!   it, with the clock, the reset and the analog side.
 //! - [`Range`] is the vendor's table: each range's number, its offset and its ends.
@@ -19,11 +21,11 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_machine_mmio::Placement;
+use oer_portable_machine_mmio::{On, Placement, Shut, StandsOn};
 use oer_portable_time_values::Duration;
 
-use registers::Control;
 pub use registers::ctrl::PowerUp;
+use registers::{Control, clocks};
 
 /// The registers and the division, rendered from the unit's facts.
 #[expect(
@@ -46,7 +48,10 @@ pub const BEHIND_POWER_ON: Duration = Duration::from_micros(200);
 /// SOURCE: ESP_IDF_B30AD8BA_TSENS_WAITS.
 pub const BEHIND_A_RANGE: Duration = Duration::from_micros(300);
 
-/// The sensor's words.
+/// The sensor's words, as the chip's root gives them out: without the proof of its clock they are none.
+pub type ShutSensor<P> = Shut<Control<P>, clocks::Peripheral>;
+
+/// The sensor's words, its clock on.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct Sensor<P: Placement> {
     words: Control<P>,
@@ -103,21 +108,37 @@ impl<P: Placement> Sensor<P> {
 /// another block, and so do the power and the reset of the analog side that holds its range.
 pub trait Supply {
     /// Where the instance lies.
-    type Place: Placement;
+    type Place: Placement + StandsOn<clocks::Peripheral, Self::Clocked>;
+    /// What shows that its clock is open. The guard alone lends it.
+    type Clocked;
+    /// The instance with its clock open. The guard's end closes the clock, then switches the analog
+    /// side's power off and holds its reset, which its power-on begins from.
+    type On<'s>: Supplied<Supply = Self, Clocked = Self::Clocked>
+    where
+        Self: 's;
+
+    /// Its clock open, nothing else written.
+    fn with_clock(&mut self) -> Self::On<'_>;
 
     /// The analog side on: its reset held, `settle`, its power, its reset released. The range is
-    /// [`Range::BEHIND_POWER_ON`] from then on. The length of `settle` is the chip's to say.
-    fn power_side_on(&mut self, settle: impl FnOnce());
+    /// [`Range::BEHIND_POWER_ON`] from then on. The length of `settle` is the chip's to say. Then the
+    /// clock open and the sensor's reset set and released.
+    fn on(&mut self, settle: impl FnOnce()) -> Self::On<'_>;
+}
 
-    /// The analog side's power off and its reset held: what its power-on begins from.
-    fn power_side_off(&mut self);
+/// The guard of a [`Supply`] that is on.
+pub trait Supplied {
+    type Supply;
+    type Clocked;
 
-    fn open_clock(&mut self);
+    /// The writes of [`Supply::on`] over a clock that is open already.
+    fn power_on(&mut self, settle: impl FnOnce());
 
-    fn close_clock(&mut self);
+    /// The proof that opens the sensor's words (`oer_portable_machine_mmio::Shut::opened`).
+    fn clocked(&self) -> &Self::Clocked;
 
-    /// The sensor's reset, set and released.
-    fn pulse_reset(&mut self);
+    /// What the sensor stands on, for a diagnostic's reading.
+    fn supply(&self) -> &Self::Supply;
 }
 
 /// Whether the range was written since the sensor was last lent as settled.
@@ -130,13 +151,13 @@ pub enum RangeSince {
 /// The view of a powered sensor, lent to an operation that reads it. Who writes the range over
 /// the chip's analog bus says so here, and the sensor's driver counts its wait from that.
 pub struct Reader<'a, P: Placement> {
-    sensor: &'a Sensor<P>,
+    sensor: Sensor<On<'a, P>>,
     range: &'a mut RangeSince,
 }
 
 impl<'a, P: Placement> Reader<'a, P> {
     /// The view of `sensor`, which is powered. `range` is told of a write.
-    pub const fn new(sensor: &'a Sensor<P>, range: &'a mut RangeSince) -> Self {
+    pub const fn new(sensor: Sensor<On<'a, P>>, range: &'a mut RangeSince) -> Self {
         Self { sensor, range }
     }
 

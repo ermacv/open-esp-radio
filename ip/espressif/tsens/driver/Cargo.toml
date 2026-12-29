@@ -11,6 +11,7 @@ readme = "README.md"
 
 [dependencies]
 oer-ip-espressif-tsens-block = { path = "../block" }
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
 oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 

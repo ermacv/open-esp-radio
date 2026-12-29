@@ -39,6 +39,9 @@ pub(super) struct Owner<'p> {
     /// The part is a division of its instance's unit, whose crate has its
     /// type and its accessors: the module of them and the division.
     pub(super) unit: Option<(String, &'p str)>,
+    /// The clock's role behind whose gate the part's registers stand, as the unit's type of it: the part is given out
+    /// shut.
+    pub(super) shut: Option<String>,
     /// The interrupt sources the policy names for the part.
     pub(super) sources: Vec<u16>,
     /// Whether each hart reaches its own copy of the part's words.
@@ -199,6 +202,7 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
                     .unit_of(&part.instance)
                     .zip(part.division.as_deref())
                     .map(|(placed, division)| (placed.module(), division)),
+                shut: None,
                 sources,
                 hart_local,
             });
@@ -243,6 +247,7 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
             }
         }
     }
+    shut_behind_gates(model, policy, &mut owners)?;
     // What each part observes, and which parts must share one division.
     let holders = owners
         .iter()
@@ -392,6 +397,69 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
         divisions,
         harts: model.hart_geometry.map_or(1, |geometry| geometry.harts),
     })
+}
+
+/// Say of each part with a word behind its instance's gate by which role of its unit it is shut. A division with an
+/// interrupt's output is its handler's and stays open: the handler runs while the line is open, and the line is open
+/// while the block's owner holds the proof.
+///
+/// # Errors
+///
+/// A part behind a gate whose instance is no unit's and not named as `not-shut-yet`, for no type names its clock's role;
+/// an instance so named that has no such part.
+fn shut_behind_gates(
+    model: &ChipModel,
+    policy: &ChipPolicy,
+    owners: &mut [Owner<'_>],
+) -> Result<(), Error> {
+    let mut not_yet = policy
+        .file()
+        .not_shut_yet
+        .iter()
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>();
+    let mut found = BTreeSet::new();
+    for instance in model.instances() {
+        let Some((role, from)) = instance.clocks.iter().find_map(|clock| {
+            let behind = clock.registers.as_ref()?;
+            Some((&clock.role, Offset::new(behind.from)))
+        }) else {
+            continue;
+        };
+        let behind = owners.iter_mut().filter(|owner| {
+            owner.part.instance == instance.name
+                && owner.part.interrupt.is_empty()
+                && owner
+                    .words
+                    .owned
+                    .iter()
+                    .chain(owner.words.triggers.keys())
+                    .any(|offset| *offset >= from)
+        });
+        for owner in behind {
+            if not_yet.contains(instance.name.as_str()) {
+                found.insert(instance.name.as_str());
+                continue;
+            }
+            let Some((module, _)) = &owner.unit else {
+                return Err(Error::new(
+                    &format!("{}.{}", owner.partition, owner.part.name),
+                    format!(
+                        "its words lie behind the gate of `{role}`, which no unit's type names"
+                    ),
+                ));
+            };
+            owner.shut = Some(format!("{module}::clocks::{}", names::camel(role)));
+        }
+    }
+    not_yet.retain(|instance| !found.contains(instance));
+    match not_yet.first() {
+        Some(stale) => Err(Error::new(
+            stale,
+            "it is named as not shut yet, and no part of it is behind a gate",
+        )),
+        None => Ok(()),
+    }
 }
 
 /// The owner items of the parts on instances of `plan`'s type, inside its
@@ -652,6 +720,13 @@ pub(super) fn render_root(
                      pub {field}: [{path}; super::HARTS],",
                     owner.name(),
                 );
+            } else if let Some(role) = &owner.shut {
+                let _ = writeln!(
+                    output,
+                    "/// The `{}` part, whose registers its clock's proof opens.\n\
+                     pub {field}: oer_portable_machine_mmio::Shut<{path}, {role}>,",
+                    owner.name()
+                );
             } else {
                 let _ = writeln!(
                     output,
@@ -832,6 +907,11 @@ pub(super) fn render_root(
                 } else {
                     let _ = writeln!(built, "{field}: [{elements}],");
                 }
+            } else if owner.shut.is_some() {
+                let _ = writeln!(
+                    built,
+                    "{field}: oer_portable_machine_mmio::Shut::new(owner_{position}),"
+                );
             } else {
                 let _ = writeln!(built, "{field}: owner_{position},");
             }

@@ -22,22 +22,16 @@ use core::{
     ops::{Deref, DerefMut},
 };
 
-use oer_portable_machine_mmio::{ClockedBy, Placement, ResetBy, ResetLine};
+use oer_portable_machine_mmio::{Placement, ResetBy, ResetLine, StandsOn};
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, SettleLimit, hold, settle};
 
 use crate::mac::ColdStart;
 use crate::receive::{ReceiveWalker, WalkerEdge};
-use crate::registers::{dictionaries::Interface, resets, rx_csi_control::RxUnitsPerInterrupt};
+use crate::registers::{
+    clocks, dictionaries::Interface, resets, rx_csi_control::RxUnitsPerInterrupt,
+};
 use crate::transmit::{Sends, Silent};
 use crate::{ColdPriorities, DelaySlot, MAC_STOP_HOLD, Mac, MacActivity, MacAddress, TxPowerTable};
-
-/// The clocks that the block asks for, by their roles in its facts.
-pub mod clocks {
-    /// The MAC's own.
-    pub enum Mac {}
-    /// Its register bus's.
-    pub enum Bus {}
-}
 
 /// A MAC whose clocks are off, or are let go: nothing of it is read or written, for behind a closed
 /// clock a write is lost and says nothing of it.
@@ -221,7 +215,7 @@ impl<P: Placement> Off<P> {
     /// The MAC with its clocks on, as `_clocks` shows. Nothing is written.
     pub fn clocked<C>(self, _clocks: &C) -> Unreset<P>
     where
-        P: ClockedBy<clocks::Mac, C> + ClockedBy<clocks::Bus, C>,
+        P: StandsOn<clocks::Mac, C> + StandsOn<clocks::Bus, C>,
     {
         Unreset(self.0)
     }

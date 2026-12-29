@@ -19,6 +19,7 @@ oer-hil-services-ecc-facts = { path = "../../services/ecc-facts" }
 oer-hil-services-profile = { path = "../../services/profile" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 oer-protocols-host-link-device = { path = "../../../protocols/host-link/device" }
+oer-portable-machine-mmio = { path = "../../../portable/machine/mmio" }
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 sha1 = { version = "0.10.7", default-features = false, features = ["compress"] }
 sha2 = { version = "0.10.9", default-features = false, features = ["compress"] }

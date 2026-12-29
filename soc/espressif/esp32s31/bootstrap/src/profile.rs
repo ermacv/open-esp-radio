@@ -287,7 +287,7 @@ pub struct PsramOwners {
     pub parts: boot::PsramParts,
     pub supply_fuses: SupplyFuseRegisters,
     /// What tells how warm the die is at the search of the read point.
-    pub sensor: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Sensor<
+    pub sensor: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::ShutSensor<
         oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorPlacement,
     >,
     /// What the sensor stands on.

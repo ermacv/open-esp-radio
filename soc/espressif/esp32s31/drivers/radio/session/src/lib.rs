@@ -538,9 +538,10 @@ where
                     {
                         break None;
                     }
-                    let off = powered.switch_off();
+                    // The sensor is off as long as RF is closed.
+                    drop(powered);
                     let came = either(link.mac.next(), release.next()).await;
-                    powered = off.power_on(settle, timer);
+                    powered = sensor.power_on(settle, timer);
                     match came {
                         Came::First(asked) => asked,
                         Came::Other(reply) => break Some(reply),

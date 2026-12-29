@@ -31,10 +31,10 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_machine_mmio::{Placement, ResetBy, ResetLine};
+use oer_portable_machine_mmio::{Placement, ResetBy, ResetLine, Shut, StandsOn};
 use oer_portable_values_bounded::Index;
 
-use registers::{Engine, free::Free, int_ena::IntEna, mode::Mode, resets};
+use registers::{Engine, clocks, free::Free, int_ena::IntEna, mode::Mode, resets};
 
 /// Whether it calculates.
 pub use registers::busy::State;
@@ -59,22 +59,39 @@ const _: () = if registers::m::COUNT < 16 || registers::h::COUNT < 8 {
 };
 
 /// What an instance runs on, which its chip gives: its gate and its reset lie in a word of another
-/// block. The driver takes it and switches the accelerator on and off by it.
+/// block. The driver takes it and switches the accelerator on by it for as long as it needs it.
 pub trait Supply {
     /// Where the instance lies.
-    type Place: Placement + ResetBy<resets::Block, Self::Reset>;
+    type Place: Placement
+        + ResetBy<resets::Block, Self::Reset>
+        + StandsOn<clocks::Block, Self::Clocked>;
     /// The line that holds it in its reset.
     type Reset: ResetLine<resets::Block>;
+    /// What shows that its gate is open. The guard alone lends it.
+    type Clocked;
+    /// The instance with its gate open. The guard's end closes it.
+    type On<'a>: Supplied<Reset = Self::Reset, Clocked = Self::Clocked>
+    where
+        Self: 'a;
 
-    /// The line that holds it in its reset.
+    /// Its gate opened, then its reset set and released.
+    fn on(&mut self) -> Self::On<'_>;
+}
+
+/// The guard of a [`Supply`] that is on.
+pub trait Supplied {
+    type Reset;
+    type Clocked;
+
+    /// The line that holds the instance in its reset.
     fn reset_line(&self) -> &Self::Reset;
 
-    /// Its gate, then its reset, set and released.
-    fn switch_on(&mut self);
-
-    /// Its gate closed.
-    fn switch_off(&mut self);
+    /// The proof that opens the instance's registers (`oer_portable_machine_mmio::Shut::opened`).
+    fn clocked(&self) -> &Self::Clocked;
 }
+
+/// The driver's registers, as the chip's root gives them out: without the proof of the clock they are none.
+pub type ShutEngine<P> = Shut<Engine<P>, clocks::Block>;
 
 /// The driver's part of the accelerator.
 #[must_use = "dropping a register owner permanently loses its register authority"]

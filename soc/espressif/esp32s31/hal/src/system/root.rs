@@ -712,7 +712,7 @@ pub struct Bootstrap {
     /// The PSRAM's controller, command port, pads and MMU.
     pub psram: PsramParts,
     /// The temperature sensor, read once beside the search of the PSRAM's read point.
-    pub sensor: crate::peripherals::temperature_sensor::Sensor<
+    pub sensor: crate::peripherals::temperature_sensor::ShutSensor<
         crate::peripherals::temperature_sensor::SensorPlacement,
     >,
     /// What the sensor stands on.
@@ -751,7 +751,7 @@ pub(crate) struct RadioPartitions {
     pub(crate) shared: SharedRadioRegisters,
     pub(crate) wifi: WifiPartition,
     pub(crate) analog: oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus,
-    pub(crate) sensor: crate::peripherals::temperature_sensor::Sensor<
+    pub(crate) sensor: crate::peripherals::temperature_sensor::ShutSensor<
         crate::peripherals::temperature_sensor::SensorPlacement,
     >,
     pub(crate) sensor_supply: crate::peripherals::temperature_sensor::SensorSupply,
@@ -964,7 +964,7 @@ pub struct ProtocolPartitions {
     pub analog: oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus,
     /// The temperature sensor: its owner powers it by the unit's driver and lends the
     /// powered sensor to what reads it.
-    pub sensor: crate::peripherals::temperature_sensor::Sensor<
+    pub sensor: crate::peripherals::temperature_sensor::ShutSensor<
         crate::peripherals::temperature_sensor::SensorPlacement,
     >,
     /// What the sensor stands on, lent to its power-on.

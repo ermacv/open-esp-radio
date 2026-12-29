@@ -14,8 +14,10 @@
 extern crate std;
 
 use oer_ip_espressif_tsens_block::{
-    BEHIND_A_RANGE, BEHIND_POWER_ON, PowerUp, RangeSince, Reader, Sensor, Supply,
+    BEHIND_A_RANGE, BEHIND_POWER_ON, PowerUp, RangeSince, Reader, Sensor, ShutSensor, Supplied,
+    Supply,
 };
+use oer_portable_machine_mmio::On;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::{Deadlines, DomainDuration, DomainInstant, Duration, Monotonic};
 
@@ -27,44 +29,33 @@ const fn on_its_clock<D>(length: Duration) -> DomainDuration<D> {
     DomainDuration::from_micros(length.as_micros())
 }
 
-/// The sensor and what it stands on, which a power-on borrowed: the core of the two guards, whose
-/// destructor is the switch-off.
-struct Core<'s, S: Supply> {
-    sensor: &'s mut Sensor<S::Place>,
-    supply: &'s mut S,
+/// The sensor with its clock open: the core of the guard, whose destructor is the switch-off.
+struct Core<'s, S: Supply + 's> {
+    sensor: &'s mut ShutSensor<S::Place>,
+    /// The clock and the analog side, which go off behind the sensor's own power.
+    on: S::On<'s>,
 }
 
-impl<S: Supply> Core<'_, S> {
-    /// The power-on's writes, the override's first acquire: the analog side on, its
-    /// `settle` inside; then the sensor's clock, its reset pulsed, its power.
-    fn power_on(&mut self, settle: impl FnOnce()) {
-        self.supply.power_side_on(settle);
-        self.supply.open_clock();
-        self.supply.pulse_reset();
-        self.sensor.power(PowerUp::Enabled);
-    }
-
-    /// The switch-off's writes: the sensor's power, its clock, the analog side's
-    /// power, its reset held. The override's last release writes the
-    /// first three; the reset held leaves the word as the power-on's first
-    /// write begins from. Known values whatever the sensor's state: a
-    /// second switch-off writes what the first did.
-    fn switch_off(&mut self) {
-        self.sensor.power(PowerUp::Disabled);
-        self.supply.close_clock();
-        self.supply.power_side_off();
+impl<'s, S: Supply + 's> Core<'s, S> {
+    fn sensor(&mut self) -> Sensor<On<'_, S::Place>> {
+        Sensor::new(self.sensor.opened(self.on.clocked()))
     }
 }
 
 impl<S: Supply> Drop for Core<'_, S> {
+    /// The switch-off's writes: the sensor's power, and behind it, with the guard of the supply, its clock, the
+    /// analog side's power, its reset held. The override's last release writes the
+    /// first three; the reset held leaves the word as the power-on's first
+    /// write begins from. Known values whatever the sensor's state.
     fn drop(&mut self) {
-        self.switch_off();
+        self.sensor().power(PowerUp::Disabled);
     }
 }
 
-/// The sensor off, with what it stands on: what a program's one owner of it has.
+/// The sensor off, with what it stands on: what a program's one owner of it has. A power-on borrows it,
+/// so it is off as long as no [`Powered`] lives.
 pub struct TemperatureSensor<'d, S: Supply> {
-    sensor: &'d mut Sensor<S::Place>,
+    sensor: &'d mut ShutSensor<S::Place>,
     supply: &'d mut S,
 }
 
@@ -77,32 +68,27 @@ impl<'d, S: Supply> TemperatureSensor<'d, S> {
     /// left, the sensor's power off among it.
     ///
     /// SOURCE(esp32s31): HW_S31_TSENS_TAKE_20261229.
-    pub fn take(sensor: &'d mut Sensor<S::Place>, supply: &'d mut S) -> Self {
-        supply.open_clock();
-        drop(Core {
+    pub fn take(sensor: &'d mut ShutSensor<S::Place>, supply: &'d mut S) -> Self {
+        drop(Core::<S> {
             sensor: &mut *sensor,
-            supply: &mut *supply,
+            on: supply.with_clock(),
         });
         Self { sensor, supply }
     }
 
-    /// The sensor and what it stands on for a power-on: the guard, before its first write.
-    fn core(&mut self) -> Core<'_, S> {
-        Core {
-            sensor: self.sensor,
-            supply: self.supply,
-        }
-    }
-
-    /// Power it on, for a reading of its own. `settle` spends the chip's settle between the
-    /// analog side's reset and its power.
+    /// Power it on, for a reading of its own: the override's first acquire. The analog side on, its `settle` inside,
+    /// which spends the chip's settle between its reset and its power; then the sensor's clock, its reset
+    /// pulsed, its power.
     pub fn power_on<D: Deadlines>(
         &mut self,
         settle: impl FnOnce(),
         clock: &(impl Clock<D> + ?Sized),
     ) -> Powered<'_, S, D> {
-        let mut core = self.core();
-        core.power_on(settle);
+        let mut core = Core::<S> {
+            on: self.supply.on(settle),
+            sensor: self.sensor,
+        };
+        core.sensor().power(PowerUp::Enabled);
         Powered::behind(core, clock)
     }
 
@@ -115,7 +101,6 @@ impl<'d, S: Supply> TemperatureSensor<'d, S> {
         settle: impl FnOnce(),
         clock: &(impl Clock<D> + ?Sized),
     ) -> Powered<'_, S, D> {
-        let mut core = self.core();
         // REDUNDANT: the register bank's enable, and with it the readout's and
         // the conversion's below: three bits of LP_TSENS.CLK_CONF, which the
         // power-on's reset of the sensor clears. The word read 0 after six of
@@ -123,11 +108,19 @@ impl<'d, S: Supply> TemperatureSensor<'d, S> {
         // is this one, and the sensor was read in each
         // (esp32s31: HW_S31_TSENS_CLK_CONF_LOST_20261218). Not known: whether the reset
         // needs one of them set before it; they stay until a stand run.
-        core.sensor.enable_register_bank();
-        core.supply.open_clock();
-        core.sensor.enable_readout();
-        core.sensor.enable_conversion();
-        core.power_on(settle);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "tasks/743, 3i: the vendor's order stores the bank's enable before the clock is open, and the store is lost; it goes with the stand run that the mark above waits for"
+        )]
+        Sensor::new(self.sensor.behind_a_shut_gate()).enable_register_bank();
+        let mut core = Core::<S> {
+            on: self.supply.with_clock(),
+            sensor: self.sensor,
+        };
+        core.sensor().enable_readout();
+        core.sensor().enable_conversion();
+        core.on.power_on(settle);
+        core.sensor().power(PowerUp::Enabled);
         Powered::behind(core, clock)
     }
 
@@ -146,29 +139,7 @@ pub struct Powered<'s, S: Supply, D: Deadlines = Monotonic> {
     ready: DomainInstant<D>,
 }
 
-/// The sensor switched off and kept for a later power-on: RF closed between a close and a wake.
-#[must_use = "letting the sensor go writes its switch-off again"]
-pub struct SwitchedOff<'s, S: Supply>(Core<'s, S>);
-
-impl<'s, S: Supply> SwitchedOff<'s, S> {
-    /// What it stands on, for a diagnostic's reading.
-    pub const fn supply(&self) -> &S {
-        self.0.supply
-    }
-
-    /// Power the sensor on again: [`TemperatureSensor::power_on`]'s writes.
-    pub fn power_on<D: Deadlines>(
-        self,
-        settle: impl FnOnce(),
-        clock: &(impl Clock<D> + ?Sized),
-    ) -> Powered<'s, S, D> {
-        let Self(mut core) = self;
-        core.power_on(settle);
-        Powered::behind(core, clock)
-    }
-}
-
-impl<'s, S: Supply, D: Deadlines> Powered<'s, S, D> {
+impl<'s, S: Supply + 's, D: Deadlines> Powered<'s, S, D> {
     /// The sensor of `core`, whose power-on has just been written.
     fn behind(core: Core<'s, S>, clock: &(impl Clock<D> + ?Sized)) -> Self {
         Self {
@@ -178,16 +149,9 @@ impl<'s, S: Supply, D: Deadlines> Powered<'s, S, D> {
         }
     }
 
-    /// Switch the sensor off and keep it for a later power-on.
-    pub fn switch_off(self) -> SwitchedOff<'s, S> {
-        let Self { mut core, .. } = self;
-        core.switch_off();
-        SwitchedOff(core)
-    }
-
     /// What it stands on, for a diagnostic's reading.
-    pub const fn supply(&self) -> &S {
-        self.core.supply
+    pub fn supply(&self) -> &S {
+        self.core.on.supply()
     }
 
     /// The sensor once it can be read, where no executor runs: `hold` spends what is
@@ -257,8 +221,9 @@ pub struct Settled<'a, 's, S: Supply, C: Clock<D> + ?Sized, D: Deadlines = Monot
 
 impl<S: Supply, C: Clock<D> + ?Sized, D: Deadlines> Settled<'_, '_, S, C, D> {
     /// The reader, for the readings of one operation.
-    pub const fn reader(&mut self) -> Reader<'_, S::Place> {
-        Reader::new(self.powered.core.sensor, &mut self.powered.range)
+    pub fn reader(&mut self) -> Reader<'_, S::Place> {
+        let Powered { core, range, .. } = &mut *self.powered;
+        Reader::new(core.sensor(), range)
     }
 }
 

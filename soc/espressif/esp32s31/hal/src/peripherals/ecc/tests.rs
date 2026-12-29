@@ -22,7 +22,7 @@ use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use super::*;
 
 type Log = JournalLog<FromFacts>;
-type Supplied<'h, 'a> = EccSupply<
+type Wired<'h, 'a> = EccSupply<
     'h,
     Hooked<'a, Log, instances::HpSysClkrst>,
     Hooked<'a, Log, instances::HpSysClkrst>,
@@ -41,7 +41,7 @@ enum Store {
 }
 
 /// The stores of `run` over a supply from `source`, the words `fill` before.
-fn stores(source: CryptoSource, fill: u32, run: impl FnOnce(&mut Supplied<'_, '_>)) -> Vec<Store> {
+fn stores(source: CryptoSource, fill: u32, run: impl FnOnce(Wired<'_, '_>)) -> Vec<Store> {
     let log = JournalLog::new(FromFacts);
     log.fill(fill);
     let log = &log;
@@ -58,7 +58,7 @@ fn stores(source: CryptoSource, fill: u32, run: impl FnOnce(&mut Supplied<'_, '_
         CryptoClockWords::new(word, Reference240::new(reference)).sharing(shares.crypto);
     let mut clocks = group.on(source);
     let before = log.entries().len();
-    run(&mut EccSupply::new(clocks.lend().ecc, &mut memories));
+    run(EccSupply::new(clocks.lend().ecc, &mut memories));
     let told = log.told(&[
         |at| {
             let word = Reference240Word::<Hooked<'_, Probe, instances::HpSysClkrst>>::new(
@@ -86,46 +86,42 @@ fn stores(source: CryptoSource, fill: u32, run: impl FnOnce(&mut Supplied<'_, '_
         .collect()
 }
 
-/// The memories have their power before the gate opens, and the block leaves its reset last.
+/// The memories have their power before the gate opens, and the block leaves its reset last; the gate closes
+/// before the memories lose their power.
 #[test]
-fn it_goes_on_by_its_power_its_gate_and_its_reset() {
-    let on = stores(CryptoSource::Crystal, 0, |supply| supply.switch_on());
+fn it_goes_on_by_its_power_its_gate_and_its_reset_and_off_by_its_gate_and_its_power() {
+    let made = stores(CryptoSource::Crystal, 0, |supply| drop(supply.on()));
     assert_eq!(
-        on,
+        made,
         [
             Store::LowPower(false),
             Store::LowPower(false),
             Store::Clocks(Enabled, Released),
             Store::Clocks(Enabled, Asserted),
             Store::Clocks(Enabled, Released),
+            Store::Clocks(Disabled, Released),
+            Store::LowPower(true),
         ]
     );
-}
-
-/// The gate closes before the memories lose their power.
-#[test]
-fn it_goes_off_by_its_gate_and_its_power() {
-    let off = stores(CryptoSource::Crystal, u32::MAX, |supply| {
-        supply.switch_on();
-        supply.switch_off();
-    });
-    let Some([Store::Clocks(gate, _), power]) = off.last_chunk() else {
-        panic!("the gate, then the power: {off:x?}");
-    };
-    assert_eq!((*gate, *power), (Disabled, Store::LowPower(true)));
 }
 
 /// The line it lends is the accelerator's own.
 #[test]
 fn its_line_holds_the_accelerator_alone() {
-    let pulse = stores(CryptoSource::Crystal, 0, |supply| {
-        supply.reset_line().assert();
-        supply.reset_line().release();
+    let switched = stores(CryptoSource::Crystal, 0, |supply| drop(supply.on())).len();
+    let pulsed = stores(CryptoSource::Crystal, 0, |supply| {
+        let on = supply.on();
+        on.reset_line().assert();
+        on.reset_line().release();
     });
-    let [Store::Clocks(gate, held), Store::Clocks(after, released)] = pulse[..] else {
-        panic!("two stores: {pulse:x?}");
-    };
-    assert_eq!((held, released, gate), (Asserted, Released, after));
+    assert_eq!(pulsed.len(), switched + 2);
+    assert_eq!(
+        pulsed[5..7],
+        [
+            Store::Clocks(Enabled, Asserted),
+            Store::Clocks(Enabled, Released)
+        ]
+    );
 }
 
 #[test]
@@ -135,8 +131,8 @@ fn its_rate_is_its_source_s_and_none_is_below_the_slowest() {
         (CryptoSource::Reference240, 240_000_000),
     ] {
         stores(source, 0, |supply| {
-            assert_eq!(supply.rate().get(), rate);
-            assert!(rate >= <Supplied<'_, '_> as Supply>::SLOWEST.get());
+            assert_eq!(supply.on().rate().get(), rate);
+            assert!(rate >= <Wired<'_, '_> as Supply>::SLOWEST.get());
         });
     }
 }
