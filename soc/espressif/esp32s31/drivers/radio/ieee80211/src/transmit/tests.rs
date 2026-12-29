@@ -1326,7 +1326,9 @@ fn a_ready_chain_starts_as_a_published_one_behind_all_that_is_said_of_the_first(
         bench.send::<Station>(QUEUE, FIRST, None, ACKED, 7);
         end(bench);
         assert!(matches!(bench.end(), Ending::Settled(7, _)));
-        let published = bench.written(send);
+        let before = bench.log.accesses().len();
+        send(bench);
+        let published = bench.log.accesses().split_off(before);
         end(bench);
         assert!(matches!(bench.end(), Ending::Settled(8, _)));
 
@@ -1361,7 +1363,7 @@ fn a_ready_chain_starts_as_a_published_one_behind_all_that_is_said_of_the_first(
             .expect("one is ready")
             .start(contention, lifetime);
         let started = log.accesses().split_off(read);
-        assert_eq!(started, published, "it writes the start and reads nothing");
+        assert!(started == published, "the start alone, and no word of the end");
         assert_eq!(bench.air_is(QUEUE), AirIs::Sending(8));
         assert_eq!(bench.device().ready_is(QUEUE), None);
         end(bench);
