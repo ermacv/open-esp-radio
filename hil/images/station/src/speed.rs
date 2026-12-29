@@ -7,16 +7,14 @@ use oer::time::{Duration, Instant, Timer};
 use oer_hil_services_station::{DatagramsMoved, MoveDatagrams, Moved, Way};
 use oer_portable_memory_placement::pinned;
 
-use crate::place::{DATAGRAMS, SIZE, Udp};
+use crate::place::{AHEAD, SIZE, Udp};
 
 /// The headers of a datagram in a block: IPv4's without options and UDP's.
 const HEADERS: usize = 28;
 /// The number at the front of each datagram.
 const NUMBER: usize = 4;
-/// How long the first of the host's may take, and the blocks that the socket holds ready as it sends: a chain
-/// and a half, of the two that the pool has for its datagrams.
+/// How long the first of the host's may take.
 const FIRST: Duration = Duration::from_secs(5);
-const AHEAD: usize = DATAGRAMS / 4 * 3;
 
 /// A hart's time in its wait for an interrupt since its start; `None` where the image keeps no account.
 pub trait Idles {
