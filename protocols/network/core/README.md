@@ -196,6 +196,12 @@ A NAK takes the address away and starts discovery over;
 at the lease's end the address goes. Without a lease, a new link
 starts discovery over at once.
 
+A link at a new epoch may be another network's, where the same address is
+another station's, the router's first of all. So every known neighbor is past
+its life there, and an ARP reply owed to the link before is dropped. A datagram
+or a connection that needs a neighbor asks once more, from the first request
+on, and ends as ever if nobody answers: one exchange a link is the price.
+
 The client has no address conflict detection: an offered address is bound
 on its ACK without an ARP probe (RFC 2131, 2.2 and 4.4.1; RFC 5227), and no
 DECLINE is sent. A reply that returns another client's identifier is dropped
