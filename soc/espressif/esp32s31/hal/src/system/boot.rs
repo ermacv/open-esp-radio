@@ -12,6 +12,7 @@
 mod analog_clock;
 mod clock;
 mod clock_tree;
+mod early_console;
 mod soc;
 
 pub use analog_clock::{AnalogBus, AnalogBusOn, AnalogMasterClock, AnalogMasterClockOn};
@@ -20,6 +21,9 @@ pub use clock::{
     MEMORY_PLL_IR_CAL_ENX_CAP_SET, MEMORY_PLL_IR_CAL_EXT_CAP, SLOWEST_CPU,
 };
 pub use clock_tree::{BootClockTree, Clocks, RunningClocks, SharedClockTree};
+pub use early_console::{
+    EARLY_PATIENCE, EARLY_RECORD_LONGEST, EarlyConsole, EarlyWaits, early_record_at,
+};
 pub use oer_soc_espressif_family_boot::{
     BootFailure,
     wait::{BootBudget, BootDeadline, BootWait},

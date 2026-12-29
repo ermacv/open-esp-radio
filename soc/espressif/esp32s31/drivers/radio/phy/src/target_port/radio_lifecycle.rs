@@ -16,7 +16,7 @@ pub fn observe_temperature_with_hal<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess,
     state: &mut PhyState,
 ) -> Result<(), crate::fault::PhyFault> {
     let outcome = crate::analog::temperature::temperature(
@@ -139,7 +139,7 @@ pub(crate) fn reset_wake_i2c_master<
         + oer_portable_time_contracts_settle::SettleCounter,
 >(
     clock: &C,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
     record: &mut crate::record::PhyRecord,
 ) -> Result<(), PhyFault> {
     use oer_soc_espressif_esp32s31_hal::analog_i2c::Host;

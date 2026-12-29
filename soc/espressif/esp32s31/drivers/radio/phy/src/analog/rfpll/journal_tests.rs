@@ -736,7 +736,7 @@ fn a_table_frequency_is_one_of_the_table_s_eighty_five() {
     assert_eq!(TableFrequency::new(5_180), None);
 }
 
-type JournalHardware<'h, 'a, S> = oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware<
+type JournalHardware<'h, 'a, S> = oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware<
     'h,
     oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces<
         'a,
@@ -778,7 +778,7 @@ fn vendor_direct<S: AnalogSpace>(
 
 /// The answers' blocks over a journal.
 pub(crate) type JournalOver<'h, 'a, A> =
-    oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware<
+    oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware<
         'h,
         oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces<
             'a,

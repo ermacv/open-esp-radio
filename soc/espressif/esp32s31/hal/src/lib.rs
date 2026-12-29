@@ -4,20 +4,18 @@
 
 //! ESP32-S31 register transactions and affine radio ownership.
 //!
-//! [`root`] claims the chip once and splits the PAC's partitions by domain:
-//! the bootstrap's owners ([`boot`]), the platform's chip bindings
-//! ([`platform`], [`cores`]), the ordinary peripheral blocks
-//! ([`peripherals`]) and the protocol-neutral radio root, which composes the
-//! radio partitions into exclusive protocol routes. [`domain`] holds the
-//! shared radio partitions and PHY state of concurrently running protocols,
-//! owned by value by the radio system. [`owner`] holds the running Wi-Fi MAC
-//! owner and grants bounded capabilities; [`ieee80211::client`] brings Wi-Fi
-//! up as a client of the radio domain.
-//! [`phy`], [`ieee80211`], [`bluetooth`] and [`ieee802154`] implement domain
-//! operations through those capabilities. [`memory`] holds the DMA memory
-//! core. [`types`] exposes value contracts without granting PAC access.
-//! Protocol policy and executor waits belong to their respective protocol
-//! and runtime crates.
+//! Each first-level module uses those before it in this order alone:
+//!
+//! - [`types`]: values, without access to a register; [`places`]: where the chip's blocks lie;
+//!   [`power`]: the accounting of the modem's clocks, and sleep;
+//! - [`peripherals`]: the ordinary blocks;
+//! - [`radio`]: the radio's partitions and their root ([`radio::partitions`]), the domain that the
+//!   protocols share ([`radio::domain`]), what an operation of the PHY is lent ([`radio::owner`]),
+//!   and the MAC's client ([`radio::ieee80211::client`]);
+//! - [`system`]: the root ([`system::root`]), which claims the chip once and splits the PAC's
+//!   partitions among all of these, the bootstrap's owners, the harts and the platform's port.
+//!
+//! A protocol's policy and an executor's waits belong to the protocol's and the runtime's crates.
 
 #[cfg(any(test, all(feature = "test-support", not(target_arch = "riscv32"))))]
 extern crate std;
@@ -25,17 +23,11 @@ extern crate std;
 #[cfg(any(test, feature = "test-support"))]
 extern crate alloc;
 
-use core::future::Future;
-
-use crate::radio::phy::RadioPhyRegisters;
-
+pub mod places;
 pub mod power;
 pub mod radio;
 pub mod system;
 pub mod types;
-
-pub(crate) use system::owner::phy_pac_mut;
-pub(crate) use system::owner::{phy_blocks, phy_blocks_mut};
 
 /// The memory layouts the radio hardware reads and writes in RAM, from the
 /// PAC: the protocol layers above reach them through these types only.

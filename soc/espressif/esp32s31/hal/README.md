@@ -36,17 +36,20 @@ handle of a line fixed at build (`LinePend`) and nothing else: no clear,
 no index made at run time, no access to the part. Beside them lies hart 1's way to hart 0's
 pending bytes, its window (`CLIC_OTHER`), by which a level's task of hart 0 is woken from hart 1. Ordinary blocks are `peripherals::<block>`:
 `aes`, `analog_bus`, `efuse`, `entropy`, `reset_cause`, `software_interrupt`,
-`system_timer`, `timer_group`, `usb_serial_jtag` and `watchdog`. `system`
-holds what lies below every block: the reset root (`root`), ownership
-(`owner`), the harts (`cores`), the platform port (`platform`), the memory map's
+`system_timer`, `temperature_sensor`, `timer_group` and `usb_serial_jtag`. `system`
+is above every other module and joins them: the reset root (`root`), the harts (`cores`), the platform port (`platform`), the memory map's
 windows and the statics of the DMA window (`memory`; the `dma_static!` macro is
-exported at the crate root) and the bootstrap's owners (`boot`). `power` holds the
-modem clock accounting (`clock`) and the PMU sleep (`sleep`). `radio` holds the shared domain
-(`domain`), the modem (`modem`), the PHY's registers
+exported at the crate root) and the bootstrap's owners with the console's early writer (`boot`). `places` says where each
+block lies. `power` holds the
+modem clock accounting (`clock`) and the PMU sleep (`sleep`). `radio` holds the radio's root and its split (`partitions`), the shared domain
+(`domain`), what an operation of the PHY is lent (`owner`), the modem (`modem`), the PHY's registers
 (`phy`) and Wi-Fi's hardware (`ieee80211`). The root drops the PAC's owners of their
 blocks at its claim, as it drops the PMU wake observer, and the shared radio
 drops the Bluetooth and IEEE 802.15.4 baseband words; the domain keeps no
 BTBB membership and no Bluetooth low-power timer clock.
+
+The modules use each other in one direction: `types`, `places` and `power`, then `peripherals`,
+then `radio`, then `system`.
 
 Production files that wait, poll or run on deadlines are a per-file list
 with exact marker counts in `oer-tools-test-layers`
@@ -372,7 +375,7 @@ them, and no caller has a release to forget. A registration's or a
 wake's calibration is a level of that view's, `Clocked::calibrating`:
 a guard that holds the PHY calibration module's clocks, lends the registers, and whose destructor releases them whatever
 the calibration's outcome. Its loan says so in its type (`WithCalibration`,
-`system::owner::CalibrationAccess`): what reaches the baseband's receive block,
+`radio::owner::CalibrationAccess`): what reaches the baseband's receive block,
 which answers no load without those clocks, takes no other; the hold and the release are the module's own,
 no caller's. The domain, the module and
 the loans take a placement (the chip's by default): `test-support`'s

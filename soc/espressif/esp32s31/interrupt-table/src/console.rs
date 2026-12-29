@@ -2,9 +2,8 @@
 
 use oer_soc_espressif_esp32s31_composition::console::{Binding, ConsoleClock, Device};
 use oer_soc_espressif_esp32s31_composition::start::Hart0;
-use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::{
-    ConsoleInterrupt, EarlyConsole,
-};
+use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
+use oer_soc_espressif_esp32s31_hal::system::boot::EarlyConsole;
 use oer_soc_espressif_family_interrupt_table::Leaves;
 
 use crate::{ConsoleToken, InterruptTable, WakeToken};

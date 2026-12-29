@@ -23,8 +23,9 @@ use oer_soc_espressif_esp32s31_pac::{
     },
 };
 
+use crate::places::{ChipPlaces, Places};
 use crate::radio::domain::WifiPowered;
-use crate::radio::places::{ChipPlaces, Places, RadioPlaces};
+use crate::radio::places::RadioPlaces;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod journal;

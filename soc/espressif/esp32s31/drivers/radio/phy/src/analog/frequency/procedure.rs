@@ -3,7 +3,7 @@
 //! the channel frequency's initialization over them and the RFPLL.
 
 use oer_portable_time_contracts_settle::SettleCounter;
-use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
+use oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess;
 
 use super::{
     NUMBER_ADDRESSES, PHY_FREQUENCY_TABLE_ENTRY_COUNT, PhyChannelFrequencyCalibrationOutcome,

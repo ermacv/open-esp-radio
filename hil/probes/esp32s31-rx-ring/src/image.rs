@@ -976,7 +976,7 @@ fn pattern(frame: &[u8], written: usize, kind: u8) -> Seen {
 /// names, opened or closed as it asks: the entry after the opening, or before the removal.
 fn agreement<Q>(
     access: &mut oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac<
-        oer_soc_espressif_esp32s31_hal::radio::places::ChipPlaces,
+        oer_soc_espressif_esp32s31_hal::places::ChipPlaces,
         Q,
     >,
     sender: [u8; 6],

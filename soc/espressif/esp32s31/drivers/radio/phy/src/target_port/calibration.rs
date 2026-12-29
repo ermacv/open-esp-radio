@@ -19,9 +19,7 @@ pub struct TxDcPwdetFields<'r, R> {
     registers: &'r mut R,
 }
 
-impl<'r, R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext>
-    TxDcPwdetFields<'r, R>
-{
+impl<'r, R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext> TxDcPwdetFields<'r, R> {
     /// The level over the PHY's `registers`, not yet set up: [`within`]
     /// sets it up and takes it down.
     pub const fn new(registers: &'r mut R) -> Self {
@@ -34,7 +32,7 @@ impl<'r, R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext>
     }
 }
 
-impl<R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext> Level
+impl<R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext> Level
     for TxDcPwdetFields<'_, R>
 {
     /// Plain writes: neither edge meets a fault; the procedure's own is the
@@ -63,7 +61,7 @@ pub(crate) fn tx_dc_pwdet<
     W: crate::tx::sar::Watch,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
     dc: &mut crate::tx::dc_offset::TxDc,
     mode: crate::tx::dc_power_detector::PhyTxDcPwdetMode,
     watch: &mut W,
@@ -114,8 +112,8 @@ impl<O: PhyObserver> crate::tx::sar::Watch for Conversions<'_, '_, O> {
 pub(crate) fn tx_chain<K>(
     counter: &K,
     registers: &mut (
-             impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext
-             + oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess
+             impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext
+             + oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess
          ),
     results: &mut crate::tx::chain::TxResults,
     record: &mut crate::record::PhyRecord,

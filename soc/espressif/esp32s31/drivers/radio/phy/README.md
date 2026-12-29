@@ -419,7 +419,7 @@ is a plain function, `phy_tsens_temp_read` whole: the sensor's DAC read,
 the code sampled, the temperature
 computed in its range and the range's DAC written when the temperature lies
 outside it. It runs over the atoms of the powered sensor its owner lends to
-the operation (`hal::system::owner::SensorAccess`: the code, the DAC
+the operation (`hal::radio::owner::SensorAccess`: the code, the DAC
 field's read and write over the bus) and needs no RF open: the
 registration, the close, the channel's selection and a tracking pass each
 take `Settled` (`ip/espressif/tsens/driver`), the sensor behind its wait and held

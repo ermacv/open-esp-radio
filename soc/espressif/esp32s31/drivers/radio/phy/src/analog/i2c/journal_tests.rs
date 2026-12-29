@@ -5,7 +5,7 @@
 //! read from the model, the record and the timer.
 
 use core::cell::Cell;
-use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
+use oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware;
 use std::vec::Vec;
 
 use oer_ip_espressif_fe_block::front_end::AdcRate as PhyAdcRate;
@@ -285,7 +285,7 @@ fn operations() -> [Operation; 8] {
 /// `operation` by its procedure.
 fn run_operation<K>(
     counter: &K,
-    hardware: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    hardware: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
     operation: Operation,
     record: &mut PhyRecord,
 ) -> Result<(), PhyFault>

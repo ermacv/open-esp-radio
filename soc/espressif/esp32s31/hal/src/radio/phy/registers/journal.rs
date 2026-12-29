@@ -10,8 +10,8 @@ use oer_soc_espressif_esp32s31_testing_models::regions;
 use super::{RadioPhyParts, RadioPhyRegisters};
 use crate::peripherals::temperature_sensor::{Reader, Sensor, SensorSupply, ShutSensor};
 use crate::radio::domain::{PhyHardware, WithCalibration};
+use crate::radio::owner::SensedHardware;
 use crate::radio::places::journal::{InJournal, JournalPlaces};
-use crate::system::owner::SensedHardware;
 
 /// Make in `log` the memory of each block that the radio's parts stand over, the PHY's and the MAC's, every word
 /// `fill`: for a run that reaches them by address, as executed code does. Parts that are placed make their own.

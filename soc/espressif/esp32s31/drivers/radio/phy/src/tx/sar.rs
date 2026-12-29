@@ -86,7 +86,7 @@ impl Watch for Unwatched {
 /// the record keeps `site`.
 pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
     poll: ReadyPoll,
     arm: ToneArm,
     watch: &mut W,
@@ -157,7 +157,7 @@ pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
 /// conversions after it do not run and the record keeps `site`.
 pub(crate) fn tone_sar<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
     samples: core::num::NonZeroU8,
     poll: ReadyPoll,
     arm: ToneArm,

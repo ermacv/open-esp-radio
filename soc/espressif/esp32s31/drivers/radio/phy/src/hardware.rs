@@ -16,7 +16,7 @@ use oer_ip_espressif_fe_block::{
     transmit_dc_offset::TxDcComparators,
 };
 use oer_portable_values_bounded::{Index, bits::U32};
-use oer_soc_espressif_esp32s31_hal::system::owner::{CalibrationAccess, SharedPhyAccess};
+use oer_soc_espressif_esp32s31_hal::radio::owner::{CalibrationAccess, SharedPhyAccess};
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::{AgcUpdate, BssCbw40Digital};
 
 /// Complete rev0 ROM `phy_bb_agc_reg_update` at `0x2f82_860e`, size `0xa6`: the baseband's fourteen

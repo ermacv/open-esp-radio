@@ -3,12 +3,12 @@
 
 use std::vec::Vec;
 
-use super::*;
+use super::{SensedHardware, SensorAccess};
+use crate::peripherals::temperature_sensor::{Code, Range, Reader, Sensor, SensorSupply, placed};
 use crate::radio::phy::registers::journal::{with_hardware_and_sensor, words};
 use crate::radio::places::journal::JournalPlaces;
-use crate::system::owner::{SensedHardware, SensorAccess};
 use oer_ip_espressif_fe_model::pbus::PbusScript;
-use oer_ip_espressif_tsens_block::RangeSince;
+use oer_ip_espressif_tsens_block::{RangeSince, Supplied, Supply};
 use oer_ip_espressif_tsens_model::{SensorOutput, TemperatureSensor};
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{JournalLog, Probe, Unmarked};

@@ -23,7 +23,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     start::prepare,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
-use oer_soc_espressif_esp32s31_hal::radio::places::{ChipPlaces, RadioPlaces};
+use oer_soc_espressif_esp32s31_hal::places::ChipPlaces;
+use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow,
     radio::ieee80211::{

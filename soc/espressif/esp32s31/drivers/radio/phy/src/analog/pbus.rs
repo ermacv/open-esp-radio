@@ -15,7 +15,7 @@ use oer_ip_espressif_fe_block::{
 };
 use oer_portable_time_contracts_settle::{SettleCounter, Wait};
 use oer_soc_espressif_esp32s31_hal::{
-    system::owner::{SharedPhyAccess, SharedPhyContext},
+    radio::owner::{SharedPhyAccess, SharedPhyContext},
     types::PhyWifiEnable,
 };
 

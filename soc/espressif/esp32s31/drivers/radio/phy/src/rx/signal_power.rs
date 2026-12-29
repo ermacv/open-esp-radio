@@ -49,7 +49,7 @@ pub(crate) fn signal_power<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
     window: BinaryWindow,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,

@@ -1,5 +1,7 @@
 #![no_std]
-use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::{EarlyConsole, UsbConsole};
+use oer_soc_espressif_esp32s31_hal::{
+    peripherals::usb_serial_jtag::UsbConsole, system::boot::EarlyConsole,
+};
 
 fn other_hart<T: Send>(_: T) {}
 

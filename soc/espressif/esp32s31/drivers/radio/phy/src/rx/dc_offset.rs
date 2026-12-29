@@ -390,11 +390,11 @@ const RX_DCO_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
 /// The vendor's three procedures that hold the field so read it first and
 /// write the read value back: `phy_xtal_duty_cal`, `phy_set_rx_gain_table`
 /// and `phy_pbus_rx_dco_cal_1step_new`.
-pub struct ControlCleared<'a, R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess> {
+pub struct ControlCleared<'a, R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess> {
     registers: &'a mut R,
 }
 
-impl<'a, R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess> ControlCleared<'a, R> {
+impl<'a, R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess> ControlCleared<'a, R> {
     /// The level over the PHY's `registers`, not yet set up:
     /// [`crate::scope::within`] sets it up and takes it down.
     pub const fn new(registers: &'a mut R) -> Self {
@@ -407,7 +407,7 @@ impl<'a, R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess> Cont
     }
 }
 
-impl<R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess> crate::scope::Level
+impl<R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess> crate::scope::Level
     for ControlCleared<'_, R>
 {
     type SetUpFault = crate::fault::PhyFault;
@@ -443,7 +443,7 @@ pub(crate) fn rx_dco<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
     initial: SearchedReceiveDcPair,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
@@ -457,7 +457,7 @@ fn rx_dco_rounds<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
     initial: SearchedReceiveDcPair,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
@@ -549,7 +549,7 @@ pub(crate) fn rx_dc_minimum<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
     request: PhyRxDcMinimumRequest,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,

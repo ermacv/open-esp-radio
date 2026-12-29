@@ -6,8 +6,8 @@ use oer_soc_espressif_family_radio_modem_clock::execution::{acquire, release};
 
 use super::*;
 use crate::{
-    phy_pac_mut,
     power::clock::{ModemClockModule, ModemClocks},
+    radio::owner::phy_pac_mut,
     radio::phy::{
         on_journal::{Placement, same_accesses},
         registers::RadioPhyParts,

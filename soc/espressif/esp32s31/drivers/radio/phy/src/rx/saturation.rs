@@ -46,7 +46,7 @@ const SATURATION_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
 struct DebugMode<
     'a,
     K: oer_portable_time_contracts_settle::SettleCounter + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
 > {
     counter: &'a K,
     registers: &'a mut R,
@@ -54,7 +54,7 @@ struct DebugMode<
 
 impl<
     K: oer_portable_time_contracts_settle::SettleCounter + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
 > crate::scope::Level for DebugMode<'_, K, R>
 {
     type SetUpFault = crate::fault::PhyFault;
@@ -91,7 +91,7 @@ pub(crate) fn rx_saturation<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<PhyRxSaturation, crate::fault::PhyFault> {

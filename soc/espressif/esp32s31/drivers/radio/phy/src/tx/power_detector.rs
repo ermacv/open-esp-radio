@@ -117,7 +117,7 @@ pub(crate) fn pwdet<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
     environment: crate::tx::calibration::PhyTxCalibrationParameters,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,

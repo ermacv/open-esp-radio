@@ -44,8 +44,9 @@ use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled};
 use oer_ip_espressif_wifi_mac_block::transmit::{Sends, Silent};
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_protocols_ieee80211_contracts_lower_mac::ShutGate;
+use oer_soc_espressif_esp32s31_hal::places::ChipPlaces;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, OpenMac};
-use oer_soc_espressif_esp32s31_hal::radio::places::{ChipPlaces, RadioPlaces};
+use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 
 use crate::ClosedLine;
 

@@ -44,8 +44,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_session::{
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     Code, Range, SAR_I2C_RESET_SETTLE, SensorSupply, TemperatureShift,
 };
+use oer_soc_espressif_esp32s31_hal::places::ChipPlaces;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{MacAtRest, UnresetMac, WifiOn};
-use oer_soc_espressif_esp32s31_hal::radio::places::ChipPlaces;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 
 /// What the owner asks of the session.

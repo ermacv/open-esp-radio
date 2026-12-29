@@ -2,8 +2,9 @@
 //! of one operation. A loan is a borrow: letting it go gives nothing back,
 //! because nothing left the domain.
 use super::{RadioDomain, SharedRadioState};
+use crate::places::ChipPlaces;
 use crate::radio::modem::ownership::CoexistenceBlocks as _;
-use crate::radio::places::{ChipPlaces, RadioPlaces};
+use crate::radio::places::RadioPlaces;
 
 /// The PHY's registers, lent from the domain.
 ///
@@ -25,7 +26,7 @@ use crate::radio::places::{ChipPlaces, RadioPlaces};
 /// the hart stands at it until the watchdog
 /// (HW_S31_WIFI_BB_BRX_NEEDS_WIFI_APB_20261226), so the operations that reach it are
 /// asked of such a loan
-/// ([`CalibrationAccess`](crate::system::owner::CalibrationAccess)):
+/// ([`CalibrationAccess`](crate::radio::owner::CalibrationAccess)):
 ///
 /// ```
 /// use oer_soc_espressif_esp32s31_hal::radio::{domain::Clocked, phy::baseband_receiver_agc};
@@ -46,7 +47,7 @@ use crate::radio::places::{ChipPlaces, RadioPlaces};
 /// ```
 pub struct PhyHardware<
     'a,
-    P: crate::radio::places::RadioPlaces = crate::radio::places::ChipPlaces,
+    P: crate::radio::places::RadioPlaces = crate::places::ChipPlaces,
     C = WithoutCalibration,
 > {
     pub(crate) registers: &'a mut crate::radio::phy::RadioPhyRegisters<P>,

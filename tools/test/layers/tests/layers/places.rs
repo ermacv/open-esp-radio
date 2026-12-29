@@ -67,22 +67,22 @@ const CHIP_ALONE: &[(&str, &str, &str)] = &[
         "from the PAC's partition",
     ),
     (
-        "soc/espressif/esp32s31/hal/src/system/root.rs",
+        "soc/espressif/esp32s31/hal/src/radio/partitions.rs",
         "RadioHardware::reunite",
         "the root's reunion",
     ),
     (
-        "soc/espressif/esp32s31/hal/src/system/root.rs",
+        "soc/espressif/esp32s31/hal/src/radio/partitions.rs",
         "RadioHardware::split",
         "the root's split",
     ),
     (
-        "soc/espressif/esp32s31/hal/src/system/root.rs",
+        "soc/espressif/esp32s31/hal/src/radio/partitions.rs",
         "WifiPartition::from_parts",
         "the root's partition",
     ),
     (
-        "soc/espressif/esp32s31/hal/src/system/root.rs",
+        "soc/espressif/esp32s31/hal/src/radio/partitions.rs",
         "WifiPartition::into_parts",
         "the root's partition",
     ),

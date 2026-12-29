@@ -4,7 +4,7 @@
 //!
 //! The root gives the block as [`ConsoleParts`]. The bootstrap compares it and
 //! sets it up where it differs, and makes the one early writer of it
-//! ([`EarlyConsole`]); a program's root makes the writer of the block as its
+//! (`system::boot::EarlyConsole`); a program's root makes the writer of the block as its
 //! bootstrap left it. The console's driver takes the writer whole
 //! ([`early::Early::retire`]), and no line is written by it any more. No path
 //! that ends the program has the console: it writes its record, and the next
@@ -17,8 +17,6 @@
 //! hart. The events' enable is the task's own: alone it lets nobody in.
 
 use oer_ip_espressif_usb_serial_jtag_block::{Handler, registers};
-use oer_portable_time_values::{CounterRate, Duration};
-use oer_portable_values_counter::{Hertz, Reading, Ticks};
 use oer_soc_espressif_esp32s31_pac::{
     cnnt_sys::UsbSerialJtagPhyClockReset,
     dictionaries::{ClockGate, Reset},
@@ -28,11 +26,9 @@ use oer_soc_espressif_esp32s31_pac::{
 };
 pub use oer_soc_espressif_family_drivers_usb_serial_jtag::device::Found;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::device::{self, ClocksAndReset};
-use oer_soc_espressif_family_drivers_usb_serial_jtag::early::{self, Patience, Waits};
+use oer_soc_espressif_family_drivers_usb_serial_jtag::early;
 
-use crate::system::boot::{FASTEST_CPU, SLOWEST_CPU};
 use oer_portable_machine_mmio::{At, Placement, StandsOn};
-use oer_portable_machine_riscv::HartCycles;
 
 #[cfg(test)]
 mod tests;
@@ -54,72 +50,8 @@ pub struct UsbClocks<B: Placement = UsbBusClockPlacement, C: Placement = UsbPhyC
     phy: UsbSerialJtagPhyClockReset<C>,
 }
 
-/// What an early record may wait for room in the FIFO, at the CPU's
-/// fastest rate ([`FASTEST_CPU`]): the host takes a packet in about a millisecond, so ten
-/// leave it time for some packets. At a slower CPU the same cycles last
-/// longer, up to [`EARLY_RECORD_LONGEST`]; at the fastest the wait is this.
-const EARLY_WAIT: Duration = Duration::from_millis(10);
-
-/// The early writer's patience: [`EARLY_WAIT`] in cycles of the fastest
-/// CPU, rounded up.
-pub const EARLY_PATIENCE: Patience<HartCycles> = const {
-    let Some(cycles) = CounterRate::new(FASTEST_CPU).ticks_up(EARLY_WAIT).narrow() else {
-        panic!("the early wait's cycles fit the 32-bit counter");
-    };
-    // The span is read modulo 2^32: the wait must stay well below one wrap at
-    // the fastest rate.
-    if cycles.reaches(Ticks::new(u32::MAX / 2)) {
-        panic!("the early wait lies within half the counter's wrap");
-    }
-    Patience::cycles(cycles)
-};
-
-/// The longest an early record waits for room: [`EARLY_PATIENCE`]'s cycles
-/// at the slowest rate the CPU runs at ([`SLOWEST_CPU`]), rounded up. A faster
-/// CPU waits shorter. The bootstrap's watchdog counts it after the boot's
-/// deadline.
-pub const EARLY_RECORD_LONGEST: Duration = early_record_at(SLOWEST_CPU);
-
-/// The longest an early record waits for room while the CPU runs at `cpu`, rounded up.
-pub const fn early_record_at(cpu: Hertz) -> Duration {
-    CounterRate::new(cpu).time_up(EARLY_PATIENCE.get().wide())
-}
-
-/// The wait of an early record: [`EARLY_PATIENCE`] on the CPU's cycle counter.
-pub struct EarlyWaits;
-
-impl Waits for EarlyWaits {
-    type Counter = HartCycles;
-    const PATIENCE: Patience<HartCycles> = EARLY_PATIENCE;
-
-    fn cycles() -> Reading<HartCycles> {
-        #[cfg(target_arch = "riscv32")]
-        {
-            oer_portable_machine_riscv::cycle32()
-        }
-        // The host writes no early record on the chip's block. The arm lets
-        // host builds type-check the writer.
-        #[cfg(not(target_arch = "riscv32"))]
-        {
-            Reading::new(0)
-        }
-    }
-}
-
 /// The console's block as the root gives it.
 pub type ConsoleParts = early::Parts<UsbSerialJtagPlacement, UsbClocks>;
-
-/// The console before its driver: the one early writer, in the bootstrap and in a program's
-/// start.
-pub type EarlyConsole = early::Early<UsbSerialJtagPlacement, UsbClocks, EarlyWaits>;
-
-// The writer goes from hand to hand: its parts are places fixed at build and
-// take no room.
-const _: () = {
-    if size_of::<EarlyConsole>() > 2 * size_of::<usize>() {
-        panic!("the early writer goes from hand to hand in two words");
-    }
-};
 
 /// The console's block, of no user: the driver's, which stays on its hart.
 pub type UsbConsole = early::Block<UsbSerialJtagPlacement, UsbClocks>;
