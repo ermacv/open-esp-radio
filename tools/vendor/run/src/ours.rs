@@ -91,7 +91,7 @@ mod tests {
     fn what_is_asked_stands_once_beside_the_ends_the_tally_tells() {
         use oer_portable_machine_model::{Asked, RunDuration};
         let log = JournalLog::marked(crate::registration::devices(
-            crate::registration::Detector::Quiet,
+            crate::registration::World::Still,
         ));
         let counter = Counting::new(&log);
         oer_portable_time_contracts_settle::hold(oer_portable_time_contracts_settle::Settle::new(

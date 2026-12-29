@@ -113,6 +113,10 @@ struct Cli {
     /// built from.
     #[arg(long)]
     root: Option<PathBuf>,
+    /// What the devices measure in a comparison: by default `moving`. `all` makes each comparison
+    /// in every daily world and takes none.
+    #[arg(long, value_enum, global = true)]
+    world: Option<registration::World>,
     #[command(subcommand)]
     command: Command,
 }
@@ -121,7 +125,7 @@ struct Cli {
 enum Command {
     #[command(flatten)]
     Comparison(Comparison),
-    /// Every comparison, each with its arguments' defaults: one table of
+    /// Every comparison in each daily world, the channel at each width: one table of
     /// their exit codes and counts (access blocks, write blocks, state
     /// words, time's partings) on stdout, as Markdown. A report: its exit code is 0
     /// whatever the comparisons found, 2 where the tool could not write
@@ -159,12 +163,8 @@ enum Comparison {
     PbusClear,
     /// The library's `register_chipv7_phy` (pinned `libphy.a` linked over
     /// the ROM) run to its return, given ESP-IDF's default `init_data` and
-    /// a zeroed `cal_data`. The power detector reads a parabola over the
-    /// forced DCO codes, its least as `detector` says.
-    Registration {
-        #[arg(long, value_enum, default_value_t = registration::Detector::Near)]
-        detector: registration::Detector,
-    },
+    /// a zeroed `cal_data`.
+    Registration,
     /// The ROM's `phy_dcode_cal_init` from the registration's memory,
     /// against our `dcode` after our registration.
     Dcode,
@@ -187,12 +187,8 @@ enum Comparison {
     Pass,
     /// The library's `phy_param_track_tot` after `phy_track_temp_debug(2,
     /// 0)`, against our `pass` with the same debug policy: both calibration
-    /// branches due. The power detector reads a parabola over the forced
-    /// DCO codes, its least as `detector` says.
-    PassForced {
-        #[arg(long, value_enum, default_value_t = registration::Detector::Near)]
-        detector: registration::Detector,
-    },
+    /// branches due.
+    PassForced,
     /// The library's `phy_txdc_cal_init` from the registration's memory,
     /// against our `tx_dc` after our registration.
     TxDc,
@@ -213,12 +209,8 @@ enum Comparison {
     TrackCalibration,
     /// The library's `phy_cal_param_track` after `phy_track_temp_debug(2,
     /// 0)`, against our `track_calibration` with the same debug policy:
-    /// both its branches due. The power detector reads a parabola over the
-    /// forced DCO codes, its least as `detector` says.
-    TrackCalibrationForced {
-        #[arg(long, value_enum, default_value_t = registration::Detector::Near)]
-        detector: registration::Detector,
-    },
+    /// both its branches due.
+    TrackCalibrationForced,
 }
 
 impl Comparison {
@@ -226,69 +218,107 @@ impl Comparison {
     const fn name(&self) -> &'static str {
         match self {
             Self::PbusClear => "pbus-clear",
-            Self::Registration { .. } => "registration",
+            Self::Registration => "registration",
             Self::Dcode => "dcode",
             Self::Close => "close",
             Self::Wake => "wake",
             Self::Channel { .. } => "channel",
             Self::Pass => "pass",
-            Self::PassForced { .. } => "pass-forced",
+            Self::PassForced => "pass-forced",
             Self::TxDc => "tx-dc",
             Self::TrackRfpll => "track-rfpll",
             Self::TrackRfpllForced => "track-rfpll-forced",
             Self::TrackWifiI2c => "track-wifi-i2c",
             Self::TrackTxPower => "track-tx-power",
             Self::TrackCalibration => "track-calibration",
-            Self::TrackCalibrationForced { .. } => "track-calibration-forced",
+            Self::TrackCalibrationForced => "track-calibration-forced",
         }
     }
 
-    /// Every comparison the command line names, each with its arguments'
-    /// defaults, in the order of their subcommands.
+    /// Every comparison the command line names, in the order of their subcommands, the channel at each
+    /// width.
     fn every() -> Result<Vec<Self>, String> {
-        use clap::{FromArgMatches as _, Subcommand as _};
+        use clap::{FromArgMatches as _, Subcommand as _, ValueEnum as _};
         let command = Self::augment_subcommands(clap::Command::new("vendor-run"));
-        command
-            .get_subcommands()
-            .map(|subcommand| {
-                let matches = command
-                    .clone()
-                    .try_get_matches_from(["vendor-run", subcommand.get_name()])
-                    .map_err(|error| error.to_string())?;
-                Self::from_arg_matches(&matches).map_err(|error| error.to_string())
-            })
-            .collect()
+        let mut every = Vec::new();
+        for subcommand in command.get_subcommands() {
+            let matches = command
+                .clone()
+                .try_get_matches_from(["vendor-run", subcommand.get_name()])
+                .map_err(|error| error.to_string())?;
+            match Self::from_arg_matches(&matches).map_err(|error| error.to_string())? {
+                Self::Channel { width: _ } => every.extend(
+                    after::Width::value_variants()
+                        .iter()
+                        .map(|&width| Self::Channel { width }),
+                ),
+                one => every.push(one),
+            }
+        }
+        Ok(every)
     }
 
-    /// What the power detector reads: a parabola where the TX DC search
-    /// through it is compared, every sample zero elsewhere.
-    const fn detector(&self) -> registration::Detector {
-        match self {
-            Self::Registration { detector }
-            | Self::PassForced { detector }
-            | Self::TrackCalibrationForced { detector } => *detector,
-            _ => registration::Detector::Quiet,
-        }
+    /// Whether its devices measure anything: the comparison of the PBUS's clear has devices of its own.
+    const fn measures(&self) -> bool {
+        !matches!(self, Self::PbusClear)
     }
 
     /// The family a second entry compares; none for the first entries.
     const fn family(&self) -> Option<after::Family> {
         match self {
-            Self::PbusClear | Self::Registration { .. } => None,
+            Self::PbusClear | Self::Registration => None,
             Self::Dcode => Some(after::Family::Dcode),
             Self::Close => Some(after::Family::Close),
             Self::Wake => Some(after::Family::Wake),
             Self::Channel { width } => Some(after::Family::Channel(*width)),
             Self::Pass => Some(after::Family::Pass),
-            Self::PassForced { .. } => Some(after::Family::PassForced),
+            Self::PassForced => Some(after::Family::PassForced),
             Self::TxDc => Some(after::Family::TxDc),
             Self::TrackRfpll => Some(after::Family::TrackRfpll),
             Self::TrackRfpllForced => Some(after::Family::TrackRfpllForced),
             Self::TrackWifiI2c => Some(after::Family::TrackWifiI2c),
             Self::TrackTxPower => Some(after::Family::TrackTxPower),
             Self::TrackCalibration => Some(after::Family::TrackCalibration),
-            Self::TrackCalibrationForced { .. } => Some(after::Family::TrackCalibrationForced),
+            Self::TrackCalibrationForced => Some(after::Family::TrackCalibrationForced),
         }
+    }
+}
+
+/// A comparison in a world.
+struct Case {
+    comparison: Comparison,
+    world: registration::World,
+}
+
+impl Case {
+    /// The table's cases: every comparison in each daily world, one that measures nothing once.
+    fn daily() -> Result<Vec<Self>, String> {
+        let mut cases = Vec::new();
+        for world in registration::World::DAILY {
+            for comparison in Comparison::every()? {
+                if comparison.measures() || world == registration::World::Still {
+                    cases.push(Self { comparison, world });
+                }
+            }
+        }
+        Ok(cases)
+    }
+
+    /// Its row's name and its report's.
+    fn name(&self) -> String {
+        let mut name = self.comparison.name().to_owned();
+        if let Comparison::Channel { width } = &self.comparison {
+            name.push_str(match width {
+                after::Width::Twenty => "",
+                after::Width::Above => "-above",
+                after::Width::Below => "-below",
+            });
+        }
+        if self.comparison.measures() {
+            name.push('-');
+            name.push_str(self.world.name());
+        }
+        name
     }
 }
 
@@ -433,6 +463,7 @@ fn linked(root: &std::path::Path, library: Library) -> Result<(Image, String), S
 fn compare(
     root: Option<&std::path::Path>,
     comparison: &Comparison,
+    world: registration::World,
 ) -> Result<(String, report::Judged), String> {
     let checkout = match root {
         Some(root) => Checkout::new(root),
@@ -475,20 +506,20 @@ fn compare(
             out.push_str(&format!("verdict {:?}\n", judged.verdict));
             Ok((out, judged))
         }
-        Comparison::Registration { .. }
+        Comparison::Registration
         | Comparison::Dcode
         | Comparison::Close
         | Comparison::Wake
         | Comparison::Channel { .. }
         | Comparison::Pass
-        | Comparison::PassForced { .. }
+        | Comparison::PassForced
         | Comparison::TxDc
         | Comparison::TrackRfpll
         | Comparison::TrackRfpllForced
         | Comparison::TrackWifiI2c
         | Comparison::TrackTxPower
         | Comparison::TrackCalibration
-        | Comparison::TrackCalibrationForced { .. } => {
+        | Comparison::TrackCalibrationForced => {
             let (mut image, pins) = linked(&checkout.root, Library::Phy)?;
             out.push_str(&pins);
             let (init_path, init_pin) = pinned(&checkout.root, init_data::ARTIFACT)?;
@@ -509,17 +540,12 @@ fn compare(
                 registration::CAL_DATA,
                 registration::PHY_RF_CAL_FULL
             ));
-            out.push_str(&format!("  power detector {:?}\n", comparison.detector()));
+            out.push_str(&format!("  world  {}\n", world.name()));
             let names = |pc| image.function_at(pc).map(|function| function.name.as_str());
             let compared = match comparison.family() {
                 None => {
                     out.push_str(&format!("  ours   {}\n", registration::PROCEDURE));
-                    registration::compare(
-                        &image,
-                        entry,
-                        image.function(HOLD),
-                        comparison.detector(),
-                    )
+                    registration::compare(&image, entry, image.function(HOLD), world)
                 }
                 Some(family) => {
                     let mut between = Vec::new();
@@ -549,7 +575,7 @@ fn compare(
                         then,
                         family,
                         image.function(HOLD),
-                        comparison.detector(),
+                        world,
                     )
                 }
             };
@@ -569,8 +595,8 @@ fn all(
     since: Option<&std::path::Path>,
 ) -> Result<(String, u8), String> {
     let mut rows = Vec::new();
-    for comparison in Comparison::every()? {
-        let (text, ran) = match compare(root, &comparison) {
+    for case in Case::daily()? {
+        let (text, ran) = match compare(root, &case.comparison, case.world) {
             Ok((text, judged)) => (
                 text,
                 table::Ran::Judged {
@@ -581,10 +607,10 @@ fn all(
             Err(error) => (format!("vendor-run: {error}\n"), table::Ran::Failed),
         };
         if let Some(out) = out {
-            write(&out.join(format!("{}.txt", comparison.name())), &text)?;
+            write(&out.join(format!("{}.txt", case.name())), &text)?;
         }
         rows.push(table::Row {
-            name: comparison.name().to_owned(),
+            name: case.name(),
             ran,
         });
     }
@@ -738,10 +764,20 @@ fn write(path: &std::path::Path, text: &str) -> Result<(), String> {
     std::fs::write(path, text).map_err(|error| format!("{}: {error}", path.display()))
 }
 
+/// Why a command takes no `--world`.
+const NO_WORLD: &str = "`--world` is of a comparison whose devices measure";
+
 fn run(cli: &Cli) -> Result<(String, u8), String> {
     match &cli.command {
-        Command::Comparison(comparison) => compare(cli.root.as_deref(), comparison)
-            .map(|(text, judged)| (text, report::code(judged.verdict))),
+        Command::Comparison(comparison) => {
+            if cli.world.is_some() && !comparison.measures() {
+                return Err(NO_WORLD.to_owned());
+            }
+            let world = cli.world.unwrap_or(registration::World::Moving);
+            compare(cli.root.as_deref(), comparison, world)
+                .map(|(text, judged)| (text, report::code(judged.verdict)))
+        }
+        _ if cli.world.is_some() => Err(NO_WORLD.to_owned()),
         Command::All { out, since } => all(cli.root.as_deref(), out.as_deref(), since.as_deref()),
         Command::Pins => Ok((
             format!(

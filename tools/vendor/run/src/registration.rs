@@ -8,6 +8,9 @@ use oer_analysis_journal_run::{
     run,
 };
 use oer_analysis_riscv_execute::{Contents, Reg, Segment};
+use oer_ip_espressif_fe_model::estimator::{
+    Accumulators, DcoCodes, Estimator, EstimatorScript, Signal,
+};
 use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
@@ -15,6 +18,7 @@ use oer_ip_espressif_fe_model::power_detector::Conversion;
 use oer_ip_espressif_fe_model::power_detector::Samples;
 use oer_ip_espressif_fe_model::power_detector::Sar;
 use oer_ip_espressif_fe_model::power_detector::SarScript;
+use oer_ip_espressif_fe_model::transmit_dc_offset::{Comparator, TxDcMeasurement, TxDcScript};
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
@@ -139,6 +143,91 @@ const EFUSE: Region = oer_soc_espressif_esp32s31_testing_models::regions::efuse:
 /// The models' type.
 pub type Devices = PhyDevices<FromFacts, Settled>;
 
+/// What the devices measure in a comparison. Each answers by what it was given and not by how often
+/// it was read, for the two sides read a word unequally often where a pair says so.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, clap::ValueEnum)]
+pub enum World {
+    /// Every measurement reads zero.
+    Still,
+    /// Every measurement moves with the codes that a calibration forces, or has a value of its own,
+    /// of either sign: the searches come to an end inside their range, and what is computed of a
+    /// measurement shows. Made up for the comparison but for the power detector's curve ([`Detector`]).
+    Moving,
+    /// As [`Self::Moving`], the power detector's least further than a spacing from the search's start:
+    /// there the two sides part by a decision (the pair `txdc-search` says which).
+    Far,
+}
+
+impl World {
+    /// The worlds that every comparison is made in, once a day.
+    pub const DAILY: [Self; 2] = [Self::Still, Self::Moving];
+
+    /// Its name in the table.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Still => "still",
+            Self::Moving => "moving",
+            Self::Far => "far",
+        }
+    }
+
+    const fn detector(self) -> Detector {
+        match self {
+            Self::Still => Detector::Quiet,
+            Self::Moving => Detector::Near,
+            Self::Far => Detector::Far,
+        }
+    }
+
+    const fn estimator(self) -> EstimatorScript {
+        match self {
+            Self::Still => EstimatorScript::QUIET,
+            Self::Moving | Self::Far => MOVING_ESTIMATOR,
+        }
+    }
+
+    const fn tx_dc(self) -> TxDcScript {
+        match self {
+            Self::Still => TxDcScript::QUIET,
+            Self::Moving | Self::Far => MOVING_TX_DC,
+        }
+    }
+}
+
+/// A receiver whose offset lies a little off the middle of each DCO's range, on either side of it, and a
+/// signal whose two halves have not one sign.
+const MOVING_ESTIMATOR: EstimatorScript = EstimatorScript {
+    accumulators: Accumulators::OfDcos(moving_offset),
+    signal: Signal::Constant([0x5000, -0x140, 0x230, 0x4e00]),
+    ..EstimatorScript::QUIET
+};
+
+/// The accumulators of a receiver whose offset the codes 248 and 263 of the first paths cancel with the
+/// second paths at their middle, 256, or as much less at either as the other has more.
+///
+/// A calibration divides them by its window and by 64. So a code of a first path is about 16 of its units
+/// and one of a second path 4: more than it lets be and less than its smallest shift keeps, so that a
+/// search's last steps are of one code.
+fn moving_offset(codes: DcoCodes) -> [i32; 3] {
+    const FIRST: i32 = 1 << 22;
+    const SECOND: i32 = 1 << 20;
+    let off = |codes: [u16; 2], side: usize, cancels: i32, weight: i32| {
+        let code = codes.get(side).copied().map_or(0, i32::from);
+        code.saturating_sub(cancels).saturating_mul(weight)
+    };
+    let left = |side, cancels| {
+        off(codes.first, side, cancels, FIRST).saturating_add(off(codes.second, side, 256, SECOND))
+    };
+    [left(0, 248), left(1, 263), 0x0080_0000]
+}
+
+/// A transmitter whose offset the codes 262 and 251 cancel.
+const MOVING_TX_DC: TxDcScript = TxDcScript {
+    i: Comparator::OfDcos(|[a, _]| a > 262),
+    q: Comparator::OfDcos(|[_, b]| b > 251),
+    ..TxDcScript::QUIET
+};
+
 /// What the power detector reads in a comparison: every sample zero, or
 /// a parabola over the DCO codes PBUS forced, its least a little or more
 /// than a spacing from the TX DC search's start (256 at the registration).
@@ -146,7 +235,7 @@ pub type Devices = PhyDevices<FromFacts, Settled>;
 /// SOURCE (the parabola's floor and curvature):
 /// HW_S31_TX_DC_DENSE_SCAN_20261212, floor about 1 646, 0.182 a code
 /// squared.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, clap::ValueEnum)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Detector {
     /// Every sample zero.
     Quiet,
@@ -195,9 +284,9 @@ fn far(codes: [u16; 2]) -> u16 {
 /// The models: PBUS and the analog master idle at their first read, the
 /// Wi-Fi baseband enabled, the analog devices settled ([`Settled`]), the frequency
 /// synthesizer ready at the first read after each software start, as the
-/// HAL's model of it says a ready synthesizer reads; the power detector as
-/// `detector` says.
-pub fn devices(detector: Detector) -> Devices {
+/// HAL's model of it says a ready synthesizer reads; the measurements as
+/// `world` says.
+pub fn devices(world: World) -> Devices {
     let mut devices = PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
@@ -208,7 +297,9 @@ pub fn devices(detector: Detector) -> Devices {
         FromFacts,
     );
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
-    devices.fe.sar = Sar::new(detector.script());
+    devices.fe.sar = Sar::new(world.detector().script());
+    devices.fe.estimator = Estimator::new(world.estimator());
+    devices.fe.tx_dc = TxDcMeasurement::new(world.tx_dc());
     devices
 }
 
@@ -336,8 +427,8 @@ pub const POLLS: u32 = 1_000;
 
 /// The journal of one side: the models, the PHY's blocks and the eFuse
 /// block.
-pub fn journal(detector: Detector) -> JournalLog<Devices, Mark> {
-    let log = JournalLog::marked(devices(detector));
+pub fn journal(world: World) -> JournalLog<Devices, Mark> {
+    let log = JournalLog::marked(devices(world));
     stand(&log, 0);
     log.block(EFUSE, 0);
     log
@@ -457,15 +548,15 @@ pub fn extents(image: &Image, names: &[&str]) -> Vec<(ImageAddress<Space>, Image
 }
 
 /// Both sides: ours, then `register_chipv7_phy` at `entry` of `image`,
-/// each call to `hold` taken as `ets_delay_us`, the power detector as
-/// `detector` says.
+/// each call to `hold` taken as `ets_delay_us`, the measurements as
+/// `world` says.
 pub fn compare(
     image: &Image,
     entry: ImageAddress<Space>,
     hold: Option<ImageAddress<Space>>,
-    detector: Detector,
+    world: World,
 ) -> Compared {
-    let ours_log = journal(detector);
+    let ours_log = journal(world);
     // The sensor's owner powers it before the registration, as the image's
     // composition does before `register`: its power-on lies before the
     // compared part of our record, its switch-off after it.
@@ -494,7 +585,7 @@ pub fn compare(
             },
         )
     };
-    let vendor_log = journal(detector);
+    let vendor_log = journal(world);
     let vendor_start = state(&vendor_log);
     let parents = extents(image, &PARENTS);
     let standing = crate::pairs::standing(image);

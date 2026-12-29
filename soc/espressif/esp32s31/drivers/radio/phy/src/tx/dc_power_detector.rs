@@ -139,7 +139,7 @@ fn force_dco<
 /// detector's noise: the two may part by a few codes, and three codes from
 /// the least read 0.182 · 3² ≈ 1.6 above it, against a reading's noise of
 /// about 2. The vendor-run comparison over a modelled parabola whose least
-/// lies beyond a spacing from the start (`registration --detector far`,
+/// lies beyond a spacing from the start (`registration --world far`,
 /// least 276 and 239) finds the parabola's codes at the least and the
 /// vendor's at 273 and 241, three and two codes off; both are written in
 /// the gain memory's first data word, at bits 22 and 13

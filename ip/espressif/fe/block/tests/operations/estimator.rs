@@ -379,6 +379,27 @@ fn the_accumulators_follow_their_script() {
         ),
         [[6, -3, 9], [9, -3, 9], [9, 9, 9]]
     );
+    // By the codes of all four paths, whatever the level; one not yet forced is zero.
+    assert_eq!(
+        estimates(
+            Accumulators::OfDcos(|codes| {
+                let [first, second] = [codes.first, codes.second].map(|path| path.map(i32::from));
+                [first[0] - second[0], first[1] - second[1], 7]
+            }),
+            [
+                none,
+                &[
+                    dco(Selector::DcoA, PbusPath::First, 5),
+                    dco(Selector::DcoB, PbusPath::Second, 3),
+                ],
+                &[
+                    dco(Selector::DcoA, PbusPath::Second, 9),
+                    dco(Selector::DcoB, PbusPath::First, 4),
+                ],
+            ]
+        ),
+        [[0, 0, 7], [5, -3, 7], [-4, 1, 7]]
+    );
 }
 
 #[test]

@@ -9,6 +9,9 @@ use core::cell::Cell;
 use oer_ip_espressif_fe_block::registers::{Baseband, SIZE, tx_dc_measurement_control_status};
 use oer_portable_machine_model::{BlockWords, Read, Write, offset};
 
+use crate::pbus::Pbus;
+use oer_ip_espressif_fe_block::registers::pbus_command::{Path as PbusPath, Selector};
+
 /// The words of the front-end block a copy holds: the block's window.
 const FE_WORDS: usize = SIZE / 4;
 
@@ -29,20 +32,24 @@ pub enum Measurement {
 
 /// When one comparator reads high, by the reads of the word before (made
 /// up for a test: a residual offset's sign as the comparator sees it).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub enum Comparator {
     /// Always high or always low.
     Constant(bool),
     /// High at the read that follows `n` reads while `n` modulo `every`
     /// lies in `from..until`: a comparator that moves with the reads.
     Cycling { every: u32, from: u32, until: u32 },
+    /// High where the codes PBUS last forced at the first paths of DCO A and DCO B say so (none
+    /// forced: 0), and low before the first measurement: a residual offset that the codes cancel.
+    OfDcos(fn([u16; 2]) -> bool),
 }
 
 impl Comparator {
-    /// The comparator at the read that follows `earlier` ones.
-    fn at(self, earlier: u32) -> bool {
+    /// The comparator at the read that follows `earlier` ones, `codes` forced; none before the first measurement.
+    fn at(self, earlier: u32, codes: Option<[u16; 2]>) -> bool {
         match self {
             Self::Constant(high) => high,
+            Self::OfDcos(high) => codes.is_some_and(high),
             Self::Cycling { every, from, until } => earlier
                 .checked_rem(every)
                 .is_some_and(|phase| (from..until).contains(&phase)),
@@ -51,7 +58,7 @@ impl Comparator {
 }
 
 /// How a run scripts the TX DC measurement.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct TxDcScript {
     /// When a measurement reads ready.
     pub ready: Measurement,
@@ -138,14 +145,14 @@ impl TxDcMeasurement {
     }
 
     /// `read` comes: what the device holds then in a word of its own is put into `block`.
-    pub fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
-        if let Some((said, word)) = self.found(read) {
+    pub fn read(&self, block: &mut BlockWords<'_>, read: &Read, pbus: &Pbus) {
+        if let Some((said, word)) = self.found(read, pbus) {
             block.put(read.offset, said, word);
         }
     }
 
     /// The word `read` finds if it is the measurement's.
-    fn found(&self, read: &Read) -> Option<(u32, u32)> {
+    fn found(&self, read: &Read, pbus: &Pbus) -> Option<(u32, u32)> {
         use tx_dc_measurement_control_status::{
             I_COMPARATOR_HIGH_MASK as I, MEASUREMENT_READY_MASK as READY,
             Q_COMPARATOR_HIGH_MASK as Q,
@@ -165,12 +172,16 @@ impl TxDcMeasurement {
             .set(since.map(|reads| reads.saturating_add(1)));
         let earlier = self.reads.get();
         self.reads.set(earlier.saturating_add(1));
+        let codes = since.map(|_| {
+            [Selector::DcoA, Selector::DcoB]
+                .map(|selector| pbus.forced(selector, PbusPath::First).unwrap_or(0))
+        });
         let when = |condition: bool, mask: u32| if condition { mask } else { 0 };
         Some((
             READY | I | Q,
             when(ready, READY)
-                | when(self.script.i.at(earlier), I)
-                | when(self.script.q.at(earlier), Q),
+                | when(self.script.i.at(earlier, codes), I)
+                | when(self.script.q.at(earlier, codes), Q),
         ))
     }
 }

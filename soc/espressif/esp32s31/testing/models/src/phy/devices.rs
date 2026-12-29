@@ -124,7 +124,7 @@ impl FrontEnd {
         self.frequency.read(block, read);
         self.estimator.read(block, read, &self.pbus);
         self.sar.read(block, read, &self.pbus);
-        self.tx_dc.read(block, read);
+        self.tx_dc.read(block, read, &self.pbus);
     }
 }
 
