@@ -128,7 +128,8 @@ pub use data::{
 };
 pub mod transmit;
 pub use contention::{
-    Backoff, BackoffDraw, BackoffSource, Contention, RemainingLifetime, WindowExponent,
+    Backoff, BackoffDraw, BackoffSource, Contention, ContentionWindow, CountsFrom,
+    RemainingLifetime,
 };
 pub use life::{
     Install, MintSeal, OnChannel, PortBase, PortKey, PortPools, PortRates, RadioPort, Released,

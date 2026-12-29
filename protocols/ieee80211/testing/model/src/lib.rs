@@ -45,7 +45,7 @@ use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
 use oer_protocols_ieee80211_contracts_lower_mac::RemainingLifetime;
 use oer_protocols_ieee80211_contracts_lower_mac::Width;
-use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, SnrSample};
+use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, CountsFrom, SnrSample};
 use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, RxMetadata, SignalMetadata};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ReceiveFilter, ReceiveRule, Receives, StationReceive,
@@ -268,6 +268,8 @@ pub struct Publication {
     pub aifsn: U8<4>,
     /// The backoff in slots its chain started with.
     pub backoff: U16<15>,
+    /// From where that counts.
+    pub counts: CountsFrom,
     /// The time its chain's frames had left to live.
     pub lifetime: RemainingLifetime,
 }
@@ -2727,6 +2729,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
             protection,
             aifsn: contention.aifsn,
             backoff: contention.backoff.field(),
+            counts: contention.counts,
             lifetime,
             frames,
         });

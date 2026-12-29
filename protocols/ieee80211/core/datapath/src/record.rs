@@ -794,9 +794,11 @@ where
 /// (IEEE Std 802.11-2024, 10.23.2.2).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NextWindow {
-    /// Back to ECWmin: a frame of it was delivered, or none is kept for a
-    /// retry (each left, delivered or given up).
+    /// Back to ECWmin: a frame of it was delivered, or it asked for no answer.
     Least,
+    /// Back to ECWmin too, but behind an end like a failure's: nothing was delivered, and what it was of was given
+    /// up. The next draw counts from its start ([`CountsFrom`](oer_protocols_ieee80211_contracts_lower_mac::CountsFrom)).
+    GivenUp,
     /// Doubled, at most ECWmax: nothing was delivered and a frame is kept
     /// for a retry.
     Widened,
@@ -856,6 +858,8 @@ where
             NextWindow::Stays
         } else if tally.delivered == 0 && tally.kept > 0 {
             NextWindow::Widened
+        } else if tally.delivered == 0 && tally.dropped > 0 {
+            NextWindow::GivenUp
         } else {
             NextWindow::Least
         };

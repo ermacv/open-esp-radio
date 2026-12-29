@@ -37,10 +37,10 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::owner::Station;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregatePpdu, Backoff, BackoffDraw, BlockAckReport, ByCategory, ByContender, ChainKey,
-    ChainLength, Contention, Delivery, EdcaParameterSet, FrameRoom, GroupAt, IndeterminateCause,
-    Joins, Laying, OnChannel, PairwiseAt, PortRates, Ppdu, Protection, Publish, Published,
-    RemainingLifetime, Seal, Sent, Settlement, Single, SingleEnd, SingleOutcome, SinglePpdu,
-    SingleResponse, SupportedEdca, TxOutcome, TxPort, VifRole,
+    ChainLength, Contention, CountsFrom, Delivery, EdcaParameterSet, FrameRoom, GroupAt,
+    IndeterminateCause, Joins, Laying, OnChannel, PairwiseAt, PortRates, Ppdu, Protection, Publish,
+    Published, RemainingLifetime, Seal, Sent, Settlement, Single, SingleEnd, SingleOutcome,
+    SinglePpdu, SingleResponse, SupportedEdca, TxOutcome, TxPort, VifRole,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, TxList};
 use oer_protocols_ieee80211_core_datapath::record;
@@ -115,6 +115,7 @@ const EDCA: SupportedEdca<Caps> = edca::<LIFETIME_TU>();
 const CONTENTION: Contention<Caps> = Contention {
     aifsn: U8::constant::<2>(),
     backoff: Backoff::draw(EDCA.least(CATEGORY), BackoffDraw(0)),
+    counts: CountsFrom::Idle,
 };
 /// Every frame's lifetime: a frame is laid and started at once.
 const LIFETIME: RemainingLifetime = EDCA.remaining(CATEGORY, Duration::ZERO);

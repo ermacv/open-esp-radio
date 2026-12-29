@@ -17,37 +17,52 @@ use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 
 use crate::{Ieee80211Capabilities, SupportedEdca};
 
-/// The exponent of a category's contention window (CW = 2^e − 1), between
-/// the set's ECWmin and ECWmax, so at most `K`'s largest.
-pub struct WindowExponent<K> {
+/// From where a backoff counts its slots.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CountsFrom {
+    /// From when the medium fell idle: a start that comes behind the whole count goes at once.
+    Idle,
+    /// From the start itself. The category's last chain had no answer: another station may have sent in its
+    /// slot, and one that does the same work behind it starts in one slot with this again. Its count ran out
+    /// before the start, so the category does not send and draws anew (IEEE Std 802.11-2024, 10.23.2.4, and
+    /// 10.23.2.2, h)).
+    Start,
+}
+
+/// A category's contention window (CW = 2^e − 1), its exponent between
+/// the set's ECWmin and ECWmax, so at most `K`'s largest, and from where a draw of it counts.
+pub struct ContentionWindow<K> {
     exponent: U8<4>,
+    counts: CountsFrom,
     brand: PhantomData<fn() -> K>,
 }
 
-impl<K> Clone for WindowExponent<K> {
+impl<K> Clone for ContentionWindow<K> {
     fn clone(&self) -> Self {
         *self
     }
 }
-impl<K> Copy for WindowExponent<K> {}
-impl<K> PartialEq for WindowExponent<K> {
+impl<K> Copy for ContentionWindow<K> {}
+impl<K> PartialEq for ContentionWindow<K> {
     fn eq(&self, other: &Self) -> bool {
-        self.exponent == other.exponent
+        self.exponent == other.exponent && self.counts == other.counts
     }
 }
-impl<K> Eq for WindowExponent<K> {}
-impl<K> core::fmt::Debug for WindowExponent<K> {
+impl<K> Eq for ContentionWindow<K> {}
+impl<K> core::fmt::Debug for ContentionWindow<K> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_tuple("WindowExponent")
+        f.debug_tuple("ContentionWindow")
             .field(&self.exponent)
+            .field(&self.counts)
             .finish()
     }
 }
 
-impl<K> WindowExponent<K> {
-    const fn of(exponent: U8<4>) -> Self {
+impl<K> ContentionWindow<K> {
+    const fn of(exponent: U8<4>, counts: CountsFrom) -> Self {
         Self {
             exponent,
+            counts,
             brand: PhantomData,
         }
     }
@@ -96,7 +111,7 @@ impl<K> core::fmt::Debug for Backoff<K> {
 impl<K> Backoff<K> {
     /// The count drawn from `word` in the window of `exponent`: its low
     /// `exponent` bits, uniform in 0..=CW (IEEE Std 802.11-2024, 10.23.2.2).
-    pub const fn draw(exponent: WindowExponent<K>, word: BackoffDraw) -> Self {
+    pub const fn draw(exponent: ContentionWindow<K>, word: BackoffDraw) -> Self {
         // The exponent is at most 15: the mask keeps at most 15 bits, and
         // the field of 15 bits holds them all.
         let mask = (1_u32 << exponent.exponent.get()).wrapping_sub(1);
@@ -142,6 +157,8 @@ pub struct Contention<K> {
     pub aifsn: U8<4>,
     /// The backoff drawn for this start.
     pub backoff: Backoff<K>,
+    /// From where it counts.
+    pub counts: CountsFrom,
 }
 
 impl<K> Contention<K> {
@@ -150,6 +167,7 @@ impl<K> Contention<K> {
     pub const BEACON: Self = Self {
         aifsn: U8::<4>::constant::<1>(),
         backoff: Backoff::NONE,
+        counts: CountsFrom::Idle,
     };
 }
 
@@ -161,7 +179,7 @@ impl<K> Clone for Contention<K> {
 impl<K> Copy for Contention<K> {}
 impl<K> PartialEq for Contention<K> {
     fn eq(&self, other: &Self) -> bool {
-        self.aifsn == other.aifsn && self.backoff == other.backoff
+        self.aifsn == other.aifsn && self.backoff == other.backoff && self.counts == other.counts
     }
 }
 impl<K> Eq for Contention<K> {}
@@ -170,30 +188,46 @@ impl<K> core::fmt::Debug for Contention<K> {
         f.debug_struct("Contention")
             .field("aifsn", &self.aifsn)
             .field("backoff", &self.backoff)
+            .field("counts", &self.counts)
             .finish()
     }
 }
 
 impl<K: Ieee80211Capabilities> SupportedEdca<K> {
-    /// The window of `category` after a success or a frame given up: its
+    /// The window of `category` after a success: its
     /// ECWmin (IEEE Std 802.11-2024, 10.23.2.2).
-    pub const fn least(&self, category: WmmAccessCategory) -> WindowExponent<K> {
-        WindowExponent::of(self.get().access_category(category).wmm.ecw_min)
+    pub const fn least(&self, category: WmmAccessCategory) -> ContentionWindow<K> {
+        ContentionWindow::of(
+            self.get().access_category(category).wmm.ecw_min,
+            CountsFrom::Idle,
+        )
+    }
+
+    /// The window of `category` after a failed transmission whose frame was given up: its ECWmin, and its draws
+    /// count from their start as behind any failure (IEEE Std 802.11-2024, 10.23.2.2).
+    pub const fn given_up(&self, category: WmmAccessCategory) -> ContentionWindow<K> {
+        ContentionWindow::of(
+            self.get().access_category(category).wmm.ecw_min,
+            CountsFrom::Start,
+        )
     }
 
     /// The window of `category` after a failed transmission: one doubling
-    /// of `exponent`, at most ECWmax (IEEE Std 802.11-2024, 10.23.2.2).
+    /// of `exponent`, at most ECWmax (IEEE Std 802.11-2024, 10.23.2.2). Its draws count from their start.
     pub const fn widened(
         &self,
         category: WmmAccessCategory,
-        exponent: WindowExponent<K>,
-    ) -> WindowExponent<K> {
+        exponent: ContentionWindow<K>,
+    ) -> ContentionWindow<K> {
         let largest = self.get().access_category(category).wmm.ecw_max;
         if exponent.exponent.get() >= largest.get() {
-            WindowExponent::of(largest)
+            ContentionWindow::of(largest, CountsFrom::Start)
         } else {
             // Below ECWmax <= 15: one more is still a four-bit value.
-            WindowExponent::of(U8::<4>::field::<0>(exponent.exponent.get().wrapping_add(1)))
+            ContentionWindow::of(
+                U8::<4>::field::<0>(exponent.exponent.get().wrapping_add(1)),
+                CountsFrom::Start,
+            )
         }
     }
 
@@ -202,14 +236,14 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
     pub const fn within(
         &self,
         category: WmmAccessCategory,
-        exponent: WindowExponent<K>,
-    ) -> WindowExponent<K> {
+        exponent: ContentionWindow<K>,
+    ) -> ContentionWindow<K> {
         let wmm = self.get().access_category(category).wmm;
         let value = exponent.exponent.get();
         if value < wmm.ecw_min.get() {
-            WindowExponent::of(wmm.ecw_min)
+            ContentionWindow::of(wmm.ecw_min, exponent.counts)
         } else if value > wmm.ecw_max.get() {
-            WindowExponent::of(wmm.ecw_max)
+            ContentionWindow::of(wmm.ecw_max, exponent.counts)
         } else {
             exponent
         }
@@ -220,13 +254,14 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
     pub const fn contention(
         &self,
         category: WmmAccessCategory,
-        exponent: WindowExponent<K>,
+        exponent: ContentionWindow<K>,
         word: BackoffDraw,
     ) -> Contention<K> {
         let wmm = self.get().access_category(category).wmm;
         Contention {
             aifsn: wmm.aifsn,
             backoff: Backoff::draw(exponent, word),
+            counts: exponent.counts,
         }
     }
 }
