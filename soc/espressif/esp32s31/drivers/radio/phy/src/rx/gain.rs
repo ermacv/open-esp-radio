@@ -14,6 +14,7 @@ use crate::{
         PhyGeneratedRxGainTable, PhyRxGainBank, PhyRxGainEntry, PhyRxGainMemoryParameters,
         phy_generated_rx_gain_memory_entry,
     },
+    calibration::estimator::WholeDb,
     fault::PhyFault,
     record::{PhyRecord, WaitSite},
     rx::{
@@ -28,6 +29,7 @@ use crate::{
         },
     },
     scope::{Level, within},
+    tracking::{decision::Busy, parameters::CommonProgress},
     wait::WaitTally,
 };
 use oer_ip_espressif_fe_block::pbus::PhyClockPair;
@@ -143,19 +145,95 @@ pub(crate) fn rx_gain<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext
     tables: &mut PhyRxGainTables,
     record: &mut PhyRecord,
 ) -> Result<(), PhyFault> {
-    rx_gain_whole::<K, R>(counter, registers, parameters, tables, record)
+    let searched = searched::<K, R, core::convert::Infallible>(
+        counter,
+        registers,
+        parameters,
+        tables,
+        record,
+        |_, _, _, _| Ok(Ok(())),
+    )?;
+    let quality = match searched {
+        Ok(quality) => quality,
+        Err(never) => match never {},
+    };
+    published::<K, R>(counter, registers, parameters, tables, record, quality)
 }
 
-fn rx_gain_whole<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
+/// [`rx_gain`] that does as `busy` says about the channel, over the tables of an earlier calibration. Where the
+/// codes are kept, no table and no gain memory is written.
+///
+/// # Errors
+///
+/// [`rx_gain`]'s; the estimate it listens by is at the same site.
+pub fn rx_gain_unless_busy<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     counter: &K,
     registers: &mut R,
     parameters: PhyRxGainInitParameters,
     tables: &mut PhyRxGainTables,
     record: &mut PhyRecord,
+    busy: Busy,
+) -> Result<CommonProgress, PhyFault> {
+    let mut heard = None;
+    let searched = searched::<K, R, WholeDb>(
+        counter,
+        registers,
+        parameters,
+        tables,
+        record,
+        |search, registers, record, index_dc| match busy {
+            Busy::GoOn => Ok(Ok(())),
+            Busy::Keep => {
+                let power = search.listen::<R>(registers, record, index_dc)?;
+                heard = Some(power);
+                Ok(if power > QUIET { Err(power) } else { Ok(()) })
+            }
+        },
+    )?;
+    match searched {
+        Ok(quality) => {
+            published::<K, R>(counter, registers, parameters, tables, record, quality)?;
+            Ok(CommonProgress::Committed { heard })
+        }
+        Err(heard) => Ok(CommonProgress::Kept { heard }),
+    }
+}
+
+/// The searches of both banks behind `before`, which is asked with the receiver as the first of them finds it, but for
+/// the gain: they are made, or none is and the answer is why.
+fn searched<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext, S>(
+    counter: &K,
+    registers: &mut R,
+    parameters: PhyRxGainInitParameters,
+    tables: &mut PhyRxGainTables,
+    record: &mut PhyRecord,
+    before: impl FnOnce(
+        &Search<'_, K>,
+        &mut R,
+        &mut PhyRecord,
+        &[ReceiveDcPair; SHARED_CALIBRATION_GAIN.len()],
+    ) -> Result<Result<(), S>, PhyFault>,
+) -> Result<Result<PhyRxGainDcQuality, S>, PhyFault> {
+    within(ControlCleared::new(registers), |root| {
+        calibrate::<K, R, S>(
+            counter,
+            root.registers(),
+            parameters.dc,
+            tables,
+            record,
+            before,
+        )
+    })
+}
+
+fn published<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
+    counter: &K,
+    registers: &mut R,
+    parameters: PhyRxGainInitParameters,
+    tables: &PhyRxGainTables,
+    record: &mut PhyRecord,
+    dc: PhyRxGainDcQuality,
 ) -> Result<(), PhyFault> {
-    let dc = within(ControlCleared::new(&mut *registers), |root| {
-        calibrate::<K, R>(counter, root.registers(), parameters.dc, tables, record)
-    })?;
     // The searches' convergence, kept in the record.
     record.rx_dc_calibrated(dc);
     for bank in [PhyRxGainBank::Wifi, PhyRxGainBank::Shared] {
@@ -178,59 +256,70 @@ fn rx_gain_whole<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
 }
 
 /// Both banks' DC searches, the shared bank first: each in its bank's
-/// level, the shared one inside its field's.
-fn calibrate<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
+/// level, the shared one inside its field's, with `before` ahead of its first search.
+fn calibrate<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext, S>(
     counter: &K,
     registers: &mut R,
     dc: PhyRxGainDcParameters,
     tables: &mut PhyRxGainTables,
     record: &mut PhyRecord,
-) -> Result<PhyRxGainDcQuality, PhyFault> {
+    before: impl FnOnce(
+        &Search<'_, K>,
+        &mut R,
+        &mut PhyRecord,
+        &[ReceiveDcPair; SHARED_CALIBRATION_GAIN.len()],
+    ) -> Result<Result<(), S>, PhyFault>,
+) -> Result<Result<PhyRxGainDcQuality, S>, PhyFault> {
     use crate::analog::pbus::{BB_FIRST, force};
     let mut search = Search {
         counter,
         dc,
         quality: PhyRxGainDcQuality::EMPTY,
     };
-    for bank in [PhyRxGainDcBank::Shared, PhyRxGainDcBank::Wifi] {
-        let level = CalibrationBank::<K, R>::new(counter, &mut *registers, &mut *record);
-        within(level, |level| {
-            let (registers, record) = level.parts();
-            match bank {
-                PhyRxGainDcBank::Shared => {
-                    let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
-                        .read_result(BB_FIRST);
-                    force(
-                        counter,
-                        registers,
-                        ForceTest::new(BB_FIRST, value.with_bit_1()),
-                        record,
-                        SITE,
-                    )?;
-                    let field = SharedCalibrationOff::new(counter, registers, record);
-                    within(field, |field| {
-                        let (registers, record) = field.parts();
-                        search.bank::<R, SharedGains, { SHARED_CALIBRATION_GAIN.len() }>(
-                            registers,
-                            record,
-                            &SHARED_CALIBRATION_GAIN,
-                            &mut tables.shared_index_dc,
-                            &mut tables.wifi_fine_dc,
-                        )
-                    })
-                }
-                PhyRxGainDcBank::Wifi => search
-                    .bank::<R, WifiGains, { WIFI_CALIBRATION_GAIN.len() }>(
-                        registers,
-                        record,
-                        &WIFI_CALIBRATION_GAIN,
-                        &mut tables.wifi_index_dc,
-                        &mut tables.wifi_fine_dc,
-                    ),
+    let shared = CalibrationBank::<K, R>::new(counter, &mut *registers, &mut *record);
+    let goes_on = within(shared, |level| {
+        let (registers, record) = level.parts();
+        let value =
+            oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers).read_result(BB_FIRST);
+        force(
+            counter,
+            registers,
+            ForceTest::new(BB_FIRST, value.with_bit_1()),
+            record,
+            SITE,
+        )?;
+        let field = SharedCalibrationOff::new(counter, registers, record);
+        within(field, |field| {
+            let (registers, record) = field.parts();
+            if let Err(stop) = before(&search, registers, record, &tables.shared_index_dc)? {
+                return Ok(Err(stop));
             }
-        })?;
+            search
+                .bank::<R, SharedGains, { SHARED_CALIBRATION_GAIN.len() }>(
+                    registers,
+                    record,
+                    &SHARED_CALIBRATION_GAIN,
+                    &mut tables.shared_index_dc,
+                    &mut tables.wifi_fine_dc,
+                )
+                .map(Ok)
+        })
+    })?;
+    if let Err(stop) = goes_on {
+        return Ok(Err(stop));
     }
-    Ok(search.quality)
+    let wifi = CalibrationBank::<K, R>::new(counter, registers, record);
+    within(wifi, |level| {
+        let (registers, record) = level.parts();
+        search.bank::<R, WifiGains, { WIFI_CALIBRATION_GAIN.len() }>(
+            registers,
+            record,
+            &WIFI_CALIBRATION_GAIN,
+            &mut tables.wifi_index_dc,
+            &mut tables.wifi_fine_dc,
+        )
+    })?;
+    Ok(Ok(search.quality))
 }
 
 /// What every search of a calibration shares.
@@ -288,7 +377,79 @@ impl GainBank<{ WIFI_CALIBRATION_GAIN.len() }> for WifiGains {
     }
 }
 
+/// The gain at which the searches hear a source: the shared bank's eighth. Below it they hear none, above it frames
+/// too weak to make them longer (SOURCE: HW_S31_BUSY_BEFORE_THE_GAIN_20261229).
+const HEARS: Index<{ SHARED_CALIBRATION_GAIN.len() }> = Index::constant::<7>();
+
+/// The most that is heard there of a channel where nobody sends: between the 15 dB that a quiet receiver reads at
+/// most and the 30 of a sender of 2 dBm beside it.
+///
+/// SOURCE: HW_S31_BUSY_BEFORE_THE_GAIN_20261229, one board.
+const QUIET: WholeDb = WholeDb::new(20);
+
 impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
+    /// The power at the receiver by one estimate at [`HEARS`], under the DC codes that the last calibration found
+    /// there, inside the shared bank's level. Each search forces again every point that this one leaves.
+    fn listen<R: SharedPhyContext>(
+        &self,
+        registers: &mut R,
+        record: &mut PhyRecord,
+        index_dc: &[ReceiveDcPair; SHARED_CALIBRATION_GAIN.len()],
+    ) -> Result<WholeDb, PhyFault> {
+        self.set::<R, SharedGains, { SHARED_CALIBRATION_GAIN.len() }>(
+            registers,
+            record,
+            &SHARED_CALIBRATION_GAIN,
+            HEARS,
+            ReceiveDcPair::MIDDLE,
+        )?;
+        let codes = HEARS.read(index_dc);
+        let path = calibration_path(PhyRxDcCalibrationStage::Baseband);
+        for (selector, code) in [(Selector::DcoA, codes.i), (Selector::DcoB, codes.q)] {
+            let command = ForceTest::new(PbusPoint::new(selector, path), code.get());
+            crate::analog::pbus::force(self.counter, registers, command, record, SITE)?;
+        }
+        crate::wait::short_settle(self.counter, SEARCH_SETTLE);
+        let request = crate::calibration::estimator::PhyDcIqEstimateRequest {
+            window: SEARCH_WINDOW,
+            mode: crate::calibration::estimator::PhyDcIqEstimateMode::Baseband,
+        };
+        crate::calibration::estimator::dc_iq::<K>(self.counter, registers, request, record, SITE)
+            .map(|outcome| outcome.estimate.power)
+    }
+
+    /// The receiver set to `gain` of the bank, its first DC codes unset and its second `baseband`.
+    fn set<R: SharedPhyContext, B: GainBank<N>, const N: usize>(
+        &self,
+        registers: &mut R,
+        record: &mut PhyRecord,
+        gains: &[ReceiveGainWord; N],
+        gain: Index<N>,
+        baseband: ReceiveDcPair,
+    ) -> Result<(), PhyFault> {
+        let unset = ReceiveDcPair::MIDDLE.i.get();
+        let encoded = gain.read(gains).encoded(FineCode::NONE, FineStep::FIRST);
+        let commands = [
+            ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), unset),
+            ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), unset),
+            ForceTest::new(
+                PbusPoint::new(Selector::DcoA, PbusPath::Second),
+                baseband.i.get(),
+            ),
+            ForceTest::new(
+                PbusPoint::new(Selector::DcoB, PbusPath::Second),
+                baseband.q.get(),
+            ),
+        ]
+        .into_iter()
+        .chain(set_rx_gain(encoded))
+        .chain(B::mixer(gain));
+        for command in commands {
+            crate::analog::pbus::force(self.counter, registers, command, record, SITE)?;
+        }
+        Ok(())
+    }
+
     /// One bank's gains in order, each set up and searched; after the
     /// Wi-Fi bank's first gain, the five fine searches.
     fn bank<R: SharedPhyContext, B: GainBank<N>, const N: usize>(
@@ -299,7 +460,6 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
         index_dc: &mut [ReceiveDcPair; N],
         fine_dc: &mut [ReceiveDcPair; FINE_CODES],
     ) -> Result<(), PhyFault> {
-        use crate::analog::pbus::force;
         let bank = B::BANK;
         let mut position = Some(Index::<N>::FIRST);
         while let Some(gain) = position {
@@ -309,26 +469,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
             } else {
                 ReceiveDcPair::MIDDLE
             };
-            let unset = ReceiveDcPair::MIDDLE.i.get();
-            let encoded = gain.read(gains).encoded(FineCode::NONE, FineStep::FIRST);
-            let mut commands = [
-                ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), unset),
-                ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), unset),
-                ForceTest::new(
-                    PbusPoint::new(Selector::DcoA, PbusPath::Second),
-                    baseband.i.get(),
-                ),
-                ForceTest::new(
-                    PbusPoint::new(Selector::DcoB, PbusPath::Second),
-                    baseband.q.get(),
-                ),
-            ]
-            .into_iter()
-            .chain(set_rx_gain(encoded))
-            .chain(B::mixer(gain));
-            for command in &mut commands {
-                force(self.counter, registers, command, record, SITE)?;
-            }
+            self.set::<R, B, N>(registers, record, gains, gain, baseband)?;
             let request = PhyRxDcCalibrationRequest {
                 bank,
                 stage: PhyRxDcCalibrationStage::Baseband,

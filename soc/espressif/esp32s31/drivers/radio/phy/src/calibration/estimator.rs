@@ -340,6 +340,11 @@ impl WholeDb {
     pub const fn new(decibels: i16) -> Self {
         Self(decibels)
     }
+
+    /// The decibels, for a record that leaves the chip.
+    pub const fn get(self) -> i16 {
+        self.0
+    }
 }
 
 /// Exact stateless translation of rev0 ROM `phy_linear_to_db`, which answers sixteenths of a

@@ -288,6 +288,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
     let passes = PassesSet::Set(PassTally {
         passes: u32::MAX,
         recalibrated: u32::MAX,
+        kept: u32::MAX,
         longest_light_micros: u32::MAX,
         longest_heavy_micros: u32::MAX,
         conversions: Conversions {
@@ -380,7 +381,9 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
                 rfpll: Child::Updated,
                 wifi_i2c: Child::Updated,
                 tx_power: Child::Updated,
-                calibration_common: Branch::Committed,
+                calibration_common: CommonBranch::Committed {
+                    heard: Some(i16::MIN),
+                },
                 calibration_transmit: Branch::Committed,
             })),
         ),
@@ -595,6 +598,7 @@ fn every_request_fits_one_frame() {
             passes: Passes::Every {
                 millis: u32::MAX,
                 threshold: PassThreshold::Vendor,
+                busy: BusyChannel::Keep,
             },
         }),
         encoded_length(&HandOver),

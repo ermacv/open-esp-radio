@@ -17,7 +17,9 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     execute_rf_wake_with_hal, measure, observe_temperature_with_hal, pass,
     record::{PhyRecord, WaitSite},
     rfpll,
-    tracking::{Branch, CalibrationBranches, Measured, TrackingDecision, TrackingInputs, i2c},
+    tracking::{
+        Branch, Busy, CalibrationBranches, Common, Measured, TrackingDecision, TrackingInputs, i2c,
+    },
     tx_dc, tx_power,
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift;
@@ -192,7 +194,10 @@ fn vendor_decision(inputs: &TrackingInputs, forced: bool) -> TrackingDecision {
     TrackingDecision {
         rfpll: at(inputs.rfpll, VENDOR_RFPLL),
         tx_power: at(inputs.tx_power, VENDOR_TX_POWER),
-        common: at(inputs.common, calibration),
+        common: match at(inputs.common, calibration) {
+            Branch::Run => Common::Run(Busy::GoOn),
+            Branch::Keep => Common::Keep,
+        },
         transmit: at(inputs.transmit, calibration),
     }
 }

@@ -29,9 +29,10 @@ use oer_portable_time_contracts_settle::SettleCounter as _;
 use oer_portable_time_values::{Duration, Instant};
 use oer_soc_espressif_esp32s31_composition::start::{SystemClock, Timer as AppTimer};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{NoRadio, RunLink, SessionLink};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::WholeDb;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::record::PhyRecord;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::{
-    Commit, PhyParamTrackingOutcome, Updated,
+    Busy, Commit, CommonProgress, PhyParamTrackingOutcome, Updated,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{PollSpan, Seen, short_settle};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
@@ -201,9 +202,17 @@ impl Kept<'_> {
             ReceiverCommand::SetPasses(request) => {
                 self.stored.policy = match request.passes {
                     service::Passes::Vendor => POLICY,
-                    service::Passes::Every { millis, threshold } => {
+                    service::Passes::Every {
+                        millis,
+                        threshold,
+                        busy,
+                    } => {
                         let mut policy = POLICY;
                         policy.tracking_period = Duration::from_millis(millis);
+                        policy.busy = match busy {
+                            service::BusyChannel::GoOn => Busy::GoOn,
+                            service::BusyChannel::Keep => Busy::Keep,
+                        };
                         if let service::PassThreshold::Zero = threshold {
                             policy.thresholds.calibration =
                                 oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift::from_degrees(0);
@@ -260,17 +269,29 @@ impl Kept<'_> {
             Commit::Committed => service::Branch::Committed,
             Commit::NotRun => service::Branch::NotRun,
         };
+        let common = match outcome.calibration.common {
+            CommonProgress::NotRun => service::CommonBranch::NotRun,
+            CommonProgress::Committed { heard } => service::CommonBranch::Committed {
+                heard: heard.map(WholeDb::get),
+            },
+            CommonProgress::Kept { heard } => {
+                self.stored.tally.kept = self.stored.tally.kept.saturating_add(1);
+                service::CommonBranch::Kept { heard: heard.get() }
+            }
+        };
         let pass = service::TrackingPass {
             temperature: phy.state().temperature().celsius(),
             rfpll: child(outcome.rfpll_corrected),
             wifi_i2c: child(outcome.wifi_i2c_changed),
             tx_power: child(outcome.tx_power.wifi),
-            calibration_common: branch(outcome.calibration.common),
+            calibration_common: common,
             calibration_transmit: branch(outcome.calibration.transmit),
         };
         self.stored.tally.passes = self.stored.tally.passes.saturating_add(1);
         let longest = match (outcome.calibration.common, outcome.calibration.transmit) {
-            (Commit::NotRun, Commit::NotRun) => &mut self.stored.tally.longest_light_micros,
+            (CommonProgress::NotRun | CommonProgress::Kept { .. }, Commit::NotRun) => {
+                &mut self.stored.tally.longest_light_micros
+            }
             _ => {
                 self.stored.tally.recalibrated = self.stored.tally.recalibrated.saturating_add(1);
                 &mut self.stored.tally.longest_heavy_micros
@@ -697,7 +718,10 @@ async fn run<'t, N: QueueNotify>(
                     pointed = true;
                     kept.stored.fields.open(
                         service::RestoreAt::Tracked {
-                            common: matches!(outcome.calibration.common, Commit::Committed),
+                            common: matches!(
+                                outcome.calibration.common,
+                                CommonProgress::Committed { .. }
+                            ),
                         },
                         phy,
                     );

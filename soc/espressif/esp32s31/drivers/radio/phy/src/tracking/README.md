@@ -173,9 +173,12 @@ The vendor's temperature-tracking debug policy has no counterpart: a test
 that forces a branch decides `Branch::Run` for it. The PHY has no code under
 the debug-control class (`cfg(oer_debug_control)`).
 
-The RX gain's recalibration calls the one procedure `rx::gain::rx_gain`
-whole, under the exclusive PHY owner, over the state's tables in their place,
-as cold registration does. Its waits are bounded settles and polls; it does
+The RX gain's recalibration calls `rx::gain::rx_gain_unless_busy`, the searches and the
+publication of cold registration's `rx_gain`, under the exclusive PHY owner, over the state's
+tables in their place. The policy says beforehand what it does about a channel that is busy
+where the gain is calibrated, 2 484 MHz whatever channel the radio is on (`Busy`): go on as the
+vendor's does, which does not listen, or listen for one estimate and keep the codes of the last
+calibration. A branch that kept them stays due, so when it is asked for again is the policy's. Its waits are bounded settles and polls; it does
 not yield. Journal tests hold the procedure's order and every way out.
 
 A PHY delay (`wait::delay`) distinguishes minimum hardware settles
@@ -212,9 +215,9 @@ independent evidence of RF quality, completed calibration branches or an
 externally granted radio interval. Temperature-reference commits and typed
 child outcomes remain the algorithm's completion authority.
 
-`PhyParamTrackingOutcome::calibration` reports only committed common and
-RX and TX calibration branches. Invoking a calibration child below its thermal
-threshold leaves the corresponding flag false. Wrong or incomplete child
+`PhyParamTrackingOutcome::calibration` reports the committed common and transmit
+calibration branches, and of the common one what it heard and whether it kept its codes
+(`CommonProgress`). A branch that the decision keeps is reported as not run. Wrong or incomplete child
 completions cannot publish this progress. `wifi_i2c_changed` reports a
 Wi-Fi PHY-I2C band change whose two field writes completed. These flags do
 not measure RF quality.

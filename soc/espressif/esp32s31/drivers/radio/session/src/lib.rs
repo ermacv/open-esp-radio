@@ -376,7 +376,7 @@ where
     let measured =
         open.measure_temperature(with.sensor.settled(with.timer).await, &mut observer)?;
     let inputs = open.state().tracking_inputs(&measured, with.timer.now());
-    let decided = measured.decide(with.policy.thresholds.decide(&inputs));
+    let decided = measured.decide(with.policy.decide(&inputs));
     let (_open, outcome) = open.track(with.sensor.settled(with.timer).await, observer, decided)?;
     Ok(outcome)
 }

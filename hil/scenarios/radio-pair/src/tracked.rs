@@ -9,8 +9,8 @@
 
 use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
-    Burst, Bursted, Counts, LastPass, PassTally, PassThreshold, Passes, PassesSet, PhySearches,
-    Rate, Record, SetPasses, To, Window, Windowed,
+    Burst, Bursted, BusyChannel, Counts, LastPass, PassTally, PassThreshold, Passes, PassesSet,
+    PhySearches, Rate, Record, SetPasses, To, Window, Windowed,
 };
 
 use crate::first_frame::{fresh_sender, target};
@@ -43,6 +43,9 @@ enum Kind {
     Control,
     Light,
     Heavy,
+    /// [`Self::Heavy`] that keeps the receiver's gain where the channel is busy: the sender's frames fill a part
+    /// of the window alone, so some passes keep it and some calibrate.
+    Keeping,
 }
 
 impl Kind {
@@ -52,10 +55,17 @@ impl Kind {
             Self::Light => Passes::Every {
                 millis: PERIOD_MS,
                 threshold: PassThreshold::Vendor,
+                busy: BusyChannel::GoOn,
             },
             Self::Heavy => Passes::Every {
                 millis: PERIOD_MS,
                 threshold: PassThreshold::Zero,
+                busy: BusyChannel::GoOn,
+            },
+            Self::Keeping => Passes::Every {
+                millis: PERIOD_MS,
+                threshold: PassThreshold::Zero,
+                busy: BusyChannel::Keep,
             },
         }
     }
@@ -107,14 +117,21 @@ fn judged(kind: Kind, windowed: &Windowed, sent: &Bursted, tally: PassTally) -> 
         return Err(format!("{} passes in the window", tally.passes));
     }
     match kind {
-        Kind::Heavy if tally.recalibrated != tally.passes => {
+        Kind::Heavy | Kind::Keeping if tally.recalibrated != tally.passes => {
             Err(format!("passes that recalibrated nothing: {tally:?}"))
         }
         // A pass that recalibrates converts: a window that says of none was not told.
-        Kind::Heavy if tally.conversions.ready == 0 => {
+        Kind::Heavy | Kind::Keeping if tally.conversions.ready == 0 => {
             Err(format!("no conversion was counted: {tally:?}"))
         }
-        Kind::Heavy => Ok(()),
+        Kind::Keeping if tally.kept == 0 || tally.kept == tally.passes => Err(format!(
+            "{} of {} passes kept the gain",
+            tally.kept, tally.passes
+        )),
+        Kind::Heavy | Kind::Control | Kind::Light if tally.kept != 0 => Err(format!(
+            "a pass that was not told to kept the gain: {tally:?}"
+        )),
+        Kind::Heavy | Kind::Keeping => Ok(()),
         Kind::Control | Kind::Light if ended.saturating_sub(*acknowledged) > QUIET_LOST => {
             Err(format!("{acknowledged} of {ended} frames acknowledged"))
         }
@@ -139,6 +156,7 @@ pub(crate) fn tracked(cx: &mut Cx<'_>) -> Result<(), Failure> {
         (Kind::Control, "tracked-control"),
         (Kind::Light, "tracked-light"),
         (Kind::Heavy, "tracked-heavy"),
+        (Kind::Keeping, "tracked-keeping"),
     ] {
         // The ring emptied and its count begun anew: between two windows nobody
         // gives buffers back, and the ring fills with the air's.
@@ -249,6 +267,34 @@ mod tests {
             ..Conversions::default()
         });
         assert!(late.is_err_and(|reason| reason.starts_with("conversions not ready")));
+    }
+
+    /// The passes of a window that keeps the gain: some kept, some calibrated.
+    fn keeping(kept: u32) -> PassTally {
+        PassTally {
+            kept,
+            ..passes(20, 20)
+        }
+    }
+
+    #[test]
+    fn a_window_that_keeps_the_gain_has_passes_of_both_kinds_and_no_other_has_one() {
+        let judged = |kind, tally| judged(kind, &window(100, 9), &sent(100, 100), tally);
+        assert_eq!(judged(Kind::Keeping, keeping(7)), Ok(()));
+        for kept in [0, 20] {
+            assert!(judged(Kind::Keeping, keeping(kept)).is_err(), "{kept}");
+        }
+        assert!(judged(Kind::Heavy, keeping(1)).is_err());
+        assert!(
+            judged(
+                Kind::Light,
+                PassTally {
+                    kept: 1,
+                    ..passes(20, 0)
+                }
+            )
+            .is_err()
+        );
     }
 
     /// The kinds with the passes that each of them makes.

@@ -53,6 +53,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::RxSide;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     MacSeen, Receive, ReceiveQueues, RingRest,
 };
+pub use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::Busy;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::PhyTimer;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{NoopPhyObserver, PhyPlace};
 use oer_soc_espressif_esp32s31_drivers_radio_session::{self as session, Release};
@@ -87,6 +88,8 @@ pub struct Settings {
     pub power_cap: Option<Mbm>,
     /// How long RF stays open for nobody. The PHY is tracked at the vendor's period and thresholds.
     pub rf_idle: Duration,
+    /// What a tracking pass does about a channel that is busy where the receiver's gain is calibrated.
+    pub busy: Busy,
     pub failing: &'static RadioPolicy,
     pub station: StationPolicy,
     /// How visits of other channels lie beside the link.
@@ -373,7 +376,10 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
             parts,
             link: session_link,
             release,
-            policy: session::Policy::vendor(settings.rf_idle),
+            policy: session::Policy {
+                busy: settings.busy,
+                ..session::Policy::vendor(settings.rf_idle)
+            },
             cycles,
         },
         controller: Controller {

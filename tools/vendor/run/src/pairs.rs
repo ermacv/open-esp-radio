@@ -77,6 +77,7 @@ pub mod ring_published;
 mod rx_agreement_added;
 mod rx_agreement_ended;
 mod rx_agreement_moved;
+pub mod rx_gain_heard;
 pub mod scan_rule;
 pub mod second_bank;
 pub mod station_rule_end;
@@ -1065,6 +1066,8 @@ pub enum Paired {
     DcoXtalDuty,
     /// `phy_set_rx_gain_table`'s hold of it.
     DcoRxGainTable,
+    /// `phy_set_rx_gain_table` whole, against ours that listens before it.
+    RxGainHeard,
     /// `phy_pbus_rx_dco_cal_1step_new`'s hold of it.
     DcoOneStep,
     /// `ppProcTxSecFrame`'s count of an HT subframe's empty delimiters
@@ -1155,7 +1158,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 55] = [
+    pub const ALL: [Self; 56] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -1173,6 +1176,7 @@ impl Paired {
         Self::CrystalDuty,
         Self::DcoXtalDuty,
         Self::DcoRxGainTable,
+        Self::RxGainHeard,
         Self::DcoOneStep,
         Self::AmpduDelimiters,
         Self::HeAmpduLength,
@@ -1233,6 +1237,7 @@ impl Paired {
             Self::CrystalDuty => crystal_duty::PAIR.name,
             Self::DcoXtalDuty => dco_control::XTAL_DUTY.name,
             Self::DcoRxGainTable => dco_control::RX_GAIN_TABLE.name,
+            Self::RxGainHeard => rx_gain_heard::PAIR.name,
             Self::DcoOneStep => dco_control::ONE_STEP.name,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.name,
             Self::HeAmpduLength => he_ampdu_length::PAIR.name,
@@ -1294,6 +1299,7 @@ impl Paired {
             Self::CrystalDuty => crystal_duty::PAIR.vendor,
             Self::DcoXtalDuty => dco_control::XTAL_DUTY.vendor,
             Self::DcoRxGainTable => dco_control::RX_GAIN_TABLE.vendor,
+            Self::RxGainHeard => rx_gain_heard::PAIR.vendor,
             Self::DcoOneStep => dco_control::ONE_STEP.vendor,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.vendor,
             Self::HeAmpduLength => he_ampdu_length::PAIR.vendor,
@@ -1357,6 +1363,7 @@ impl Paired {
             Self::CrystalDuty => crystal_duty::PAIR.standing(),
             Self::DcoXtalDuty => dco_control::XTAL_DUTY.standing(),
             Self::DcoRxGainTable => dco_control::RX_GAIN_TABLE.standing(),
+            Self::RxGainHeard => rx_gain_heard::PAIR.standing(),
             Self::DcoOneStep => dco_control::ONE_STEP.standing(),
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.standing(),
             Self::HeAmpduLength => he_ampdu_length::PAIR.standing(),
@@ -1418,6 +1425,7 @@ impl Paired {
             Self::CrystalDuty => crystal_duty::PAIR.differences.len(),
             Self::DcoXtalDuty => dco_control::XTAL_DUTY.differences.len(),
             Self::DcoRxGainTable => dco_control::RX_GAIN_TABLE.differences.len(),
+            Self::RxGainHeard => rx_gain_heard::PAIR.differences.len(),
             Self::DcoOneStep => dco_control::ONE_STEP.differences.len(),
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.differences.len(),
             Self::HeAmpduLength => he_ampdu_length::PAIR.differences.len(),
@@ -1479,6 +1487,7 @@ impl Paired {
             Self::CrystalDuty => crystal_duty::PAIR.start,
             Self::DcoXtalDuty => dco_control::XTAL_DUTY.start,
             Self::DcoRxGainTable => dco_control::RX_GAIN_TABLE.start,
+            Self::RxGainHeard => rx_gain_heard::PAIR.start,
             Self::DcoOneStep => dco_control::ONE_STEP.start,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.start,
             Self::HeAmpduLength => he_ampdu_length::PAIR.start,
@@ -1590,6 +1599,9 @@ impl Paired {
                 hold,
                 |case| format!("{case:?}"),
             ),
+            Self::RxGainHeard => report(&rx_gain_heard::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
             Self::DcoOneStep => report(&dco_control::ONE_STEP, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
