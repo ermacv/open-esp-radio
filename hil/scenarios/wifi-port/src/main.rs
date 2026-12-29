@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use oer_hil_host_harness::{Case, Cx, Failure, Group, Role, Scenario, check};
+use oer_hil_host_harness::{Case, CrashChain, Cx, Failure, Group, Role, Scenario, check};
 use oer_hil_services_wifi_port::{
     Agree, Agreed, AskLines, AskStart, BEACON_MICROS, Beacons, BringUp, BroughtUp, BssStarted,
     Category, ChannelWatched, End, EndInterface, EndRelay, Ending, FromPeer, GroupHeard, GroupSent,
@@ -13,7 +13,7 @@ use oer_hil_services_wifi_port::{
     Listen, Listening, Move, MoveUnder, Moved, MovedUnder, Pace, Probe, Probed, Protection, Queues,
     Rate, RateSet, Received, Refusal, Reinstall, Reinstalled, Relay, Relayed, Relays, Renew,
     Renewed, Request, Send, SendGroup, Sent, SetRate, Settled, StartBss, Started, Stay, Stop,
-    Stopped, Take, Taken, TakenBack, Traffic, WatchChannel, Way as Ends, Window,
+    Stopped, TRAPS_IN, Take, Taken, TakenBack, Traffic, WatchChannel, Way as Ends, Window,
 };
 use oer_protocols_hil_protocol::{self as evidence, BootEvidence, GetBootStatus};
 use oer_protocols_host_link_wire::{Level, Service as _, base::SetLevels};
@@ -29,7 +29,7 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 18] = [
+const CASES: [Case; 19] = [
     Case {
         name: "bring-up",
         run: bring_up,
@@ -93,6 +93,10 @@ const CASES: [Case; 18] = [
     Case {
         name: "ends-under-a-stream",
         run: ends_under_a_stream,
+    },
+    Case {
+        name: "a-trap-in-the-radio-s-level",
+        run: a_trap_in_the_radio_s_level,
     },
     // The last two: they end the runs of all three.
     Case {
@@ -209,9 +213,17 @@ fn main() -> oer_hil_host_harness::Main {
         &[
             Group::for_role(AP, &["access-point"], &CASES),
             Group::for_role(both, &["both"], &BOTH),
+            Group::for_role(AP, &["both"], &LEVEL_OF_BOTH),
         ],
     )
 }
+
+/// The one case that the access point's own image is not asked of at the level of speed: the build refuses
+/// it there. With a station's interface beside it the image passes.
+const LEVEL_OF_BOTH: [Case; 1] = [Case {
+    name: "a-trap-in-the-level-of-both",
+    run: a_trap_in_the_radio_s_level,
+}];
 
 /// Keep `value` as the measure `name` of `role`.
 fn keep(cx: &mut Cx<'_>, role: &str, name: &str, value: &impl serde::Serialize) {
@@ -1835,6 +1847,80 @@ fn ends_under_a_stream(cx: &mut Cx<'_>) -> Result<(), Failure> {
     check(wrong.is_empty(), wrong.join("; "))
 }
 
+/// The access point traps deep in its radio's level, as the engine hands on a frame of a station's:
+/// the next start is told the whole chain of calls, from there through the engine to the interrupt
+/// that the level runs on. What becomes of the frames behind it is `ends-under-a-stream`'s question.
+fn a_trap_in_the_radio_s_level(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    boot(cx)?;
+    let _met = meet_as(cx, Protection::Open, Protection::Open)?;
+    let ending = cx.device(AP)?.post(End {
+        way: Ends::TrappedInTheLevel,
+        behind: ENDS_BEHIND,
+    })?;
+    let mut posted = Vec::new();
+    for (station, pace) in STATIONS.into_iter().zip(RELAY_PACES) {
+        let stream = Send {
+            to: 0,
+            first: 0,
+            frames: FRAMES,
+            pace,
+            category: Category::BestEffort,
+        };
+        posted.push((station, cx.device(station)?.post(stream)?));
+    }
+    let ap = cx.device(AP)?;
+    let ending = ap.wait(ending, STEP)?;
+    check(ending == Ending::Ends, format!("{AP}: {ending:?}"))?;
+    ap.leaves_its_boot(STEP)?;
+    ap.follow_restart()?;
+    let told = ap.call(GetBootStatus, STEP)?;
+    let chain = ap.crash_chain(STEP)?;
+    for (station, posted) in posted {
+        let sent = cx.device(station)?.wait(posted, STEP)?;
+        keep(cx, station, "level/sent", &sent);
+    }
+    cx.measure(
+        format!("{AP}/level/chain"),
+        serde_json::json!({
+            "end": format!("{:x?}", told.end),
+            "chain": chain.as_ref().map(|chain| &chain.lines),
+        }),
+    );
+    let as_asked = matches!(
+        &told.end,
+        evidence::End::Exception(fault) if fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION
+    ) && told.raw_reset_reason == SOFTWARE;
+    check(
+        as_asked,
+        format!("the cause {:#x} and {:?}", told.raw_reset_reason, told.end),
+    )?;
+    unlike_the_level(chain.as_ref()).map_or(Ok(()), |unlike| check(false, unlike))
+}
+
+/// The packages between a frame and the level's interrupt: each has a function in the chain, whatever the
+/// compiler put into its caller.
+const BETWEEN: [&str; 2] = [
+    "oer_protocols_ieee80211_core_datapath",
+    "oer_soc_espressif_family_platform_executor",
+];
+
+/// Why `chain` does not lead from the probe's functions through the engine and the level's task to
+/// the interrupt's entry; none where it does.
+fn unlike_the_level(chain: Option<&CrashChain>) -> Option<String> {
+    let leads = chain.is_some_and(|chain| {
+        let mut at = chain.lines.iter();
+        chain.whole
+            && TRAPS_IN
+                .iter()
+                .chain(&BETWEEN)
+                .chain(&["_runtime_isr"])
+                .all(|name| at.any(|line| line.contains(name)))
+    });
+    (!leads).then(|| {
+        format!("expected a whole chain through {TRAPS_IN:?} and {BETWEEN:?}, read {chain:?}")
+    })
+}
+
 /// End the access point `way` under the frames of both stations; what its next start is told, and
 /// how it found the radio.
 fn end_once(cx: &mut Cx<'_>, way: Ends, name: &str) -> Result<(BootEvidence, Started), Failure> {
@@ -1900,7 +1986,7 @@ fn end_once(cx: &mut Cx<'_>, way: Ends, name: &str) -> Result<(BootEvidence, Sta
 fn unlike(way: Ends, cold: Started, told: &BootEvidence, found: Started) -> Option<String> {
     let as_asked = match (&told.end, way) {
         (evidence::End::Restart, Ends::Restart) => true,
-        (evidence::End::Exception(fault), Ends::Trapped) => {
+        (evidence::End::Exception(fault), Ends::Trapped | Ends::TrappedInTheLevel) => {
             fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION
         }
         _ => false,

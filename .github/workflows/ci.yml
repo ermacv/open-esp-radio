@@ -61,7 +61,7 @@ jobs:
       - name: Tests
         # The default members: every package but the chip-only firmware ones.
         # This includes host tests of soc/espressif/family/interrupt-table.
-        run: cargo test --locked
+        run: cargo test --locked --no-fail-fast
       - name: Tests in the feature sets the workspace run does not build
         run: |
           # The workspace run unifies features: sta and the S31 driver are built

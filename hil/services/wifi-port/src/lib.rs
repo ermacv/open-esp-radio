@@ -969,7 +969,13 @@ pub enum Way {
     Restart,
     /// By a CPU exception: an instruction that is none.
     Trapped,
+    /// By the same in the radio's level: as the engine hands the network the next frame that the port took.
+    TrappedInTheLevel,
 }
+
+/// The probe's functions that [`Way::TrappedInTheLevel`] is told to have been in, from the inner one out: the
+/// one that traps, and the network's end that the engine called.
+pub const TRAPS_IN: [&str; 2] = ["trap_in_the_level", "took_a_frame"];
 
 /// What became of an [`End`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
