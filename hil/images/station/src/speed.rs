@@ -20,6 +20,10 @@ const AHEAD: usize = 48;
 /// A hart's time in its wait for an interrupt since its start; `None` where the image keeps no account.
 pub trait Idles {
     fn idle(&self) -> Option<Duration>;
+    fn begin(&self) {}
+    fn counted(&self) -> Option<[u64; 15]> {
+        None
+    }
 }
 
 impl<F: Fn() -> Option<Duration>> Idles for F {
@@ -77,7 +81,10 @@ impl<'a, I: Idles> Window<'a, I> {
     fn from(begun: Instant, idles: &'a I) -> Self {
         Self {
             begun,
-            idle: idles.idle(),
+            idle: {
+                idles.begin();
+                idles.idle()
+            },
             idles,
         }
     }
@@ -94,6 +101,7 @@ impl<'a, I: Idles> Window<'a, I> {
                 .zip(self.idles.idle())
                 .map(|(before, after)| whole(after.saturating_sub(before))),
             beside: None,
+            counted: self.idles.counted(),
         })
     }
 }

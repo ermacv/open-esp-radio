@@ -80,6 +80,66 @@ struct Parts {
     speed: Answering<'static, MoveDatagrams, DatagramsMoved>,
     lease: Answering<'static, (), Address>,
     alarm: secondary::HartAlarm1,
+    cache: CacheCounters,
+}
+
+/// MEASURE: what hart 1 counts of a window.
+struct Counts1<I> {
+    idles: I,
+    cache: core::cell::RefCell<CacheCounters>,
+    from: core::cell::Cell<[u64; 2]>,
+}
+
+fn own_counts() -> [u64; 2] {
+    [
+        oer_portable_machine_riscv::cycle64().count(),
+        oer_portable_machine_riscv::instret64(),
+    ]
+}
+
+impl<I: Fn() -> Option<Duration>> Idles for Counts1<I> {
+    fn idle(&self) -> Option<Duration> {
+        (self.idles)()
+    }
+    fn begin(&self) {
+        self.cache.borrow_mut().start(
+            Bus::Ibus0
+                .set()
+                .union(Bus::Ibus1.set())
+                .union(Bus::Dbus0.set())
+                .union(Bus::Dbus1.set()),
+        );
+        self.from.set(own_counts());
+    }
+    fn counted(&self) -> Option<[u64; 15]> {
+        let ([cycles, instructions], [c0, i0]) = (own_counts(), self.from.get());
+        let s = self.cache.borrow().snapshot();
+        let w = |ticks: oer_portable_values_counter::Ticks<_>| u64::from(ticks.count());
+        let (a, b) = (s.dbus0, s.dbus1);
+        let over = [
+            s.ibus0.overflowed,
+            s.ibus1.overflowed,
+            a.overflowed,
+            b.overflowed,
+        ];
+        Some([
+            cycles.wrapping_sub(c0),
+            instructions.wrapping_sub(i0),
+            w(s.ibus1.waited),
+            s.ibus1.lines_filled.into(),
+            w(s.ibus0.waited),
+            s.ibus0.lines_filled.into(),
+            a.accesses.into(),
+            w(a.waited),
+            a.lines_filled.into(),
+            a.lines_written_back.into(),
+            b.accesses.into(),
+            w(b.waited),
+            b.lines_filled.into(),
+            b.lines_written_back.into(),
+            over.iter().fold(0, |all, one| all * 2 + u64::from(*one)),
+        ])
+    }
 }
 
 static CHANNELS: [ScanChannel<On>; settings::CHANNELS.len()] =
@@ -160,6 +220,8 @@ type Requests = Request;
 struct NoCommand;
 #[cfg(oer_profile)]
 impl profile::Commander for NoCommand {}
+
+use oer_soc_espressif_esp32s31_ip_cache_block::counters::{Bus, CacheCounters};
 
 oer::esp32s31::entry!(main);
 secondary::second!(Second: &'static mut Errand => second, table InterruptTable);
@@ -262,6 +324,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         speed,
         lease,
         alarm,
+        cache: chip.cache_counters,
     })));
 
     let mut clocks = chip.crypto_clocks.sharing(shares.crypto);
@@ -429,6 +492,7 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) {
         mut speed,
         mut lease,
         alarm,
+        cache,
     } = parts;
     let Made { service, ends } = place::network(network, NETWORK.take(memory), own);
     let Ends { mut udp, mut tcp } = ends;
@@ -437,7 +501,11 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) {
     let own = alarm.waits(&waits);
     let timer = own.timer();
     let on_hart = hart.on_hart();
-    let idles = || idle_of(&on_hart).map(|account| account.idle);
+    let idles = Counts1 {
+        idles: || idle_of(&on_hart).map(|account| account.idle),
+        cache: core::cell::RefCell::new(cache),
+        from: core::cell::Cell::new([0; 2]),
+    };
     {
         pinned!(
             net = async {

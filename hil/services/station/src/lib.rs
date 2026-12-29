@@ -306,6 +306,9 @@ pub struct Moved {
     pub idle_us: Option<u32>,
     /// The same of the console's hart, where the network has one of its own.
     pub beside: Option<Beside>,
+    /// MEASURE: cycles, instructions, ibus1 waited lines, ibus0 waited lines, dbus0 accesses waited lines back, dbus1 the
+    /// same, overflow.
+    pub counted: Option<[u64; 15]>,
 }
 
 /// The console's hart, from the host's question to its answer.
