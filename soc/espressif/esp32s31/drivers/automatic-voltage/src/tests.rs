@@ -11,6 +11,7 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, VoltageMonit
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, CoreSupply, Plls};
 use oer_soc_espressif_esp32s31_ip_pvt_block::VoltageMonitor;
 use oer_soc_espressif_esp32s31_knowledge::supply::CodeDistance;
+use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_pac::{
     hp_alive_sys::HpAliveSysPllClock,
     hp_sys_clkrst::{HpSysClkrstBootClock, HpSysClkrstPvt},
@@ -98,8 +99,12 @@ fn told_by(log: &Log, count: usize) -> Vec<Did> {
     told
 }
 
-type Running<'a, 'log> =
-    AutomaticVoltage<'a, Hooked<'log, Log>, Hooked<'log, Log>, Hooked<'log, Log>>;
+type Running<'a, 'log> = AutomaticVoltage<
+    'a,
+    Hooked<'log, Log, instances::Pmu>,
+    Hooked<'log, Log, instances::Pvt>,
+    Hooked<'log, Log, instances::HpSysClkrst>,
+>;
 
 /// Start the loop under a boot's budget of `budget` microseconds, and let it go: the journal
 /// of all of it, and what the start answered.
@@ -109,30 +114,29 @@ fn run(budget: u64) -> (Log, Result<(), WaitFailure>) {
 
 /// The same, `end` ending the loop.
 fn run_to(budget: u64, end: impl FnOnce(&Log, Running<'_, '_>)) -> (Log, Result<(), WaitFailure>) {
-    let mut log = Log::new(AsWritten);
-    let pmu = log.block(regions::pmu::REGION, 0);
-    let clkrst = log.block(regions::hp_sys_clkrst::REGION, 0);
-    let pvt = log.block(regions::pvt::REGION, 0);
-    let alive = log.block(regions::hp_alive_sys::REGION, 0);
+    let log = Log::new(AsWritten);
     let answered = {
         let log = &log;
-        let mut supply =
-            CoreSupply::new(PmuCoreSupply::new(Block::hooked(log, pmu).expect("held")));
-        let mut monitor = VoltageMonitor::new(PvtLoop::new(Block::hooked(log, pvt).expect("held")));
-        let mut clock = VoltageMonitorClock::new(HpSysClkrstPvt::new(
-            Block::hooked(log, clkrst).expect("held"),
-        ));
+        let mut supply = CoreSupply::new(PmuCoreSupply::new(Block::hooked_at(log, instances::Pmu)));
+        let mut monitor = VoltageMonitor::new(PvtLoop::new(Block::hooked_at(log, instances::Pvt)));
+        let mut clock = VoltageMonitorClock::new(HpSysClkrstPvt::new(Block::hooked_at(
+            log,
+            instances::HpSysClkrst,
+        )));
         let (_trunk, shares) = hold_baseband_pll(
-            BootClocks::new(HpSysClkrstBootClock::new(
-                Block::hooked(log, clkrst).expect("held"),
-            )),
-            &mut BootPower::new(PmuBootClock::new(Block::hooked(log, pmu).expect("held"))),
-            &mut PllGates::new(HpAliveSysPllClock::new(
-                Block::hooked(log, alive).expect("held"),
-            )),
-            &mut ActivePower::<Plls, _>::new(PmuActiveCkPower::new(
-                Block::hooked(log, pmu).expect("held"),
-            )),
+            BootClocks::new(HpSysClkrstBootClock::new(Block::hooked_at(
+                log,
+                instances::HpSysClkrst,
+            ))),
+            &mut BootPower::new(PmuBootClock::new(Block::hooked_at(log, instances::Pmu))),
+            &mut PllGates::new(HpAliveSysPllClock::new(Block::hooked_at(
+                log,
+                instances::HpAliveSys,
+            ))),
+            &mut ActivePower::<Plls, _>::new(PmuActiveCkPower::new(Block::hooked_at(
+                log,
+                instances::Pmu,
+            ))),
         );
         // As the CPU clock's set-up leaves it.
         supply.supply_harts();

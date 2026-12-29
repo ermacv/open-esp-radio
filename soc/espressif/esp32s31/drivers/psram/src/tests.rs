@@ -5,6 +5,7 @@
 //! holds the MMU's owner at each end.
 
 use core::cell::RefCell;
+use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_ip_ap_memory_octal_psram_block::registers::mr2;
@@ -13,7 +14,7 @@ use oer_portable_bus_contracts_command_port::Dummy;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{
-    Answers, Direction, Entry, JournalBlock, JournalLog, Read, Region, RunDuration, Write, offset,
+    Answers, Direction, Entry, JournalLog, Read, Region, RunDuration, Write, offset,
 };
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
@@ -280,25 +281,11 @@ impl Answers for Timed {
 
 type Log = JournalLog<Timed>;
 
-/// The journal's memories, one a block the bring-up writes.
-struct Memories {
-    clkrst: JournalBlock,
-    pmu: JournalBlock,
-    alive: JournalBlock,
-    memspi2: JournalBlock,
-    memspi3: JournalBlock,
-    pins: JournalBlock,
-    cache: JournalBlock,
-    aon: JournalBlock,
-    analog: JournalBlock,
-    analog_memory: JournalBlock,
-}
-
-fn journal(registers: [u8; 10], completion: Completion) -> (Log, Memories) {
+fn journal(registers: [u8; 10], completion: Completion) -> Log {
     journal_with(registers, completion, Stuck::Nothing)
 }
 
-fn journal_with(registers: [u8; 10], completion: Completion, stuck: Stuck) -> (Log, Memories) {
+fn journal_with(registers: [u8; 10], completion: Completion, stuck: Stuck) -> Log {
     journal_heard(registers, completion, stuck, SEEN.collect())
 }
 
@@ -309,8 +296,8 @@ fn journal_heard(
     completion: Completion,
     stuck: Stuck,
     heard: Vec<u32>,
-) -> (Log, Memories) {
-    let mut log = JournalLog::new(Timed {
+) -> Log {
+    let log = JournalLog::new(Timed {
         model: Model::new(registers, completion),
         stuck,
         analog: AnalogMaster::new(
@@ -336,25 +323,17 @@ fn journal_heard(
         forgets_pages: core::cell::Cell::new(false),
         writes: RefCell::new(Vec::new()),
     });
-    let memories = Memories {
-        clkrst: log.block(regions::hp_sys_clkrst::REGION, 0),
-        pmu: log.block(regions::pmu::REGION, 0),
-        alive: log.block(regions::hp_alive_sys::REGION, 0),
-        memspi2: log.block(regions::memspi2::REGION, 0),
-        memspi3: log.block(regions::memspi3::REGION, 0),
-        pins: log.block(regions::iomux_mspi_pin::REGION, PADS_BEFORE),
-        cache: log.block(regions::cache::REGION, 0),
-        aon: log.block(regions::lp_aon_clkrst::REGION, 0),
-        analog: log.block(regions::i2c_ana_mst::REGION, 0),
-        analog_memory: log.block(regions::i2c_ana_mst_mem::REGION, 0),
-    };
-    (log, memories)
+    // The pads as the chip's start leaves them; every other word is zero.
+    let pads = log.block(regions::iomux_mspi_pin::REGION, PADS_BEFORE);
+    assert!(pads.is_some());
+    log
 }
 
-fn mmu<'a>(log: &'a Log, memories: &Memories) -> PsramMmu<Hooked<'a, Log>> {
-    PsramMmu::new(Memspi2PsramMmu::new(
-        Block::hooked(log, memories.memspi2).unwrap(),
-    ))
+fn mmu<'a>(log: &'a Log) -> PsramMmu<Hooked<'a, Log, instances::Memspi2>> {
+    PsramMmu::new(Memspi2PsramMmu::new(Block::hooked_at(
+        log,
+        instances::Memspi2,
+    )))
 }
 
 /// What one bring-up answered.
@@ -397,41 +376,42 @@ fn lent(range: MappedRange) -> &'static mut [Line] {
 }
 
 /// Bring the PSRAM up over `log`.
-fn run(log: &Log, memories: &Memories, profile: PsramProfile) -> Run {
+fn run(log: &Log, profile: PsramProfile) -> Run {
     let ticking = log.read_time();
     let budget = BootBudget::below(Duration::from_millis(100), Duration::from_secs(9)).unwrap();
     let deadline =
         BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&ticking, budget);
-    let mut cache = L1Cache::new(CacheBoot::new(Block::hooked(log, memories.cache).unwrap()));
-    let mut clock = PsramControllerClock::new(HpSysClkrstPsramClock::new(
-        Block::hooked(log, memories.clkrst).unwrap(),
-    ));
-    let mut clocks = BootClocks::new(HpSysClkrstBootClock::new(
-        Block::hooked(log, memories.clkrst).unwrap(),
-    ));
-    let mut divider = MemoryPllDivider::new(LpAonClkrstMemoryPll::new(
-        Block::hooked(log, memories.aon).unwrap(),
-    ));
+    let mut cache = L1Cache::new(CacheBoot::new(Block::hooked_at(log, instances::Cache)));
+    let mut clock = PsramControllerClock::new(HpSysClkrstPsramClock::new(Block::hooked_at(
+        log,
+        instances::HpSysClkrst,
+    )));
+    let mut clocks = BootClocks::new(HpSysClkrstBootClock::new(Block::hooked_at(
+        log,
+        instances::HpSysClkrst,
+    )));
+    let mut divider = MemoryPllDivider::new(LpAonClkrstMemoryPll::new(Block::hooked_at(
+        log,
+        instances::LpAonClkrst,
+    )));
     let mut bus = AnalogBus::new(
-        I2cAnaMst::new(Block::hooked(log, memories.analog).unwrap()),
-        PhyI2cCommandRam::new(Block::hooked(log, memories.analog_memory).unwrap()),
+        I2cAnaMst::new(Block::hooked_at(log, instances::I2cAnaMst)),
+        PhyI2cCommandRam::new(Block::hooked_at(log, instances::I2cAnaMstMem)),
     );
-    let mut power = BootPower::new(PmuBootClock::new(Block::hooked(log, memories.pmu).unwrap()));
-    let mut active = ActivePower::new(PmuActiveCkPower::new(
-        Block::hooked(log, memories.pmu).unwrap(),
-    ));
-    let mut gates = PllGates::new(HpAliveSysPllClock::new(
-        Block::hooked(log, memories.alive).unwrap(),
-    ));
-    let mut controller = PsramController::new(Memspi2Psram::new(
-        Block::hooked(log, memories.memspi2).unwrap(),
-    ));
-    let mut port = PsramCommandPort::new(Memspi3Psram::new(
-        Block::hooked(log, memories.memspi3).unwrap(),
-    ));
-    let mut pads = PsramPads::new(IomuxMspiPsramPins::new(
-        Block::hooked(log, memories.pins).unwrap(),
-    ));
+    let mut power = BootPower::new(PmuBootClock::new(Block::hooked_at(log, instances::Pmu)));
+    let mut active = ActivePower::new(PmuActiveCkPower::new(Block::hooked_at(log, instances::Pmu)));
+    let mut gates = PllGates::new(HpAliveSysPllClock::new(Block::hooked_at(
+        log,
+        instances::HpAliveSys,
+    )));
+    let mut controller =
+        PsramController::new(Memspi2Psram::new(Block::hooked_at(log, instances::Memspi2)));
+    let mut port =
+        PsramCommandPort::new(Memspi3Psram::new(Block::hooked_at(log, instances::Memspi3)));
+    let mut pads = PsramPads::new(IomuxMspiPsramPins::new(Block::hooked_at(
+        log,
+        instances::IomuxMspiPin,
+    )));
     let mut mapped = None;
     let result = start(
         PsramDevices {
@@ -446,7 +426,7 @@ fn run(log: &Log, memories: &Memories, profile: PsramProfile) -> Run {
             port: &mut port,
             pads: &mut pads,
         },
-        mmu(log, memories),
+        mmu(log),
         cache.sync_engine(),
         profile,
         WAITS,
@@ -519,8 +499,8 @@ fn read(address: u8) -> Transaction {
 
 #[test]
 fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
-    let (log, memories) = journal(REGISTERS, Completion::AfterBusyReads(2));
-    let run = run(&log, &memories, profile(16 * MIB));
+    let log = journal(REGISTERS, Completion::AfterBusyReads(2));
+    let run = run(&log, profile(16 * MIB));
     assert_eq!(
         run.mapped,
         Some(MappedRange {
@@ -648,11 +628,11 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
 
 #[test]
 fn the_controller_is_powered_clocked_and_configured_before_its_mode_registers() {
-    let (log, memories) = journal(REGISTERS, Completion::AfterBusyReads(0));
-    let run = run(&log, &memories, profile(16 * MIB));
+    let log = journal(REGISTERS, Completion::AfterBusyReads(0));
+    let run = run(&log, profile(16 * MIB));
     assert!(run.answered.is_ok());
-    let clkrst = HpSysClkrstBootClock::new(Block::hooked(&log, memories.clkrst).unwrap());
-    let ctrl = HpSysClkrstPsramClock::new(Block::hooked(&log, memories.clkrst).unwrap())
+    let clkrst = HpSysClkrstBootClock::new(Block::hooked_at(&log, instances::HpSysClkrst));
+    let ctrl = HpSysClkrstPsramClock::new(Block::hooked_at(&log, instances::HpSysClkrst))
         .read_psram_ctrl0();
     assert_eq!(
         (
@@ -669,16 +649,16 @@ fn the_controller_is_powered_clocked_and_configured_before_its_mode_registers() 
     assert_eq!(ctrl.reg_psram_clk_src_sel().get(), 1, "the memory PLL");
     assert_eq!(clkrst.read_ref_25m_ctrl0().reg_ref_25m_clk_div_num(), 19);
     assert_eq!(clkrst.read_ref_50m_ctrl0().reg_ref_50m_clk_div_num(), 9);
-    let pmu = PmuBootClock::new(Block::hooked(&log, memories.pmu).unwrap());
+    let pmu = PmuBootClock::new(Block::hooked_at(&log, instances::Pmu));
     let ldo = pmu.read_ext_ldo_ctrl();
     assert!(!ldo.ext_cur_lim(), "the current limit ends");
     assert!(ldo.ext_ldo_en_vdet());
     assert_eq!((ldo.ext_ldo_dref().get(), ldo.ext_ldo_mul().get()), (6, 5));
     assert!(pmu.read_psram_cfg().psram_xpd());
-    let alive = HpAliveSysPllClock::new(Block::hooked(&log, memories.alive).unwrap());
+    let alive = HpAliveSysPllClock::new(Block::hooked_at(&log, instances::HpAliveSys));
     assert!(alive.read_hp_clk_ctrl().hp_mpll_500m_clk_en());
 
-    let spi2 = Memspi2Psram::new(Block::hooked(&log, memories.memspi2).unwrap());
+    let spi2 = Memspi2Psram::new(Block::hooked_at(&log, instances::Memspi2));
     let clock = spi2.read_sram_clk();
     assert_eq!(clock.sclk_equ_sysclk(), MspiClockDivision::Divided);
     assert_eq!(
@@ -691,13 +671,13 @@ fn the_controller_is_powered_clocked_and_configured_before_its_mode_registers() 
         spi2.read_cache_fctrl().axi_req_en(),
         "the cache's access is on"
     );
-    let spi3 = Memspi3Psram::new(Block::hooked(&log, memories.memspi3).unwrap());
+    let spi3 = Memspi3Psram::new(Block::hooked_at(&log, instances::Memspi3));
     let clock = spi3.read_clock();
     assert_eq!(
         (clock.clkcnt_n(), clock.clkcnt_h(), clock.clkcnt_l()),
         (1, 0, 1)
     );
-    let pins = IomuxMspiPsramPins::new(Block::hooked(&log, memories.pins).unwrap());
+    let pins = IomuxMspiPsramPins::new(Block::hooked_at(&log, instances::IomuxMspiPin));
     assert_eq!(pins.read_psram_d_pin0().reg_psram_d_drv().get(), 2);
 
     // The cache's access is set after MR2's read, the first mode register
@@ -732,8 +712,8 @@ fn the_controller_is_powered_clocked_and_configured_before_its_mode_registers() 
 
 #[test]
 fn the_memory_pll_is_powered_after_the_supply_s_settle_and_calibrated_before_the_first_command() {
-    let (log, memories) = journal(REGISTERS, Completion::AfterBusyReads(0));
-    assert!(run(&log, &memories, profile(16 * MIB)).answered.is_ok());
+    let log = journal(REGISTERS, Completion::AfterBusyReads(0));
+    assert!(run(&log, profile(16 * MIB)).answered.is_ok());
     let supply = offset!(oer_soc_espressif_esp32s31_pac::pmu::ext_ldo_ctrl::OFFSET);
     // Each write by its time on the journal's one clock, and by its place in the journal.
     let writes = log.answers().writes.borrow();
@@ -891,15 +871,14 @@ fn the_memory_pll_is_powered_after_the_supply_s_settle_and_calibrated_before_the
             hold(stopped, WAITS.memory_pll_rate)
         ]
     );
-    let aon = LpAonClkrstMemoryPll::new(Block::hooked(&log, memories.aon).unwrap());
+    let aon = LpAonClkrstMemoryPll::new(Block::hooked_at(&log, instances::LpAonClkrst));
     assert_eq!(aon.read_mspi_div().mspi_fb_div().get(), 24, "500 MHz");
 }
 
 #[test]
 fn an_analog_write_that_does_not_end_gives_the_owner_back_before_any_command() {
-    let (log, memories) =
-        journal_with(REGISTERS, Completion::AfterBusyReads(0), Stuck::AnalogHosts);
-    let run = run(&log, &memories, profile(16 * MIB));
+    let log = journal_with(REGISTERS, Completion::AfterBusyReads(0), Stuck::AnalogHosts);
+    let run = run(&log, profile(16 * MIB));
     assert_eq!(
         run.answered,
         Err(PsramStartFailure::Analog(Fault {
@@ -917,10 +896,10 @@ fn a_profile_s_supply_is_the_level_the_phy_gets() {
         dref: U32::constant::<7>(),
         mul: U32::constant::<4>(),
     };
-    let (log, memories) = journal(REGISTERS, Completion::AfterBusyReads(0));
-    let run = run(&log, &memories, profile(16 * MIB).with_supply(level));
+    let log = journal(REGISTERS, Completion::AfterBusyReads(0));
+    let run = run(&log, profile(16 * MIB).with_supply(level));
     assert!(run.answered.is_ok());
-    let pmu = PmuBootClock::new(Block::hooked(&log, memories.pmu).unwrap());
+    let pmu = PmuBootClock::new(Block::hooked_at(&log, instances::Pmu));
     let ldo = pmu.read_ext_ldo_ctrl();
     assert_eq!(
         (ldo.ext_ldo_dref(), ldo.ext_ldo_mul()),
@@ -930,19 +909,18 @@ fn a_profile_s_supply_is_the_level_the_phy_gets() {
 
 #[test]
 fn a_memory_pll_that_calibrates_by_the_vendor_s_values_alone_comes_up() {
-    let (log, memories) = journal_with(
+    let log = journal_with(
         REGISTERS,
         Completion::AfterBusyReads(0),
         Stuck::FirstCalibration,
     );
-    assert!(run(&log, &memories, profile(16 * MIB)).answered.is_ok());
+    assert!(run(&log, profile(16 * MIB)).answered.is_ok());
 }
 
 #[test]
 fn a_memory_pll_that_does_not_calibrate_stops_the_bring_up_before_any_command() {
-    let (log, memories) =
-        journal_with(REGISTERS, Completion::AfterBusyReads(0), Stuck::Calibration);
-    let run = run(&log, &memories, profile(16 * MIB));
+    let log = journal_with(REGISTERS, Completion::AfterBusyReads(0), Stuck::Calibration);
+    let run = run(&log, profile(16 * MIB));
     assert_eq!(
         run.answered,
         Err(PsramStartFailure::Wait(WaitFailure::TimedOut(
@@ -963,15 +941,15 @@ fn a_density_the_model_does_not_name_maps_nothing_and_keeps_the_owner() {
     for code in [0, 2, 4] {
         let mut registers = REGISTERS;
         registers[2] = mr2::DENSITY.insert_truncated(registers[2], code);
-        let (log, memories) = journal(registers, Completion::AfterBusyReads(0));
-        let run = run(&log, &memories, profile(16 * MIB));
+        let log = journal(registers, Completion::AfterBusyReads(0));
+        let run = run(&log, profile(16 * MIB));
         assert_eq!(
             run.answered,
             Err(PsramStartFailure::UnsupportedDensity(code))
         );
         assert!(run.owner_returned, "the failure gives the owner back");
         assert!(synced(&log).is_empty());
-        let spi2 = Memspi2Psram::new(Block::hooked(&log, memories.memspi2).unwrap());
+        let spi2 = Memspi2Psram::new(Block::hooked_at(&log, instances::Memspi2));
         assert!(!spi2.read_cache_fctrl().axi_req_en(), "no cache access");
         assert_eq!(
             writes_at(&log, regions::memspi2::REGION, CONTENT).len(),
@@ -987,8 +965,8 @@ fn a_density_other_than_the_profile_s_maps_nothing() {
     registers[2] = mr2::DENSITY
         .place(mr2::Density::Mib8.code())
         .apply(REGISTERS[2]);
-    let (log, memories) = journal(registers, Completion::AfterBusyReads(0));
-    let run = run(&log, &memories, profile(16 * MIB));
+    let log = journal(registers, Completion::AfterBusyReads(0));
+    let run = run(&log, profile(16 * MIB));
     assert_eq!(
         run.answered,
         Err(PsramStartFailure::DensityMismatch {
@@ -1010,8 +988,8 @@ fn every_density_the_model_names_is_its_size() {
     ] {
         let mut registers = REGISTERS;
         registers[2] = mr2::DENSITY.place(density.code()).apply(REGISTERS[2]);
-        let (log, memories) = journal(registers, Completion::AfterBusyReads(0));
-        let run = run(&log, &memories, profile(mib * MIB));
+        let log = journal(registers, Completion::AfterBusyReads(0));
+        let run = run(&log, profile(mib * MIB));
         assert_eq!(
             run.answered.map(|(_, bytes)| bytes),
             Ok((mib * MIB) as usize)
@@ -1021,8 +999,8 @@ fn every_density_the_model_names_is_its_size() {
 
 #[test]
 fn a_mode_register_transaction_that_never_ends_stops_the_bring_up_unmapped() {
-    let (log, memories) = journal(REGISTERS, Completion::Never);
-    let run = run(&log, &memories, profile(16 * MIB));
+    let log = journal(REGISTERS, Completion::Never);
+    let run = run(&log, profile(16 * MIB));
     assert_eq!(
         run.answered,
         Err(PsramStartFailure::Wait(WaitFailure::TimedOut(
@@ -1038,8 +1016,8 @@ fn a_mode_register_transaction_that_never_ends_stops_the_bring_up_unmapped() {
 
 #[test]
 fn a_mapping_whose_lines_are_not_dropped_keeps_the_owner_and_lends_nothing() {
-    let (log, memories) = journal_with(REGISTERS, Completion::AfterBusyReads(0), Stuck::CacheSync);
-    let run = run(&log, &memories, profile(16 * MIB));
+    let log = journal_with(REGISTERS, Completion::AfterBusyReads(0), Stuck::CacheSync);
+    let run = run(&log, profile(16 * MIB));
     assert_eq!(
         run.answered,
         Err(PsramStartFailure::Wait(WaitFailure::TimedOut("cache-sync")))
@@ -1050,9 +1028,9 @@ fn a_mapping_whose_lines_are_not_dropped_keeps_the_owner_and_lends_nothing() {
 
 #[test]
 fn a_page_that_does_not_read_back_keeps_the_owner_and_drops_no_line() {
-    let (log, memories) = journal(REGISTERS, Completion::AfterBusyReads(0));
+    let log = journal(REGISTERS, Completion::AfterBusyReads(0));
     log.answers().forgets_pages.set(true);
-    let run = run(&log, &memories, profile(16 * MIB));
+    let run = run(&log, profile(16 * MIB));
     assert_eq!(
         run.answered,
         Err(PsramStartFailure::Mapping(BootFailure::Mmu(
@@ -1065,15 +1043,13 @@ fn a_page_that_does_not_read_back_keeps_the_owner_and_drops_no_line() {
 
 #[test]
 fn a_valid_entry_without_the_psram_s_flag_stops_the_mapping_unwritten() {
-    let (log, memories) = journal(REGISTERS, Completion::AfterBusyReads(0));
+    let log = journal(REGISTERS, Completion::AfterBusyReads(0));
     // Valid, naming page 0, which the mapping's first entry is to name.
-    Memspi2PsramMmu::new(Block::hooked(&log, memories.memspi2).unwrap()).modify_mmu_item_content(
-        |w| {
-            w.set_valid();
-        },
-    );
+    Memspi2PsramMmu::new(Block::hooked_at(&log, instances::Memspi2)).modify_mmu_item_content(|w| {
+        w.set_valid();
+    });
     let left = log.accesses().len();
-    let run = run(&log, &memories, profile(16 * MIB));
+    let run = run(&log, profile(16 * MIB));
     assert_eq!(
         run.answered,
         Err(PsramStartFailure::Mapping(BootFailure::Mmu(
@@ -1093,8 +1069,8 @@ fn a_valid_entry_without_the_psram_s_flag_stops_the_mapping_unwritten() {
 fn the_last_entry_maps_its_page_and_nothing_past_the_table_or_the_page_field_does() {
     let base = WINDOW.virtual_base();
     let page = WINDOW.page_bytes();
-    let (log, memories) = journal(REGISTERS, Completion::Never);
-    let mut owner = mmu(&log, &memories);
+    let log = journal(REGISTERS, Completion::Never);
+    let mut owner = mmu(&log);
     let before = log.accesses().len();
     let entries = u32::try_from(ENTRIES).unwrap();
     for (virtual_start, physical, failure) in [
@@ -1161,8 +1137,8 @@ fn replay(log: &Log, region: oer_portable_machine_model::Region, words: usize) -
 
 #[test]
 fn the_controller_s_two_resets_are_asserted_together_then_released_together() {
-    let (log, memories) = journal(REGISTERS, Completion::AfterBusyReads(0));
-    let run = run(&log, &memories, profile(16 * MIB));
+    let log = journal(REGISTERS, Completion::AfterBusyReads(0));
+    let run = run(&log, profile(16 * MIB));
     assert!(run.answered.is_ok());
     let mut resets: Vec<(Reset, Reset)> = Vec::new();
     for mut words in replay(
@@ -1189,8 +1165,8 @@ fn the_controller_s_two_resets_are_asserted_together_then_released_together() {
 
 #[test]
 fn only_the_memory_pll_s_active_state_power_changes() {
-    let (log, memories) = journal(REGISTERS, Completion::AfterBusyReads(0));
-    let run = run(&log, &memories, profile(16 * MIB));
+    let log = journal(REGISTERS, Completion::AfterBusyReads(0));
+    let run = run(&log, profile(16 * MIB));
     assert!(run.answered.is_ok());
     let words = oer_soc_espressif_esp32s31_pac::instances::pmu::SIZE / 4;
     let mut expected = std::vec![0; words];
@@ -1249,11 +1225,13 @@ impl Answers for EveryStepRefusedOnce {
 
 #[test]
 fn a_transaction_s_polls_ask_each_refused_step_again_and_set_it_up_once() {
-    let mut log = JournalLog::new(EveryStepRefusedOnce {
+    let log = JournalLog::new(EveryStepRefusedOnce {
         reads: core::cell::Cell::new(0),
     });
-    let memory = log.block(regions::memspi3::REGION, 0);
-    let mut port = PsramCommandPort::new(Memspi3Psram::new(Block::hooked(&log, memory).unwrap()));
+    let mut port = PsramCommandPort::new(Memspi3Psram::new(Block::hooked_at(
+        &log,
+        instances::Memspi3,
+    )));
     let clock = log.read_time();
     let deadline = BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(
         &clock,
@@ -1311,11 +1289,13 @@ fn the_idle_and_the_end_are_each_polled_from_their_own_start() {
     // Four attempts fit the bound on a clock that ticks once a read: the
     // idle's four and the end's four would not fit one wait.
     let wait = wait("psram-transaction", Duration::from_micros(4));
-    let mut log = JournalLog::new(BusyBeforeAndAfter {
+    let log = JournalLog::new(BusyBeforeAndAfter {
         reads: core::cell::Cell::new(0),
     });
-    let memory = log.block(regions::memspi3::REGION, 0);
-    let mut port = PsramCommandPort::new(Memspi3Psram::new(Block::hooked(&log, memory).unwrap()));
+    let mut port = PsramCommandPort::new(Memspi3Psram::new(Block::hooked_at(
+        &log,
+        instances::Memspi3,
+    )));
     let clock = log.read_time();
     let deadline = BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(
         &clock,
@@ -1360,13 +1340,13 @@ fn a_start_reads_at_the_middle_of_the_window_it_found() {
         (12..=30, (12, 30, 21)),
         (3..=15, (3, 15, 9)),
     ] {
-        let (log, memories) = journal_heard(
+        let log = journal_heard(
             REGISTERS,
             Completion::AfterBusyReads(0),
             Stuck::Nothing,
             heard.collect(),
         );
-        let run = run(&log, &memories, profile(16 * MIB));
+        let run = run(&log, profile(16 * MIB));
         assert!(run.answered.is_ok(), "{:?}", run.answered);
         assert_eq!(run.taken.map(numbers), Some(taken));
         assert_eq!(log.answers().point(), Some(taken.2));
@@ -1424,13 +1404,13 @@ fn a_window_under_the_least_width_refuses_the_start() {
         (std::vec![15], Some((15, 15))),
         ((11..=18).collect(), Some((11, 18))),
     ] {
-        let (log, memories) = journal_heard(
+        let log = journal_heard(
             REGISTERS,
             Completion::AfterBusyReads(0),
             Stuck::Nothing,
             heard,
         );
-        let run = run(&log, &memories, profile(16 * MIB));
+        let run = run(&log, profile(16 * MIB));
         let Err(PsramStartFailure::ReadWindow { found: told }) = run.answered else {
             panic!("the window is refused: {:?}", run.answered);
         };
@@ -1447,14 +1427,14 @@ fn a_window_under_the_least_width_refuses_the_start() {
     }
     // Nine points are enough where nine are asked for, and not where ten are.
     for (least, starts) in [(9, true), (10, false)] {
-        let (log, memories) = journal_heard(
+        let log = journal_heard(
             REGISTERS,
             Completion::AfterBusyReads(0),
             Stuck::Nothing,
             (11..=19).collect(),
         );
         let search = ReadSearch::new(least, 2).unwrap();
-        let run = run(&log, &memories, profile_with(16 * MIB, search));
+        let run = run(&log, profile_with(16 * MIB, search));
         assert_eq!(run.answered.is_ok(), starts, "{least}");
     }
 }

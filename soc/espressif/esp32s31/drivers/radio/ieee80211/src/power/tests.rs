@@ -6,7 +6,6 @@ use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Unmar
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, with_mac_parts,
 };
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use std::vec::Vec;
 
 use super::*;
@@ -16,11 +15,10 @@ type Log = JournalLog<AsWritten, Unmarked>;
 
 /// `body` over the parts of a MAC on a fresh journal whose words are `fill`.
 fn over(fill: u32, body: impl for<'l> FnOnce(&'l Log, MacParts<'l, AsWritten, Unmarked>)) {
-    let mut log = Log::new(AsWritten);
-    let memories = RadioMemories::new(&mut log, fill);
+    let log = Log::new(AsWritten);
+    log.fill(fill);
     let log = &log;
-    with_mac_parts(log, memories, |parts| body(log, parts))
-        .expect("each memory holds its block's window");
+    with_mac_parts(log, |parts| body(log, parts));
 }
 
 /// The writes `log` holds from access `from` on.

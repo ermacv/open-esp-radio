@@ -14,7 +14,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     record::{PhyRecord, WaitSite},
     tx_dc_pwdet_search,
 };
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
@@ -92,10 +91,9 @@ fn run_ours<'c>(
     _case: Detector,
     counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<super::Made, String> {
     let mut record = PhyRecord::CLEAN;
-    with_sensed_hardware(log, memories, |hardware| {
+    with_sensed_hardware(log, |hardware| {
         tx_dc_pwdet_search::<_, _>(
             counter,
             hardware,
@@ -109,15 +107,13 @@ fn run_ours<'c>(
         )
         .map_err(|fault| format!("{fault:?}"))
     })
-    .map_err(|error| format!("{error:?}"))
-    .and_then(|ended| ended)
     .map(|_| super::Made::accesses(log))
 }
 
 /// Whether `step` reads the power detector's sample (`fe+0x81c`, `POWER_DETECTOR_SAR_RESULT`).
 fn samples(step: &Step) -> bool {
     matches!(step, Step::Access(access)
-        if access.region.name() == "fe"
+        if access.region == oer_soc_espressif_esp32s31_testing_models::regions::fe::REGION
             && access.offset == Offset::new(0x81c)
             && access.direction == Direction::Read)
 }

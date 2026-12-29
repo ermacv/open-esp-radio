@@ -26,7 +26,7 @@ use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes::LinkWrites;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::stand;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::rates::Minted;
@@ -81,7 +81,6 @@ fn run_ours<'c>(
     _case: Ends,
     _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<Made, String> {
     let individual = |octets| IndividualAddress::new(Eui48::new(octets)).ok_or("a station");
     let (own, client) = (
@@ -93,9 +92,9 @@ fn run_ours<'c>(
     });
     let mut writes = LinkWrites::new();
     // The interface up to its end, over words of its own: what the port keeps of it.
-    let mut before = JournalLog::<_, Unmarked>::new(AsWritten);
-    let words_before = RadioMemories::new(&mut before, 0);
-    with_mac(&before, words_before, |registers| {
+    let before = JournalLog::<_, Unmarked>::new(AsWritten);
+    stand(&before, 0);
+    with_mac(&before, |registers| {
         let mac = registers;
         writes.set_receive::<Minted, _>(
             mac,
@@ -109,14 +108,12 @@ fn run_ours<'c>(
             client,
             &Ccmp128Key::new(&[7; 16]),
         );
-    })
-    .map_err(|error| format!("{error:?}"))?;
-    with_mac(log, memories, |registers| {
+    });
+    with_mac(log, |registers| {
         let mac = registers;
         writes.end_receive(mac, VifRole::AccessPoint);
         writes.remove_key(mac, VifRole::AccessPoint, KEY);
-    })
-    .map_err(|error| format!("{error:?}"))?;
+    });
     Ok(Made::accesses(log))
 }
 

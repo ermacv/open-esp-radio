@@ -20,9 +20,7 @@ use oer_protocols_ieee80211_wire::{
     block_ack::frame::WindowWithin, qos::Tid, sequence::SequenceNumber,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
-    JournalPlacement, RadioMemories,
-};
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 
 type Mac<'j> = OpenMac<JournalPlacement<'j, AsWritten, Unmarked>>;
 
@@ -36,12 +34,10 @@ fn one(address: Eui48) -> IndividualAddress {
 
 /// `run` over a MAC whose words are zero, and each word it wrote by its offset.
 fn written(run: impl FnOnce(&mut Mac<'_>)) -> Vec<(usize, u32)> {
-    let mut log = JournalLog::new(AsWritten);
-    let memories = RadioMemories::new(&mut log, 0);
-    with_mac(&log, memories, |registers| {
+    let log = JournalLog::new(AsWritten);
+    with_mac(&log, |registers| {
         run(registers);
-    })
-    .expect("the memory holds the block's window");
+    });
     log.accesses()
         .into_iter()
         .filter(|access| access.direction == Direction::Write)

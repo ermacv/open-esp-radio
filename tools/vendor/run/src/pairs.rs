@@ -28,7 +28,7 @@ use oer_portable_machine_model::{
 };
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address as Analog;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::stand;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::Command;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::OnTheBus;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::ReadWrite;
@@ -607,12 +607,8 @@ pub fn with_state_block(image: Image) -> Result<Image, String> {
 
 /// Our side of a pair: our procedure for a case over the journal's
 /// memories, and what it made ([`Made`]) or its failure, in words.
-pub type RunOurs<C> = for<'c> fn(
-    C,
-    &Counting<'c, Devices>,
-    &'c JournalLog<Devices, Mark>,
-    RadioMemories,
-) -> Result<Made, String>;
+pub type RunOurs<C> =
+    for<'c> fn(C, &Counting<'c, Devices>, &'c JournalLog<Devices, Mark>) -> Result<Made, String>;
 
 /// What our side made of a case.
 pub struct Made {
@@ -901,13 +897,13 @@ impl<C: Copy> Pair<C> {
         hold: Option<Address<Space>>,
         case: C,
     ) -> Result<Ran, String> {
-        let mut ours_log = JournalLog::marked((self.models)(case));
-        let memories = RadioMemories::new(&mut ours_log, self.fill);
+        let ours_log = JournalLog::marked((self.models)(case));
+        stand(&ours_log, self.fill);
         ours_log.block(regions::systimer::REGION, self.fill);
         let ended = {
             let log = &ours_log;
             let counter = Counting::new(log);
-            (self.run_ours)(case, &counter, log, memories)
+            (self.run_ours)(case, &counter, log)
         };
         let entries = ours_log.entries();
         let ours = match &ended {
@@ -923,8 +919,8 @@ impl<C: Copy> Pair<C> {
             Err(_) => steps(&entries),
         };
         let ours_end = ended.map(|_| ());
-        let mut vendor_log = JournalLog::marked((self.models)(case));
-        let _placed: RadioMemories = RadioMemories::new(&mut vendor_log, self.fill);
+        let vendor_log = JournalLog::marked((self.models)(case));
+        stand(&vendor_log, self.fill);
         vendor_log.block(regions::systimer::REGION, self.fill);
         // A name of another library is at the address that the link gave it.
         let outside = |name: &str| {

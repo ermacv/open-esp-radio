@@ -17,7 +17,6 @@ use oer_portable_machine_model::JournalLog;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_protocols_ieee80211_wire::power::Snr;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::{
     Aggregates, Judged, Last, RateControlState, RateScheduleState, Standing, SuccessShare,
 };
@@ -354,7 +353,6 @@ fn run_ours<'c>(
     case: Case,
     _: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    _: RadioMemories,
 ) -> Result<Made, String> {
     let at = |micros| Instant::from_micros(u64::from(micros));
     let (current, floor) = record(case.index)

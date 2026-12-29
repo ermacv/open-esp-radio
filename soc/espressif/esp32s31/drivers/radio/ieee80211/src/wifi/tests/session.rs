@@ -28,9 +28,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, with_mac_parts,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
-    JournalPlacement, RadioMemories,
-};
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 
 use super::asks::{Asks, Events};
 use crate::link::{Home, Link, NoRadio, PortLink, SessionLink, TuneFailed};
@@ -74,7 +72,6 @@ pub(super) struct Session {
     link: RefCell<SessionLink<Asks, Mac>>,
     /// The MAC's registers: a run's own, since the block's reset leaves nothing of the last.
     log: &'static Cell<&'static Log>,
-    memories: Cell<RadioMemories>,
     radio: RefCell<Option<RadioDomain<Mac>>>,
     /// Whether each MAC's ready edge comes.
     ready: Cell<bool>,
@@ -123,11 +120,10 @@ impl Session {
     pub(super) fn new(memory: Rc<dyn Reached>) -> (Rc<Self>, PortLink<Asks, Mac>) {
         let link = Box::leak(Box::new(Link::new(|| Asks)));
         let (port, session) = link.split();
-        let (log, memories) = registers(Rc::clone(&memory));
+        let log = registers(Rc::clone(&memory));
         let session = Rc::new(Self {
             link: RefCell::new(session),
             log: Box::leak(Box::new(Cell::new(log))),
-            memories: Cell::new(memories),
             radio: RefCell::new(None),
             ready: Cell::new(true),
             memory,
@@ -177,8 +173,7 @@ impl Session {
     }
 
     fn parts(&self) -> MacParts<'static, Model, Unmarked> {
-        with_mac_parts(self.log(), self.memories.get(), |parts| parts)
-            .expect("each memory holds its block's window")
+        with_mac_parts(self.log(), |parts| parts)
     }
 
     /// The MAC's registers, for a test's own steps.
@@ -284,10 +279,9 @@ impl Session {
                     Home::NotReady(_) => Went::NotReady,
                 }));
                 if !self.keeps.get() {
-                    let (log, memories) = registers(Rc::clone(&self.memory));
+                    let log = registers(Rc::clone(&self.memory));
                     log.answers().ready().stands(self.ready.get());
                     self.log.set(log);
-                    self.memories.set(memories);
                 }
                 reply.give(());
             }
@@ -303,9 +297,8 @@ pub(super) fn apart() -> (
     &'static Log,
     oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::RadioAccess<Mac>,
 ) {
-    let (log, memories) = registers(Rc::new(Nowhere));
-    let parts =
-        with_mac_parts(log, memories, |parts| parts).expect("each memory holds its block's window");
+    let log = registers(Rc::new(Nowhere));
+    let parts = with_mac_parts(log, |parts| parts);
     (log, parts.access)
 }
 
@@ -322,9 +315,8 @@ impl Reached for Nowhere {
 }
 
 /// A MAC's registers at its reset.
-fn registers(memory: Rc<dyn Reached>) -> (&'static Log, RadioMemories) {
+fn registers(memory: Rc<dyn Reached>) -> &'static Log {
     let busy = BusyFor::Time(RunDuration::from_micros(3));
-    let mut log = Log::new(Model::at_reset(regions::wifi_mac::REGION, memory, busy));
-    let memories = RadioMemories::new(&mut log, 0);
-    (Box::leak(Box::new(log)), memories)
+    let log = Log::new(Model::at_reset(regions::wifi_mac::REGION, memory, busy));
+    Box::leak(Box::new(log))
 }

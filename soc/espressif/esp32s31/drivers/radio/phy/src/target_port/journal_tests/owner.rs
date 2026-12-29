@@ -15,7 +15,6 @@ use oer_portable_machine_model::{Direction, JournalLog, Region, Unmarked};
 use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RegModemClkEn;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::modem_bus_clock;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_phy_module;
@@ -115,14 +114,13 @@ fn over<R>(
     devices: Devices,
     body: impl for<'l> FnOnce(&'l JournalLog<Devices>, &mut Place<'_, 'l>, &mut Sensor<'_, 'l>) -> R,
 ) -> R {
-    let mut log = JournalLog::new(devices);
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(devices);
     let log = &log;
     let timer = Timer {
         log,
         stalled: Cell::new(false),
     };
-    with_phy_module(log, memories, |module, (mut sensor, mut supply)| {
+    with_phy_module(log, |module, (mut sensor, mut supply)| {
         let mut sensor = TemperatureSensor::take(&mut sensor, &mut supply);
         let mut powered = Sensor {
             powered: sensor.power_on_for_registration(|| (), &timer),
@@ -131,7 +129,6 @@ fn over<R>(
         let mut slot = core::mem::MaybeUninit::uninit();
         body(log, PhyPlace::over(&mut slot, module, &timer), &mut powered)
     })
-    .expect("each memory holds its block's window")
 }
 
 /// [`over`] devices that are ready at once.

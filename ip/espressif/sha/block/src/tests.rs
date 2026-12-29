@@ -6,8 +6,7 @@
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Region};
-use oer_portable_values_address_space::Address;
+use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
 
 use super::{
     Accelerator, BlockWords, State, StateWords,
@@ -15,23 +14,25 @@ use super::{
 };
 
 /// An operation of the accelerator over a journal.
-type Operation = fn(&mut Accelerator<Hooked<'_, JournalLog<AsWritten>>>);
+type Operation = fn(&mut Accelerator<Hooked<'_, JournalLog<AsWritten>, Unit>>);
 
-const REGION: Region = match Region::new("SHA", Address::new(0x1000), SIZE) {
-    Some(region) => region,
-    None => panic!("the block ends inside the address space"),
-};
+/// The tests' instance of the block.
+pub(crate) struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = SIZE;
+}
 
 /// The words that `operation` stores over `fill`, each with its byte offset.
 fn stores(
     fill: u32,
-    operation: impl FnOnce(&mut Accelerator<Hooked<'_, JournalLog<AsWritten>>>),
+    operation: impl FnOnce(&mut Accelerator<Hooked<'_, JournalLog<AsWritten>, Unit>>),
 ) -> Vec<(usize, u32)> {
-    let mut log = JournalLog::new(AsWritten);
-    let memory = log.block(REGION, fill);
-    operation(&mut Accelerator::new(Engine::new(
-        Block::hooked(&log, memory).expect("the memory holds the block"),
-    )));
+    let log = JournalLog::new(AsWritten);
+    log.fill(fill);
+    operation(&mut Accelerator::new(Engine::new(Block::hooked_at(
+        &log, Unit,
+    ))));
     log.accesses()
         .into_iter()
         .filter(|access| access.direction == Direction::Write)
@@ -119,11 +120,8 @@ fn a_block_and_a_state_are_stored_from_their_first_word() {
         placed(registers::h::OFFSET, &STATE)
     );
     // The vendor's stores: no word is read for its own.
-    let mut log = JournalLog::new(AsWritten);
-    let memory = log.block(REGION, 0);
-    let mut unit = Accelerator::new(Engine::new(
-        Block::hooked(&log, memory).expect("the memory holds the block"),
-    ));
+    let log = JournalLog::new(AsWritten);
+    let mut unit = Accelerator::new(Engine::new(Block::hooked_at(&log, Unit)));
     unit.write_block(&BLOCK);
     unit.write_state(&STATE);
     assert_eq!(log.accesses().len(), 16 + 8);
@@ -148,7 +146,7 @@ fn a_start_is_one_store_of_its_trigger() {
 #[test]
 fn the_work_s_state_and_the_hash_s_are_read_where_they_lie() {
     for (busy, expected) in [(0, State::Idle), (1, State::Busy)] {
-        let mut log = JournalLog::new(|read: &oer_portable_machine_model::Read| {
+        let log = JournalLog::new(|read: &oer_portable_machine_model::Read| {
             let offset = usize::try_from(read.offset.get()).expect("a small block");
             let word = |from: usize, words: &[u32]| {
                 offset
@@ -162,10 +160,7 @@ fn the_work_s_state_and_the_hash_s_are_read_where_they_lie() {
                 .or_else(|| word(registers::h::OFFSET, &STATE))
                 .unwrap_or(u32::MAX)
         });
-        let memory = log.block(REGION, 0);
-        let accelerator = Accelerator::new(Engine::new(
-            Block::hooked(&log, memory).expect("the memory holds the block"),
-        ));
+        let accelerator = Accelerator::new(Engine::new(Block::hooked_at(&log, Unit)));
         assert_eq!(accelerator.state(), expected);
         let mut state = StateWords::default();
         accelerator.read_state(&mut state);

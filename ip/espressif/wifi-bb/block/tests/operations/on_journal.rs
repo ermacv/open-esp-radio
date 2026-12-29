@@ -8,15 +8,16 @@ use oer_ip_espressif_wifi_bb_block::{
     },
 };
 use oer_portable_machine_mmio::{Block, ClockedBy, hook::Hooked};
-use oer_portable_machine_model::{Answers, AsWritten, JournalLog, Region, compare_runs};
-use oer_portable_values_address_space::Address;
+use oer_portable_machine_model::{Answers, AsWritten, JournalLog, compare_runs};
 
-const REGION: Region = match Region::new("wifi_bb", Address::new(0x1000), SIZE) {
-    Some(region) => region,
-    None => panic!("the block's words are a region"),
-};
+/// The tests' instance of the block.
+pub(crate) struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = SIZE;
+}
 
-pub type Placed<'l, A> = Hooked<'l, JournalLog<A>>;
+pub type Placed<'l, A> = Hooked<'l, JournalLog<A>, Unit>;
 
 /// The receive block's clock, which a journal's memory does not ask for.
 pub struct Clock;
@@ -40,17 +41,16 @@ pub fn on_journal<A: Answers, R>(
     fill: u32,
     run: impl FnOnce(&mut Baseband<'_, A>) -> R,
 ) -> R {
-    const HOLDS: &str = "the memory holds the block";
-    let memory = log.block(REGION, fill);
+    log.fill(fill);
     let log = &*log;
     run(&mut Baseband {
-        agc: Agc::new(Block::hooked(log, memory).expect(HOLDS)),
-        receiver_agc: ReceiverAgc::new(Block::hooked(log, memory).expect(HOLDS)),
-        configuration: Configuration::new(Block::hooked(log, memory).expect(HOLDS)),
-        clock: Gate::new(Block::hooked(log, memory).expect(HOLDS)),
-        channel: Channel::new(Block::hooked(log, memory).expect(HOLDS)),
-        noise_floor: NoiseFloor::new(Block::hooked(log, memory).expect(HOLDS)),
-        low_rate: LowRateReceiver::new(Block::hooked(log, memory).expect(HOLDS)),
+        agc: Agc::new(Block::hooked_at(log, Unit)),
+        receiver_agc: ReceiverAgc::new(Block::hooked_at(log, Unit)),
+        configuration: Configuration::new(Block::hooked_at(log, Unit)),
+        clock: Gate::new(Block::hooked_at(log, Unit)),
+        channel: Channel::new(Block::hooked_at(log, Unit)),
+        noise_floor: NoiseFloor::new(Block::hooked_at(log, Unit)),
+        low_rate: LowRateReceiver::new(Block::hooked_at(log, Unit)),
     })
 }
 

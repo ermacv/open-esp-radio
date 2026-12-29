@@ -29,7 +29,6 @@ use oer_ip_espressif_wifi_mac_block::registers::{
 use oer_ip_espressif_wifi_mac_block::{MacTxEnd, MacTxQueueIndex};
 use oer_portable_machine_model::{Access, JournalLog, offset};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
 use super::mac_start::{OPERATING_SYSTEM, operating_system};
 use super::{Datum, Devices, Made, Pair, Start, Step, Structures, structure};
@@ -147,24 +146,26 @@ fn run_ours<'c>(
     ended: Ended,
     _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<Made, String> {
-    with_open(log, memories.wifi_mac(), |mac| {
-        let mut queues = mac.transmit::<oer_soc_espressif_esp32s31_hal::layouts::DmaWindow>();
-        let Some(MacTxEnd::Completed(completed)) = queues.tx_ends().take(QUEUE) else {
-            return Err("the queue has no completion".to_owned());
-        };
-        match ended {
-            Ended::Single => {
-                let _tx = queues.take_tx_completion(completed);
+    with_open(
+        log,
+        oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::Instance,
+        |mac| {
+            let mut queues = mac.transmit::<oer_soc_espressif_esp32s31_hal::layouts::DmaWindow>();
+            let Some(MacTxEnd::Completed(completed)) = queues.tx_ends().take(QUEUE) else {
+                return Err("the queue has no completion".to_owned());
+            };
+            match ended {
+                Ended::Single => {
+                    let _tx = queues.take_tx_completion(completed);
+                }
+                Ended::Aggregate => {
+                    let _tx = queues.take_block_ack_completion(completed);
+                }
             }
-            Ended::Aggregate => {
-                let _tx = queues.take_block_ack_completion(completed);
-            }
-        }
-        Ok(())
-    })
-    .map_err(|error| format!("{error:?}"))??;
+            Ok(())
+        },
+    )?;
     Ok(Made::accesses(log))
 }
 

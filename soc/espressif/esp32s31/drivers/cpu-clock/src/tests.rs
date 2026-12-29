@@ -4,6 +4,7 @@
 
 mod model;
 
+use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::Block;
@@ -25,7 +26,7 @@ use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait, TI
 use super::{
     ClockStart, ClockWaits, CpuClockDevices, CpuClockFailure, RESET_DIVIDERS, RESET_ROOT, bring_up,
 };
-use model::{Calibration, ClockTree, HP_ALIVE_SYS, HP_SYS_CLKRST, LP_AON_CLKRST, PMU};
+use model::{Calibration, ClockTree, PMU};
 use model::{Seen, Selector, Tie, Update};
 
 const fn wait(name: &'static str, bound: Duration) -> BootWait {
@@ -134,27 +135,27 @@ impl Run {
 /// Leave the clock as `found` through the devices, then bring it up over
 /// the models.
 fn run(tree: ClockTree, found: Found) -> Run {
-    let mut log = JournalLog::new(tree);
-    let hp = log.block(HP_SYS_CLKRST, 0);
-    let aon = log.block(LP_AON_CLKRST, 0);
-    let alive = log.block(HP_ALIVE_SYS, 0);
-    let pmu = log.block(PMU, 0);
+    let log = JournalLog::new(tree);
     let (answered, found_at) = {
         let log = &log;
-        let mut clocks = BootClocks::new(HpSysClkrstBootClock::new(
-            Block::hooked(log, hp).expect("held"),
-        ));
-        let mut divider =
-            CpllDivider::new(LpAonClkrstCpll::new(Block::hooked(log, aon).expect("held")));
-        let mut gates = PllGates::new(HpAliveSysPllClock::new(
-            Block::hooked(log, alive).expect("held"),
-        ));
-        let mut power = BootPower::new(PmuBootClock::new(Block::hooked(log, pmu).expect("held")));
-        let mut active = ActivePower::<Plls, _>::new(PmuActiveCkPower::new(
-            Block::hooked(log, pmu).expect("held"),
-        ));
-        let mut supply =
-            CoreSupply::new(PmuCoreSupply::new(Block::hooked(log, pmu).expect("held")));
+        let mut clocks = BootClocks::new(HpSysClkrstBootClock::new(Block::hooked_at(
+            log,
+            instances::HpSysClkrst,
+        )));
+        let mut divider = CpllDivider::new(LpAonClkrstCpll::new(Block::hooked_at(
+            log,
+            instances::LpAonClkrst,
+        )));
+        let mut gates = PllGates::new(HpAliveSysPllClock::new(Block::hooked_at(
+            log,
+            instances::HpAliveSys,
+        )));
+        let mut power = BootPower::new(PmuBootClock::new(Block::hooked_at(log, instances::Pmu)));
+        let mut active = ActivePower::<Plls, _>::new(PmuActiveCkPower::new(Block::hooked_at(
+            log,
+            instances::Pmu,
+        )));
+        let mut supply = CoreSupply::new(PmuCoreSupply::new(Block::hooked_at(log, instances::Pmu)));
         let other = CpllDividers {
             feedback: 15,
             reference: U32::constant::<2>(),
@@ -181,7 +182,7 @@ fn run(tree: ClockTree, found: Found) -> Run {
             Found::Fractional => {
                 clocks.stage(ROOT, DIVIDERS);
                 divider.set_dividers(PAIR);
-                HpSysClkrstBootClock::new(Block::hooked(log, hp).expect("held"))
+                HpSysClkrstBootClock::new(Block::hooked_at(log, instances::HpSysClkrst))
                     .modify_cpu_freq_ctrl0(|word| {
                         word.set_reg_cpu_clk_div_numerator(U32::constant::<1>());
                     });

@@ -4,7 +4,6 @@ use super::*;
 use crate::pbus_clear::CASES;
 use oer_analysis_journal_run::planes::{Mark, view};
 use oer_analysis_riscv_execute::{Attempt, Stop};
-use oer_portable_machine_mmio::HostTooSmall;
 use oer_portable_machine_model::{Access, Asked, Direction, Entry, Region, RunDuration, Width};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::record::PhyRecord;
 
@@ -46,7 +45,7 @@ const fn returned() -> run::Ended {
 fn compared(ours: &[Entry<Mark>], vendor: &[Entry<Mark>], ended: run::Ended) -> Compared {
     Compared {
         case: CASES[0],
-        ours: Ok((Ok(()), PhyRecord::CLEAN)),
+        ours: (Ok(()), PhyRecord::CLEAN),
         ours_view: view(ours),
         ours_state: Default::default(),
         vendor: run::Run {
@@ -118,7 +117,7 @@ fn a_state_alone_differing_differs_and_each_difference_is_counted() {
         }
     );
     let mut registered = registration_of(
-        Ok(Some(Ok("registered".to_owned()))),
+        Some(Ok("registered".to_owned())),
         &ours_run(),
         &vendor_run(),
         returned(),
@@ -201,14 +200,6 @@ fn a_side_not_run_to_its_end_is_stopped_whatever_its_planes() {
         let (verdict, out) = judged(&compared(&ours_run(), &vendor_run(), ended));
         assert_eq!(verdict, Verdict::Stopped, "{out}");
     }
-    let mut not_run = compared(&ours_run(), &vendor_run(), returned());
-    not_run.ours = Err(HostTooSmall {
-        required: 8,
-        available: 4,
-    });
-    let (verdict, out) = judged(&not_run);
-    assert_eq!(verdict, Verdict::Stopped, "{out}");
-    assert!(out.contains("not run"), "{out}");
 }
 
 /// A pair of the function at [`CODE`] that expects 9 where the vendor wrote
@@ -235,7 +226,7 @@ const NINE: crate::pairs::Standing = crate::pairs::Standing {
 /// A registration whose sides ran `ours` and `vendor`, ours ending as
 /// `ours_ended` and the vendor's as `ended`.
 fn registration_of(
-    ours_ended: Result<registration::OursEnded, HostTooSmall>,
+    ours_ended: registration::OursEnded,
     ours: &[Entry<Mark>],
     vendor: &[Entry<Mark>],
     ended: run::Ended,
@@ -290,7 +281,7 @@ fn the_registration_prints_both_ends_and_counts_and_judges_its_planes() {
         Entry::Asked(Asked::Hold(RunDuration::from_micros(2))),
     ];
     let (out, verdict) = registered(&registration_of(
-        Ok(Some(Ok("registered".to_owned()))),
+        Some(Ok("registered".to_owned())),
         &both,
         &both,
         returned(),
@@ -306,7 +297,7 @@ fn the_registration_prints_both_ends_and_counts_and_judges_its_planes() {
         "{out}"
     );
     let (out, verdict) = registered(&registration_of(
-        Ok(Some(Ok("registered".to_owned()))),
+        Some(Ok("registered".to_owned())),
         &both,
         &[
             write(2),
@@ -318,7 +309,7 @@ fn the_registration_prints_both_ends_and_counts_and_judges_its_planes() {
     // The same accesses, a hold of another length after the last: the
     // time alone parts.
     let (out, verdict) = registered(&registration_of(
-        Ok(Some(Ok("registered".to_owned()))),
+        Some(Ok("registered".to_owned())),
         &both,
         &[
             write(1),
@@ -336,12 +327,7 @@ fn the_registration_prints_both_ends_and_counts_and_judges_its_planes() {
     let counts = |vendor: &[Entry<Mark>]| {
         registration(
             &mut String::new(),
-            &registration_of(
-                Ok(Some(Ok("registered".to_owned()))),
-                &both,
-                vendor,
-                returned(),
-            ),
+            &registration_of(Some(Ok("registered".to_owned())), &both, vendor, returned()),
             &one_function,
         )
         .counts
@@ -375,22 +361,11 @@ fn the_registration_prints_both_ends_and_counts_and_judges_its_planes() {
 #[test]
 fn a_side_that_did_not_end_stops_the_registration_s_verdict() {
     let both = [write(1)];
-    for (ours, text) in [
-        (Ok(None), "did not end within 1000 polls"),
-        (
-            Err(HostTooSmall {
-                required: 2,
-                available: 1,
-            }),
-            "not run: HostTooSmall",
-        ),
-    ] {
-        let (out, verdict) = registered(&registration_of(ours, &both, &both, returned()));
-        assert_eq!(verdict, Verdict::Stopped, "{out}");
-        assert!(out.contains(text), "{out}");
-    }
+    let (out, verdict) = registered(&registration_of(None, &both, &both, returned()));
+    assert_eq!(verdict, Verdict::Stopped, "{out}");
+    assert!(out.contains("did not end within 1000 polls"), "{out}");
     let (out, verdict) = registered(&registration_of(
-        Ok(Some(Ok("registered".to_owned()))),
+        Some(Ok("registered".to_owned())),
         &both,
         &both,
         stopped(Stop::Budget),
@@ -406,7 +381,7 @@ fn a_side_that_did_not_end_stops_the_registration_s_verdict() {
 fn a_stop_s_address_is_printed_as_what_owns_it() {
     let reads = |ended: run::Ended| {
         let (out, verdict) = registered(&registration_of(
-            Ok(Some(Ok("registered".to_owned()))),
+            Some(Ok("registered".to_owned())),
             &[],
             &[],
             ended,
@@ -620,7 +595,7 @@ fn the_procedures_are_printed_by_name_with_each_side_s_counts_and_holds() {
 /// A registration of `ours` against `vendor`, both run to their end.
 fn registered_both(ours: &[Entry<Mark>], vendor: &[Entry<Mark>]) -> (String, Verdict) {
     registered(&registration_of(
-        Ok(Some(Ok("registered".to_owned()))),
+        Some(Ok("registered".to_owned())),
         ours,
         vendor,
         returned(),
@@ -678,7 +653,7 @@ fn a_pair_s_call_is_judged_by_its_expectation() {
     ];
     let of = |ours: &[Entry<Mark>], vendor: &[Entry<Mark>]| {
         registered(&registration_of(
-            Ok(Some(Ok("registered".to_owned()))),
+            Some(Ok("registered".to_owned())),
             ours,
             vendor,
             returned(),
@@ -712,12 +687,7 @@ fn a_pair_s_call_is_judged_by_its_expectation() {
 #[test]
 fn the_weak_functions_the_vendor_s_run_called_are_named() {
     let same = [write(1)];
-    let mut compared = registration_of(
-        Ok(Some(Ok("registered".to_owned()))),
-        &same,
-        &same,
-        returned(),
-    );
+    let mut compared = registration_of(Some(Ok("registered".to_owned())), &same, &same, returned());
     let (out, _) = registered(&compared);
     assert!(!out.contains("  weak "), "{out}");
     compared.vendor.weak = [CODE].into();

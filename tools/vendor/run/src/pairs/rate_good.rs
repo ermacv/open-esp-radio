@@ -6,7 +6,6 @@ use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
 use oer_portable_machine_model::JournalLog;
 use oer_protocols_ieee80211_wire::power::Snr;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::{SuccessShare, is_good};
 use oer_soc_espressif_family_radio_ieee80211_policy::rate_schedule::schedule_state;
 
@@ -82,7 +81,6 @@ fn run_ours<'c>(
     case: Case,
     _: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    _: RadioMemories,
 ) -> Result<Made, String> {
     let record = record(case.index).ok_or("the link has the record")?;
     let good = is_good(

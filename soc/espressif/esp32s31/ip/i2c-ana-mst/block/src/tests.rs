@@ -6,12 +6,11 @@
 //! wait and threshold are `system/boot/brownout/tests.rs`'s.
 
 use core::cell::Cell;
+use oer_soc_espressif_esp32s31_pac::instances;
 
 use oer_portable_bus_byte_registers::ByteField;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{
-    Answers, Direction, Entry, JournalBlock, JournalLog, Unmarked, compare_runs,
-};
+use oer_portable_machine_model::{Answers, Direction, Entry, JournalLog, Unmarked, compare_runs};
 use oer_portable_time_contracts_settle::{
     Settle, SettleCounter, SettleLimit, Unsettled, Wait as _,
 };
@@ -67,14 +66,8 @@ fn scripted(script: HostScript) -> AnalogMaster<AnalogAsWritten> {
 
 pub(crate) fn master<'l, A: Answers, M: Copy>(
     log: &'l JournalLog<A, M>,
-    memory: JournalBlock,
-) -> I2cAnaMst<Hooked<'l, JournalLog<A, M>>> {
-    I2cAnaMst::new(Block::hooked(log, memory).expect("the memory holds the master's words"))
-}
-
-/// The master's memory on `log`.
-pub(crate) fn memory<A: Answers, M: Copy>(log: &mut JournalLog<A, M>) -> JournalBlock {
-    log.block(regions::i2c_ana_mst::REGION, 0)
+) -> I2cAnaMst<Hooked<'l, JournalLog<A, M>, instances::I2cAnaMst>> {
+    I2cAnaMst::new(Block::hooked_at(log, instances::I2cAnaMst))
 }
 
 /// The observation settle on the journal's time.
@@ -136,7 +129,7 @@ const SARADC_ROUTE: Route = Route {
     read_mask_bits: 24,
 };
 
-type Logged<'a, A> = I2cAnaMst<Hooked<'a, JournalLog<A, Unmarked>>>;
+type Logged<'a, A> = I2cAnaMst<Hooked<'a, JournalLog<A, Unmarked>, instances::I2cAnaMst>>;
 
 /// `operation` and `expected`, each on a master of its own over a fresh
 /// model of `make`, make the same accesses in the same order and return
@@ -150,14 +143,12 @@ fn same<A: Answers, T: PartialEq + core::fmt::Debug>(
     let difference = compare_runs(
         make,
         |log| {
-            let memory = memory(log);
             let log = &*log;
-            one.set(Some(operation(&mut master(log, memory), log)));
+            one.set(Some(operation(&mut master(log), log)));
         },
         |log| {
-            let memory = memory(log);
             let log = &*log;
-            other.set(Some(expected(&mut master(log, memory), log)));
+            other.set(Some(expected(&mut master(log), log)));
         },
     );
     assert_eq!(difference, None);
@@ -471,9 +462,8 @@ fn the_command_memory_holds_each_slot_s_entry_in_slot_order() {
 /// The command memory over `log`.
 fn command_memory<A: Answers>(
     log: &mut JournalLog<A, Unmarked>,
-) -> PhyI2cCommandRam<Hooked<'_, JournalLog<A, Unmarked>>> {
-    let memory = log.block(regions::i2c_ana_mst_mem::REGION, 0);
-    PhyI2cCommandRam::new(Block::hooked(log, memory).expect("the memory holds the slots"))
+) -> PhyI2cCommandRam<Hooked<'_, JournalLog<A, Unmarked>, instances::I2cAnaMstMem>> {
+    PhyI2cCommandRam::new(Block::hooked_at(log, instances::I2cAnaMstMem))
 }
 
 // ---------------------------------------------------------------------------
@@ -625,10 +615,9 @@ fn a_field_write_reads_the_byte_and_writes_it_back_with_the_field_replaced() {
 #[test]
 fn a_byte_read_answers_the_byte_or_its_fault() {
     for idle in IDLE {
-        let mut log = JournalLog::new(answers(idle));
-        let memory = memory(&mut log);
+        let log = JournalLog::new(answers(idle));
         let log = &log;
-        let mut master = master(log, memory);
+        let mut master = master(log);
         let counter = log;
         let read = read_byte(Master::new(&mut master), BYTE, settle(counter));
         match idle {
@@ -646,10 +635,9 @@ fn a_byte_read_answers_the_byte_or_its_fault() {
 
 #[test]
 fn a_host_never_idle_ends_a_byte_write_at_its_start_within_its_wait() {
-    let mut log = JournalLog::new(answers(HostIdle::Never));
-    let memory = memory(&mut log);
+    let log = JournalLog::new(answers(HostIdle::Never));
     let log = &log;
-    let mut master = master(log, memory);
+    let mut master = master(log);
     let counter = log;
     let written = write_byte(Master::new(&mut master), BYTE, ANSWERED, settle(counter));
     assert_eq!(written.map_err(|fault| fault.exhausted), Err(Unsettled));
@@ -667,10 +655,9 @@ fn a_byte_read_publishes_at_once_and_waits_only_for_its_completion() {
     // ROM `phy_chip_i2c_readReg_org`: the command is published with no
     // sample before it; a host never idle runs the read's one wait out
     // after the start (the write, by its ROM leaf, waits before it).
-    let mut log = JournalLog::new(answers(HostIdle::Never));
-    let memory = memory(&mut log);
+    let log = JournalLog::new(answers(HostIdle::Never));
     let log = &log;
-    let mut master = master(log, memory);
+    let mut master = master(log);
     let counter = log;
     let read = read_byte(Master::new(&mut master), BYTE, settle(counter));
     assert_eq!(read.map_err(|fault| fault.exhausted), Err(Unsettled));
@@ -681,10 +668,9 @@ fn a_byte_read_publishes_at_once_and_waits_only_for_its_completion() {
 
 #[test]
 fn a_field_read_extracts_its_field_from_the_byte_after_a_busy_host() {
-    let mut log = JournalLog::new(answers(HostIdle::After(Duration::from_micros(3))));
-    let memory = memory(&mut log);
+    let log = JournalLog::new(answers(HostIdle::After(Duration::from_micros(3))));
     let log = &log;
-    let mut master = master(log, memory);
+    let mut master = master(log);
     let counter = log;
     let read = read_field(Master::new(&mut master), FIELD, settle(counter));
     assert_eq!(read, Ok(FIELD.extract(ANSWERED)));
@@ -693,11 +679,10 @@ fn a_field_read_extracts_its_field_from_the_byte_after_a_busy_host() {
 /// A field write over hosts as `script` says, each wait a 20 µs settle: its
 /// outcome, and the model after it.
 fn written(script: HostScript) -> (Result<(), Fault<Unsettled>>, Log) {
-    let mut log = JournalLog::new(scripted(script));
-    let memory = memory(&mut log);
+    let log = JournalLog::new(scripted(script));
     let written = {
         let log = &log;
-        let mut master = master(log, memory);
+        let mut master = master(log);
         write_field(
             Master::new(&mut master),
             FIELD.place(PhySetRateClass::ArgumentAtLeast8.code()),
@@ -804,9 +789,8 @@ impl Transaction {
         Result<Option<u8>, Fault<Unsettled>>,
         std::vec::Vec<oer_portable_machine_model::Access>,
     ) {
-        let mut log = JournalLog::new(answers(HostIdle::AtFirstRead));
-        let memory = memory(&mut log);
-        let mut master = master(&log, memory);
+        let log = JournalLog::new(answers(HostIdle::AtFirstRead));
+        let mut master = master(&log);
         let master = Master::new(&mut master);
         let settle = counter.settle();
         let result = match self {
@@ -861,10 +845,9 @@ fn commands(log: &Log) -> std::vec::Vec<Command> {
 
 #[test]
 fn a_control_word_s_access_holds_its_command_alone() {
-    let mut log = JournalLog::new(AnalogMaster::idle());
-    let memory = memory(&mut log);
+    let log = JournalLog::new(AnalogMaster::idle());
     let log = &log;
-    let mut master = master(log, memory);
+    let mut master = master(log);
     let counter = log;
     write_byte(Master::new(&mut master), BYTE, 0x5a, settle(counter)).expect("idle at once");
     let entries = log.entries();
@@ -895,10 +878,9 @@ fn a_control_word_s_access_holds_its_command_alone() {
 
 #[test]
 fn the_registers_read_as_written_and_the_fill_before() {
-    let mut log = JournalLog::new(AnalogMaster::idle());
-    let memory = memory(&mut log);
+    let log = JournalLog::new(AnalogMaster::idle());
     let log = &log;
-    let mut master = master(log, memory);
+    let mut master = master(log);
     let counter = log;
     let address = BYTE.address();
     assert_eq!(
@@ -921,13 +903,12 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
     // a mark, then a write. The map and the read mask stay as accesses;
     // every read of the control word leaves; the read's byte is the idle
     // read's; the mark stays where it was made.
-    let mut log = JournalLog::<_, u8>::marked(AnalogMaster::new(
+    let log = JournalLog::<_, u8>::marked(AnalogMaster::new(
         HostScript::Idle(HostIdle::After(Duration::from_micros(5))),
         AnalogAsWritten::new(ANSWERED),
     ));
-    let memory = memory(&mut log);
     let log = &log;
-    let mut master = master(log, memory);
+    let mut master = master(log);
     let counter = log;
     assert_eq!(
         read_byte(Master::new(&mut master), BYTE, settle(counter)),

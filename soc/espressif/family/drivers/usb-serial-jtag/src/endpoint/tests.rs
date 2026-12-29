@@ -47,7 +47,7 @@ impl Console {
 }
 
 /// The host reads the packet in flight, and the interrupt fires.
-fn host_reads(block: &Bench, interrupt: &'static Interrupt<Host>) {
+fn host_reads(block: Bench, interrupt: &'static Interrupt<Host>) {
     block.host_reads();
     interrupt.service(&mut block.handler());
 }
@@ -84,7 +84,7 @@ fn a_write_completes_only_after_the_host_read_its_packet() {
         "the host has not read yet"
     );
     assert!(block.is_in_flight(), "the packet was handed over");
-    host_reads(&block, interrupt);
+    host_reads(block, interrupt);
     assert_eq!(poll(write.as_mut()), Poll::Ready(Ok(5)));
     assert_eq!(block.packets(), vec![b"hello".to_vec()]);
 }
@@ -104,7 +104,7 @@ fn an_event_from_before_the_hand_over_completes_nothing() {
         poll(write.as_mut()).is_pending(),
         "a stale event is not the host's read"
     );
-    host_reads(&block, interrupt);
+    host_reads(block, interrupt);
     assert_eq!(poll(write.as_mut()), Poll::Ready(Ok(2)));
 }
 
@@ -121,7 +121,7 @@ fn an_event_without_room_keeps_the_write_waiting() {
     block.raise(Raised::InEmpty);
     interrupt.service(&mut block.handler());
     assert!(poll(write.as_mut()).is_pending(), "no room yet");
-    host_reads(&block, interrupt);
+    host_reads(block, interrupt);
     assert_eq!(poll(write.as_mut()), Poll::Ready(Ok(4)));
 }
 
@@ -135,12 +135,12 @@ fn a_long_write_goes_out_packet_by_packet() {
     let bytes: Vec<u8> = (0..100).collect();
     let mut write = pin!(endpoint.write(&bytes));
     assert!(poll(write.as_mut()).is_pending());
-    host_reads(&block, interrupt);
+    host_reads(block, interrupt);
     assert!(
         poll(write.as_mut()).is_pending(),
         "the second packet is out"
     );
-    host_reads(&block, interrupt);
+    host_reads(block, interrupt);
     assert_eq!(poll(write.as_mut()), Poll::Ready(Ok(100)));
     let packets = block.packets();
     assert_eq!(
@@ -159,18 +159,18 @@ fn a_write_ending_on_a_full_packet_ends_the_transfer_with_an_empty_one() {
     let bytes = [0x5a; PACKET];
     let mut write = pin!(endpoint.write(&bytes));
     assert!(poll(write.as_mut()).is_pending());
-    host_reads(&block, interrupt);
+    host_reads(block, interrupt);
     assert!(
         poll(write.as_mut()).is_pending(),
         "the zero-length packet is out"
     );
-    host_reads(&block, interrupt);
+    host_reads(block, interrupt);
     assert_eq!(poll(write.as_mut()), Poll::Ready(Ok(PACKET)));
     assert_eq!(block.packets(), vec![bytes.to_vec(), Vec::new()]);
 }
 
 /// The host resets the bus, and the interrupt fires.
-fn host_resets_the_bus(block: &Bench, interrupt: &'static Interrupt<Host>) {
+fn host_resets_the_bus(block: Bench, interrupt: &'static Interrupt<Host>) {
     block.host_resets_the_bus();
     interrupt.service(&mut block.handler());
 }
@@ -187,10 +187,10 @@ fn a_packet_that_a_bus_reset_took_goes_again_once_the_host_reads() {
     let bytes: Vec<u8> = (0..PACKET as u8 + 6).collect();
     let mut write = pin!(endpoint.write(&bytes));
     assert!(poll(write.as_mut()).is_pending());
-    host_reads(&block, interrupt);
+    host_reads(block, interrupt);
     assert!(poll(write.as_mut()).is_pending(), "the second one is out");
     for _ in 0..2 {
-        host_resets_the_bus(&block, interrupt);
+        host_resets_the_bus(block, interrupt);
         assert!(poll(write.as_mut()).is_pending());
         assert!(!block.is_in_flight(), "nothing goes into the reset");
         block.host_releases_the_bus();
@@ -198,12 +198,12 @@ fn a_packet_that_a_bus_reset_took_goes_again_once_the_host_reads() {
         assert!(block.is_in_flight(), "an empty one asks for the host");
         assert!(block.in_fifo().is_empty());
     }
-    host_reads(&block, interrupt);
+    host_reads(block, interrupt);
     assert!(
         poll(write.as_mut()).is_pending(),
         "the lost one is out again"
     );
-    host_reads(&block, interrupt);
+    host_reads(block, interrupt);
     assert_eq!(poll(write.as_mut()), Poll::Ready(Ok(bytes.len())));
     assert_eq!(
         block.packets(),
@@ -225,12 +225,12 @@ fn a_transfer_s_end_that_a_bus_reset_took_goes_again() {
     let bytes = [0x5a; PACKET];
     let mut write = pin!(endpoint.write(&bytes));
     assert!(poll(write.as_mut()).is_pending());
-    host_reads(&block, interrupt);
+    host_reads(block, interrupt);
     assert!(poll(write.as_mut()).is_pending(), "its end is out");
-    host_resets_the_bus(&block, interrupt);
+    host_resets_the_bus(block, interrupt);
     block.host_releases_the_bus();
     assert!(poll(write.as_mut()).is_pending());
-    host_reads(&block, interrupt);
+    host_reads(block, interrupt);
     assert_eq!(poll(write.as_mut()), Poll::Ready(Ok(PACKET)));
     assert_eq!(block.packets(), vec![bytes.to_vec(), Vec::new()]);
 }
@@ -243,13 +243,13 @@ fn a_write_waits_for_the_end_of_a_bus_reset_and_loses_nothing_to_it() {
         mut endpoint,
         interrupt,
     } = Console::new();
-    host_resets_the_bus(&block, interrupt);
+    host_resets_the_bus(block, interrupt);
     let mut write = pin!(endpoint.write(b"ok"));
     assert!(poll(write.as_mut()).is_pending());
     assert!(!block.is_in_flight());
     block.host_releases_the_bus();
     assert!(poll(write.as_mut()).is_pending());
-    host_reads(&block, interrupt);
+    host_reads(block, interrupt);
     assert_eq!(poll(write.as_mut()), Poll::Ready(Ok(2)));
     assert_eq!(block.packets(), vec![b"ok".to_vec()]);
 }
@@ -302,7 +302,7 @@ fn an_abandoned_read_loses_no_byte_and_no_event() {
     {
         let mut write = pin!(endpoint.write(b"x"));
         assert!(poll(write.as_mut()).is_pending());
-        host_reads(&block, interrupt);
+        host_reads(block, interrupt);
         assert_eq!(poll(write.as_mut()), Poll::Ready(Ok(1)));
     }
     let mut buffer = [0; 8];

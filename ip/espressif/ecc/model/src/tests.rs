@@ -8,14 +8,17 @@ use oer_ip_espressif_ecc_block::{
 };
 use oer_portable_machine_mmio::{Block, ResetLine, hook::Hooked};
 use oer_portable_machine_model::{JournalLog, Region, RunDuration, RunInstant};
-use oer_portable_values_address_space::Address;
 
 use super::{Ecc, Ending, NO_ANSWER, Pace, arithmetic::ZERO};
 
-const REGION: Region = match Region::new("ECC", Address::new(0x1000), SIZE) {
-    Some(region) => region,
-    None => panic!("the block's region"),
-};
+/// The tests' instance of the block.
+pub(crate) struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = SIZE;
+}
+
+const REGION: Region = Region::of::<Unit>();
 
 type Log = JournalLog<Ecc>;
 
@@ -104,14 +107,13 @@ fn with<R>(
     log: &mut Log,
     body: impl for<'a> FnOnce(
         &'a Log,
-        Accelerator<Hooked<'a, Log>, Handler>,
-        Done<Hooked<'a, Log>>,
+        Accelerator<Hooked<'a, Log, Unit>, Handler>,
+        Done<Hooked<'a, Log, Unit>>,
     ) -> R,
 ) -> R {
-    let memory = log.block(REGION, 0);
     let log = &*log;
-    let status = Status::new(Block::hooked(log, memory).expect("the status"));
-    let engine = Engine::new(Block::hooked(log, memory).expect("the engine"));
+    let status = Status::new(Block::hooked_at(log, Unit));
+    let engine = Engine::new(Block::hooked_at(log, Unit));
     let (accelerator, done) = split(engine, status);
     body(log, accelerator.served(Handler), done)
 }

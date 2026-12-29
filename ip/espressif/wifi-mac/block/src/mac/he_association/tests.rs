@@ -1,5 +1,6 @@
 //! The HE20 association's connection, installation and removal.
 
+use crate::receive::tests::Unit;
 use core::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -12,7 +13,7 @@ use super::{
     MacAssociationId, MacHeAssociation, MacHeDefaultPacketExtension, MacHePacketPadding,
     MacHePacketPaddings, MacHePeerConfig, MacMinimumMpduStartSpacing,
 };
-use crate::mac::tests::{Registers, region, same, same_answered};
+use crate::mac::tests::{Registers, same, same_answered};
 use crate::mac::{Mac, MacHeBssColor};
 use crate::registers::{
     broadcast_ru_high, broadcast_ru_low, bssid_high,
@@ -357,7 +358,7 @@ impl Answers for Words {
 /// is not among them fails by its first read.
 #[test]
 fn a_removal_leaves_what_the_start_left() {
-    let connected = |mac: &mut Mac<Hooked<'_, JournalLog<Words, Unmarked>>>| {
+    let connected = |mac: &mut Mac<Hooked<'_, JournalLog<Words, Unmarked>, Unit>>| {
         mac.connect_he_bss(
             MacHeBssColor::from_bits(COLOR),
             BssColorEnable::Enabled,
@@ -375,9 +376,8 @@ fn a_removal_leaves_what_the_start_left() {
     let none: Option<MacHeAssociation> = None;
     for installed in [none, Some(association()), Some(several)] {
         let started = BTreeMap::from(STARTED);
-        let mut log = JournalLog::new(Words(RefCell::new(started.clone())));
-        let memory = log.block(region(), 0);
-        let mut mac = Mac::hooked(&log, memory).expect("the memory holds the block");
+        let log = JournalLog::new(Words(RefCell::new(started.clone())));
+        let mut mac = Mac::hooked(&log);
         connected(&mut mac);
         if let Some(association) = installed {
             mac.install_he_association(association);

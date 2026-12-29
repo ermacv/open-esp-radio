@@ -85,7 +85,6 @@ use crate::{AtReset, Mac, Open};
 use oer_portable_machine_mmio::{Addresses, At, Instance, hook::Hooked};
 use oer_portable_machine_model::{JournalLog, Read, Region, Unmarked};
 use oer_portable_memory_dma::{DmaRef, DmaWindow, DmaWindowAddress};
-use oer_portable_values_address_space::Address;
 
 /// The memory the tests' ring lies in.
 pub(crate) struct Memory;
@@ -97,10 +96,16 @@ impl DmaWindow for Memory {
 /// A journal of the MAC's words, each as written.
 pub(crate) type Log = JournalLog<fn(&Read) -> u32, Unmarked>;
 
+/// The tests' instance of the block.
+pub(crate) struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = crate::registers::SIZE;
+}
+
 /// The block's region in the journal.
 pub(crate) fn region() -> Region {
-    Region::new("WIFI_MAC", Address::new(0x1000), crate::registers::SIZE)
-        .expect("the block's region")
+    Region::of::<Unit>()
 }
 
 /// The walker's registers as the ring uses them: what it was told, and the
@@ -390,13 +395,12 @@ struct Bench<B: Brand<Window = Memory> + 'static> {
 }
 
 /// The placement of the model walker's MAC.
-type Placed = Hooked<'static, Log>;
+type Placed = Hooked<'static, Log, Unit>;
 
 /// The registers of a MAC of the model walker's placement.
 fn mac() -> Mac<Placed> {
-    let mut log = Log::new(Read::written);
-    let memory = log.block(region(), 0);
-    Mac::hooked(Box::leak(Box::new(log)), memory).expect("the memory holds the block")
+    let log = Log::new(Read::written);
+    Mac::hooked(Box::leak(Box::new(log)))
 }
 
 fn bench<B: Brand<Window = Memory, Place = ArenaPlace<B, BYTES>, Right: OfOneTest>>() -> Bench<B> {
@@ -1313,6 +1317,7 @@ struct Placeless;
 
 impl Instance for Placeless {
     const BASE: usize = 0x2010_4000;
+    const BYTES: usize = 0x1000;
 }
 
 impl Addresses for Placeless {

@@ -1,8 +1,9 @@
+use oer_soc_espressif_esp32s31_pac::instances;
 use std::{cell::RefCell, vec::Vec};
 
 use oer_portable_machine_mmio::Block;
 use oer_portable_machine_mmio::hook::Hooked;
-use oer_portable_machine_model::{Answers, Direction, JournalBlock, JournalLog, Read, Write};
+use oer_portable_machine_model::{Answers, Direction, JournalLog, Read, Write};
 use oer_soc_espressif_esp32s31_ip_cache_model::{
     self as model, Caches as Model, Core, Fetch, Flag,
 };
@@ -29,26 +30,22 @@ impl Answers for Stand {
 
 /// Run `body` over caches whose words read `fill` before any write, then
 /// give what the stand saw.
-fn on_caches<T>(
-    completion: model::Completion,
-    body: impl FnOnce(&JournalLog<Stand>, JournalBlock) -> T,
-) -> T {
-    let mut log = JournalLog::new(Stand {
+fn on_caches<T>(completion: model::Completion, body: impl FnOnce(&JournalLog<Stand>) -> T) -> T {
+    let log = JournalLog::new(Stand {
         caches: Model::new(regions::cache::REGION, completion),
         started: RefCell::new(Vec::new()),
     });
-    let block = log.block(regions::cache::REGION, 0);
-    body(&log, block)
+    body(&log)
 }
 
 /// The caches' part over the journal.
-fn part(log: &JournalLog<Stand>, block: JournalBlock) -> CacheBoot<Hooked<'_, JournalLog<Stand>>> {
-    CacheBoot::new(Block::hooked(log, block).expect("the journal holds the block"))
+fn part(log: &JournalLog<Stand>) -> CacheBoot<Hooked<'_, JournalLog<Stand>, instances::Cache>> {
+    CacheBoot::new(Block::hooked_at(log, instances::Cache))
 }
 
 /// The device over it.
-fn device(log: &JournalLog<Stand>, block: JournalBlock) -> L1Cache<Hooked<'_, JournalLog<Stand>>> {
-    L1Cache::new(part(log, block))
+fn device(log: &JournalLog<Stand>) -> L1Cache<Hooked<'_, JournalLog<Stand>, instances::Cache>> {
+    L1Cache::new(part(log))
 }
 
 /// Every step of the suspension of `CORE`, each flag asked for once.
@@ -77,9 +74,9 @@ fn suspend<const CORE: usize, P: Placement>(
 
 #[test]
 fn the_suspension_of_one_core_lasts_as_long_as_its_guard() {
-    on_caches(model::Completion::Never, |log, block| {
+    on_caches(model::Completion::Never, |log| {
         let caches = &log.answers().caches;
-        let mut device = device(log, block);
+        let mut device = device(log);
         let suspended = suspend(device.instruction_cache::<CORE_0>()).expect("every flag comes");
         assert_eq!(caches.fetch(Core::Zero), Fetch::Suspended);
         assert_eq!(caches.fetch(Core::One), Fetch::Open);
@@ -101,8 +98,8 @@ fn the_suspension_of_one_core_lasts_as_long_as_its_guard() {
 
 #[test]
 fn the_bus_s_opening_is_read_back_before_the_guard_is_gone() {
-    on_caches(model::Completion::Never, |log, block| {
-        let mut device = device(log, block);
+    on_caches(model::Completion::Never, |log| {
+        let mut device = device(log);
         drop(device.instruction_cache::<CORE_0>().shut());
         let accesses = log.accesses();
         let [.., opened, read_back] = accesses.as_slice() else {
@@ -128,10 +125,10 @@ fn a_flag_that_does_not_come_opens_the_bus_and_lifts_the_freeze() {
             Flag::Frozen(of),
             Flag::Thawed(of),
         ] {
-            on_caches(model::Completion::Never, |log, block| {
+            on_caches(model::Completion::Never, |log| {
                 let caches = &log.answers().caches;
                 caches.silence(flag);
-                let mut device = device(log, block);
+                let mut device = device(log);
                 let missed = match of {
                     Core::Zero => suspend(device.instruction_cache::<CORE_0>()).map(drop),
                     Core::One => suspend(device.instruction_cache::<CORE_1>()).map(drop),
@@ -139,7 +136,7 @@ fn a_flag_that_does_not_come_opens_the_bus_and_lifts_the_freeze() {
                 assert_eq!(missed, Err(flag));
                 assert_eq!(caches.fetch(of), Fetch::Open, "{flag:?}");
                 caches.answer_all();
-                let words = part(log, block);
+                let words = part(log);
                 let freeze = words.read_l1_cache_freeze_ctrl();
                 assert!(
                     !freeze.l1_icache0_freeze_en() && !freeze.l1_icache1_freeze_en(),
@@ -152,11 +149,11 @@ fn a_flag_that_does_not_come_opens_the_bus_and_lifts_the_freeze() {
 
 #[test]
 fn autoload_on_in_any_cache_is_seen_and_turned_off_in_all() {
-    on_caches(model::Completion::Never, |log, block| {
-        let mut device = device(log, block);
+    on_caches(model::Completion::Never, |log| {
+        let mut device = device(log);
         assert_eq!(device.autoload(), Autoload::Off);
         for cache in 0..3 {
-            let mut words = part(log, block);
+            let mut words = part(log);
             match cache {
                 0 => words.modify_l1_icache0_autoload_ctrl(|w| {
                     w.set_l1_icache0_autoload_ena();
@@ -183,8 +180,8 @@ fn memory(count: usize) -> &'static mut [Line] {
 /// Do `work` over caches whose command runs for one read: what the hardware
 /// started, and the work given back at its end.
 fn done<W: Work>(work: W) -> (model::Started, W) {
-    on_caches(model::Completion::AfterBusyReads(1), |log, block| {
-        let mut device = device(log, block);
+    on_caches(model::Completion::AfterBusyReads(1), |log| {
+        let mut device = device(log);
         let Ok(idle) = device.sync_engine().idle() else {
             panic!("no command runs");
         };
@@ -323,9 +320,9 @@ fn lines_of_the_flash_lie_inside_its_window() {
 
 #[test]
 fn an_engine_with_a_command_running_is_given_back() {
-    on_caches(model::Completion::Never, |log, block| {
+    on_caches(model::Completion::Never, |log| {
         let lines = Lines::cover(0, 1).expect("one line");
-        let mut device = device(log, block);
+        let mut device = device(log);
         if let Ok(idle) = device.sync_engine().idle() {
             assert!(idle.over(WriteBack(lines)).start().is_ok());
         }
@@ -373,8 +370,8 @@ fn a_range_no_command_takes_is_refused() {
 fn a_command_starts_behind_a_fence_and_its_end_has_one() {
     use oer_portable_machine_model::Entry;
     let lines = Lines::cover(0x4000_0010, 0x100).expect("a range of lines");
-    on_caches(model::Completion::AfterBusyReads(1), |log, block| {
-        let mut device = device(log, block);
+    on_caches(model::Completion::AfterBusyReads(1), |log| {
+        let mut device = device(log);
         let Ok(idle) = device.sync_engine().idle() else {
             panic!("no command runs");
         };

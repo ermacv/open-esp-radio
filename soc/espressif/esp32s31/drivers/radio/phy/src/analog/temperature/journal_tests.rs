@@ -13,7 +13,6 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, JournalLog, compare_runs_by};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
@@ -95,15 +94,13 @@ impl Run {
 }
 
 fn read(devices: Devices) -> Run {
-    let mut log = JournalLog::new(devices);
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(devices);
     let mut record = PhyRecord::CLEAN;
     let result = {
         let log = &log;
-        with_sensed_hardware(log, memories, |hardware| {
+        with_sensed_hardware(log, |hardware| {
             temperature(&log, hardware, &mut record, SITE)
         })
-        .expect("each memory holds its block's window")
     };
     Run {
         result,
@@ -173,11 +170,9 @@ fn same_order(make: impl Fn() -> Devices, steps: &[Step]) {
     let journalled =
         |log: &mut JournalLog<Devices>,
          body: &dyn Fn(&RunCounter<'_, Devices>, &mut Hardware<'_, '_>)| {
-            let memories = RadioMemories::new(log, 0);
             let log = &*log;
             let counter = RunCounter::new(log);
-            with_sensed_hardware(log, memories, |hardware| body(&counter, hardware))
-                .expect("each memory holds its block's window");
+            with_sensed_hardware(log, |hardware| body(&counter, hardware));
         };
     assert_eq!(
         compare_runs_by(

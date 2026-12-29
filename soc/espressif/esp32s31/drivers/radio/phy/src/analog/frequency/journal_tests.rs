@@ -20,7 +20,6 @@ use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs, 
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
@@ -89,8 +88,7 @@ fn on_journal<S: AnalogSpace, R>(
     log: &mut JournalLog<Devices<S>>,
     run: impl FnOnce(&mut Hardware<'_, '_, S>) -> R,
 ) -> R {
-    let memories = RadioMemories::new(log, 0);
-    with_sensed_hardware(&*log, memories, run).expect("each memory holds its block's window")
+    with_sensed_hardware(&*log, run)
 }
 
 /// The words the synthesizer's memory holds: each address, data word and
@@ -345,12 +343,11 @@ impl<S: AnalogSpace> Published<S> {
 }
 
 fn publish<S: AnalogSpace>(devices: Devices<S>, request: PhyFrequencyI2cRequest) -> Published<S> {
-    let mut log = JournalLog::new(devices);
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(devices);
     let mut record = PhyRecord::CLEAN;
     let result = {
         let log = &log;
-        with_sensed_hardware(log, memories, |hardware| {
+        with_sensed_hardware(log, |hardware| {
             frequency_i2c(
                 &log,
                 hardware,
@@ -359,7 +356,6 @@ fn publish<S: AnalogSpace>(devices: Devices<S>, request: PhyFrequencyI2cRequest)
                 WaitSite::WakeFrequencyI2c,
             )
         })
-        .expect("each memory holds its block's window")
     };
     Published {
         result,
@@ -513,15 +509,13 @@ fn initialize<S: AnalogSpace>(
     devices: Devices<S>,
     request: PhyChannelFrequencyInitRequest,
 ) -> Initialized<S> {
-    let mut log = JournalLog::new(devices);
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(devices);
     let mut record = PhyRecord::CLEAN;
     let result = {
         let log = &log;
-        with_sensed_hardware(log, memories, |hardware| {
+        with_sensed_hardware(log, |hardware| {
             channel_frequency_init::<_>(&log, hardware, request, &mut record)
         })
-        .expect("each memory holds its block's window")
     };
     Initialized {
         result,
@@ -829,11 +823,9 @@ type JournalBody<'b, S> = dyn Fn(&RunCounter<'_, Devices<S>>, &mut JournalHardwa
 
 /// Run `body` on a journal over `log`'s models.
 fn journalled<S: AnalogSpace>(log: &mut JournalLog<Devices<S>>, body: &JournalBody<'_, S>) {
-    let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let counter = RunCounter::new(log);
-    with_sensed_hardware(log, memories, |hardware| body(&counter, hardware))
-        .expect("each memory holds its block's window");
+    with_sensed_hardware(log, |hardware| body(&counter, hardware));
 }
 
 #[test]

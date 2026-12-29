@@ -37,13 +37,12 @@ fn registration_epoch_persists_in_the_domain() {
 /// keeps on what the other module still lists.
 #[test]
 fn the_phy_and_its_calibration_hold_their_dependencies_until_released() {
-    use crate::radio::phy::registers::journal::{RadioMemories, with_domain};
+    use crate::radio::phy::registers::journal::with_domain;
     use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked};
 
-    let mut log = JournalLog::<AsWritten, Unmarked>::new(AsWritten);
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::<AsWritten, Unmarked>::new(AsWritten);
     let log = &log;
-    with_domain(log, memories, |mut radio| {
+    with_domain(log, |mut radio| {
         let (phy, calibration) = (ModemClockModule::Phy, ModemClockModule::PhyCalibration);
         radio.acquire_module(phy);
         assert!(radio.module_held(phy));
@@ -59,24 +58,22 @@ fn the_phy_and_its_calibration_hold_their_dependencies_until_released() {
         for module in [phy, calibration] {
             assert!(radio.module_dependencies_on(module).iter().all(|on| !*on));
         }
-    })
-    .expect("each memory holds its block's window");
+    });
 }
 
 /// The pulse is the first two writes, one word held and let go; what the domain keeps in the block
 /// follows it, and nothing goes before it.
 #[test]
 fn the_mac_block_reset_pulses_before_it_writes_back() {
-    use crate::radio::phy::registers::journal::{RadioMemories, with_domain};
+    use crate::radio::phy::registers::journal::with_domain;
     use oer_ip_espressif_wifi_mac_block::registers::resets;
     use oer_portable_machine_mmio::ResetLine;
     use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
     use oer_soc_espressif_esp32s31_testing_models::regions;
 
-    let mut log = JournalLog::<AsWritten, Unmarked>::new(AsWritten);
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::<AsWritten, Unmarked>::new(AsWritten);
     let log = &log;
-    let pulsed = with_domain(log, memories, |mut domain| {
+    let pulsed = with_domain(log, |mut domain| {
         domain.reset_wifi_mac_block(
             crate::radio::phy::PhyChannelWidth::Mhz40SecondaryBelow,
             |line| {
@@ -86,8 +83,7 @@ fn the_mac_block_reset_pulses_before_it_writes_back() {
                 log.accesses().len()
             },
         )
-    })
-    .expect("each memory holds its block's window");
+    });
     let made = log.accesses();
     let writes = |accesses: &[oer_portable_machine_model::Access]| {
         accesses
@@ -171,14 +167,13 @@ fn the_macs_reset_is_its_own_line() {
 /// registration begun through its loan is the domain's; and its request is the one of event 48.
 #[test]
 fn the_pass_s_guard_holds_the_arbiter_s_clock_and_lends_the_domain_s_registers() {
-    use crate::radio::phy::registers::journal::{RadioMemories, with_phy_module};
+    use crate::radio::phy::registers::journal::with_phy_module;
     use crate::system::owner::PhyInitializationAccess as _;
     use oer_ip_espressif_coex_block::grant_protect::Priority;
     use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
     use oer_soc_espressif_esp32s31_testing_models::regions;
 
-    let mut log = JournalLog::new(AsWritten);
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(AsWritten);
     let requests = || {
         let accesses = log.accesses();
         let of_the_block = accesses.iter().filter(|access| {
@@ -186,7 +181,7 @@ fn the_pass_s_guard_holds_the_arbiter_s_clock_and_lends_the_domain_s_registers()
         });
         of_the_block.count()
     };
-    with_phy_module(&log, memories, |mut module, _sensor| {
+    with_phy_module(&log, |mut module, _sensor| {
         let mut clocked = module.clocked();
         let clocked_epoch = clocked.hardware().begin_registration().epoch();
         assert_eq!(requests(), 0);
@@ -207,19 +202,17 @@ fn the_pass_s_guard_holds_the_arbiter_s_clock_and_lends_the_domain_s_registers()
         assert!(!radio.module_held(ModemClockModule::Coexistence));
         assert!(radio.module_held(ModemClockModule::Phy));
         module.clocked().release();
-    })
-    .expect("each memory holds its block's window");
+    });
 }
 
 /// Where Wi-Fi's module holds the arbiter's clock, the pass's guard writes nothing of the clocks.
 #[test]
 fn under_wifi_the_pass_s_guard_writes_no_clock() {
-    use crate::radio::phy::registers::journal::{RadioMemories, with_phy_module};
+    use crate::radio::phy::registers::journal::with_phy_module;
     use oer_portable_machine_model::{AsWritten, JournalLog};
 
-    let mut log = JournalLog::new(AsWritten);
-    let memories = RadioMemories::new(&mut log, 0);
-    let written = with_phy_module(&log, memories, |mut module, _sensor| {
+    let log = JournalLog::new(AsWritten);
+    let written = with_phy_module(&log, |mut module, _sensor| {
         module.clocked();
         let _held = module.radio().hold_wifi();
         let before = log.accesses().len();
@@ -231,8 +224,7 @@ fn under_wifi_the_pass_s_guard_writes_no_clock() {
         let alone = log.accesses().len() - before;
         module.clocked().release();
         (under, alone)
-    })
-    .expect("each memory holds its block's window");
+    });
     assert_eq!(written.0, 0);
     assert_ne!(
         written.1, 0,
@@ -246,13 +238,13 @@ fn under_wifi_the_pass_s_guard_writes_no_clock() {
 /// SOURCE: ESP_IDF_4D59230D_S31_WIFI_LOW_POWER_CLOCK.
 #[test]
 fn wifi_s_low_power_clock_follows_the_rtc_s() {
-    use crate::radio::phy::registers::journal::{RadioMemories, with_domain};
+    use crate::radio::phy::registers::journal::with_domain;
     use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked};
 
     for (code, crystal) in [(0, false), (1, true), (2, false), (7, false)] {
-        let mut log = JournalLog::<AsWritten, Unmarked>::new(AsWritten);
-        let memories = RadioMemories::new(&mut log, code << 23);
-        let selected = with_domain(&log, memories, |mut radio| {
+        let log = JournalLog::<AsWritten, Unmarked>::new(AsWritten);
+        log.fill(code << 23);
+        let selected = with_domain(&log, |mut radio| {
             let _powered = radio.hold_wifi().power_up();
             let word = radio
                 .registers()
@@ -264,8 +256,7 @@ fn wifi_s_low_power_clock_follows_the_rtc_s() {
                 word.clk_wifipwr_lp_sel_xtal32k(),
                 word.clk_wifipwr_lp_sel_osc_slow(),
             )
-        })
-        .expect("each memory holds its block's window");
+        });
         assert_eq!(selected, (crystal, !crystal), "code {code}");
     }
 }

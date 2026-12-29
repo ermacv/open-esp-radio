@@ -19,7 +19,6 @@ use oer_portable_time_contracts_settle::{Ask, SettleCounter, SettleLimit};
 use oer_portable_values_counter::{Reading, Ticks};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac_parts;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::regions;
@@ -137,7 +136,6 @@ fn run_ours<'c>(
     case: Quiet,
     counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<Made, String> {
     let counter = PollEnds {
         counter,
@@ -145,7 +143,7 @@ fn run_ours<'c>(
         polls_from: Cell::new(None),
         polled: Cell::new(false),
     };
-    with_mac_parts(log, memories, |parts| {
+    with_mac_parts(log, |parts| {
         let mut open = OpenMac::for_journal(parts.access);
         open.mac_mut()
             .quiet(&counter)
@@ -157,7 +155,6 @@ fn run_ours<'c>(
         // Before the MAC is let go, which stops its timers.
         Ok(Made::accesses(log))
     })
-    .map_err(|error| format!("{error:?}"))?
 }
 
 /// How ours differs from the vendor's `hal_mac_deinit`, computed from the

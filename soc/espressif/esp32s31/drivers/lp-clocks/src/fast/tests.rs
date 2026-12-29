@@ -1,5 +1,6 @@
 //! The selection over the register journal: its write, and the settle behind it.
 
+use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::Block;
@@ -7,7 +8,6 @@ use oer_portable_machine_model::{AsWritten, Direction, JournalLog, RunDuration, 
 use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_pac::lp_aonclkrst::{LpAonRadioClock, root_clk_conf};
-use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_family_boot::wait::{BootBudget, TICK};
 
 use super::*;
@@ -33,16 +33,16 @@ struct Run {
 
 /// Select with `spent` of the boot's budget already gone.
 fn run(spent: Duration) -> Run {
-    let mut log = JournalLog::<_, Unmarked>::new(AsWritten);
-    let block = log.block(regions::lp_aon_clkrst::REGION, 0);
+    let log = JournalLog::<_, Unmarked>::new(AsWritten);
     let clock = log.read_time();
     let deadline =
         BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, budget());
     log.time()
-        .advance(u32::try_from(spent.as_micros()).expect("the budget fits the counter"));
-    let mut owner = LpFastClock::new(LpAonRadioClock::new(
-        Block::hooked(&log, block).expect("the journal holds the block"),
-    ));
+        .advance(RunDuration::from_micros(spent.as_micros()));
+    let mut owner = LpFastClock::new(LpAonRadioClock::new(Block::hooked_at(
+        &log,
+        instances::LpAonClkrst,
+    )));
     let answered = select(&mut owner, &PROFILE, &deadline);
     let accesses = log.accesses();
     let writes = accesses

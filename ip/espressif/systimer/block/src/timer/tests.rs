@@ -5,10 +5,7 @@ use std::vec::Vec;
 
 use oer_ip_espressif_systimer_access_order::{AlarmPart, AlarmTarget, Count, LatchStuck};
 use oer_portable_machine_mmio::{At, Block, Instance, InterruptSource, SourceNumber, hook::Hooked};
-use oer_portable_machine_model::{
-    Answers, Direction, JournalBlock, JournalLog, Read, Region, Write,
-};
-use oer_portable_values_address_space::Address;
+use oer_portable_machine_model::{Answers, Direction, JournalLog, Read, Write};
 
 use super::{Divisions, Interrupt0, Interrupt1, Interrupt2, Started, SystemTimer};
 use crate::registers::{
@@ -16,11 +13,12 @@ use crate::registers::{
     unit0_op,
 };
 
-/// Where the test's timer lies: a base of no chip.
-const REGION: Region = match Region::new("timer", Address::new(0x1000), SIZE) {
-    Some(region) => region,
-    None => panic!("the timer lies in the address space"),
-};
+/// The tests' instance of the block.
+pub(crate) struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = SIZE;
+}
 
 /// The words of a timer whose counter stands, its latch valid or never.
 struct Chip {
@@ -44,10 +42,10 @@ impl Answers for Chip {
 type Log = JournalLog<Chip>;
 
 /// The timer over the block's memory in `log`.
-fn timer(log: &Log, memory: JournalBlock) -> SystemTimer<Hooked<'_, Log>, 16> {
+fn timer(log: &Log) -> SystemTimer<Hooked<'_, Log, Unit>, 16> {
     macro_rules! part {
         ($part:ident) => {
-            registers::$part::new(Block::hooked(log, memory).expect("the block's memory"))
+            registers::$part::new(Block::hooked_at(log, Unit))
         };
     }
     SystemTimer::new(Divisions {
@@ -63,11 +61,10 @@ fn timer(log: &Log, memory: JournalBlock) -> SystemTimer<Hooked<'_, Log>, 16> {
 /// What `body` stores in the timer's words, in its order, by a word's offset.
 fn stores(
     valid: bool,
-    body: impl for<'a> FnOnce(SystemTimer<Hooked<'a, Log>, 16>),
+    body: impl for<'a> FnOnce(SystemTimer<Hooked<'a, Log, Unit>, 16>),
 ) -> Vec<(usize, u32)> {
-    let mut log = JournalLog::new(Chip { valid });
-    let memory = log.block(REGION, 0);
-    body(timer(&log, memory));
+    let log = JournalLog::new(Chip { valid });
+    body(timer(&log));
     log.accesses()
         .into_iter()
         .filter(|access| access.direction == Direction::Write)
@@ -174,6 +171,7 @@ fn each_interrupt_clears_its_own_bit_and_names_its_source() {
     struct Bound;
     impl Instance for Bound {
         const BASE: usize = 0x1000;
+        const BYTES: usize = 0x1000;
     }
     impl Outputs for Bound {
         const TARGET0: SourceNumber = SourceNumber::new(7);
@@ -192,9 +190,8 @@ fn each_interrupt_clears_its_own_bit_and_names_its_source() {
 
 #[test]
 fn the_counter_strobes_its_update_alone() {
-    let mut log = JournalLog::new(Chip { valid: true });
-    let memory = log.block(REGION, 0);
-    let counter = timer(&log, memory).counter;
+    let log = JournalLog::new(Chip { valid: true });
+    let counter = timer(&log).counter;
     assert!(counter.valid());
     counter.update();
     let last = log.accesses().pop().expect("the strobe");

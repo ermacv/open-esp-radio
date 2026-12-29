@@ -27,7 +27,6 @@ use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c as hal_i2c;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Host;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::system::owner::PhyInitializationAccess;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
@@ -142,24 +141,22 @@ pub(super) fn registered_accesses(
     Vec<oer_portable_machine_model::Access>,
     crate::record::PhyRecord,
 ) {
-    let mut log = JournalLog::new(devices);
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(devices);
     let log = &log;
     let mut state = PhyState::new(PhyConfig::production());
-    let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
+    let answer = with_sensed_hardware(log, |hardware: &mut Hardware<'_, '_, Devices>| {
         super::run(crate::target_port::register_state::<_, _>(
             log,
             hardware,
             &mut state,
             NoopPhyObserver,
         ))
-    })
-    .expect("each memory holds its block's window");
+    });
     let accesses = log.accesses();
     // Whatever its end, the levels it entered are down by their values: the force released and the
     // frequency the hardware's, and past the prelude the BBPLL calibration and its clock off.
     leaves(log, || {
-        with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
+        with_sensed_hardware(log, |hardware: &mut Hardware<'_, '_, Devices>| {
             oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
                 .set_hardware_control(PhyFrequencyControl::Hardware);
             force_txrx::<_>(log, hardware, ForceTxRx::Release);
@@ -171,7 +168,6 @@ pub(super) fn registered_accesses(
                     .disable_calibration_clock();
             }
         })
-        .expect("each memory holds its block's window")
     });
     // A registration that ends done answers the channel its channel step
     // tuned: the registration's.
@@ -183,10 +179,9 @@ pub(super) fn registered_accesses(
 
 /// The places of `writes`' accesses on a journal of its own.
 fn places_of(writes: impl FnOnce(&mut Hardware<'_, '_, Devices>)) -> Vec<Place> {
-    let mut log = JournalLog::new(models(HostIdle::AtFirstRead));
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(models(HostIdle::AtFirstRead));
     let log = &log;
-    with_sensed_hardware(log, memories, writes).expect("each memory holds its block's window");
+    with_sensed_hardware(log, writes);
     log.accesses()
         .iter()
         .map(|access| {
@@ -202,15 +197,13 @@ fn places_of(writes: impl FnOnce(&mut Hardware<'_, '_, Devices>)) -> Vec<Place> 
 /// The force's level's take-down: the hardware frequency control, the
 /// force's release.
 fn force_down() -> Vec<Place> {
-    let mut log = JournalLog::new(models(HostIdle::AtFirstRead));
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(models(HostIdle::AtFirstRead));
     let log = &log;
-    with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
+    with_sensed_hardware(log, |hardware: &mut Hardware<'_, '_, Devices>| {
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
             .set_hardware_control(PhyFrequencyControl::Hardware);
         force_txrx::<_>(log, hardware, ForceTxRx::Release);
-    })
-    .expect("each memory holds its block's window");
+    });
     log.accesses()
         .iter()
         .map(|access| {
@@ -362,10 +355,8 @@ fn the_registration_s_steps_are_the_vendor_s_in_its_order() {
     };
     let on = |log: &mut JournalLog<Devices>,
               body: &dyn Fn(&JournalLog<Devices>, &mut Hardware<'_, '_, Devices>)| {
-        let memories = RadioMemories::new(log, 0);
         let log = &*log;
-        with_sensed_hardware(log, memories, |hardware| body(log, hardware))
-            .expect("each memory holds its block's window");
+        with_sensed_hardware(log, |hardware| body(log, hardware));
     };
     let difference = oer_portable_machine_model::compare_runs(
         || models(HostIdle::AtFirstRead),
@@ -437,15 +428,13 @@ fn a_busy_second_master_ends_the_prelude_naming_it() {
 /// frequency control.
 #[test]
 fn the_prelude_ends_two_microseconds_after_its_start() {
-    let mut log = JournalLog::new(models(HostIdle::AtFirstRead));
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(models(HostIdle::AtFirstRead));
     let log = &log;
     let start = log.time().now();
     let mut record = crate::record::PhyRecord::CLEAN;
-    let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
+    let answer = with_sensed_hardware(log, |hardware: &mut Hardware<'_, '_, Devices>| {
         crate::target_port::registration::before_calibration::<_, _>(log, hardware, &mut record)
-    })
-    .expect("each memory holds its block's window");
+    });
     assert_eq!(answer, Ok(()));
     // The wait's settle reads the counter as it goes: at least its two
     // microseconds.
@@ -458,14 +447,12 @@ fn the_prelude_ends_two_microseconds_after_its_start() {
 #[test]
 fn a_busy_master_is_sampled_a_thousand_times_each_after_a_microsecond() {
     use oer_portable_machine_model::{Asked, Entry, RunDuration};
-    let mut log = JournalLog::new(models(HostIdle::Never));
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(models(HostIdle::Never));
     let log = &log;
     let mut record = crate::record::PhyRecord::CLEAN;
-    let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
+    let answer = with_sensed_hardware(log, |hardware: &mut Hardware<'_, '_, Devices>| {
         crate::target_port::registration::before_calibration::<_, _>(log, hardware, &mut record)
-    })
-    .expect("each memory holds its block's window");
+    });
     assert_eq!(answer, Err(PhyFault));
     /// What the poll does, in its order.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -497,13 +484,11 @@ fn a_busy_master_is_sampled_a_thousand_times_each_after_a_microsecond() {
 
 /// The value each write of one BBPLL calibration mode leaves, by place.
 fn bbpll_writes(mode: PhyBbpllCalibration) -> Vec<oer_portable_machine_model::Access> {
-    let mut log = JournalLog::new(models(HostIdle::AtFirstRead));
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(models(HostIdle::AtFirstRead));
     let log = &log;
-    with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
+    with_sensed_hardware(log, |hardware: &mut Hardware<'_, '_, Devices>| {
         hal_i2c::configure_bbpll_calibration(hardware, mode);
-    })
-    .expect("each memory holds its block's window");
+    });
     log.accesses()
         .into_iter()
         .filter(|access| access.direction == Direction::Write)

@@ -21,7 +21,6 @@ use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
@@ -99,9 +98,8 @@ fn program_recorded<A: Answers>(
 /// The program over the chip's blocks of `log`, TSENS acquired, over
 /// `state`: its answer.
 fn program_on<A: Answers>(log: &mut JournalLog<A>, state: &mut PhyState) -> Result<(), PhyFault> {
-    let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
+    with_sensed_hardware(log, |hardware: &mut Hardware<'_, '_, A>| {
         crate::target_port::baseband::baseband::<_, _, _>(
             log,
             hardware,
@@ -110,7 +108,6 @@ fn program_on<A: Answers>(log: &mut JournalLog<A>, state: &mut PhyState) -> Resu
             crate::channel::REGISTRATION_CHANNEL,
         )
     })
-    .expect("each memory holds its block's window")
 }
 
 /// The program's steps in the vendor's order, written out: the
@@ -328,13 +325,11 @@ fn over<A: Answers, T>(
         &mut PhyState,
     ) -> T,
 ) -> T {
-    let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let mut state = PhyState::new(PhyConfig::production());
-    with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
+    with_sensed_hardware(log, |hardware: &mut Hardware<'_, '_, A>| {
         super::run(run(log, hardware, &mut state))
     })
-    .expect("each memory holds its block's window")
 }
 
 #[test]
@@ -364,10 +359,8 @@ fn places_of<A: Answers>(
     make: impl FnOnce() -> A,
     writes: impl FnOnce(&JournalLog<A>, &mut Hardware<'_, '_, A>),
 ) -> std::vec::Vec<Place> {
-    let mut log = JournalLog::new(make());
-    let memories = RadioMemories::new(&mut log, 0);
-    with_sensed_hardware(&log, memories, |hardware| writes(&log, hardware))
-        .expect("each memory holds its block's window");
+    let log = JournalLog::new(make());
+    with_sensed_hardware(&log, |hardware| writes(&log, hardware));
     log.accesses()
         .iter()
         .map(|access| {
@@ -412,11 +405,10 @@ fn failed(
     std::vec::Vec<Place>,
     crate::record::PhyRecord,
 ) {
-    let mut log = JournalLog::new(make());
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(make());
     let log = &log;
     let mut state = PhyState::new(PhyConfig::production());
-    let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, _>| {
+    let answer = with_sensed_hardware(log, |hardware: &mut Hardware<'_, '_, _>| {
         crate::target_port::baseband::baseband::<_, _, _>(
             log,
             hardware,
@@ -424,13 +416,12 @@ fn failed(
             &mut state,
             crate::channel::REGISTRATION_CHANNEL,
         )
-    })
-    .expect("each memory holds its block's window");
+    });
     let record = *state.record();
     let accesses = log.accesses();
     // Both levels are down by their values, whichever of them the fault was inside of.
     super::state::leaves(log, || {
-        with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, _>| {
+        with_sensed_hardware(log, |hardware: &mut Hardware<'_, '_, _>| {
             use oer_ip_espressif_fe_block::registers::{
                 frequency_parameter_1_status::BasebandMode,
                 table_memory_index_source::ForceDigitalGainEnable as PhyForcedDigitalGain,
@@ -444,7 +435,6 @@ fn failed(
             oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
                 .set_baseband_mode(BasebandMode::Idle);
         })
-        .expect("each memory holds its block's window")
     });
     let places = accesses
         .iter()
@@ -587,10 +577,9 @@ fn a_fault_in_the_channel_takes_down_the_calibration_mode_alone() {
 #[test]
 fn the_core_s_take_down_follows_the_program_s() {
     let make = stuck_in_the_channel;
-    let mut log = JournalLog::new(make());
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(make());
     let mut state = PhyState::new(PhyConfig::production());
-    let answer = with_sensed_hardware(&log, memories, |hardware: &mut Hardware<'_, '_, _>| {
+    let answer = with_sensed_hardware(&log, |hardware: &mut Hardware<'_, '_, _>| {
         let answer = crate::target_port::baseband::baseband::<_, _, _>(
             &log,
             hardware,
@@ -600,8 +589,7 @@ fn the_core_s_take_down_follows_the_program_s() {
         );
         crate::target_port::owner::take_down_phy_registers::<_>(&log, hardware);
         answer
-    })
-    .expect("each memory holds its block's window");
+    });
     assert_eq!(answer, Err(crate::fault::PhyFault));
     assert!(in_the_channel(state.record()), "{:?}", state.record());
     let places: std::vec::Vec<Place> = log
@@ -682,9 +670,9 @@ fn atom_writes(
     fill: u32,
     atom: impl FnOnce(&mut Hardware<'_, '_, AsWritten>),
 ) -> std::vec::Vec<(oer_portable_machine_model::Region, usize, u32)> {
-    let mut log = JournalLog::new(AsWritten);
-    let memories = RadioMemories::new(&mut log, fill);
-    with_sensed_hardware(&log, memories, atom).expect("each memory holds its block's window");
+    let log = JournalLog::new(AsWritten);
+    log.fill(fill);
+    with_sensed_hardware(&log, atom);
     log.accesses()
         .iter()
         .filter(|access| access.direction == oer_portable_machine_model::Direction::Write)
@@ -897,11 +885,10 @@ fn tx_cfr_reads_the_base_once_then_writes_every_entry_in_order() {
 fn bluetooth_gain_last(
     devices: PhyDevices<AsWritten>,
 ) -> Option<(crate::record::WaitSite, crate::record::Cause)> {
-    let mut log = JournalLog::new(devices);
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(devices);
     let log = &log;
     let mut state = PhyState::new(PhyConfig::production());
-    let _answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, _>| {
+    let _answer = with_sensed_hardware(log, |hardware: &mut Hardware<'_, '_, _>| {
         crate::target_port::bluetooth::bluetooth_tx_gain_init::<_, _>(
             log,
             hardware,
@@ -909,8 +896,7 @@ fn bluetooth_gain_last(
             crate::tx::chain::TxChainDone::for_tests(),
             crate::analog::pbus::ForceTxRxDepth::Outermost,
         )
-    })
-    .expect("each memory holds its block's window");
+    });
     state.record().last_cause()
 }
 

@@ -16,9 +16,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, with_mac_parts,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
-    JournalPlacement, RadioMemories,
-};
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use std::vec::Vec;
 
@@ -38,15 +36,14 @@ fn over<R>(
     fill: u32,
     body: impl for<'l> FnOnce(&'l Log, MacParts<'l, Model, Unmarked>) -> R,
 ) -> R {
-    let mut log = Log::new(MacActivityModel::new(
+    let log = Log::new(MacActivityModel::new(
         regions::wifi_mac::REGION,
         busy,
         AsWritten,
     ));
-    let memories = RadioMemories::new(&mut log, fill);
+    log.fill(fill);
     let log = &log;
-    with_mac_parts(log, memories, |parts| body(log, parts))
-        .expect("each memory holds its block's window")
+    with_mac_parts(log, |parts| body(log, parts))
 }
 
 /// The writes `log` holds from access `from` on.

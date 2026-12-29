@@ -39,7 +39,6 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, with_mac_parts,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
 /// The placement of these tests' MAC: the journal over the queues' model.
 type Journal<'l> = JournalPlacement<'l, MacTransmitQueues<AsWritten>, Unmarked>;
@@ -504,45 +503,45 @@ fn bench<B: Brand<Window = DmaWindow>, R>(
     stock: &mut Stock<B, PLACE>,
     run: impl FnOnce(&mut Bench<'_, '_, Journal<'_>, B>) -> R,
 ) -> R {
-    let mut log = JournalLog::new(MacTransmitQueues::new(
+    let log = JournalLog::new(MacTransmitQueues::new(
         oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::REGION,
         AsWritten,
     ));
-    let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
-    with_open(log, memories.wifi_mac(), |mac| {
-        let mut mac = mac.transmit();
-        let reset = with_mac_parts(log, memories, |MacParts { access, .. }| {
-            ResetMac::for_journal(access)
-        })
-        .expect("the first lending took the same memories");
-        let mut installation = installation(stock.arena);
-        let mut place = MaybeUninit::uninit();
-        let mut air = TxAir::build(&mut place);
-        let powers = TxPowerTable::new(
-            [oer_ip_espressif_wifi_mac_block::TxPowerPair {
-                primary: oer_ip_espressif_wifi_mac_block::TxPowerIndex::new(0),
-                alternate: oer_ip_espressif_wifi_mac_block::TxPowerIndex::new(0),
-            }; oer_ip_espressif_wifi_mac_block::TX_POWER_ENTRY_COUNT],
-        );
-        let counter = Ticking::default();
-        let mut raised = Raised::default();
-        let result = run(&mut Bench {
-            log,
-            queues: log.answers(),
-            mac: &mut mac,
-            reset: &reset,
-            installation: &mut installation,
-            rooms: &mut stock.rooms,
-            air: &mut air,
-            powers: &powers,
-            counter: &counter,
-            raised: &mut raised,
-        });
-        TxAir::retire(air, &reset);
-        result
-    })
-    .expect("each memory holds its block's window")
+    with_open(
+        log,
+        oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::Instance,
+        |mac| {
+            let mut mac = mac.transmit();
+            let reset =
+                with_mac_parts(log, |MacParts { access, .. }| ResetMac::for_journal(access));
+            let mut installation = installation(stock.arena);
+            let mut place = MaybeUninit::uninit();
+            let mut air = TxAir::build(&mut place);
+            let powers = TxPowerTable::new(
+                [oer_ip_espressif_wifi_mac_block::TxPowerPair {
+                    primary: oer_ip_espressif_wifi_mac_block::TxPowerIndex::new(0),
+                    alternate: oer_ip_espressif_wifi_mac_block::TxPowerIndex::new(0),
+                }; oer_ip_espressif_wifi_mac_block::TX_POWER_ENTRY_COUNT],
+            );
+            let counter = Ticking::default();
+            let mut raised = Raised::default();
+            let result = run(&mut Bench {
+                log,
+                queues: log.answers(),
+                mac: &mut mac,
+                reset: &reset,
+                installation: &mut installation,
+                rooms: &mut stock.rooms,
+                air: &mut air,
+                powers: &powers,
+                counter: &counter,
+                raised: &mut raised,
+            });
+            TxAir::retire(air, &reset);
+            result
+        },
+    )
 }
 
 pub(crate) mod suite;

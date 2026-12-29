@@ -12,7 +12,6 @@ use oer_ip_espressif_wifi_mac_block::with_open;
 use oer_ip_espressif_wifi_mac_model::words;
 use oer_portable_machine_model::{Access, Direction, JournalLog, Width};
 use oer_portable_values_address_space::Offset;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::{Devices, Made, Pair, Start, Step};
@@ -56,13 +55,15 @@ fn run_ours<'c>(
     _case: Ran,
     _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<Made, String> {
-    with_open(log, memories.wifi_mac(), |mac| {
-        mac.close_interrupts();
-        mac.erase_key_table();
-    })
-    .map_err(|error| format!("{error:?}"))?;
+    with_open(
+        log,
+        oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::Instance,
+        |mac| {
+            mac.close_interrupts();
+            mac.erase_key_table();
+        },
+    );
     Ok(Made::accesses(log))
 }
 

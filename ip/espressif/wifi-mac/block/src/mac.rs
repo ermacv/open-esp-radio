@@ -118,24 +118,17 @@ impl<P: Placement> Mac<P> {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-impl<'a, H: oer_portable_machine_mmio::hook::Hook>
-    Mac<oer_portable_machine_mmio::hook::Hooked<'a, H>>
+impl<'a, H: oer_portable_machine_mmio::hook::Hook, I: oer_portable_machine_mmio::Instance>
+    Mac<oer_portable_machine_mmio::hook::Hooked<'a, H, I>>
 {
-    /// The MAC over `memory` of a test's hook.
-    ///
-    /// # Errors
-    ///
-    /// A memory shorter than the block.
-    pub fn hooked(
-        hook: &'a H,
-        memory: H::Memory,
-    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
+    /// The MAC over a test's hook.
+    pub fn hooked(hook: &'a H) -> Self {
         use oer_portable_machine_mmio::Block;
-        Ok(Self::of(
-            registers::MacWords::new(Block::hooked(hook, memory)?),
-            registers::InterruptEvents::new(Block::hooked(hook, memory)?),
-            registers::SecondInterruptEvents::new(Block::hooked(hook, memory)?),
-        ))
+        Self::of(
+            registers::MacWords::new(Block::hooked(hook)),
+            registers::InterruptEvents::new(Block::hooked(hook)),
+            registers::SecondInterruptEvents::new(Block::hooked(hook)),
+        )
     }
 }
 

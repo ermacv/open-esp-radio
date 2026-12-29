@@ -14,7 +14,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     record::PhyRecord, within,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister as Register;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
@@ -103,10 +102,9 @@ fn run_ours<'c>(
     _case: Cold,
     counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<super::Made, String> {
     let mut record = PhyRecord::CLEAN;
-    with_sensed_hardware(log, memories, |hardware| {
+    with_sensed_hardware(log, |hardware| {
         within(
             BluetoothTxPowerLevel::<_, _>::new(
                 counter,
@@ -121,8 +119,6 @@ fn run_ours<'c>(
         )
         .map_err(|fault| format!("{fault:?}, the record's last wait {:?}", record.last()))
     })
-    .map_err(|error| format!("{error:?}"))
-    .and_then(|ended| ended)
     .map(|()| super::Made::accesses(log))
 }
 

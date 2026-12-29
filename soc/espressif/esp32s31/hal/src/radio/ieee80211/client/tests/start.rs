@@ -33,7 +33,6 @@ use crate::layouts::DmaWindow;
 use crate::radio::ieee80211::client::ResetMac;
 use crate::radio::ieee80211::init::{MacColdStartConfig, MacDelayEntropy, Started};
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts};
-use crate::radio::phy::registers::journal::RadioMemories;
 use oer_portable_values_counter::Hertz;
 
 use crate::radio::ieee80211::registers::{MacPlacement, RadioAccess, WifiBus};
@@ -83,8 +82,8 @@ const ACCESS_POINT: [u8; 6] = [2, 0, 0, 0, 0, 2];
 
 /// `run` over a MAC at its reset, every word `fill`.
 fn over(log: &mut Log, fill: u32, run: impl for<'l> FnOnce(MacParts<'l, Answer, Unmarked>)) {
-    let memories = RadioMemories::new(log, fill);
-    with_mac_parts(&*log, memories, run).expect("each memory holds its block's window");
+    log.fill(fill);
+    with_mac_parts(&*log, run);
 }
 
 /// The product's start, its ring of the brand `B`.

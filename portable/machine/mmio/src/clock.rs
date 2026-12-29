@@ -14,7 +14,7 @@ use crate::Placement;
 /// /// The role that the block names.
 /// enum Bus {}
 /// struct Engine;
-/// impl Instance for Engine { const BASE: usize = 0x2000_0000; }
+/// impl Instance for Engine { const BASE: usize = 0x2000_0000; const BYTES: usize = 0x1000; }
 /// /// What the clock's owner makes when it has switched the clock on.
 /// struct Running(());
 /// impl ClockedBy<Bus, Running> for At<Engine> {}
@@ -28,7 +28,7 @@ use crate::Placement;
 /// # use oer_portable_machine_mmio::{At, ClockedBy, Instance, Placement};
 /// # enum Bus {}
 /// # struct Engine;
-/// # impl Instance for Engine { const BASE: usize = 0x2000_0000; }
+/// # impl Instance for Engine { const BASE: usize = 0x2000_0000; const BYTES: usize = 0x1000; }
 /// # struct Running(());
 /// # impl ClockedBy<Bus, Running> for At<Engine> {}
 /// # fn reached<P: ClockedBy<Bus, C>, C>(_clock: &C) {}

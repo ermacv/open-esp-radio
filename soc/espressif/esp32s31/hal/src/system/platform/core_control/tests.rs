@@ -2,6 +2,7 @@
 //! one pattern and checks what the owner reads back and which words it
 //! changed.
 
+use oer_soc_espressif_esp32s31_pac::instances;
 use std::{vec, vec::Vec};
 
 use super::{CoreControlRegisters, HOST_SIZES, Hart, UART0_HOST_SIZE, Uart0ClockRegisters};
@@ -175,21 +176,14 @@ fn the_reset_trigger_keeps_configuration_without_acknowledging_wakeup() {
 fn a_release_writes_the_boot_word_between_two_fences() {
     use oer_portable_machine_mmio::{Block, Fence};
     use oer_portable_machine_model::{AsWritten, Direction, Entry, JournalLog};
-    use oer_soc_espressif_esp32s31_testing_models::regions;
 
-    let mut log = JournalLog::new(AsWritten);
-    let pmu = log.block(regions::pmu::REGION, 0);
-    let hp_sys = log.block(regions::hp_sys::REGION, 0);
-    let clocks = log.block(regions::hp_sys_clkrst::REGION, 0);
-    let reset = log.block(regions::lp_aon_clkrst::REGION, 0);
-    let system = log.block(regions::lp_sys::REGION, 0);
-    let over = "the memory holds the block";
+    let log = JournalLog::new(AsWritten);
     let mut words = CoreControlRegisters {
-        stall: super::PmuCpuStall::new(Block::hooked(&log, pmu).expect(over)),
-        status: super::HpSysCoreStallStatus::new(Block::hooked(&log, hp_sys).expect(over)),
-        clocks: super::HpSysClkrstCore::new(Block::hooked(&log, clocks).expect(over)),
-        reset: super::LpAonClkrstCoreReset::new(Block::hooked(&log, reset).expect(over)),
-        system: super::LpSysCoreControl::new(Block::hooked(&log, system).expect(over)),
+        stall: super::PmuCpuStall::new(Block::hooked_at(&log, instances::Pmu)),
+        status: super::HpSysCoreStallStatus::new(Block::hooked_at(&log, instances::HpSys)),
+        clocks: super::HpSysClkrstCore::new(Block::hooked_at(&log, instances::HpSysClkrst)),
+        reset: super::LpAonClkrstCoreReset::new(Block::hooked_at(&log, instances::LpAonClkrst)),
+        system: super::LpSysCoreControl::new(Block::hooked_at(&log, instances::LpSys)),
     };
     let entry = 0x2f00_1000;
     oer_soc_espressif_family_boot::drivers::cores::release(

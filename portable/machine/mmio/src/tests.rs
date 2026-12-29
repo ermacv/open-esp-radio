@@ -391,6 +391,7 @@ fn the_copies_over_device_registers_are_every_context_s() {
     struct First;
     impl Instance for First {
         const BASE: usize = 0x1000;
+        const BYTES: usize = 0x1000;
     }
     fn every<T: Copy + Send + Sync>() {}
     every::<super::Copies<At<First>, Events>>();
@@ -422,6 +423,7 @@ fn a_shared_block_of_device_registers_is_sync() {
     struct First;
     impl Instance for First {
         const BASE: usize = 0x1000;
+        const BYTES: usize = 0x1000;
     }
     fn sync<T: Sync>() {}
     sync::<Block<At<First>, Shared>>();

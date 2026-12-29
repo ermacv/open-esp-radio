@@ -1,6 +1,6 @@
 use super::*;
 use crate::ours::Counting;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::stand;
 
 /// The vendor's thirty entries, MCS 0 to 9 of each guard interval.
 ///
@@ -16,10 +16,10 @@ const VENDOR: [u32; 30] = [
 #[test]
 fn ours_is_what_is_expected_of_each_entry() {
     for (case, entry) in CASES.into_iter().zip(VENDOR) {
-        let mut log = JournalLog::marked(models(case));
-        let memories = RadioMemories::new(&mut log, 0);
+        let log = JournalLog::marked(models(case));
+        stand(&log, 0);
         let counter = Counting::new(&log);
-        let made = run_ours(case, &counter, &log, memories).expect("our side runs");
+        let made = run_ours(case, &counter, &log).expect("our side runs");
         assert_eq!(
             made.left,
             expected(case, &[Step::Answer(entry)]),

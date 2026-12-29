@@ -264,20 +264,14 @@ impl<P: Placement> MacInterruptEventRegisters<P> {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-impl<'a, H: oer_portable_machine_mmio::hook::Hook>
-    MacInterruptEventRegisters<oer_portable_machine_mmio::hook::Hooked<'a, H>>
+impl<'a, H: oer_portable_machine_mmio::hook::Hook, I: oer_portable_machine_mmio::Instance>
+    MacInterruptEventRegisters<oer_portable_machine_mmio::hook::Hooked<'a, H, I>>
 {
-    /// The event words over `memory` of a test's hook.
-    ///
-    /// # Errors
-    ///
-    /// A memory shorter than the block.
-    pub fn hooked(
-        hook: &'a H,
-        memory: H::Memory,
-    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
-        let events = oer_portable_machine_mmio::Block::hooked(hook, memory)?;
-        Ok(Self::new(InterruptEvents::new(events)))
+    /// The event words over a test's hook.
+    pub fn hooked(hook: &'a H) -> Self {
+        Self::new(InterruptEvents::new(
+            oer_portable_machine_mmio::Block::hooked(hook),
+        ))
     }
 }
 

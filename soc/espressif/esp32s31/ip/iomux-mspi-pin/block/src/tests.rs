@@ -2,19 +2,20 @@
 
 use oer_portable_machine_mmio::Block;
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
+use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_pac::iomux_mspi_pin::IomuxMspiPsramPins;
-use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::*;
 
 #[test]
 fn every_psram_pad_drives_at_two_and_the_strobe_is_powered() {
     for fill in [0, u32::MAX] {
-        let mut log = JournalLog::new(AsWritten);
-        let memory = log.block(regions::iomux_mspi_pin::REGION, fill);
-        PsramPads::new(IomuxMspiPsramPins::new(
-            Block::hooked(&log, memory).expect("the words"),
-        ))
+        let log = JournalLog::new(AsWritten);
+        log.fill(fill);
+        PsramPads::new(IomuxMspiPsramPins::new(Block::hooked_at(
+            &log,
+            instances::IomuxMspiPin,
+        )))
         .configure();
         let writes = log
             .accesses()
@@ -22,7 +23,7 @@ fn every_psram_pad_drives_at_two_and_the_strobe_is_powered() {
             .filter(|access| access.direction == Direction::Write)
             .count();
         assert_eq!(writes, 11, "one store a pad");
-        let pins = IomuxMspiPsramPins::new(Block::hooked(&log, memory).expect("the words"));
+        let pins = IomuxMspiPsramPins::new(Block::hooked_at(&log, instances::IomuxMspiPin));
         let drives = [
             pins.read_psram_d_pin0().reg_psram_d_drv(),
             pins.read_psram_q_pin0().reg_psram_q_drv(),
@@ -46,9 +47,9 @@ fn every_psram_pad_drives_at_two_and_the_strobe_is_powered() {
 #[test]
 fn a_point_delays_the_strobe_or_every_other_pad() {
     for fill in [0, u32::MAX] {
-        let mut log = JournalLog::new(AsWritten);
-        let memory = log.block(regions::iomux_mspi_pin::REGION, fill);
-        let words = || IomuxMspiPsramPins::new(Block::hooked(&log, memory).expect("the words"));
+        let log = JournalLog::new(AsWritten);
+        log.fill(fill);
+        let words = || IomuxMspiPsramPins::new(Block::hooked_at(&log, instances::IomuxMspiPin));
         let mut pads = PsramPads::new(words());
         assert_eq!(ReadPoint::walk().count(), READ_POINTS);
         for (point, number) in ReadPoint::walk().zip(0..) {

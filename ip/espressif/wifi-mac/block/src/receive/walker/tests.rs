@@ -1,22 +1,23 @@
 //! The walker's operations, as a ring calls them, against the register
 //! operations they are.
 
+use crate::receive::tests::Unit;
 use oer_portable_machine_mmio::{Block, Fence, hook::Hooked};
 use oer_portable_machine_model::{Entry, Read, compare_runs, offset};
 use oer_portable_memory_dma::DmaRef;
 
 use super::{AddressLow, CursorWords, Limits, ReceiveWalker, held::Operations};
-use crate::receive::tests::{Log, Memory, region};
+use crate::receive::tests::{Log, Memory};
 use crate::registers::layouts::WifiRxDmaDescriptor;
 use crate::registers::{RxDma, rx_last_descriptor, rx_next_descriptor};
 
 type Answer = fn(&Read) -> u32;
-type Registers<'l> = ReceiveWalker<Hooked<'l, Log>>;
+type Registers<'l> = ReceiveWalker<Hooked<'l, Log, Unit>>;
 
 /// `run` over the walker's registers, every word `fill`.
 fn over<R>(log: &mut Log, fill: u32, run: impl FnOnce(&mut Registers<'_>) -> R) -> R {
-    let memory = log.block(region(), fill);
-    let block = Block::hooked(&*log, memory).expect("the memory holds the block");
+    log.fill(fill);
+    let block = Block::hooked_at(&*log, Unit);
     run(&mut ReceiveWalker::new(
         RxDma::new(block),
         Limits::round(0x2f00_0100..0x2f00_0200),
@@ -110,11 +111,10 @@ fn the_cursor_is_last_then_next() {
 /// The cursor's two reads, LAST and NEXT, a fence behind each.
 #[test]
 fn the_cursor_reads_its_two_words_in_order() {
-    let mut log = Log::new(Read::written);
+    let log = Log::new(Read::written);
     let (alone, whole) = {
-        let memory = log.block(region(), 0);
         let log = &log;
-        let block = Block::hooked(log, memory).expect("the memory holds the block");
+        let block = Block::hooked_at(log, Unit);
         let mut walker =
             ReceiveWalker::new(RxDma::new(block), Limits::round(0x2f00_0100..0x2f00_0200));
         let _ = walker.mac_rx_last_descriptor_low();

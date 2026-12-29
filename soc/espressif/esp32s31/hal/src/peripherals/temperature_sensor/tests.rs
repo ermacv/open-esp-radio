@@ -4,9 +4,7 @@
 use std::vec::Vec;
 
 use super::*;
-use crate::radio::phy::registers::journal::{
-    JournalPlacement, RadioMemories, with_hardware_and_sensor, words,
-};
+use crate::radio::phy::registers::journal::{JournalPlacement, with_hardware_and_sensor, words};
 use crate::system::owner::{SensedHardware, SensorAccess};
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_tsens_block::RangeSince;
@@ -43,10 +41,8 @@ fn log(hosts: HostIdle, output: SensorOutput) -> Log {
 
 /// The stores of `run`, each by its word and its value.
 fn stores(run: impl for<'l> FnOnce(&mut Stands<'l>)) -> Vec<(words::Word, u32)> {
-    let mut log = log(HostIdle::AtFirstRead, SensorOutput::AsWritten);
-    let memories = RadioMemories::new(&mut log, 0);
-    with_hardware_and_sensor(&log, memories, |_hardware, _sensor, supply| run(supply))
-        .expect("each memory holds its block's window");
+    let log = log(HostIdle::AtFirstRead, SensorOutput::AsWritten);
+    with_hardware_and_sensor(&log, |_hardware, _sensor, supply| run(supply));
     log.accesses()
         .into_iter()
         .filter(|access| access.direction == Direction::Write)
@@ -128,16 +124,14 @@ fn sensed<R>(
         >,
     ) -> R,
 ) -> (R, RangeSince) {
-    let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let mut range = RangeSince::Stands;
-    let answer = with_hardware_and_sensor(log, memories, |hardware, sensor, _supply| {
+    let answer = with_hardware_and_sensor(log, |hardware, sensor, _supply| {
         run(
             log,
             &mut SensedHardware::new(hardware, Reader::new(sensor, &mut range)),
         )
-    })
-    .expect("each memory holds its block's window");
+    });
     (answer, range)
 }
 

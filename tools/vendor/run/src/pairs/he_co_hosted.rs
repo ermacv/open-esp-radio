@@ -8,7 +8,6 @@ use oer_ip_espressif_wifi_mac_block::registers::multi_bssid_control as control;
 use oer_ip_espressif_wifi_mac_block::with_open;
 use oer_portable_machine_model::{Direction, JournalLog};
 use oer_portable_values_bounded::Index;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
 use super::{Devices, Made, Pair, Start, Step, Structures};
 
@@ -65,16 +64,18 @@ fn run_ours<'c>(
     Hosted(indicator): Hosted,
     _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<Made, String> {
     let indicator = match indicator {
         Some(indicator) => Some(Index::try_from_byte(indicator).ok_or("an exponent below nine")?),
         None => None,
     };
-    with_open(log, memories.wifi_mac(), |mac| {
-        mac.set_co_hosted_bss(indicator);
-    })
-    .map_err(|error| format!("{error:?}"))?;
+    with_open(
+        log,
+        oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::Instance,
+        |mac| {
+            mac.set_co_hosted_bss(indicator);
+        },
+    );
     Ok(Made::accesses(log))
 }
 
