@@ -15,7 +15,7 @@ pub(crate) use lent::LendingService;
 pub use lent::{LendingLanes, LendingSocket, Lent, Received, RestingLendingLanes};
 
 /// The most blocks a socket holds or asks for ahead of its sends.
-pub const RESERVE_AHEAD: usize = 16;
+pub const RESERVE_AHEAD: usize = 48;
 
 /// How many blocks one reservation asks for: one to [`RESERVE_AHEAD`]. Its
 /// constructors clamp to that range or shrink within it, so no request asks
