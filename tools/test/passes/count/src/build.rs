@@ -2,6 +2,7 @@
 //! its flags and the harts' extensions, by the pipeline's own functions. It is linked by the
 //! toolchain's linker, for it is no image: nothing places it and nothing checks its stacks.
 
+use std::hash::{Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 
 use oer_build_chip_facts::MisalignedAccess;
@@ -40,10 +41,31 @@ impl Of {
     }
 }
 
-/// What the link of [`Of::Chip`] adds to the linker's own layout: the memory that the MAC reaches
-/// lies in its window, where the types of the program say that it is.
-const DMA: &str =
-    "SECTIONS { .dma.bss 0x2f000000 (NOLOAD) : { *(.dma.bss .dma.bss.*) } } INSERT AFTER .bss;\n";
+/// What the link of [`Of::Chip`] adds to the linker's own layout: the memory that the MAC reaches lies where it
+/// lies on the chip, and what an image's layout names has a place. No case enters an interrupt's stack, and
+/// no address is looked up in a table of code. Each has a segment of its own,
+/// for between them and the program lie the registers.
+const PORT: &str = "SECTIONS {
+  .dma.bss 0x2f000000 (NOLOAD) : AT(0x2f000000) { *(.dma.bss .dma.bss.*) }
+  .passes.stacks 0x2f100000 (NOLOAD) : AT(0x2f100000) {
+    __runtime_stack_hart0_guard_start = .;
+    . += 4096;
+    __runtime_stack_hart0_bottom = .;
+    . += 4096;
+    __runtime_isr_stack_hart0_bottom = .;
+    . += 1024;
+    __runtime_isr_stack_hart0_guard_end = .;
+    . += 3072;
+    __runtime_isr_stack_hart0_top = .;
+    __runtime_isr_stack_hart1_bottom = .;
+    . += 4096;
+    __runtime_isr_stack_hart1_top = .;
+    __runtime_code_spans = .;
+    __texts_name = . + 64;
+    . += 128;
+  }
+} INSERT AFTER .bss;
+";
 
 /// The program of a checkout, and what the harts that it is compiled for do with a misaligned
 /// access.
@@ -75,9 +97,12 @@ pub(crate) fn program(parent: Parent, root: &Path, of: Of) -> Result<Option<Prog
     let cache: PathBuf = root.join("target/passes");
     let mut own = Vec::new();
     if of == Of::Chip {
-        let script = cache.join("port.ld");
+        // Cargo links anew where an argument changed, and does not read the script: its name has its text.
+        let mut text = std::hash::DefaultHasher::new();
+        PORT.hash(&mut text);
+        let script = cache.join(format!("port-{:016x}.ld", text.finish()));
         std::fs::create_dir_all(&cache)?;
-        std::fs::write(&script, DMA)?;
+        std::fs::write(&script, PORT)?;
         own.extend([
             "-C".to_owned(),
             format!("link-arg=-T{}", script.display()),

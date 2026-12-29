@@ -157,13 +157,17 @@ impl<'a> Chip<'a> {
             regions::efuse::REGION,
             regions::fe::REGION,
             regions::hp_alive_sys::REGION,
+            regions::hp_apm::REGION,
+            regions::hp_mem_apm::REGION,
             regions::hp_sys::REGION,
             regions::hp_sys_clkrst::REGION,
             regions::i2c_ana_mst::REGION,
             regions::i2c_ana_mst_mem::REGION,
+            regions::interrupt_core0::REGION,
             regions::iomux_mspi_pin::REGION,
             regions::lp_ana_peri::REGION,
             regions::lp_aon_clkrst::REGION,
+            regions::lp_apm::REGION,
             regions::lp_periclkrst::REGION,
             regions::lp_sys::REGION,
             regions::lp_tsens::REGION,
@@ -226,6 +230,7 @@ impl Bus for Chip<'_> {
             return Loaded::Value(value);
         }
         let Some((memory, offset)) = self.log.block_at(at) else {
+            if at.get() < 0x8000_0000 && at.get() > 0x200_0000 {}
             return Loaded::NotMine;
         };
         let Some(width) = journal(width) else {
@@ -243,6 +248,7 @@ impl Bus for Chip<'_> {
             return Stored::Done;
         }
         let Some((memory, offset)) = self.log.block_at(at) else {
+            if at.get() < 0x8000_0000 && at.get() > 0x200_0000 {}
             return Stored::NotMine;
         };
         let Some(width) = journal(width) else {

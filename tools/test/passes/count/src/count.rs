@@ -38,7 +38,7 @@ const RUNS: Runs = Runs::base()
 /// Where a case returns to: no segment holds it.
 const SENTINEL: u32 = 0xffff_fff0;
 /// Far above what any case runs: the program stays in a loop.
-const MOST: u64 = 100_000_000;
+const MOST: u64 = 20_000_000;
 /// The octets of a line of the code's cache.
 ///
 /// SOURCE(esp32s31): S31_CACHE_LINE_GEOMETRY, HW_S31_CODE_CACHE_LINE_WAIT_20261227.
@@ -229,6 +229,16 @@ struct Counting<'a> {
 }
 
 impl Counting<'_> {
+    /// Where the program stands: the calls that wait, the last first, so many of them.
+    fn stands(&self, most: usize) -> String {
+        let places = self
+            .callers
+            .iter()
+            .rev()
+            .filter_map(|caller| written_at(self.image, caller.back));
+        places.take(most).collect::<Vec<String>>().join(", from ")
+    }
+
     fn place(&mut self, pc: u32) -> Place {
         if let Some(place) = self.places.get(&pc) {
             return place.clone();
@@ -421,13 +431,7 @@ pub(crate) fn count(
             return Ok(counting.case);
         }
         if Some(machine.pc().get()) == image.fails {
-            let places = counting
-                .callers
-                .iter()
-                .rev()
-                .filter_map(|caller| written_at(image, caller.back));
-            let places: Vec<String> = places.take(6).collect();
-            return Err(format!("{} fails: {}", case.name, places.join(", from ")).into());
+            return Err(format!("{} fails: {}", case.name, counting.stands(12)).into());
         }
         match seen.marked.take() {
             Some(1) => counting.counts = true,
@@ -444,5 +448,11 @@ pub(crate) fn count(
             None => {}
         }
     }
-    Err(format!("{} does not end: at {:?}", case.name, machine.pc()).into())
+    Err(format!(
+        "{} does not end: {:?}, {}",
+        case.name,
+        machine.pc(),
+        counting.stands(12)
+    )
+    .into())
 }

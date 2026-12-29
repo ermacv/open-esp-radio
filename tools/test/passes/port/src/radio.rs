@@ -236,10 +236,12 @@ async fn runs<T>(
         };
         let mut port: ChipPort<'_, '_> = ChipPort::over(Rights::new(install.key), tx, &mut *parts);
         let mut cx = Context::from_waker(Waker::noop());
-        let now = Instant::from_micros(1);
+        // The port looks for the MAC's ready edge by this time, which a turn of the loop moves.
+        let mut now = Instant::from_micros(1);
         let mut starting = port.start(install.stopped, channel, now);
         // The session answers what is asked: its MAC once, and each channel as tuned.
         let running = loop {
+            now = now.saturating_add(Duration::from_micros(10));
             starting = match port.poll_start(starting, &mut cx, now) {
                 Ok(StartPoll::Running(running)) => break running,
                 Ok(StartPoll::Pending(starting)) => starting,
