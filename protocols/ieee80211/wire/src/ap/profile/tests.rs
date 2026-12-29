@@ -10,7 +10,7 @@ pub(crate) const TEST_ADVERTISEMENT: crate::ap::profile::Advertisement = {
     Advertisement::new(
         LegacyRates::DSSS_BASIC,
         crate::ht::HtLocalCapabilities::new(
-            crate::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+            crate::ht::HtCapabilityInfo::from_bytes([0x6c, 0x10]),
             crate::ht::HtAmpduParameters::from_bytes([0x03]),
         ),
         WmmParameterSet::new(

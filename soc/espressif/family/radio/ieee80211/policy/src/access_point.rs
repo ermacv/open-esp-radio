@@ -22,7 +22,7 @@ use oer_protocols_ieee80211_wire::{
 
 /// The HT capabilities the access point announces.
 pub const HT_CAPABILITIES: HtLocalCapabilities = HtLocalCapabilities::new(
-    oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+    oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0x6c, 0x10]),
     oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([0x03]),
 );
 

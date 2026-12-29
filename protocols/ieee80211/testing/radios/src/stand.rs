@@ -1134,7 +1134,7 @@ pub static AGREEMENTS: TxBlockAckPolicy = match TxBlockAckPolicy::new(TxBlockAck
 static CAPABILITIES: AssociationCapabilities = AssociationCapabilities {
     // A-MPDUs of 64 KiB.
     ht: HtLocalCapabilities::new(
-        HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+        HtCapabilityInfo::from_bytes([0x6c, 0x10]),
         HtAmpduParameters::from_bytes([0x03]),
     ),
     he: [0; 24],

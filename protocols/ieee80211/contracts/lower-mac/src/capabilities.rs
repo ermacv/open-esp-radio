@@ -163,7 +163,11 @@ impl Support {
     }
 }
 
-/// The rates a backend sends.
+/// The rates of a backend, both ways: it sends each, and receives a frame of each that is sent to it.
+///
+/// Above the port they bound what goes out, and they are what a role says of itself in its HT
+/// Capabilities: a sender goes by the bit of who receives (IEEE Std 802.11-2024, 10.17 for the
+/// short guard interval). So a rate that is only sent, or only received, is not here.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct RateSupport {
     /// DSSS and CCK rates, in the 2.4 GHz band only.
@@ -172,6 +176,8 @@ pub struct RateSupport {
     pub ofdm: Support,
     /// The highest HT MCS; `None` without HT.
     pub ht_max_mcs: Option<HtMcs>,
+    /// The widths of an HT frame at which its guard interval may be the short one.
+    pub ht_short_guard: Set<Width>,
     /// The highest HE SU MCS; `None` without HE.
     pub he_max_mcs: Option<HeMcs>,
     /// HE dual carrier modulation.
@@ -183,7 +189,7 @@ pub struct RateSupport {
 }
 
 impl RateSupport {
-    /// Whether the backend sends `rate`; its bandwidth against the format's
+    /// Whether the backend has `rate`; its bandwidth against the format's
     /// widths and the channel is checked by
     /// [`LowerMacCapabilities::supports_rate`].
     pub const fn supports(self, rate: PhyRate) -> bool {
@@ -199,6 +205,11 @@ impl RateSupport {
                 Some(max) => {
                     rate.mcs().index() <= max.index()
                         && rate.mcs().spatial_streams().count() <= self.spatial_streams.count()
+                        && (!rate.short_gi()
+                            || match Width::of_bandwidth(rate.bandwidth()) {
+                                Some(width) => self.ht_short_guard.includes(width.set()),
+                                None => false,
+                            })
                 }
                 None => false,
             },
@@ -229,7 +240,7 @@ pub struct LowerMacCapabilities {
     pub bands: Set<Band>,
     /// The widths each PPDU format is offered at.
     pub formats: FormatWidths,
-    /// Transmit rates and their PHY constraints.
+    /// Its rates and their PHY constraints.
     pub rates: RateSupport,
     /// What it aggregates.
     pub ampdu: AmpduCapabilities,
@@ -301,8 +312,14 @@ impl LowerMacCapabilities {
     const fn largest_ht(self, width: Width) -> SubframeDistance {
         let mut largest = SubframeDistance::ZERO;
         let mut index = 0;
+        // The short one is the faster, and so asks for the larger.
+        let guard = if self.rates.ht_short_guard.includes(width.set()) {
+            HtGuardInterval::Short
+        } else {
+            HtGuardInterval::Normal
+        };
         while let Some(mcs) = HtMcs::new(index)
-            && let Some(rate) = HtRate::new(mcs, width.bandwidth(), HtGuardInterval::Short)
+            && let Some(rate) = HtRate::new(mcs, width.bandwidth(), guard)
         {
             index = index.saturating_add(1);
             if self.formats.ht.includes(width.set()) && self.rates.supports(PhyRate::Ht(rate)) {
@@ -367,6 +384,10 @@ impl LowerMacCapabilities {
                     (Some(own), Some(most)) => own.index() <= most.index(),
                 },
                 "rates.ht_max_mcs",
+            ),
+            (
+                can.ht_short_guard.includes(sends.ht_short_guard),
+                "rates.ht_short_guard",
             ),
             (
                 match (sends.he_max_mcs, can.he_max_mcs) {
@@ -477,6 +498,7 @@ mod tests {
                 dsss_cck: Support::Supported,
                 ofdm: Support::Supported,
                 ht_max_mcs: HtMcs::new(7),
+                ht_short_guard: ht,
                 he_max_mcs: HeMcs::new(9),
                 he_dcm: Support::Supported,
                 he_ldpc: Support::Supported,
@@ -545,7 +567,7 @@ mod tests {
             ..chip
         };
         type Caps = LowerMacCapabilities;
-        let more: [(&str, Caps, Caps); 9] = [
+        let more: [(&str, Caps, Caps); 10] = [
             (
                 "bands",
                 chip,
@@ -561,6 +583,17 @@ mod tests {
                 Caps {
                     rates: RateSupport {
                         ht_max_mcs: HtMcs::new(6),
+                        ..chip.rates
+                    },
+                    ..chip
+                },
+            ),
+            (
+                "rates.ht_short_guard",
+                chip,
+                Caps {
+                    rates: RateSupport {
+                        ht_short_guard: Set::EMPTY,
                         ..chip.rates
                     },
                     ..chip
@@ -633,6 +666,34 @@ mod tests {
             ..narrow
         };
         assert_eq!(no_he.largest_minimum_subframe().get(), 145);
+        let long_guard = LowerMacCapabilities {
+            rates: RateSupport {
+                ht_short_guard: Set::EMPTY,
+                ..no_he.rates
+            },
+            ..no_he
+        };
+        assert_eq!(long_guard.largest_minimum_subframe().get(), 130);
+    }
+
+    /// The short guard interval is there at the widths that say it.
+    #[test]
+    fn a_short_guard_interval_is_of_its_width() {
+        let both = Width::Mhz20.set().union(Width::Mhz40.set());
+        let channel = Channel::from(Ghz2_4Channel::new(6, ChannelWidth::Mhz40Above).unwrap());
+        for short in [Set::EMPTY, Width::Mhz20.set(), Width::Mhz40.set(), both] {
+            let mut port = capabilities(both);
+            port.rates.ht_short_guard = short;
+            for width in [Width::Mhz20, Width::Mhz40] {
+                let has = |guard| {
+                    let mcs = HtMcs::new(7).unwrap();
+                    let rate = HtRate::new(mcs, width.bandwidth(), guard).unwrap();
+                    port.supports_rate(PhyRate::Ht(rate), channel)
+                };
+                assert!(has(HtGuardInterval::Normal));
+                assert_eq!(has(HtGuardInterval::Short), short.contains(width));
+            }
+        }
     }
 
     /// A rate is sent at a bandwidth its format is offered at: on a 40 MHz

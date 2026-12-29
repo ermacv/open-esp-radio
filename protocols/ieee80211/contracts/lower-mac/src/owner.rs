@@ -57,6 +57,7 @@
 //! #             dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
 //! #             ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
 //! #             ht_max_mcs: HtMcs::new(7),
+//! #             ht_short_guard: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20.set(),
 //! #             he_max_mcs: HeMcs::new(9),
 //! #            
 //! #             he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
@@ -95,6 +96,7 @@
 //! #             dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
 //! #             ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
 //! #             ht_max_mcs: HtMcs::new(7),
+//! #             ht_short_guard: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20.set(),
 //! #             he_max_mcs: HeMcs::new(9),
 //! #            
 //! #             he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
