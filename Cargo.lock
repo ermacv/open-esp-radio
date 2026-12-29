@@ -1984,6 +1984,7 @@ dependencies = [
  "oer-hil-agent",
  "oer-hil-services-profile",
  "oer-hil-services-station",
+ "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
@@ -3522,6 +3523,7 @@ version = "0.1.0"
 dependencies = [
  "heapless",
  "loom",
+ "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",
@@ -3840,6 +3842,7 @@ dependencies = [
  "oer-portable-crypto-contracts-engine",
  "oer-portable-crypto-software-aes",
  "oer-portable-crypto-software-curve",
+ "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",
