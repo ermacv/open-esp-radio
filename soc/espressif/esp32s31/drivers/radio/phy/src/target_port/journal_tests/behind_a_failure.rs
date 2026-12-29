@@ -275,6 +275,7 @@ pub(super) struct Registration {
 /// the first failed, if it did.
 pub(super) fn behind(late: Late) -> (Registration, Registration, Option<WaitSite>) {
     let log = JournalLog::<Chip>::new(Chip::new(late));
+    log.begins_at_the_reset();
     let log = &log;
     with_phy_module(log, |module, (mut sensor, mut supply)| {
         let mut sensor = TemperatureSensor::take(&mut sensor, &mut supply);
