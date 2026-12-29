@@ -4,7 +4,7 @@
 use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
     TRIAL_ANALOG, TRIAL_SHARED, TRIAL_WORDS, TakeDown, TakeDownKind, TakenDown, Trial, TrialAsk,
-    TrialLines, TrialTable, Tried,
+    TrialGroup, TrialLines, TrialTable, Tried,
 };
 
 use crate::first_frame::{fresh_sender, target};
@@ -70,13 +70,38 @@ fn down(cx: &mut Cx<'_>, name: &str) -> Result<(), Failure> {
     }
 }
 
-fn pulse(cx: &mut Cx<'_>, lines: TrialLines, name: &str) -> Result<(), Failure> {
+/// A question of its own for each group and for the pulse: the one without an answer names its step.
+fn pulse(
+    cx: &mut Cx<'_>,
+    lines: TrialLines,
+    groups: &[TrialGroup],
+    name: &str,
+) -> Result<(), Failure> {
+    for group in groups {
+        looked(cx, TrialTable::Before, *group, name)?;
+    }
     let pulsed = ask(cx, TrialAsk::Pulse(lines))?;
     keep(cx, RECEIVER, &format!("trial/{name}/pulsed"), &pulsed);
-    kept(cx, TrialTable::Before, &format!("trial/{name}/before"))?;
     kept(cx, TrialTable::Behind, &format!("trial/{name}/behind"))?;
+    for group in groups {
+        looked(cx, TrialTable::After, *group, name)?;
+    }
+    kept(cx, TrialTable::Before, &format!("trial/{name}/before"))?;
     kept(cx, TrialTable::After, &format!("trial/{name}/after"))
 }
+
+fn looked(cx: &mut Cx<'_>, into: TrialTable, group: TrialGroup, name: &str) -> Result<(), Failure> {
+    let step = format!("trial/{name}/{into:?}-{group:?}");
+    keep(cx, RECEIVER, &step, &"asked");
+    ask(cx, TrialAsk::Look { into, group }).map(drop)
+}
+
+const GROUPS: [TrialGroup; 4] = [
+    TrialGroup::Shared,
+    TrialGroup::Outside,
+    TrialGroup::FrontEnd,
+    TrialGroup::Baseband,
+];
 
 /// The receiver registered again, the sender's frames in a window, then its words.
 fn next(
@@ -117,7 +142,7 @@ fn verdict(failed: &[String]) -> Result<(), Failure> {
 pub(crate) fn modem(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut failed = Vec::new();
     let sender = begun(cx, &mut failed)?;
-    for round in 0..3 {
+    for round in 0..3_usize {
         let name = format!("plain-{round}");
         down(cx, &name)?;
         if round == 0 {
@@ -127,7 +152,12 @@ pub(crate) fn modem(cx: &mut Cx<'_>) -> Result<(), Failure> {
         next(cx, sender, &name, &mut failed)?;
         let name = format!("modem-{round}");
         down(cx, &name)?;
-        pulse(cx, TrialLines::Modem, &name)?;
+        pulse(
+            cx,
+            TrialLines::Modem,
+            GROUPS.get(..round + 2).unwrap_or(&GROUPS),
+            &name,
+        )?;
         next(cx, sender, &name, &mut failed)?;
     }
     verdict(&failed)
@@ -143,7 +173,7 @@ pub(crate) fn front_end(cx: &mut Cx<'_>) -> Result<(), Failure> {
         next(cx, sender, &name, &mut failed)?;
         let name = format!("lines-{round}");
         down(cx, &name)?;
-        pulse(cx, TrialLines::FrontEndAndMaster, &name)?;
+        pulse(cx, TrialLines::FrontEndAndMaster, &GROUPS, &name)?;
         next(cx, sender, &name, &mut failed)?;
     }
     verdict(&failed)

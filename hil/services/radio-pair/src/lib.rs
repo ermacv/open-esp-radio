@@ -164,6 +164,25 @@ pub enum TrialLines {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum TrialGroup {
+    Shared,
+    Outside,
+    FrontEnd,
+    Baseband,
+}
+
+impl TrialGroup {
+    pub const fn has(self, address: u32) -> bool {
+        match self {
+            Self::Shared => matches!(address >> 12, 0x2_0109 | 0x2_010f),
+            Self::Outside => address >> 20 != 0x201,
+            Self::FrontEnd => address >> 12 == 0x2_0100,
+            Self::Baseband => matches!(address >> 12, 0x2_0107 | 0x2_0108),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum TrialAsk {
     Page {
         table: TrialTable,
@@ -171,6 +190,11 @@ pub enum TrialAsk {
     },
     /// With nothing registered. No further question within ten seconds: the probe resets the chip.
     Pulse(TrialLines),
+    /// The group's words into `into` (`Before` or `After`), with nothing registered.
+    Look {
+        into: TrialTable,
+        group: TrialGroup,
+    },
     ResetConf,
 }
 
@@ -193,7 +217,10 @@ pub enum Tried {
         second: u32,
     },
     /// `RST_CONF` for its lines 0 to 3: before, with the line stored one, stored zero.
-    ResetConf([[u32; 3]; 4]),
+    /// And the analog master's `ANA_CONF1` around its line: before, held, written while held, let
+    /// go, written behind.
+    ResetConf([[u32; 3]; 4], [u32; 5]),
+    Looked,
     Refused(Refusal),
 }
 

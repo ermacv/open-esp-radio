@@ -22,6 +22,8 @@ const SYSCON_RST_CONF: usize = 0x2010_9c10;
 const SYSCON_CLK_CONF1: usize = 0x2010_9c14;
 const LPCON_CLK_CONF: usize = 0x2010_f018;
 const LPCON_RST_CONF: usize = 0x2010_f024;
+const ANA_CONF1: usize = 0x2010_f81c;
+const MARK: u32 = 0x123;
 /// `MODEM_CONF.MODEM_RST_EN`; the two source gates, `MODEM_PLL_CLK_EN` and `MODEM_XTAL_CLK_EN`.
 const MODEM_RST_EN: u32 = 1 << 1;
 const SOURCE_GATES: u32 = 0b11 << 4;
@@ -132,15 +134,9 @@ impl TrialBook {
 
     /// With nothing registered.
     pub(crate) fn at_rest(&mut self, ask: TrialAsk, timer: &SessionTimer<'_>) -> Tried {
-        let lines = match ask {
-            TrialAsk::Page {
-                table: TrialTable::Now | TrialTable::Analog,
-                ..
-            } => return Tried::Refused(Refusal::NotUp),
-            TrialAsk::Page { table, page } => return self.kept(table, page),
-            TrialAsk::ResetConf => None,
-            TrialAsk::Pulse(lines) => Some(lines),
-        };
+        if let TrialAsk::Page { table, page } = ask {
+            return self.kept(table, page);
+        }
         let Some(up) = self.up else {
             return Tried::Refused(Refusal::NotUp);
         };
@@ -150,54 +146,28 @@ impl TrialBook {
         let rest = Clocks::read();
         Clocks::source(up.conf);
         up.gates();
-        let settle = || self::settle(timer);
-        settle();
-        let answer = match lines {
-            None => {
-                let mut told = [[0; 3]; 4];
-                for (line, told) in told.iter_mut().enumerate() {
-                    let idle = read(LPCON_RST_CONF);
-                    write(LPCON_RST_CONF, idle | 1 << line);
-                    let held = read(LPCON_RST_CONF);
-                    settle();
-                    write(LPCON_RST_CONF, idle & !(1 << line));
-                    *told = [idle, held, read(LPCON_RST_CONF)];
-                }
-                Tried::ResetConf(told)
-            }
-            Some(lines) => {
-                table(&mut self.before);
-                let (first, second) = match lines {
-                    TrialLines::Modem => {
-                        let conf = read(MODEM_CONF);
-                        write(MODEM_CONF, conf | MODEM_RST_EN);
-                        let held = read(MODEM_CONF);
-                        settle();
-                        write(MODEM_CONF, conf & !MODEM_RST_EN);
-                        (held, read(MODEM_CONF))
-                    }
-                    TrialLines::FrontEndAndMaster => {
-                        let modem = read(SYSCON_RST_CONF);
-                        write(SYSCON_RST_CONF, modem | FRONT_END);
-                        let first = read(SYSCON_RST_CONF);
-                        settle();
-                        write(SYSCON_RST_CONF, modem & !FRONT_END);
-                        let low = read(LPCON_RST_CONF);
-                        write(LPCON_RST_CONF, low | I2C_MASTER);
-                        let second = read(LPCON_RST_CONF);
-                        settle();
-                        write(LPCON_RST_CONF, low & !I2C_MASTER);
-                        (first, second)
-                    }
+        settle(timer);
+        let answer = match ask {
+            TrialAsk::Page { .. } => Tried::Refused(Refusal::NotUp),
+            TrialAsk::ResetConf => reset_conf(timer),
+            TrialAsk::Look { into, group } => {
+                let into = match into {
+                    TrialTable::After => &mut self.after,
+                    _ => &mut self.before,
                 };
-                settle();
+                for (word, address) in into.iter_mut().zip(&TRIAL_WORDS) {
+                    if group.has(*address) {
+                        *word = read(*address as usize);
+                    }
+                }
+                Tried::Looked
+            }
+            TrialAsk::Pulse(lines) => {
+                let (first, second) = pulsed(lines, timer);
+                settle(timer);
                 for (word, address) in self.behind.iter_mut().zip(&TRIAL_SHARED) {
                     *word = read(*address as usize);
                 }
-                // The gates again: a pulse may have closed them, and a read behind a closed one hangs.
-                up.gates();
-                settle();
-                table(&mut self.after);
                 Tried::Pulsed { first, second }
             }
         };
@@ -218,9 +188,54 @@ impl TrialBook {
     }
 }
 
-fn table(into: &mut Table) {
-    for (word, address) in into.iter_mut().zip(&TRIAL_WORDS) {
-        *word = read(*address as usize);
+fn reset_conf(timer: &SessionTimer<'_>) -> Tried {
+    let mut told = [[0; 3]; 4];
+    for (line, told) in told.iter_mut().enumerate() {
+        let idle = read(LPCON_RST_CONF);
+        write(LPCON_RST_CONF, idle | 1 << line);
+        let held = read(LPCON_RST_CONF);
+        settle(timer);
+        write(LPCON_RST_CONF, idle & !(1 << line));
+        *told = [idle, held, read(LPCON_RST_CONF)];
+    }
+    settle(timer);
+    write(ANA_CONF1, MARK);
+    let before = read(ANA_CONF1);
+    write(LPCON_RST_CONF, I2C_MASTER);
+    settle(timer);
+    let held = read(ANA_CONF1);
+    write(ANA_CONF1, MARK);
+    let written = read(ANA_CONF1);
+    write(LPCON_RST_CONF, 0);
+    settle(timer);
+    let gone = read(ANA_CONF1);
+    write(ANA_CONF1, MARK);
+    Tried::ResetConf(told, [before, held, written, gone, read(ANA_CONF1)])
+}
+
+fn pulsed(lines: TrialLines, timer: &SessionTimer<'_>) -> (u32, u32) {
+    match lines {
+        TrialLines::Modem => {
+            let conf = read(MODEM_CONF);
+            write(MODEM_CONF, conf | MODEM_RST_EN);
+            let held = read(MODEM_CONF);
+            settle(timer);
+            write(MODEM_CONF, conf & !MODEM_RST_EN);
+            (held, read(MODEM_CONF))
+        }
+        TrialLines::FrontEndAndMaster => {
+            let modem = read(SYSCON_RST_CONF);
+            write(SYSCON_RST_CONF, modem | FRONT_END);
+            let first = read(SYSCON_RST_CONF);
+            settle(timer);
+            write(SYSCON_RST_CONF, modem & !FRONT_END);
+            let low = read(LPCON_RST_CONF);
+            write(LPCON_RST_CONF, low | I2C_MASTER);
+            let second = read(LPCON_RST_CONF);
+            settle(timer);
+            write(LPCON_RST_CONF, low & !I2C_MASTER);
+            (first, second)
+        }
     }
 }
 
