@@ -17,8 +17,8 @@ use core::task::{Context, Poll};
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation, Question};
 use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
+use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_hand_over::exchange::{Answering, Asked, Asking, Exchange, LetGo};
-use oer_portable_memory_hand_over::{QueueNotify, WakingSpscReceiver};
 use oer_portable_memory_placement::{Ground, pinned};
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::Timer;
@@ -43,7 +43,7 @@ use oer_protocols_ieee80211_core_installation::keeper::RadioTickets;
 use oer_protocols_ieee80211_core_roles_sta::events::StaEvent;
 use oer_protocols_ieee80211_core_roles_sta::machine::{
     GroupCapacity, StaConfig, StaProfile, StaProfileRefused, StaRxError, StaTypes, Station,
-    StationLeft, StationPermits, StationResources, StationRoom,
+    StationPermits, StationResources, StationRoom,
 };
 use oer_protocols_ieee80211_core_security_rsn::RoundsATurn;
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
@@ -217,7 +217,7 @@ impl<'id, 'p, X: Composed> StaTypes for Types<'id, 'p, X> {
 
 type Alone<'r, 'id, 'p, X> = StationAlone<'r, 'id, Types<'id, 'p, X>, <X as Composed>::Channel>;
 type Ticket<X> = RadioTicket<<X as Composed>::OfRadio>;
-type Left<'id, 'p, X> = StationLeft<Types<'id, 'p, X>, Caps<X>>;
+type PermitsOf<'id, 'p, X> = StationPermits<Types<'id, 'p, X>, Caps<X>>;
 /// What lies in the place of the arbiter.
 pub type ArbiterOf<'id, X> = Arbiter<'id, <X as Composed>::Channel, Child<Installation<'id>, 0>>;
 /// What lies in the place of the station's machine.
@@ -235,12 +235,14 @@ pub struct Grounds<'g, const ARBITER: usize, const MACHINE: usize, const CONTROL
     pub controller: &'g mut Ground<CONTROLLER>,
 }
 
-/// What a controller is made with and leaves whole: the tickets of its lanes, the rooms in which its words
-/// cross, and its rights to ask the owner of the curve's engine and the one of what is under the port. All
+/// What a controller is made with and leaves whole: the tickets of its lanes, the block of the station's next
+/// frame, the rooms in which its words cross, and its rights to ask the owner of the curve's engine and the one of what is under the port. All
 /// three stand on one level.
 pub struct AtRest<'p, X: Composed> {
     pub radio: RadioTickets<RadioTicket<X::OfRadio>>,
     pub station: StationTickets<StationTicket<X::OfStation>>,
+    /// The program's one, whichever installation's port it is laid in.
+    pub block: X::Block,
     pub link: EmptyLinkRoom<Caps<X>>,
     pub pairwise: EmptyKeyRoom,
     pub group: EmptyGroupRoom,
@@ -390,7 +392,7 @@ struct Around<'t, 'c, 'd, 'p, 'id, X: Composed, W> {
     under: &'t mut InWork<'p, X::Down, ()>,
     down: X::Down,
     drops: &'t mut W,
-    life: &'t mut Life<'id, Ticket<X>, Left<'id, 'p, X>, Down<'p, X>>,
+    life: &'t mut Life<'id, Ticket<X>, PermitsOf<'id, 'p, X>, Down<'p, X>>,
     cx: &'t mut Context<'c>,
 }
 
@@ -478,7 +480,7 @@ where
         self.under.answer(self.cx).map(|(_, end)| end)
     }
 
-    fn retired(&mut self, retired: Retired<'id, Ticket<X>, Left<'id, 'p, X>, Down<'p, X>>) {
+    fn retired(&mut self, retired: Retired<'id, Ticket<X>, PermitsOf<'id, 'p, X>, Down<'p, X>>) {
         *self.life = Life::Retired(retired);
     }
 }
@@ -494,8 +496,6 @@ fn give<Q, A>(end: &mut Answering<'_, Q, A>, answer: A) {
 pub struct Program<'p, X: Composed, const UNITS: usize> {
     pub ends: Ends<'p, X, UNITS>,
     pub rest: AtRest<'p, X>,
-    /// The first block of each installation, from the radio's level.
-    pub blocks: WakingSpscReceiver<'p, X::Block, 1>,
     pub answers: Answers<'p, Caps<X>>,
     /// The questions for a network's secret ([`secret`]), and the right to ask the curve's engine for it.
     pub secrets: (secret::Answers<'p>, secret::Curve<'p>),
@@ -553,7 +553,6 @@ where
     let Program {
         mut ends,
         mut rest,
-        mut blocks,
         mut answers,
         secrets: (secrets, token_curve),
         making,
@@ -568,16 +567,6 @@ where
         // The secrets are made beside all of it, also where there is no installation.
         let secrets = making.write(Making::new(secrets, token_curve, rounds));
         loop {
-            let block = secrets
-                .beside(&mut *lent.engines, async {
-                    loop {
-                        if let Some(block) = blocks.try_receive() {
-                            break block;
-                        }
-                        blocks.ready().await;
-                    }
-                })
-                .await;
             rest = {
                 let (ends, answers, book) = (&mut ends, &mut answers, &mut book);
                 let (curve, under, secrets) = (&mut curve, &mut under, &mut *secrets);
@@ -596,6 +585,7 @@ where
                         let AtRest {
                             radio,
                             station,
+                            block,
                             link,
                             pairwise,
                             group,
@@ -690,8 +680,9 @@ where
                                 level.notify();
                             }
                             if let Life::Retired(retired) = life {
-                                let StationLeft {
+                                let StationPermits {
                                     tickets,
+                                    block,
                                     link,
                                     pairwise,
                                     group,
@@ -700,6 +691,7 @@ where
                                 let rest = AtRest {
                                     radio: retired.radio,
                                     station: tickets,
+                                    block,
                                     link,
                                     pairwise,
                                     group,

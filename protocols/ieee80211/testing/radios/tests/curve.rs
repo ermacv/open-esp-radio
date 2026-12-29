@@ -158,6 +158,30 @@ fn a_stop_with_an_operation_in_work_ends_with_its_answer_or_with_its_owner() {
     assert!(when(&joins, Told::Retired)[0].is_shorter_than(behind));
 }
 
+/// The run is over already as the installation is stopped, and the station's operation is in work yet: the access
+/// point beside it, which never ran, ends without a run, and the station's permits are not lost by that.
+#[test]
+fn a_stop_behind_the_last_run_ends_with_the_answer_too() {
+    let script: &[Do] = &[
+        Do::Connect,
+        Do::Waits(IN_WORK),
+        Do::Stops,
+        Do::ShutDown,
+        Do::Answers,
+    ];
+    let behind = Duration::from_millis(STEP + IN_WORK + STEP + STEP);
+    let (joins, _) = playing(
+        &ONCE,
+        (script, Owner::AnswersLate(0)),
+        (SERVES, Owner::Lives),
+    );
+    let [.., last] = joins.told[..] else {
+        panic!("{joins:?}");
+    };
+    assert_eq!((joins.told.len(), last), (2, Told::Retired), "{joins:?}");
+    assert!(!joins.at[1].is_shorter_than(behind), "{joins:?}");
+}
+
 /// A Connect behind a Disconnect that came with an operation in work: it links once the old answer has come,
 /// which changes nothing of it, and with an owner that is gone it is told so by its own operation.
 #[test]

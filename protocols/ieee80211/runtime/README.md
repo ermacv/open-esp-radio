@@ -74,8 +74,8 @@ application, which has an exchange a kind of question (`Asks`: name the network,
 station stands), and hands the curve's operations to their owner. The controller has the asking end of that owner's exchange, and of
 the one's of all under the port: each goes out with a question and back with its answer, so nothing is asked twice. **The lanes outlive an installation**: their places
 are split once in the program's life. A stop brings every ticket home, all under the port is taken down, and the next
-installation begins with the same ends and all the tickets; the radio's level makes it and lends the first block, for
-which the controller waits. `tests/station_alone.rs` runs both, each task polled for its own waker alone, over a start,
+installation begins with the same ends, all the tickets and the station's block, which is the program's one (`AtRest`). The
+controller waits for nothing of the level's: what it commands before the next port is there lies in its lane. `tests/station_alone.rs` runs both, each task polled for its own waker alone, over a start,
 a stop and a second start.
 
 `curve::serve` is the task that owns the curve's engine, over the contract's `Engine`: each asker (the station, the access

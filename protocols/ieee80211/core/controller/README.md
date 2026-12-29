@@ -33,10 +33,9 @@ next attempt up, for that stop's end would be the new run's.
 that run's end. The arbiter ends the run, each machine is finished, tells what it owes of it and gives its permits, and begins anew
 by them.
 
-**A port waits for what it lent**, so a release is asked by the proof that the blocks are home alone (`BlocksHome`). Behind the last
-run a role gives its block back in its own lane (`StationCommand::Return`), and the end of that command, with its ticket, is
-what the proof is made of. A controller that lives keeps the block from run to run. An access point gives each of its four back
-by the frame's own ticket (`BssCommand::Return`), and of both roles the proof is made of the two.
+**A release is asked by the proof that nothing of the roles' is with the engine** (`AllHome`): every ticket, every room and every
+block of theirs is here, as each command ended. A role keeps its blocks from run to run and from one installation to the next: they
+go back with its tickets (`Retired`), and the port waits for none of them. Of both roles the proof is made of the two.
 
 ## A station
 

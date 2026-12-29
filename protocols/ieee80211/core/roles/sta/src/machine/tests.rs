@@ -1145,7 +1145,6 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
                 return self.configures(rule, protection);
             }
             StationCommand::Stop(_) => return self.stops(),
-            StationCommand::Return(..) => panic!("the machine keeps its block"),
             StationCommand::Is(_, is, how) => return self.says(is, how),
         };
         self.input(now, StaInput::Ended(end));

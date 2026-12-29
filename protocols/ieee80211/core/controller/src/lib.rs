@@ -72,17 +72,17 @@ pub enum Wants<C> {
     Out,
     /// Nobody needs it, and nothing of theirs is out.
     Nothing,
-    /// The same of roles that ended their run and gave every block back.
-    Gone(BlocksHome),
+    /// The same of roles that ended their run and begin no other.
+    Gone(AllHome),
 }
 
-/// The proof that the port has every block again that it lent for the frames of the roles. The
-/// installation's retirement waits for them, so its release is asked by this alone.
+/// The proof that nothing of the roles' is with the engine: every ticket of their lanes is here, every room
+/// and every block. An installation is released by this alone, since nothing is asked behind that.
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug)]
-pub struct BlocksHome(());
+pub struct AllHome(());
 
-impl BlocksHome {
+impl AllHome {
     /// Of a station and an access point, each with its own.
     pub(crate) const fn of_both(_station: Self, _access_point: Self) -> Self {
         Self(())
@@ -206,11 +206,10 @@ pub trait Roles<'id>: Sealed {
     /// Those of a run that is over begin anew, for the next one.
     #[doc(hidden)]
     fn begins_anew(&mut self);
-    /// The next block that goes back to the port, of roles whose last run is over: nobody wants them any
-    /// more, and none of them begins anew.
+    /// Nobody wants them any more: one whose last run is over begins no other.
     #[doc(hidden)]
-    fn returns(&mut self) -> Option<Self::Order>;
-    /// Their permits, once the port has their blocks.
+    fn begins_no_more(&mut self);
+    /// Their permits, of roles that begin no more.
     #[doc(hidden)]
     fn gives(&mut self) -> Option<Self::Permits>;
 }
@@ -507,10 +506,8 @@ impl<'a, 'id, R: Roles<'id>, T, D> Controller<'a, 'id, R, T, D> {
         if let Life::Lives = self.life {
             self.roles.begins_anew();
         }
-        if let Life::ShutsDown(_) = self.life
-            && let Some(order) = self.roles.returns()
-        {
-            return Some(Action::Role(order));
+        if let Life::ShutsDown(_) = self.life {
+            self.roles.begins_no_more();
         }
         // One that shuts down releases the installation, and what is under it is the application's then.
         if let Life::Lives = self.life
@@ -569,7 +566,7 @@ impl<'a, 'id, R: Roles<'id>, T, D> Controller<'a, 'id, R, T, D> {
                 }
                 self.radio.halt()
             }
-            (Wants::Gone(blocks), Life::ShutsDown(_)) => self.radio.release(blocks),
+            (Wants::Gone(home), Life::ShutsDown(_)) => self.radio.release(home),
             (Wants::Run(_) | Wants::Enough | Wants::Out | Wants::Nothing | Wants::Gone(_), _) => {
                 None
             }

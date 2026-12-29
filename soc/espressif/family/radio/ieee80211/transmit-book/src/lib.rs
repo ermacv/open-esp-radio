@@ -375,8 +375,7 @@ impl<M: AsMut<[u8]>, const N: usize> FrameRoom for Room<M, N> {
 
 /// A buffer lent for no queue: its memory and which it is, two words over a device whose memory
 /// is a reference.
-#[must_use = "a buffer that is let go is lost to its port until the installation's \
-              retirement, which waits for it and never ends"]
+#[must_use = "a buffer that is let go is lost to its port"]
 pub struct Block<M, const N: usize> {
     memory: M,
     at: Place<N>,
@@ -532,21 +531,23 @@ impl<Q: TxQueue, R: Copy, M, L: Copy, const N: usize, const H: usize, const QUEU
         Length::clamped(self.buffers.iter().filter(out).count())
     }
 
-    /// The buffers that are out, for whomever: lent for a queue, disowned or a block. An
-    /// installation is retired with none.
-    pub fn out(&self) -> Length<N> {
-        let out =
-            |buffer: &&Buffer<Q, R, M, L>| !matches!(buffer, Buffer::Free(_) | Buffer::Lies(_));
-        Length::clamped(self.buffers.iter().filter(out).count())
+    /// The buffer at `at` with its `memory`, for frames that somebody encodes whole: given once a buffer in place
+    /// of [`Self::give`], to one who has a block for good, from one installation to the next.
+    pub fn block(&mut self, at: Index<N>, memory: M) -> Block<M, N> {
+        *at.slot(&mut self.buffers) = Buffer::Block;
+        Block {
+            memory,
+            at: Place::of(at),
+        }
     }
 
-    /// The proof that every buffer is home.
+    /// The proof that every buffer that was lent is home. A block is its holder's and none of them.
     ///
     /// # Errors
     ///
-    /// How many are out ([`Self::out`]).
+    /// How many are out ([`Self::rooms_out`]).
     pub fn home(&self) -> Result<BuffersHome<'_>, Length<N>> {
-        let out = self.out();
+        let out = self.rooms_out();
         if out == Length::ZERO {
             Ok(BuffersHome {
                 of: core::marker::PhantomData,
@@ -704,7 +705,7 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const H: usize, const QUE
     }
 }
 
-/// The proof that every buffer of a book is home: none is lent, disowned or a block. It borrows the
+/// The proof that every buffer of a book that was lent for a queue is home, the disowned too. It borrows the
 /// book, so none goes out while it lives.
 #[derive(Clone, Copy, Debug)]
 pub struct BuffersHome<'b> {
