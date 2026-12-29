@@ -14,11 +14,9 @@ use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog, compare_runs};
+use oer_soc_espressif_esp32s31_hal::analog_i2c;
+use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_hal::radio::phy::active_power;
-use oer_soc_espressif_esp32s31_hal::radio::phy::i2c as hal_i2c;
-use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
-use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation as Configuration;
-use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
@@ -36,9 +34,10 @@ use crate::{
         crystal_duty::{FIRST_PASS, crystal_duty},
         frequency::{PhyChannelFrequencyInitRequest, channel_frequency_init},
         i2c::{
-            PhyRfInitParameterSnapshot, adc_rate, configure_i2c_master_command_memory, filter_dcap,
-            i2c_configuration, i2c_init1, open_i2c_xpd, rc_calibration, read_charge_pump,
-            read_sar2_initial_code, rfpll_charge_pump,
+            PhyRfInitParameterSnapshot, Sar2InitialCode, adc_rate, bias_registers,
+            configure_i2c_master_command_memory, enable_bbpll_calibration, filter_dcap, i2c_init1,
+            open_i2c_xpd, rc_calibration, rc_calibration_settings, read_charge_pump,
+            read_sar2_initial_code, rfpll_charge_pump, sar2_initialization,
         },
         pbus::pbus_clear,
     },
@@ -71,7 +70,7 @@ struct Analog {
 }
 
 /// The SAR2's initial code's field.
-const SAR2_CODE: hal_i2c::Field =
+const SAR2_CODE: analog_i2c::Field =
     analog_i2c::saradc::adc_sar2_initial_code_high_addr::ADC_SAR2_INITIAL_CODE_HIGH_ADDR;
 
 impl AnalogSpace for Analog {
@@ -162,8 +161,9 @@ async fn vendor_until_clear<A: Answers>(
     const I2C: WaitSite = WaitSite::ColdI2cConfiguration;
     crate::hardware::open_phy_front_end_clocks(hardware);
     active_power(hardware).enable_frontend_baseband_power();
-    hal_i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
-    i2c_configuration(timer, hardware, Configuration::BiasRegisters, record, I2C)?;
+    oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
+        .set_bbpll_calibration(PhyBbpllCalibration::Enabled);
+    bias_registers(timer, hardware, record, I2C)?;
     open_i2c_xpd::<_>(timer, hardware, record, WaitSite::ColdOpenI2c).await?;
     delay::<_>(
         timer,
@@ -191,26 +191,14 @@ async fn vendor_from_clear<A: Answers>(
     record: &mut PhyRecord,
 ) -> Result<ColdResults, PhyFault> {
     const I2C: WaitSite = WaitSite::ColdI2cConfiguration;
-    hal_i2c::configure_clock_selection(hardware);
-    i2c_configuration(
-        timer,
-        hardware,
-        Configuration::EnableBbpllCalibration,
-        record,
-        I2C,
-    )?;
+    oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware).configure_clock_selection();
+    enable_bbpll_calibration(timer, hardware, record, I2C)?;
     adc_rate(timer, hardware, PhyAdcRate::High, record, I2C)?;
-    hal_i2c::configure_master_registers(hardware);
+    oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware).configure_master_registers();
     crate::hardware::initialize_phy_power_detector(hardware);
     crate::hardware::configure_phy_front_end_registers(hardware);
     crate::hardware::configure_phy_power_detector_background(hardware);
-    i2c_configuration(
-        timer,
-        hardware,
-        Configuration::RcCalibrationSettings,
-        record,
-        I2C,
-    )?;
+    rc_calibration_settings(timer, hardware, record, I2C)?;
     let rc = rc_calibration::<_>(timer, hardware, record, WaitSite::ColdRcCalibration).await?;
     filter_dcap(timer, hardware, rc.filter_dcap(), record, I2C)?;
     let parameter =
@@ -219,14 +207,8 @@ async fn vendor_from_clear<A: Answers>(
     let pump = rfpll_charge_pump::<_>(timer, hardware, record, WaitSite::ColdChargePump)?;
     let parameter = parameter.with_charge_pump(pump.byte);
     configure_i2c_master_command_memory(hardware, parameter);
-    if read_sar2_initial_code(timer, hardware, record, I2C)? == 0 {
-        i2c_configuration(
-            timer,
-            hardware,
-            Configuration::Sar2Initialization,
-            record,
-            I2C,
-        )?;
+    if read_sar2_initial_code(timer, hardware, record, I2C)? == Sar2InitialCode::Unset {
+        sar2_initialization(timer, hardware, record, I2C)?;
     }
     crate::hardware::configure_phy_front_end_update(hardware);
     let found = crystal_duty::<_>(timer, hardware, FIRST_PASS, record, WaitSite::CrystalDuty)?;

@@ -153,10 +153,8 @@ impl<R: SharedPhyAccess> SoftwareFrequency<'_, R> {
     /// the level; the proof that it is, which borrows the level and takes
     /// nothing down: the level's take-down disables it.
     pub fn enable_bbpll_calibration(&mut self) -> BbpllCalibrating<'_, R> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
-            self.registers,
-            PhyBbpllCalibration::Enabled,
-        );
+        oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(self.registers)
+            .set_bbpll_calibration(PhyBbpllCalibration::Enabled);
         BbpllCalibrating {
             registers: &mut *self.registers,
         }
@@ -187,10 +185,8 @@ impl<R: SharedPhyAccess> Level for SoftwareFrequency<'_, R> {
         // word.
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(self.registers)
             .set_hardware_control(PhyFrequencyControl::Hardware);
-        oer_soc_espressif_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
-            self.registers,
-            PhyBbpllCalibration::Disabled,
-        );
+        oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(self.registers)
+            .set_bbpll_calibration(PhyBbpllCalibration::Disabled);
         Ok(())
     }
 }
@@ -211,9 +207,8 @@ impl<R> BbpllCalibrating<'_, R> {
 /// `phy_i2c_clk_sel`, inside the calibration: the analog-I2C master's
 /// clock selection.
 pub fn configure_i2c_clock<R: SharedPhyAccess>(calibrating: &mut BbpllCalibrating<'_, R>) {
-    oer_soc_espressif_esp32s31_hal::radio::phy::i2c::configure_clock_selection(
-        calibrating.registers,
-    );
+    oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(calibrating.registers)
+        .configure_clock_selection();
 }
 
 /// `phy_i2cmst_reg_init`, inside the calibration: the analog-I2C
@@ -222,9 +217,8 @@ pub fn configure_i2c_clock<R: SharedPhyAccess>(calibrating: &mut BbpllCalibratin
 pub fn configure_i2c_master_registers<R: SharedPhyAccess>(
     calibrating: &mut BbpllCalibrating<'_, R>,
 ) {
-    oer_soc_espressif_esp32s31_hal::radio::phy::i2c::configure_master_registers(
-        calibrating.registers,
-    );
+    oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(calibrating.registers)
+        .configure_master_registers();
 }
 
 /// `phy_freq_chan_en_sw` inside the calibration: the synthesizer switched
@@ -264,7 +258,6 @@ pub(crate) fn frequency_ready<R: SharedPhyAccess>(
 pub(crate) mod bus {
     use oer_ip_espressif_fe_block::front_end::AdcRate as PhyAdcRate;
     use oer_portable_time_contracts_settle::SettleCounter;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation;
     use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 
     use super::BbpllCalibrating;
@@ -279,10 +272,9 @@ pub(crate) mod bus {
         counter: &K,
         record: &mut PhyRecord,
     ) -> Result<(), PhyFault> {
-        crate::analog::i2c::i2c_configuration(
+        crate::analog::i2c::bias_registers(
             counter,
             calibrating.registers,
-            PhyI2cConfigurationOperation::BiasRegisters,
             record,
             WaitSite::WakeI2cConfiguration,
         )

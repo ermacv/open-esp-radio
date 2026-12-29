@@ -114,12 +114,15 @@ pub(crate) fn configure_phy_channel_bandwidth(
 /// transmit capacitance in the command memory's slot one.
 ///
 /// SOURCE: ROM_REV0_PHY_I2C.
-pub(crate) fn publish_phy_tx_cap(registers: &mut impl SharedPhyAccess, value: u8) {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::{Address, analog_i2c};
+pub(crate) fn publish_phy_tx_cap(
+    registers: &mut impl SharedPhyAccess,
+    read_back: crate::analog::i2c::TxCapacitorByte,
+) {
+    use oer_soc_espressif_esp32s31_hal::analog_i2c;
     oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers).write_command_slot(
         oer_portable_values_bounded::Index::constant::<1>(),
-        Address::new(analog_i2c::blocks::TXRF.code(), 2),
-        value,
+        analog_i2c::txrf::tx_capacitor_low::ADDRESS,
+        read_back.get(),
     );
 }
 

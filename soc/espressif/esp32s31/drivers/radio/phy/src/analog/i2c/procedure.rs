@@ -1,6 +1,5 @@
 //! The RF-init prefix's analog procedures, whole: the analog supply's
-//! opening and its SDM poll, the configuration operations over the HAL's
-//! command tables, the ADC rate, the RC calibration and the charge pump
+//! opening and its SDM poll, the writes of the lists of [`super::settings`], the ADC rate, the RC calibration and the charge pump
 //! calibration. Each bus call is one transaction of the analog bus, each of
 //! its waits an observation settle of its own; one that runs out writes the
 //! record at the caller's site and ends the procedure with
@@ -10,19 +9,17 @@
 //! `phy_wait_i2c_sdm_stable`, `phy_adc_rate_set`, `phy_get_rc_dout`,
 //! `phy_filter_dcap_set`, `phy_i2c_init1` and `phy_rfpll_chgp_cal`.
 
+use analog_i2c::bbpll::rstb_div_adc::AdcRateConfiguration;
 use oer_ip_espressif_fe_block::front_end::AdcRate as PhyAdcRate;
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_hal::{
-    radio::phy::i2c::{PhyI2cConfigurationOperation, RoutedCommand},
-    system::owner::SharedPhyAccess,
-};
+use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 
 use super::{
     Byte, ChargePumpByte, FieldValue, FilterCode, FilterCodes, PHY_I2C_SDM_STABLE_VALUE,
     PhyRfInitParameterSnapshot, RfpllChargePumpOutcome, RoutedField, analog_i2c, read_byte,
-    read_field, write_byte, write_field,
+    read_field, settings, write_byte, write_field,
 };
 use crate::{
     fault::PhyFault,
@@ -130,69 +127,117 @@ pub fn open_i2c_power<K: SettleCounter + WaitTally + ?Sized>(
     Ok(stability)
 }
 
-/// One configuration operation of the HAL's tables, whole: its commands in
-/// order, each one bus call. A read's byte is dropped, as the vendor's
-/// leaf drops it.
+/// The bytes of `settings` written whole in order, each one bus call.
 ///
 /// # Errors
 ///
-/// [`PhyFault`]: a command's wait ran out; the commands after it
-/// did not run, and the record keeps its byte and `site`.
-pub(crate) fn i2c_configuration<K: SettleCounter + WaitTally + ?Sized>(
+/// [`PhyFault`]: a write's wait ran out; the writes after it did not run,
+/// and the record keeps its byte and `site`.
+fn write_settings<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
-    operation: PhyI2cConfigurationOperation,
+    settings: impl IntoIterator<Item = (Byte, u8)>,
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<(), PhyFault> {
-    let mut bus = Bus {
-        counter,
-        registers,
-        record,
-        site,
-    };
-    bus.commands(|index| operation.command(index))
-}
-
-/// What a configuration operation's commands are run with.
-struct Bus<'a, K: ?Sized, R> {
-    counter: &'a K,
-    registers: &'a mut R,
-    record: &'a mut PhyRecord,
-    site: WaitSite,
-}
-
-impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyAccess> Bus<'_, K, R> {
-    /// The commands `command` names in order, each one bus call, to the
-    /// first `None`.
-    fn commands(&mut self, command: impl Fn(u8) -> Option<RoutedCommand>) -> Result<(), PhyFault> {
-        let mut index = 0_u8;
-        while let Some(command) = command(index) {
-            match command {
-                RoutedCommand::Read(byte) => {
-                    read_byte(self.counter, self.registers, byte, self.record, self.site)?;
-                }
-                RoutedCommand::Write(byte, value) => {
-                    write_byte(
-                        self.counter,
-                        self.registers,
-                        byte,
-                        value,
-                        self.record,
-                        self.site,
-                    )?;
-                }
-                RoutedCommand::Modify(value) => {
-                    write_field(self.counter, self.registers, value, self.record, self.site)?;
-                }
-            }
-            index = index.saturating_add(1);
-        }
-        Ok(())
+    for (byte, value) in settings {
+        write_byte(counter, registers, byte, value, record, site)?;
     }
+    Ok(())
 }
 
-/// The SAR2's initial code, whose zero asks for the SAR2's initialization.
+/// The two bias bytes ([`settings::BIAS`]).
+///
+/// # Errors
+///
+/// [`PhyFault`]: a write's wait ran out; the writes after it did not run,
+/// and the record keeps its byte and `site`.
+pub(crate) fn bias_registers<K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<(), PhyFault> {
+    let bias = settings::BIAS
+        .into_iter()
+        .map(settings::Setting::<u8>::held);
+    write_settings(counter, registers, bias, record, site)
+}
+
+/// The BBPLL's byte that carries the ADC's rate.
+const ADC_RATE: RoutedField<AdcRateConfiguration> =
+    routed_field!(analog_i2c::bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION);
+
+/// The BBPLL's calibration: the ADC's rate field cleared, its byte read and
+/// dropped, as the vendor drops it.
+///
+/// # Errors
+///
+/// [`PhyFault`]: a write's wait ran out; the writes after it did not run,
+/// and the record keeps its byte and `site`.
+pub(crate) fn enable_bbpll_calibration<K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<(), PhyFault> {
+    // The vendor clears the field: code 0, the model's `High`.
+    const CLEARED: FieldValue = ADC_RATE.place(AdcRateConfiguration::High.code());
+    write_field(counter, registers, CLEARED, record, site)?;
+    read_byte(counter, registers, ADC_RATE.address(), record, site).map(|_| ())
+}
+
+/// The RC calibration's settings before it runs.
+const RC_SETTINGS: [FieldValue; 3] = [
+    routed!(analog_i2c::txrf::rc_configuration_0::RC_CONFIGURATION_0, 3),
+    routed!(analog_i2c::txrf::rc_configuration_1::RC_CONFIGURATION_1, 1),
+    routed!(
+        analog_i2c::txrf::rc_calibration_enable::RC_CONFIGURATION_2,
+        9
+    ),
+];
+
+/// The RC calibration's settings, three fields.
+///
+/// # Errors
+///
+/// [`PhyFault`]: a write's wait ran out; the writes after it did not run,
+/// and the record keeps its byte and `site`.
+pub(crate) fn rc_calibration_settings<K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<(), PhyFault> {
+    for value in RC_SETTINGS {
+        write_field(counter, registers, value, record, site)?;
+    }
+    Ok(())
+}
+
+/// `phy_i2c_sar2_init_code`: the initial code's high field, then its low
+/// byte.
+///
+/// # Errors
+///
+/// [`PhyFault`]: a write's wait ran out; the writes after it did not run,
+/// and the record keeps its byte and `site`.
+pub(crate) fn sar2_initialization<K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<(), PhyFault> {
+    const HIGH: FieldValue = routed!(
+        analog_i2c::saradc::adc_sar2_initial_code_high_addr::ADC_SAR2_INITIAL_CODE_HIGH_ADDR,
+        0x05
+    );
+    const LOW: Byte = routed_byte!(analog_i2c::saradc::adc_sar2_initial_code_low_addr::ADDRESS);
+    write_field(counter, registers, HIGH, record, site)?;
+    write_byte(counter, registers, LOW, 0x78, record, site)
+}
+
+/// The high field of the SAR2's initial code.
 const SAR2_INITIAL_CODE: RoutedField = routed_field!(
     analog_i2c::saradc::adc_sar2_initial_code_high_addr::ADC_SAR2_INITIAL_CODE_HIGH_ADDR
 );
@@ -212,7 +257,15 @@ pub(crate) fn read_charge_pump<K: SettleCounter + WaitTally + ?Sized>(
     read_byte(counter, registers, CHARGE_PUMP_VALUE_BYTE, record, site).map(ChargePumpByte::read)
 }
 
-/// The SAR2's initial code, whose zero asks for the SAR2's initialization.
+/// Whether the SAR2 has its initial code.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Sar2InitialCode {
+    /// Its high field reads zero, which asks for [`sar2_initialization`].
+    Unset,
+    Set,
+}
+
+/// The SAR2's initial code, by its high field.
 ///
 /// # Errors
 ///
@@ -223,8 +276,12 @@ pub(crate) fn read_sar2_initial_code<K: SettleCounter + WaitTally + ?Sized>(
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
     site: WaitSite,
-) -> Result<u8, PhyFault> {
-    read_field(counter, registers, SAR2_INITIAL_CODE, record, site)
+) -> Result<Sar2InitialCode, PhyFault> {
+    let code = read_field(counter, registers, SAR2_INITIAL_CODE, record, site)?;
+    Ok(match code {
+        0 => Sar2InitialCode::Unset,
+        _ => Sar2InitialCode::Set,
+    })
 }
 
 /// Rev0 ROM `phy_adc_rate_set`, whole: the rate's analog field, then its
@@ -241,10 +298,14 @@ pub(crate) fn adc_rate<K: SettleCounter + WaitTally + ?Sized>(
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<(), PhyFault> {
-    i2c_configuration(
+    let code = match rate {
+        PhyAdcRate::Low => AdcRateConfiguration::Low,
+        PhyAdcRate::High => AdcRateConfiguration::High,
+    };
+    write_field(
         counter,
         registers,
-        PhyI2cConfigurationOperation::ConfigureAdcRate(rate),
+        ADC_RATE.place(code.code()),
         record,
         site,
     )?;
@@ -256,7 +317,7 @@ pub(crate) fn adc_rate<K: SettleCounter + WaitTally + ?Sized>(
 ///
 /// # Errors
 ///
-/// [`PhyFault`], as [`i2c_configuration`].
+/// [`PhyFault`], as [`bias_registers`].
 pub(crate) fn filter_dcap<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
@@ -264,20 +325,17 @@ pub(crate) fn filter_dcap<K: SettleCounter + WaitTally + ?Sized>(
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<(), PhyFault> {
-    i2c_configuration(
-        counter,
-        registers,
-        PhyI2cConfigurationOperation::FilterDcap(parameters.pac_inputs()),
-        record,
-        site,
-    )
+    let filters = settings::FILTERS
+        .into_iter()
+        .map(|setting| setting.held(parameters));
+    write_settings(counter, registers, filters, record, site)
 }
 
 /// `phy_i2c_init1`, whole: its twenty-six byte writes.
 ///
 /// # Errors
 ///
-/// [`PhyFault`], as [`i2c_configuration`].
+/// [`PhyFault`], as [`bias_registers`].
 pub(crate) fn i2c_init1<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
@@ -285,15 +343,10 @@ pub(crate) fn i2c_init1<K: SettleCounter + WaitTally + ?Sized>(
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<(), PhyFault> {
-    i2c_configuration(
-        counter,
-        registers,
-        PhyI2cConfigurationOperation::InitializationStageOne(
-            parameters.pac_initialization_stage_one_inputs(),
-        ),
-        record,
-        site,
-    )
+    let stage = settings::STAGE_ONE
+        .into_iter()
+        .map(|setting| setting.held(parameters));
+    write_settings(counter, registers, stage, record, site)
 }
 
 /// The RC calibration's writes before its delay, in the vendor's order:
