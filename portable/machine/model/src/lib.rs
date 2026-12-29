@@ -6,7 +6,8 @@
 //! and places register blocks over it through
 //! `portable/machine/mmio`'s hooked placement (`Block::hooked`), whose type
 //! names the instance. The journal has one memory an instance, made as the
-//! first block stands over it, every word its fill ([`JournalLog::fill`]). So
+//! first block stands over it: every word begins from the chip's facts, at zero
+//! where there are none, or at the fill that the test says ([`JournalLog::fill`]). So
 //! several blocks or parts of one instance stand over one memory, as they
 //! stand over the device's words, and none stands over another's. Code that is
 //! executed and reaches the blocks by address finds only the memories that are
@@ -26,6 +27,14 @@
 //!   copy of its words.
 //! - What an earlier stage left in a block a test says before its run
 //!   ([`JournalLog::lend`]): no entry, and no model is told of a write.
+//! - A chip's models give what its facts say of each word ([`Answers::facts`],
+//!   [`WordFacts`]). A memory then begins at the reset, no write reaches a bit
+//!   that only the hardware writes, and what starts something reads zero. A bit
+//!   of the hardware's whose value the facts do not give is unknown until the
+//!   block's model says it ([`BlockWords::put`]), and a read of its word fails
+//!   the test. A model has the value from a `SOURCE:`, or asks its test for it.
+//! - A fill that a test says is every bit of every word, whatever the facts say:
+//!   for a test that holds an operation against memories of zeroes and of ones.
 //!
 //! - A fence the code asks of one of its blocks (`Block::order`) is an entry
 //!   among the accesses it orders ([`Entry::Fence`]), so that two runs of which

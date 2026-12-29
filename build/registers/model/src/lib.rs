@@ -41,7 +41,7 @@ mod descriptions;
 mod register_evidence;
 #[cfg(any(test, feature = "test-support"))]
 pub mod synthetic;
-mod words;
+pub mod words;
 
 pub use descriptions::descriptions;
 pub use register_evidence::{RegisterEvidenceCatalog, RegisterEvidenceRange, RegisterEvidenceSet};
@@ -149,12 +149,6 @@ impl Chip {
         chip_render::render(&self.model, &self.policy(fs)?).map_err(ChipError::Render)
     }
 
-    /// What the facts say of each word of each block, as the tests' journal takes it
-    /// (`oer_portable_machine_model::BlockFacts`): `BLOCKS`.
-    pub fn words(&self) -> String {
-        words::render(&self.model)
-    }
-
     /// The ownership policy `policy.toml` over the root, in `fs`.
     pub fn policy(
         &self,
@@ -190,7 +184,7 @@ pub fn render_into(
     Ok(chip.inputs)
 }
 
-/// The recipe of the tests' models of `chip`: what its facts say of each word ([`Chip::words`]), written to
+/// The recipe of the tests' models of `chip`: what its facts say of each word ([`words::render`]), written to
 /// `out/words.rs`; the files and directories it comes from, for the recipe to track.
 ///
 /// # Errors
@@ -203,7 +197,8 @@ pub fn render_words_into(
 ) -> std::result::Result<Vec<PathBuf>, ChipError> {
     let chip = Chip::load(&oer_os_files::Host, root, chip)?;
     let path = out.join("words.rs");
-    std::fs::write(&path, chip.words()).map_err(|source| ChipError::Write { path, source })?;
+    std::fs::write(&path, words::render(&chip.model))
+        .map_err(|source| ChipError::Write { path, source })?;
     Ok(chip.inputs)
 }
 

@@ -25,30 +25,10 @@ const DIO: SetUp = SetUp {
 };
 
 /// The words the controller's reset gives.
-///
-/// SOURCE(esp32s31): HW_S31_FLASH_RESET_WORDS_20261221: `CTRL` 0x802c200c,
-/// `USER` 0, `USER1` 0x5c000047, `USER2` 0x70000000, `RD_STATUS` 0, `CLOCK`
-/// 0x00030103, `CTRL2`'s chip-select times 1 and 1 beside the fields the
-/// loader's 0x2c00 holds; and HW_S31_FLASH_RECORD_WORDS_20261221 (the same
-/// board and reset): `CACHE_FCTRL` 0xc0000000, `MMU_POWER_CTRL` 0x13200000,
-/// `TIMING_CALI`'s clock on alone.
 fn reset() -> Vec<u32> {
-    let mut words = memory();
-    words[spi_mem_ctrl::OFFSET / 4] = 0x802c_200c;
-    words[spi_mem_user1::OFFSET / 4] = 0x5c00_0047;
-    words[spi_mem_user2::OFFSET / 4] = 0x7000_0000;
-    words[spi_mem_clock::OFFSET / 4] = 0x0003_0103;
-    words[spi_mem_ctrl2::OFFSET / 4] = 0x2c00;
-    words[spi_mem_cache_fctrl::OFFSET / 4] = 0xc000_0000;
-    words[spi_mem_mmu_power_ctrl::OFFSET / 4] = 0x1320_0000;
-    words[spi_mem_timing_cali::OFFSET / 4] = 1;
-    Spi0Flash::host(&mut words)
-        .expect("host memory holds it")
-        .modify_spi_mem_ctrl2(|w| {
-            w.set_spi_mem_cs_setup_time(U32::constant::<1>())
-                .set_spi_mem_cs_hold_time(U32::constant::<1>());
-        });
-    words
+    oer_soc_espressif_esp32s31_testing_models::facts::at_reset(
+        oer_soc_espressif_esp32s31_testing_models::regions::spi0::REGION,
+    )
 }
 
 fn compare(words: &mut [u32], set_up: &SetUp) -> Words {

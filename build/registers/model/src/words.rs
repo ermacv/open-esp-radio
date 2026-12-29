@@ -81,32 +81,26 @@ impl Word {
 
 /// The table of `model`'s blocks: one `BlockFacts` an MMIO instance, by its base, its words by their
 /// offset.
-pub(crate) fn render(model: &ChipModel) -> String {
-    let mut blocks: BTreeMap<u64, (&str, BTreeMap<u64, Word>)> = model
-        .instances()
-        .iter()
-        .map(|instance| (instance.base, (instance.name.as_str(), BTreeMap::new())))
-        .collect();
-    let bases: BTreeMap<String, u64> = blocks
-        .iter()
-        .map(|(base, (name, _))| ((*name).to_owned(), *base))
-        .collect();
-    for register in model.registers() {
-        let Location::Mmio { address } = register.location else {
-            continue;
-        };
-        let Some(base) = bases.get(&register.instance) else {
-            continue;
-        };
-        let Some((offset, (_, words))) = address.checked_sub(*base).zip(blocks.get_mut(base))
-        else {
-            continue;
-        };
-        let shift = u32::try_from(offset % 4).unwrap_or(0).saturating_mul(8);
-        words
-            .entry(offset - offset % 4)
-            .or_default()
-            .take(register, shift);
+pub fn render(model: &ChipModel) -> String {
+    let mut blocks = BTreeMap::new();
+    for instance in model.instances() {
+        let mut words: BTreeMap<u64, Word> = BTreeMap::new();
+        for register in model.registers() {
+            let Location::Mmio { address } = register.location else {
+                continue;
+            };
+            if register.instance != instance.name {
+                continue;
+            }
+            // The expansion places a register from its instance's base on.
+            let offset = address.saturating_sub(instance.base);
+            let shift = u32::try_from(offset % 4).unwrap_or(0).saturating_mul(8);
+            words
+                .entry(offset - offset % 4)
+                .or_default()
+                .take(register, shift);
+        }
+        blocks.insert(instance.base, (instance.name.as_str(), words));
     }
     let mut out = String::from(
         "/// What the chip's facts say of each block, by its base.\n\

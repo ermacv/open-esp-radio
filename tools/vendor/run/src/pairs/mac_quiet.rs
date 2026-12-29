@@ -80,7 +80,7 @@ pub const PAIR: Pair<Quiet> = Pair {
 /// The models: the MAC busy as `case` says, every other word as written.
 fn models(case: Quiet) -> Devices {
     let activity = match case {
-        Quiet::AtOnce => Activity::FromFacts,
+        Quiet::AtOnce => Activity::AsWritten,
         Quiet::BusyBy(bit) => Activity::Busy(MacActivityModel::busy_by(
             regions::wifi_mac::REGION,
             BusyFor::Time(BUSY),

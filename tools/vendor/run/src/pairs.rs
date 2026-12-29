@@ -95,7 +95,7 @@ pub type Devices = PhyDevices<MacInterruptBank<Activity>>;
 /// How the MAC's activity answers a pair.
 pub enum Activity {
     /// No device: the word reads as written.
-    FromFacts,
+    AsWritten,
     /// Busy for a time after each request to stop.
     Busy(MacActivityModel<FromFacts>),
 }
@@ -103,14 +103,14 @@ pub enum Activity {
 impl DeviceAnswers for Activity {
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         match self {
-            Self::FromFacts => {}
+            Self::AsWritten => {}
             Self::Busy(mac) => mac.read(block, read),
         }
     }
 
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         match self {
-            Self::FromFacts => {}
+            Self::AsWritten => {}
             Self::Busy(mac) => mac.written(block, write),
         }
     }
@@ -119,7 +119,7 @@ impl DeviceAnswers for Activity {
 /// The words of a pair's models that no device of theirs owns, the MAC's interrupt bank among them: as
 /// they were written.
 pub const fn written() -> MacInterruptBank<Activity> {
-    MacInterruptBank::as_written(regions::wifi_mac::REGION, Activity::FromFacts)
+    MacInterruptBank::as_written(regions::wifi_mac::REGION, Activity::AsWritten)
 }
 
 /// The models of a pair that asks nothing of a device: PBUS idle, every word as written.

@@ -1,7 +1,10 @@
 //! What the chip's facts say of each word: where a block's memory begins in a test, and what a write
 //! of it leaves.
 
+use alloc::vec::Vec;
+
 use oer_portable_machine_model::{Answers, BlockFacts, BlockWords, Read, Region, Write};
+use oer_portable_values_address_space::Offset;
 
 include!(concat!(env!("OUT_DIR"), "/words.rs"));
 
@@ -24,4 +27,17 @@ impl Answers for FromFacts {
     fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
         of(region)
     }
+}
+
+/// The words of the block at `region` as its reset leaves them, by the facts: zero in the bits whose value
+/// they do not give.
+pub fn at_reset(region: Region) -> Vec<u32> {
+    (0..region.bytes().div_ceil(4))
+        .map(|index| {
+            let offset = Offset::of_usize(index.saturating_mul(4));
+            of(region)
+                .zip(offset)
+                .map_or(0, |(facts, offset)| facts.at_reset(offset))
+        })
+        .collect()
 }

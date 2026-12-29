@@ -166,14 +166,19 @@ fn a_reset_ends_the_transaction_and_gives_each_word_its_reset_value_until_it_is_
     });
     assert!(words.start_cmd_usr().is_ok());
     assert!(words.read_cmd().usr(), "it runs");
-    log.lend(instances::Spi1, |block| log.answers().port.reset(block));
+    log.answers().port.reset();
+    log.lend(instances::Spi1, |block| {
+        block.replace(&oer_soc_espressif_esp32s31_testing_models::facts::at_reset(
+            REGION,
+        ));
+    });
     assert!(!words.read_cmd().usr(), "the reset ended it");
     assert_eq!(
         words.read_w(Index::constant::<15>()).buf(),
         0,
         "the device's answer is gone"
     );
-    // The reset run's words.
+    // SOURCE: HW_S31_FLASH_RESET_WORDS_20261221: the facts give what the board's reset left.
     assert_eq!(words.read_ctrl().record_word(), 0x002c_a00c);
     assert_eq!(words.read_clock().record_word(), 0x0003_0103);
     assert_eq!(words.read_user().record_word(), 0x8000_0000);

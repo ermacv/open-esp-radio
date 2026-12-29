@@ -4676,6 +4676,7 @@ dependencies = [
  "oer-portable-machine-mmio",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
 ]
 
 [[package]]

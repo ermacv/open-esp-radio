@@ -2335,3 +2335,109 @@ fn a_dictionary_without_a_description_is_refused() -> TestResult {
     assert!(error.entity.ends_with("GATE"), "{error}");
     Ok(())
 }
+
+/// A word of the tests' journal, of a fixture whose edits its cases say.
+fn word_of(fixture: &Fixture, name: &str) -> TestResult<String> {
+    let table = oer_build_registers_model::words::render(&fixture.load()?);
+    let named = format!("name: {name:?}");
+    let mut found = table.lines().filter(|line| line.contains(&named));
+    let line = found
+        .next()
+        .ok_or_else(|| format!("no {name} in {table}"))?;
+    let (_, bits) = line.split_once(&named).ok_or("the name is there")?;
+    Ok(bits.trim_matches([',', ' ', '}']).to_owned())
+}
+
+/// The bits by their class, the reset by its mask, and what `reads` gives, over the reset; two registers of
+/// one word are one row, each at its own bits.
+#[test]
+fn a_word_of_the_journal_says_who_writes_it_and_where_it_begins() -> TestResult {
+    let fixture = Fixture::new()?;
+    // Read-only, with no reset.
+    assert_eq!(
+        word_of(&fixture, "CMD")?,
+        "hardware: 0xf0, triggers: 0x0, reset: 0x0, known: 0x0"
+    );
+    let command = "name = \"CMD\"\noffset = 0xa0\n";
+    fixture.edit(
+        "types/timg.toml",
+        command,
+        &format!("{command}reset = {{ value = 0x31, mask = 0x3f }}\n"),
+    )?;
+    assert_eq!(
+        word_of(&fixture, "CMD")?,
+        "hardware: 0xf0, triggers: 0x0, reset: 0x31, known: 0x3f"
+    );
+    let state = "name = \"STATE\"\nbits = \"7:4\"\nclass = \"read-only\"\n";
+    fixture.edit(
+        "types/timg.toml",
+        state,
+        &format!("{state}reads = {{ value = 0xa, sources = [\"SRC_USE\"] }}\n"),
+    )?;
+    assert_eq!(
+        word_of(&fixture, "CMD")?,
+        "hardware: 0xf0, triggers: 0x0, reset: 0xa1, known: 0xff"
+    );
+    let ports = "name = \"FIFO\"\noffset = 0xb0\n";
+    fixture.edit(
+        "types/timg.toml",
+        ports,
+        "name = \"FIFO\"\noffset = 0xb0\nwidth = 8\n",
+    )?;
+    fixture.edit(
+        "types/timg.toml",
+        "[[commands]]",
+        "[[registers]]\nname = \"BESIDE\"\noffset = 0xb2\nwidth = 16\n\n[[registers.fields]]\n\
+         name = \"GO\"\nbits = \"3\"\nclass = \"write-trigger\"\n\n[[commands]]",
+    )?;
+    assert_eq!(
+        word_of(&fixture, "FIFO/BESIDE")?,
+        "hardware: 0x0, triggers: 0x80000, reset: 0x0, known: 0x0"
+    );
+    Ok(())
+}
+
+/// Each instance of a type has its own row of blocks, by its base.
+#[test]
+fn every_instance_is_a_block_of_the_journal() -> TestResult {
+    let table = oer_build_registers_model::words::render(&Fixture::new()?.load()?);
+    for (base, name) in [(TIMG0_BASE, "TIMG0"), (TIMG1_BASE, "TIMG1")] {
+        let row =
+            format!("({base:#010x}, ::oer_portable_machine_model::BlockFacts {{ name: {name:?}");
+        assert!(table.contains(&row), "{row}");
+    }
+    assert_eq!(table.matches("name: \"CMD\"").count(), 2);
+    Ok(())
+}
+
+/// What a field reads fits it, is of a field that is read, and is cited.
+#[test]
+fn what_a_field_reads_is_refused_where_it_is_no_read_of_it() -> TestResult {
+    for (class, reads, wanted) in [
+        (
+            "plain",
+            "{ value = 0x100, sources = [\"SRC_USE\"] }",
+            "wider",
+        ),
+        (
+            "write-only",
+            "{ value = 0, sources = [\"SRC_USE\"] }",
+            "no read",
+        ),
+        (
+            "plain",
+            "{ value = 0, sources = [\"SRC_NOBODY\"] }",
+            "SRC_NOBODY",
+        ),
+    ] {
+        let error = rejected(
+            "types/timg.toml",
+            "name = \"BITS_0_7_OPAQUE\"\nbits = \"7:0\"\nclass = \"plain\"\n",
+            &format!(
+                "name = \"BITS_0_7_OPAQUE\"\nbits = \"7:0\"\nclass = {class:?}\nreads = {reads}\n"
+            ),
+        )?;
+        assert!(error.to_string().contains(wanted), "{error}");
+    }
+    Ok(())
+}
