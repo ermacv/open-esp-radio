@@ -6,7 +6,12 @@
 //! whole modem and its source clock. The chip's reset gives them, on, released and on (`0x25` with
 //! the crystal's gate), and the word has this one owner, whose operations change the source's three
 //! bits and keep the rest as read. So no code of ours has to set them, and none can find them
-//! otherwise. What the reset clears no run has shown.
+//! otherwise.
+//!
+//! The reset of the whole modem has no operation, for it stops nothing that needs a stop: it clears
+//! none of the words read of the modem's blocks, the PHY's among them, and a MAC that runs under it
+//! ceases to receive in about half of the pulses, until its next start. The console lives through it.
+//! SOURCE: HW_S31_MODEM_RST_EN_20261229.
 
 use oer_portable_machine_mmio::{At, Placement};
 use oer_soc_espressif_esp32s31_pac::{
