@@ -429,6 +429,7 @@ fn run_cases(
         }
         let mut verdict = {
             for (dut, boot) in duts.iter_mut().zip(&boots) {
+                dut.ask_clock(boot, &*clock);
                 dut.begin_profile(boot);
             }
             // A profile is of the boot its case began on.
@@ -504,7 +505,7 @@ fn run_cases(
         for (index, (dut, role)) in duts.iter_mut().zip(roles).enumerate() {
             // A request without an answer leaves the case without a pass already.
             if let (Some(None), Some(boot)) = (unconfirmed.get(index), boots.get(index)) {
-                crate::dut::Device::ask_stacks(dut, boot);
+                crate::dut::Device::ask_at_the_end(dut, boot, &*clock);
             }
             let Some(judged) = dut.take_judged() else {
                 continue;
@@ -517,6 +518,13 @@ fn run_cases(
                 name: format!("{}/stacks", role.name),
                 value: judged.told.into(),
             });
+            if !judged.clock.is_empty() {
+                measurements.push(Measurement {
+                    case: case.name,
+                    name: format!("{}/clock", role.name),
+                    value: judged.clock.into(),
+                });
+            }
         }
         for (dut, role) in duts.iter_mut().zip(roles) {
             // What a device was found in after a boot that said no Hello:

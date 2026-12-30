@@ -1865,6 +1865,7 @@ version = "0.1.0"
 dependencies = [
  "oer-hil-services-profile",
  "oer-portable-machine-riscv",
+ "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-protocols-hil-agent",
  "oer-protocols-hil-protocol",

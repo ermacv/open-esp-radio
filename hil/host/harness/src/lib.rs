@@ -37,6 +37,7 @@ use oer_protocols_host_link_wire::{Endpoint, Key, Opens, Whole};
 use serde::Deserialize;
 
 mod build;
+mod clocks;
 mod dut;
 mod examine;
 #[cfg(test)]
@@ -724,10 +725,10 @@ impl<'a> DeviceCx<'a> {
         result.map_err(failure)
     }
 
-    /// Ask the boot that is left how deep its stacks went, unless a request of it is unanswered.
-    fn ask_stacks(&mut self) {
+    /// Ask the boot that is left for its time and how deep its stacks went, unless a request of it is unanswered.
+    fn ask_at_the_end(&mut self) {
         if self.unconfirmed.is_none() {
-            self.dut.ask_stacks(&self.boot);
+            self.dut.ask_at_the_end(&self.boot, &*self.time.clock);
         }
     }
 
@@ -742,7 +743,7 @@ impl<'a> DeviceCx<'a> {
     /// Reset the device through its board and continue on the new boot of
     /// the same image; its earlier boot's requests end.
     pub fn reset(&mut self) -> Result<&Boot, Failure> {
-        self.ask_stacks();
+        self.ask_at_the_end();
         let boot = self
             .dut
             .reset()
@@ -754,7 +755,7 @@ impl<'a> DeviceCx<'a> {
 
     /// The scenario's guest on this device's board: its console.
     fn guest(&mut self) -> Result<Box<dyn guest::Wire>, Failure> {
-        self.ask_stacks();
+        self.ask_at_the_end();
         match self.dut.guest() {
             Ok(wire) => Ok(wire),
             Err(why) => {
@@ -777,7 +778,7 @@ impl<'a> DeviceCx<'a> {
     /// Cycle the power of the board's hub port and continue on the new boot of the
     /// built image: a power-on start. The earlier boot's requests end.
     pub fn power_cycle(&mut self) -> Result<&Boot, Failure> {
-        self.ask_stacks();
+        self.ask_at_the_end();
         let boot = self
             .dut
             .power_cycle()

@@ -3,8 +3,8 @@ use std::vec::Vec;
 use embassy_futures::block_on;
 use embassy_futures::select::select;
 use oer_protocols_hil_protocol::{
-    BootEvidence, CrashStack, End, GetCrashStack, GetUnservedLines, HartStacks, ResetReason,
-    StackDepths, Stood, UnservedLines,
+    BootEvidence, CrashStack, DeviceTime, End, GetCrashStack, GetTime, GetUnservedLines,
+    HartStacks, ResetReason, StackDepths, Stood, UnservedLines,
 };
 use oer_protocols_host_link_device::lanes::Lanes;
 use oer_protocols_host_link_device::link::{Identity, Program, Transport, Writer, run};
@@ -41,6 +41,10 @@ impl Boot for ThisBoot {
 
     fn unserved_lines(&mut self, GetUnservedLines: GetUnservedLines) -> UnservedLines {
         UnservedLines { harts: [0; 2] }
+    }
+
+    fn time(&mut self, GetTime: GetTime) -> DeviceTime {
+        DeviceTime { micros: 0 }
     }
 
     fn crash_stack(&mut self, GetCrashStack: GetCrashStack) -> CrashStack {
@@ -84,6 +88,7 @@ fn an_image_serves_the_evidence_beside_its_services() {
     assert!(KEYS.contains(GetBootStatus::KEY) && KEYS.contains(BootEvidence::KEY));
     assert!(KEYS.contains(GetStackDepths::KEY) && KEYS.contains(StackDepths::KEY));
     assert!(KEYS.contains(GetUnservedLines::KEY) && KEYS.contains(UnservedLines::KEY));
+    assert!(KEYS.contains(GetTime::KEY) && KEYS.contains(DeviceTime::KEY));
     assert!(KEYS.contains(GetCrashStack::KEY) && KEYS.contains(CrashStack::KEY));
     let mut place = [0; PLACE];
     let head = Head {

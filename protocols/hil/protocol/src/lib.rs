@@ -24,6 +24,8 @@ oer_protocols_host_link_wire::messages! {
     topic StackDepths = "base/stacks";
     endpoint GetUnservedLines = "base/unserved/get" => UnservedLines;
     topic UnservedLines = "base/unserved";
+    endpoint GetTime = "base/time/get" => DeviceTime;
+    topic DeviceTime = "base/time";
     endpoint GetCrashStack = "base/crash-stack/get" => CrashStack;
     topic CrashStack = "base/crash-stack";
 }
@@ -60,6 +62,16 @@ pub struct GetUnservedLines;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct UnservedLines {
     pub harts: [u64; 2],
+}
+
+/// Ask for the device's time.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct GetTime;
+
+/// What the device's clock has counted since its zero, whole.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct DeviceTime {
+    pub micros: u64,
 }
 
 /// Ask which addresses of code lay on the stack of the exception that ended the last start.

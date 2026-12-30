@@ -406,7 +406,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             oer_hil_agent::serve::<Request, _, _>(
                 console.stream(),
                 boot,
-                &last,
+                (&last, &console_timer),
                 IMAGE,
                 Mount {
                     writer: WRITER.take(writer),
