@@ -336,7 +336,76 @@ fn by_form(cache: &mut L1Cache) -> [u32; 16] {
     out
 }
 
-/// `asked`: 0 to 2 what is shown; 10, 11, 12 many, with hart 1 at rest, loading, storing; 20 to 22 by the length; 30 to 32
+/// The whole lines of a text of `length` octets at `address`, by their first address and their number: none under four.
+fn whole_lines(address: usize, length: usize) -> Option<(usize, usize)> {
+    let first = address.next_multiple_of(64);
+    let end = (address + length) / 64 * 64;
+    let lines = end.saturating_sub(first) / 64;
+    (lines >= 4).then_some((first, lines))
+}
+
+/// Texts that begin at each octet of a line, of several lengths, copied by octets into cold places: the texts tried, those
+/// whose lines were claimed, the lines claimed, the octets of a text that came wrong, and those beside it that changed.
+fn edges(cache: &mut L1Cache) -> [u32; 16] {
+    let mut out = [0_u32; 16];
+    let octet = |place: usize, at: usize| {
+        let word = &WALKED[place * PLACE + at / 64].0[at % 64 / 4];
+        (word, (at % 4) * 8)
+    };
+    for length in [1472_usize, 1460, 1400, 512, 300, 256, 200, 64] {
+        for offset in 0..64_usize {
+            let place = offset;
+            for line in &WALKED[place * PLACE..(place + 1) * PLACE] {
+                for word in &line.0 {
+                    word.store(0x5a5a_5a5a, Relaxed);
+                }
+            }
+        }
+        evict();
+        for offset in 0..64_usize {
+            let place = offset;
+            let address = WALKED[place * PLACE].0.as_ptr().addr() + offset;
+            interrupt_free(|| {
+                if let Some((first, lines)) = whole_lines(address, length) {
+                    if cache
+                        .claim_unread(first as u32, lines as u32 * 64)
+                        .0
+                        .is_none()
+                    {
+                        panic!("a claim did not end");
+                    }
+                    out[1] += 1;
+                    out[2] += lines as u32;
+                }
+                for at in 0..length {
+                    let (word, shift) = octet(place, offset + at);
+                    let value = (at as u32 * 7 + 1) & 0xff;
+                    word.store(
+                        word.load(Relaxed) & !(0xff << shift) | value << shift,
+                        Relaxed,
+                    );
+                }
+            });
+            out[0] += 1;
+        }
+        evict();
+        for offset in 0..64_usize {
+            for at in 0..PLACE * 64 {
+                let (word, shift) = octet(offset, at);
+                let is = word.load(Relaxed) >> shift & 0xff;
+                if (offset..offset + length).contains(&at) {
+                    out[3] += u32::from(is != ((at - offset) as u32 * 7 + 1) & 0xff);
+                } else {
+                    out[4] += u32::from(is != 0x5a);
+                    out[5] += 1;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `asked`: 50 to 52 the edges; 0 to 2 what is shown; 10, 11, 12 many, with hart 1 at rest, loading, storing; 20 to 22 by the length; 30 to 32
 /// by the form.
 pub(crate) fn window(cache: &mut L1Cache, asked: u8) -> Window {
     let hart_1 = match asked {
@@ -355,6 +424,7 @@ pub(crate) fn window(cache: &mut L1Cache, asked: u8) -> Window {
         3 => everywhere(cache),
         40..=42 => everywhere(cache),
         20..=22 => by_length(cache),
+        50..=52 => edges(cache),
         _ => by_form(cache),
     };
     HART_1.store(0, Relaxed);

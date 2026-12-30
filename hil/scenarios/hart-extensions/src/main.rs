@@ -117,9 +117,7 @@ fn unsound(hart: Which, registers: &[(&str, Register)]) -> Option<String> {
 
 /// Read every register once on `hart`.
 fn windows(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    for kind in [
-        0_u8, 1, 2, 40, 41, 42, 10, 13, 11, 14, 12, 15, 10, 13, 11, 14, 12, 15,
-    ] {
+    for kind in [50_u8, 51, 52, 50, 51, 52] {
         let window = cx.call(oer_hil_services_hart_extensions::AskWindow { kind }, ANSWER)?;
         cx.measure(format!("claim-{kind}"), serde_json::json!(window.numbers));
     }
