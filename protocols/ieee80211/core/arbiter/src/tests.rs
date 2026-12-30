@@ -116,6 +116,7 @@ const fn ms(millis: u32) -> Duration {
 const POLICY: ArbiterPolicy = ArbiterPolicy {
     absence: ms(20),
     quiet: ms(1),
+    retune: ms(2),
     lead: ms(1),
     ..ArbiterPolicy::DEFAULT
 };
@@ -1427,16 +1428,16 @@ fn an_absence_over_our_own_beacon_is_refused() {
         let beacons = BeaconInterval::new(TimeUnits::new(units)).unwrap();
         policy.beside::<Caps>(beacons).err()
     };
-    // 30 ms and twice 2 ms, in units of 1 024 us.
-    let needed = ms(34);
+    // 35 ms and twice 2 ms, in units of 1 024 us.
+    let needed = ms(39);
     let over = Some(ArbiterPolicyError::AbsenceOverBeacons { needed });
-    assert_eq!(beside(33, ArbiterPolicy::DEFAULT), over);
-    assert_eq!(beside(34, ArbiterPolicy::DEFAULT), None);
+    assert_eq!(beside(38, ArbiterPolicy::DEFAULT), over);
+    assert_eq!(beside(39, ArbiterPolicy::DEFAULT), None);
     let exact = ArbiterPolicy {
-        absence: Duration::from_micros(34 * 1_024 - 4_000),
+        absence: Duration::from_micros(39 * 1_024 - 4_000),
         ..ArbiterPolicy::DEFAULT
     };
-    assert_eq!(beside(34, exact), None);
+    assert_eq!(beside(39, exact), None);
 }
 
 #[test]

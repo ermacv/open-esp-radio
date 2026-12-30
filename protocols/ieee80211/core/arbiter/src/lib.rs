@@ -451,7 +451,7 @@ impl ArbiterPolicy {
     /// use oer_protocols_ieee80211_core_arbiter::{ArbiterPolicy, CheckedArbiterPolicy};
     /// use oer_protocols_ieee80211_testing_model::ModelCaps;
     /// use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
-    /// const BEACONS: BeaconInterval = BeaconInterval::new(TimeUnits::new(33)).unwrap();
+    /// const BEACONS: BeaconInterval = BeaconInterval::new(TimeUnits::new(38)).unwrap();
     /// const _: () = match ArbiterPolicy::DEFAULT.beside::<ModelCaps>(BEACONS) {
     ///     Ok(_) => {}
     ///     Err(_) => panic!("an absence would reach over a beacon"),
@@ -462,7 +462,7 @@ impl ArbiterPolicy {
     /// use oer_protocols_ieee80211_core_arbiter::{ArbiterPolicy, CheckedArbiterPolicy};
     /// use oer_protocols_ieee80211_testing_model::ModelCaps;
     /// use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
-    /// const BEACONS: BeaconInterval = BeaconInterval::new(TimeUnits::new(34)).unwrap();
+    /// const BEACONS: BeaconInterval = BeaconInterval::new(TimeUnits::new(39)).unwrap();
     /// const _: () = match ArbiterPolicy::DEFAULT.beside::<ModelCaps>(BEACONS) {
     ///     Ok(_) => {}
     ///     Err(_) => panic!("an absence would reach over a beacon"),
@@ -512,19 +512,26 @@ impl ArbiterPolicy {
         Ok(())
     }
 
-    /// A 10 ms preparation, absences 2 ms after the TBTT, at most 30 ms with their two ways of at most
-    /// 2 ms a retune, at least 5 ms of listening, a lead of 2 ms, and the coordinator's default
+    /// A 10 ms preparation, absences 2 ms after the TBTT, at most 35 ms with their two ways of at most
+    /// 5.5 ms a retune, at least 5 ms of listening, a lead of 5.5 ms, and the coordinator's default
     /// policies.
+    ///
+    /// They are for an application that keeps its level for 5 ms at a stretch and no longer: a retune, and
+    /// an order of one, wait for the stretch that runs. One that computes longer says so by a policy of its
+    /// own.
     pub const DEFAULT: Self = Self {
         preparation: Duration::from_millis(10),
         guard: Duration::from_millis(2),
-        absence: Duration::from_millis(30),
+        // Two ways, the shortest listening and the lead: 34.9 ms.
+        absence: Duration::from_millis(35),
         // The longest exchange of an HT or HE PPDU, each control frame at 1 Mb/s: an RTS and its CTS,
         // the PPDU of 5.484 ms (IEEE Std 802.11-2024, Table 27-61, aPPDUMaxTime) and its BlockAck, a
         // SIFS between each two. That is 352 + 304 + 5 484 + 448 + 30 us.
         quiet: Duration::from_micros(6_700),
-        retune: Duration::from_millis(2),
-        lead: Duration::from_millis(2),
+        // Seen on boards at the most: 0.45 ms beside nothing, 5.45 beside stretches of 5 ms.
+        retune: Duration::from_micros(5_500),
+        // It waits for the same stretch. Not measured apart.
+        lead: Duration::from_micros(5_500),
         min_listen: Duration::from_millis(5),
         follow: ApFollowPolicy::DEFAULT,
         search: ApSearchPolicy::DEFAULT,

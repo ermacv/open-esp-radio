@@ -379,6 +379,7 @@ fn protected_received(mut frame: Vec<u8>, pn: u64) -> Vec<u8> {
 const POLICY: ArbiterPolicy = ArbiterPolicy {
     absence: Duration::from_millis(20),
     quiet: Duration::ZERO,
+    retune: Duration::from_millis(2),
     lead: Duration::ZERO,
     ..ArbiterPolicy::DEFAULT
 };
