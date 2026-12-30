@@ -34,7 +34,6 @@ oer-ip-ap-memory-octal-psram-block = { path = "../../../../../ip/ap-memory/octal
 [dev-dependencies]
 oer-ip-ap-memory-octal-psram-block = { path = "../../../../../ip/ap-memory/octal-psram/block" }
 oer-soc-espressif-esp32s31-ip-cache-model = { path = "../../ip/cache/model" }
-oer-soc-espressif-esp32s31-ip-memspi3-model = { path = "../../ip/memspi3/model" }
 oer-ip-ap-memory-octal-psram-model = { path = "../../../../../ip/ap-memory/octal-psram/model" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }

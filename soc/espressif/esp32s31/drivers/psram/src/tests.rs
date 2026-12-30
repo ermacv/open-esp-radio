@@ -35,7 +35,6 @@ use oer_soc_espressif_esp32s31_ip_memspi2_block::{
     ENTRIES, Entry as MmuEntry, EntryIndex, PAGE_BITS, PsramController, PsramMmu,
 };
 use oer_soc_espressif_esp32s31_ip_memspi3_block::PsramCommandPort;
-use oer_soc_espressif_esp32s31_ip_memspi3_model::Completion;
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, PsramSupplyLevel};
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::Address,
@@ -51,6 +50,7 @@ use oer_soc_espressif_esp32s31_pac::{
     spi_mem_s::{Memspi2Psram, Memspi2PsramMmu},
     spi1_mem_s::Memspi3Psram,
 };
+use oer_soc_espressif_esp32s31_testing_models::command_port::{Begins, Foreign};
 use oer_soc_espressif_esp32s31_testing_models::{
     psram::Psram as Model, psram::Transaction, regions,
 };
@@ -295,24 +295,19 @@ impl Answers for Timed {
 
 type Log = JournalLog<Timed>;
 
-fn journal(registers: [u8; 10], completion: Completion) -> Log {
-    journal_with(registers, completion, Stuck::Nothing)
+fn journal(registers: [u8; 10], ends: HostIdle) -> Log {
+    journal_with(registers, ends, Stuck::Nothing)
 }
 
-fn journal_with(registers: [u8; 10], completion: Completion, stuck: Stuck) -> Log {
-    journal_heard(registers, completion, stuck, SEEN.collect())
+fn journal_with(registers: [u8; 10], ends: HostIdle, stuck: Stuck) -> Log {
+    journal_heard(registers, ends, stuck, SEEN.collect())
 }
 
 /// [`journal_with`] where the port hears the die at the points `heard` alone. The pads
 /// stand at another point before the start, as one before it may have left them.
-fn journal_heard(
-    registers: [u8; 10],
-    completion: Completion,
-    stuck: Stuck,
-    heard: Vec<u32>,
-) -> Log {
+fn journal_heard(registers: [u8; 10], ends: HostIdle, stuck: Stuck, heard: Vec<u32>) -> Log {
     let log = JournalLog::new(Timed {
-        model: Model::new(registers, completion),
+        model: Model::new(registers, ends),
         stuck,
         analog: AnalogMaster::new(
             HostScript::Idle(if stuck == Stuck::AnalogHosts {
@@ -325,9 +320,9 @@ fn journal_heard(
         caches: Caches::new(
             regions::cache::REGION,
             if stuck == Stuck::CacheSync {
-                cache::Completion::Never
+                HostIdle::NeverAfterCommand
             } else {
-                cache::Completion::AfterBusyReads(1)
+                HostIdle::AfterEachCommand(cache::ONE_LINE_WRITTEN_BACK)
             },
         ),
         synced: RefCell::new(Vec::new()),
@@ -507,7 +502,10 @@ fn read(address: u8) -> Transaction {
 
 #[test]
 fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
-    let log = journal(REGISTERS, Completion::AfterBusyReads(2));
+    let log = journal(
+        REGISTERS,
+        HostIdle::AfterEachCommand(Duration::from_micros(1)),
+    );
     let run = run(&log, profile(16 * MIB));
     assert_eq!(
         run.mapped,
@@ -654,7 +652,7 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
 
 #[test]
 fn the_controller_is_powered_clocked_and_configured_before_its_mode_registers() {
-    let log = journal(REGISTERS, Completion::AfterBusyReads(0));
+    let log = journal(REGISTERS, HostIdle::AtFirstRead);
     let run = run(&log, profile(16 * MIB));
     assert!(run.answered.is_ok());
     let clkrst = HpSysClkrstBootClock::new(Block::hooked_at(&log, instances::HpSysClkrst));
@@ -746,7 +744,7 @@ fn the_controller_is_powered_clocked_and_configured_before_its_mode_registers() 
 
 #[test]
 fn the_memory_pll_is_powered_after_the_supply_s_settle_and_calibrated_before_the_first_command() {
-    let log = journal(REGISTERS, Completion::AfterBusyReads(0));
+    let log = journal(REGISTERS, HostIdle::AtFirstRead);
     assert!(run(&log, profile(16 * MIB)).answered.is_ok());
     let supply = offset!(oer_soc_espressif_esp32s31_pac::pmu::ext_ldo_ctrl::OFFSET);
     // Each write by its time on the journal's one clock, and by its place in the journal.
@@ -926,7 +924,7 @@ fn the_memory_pll_is_powered_after_the_supply_s_settle_and_calibrated_before_the
 
 #[test]
 fn an_analog_write_that_does_not_end_gives_the_owner_back_before_any_command() {
-    let log = journal_with(REGISTERS, Completion::AfterBusyReads(0), Stuck::AnalogHosts);
+    let log = journal_with(REGISTERS, HostIdle::AtFirstRead, Stuck::AnalogHosts);
     let run = run(&log, profile(16 * MIB));
     assert_eq!(
         run.answered,
@@ -945,7 +943,7 @@ fn a_profile_s_supply_is_the_level_the_phy_gets() {
         dref: U32::constant::<7>(),
         mul: U32::constant::<4>(),
     };
-    let log = journal(REGISTERS, Completion::AfterBusyReads(0));
+    let log = journal(REGISTERS, HostIdle::AtFirstRead);
     let run = run(&log, profile(16 * MIB).with_supply(level));
     assert!(run.answered.is_ok());
     let pmu = PmuBootClock::new(Block::hooked_at(&log, instances::Pmu));
@@ -958,17 +956,13 @@ fn a_profile_s_supply_is_the_level_the_phy_gets() {
 
 #[test]
 fn a_memory_pll_that_calibrates_by_the_vendor_s_values_alone_comes_up() {
-    let log = journal_with(
-        REGISTERS,
-        Completion::AfterBusyReads(0),
-        Stuck::FirstCalibration,
-    );
+    let log = journal_with(REGISTERS, HostIdle::AtFirstRead, Stuck::FirstCalibration);
     assert!(run(&log, profile(16 * MIB)).answered.is_ok());
 }
 
 #[test]
 fn a_memory_pll_that_does_not_calibrate_stops_the_bring_up_before_any_command() {
-    let log = journal_with(REGISTERS, Completion::AfterBusyReads(0), Stuck::Calibration);
+    let log = journal_with(REGISTERS, HostIdle::AtFirstRead, Stuck::Calibration);
     let run = run(&log, profile(16 * MIB));
     assert_eq!(
         run.answered,
@@ -990,7 +984,7 @@ fn a_density_the_model_does_not_name_maps_nothing_and_keeps_the_owner() {
     for code in [0, 2, 4] {
         let mut registers = REGISTERS;
         registers[2] = mr2::DENSITY.insert_truncated(registers[2], code);
-        let log = journal(registers, Completion::AfterBusyReads(0));
+        let log = journal(registers, HostIdle::AtFirstRead);
         let run = run(&log, profile(16 * MIB));
         assert_eq!(
             run.answered,
@@ -1014,7 +1008,7 @@ fn a_density_other_than_the_profile_s_maps_nothing() {
     registers[2] = mr2::DENSITY
         .place(mr2::Density::Mib8.code())
         .apply(REGISTERS[2]);
-    let log = journal(registers, Completion::AfterBusyReads(0));
+    let log = journal(registers, HostIdle::AtFirstRead);
     let run = run(&log, profile(16 * MIB));
     assert_eq!(
         run.answered,
@@ -1037,7 +1031,7 @@ fn every_density_the_model_names_is_its_size() {
     ] {
         let mut registers = REGISTERS;
         registers[2] = mr2::DENSITY.place(density.code()).apply(REGISTERS[2]);
-        let log = journal(registers, Completion::AfterBusyReads(0));
+        let log = journal(registers, HostIdle::AtFirstRead);
         let run = run(&log, profile(mib * MIB));
         assert_eq!(
             run.answered.map(|(_, bytes)| bytes),
@@ -1048,7 +1042,7 @@ fn every_density_the_model_names_is_its_size() {
 
 #[test]
 fn a_mode_register_transaction_that_never_ends_stops_the_bring_up_unmapped() {
-    let log = journal(REGISTERS, Completion::Never);
+    let log = journal(REGISTERS, HostIdle::NeverAfterCommand);
     let run = run(&log, profile(16 * MIB));
     assert_eq!(
         run.answered,
@@ -1065,7 +1059,7 @@ fn a_mode_register_transaction_that_never_ends_stops_the_bring_up_unmapped() {
 
 #[test]
 fn a_mapping_whose_lines_are_not_dropped_keeps_the_owner_and_lends_nothing() {
-    let log = journal_with(REGISTERS, Completion::AfterBusyReads(0), Stuck::CacheSync);
+    let log = journal_with(REGISTERS, HostIdle::AtFirstRead, Stuck::CacheSync);
     let run = run(&log, profile(16 * MIB));
     assert_eq!(
         run.answered,
@@ -1077,7 +1071,7 @@ fn a_mapping_whose_lines_are_not_dropped_keeps_the_owner_and_lends_nothing() {
 
 #[test]
 fn a_page_that_does_not_read_back_keeps_the_owner_and_drops_no_line() {
-    let log = journal(REGISTERS, Completion::AfterBusyReads(0));
+    let log = journal(REGISTERS, HostIdle::AtFirstRead);
     log.answers().forgets_pages.set(true);
     let run = run(&log, profile(16 * MIB));
     assert_eq!(
@@ -1092,7 +1086,7 @@ fn a_page_that_does_not_read_back_keeps_the_owner_and_drops_no_line() {
 
 #[test]
 fn a_valid_entry_without_the_psram_s_flag_stops_the_mapping_unwritten() {
-    let log = journal(REGISTERS, Completion::AfterBusyReads(0));
+    let log = journal(REGISTERS, HostIdle::AtFirstRead);
     // Valid, naming page 0, which the mapping's first entry is to name.
     Memspi2PsramMmu::new(Block::hooked_at(&log, instances::Memspi2)).modify_mmu_item_content(|w| {
         w.set_valid();
@@ -1118,7 +1112,7 @@ fn a_valid_entry_without_the_psram_s_flag_stops_the_mapping_unwritten() {
 fn the_last_entry_maps_its_page_and_nothing_past_the_table_or_the_page_field_does() {
     let base = WINDOW.virtual_base();
     let page = WINDOW.page_bytes();
-    let log = journal(REGISTERS, Completion::Never);
+    let log = journal(REGISTERS, HostIdle::NeverAfterCommand);
     let mut owner = mmu(&log);
     let before = log.accesses().len();
     let entries = u32::try_from(ENTRIES).unwrap();
@@ -1171,7 +1165,7 @@ fn the_psram_s_clock_is_the_500_mhz_memory_pll_halved() {
 
 #[test]
 fn the_controller_s_two_resets_are_asserted_together_then_released_together() {
-    let log = journal(REGISTERS, Completion::AfterBusyReads(0));
+    let log = journal(REGISTERS, HostIdle::AtFirstRead);
     let run = run(&log, profile(16 * MIB));
     assert!(run.answered.is_ok());
     let resets = log.writes_of(|at| {
@@ -1194,7 +1188,7 @@ fn the_controller_s_two_resets_are_asserted_together_then_released_together() {
 
 #[test]
 fn only_the_memory_pll_s_active_state_power_changes() {
-    let log = journal(REGISTERS, Completion::AfterBusyReads(0));
+    let log = journal(REGISTERS, HostIdle::AtFirstRead);
     let run = run(&log, profile(16 * MIB));
     assert!(run.answered.is_ok());
     let active = |at: &Probe| {
@@ -1231,42 +1225,40 @@ fn a_transaction_s_wait_covers_the_longest_transaction_at_the_port_s_clock() {
     assert_eq!(crate::TRANSACTION_WAIT.name(), "psram-transaction");
 }
 
-/// The command word read busy, idle, idle with another command's bit,
-/// idle, running, then idle: in turn the port busy, a start not taken, a start,
-/// a transaction still running and its end.
-struct EveryStepRefusedOnce {
-    reads: core::cell::Cell<usize>,
+/// The bits of the port's command word that a command of ours sets, and one of another's.
+const OURS: u32 = oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::USR_MASK;
+const ANOTHER_S: u32 = oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::FLASH_PE_MASK;
+
+/// How often `log`'s run read the port's command word.
+fn looks_at_the_port(log: &JournalLog<Model>) -> usize {
+    let command = Place::at(
+        regions::memspi3::REGION,
+        offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET),
+    );
+    log.accesses()
+        .iter()
+        .filter(|access| access.direction == Direction::Read && access.place() == command)
+        .count()
 }
 
-impl Answers for EveryStepRefusedOnce {
-    fn facts(
-        &self,
-        region: oer_portable_machine_model::Region,
-    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
-        oer_soc_espressif_esp32s31_testing_models::facts::of(region)
-    }
-
-    fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
-
-    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
-        if read.offset != offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET) {
-            return;
-        }
-        let reads = self.reads.get();
-        self.reads.set(reads + 1);
-        const USR: u32 = oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::USR_MASK;
-        const FLASH_PE: u32 = oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::FLASH_PE_MASK;
-        // The other is another command's, which a start waits out.
-        let word = [USR, 0, FLASH_PE, 0, USR].get(reads).copied().unwrap_or(0);
-        block.set(read.offset, word);
-    }
-}
-
+/// The port busy with an earlier stage's transaction, then another's command as ours is about to
+/// start, then ours running for a microsecond: each step is refused once.
 #[test]
 fn a_transaction_s_polls_ask_each_refused_step_again_and_set_it_up_once() {
-    let log = JournalLog::new(EveryStepRefusedOnce {
-        reads: core::cell::Cell::new(0),
-    });
+    const BEFORE: &[Foreign] = &[
+        Foreign {
+            bits: OURS,
+            begins: Begins::At(Duration::ZERO),
+            lasts: Duration::from_micros(2),
+        },
+        Foreign {
+            bits: ANOTHER_S,
+            begins: Begins::WithTheSetUp,
+            lasts: Duration::from_micros(1),
+        },
+    ];
+    let ends = HostIdle::AfterEachCommand(Duration::from_micros(1));
+    let log = JournalLog::new(Model::beside(REGISTERS, ends, BEFORE));
     let mut port = PsramCommandPort::new(Memspi3Psram::new(Block::hooked_at(
         &log,
         instances::Memspi3,
@@ -1287,7 +1279,7 @@ fn a_transaction_s_polls_ask_each_refused_step_again_and_set_it_up_once() {
         WAITS.transaction,
     );
     assert_eq!(pair, Ok(()));
-    assert_eq!(log.answers().reads.get(), 6, "each step asked again once");
+    assert_eq!(looks_at_the_port(&log), 6, "each step asked again once");
     let user2_writes = log
         .accesses()
         .iter()
@@ -1303,45 +1295,19 @@ fn a_transaction_s_polls_ask_each_refused_step_again_and_set_it_up_once() {
     assert_eq!(user2_writes, 1, "the transaction is set up once");
 }
 
-/// The command word read busy three times before the port is idle, idle
-/// at the start, then busy three times before the end.
-struct BusyBeforeAndAfter {
-    reads: core::cell::Cell<usize>,
-}
-
-impl Answers for BusyBeforeAndAfter {
-    fn facts(
-        &self,
-        region: oer_portable_machine_model::Region,
-    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
-        oer_soc_espressif_esp32s31_testing_models::facts::of(region)
-    }
-
-    fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
-
-    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
-        if read.offset != offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET) {
-            return;
-        }
-        let reads = self.reads.get();
-        self.reads.set(reads + 1);
-        const USR: u32 = oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::USR_MASK;
-        let word = [USR, USR, USR, 0, 0, USR, USR, USR]
-            .get(reads)
-            .copied()
-            .unwrap_or(0);
-        block.set(read.offset, word);
-    }
-}
-
+/// The port busy for three looks before it is idle, and for three more before the end.
 #[test]
 fn the_idle_and_the_end_are_each_polled_from_their_own_start() {
     // Four attempts fit the bound on a clock that ticks once a read: the
     // idle's four and the end's four would not fit one wait.
     let wait = wait("psram-transaction", Duration::from_micros(4));
-    let log = JournalLog::new(BusyBeforeAndAfter {
-        reads: core::cell::Cell::new(0),
-    });
+    const BEFORE: &[Foreign] = &[Foreign {
+        bits: OURS,
+        begins: Begins::At(Duration::ZERO),
+        lasts: Duration::from_micros(4),
+    }];
+    let ends = HostIdle::AfterEachCommand(Duration::from_micros(3));
+    let log = JournalLog::new(Model::beside(REGISTERS, ends, BEFORE));
     let mut port = PsramCommandPort::new(Memspi3Psram::new(Block::hooked_at(
         &log,
         instances::Memspi3,
@@ -1358,7 +1324,7 @@ fn the_idle_and_the_end_are_each_polled_from_their_own_start() {
     let pair =
         oer_ip_ap_memory_octal_psram_block::write_pair(&mut port, mr2::ADDRESS, [1, 2], wait);
     assert_eq!(pair, Ok(()));
-    assert_eq!(log.answers().reads.get(), 9);
+    assert_eq!(looks_at_the_port(&log), 9);
 }
 
 /// The numbers of what a search took: the window's ends and the point.
@@ -1392,7 +1358,7 @@ fn a_start_reads_at_the_middle_of_the_window_it_found() {
     ] {
         let log = journal_heard(
             REGISTERS,
-            Completion::AfterBusyReads(0),
+            HostIdle::AtFirstRead,
             Stuck::Nothing,
             heard.collect(),
         );
@@ -1458,12 +1424,7 @@ fn a_window_under_the_least_width_refuses_the_start() {
         (std::vec![15], Some((15, 15))),
         ((11..=18).collect(), Some((11, 18))),
     ] {
-        let log = journal_heard(
-            REGISTERS,
-            Completion::AfterBusyReads(0),
-            Stuck::Nothing,
-            heard,
-        );
+        let log = journal_heard(REGISTERS, HostIdle::AtFirstRead, Stuck::Nothing, heard);
         let run = run(&log, profile(16 * MIB));
         let Err(PsramStartFailure::ReadWindow { found: told }) = run.answered else {
             panic!("the window is refused: {:?}", run.answered);
@@ -1483,7 +1444,7 @@ fn a_window_under_the_least_width_refuses_the_start() {
     for (least, starts) in [(9, true), (10, false)] {
         let log = journal_heard(
             REGISTERS,
-            Completion::AfterBusyReads(0),
+            HostIdle::AtFirstRead,
             Stuck::Nothing,
             (11..=19).collect(),
         );

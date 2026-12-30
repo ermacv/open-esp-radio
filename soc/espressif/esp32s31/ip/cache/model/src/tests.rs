@@ -2,7 +2,9 @@ use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{Answers, BlockWords, JournalLog, Read, Region, Write};
+use oer_portable_machine_model::{
+    Answers, BlockWords, JournalLog, Read, Region, RunDuration, Write, host_idle::HostIdle,
+};
 
 use super::*;
 
@@ -39,16 +41,16 @@ impl Answers for Alone {
     }
 }
 
-fn journal(completion: Completion) -> JournalLog<Alone> {
+fn journal(ends: HostIdle) -> JournalLog<Alone> {
     JournalLog::new(Alone {
-        caches: Caches::new(REGION, completion),
+        caches: Caches::new(REGION, ends),
         started: Cell::new(None),
     })
 }
 
 #[test]
-fn a_command_clears_itself_and_reports_its_end_after_its_busy_reads() {
-    let log = journal(Completion::AfterBusyReads(2));
+fn a_command_clears_itself_and_reports_its_end_after_its_time() {
+    let log = journal(HostIdle::AfterEachCommand(ONE_LINE_WRITTEN_BACK));
     let mut words = CacheBoot::new(Block::hooked_at(&log, instances::Cache));
     words.modify_sync_addr(|w| {
         w.set_sync_addr(0x4000_0040);
@@ -59,6 +61,7 @@ fn a_command_clears_itself_and_reports_its_end_after_its_busy_reads() {
     let reads: Vec<(bool, bool)> = (0..4)
         .map(|_| {
             let word = words.read_sync_ctrl();
+            log.time().advance(RunDuration::from_micros(1));
             (word.writeback_ena(), word.sync_done())
         })
         .collect();
@@ -75,7 +78,7 @@ fn a_command_clears_itself_and_reports_its_end_after_its_busy_reads() {
 
 #[test]
 fn a_command_that_never_ends_refuses_the_next() {
-    let log = journal(Completion::Never);
+    let log = journal(HostIdle::NeverAfterCommand);
     let mut words = CacheBoot::new(Block::hooked_at(&log, instances::Cache));
     words
         .start_sync_ctrl_invalidate_ena()
@@ -86,7 +89,7 @@ fn a_command_that_never_ends_refuses_the_next() {
 
 #[test]
 fn fetch_is_suspended_once_a_freeze_came_and_went_with_the_bus_shut() {
-    let log = journal(Completion::Never);
+    let log = journal(HostIdle::NeverAfterCommand);
     let mut words = CacheBoot::new(Block::hooked_at(&log, instances::Cache));
     let fetch = || log.answers().caches.fetch(Core::Zero);
     // A freeze with the bus open suspends nothing.
@@ -120,7 +123,7 @@ fn fetch_is_suspended_once_a_freeze_came_and_went_with_the_bus_shut() {
 
 #[test]
 fn a_silenced_flag_alone_does_not_come() {
-    let log = journal(Completion::Never);
+    let log = journal(HostIdle::NeverAfterCommand);
     let mut words = CacheBoot::new(Block::hooked_at(&log, instances::Cache));
     let caches = &log.answers().caches;
     assert!(words.read_lock_ctrl().lock_done());

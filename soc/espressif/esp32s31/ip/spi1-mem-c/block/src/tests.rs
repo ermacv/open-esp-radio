@@ -1,8 +1,11 @@
 use std::{vec, vec::Vec};
 
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{Answers, BlockWords, JournalLog, Read, Write};
-use oer_soc_espressif_esp32s31_ip_spi1_mem_c_model::{CommandPort, Completion};
+use oer_portable_machine_model::{
+    Answers, BlockWords, JournalLog, Read, RunDuration, Write, host_idle::HostIdle,
+};
+use oer_portable_time_values::Duration;
+use oer_soc_espressif_esp32s31_testing_models::command_port::CommandPort;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use oer_ip_jedec_spi_nor_block::commands;
@@ -286,7 +289,7 @@ fn each_running_command_of_the_word_lends_the_port_back_unwritten() {
 }
 
 /// The flash behind the port, as far as a read needs it: the port's
-/// model, each transaction running for two reads of the command word,
+/// model, each transaction running for two microseconds,
 /// and the data words every one of them answers.
 struct Flash {
     port: CommandPort,
@@ -296,7 +299,10 @@ struct Flash {
 impl Flash {
     fn new(input: [u32; INPUT_WORDS]) -> Self {
         Self {
-            port: CommandPort::new(regions::spi1::REGION, Completion::AfterBusyReads(2)),
+            port: CommandPort::new(
+                regions::spi1::REGION,
+                HostIdle::AfterEachCommand(Duration::from_micros(2)),
+            ),
             input,
         }
     }
@@ -337,14 +343,16 @@ fn a_started_read_ends_when_every_command_ends_and_reads_its_words() {
     let Ok(running) = idle.start() else {
         panic!("the start is taken");
     };
-    // Two reads of the word find the command running, each lending the
+    // Two looks, a microsecond apart, find the command running, each lending the
     // running view back; the third finds it ended.
     let Err(running) = running.end() else {
         panic!("the command runs");
     };
+    log.time().advance(RunDuration::from_micros(1));
     let Err(running) = running.end() else {
         panic!("the command runs");
     };
+    log.time().advance(RunDuration::from_micros(1));
     let Ok(ended) = running.end() else {
         panic!("the command ended");
     };

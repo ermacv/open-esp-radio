@@ -3,7 +3,9 @@ use std::{cell::RefCell, vec::Vec};
 
 use oer_portable_machine_mmio::Block;
 use oer_portable_machine_mmio::hook::Hooked;
-use oer_portable_machine_model::{Answers, BlockWords, Direction, JournalLog, Read, Write};
+use oer_portable_machine_model::{
+    Answers, BlockWords, Direction, JournalLog, Read, Write, host_idle::HostIdle,
+};
 use oer_soc_espressif_esp32s31_ip_cache_model::{
     self as model, Caches as Model, Core, Fetch, Flag,
 };
@@ -39,9 +41,9 @@ impl Answers for Stand {
 
 /// Run `body` over caches whose words read `fill` before any write, then
 /// give what the stand saw.
-fn on_caches<T>(completion: model::Completion, body: impl FnOnce(&JournalLog<Stand>) -> T) -> T {
+fn on_caches<T>(ends: HostIdle, body: impl FnOnce(&JournalLog<Stand>) -> T) -> T {
     let log = JournalLog::new(Stand {
-        caches: Model::new(regions::cache::REGION, completion),
+        caches: Model::new(regions::cache::REGION, ends),
         started: RefCell::new(Vec::new()),
     });
     body(&log)
@@ -83,7 +85,7 @@ fn suspend<const CORE: usize, P: Placement>(
 
 #[test]
 fn the_suspension_of_one_core_lasts_as_long_as_its_guard() {
-    on_caches(model::Completion::Never, |log| {
+    on_caches(HostIdle::NeverAfterCommand, |log| {
         let caches = &log.answers().caches;
         let mut device = device(log);
         let suspended = suspend(device.instruction_cache::<CORE_0>()).expect("every flag comes");
@@ -107,7 +109,7 @@ fn the_suspension_of_one_core_lasts_as_long_as_its_guard() {
 
 #[test]
 fn the_bus_s_opening_is_read_back_before_the_guard_is_gone() {
-    on_caches(model::Completion::Never, |log| {
+    on_caches(HostIdle::NeverAfterCommand, |log| {
         let mut device = device(log);
         drop(device.instruction_cache::<CORE_0>().shut());
         let accesses = log.accesses();
@@ -131,7 +133,7 @@ fn a_flag_that_does_not_come_opens_the_bus_and_lifts_the_freeze() {
             Flag::Frozen(of),
             Flag::Thawed(of),
         ] {
-            on_caches(model::Completion::Never, |log| {
+            on_caches(HostIdle::NeverAfterCommand, |log| {
                 let caches = &log.answers().caches;
                 caches.silence(flag);
                 let mut device = device(log);
@@ -155,7 +157,7 @@ fn a_flag_that_does_not_come_opens_the_bus_and_lifts_the_freeze() {
 
 #[test]
 fn autoload_on_in_any_cache_is_seen_and_turned_off_in_all() {
-    on_caches(model::Completion::Never, |log| {
+    on_caches(HostIdle::NeverAfterCommand, |log| {
         let mut device = device(log);
         assert_eq!(device.autoload(), Autoload::Off);
         for cache in 0..3 {
@@ -183,35 +185,42 @@ fn memory(count: usize) -> &'static mut [Line] {
     std::vec![<Line as bytemuck::Zeroable>::zeroed(); count].leak()
 }
 
-/// Do `work` over caches whose command runs for one read: what the hardware
+/// Do `work` over caches whose command takes a time: what the hardware
 /// started, and the work given back at its end.
 fn done<W: Work>(work: W) -> (model::Started, W) {
-    on_caches(model::Completion::AfterBusyReads(1), |log| {
-        let mut device = device(log);
-        let Ok(idle) = device.sync_engine().idle() else {
-            panic!("no command runs");
-        };
-        let ready = idle.over(work);
-        assert_eq!(
-            *log.answers().started.borrow(),
-            [],
-            "nothing before its start"
-        );
-        let Ok(running) = ready.start() else {
-            panic!("an idle engine starts");
-        };
-        let Err(running) = running.ended() else {
-            panic!("the command runs for one read");
-        };
-        let Ok(work) = running.ended() else {
-            panic!("the command ended");
-        };
-        let started = log.answers().started.borrow();
-        let [started] = started.as_slice() else {
-            panic!("one command");
-        };
-        (*started, work)
-    })
+    on_caches(
+        HostIdle::AfterEachCommand(model::ONE_LINE_WRITTEN_BACK),
+        |log| {
+            let mut device = device(log);
+            let Ok(idle) = device.sync_engine().idle() else {
+                panic!("no command runs");
+            };
+            let ready = idle.over(work);
+            assert_eq!(
+                *log.answers().started.borrow(),
+                [],
+                "nothing before its start"
+            );
+            let Ok(running) = ready.start() else {
+                panic!("an idle engine starts");
+            };
+            let Err(running) = running.ended() else {
+                panic!("the command runs");
+            };
+            log.time()
+                .advance(oer_portable_machine_model::RunDuration::from_micros(
+                    model::ONE_LINE_WRITTEN_BACK.as_micros(),
+                ));
+            let Ok(work) = running.ended() else {
+                panic!("the command ended");
+            };
+            let started = log.answers().started.borrow();
+            let [started] = started.as_slice() else {
+                panic!("one command");
+            };
+            (*started, work)
+        },
+    )
 }
 
 #[test]
@@ -326,7 +335,7 @@ fn lines_of_the_flash_lie_inside_its_window() {
 
 #[test]
 fn an_engine_with_a_command_running_is_given_back() {
-    on_caches(model::Completion::Never, |log| {
+    on_caches(HostIdle::NeverAfterCommand, |log| {
         let lines = Lines::cover(0, 1).expect("one line");
         let mut device = device(log);
         if let Ok(idle) = device.sync_engine().idle() {
@@ -376,48 +385,57 @@ fn a_range_no_command_takes_is_refused() {
 fn a_command_starts_behind_a_fence_and_its_end_has_one() {
     use oer_portable_machine_model::Entry;
     let lines = Lines::cover(0x4000_0010, 0x100).expect("a range of lines");
-    on_caches(model::Completion::AfterBusyReads(1), |log| {
-        let mut device = device(log);
-        let Ok(idle) = device.sync_engine().idle() else {
-            panic!("no command runs");
-        };
-        let ready = idle.over(WriteBack(lines));
-        let before = log.entries().len();
-        let Ok(running) = ready.start() else {
-            panic!("an idle engine starts");
-        };
-        let entries = log.entries();
-        let started = entries.get(before..).expect("the start's entries");
-        let fences: Vec<usize> = started
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| matches!(entry, Entry::Fence(_)))
-            .map(|(at, _)| at)
-            .collect();
-        let [fence] = fences.as_slice() else {
-            panic!("one fence: {started:?}");
-        };
-        assert_eq!(
-            started.get(*fence),
-            Some(&Entry::Fence(Fence::MemoryThenDevice))
-        );
-        // The command's word alone is written after it.
-        let command = |entry: &Entry<_>| match entry {
-            Entry::Access(access) if access.direction == Direction::Write => Some(access.place()),
-            _ => None,
-        };
-        let (lines, start) = started.split_at(*fence);
-        let written: Vec<_> = start.iter().filter_map(command).collect();
-        let [word] = written.as_slice() else {
-            panic!("one write starts the command: {start:?}");
-        };
-        assert!(lines.iter().filter_map(command).all(|line| line != *word));
+    on_caches(
+        HostIdle::AfterEachCommand(model::ONE_LINE_WRITTEN_BACK),
+        |log| {
+            let mut device = device(log);
+            let Ok(idle) = device.sync_engine().idle() else {
+                panic!("no command runs");
+            };
+            let ready = idle.over(WriteBack(lines));
+            let before = log.entries().len();
+            let Ok(running) = ready.start() else {
+                panic!("an idle engine starts");
+            };
+            let entries = log.entries();
+            let started = entries.get(before..).expect("the start's entries");
+            let fences: Vec<usize> = started
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| matches!(entry, Entry::Fence(_)))
+                .map(|(at, _)| at)
+                .collect();
+            let [fence] = fences.as_slice() else {
+                panic!("one fence: {started:?}");
+            };
+            assert_eq!(
+                started.get(*fence),
+                Some(&Entry::Fence(Fence::MemoryThenDevice))
+            );
+            // The command's word alone is written after it.
+            let command = |entry: &Entry<_>| match entry {
+                Entry::Access(access) if access.direction == Direction::Write => {
+                    Some(access.place())
+                }
+                _ => None,
+            };
+            let (lines, start) = started.split_at(*fence);
+            let written: Vec<_> = start.iter().filter_map(command).collect();
+            let [word] = written.as_slice() else {
+                panic!("one write starts the command: {start:?}");
+            };
+            assert!(lines.iter().filter_map(command).all(|line| line != *word));
 
-        let Err(running) = running.ended() else {
-            panic!("the command runs for one read");
-        };
-        assert!(matches!(log.entries().last(), Some(Entry::Access(_))));
-        assert!(running.ended().is_ok());
-        assert_eq!(log.entries().last(), Some(&Entry::Fence(Fence::All)));
-    });
+            let Err(running) = running.ended() else {
+                panic!("the command runs");
+            };
+            log.time()
+                .advance(oer_portable_machine_model::RunDuration::from_micros(
+                    model::ONE_LINE_WRITTEN_BACK.as_micros(),
+                ));
+            assert!(matches!(log.entries().last(), Some(Entry::Access(_))));
+            assert!(running.ended().is_ok());
+            assert_eq!(log.entries().last(), Some(&Entry::Fence(Fence::All)));
+        },
+    );
 }

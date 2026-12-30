@@ -75,7 +75,7 @@ pages and the sweep of the timing.
   and the reset clears them.
 
 Its tests run the take, the reads, the map and the sweep over the journal
-of register accesses, with the command port's model (`esp32s31/ip/spi1-mem-c/model`), the caches'
+of register accesses, with the command port's model (`command_port` of `esp32s31/testing/models`), the caches'
 (`esp32s31/ip/cache/model`), the controllers' reset as the stand showed it, and a cache-side controller
 whose transfers end some reads after its interface is closed, or never. The
 stand fails a write that needs the controllers at rest and does not find

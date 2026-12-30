@@ -3,19 +3,21 @@
 //! what the PSRAM's registers hold after it, and each refusal giving back
 //! what it was lent.
 
-use core::cell::Cell;
 use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_ip_ap_memory_octal_psram_model::Command;
 use oer_portable_bus_contracts_command_port::Opcode;
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{Answers, BlockWords, Direction, JournalLog, Read, Write, offset};
-use oer_soc_espressif_esp32s31_ip_memspi3_model::Completion;
+use oer_portable_machine_model::{
+    Answers, Direction, JournalLog, RunDuration, host_idle::HostIdle,
+};
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{DdrCommandEdge, MspiClockDivision},
     spi1_mem_s::{Memspi3Psram, dictionaries::ChipSelect},
 };
+use oer_soc_espressif_esp32s31_testing_models::command_port::{Begins, Foreign};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::{
     psram::Psram as Model, psram::Transaction as Started,
@@ -41,13 +43,14 @@ fn view<A: Answers>(
     Memspi3Psram::new(Block::hooked_at(log, instances::Memspi3))
 }
 
-/// Run one transaction to its end over `port`: the views in order, each
-/// refusal asked again up to `asks` times. `None` when it did not end.
-fn transact<P: Placement>(
-    port: &mut PsramCommandPort<P>,
+/// Run one transaction to its end over the port of `log`: the views in order, each
+/// refusal asked again a microsecond later, `asks` times at most. `None` when it did not end.
+fn transact<A: Answers>(
+    log: &JournalLog<A>,
     transaction: &Transaction<OctalDdr>,
     asks: usize,
 ) -> Option<u32> {
+    let mut port = port(log);
     let mut idle = port.idle().ok()?;
     idle.configure(transaction, ChipSelectLine::One);
     let mut running = idle.start().ok()?;
@@ -56,6 +59,7 @@ fn transact<P: Placement>(
             Ok(ended) => return Some(ended.word(Index::constant::<0>())),
             Err(back) => running = back,
         }
+        log.time().advance(RunDuration::from_micros(1));
     }
     None
 }
@@ -126,8 +130,11 @@ fn the_clock_divides_by_two_or_runs_undivided() {
 
 #[test]
 fn a_mode_register_read_answers_the_pair_in_octal_ddr_at_the_psram_s_chip_select() {
-    let log = journal(Model::new(REGISTERS, Completion::AfterBusyReads(3)));
-    let input = transact(&mut port(&log), &read(2), 4);
+    let log = journal(Model::new(
+        REGISTERS,
+        HostIdle::AfterEachCommand(Duration::from_micros(3)),
+    ));
+    let input = transact(&log, &read(2), 4);
     assert_eq!(input, Some(u32::from(u16::from_le_bytes([0x05, 0]))));
     assert_eq!(
         log.answers().transactions(),
@@ -167,9 +174,12 @@ fn a_mode_register_read_answers_the_pair_in_octal_ddr_at_the_psram_s_chip_select
 
 #[test]
 fn a_mode_register_write_leaves_its_word_s_two_bytes_in_the_pair() {
-    let log = journal(Model::new(REGISTERS, Completion::AfterBusyReads(1)));
+    let log = journal(Model::new(
+        REGISTERS,
+        HostIdle::AfterEachCommand(Duration::from_micros(1)),
+    ));
     let word = u32::from(u16::from_le_bytes([0x1a, 0x8d]));
-    let ended = transact(&mut port(&log), &write(0, word), 2);
+    let ended = transact(&log, &write(0, word), 2);
     assert!(ended.is_some());
     let registers = log.answers().registers();
     assert_eq!((registers[0], registers[1]), (0x1a, 0x8d));
@@ -194,57 +204,44 @@ fn a_mode_register_write_leaves_its_word_s_two_bytes_in_the_pair() {
 
 #[test]
 fn a_transaction_that_never_ends_gives_its_running_view_back_at_every_ask() {
-    let log = journal(Model::new(REGISTERS, Completion::Never));
-    let mut port = port(&log);
-    assert_eq!(transact(&mut port, &read(0), 50), None);
-    assert!(port.idle().is_err(), "the port is not idle while it runs");
+    let log = journal(Model::new(REGISTERS, HostIdle::NeverAfterCommand));
+    assert_eq!(transact(&log, &read(0), 50), None);
+    assert!(
+        port(&log).idle().is_err(),
+        "the port is not idle while it runs"
+    );
 }
 
 #[test]
 fn the_port_is_lent_back_while_a_transaction_runs_and_idle_once_it_ended() {
-    let log = journal(Model::new(REGISTERS, Completion::AfterBusyReads(2)));
+    let log = journal(Model::new(
+        REGISTERS,
+        HostIdle::AfterEachCommand(Duration::from_micros(2)),
+    ));
     let mut port = port(&log);
     let mut idle = port.idle().ok().expect("idle at first");
     idle.configure(&read(0), ChipSelectLine::One);
     let running = idle.start().ok().expect("started");
     drop(running);
-    assert!(port.idle().is_err());
-    assert!(port.idle().is_err());
-    assert!(port.idle().is_ok(), "idle after its two busy reads");
-}
-
-/// The command word reads idle at the first read, then as a start left it.
-struct BusyAtSecondRead {
-    reads: Cell<u32>,
-}
-
-impl Answers for BusyAtSecondRead {
-    fn facts(
-        &self,
-        region: oer_portable_machine_model::Region,
-    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
-        oer_soc_espressif_esp32s31_testing_models::facts::of(region)
+    for _ in 0..2 {
+        assert!(port.idle().is_err());
+        log.time().advance(RunDuration::from_micros(1));
     }
-
-    fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
-
-    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
-        if read.offset != offset!(cmd::OFFSET) {
-            return;
-        }
-        let reads = self.reads.get();
-        self.reads.set(reads + 1);
-        block.set(read.offset, if reads == 0 { 0 } else { cmd::USR_MASK });
-    }
+    assert!(port.idle().is_ok(), "idle after its two microseconds");
 }
 
 #[test]
 fn a_start_the_hardware_does_not_take_gives_the_idle_view_back_unwritten() {
-    let log = journal(BusyAtSecondRead {
-        reads: Cell::new(0),
-    });
+    // Another's command begins between the look at the port and the start.
+    const ANOTHER: &[Foreign] = &[Foreign {
+        bits: cmd::USR_MASK,
+        begins: Begins::At(Duration::from_micros(1)),
+        lasts: Duration::from_micros(1),
+    }];
+    let log = journal(Model::beside(REGISTERS, HostIdle::AtFirstRead, ANOTHER));
     let mut port = port(&log);
-    let idle = port.idle().ok().expect("idle at the first read");
+    let idle = port.idle().ok().expect("idle at first");
+    log.time().advance(RunDuration::from_micros(1));
     let before = log.accesses().len();
     let back = idle.start();
     assert!(back.is_err(), "refused, the view given back");

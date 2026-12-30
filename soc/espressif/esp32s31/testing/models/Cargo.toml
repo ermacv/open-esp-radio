@@ -19,7 +19,6 @@ oer-ip-espressif-wifi-bb-model = { path = "../../../../../ip/espressif/wifi-bb/m
 oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model = { path = "../../ip/i2c-ana-mst/model" }
 oer-soc-espressif-esp32s31-ip-modem-syscon-model = { path = "../../ip/modem-syscon/model" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
-oer-soc-espressif-esp32s31-ip-memspi3-model = { path = "../../ip/memspi3/model" }
 oer-ip-ap-memory-octal-psram-model = { path = "../../../../../ip/ap-memory/octal-psram/model" }
 oer-portable-values-address-space = { path = "../../../../../portable/values/address-space" }
 oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
