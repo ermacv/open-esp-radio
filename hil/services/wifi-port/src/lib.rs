@@ -692,6 +692,7 @@ pub struct Units {
     pub joined_lent: u16,
     pub in_parts: u16,
     pub in_parts_lost: u16,
+    pub gave_way: u16,
     /// MSDUs refused as late, and for want of a place.
     pub late: u16,
     pub no_place: u16,

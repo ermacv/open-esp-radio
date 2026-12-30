@@ -196,7 +196,7 @@ fn rows(cx: &mut Cx<'_>, protection: Protection) -> Result<(), Failure> {
                     u32::from(now.late - before.late) + u32::from(now.no_place - before.no_place);
                 let all = u32::from(calls * units) * u32::from(msdus);
                 let row = format!(
-                    "{msdus:2} x {payload:4} ({octets} octets) {kind:6} read {every:5} us: came {} of {all}, lost {lost}, refused {}, behind {}, wrong {}; units acknowledged {acknowledged}, retried {retried}; lent {} copied {}; joined 2: {} 3: {} lent {}; in parts {} lost of them {}; join {} cycles",
+                    "{msdus:2} x {payload:4} ({octets} octets) {kind:6} read {every:5} us: came {} of {all}, lost {lost}, refused {}, behind {}, wrong {}; units acknowledged {acknowledged}, retried {retried}; lent {} copied {}; joined 2: {} 3: {} lent {}; in parts {} lost of them {}; join {} cycles; gave way {}",
                     of.whole,
                     received.refused,
                     of.behind,
@@ -209,6 +209,7 @@ fn rows(cx: &mut Cx<'_>, protection: Protection) -> Result<(), Failure> {
                     now.in_parts - before.in_parts,
                     now.in_parts_lost - before.in_parts_lost,
                     now.join_cycles,
+                    now.gave_way - before.gave_way,
                 );
                 println!("{row}");
                 cx.measure(
@@ -306,9 +307,10 @@ fn beside(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let now = received.units;
         let lost = now.late - before.late + now.no_place - before.no_place;
         let row = format!(
-            "read {every}: units acknowledged {acknowledged}, came {:?}, lost {lost}, in parts {}; the client sent {sent:?}, came {:?}",
+            "read {every}: units acknowledged {acknowledged}, came {:?}, lost {lost}, in parts {}, gave way {}; the client sent {sent:?}, came {:?}",
             received.from[0],
             now.in_parts - before.in_parts,
+            now.gave_way - before.gave_way,
             received.from[1]
         );
         println!("{row}");
@@ -316,7 +318,7 @@ fn beside(cx: &mut Cx<'_>) -> Result<(), Failure> {
             format!("beside-{every}"),
             serde_json::Value::String(row.clone()),
         );
-        let whole = matches!(&sent, port::Sent::Sent(settled) if (settled.acknowledged..=200).contains(&received.from[1].whole));
+        let whole = matches!(&sent, port::Sent::Sent(settled) if settled.unanswered <= 2 && received.from[1].whole >= 198 && received.from[1].whole >= settled.acknowledged);
         check(
             whole
                 && received.from[1].behind == 0

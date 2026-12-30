@@ -1047,6 +1047,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             joined_lent: joined.lent,
             in_parts: parts.begun,
             in_parts_lost: parts.lost,
+            gave_way: parts.gave_way,
             late: now.late,
             no_place: now.no_place_to_wait,
             join_cycles: oer_soc_espressif_family_radio_ieee80211_receive_keeper::JOIN
