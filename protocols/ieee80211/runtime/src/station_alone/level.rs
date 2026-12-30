@@ -312,7 +312,7 @@ where
     } = around;
     let mut between = Between::FIRST;
     #[cfg(target_arch = "riscv32")]
-    let mut left = (false, None);
+    let (mut left, mut waited) = ((false, None), false);
     loop {
         let passed = poll_fn(|cx| {
             // Before the lanes are looked into: what is put there from here on wakes this task.
@@ -323,6 +323,11 @@ where
             let now = timer.now();
             #[cfg(target_arch = "riscv32")]
             oer_portable_machine_riscv::trial::enters();
+            // What ended the wait may be the network's own: it has its turn first, and the pass finds what it left.
+            #[cfg(target_arch = "riscv32")]
+            if core::mem::take(&mut waited) {
+                let _ = oer_portable_machine_riscv::trial::turn(cx);
+            }
             let came = data::Came::poll(port, network, cx, now);
             #[cfg(target_arch = "riscv32")]
             let came = without_the_ring(came, oer_portable_machine_riscv::trial::guard());
@@ -373,6 +378,10 @@ where
         #[cfg(target_arch = "riscv32")]
         if left.0 {
             continue;
+        }
+        #[cfg(target_arch = "riscv32")]
+        {
+            waited = true;
         }
         // The network's time is one of the level's.
         #[cfg(target_arch = "riscv32")]

@@ -1749,6 +1749,8 @@ where
         &mut self,
         turn: &mut Turn<'_, P, X>,
     ) -> Rounded {
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::trial::round(self.receive.waiting());
         let sleeper = self.parts.sleeper();
         let rounded = self.receive.round(
             turn.port,

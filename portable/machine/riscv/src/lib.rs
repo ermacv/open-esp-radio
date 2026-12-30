@@ -500,10 +500,12 @@ pub mod trial {
     const DELAY: usize = 4;
     /// When the ring was shut, in cycles.
     const SINCE: usize = 5;
+    /// The units that this round may take from the ring yet.
+    const QUOTA: usize = 6;
 
     #[expect(unsafe_code, reason = "a measure")]
     #[unsafe(link_section = ".critical.data.trial")]
-    static WORDS: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
+    static WORDS: [AtomicU32; 7] = [const { AtomicU32::new(0) }; 7];
 
     #[expect(unsafe_code, reason = "a measure")]
     unsafe extern "Rust" {
@@ -529,6 +531,19 @@ pub mod trial {
     }
     pub fn woke_itself() {
         set(AGAIN, 1);
+    }
+
+    /// A receive round begins, and so many units wait for the network: none is taken behind them, and else as many as
+    /// the network has room for once it read all, eight lent and four copied.
+    pub fn round(waiting: usize) {
+        set(QUOTA, if waiting == 0 { 12 } else { 0 });
+    }
+
+    /// Take one of the round's units.
+    pub fn stages() -> bool {
+        let left = get(QUOTA);
+        set(QUOTA, left.saturating_sub(1));
+        left != 0
     }
 
     /// Whether a unit may be taken from the ring.

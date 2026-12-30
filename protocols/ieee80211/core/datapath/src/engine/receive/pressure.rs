@@ -492,7 +492,7 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
     }
 
     /// The units that wait.
-    #[cfg(test)]
+    #[cfg(any(test, target_arch = "riscv32"))]
     pub(super) fn waiting(&self) -> usize {
         self.units.count() + self.asides.count()
     }
