@@ -144,6 +144,7 @@ fn network(asked: &NameNetwork) -> Option<Network> {
         name: NetworkName::new(&asked.name)?,
         password: match &asked.security {
             Security::Wpa2 => Password::Wpa2(Passphrase::new(&asked.password)?),
+            Security::Wpa2AndWpa3 => Password::Wpa2AndWpa3(Passphrase::new(&asked.password)?, None),
             Security::Wpa3 => Password::Wpa3(SaePassword::new(&asked.password)?, None),
             Security::Wpa3Named(identifier) => Password::Wpa3(
                 SaePassword::new(&asked.password)?,
