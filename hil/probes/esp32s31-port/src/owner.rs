@@ -7,7 +7,7 @@ use oer_hil_agent::{
 };
 use oer_hil_services_wifi_port::{
     self as service, Agreed, BroughtUp, BssStarted, Category, ChannelWatched, Command, Ending,
-    GroupHeard, GroupSent, InterfaceEnded, Joined, Leave, Left, LinesTaken, Listening, Moved,
+    GroupHeard, GroupSent, InterfaceEnded, Joined, Leave, Left, LinesTaken, Listening, Long, Moved,
     MovedUnder, Next, Pace, PowerModeSet, Probed, RateSet, Received, Refusal, Reinstalled, Relayed,
     Relays, Renewed, Sent, Settled, Stopped, Taken,
 };
@@ -64,7 +64,7 @@ impl Owner {
     async fn offers(
         &mut self,
         to: To,
-        (first, frames, pace, category): (u16, u16, Pace, Category),
+        (first, frames, long, pace, category): (u16, u16, Long, Pace, Category),
     ) -> Step<()> {
         if !(1..=service::MOST_FRAMES).contains(&frames) {
             return Ok(Err(Refusal::Frames));
@@ -78,6 +78,7 @@ impl Owner {
             address,
             first,
             frames,
+            long,
             pace,
             category,
         };
@@ -87,7 +88,13 @@ impl Owner {
 
     /// The same at once and of best effort.
     async fn offers_at_once(&mut self, to: u8, first: u16, frames: u16) -> Step<()> {
-        let frames = (first, frames, Pace::AtOnce, Category::BestEffort);
+        let frames = (
+            first,
+            frames,
+            Long::Short,
+            Pace::AtOnce,
+            Category::BestEffort,
+        );
         self.offers(To::Peer(to), frames).await
     }
 
@@ -104,7 +111,13 @@ impl Owner {
     }
 
     async fn send(&mut self, asked: &service::Send) -> Result<Sent, Unanswered> {
-        let frames = (asked.first, asked.frames, asked.pace, asked.category);
+        let frames = (
+            asked.first,
+            asked.frames,
+            asked.long,
+            asked.pace,
+            asked.category,
+        );
         step!(
             self.offers(To::Peer(asked.to), frames).await?,
             Sent::Refused
@@ -120,7 +133,13 @@ impl Owner {
 
     /// Nobody acknowledges a frame to the group, and no rate controller learns of one.
     async fn send_group(&mut self, asked: &service::SendGroup) -> Result<GroupSent, Unanswered> {
-        let frames = (asked.first, asked.frames, asked.pace, Category::BestEffort);
+        let frames = (
+            asked.first,
+            asked.frames,
+            Long::Short,
+            asked.pace,
+            Category::BestEffort,
+        );
         step!(self.offers(To::Group, frames).await?, GroupSent::Refused);
         if let Some(beside) = asked.beside {
             let address = match self.radio(Ask::Begins(To::Peer(beside.to))).await? {
@@ -132,6 +151,7 @@ impl Owner {
                 address,
                 first: 0,
                 frames: u16::MAX,
+                long: Long::Short,
                 pace: Pace::AtOnce,
                 category: beside.category,
             };

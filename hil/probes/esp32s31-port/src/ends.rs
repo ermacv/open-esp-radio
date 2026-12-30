@@ -276,7 +276,7 @@ impl Sends<Buffer, PEERS, MSDU> for Net {
 /// It is shared by what lies on one task, the engine's links and this probe's run.
 pub(crate) struct Steady {
     /// The rate that the frames go at.
-    pub(crate) at: Cell<service::Rate>,
+    at: Cell<Goes>,
     pub(crate) attempts: Cell<NonZeroU8>,
     /// The handler's count of ends as the run began.
     ends_before: Cell<u32>,
@@ -291,7 +291,7 @@ pub(crate) struct Steady {
 impl Steady {
     fn new() -> Self {
         Self {
-            at: Cell::new(service::Rate::default()),
+            at: Cell::new(Goes::default()),
             attempts: Cell::new(NonZeroU8::MIN),
             ends_before: Cell::new(0),
             chains: Cell::new(0),
@@ -302,10 +302,26 @@ impl Steady {
 
     /// All as it is at first.
     fn anew(&self) {
-        self.at.set(service::Rate::default());
+        self.at.set(Goes::default());
         self.attempts.set(NonZeroU8::MIN);
         self.begins(0);
         self.settled.set(Settled::default());
+    }
+
+    /// The frames go at `rate` from now on.
+    pub(crate) fn goes_at(&self, rate: service::Rate) -> Result<(), service::Refusal> {
+        self.at.set(match rate {
+            service::Rate::Ofdm24M => Goes::Ofdm24M,
+            service::Rate::Dsss1M => Goes::Dsss1M,
+            service::Rate::Ht { mcs, width } => Goes::Ht(
+                HtMcs::new(mcs).ok_or(service::Refusal::Rate)?,
+                match width {
+                    service::Width::Mhz20 => Width::Mhz20,
+                    service::Width::Mhz40 => Width::Mhz40,
+                },
+            ),
+        });
+        Ok(())
     }
 
     /// A run begins, the handler having counted `ends`.
@@ -389,24 +405,25 @@ impl RateControl for Steadily {
         Self(steady)
     }
 
-    fn alone(&self, _: Width) -> RetryPlan<PhyRate> {
+    fn alone(&self, width: Width) -> RetryPlan<PhyRate> {
         RetryPlan::new(RetryStage {
             rate: match self.0.at.get() {
-                service::Rate::Ofdm24M => PhyRate::Legacy(LegacyRate::Ofdm24M),
-                service::Rate::HtMcs7 => PhyRate::Ht(HT),
-                service::Rate::HtMcs0 => PhyRate::Ht(SLOW_HT),
-                service::Rate::Dsss1M => PhyRate::Legacy(LegacyRate::Dsss1M),
+                Goes::Ofdm24M => PhyRate::Legacy(LegacyRate::Ofdm24M),
+                Goes::Dsss1M => PhyRate::Legacy(LegacyRate::Dsss1M),
+                Goes::Ht(mcs, wide) => ht(mcs, wide, width),
             },
             transmissions: self.0.attempts.get(),
         })
     }
 
-    /// Of a link with an agreement ([`service::Agree`]).
-    fn aggregate(&self, _: Width) -> PhyRate {
-        PhyRate::Ht(match self.0.at.get() {
-            service::Rate::HtMcs0 => SLOW_HT,
-            service::Rate::Ofdm24M | service::Rate::HtMcs7 | service::Rate::Dsss1M => HT,
-        })
+    /// Of a link with an agreement ([`service::Agree`]). None goes at a rate that is not HT: MCS 7 in its place.
+    fn aggregate(&self, width: Width) -> PhyRate {
+        match self.0.at.get() {
+            Goes::Ht(mcs, wide) => ht(mcs, wide, width),
+            Goes::Ofdm24M | Goes::Dsss1M => {
+                ht(const { HtMcs::new(7).unwrap() }, Width::Mhz20, width)
+            }
+        }
     }
 
     fn report(&self) -> SoundingReport {
@@ -431,23 +448,30 @@ impl RateControl for Steadily {
     }
 }
 
-/// MCS 7 at 20 MHz.
-const HT: HtRate = match HtMcs::new(7) {
-    Some(mcs) => match HtRate::new(mcs, PpduBandwidth::Mhz20, HtGuardInterval::Normal) {
-        Some(rate) => rate,
-        None => panic!("HT has 20 MHz"),
-    },
-    None => panic!("HT has MCS 7"),
-};
+/// The rate that the frames go at.
+#[derive(Clone, Copy, Default)]
+enum Goes {
+    /// OFDM at 24 Mb/s: each boot's.
+    #[default]
+    Ofdm24M,
+    /// DSSS at 1 Mb/s.
+    Dsss1M,
+    /// HT, so wide where the channel is.
+    Ht(HtMcs, Width),
+}
 
-/// MCS 0 at 20 MHz.
-const SLOW_HT: HtRate = match HtMcs::new(0) {
-    Some(mcs) => match HtRate::new(mcs, PpduBandwidth::Mhz20, HtGuardInterval::Normal) {
-        Some(rate) => rate,
-        None => panic!("HT has 20 MHz"),
-    },
-    None => panic!("HT has MCS 0"),
-};
+/// HT at `mcs`, `wide` at the most and no wider than the channel's `width`.
+fn ht(mcs: HtMcs, wide: Width, width: Width) -> PhyRate {
+    let bandwidth = match (wide, width) {
+        (Width::Mhz40, Width::Mhz40) => PpduBandwidth::Mhz40,
+        (Width::Mhz20, _) | (_, Width::Mhz20) => PpduBandwidth::Mhz20,
+    };
+    match HtRate::new(mcs, bandwidth, HtGuardInterval::Normal) {
+        Some(rate) => PhyRate::Ht(rate),
+        // HT has both widths.
+        None => PhyRate::Legacy(LegacyRate::Ofdm24M),
+    }
+}
 
 /// The backoff of a station is drawn, so that two that send at once do not meet at each frame. An
 /// access point's is none: it sends as often as all its stations together where it forwards.

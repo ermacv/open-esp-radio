@@ -4,15 +4,10 @@
 use std::time::Duration;
 
 use oer_hil_host_air::{Fcs, Records, Refusal, radiotap};
-use oer_hil_host_harness::{Case, Cx, Failure, Group, Need, Operation};
+use oer_hil_host_harness::{Case, Cx, Failure, Group, Need};
 use oer_hil_services_wifi_port::{
     Beside, Category, GroupSent, Join, Pace, PowerMode, PowerModeSet, Protection, SendGroup,
     SetPowerMode, Traffic,
-};
-use oer_lab_records::{
-    claims::spectrum::{self, Emits},
-    readiness::ROUTER,
-    router::{CAPTURE_OCTETS, CaptureReport, CaptureWidth, RouterOperation},
 };
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::{
@@ -20,6 +15,7 @@ use oer_protocols_ieee80211_wire::{
     frame::{AddressFields, FrameType, ManagementSubtype},
 };
 
+use crate::ear;
 use crate::{AP, STATIONS, STEP, boot, check, join, keep, start, start_bss};
 
 /// The boards' channel, by their image.
@@ -27,10 +23,6 @@ const CHANNEL: Ghz2_4Channel = match Ghz2_4Channel::new(crate::HOME, ChannelWidt
     Ok(channel) => channel,
     Err(_) => panic!("the boards' channel is one of 2.4 GHz"),
 };
-/// How long the router may take to listen, and to end (`oer-lab-capture`, `monitor`).
-const READY: Duration = Duration::from_secs(30);
-const END: Duration = Duration::from_secs(40);
-
 /// The one case. It leases the router, whose radio listens for the boards alone.
 pub(crate) const CASES: Group = Group::for_role(
     AP,
@@ -40,14 +32,10 @@ pub(crate) const CASES: Group = Group::for_role(
         run: group_behind_a_beacon,
     }],
 )
-.leasing(&[
-    Need::Exclusive(ROUTER),
-    Need::Air {
-        channel: CHANNEL,
-        need: spectrum::Need::Strict,
-        emits: Emits::Normal,
-    },
-]);
+.leasing(&NEEDS);
+
+/// What the case leases.
+const NEEDS: [Need; 2] = ear::needs(CHANNEL);
 
 /// The frames to the group of a round. The image's every second beacon is a DTIM beacon with a window of two, so
 /// they go behind some twenty of them; and the rounds of a row.
@@ -154,17 +142,7 @@ fn group_behind_a_beacon(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )?;
     let mut wrong = Vec::new();
     for (name, category) in ROWS {
-        let listening = cx.operate(
-            &format!("behind-{name}.pcap"),
-            Operation::Router {
-                request: RouterOperation::MonitorCapture {
-                    channel: CHANNEL.primary(),
-                    width: CaptureWidth::Ht20,
-                    octets: CAPTURE_OCTETS,
-                },
-            },
-        )?;
-        listening.ready(READY)?;
+        let listening = ear::listens(cx, &format!("behind-{name}.pcap"), CHANNEL)?;
         let mut sent = Vec::new();
         for round in 0..ROUNDS {
             let send = SendGroup {
@@ -175,12 +153,8 @@ fn group_behind_a_beacon(cx: &mut Cx<'_>) -> Result<(), Failure> {
             };
             sent.push(cx.device(AP)?.call(send, STEP)?);
         }
-        let given = listening.end(END)?;
+        let (file, report) = ear::heard(listening)?;
         keep(cx, AP, &format!("behind/{name}/sent"), &sent);
-        let report = serde_json::from_value::<CaptureReport>(given.result)
-            .map_err(|error| Failure::Incomplete(format!("the capture's report: {error}")))?;
-        let file = std::fs::read(&given.file)
-            .map_err(|error| Failure::Incomplete(format!("{}: {error}", given.file.display())))?;
         let heard = behind(&file, Eui48::new(ap))
             .map_err(|error| Failure::Incomplete(format!("the capture: {error}")))?;
         keep(cx, "router", &format!("behind/{name}/heard"), &heard);

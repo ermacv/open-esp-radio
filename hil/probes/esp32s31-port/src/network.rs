@@ -8,7 +8,9 @@ use core::{
 };
 
 use oer_hil_agent::lent;
-use oer_hil_services_wifi_port::{self as service, Category, Forwarded, FromPeer, Pace, Queues};
+use oer_hil_services_wifi_port::{
+    self as service, Category, Forwarded, FromPeer, Long, Pace, Queues,
+};
 use oer_portable_memory_placement::pinned;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::{Duration, Instant};
@@ -77,6 +79,7 @@ pub(crate) struct Offer {
     pub(crate) address: [u8; 6],
     pub(crate) first: u16,
     pub(crate) frames: u16,
+    pub(crate) long: Long,
     pub(crate) pace: Pace,
     pub(crate) category: Category,
 }
@@ -144,6 +147,7 @@ struct Offers {
     priority: Priority,
     number: u16,
     left: u16,
+    long: Long,
     pace: Pace,
     /// The next goes no sooner.
     due: Instant,
@@ -247,13 +251,18 @@ const fn side_of(to: To) -> usize {
 }
 
 /// `payload` behind the header of a frame from `own` to `to`, in the room that was lent for it.
-fn write(slot: &mut Slot<'_>, (to, own): ([u8; 6], [u8; 6]), payload: &[u8], more: More) -> Answer {
+fn write(
+    slot: &mut Slot<'_>,
+    (to, own): ([u8; 6], [u8; 6]),
+    (payload, length): (impl Iterator<Item = u8>, usize),
+    more: More,
+) -> Answer {
     let header = to.into_iter().chain(own).chain(service::ETHERTYPE);
-    let octets = header.chain(payload.iter().copied());
+    let octets = header.chain(payload);
     for (room, octet) in slot.octets().iter_mut().zip(octets) {
         *room = octet;
     }
-    match slot.filled(HEADER.saturating_add(payload.len())) {
+    match slot.filled(HEADER.saturating_add(length)) {
         Some(frame) => Answer::Written { frame, more },
         // Longer than a frame here: it goes nowhere.
         None => Answer::Unused,
@@ -268,6 +277,7 @@ impl Offers {
             priority: priority_of(offer.category),
             number: offer.first,
             left: offer.frames,
+            long: offer.long,
             pace: offer.pace,
             due: now,
         }
@@ -292,7 +302,8 @@ impl Offers {
         if !self.answers(asked, now) {
             return Answer::Unused;
         }
-        let payload = service::payload(self.number);
+        let length = self.long.octets();
+        let payload = service::payload(self.number, length);
         self.number = self.number.wrapping_add(1);
         self.left = self.left.saturating_sub(1);
         if let Pace::Every { micros } = self.pace {
@@ -307,7 +318,7 @@ impl Offers {
             Pace::Every { .. } if self.goes(now) => More::of(1),
             Pace::Every { .. } => More::NONE,
         };
-        write(slot, (self.to, own), &payload, more)
+        write(slot, (self.to, own), (payload, length), more)
     }
 }
 
@@ -355,7 +366,12 @@ impl Relays {
             Waits::Copied(payload) => payload.as_slice(),
         };
         way.counts.copied = way.counts.copied.saturating_add(1);
-        write(slot, (to, own), payload, more)
+        write(
+            slot,
+            (to, own),
+            (payload.iter().copied(), payload.len()),
+            more,
+        )
     }
 }
 
@@ -428,7 +444,7 @@ impl Came {
         let sent = known
             && (to_all || frame.destination.octets() == own)
             && frame.ether_type.octets() == service::ETHERTYPE
-            && frame.payload == service::payload(number);
+            && service::is_payload(frame.payload, number);
         if sent {
             of.came(number);
         } else {

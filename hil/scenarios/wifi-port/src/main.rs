@@ -4,6 +4,8 @@
 #![forbid(unsafe_code)]
 
 mod behind_a_beacon;
+mod ear;
+mod rates;
 
 use std::time::Duration;
 
@@ -12,10 +14,11 @@ use oer_hil_services_wifi_port::{
     Agree, Agreed, AskLines, AskStart, BEACON_MICROS, Beacons, BringUp, BroughtUp, BssStarted,
     Category, ChannelWatched, End, EndInterface, EndRelay, Ending, FromPeer, GroupHeard, GroupSent,
     HearGroup, Hears, Interface, InterfaceEnded, Join, Joined, Key, Leave, Left, Lines, LinesTaken,
-    Listen, Listening, Move, MoveUnder, Moved, MovedUnder, Pace, Probe, Probed, Protection, Queues,
-    Rate, RateSet, Received, Refusal, Reinstall, Reinstalled, Relay, Relayed, Relays, Renew,
-    Renewed, Request, Send, SendGroup, Sent, SetRate, Settled, StartBss, Started, Stay, Stop,
-    Stopped, TRAPS_IN, Take, Taken, TakenBack, Traffic, WatchChannel, Way as Ends, Window,
+    Listen, Listening, Long, Move, MoveUnder, Moved, MovedUnder, Pace, Probe, Probed, Protection,
+    Queues, Rate, RateSet, Received, Refusal, Reinstall, Reinstalled, Relay, Relayed, Relays,
+    Renew, Renewed, Request, Send, SendGroup, Sent, SetRate, Settled, StartBss, Started, Stay,
+    Stop, Stopped, TRAPS_IN, Take, Taken, TakenBack, Traffic, WatchChannel, Way as Ends, Width,
+    Window,
 };
 use oer_protocols_hil_protocol::{self as evidence, BootEvidence, GetBootStatus};
 use oer_protocols_host_link_wire::{Level, Service as _, base::SetLevels};
@@ -219,6 +222,7 @@ fn main() -> oer_hil_host_harness::Main {
         &[
             Group::for_role(AP, &["access-point"], &CASES),
             behind_a_beacon::CASES,
+            rates::CASES,
             Group::for_role(both, &["both"], &BOTH),
         ],
     )
@@ -387,6 +391,7 @@ fn one_way(
             to: to_number,
             first,
             frames: FRAMES,
+            long: Long::Short,
             pace: Pace::AtOnce,
             category: Category::BestEffort,
         },
@@ -423,7 +428,7 @@ fn one_way(
 /// either rate. The access point's network copies each into a buffer that the engine lent for it.
 fn relay(cx: &mut Cx<'_>) -> Result<(), Failure> {
     relayed(cx, Traffic::Plain)?;
-    for (rate, name) in [(Rate::Ofdm24M, "ofdm-24m"), (Rate::HtMcs7, "ht-mcs7")] {
+    for (rate, name) in [(Rate::Ofdm24M, "ofdm-24m"), (HT_MCS7, "ht-mcs7")] {
         relay_at(cx, rate, name, Beside::Nothing)?;
     }
     // Each side has as many buffers as it had, whichever they are.
@@ -520,6 +525,7 @@ fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, beside: Beside) -> Result<(
                 to: 0,
                 first: from.saturating_add(round.saturating_mul(FRAMES)),
                 frames: FRAMES,
+                long: Long::Short,
                 pace,
                 category: Category::BestEffort,
             };
@@ -638,9 +644,26 @@ fn each_way(cx: &mut Cx<'_>) -> Result<(), Failure> {
 const HOME: u8 = 13;
 const AWAY: u8 = 9;
 
+/// The fastest and the slowest rate of HT, 20 MHz wide.
+const HT_MCS7: Rate = Rate::Ht {
+    mcs: 7,
+    width: Width::Mhz20,
+};
+const HT_MCS0: Rate = Rate::Ht {
+    mcs: 0,
+    width: Width::Mhz20,
+};
+
 /// Move `role`'s radio.
 fn move_to(cx: &mut Cx<'_>, role: &str, to: u8, stay: Stay) -> Result<(), Failure> {
-    let moved = cx.device(role)?.call(Move { to, stay }, STEP)?;
+    let moved = cx.device(role)?.call(
+        Move {
+            to,
+            width: Width::Mhz20,
+            stay,
+        },
+        STEP,
+    )?;
     keep(cx, role, &format!("moved-to-{to}"), &moved);
     check(
         matches!(moved, Moved::Moved { .. }),
@@ -657,6 +680,7 @@ fn moves(cx: &mut Cx<'_>) -> Result<(), Failure> {
     every_way(cx, 0, "at-home")?;
     let forbidden = Move {
         to: 14,
+        width: Width::Mhz20,
         stay: Stay::Home,
     };
     let answer = cx.device(AP)?.call(forbidden, STEP)?;
@@ -723,6 +747,7 @@ fn given(
             to: 0,
             first,
             frames: APART,
+            long: Long::Short,
             pace: Pace::AtOnce,
             category: Category::BestEffort,
         };
@@ -755,6 +780,7 @@ fn speaks(cx: &mut Cx<'_>, first: u16, name: &str) -> Result<(), Failure> {
             to,
             first,
             frames: SPEAKS,
+            long: Long::Short,
             pace: Pace::AtOnce,
             category: Category::BestEffort,
         };
@@ -803,6 +829,7 @@ fn first_chains(cx: &mut Cx<'_>) -> Result<(), Failure> {
                     to: 0,
                     first,
                     frames: 1,
+                    long: Long::Short,
                     pace: Pace::AtOnce,
                     category,
                 };
@@ -874,6 +901,7 @@ fn move_on_a_busy_channel(cx: &mut Cx<'_>) -> Result<(), Failure> {
         to: 0,
         first: 0,
         frames: FRAMES,
+        long: Long::Short,
         pace: Pace::AtOnce,
         category: Category::BestEffort,
     };
@@ -1061,6 +1089,7 @@ fn key_change(cx: &mut Cx<'_>) -> Result<(), Failure> {
             to: 0,
             first,
             frames: FRAMES,
+            long: Long::Short,
             pace: Pace::AtOnce,
             category: Category::BestEffort,
         })?;
@@ -1133,7 +1162,7 @@ fn aggregates(cx: &mut Cx<'_>) -> Result<(), Failure> {
             matches!(agreed, Agreed::Agreed { window } if window > 1),
             format!("aggregates: {role} asked: {agreed:?}"),
         )?;
-        let rate = Rate::HtMcs7;
+        let rate = HT_MCS7;
         let set = cx.device(role)?.call(SetRate { rate }, STEP)?;
         check(set == RateSet::Set, format!("aggregates: {role}: {set:?}"))?;
     }
@@ -1163,6 +1192,7 @@ fn aggregated(
         to: 0,
         first,
         frames: FRAMES,
+        long: Long::Short,
         pace: Pace::AtOnce,
         category: Category::BestEffort,
     };
@@ -1336,6 +1366,7 @@ fn at_once(cx: &mut Cx<'_>, to: &str, senders: [&str; 2], name: &str) -> Result<
             to: 0,
             first: 0,
             frames: FRAMES,
+            long: Long::Short,
             pace: Pace::AtOnce,
             category: Category::BestEffort,
         })?);
@@ -1467,6 +1498,7 @@ fn scan(cx: &mut Cx<'_>, name: &str, beside: Option<&str>) -> Result<(), Failure
             to: 0,
             first: 0,
             frames: FRAMES,
+            long: Long::Short,
             pace: BESIDE_PACE,
             category: Category::BestEffort,
         };
@@ -1599,7 +1631,7 @@ fn beacons_under_load(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let (rate, category, later) = match load {
             Load::Nothing => (Rate::Ofdm24M, Category::BestEffort, 0),
             Load::Voice => (Rate::Dsss1M, Category::Voice, LATER_BY_VOICE),
-            Load::Aggregates => (Rate::HtMcs0, Category::BestEffort, LATER_BY_AGGREGATES),
+            Load::Aggregates => (HT_MCS0, Category::BestEffort, LATER_BY_AGGREGATES),
         };
         let set = cx.device(AP)?.call(SetRate { rate }, STEP)?;
         check(
@@ -1620,6 +1652,7 @@ fn beacons_under_load(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 to: 0,
                 first: 0,
                 frames: FRAMES,
+                long: Long::Short,
                 pace: Pace::AtOnce,
                 category,
             };
@@ -1823,6 +1856,7 @@ fn one_interface_ends(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 to: 0,
                 first: 0,
                 frames: FRAMES,
+                long: Long::Short,
                 pace: BESIDE_PACE,
                 category: Category::BestEffort,
             })?;
@@ -1942,6 +1976,7 @@ fn a_trap_in_the_radio_s_level(cx: &mut Cx<'_>) -> Result<(), Failure> {
             to: 0,
             first: 0,
             frames: FRAMES,
+            long: Long::Short,
             pace,
             category: Category::BestEffort,
         };
@@ -2014,6 +2049,7 @@ fn end_once(cx: &mut Cx<'_>, way: Ends, name: &str) -> Result<(BootEvidence, Sta
             to: 0,
             first: 0,
             frames: FRAMES,
+            long: Long::Short,
             pace,
             category: Category::BestEffort,
         })?);
