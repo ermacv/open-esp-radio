@@ -330,9 +330,7 @@ fn a_structure_holds_what_is_stated_and_no_more() {
     let stated = |segment: &Segment| {
         let memory = Memory::new(vec![segment.clone()]).unwrap();
         [0, 1, 2, 3, 4, 5, 6].map(|at| {
-            memory
-                .read(Address::new(0x1000 + at), Offset::new(1))
-                .map(|octets| octets[0])
+            crate::within::read(&memory, Address::new(0x1000 + at), 1).map(|octets| octets[0])
         })
     };
     assert_eq!(
