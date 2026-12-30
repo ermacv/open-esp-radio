@@ -30,7 +30,8 @@ pub mod control;
 pub mod extensions;
 pub mod he;
 pub use he::{
-    BssColorScope, BssColorUse, HeAssociation, HeAssociationError, HeBssColor, StationHe,
+    BssColorScope, BssColorUse, HeAssociation, HeAssociationError, HeBssColor, SoundingReport,
+    StationHe,
 };
 pub mod instance;
 pub mod owner;

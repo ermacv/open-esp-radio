@@ -26,7 +26,7 @@ use crate::life::{PortBase, PortRates, RadioPort};
 use crate::receive::ReceivePort;
 use crate::{
     AggregateRate, InterfaceRole, LegacyPortRate, MinimumSubframe, PhyRate, Protection, Single,
-    SingleRate, StationHe, SupportedBlockAck, TxTypes,
+    SingleRate, SoundingReport, StationHe, SupportedBlockAck, TxTypes,
 };
 
 /// The brand of one installation, invariant in `'id`.
@@ -422,6 +422,9 @@ impl<K> Copy for AggregatePpdu<'_, K> {}
 pub enum ValueCommand {
     /// Set the station's HE state.
     SetHe(StationHe),
+    /// Set how the station's reports of a sounding go. It follows [`StationHe::He`], which may write
+    /// some of the same anew, and stands until the next one or until [`StationHe::Off`].
+    SetSoundingReport(SoundingReport),
 }
 
 /// A port's gate, whose place alone calls it ([`TransmitGate`]). Every chain's

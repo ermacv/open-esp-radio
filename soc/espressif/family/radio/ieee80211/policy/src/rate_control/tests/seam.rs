@@ -9,11 +9,11 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AckSnr, AggregateEnd, AggregateOutcome, AmpduCapabilities, Band, BlockAckReport, BlockAckSnr,
     FormatWidths, HeAssociation, Ieee80211Capabilities, IndeterminateCause, LinkMetric,
     LowerMacCapabilities, MpduOctets, RateSupport, ReceiveRule, RetryPlan, SingleResponse,
-    SnrSample, Support, TxOutcome, Width,
+    SnrSample, SoundingReport, Support, TxOutcome, Width,
 };
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::{HePeer, PeerFormat};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
-    AloneLeft, MpduOutcome, NegotiatedLegacyRates, RateControl, RatePeer, SoundingReport,
+    AloneLeft, MpduOutcome, NegotiatedLegacyRates, RateControl, RatePeer,
 };
 use oer_protocols_ieee80211_wire::power::Snr;
 use oer_protocols_ieee80211_wire::{
@@ -611,12 +611,15 @@ fn an_he_rate_is_within_what_the_port_sends() {
 
 #[test]
 fn a_link_s_reports_go_at_the_profile_of_its_metric() {
-    let peer = ht_peer_at_20_mhz(HtGuardInterval::Short);
+    let report = |peer: &RatePeer, db| control(peer, metric(db)).report();
+    assert_eq!(report(&he_link(), 14), Some(SoundingReport::LowestIndex));
     assert_eq!(
-        control(&peer, metric(14)).report(),
-        SoundingReport::LowestIndex
+        report(&he_link(), 13),
+        Some(SoundingReport::DcmExtendedRange)
     );
-    assert_eq!(control(&peer, metric(13)).report(), SoundingReport::Ofdm6M);
+    // Nobody sounds a link without HE.
+    let without = ht_peer_at_20_mhz(HtGuardInterval::Short);
+    assert_eq!(report(&without, 14), None);
 }
 
 #[test]

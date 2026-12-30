@@ -74,8 +74,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     ReceiveOff, ReceivePort, Receiving, Released, Rest, Retired, RetuneCause, RetuneFailure,
     RetunePoll, Retuning, RingUnits, RoomsHome, Running, RxHead, RxMeta, Seal, Sent, SentOf,
     Settlement, Signal, Single, SingleEnd, SingleOutcome, SinglePhy, SingleResponse, SingleWent,
-    Staged, StagedPlaces, Start, StartFailed, StartFailure, StartPoll, Starting, Station,
-    StationHe, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck,
+    SoundingReport, Staged, StagedPlaces, Start, StartFailed, StartFailure, StartPoll, Starting,
+    Station, StationHe, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck,
     SupportedChannel, Taken, TsfIs, TsfRunning, TsfStopped, TxContender, TxOutcome, TxPort,
     TxQueue, TxQueueSet, TxTypes, UnitsHome, ValueCommand, VifRole,
 };
@@ -373,6 +373,8 @@ pub enum Programmed {
     Tsf(TsfIs),
     /// The station's HE state set.
     He,
+    /// How the station's reports of a sounding go, set.
+    SoundingReport,
     /// The MAC's block reset, in which every stop ends.
     BlockReset,
 }
@@ -393,6 +395,7 @@ impl Programmed {
             | Self::MacRuntime(_)
             | Self::Gate(_)
             | Self::He
+            | Self::SoundingReport
             | Self::BlockReset => None,
         }
     }
@@ -535,6 +538,8 @@ pub struct HardwareState {
 pub struct Values {
     /// The station's HE state.
     pub he: Option<StationHe>,
+    /// How its reports of a sounding go.
+    pub report: Option<SoundingReport>,
 }
 
 /// A pairwise key as the hardware holds it.
@@ -3341,7 +3346,13 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> C
         let programmed = match values {
             ValueCommand::SetHe(he) => {
                 self.values.he = Some(he);
+                // The leave has the start's report again, and an association writes some of it anew.
+                self.values.report = None;
                 Programmed::He
+            }
+            ValueCommand::SetSoundingReport(report) => {
+                self.values.report = Some(report);
+                Programmed::SoundingReport
             }
         };
         self.program(programmed);

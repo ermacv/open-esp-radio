@@ -1074,7 +1074,14 @@ where
                 },
                 rates: link.rates,
             };
-            (Done::Done, free.link(link, Carrying::Held, turn))
+            let rest = free.link(link, Carrying::Held, turn);
+            // The link's controller is here with it, and its first word goes behind the HE state,
+            // which the controller of the station gives before the link.
+            if let Some(report) = part(&mut engine.parts).sounding_report(PeerOf::ACCESS_POINT) {
+                turn.port
+                    .set_values(ValueCommand::SetSoundingReport(report));
+            }
+            (Done::Done, rest)
         }
         // The controller waited for the end of its last link.
         (LinkFacts::Made(_), PeerPlace::Linked(_)) => (Done::Stopped, Rest::Event),

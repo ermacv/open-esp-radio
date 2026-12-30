@@ -84,6 +84,7 @@ mod rx_agreement_moved;
 pub mod rx_gain_heard;
 pub mod scan_rule;
 pub mod second_bank;
+pub mod sounding_report;
 pub mod station_rule_end;
 pub mod synthesizer_ready;
 pub mod systimer_target;
@@ -1284,6 +1285,8 @@ pub enum Paired {
     HeLeave,
     /// `hal_he_set_packet_padding_us`, the packet padding of the five constellations, against ours.
     HePacketPadding,
+    /// `trc_set_bf_report_rate`, the rate of a sounding's report by the link's metric, against ours.
+    SoundingReport,
     /// `ic_get_he_rts_threshold_bytes`, the longest PSDU without an RTS by a network's threshold
     /// of time, against ours.
     HeRtsThreshold,
@@ -1372,7 +1375,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 67] = [
+    pub const ALL: [Self; 68] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::OpenI2cXpdResetReleased,
@@ -1402,6 +1405,7 @@ impl Paired {
         Self::HeAmpduLength,
         Self::HeLeave,
         Self::HePacketPadding,
+        Self::SoundingReport,
         Self::HeRtsThreshold,
         Self::MacQuiet,
         Self::ChainStarted,
@@ -1474,6 +1478,7 @@ impl Paired {
             Self::HeAmpduLength => he_ampdu_length::PAIR.name,
             Self::HeLeave => he_leave::PAIR.name,
             Self::HePacketPadding => he_packet_padding::PAIR.name,
+            Self::SoundingReport => sounding_report::PAIR.name,
             Self::HeRtsThreshold => he_rts_threshold::PAIR.name,
             Self::MacQuiet => mac_quiet::PAIR.name,
             Self::ChainStarted => chain_started::PAIR.name,
@@ -1547,6 +1552,7 @@ impl Paired {
             Self::HeAmpduLength => he_ampdu_length::PAIR.vendor,
             Self::HeLeave => he_leave::PAIR.vendor,
             Self::HePacketPadding => he_packet_padding::PAIR.vendor,
+            Self::SoundingReport => sounding_report::PAIR.vendor,
             Self::HeRtsThreshold => he_rts_threshold::PAIR.vendor,
             Self::MacQuiet => mac_quiet::PAIR.vendor,
             Self::ChainStarted => chain_started::PAIR.vendor,
@@ -1622,6 +1628,7 @@ impl Paired {
             Self::HeAmpduLength => he_ampdu_length::PAIR.standing(),
             Self::HeLeave => he_leave::PAIR.standing(),
             Self::HePacketPadding => he_packet_padding::PAIR.standing(),
+            Self::SoundingReport => sounding_report::PAIR.standing(),
             Self::HeRtsThreshold => he_rts_threshold::PAIR.standing(),
             Self::MacQuiet => mac_quiet::PAIR.standing(),
             Self::ChainStarted => chain_started::PAIR.standing(),
@@ -1695,6 +1702,7 @@ impl Paired {
             Self::HeAmpduLength => he_ampdu_length::PAIR.differences.len(),
             Self::HeLeave => he_leave::PAIR.differences.len(),
             Self::HePacketPadding => he_packet_padding::PAIR.differences.len(),
+            Self::SoundingReport => sounding_report::PAIR.differences.len(),
             Self::HeRtsThreshold => he_rts_threshold::PAIR.differences.len(),
             Self::MacQuiet => mac_quiet::PAIR.differences.len(),
             Self::ChainStarted => chain_started::PAIR.differences.len(),
@@ -1768,6 +1776,7 @@ impl Paired {
             Self::HeAmpduLength => he_ampdu_length::PAIR.starts,
             Self::HeLeave => he_leave::PAIR.starts,
             Self::HePacketPadding => he_packet_padding::PAIR.starts,
+            Self::SoundingReport => sounding_report::PAIR.starts,
             Self::HeRtsThreshold => he_rts_threshold::PAIR.starts,
             Self::MacQuiet => mac_quiet::PAIR.starts,
             Self::ChainStarted => chain_started::PAIR.starts,
@@ -1841,6 +1850,7 @@ impl Paired {
             Self::HeAmpduLength => he_ampdu_length::PAIR.start,
             Self::HeLeave => he_leave::PAIR.start,
             Self::HePacketPadding => he_packet_padding::PAIR.start,
+            Self::SoundingReport => sounding_report::PAIR.start,
             Self::HeRtsThreshold => he_rts_threshold::PAIR.start,
             Self::MacQuiet => mac_quiet::PAIR.start,
             Self::ChainStarted => chain_started::PAIR.start,
@@ -1995,6 +2005,11 @@ impl Paired {
             }),
             Self::HePacketPadding => {
                 report(&he_packet_padding::PAIR, image, functions, hold, |case| {
+                    format!("{case:?}")
+                })
+            }
+            Self::SoundingReport => {
+                report(&sounding_report::PAIR, image, functions, hold, |case| {
                     format!("{case:?}")
                 })
             }

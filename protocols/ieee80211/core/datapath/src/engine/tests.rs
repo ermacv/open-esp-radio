@@ -20,7 +20,8 @@ use oer_portable_time_values::{Duration, NonZeroDuration};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    ChainLength, EdcaParameterSet, FrameSet, PairwiseAt, Protection, RetryStage, SupportedEdca,
+    ChainLength, EdcaParameterSet, FrameSet, PairwiseAt, Protection, RetryStage, SoundingReport,
+    SupportedEdca,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{
     HardwareIs, InterfaceProtection, TxPort, VifRole,
@@ -31,7 +32,7 @@ use oer_protocols_ieee80211_core_upper_mac::fragmentation::LEAST_CONTEXTS;
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
-    BlockAckTally, MpduOutcome, NegotiatedLegacyRates, RatePeer, SoundingReport,
+    BlockAckTally, MpduOutcome, NegotiatedLegacyRates, RatePeer,
 };
 use oer_protocols_ieee80211_testing_model::Programmed;
 use oer_protocols_ieee80211_testing_model::StationModel;
@@ -622,8 +623,11 @@ impl RateControl for Fixed {
         self.heeds.at(self.aggregate, width)
     }
 
-    fn report(&self) -> SoundingReport {
-        SoundingReport::Ofdm6M
+    fn report(&self) -> Option<SoundingReport> {
+        Some(match self.lessons {
+            0 => SoundingReport::LowestIndex,
+            _ => SoundingReport::Ofdm6M,
+        })
     }
 
     fn alone_ended(

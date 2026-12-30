@@ -880,6 +880,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide> ControlCommands<'id>
         if let Some((_, mac)) = self.writes() {
             match values {
                 ValueCommand::SetHe(state) => he::set(mac, state),
+                ValueCommand::SetSoundingReport(report) => he::report(mac, report),
             }
         }
     }

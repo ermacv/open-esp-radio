@@ -57,6 +57,8 @@ fn a_clients_controller_is_its_own() {
         assert_eq!(goes(engine, &mut around, (CLIENT_B, 3)), SLOW);
         assert_eq!(of_client(engine, 0, |rates| rates.lessons), Some(1));
         assert_eq!(of_client(engine, 1, |rates| rates.lessons), Some(2));
+        // Nobody sounds an access point.
+        assert_eq!(around.port.state().values.report, None);
     });
 }
 

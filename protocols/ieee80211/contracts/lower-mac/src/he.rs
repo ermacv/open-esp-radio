@@ -33,6 +33,18 @@ pub enum StationHe {
     He(HeAssociation),
 }
 
+/// How the station's reports of a sounding go, as its link allows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SoundingReport {
+    /// A good link: the lowest index of a high-throughput format.
+    LowestIndex,
+    /// A bad link to a peer that takes both: HE with DCM, in the extended-range
+    /// format.
+    DcmExtendedRange,
+    /// A bad link otherwise: OFDM at 6 Mb/s.
+    Ofdm6M,
+}
+
 /// Whether an HE BSS's color is in use, as its HE Operation's BSS Color
 /// Disabled subfield says (IEEE 802.11-2024, 9.4.2.248).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

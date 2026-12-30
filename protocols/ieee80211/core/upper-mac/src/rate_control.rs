@@ -13,7 +13,7 @@ use core::num::NonZeroU16;
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AckSnr, AggregateEnd, AggregateOutcome, BlockAckSnr, LinkMetric, RateSupport, RetryPlan,
-    SingleResponse, SnrSample, TxOutcome, Width,
+    SingleResponse, SnrSample, SoundingReport, TxOutcome, Width,
 };
 use oer_protocols_ieee80211_wire::power::Snr;
 use {crate::phy_mode::PeerFormat, oer_protocols_ieee80211_wire::phy::PhyRate};
@@ -87,18 +87,6 @@ impl BlockAckTally {
     pub const fn acknowledged(self) -> u16 {
         self.acknowledged
     }
-}
-
-/// The profile that a peer's sounding reports go at.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SoundingReport {
-    /// A good link: the lowest index of a high-throughput format.
-    LowestIndex,
-    /// A bad link to a peer that takes both: HE with DCM, in the extended-range
-    /// format.
-    DcmExtendedRange,
-    /// A bad link otherwise: OFDM at 6 Mb/s.
-    Ofdm6M,
 }
 
 /// How an MPDU that went alone left its queue, with the evidence `A` of its answer.
@@ -177,8 +165,8 @@ pub trait RateControl: Sized + 'static {
     /// The rate of an A-MPDU, `width` wide at the most.
     fn aggregate(&self, width: Width) -> PhyRate;
 
-    /// The profile of the peer's sounding reports.
-    fn report(&self) -> SoundingReport;
+    /// How our reports of the peer's soundings go now. None on a link without HE, which has none.
+    fn report(&self) -> Option<SoundingReport>;
 
     /// A data MPDU sent alone left at `now` after `attempts` transmissions, all of them, with
     /// `outcome` and the response's SNR where it was measured.
@@ -273,8 +261,8 @@ impl RateControl for OneRate {
         self.0
     }
 
-    fn report(&self) -> SoundingReport {
-        SoundingReport::Ofdm6M
+    fn report(&self) -> Option<SoundingReport> {
+        None
     }
 
     fn alone_ended(&mut self, _: Instant, _: NonZeroU16, _: MpduOutcome, _: Option<Snr>) {}

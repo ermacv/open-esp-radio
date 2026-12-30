@@ -412,6 +412,7 @@ fn linked(root: &std::path::Path, library: Library) -> Result<(Image, String), S
                 pairs::second_bank::ADDED.vendor,
                 pairs::second_bank::ENDED.vendor,
                 pairs::he_packet_padding::PAIR.vendor,
+                pairs::sounding_report::PAIR.vendor,
                 pairs::he_rts_threshold::PAIR.vendor,
                 pairs::he_rts_threshold::FILLS,
             ][..],

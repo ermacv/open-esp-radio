@@ -214,15 +214,15 @@ fn byte_pressure_wrap_is_preserved() {
 #[test]
 fn beamforming_policy_has_three_exact_modes() {
     assert_eq!(
-        sounding_report(metric(14), BOTH),
+        sounding_report(Snr::new(14), BOTH),
         SoundingReport::LowestIndex
     );
     assert_eq!(
-        sounding_report(metric(13), BOTH),
+        sounding_report(Snr::new(13), BOTH),
         SoundingReport::DcmExtendedRange
     );
     assert_eq!(
-        sounding_report(metric(13), DCM_ONLY),
+        sounding_report(Snr::new(13), DCM_ONLY),
         SoundingReport::Ofdm6M
     );
 }
@@ -480,7 +480,75 @@ fn associated_he_owner_joins_schedule_and_report_rate_without_c_layout() {
         schedule_state(association.current_ampdu_schedule()).rate,
         RateCode::new(0x13)
     );
-    assert_eq!(association.report(), sounding_report(metric(20), BOTH));
+    assert_eq!(
+        association.report(),
+        Some(sounding_report(Snr::new(20), BOTH))
+    );
+}
+
+/// An HE link of `db` dB to a peer that takes both features.
+fn he_association(db: i8) -> StaRateControlAssociation {
+    StaRateControlAssociation::new(StaRateControlAssociationInput {
+        phy: StaRateControlPhy::He,
+        link_metric: metric(db),
+        p2p: Peering::Infrastructure,
+        peer_highest_rate: None,
+        long_range_rates: LongRangeRates::Absent,
+        he_low_metric_report: BOTH,
+    })
+}
+
+/// The answers grow weak: the report stays as it was until the rate of the frames alone moves.
+#[test]
+fn a_report_follows_the_moves_of_the_frames_alone() {
+    let mut association = he_association(20);
+    // No answer was measured yet.
+    association.runtime.retry_pressure = 6;
+    association.update_tx_per(at(1), 5);
+    assert_eq!(association.report(), Some(SoundingReport::LowestIndex));
+    for _ in 0..64 {
+        association.ack_snr.update(Snr::new(5));
+    }
+    association.update_tx_per(at(2), 0);
+    assert_eq!(association.report(), Some(SoundingReport::LowestIndex));
+    association.runtime.retry_pressure = 6;
+    association.update_tx_per(at(3), 5);
+    assert_eq!(association.report(), Some(SoundingReport::DcmExtendedRange));
+    // And up, by the ends of a good channel.
+    for _ in 0..64 {
+        association.ack_snr.update(Snr::new(40));
+    }
+    let up = (1..=2_000_u64).find(|count| {
+        let before = association.current_schedule();
+        association.update_tx_per(at(1_000_000 + count * 1_300), 0);
+        if association.current_schedule() == before {
+            assert_eq!(association.report(), Some(SoundingReport::DcmExtendedRange));
+        }
+        association.current_schedule() != before
+    });
+    assert!(up.is_some(), "the rate rises");
+    assert_eq!(association.report(), Some(SoundingReport::LowestIndex));
+}
+
+/// The same by the aggregates, whose moves are the only ones of a link that sends nothing alone.
+#[test]
+fn a_report_follows_the_moves_of_the_aggregates() {
+    let mut association = he_association(8);
+    for _ in 0..64 {
+        association.ack_snr.update(Snr::new(40));
+    }
+    assert_eq!(association.report(), Some(SoundingReport::DcmExtendedRange));
+    for window in 1..=20_u64 {
+        let now = at(window * 600_000);
+        let decision =
+            association.observe_ampdu_block_ack(now, tally(500, 500), Some(Snr::new(40)));
+        if matches!(decision, AmpduRateDecision::Promote { .. }) {
+            assert_eq!(association.report(), Some(SoundingReport::LowestIndex));
+            return;
+        }
+        assert_eq!(association.report(), Some(SoundingReport::DcmExtendedRange));
+    }
+    panic!("the rate rises");
 }
 
 #[test]
@@ -502,7 +570,10 @@ fn associated_he_owner_keeps_low_metric_feature_gates_explicit() {
     );
     assert_eq!(
         ordinary.report(),
-        sounding_report(metric(8), HeLowMetricReportFeatures::default())
+        Some(sounding_report(
+            Snr::new(8),
+            HeLowMetricReportFeatures::default()
+        ))
     );
 
     input.he_low_metric_report = HeLowMetricReportFeatures {
@@ -511,7 +582,7 @@ fn associated_he_owner_keeps_low_metric_feature_gates_explicit() {
     };
     assert_eq!(
         StaRateControlAssociation::new(input).report(),
-        sounding_report(metric(8), BOTH)
+        Some(sounding_report(Snr::new(8), BOTH))
     );
 }
 
