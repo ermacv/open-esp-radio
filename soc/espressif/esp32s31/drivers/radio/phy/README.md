@@ -346,8 +346,7 @@ Other required 1–20 us hardware settles are `oer_portable_time_contracts_settl
 the settle counter the caller gives beside its timer (`wait::PhyTimer`):
 on the chip, the HAL's `CycleCounter` at the CPU rate the runtime handover adopted.
 A timer made with `PhyTimer::counted` tells its tally (`wait::WaitTally`)
-of every wait as it ends, by kind (`Waited`: a spun or a timed settle, a
-completion or bus-busy wait),
+of every wait as it ends, by kind (`Waited`: a spun or a timed settle),
 with the time asked and taken by the image's clock, and of every poll that `Polled` names,
 but one that a sample's failure ended, with its time by the settle's counter
 (`wait::PollSpan`, another clock's); `PhyTimer::new`'s tally counts nothing and reads no
@@ -404,16 +403,17 @@ calibration's region. Where each fault leaves PBUS's
 mode, the loopback, the tone and the correction modes is held by a test of
 each fault point.
 Interrupts remain enabled and the physical owner remains held until terminal
-restoration. Longer registration, tracking and lifecycle operations wait on
-the caller's `oer_portable_time_contracts_clock::Timer` through `wait::delay` and its
-`wait::Kind`.
+restoration. The registration's settles longer than 20 us wait on
+the caller's `oer_portable_time_contracts_clock::Timer` through `wait::delay`; the wake, the close and the
+tracking pass never do.
 
 Direct PBus, analog-I2C and TX-DC/PWDET status observations use a named
 20 µs observation settle on the settle counter, including a final observation
 after the limit is seen. This is a readiness policy, not a minimum delay or a
 20 µs bound on a whole transaction. Timeout remains a typed failure.
-The retained-wake frequency-ready edge already belongs to an asynchronous
-transaction and retries through the timer in 10 µs steps.
+The synthesizer's readiness, in the channel's selection and in the wake alike, is
+polled each microsecond, 10 000 times at the most (`FREQUENCY_READY`): some 20 µs
+on a board.
 
 The temperature read ([`analog::temperature`](src/analog/temperature/procedure.rs))
 is a plain function, `phy_tsens_temp_read` whole: the sensor's DAC read,

@@ -13,7 +13,6 @@ use oer_hil_services_radio_pair::{ReadinessPoll, ReadinessPolls, Wait, Waits};
 pub(crate) enum WaitKind {
     SettleSpun,
     SettleTimed,
-    Completion,
 }
 
 /// Which readiness a poll observed (the PHY's `Polled`).
@@ -111,7 +110,6 @@ impl PollCells {
 pub(crate) struct Book {
     settle_spun: WaitCells,
     settle_timed: WaitCells,
-    completion: WaitCells,
     dc_iq_readiness: PollCells,
     tone_sar_ready: PollCells,
     pwdet_ready: PollCells,
@@ -130,7 +128,6 @@ impl Book {
         let cells = match kind {
             WaitKind::SettleSpun => &self.settle_spun,
             WaitKind::SettleTimed => &self.settle_timed,
-            WaitKind::Completion => &self.completion,
         };
         cells.add(asked_micros, taken_micros);
     }
@@ -157,7 +154,6 @@ impl Book {
         Waits {
             settle_spun: self.settle_spun.take(),
             settle_timed: self.settle_timed.take(),
-            completion: self.completion.take(),
             polls: ReadinessPolls {
                 dc_iq_readiness: self.dc_iq_readiness.take(),
                 tone_sar_ready: self.tone_sar_ready.take(),
@@ -202,9 +198,9 @@ mod tests {
     #[test]
     fn one_wait_changes_its_kind_s_counters_and_no_other() {
         let book = Book::default();
-        book.waited(WaitKind::Completion, 5, 6);
+        book.waited(WaitKind::SettleTimed, 5, 6);
         let expected = Waits {
-            completion: Wait {
+            settle_timed: Wait {
                 count: 1,
                 asked_micros: 5,
                 taken_micros: 6,
@@ -236,7 +232,7 @@ mod tests {
     fn a_take_leaves_an_empty_book() {
         let book = Book::default();
         book.polled(PollKind::SdmStable, 1, Seen::Ready, 1);
-        book.waited(WaitKind::Completion, 0, 0);
+        book.waited(WaitKind::SettleTimed, 0, 0);
         let _ = book.take();
         assert_eq!(book.take(), Waits::default());
     }
@@ -244,11 +240,7 @@ mod tests {
     #[test]
     fn every_kind_counts_in_counters_of_its_own() {
         let book = Book::default();
-        for kind in [
-            WaitKind::SettleSpun,
-            WaitKind::SettleTimed,
-            WaitKind::Completion,
-        ] {
+        for kind in [WaitKind::SettleSpun, WaitKind::SettleTimed] {
             book.waited(kind, 1, 1);
         }
         for kind in [
@@ -283,7 +275,6 @@ mod tests {
             Waits {
                 settle_spun: one_wait,
                 settle_timed: one_wait,
-                completion: one_wait,
                 polls: ReadinessPolls {
                     dc_iq_readiness: one_poll,
                     tone_sar_ready: one_poll,

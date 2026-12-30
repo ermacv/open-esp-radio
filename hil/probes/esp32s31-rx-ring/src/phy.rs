@@ -77,7 +77,6 @@ impl WaitTally for WaitBook {
         let kind = match kind {
             Waited::SettleSpun => WaitKind::SettleSpun,
             Waited::SettleTimed => WaitKind::SettleTimed,
-            Waited::Completion => WaitKind::Completion,
         };
         self.running
             .waited(kind, asked.record_micros(), taken.record_micros());

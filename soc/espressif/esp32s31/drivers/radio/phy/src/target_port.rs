@@ -4,7 +4,6 @@
 //! RX/TX calibration runs as plain functions; a procedure is `async` only
 //! where it waits on the timer (the registration, the wake). Applications inject the timer and an optional observer.
 
-use crate::wait::{Kind, delay};
 use oer_portable_time_contracts_clock::Timer;
 
 mod baseband;

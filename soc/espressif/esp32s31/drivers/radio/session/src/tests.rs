@@ -688,11 +688,11 @@ fn close(rig: &Rig, phy: &mut Up<'_, '_>, sensor: &Sensor<'_>) -> Op {
     sensor.settled(rig, |settled| open.close(settled)).into()
 }
 
-fn wake(rig: &Rig, phy: &mut Up<'_, '_>) -> Op {
+fn wake(phy: &mut Up<'_, '_>) -> Op {
     let Rf::Closed(closed) = phy.rf() else {
         panic!("RF is closed");
     };
-    rig.alone(closed.wake()).into()
+    closed.wake().into()
 }
 
 fn nothing(_: &'static Rig, _: &mut On<'_, '_, '_, '_>) {}
@@ -738,7 +738,7 @@ fn a_run_with_a_move_then_a_second_one_after_rf_closed() {
                 |wifi, phy, sensor| {
                     wifi.run(
                         phy,
-                        |rig, on| assert_eq!(wake(rig, on.over().0), Op::Done),
+                        |_, on| assert_eq!(wake(on.over().0), Op::Done),
                         |rig, on| assert_eq!(tune(rig, on, sensor, HOME), Op::Done),
                     );
                 },
@@ -772,7 +772,7 @@ fn the_sensor_is_off_while_rf_is_closed() {
                 |wifi, phy, sensor| {
                     wifi.run(
                         phy,
-                        |rig, on| assert_eq!(wake(rig, on.over().0), Op::Done),
+                        |_, on| assert_eq!(wake(on.over().0), Op::Done),
                         |rig, on| assert_eq!(tune(rig, on, sensor, HOME), Op::Done),
                     );
                 },
@@ -1038,8 +1038,8 @@ fn a_failed_wake_is_named_and_takes_the_phy_down() {
                 },
                 || (),
                 |wifi, phy, _| {
-                    wifi.on(phy, |rig, on, mac| {
-                        assert_eq!(wake(rig, on.over().0), Op::Failed);
+                    wifi.on(phy, |_, on, mac| {
+                        assert_eq!(wake(on.over().0), Op::Failed);
                         mac.into()
                     });
                 },

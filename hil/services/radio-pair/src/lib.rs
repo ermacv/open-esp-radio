@@ -703,8 +703,6 @@ pub struct Waits {
     pub settle_spun: Wait,
     /// Settles longer than a short one, on the timer.
     pub settle_timed: Wait,
-    /// Completion waits, on the timer.
-    pub completion: Wait,
     /// The polls of readiness made with no wait.
     pub polls: ReadinessPolls,
 }
