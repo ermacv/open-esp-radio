@@ -60,7 +60,8 @@ where
 ///   calibrates the receiver's gain alone took up to 26.4 ms (HW_S31_BUSY_BEFORE_THE_GAIN_20261229). One poll
 ///   at its bound comes on top, the longest a pass has: the estimator's 10 000 holds of 1 µs
 ///   ([`crate::calibration::estimator`]). A poll of a pass that runs out ends
-///   it, so no second one follows.
+///   it, so no second one follows. So 45 ms at the most: the three together, worked out and not
+///   seen, the other branches taken as long as on a quiet channel.
 /// - **With none**, 563 µs, the most measured with the RFPLL's and the power's branches,
 ///   and 5 µs without them (the same record). It has no poll but the analog bus's and the
 ///   PBUS's observations of 20 µs each, and one of those that runs out ends it.
