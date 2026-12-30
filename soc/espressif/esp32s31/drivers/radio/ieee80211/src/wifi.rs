@@ -326,6 +326,8 @@ pub trait ReceiveSide {
     fn waits_home(&self, cx: &Context<'_>);
     /// [`Staging::open`], and whoever serves the ring told of what went up.
     fn open(&mut self, served: Option<&Self::Serving>, hart: &Self::Hart) -> usize;
+    /// MEASURE: a round takes no more than `most`.
+    fn most(&mut self, most: usize);
     /// [`Staging::joined_units`].
     fn joined_units(&self) -> JoinedUnits;
     /// The ring served, and what is down staged ([`Staging::stage`]) as `staged` says; whether the queue down is
@@ -481,6 +483,10 @@ impl<
             let _: Rest = self.receive.went_up(served, hart);
         }
         freed
+    }
+
+    fn most(&mut self, most: usize) {
+        self.staging.most = most;
     }
 
     fn joined_units(&self) -> JoinedUnits {
@@ -1249,7 +1255,7 @@ where
             Some(_) => crate::staged::BESIDE_A_CHAIN,
             None => usize::MAX,
         };
-        crate::staged::MOST.store(most, core::sync::atomic::Ordering::Relaxed);
+        self.parts.rx.most(most);
         // Before the ring is walked: a unit that lands behind the walk leaves its word for the next
         // look. Taken behind it, the word would go with a walk that had not seen the unit.
         let seen = self.parts.seen.take();

@@ -162,14 +162,13 @@ pub struct PlacesHome<'s> {
 
 /// MEASURE: the units that one round takes beside a chain on the air.
 pub(crate) const BESIDE_A_CHAIN: usize = 4;
-/// MEASURE: those of the round that begins.
-pub(crate) static MOST: core::sync::atomic::AtomicUsize =
-    core::sync::atomic::AtomicUsize::new(usize::MAX);
 
 /// The staging places of a port, `STAGING` of them, over the buffers of the brand that `H` is the
 /// home of. It stays where it is built.
 pub struct Staging<H: Home, const L: usize, const STAGING: usize> {
     stages: [Stage<H::Brand, L>; STAGING],
+    /// MEASURE: the units of the round that begins.
+    pub(crate) most: usize,
     returned: Returned,
     joined: JoinedUnits,
 }
@@ -192,6 +191,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
             }
         }
         Self {
+            most: 0,
             stages: [const {
                 Stage {
                     unit: VACANT,
@@ -362,7 +362,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
         header: impl Fn(&Handle<H::Brand>) -> [u8; HEADER],
     ) -> Up {
         let mut up = Up::Nothing;
-        while staged.len() < MOST.load(core::sync::atomic::Ordering::Relaxed)
+        while staged.len() < self.most
             && let Some(at) = self.free()
         {
             let Ok(down) = ends.down.try_receive() else {
