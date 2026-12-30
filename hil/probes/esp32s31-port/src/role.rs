@@ -258,7 +258,7 @@ fn new_link(ends: DataLinkEnds) -> PeerLink {
 const fn qos(asked: Traffic) -> PeerQos {
     match asked {
         Traffic::Plain => PeerQos::NonQos,
-        Traffic::Qos => PeerQos::Qos,
+        Traffic::Qos | Traffic::QosOfUnknownQueue => PeerQos::Qos,
     }
 }
 

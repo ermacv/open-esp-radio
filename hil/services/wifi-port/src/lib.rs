@@ -166,6 +166,10 @@ pub enum Traffic {
     Plain,
     /// It has: a frame goes by the queue of its priority.
     Qos,
+    /// As [`Self::Qos`], and each frame of a station says to its access point that the size of its queue is unknown, as
+    /// an HE station's do: bit 4 of the field is up and its second octet 0xff (IEEE Std 802.11-2024, 9.2.4.5.6). An access
+    /// point's frames have no such word and go as they would.
+    QosOfUnknownQueue,
 }
 
 /// What became of a [`Join`].
