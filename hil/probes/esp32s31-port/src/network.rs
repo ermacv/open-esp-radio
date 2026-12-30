@@ -538,12 +538,15 @@ impl Network {
                 }
             );
             let is_over = poll_fn(|cx| {
-                self.turn(cx, timer.now());
+                // One look at the clock: a frame that falls due behind this turn was not asked for in it, and is no
+                // more one that waits for a buffer.
+                let now = timer.now();
+                self.turn(cx, now);
                 if over(self, cx) {
                     return Poll::Ready(true);
                 }
                 // What was written moves the next one's time.
-                if self.work.due(timer.now()) != due {
+                if self.work.due(now) != due {
                     return Poll::Ready(false);
                 }
                 waits.as_mut().poll(cx).map(|()| false)
