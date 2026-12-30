@@ -42,6 +42,10 @@ impl EarlyFrames for &mut Kept {
     }
 }
 
+/// How far each reading of the clock moves it, in microseconds: a wait of a second is twenty of them, for a reading costs
+/// Miri milliseconds.
+const READING: u32 = 50_000;
+
 /// The boot's time from the counter's zero.
 struct FromZero<'a>(&'a VirtualClock);
 
@@ -49,7 +53,7 @@ impl Clock<Boot> for FromZero<'_> {
     fn now(&self) -> BootInstant {
         BootInstant::from_micros(
             self.0
-                .advance(Duration::from_micros(5))
+                .advance(Duration::from_micros(READING.into()))
                 .unwrap()
                 .as_micros(),
         )
@@ -72,8 +76,11 @@ fn each_line_has_the_boot_s_time_and_the_name_of_the_bootstrap_s_texts() {
         turn: Turn::First,
         table: Table(9),
     };
-    let at = |micros| Stamp::of_micros(begins + micros);
-    assert_eq!(kept.said, [(false, who, at(5)), (true, who, at(10))]);
+    let at = |micros| Stamp::of_micros(begins + u64::from(micros));
+    assert_eq!(
+        kept.said,
+        [(false, who, at(READING)), (true, who, at(2 * READING))]
+    );
 }
 
 /// Who opens the console after a start has ended reads why within a second: the line comes each
@@ -91,9 +98,9 @@ fn the_line_that_ends_a_start_is_said_each_second() {
     let said: Vec<u32> = kept.said.iter().map(|(_, _, at)| at.0).collect();
     assert!(kept.said.iter().all(|(ends, ..)| *ends));
     let second = 1_000_000;
+    // The reading that finds the second over, and the next line's own.
     for pair in said.windows(2) {
-        let apart = pair[1] - pair[0];
-        assert!((second..second + 100).contains(&apart), "{apart}");
+        assert_eq!(pair[1] - pair[0], second + READING);
     }
 }
 
