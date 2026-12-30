@@ -55,7 +55,7 @@ pub use oer_protocols_ieee80211_runtime::station_alone::application::{
 };
 /// What the radio's level counted, and in an image of the `trace` class the chains that the station sent.
 pub use oer_protocols_ieee80211_runtime::station_alone::chains::{
-    Chains, Counted, FRAMES_A_BIN, Hears,
+    Chains, Counted, FRAMES_A_BIN, Hears, Lost,
 };
 pub use oer_protocols_ieee80211_wire::{
     block_ack::frame::BlockAckWindow,

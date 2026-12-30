@@ -24,6 +24,9 @@ router.
 | `ht20-sends`, `ht40-sends` | In a network of that width the device sends datagrams of 1 472 octets to this host for ten seconds. Its last frame went at MCS 7, as wide as the network, with the short guard interval |
 | `ht20-receives`, `ht40-receives` | This host sends a little more than the link carries for as long. The router's last frame went at MCS 7, as wide as the network; the guard interval is the router's choice |
 
+Behind every run of datagrams both ways each of the device's that did not come is in a count of its radio's: given up,
+by its reason, or not taken. One in none fails the case, whatever the speed.
+
 The four of both ways at 40 MHz are judged where the network has a hart of its own (`station-two-harts`), and told
 elsewhere: one hart is slower than the air. The last eleven are of an image built with `speed`, and need both channels of 40 MHz. **Beside each figure stands how busy
 the channel was**, by the router's survey, for three seconds before and while the datagrams went: a figure without it

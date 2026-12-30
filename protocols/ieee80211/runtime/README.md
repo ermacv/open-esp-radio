@@ -79,7 +79,8 @@ controller waits for nothing of the level's: what it commands before the next po
 a stop and a second start.
 
 `chains` is what a program hears of the engine's decisions (`Hears`): a type that its composition names. `Chains` counts
-how many chains the station sent, how long each was and how it ended; `()` hears nothing, and has no code and no octet.
+how many chains the station sent, how long each was and how it ended, and each frame of the network's that did not go,
+once and by its reason (`Lost`), the one that waited until its time was over among them; `()` hears nothing, and has no code and no octet.
 Whoever asks the level (`Reads`) is given its word beside the engine's refusals (`Counted`).
 
 `curve::serve` is the task that owns the curve's engine, over the contract's `Engine`: each asker (the station, the access

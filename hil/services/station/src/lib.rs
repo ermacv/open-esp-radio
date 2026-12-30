@@ -397,8 +397,25 @@ pub struct ChainCounts {
     pub dropped: u32,
     /// The chains by their length: 1 to 4 frames, 5 to 8, and so on to 32.
     pub lengths: [u32; 8],
-    /// The frames that went alone.
+    /// The frames that went alone, however that ended.
     pub alone: u32,
+    /// The frames of the network's that the radio gave up, each once, and those that it did not take.
+    pub lost: LostFrames,
+    pub not_taken: u32,
+}
+
+/// The frames that the radio gave up, by why. Each that a chain dropped is among them.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct LostFrames {
+    /// Whether it went is not known.
+    pub indeterminate: u32,
+    /// Its time was over, as its chain settled or as it waited.
+    pub expired: u32,
+    pub retry_limit: u32,
+    /// Its link ended, or its key.
+    pub left_behind: u32,
+    /// Its buffer was needed.
+    pub held_too_long: u32,
 }
 
 oer_protocols_host_link_device::service! {

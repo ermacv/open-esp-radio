@@ -188,11 +188,21 @@ fn both_ways_in(
     let behind = Network::link(cx, "both-end", joined.own)?;
     cx.measure("both-ways", both.told.clone());
     cx.measure("echoes", spread(&echoes));
-    cx.measure("its-chains", json!(difference(&chains, &now)));
+    let sent = difference(&chains, &now);
+    let untold = in_no_count(both.missing_from_it, &sent);
+    cx.measure("its-chains", json!(sent));
+    cx.measure("in-no-count", json!(untold));
     cx.measure("refused", json!(format!("{:?}", both.refused)));
     cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
     cx.measure("the-routers-chains", radio(&joined.quiet, &behind));
     leaves(cx)?;
+    // Whatever the air did, the radio knows what became of each.
+    check(
+        untold == 0,
+        format!(
+            "{untold} datagrams of the device's did not come, and no count of its radio has them"
+        ),
+    )?;
     Ok((both, echoes))
 }
 
@@ -282,6 +292,7 @@ pub fn beside_a_pair(
     let ear = Ear::begins(cx)?;
     let echoes = traffic::Echoes::begin(joined.address)?;
     let chains = own_chains(cx)?;
+    let mut missing = 0;
     match ways {
         Ways::Sends => {
             let (sent, moved) = from_the_station(cx, &joined.socket, Goes::One, &mut beside)?;
@@ -295,6 +306,7 @@ pub fn beside_a_pair(
         }
         Ways::Both => {
             let both = both_ways(cx, &joined.socket, FULL, &mut beside)?;
+            missing = both.missing_from_it;
             cx.measure("both-ways", both.told);
             cx.measure("refused", json!(format!("{:?}", both.refused)));
         }
@@ -304,7 +316,9 @@ pub fn beside_a_pair(
     let behind = Network::link(cx, "case-ends", joined.own)?;
     let answers = ear.ends(joined.own)?;
     cx.measure("the-pair-meanwhile", beside.told());
-    cx.measure("its-chains", json!(difference(&chains, &now)));
+    let sent = difference(&chains, &now);
+    cx.measure("in-no-count", json!(in_no_count(missing, &sent)));
+    cx.measure("its-chains", json!(sent));
     cx.measure("answers-that-the-ear-heard", json!(answers));
     match echoes {
         Ok(echoes) => cx.measure("echoes", spread(&echoes)),
@@ -422,6 +436,8 @@ struct Both {
     /// This host's datagrams, and those that did not come.
     went: u32,
     missing: u32,
+    /// The device's that did not come.
+    missing_from_it: u64,
     /// Megabits a second of texts, to the device and from it.
     to_it: f64,
     from_it: f64,
@@ -453,7 +469,12 @@ fn both_ways(
         .get("mbit_per_s")
         .and_then(serde_json::Value::as_f64)
         .unwrap_or(0.0);
+    let missing_from_it = told
+        .get("missing")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| Failure::Incomplete("what did not come was not told".to_owned()))?;
     Ok(Both {
+        missing_from_it,
         told: json!({
             "sent": told,
             "sent_to_it": went,
@@ -674,6 +695,21 @@ fn radio(from: &StationLink, to: &StationLink) -> serde_json::Value {
     })
 }
 
+/// The count of the frames that the radio did not take of the network, and how those begin that it gave up.
+const NOT_TAKEN: &str = "not_taken";
+const LOST: &str = "lost_";
+
+/// Of `missing` datagrams of the device's, those that `chains` tell no end of: neither given up nor not taken. A frame
+/// of another's that was lost too may stand for one of them.
+fn in_no_count(missing: u64, chains: &BTreeMap<&str, u32>) -> u64 {
+    let told = chains
+        .iter()
+        .filter(|(name, _)| name.starts_with(LOST) || **name == NOT_TAKEN)
+        .map(|(_, count)| u64::from(*count))
+        .sum();
+    missing.saturating_sub(told)
+}
+
 /// The chains that the device sent since its radio began.
 fn own_chains(cx: &mut Cx<'_>) -> Result<Vec<(&'static str, u32)>, Failure> {
     let Chains::Counted(counts) = cx.device(DUT)?.call(ReadChains, ANSWER)? else {
@@ -687,6 +723,12 @@ fn own_chains(cx: &mut Cx<'_>) -> Result<Vec<(&'static str, u32)>, Failure> {
         ("retried", counts.retried),
         ("dropped", counts.dropped),
         ("alone", counts.alone),
+        ("lost_indeterminate", counts.lost.indeterminate),
+        ("lost_expired", counts.lost.expired),
+        ("lost_retry_limit", counts.lost.retry_limit),
+        ("lost_left_behind", counts.lost.left_behind),
+        ("lost_held_too_long", counts.lost.held_too_long),
+        (NOT_TAKEN, counts.not_taken),
         ("of_1_to_4", a),
         ("of_5_to_8", b),
         ("of_9_to_12", c),
@@ -725,5 +767,21 @@ mod tests {
         };
         assert!(of(5).is_ok());
         assert!(of(6).is_err());
+    }
+
+    /// A datagram that did not come is told by the frames given up and those not taken, and by nothing else: what a
+    /// chain dropped is among the first.
+    #[test]
+    fn a_datagram_in_no_count_is_seen() {
+        let chains = BTreeMap::from([
+            ("dropped", 32),
+            ("unanswered", 9),
+            ("lost_expired", 63),
+            ("lost_retry_limit", 1),
+            (NOT_TAKEN, 2),
+        ]);
+        assert_eq!(in_no_count(66, &chains), 0);
+        assert_eq!(in_no_count(70, &chains), 4);
+        assert_eq!(in_no_count(0, &chains), 0);
     }
 }
