@@ -719,6 +719,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         let mut staged: usize = 0;
         while let Some(unit) = section.round.staged() {
             staged = staged.saturating_add(1);
+            crate::seen(section.round.unit(&unit).bytes);
             // It comes taken, and is released unless it is kept.
             match data {
                 Data::Flowing => match parts.staged(self, &mut section, unit) {

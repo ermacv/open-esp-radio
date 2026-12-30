@@ -1,0 +1,319 @@
+//! Measure branch: frames whose octets the host writes, and words of the MAC.
+#![allow(clippy::all, clippy::pedantic)]
+
+use oer_hil_host_harness::{Case, Cx, Failure, Group, Need};
+use oer_hil_services_wifi_port::{
+    AskRefusals, Join, Key, PAYLOAD, Protection, Refusals, Traffic, Word, Write, payload,
+};
+use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
+
+use crate::{AP, STATIONS, STEP, boot, ear, join, keep, start, start_bss, take};
+
+const CHANNEL: Ghz2_4Channel = match Ghz2_4Channel::new(crate::HOME, ChannelWidth::Mhz20) {
+    Ok(channel) => channel,
+    Err(_) => panic!("a channel"),
+};
+
+pub(crate) const CASES: Group = Group::for_role(
+    AP,
+    &["access-point"],
+    &[
+        Case {
+            name: "written-frames",
+            run: written_frames,
+        },
+        Case {
+            name: "words-beside-keys",
+            run: words_beside_keys,
+        },
+    ],
+)
+.leasing(&NEEDS);
+const NEEDS: [Need; 2] = ear::needs(CHANNEL);
+
+type Mac = [u8; 6];
+const FOREIGN: Mac = [0x32, 0x11, 0x22, 0x33, 0x44, 0x55];
+const ALL: Mac = [0xff; 6];
+
+fn header(fc: [u8; 2], a: [Mac; 3], sequence: u16) -> Vec<u8> {
+    let mut frame = fc.to_vec();
+    frame.extend([0, 0]);
+    frame.extend(a.concat());
+    frame.extend(sequence.to_le_bytes());
+    frame
+}
+
+fn write(
+    cx: &mut Cx<'_>,
+    role: &str,
+    as_data: bool,
+    attempts: u8,
+    mpdu: &[u8],
+) -> Result<String, Failure> {
+    let mpdu = mpdu.iter().copied().collect();
+    let wrote = cx.device(role)?.call(
+        Write {
+            at: 0,
+            as_data,
+            attempts,
+            mpdu,
+        },
+        STEP,
+    )?;
+    Ok(format!("{wrote:?}"))
+}
+
+fn word(cx: &mut Cx<'_>, role: &str, at: u16, write: Option<u32>) -> Result<u32, Failure> {
+    Ok(cx.device(role)?.call(Word { at, write }, STEP)?.0)
+}
+
+fn refusals(cx: &mut Cx<'_>, role: &str) -> Result<[u16; 17], Failure> {
+    let Refusals(all) = cx.device(role)?.call(AskRefusals {}, STEP)?;
+    Ok(all)
+}
+
+/// The units that came since `from`, as `fc sequence-control a1 a2 a3 length`.
+fn seen(cx: &mut Cx<'_>, role: &str, from: &mut u32) -> Result<Vec<String>, Failure> {
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    let now = word(cx, role, 0x8000, None)?;
+    let mut all = Vec::new();
+    for one in *from..now {
+        let slot = (one % 128) as u16 * 2 + 0x8001;
+        let first = word(cx, role, slot, None)?.to_le_bytes();
+        let [a1, a2, a3, long] = word(cx, role, slot + 1, None)?.to_le_bytes();
+        all.push(format!(
+            "{:02x}{:02x} seq {} frag {} a1 {a1:02x} a2 {a2:02x} a3 {a3:02x} {long}",
+            first[0],
+            first[1],
+            u16::from_le_bytes([first[2], first[3]]) >> 4,
+            first[2] & 15,
+        ));
+    }
+    *from = now;
+    Ok(all)
+}
+
+fn msdu(number: u16) -> Vec<u8> {
+    let mut all = vec![0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0xb5];
+    all.extend(payload(number, PAYLOAD));
+    all
+}
+
+/// One row: what the ends said, what came out of the receiver's ring, what it gave and refused.
+fn row(
+    cx: &mut Cx<'_>,
+    name: &str,
+    (from, to): (&str, &str),
+    at: &mut u32,
+    run: impl FnOnce(&mut Cx<'_>) -> Result<Vec<String>, Failure>,
+) -> Result<(), Failure> {
+    take(cx, to)?;
+    let _old = seen(cx, to, at)?;
+    let before = refusals(cx, to)?;
+    let ends = run(cx)?;
+    let came = seen(cx, to, at)?;
+    let after = refusals(cx, to)?;
+    let taken = take(cx, to)?;
+    let refused: Vec<u16> = after
+        .iter()
+        .zip(before)
+        .map(|(a, b)| a.wrapping_sub(b))
+        .collect();
+    let said = serde_json::json!({
+        "ends": ends, "came": came, "refused": refused, "whole": taken.from.map(|of| of.whole),
+        "mismatched": taken.from.map(|of| of.mismatched),
+    });
+    println!("{name}: {said}");
+    keep(cx, from, &format!("written/{name}"), &said);
+    Ok(())
+}
+
+fn linked(cx: &mut Cx<'_>, protection: Protection) -> Result<(Mac, Mac), Failure> {
+    let [b, _] = STATIONS;
+    boot(cx)?;
+    let ap = start(cx, AP)?.access_point;
+    let own = start(cx, b)?.station;
+    start_bss(cx, AP, protection)?;
+    for (role, peer) in [(AP, own), (b, ap)] {
+        join(
+            cx,
+            role,
+            Join {
+                at: 0,
+                peer,
+                protection,
+                traffic: Traffic::Qos,
+            },
+        )?;
+    }
+    Ok((ap, own))
+}
+
+fn written_frames(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [b, _] = STATIONS;
+    let (ap, own) = linked(cx, Protection::Open)?;
+    let listening = ear::listens(cx, "written.pcap", CHANNEL)?;
+    let mut at = 0;
+    let mut at_b = 0;
+    let data = |fc1: u8, sequence: u16, qos: u8| {
+        let mut frame = header([0x88, fc1], [ap, own, ap], sequence);
+        frame.extend([qos, 0]);
+        frame
+    };
+    row(cx, "fragments", (b, AP), &mut at, |cx| {
+        let mut ends = Vec::new();
+        for n in 0..20_u16 {
+            let whole = msdu(n);
+            let (one, two) = whole.split_at(104);
+            let sequence = (0x700 + n) << 4;
+            for (flags, fragment, part) in [(0x05, 0, one), (0x01, 1, two), (0x09, 1, two)] {
+                let mut frame = data(flags, sequence | fragment, 0);
+                frame.extend(part);
+                ends.push(write(cx, b, true, 1, &frame)?);
+            }
+        }
+        Ok(ends)
+    })?;
+    row(cx, "whole-and-again", (b, AP), &mut at, |cx| {
+        let mut ends = Vec::new();
+        for n in 0..20_u16 {
+            for flags in [0x01, 0x09] {
+                let mut frame = data(flags, (0x740 + n) << 4, 0);
+                frame.extend(msdu(n));
+                ends.push(write(cx, b, true, 1, &frame)?);
+            }
+        }
+        Ok(ends)
+    })?;
+    let pack = |to: Mac, from: Mac, n: u16| {
+        let mut all = Vec::new();
+        for k in [n, n + 1] {
+            all.resize(all.len().next_multiple_of(4), 0);
+            let one = msdu(k);
+            all.extend(to);
+            all.extend(from);
+            all.extend((one.len() as u16).to_be_bytes());
+            all.extend(one);
+        }
+        all
+    };
+    row(cx, "a-msdu-up", (b, AP), &mut at, |cx| {
+        let mut ends = Vec::new();
+        for n in 0..20_u16 {
+            let mut frame = data(0x01, (0x780 + n) << 4, 0x80);
+            frame.extend(pack(ap, own, 2 * n));
+            ends.push(write(cx, b, true, 1, &frame)?);
+        }
+        Ok(ends)
+    })?;
+    row(cx, "a-msdu-down", (AP, b), &mut at_b, |cx| {
+        let mut ends = Vec::new();
+        for n in 0..20_u16 {
+            let mut frame = header([0x88, 0x02], [own, ap, ap], (0x780 + n) << 4);
+            frame.extend([0x80, 0]);
+            frame.extend(pack(own, ap, 2 * n));
+            ends.push(write(cx, AP, true, 1, &frame)?);
+        }
+        Ok(ends)
+    })?;
+    for (name, a1, a3) in [
+        ("probe-to-all", ALL, ALL),
+        ("probe-to-its-address", ap, ap),
+        ("probe-to-its-address-for-another", ap, FOREIGN),
+        ("probe-to-all-for-another", ALL, FOREIGN),
+        ("probe-to-another", FOREIGN, FOREIGN),
+    ] {
+        row(cx, name, (b, AP), &mut at, |cx| {
+            let mut ends = Vec::new();
+            for _ in 0..10 {
+                let mut frame = header([0x40, 0], [a1, own, a3], 0);
+                frame.extend([0, 0, 1, 2, 0x8c, 0x98]);
+                ends.push(write(cx, b, false, 1, &frame)?);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Ok(ends)
+        })?;
+    }
+    row(cx, "under-no-agreement", (b, AP), &mut at, |cx| {
+        let mut ends = Vec::new();
+        for n in 0..5_u16 {
+            let mut frame = data(0x01, (0x7c0 + n) << 4, 0x60);
+            frame.extend(msdu(n));
+            ends.push(write(cx, b, true, 1, &frame)?);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        Ok(ends)
+    })?;
+    row(cx, "block-ack-request", (b, AP), &mut at, |cx| {
+        let mut ends = Vec::new();
+        for _ in 0..5 {
+            let mut frame = vec![0x84, 0, 0, 0];
+            frame.extend(ap);
+            frame.extend(own);
+            frame.extend([0x04, 0, 0, 0x7d]);
+            ends.push(write(cx, b, false, 1, &frame)?);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        Ok(ends)
+    })?;
+    row(cx, "a-duration-of-ours", (b, AP), &mut at, |cx| {
+        let mut ends = Vec::new();
+        for (n, duration) in (0..).zip([0x1234_u16, 5_000, 32_767, 1]) {
+            let mut frame = data(0x01, (0x7e0 + n) << 4, 0);
+            frame[2..4].copy_from_slice(&duration.to_le_bytes());
+            frame.extend(msdu(n));
+            ends.push(write(cx, b, true, 1, &frame)?);
+        }
+        Ok(ends)
+    })?;
+    // The second bank: zero to RAW at both, one exchange, RAW at both.
+    let mut banks = Vec::new();
+    for (name, a1, down) in [
+        ("nothing", None, false),
+        ("b-to-ap", Some(ap), false),
+        ("b-to-nobody", Some(FOREIGN), false),
+        ("ap-to-b", Some(own), true),
+    ] {
+        for turn in 0..5_u16 {
+            for role in [AP, b] {
+                word(cx, role, 0xc30, Some(0))?;
+            }
+            let end = match a1 {
+                Some(a1) => {
+                    let (from, frame) = if down {
+                        let mut frame = header([0x88, 0x02], [a1, ap, ap], (0x7f0 + turn) << 4);
+                        frame.extend([0, 0]);
+                        frame.extend(msdu(turn));
+                        (AP, frame)
+                    } else {
+                        let mut frame = header([0x88, 0x01], [a1, own, ap], (0x7f0 + turn) << 4);
+                        frame.extend([0, 0]);
+                        frame.extend(msdu(turn));
+                        (b, frame)
+                    };
+                    write(cx, from, true, 1, &frame)?
+                }
+                None => String::new(),
+            };
+            let raw = [word(cx, AP, 0xc30, None)?, word(cx, b, 0xc30, None)?];
+            banks.push(format!("{name}: {end} ap {:08x} b {:08x}", raw[0], raw[1]));
+        }
+    }
+    println!("{banks:#?}");
+    keep(cx, AP, "written/second-bank", &banks);
+    let (file, report) = ear::heard(listening)?;
+    println!("{} octets, {} dropped", file.len(), report.counts.dropped);
+    Ok(())
+}
+
+fn words_beside_keys(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [b, _] = STATIONS;
+    let _ = linked(cx, Protection::Sealed(Key::First))?;
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    for role in [AP, b] {
+        let bitmap = format!("{:08x}", word(cx, role, 0x814, None)?);
+        println!("{role} KEY_VALID_BITMAP {bitmap}");
+        keep(cx, role, "written/key-valid-bitmap", &bitmap);
+    }
+    Ok(())
+}

@@ -64,6 +64,12 @@ oer_protocols_host_link_wire::messages! {
     topic GroupHeard = "port/group-heard";
     endpoint SendGroup = "port/send-group" => GroupSent;
     topic GroupSent = "port/group-sent";
+    endpoint Write = "port/write" => Wrote;
+    topic Wrote = "port/wrote";
+    endpoint Word = "port/word" => WordWas;
+    topic WordWas = "port/word-was";
+    endpoint AskRefusals = "port/ask-refusals" => Refusals;
+    topic Refusals = "port/refusals";
     endpoint Probe = "port/probe" => Probed;
     topic Probed = "port/probed";
     endpoint Listen = "port/listen" => Listening;
@@ -247,6 +253,44 @@ pub enum GroupSent {
     /// Nothing was sent.
     Refused(Refusal),
 }
+
+/// Send this MPDU, as it is written.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Write {
+    pub at: u8,
+    pub as_data: bool,
+    pub attempts: u8,
+    pub mpdu: heapless::Vec<u8, 480>,
+}
+
+/// What became of a [`Write`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Wrote {
+    Delivered,
+    NotAcknowledged,
+    NotSent,
+    Hung,
+    Refused(Refusal),
+}
+
+/// Read a word of the Wi-Fi MAC, and store `write` behind the read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Word {
+    pub at: u16,
+    pub write: Option<u32>,
+}
+
+/// What it was.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct WordWas(pub u32);
+
+/// The refusals by reason since the start.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskRefusals {}
+
+/// By the order of the engine's own fields.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Refusals(pub [u16; 17]);
 
 /// Send `frames` Probe Requests of the station's to everybody, for the network [`SSID`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -1151,6 +1195,9 @@ oer_protocols_host_link_device::service! {
         HearGroup(HearGroup) => command hear_group,
         SendGroup(SendGroup) => command send_group,
         Probe(Probe) => command probe,
+        Write(Write) => command write,
+        Word(Word) => command word,
+        AskRefusals(AskRefusals) => command ask_refusals,
         Listen(Listen) => command listen,
         SetPowerMode(SetPowerMode) => command set_power_mode,
         Agree(Agree) => command agree,

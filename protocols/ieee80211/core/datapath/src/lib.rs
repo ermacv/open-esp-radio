@@ -23,6 +23,23 @@ mod aggregate;
 mod own;
 pub use aggregate::AggregateRetry;
 pub mod cost;
+/// Measure branch: the units that came out of the ring, the beacons apart: a count, then two words each.
+pub static SEEN: [core::sync::atomic::AtomicU32; 257] =
+    [const { core::sync::atomic::AtomicU32::new(0) }; 257];
+
+pub(crate) fn seen(octets: &[u8]) {
+    use core::sync::atomic::Ordering::SeqCst;
+    let at = |k: usize| octets.get(k).copied().unwrap_or(0);
+    if at(0) == 0x80 {
+        return;
+    }
+    let count = SEEN[0].load(SeqCst);
+    let slot = (count as usize % 128) * 2 + 1;
+    SEEN[slot].store(u32::from_le_bytes([at(0), at(1), at(22), at(23)]), SeqCst);
+    let long = octets.len().min(255) as u8;
+    SEEN[slot + 1].store(u32::from_le_bytes([at(9), at(15), at(21), long]), SeqCst);
+    SEEN[0].store(count.wrapping_add(1), SeqCst);
+}
 pub mod engine;
 pub mod events;
 pub mod heard;

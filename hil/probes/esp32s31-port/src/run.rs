@@ -376,6 +376,34 @@ async fn live<'id, 'w>(
                     Ask::WatchChannel(micros) => {
                         Reply::Host(Answer::ChannelWatched(radio.watches(micros, timer).await))
                     }
+                    Ask::Write(asked) => {
+                        Reply::Host(Answer::Wrote(radio.writes(&asked, timer).await))
+                    }
+                    Ask::Word(asked) => Reply::Host(Answer::WordWas(word(asked))),
+                    Ask::Refusals => {
+                        Reply::Host(Answer::Refusals(match role::refusals(radio.engine) {
+                            Some(now) => service::Refusals([
+                                now.link_held,
+                                now.no_link,
+                                now.no_place_to_wait,
+                                now.late,
+                                now.foreign,
+                                now.unverified,
+                                now.no_key,
+                                now.earlier_key,
+                                now.replayed,
+                                now.duplicate,
+                                now.own,
+                                now.aggregated_eapol,
+                                now.fragment,
+                                now.undecapsulable,
+                                now.amsdu_addresses,
+                                now.no_agreement,
+                                now.reorder,
+                            ]),
+                            None => service::Refusals([u16::MAX; 17]),
+                        }))
+                    }
                     Ask::Lines => Reply::Host(Answer::Lines(LinesTaken::Taken(radio.lines.take()))),
                     Ask::Begins(to) => radio.begins(to),
                     Ask::Settles(chains) => Reply::Settled(radio.settling(chains, timer).await),
@@ -680,6 +708,33 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             }
             if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
                 return Ok(None);
+            }
+        }
+    }
+
+    /// Send the frame of `asked` as it is.
+    async fn writes(&mut self, asked: &service::Write, timer: &RadioTimer<'_>) -> service::Wrote {
+        let Some(until) = timer.now().checked_add(BOUND) else {
+            return service::Wrote::Hung;
+        };
+        let before = ends();
+        match role::writes(self.on(timer.now()), asked) {
+            Ok(owed) => self.owed = self.owed.and(owed),
+            Err(refusal) => return service::Wrote::Refused(refusal),
+        }
+        loop {
+            let (owed, end) = role::asked(self.on(timer.now()));
+            self.owed = self.owed.and(owed);
+            if let Some(end) = end {
+                self.ends.rates.apart(ends().wrapping_sub(before));
+                return match end {
+                    FrameEnd::Delivered => service::Wrote::Delivered,
+                    FrameEnd::NotAcknowledged => service::Wrote::NotAcknowledged,
+                    FrameEnd::NotSent(_) => service::Wrote::NotSent,
+                };
+            }
+            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
+                return service::Wrote::Hung;
             }
         }
     }
@@ -1108,6 +1163,23 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             needs_stop: self.ends.net.needs_stop,
             ..Received::default()
         }
+    }
+}
+
+/// The MAC's word of `asked`, and the store behind its read.
+fn word(asked: service::Word) -> service::WordWas {
+    if let Some(at) = asked.at.checked_sub(0x8000) {
+        let seen = &oer_protocols_ieee80211_core_datapath::SEEN[usize::from(at) % 257];
+        return service::WordWas(seen.load(core::sync::atomic::Ordering::SeqCst));
+    }
+    let at = (0x2010_4000_usize + usize::from(asked.at & 0xffc)) as *mut u32;
+    // SAFETY: a measure branch's: the MAC runs, and nobody else stores to the word asked for.
+    unsafe {
+        let was = at.read_volatile();
+        if let Some(write) = asked.write {
+            at.write_volatile(write);
+        }
+        service::WordWas(was)
     }
 }
 
