@@ -880,9 +880,9 @@ pub enum TxopRtsSaid {
 }
 
 impl TxopRtsSaid {
-    /// Of the field's ten bits.
-    pub const fn from_field(field: u16) -> Self {
-        match (field, HeTxopDurationRtsThreshold::new(field)) {
+    /// Of the field.
+    pub const fn from_field(field: oer_portable_values_bounded::bits::U16<10>) -> Self {
+        match (field.get(), HeTxopDurationRtsThreshold::new(field.get())) {
             (_, Some(threshold)) => Self::At(threshold),
             (0, None) => Self::Unchanged,
             (_, None) => Self::Off,
@@ -908,11 +908,6 @@ impl HeTxopDurationRtsThreshold {
             Some(units) => Some(Self(units)),
             None => None,
         }
-    }
-
-    /// Threshold in native 32 microsecond units.
-    pub const fn units_32_us(self) -> u16 {
-        self.0.get()
     }
 
     /// The span of the domain `D` the threshold lasts: at most 1022 * 32 µs.
@@ -1368,7 +1363,7 @@ oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2024, 9.4.2.248 (HE Operation element).
     pub struct HeOperationFields[6] (little) {
         pub default_pe, with_default_pe: (DefaultPeDuration) = 0..3;
-        pub rts_threshold, with_rts_threshold: u16 = 4..14;
+        pub rts_threshold, with_rts_threshold: (u16) = 4..14;
         pub vht_operation_present, with_vht_operation_present: bool = 14..15;
         pub co_hosted_bss, with_co_hosted_bss: bool = 15..16;
         pub er_su_disabled, with_er_su_disabled: bool = 16..17;

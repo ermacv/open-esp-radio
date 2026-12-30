@@ -303,7 +303,7 @@ fn the_length_threshold_protects_a_long_psdu_to_one_receiver() {
 
 /// `bss` with the network's threshold of `units`.
 fn with_threshold(bss: BssProtection, units: u16) -> ProtectionPolicy {
-    let said = TxopRtsSaid::from_field(units);
+    let said = TxopRtsSaid::from_field(oer_portable_values_bounded::bits::U16::new(units).unwrap());
     let he_txop_rts_threshold = TxopRtsThreshold::Off.after(said);
     let bss = BssProtection {
         he_txop_rts_threshold,
@@ -493,6 +493,11 @@ fn an_element_changes_the_threshold_by_its_code() {
         (off, 1, at(1)),
         (at(64), 1022, at(1022)),
     ] {
-        assert_eq!(was.after(TxopRtsSaid::from_field(field)), is);
+        assert_eq!(
+            was.after(TxopRtsSaid::from_field(
+                oer_portable_values_bounded::bits::U16::new(field).unwrap()
+            )),
+            is
+        );
     }
 }

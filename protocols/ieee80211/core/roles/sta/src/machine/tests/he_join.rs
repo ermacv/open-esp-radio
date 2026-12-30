@@ -1264,7 +1264,12 @@ fn the_threshold_of_time_follows_the_beacons_that_name_one() {
             world.run(at(31));
             assert!(world.station.is_connected());
             let of = |world: &World<'_>| rules(world).protection.he_txop_rts_threshold;
-            assert_eq!(of(&world), off.after(TxopRtsSaid::from_field(associated)));
+            assert_eq!(
+                of(&world),
+                off.after(TxopRtsSaid::from_field(
+                    oer_portable_values_bounded::bits::U16::new(associated).unwrap()
+                ))
+            );
             told(&mut world);
             for (turn, (said, holds)) in beacons.iter().enumerate() {
                 let was = of(&world);
