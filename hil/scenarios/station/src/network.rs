@@ -222,8 +222,13 @@ pub struct Listens(Operating);
 
 impl Listens {
     pub fn begins(cx: &mut Cx<'_>) -> Result<Self, Failure> {
+        Self::to_a_joining(cx, "air.pcap")
+    }
+
+    /// The laptop, keeping whole requests, in the file `name`.
+    pub fn to_a_joining(cx: &mut Cx<'_>, name: &str) -> Result<Self, Failure> {
         let listening = cx.operate(
-            "air.pcap",
+            name,
             Operation::Laptop {
                 request: LaptopOperation::Listen {
                     channel: CHANNEL,

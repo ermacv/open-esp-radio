@@ -68,6 +68,15 @@ image of each role named, built with exactly those features). Each case says how
 
 A run that got no device writes the file too, without devices: each case is there as skipped.
 
+## A guest
+
+A scenario may name an image of the ESP-IDF catalog (`Scenario::visited_by`), which is built with its own images before
+anything is held. A case asks for it with `Cx::guest(role, protocol)`: the device's link is let go, the image is written
+under the lease that stands, and the case speaks to it by the lines of the stand's peers (`Guest::ask`), whose first word
+alone is ever told. The case itself is lent by `Guest::case`, for the stand's equipment meanwhile; the device has no link
+then. **As the guest goes, by `Guest::ends` or by any way out of the case, the scenario's image is written again**, and the
+device goes on as a new boot of it. A guest that refuses, says nothing or is not written leaves the case not judged.
+
 ## Verdicts
 
 | In the file | What it says | Exit code of a run whose worst it is |

@@ -370,6 +370,10 @@ pub(crate) trait Device {
     fn profile(&mut self, boot: &Boot) -> Option<crate::profile::Report>;
     /// Begin it anew, for a case of which a part is asked.
     fn profile_from_here(&mut self, boot: &Boot);
+    /// Let the link go and the scenario's guest onto the board: its console.
+    fn guest(&mut self) -> Result<Box<dyn crate::guest::Wire>, String>;
+    /// Return the new boot of the built image, which is written again behind a guest.
+    fn own_again(&mut self) -> Result<Boot, String>;
 }
 
 impl Device for Dut<'_> {
@@ -413,6 +417,21 @@ impl Device for Dut<'_> {
         self.let_go_running();
         self.board.reset()?;
         self.reconnect(previous, "the reset")
+    }
+
+    fn guest(&mut self) -> Result<Box<dyn crate::guest::Wire>, String> {
+        self.seen = self.last_boot();
+        // The write needs the console the link holds.
+        self.let_go_running();
+        self.board.takes_its_guest()
+    }
+
+    fn own_again(&mut self) -> Result<Boot, String> {
+        let previous = self.last_boot();
+        self.board.takes_its_own()?;
+        let what = "the guest";
+        let (link, answered) = self.reopen(what)?;
+        self.take(link, answered, previous, what)
     }
 
     fn power_cycle(&mut self) -> Result<Boot, String> {

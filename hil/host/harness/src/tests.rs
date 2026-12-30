@@ -99,7 +99,7 @@ pub(crate) fn serve(mut device: Device) {
 /// its answer, `Ask(UNASKED)` sends a message nobody asked for, `Ask(GAP)`
 /// skips two numbers of its sequence, `Ask(TORN)` writes a torn frame and
 /// `Ask(NOTE)` a line of text.
-fn answer(mut device: Device) {
+pub(crate) fn answer(mut device: Device) {
     while let Some(request) = device.request() {
         answer_one(&mut device, &request);
     }

@@ -116,6 +116,39 @@ pub(crate) struct FakeBoard {
     pub hello: fn() -> Hello,
     /// The examinations the board was asked for, without a reset.
     pub examined: Cell<usize>,
+    /// What its guest says to a line that begins with a word, the empty one as it starts.
+    pub guest: &'static [(&'static str, &'static str)],
+    /// How often the guest was written, and how often the own image behind it.
+    pub visits: Cell<(usize, usize)>,
+}
+
+/// The console of a guest that has its answers ready.
+struct Speaks {
+    answers: &'static [(&'static str, &'static str)],
+    said: std::cell::RefCell<std::collections::VecDeque<u8>>,
+}
+
+impl Speaks {
+    fn says(&self, word: &str) {
+        for (_, says) in self.answers.iter().filter(|(asked, _)| *asked == word) {
+            self.said.borrow_mut().extend(says.as_bytes());
+        }
+    }
+}
+
+impl crate::guest::Wire for Speaks {
+    fn send(&self, octets: &[u8]) -> Result<(), String> {
+        let line = String::from_utf8_lossy(octets);
+        self.says(line.split_whitespace().next().unwrap_or_default());
+        Ok(())
+    }
+
+    /// A few octets at a time, as a console gives them; none when all was said, and nobody waits for more.
+    fn next(&self, _: std::time::Duration) -> Result<Option<Vec<u8>>, String> {
+        let mut said = self.said.borrow_mut();
+        let few = said.len().min(7);
+        Ok((few > 0).then(|| said.drain(..few).collect()))
+    }
 }
 
 /// What the fake board's examination answers: one hart halted at
@@ -135,6 +168,8 @@ impl FakeBoard {
             closing_links: Cell::new(0),
             absent: Cell::new(0),
             examined: Cell::new(0),
+            guest: &[],
+            visits: Cell::new((0, 0)),
         }
     }
 }
@@ -162,6 +197,24 @@ impl Board for FakeBoard {
     }
     fn power_cycle(&self) -> Result<(), String> {
         self.reset()
+    }
+    fn takes_its_guest(&self) -> Result<Box<dyn crate::guest::Wire>, String> {
+        let (guest, own) = self.visits.get();
+        self.visits.set((guest + 1, own));
+        self.image_up.set(false);
+        let speaks = Speaks {
+            answers: self.guest,
+            said: std::cell::RefCell::default(),
+        };
+        speaks.says("");
+        Ok(Box::new(speaks))
+    }
+    fn takes_its_own(&self) -> Result<(), String> {
+        let (guest, own) = self.visits.get();
+        self.visits.set((guest, own + 1));
+        self.boots.set(self.boots.get() + 1);
+        self.image_up.set(true);
+        Ok(())
     }
     fn connect(&self) -> Result<Link, String> {
         if self.absent.get() > 0 {

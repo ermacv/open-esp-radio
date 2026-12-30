@@ -10,6 +10,7 @@ use oer_lab_records::router::{
     HeBasicSet, HeGuard, HeldRate, RouterChannelWidth, RouterFormat, RouterSecurity,
 };
 use oer_protocols_host_link_wire::Service as _;
+use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
 use crate::he::demanding;
@@ -48,24 +49,24 @@ pub fn main() -> Main {
 
 /// What the router is held to, each unless its own choice.
 #[derive(Clone, Copy)]
-struct Row {
+pub struct Row {
     rate: Option<HeldRate>,
     dbm: Option<u8>,
 }
 
-const OWN: Row = Row {
+pub const OWN: Row = Row {
     rate: None,
     dbm: None,
 };
 
-const fn at(mcs: u8, guard: HeGuard) -> Row {
+pub const fn at(mcs: u8, guard: HeGuard) -> Row {
     Row {
         rate: Some(HeldRate::He { mcs, guard }),
         dbm: None,
     }
 }
 
-const fn below(row: Row, dbm: u8) -> Row {
+pub const fn below(row: Row, dbm: u8) -> Row {
     Row {
         rate: row.rate,
         dbm: Some(dbm),
@@ -119,12 +120,9 @@ fn forth_and_back(cx: &mut Cx<'_>, format: RouterFormat, rows: &[Row]) -> Result
     names(cx, &network, Security::Wpa3, network.passphrase())?;
     joins(cx, LINK)?;
     let address = leases(cx, LINK)?;
-    let joined = Joined::at(cx, network, address, 20)?;
+    let joined = Joined::at(cx, "", address, 20)?;
     let before = stands(cx)?;
-    for (number, row) in rows.iter().chain(rows.iter().rev()).enumerate() {
-        let told = held_to(cx, &joined, number, *row)?;
-        cx.measure(format!("row-{number}"), told);
-    }
+    go(&mut Device { cx, joined }, "", rows)?;
     let now = stands(cx)?;
     leaves(cx)?;
     check(
@@ -133,23 +131,61 @@ fn forth_and_back(cx: &mut Cx<'_>, format: RouterFormat, rows: &[Row]) -> Result
     )
 }
 
-fn held_to(
-    cx: &mut Cx<'_>,
-    joined: &Joined,
+/// Who receives in the rows.
+pub trait Receives<'a> {
+    fn station(&self) -> Eui48;
+    /// The case it is in.
+    fn case(&mut self) -> &mut Cx<'a>;
+    /// This host's datagrams go to it for the time of the row that `row` names: what came of them.
+    fn takes(&mut self, row: &str) -> Result<serde_json::Value, Failure>;
+}
+
+/// The device under test, which has joined.
+pub struct Device<'c, 'a> {
+    pub cx: &'c mut Cx<'a>,
+    pub joined: Joined,
+}
+
+impl<'a> Receives<'a> for Device<'_, 'a> {
+    fn station(&self) -> Eui48 {
+        self.joined.own
+    }
+
+    fn case(&mut self) -> &mut Cx<'a> {
+        self.cx
+    }
+
+    fn takes(&mut self, row: &str) -> Result<serde_json::Value, Failure> {
+        flooded(self.cx, &self.joined, row)
+    }
+}
+
+/// The rows forth and back, each measured under its number. `turn` begins the names of all of them.
+pub fn go<'a>(to: &mut impl Receives<'a>, turn: &str, rows: &[Row]) -> Result<(), Failure> {
+    for (number, row) in rows.iter().chain(rows.iter().rev()).enumerate() {
+        let told = held_to(to, turn, number, *row)?;
+        to.case().measure(format!("{turn}row-{number}"), told);
+    }
+    Ok(())
+}
+
+fn held_to<'a>(
+    to: &mut impl Receives<'a>,
+    turn: &str,
     number: usize,
     row: Row,
 ) -> Result<serde_json::Value, Failure> {
     let rate = row
         .rate
-        .map(|rate| Network::holds(cx, &format!("rate-{number}"), rate))
+        .map(|rate| Network::holds(to.case(), &format!("{turn}rate-{number}"), rate))
         .transpose()?;
     let power = row
         .dbm
-        .map(|dbm| Network::limits(cx, &format!("power-{number}"), dbm))
+        .map(|dbm| Network::limits(to.case(), &format!("{turn}power-{number}"), dbm))
         .transpose()?;
-    let ear = Listens::to_headers(cx, &format!("ear-{number}.pcap"))?;
-    let mut told = flooded(cx, joined, &format!("row-{number}"))?;
-    let heard = ear.ends_with_levels(joined.own)?;
+    let ear = Listens::to_headers(to.case(), &format!("{turn}ear-{number}.pcap"))?;
+    let mut told = to.takes(&format!("{turn}row-{number}"))?;
+    let heard = ear.ends_with_levels(to.station())?;
     for operation in [power, rate].into_iter().flatten() {
         operation.end(END)?;
     }
