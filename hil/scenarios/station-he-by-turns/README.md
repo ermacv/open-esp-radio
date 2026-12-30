@@ -10,9 +10,10 @@ that of [`station`](../station/README.md).
 | Case | Its turns | The rows of each, forth and back |
 | --- | --- | --- |
 | `by-turns` | ours, the vendor's, ours, the vendor's | the router's own choice; HE-MCS 9 held; both again at 9 dBm at the most |
+| `by-turns-weaker` | the same turns | held rates alone, HE-MCS 7 and 9, at 5, 3 and 1 dBm at the most: the weakest that the router's power makes |
 | `the-vendors-with-stbc` | the vendor's | the router's own choice; the same at 9 dBm |
 
-A turn is one image and one join. In `by-turns` the vendor's says of itself what ours says, HE-MCS 0 to 9 and no reception
+A turn is one image and one join. In the turns of both the vendor's says of itself what ours says, HE-MCS 0 to 9 and no reception
 of STBC, for the router sends by what it was told; in the other case it says STBC too. **`<turn>-said` has what the laptop
 heard of each request**: two turns are compared where that is the same.
 

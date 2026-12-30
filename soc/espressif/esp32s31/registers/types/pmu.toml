@@ -2045,40 +2045,148 @@ reset = { value = 0x0 }
 reserved = { mask = 0x8007f000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_PMU_REG_H"] }
 
 [[registers.fields]]
-name = "TIE_LOW_XPD_PLL_I2C"
-bits = "3:0"
+name = "TIE_LOW_XPD_CPLL_I2C"
+bits = "0"
 class = "write-trigger"
-description = "need_des"
+description = "Force the CPU PLL's analog-I2C power control low."
 
 [[registers.fields]]
-name = "TIE_LOW_XPD_PLL"
-bits = "7:4"
+name = "TIE_LOW_XPD_BBPLL_I2C"
+bits = "1"
 class = "write-trigger"
-description = "need_des"
+description = "Force the baseband PLL's analog-I2C power control low."
 
 [[registers.fields]]
-name = "TIE_LOW_GLOBAL_PLL_ICG"
-bits = "11:8"
+name = "TIE_LOW_XPD_APLL_I2C"
+bits = "2"
 class = "write-trigger"
-description = "need_des"
+description = "Force the audio PLL's analog-I2C power control low."
 
 [[registers.fields]]
-name = "TIE_HIGH_GLOBAL_PLL_ICG"
-bits = "22:19"
+name = "TIE_LOW_XPD_MPLL_I2C"
+bits = "3"
 class = "write-trigger"
-description = "need_des"
+description = "Force the memory PLL's analog-I2C power control low."
 
 [[registers.fields]]
-name = "TIE_HIGH_XPD_PLL_I2C"
-bits = "26:23"
+name = "TIE_LOW_XPD_CPLL"
+bits = "4"
 class = "write-trigger"
-description = "need_des"
+description = "Force the CPU PLL's power control low."
 
 [[registers.fields]]
-name = "TIE_HIGH_XPD_PLL"
-bits = "30:27"
+name = "TIE_LOW_XPD_BBPLL"
+bits = "5"
 class = "write-trigger"
-description = "need_des"
+description = "Force the baseband PLL's power control low."
+
+[[registers.fields]]
+name = "TIE_LOW_XPD_APLL"
+bits = "6"
+class = "write-trigger"
+description = "Force the audio PLL's power control low."
+
+[[registers.fields]]
+name = "TIE_LOW_XPD_MPLL"
+bits = "7"
+class = "write-trigger"
+description = "Force the memory PLL's power control low."
+
+[[registers.fields]]
+name = "TIE_LOW_GLOBAL_CPLL_ICG"
+bits = "8"
+class = "write-trigger"
+description = "Force the CPU PLL's clock gate low."
+
+[[registers.fields]]
+name = "TIE_LOW_GLOBAL_BBPLL_ICG"
+bits = "9"
+class = "write-trigger"
+description = "Force the baseband PLL's clock gate low."
+
+[[registers.fields]]
+name = "TIE_LOW_GLOBAL_APLL_ICG"
+bits = "10"
+class = "write-trigger"
+description = "Force the audio PLL's clock gate low."
+
+[[registers.fields]]
+name = "TIE_LOW_GLOBAL_MPLL_ICG"
+bits = "11"
+class = "write-trigger"
+description = "Force the memory PLL's clock gate low."
+
+[[registers.fields]]
+name = "TIE_HIGH_GLOBAL_CPLL_ICG"
+bits = "19"
+class = "write-trigger"
+description = "Force the CPU PLL's clock gate high."
+
+[[registers.fields]]
+name = "TIE_HIGH_GLOBAL_BBPLL_ICG"
+bits = "20"
+class = "write-trigger"
+description = "Force the baseband PLL's clock gate high."
+
+[[registers.fields]]
+name = "TIE_HIGH_GLOBAL_APLL_ICG"
+bits = "21"
+class = "write-trigger"
+description = "Force the audio PLL's clock gate high."
+
+[[registers.fields]]
+name = "TIE_HIGH_GLOBAL_MPLL_ICG"
+bits = "22"
+class = "write-trigger"
+description = "Force the memory PLL's clock gate high."
+
+[[registers.fields]]
+name = "TIE_HIGH_XPD_CPLL_I2C"
+bits = "23"
+class = "write-trigger"
+description = "Force the CPU PLL's analog-I2C power control high."
+
+[[registers.fields]]
+name = "TIE_HIGH_XPD_BBPLL_I2C"
+bits = "24"
+class = "write-trigger"
+description = "Force the baseband PLL's analog-I2C power control high."
+
+[[registers.fields]]
+name = "TIE_HIGH_XPD_APLL_I2C"
+bits = "25"
+class = "write-trigger"
+description = "Force the audio PLL's analog-I2C power control high."
+
+[[registers.fields]]
+name = "TIE_HIGH_XPD_MPLL_I2C"
+bits = "26"
+class = "write-trigger"
+description = "Force the memory PLL's analog-I2C power control high."
+
+[[registers.fields]]
+name = "TIE_HIGH_XPD_CPLL"
+bits = "27"
+class = "write-trigger"
+description = "Force the CPU PLL's power control high."
+
+[[registers.fields]]
+name = "TIE_HIGH_XPD_BBPLL"
+bits = "28"
+class = "write-trigger"
+description = "Force the baseband PLL's power control high."
+
+[[registers.fields]]
+name = "TIE_HIGH_XPD_APLL"
+bits = "29"
+class = "write-trigger"
+description = "Force the audio PLL's power control high."
+
+[[registers.fields]]
+name = "TIE_HIGH_XPD_MPLL"
+bits = "30"
+class = "write-trigger"
+description = "Force the memory PLL's power control high."
 
 [[registers]]
 name = "IMM_SLEEP_SYSCLK"

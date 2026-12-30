@@ -46,29 +46,6 @@ use oer_soc_espressif_esp32s31_pac::{instances, pmu::PmuBootClock};
 /// The PMU's place in the chip: its instance's base.
 pub type Placed = At<instances::Pmu>;
 
-/// A PLL's lane in the PMU's immediate tie fields (`IMM_HP_CK_POWER_1`):
-/// each 4-bit tie field holds one bit per PLL.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/soc/esp32s31/register/soc/pmu_reg.h:1964-2133` (the
-/// per-PLL bits: CPLL the lowest, MPLL the highest of each field).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PllLane {
-    Cpll,
-    Bbpll,
-    Mpll,
-}
-
-impl PllLane {
-    const fn bit(self) -> U32<4> {
-        match self {
-            Self::Cpll => U32::constant::<0b0001>(),
-            Self::Bbpll => U32::constant::<0b0010>(),
-            Self::Mpll => U32::constant::<0b1000>(),
-        }
-    }
-}
-
 /// Whether the PSRAM supply's current is limited.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CurrentLimit {
@@ -123,49 +100,43 @@ impl<P: Placement> BootPower<P> {
         Self { part }
     }
 
-    /// Tie the CPU PLL's lane high: its power, its analog-I²C power, then
+    /// Tie the CPU PLL high: its power, its analog-I²C power, then
     /// its clock gate.
     ///
     /// SOURCE: ESP-IDF 4d80c1b2
     /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:93-99`
     /// (`clk_ll_cpll_enable`).
     pub fn tie_cpu_pll(&mut self) {
-        let lane = PllLane::Cpll.bit();
-        self.part.trigger_imm_hp_ck_power_1_tie_high_xpd_pll(lane);
+        self.part.trigger_imm_hp_ck_power_1_tie_high_xpd_cpll();
+        self.part.trigger_imm_hp_ck_power_1_tie_high_xpd_cpll_i2c();
         self.part
-            .trigger_imm_hp_ck_power_1_tie_high_xpd_pll_i2c(lane);
-        self.part
-            .trigger_imm_hp_ck_power_1_tie_high_global_pll_icg(lane);
+            .trigger_imm_hp_ck_power_1_tie_high_global_cpll_icg();
     }
 
-    /// Tie the BBPLL's lane high: its power and its analog-I²C power, then its clock
+    /// Tie the BBPLL high: its power and its analog-I²C power, then its clock
     /// gate. No boot user ties it low: the console's clock comes from it too, and an
     /// earlier stage left it running.
     ///
     /// SOURCE: ESP_IDF_B30AD8BA_S31_BBPLL_ENABLE;
     /// HW_S31_VOLTAGE_MONITOR_20261224 (it runs at our program's start).
     pub fn tie_baseband_pll(&mut self) {
-        let lane = PllLane::Bbpll.bit();
-        self.part.trigger_imm_hp_ck_power_1_tie_high_xpd_pll(lane);
+        self.part.trigger_imm_hp_ck_power_1_tie_high_xpd_bbpll();
+        self.part.trigger_imm_hp_ck_power_1_tie_high_xpd_bbpll_i2c();
         self.part
-            .trigger_imm_hp_ck_power_1_tie_high_xpd_pll_i2c(lane);
-        self.part
-            .trigger_imm_hp_ck_power_1_tie_high_global_pll_icg(lane);
+            .trigger_imm_hp_ck_power_1_tie_high_global_bbpll_icg();
     }
 
-    /// Tie the memory PLL's lane high: its clock gate, its power, then its
+    /// Tie the memory PLL high: its clock gate, its power, then its
     /// analog-I²C power.
     ///
     /// SOURCE: ESP-IDF 4d80c1b2
     /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:200-208`
     /// (`clk_ll_mpll_enable`: the gate tie, then the power ties).
     pub fn tie_memory_pll(&mut self) {
-        let lane = PllLane::Mpll.bit();
         self.part
-            .trigger_imm_hp_ck_power_1_tie_high_global_pll_icg(lane);
-        self.part.trigger_imm_hp_ck_power_1_tie_high_xpd_pll(lane);
-        self.part
-            .trigger_imm_hp_ck_power_1_tie_high_xpd_pll_i2c(lane);
+            .trigger_imm_hp_ck_power_1_tie_high_global_mpll_icg();
+        self.part.trigger_imm_hp_ck_power_1_tie_high_xpd_mpll();
+        self.part.trigger_imm_hp_ck_power_1_tie_high_xpd_mpll_i2c();
     }
 
     /// Limit the PSRAM supply's current (`EXT_CUR_LIM`), or lift the limit.
