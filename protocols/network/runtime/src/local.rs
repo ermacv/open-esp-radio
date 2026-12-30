@@ -466,12 +466,10 @@ impl<
     const CREDITS: usize,
     const RECEIVED: usize,
     const NEIGHBORS: usize,
-    const BLOCKS: usize,
     T: Copy,
     S: Serves,
     X: Streams<'m, B, SIZE>,
-> Owner<B, T>
-    for NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, T, S, X>
+> Owner<B, T> for NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>
 {
     fn declare(
         &mut self,
@@ -527,17 +525,12 @@ impl<
     const CREDITS: usize,
     const RECEIVED: usize,
     const NEIGHBORS: usize,
-    const BLOCKS: usize,
     T: Copy,
     S: Serves,
     X: Streams<'m, B, SIZE>,
     P: FramePort,
 > Owner<B, T>
-    for Telling<
-        '_,
-        NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, T, S, X>,
-        P,
-    >
+    for Telling<'_, NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>, P>
 {
     fn declare(
         &mut self,

@@ -525,7 +525,7 @@ says of it.
 | `ConnectionOptions::closed_window` | for ever (MUST-37) |
 | `ConnectionOptions::keep_alive` | off (MUST-25), and two hours at least before the first question (MUST-28); Linux asks again each 75 s, 9 times |
 | `ConnectionOptions::coalesce` | on (SHLD-7), and off by choice (MUST-17) |
-| `PLACES`, `WAITS`, `ANSWERS`, `LISTENERS` | connections, pairs at rest, answers to strangers and ports listened on at once |
+| `PLACES`, `WAITS`, `LISTENERS` | connections, pairs at rest and ports listened on at once. The answers owed to strangers at once are two, whatever the composition |
 | `WindowBlocks`: `connect`, `accept`, `ListenOptions::window` | the blocks of this connection's window, up to `CELLS` |
 | `ListenOptions::waiting` | a listener's handshakes and connections nobody accepted yet: nobody says |
 | `SEGMENTS` | segments under way at once: `BLOCKS` at least, and more for peers whose segments are smaller than a block |

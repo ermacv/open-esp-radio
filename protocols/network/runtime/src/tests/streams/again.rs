@@ -28,7 +28,7 @@ fn at_once<F: Future>(future: F) -> F::Output {
 fn uses<'n, B: Brand + 'n>(
     service: &mut Net<'n, B>,
     (lanes, seats): (
-        RestingLanes<'n, 'n, B, SIZE, DEPTH, RECEIVED, CREDITS>,
+        RestingLanes<'n, 'n, B, SIZE, RECEIVED, CREDITS>,
         [OneSeat<'n, B>; SEATS],
     ),
     (stop, clock): (&Sender<'n, (), 1>, &'static VirtualClock),
@@ -198,9 +198,7 @@ fn the_rest_waits_for_the_last_that_is_held_and_hears_it_go() {
 }
 
 /// A socket on port 5000, on storage of its own.
-fn bind<'n, B: Brand + 'n>(
-    service: &mut Net<'n, B>,
-) -> Socket<'n, 'n, B, SIZE, DEPTH, RECEIVED, CREDITS> {
+fn bind<'n, B: Brand + 'n>(service: &mut Net<'n, B>) -> Socket<'n, 'n, B, SIZE, RECEIVED, CREDITS> {
     let lanes = SocketLanes::place(Box::leak(Box::new_uninit()));
     service
         .bind(5000, Dscp::default(), Group::shared(), lanes)

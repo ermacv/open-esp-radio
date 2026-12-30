@@ -989,19 +989,11 @@ pub enum NetEvent {
 }
 
 /// End every datagram that waits for `address` as `outcome`, its block home.
-fn end_waiting<
-    'm,
-    B,
-    const SIZE: usize,
-    const CREDITS: usize,
-    const RECEIVED: usize,
-    const BLOCKS: usize,
-    T: Copy,
->(
+fn end_waiting<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: usize, T: Copy>(
     sockets: &mut [Socket<'m, B, SIZE, CREDITS, RECEIVED, T>],
     address: Ipv4Address,
     outcome: Outcome,
-    pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+    pool: &mut Pool<'m, B, SIZE>,
 ) {
     for socket in sockets {
         socket.places.end_through(Some(address), outcome, pool);
@@ -1501,10 +1493,10 @@ impl<
     /// block home, every neighbor and owed ARP reply is forgotten, as they
     /// were for the old network, and sockets stay open: they hold a port on
     /// the interface, not an address.
-    fn readdressed<const BLOCKS: usize>(
+    fn readdressed(
         &mut self,
         before: Option<Ipv4>,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
         events: &mut impl EventSink<NetEvent>,
     ) {
         if self.address.ipv4() == before {
@@ -1673,13 +1665,13 @@ impl<
     /// # Errors
     /// [`OpenRefused`]; [`OpenRefused::Loans`] when the account refuses the
     /// credit. A refusal changes nothing.
-    pub fn open_lending<const BLOCKS: usize>(
+    pub fn open_lending(
         &mut self,
         port: u16,
         dscp: Dscp,
         group: Group<B>,
         credit: usize,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
     ) -> Result<SocketId<B>, OpenRefused> {
         self.open_socket(port, dscp, group, || {
             let lender = pool.loans().grant(credit).map_err(OpenRefused::Loans)?;
@@ -2063,11 +2055,11 @@ impl<
 
     /// Take `queued` back: its block returns to `pool`, and its command ends
     /// [`Outcome::Evicted`].
-    pub fn evict<const BLOCKS: usize>(
+    pub fn evict(
         &mut self,
         queued: Queued<B>,
         eviction: Eviction,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
     ) -> Evicted {
         let places = &mut queued.socket.within().slot(&mut self.sockets).places;
         let Some((place, _)) = places
@@ -2124,10 +2116,10 @@ impl<
     ///
     /// # Errors
     /// [`StaleSocket`]: a final refusal.
-    pub fn close<const BLOCKS: usize>(
+    pub fn close(
         &mut self,
         socket: SocketId<B>,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
     ) -> Result<CommandId<B>, StaleSocket> {
         let serial = self.next_serial();
         let open = self
@@ -2164,11 +2156,11 @@ impl<
 
     /// Take one received frame. Its octets are read here and copied only
     /// when delivered, so the port's buffer returns with the call.
-    pub fn input<const BLOCKS: usize>(
+    pub fn input(
         &mut self,
         now: Instant,
         frame: &[u8],
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
         events: &mut impl EventSink<NetEvent>,
     ) {
         let Ok((header, payload)) = EthernetHeader::parse(frame) else {
@@ -2191,12 +2183,12 @@ impl<
     /// payload, held as `holding` says. A datagram for a lending socket in a
     /// lendable buffer is not copied: the answer names its socket and where
     /// its data lies in the frame's payload, for its holder to lend.
-    pub fn input_view<const BLOCKS: usize>(
+    pub fn input_view(
         &mut self,
         now: Instant,
         frame: EthernetFrameView<'_>,
         holding: Holding,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
         events: &mut impl EventSink<NetEvent>,
     ) -> Option<LendTo<B>> {
         let payload = frame.payload;
@@ -2235,11 +2227,11 @@ impl<
     /// payload is the block's first `length` octets. A datagram for a socket is the socket's as it
     /// lies there, with no further copy; for whatever else the frame was, the block goes home.
     #[inline(never)]
-    pub fn input_block<const BLOCKS: usize>(
+    pub fn input_block(
         &mut self,
         now: Instant,
         frame: CopiedFrame<Block<'m, B, SIZE>>,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
         events: &mut impl EventSink<NetEvent>,
     ) {
         let CopiedFrame {
@@ -2279,13 +2271,13 @@ impl<
     }
 
     /// Hand `block` to `socket`, the datagram's data `length` octets from `begins` on.
-    fn receive_block<const BLOCKS: usize>(
+    fn receive_block(
         &mut self,
         socket: Index<SOCKETS>,
         remote: Remote,
         mut block: Block<'m, B, SIZE>,
         (begins, length): (usize, usize),
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
     ) -> Result<(), (Block<'m, B, SIZE>, NetEvent)> {
         let socket = socket.slot(&mut self.sockets);
         if socket.received.is_full() {
@@ -2306,11 +2298,11 @@ impl<
 
     /// Take one received frame but a datagram for a socket, which comes back
     /// to be copied or lent.
-    fn arrived<'f, const BLOCKS: usize>(
+    fn arrived<'f>(
         &mut self,
         now: Instant,
         frame: EthernetFrameView<'f>,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
         events: &mut impl EventSink<NetEvent>,
     ) -> Option<Arrived<'f, B, SOCKETS>> {
         if frame.destination != self.station.hardware && frame.destination != Eui48::BROADCAST {
@@ -2384,12 +2376,12 @@ impl<
         }
     }
 
-    fn input_ipv4<'f, const BLOCKS: usize>(
+    fn input_ipv4<'f>(
         &mut self,
         now: Instant,
         from: IndividualAddress,
         payload: &'f [u8],
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
         events: &mut impl EventSink<NetEvent>,
     ) -> Option<Arrived<'f, B, SOCKETS>> {
         let Ok(packet) = Ipv4Header::parse(payload) else {
@@ -2540,10 +2532,10 @@ impl<
     }
 
     /// A TCP segment from another host to our own address.
-    fn input_tcp<const BLOCKS: usize>(
+    fn input_tcp(
         &mut self,
         reached: &mut Reached<'_>,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
         events: &mut impl EventSink<NetEvent>,
     ) {
         let (ends, opens) = (self.tcp.ends(), self.tcp.opens());
@@ -2593,10 +2585,10 @@ impl<
     }
 
     /// Copy `arrived` into a block of its socket's group.
-    fn copy_in<const BLOCKS: usize>(
+    fn copy_in(
         &mut self,
         arrived: Arrived<'_, B, SOCKETS>,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
         events: &mut impl EventSink<NetEvent>,
     ) {
         let socket = arrived.socket.slot(&mut self.sockets);
@@ -2632,12 +2624,12 @@ impl<
     }
 
     /// A server's message to the client port.
-    fn input_dhcp<const BLOCKS: usize>(
+    fn input_dhcp(
         &mut self,
         now: Instant,
         source: Ipv4Address,
         message: &[u8],
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
         events: &mut impl EventSink<NetEvent>,
     ) {
         let before = self.address.ipv4();
@@ -2657,13 +2649,13 @@ impl<
 
     /// An ICMP message to `destination`: an echo for this interface's
     /// address owes a reply, RFC 792 and RFC 1122, 3.2.2.6.
-    fn input_icmp<const BLOCKS: usize>(
+    fn input_icmp(
         &mut self,
         now: Instant,
         source: Ipv4Address,
         destination: Ipv4Address,
         message: &[u8],
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
         events: &mut impl EventSink<NetEvent>,
     ) {
         let done = match message
@@ -2687,11 +2679,11 @@ impl<
     /// 1122, 4.1.3.3) or the connection (RFC 9293, 3.9.2.2, MUST-54) it is of
     /// hears so. Whoever sent it may be anyone on the way, so what it quotes is
     /// all there is to judge it by.
-    fn told_of_trouble<const BLOCKS: usize>(
+    fn told_of_trouble(
         &mut self,
         now: Instant,
         message: &[u8],
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
         events: &mut impl EventSink<NetEvent>,
     ) -> Result<(), IcmpDrop> {
         if !Checksum::new().with(message).verifies() {
@@ -2757,13 +2749,13 @@ impl<
         Ok(())
     }
 
-    fn owe_echo<const BLOCKS: usize>(
+    fn owe_echo(
         &mut self,
         now: Instant,
         source: Ipv4Address,
         destination: Ipv4Address,
         message: &[u8],
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
     ) -> Result<(), IcmpDrop> {
         let echo = Echo::parse(message).map_err(|_| IcmpDrop::Malformed)?;
         if !Checksum::new().with(message).verifies() {
@@ -2823,10 +2815,10 @@ impl<
     ///
     /// The DHCP client's times come here too: a lease past its end goes, and
     /// the work that waited on its address ends [`Outcome::Readdressed`].
-    pub fn tick<const BLOCKS: usize>(
+    pub fn tick(
         &mut self,
         now: Instant,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
         events: &mut impl EventSink<NetEvent>,
     ) {
         let due = self.address.client().and_then(Client::deadline);
@@ -2911,10 +2903,10 @@ impl<
     /// link, what became of its own) settles what follows where it is heard.
     #[cold]
     #[inline(never)]
-    fn tick_dhcp<const BLOCKS: usize>(
+    fn tick_dhcp(
         &mut self,
         now: Instant,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
         events: &mut impl EventSink<NetEvent>,
     ) {
         let address = self.address.ipv4();
@@ -2948,11 +2940,11 @@ impl<
     /// [`FramePort::sleeps`]: oer_protocols_network_contracts_ethernet::FramePort::sleeps
     #[cold]
     #[inline(never)]
-    pub(crate) fn expire<const BLOCKS: usize>(
+    pub(crate) fn expire(
         &mut self,
         now: Instant,
         sleeps: impl Fn(Eui48) -> Duration,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
         events: &mut impl EventSink<NetEvent>,
     ) {
         let age = self.station.age.get();
@@ -3762,12 +3754,12 @@ impl<
     /// `grant`'s frame cannot go, since it fits no buffer or no link reaches its station:
     /// its work ends, a datagram as `outcome`, and nothing offers it again. As a commit, this end moves
     /// the next socket's turn past a datagram's socket.
-    pub(crate) fn reject<const BLOCKS: usize>(
+    pub(crate) fn reject(
         &mut self,
         now: Instant,
         grant: &Grant<B>,
         outcome: Outcome,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
     ) {
         match grant.work {
             Work::Reply { serial } => {
@@ -3824,11 +3816,7 @@ impl<
     /// a new send, which [`Self::neighbors_changed`] tells.
     #[cold]
     #[inline(never)]
-    fn end_echo<const BLOCKS: usize>(
-        &mut self,
-        serial: Serial,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) {
+    fn end_echo(&mut self, serial: Serial, pool: &mut Pool<'m, B, SIZE>) {
         if let Some(owed) = self.echoes.take(serial) {
             pool.give(owed.block);
             self.neighbors_moved();
@@ -3852,22 +3840,13 @@ impl<
     /// past its socket. Only a declared work's frame has a producer's fill.
     #[cold]
     #[inline(never)]
-    pub(crate) fn decline<const BLOCKS: usize>(
-        &mut self,
-        grant: &Grant<B>,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) {
+    pub(crate) fn decline(&mut self, grant: &Grant<B>, pool: &mut Pool<'m, B, SIZE>) {
         self.end_published(grant, Outcome::Declined, pool);
     }
 
     /// End `grant`'s datagram as `outcome` at its publication, which moves
     /// the next socket's turn past its socket.
-    fn end_published<const BLOCKS: usize>(
-        &mut self,
-        grant: &Grant<B>,
-        outcome: Outcome,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) {
+    fn end_published(&mut self, grant: &Grant<B>, outcome: Outcome, pool: &mut Pool<'m, B, SIZE>) {
         let Work::Datagram {
             socket,
             place,
@@ -3892,11 +3871,11 @@ impl<
     /// declared work ends `Accepted`
     /// here, its place free, and comes back with its tag for its producer:
     /// its one outcome, given at once.
-    pub(crate) fn commit<const BLOCKS: usize>(
+    pub(crate) fn commit(
         &mut self,
         now: Instant,
         grant: &Grant<B>,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
     ) -> Option<(WorkId, T)> {
         match grant.work {
             Work::Reply { serial } => {
@@ -3956,7 +3935,7 @@ impl<
     /// holds returns to `pool`. A result stays with its command's holder, as at any end, and a
     /// connection's end waits in the table for its own, until [`Self::begins`]. What applications
     /// hold stays out ([`Pool::outstanding`]) and returns whenever they give it.
-    pub fn ends<const BLOCKS: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, BLOCKS>) {
+    pub fn ends(&mut self, pool: &mut Pool<'m, B, SIZE>) {
         // Loans outlive this: what is out stays owed, to this pool.
         pool.loans().reinstall();
         for socket in &mut self.sockets {
@@ -3995,13 +3974,13 @@ impl<
     ///
     /// # Errors
     /// [`ConnectRefused`]: nothing moved.
-    pub fn connect<const BLOCKS: usize>(
+    pub fn connect(
         &mut self,
         now: Instant,
         remote: Remote,
         options: ConnectionOptions,
         window: WindowBlocks,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
     ) -> Result<ConnectionId<B>, ConnectRefused> {
         let ipv4 = self.usable(now).ok_or(ConnectRefused::NoAddress)?;
         // MUST-46; port 0 is nobody's.
@@ -4050,11 +4029,11 @@ impl<
     /// the caller's from here on, and its window may grow to `window`; one
     /// that is less than [`ListenOptions::window`] changes nothing. One that
     /// ended before is not told.
-    pub fn accept<const BLOCKS: usize>(
+    pub fn accept(
         &mut self,
         id: &ListenerId<B>,
         window: WindowBlocks,
-        pool: &Pool<'m, B, SIZE, BLOCKS>,
+        pool: &Pool<'m, B, SIZE>,
     ) -> Option<Accepted<B>> {
         let segment = self.segment_size();
         self.tcp.accept(id, window, segment, pool)
@@ -4062,11 +4041,11 @@ impl<
 
     /// Listen no more: the port's handshakes are forgotten, and the
     /// connections nobody was given are reset. Those that were given go on.
-    pub fn unlisten<const BLOCKS: usize>(
+    pub fn unlisten(
         &mut self,
         now: Instant,
         id: ListenerId<B>,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
         events: &mut impl EventSink<NetEvent>,
     ) {
         let neighbors = &self.neighbors;
@@ -4105,10 +4084,10 @@ impl<
     /// # Errors
     /// [`NoBlock`]: there is text, and it needs a block that the pool has not: the
     /// next read after one came back has it.
-    pub fn read<const BLOCKS: usize>(
+    pub fn read(
         &mut self,
         id: &ConnectionId<B>,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
     ) -> Result<Read<'m, B, SIZE>, NoBlock> {
         let segment_size = self.segment_size();
         self.tcp.read(id, segment_size, pool)
@@ -4116,12 +4095,7 @@ impl<
 
     /// The application sends no more on `id`: a FIN goes behind what it
     /// gave. Reading goes on until the peer's own.
-    pub fn finish<const BLOCKS: usize>(
-        &mut self,
-        now: Instant,
-        id: &ConnectionId<B>,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) {
+    pub fn finish(&mut self, now: Instant, id: &ConnectionId<B>, pool: &mut Pool<'m, B, SIZE>) {
         self.tcp.finish(now, id, pool);
         self.forget_unneeded();
     }
@@ -4129,11 +4103,11 @@ impl<
     /// End `id` now: its blocks go home, its place is free, and its peer is
     /// told by a RST; if too many answers wait, its next segment is. An end
     /// that came before is given as it was.
-    pub fn abort<const BLOCKS: usize>(
+    pub fn abort(
         &mut self,
         now: Instant,
         id: ConnectionId<B>,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
         events: &mut impl EventSink<NetEvent>,
     ) -> End {
         let neighbors = &self.neighbors;
@@ -4163,11 +4137,7 @@ impl<
     }
 
     /// See [`NetworkOwner::leave`](crate::NetworkOwner::leave).
-    pub(crate) fn leave<const BLOCKS: usize>(
-        &mut self,
-        id: ConnectionId<B>,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) -> End {
+    pub(crate) fn leave(&mut self, id: ConnectionId<B>, pool: &mut Pool<'m, B, SIZE>) -> End {
         self.tcp.leave(id, pool)
     }
 
@@ -4176,10 +4146,10 @@ impl<
     ///
     /// # Errors
     /// [`NotEnded`], with the connection.
-    pub fn take_end<const BLOCKS: usize>(
+    pub fn take_end(
         &mut self,
         id: ConnectionId<B>,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
     ) -> Result<End, NotEnded<B>> {
         self.tcp.take_end(id, pool)
     }

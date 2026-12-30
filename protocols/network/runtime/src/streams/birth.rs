@@ -55,10 +55,10 @@ pub struct Datagrams {
 /// fn f(
 ///     right: NetworkClaim<ImageNetwork<()>>,
 ///     blocks: &'static mut BlockStorage<'static, 64, 5>,
-///     table: &'static mut ConnectionStorage<'static, 'static, ImageNetwork<()>, 64, 2, 1, 1, 1, 1, 1, 1>,
+///     table: &'static mut ConnectionStorage<'static, 'static, ImageNetwork<()>, 64, 2, 1, 1, 1, 1, 1>,
 ///     (terms, secret): (TcpTerms, Secret),
 /// ) {
-///     let _born: Born<'_, '_, _, One, 64, 5, 1> = born(right, blocks, table, terms, secret);
+///     let _born: Born<'_, '_, _, One, 64, 1> = born(right, blocks, table, terms, secret);
 /// }
 /// # let _: fn(_, _, _, _) = f;
 /// ```
@@ -93,10 +93,10 @@ pub struct Datagrams {
 /// fn f(
 ///     right: NetworkClaim<ImageNetwork<()>>,
 ///     blocks: &'static mut BlockStorage<'static, 64, 5>,
-///     table: &'static mut ConnectionStorage<'static, 'static, ImageNetwork<()>, 64, 2, 1, 1, 1, 1, 1, 1>,
+///     table: &'static mut ConnectionStorage<'static, 'static, ImageNetwork<()>, 64, 2, 1, 1, 1, 1, 1>,
 ///     (terms, secret): (TcpTerms, Secret),
 /// ) {
-///     let _born: Born<'_, '_, _, One, 64, 5, 1> = born(right, blocks, table, terms, secret);
+///     let _born: Born<'_, '_, _, One, 64, 1> = born(right, blocks, table, terms, secret);
 /// }
 /// # let _: fn(_, _, _, _) = f;
 /// ```
@@ -134,9 +134,9 @@ pub(crate) const fn socket<W: Birth<SEATS>, S: Serves, const SEATS: usize, const
 }
 
 /// What a network that is born with the listener of `W` is made of.
-pub struct Born<'t, 'm, B, W, const SIZE: usize, const POOL: usize, const SEATS: usize> {
+pub struct Born<'t, 'm, B, W, const SIZE: usize, const SEATS: usize> {
     pub brand: CoreBrand<B>,
-    pub pool: Pool<'m, B, SIZE, POOL>,
+    pub pool: Pool<'m, B, SIZE>,
     pub tcp: &'t mut Connections<'t, 'm, B, SIZE>,
     pub seats: BornSeats<B, W, SEATS>,
 }
@@ -164,7 +164,6 @@ pub fn born<
     const CELLS: usize,
     const SEGMENTS: usize,
     const WAITS: usize,
-    const ANSWERS: usize,
     const LISTENERS: usize,
 >(
     right: NetworkClaim<B>,
@@ -179,12 +178,11 @@ pub fn born<
         CELLS,
         SEGMENTS,
         WAITS,
-        ANSWERS,
         LISTENERS,
     >,
     terms: TcpTerms,
     secret: Secret,
-) -> Born<'t, 'm, B, W, SIZE, POOL, SEATS>
+) -> Born<'t, 'm, B, W, SIZE, SEATS>
 where
     Entries<PLACES>: Filled<PLACES>,
 {

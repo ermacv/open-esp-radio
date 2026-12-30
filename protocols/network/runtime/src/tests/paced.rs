@@ -20,7 +20,6 @@ use crate::{RequestKind, ServiceEvent, TurnEnd};
 /// The device's geometry (`chips/esp32s31/app/src/wifi/network.rs` at `d59b35695`).
 const PACED_BLOCKS: usize = 64;
 const PACED_CREDITS: usize = 32;
-const PACED_DEPTH: usize = 32;
 /// About 100 Mbit/s of 1400-octet payloads: nine a millisecond.
 const PER_BATCH: usize = 9;
 /// The most the image's paced sender sends before it yields
@@ -28,26 +27,13 @@ const PER_BATCH: usize = 9;
 const MAX_BATCH: usize = 16;
 const BATCHES: usize = 64;
 
-type PacedSocket<'n, B> = Socket<'n, 'n, B, SIZE, PACED_DEPTH, RECEIVED, PACED_CREDITS>;
-type PacedService<'n, B> = Service<
-    'n,
-    'n,
-    B,
-    SIZE,
-    1,
-    PACED_CREDITS,
-    RECEIVED,
-    2,
-    PACED_BLOCKS,
-    PACED_DEPTH,
-    RECEIVED,
-    WirePort,
->;
+type PacedSocket<'n, B> = Socket<'n, 'n, B, SIZE, RECEIVED, PACED_CREDITS>;
+type PacedService<'n, B> = Service<'n, 'n, B, SIZE, 1, PACED_CREDITS, RECEIVED, 2, WirePort>;
 
 /// The blocks each reservation the service took asked for, and how each
 /// turn ended; the sender reads the count of turns as they go.
 #[derive(Default)]
-struct Asked(Vec<u8>, Vec<TurnEnd>, Rc<core::cell::Cell<usize>>);
+struct Asked(Vec<usize>, Vec<TurnEnd>, Rc<core::cell::Cell<usize>>);
 
 impl EventSink<ServiceEvent> for Asked {
     fn event(&mut self, event: ServiceEvent) {
@@ -84,7 +70,7 @@ struct Paced {
 fn paced<'n, B: Brand + 'n>(
     right: NetworkClaim<B>,
     bursts: &[usize],
-) -> (Paced, Vec<u8>, usize, Vec<TurnEnd>) {
+) -> (Paced, Vec<usize>, usize, Vec<TurnEnd>) {
     let memory = Box::leak(Box::new(BlockStorage::<SIZE, PACED_BLOCKS>::uninit()));
     let (pool, brand) = claim(right, memory);
     let pool = pool.plain();
@@ -154,7 +140,7 @@ fn paced<'n, B: Brand + 'n>(
 fn never_dry<'n, B: Brand + 'n>(right: NetworkClaim<B>, per_batch: usize) {
     let (seen, asked, sent, turns_ended) = paced(right, &[per_batch]);
     let reserves = asked.len();
-    let asked_blocks: usize = asked.iter().map(|blocks| usize::from(*blocks)).sum();
+    let asked_blocks: usize = asked.iter().sum();
     std::eprintln!(
         "paced: {sent} datagrams, {reserves} reservations: {} messages per thousand datagrams, {} refused",
         (sent + reserves) * 1000 / sent.max(1),
@@ -171,13 +157,12 @@ fn never_dry<'n, B: Brand + 'n>(right: NetworkClaim<B>, per_batch: usize) {
     // Only the first send, before any request, finds none ready: no batch
     // boundary waits for a new request.
     assert_eq!(seen.refused_at, [(0, 0)], "{:?}", seen.turns_to_block);
-    // After the first, each request asks for half the look-ahead: a message
-    // and an eighth per datagram.
-    assert_eq!(usize::from(asked[0]), RESERVE_AHEAD);
+    // After the first, half the look-ahead is asked for at once, and what is asked for between two turns is one.
+    assert_eq!(asked[0], RESERVE_AHEAD);
     assert!(
         asked[1..]
             .iter()
-            .all(|blocks| usize::from(*blocks) == RESERVE_AHEAD / 2),
+            .all(|blocks| blocks.is_multiple_of(RESERVE_AHEAD / 2)),
         "{asked:?}"
     );
 }

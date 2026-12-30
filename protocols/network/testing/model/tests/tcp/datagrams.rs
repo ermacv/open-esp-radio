@@ -18,7 +18,7 @@ const FREE: u16 = 9;
 fn send(way: Way, datagrams: &[(u16, usize)]) -> (Vec<Option<Undelivered>>, Vec<Vec<u8>>) {
     with_local_network(|right| {
         let mut storage = BlockStorage::<SIZE, POOL>::uninit();
-        let table: &mut ConnectionStorage<'_, '_, _, SIZE, 1, 8, 8, 16, 1, 2, 1> =
+        let table: &mut ConnectionStorage<'_, '_, _, SIZE, 1, 8, 8, 16, 1, 1> =
             ConnectionStorage::place(Box::leak(Box::new_uninit()));
         let terms = TcpTerms::new(Duration::from_millis(40), Duration::from_millis(60_000));
         let ((pool, brand), (table, _)) = claim_with_tcp(
@@ -44,7 +44,7 @@ fn send(way: Way, datagrams: &[(u16, usize)]) -> (Vec<Option<Undelivered>>, Vec<
             went: Rc::clone(&went),
             raised: false,
         };
-        let mut net: NetworkOwner<'_, _, SIZE, 1, 1, 2, 2, POOL, (), _, _> =
+        let mut net: NetworkOwner<'_, _, SIZE, 1, 1, 2, 2, (), _, _> =
             NetworkOwner::with_tcp(brand, interface, pool.plain(), table);
         let ours = net.open(5000, Dscp::default()).unwrap();
 

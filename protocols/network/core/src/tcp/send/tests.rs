@@ -14,9 +14,9 @@ use crate::tcp::tests::{Chance, number, octets, pool, span};
 use crate::{Brand, Pool, with_local_network};
 
 /// Give the store the stream's octets `from..to` in one block.
-fn give<'m, B: Brand, const SIZE: usize, const N: usize>(
+fn give<'m, B: Brand, const SIZE: usize>(
     store: &mut SendStore<'_, 'm, B, SIZE>,
-    pool: &mut Pool<'m, B, SIZE, N>,
+    pool: &mut Pool<'m, B, SIZE>,
     from: usize,
     to: usize,
 ) {
@@ -43,10 +43,10 @@ fn cut<B, const SIZE: usize>(
 }
 
 /// The peer has everything before `to`, all of it sent.
-fn acknowledge<'m, B, const SIZE: usize, const N: usize>(
+fn acknowledge<'m, B, const SIZE: usize>(
     store: &mut SendStore<'_, 'm, B, SIZE>,
     to: SequenceNumber,
-    pool: &mut Pool<'m, B, SIZE, N>,
+    pool: &mut Pool<'m, B, SIZE>,
 ) {
     store.parts().1.acknowledge(to, &[], |_| {});
     store.frees(pool);
@@ -59,7 +59,7 @@ fn any_order<const SIZE: usize, const BLOCKS: usize>(seeds: u64) {
     for seed in 0..seeds {
         with_local_network(|right| {
             let mut chance = Chance(seed);
-            let mut pool: Pool<'_, _, SIZE, 5> = pool(right);
+            let mut pool = pool::<_, SIZE, 5>(right);
             let mut places = Deque::<_, BLOCKS>::new();
             let mut flight = Flight::<4>::new();
             let mut store: SendStore<'_, '_, _, SIZE> =
@@ -110,7 +110,7 @@ fn every_octet_owed_can_be_cut_again_and_no_other() {
 #[test]
 fn a_block_goes_home_only_when_all_of_it_is_acknowledged() {
     with_local_network(|right| {
-        let mut pool: Pool<'_, _, 4096, 2> = pool(right);
+        let mut pool = pool::<_, 4096, 2>(right);
         let mut places = Deque::<_, 2>::new();
         let mut flight = Flight::<4>::new();
         let mut store: SendStore<'_, '_, _, 4096> =
@@ -130,7 +130,7 @@ fn a_block_goes_home_only_when_all_of_it_is_acknowledged() {
 #[test]
 fn an_acknowledgement_behind_the_first_octet_changes_nothing() {
     with_local_network(|right| {
-        let mut pool: Pool<'_, _, 8, 2> = pool(right);
+        let mut pool = pool::<_, 8, 2>(right);
         let mut places = Deque::<_, 2>::new();
         let mut flight = Flight::<4>::new();
         let mut store: SendStore<'_, '_, _, 8> =
@@ -149,7 +149,7 @@ fn an_acknowledgement_behind_the_first_octet_changes_nothing() {
 #[test]
 fn a_block_not_taken_comes_back() {
     with_local_network(|right| {
-        let mut pool: Pool<'_, _, 8, 3> = pool(right);
+        let mut pool = pool::<_, 8, 3>(right);
         let mut places = Deque::<_, 1>::new();
         let mut flight = Flight::<4>::new();
         let mut store: SendStore<'_, '_, _, 8> =
@@ -173,7 +173,7 @@ fn a_block_not_taken_comes_back() {
 #[test]
 fn a_store_begins_again_empty() {
     with_local_network(|right| {
-        let mut pool: Pool<'_, _, 8, 2> = pool(right);
+        let mut pool = pool::<_, 8, 2>(right);
         let mut places = Deque::<_, 2>::new();
         let mut flight = Flight::<4>::new();
         let mut store: SendStore<'_, '_, _, 8> =

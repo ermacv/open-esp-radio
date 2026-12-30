@@ -42,8 +42,6 @@ const CREDITS: usize = 4;
 const RECEIVED: usize = 2;
 const NEIGHBORS: usize = 4;
 const BLOCKS: usize = 24;
-const DEPTH: usize = 8;
-const LANE: usize = 2;
 /// Frames the port holds at once.
 const AT_PORT: usize = 2;
 const LOCAL: [u8; 6] = [2, 0, 0, 0, 0, 1];
@@ -60,11 +58,9 @@ const SECOND: u64 = 1_000_000;
 const PASSES: u64 = 50_000_000;
 
 type Stopper = Sender<'static, (), 1>;
-type Sock<'n, B> = Socket<'n, 'n, B, SIZE, DEPTH, LANE, CREDITS>;
-type Owner<'n, B, const N: usize> =
-    NetworkOwner<'n, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, N>;
-type Served<'n, B, const N: usize> =
-    Service<'n, 'n, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, N, DEPTH, LANE, Medium>;
+type Sock<'n, B> = Socket<'n, 'n, B, SIZE, RECEIVED, CREDITS>;
+type Owner<'n, B> = NetworkOwner<'n, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS>;
+type Served<'n, B> = Service<'n, 'n, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, Medium>;
 
 fn peer(number: u8, octet: Duration) -> PeerSpec {
     PeerSpec {
@@ -82,15 +78,15 @@ fn medium(peers: &[PeerSpec]) -> Medium {
 /// The most groups that flows are in.
 const NAMED: usize = 3;
 /// What a scenario runs on: the flows' groups are the pool's, whichever core has it.
-type Net<'n, B, const N: usize> = (Owner<'n, B, N>, [Group<B>; NAMED]);
+type Net<'n, B> = (Owner<'n, B>, [Group<B>; NAMED]);
 
 /// A core over a pool of `N` blocks whose groups have no limit of their own.
-fn owner<'n, B: Brand, const N: usize>(right: NetworkClaim<B>) -> Net<'n, B, N> {
-    limited(right, usize::MAX)
+fn owner<'n, B: Brand, const N: usize>(right: NetworkClaim<B>) -> Net<'n, B> {
+    limited::<_, N>(right, usize::MAX)
 }
 
 /// [`owner`], with at most `limit` blocks for the first group.
-fn limited<'n, B: Brand, const N: usize>(right: NetworkClaim<B>, limit: usize) -> Net<'n, B, N> {
+fn limited<'n, B: Brand, const N: usize>(right: NetworkClaim<B>, limit: usize) -> Net<'n, B> {
     let memory = Box::leak(Box::new(BlockStorage::<SIZE, N>::uninit()));
     let (pool, brand) = claim(right, memory);
     let (pool, groups) = pool.groups([limit, usize::MAX, usize::MAX]);
@@ -250,8 +246,8 @@ async fn flood<'n, B: 'n>(
 }
 
 /// A network that runs one scenario after another.
-struct Placed<'n, B, const N: usize> {
-    service: Served<'n, B, N>,
+struct Placed<'n, B> {
+    service: Served<'n, B>,
     stop: Stopper,
     groups: [Group<B>; NAMED],
 }
@@ -291,16 +287,13 @@ fn scenario<'s>(medium: &'s Medium, flows: &'s [Flow], script: Vec<(u64, At)>) -
 
 impl Scenario<'_> {
     /// The only run of a network.
-    fn run<'n, B: 'n, const N: usize>(self, net: Net<'n, B, N>) -> Report {
+    fn run<'n, B: 'n>(self, net: Net<'n, B>) -> Report {
         let mut placed = self.places(net);
         self.runs(&mut placed)
     }
 
     /// The network of these runs.
-    fn places<'n, B: 'n, const N: usize>(
-        &self,
-        (owner, groups): Net<'n, B, N>,
-    ) -> Placed<'n, B, N> {
+    fn places<'n, B: 'n>(&self, (owner, groups): Net<'n, B>) -> Placed<'n, B> {
         let (stop, stopping): (Stopper, _) = Box::leak(Box::new(StopLane::empty())).split();
         Placed {
             service: Service::new(owner, self.memory, stopping),
@@ -310,7 +303,7 @@ impl Scenario<'_> {
     }
 
     /// A run, and the network's end behind it.
-    fn runs<'n, B: 'n, const N: usize>(self, placed: &mut Placed<'n, B, N>) -> Report {
+    fn runs<'n, B: 'n>(self, placed: &mut Placed<'n, B>) -> Report {
         let Self {
             medium,
             clock,

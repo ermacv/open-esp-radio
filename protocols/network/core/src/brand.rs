@@ -31,7 +31,7 @@ impl Brand for LocalNetwork<'_> {}
 /// use oer_protocols_network_core::{Block, ImageNetwork, Pool};
 /// type Station = ImageNetwork<Program>;
 /// type Access = ImageNetwork<Next<Program>>;
-/// fn home<'m>(pool: &mut Pool<'m, Station, 64, 1>, block: Block<'m, Access, 64>) {
+/// fn home<'m>(pool: &mut Pool<'m, Station, 64>, block: Block<'m, Access, 64>) {
 ///     pool.give(block);
 /// }
 /// ```

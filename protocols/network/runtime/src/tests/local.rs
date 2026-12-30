@@ -42,8 +42,8 @@ use oer_protocols_network_wire::ip::{Dscp, Ipv4Header};
 use oer_protocols_network_wire::transport::UdpHeader;
 
 use super::{
-    Awaited, BLOCKS, Count, DEPTH, LOCAL, OUR_IP, PEER, PEER_IP, RECEIVED, SIZE, counter,
-    dhcp_messages, dhcp_reply, udp_frame,
+    Awaited, BLOCKS, Count, LOCAL, OUR_IP, PEER, PEER_IP, RECEIVED, SIZE, counter, dhcp_messages,
+    dhcp_reply, udp_frame,
 };
 use oer_protocols_network_wire::dhcp::MessageType;
 
@@ -479,22 +479,9 @@ impl FrameSource for LocalPort {
     }
 }
 
-type Channel<'n, B, const C: usize> = Socket<'n, 'n, B, SIZE, DEPTH, RECEIVED, C>;
-type Served<'n, B, const C: usize> = Service<
-    'n,
-    'n,
-    B,
-    SIZE,
-    2,
-    C,
-    RECEIVED,
-    2,
-    BLOCKS,
-    DEPTH,
-    RECEIVED,
-    LocalPort,
-    Producer<'n, B, Script, C>,
->;
+type Channel<'n, B, const C: usize> = Socket<'n, 'n, B, SIZE, RECEIVED, C>;
+type Served<'n, B, const C: usize> =
+    Service<'n, 'n, B, SIZE, 2, C, RECEIVED, 2, LocalPort, Producer<'n, B, Script, C>>;
 
 /// A service with a producer on [`LOCAL_PORT`] and a channel socket on
 /// [`CHANNEL_PORT`], and the test's handles.
@@ -541,7 +528,7 @@ fn bench_on<'n, B: Brand + 'n, const C: usize>(
     let mut service =
         Service::with_producer(owner, MemoryPolicy::KEEP, stopping, script.clone(), end);
     service.bind_local(LOCAL_PORT, Dscp::default()).unwrap();
-    let lanes: crate::RestingLanes<'n, 'n, B, SIZE, DEPTH, RECEIVED, C> =
+    let lanes: crate::RestingLanes<'n, 'n, B, SIZE, RECEIVED, C> =
         SocketLanes::place(Box::leak(Box::new_uninit()));
     let socket = service
         .bind(CHANNEL_PORT, Dscp::default(), Group::shared(), lanes)
@@ -709,7 +696,10 @@ fn a_producer_s_datagram_is_not_copied() {
         let data = data_of(tag(0, 0), 60);
         assert_eq!(line.produced(), core::slice::from_ref(&data));
         let mut ended = service.ended();
-        assert_eq!(super::copies::blocks(ended.pool(), &data), 0);
+        assert_eq!(
+            super::copies::blocks::<_, _, BLOCKS>(ended.pool(), &data),
+            0
+        );
         drop(socket);
     });
 }

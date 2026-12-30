@@ -28,8 +28,6 @@ const LOAD_CREDITS: usize = 32;
 const LOAD_RECEIVED: usize = 8;
 const LOAD_NEIGHBORS: usize = 4;
 const LOAD_BLOCKS: usize = 64;
-const LOAD_DEPTH: usize = 32;
-const LOAD_LANE: usize = 32;
 /// The settlements one Block Ack tells.
 const AGGREGATE: usize = 32;
 /// Frames the port holds: the image's network buffers.
@@ -51,7 +49,6 @@ type LoadOwner<'n, B> = NetworkOwner<
     LOAD_CREDITS,
     LOAD_RECEIVED,
     LOAD_NEIGHBORS,
-    LOAD_BLOCKS,
     // The load producer's tag, kept in each declared work's place.
     u64,
 >;
@@ -278,9 +275,6 @@ fn load_on<B: Brand>(right: NetworkClaim<B>, each: Duration) -> Account {
         LOAD_CREDITS,
         LOAD_RECEIVED,
         LOAD_NEIGHBORS,
-        LOAD_BLOCKS,
-        LOAD_DEPTH,
-        LOAD_LANE,
         Medium,
         _,
         Counted,

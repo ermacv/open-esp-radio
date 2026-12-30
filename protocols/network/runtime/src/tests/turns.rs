@@ -13,26 +13,12 @@ use crate::service::TURN_FRAMES;
 use crate::{PublishEnd, RequestKind, ServiceEvent, TurnEnd};
 
 /// The geometry of a sender that holds blocks ahead: every block it may ask
-/// ahead, and credits and lane room for all of them.
+/// ahead, and credits for all of them.
 const FLOW_BLOCKS: usize = FLOW_CREDITS + RESERVE_AHEAD;
 const FLOW_CREDITS: usize = LONGEST + 8;
-const FLOW_DEPTH: usize = LONGEST + 16;
 
-type FlowSocket<'n, B> = Socket<'n, 'n, B, SIZE, FLOW_DEPTH, RECEIVED, FLOW_CREDITS>;
-type FlowService<'n, B> = Service<
-    'n,
-    'n,
-    B,
-    SIZE,
-    1,
-    FLOW_CREDITS,
-    RECEIVED,
-    2,
-    FLOW_BLOCKS,
-    FLOW_DEPTH,
-    RECEIVED,
-    WirePort,
->;
+type FlowSocket<'n, B> = Socket<'n, 'n, B, SIZE, RECEIVED, FLOW_CREDITS>;
+type FlowService<'n, B> = Service<'n, 'n, B, SIZE, 1, FLOW_CREDITS, RECEIVED, 2, WirePort>;
 
 fn flow<'n, B: Brand + 'n>(
     right: NetworkClaim<B>,
@@ -150,7 +136,7 @@ impl Turn {
     /// The blocks each asked for.
     fn sizes(&self) -> impl Iterator<Item = usize> + '_ {
         self.took.iter().filter_map(|took| match took {
-            RequestKind::Reserve { blocks } => Some(usize::from(*blocks)),
+            RequestKind::Reserve { blocks } => Some(*blocks),
             _ => None,
         })
     }
@@ -160,7 +146,7 @@ impl Turn {
         self.took
             .iter()
             .map(|took| match took {
-                RequestKind::Reserve { blocks } => usize::from(*blocks),
+                RequestKind::Reserve { blocks } => *blocks,
                 _ => 0,
             })
             .sum()
@@ -251,7 +237,9 @@ fn an_unpaced_sender_s_turns_take_its_reserves_and_sends_within_the_budget() {
         let sizes: Vec<usize> = turns.iter().flat_map(Turn::sizes).collect();
         assert_eq!(sizes[0], RESERVE_AHEAD);
         assert!(
-            sizes[1..].iter().all(|blocks| *blocks == RESERVE_AHEAD / 2),
+            sizes[1..]
+                .iter()
+                .all(|blocks| blocks.is_multiple_of(RESERVE_AHEAD / 2)),
             "{sizes:?}"
         );
         assert!(
@@ -310,60 +298,48 @@ fn an_unpaced_sender_s_turns_take_its_reserves_and_sends_within_the_budget() {
     });
 }
 
+/// The turns that took a send, of a service whose socket sends `count` datagrams at once and then closes.
+fn turns_of(count: usize) -> Vec<Turn> {
+    with_local_network(|right| {
+        let clock: &VirtualClock = Box::leak(Box::new(VirtualClock::new()));
+        let (mut service, mut socket, _wire, _stop) = flow(right);
+        let mut seen = Seen::default();
+        {
+            let mut run = pin!(service.run(clock, &mut seen));
+            for block in blocks_ahead(&mut socket, &mut run, count) {
+                drop(socket.send(peer(), block).ok().unwrap());
+            }
+            let mut close = pin!(socket.close());
+            let cx = &mut Context::from_waker(Waker::noop());
+            assert!(close.as_mut().poll(cx).is_pending());
+            for _ in 0..4 {
+                pass(&mut run);
+            }
+            assert!(close.as_mut().poll(cx).is_ready());
+        }
+        let mut turns = turns(&seen.0);
+        turns.retain(|turn| turn.took(RequestKind::Send) != 0);
+        turns
+    })
+}
+
+/// A budget that empties the lane is not spent; one that leaves a send leaves the close behind it too.
 #[test]
 fn a_spent_budget_counts_only_while_the_lane_holds_more() {
-    let clock: &VirtualClock = Box::leak(Box::new(VirtualClock::new()));
-    with_local_network(|right| {
-        let (mut service, mut socket, _wire, _stop) = flow(right);
-        let mut seen = Seen::default();
-        {
-            let mut run = pin!(service.run(clock, &mut seen));
-            pass(&mut run);
-            for ahead in 1..=LONGEST {
-                socket.reserve_ahead(ahead);
-                assert!(socket.try_reserve().unwrap().is_none());
-            }
-            pass(&mut run);
-        }
-        let one = ServiceEvent::Took(RequestKind::Reserve { blocks: 1 });
-        assert_eq!(
-            seen.0[seen.0.len() - 3 - LONGEST..][..LONGEST],
-            [one; LONGEST]
-        );
-        assert_eq!(
-            seen.0[seen.0.len() - 3..],
-            [
-                ServiceEvent::Published(PublishEnd::Chose),
-                ServiceEvent::TurnEnded(TurnEnd {
-                    blocks: crate::Blocks::Free,
-                    credits: crate::Credits::Free,
-                    loans: 0,
-                }),
-                ServiceEvent::Waited { ready: false },
-            ],
-            "a budget that empties the lane is not spent, and no turn follows unwoken"
-        );
-    });
-    with_local_network(|right| {
-        let (mut service, mut socket, _wire, _stop) = flow(right);
-        let mut seen = Seen::default();
-        {
-            let mut run = pin!(service.run(clock, &mut seen));
-            pass(&mut run);
-            for ahead in 1..=LONGEST + 1 {
-                socket.reserve_ahead(ahead);
-                assert!(socket.try_reserve().unwrap().is_none());
-            }
-            pass(&mut run);
-            pass(&mut run);
-        }
-        const ONE: RequestKind = RequestKind::Reserve { blocks: 1 };
-        let turns = turns(&seen.0);
-        // The two turns the requests took.
-        let last = &turns[turns.len() - 2..];
-        assert_eq!((last[0].took(ONE), last[0].spent), (LONGEST, 1));
-        assert_eq!((last[1].took(ONE), last[1].spent), (1, 0));
-    });
+    let of = |turn: &Turn| {
+        (
+            turn.took(RequestKind::Send),
+            turn.spent,
+            turn.took(RequestKind::Close),
+        )
+    };
+    let turns = turns_of(LONGEST);
+    assert_eq!(turns.iter().map(of).collect::<Vec<_>>(), [(LONGEST, 0, 1)]);
+    let turns = turns_of(LONGEST + 1);
+    assert_eq!(
+        turns.iter().map(of).collect::<Vec<_>>(),
+        [(LONGEST, 1, 0), (1, 0, 1)]
+    );
 }
 
 #[test]
@@ -539,20 +515,8 @@ fn ready_work_the_port_has_no_room_for_leaves_the_service_waiting() {
         );
         let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
         let (_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-        let mut service: Service<
-            '_,
-            '_,
-            _,
-            SIZE,
-            1,
-            FLOW_CREDITS,
-            RECEIVED,
-            2,
-            FLOW_BLOCKS,
-            FLOW_DEPTH,
-            RECEIVED,
-            WirePort,
-        > = Service::new(owner, MemoryPolicy::KEEP, stopping);
+        let mut service: Service<'_, '_, _, SIZE, 1, FLOW_CREDITS, RECEIVED, 2, WirePort> =
+            Service::new(owner, MemoryPolicy::KEEP, stopping);
         wire.0.borrow_mut().switches.on(WireSwitch::Full);
         let mut socket = service
             .bind(
@@ -686,11 +650,10 @@ fn a_service_looks_for_a_buffer_behind_a_bounded_intake() {
     });
 }
 
-/// What a socket asks is served in the order it asked, a reservation and a close behind the sends
-/// before them: the datagrams were the core's when the close came, and what a reservation asked for
-/// ahead of the close is granted.
+/// What a socket asks for in blocks is heard first, its sends in the order that it sent them, and its close behind
+/// them: the datagrams were the core's when the close came.
 #[test]
-fn a_reservation_and_a_close_are_served_behind_the_sends_before_them() {
+fn a_close_is_served_behind_the_sends_before_it() {
     const ONE: RequestKind = RequestKind::Reserve { blocks: 1 };
     const SEND: RequestKind = RequestKind::Send;
     for asks in [[SEND, ONE, SEND], [ONE, SEND, SEND]] {
@@ -738,10 +701,9 @@ fn a_reservation_and_a_close_are_served_behind_the_sends_before_them() {
                 _ => None,
             });
             let took = took.collect::<Vec<_>>();
-            let [first, second, third] = asks;
             assert_eq!(
                 took[took.len() - 4..],
-                [first, second, third, RequestKind::Close]
+                [ONE, SEND, SEND, RequestKind::Close]
             );
         });
     }

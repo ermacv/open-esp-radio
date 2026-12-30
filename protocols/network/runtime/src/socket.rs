@@ -8,74 +8,52 @@ use core::future::poll_fn;
 use core::mem::MaybeUninit;
 use core::task::{Context, Poll};
 use embassy_futures::select::select;
-use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_network_core::{Arrival, Block, BlockLane, Outcome, Remote, SendRefusal};
 
 pub(crate) use lent::LendingService;
 pub use lent::{LendingLanes, LendingSocket, Lent, Received, RestingLendingLanes};
 
-/// How many blocks one reservation asks for, from one to 255. Its
-/// constructors clamp to that range or shrink within it, so no request asks
-/// for none.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Batch(u8);
+/// A datagram, under its credit's tag.
+pub(crate) struct Command<'m, B, const SIZE: usize, const CREDITS: usize> {
+    pub(crate) tag: Index<CREDITS>,
+    pub(crate) remote: Remote,
+    pub(crate) block: Block<'m, B, SIZE>,
+}
 
-impl Batch {
-    /// `blocks`, held to that range.
-    fn clamped(blocks: usize) -> Self {
-        Self(u8::try_from(blocks).unwrap_or(u8::MAX).max(1))
-    }
+/// What a socket asks of the service beside its sends.
+pub(crate) struct Asks {
+    /// Free blocks, a ring each, and each granted on its own as one comes free. What is asked for
+    /// ends when all came, or with the socket's close, drop or service.
+    pub(crate) blocks: Bell,
+    /// The socket ends behind the sends that lie in its lane: it sends nothing after this.
+    pub(crate) close: Bell,
+}
 
-    /// What `self` leaves beyond `out`, none when nothing.
-    fn beyond(self, out: usize) -> Option<Self> {
-        let left = usize::from(self.0).checked_sub(out)?;
-        u8::try_from(left).ok().filter(|left| *left != 0).map(Self)
-    }
-
-    /// Half of `self`, rounded up: the deficit at which a look-ahead with
-    /// blocks still ready asks again.
-    const fn half(self) -> usize {
-        match self.0.checked_add(1) {
-            Some(twice_up) => (twice_up >> 1) as usize,
-            None => 128,
+impl Asks {
+    const fn new() -> Self {
+        Self {
+            blocks: Bell::new(),
+            close: Bell::new(),
         }
     }
 
-    /// The blocks.
-    pub(crate) const fn blocks(self) -> usize {
-        self.0 as usize
+    /// Whether anything is asked.
+    pub(crate) const fn any(&self) -> bool {
+        self.blocks.count() != 0 || self.close.count() != 0
     }
 
-    /// The blocks, as a turn reports them.
-    pub(crate) const fn count(self) -> u8 {
-        self.0
+    /// Nobody hears what is asked here.
+    pub(crate) fn empties(&self) {
+        self.blocks.take();
+        self.close.take();
     }
-}
 
-/// What a socket asks of the service.
-pub(crate) enum Request<'m, B, const SIZE: usize, const CREDITS: usize> {
-    /// Free blocks, each granted on its own as one comes free. The request
-    /// ends when all came, or with the socket's close, drop or service.
-    Reserve(Batch),
-    /// A datagram, under its credit's tag.
-    Send {
-        tag: Index<CREDITS>,
-        remote: Remote,
-        block: Block<'m, B, SIZE>,
-    },
-    /// End the socket.
-    Close,
-}
-
-impl<B, const SIZE: usize, const CREDITS: usize> Request<'_, B, SIZE, CREDITS> {
-    /// The request's kind, as a turn reports it.
-    pub(crate) const fn kind(&self) -> crate::RequestKind {
-        match self {
-            Self::Reserve(batch) => crate::RequestKind::Reserve {
-                blocks: batch.count(),
-            },
-            Self::Send { .. } => crate::RequestKind::Send,
-            Self::Close => crate::RequestKind::Close,
+    /// Ready if anything is asked; `cx` hears the next.
+    pub(crate) fn poll(&self, cx: &mut Context<'_>) -> Poll<()> {
+        match (self.blocks.poll(cx), self.close.poll(cx)) {
+            (Poll::Pending, Poll::Pending) => Poll::Pending,
+            _ => Poll::Ready(()),
         }
     }
 }
@@ -245,18 +223,11 @@ impl<const CREDITS: usize> Credits<CREDITS> {
 }
 
 /// The service's ends that hear, and the credits, which lie in the lanes.
-pub(crate) struct Ears<
-    'a,
-    'm,
-    B,
-    const SIZE: usize,
-    const DEPTH: usize,
-    const RECEIVED: usize,
-    const CREDITS: usize,
-> {
-    pub(crate) requests: Receiver<'a, Request<'m, B, SIZE, CREDITS>, DEPTH>,
+pub(crate) struct Ears<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize> {
+    pub(crate) sends: Receiver<'a, Command<'m, B, SIZE, CREDITS>, CREDITS>,
+    pub(crate) asks: &'a Asks,
     /// The socket was dropped: its side, once.
-    pub(crate) last: &'a LastOf<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
+    pub(crate) last: &'a LastOf<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
     pub(crate) credits: &'a Credits<CREDITS>,
     pub(crate) told: &'a Told<'m, B, SIZE>,
 }
@@ -264,22 +235,17 @@ pub(crate) struct Ears<
 /// Says the service ended, however it does: at its end, dropped before it
 /// ran, or with its task cancelled. Everything the service told comes first. What it never saw is
 /// let go with this, and a command among that ends by this.
-pub(crate) struct Ending<
-    'a,
-    'm,
-    B,
-    const SIZE: usize,
-    const DEPTH: usize,
-    const RECEIVED: usize,
-    const CREDITS: usize,
->(pub(crate) &'a Ears<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>);
+pub(crate) struct Ending<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>(
+    pub(crate) &'a Ears<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
+);
 
-impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CREDITS: usize>
-    Ending<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>
+impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
+    Ending<'a, 'm, B, SIZE, RECEIVED, CREDITS>
 {
     /// Say it: every command that runs yet ends retired.
     pub(crate) fn says(&self) {
-        while self.0.requests.try_receive().is_some() {}
+        while self.0.sends.try_receive().is_some() {}
+        self.0.asks.empties();
         for tag in Index::every() {
             self.0.credits.tell(tag, Sent::Ended(Outcome::Retired));
         }
@@ -287,7 +253,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
     }
 
     /// The service has no more to do with the lanes of `side`: leave nothing of its socket in them.
-    fn rests(self, side: &mut Side<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>) {
+    fn rests(self, side: &mut Side<'a, 'm, B, SIZE, RECEIVED, CREDITS>) {
         let Ears { credits, told, .. } = self.0;
         drop(self);
         credits.freed.take();
@@ -296,8 +262,8 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
     }
 }
 
-impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CREDITS: usize> Drop
-    for Ending<'_, '_, B, SIZE, DEPTH, RECEIVED, CREDITS>
+impl<B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize> Drop
+    for Ending<'_, '_, B, SIZE, RECEIVED, CREDITS>
 {
     fn drop(&mut self) {
         self.says();
@@ -311,7 +277,7 @@ pub struct SocketClosed;
 /// Why a socket did not take a block.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Refusal {
-    /// For now: [`Socket::credit`] or [`Socket::room`] say when.
+    /// For now: [`Socket::credit`] says when.
     Busy,
     /// For good.
     Closed,
@@ -326,40 +292,35 @@ pub struct Refused<'m, B, const SIZE: usize> {
 
 /// The storage of one socket's lanes and its credits' places, with both ends of them: what moves is
 /// a reference to an end.
-pub struct SocketLanes<
-    'a,
-    'm,
-    B,
-    const SIZE: usize,
-    const DEPTH: usize,
-    const RECEIVED: usize,
-    const CREDITS: usize,
-> {
-    requests: Queue<Request<'m, B, SIZE, CREDITS>, DEPTH>,
+pub struct SocketLanes<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize> {
+    /// A place for each credit: every send holds one, so there is room for each.
+    sends: Queue<Command<'m, B, SIZE, CREDITS>, CREDITS>,
+    asks: Asks,
     arrivals: Queue<Arrival<'m, B, SIZE>, RECEIVED>,
     credits: Credits<CREDITS>,
     told: Told<'m, B, SIZE>,
     /// Where a dropped socket's side comes back.
-    last: LastOf<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
+    last: LastOf<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
     // Made when the lanes are split.
-    ears: Option<Ears<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>>,
-    application: Option<Side<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>>,
-    service: Option<ServiceSide<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>>,
+    ears: Option<Ears<'a, 'm, B, SIZE, RECEIVED, CREDITS>>,
+    application: Option<Side<'a, 'm, B, SIZE, RECEIVED, CREDITS>>,
+    service: Option<ServiceSide<'a, 'm, B, SIZE, RECEIVED, CREDITS>>,
 }
 
-impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CREDITS: usize>
-    SocketLanes<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>
+impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
+    SocketLanes<'a, 'm, B, SIZE, RECEIVED, CREDITS>
 {
     /// Made in `place`, where they stay, for the first socket that has them.
     pub fn place(
         place: &'a mut MaybeUninit<Self>,
-    ) -> RestingLanes<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS> {
+    ) -> RestingLanes<'a, 'm, B, SIZE, RECEIVED, CREDITS> {
         place.write(Self::empty()).split()
     }
 
     const fn empty() -> Self {
         Self {
-            requests: Queue::empty(),
+            sends: Queue::empty(),
+            asks: Asks::new(),
             arrivals: Queue::empty(),
             credits: Credits::new(),
             told: Told::new(),
@@ -370,14 +331,15 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
         }
     }
 
-    fn split(&'a mut self) -> RestingLanes<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS> {
+    fn split(&'a mut self) -> RestingLanes<'a, 'm, B, SIZE, RECEIVED, CREDITS> {
         const {
             if CREDITS == 0 || CREDITS > 256 {
                 panic!("a socket has a credit, and its tag is one octet");
             }
         };
         let Self {
-            requests,
+            sends,
+            asks,
             arrivals,
             credits,
             told,
@@ -387,22 +349,25 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
             service,
         } = self;
         let (credits, told, last) = (&*credits, &*told, &*last);
-        let (request_sender, requests) = requests.split();
+        let asks = &*asks;
+        let (gives, sends) = sends.split();
         let (arrival_sender, arrivals) = arrivals.split();
         RestingLanes {
             side: application.insert(Side {
-                requests: request_sender,
+                sends: gives,
+                asks,
                 arrivals,
                 told,
                 last,
                 credits,
-                asked: 0,
-                ahead: Batch::clamped(1),
+                asked: Length::ZERO,
+                ahead: Length::clamped(1),
                 life: Life::Open,
             }),
             service: service.insert(ServiceSide {
                 ears: ears.insert(Ears {
-                    requests,
+                    sends,
+                    asks,
                     last,
                     credits,
                     told,
@@ -415,28 +380,20 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
 
 /// A socket's lanes that no socket has: new ones, or those of a socket that is gone for good. A
 /// bind takes them.
-pub struct RestingLanes<
-    'a,
-    'm,
-    B,
-    const SIZE: usize,
-    const DEPTH: usize,
-    const RECEIVED: usize,
-    const CREDITS: usize,
-> {
-    pub(crate) side: SideOf<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
-    pub(crate) service: &'a mut ServiceSide<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
+pub struct RestingLanes<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize> {
+    pub(crate) side: SideOf<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
+    pub(crate) service: &'a mut ServiceSide<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
 }
 
-impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CREDITS: usize>
-    RestingLanes<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>
+impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
+    RestingLanes<'a, 'm, B, SIZE, RECEIVED, CREDITS>
 {
     /// The lanes again of a socket whose `side` came back, and of whose commands nobody has a
     /// credit ([`Credits::all_free`]): nothing of it is in them.
     pub(crate) fn again(
-        side: SideOf<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
-        service: &'a mut ServiceSide<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
-        ending: Ending<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
+        side: SideOf<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
+        service: &'a mut ServiceSide<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
+        ending: Ending<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
     ) -> Self {
         ending.rests(side);
         Self { side, service }
@@ -444,7 +401,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
 
     /// Give the application its socket, and the service its end. Only a service binding a socket
     /// does this, so no socket exists before its service.
-    pub(crate) fn wakes(self) -> Woken<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS> {
+    pub(crate) fn wakes(self) -> Woken<'a, 'm, B, SIZE, RECEIVED, CREDITS> {
         let Self { side, service } = self;
         let ending = Ending(service.ears);
         (Socket { side: Some(side) }, service, ending)
@@ -452,18 +409,10 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
 }
 
 /// A socket, the service's side of its lanes, and what says that the service ended.
-pub(crate) type Woken<
-    'a,
-    'm,
-    B,
-    const SIZE: usize,
-    const DEPTH: usize,
-    const RECEIVED: usize,
-    const CREDITS: usize,
-> = (
-    Socket<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
-    &'a mut ServiceSide<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
-    Ending<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
+pub(crate) type Woken<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize> = (
+    Socket<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
+    &'a mut ServiceSide<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
+    Ending<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
 );
 
 /// The service's side of one socket's lanes.
@@ -472,11 +421,10 @@ pub(crate) struct ServiceSide<
     'm,
     B,
     const SIZE: usize,
-    const DEPTH: usize,
     const RECEIVED: usize,
     const CREDITS: usize,
 > {
-    pub(crate) ears: &'a Ears<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
+    pub(crate) ears: &'a Ears<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
     pub(crate) arrivals: Sender<'a, Arrival<'m, B, SIZE>, RECEIVED>,
 }
 
@@ -541,53 +489,32 @@ enum Life {
 
 /// The application's side of a socket's lanes. It stays in their storage: what moves is a reference
 /// to it.
-pub(crate) struct Side<
-    'a,
-    'm,
-    B,
-    const SIZE: usize,
-    const DEPTH: usize,
-    const RECEIVED: usize,
-    const CREDITS: usize,
-> {
-    requests: Sender<'a, Request<'m, B, SIZE, CREDITS>, DEPTH>,
+pub(crate) struct Side<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize> {
+    sends: Sender<'a, Command<'m, B, SIZE, CREDITS>, CREDITS>,
+    asks: &'a Asks,
     arrivals: Receiver<'a, Arrival<'m, B, SIZE>, RECEIVED>,
     told: &'a Told<'m, B, SIZE>,
     /// Where this goes as its socket goes.
-    last: &'a LastOf<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
+    last: &'a LastOf<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
     credits: &'a Credits<CREDITS>,
     /// Blocks asked for and not taken, whether they came or not.
-    asked: usize,
+    asked: Length<CREDITS>,
     /// The blocks to hold or have asked for ([`Socket::reserve_ahead`]).
-    ahead: Batch,
+    ahead: Length<CREDITS>,
     /// Where the socket is in its life.
     life: Life,
 }
 
 /// A reference to a side, which is what crosses as a socket goes.
-pub(crate) type SideOf<
-    'a,
-    'm,
-    B,
-    const SIZE: usize,
-    const DEPTH: usize,
-    const RECEIVED: usize,
-    const CREDITS: usize,
-> = &'a mut Side<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>;
+pub(crate) type SideOf<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize> =
+    &'a mut Side<'a, 'm, B, SIZE, RECEIVED, CREDITS>;
 
 /// Where a side goes back by.
-type LastOf<
-    'a,
-    'm,
-    B,
-    const SIZE: usize,
-    const DEPTH: usize,
-    const RECEIVED: usize,
-    const CREDITS: usize,
-> = Back<SideOf<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>>;
+type LastOf<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize> =
+    Back<SideOf<'a, 'm, B, SIZE, RECEIVED, CREDITS>>;
 
-impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CREDITS: usize>
-    Side<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>
+impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
+    Side<'a, 'm, B, SIZE, RECEIVED, CREDITS>
 {
     /// Let go what is in here: nobody reads these lanes any more.
     fn empties(&mut self) {
@@ -598,8 +525,8 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
     /// Back to what a new socket's side is.
     fn rests(&mut self) {
         self.empties();
-        self.asked = 0;
-        self.ahead = Batch::clamped(1);
+        self.asked = Length::ZERO;
+        self.ahead = Length::clamped(1);
         self.life = Life::Open;
     }
 
@@ -610,7 +537,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
 
     /// [`Socket::reserve_ahead`].
     fn reserve_ahead(&mut self, blocks: usize) {
-        self.ahead = Batch::clamped(blocks);
+        self.ahead = Length::clamped(blocks.max(1));
         self.lets_go();
     }
 
@@ -618,11 +545,11 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
     /// one, has no block of it otherwise until this one sends again. One that was asked for and comes yet goes as
     /// the socket is read next.
     fn lets_go(&mut self) {
-        while self.asked > self.ahead.blocks() {
+        while self.asked > self.ahead {
             let Some(block) = self.told.grants.take() else {
                 return;
             };
-            self.asked = self.asked.saturating_sub(1);
+            self.asked = self.asked.decrement();
             drop(block);
         }
     }
@@ -630,7 +557,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
     /// A reservation that came, if any.
     fn take_reserved(&mut self) -> Option<Block<'m, B, SIZE>> {
         let block = self.told.grants.take()?;
-        self.asked = self.asked.saturating_sub(1);
+        self.asked = self.asked.decrement();
         self.refill();
         Some(block)
     }
@@ -644,50 +571,28 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
     /// for the next request. A look-ahead of one block asks when it finds
     /// none, as before. A closed socket asks for nothing.
     fn refill(&mut self) {
-        if self.ahead.blocks() == 1 || !self.is_open() {
+        if self.ahead.get() == 1 || !self.is_open() {
             return;
         }
-        self.ask(self.ahead.half());
+        self.ask(self.ahead.get().saturating_add(1) >> 1);
     }
 
-    /// Ask, in one request, for what the look-ahead lacks beyond the blocks that
-    /// came and those asked for, if that is at least `least`. Only a socket
-    /// that has and asked for nothing may take the lane's last place: a
-    /// release or a send needs it more than blocks nobody waits for.
+    /// Ask for what the look-ahead lacks beyond the blocks that came and those asked for, if that is
+    /// at least `least`.
     fn ask(&mut self, least: usize) {
-        let Some(batch) = self
-            .ahead
-            .beyond(self.asked)
-            .filter(|batch| batch.blocks() >= least)
-        else {
-            return;
-        };
-        if self.asked != 0 && self.requests.free_capacity() <= 1 {
+        let lacks = self.ahead.less(self.asked).get();
+        if lacks == 0 || lacks < least {
             return;
         }
-        if let Some(permit) = self.requests.try_reserve() {
-            permit.send(Request::Reserve(batch));
-            self.asked = self.asked.saturating_add(batch.blocks());
+        for _ in 0..lacks {
+            self.asks.blocks.ring();
         }
+        self.asked = self.ahead;
     }
 
     /// [`Socket::closed`].
     fn closed(&self) -> bool {
         self.told.is_over()
-    }
-
-    /// [`Socket::room`].
-    async fn room(&mut self) -> Result<(), SocketClosed> {
-        loop {
-            self.told.news.take();
-            if self.told.is_over() {
-                return Err(SocketClosed);
-            }
-            if self.requests.free_capacity() != 0 {
-                return Ok(());
-            }
-            let _any = select(self.requests.ready(), self.told.news()).await;
-        }
     }
 
     /// [`Socket::credit`].
@@ -709,7 +614,11 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
             }
         })
         .await;
-        self.room().await
+        if told.is_over() {
+            Err(SocketClosed)
+        } else {
+            Ok(())
+        }
     }
 
     /// [`Socket::reserve`].
@@ -722,8 +631,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
             if !self.is_open() {
                 return Err(SocketClosed);
             }
-            if self.asked == 0 {
-                self.room().await?;
+            if self.asked == Length::ZERO {
                 self.ask(1);
             }
             self.told.news().await;
@@ -756,8 +664,8 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
             });
         }
         let credits = self.credits;
-        let (Some((tag, credit)), Some(permit)) = (credits.free(), self.requests.try_reserve())
-        else {
+        // The lane has a place for every credit, so with a free one there is room.
+        let (Some((tag, credit)), Some(permit)) = (credits.free(), self.sends.try_reserve()) else {
             return Err(Refused {
                 reason: Refusal::Busy,
                 block,
@@ -765,7 +673,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
         };
         credit.held.set(Held::Runs);
         credit.came.take();
-        permit.send(Request::Send { tag, remote, block });
+        permit.send(Command { tag, remote, block });
         Ok(Observer {
             credit,
             freed: &credits.freed,
@@ -796,14 +704,9 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
 
     /// [`Socket::close`].
     async fn close(&mut self) {
-        while self.life == Life::Open {
-            if self.room().await.is_err() {
-                return;
-            }
-            if let Some(permit) = self.requests.try_reserve() {
-                permit.send(Request::Close);
-                self.life = Life::Closing;
-            }
+        if self.is_open() {
+            self.asks.close.ring();
+            self.life = Life::Closing;
         }
         until(&self.told.news, || self.told.is_over().then_some(())).await;
     }
@@ -813,21 +716,13 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
 /// without waiting: its accepted commands still reach their results, and what
 /// it has not read is let go. A block in the application's hands is its own.
 /// Its lanes are the service's again then ([`Service::take_lanes`](crate::Service::take_lanes)).
-pub struct Socket<
-    'a,
-    'm,
-    B,
-    const SIZE: usize,
-    const DEPTH: usize,
-    const RECEIVED: usize,
-    const CREDITS: usize,
-> {
+pub struct Socket<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize> {
     /// `None` only inside `drop`, which gives it away.
-    side: Option<SideOf<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>>,
+    side: Option<SideOf<'a, 'm, B, SIZE, RECEIVED, CREDITS>>,
 }
 
-impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CREDITS: usize> Drop
-    for Socket<'_, '_, B, SIZE, DEPTH, RECEIVED, CREDITS>
+impl<B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize> Drop
+    for Socket<'_, '_, B, SIZE, RECEIVED, CREDITS>
 {
     fn drop(&mut self) {
         if let Some(side) = self.side.take() {
@@ -840,10 +735,10 @@ impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CRED
     }
 }
 
-impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CREDITS: usize>
-    Socket<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>
+impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
+    Socket<'a, 'm, B, SIZE, RECEIVED, CREDITS>
 {
-    /// Hold up to `blocks` ready, 255 at the most and at least one,
+    /// Hold up to `blocks` ready, its credits' number at the most and at least one,
     /// so a sender runs a batch without a turn of the service for each block.
     /// Taking a block asks again once half of them are gone, ready or asked
     /// for.
@@ -864,20 +759,8 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
         }
     }
 
-    /// Wait for room in the request lane. Nothing can take it but this
-    /// socket, so what follows finds it.
-    ///
-    /// # Errors
-    /// [`SocketClosed`]: the service stopped.
-    pub async fn room(&mut self) -> Result<(), SocketClosed> {
-        match &mut self.side {
-            Some(side) => side.room().await,
-            None => Err(SocketClosed),
-        }
-    }
-
-    /// Wait until [`Socket::send`] can take a datagram: a free credit and
-    /// room in the lane. A credit frees when its observer reads or goes and
+    /// Wait until [`Socket::send`] can take a datagram: a free credit, which is
+    /// room in the lane too. A credit frees when its observer reads or goes and
     /// its command has ended.
     ///
     /// # Errors
@@ -970,7 +853,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
 
 #[cfg(test)]
 mod tests {
-    use super::{Batch, Credits, Held};
+    use super::{Credits, Held};
 
     /// Every tag of the most credits a socket may have is given out, the last
     /// among them.
@@ -983,21 +866,5 @@ mod tests {
             credit.held.set(Held::Runs);
         }
         assert!(!credits.any_free());
-    }
-
-    #[test]
-    fn a_batch_asks_for_one_to_the_look_ahead() {
-        const MOST: usize = u8::MAX as usize;
-        assert_eq!(Batch::clamped(0).blocks(), 1);
-        assert_eq!(Batch::clamped(5).blocks(), 5);
-        assert_eq!(Batch::clamped(usize::MAX).blocks(), MOST);
-        let ahead = Batch::clamped(MOST);
-        assert_eq!(ahead.beyond(0), Some(ahead));
-        assert_eq!(ahead.beyond(3).map(Batch::blocks), Some(MOST - 3));
-        assert_eq!(ahead.beyond(MOST), None, "nothing left to ask");
-        assert_eq!(ahead.beyond(MOST + 1), None, "more out than ahead");
-        assert_eq!(ahead.half(), MOST.div_ceil(2));
-        assert_eq!(Batch::clamped(1).half(), 1);
-        assert_eq!(Batch::clamped(5).half(), 3);
     }
 }

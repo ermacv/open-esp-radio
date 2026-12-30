@@ -19,7 +19,7 @@ use oer_protocols_network_wire::dhcp::{
 use std::boxed::Box;
 
 /// A core whose interface serves.
-type Access<B> = NetworkOwner<'static, B, SIZE, 2, 2, 2, 2, BLOCKS, Port, u32, Server<'static>>;
+type Access<B> = NetworkOwner<'static, B, SIZE, 2, 2, 2, 2, Port, u32, Server<'static>>;
 
 const DNS: [u8; 4] = [192, 0, 2, 53];
 const FIRST: u8 = 100;

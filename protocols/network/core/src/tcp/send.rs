@@ -75,17 +75,13 @@ impl<'t, 'm, B, const SIZE: usize> SendStore<'t, 'm, B, SIZE> {
 
     /// Begin a stream whose first octet is `first`. What an earlier stream
     /// left goes to `pool`.
-    pub fn begin<const N: usize>(
-        &mut self,
-        first: SequenceNumber,
-        pool: &mut Pool<'m, B, SIZE, N>,
-    ) {
+    pub fn begin(&mut self, first: SequenceNumber, pool: &mut Pool<'m, B, SIZE>) {
         self.release(pool);
         self.flight.begin(first);
     }
 
     /// Give every block to `pool`: the stream ends here, sent or not.
-    pub fn release<const N: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, N>) {
+    pub fn release(&mut self, pool: &mut Pool<'m, B, SIZE>) {
         let end = self.end();
         self.flight.begin(end);
         while let Some(piece) = self.pieces.pop_front() {
@@ -187,7 +183,7 @@ impl<'t, 'm, B, const SIZE: usize> SendStore<'t, 'm, B, SIZE> {
     }
 
     /// Give `pool` each block that lies wholly before SND.UNA.
-    pub(crate) fn frees<const N: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, N>) {
+    pub(crate) fn frees(&mut self, pool: &mut Pool<'m, B, SIZE>) {
         let to = self.start();
         while let Some(piece) = self
             .pieces

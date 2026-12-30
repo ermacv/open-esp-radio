@@ -16,23 +16,7 @@ const FIRST: [u8; 4] = [192, 0, 2, 100];
 
 /// Either network: the server is a variant of its interface, not a type of
 /// its own, so an image with both holds this code once.
-type Board<'n, B> = Service<
-    'n,
-    'n,
-    B,
-    SIZE,
-    1,
-    CREDITS,
-    RECEIVED,
-    2,
-    BLOCKS,
-    DEPTH,
-    RECEIVED,
-    WirePort,
-    (),
-    (),
-    Server<'n>,
->;
+type Board<'n, B> = Service<'n, 'n, B, SIZE, 1, CREDITS, RECEIVED, 2, WirePort, (), (), Server<'n>>;
 
 fn network<'n, B: Brand + 'n>(
     right: NetworkClaim<B>,

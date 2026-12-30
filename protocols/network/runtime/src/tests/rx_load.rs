@@ -24,7 +24,7 @@ use oer_protocols_network_core::{
 use oer_protocols_network_wire::ip::Dscp;
 
 use super::{
-    BLOCKS, CREDITS, DEPTH, LOCAL, OUR_IP, RECEIVED, SIZE, WireHeld, WirePort, run_tasks, settle,
+    BLOCKS, CREDITS, LOCAL, OUR_IP, RECEIVED, SIZE, WireHeld, WirePort, run_tasks, settle,
     udp_frame,
 };
 use crate::{LendingLanes, MemoryPolicy, Received, ServiceEvent, StopLane};
@@ -86,21 +86,9 @@ fn a_receive_load_lends_every_frame_and_counts_its_turns() {
         }
         let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-        let mut service: Service<
-            '_,
-            '_,
-            _,
-            SIZE,
-            2,
-            CREDITS,
-            RECEIVED,
-            2,
-            BLOCKS,
-            DEPTH,
-            RECEIVED,
-            WirePort,
-        > = Service::new(owner, MemoryPolicy::KEEP, stopping);
-        let lanes: crate::RestingLendingLanes<'_, '_, _, SIZE, DEPTH, RECEIVED, CREDIT, WireHeld> =
+        let mut service: Service<'_, '_, _, SIZE, 2, CREDITS, RECEIVED, 2, WirePort> =
+            Service::new(owner, MemoryPolicy::KEEP, stopping);
+        let lanes: crate::RestingLendingLanes<'_, '_, _, SIZE, RECEIVED, CREDIT, WireHeld> =
             LendingLanes::place(Box::leak(Box::new_uninit()));
         let mut socket = service
             .bind_lending::<CREDIT>(PORT, Dscp::default(), group, lanes)

@@ -69,9 +69,6 @@ pub type Net<'n, B> = Service<
     CREDITS,
     RECEIVED,
     3,
-    POOL,
-    DEPTH,
-    RECEIVED,
     WirePort,
     (),
     (),
@@ -102,7 +99,6 @@ pub type OneOwner<'n, B> = NetworkOwner<
     CREDITS,
     RECEIVED,
     3,
-    POOL,
     WirePort,
     (),
     NoServer,
@@ -162,7 +158,7 @@ pub fn grouped_owner_at<
         AGE,
     );
     let terms = TcpTerms::new(Duration::from_millis(40), REST).unwrap();
-    let storage: &'n mut ConnectionStorage<'n, 'n, B, SIZE, PLACES, GIVEN, CELLS, 8, 4, 4, 2> =
+    let storage: &'n mut ConnectionStorage<'n, 'n, B, SIZE, PLACES, GIVEN, CELLS, 8, 4, 2> =
         ConnectionStorage::place(Box::leak(Box::new_uninit()));
     let ((pool, brand), (table, holds)) =
         claim_with_tcp(right, memory, storage, terms, Secret::new([3, 5]));

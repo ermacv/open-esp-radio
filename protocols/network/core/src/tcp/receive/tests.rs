@@ -22,9 +22,9 @@ fn header(text: &[u8]) -> Checksum {
 }
 
 /// The stream's octets `from..to` arrive.
-fn arrives<'m, B: Brand, const SIZE: usize, const N: usize>(
+fn arrives<'m, B: Brand, const SIZE: usize>(
     store: &mut ReceiveStore<'_, 'm, B, SIZE>,
-    pool: &mut Pool<'m, B, SIZE, N>,
+    pool: &mut Pool<'m, B, SIZE>,
     from: usize,
     to: usize,
 ) -> Entered {
@@ -70,7 +70,7 @@ fn any_order<const SIZE: usize, const CELLS: usize, const N: usize>(seeds: u64) 
     for seed in 0..seeds {
         with_local_network(|right| {
             let mut chance = Chance(seed);
-            let mut pool: Pool<'_, _, SIZE, N> = pool(right);
+            let mut pool = pool::<_, SIZE, N>(right);
             let mut cells = Deque::<_, CELLS>::new();
             let mut store: ReceiveStore<'_, '_, _, SIZE> = ReceiveStore::new(cells.as_mut_view());
             store.begin(number(0), whole(SIZE, CELLS), &mut pool);
@@ -214,7 +214,7 @@ fn what_is_held_and_read_is_the_stream_however_it_came() {
 #[test]
 fn a_peers_segments_do_not_choose_the_memory() {
     with_local_network(|right| {
-        let mut pool: Pool<'_, _, 64, 8> = pool(right);
+        let mut pool = pool::<_, 64, 8>(right);
         let mut cells = Deque::<_, 4>::new();
         let mut store: ReceiveStore<'_, '_, _, 64> = ReceiveStore::new(cells.as_mut_view());
         store.begin(number(0), whole(64, 4), &mut pool);
@@ -240,7 +240,7 @@ fn a_peers_segments_do_not_choose_the_memory() {
 #[test]
 fn a_gap_in_a_cell_holds_back_nothing_before_it() {
     with_local_network(|right| {
-        let mut pool: Pool<'_, _, 16, 2> = pool(right);
+        let mut pool = pool::<_, 16, 2>(right);
         let mut cells = Deque::<_, 1>::new();
         let mut store: ReceiveStore<'_, '_, _, 16> = ReceiveStore::new(cells.as_mut_view());
         store.begin(number(0), whole(16, 1), &mut pool);
@@ -269,7 +269,7 @@ fn a_gap_in_a_cell_holds_back_nothing_before_it() {
 #[test]
 fn the_edge_follows_the_reader_and_never_goes_left() {
     with_local_network(|right| {
-        let mut pool: Pool<'_, _, 8, 4> = pool(right);
+        let mut pool = pool::<_, 8, 4>(right);
         let mut cells = Deque::<_, 2>::new();
         let mut store: ReceiveStore<'_, '_, _, 8> = ReceiveStore::new(cells.as_mut_view());
         store.begin(number(0), whole(8, 2), &mut pool);
@@ -290,7 +290,7 @@ fn the_edge_follows_the_reader_and_never_goes_left() {
 #[test]
 fn a_store_begins_again_empty_and_closed() {
     with_local_network(|right| {
-        let mut pool: Pool<'_, _, 8, 4> = pool(right);
+        let mut pool = pool::<_, 8, 4>(right);
         let mut cells = Deque::<_, 2>::new();
         let mut store: ReceiveStore<'_, '_, _, 8> = ReceiveStore::new(cells.as_mut_view());
         store.begin(number(0), whole(8, 2), &mut pool);

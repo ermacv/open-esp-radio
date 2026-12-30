@@ -16,7 +16,7 @@ use crate::tcp::tests::pool;
 use crate::tcp::{
     ClosedWindow, Coalesce, ConnectionOptions, KeepAlive, Pair, Secret, TcpTerms, WindowBlocks,
 };
-use crate::{Pool, with_local_network};
+use crate::with_local_network;
 
 fn third_syn(pair: Pair) -> Header {
     Header {
@@ -34,9 +34,9 @@ fn third_syn(pair: Pair) -> Header {
 #[test]
 fn a_search_for_a_port_passes_over_every_pair_that_is_taken() {
     with_local_network(|right| {
-        let mut pool: Pool<'_, _, 64, 2> = pool(right);
+        let mut pool = pool::<_, 64, 2>(right);
         let terms = TcpTerms::new(Duration::from_millis(1), Duration::from_secs(1)).unwrap();
-        let storage: &mut ConnectionStorage<'_, '_, _, 64, 1, 1, 1, 1, 1, 1, 1> =
+        let storage: &mut ConnectionStorage<'_, '_, _, 64, 1, 1, 1, 1, 1, 1> =
             ConnectionStorage::place(std::boxed::Box::leak(std::boxed::Box::new_uninit()));
         let (mut table, _) = storage.open(terms, Secret::new([1, 2]));
         let now = Instant::from_micros(0);
@@ -128,7 +128,7 @@ fn a_search_for_a_port_passes_over_every_pair_that_is_taken() {
 #[test]
 fn a_scale_is_of_the_largest_window_there_may_be() {
     let terms = TcpTerms::new(Duration::from_millis(1), Duration::from_secs(1)).unwrap();
-    let storage: &mut ConnectionStorage<'_, '_, (), 1536, 1, 1, 128, 1, 1, 1, 1> =
+    let storage: &mut ConnectionStorage<'_, '_, (), 1536, 1, 1, 128, 1, 1, 1> =
         ConnectionStorage::place(std::boxed::Box::leak(std::boxed::Box::new_uninit()));
     let (table, _) = storage.open(terms, Secret::new([1, 2]));
     for (blocks, octets) in [(1, 1536), (128, 128 * 1536), (500, 128 * 1536)] {

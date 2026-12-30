@@ -48,7 +48,7 @@ pub use birth::{Birth, Born, BornSeats, Datagrams, born};
 pub use connection::{
     Acknowledged, Connection, NotSent, Over, Reader, Room, Said, Text, Unsendable, Writer,
 };
-pub use plan::{Kept, NoSeats, Plan, Share, Waiting};
+pub use plan::{Kept, NoSeats, Plan, Share, Sizes, Waiting};
 pub use seat::{Client, NotOpened, Seat, Server, ServiceGone};
 pub(crate) use seats::Words;
 pub use seats::{Listen, Listens, NoListener, NotListening, SeatStorage, Seating, Seats};

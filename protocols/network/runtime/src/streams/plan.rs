@@ -124,6 +124,52 @@ pub trait Plan<const SEATS: usize> {
     const DATAGRAMS: usize;
 }
 
+/// The numbers that a plan implies, for the storages of a composition that says it: every plan has
+/// them. The build compares the storages with the plan all the same ([`Kept`]).
+///
+/// ```
+/// use oer_protocols_network_runtime::{Plan, Share, Sizes, Waiting};
+/// struct Two;
+/// impl Plan<2> for Two {
+///     const SEATS: [Share; 2] = [Share::new(4, 3, 1).unwrap(), Share::new(2, 5, 1).unwrap()];
+///     const WAITING: Waiting = Waiting::new(1, 1).unwrap();
+///     const DATAGRAMS: usize = 6;
+/// }
+/// assert_eq!((Two::PLACES, Two::GIVEN, Two::WINDOW, Two::SEGMENTS), (3, 4, 5, 8));
+/// assert_eq!(Two::POOL, (4 + 3 + 1) + (2 + 5 + 1) + 1 + 6);
+/// ```
+pub trait Sizes<const SEATS: usize>: Plan<SEATS> {
+    /// The connections that the table has places for: every seat's, and those that wait.
+    const PLACES: usize = SEATS + Self::WAITING.connections;
+    /// The most blocks that one of them is given.
+    const GIVEN: usize = most(&Self::SEATS, &Self::WAITING).0;
+    /// The largest window of one of them, in blocks.
+    const WINDOW: usize = most(&Self::SEATS, &Self::WAITING).1;
+    /// The segments that one of them may have under way: two for each block given, for a peer whose
+    /// segments are smaller than a block.
+    const SEGMENTS: usize = 2 * Self::GIVEN;
+    /// The blocks of the pool.
+    const POOL: usize = sum(&Self::SEATS, &Self::WAITING) + Self::DATAGRAMS;
+}
+
+impl<W: Plan<SEATS>, const SEATS: usize> Sizes<SEATS> for W {}
+
+/// The most given blocks and the largest window of a plan's connections.
+const fn most(seats: &[Share], waiting: &Waiting) -> (usize, usize) {
+    let (mut given, mut window) = (0, waiting.window.get());
+    let mut rest = seats;
+    while let [share, others @ ..] = rest {
+        if share.given > given {
+            given = share.given;
+        }
+        if share.window.get() > window {
+            window = share.window.get();
+        }
+        rest = others;
+    }
+    (given, window)
+}
+
 /// The blocks of a plan: every seat's, and those of who waits for one.
 const fn sum(seats: &[Share], waiting: &Waiting) -> usize {
     let mut sum = waiting.connections.saturating_mul(waiting.window.get());
@@ -264,7 +310,7 @@ impl<B, W: Plan<SEATS>, const SEATS: usize> Kept<B, W, SEATS> {
     >(
         pool: NewPool<'m, B, SIZE, POOL, NAMED>,
         _: Holds<B, PLACES, BLOCKS, CELLS>,
-    ) -> (Self, Pool<'m, B, SIZE, POOL>) {
+    ) -> (Self, Pool<'m, B, SIZE>) {
         let pool = pool.keeping(Self::blocks::<POOL, PLACES, BLOCKS, CELLS>());
         (Self { of: PhantomData }, pool)
     }

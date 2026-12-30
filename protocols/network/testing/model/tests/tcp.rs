@@ -231,7 +231,7 @@ fn run(case: Case, seed: u64) -> (End, u64) {
     with_local_network(|right| {
         let mut storage = BlockStorage::<SIZE, POOL>::uninit();
         let terms = TcpTerms::new(Duration::from_millis(40), Duration::from_millis(60_000));
-        let table: &mut ConnectionStorage<'_, '_, _, SIZE, 1, 8, 8, 16, 1, 2, 1> =
+        let table: &mut ConnectionStorage<'_, '_, _, SIZE, 1, 8, 8, 16, 1, 1> =
             ConnectionStorage::place(Box::leak(Box::new_uninit()));
         let secret = Secret::new([seed, 9]);
         let ((pool, brand), (table, _)) =
@@ -252,7 +252,7 @@ fn run(case: Case, seed: u64) -> (End, u64) {
             went: Rc::clone(&went),
             raised: false,
         };
-        let mut net: NetworkOwner<'_, _, SIZE, 1, 1, 1, 2, POOL, (), _, _> =
+        let mut net: NetworkOwner<'_, _, SIZE, 1, 1, 1, 2, (), _, _> =
             NetworkOwner::with_tcp(brand, interface, pool.plain(), table);
 
         let mut chance = Chance(seed);

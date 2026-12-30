@@ -74,7 +74,7 @@ impl FramePort for Radio {
     }
 }
 
-type Net<B> = NetworkOwner<'static, B, SIZE, 2, 4, 2, 4, BLOCKS, Radio, u32>;
+type Net<B> = NetworkOwner<'static, B, SIZE, 2, 4, 2, 4, Radio, u32>;
 
 /// What the core said beside its answers.
 #[derive(Default)]

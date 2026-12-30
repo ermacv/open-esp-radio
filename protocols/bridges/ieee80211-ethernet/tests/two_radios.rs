@@ -99,15 +99,12 @@ type Net<'n, B, const PEERS: usize, const LANE: usize> = Service<
     4,
     4,
     2,
-    BLOCKS,
-    8,
-    4,
     Port<'n, Away<'n, B, SIZE>, PEERS, LANE>,
     (),
     (),
     Server<'n>,
 >;
-type OurSocket<'n, B> = Socket<'n, 'n, B, SIZE, 8, 4, 4>;
+type OurSocket<'n, B> = Socket<'n, 'n, B, SIZE, 4, 4>;
 
 const SERVER_IP: [u8; 4] = [192, 0, 2, 1];
 const FIRST_IP: [u8; 4] = [192, 0, 2, 100];

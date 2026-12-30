@@ -339,20 +339,8 @@ fn a_retired_core_says_no_close_of_what_was_not_read() {
 /// the second's place among all of them is past what an octet counts.
 #[test]
 fn a_connection_behind_every_socket_has_its_turn() {
-    type Crowded<'t, B> = NetworkOwner<
-        'static,
-        B,
-        SIZE,
-        255,
-        1,
-        1,
-        2,
-        POOL,
-        Port,
-        u32,
-        crate::NoServer,
-        Table<'t, B>,
-    >;
+    type Crowded<'t, B> =
+        NetworkOwner<'static, B, SIZE, 255, 1, 1, 2, Port, u32, crate::NoServer, Table<'t, B>>;
     with_local_network(|right| {
         let ((pool, brand), table) = claims(right);
         let local = interface(OUR_IP, 24, None);

@@ -35,7 +35,7 @@ pub fn octets(from: usize, to: usize) -> std::vec::Vec<u8> {
 /// The pool of `right`'s brand, over storage of its own.
 pub fn pool<B: Brand, const SIZE: usize, const N: usize>(
     right: NetworkClaim<B>,
-) -> Pool<'static, B, SIZE, N> {
+) -> Pool<'static, B, SIZE> {
     let storage = Box::leak(Box::new(BlockStorage::<SIZE, N>::uninit()));
     claim(right, storage).0.plain()
 }

@@ -122,12 +122,7 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
 
     /// Begin a stream whose first octet is `first`, its window closed and
     /// never past `most`. What an earlier stream left goes to `pool`.
-    pub fn begin<const N: usize>(
-        &mut self,
-        first: SequenceNumber,
-        most: Span,
-        pool: &mut Pool<'m, B, SIZE, N>,
-    ) {
+    pub fn begin(&mut self, first: SequenceNumber, most: Span, pool: &mut Pool<'m, B, SIZE>) {
         self.release(pool);
         self.base = first;
         self.unread = first;
@@ -149,7 +144,7 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
 
     /// Give every cell to `pool`: what was not read is not read any more.
     /// The numbers stay, the window closed.
-    pub fn release<const N: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, N>) {
+    pub fn release(&mut self, pool: &mut Pool<'m, B, SIZE>) {
         self.keep_cells(0, pool);
         self.islands.clear();
         self.base = self.next;
@@ -237,12 +232,12 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
     ///
     /// # Errors
     /// [`BadChecksum`]: nothing changed that a reader or a peer could see.
-    pub fn arrive<const N: usize>(
+    pub fn arrive(
         &mut self,
         at: SequenceNumber,
         text: &[u8],
         sum: Checksum,
-        pool: &mut Pool<'m, B, SIZE, N>,
+        pool: &mut Pool<'m, B, SIZE>,
     ) -> Result<Entered, BadChecksum> {
         let whole = Span::up_to(text.len());
         let new = Island {
@@ -270,9 +265,9 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
     ///
     /// # Errors
     /// [`NoBlock`]: there is a text, and it stays.
-    pub fn read<const N: usize>(
+    pub fn read(
         &mut self,
-        pool: &mut Pool<'m, B, SIZE, N>,
+        pool: &mut Pool<'m, B, SIZE>,
     ) -> Result<Option<ReceivedText<'m, B, SIZE>>, NoBlock> {
         let skip = self.place(self.unread).octets();
         let end = self.place(self.next).octets().min(SIZE);
@@ -314,11 +309,7 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
     }
 
     /// Take the cells `new` needs.
-    fn make_way<const N: usize>(
-        &mut self,
-        new: Island,
-        pool: &mut Pool<'m, B, SIZE, N>,
-    ) -> Result<(), Entered> {
+    fn make_way(&mut self, new: Island, pool: &mut Pool<'m, B, SIZE>) -> Result<(), Entered> {
         if span(new.from, new.to) == Span::ZERO {
             return Err(Entered::Nothing);
         }
@@ -407,7 +398,7 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
     }
 
     /// Give the cells past the first `count` to `pool`.
-    fn keep_cells<const N: usize>(&mut self, count: usize, pool: &mut Pool<'m, B, SIZE, N>) {
+    fn keep_cells(&mut self, count: usize, pool: &mut Pool<'m, B, SIZE>) {
         for _ in count..self.cells.storage_len() {
             if let Some(cell) = self.cells.pop_back() {
                 pool.give(cell);

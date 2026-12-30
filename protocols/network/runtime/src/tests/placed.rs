@@ -15,12 +15,11 @@ type Zeroed<T> = ZeroedStatic<MaybeUninit<T>>;
 
 #[test]
 fn each_storage_is_made_in_a_zeroed_static() {
-    static SOCKET: Zeroed<SocketLanes<'static, 'static, Brand, SIZE, 8, 4, 4>> =
-        ZeroedStatic::new();
-    static LENDING: Zeroed<LendingLanes<'static, 'static, Brand, SIZE, 8, 4, 4, u32>> =
+    static SOCKET: Zeroed<SocketLanes<'static, 'static, Brand, SIZE, 4, 4>> = ZeroedStatic::new();
+    static LENDING: Zeroed<LendingLanes<'static, 'static, Brand, SIZE, 4, 4, u32>> =
         ZeroedStatic::new();
     static SEATS: Zeroed<SeatStorage<'static, 'static, Brand, SIZE, 2>> = ZeroedStatic::new();
-    static TABLE: Zeroed<ConnectionStorage<'static, 'static, Brand, SIZE, 2, 4, 4, 8, 2, 2, 1>> =
+    static TABLE: Zeroed<ConnectionStorage<'static, 'static, Brand, SIZE, 2, 4, 4, 8, 2, 1>> =
         ZeroedStatic::new();
     static BLOCKS: ZeroedStatic<BlockStorage<'static, SIZE, 8>> = ZeroedStatic::new();
     static STOP: Zeroed<StopLane> = ZeroedStatic::new();

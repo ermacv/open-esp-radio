@@ -594,11 +594,11 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
 
     /// End the command in `number` as `outcome`, if it runs, its block to
     /// `pool`.
-    pub(crate) fn end<const BLOCKS: usize>(
+    pub(crate) fn end(
         &mut self,
         number: PlaceNumber<CREDITS>,
         outcome: Outcome,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
     ) -> Protection {
         let protection = Protection::by(self.get(number).hop());
         self.end_running(number, outcome, pool);
@@ -606,11 +606,11 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
     }
 
     /// As [`Self::end`], for who does not ask of the protection.
-    fn end_running<const BLOCKS: usize>(
+    fn end_running(
         &mut self,
         number: PlaceNumber<CREDITS>,
         outcome: Outcome,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
     ) {
         if self.get(number).running() {
             // A sending command's block goes home as its place lets it go.
@@ -653,11 +653,11 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
     /// tag comes back. Any
     /// other running command ends as [`Self::end`] ends it, and no tag
     /// comes back.
-    pub(crate) fn end_given<const BLOCKS: usize>(
+    pub(crate) fn end_given(
         &mut self,
         number: PlaceNumber<CREDITS>,
         outcome: Outcome,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
     ) -> (Protection, Option<T>) {
         // A declared work is observed from its declaration to its end: it has
         // no command whose observer could leave.
@@ -723,11 +723,11 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
     }
 
     /// Every running command whose neighbor is `address` ends `outcome`.
-    pub(crate) fn end_through<const BLOCKS: usize>(
+    pub(crate) fn end_through(
         &mut self,
         address: Option<Ipv4Address>,
         outcome: Outcome,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        pool: &mut Pool<'m, B, SIZE>,
     ) {
         let mut at = self.running.head();
         for _ in 0..=CREDITS {
@@ -748,11 +748,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
     }
 
     /// Every running command ends `outcome`.
-    pub(crate) fn end_all<const BLOCKS: usize>(
-        &mut self,
-        outcome: Outcome,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) {
+    pub(crate) fn end_all(&mut self, outcome: Outcome, pool: &mut Pool<'m, B, SIZE>) {
         self.end_through(None, outcome, pool);
     }
 

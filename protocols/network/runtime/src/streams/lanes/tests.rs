@@ -14,7 +14,7 @@ const SIZE: usize = 16;
 struct Ends<'n, B> {
     seat: Seat<'n, 'n, B, SIZE>,
     lanes: &'n Lanes<'n, 'n, B, SIZE>,
-    pool: Pool<'n, B, SIZE, 4>,
+    pool: Pool<'n, B, SIZE>,
 }
 
 fn with_ends(test: impl for<'n> FnOnce(Ends<'n, LocalNetwork<'n>>)) {

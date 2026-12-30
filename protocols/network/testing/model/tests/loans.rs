@@ -46,7 +46,7 @@ struct Counts {
     highest_slow: usize,
 }
 
-type TestPool<B> = Pool<'static, B, 64, 1>;
+type TestPool<B> = Pool<'static, B, 64>;
 
 fn pool_of<B: Brand>(right: NetworkClaim<B>) -> TestPool<B> {
     let memory = Box::leak(Box::new(BlockStorage::<64, 1>::uninit()));
