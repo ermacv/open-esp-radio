@@ -183,6 +183,17 @@ impl CopiesFrames for TakesNone {
 pub trait Stands: sealed::Stands + 'static {
     /// What a chain that is not whole does on a free air while the network holds buffers of its queue.
     const PARTIAL: Partial;
+    /// What the radio is woken for that lacked a cell for a unit and a place to copy it into.
+    const BOTH_LACKED: BothLacked;
+}
+
+/// What wakes the radio that lacked a cell for a unit and a place to copy it into ([`Stands::BOTH_LACKED`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BothLacked {
+    /// A cell alone. The places that came meanwhile are found in the pass that it brings.
+    ACell,
+    /// Whichever comes first.
+    Either,
 }
 
 /// What a chain of best effort or background that is not whole does on a free air while the network holds buffers of
@@ -213,10 +224,14 @@ pub struct OnItsOwnHart(());
 
 impl Stands for BelowTheLevel {
     const PARTIAL: Partial = Partial::Waits;
+    /// The network gives its places at the head of a turn and tells of its cells in it: two passes where one brings all.
+    const BOTH_LACKED: BothLacked = BothLacked::ACell;
 }
 
 impl Stands for OnItsOwnHart {
     const PARTIAL: Partial = Partial::Goes;
+    /// The radio copies while the network reads.
+    const BOTH_LACKED: BothLacked = BothLacked::Either;
 }
 
 mod sealed {
