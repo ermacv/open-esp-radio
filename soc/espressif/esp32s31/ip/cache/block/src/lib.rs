@@ -125,6 +125,32 @@ impl<P: Placement> L1Cache<P> {
         });
     }
 
+    /// MEASURE (770/18): claim `size` octets of whole lines at `address` without their fetch. The polls until the command
+    /// is over, its bit gone and its end said; none where a hundred thousand did not see that. And whether its end was said
+    /// already at the first of them.
+    #[inline(always)]
+    pub fn claim_unread(&mut self, address: u32, size: u32) -> (Option<u32>, bool) {
+        self.words.modify_l1_dcache_preload_addr(|w| {
+            w.set_l1_dcache_preload_addr(address);
+        });
+        self.words.modify_l1_dcache_preload_size(|w| {
+            w.set_l1_dcache_preload_size(U32::field::<0>(size));
+        });
+        self.words.modify_l1_dcache_preload_ctrl(|w| {
+            w.assign_l1_dcache_preload_mode(true)
+                .set_l1_dcache_preload_ena();
+        });
+        let first = self.words.read_l1_dcache_preload_ctrl();
+        let early = first.l1_dcache_preload_done();
+        for polls in 0..100_000 {
+            let seen = self.words.read_l1_dcache_preload_ctrl();
+            if seen.l1_dcache_preload_done() && !seen.l1_dcache_preload_ena() {
+                return (Some(polls), early);
+            }
+        }
+        (None, early)
+    }
+
     /// Whether autoload is on in any of the three caches. It writes nothing.
     pub fn autoload(&self) -> Autoload {
         let core_0 = self

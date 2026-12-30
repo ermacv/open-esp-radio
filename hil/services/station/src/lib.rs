@@ -314,6 +314,8 @@ impl Counts {
 /// meanwhile. The first four octets of each are its number, the most significant first.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct MoveDatagrams {
+    /// MEASURE (770/18).
+    pub text: Text,
     pub way: Way,
     /// The octets of each that the device sends.
     pub octets: u16,
@@ -372,6 +374,18 @@ pub struct Moved {
     pub refused: Option<Counts>,
     /// What the one hart of the station did meanwhile; `None` in an image that keeps no account.
     pub spent: Option<Spent>,
+    /// MEASURE (770/18): the lines claimed.
+    pub claimed: u32,
+}
+
+/// MEASURE (770/18): how the program writes its text into a block.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Text {
+    Filled,
+    /// From a text in the SRAM.
+    Copied,
+    /// The same, its whole lines claimed first.
+    Claimed,
 }
 
 /// What a hart did from the host's question to its answer.
@@ -417,6 +431,8 @@ pub struct Beside {
 /// The next connection to the TCP port of the echo goes one way, as fast as it goes, and echoes nothing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct MoveStream {
+    /// MEASURE (770/18).
+    pub text: Text,
     pub way: StreamWay,
 }
 
@@ -453,6 +469,8 @@ pub struct Streamed {
     pub beside: Option<Beside>,
     pub refused: Option<Counts>,
     pub spent: Option<Spent>,
+    /// MEASURE (770/18): the lines claimed.
+    pub claimed: u32,
 }
 
 /// Ask how the chains ended that the station sent, since the installation began.

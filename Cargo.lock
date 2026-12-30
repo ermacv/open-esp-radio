@@ -1990,12 +1990,15 @@ dependencies = [
  "oer-hil-agent",
  "oer-hil-services-profile",
  "oer-hil-services-station",
+ "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-protocols-hil-agent",
  "oer-protocols-host-link-wire",
+ "oer-soc-espressif-esp32s31-ip-cache-block",
+ "oer-soc-espressif-family-platform-runtime",
 ]
 
 [[package]]
@@ -2016,8 +2019,10 @@ dependencies = [
  "oer-hil-images-station",
  "oer-hil-services-profile",
  "oer-hil-services-station",
+ "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
+ "oer-soc-espressif-esp32s31-ip-cache-block",
 ]
 
 [[package]]

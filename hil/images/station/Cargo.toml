@@ -32,6 +32,9 @@ oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 oer = { path = "../../../oer", features = ["console", "station"] }
 oer-hil-agent = { path = "../../agent" }
+oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
+oer-soc-espressif-esp32s31-ip-cache-block = { path = "../../../soc/espressif/esp32s31/ip/cache/block" }
+oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/family/platform/runtime" }
 oer-hil-services-profile = { path = "../../services/profile" }
 
 [dev-dependencies]
@@ -46,6 +49,7 @@ workspace = true
 [package.metadata.open-radio]
 # Every task stack of this image is sized from its proven bound
 # (`stack.toml`'s rule): it declares no size.
+harts = { boot = {} }
 
 [package.metadata.open-radio.features.speed]
 instrumentation = ["trace", "cpu-load", "profile"]

@@ -4,6 +4,9 @@
 //! What the HIL images of a Wi-Fi station are made of. A start alone names the chip: that of one hart is here, for
 //! the images on one, and what every start gives the radio.
 
+#[cfg(target_arch = "riscv32")]
+#[allow(clippy::all, clippy::pedantic, clippy::restriction)]
+pub mod claims;
 pub mod commands;
 pub mod echo;
 #[cfg(all(target_arch = "riscv32", feature = "one-hart"))]

@@ -10,6 +10,7 @@ use oer_hil_services_station::{
     Chains, Counts, DatagramsMoved, LinkStands, MoveDatagrams, MoveStream, Moved, ReadChains,
     Security, StreamMoved, StreamWay, Way,
 };
+use oer_hil_services_station::{Spent, Text};
 use oer_lab_records::router::{RouterChannelWidth, RouterSecurity};
 use oer_lab_records::station_link::{Bitrate, RateFormat, StationLink};
 use oer_protocols_ieee802_wire::Eui48;
@@ -287,7 +288,10 @@ fn one_way(
 ) -> Result<(), Failure> {
     let joined = Joined::to(cx, Wide::Mhz40)?;
     let chains = own_chains(cx)?;
-    let posted = cx.device(DUT)?.post(MoveStream { way })?;
+    let posted = cx.device(DUT)?.post(MoveStream {
+        way,
+        text: Text::Filled,
+    })?;
     // The question is there before who connects for it.
     std::thread::sleep(Duration::from_millis(500));
     let (octets, whole) = host(joined.address)?;
@@ -443,6 +447,18 @@ impl Joined {
 fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     let joined = Joined::to(cx, wide)?;
     let chains = own_chains(cx)?;
+    // MEASURE (770/10): a hundred, while nothing else goes.
+    let mut lone = traffic::Echoes::begin(joined.address)?.ended()?;
+    lone.sort_unstable();
+    cx.measure(
+        "lone-echoes",
+        json!([
+            lone.len(),
+            lone.get(lone.len() / 2),
+            lone.get(lone.len() * 95 / 100),
+            lone.last()
+        ]),
+    );
     let (sent, _) = from_the_station(cx, &joined.socket, Goes::One, &mut Beside::Nobody)?;
     let behind = Network::link(cx, "sent-ends", joined.own)?;
     let now = own_chains(cx)?;
@@ -567,6 +583,8 @@ fn both_ways(
 enum Goes {
     /// From it alone, as fast as it can.
     One,
+    /// MEASURE (770/18): from it alone for three seconds, its texts written so.
+    Text(Text),
     /// Both ways, the device's at so many thousands of bits a second.
     Both(Option<u32>),
 }
@@ -614,6 +632,76 @@ fn from_the_station(
         "mbit_per_s": mbit(octets, us),
     });
     Ok((told, moved))
+}
+
+/// MEASURE (770/18): the ways to write a text, by turns inside one start.
+const TURNS: [Text; 9] = [
+    Text::Filled,
+    Text::Copied,
+    Text::Claimed,
+    Text::Copied,
+    Text::Claimed,
+    Text::Copied,
+    Text::Claimed,
+    Text::Copied,
+    Text::Claimed,
+];
+
+pub fn ht40_claims(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let joined = Joined::to(cx, Wide::Mhz40)?;
+    for text in TURNS {
+        let (_, moved) =
+            from_the_station(cx, &joined.socket, Goes::Text(text), &mut Beside::Nobody)?;
+        turn(
+            cx,
+            text,
+            moved.spent,
+            moved.claimed,
+            (moved.datagrams.into(), moved.octets, moved.us),
+        );
+    }
+    leaves(cx)
+}
+
+pub fn ht40_stream_claims(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let joined = Joined::to(cx, Wide::Mhz40)?;
+    for text in TURNS {
+        let way = StreamWay::ToTheHost { ms: 3_000 };
+        let posted = cx.device(DUT)?.post(MoveStream { way, text })?;
+        std::thread::sleep(Duration::from_millis(500));
+        traffic::read_stream(joined.address)?;
+        let answer = cx.device(DUT)?.wait(posted, BEHIND)?;
+        let StreamMoved::Moved(moved) = answer else {
+            return Err(Failure::Fail(format!("the stream did not go: {answer:?}")));
+        };
+        let segments = u64::from(moved.octets) / 1_460;
+        turn(
+            cx,
+            text,
+            moved.spent,
+            moved.claimed,
+            (segments, moved.octets, moved.us),
+        );
+    }
+    leaves(cx)
+}
+
+fn turn(
+    cx: &mut Cx<'_>,
+    text: Text,
+    spent: Option<Spent>,
+    claimed: u32,
+    (frames, octets, us): (u64, u32, u32),
+) {
+    cx.measure(
+        "turn",
+        json!({
+            "text": format!("{text:?}"),
+            "claimed": claimed,
+            "hart": hart::by_the_frame(spent, frames),
+            "mbit_per_s": mbit(octets.into(), us.into()),
+        }),
+    );
 }
 
 /// Send `offered` bits a second in texts of `octets` for `whole`, numbered: how many went, and how many of them this host refused.
@@ -724,6 +812,11 @@ fn way_to(own: SocketAddrV4, goes: Goes) -> MoveDatagrams {
     let (address, port) = (own.ip().octets(), own.port());
     match goes {
         Goes::One => moves(Way::ToTheHost { address, port }),
+        Goes::Text(text) => MoveDatagrams {
+            text,
+            ms: 3_000,
+            ..moves(Way::ToTheHost { address, port })
+        },
         Goes::Both(kbit_per_s) => MoveDatagrams {
             kbit_per_s,
             ..moves(Way::Both { address, port })
@@ -733,6 +826,7 @@ fn way_to(own: SocketAddrV4, goes: Goes) -> MoveDatagrams {
 
 fn moves(way: Way) -> MoveDatagrams {
     MoveDatagrams {
+        text: Text::Filled,
         way,
         octets: OCTETS,
         ms: u32::try_from(LASTS.as_millis()).unwrap_or(u32::MAX),

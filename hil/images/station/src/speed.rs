@@ -8,7 +8,8 @@ use oer::network::runtime::{Connection, Said};
 use oer::network::wire::address::Ipv4Address;
 use oer::time::{Duration, Instant, Timer};
 use oer_hil_services_station::{
-    DatagramsMoved, MoveDatagrams, MoveStream, Moved, Spent, StreamMoved, StreamWay, Streamed, Way,
+    DatagramsMoved, MoveDatagrams, MoveStream, Moved, Spent, StreamMoved, StreamWay, Streamed,
+    Text, Way,
 };
 use oer_portable_memory_placement::pinned;
 
@@ -30,6 +31,18 @@ pub trait Idles {
     fn idle(&self) -> Option<Duration>;
     /// A window of its account begins.
     fn begins(&mut self) {}
+    /// MEASURE (770/10): the same of the network's own hart, and what it did.
+    fn begin_here(&self) {}
+    /// MEASURE (770/18): write all of `to`, as `how` says; and the lines claimed so far.
+    fn writes(&self, to: &mut [u8], _how: Text, with: u8) {
+        to.fill(with);
+    }
+    fn claimed(&self) -> u32 {
+        0
+    }
+    fn counted_here(&self) -> Option<Spent> {
+        None
+    }
     /// What the hart did since the window began, of an image that counts it.
     fn spent(&mut self) -> Option<Spent> {
         None
@@ -70,7 +83,15 @@ pub async fn moves<B: Brand>(
                 port,
             };
             let pace = Pace::of(asked.kbit_per_s, octets);
-            sends(udp, (remote, octets), (lasts, pace), timer, idles, None).await
+            sends(
+                udp,
+                (remote, octets),
+                (lasts, pace, asked.text),
+                timer,
+                idles,
+                None,
+            )
+            .await
         }
         Way::Both { address, port } => {
             let remote = Remote {
@@ -82,7 +103,7 @@ pub async fn moves<B: Brand>(
             sends(
                 udp,
                 (remote, octets),
-                (lasts, pace),
+                (lasts, pace, asked.text),
                 timer,
                 idles,
                 meanwhile,
@@ -103,14 +124,17 @@ pub(crate) fn whole(span: Duration) -> u32 {
 struct Window<'a, I> {
     begun: Instant,
     idle: Option<Duration>,
+    claimed: u32,
     idles: &'a I,
 }
 
 impl<'a, I: Idles> Window<'a, I> {
     fn from(begun: Instant, idles: &'a I) -> Self {
+        idles.begin_here();
         Self {
             begun,
             idle: idles.idle(),
+            claimed: idles.claimed(),
             idles,
         }
     }
@@ -123,8 +147,18 @@ impl<'a, I: Idles> Window<'a, I> {
             idle_us: self.waited(),
             beside: None,
             refused: None,
-            spent: None,
+            spent: self.counted(now),
+            claimed: self.idles.claimed().wrapping_sub(self.claimed),
         }
+    }
+
+    /// MEASURE (770/10).
+    fn counted(&self, now: Instant) -> Option<Spent> {
+        self.idles.counted_here().map(|spent| Spent {
+            us: whole(now.saturating_duration_since(self.begun)),
+            idle_us: self.waited().unwrap_or(0),
+            ..spent
+        })
     }
 
     /// How long the hart waited since the window began.
@@ -146,7 +180,8 @@ impl<'a, I: Idles> Window<'a, I> {
             beside: None,
             meanwhile: None,
             refused: None,
-            spent: None,
+            spent: self.counted(now),
+            claimed: self.idles.claimed().wrapping_sub(self.claimed),
         })
     }
 }
@@ -175,7 +210,7 @@ impl Pace {
 async fn sends<B: Brand>(
     udp: &mut Udp<B>,
     (remote, octets): (Remote, usize),
-    (lasts, pace): (Duration, Pace),
+    (lasts, pace, how): (Duration, Pace, Text),
     timer: &impl Timer,
     idles: &impl Idles,
     mut meanwhile: Option<Came>,
@@ -239,7 +274,7 @@ async fn sends<B: Brand>(
         if let Some(text) = block.space().get_mut(..octets) {
             // Each octet is written, as an application writes its own.
             let [.., last] = number;
-            text.fill(last);
+            idles.writes(text, how, last);
             if let Some(front) = text.first_chunk_mut::<NUMBER>() {
                 *front = number;
             }
@@ -297,7 +332,7 @@ pub async fn streams<B>(
             // Each octet is written, as an application writes its own.
             last = last.wrapping_add(1);
             if let Some(text) = room.space().get_mut(..TEXT) {
-                text.fill(last);
+                idles.writes(text, asked.text, last);
             }
             if room.set_length(TEXT).is_err() || room.send().is_err() {
                 return StreamMoved::Cut { octets };

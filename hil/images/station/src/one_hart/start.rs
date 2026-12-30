@@ -203,6 +203,7 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
         (&mut engines, &mut Random(entropy)),
         &timer,
         Beside {
+            claims: crate::claims::Claims::over(chip.cache),
             runner: Runner {
                 hart,
                 own,
@@ -235,8 +236,28 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
     ) {}
 }
 
+/// MEASURE (770/18): the hart's idle time, and the writer of texts.
+struct Texts<'a> {
+    hart: &'a oer_portable_machine_riscv::OnHart<0>,
+    claims: crate::claims::Claims,
+}
+
+impl Idles for Texts<'_> {
+    fn idle(&self) -> Option<oer::time::Duration> {
+        idle_of(self.hart).map(|account| account.idle)
+    }
+    fn writes(&self, to: &mut [u8], how: oer_hil_services_station::Text, with: u8) {
+        self.claims.writes(to, how, with);
+    }
+    fn claimed(&self) -> u32 {
+        self.claims.claimed()
+    }
+}
+
 /// What the users of the radio have.
 struct Beside<'a, C, I> {
+    /// MEASURE (770/18).
+    claims: crate::claims::Claims,
     runner: Runner<'a>,
     /// The station's address.
     own: Eui48,
@@ -292,6 +313,7 @@ fn users<C: Clock, I: Idles>(
     beside: Beside<'_, C, I>,
 ) -> Infallible {
     let Beside {
+        claims,
         runner,
         own,
         clock,
@@ -310,7 +332,10 @@ fn users<C: Clock, I: Idles>(
     } = beside;
     let Ends { mut udp, mut tcp } = ends;
     let on_hart = runner.hart.on_hart();
-    let idles = || idle_of(&on_hart).map(|account| account.idle);
+    let idles = Texts {
+        hart: &on_hart,
+        claims,
+    };
     let address = service.watch(address);
     let stands = Latest::new(NOTHING);
     let reads = Reads {

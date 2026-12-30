@@ -81,6 +81,71 @@ struct Parts {
     streams: Answering<'static, MoveStream, StreamMoved>,
     lease: Answering<'static, (), Address>,
     alarm: secondary::HartAlarm1,
+    cache: CacheCounters,
+    claims: oer_hil_images_station::claims::Claims,
+}
+
+/// MEASURE (770/10): what hart 1 does in a window.
+struct Hart1<'a> {
+    hart: &'a oer_portable_machine_riscv::OnHart<1>,
+    cache: core::cell::RefCell<CacheCounters>,
+    from: core::cell::Cell<[u64; 2]>,
+    claims: oer_hil_images_station::claims::Claims,
+}
+
+fn own_counts() -> [u64; 2] {
+    [
+        oer_portable_machine_riscv::cycle64().count(),
+        oer_portable_machine_riscv::instret64(),
+    ]
+}
+
+impl Idles for Hart1<'_> {
+    fn idle(&self) -> Option<oer::time::Duration> {
+        idle_of(self.hart).map(|account| account.idle)
+    }
+    fn writes(&self, to: &mut [u8], how: told::Text, with: u8) {
+        self.claims.writes(to, how, with);
+    }
+    fn claimed(&self) -> u32 {
+        self.claims.claimed()
+    }
+    fn begin_here(&self) {
+        self.cache
+            .borrow_mut()
+            .start(Bus::Ibus1.set().union(Bus::Dbus1.set()));
+        self.from.set(own_counts());
+    }
+    fn counted_here(&self) -> Option<told::Spent> {
+        let ([cycles, instructions], [c0, i0]) = (own_counts(), self.from.get());
+        let seen = self.cache.borrow().snapshot();
+        let none = told::Work {
+            cycles: 0,
+            instructions: 0,
+            entries: 0,
+        };
+        Some(told::Spent {
+            us: 0,
+            idle_us: 0,
+            all: told::Work {
+                cycles: cycles.wrapping_sub(c0),
+                instructions: instructions.wrapping_sub(i0),
+                entries: 0,
+            },
+            level: none,
+            handlers: none,
+            code: told::Bus {
+                lines_filled: seen.ibus1.lines_filled,
+                cycles_waited: seen.ibus1.waited.count(),
+                overflowed: seen.ibus1.overflowed,
+            },
+            data: told::Bus {
+                lines_filled: seen.dbus1.lines_filled,
+                cycles_waited: seen.dbus1.waited.count(),
+                overflowed: seen.dbus1.overflowed,
+            },
+        })
+    }
 }
 
 #[cfg(oer_profile)]
@@ -109,6 +174,9 @@ type Requests = Request;
 struct NoCommand;
 #[cfg(oer_profile)]
 impl profile::Commander for NoCommand {}
+
+use oer_hil_services_station as told;
+use oer_soc_espressif_esp32s31_ip_cache_block::counters::{Bus, CacheCounters};
 
 oer::esp32s31::entry!(main);
 secondary::second!(Second: &'static mut Errand => second, table InterruptTable);
@@ -214,6 +282,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         streams,
         lease,
         alarm,
+        cache: chip.cache_counters,
+        claims: oer_hil_images_station::claims::Claims::over(chip.cache),
     })));
 
     let mut clocks = chip.crypto_clocks.sharing(shares.crypto);
@@ -382,6 +452,8 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) {
         streams: mut asked_streams,
         mut lease,
         alarm,
+        cache,
+        claims,
     } = parts;
     let Made { mut service, ends } = place::network(network, NETWORK.take(memory), own);
     let Ends { mut udp, mut tcp } = ends;
@@ -390,7 +462,12 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) {
     let own = alarm.waits(&waits);
     let timer = own.timer();
     let on_hart = hart.on_hart();
-    let idles = || idle_of(&on_hart).map(|account| account.idle);
+    let idles = Hart1 {
+        hart: &on_hart,
+        cache: core::cell::RefCell::new(cache),
+        from: core::cell::Cell::new([0; 2]),
+        claims,
+    };
     {
         pinned!(
             net = async {
