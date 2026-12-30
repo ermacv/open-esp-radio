@@ -43,7 +43,7 @@ port's answers against them; it reads no bookkeeping of the port's.
 | `the_receive_fact_stands_while_a_round_has_work` | The receive fact is a level: it stands while a unit lies before the rounds and a place is free, after a round that asked for another one too; a lent unit that comes home while nobody waits for it raises nothing, and the next round takes it |
 | `a_loan_that_frees_the_only_place_is_told` | With no staging place free, a lent unit that comes home raises the receive fact until a round took it |
 | `a_ring_that_stands_goes_on_as_a_loan_comes_home` | With every place lent and the ring full behind them, each loan that comes home has a round that is handed the next unit |
-| `a_ring_that_stands_for_a_joined_unit_goes_on_as_a_loan_comes_home` | With each of the few places for joined units out, the next asks for no round until one is home, and then has one |
+| `a_ring_that_stands_for_a_joined_unit_goes_on_as_a_loan_comes_home` | With each of the few places for joined units out, the next asks for no round until one is home, and then has one. A round says that the ring stands, for as long as it does |
 | `a_loan_that_nobody_waits_for_asks_nobody` | A lent unit that comes home while a place is free and nothing lies before the rounds asks nobody to run |
 | `a_loan_that_a_stop_waits_for_is_told` | Behind a stop each lent unit that comes home asks the task to run and raises the receive fact, and the memory is home with the last |
 | `the_transmit_fact_stands_until_the_settlement` | The transmit fact is a level: quiet while a chain is on the air, it stands from its end to its settlement |

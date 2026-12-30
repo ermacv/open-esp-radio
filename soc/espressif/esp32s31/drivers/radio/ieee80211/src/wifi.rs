@@ -325,7 +325,9 @@ pub trait ReceiveSide {
     /// [`Staging::waits`], of a task that looks at [`Self::home`] behind it.
     fn waits_home(&self, cx: &Context<'_>);
     /// [`Staging::open`], and whoever serves the ring told of what went up.
-    fn open(&mut self, served: Option<&Self::Serving>, hart: &Self::Hart) -> usize;
+    fn open(&mut self, served: Option<&mut Self::Serving>, hart: &Self::Hart) -> usize;
+    /// [`Receive::wants_place`].
+    fn stands(&mut self, served: &mut Self::Serving) -> Signal;
     /// [`Staging::joined_units`].
     fn joined_units(&self) -> JoinedUnits;
     /// The ring served, and what is down staged ([`Staging::stage`]) as `staged` says; whether the queue down is
@@ -346,7 +348,12 @@ pub trait ReceiveSide {
     /// [`Staging::lend`].
     fn lend(&mut self, place: Index<PLACES>, held: Self::Held) -> Self::Lent;
     /// [`Staging::close`], and whoever serves the ring told of what went up.
-    fn close(&mut self, served: Option<&Self::Serving>, back: PlaceSet, hart: &Self::Hart) -> Rest;
+    fn close(
+        &mut self,
+        served: Option<&mut Self::Serving>,
+        back: PlaceSet,
+        hart: &Self::Hart,
+    ) -> Rest;
 }
 
 /// Whether the queue down is empty behind a service.
@@ -448,11 +455,11 @@ impl<
             Some(_) => Signal::Quiet,
             None => self.staging.waits_for_one(&self.receive.ends, cx),
         };
-        let ends = &self.receive.ends;
         let stands = served.is_some_and(|served| {
             self.receive.look(served);
-            ends.down.is_empty() && self.receive.wants_place(served).is_raised()
+            self.receive.ends.down.is_empty() && self.receive.wants_place(served).is_raised()
         });
+        let ends = &self.receive.ends;
         // A ring that stands for a long place waits for one, whatever is free here.
         if stands {
             return self.staging.waits_for_long(ends, cx);
@@ -474,7 +481,12 @@ impl<
     }
 
     #[oer_portable_memory_hot::uncached]
-    fn open(&mut self, served: Option<&V::Serving>, hart: &V::Hart) -> usize {
+    fn stands(&mut self, served: &mut V::Serving) -> Signal {
+        self.receive.wants_place(served)
+    }
+
+    #[oer_portable_memory_hot::uncached]
+    fn open(&mut self, served: Option<&mut V::Serving>, hart: &V::Hart) -> usize {
         let (freed, up) = self.staging.open(&mut self.receive.ends);
         if let (Some(served), Up::Something) = (served, up) {
             // As in `service`: a server in the port's own task has its next look.
@@ -530,7 +542,7 @@ impl<
     }
 
     #[oer_portable_memory_hot::uncached]
-    fn close(&mut self, served: Option<&V::Serving>, back: PlaceSet, hart: &V::Hart) -> Rest {
+    fn close(&mut self, served: Option<&mut V::Serving>, back: PlaceSet, hart: &V::Hart) -> Rest {
         let (rest, up) = self.staging.close(&mut self.receive.ends, back);
         let left = match (served, up) {
             (Some(served), Up::Something) => self.receive.went_up(served, hart),
@@ -932,7 +944,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
     const RING: RingUnits = W::UNITS;
 
     fn round_open(&mut self, _: &Sealed, _: Instant) -> usize {
-        let served = self.parts.radio.run().map(|runs| &runs.served);
+        let served = self.parts.radio.runs().map(|runs| &mut runs.served);
         self.parts.rx.open(served, &self.parts.hart)
     }
 
@@ -958,6 +970,13 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
         }
     }
 
+    fn round_stands(&mut self, _: &Sealed) -> Signal {
+        match self.parts.radio.runs() {
+            Some(runs) => self.parts.rx.stands(&mut runs.served),
+            None => Signal::Quiet,
+        }
+    }
+
     fn round_take(&mut self, _: &Sealed, place: Index<PLACES>) -> Option<Taken<W::Held>> {
         self.parts.rx.take(place)
     }
@@ -975,7 +994,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
     }
 
     fn round_close(&mut self, _: &Sealed, back: PlaceSet) -> Rest {
-        let served = self.parts.radio.run().map(|runs| &runs.served);
+        let served = self.parts.radio.runs().map(|runs| &mut runs.served);
         self.parts.rx.close(served, back, &self.parts.hart)
     }
 }

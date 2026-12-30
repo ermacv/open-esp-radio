@@ -259,6 +259,9 @@ pub struct Counts {
     /// The units of which the network got a part before the rest, and their MSDUs that it did not get.
     pub in_parts: u16,
     pub in_parts_lost: u16,
+    /// The MSDUs that were refused since the ring stood for the long place of their unit: among
+    /// `no_place_to_wait` too.
+    pub gave_way: u16,
 }
 
 impl Counts {
@@ -292,6 +295,7 @@ impl Counts {
             joined_lent: self.joined_lent.saturating_sub(before.joined_lent),
             in_parts: self.in_parts.saturating_sub(before.in_parts),
             in_parts_lost: self.in_parts_lost.saturating_sub(before.in_parts_lost),
+            gave_way: self.gave_way.saturating_sub(before.gave_way),
         }
     }
 

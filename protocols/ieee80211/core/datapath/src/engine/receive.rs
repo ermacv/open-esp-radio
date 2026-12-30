@@ -53,7 +53,9 @@
 //! - a unit is copied an MSDU at a time, over as many rounds as the network needs: how many it has
 //!   is never a reason to refuse it;
 //! - a unit that lies in the last of the port's few long places is not lent to the network: it waits
-//!   and is copied as any other, and behind a hole of its agreement the
+//!   and is copied as any other, but only while the port's ring does not stand for its place: then what is
+//!   left of it is refused ([`RxRefusal::NoPlaceToWait`], and [`UnitsInParts::gave_way`] beside it); and
+//!   behind a hole of its agreement the
 //!   window waits no more and begins at it (`FlowingData::windows_moved`);
 //! - a newcomer the reorder retains in the last place makes the agreement
 //!   whose hole is the oldest, of all peers' of every interface, stop waiting: what it retained
@@ -110,7 +112,7 @@ use oer_protocols_ieee80211_wire::block_ack::frame::{
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::qos::Tid;
 use pressure::{
-    Decision, Kind, Link, Need, Part, Place, Places, Pressure, Slotted, Stands, Then, Unit,
+    Decision, Kind, Lies, Link, Need, Part, Place, Places, Pressure, Slotted, Stands, Then, Unit,
 };
 
 /// What the network takes of received frames now: units it borrows in
@@ -187,7 +189,8 @@ pub enum RxRefusal {
     /// to no delivery: what brings one there keeps it from happening.
     NoLink,
     /// The network had no room for it and keeping it would have taken the
-    /// last free place: the MAC acknowledged it, so it is lost to the peer.
+    /// last free place, or the ring stood for the long place that it was in: the MAC acknowledged it, so it is
+    /// lost to the peer.
     NoPlaceToWait,
     /// It waited for the network the composition's `late` from the moment
     /// it began to wait.
@@ -297,6 +300,9 @@ pub struct UnitsInParts {
     pub begun: u16,
     /// Their MSDUs that the network did not get.
     pub lost: u16,
+    /// The MSDUs, of a unit that was begun or not, that were refused since the ring stood for the long place
+    /// that it waited in. They are among [`RxRefusals::no_place_to_wait`] too.
+    pub gave_way: u16,
 }
 
 /// What a round did, for the section that opened it.
@@ -394,6 +400,13 @@ impl<'id, H, const STAGING: usize> Unit<STAGING> for UnitHandle<'id, H> {
         match self {
             Self::Lendable(unit) => Ok(unit),
             last @ Self::Last(_) => Err(last),
+        }
+    }
+
+    fn lies(&self) -> Lies {
+        match self {
+            Self::Lendable(_) => Lies::InItsOwn,
+            Self::Last(_) => Lies::InTheLast,
         }
     }
 }
@@ -683,36 +696,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             section.round.release(unit);
             self.delivery.refusals.count(RxRefusal::LinkHeld);
         }
-        // What waits goes first, each interface's from its head, as the core decides with
-        // what the round reads of each: until the head still waits.
-        for line in LINES {
-            let own = parts.own().of(line).map(IndividualAddress::get);
-            loop {
-                let decision = self.delivery.pressure.next(
-                    line,
-                    |unit| {
-                        let view = section.round.unit(unit);
-                        let sender = view
-                            .head
-                            .header()
-                            .and_then(|header| parts.sender(header.receiver, header.transmitter));
-                        (need(&view, own), link(&*section.network, sender))
-                    },
-                    |msdu| {
-                        let lane = msdu.lane();
-                        link(
-                            &*section.network,
-                            parts.sender(lane.receiver, lane.transmitter),
-                        )
-                    },
-                    now,
-                );
-                if matches!(decision, Decision::Kept) {
-                    break;
-                }
-                self.delivery.carry(&mut section, decision);
-            }
-        }
+        self.waits_go(&mut section, parts);
         // Then what the reorder released, in its order.
         parts.ready(self, &mut section);
         // The ring is read in every round, whatever waits.
@@ -740,6 +724,13 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             parts.tick(&mut section);
         }
         parts.ready(self, &mut section);
+        // Behind all that the network had room for: a unit that waits in the last long place gives it to the
+        // one that the ring stands for, and with it whatever is behind that, of every interface.
+        if section.round.stands().is_raised() {
+            self.gives_way(&mut section, parts);
+            // What waited behind it may go now.
+            self.waits_go(&mut section, parts);
+        }
         let after = section.after;
         // What the ring holds yet is the port's to say: its receive fact stands.
         let ring = match section.round.close() {
@@ -751,6 +742,78 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             After::Intake => Rest::Round,
         };
         Rounded { rest, staged, ring }
+    }
+
+    /// What waits for the network goes, as far as that has room.
+    fn waits_go<P, N, C, S, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
+        parts: &mut S,
+    ) where
+        P: EnginePort<'id, PEERS, BYTES, FRAMES, Held = H>,
+        N: Receives<P::Lent, PEERS>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
+        S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
+    {
+        // Each interface's from its head, as the core decides with
+        // what the round reads of each: until the head still waits.
+        for line in LINES {
+            let own = parts.own().of(line).map(IndividualAddress::get);
+            loop {
+                let decision = self.delivery.pressure.next(
+                    line,
+                    |unit| {
+                        let view = section.round.unit(unit);
+                        let sender = view
+                            .head
+                            .header()
+                            .and_then(|header| parts.sender(header.receiver, header.transmitter));
+                        (need(&view, own), link(&*section.network, sender))
+                    },
+                    |msdu| {
+                        let lane = msdu.lane();
+                        link(
+                            &*section.network,
+                            parts.sender(lane.receiver, lane.transmitter),
+                        )
+                    },
+                    section.now,
+                );
+                if matches!(decision, Decision::Kept) {
+                    break;
+                }
+                self.delivery.carry(section, decision);
+            }
+        }
+    }
+
+    /// The ring stands for a long place: a unit that waits in the last one goes back at this round's close,
+    /// what is left of it refused. One is enough, and there is one at the most.
+    #[cold]
+    fn gives_way<P, N, C, S, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
+        parts: &mut S,
+    ) where
+        P: EnginePort<'id, PEERS, BYTES, FRAMES, Held = H>,
+        N: Receives<P::Lent, PEERS>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
+        S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
+    {
+        for line in LINES {
+            let own = parts.own().of(line).map(IndividualAddress::get);
+            let decision = self.delivery.pressure.gives_way(line, |unit| {
+                match need(&section.round.unit(unit), own) {
+                    Need::Data(_, count) => count,
+                    // Its bytes stay as they were offered.
+                    Need::Unread(_) => 1,
+                }
+            });
+            if !matches!(decision, Decision::Kept) {
+                self.delivery.carry(section, decision);
+                return;
+            }
+        }
     }
 
     /// Take the staged unit of `handle`, which is for the interface of `links`; the others'
