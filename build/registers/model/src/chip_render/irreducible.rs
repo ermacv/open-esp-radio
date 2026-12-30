@@ -307,55 +307,7 @@ pub(super) fn render(
         .iter()
         .filter(|write| mine(&write.name))
     {
-        let entity = write.name.as_str();
-        let bits = &write.whole_word_bits;
-        let Some((register, _)) = write
-            .fields
-            .first()
-            .and_then(|field| field.rsplit_once('.'))
-        else {
-            return Err(Error::new(entity, "it names no field"));
-        };
-        let target = site.target(entity, register)?;
-        let mut parameters = String::new();
-        let mut image = format!("0x{:08x}", bits.value | target.template.reserved_reset);
-        let mut mask = bits.value;
-        for reference in &write.fields {
-            let name = reference.rsplit('.').next().unwrap_or_default();
-            let field = target
-                .template
-                .fields
-                .iter()
-                .find(|field| field.field.name == name)
-                .filter(|field| field.setter())
-                .ok_or_else(|| {
-                    Error::new(entity, format!("{reference} is no field a write sets"))
-                })?;
-            let parameter = field.method();
-            let _ = write!(
-                parameters,
-                ", {parameter}: {}",
-                field.write_type(Some(&target.template.module()))
-            );
-            let _ = write!(image, " | {}", field.positioned_of(&parameter));
-            mask |= field.mask();
-        }
-        let call = target.write(entity, site.owner, &image, mask)?;
-        doc(
-            body,
-            &format!(
-                "Write the fields from zero beside the vendor's fixed ones `0x{:08x}` (SOURCE: {})",
-                bits.value,
-                bits.sources.join(", ")
-            ),
-            register,
-            &write.sources,
-        );
-        let _ = writeln!(
-            body,
-            "#[inline]\npub fn {}(&mut self{parameters}) {{\n{call};\n}}\n",
-            names::ident(&write.name)
-        );
+        forms::render_zero_based_write(body, site, write)?;
     }
     Ok(())
 }

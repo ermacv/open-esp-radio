@@ -6,11 +6,15 @@
 //!   acknowledged, exactly as sampled, in its clear word;
 //! - [`FixedRegisterSequence`]: the vendor's stores of whole words, one method
 //!   a step, whose order is the caller's;
+//! - [`ZeroBasedFieldWrite`]: a write from zero of a word's fields beside the
+//!   vendor's fixed ones, which no field accessor stores.
 //!
 //! What each may reach, the classes, the constraints and the one owner of its
 //! words, is checked with a chip's policy (`oer-build-registers-model`), the
 //! forms of a unit at each instance the chip has of it. The render here refuses
 //! only what it cannot give.
+
+use std::fmt::Write as _;
 
 use oer_portable_values_address_space::Offset;
 use serde::Deserialize;
@@ -77,6 +81,29 @@ pub struct SequenceStep {
     /// The number of elements of a template step, from `first`.
     #[serde(default)]
     pub count: Option<u32>,
+}
+
+/// A write from zero of `fields` of one register beside the vendor's fixed
+/// ones, which no field accessor stores.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct ZeroBasedFieldWrite {
+    pub name: String,
+    /// The fields, all of one register, each `REGISTER.FIELD`.
+    pub fields: Vec<String>,
+    /// Ones the source stores beside the fields: bits of `read-only`
+    /// fields or of no field.
+    pub whole_word_bits: WholeWordBits,
+    pub sources: Vec<String>,
+}
+
+/// The fixed ones a write from zero stores outside its fields, with the
+/// sources that show the store.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct WholeWordBits {
+    pub value: u32,
+    pub sources: Vec<String>,
 }
 
 impl BlockType {
@@ -375,6 +402,66 @@ fn render_element_range(
             names::ident(entity),
             step.value
         ),
+    );
+    Ok(())
+}
+
+/// The write from zero of a word's fields beside the vendor's fixed ones.
+///
+/// # Errors
+///
+/// A field no write sets, or a word its owner does not write.
+pub fn render_zero_based_write(
+    body: &mut String,
+    site: &Site<'_, '_, '_>,
+    write: &ZeroBasedFieldWrite,
+) -> Result<(), Error> {
+    let entity = write.name.as_str();
+    let bits = &write.whole_word_bits;
+    let Some((register, _)) = write
+        .fields
+        .first()
+        .and_then(|field| field.rsplit_once('.'))
+    else {
+        return Err(Error::new(entity, "it names no field"));
+    };
+    let target = site.target(entity, register)?;
+    let mut parameters = String::new();
+    let mut image = format!("0x{:08x}", bits.value | target.template.reserved_reset);
+    let mut mask = bits.value;
+    for reference in &write.fields {
+        let name = reference.rsplit('.').next().unwrap_or_default();
+        let field = target
+            .template
+            .fields
+            .iter()
+            .find(|field| field.field.name == name)
+            .filter(|field| field.setter())
+            .ok_or_else(|| Error::new(entity, format!("{reference} is no field a write sets")))?;
+        let parameter = field.method();
+        let _ = write!(
+            parameters,
+            ", {parameter}: {}",
+            field.write_type(Some(&target.template.module()))
+        );
+        let _ = write!(image, " | {}", field.positioned_of(&parameter));
+        mask |= field.mask();
+    }
+    let call = target.write(entity, site.owner, &image, mask)?;
+    doc(
+        body,
+        &format!(
+            "Write the fields from zero beside the vendor's fixed ones `0x{:08x}` (SOURCE: {})",
+            bits.value,
+            bits.sources.join(", ")
+        ),
+        register,
+        &write.sources,
+    );
+    let _ = writeln!(
+        body,
+        "#[inline]\npub fn {}(&mut self{parameters}) {{\n{call};\n}}\n",
+        names::ident(&write.name)
     );
     Ok(())
 }

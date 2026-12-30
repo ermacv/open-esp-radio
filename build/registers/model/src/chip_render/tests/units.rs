@@ -780,6 +780,24 @@ fn a_unit_s_forms_pass_the_policy_s_checks_at_each_instance() {
     }
 }
 
+/// A write from zero beside the vendor's fixed ones is a form of a unit as of a chip's policy, and passes the same
+/// checks at each instance.
+#[test]
+fn a_unit_s_write_from_zero_beside_fixed_ones_is_checked_as_the_policy_s() {
+    let write = |ones: &str| {
+        with_form(&format!(
+            "[[zero-based-field-writes]]\nname = \"publish_go\"\nfields = [\"CONTROL.GO\"]\nwhole-word-bits = {{ value = {ones}, sources = [\"PULSE_MANUAL\"] }}\n"
+        ))
+    };
+    let (from, to) = write("0x80");
+    with_unit(&[(from, &to)]).expect("ones of no field stand beside the fields");
+    for ones in ["0x0", "0x1"] {
+        let (from, to) = write(ones);
+        let error = refusal(&[(from, &to)]);
+        assert!(error.contains("outside its fields"), "{ones}: {error}");
+    }
+}
+
 /// A store over a word that is only observed is refused where the division is
 /// taken, and not checked where it is nobody's.
 #[test]
