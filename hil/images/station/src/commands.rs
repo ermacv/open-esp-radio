@@ -97,12 +97,28 @@ impl<K, H: Hears, N: QueueNotify, C, I> Commands<'_, K, H, N, C, I> {
         let counted = self.counted.ask(()).await?;
         let mut told = counts(&counted.refused?, counted.in_parts?, counted.joined);
         #[cfg(target_arch = "riscv32")]
-        for (place, word) in told
-            .mac
-            .iter_mut()
-            .zip(&oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::SOUNDING)
         {
-            *place = word.load(core::sync::atomic::Ordering::SeqCst);
+            let word = |at: usize| {
+                oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::SOUNDING
+                    .get(at)
+                    .map_or(0, |word| word.load(core::sync::atomic::Ordering::SeqCst))
+            };
+            told.no_place_to_wait = (word(0) >> 16) as u16;
+            told.late = word(0) as u16;
+            told.fragment = (word(1) >> 16) as u16;
+            told.link_held = word(1) as u16;
+            told.no_link = (word(2) >> 16) as u16;
+            told.foreign = word(2) as u16;
+            told.unverified = (word(3) >> 16) as u16;
+            told.no_key = word(3) as u16;
+            told.earlier_key = (word(4) >> 16) as u16;
+            told.replayed = word(4) as u16;
+            told.duplicate = (word(5) >> 16) as u16;
+            told.own = word(5) as u16;
+            told.aggregated_eapol = (word(6) >> 16) as u16;
+            told.undecapsulable = word(6) as u16;
+            told.amsdu_addresses = (word(7) >> 16) as u16;
+            told.no_agreement = word(7) as u16;
         }
         Some(told)
     }
@@ -311,6 +327,5 @@ const fn counts(refused: &RxRefusals, in_parts: UnitsInParts, joined: JoinedUnit
         in_parts: in_parts.begun,
         in_parts_lost: in_parts.lost,
         gave_way: in_parts.gave_way,
-        mac: [0; 8],
     }
 }

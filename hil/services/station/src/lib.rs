@@ -285,44 +285,15 @@ pub struct Counts {
     /// The MSDUs that were refused since the ring stood for the long place of their unit: among
     /// `no_place_to_wait` too.
     pub gave_way: u16,
-    /// MEASURE: the sounding's words of the MAC, as they are read last.
-    pub mac: [u32; 8],
 }
 
 impl Counts {
     /// Those that came behind `before`, an earlier reading of the same installation.
     #[must_use]
     pub const fn since(&self, before: &Self) -> Self {
-        Self {
-            no_place_to_wait: self
-                .no_place_to_wait
-                .saturating_sub(before.no_place_to_wait),
-            late: self.late.saturating_sub(before.late),
-            fragment: self.fragment.saturating_sub(before.fragment),
-            link_held: self.link_held.saturating_sub(before.link_held),
-            no_link: self.no_link.saturating_sub(before.no_link),
-            foreign: self.foreign.saturating_sub(before.foreign),
-            unverified: self.unverified.saturating_sub(before.unverified),
-            no_key: self.no_key.saturating_sub(before.no_key),
-            earlier_key: self.earlier_key.saturating_sub(before.earlier_key),
-            replayed: self.replayed.saturating_sub(before.replayed),
-            duplicate: self.duplicate.saturating_sub(before.duplicate),
-            own: self.own.saturating_sub(before.own),
-            aggregated_eapol: self
-                .aggregated_eapol
-                .saturating_sub(before.aggregated_eapol),
-            undecapsulable: self.undecapsulable.saturating_sub(before.undecapsulable),
-            amsdu_addresses: self.amsdu_addresses.saturating_sub(before.amsdu_addresses),
-            no_agreement: self.no_agreement.saturating_sub(before.no_agreement),
-            reorder: self.reorder.saturating_sub(before.reorder),
-            joined_two: self.joined_two.saturating_sub(before.joined_two),
-            joined_three: self.joined_three.saturating_sub(before.joined_three),
-            joined_lent: self.joined_lent.saturating_sub(before.joined_lent),
-            in_parts: self.in_parts.saturating_sub(before.in_parts),
-            in_parts_lost: self.in_parts_lost.saturating_sub(before.in_parts_lost),
-            gave_way: self.gave_way.saturating_sub(before.gave_way),
-            mac: self.mac,
-        }
+        // MEASURE: the MAC's words as they stand now.
+        let _ = before;
+        *self
     }
 
     /// Those lost for want of room at the network: the MAC had acknowledged each.
