@@ -1,7 +1,66 @@
-//! What a held module shows of the clocks that a block stands on: each by a guard of the radio's, in the loan
-//! that it makes.
+//! What a held module shows of the clocks that a block stands on. Each is a value of this module's own, and a guard
+//! of a module lends it ([`Held`]) for as long as the guard is borrowed.
 
-use crate::radio::{phy::ShowsWifiBus, places::RadioPlaces};
+use core::marker::PhantomData;
+
+use oer_ip_espressif_fe_block::registers::clocks as front_end;
+use oer_ip_espressif_wifi_bb_block::registers::clocks as baseband;
+use oer_ip_espressif_wifi_mac_block::registers::clocks as mac;
+use oer_portable_machine_mmio::StandsOn;
+use oer_soc_espressif_esp32s31_pac::modem_lpcon::clocks as low_power;
+
+use crate::radio::places::RadioPlaces;
+
+mod sealed {
+    /// A proof of this module's, which it alone makes.
+    pub trait Proof: 'static {
+        fn shown() -> &'static Self;
+    }
+}
+
+/// The proof `T`, for as long as the guard that showed it is borrowed: a loan of registers keeps it beside them, where
+/// a reference would be a word of the loan. Only a guard of the clocks gives one.
+///
+/// ```compile_fail,E0451
+/// use oer_soc_espressif_esp32s31_hal::radio::clocks::{Held, WithPhy};
+/// let _made: Held<'_, WithPhy> = Held { by: core::marker::PhantomData };
+/// ```
+pub struct Held<'c, T> {
+    by: PhantomData<&'c T>,
+}
+
+impl<T: sealed::Proof> Held<'_, T> {
+    /// Of a module that its guard holds.
+    pub(super) const fn by_its_guard() -> Self {
+        Self { by: PhantomData }
+    }
+
+    /// The proof.
+    pub fn proof(&self) -> &T {
+        T::shown()
+    }
+
+    /// The same proof, for a shorter borrow of whoever keeps it.
+    pub const fn lent(&self) -> Held<'_, T> {
+        Held { by: PhantomData }
+    }
+}
+
+/// Nothing is shown beside the PHY module's clocks.
+pub struct WithoutCalibration(());
+
+impl sealed::Proof for WithoutCalibration {
+    fn shown() -> &'static Self {
+        &Self(())
+    }
+}
+
+impl WithoutCalibration {
+    /// Which anybody may say.
+    pub const fn alone<'c>() -> Held<'c, Self> {
+        Held::by_its_guard()
+    }
+}
 
 /// The PHY module's clocks are held: its module's loan keeps one for its length. Behind them lie the front end and the
 /// clocks' low-power side.
@@ -12,10 +71,9 @@ use crate::radio::{phy::ShowsWifiBus, places::RadioPlaces};
 /// ```
 pub struct WithPhy(());
 
-impl WithPhy {
-    /// Of the module that its guard holds.
-    pub(in crate::radio) const fn by_its_guard() -> Self {
-        Self(())
+impl sealed::Proof for WithPhy {
+    fn shown() -> &'static Self {
+        &Self(())
     }
 }
 
@@ -37,28 +95,72 @@ impl WifiBusHeld {
         &SHOWN
     }
 
+    /// [`Self::shown`], for a loan of registers.
+    pub const fn held<'c, P: RadioPlaces>(_shows: &'c impl ShowsWifiBus<P>) -> Held<'c, Self> {
+        Held::by_its_guard()
+    }
+
     /// Of a module that its guard holds.
-    pub(in crate::radio) const fn by_a_module() -> Self {
+    pub(super) const fn by_a_module() -> Self {
         Self(())
     }
 }
 
 /// The calibration module's clocks are held: the loan of its guard keeps one for its length. The clock of Wi-Fi's
 /// register bus is one of them.
-pub struct WithCalibration(pub(crate) WifiBusHeld);
+pub struct WithCalibration(WifiBusHeld);
 
 impl WithCalibration {
-    pub(in crate::radio) const fn by_its_guard() -> Self {
-        Self(WifiBusHeld::by_a_module())
+    /// Wi-Fi's register bus is open with it.
+    pub const fn wifi_bus(&self) -> &WifiBusHeld {
+        &self.0
+    }
+}
+
+impl sealed::Proof for WithCalibration {
+    fn shown() -> &'static Self {
+        &Self(WifiBusHeld(()))
+    }
+}
+
+impl sealed::Proof for WifiBusHeld {
+    fn shown() -> &'static Self {
+        &Self(())
     }
 }
 
 /// The coexistence module's clocks are held: its guard's loan keeps one for its length.
 pub struct WithCoexistence(());
 
-impl WithCoexistence {
-    /// Of the module that its guard holds.
-    pub(in crate::radio) const fn by_its_guard() -> Self {
-        Self(())
+impl sealed::Proof for WithCoexistence {
+    fn shown() -> &'static Self {
+        &Self(())
     }
+}
+
+/// A value that shows Wi-Fi's register bus open at the places `P`: on the chip [`WifiBusHeld`], over a test's memories
+/// any.
+pub trait ShowsWifiBus<P: RadioPlaces> {}
+impl<P: RadioPlaces, C> ShowsWifiBus<P> for C where P::WifiMac: StandsOn<mac::Bus, C> {}
+
+/// The proofs of the PHY's module and of its calibration's, of a value that shows by itself every clock that the two
+/// stand for. On the chip no value does, so there a guard alone gives them; over a test's memories any value does.
+///
+/// ```compile_fail,E0277
+/// use oer_portable_machine_mmio::ChipPlaces;
+/// use oer_soc_espressif_esp32s31_hal::radio::clocks::{WithPhy, every_clock_of_the_phy};
+/// fn made(phy: &WithPhy) {
+///     let _ = every_clock_of_the_phy::<ChipPlaces, _>(phy);
+/// }
+/// ```
+pub const fn every_clock_of_the_phy<P: RadioPlaces, C>(
+    _shows: &C,
+) -> (Held<'_, WithPhy>, Held<'_, WithCalibration>)
+where
+    P::FrontEnd: StandsOn<front_end::Bus, C>,
+    P::LowPower: StandsOn<low_power::Bus, C>,
+    P::WifiBb: StandsOn<baseband::Bus, C>,
+    C: ShowsWifiBus<P>,
+{
+    (Held::by_its_guard(), Held::by_its_guard())
 }

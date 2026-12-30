@@ -10,8 +10,8 @@ use oer_soc_espressif_esp32s31_pac::ownership::{
 };
 
 use super::{
-    clocks::{ClockParts, RadioClocks, Reference},
-    phy::{PhyPartition, power_words},
+    clocks::{ClockParts, ClockWords, RadioClocks, Reference},
+    phy::PhyPartition,
     places::{RadioAnalogBus, RadioPlaces},
 };
 
@@ -62,28 +62,9 @@ impl<P: RadioPlaces> RadioHardware<P> {
         self.sensor_supply.observe_power_word()
     }
 
-    /// The radio's power, clock and reset words and the modem bus, before the
-    /// split. Writes nothing.
-    pub fn observe_power(&self) -> (power_words::RadioPowerWords, power_words::ModemBus<'_>) {
-        power_words::observe_power(&self.clocks, &self.phy.registers)
-    }
-
-    /// The Wi-Fi baseband open behind the open modem register bus `bus`,
-    /// before the split: its proof, or what keeps it closed. Writes nothing.
-    pub fn observe_baseband<'a>(
-        &'a self,
-        bus: &power_words::ModemBusOpen<'a>,
-    ) -> Result<power_words::BasebandOpen<'a>, power_words::BasebandClosed> {
-        self.clocks.observe_baseband(bus)
-    }
-
-    /// The AGC's antenna control word behind the open Wi-Fi baseband
-    /// `baseband`, before the split. Writes nothing.
-    pub fn observe_agc_antenna_control(
-        &self,
-        baseband: &power_words::BasebandOpen<'_>,
-    ) -> oer_ip_espressif_wifi_bb_block::registers::agc_antenna_control::R {
-        self.phy.registers.observe_agc_antenna_control(baseband)
+    /// The words of the modem's clocks, before the split. Writes nothing.
+    pub fn observe_clocks(&self) -> ClockWords {
+        self.clocks.observe()
     }
 
     /// The radio's root of its `parts`, the MAC held to the memory `dma`. This performs no MMIO.

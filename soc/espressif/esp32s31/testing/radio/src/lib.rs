@@ -9,7 +9,8 @@ use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     self, Reader, Sensor, SensorSupply, ShutSensor,
 };
 use oer_soc_espressif_esp32s31_hal::radio::{
-    clocks::{RadioClocks, Reference, WifiBusHeld, WithCalibration},
+    clocks::{RadioClocks, WifiBusHeld, WithCalibration, every_clock_of_the_phy},
+    hooked::{parts, reference},
     owner::SensedHardware,
     partitions::{RadioHardware, RadioPartitions, RadioParts},
     phy::{PhyChannelWidth, PhyHardware, PhyModule, PhyPartition, RadioPhyRegisters},
@@ -17,12 +18,7 @@ use oer_soc_espressif_esp32s31_hal::radio::{
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_soc_espressif_esp32s31_pac::{
     instances,
-    ownership::{
-        AnalogBusPeripherals, BootPeripherals, CoexistencePeripherals, MacLocalTimePeripherals,
-        RadioClockPeripherals, RadioPhyPeripherals, SharedRadioPeripherals,
-        TemperatureSensorPeripherals, WifiInterruptPeripherals, WifiMacPeripherals,
-        WifiRxDmaPeripherals,
-    },
+    ownership::{AnalogBusPeripherals, RadioPhyPeripherals, TemperatureSensorPeripherals},
 };
 
 use oer_ip_espressif_tsens_block::RangeSince;
@@ -33,7 +29,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     registers::{MacInterruptEventRegisters, RadioAccess, WifiRxDmaRegisters},
 };
 use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 
 /// Lend `run` the PHY's registers over `log`, every clock of theirs taken as open: whether a gate stood open in
 /// a run is the journal's model to say.
@@ -78,8 +73,9 @@ pub fn with_hardware_and_sensor<'l, A: Answers, M: Copy, R>(
     let mut registers = RadioPhyRegisters::new(RadioPhyPeripherals::hooked(log));
     let (mut sensor, mut supply) =
         temperature_sensor::parts(TemperatureSensorPeripherals::hooked(log));
+    let (phy, calibration) = every_clock_of_the_phy::<JournalPlaces<'_, A, M>, _>(&());
     run(
-        PhyHardware::opened(&mut registers, &mut bus, &()),
+        PhyHardware::new(&mut registers, &mut bus, phy, calibration),
         &mut sensor,
         &mut supply,
     )
@@ -114,29 +110,6 @@ pub fn with_phy_module<'l, A: Answers, M: Copy, R>(
 
 /// The DMA memory of the image that a journal's run stands for.
 pub const DMA_MEMORY: core::ops::Range<usize> = 0x2f00_5100..0x2f01_f300;
-
-/// The radio's partitions over the memories of `log`, a journal or what stands before one.
-pub fn parts<H: Hook>(log: &H) -> RadioParts<HookedPlaces<'_, H>> {
-    RadioParts {
-        wifi_mac: WifiMacPeripherals::hooked(log),
-        wifi_rx_dma: WifiRxDmaPeripherals::hooked(log),
-        wifi_interrupts: WifiInterruptPeripherals::hooked(log),
-        mac_local_time: MacLocalTimePeripherals::hooked(log),
-        radio_clocks: RadioClockPeripherals::hooked(log),
-        radio_phy: RadioPhyPeripherals::hooked(log),
-        coexistence: CoexistencePeripherals::hooked(log),
-        shared_radio: SharedRadioPeripherals::hooked(log),
-        analog_bus: AnalogBusPeripherals::hooked(log),
-        temperature_sensor: TemperatureSensorPeripherals::hooked(log),
-    }
-}
-
-/// The radio's share of a clock tree over the memories of `log`. No access.
-pub fn reference<H: Hook>(log: &H) -> Reference {
-    let boot = BootPeripherals::hooked(log);
-    let (_trunk, shares) = BootClocks::new(boot.hp_sys_clkrst_boot_clock).share_out();
-    shares.radio
-}
 
 /// The radio's clocks with nothing held and the PHY's words, for a test of Wi-Fi's level without a PHY.
 pub struct ClocksAndPhy<P: RadioPlaces> {

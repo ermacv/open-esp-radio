@@ -1,16 +1,16 @@
 //! Hardware ownership, capabilities, and affine lifecycle transitions.
 
-use crate::radio::clocks::{WifiBusHeld, WithCalibration, WithPhy};
+use crate::radio::clocks::{WifiBusHeld, WithCalibration, WithPhy, WithoutCalibration};
+use crate::radio::phy::PhyHardware;
 use crate::radio::phy::RadioPhyRegisters;
 use crate::radio::phy::registers::RadioPhyParts;
-use crate::radio::phy::{PhyHardware, WithoutCalibration};
 use crate::radio::places::RadioPlaces;
 use oer_soc_espressif_esp32s31_pac::instances;
 
 pub(crate) mod sealed {
 
     use super::RadioPhyRegisters;
-    use crate::radio::clocks::{WifiBusHeld, WithPhy};
+    use crate::radio::clocks::{Held, WifiBusHeld, WithCalibration, WithPhy};
 
     pub trait SharedPhyAccess {
         /// Where the registers live: the chip's blocks, or a test's memory.
@@ -32,31 +32,26 @@ pub(crate) mod sealed {
     }
 
     /// What a loan says beside the PHY module's clocks, where that shows Wi-Fi's register bus.
-    pub trait ShowsWifiBus {
+    pub trait HasWifiBus: Sized {
         /// The proof.
-        fn wifi_bus(&self) -> &WifiBusHeld;
+        fn wifi_bus<'c>(held: &'c Held<'_, Self>) -> &'c WifiBusHeld;
     }
 
-    impl ShowsWifiBus for crate::radio::clocks::WithCalibration {
-        fn wifi_bus(&self) -> &WifiBusHeld {
-            &self.0
+    impl HasWifiBus for WithCalibration {
+        fn wifi_bus<'c>(held: &'c Held<'_, Self>) -> &'c WifiBusHeld {
+            held.proof().wifi_bus()
         }
     }
 
-    impl ShowsWifiBus for WifiBusHeld {
-        fn wifi_bus(&self) -> &WifiBusHeld {
-            self
+    impl HasWifiBus for WifiBusHeld {
+        fn wifi_bus<'c>(held: &'c Held<'_, Self>) -> &'c WifiBusHeld {
+            held.proof()
         }
     }
 
     pub trait CalibrationAccess: SharedPhyAccess {
         /// The shared PHY registers with the proof of the calibration module's clocks.
-        fn clocked_mut(
-            &mut self,
-        ) -> (
-            &mut RadioPhyRegisters<Self::Placement>,
-            &crate::radio::clocks::WithCalibration,
-        );
+        fn clocked_mut(&mut self) -> (&mut RadioPhyRegisters<Self::Placement>, &WithCalibration);
     }
 }
 
@@ -81,22 +76,22 @@ pub trait CalibrationAccess: WifiBusAccess + SharedPhyContext + sealed::Calibrat
 /// ([`PhyHardware::beside_wifi`]). The two words of the PHY's in the MAC's block are asked of it alone.
 pub trait WifiBusAccess: SharedPhyAccess + sealed::WifiBusAccess {}
 
-impl<P: RadioPlaces, C: sealed::ShowsWifiBus> sealed::WifiBusAccess for PhyHardware<'_, P, C> {
+impl<P: RadioPlaces, C: sealed::HasWifiBus> sealed::WifiBusAccess for PhyHardware<'_, P, C> {
     fn beside_wifi_mut(&mut self) -> (&mut RadioPhyRegisters<P>, &WifiBusHeld) {
-        (self.registers, self.clocks.wifi_bus())
+        (self.registers, C::wifi_bus(&self.clocks))
     }
 }
-impl<P: RadioPlaces, C: sealed::ShowsWifiBus> WifiBusAccess for PhyHardware<'_, P, C> {}
-impl<P: RadioPlaces, C: sealed::ShowsWifiBus> sealed::WifiBusAccess for SensedHardware<'_, P, C> {
+impl<P: RadioPlaces, C: sealed::HasWifiBus> WifiBusAccess for PhyHardware<'_, P, C> {}
+impl<P: RadioPlaces, C: sealed::HasWifiBus> sealed::WifiBusAccess for SensedHardware<'_, P, C> {
     fn beside_wifi_mut(&mut self) -> (&mut RadioPhyRegisters<P>, &WifiBusHeld) {
         sealed::WifiBusAccess::beside_wifi_mut(&mut self.hardware)
     }
 }
-impl<P: RadioPlaces, C: sealed::ShowsWifiBus> WifiBusAccess for SensedHardware<'_, P, C> {}
+impl<P: RadioPlaces, C: sealed::HasWifiBus> WifiBusAccess for SensedHardware<'_, P, C> {}
 
 impl<P: RadioPlaces> sealed::CalibrationAccess for PhyHardware<'_, P, WithCalibration> {
     fn clocked_mut(&mut self) -> (&mut RadioPhyRegisters<P>, &WithCalibration) {
-        (self.registers, &self.clocks)
+        (self.registers, self.clocks.proof())
     }
 }
 impl<P: RadioPlaces> CalibrationAccess for PhyHardware<'_, P, WithCalibration> {}
@@ -115,11 +110,11 @@ impl<P: RadioPlaces, C> sealed::SharedPhyAccess for PhyHardware<'_, P, C> {
     }
 
     fn clocked(&mut self) -> (&mut RadioPhyRegisters<P>, &WithPhy) {
-        (self.registers, &self.phy)
+        (self.registers, self.phy.proof())
     }
 
     fn clocked_to_read(&self) -> (&RadioPhyRegisters<P>, &WithPhy) {
-        (self.registers, &self.phy)
+        (self.registers, self.phy.proof())
     }
 
     fn bus_mut(&mut self) -> &mut crate::radio::places::RadioAnalogBus<P> {

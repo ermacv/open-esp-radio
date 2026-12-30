@@ -19,9 +19,9 @@ use oer_soc_espressif_esp32s31_pac::{
 use crate::{
     layouts::DmaWindow,
     peripherals::temperature_sensor::SensorPlaces,
-    radio::{
-        clocks::{ModemBusHeld, WifiBusHeld, WifiHeld, WithCalibration, WithCoexistence, WithPhy},
-        phy::power_words::ModemBusOpen,
+    radio::clocks::{
+        ModemBusHeld, ModemBusOpen, WifiBusHeld, WifiHeld, WithCalibration, WithCoexistence,
+        WithPhy,
     },
 };
 

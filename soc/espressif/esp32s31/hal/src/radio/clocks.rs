@@ -6,12 +6,10 @@
 //! a module leaving never disables a clock another still holds. Each hold is a
 //! guard's, which holds its module as it is made and releases it at its end, so
 //! a module is held once and released once and neither can refuse: Wi-Fi's level
-//! (the port's `WifiOff::on`), the PHY's calibration
-//! ([`Calibrating`](crate::radio::phy::Calibrating)) and its pass
-//! ([`Protecting`](crate::radio::phy::Protecting)). The PHY's own module is its guard's, inside
+//! (the port's `WifiOff::on`), the PHY's calibration ([`CalibrationHeld`]) and its pass
+//! ([`CoexistenceHeld`]). The PHY's own module is its guard's, inside
 //! which RF closes and opens again: there its clocks are a state, which
-//! [`PhyModule::clocked`](crate::radio::phy::PhyModule::clocked)
-//! and [`Clocked::release`](crate::radio::phy::Clocked::release) change.
+//! [`RadioClocks::hold_phy`] and [`PhyHeld::release`] change.
 //! What each edge writes is `device`'s, and what stands while anything is held `power_state`'s.
 //!
 //! No owner of common power exists. Wi-Fi's power-up is Wi-Fi's own two
@@ -44,13 +42,20 @@ use crate::radio::places::RadioPlaces;
 pub use oer_soc_espressif_esp32s31_ip_modem_syscon_block::WifiMacLine;
 
 mod device;
+mod observed;
+mod phy;
 mod power_state;
 mod proofs;
 #[cfg(test)]
 mod tests;
 
+pub use observed::{ClockWords, ModemBusOpen};
+pub use phy::{CalibrationHeld, CoexistenceHeld, PhyHeld};
 pub use power_state::ModemBusHeld;
-pub use proofs::{WifiBusHeld, WithCalibration, WithCoexistence, WithPhy};
+pub use proofs::{
+    Held, ShowsWifiBus, WifiBusHeld, WithCalibration, WithCoexistence, WithPhy, WithoutCalibration,
+    every_clock_of_the_phy,
+};
 
 /// The words by which the modem is clocked. What stands behind the modem's register bus is shut, and opens by
 /// [`ModemBusHeld`].
@@ -67,8 +72,6 @@ pub(crate) struct ClockParts<P: RadioPlaces = ChipPlaces> {
     /// The gates of the modem's low-power side.
     pub(crate) modem_lpcon_chip_clocks: Shut<modem_lpcon::ModemLpconChipClocks<P::LowPower>, Bus>,
     pub(crate) modem_lpcon_power: Shut<modem_lpcon::ModemLpconPower<P::LowPower>, Bus>,
-    pub(crate) bluetooth_lp_timer_clock: Shut<modem_lpcon::BluetoothLpTimerClock<P::LowPower>, Bus>,
-    pub(crate) coex_lp_clock: Shut<modem_lpcon::CoexLpClock<P::LowPower>, Bus>,
     /// What the RTC's slow clock runs from, which Wi-Fi's low-power clock follows.
     pub(crate) rtc_slow_clock: RtcSlowClock<P::At<instances::LpAonClkrst>>,
 }
@@ -80,8 +83,6 @@ impl<P: RadioPlaces> ClockParts<P> {
             pmu_modem_gating,
             modem_syscon_clocks,
             modem_syscon_resets,
-            bluetooth_lp_timer_clock,
-            coex_lp_clock,
             modem_lpcon_chip_clocks,
             modem_lpcon_power,
             lp_aon_radio_clock,
@@ -94,8 +95,6 @@ impl<P: RadioPlaces> ClockParts<P> {
             modem_syscon_resets,
             modem_lpcon_chip_clocks,
             modem_lpcon_power,
-            bluetooth_lp_timer_clock,
-            coex_lp_clock,
             rtc_slow_clock: RtcSlowClock::new(lp_aon_radio_clock),
         }
     }
@@ -145,17 +144,17 @@ impl<P: RadioPlaces> RadioClocks<P> {
     }
 
     /// Hold `module`, which nobody holds: a guard's making.
-    pub(in crate::radio) fn acquire(&mut self, module: ModemClockModule) {
+    fn acquire(&mut self, module: ModemClockModule) {
         self.held.acquire(module, &mut self.parts);
     }
 
     /// Release `module`, which the guard that ends holds.
-    pub(in crate::radio) fn release(&mut self, module: ModemClockModule) {
+    fn release(&mut self, module: ModemClockModule) {
         self.held.release(module, &mut self.parts);
     }
 
     /// Whether `module` is held.
-    pub(in crate::radio) fn holds(&self, module: ModemClockModule) -> bool {
+    pub(crate) fn holds(&self, module: ModemClockModule) -> bool {
         self.held.holds(module)
     }
 

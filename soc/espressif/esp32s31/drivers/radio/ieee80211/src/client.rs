@@ -61,8 +61,8 @@ use oer_soc_espressif_esp32s31_hal::radio::clocks::{
     RadioClocks, WifiBusHeld, WifiHeld, WifiMacLine,
 };
 use oer_soc_espressif_esp32s31_hal::radio::partitions::WifiPartition;
-use oer_soc_espressif_esp32s31_hal::radio::phy::{PhyChannelWidth, ShowsWifiBus};
 use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
+use oer_soc_espressif_esp32s31_hal::radio::{clocks::ShowsWifiBus, phy::PhyChannelWidth};
 
 /// What Wi-Fi's level stands on: the radio's clocks, which others hold beside it, and whoever has words in the MAC's
 /// block. The session implements it over the PHY's guard: it alone knows both sides.

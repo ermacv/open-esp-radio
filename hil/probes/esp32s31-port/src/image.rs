@@ -39,7 +39,6 @@ use oer_soc_espressif_esp32s31_hal::{
         timer_group::{AlarmInterrupt, Group0},
         usb_serial_jtag::ConsoleInterrupt,
     },
-    radio::phy::power_words::ModemBus,
     system::{cores::Cores, platform::LinePend},
 };
 use oer_soc_espressif_family_interrupt_table::{Here, Leaves, Pend, TaskPart, WithPend};
@@ -377,13 +376,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     };
 
     let started = {
-        let (words, bus) = chip.radio.observe_power();
+        let words = chip.radio.observe_clocks();
         service::Started {
-            modem_conf: words.hp_sys_clkrst_modem_conf,
-            clk_conf1: match bus {
-                ModemBus::Open { words, .. } => Some(words.syscon_clk_conf1),
-                ModemBus::Closed => None,
-            },
+            modem_conf: words.modem_conf,
+            clk_conf1: words.modem_gates,
         }
     };
 

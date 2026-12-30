@@ -11,6 +11,8 @@ description = "Ownership and async HAL boundaries for the ESP32-S31 radio"
 # What a test takes beside the public constructors: a MAC in a state that it did not come to, and the
 # host's words of the generator, of the sleep and of the cores.
 test-support = [
+    "oer-portable-machine-mmio/test-support",
+    "oer-soc-espressif-esp32s31-pac/test-support",
     "oer-portable-machine-riscv/test-support",
     "oer-portable-memory-dma/test-support",
     "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block/test-support",

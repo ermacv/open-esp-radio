@@ -5,11 +5,11 @@ use oer_ip_espressif_wifi_mac_block::{AtReset, Mac, Open, receive::Limits};
 use oer_portable_machine_mmio::hook::{Hook, HookedPlaces};
 use oer_soc_espressif_esp32s31_hal::radio::{
     clocks::{RadioClocks, WifiBusHeld},
+    hooked::{parts, reference},
     partitions::{RadioHardware, RadioPartitions, RadioParts},
     phy::{PhyChannelWidth, PhyModule, PhyPartition},
     places::RadioPlaces,
 };
-use oer_soc_espressif_esp32s31_testing_radio::{parts, reference};
 
 use crate::{
     client::{LendsRadio, OpenMac, ResetMac, WifiOff},
