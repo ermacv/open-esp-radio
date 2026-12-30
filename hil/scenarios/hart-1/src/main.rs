@@ -35,7 +35,7 @@ const CROSSED: u32 = WAKES / 2;
 /// A question takes microseconds. A wake that is lost is made up by the next interrupt
 /// of its hart, whose next certain one is the program's own question a tenth of a second
 /// later.
-const LOST_MICROS: u32 = 5_000;
+const LOST: Duration = Duration::from_millis(5);
 
 /// The runs in which hart 1 asks the task of a level of hart 0, and the questions of each.
 const LEVEL_RUNS: u32 = 3;
@@ -47,7 +47,12 @@ const WALKS: usize = 16;
 /// in a read. A starved read, which others saw in the arbitration that every image has,
 /// waited up to a millisecond (esp-idf's issue 19682), or its hart took an access fault
 /// after 65 535 cycles.
-const STARVED_NANOS: u64 = 20_000;
+const STARVED: Duration = Duration::from_micros(20);
+
+/// The time that a record of the link tells in microseconds.
+fn micros(told: u32) -> Duration {
+    Duration::from_micros(told.into())
+}
 
 /// The runs in which both harts read the counter, and hart 0's reads in one.
 const CLOCKS: usize = 8;
@@ -262,10 +267,10 @@ fn doubt(all: &Crossed) -> Option<String> {
     if all.wrong > 0 {
         return Some(format!("{} answers were not their question's", all.wrong));
     }
-    if all.slowest0_micros.max(all.slowest1_micros) >= LOST_MICROS {
+    let slowest = [all.slowest0_micros, all.slowest1_micros].map(micros);
+    if slowest.iter().any(|took| *took >= LOST) {
         return Some(format!(
-            "a question took as long as a lost wake: {} us on hart 0, {} us on hart 1",
-            all.slowest0_micros, all.slowest1_micros
+            "a question took as long as a lost wake: {slowest:?} on harts 0 and 1"
         ));
     }
     (all.to_hart0.min(all.to_hart1) < CROSSED).then(|| {
@@ -482,11 +487,9 @@ fn doubt_of_a_level(runs: &[Entered]) -> Option<String> {
         if run.wrong > 0 {
             return Some(format!("{} answers were not their question's", run.wrong));
         }
-        if run.longest_micros >= LOST_MICROS {
-            return Some(format!(
-                "a wake took as long as a lost one: {} us",
-                run.longest_micros
-            ));
+        let longest = micros(run.longest_micros);
+        if longest >= LOST {
+            return Some(format!("a wake took as long as a lost one: {longest:?}"));
         }
         if run.wakes < LEVEL_ROUNDS / 2 {
             return Some(format!(
@@ -518,11 +521,12 @@ fn a_level_is_woken_across(cx: &mut Cx<'_>) -> Result<(), Failure> {
 }
 
 /// The longest read of a run; none where the run says nothing of time.
-fn longest_nanos(run: &Missed) -> Option<u64> {
-    u64::from(run.longest_cycles)
-        .checked_mul(u64::from(run.took_micros))?
-        .checked_mul(1_000)?
-        .checked_div(run.cycles)
+fn longest(run: &Missed) -> Option<Duration> {
+    let nanos = micros(run.took_micros)
+        .as_nanos()
+        .checked_mul(run.longest_cycles.into())?
+        .checked_div(run.cycles.into())?;
+    u64::try_from(nanos).ok().map(Duration::from_nanos)
 }
 
 /// What the runs in one arbitration gave.
@@ -534,8 +538,8 @@ struct Walks {
 }
 
 impl Walks {
-    fn longest_nanos(&self) -> Option<u64> {
-        self.runs.iter().filter_map(longest_nanos).max()
+    fn longest(&self) -> Option<Duration> {
+        self.runs.iter().filter_map(longest).max()
     }
 
     /// Why these runs do not show that the arbitration serves both harts; none where they
@@ -555,9 +559,10 @@ impl Walks {
                 "a run is short, or hart 1 did not poll through it",
             ));
         }
-        match self.longest_nanos() {
-            Some(nanos) if nanos < STARVED_NANOS => None,
-            longest => Some(format!("a read was kept waiting: {longest:?} ns")),
+        match self.longest() {
+            Some(longest) if longest < STARVED => None,
+            Some(longest) => Some(format!("a read was kept waiting: {longest:?}")),
+            None => Some(String::from("a run says nothing of time")),
         }
     }
 }
@@ -592,7 +597,7 @@ fn walks(cx: &mut Cx<'_>, arbitration: Arbitration) -> Result<Walks, Failure> {
         format!("misses-{arbitration:?}").to_lowercase(),
         serde_json::json!({
             "restarted": walks.restarted,
-            "longest_nanos": walks.runs.iter().map(longest_nanos).collect::<Vec<_>>(),
+            "longest_nanos": walks.runs.iter().map(|run| longest(run).and_then(|read| u64::try_from(read.as_nanos()).ok())).collect::<Vec<_>>(),
             "longest_cycles": of(|run| u64::from(run.longest_cycles)),
             "cycles": of(|run| run.cycles),
             "took_micros": of(|run| u64::from(run.took_micros)),
@@ -1036,7 +1041,7 @@ fn ends_under_a_looking_hart(cx: &mut Cx<'_>) -> Result<(), Failure> {
             "took_micros": looked.took_micros,
         }),
     );
-    if looked.rounds == LOOKS && looked.slowest_micros < LOST_MICROS {
+    if looked.rounds == LOOKS && micros(looked.slowest_micros) < LOST {
         Ok(())
     } else {
         Err(Failure::Fail(format!(
@@ -1554,11 +1559,11 @@ mod tests {
         assert_eq!(runs(RUN), None);
         for late in [
             Crossed {
-                slowest0_micros: LOST_MICROS,
+                slowest0_micros: 5_000,
                 ..RUN
             },
             Crossed {
-                slowest1_micros: LOST_MICROS,
+                slowest1_micros: 5_000,
                 ..RUN
             },
         ] {
@@ -1984,7 +1989,7 @@ mod tests {
             longest_cycles: 6_400,
             ..WALK
         };
-        assert_eq!(longest_nanos(&late), Some(STARVED_NANOS));
+        assert_eq!(longest(&late), Some(STARVED));
         assert!(sixteen(late).doubt().unwrap().contains("kept waiting"));
         for short in [
             Missed {

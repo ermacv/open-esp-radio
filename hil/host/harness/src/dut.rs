@@ -341,21 +341,45 @@ pub(crate) struct Said {
     pub(crate) lost: u64,
 }
 
+/// Why the boot that a case was to go on with is not there, each with what was seen.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum NoBoot {
+    /// The device did not restart: the boot that it was to leave answers again.
+    SameBoot(String),
+    /// It runs another boot than the one that was to go on.
+    AnotherBoot(String),
+    /// The board, its console or its image: nothing of what the device did.
+    NotReached(String),
+}
+
+impl From<String> for NoBoot {
+    fn from(why: String) -> Self {
+        Self::NotReached(why)
+    }
+}
+
+impl std::fmt::Display for NoBoot {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::SameBoot(why) | Self::AnotherBoot(why) | Self::NotReached(why)) = self;
+        formatter.write_str(why)
+    }
+}
+
 /// What a case's context needs of the device under test.
 pub(crate) trait Device {
     /// The link, while the device answers on one.
     fn link(&self) -> Option<&Link>;
     /// Reset the device and return its new boot of the built image.
-    fn reset(&mut self) -> Result<Boot, String>;
+    fn reset(&mut self) -> Result<Boot, NoBoot>;
     /// Cycle the board's power and return the new boot of the built image.
-    fn power_cycle(&mut self) -> Result<Boot, String>;
+    fn power_cycle(&mut self) -> Result<Boot, NoBoot>;
     /// Return the new boot of the built image the device started by itself
     /// after the boot `left`, without a reset of the board. Its console is left alone for
     /// `unread` first.
-    fn follow_restart(&mut self, left: u64, unread: Duration) -> Result<Boot, String>;
+    fn follow_restart(&mut self, left: u64, unread: Duration) -> Result<Boot, NoBoot>;
     /// Open the console again, which the device took off USB and put back, on the boot `on`,
     /// which runs on.
-    fn console_returned(&mut self, on: u64) -> Result<Boot, String>;
+    fn console_returned(&mut self, on: u64) -> Result<Boot, NoBoot>;
     /// The device's lines of the case so far. The runner prints them after it.
     fn heard(&mut self) -> &[LineShown];
     /// What the image the device runs was built with.
@@ -373,7 +397,7 @@ pub(crate) trait Device {
     /// Let the link go and the scenario's guest onto the board: its console.
     fn guest(&mut self) -> Result<Box<dyn crate::guest::Wire>, String>;
     /// Return the new boot of the built image, which is written again behind a guest.
-    fn own_again(&mut self) -> Result<Boot, String>;
+    fn own_again(&mut self) -> Result<Boot, NoBoot>;
 }
 
 impl Device for Dut<'_> {
@@ -410,7 +434,7 @@ impl Device for Dut<'_> {
         }
     }
 
-    fn reset(&mut self) -> Result<Boot, String> {
+    fn reset(&mut self) -> Result<Boot, NoBoot> {
         let previous = self.last_boot();
         self.seen = previous;
         // The rung needs the console the link holds.
@@ -426,7 +450,7 @@ impl Device for Dut<'_> {
         self.board.takes_its_guest()
     }
 
-    fn own_again(&mut self) -> Result<Boot, String> {
+    fn own_again(&mut self) -> Result<Boot, NoBoot> {
         let previous = self.last_boot();
         self.board.takes_its_own()?;
         let what = "the guest";
@@ -434,7 +458,7 @@ impl Device for Dut<'_> {
         self.take(link, answered, previous, what)
     }
 
-    fn power_cycle(&mut self) -> Result<Boot, String> {
+    fn power_cycle(&mut self) -> Result<Boot, NoBoot> {
         let previous = self.last_boot();
         self.seen = previous;
         self.let_go_running();
@@ -450,7 +474,7 @@ impl Device for Dut<'_> {
         &self.said.lines
     }
 
-    fn console_returned(&mut self, on: u64) -> Result<Boot, String> {
+    fn console_returned(&mut self, on: u64) -> Result<Boot, NoBoot> {
         self.let_go_running();
         let what = "the console's return";
         let (link, answered) = self.reopen(what)?;
@@ -458,14 +482,14 @@ impl Device for Dut<'_> {
         if boot.boot_id == on {
             Ok(boot)
         } else {
-            Err(format!(
+            Err(NoBoot::AnotherBoot(format!(
                 "after {what} another boot answered: {:016x}, not {on:016x}",
                 boot.boot_id
-            ))
+            )))
         }
     }
 
-    fn follow_restart(&mut self, left: u64, unread: Duration) -> Result<Boot, String> {
+    fn follow_restart(&mut self, left: u64, unread: Duration) -> Result<Boot, NoBoot> {
         // The console may have stayed through the reset, and the link have heard the new
         // boot on it: what the restart is told by is the boot the case was on.
         self.seen = self.last_boot();
@@ -542,7 +566,7 @@ impl Dut<'_> {
 
     /// Open the console again and take the boot that answers: it counts only
     /// when another boot answers than `previous` and runs the built image.
-    fn reconnect(&mut self, previous: Option<u64>, what: &str) -> Result<Boot, String> {
+    fn reconnect(&mut self, previous: Option<u64>, what: &str) -> Result<Boot, NoBoot> {
         let link = self.board.connect()?;
         let answered = link.boot(self.reconnect.hello);
         self.take(link, answered, previous, what)
@@ -556,7 +580,7 @@ impl Dut<'_> {
         answered: Result<Boot, LinkError>,
         previous: Option<u64>,
         what: &str,
-    ) -> Result<Boot, String> {
+    ) -> Result<Boot, NoBoot> {
         self.seen = link.running_boot_id().or(self.seen);
         let boot = match answered {
             Ok(boot) => boot,
@@ -564,27 +588,27 @@ impl Dut<'_> {
                 self.let_go(link);
                 if error == LinkError::NoHello {
                     self.record_no_hello(what);
-                    return Err(format!(
+                    return Err(NoBoot::NotReached(format!(
                         "after {what}: {error} (the board's record is in the run's result)"
-                    ));
+                    )));
                 }
-                return Err(format!("after {what}: {error}"));
+                return Err(NoBoot::NotReached(format!("after {what}: {error}")));
             }
         };
         if previous == Some(boot.boot_id) {
             // The device runs on: its link serves the cases that follow.
             self.link = Some(link);
-            return Err(format!(
+            return Err(NoBoot::SameBoot(format!(
                 "{what} did not restart the device: boot {:016x} answered again",
                 boot.boot_id
-            ));
+            )));
         }
         if boot.hello.image != self.image_crc32 {
             self.let_go(link);
-            return Err(format!(
+            return Err(NoBoot::NotReached(format!(
                 "after {what} the board runs image {:08x}, not the built {:08x}",
                 boot.hello.image, self.image_crc32
-            ));
+            )));
         }
         self.link = Some(link);
         Ok(boot)

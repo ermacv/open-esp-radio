@@ -743,7 +743,10 @@ impl<'a> DeviceCx<'a> {
     /// the same image; its earlier boot's requests end.
     pub fn reset(&mut self) -> Result<&Boot, Failure> {
         self.ask_stacks();
-        let boot = self.dut.reset().map_err(by_the_link)?;
+        let boot = self
+            .dut
+            .reset()
+            .map_err(|why| by_the_link(why.to_string()))?;
         self.boot = boot;
         self.unconfirmed = None;
         Ok(&self.boot)
@@ -763,7 +766,10 @@ impl<'a> DeviceCx<'a> {
 
     /// The new boot of the built image, which is written again.
     fn own_again(&mut self) -> Result<(), Failure> {
-        self.boot = self.dut.own_again().map_err(by_the_link)?;
+        self.boot = self
+            .dut
+            .own_again()
+            .map_err(|why| by_the_link(why.to_string()))?;
         self.unconfirmed = None;
         Ok(())
     }
@@ -772,7 +778,10 @@ impl<'a> DeviceCx<'a> {
     /// built image: a power-on start. The earlier boot's requests end.
     pub fn power_cycle(&mut self) -> Result<&Boot, Failure> {
         self.ask_stacks();
-        let boot = self.dut.power_cycle().map_err(by_the_link)?;
+        let boot = self
+            .dut
+            .power_cycle()
+            .map_err(|why| by_the_link(why.to_string()))?;
         self.boot = boot;
         self.unconfirmed = None;
         Ok(&self.boot)
@@ -822,13 +831,7 @@ impl<'a> DeviceCx<'a> {
         let boot = self
             .dut
             .console_returned(self.boot.boot_id)
-            .map_err(|reason| {
-                if reason.contains("another boot answered") {
-                    Failure::Fail(reason)
-                } else {
-                    by_the_link(reason)
-                }
-            })?;
+            .map_err(by_its_boot)?;
         self.boot = boot;
         self.unconfirmed = None;
         Ok(())
@@ -838,16 +841,18 @@ impl<'a> DeviceCx<'a> {
         let boot = self
             .dut
             .follow_restart(self.boot.boot_id, unread)
-            .map_err(|reason| {
-                if reason.contains("did not restart") {
-                    Failure::Fail(reason)
-                } else {
-                    by_the_link(reason)
-                }
-            })?;
+            .map_err(by_its_boot)?;
         self.boot = boot;
         self.unconfirmed = None;
         Ok(&self.boot)
+    }
+}
+
+/// A device that went on where it was to restart, or restarted where it was to go on, refutes its case.
+fn by_its_boot(why: dut::NoBoot) -> Failure {
+    match why {
+        dut::NoBoot::SameBoot(why) | dut::NoBoot::AnotherBoot(why) => Failure::Fail(why),
+        dut::NoBoot::NotReached(why) => by_the_link(why),
     }
 }
 

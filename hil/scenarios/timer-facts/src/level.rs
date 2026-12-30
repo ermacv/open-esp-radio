@@ -1,5 +1,7 @@
 //! A level's task between the handlers and the executor: its waits by its own timer, and its restart.
 
+use std::time::Duration;
+
 use oer_hil_host_harness::{Cx, Failure, check};
 use oer_hil_services_timer_facts::{
     DisabledPend, LEVEL_WAITS, LevelRestart, LevelRestarted, LevelWait, LevelWaited, WaitSample,
@@ -8,24 +10,31 @@ use oer_hil_services_timer_facts::{
 
 use crate::ANSWER;
 
-/// The waits asked, in microseconds, and how many requests of each: a hundred waits and more.
-const WAITS: [u32; 4] = [10, 100, 1_000, 10_000];
+/// The waits asked, and how many requests of each: a hundred waits and more.
+const WAITS: [Duration; 4] = [
+    Duration::from_micros(10),
+    Duration::from_micros(100),
+    Duration::from_millis(1),
+    Duration::from_millis(10),
+];
 const REQUESTS: usize = 100_usize.div_ceil(LEVEL_WAITS);
 /// The control's waits.
-const CONTROL_MICROS: u32 = 10_000;
+const CONTROL: Duration = Duration::from_millis(10);
 const CONTROL_REQUESTS: usize = 2;
 /// The waits after each restart: one request.
-const BEHIND_A_RESTART_MICROS: u32 = 100;
+const BEHIND_A_RESTART: Duration = Duration::from_micros(100);
 /// The restarts of each kind.
 const RESTARTS: usize = 10;
 
-/// `requests` full requests for waits of `micros`, recorded as `name`.
+/// `requests` full requests for waits of `wait`, recorded as `name`.
 fn waits(
     cx: &mut Cx<'_>,
     name: String,
-    (micros, withdraw): (u32, Withdraw),
+    (wait, withdraw): (Duration, Withdraw),
     requests: usize,
 ) -> Result<Vec<WaitSample>, Failure> {
+    let micros = u32::try_from(wait.as_micros())
+        .map_err(|_| Failure::Defect(format!("{name}: no request asks for {wait:?}")))?;
     let mut samples = Vec::new();
     for _ in 0..requests {
         let asked = LevelWait {
@@ -43,38 +52,37 @@ fn waits(
 }
 
 /// No wait shorter than asked by the system timer's clock, and in each as many alarms as `alarms`.
-pub(crate) fn as_asked(samples: &[WaitSample], micros: u32, alarms: u32) -> Result<(), String> {
+pub(crate) fn as_asked(samples: &[WaitSample], asked: Duration, alarms: u32) -> Result<(), String> {
+    let took = |wait: &WaitSample| Duration::from_micros(wait.systimer_micros.into());
     match samples
         .iter()
-        .find(|wait| wait.systimer_micros < micros || wait.alarms != alarms)
+        .find(|wait| took(wait) < asked || wait.alarms != alarms)
     {
         Some(wait) => Err(format!(
-            "a wait of {micros} us with {alarms} alarms took {wait:?}"
+            "a wait of {asked:?} with {alarms} alarms took {wait:?}"
         )),
         None => Ok(()),
     }
 }
 
 pub(crate) fn level_wait(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let alone = WAITS.map(|micros| (format!("alone/{micros}"), micros, Withdraw::Alone, 1));
+    let alone = WAITS.map(|wait| {
+        let name = format!("alone/{}", wait.as_micros());
+        (name, wait, Withdraw::Alone, 1)
+    });
     let control = [
         ("kept", Withdraw::Kept, 2),
         ("dropped", Withdraw::Dropped, 1),
     ]
-    .map(|(name, withdraw, alarms)| (name.to_owned(), CONTROL_MICROS, withdraw, alarms));
+    .map(|(name, withdraw, alarms)| (name.to_owned(), CONTROL, withdraw, alarms));
     let mut refuted = Vec::new();
-    for (name, micros, withdraw, alarms) in alone.into_iter().chain(control) {
+    for (name, wait, withdraw, alarms) in alone.into_iter().chain(control) {
         let requests = match withdraw {
             Withdraw::Alone => REQUESTS,
             Withdraw::Kept | Withdraw::Dropped => CONTROL_REQUESTS,
         };
-        let samples = waits(
-            cx,
-            format!("level-wait/{name}"),
-            (micros, withdraw),
-            requests,
-        )?;
-        refuted.extend(as_asked(&samples, micros, alarms).err());
+        let samples = waits(cx, format!("level-wait/{name}"), (wait, withdraw), requests)?;
+        refuted.extend(as_asked(&samples, wait, alarms).err());
     }
     check(refuted.is_empty(), refuted.join("; "))
 }
@@ -107,10 +115,10 @@ pub(crate) fn level_restart(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let samples = waits(
             cx,
             format!("level-restart/{round}/waits"),
-            (BEHIND_A_RESTART_MICROS, Withdraw::Alone),
+            (BEHIND_A_RESTART, Withdraw::Alone),
             1,
         )?;
-        refuted.extend(as_asked(&samples, BEHIND_A_RESTART_MICROS, 1).err());
+        refuted.extend(as_asked(&samples, BEHIND_A_RESTART, 1).err());
     }
     check(refuted.is_empty(), refuted.join("; "))
 }
@@ -129,10 +137,10 @@ mod tests {
 
     #[test]
     fn a_wait_shorter_than_asked_or_with_other_alarms_is_refuted() {
-        assert!(as_asked(&[wait(100, 1), wait(130, 1)], 100, 1).is_ok());
-        assert!(as_asked(&[wait(130, 1), wait(99, 1)], 100, 1).is_err());
-        assert!(as_asked(&[wait(100, 2)], 100, 1).is_err());
-        assert!(as_asked(&[wait(100, 1)], 100, 2).is_err());
+        assert!(as_asked(&[wait(100, 1), wait(130, 1)], BEHIND_A_RESTART, 1).is_ok());
+        assert!(as_asked(&[wait(130, 1), wait(99, 1)], BEHIND_A_RESTART, 1).is_err());
+        assert!(as_asked(&[wait(100, 2)], BEHIND_A_RESTART, 1).is_err());
+        assert!(as_asked(&[wait(100, 1)], BEHIND_A_RESTART, 2).is_err());
     }
 
     #[test]

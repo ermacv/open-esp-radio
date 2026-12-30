@@ -123,9 +123,9 @@ impl core::fmt::Display for Build {
     }
 }
 
-/// The features of each role's image, in the scenario's order of roles.
+/// The features of each role's image by the role's name, in the scenario's order of roles.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct RoleFeatures(pub(crate) Vec<Vec<String>>);
+pub(crate) struct RoleFeatures(Vec<(&'static str, Vec<String>)>);
 
 impl RoleFeatures {
     /// `--features` as given: `<role>=<feature>`, or a bare `<feature>` for a
@@ -133,22 +133,21 @@ impl RoleFeatures {
     /// role the scenario does not have, are refused by name.
     pub(crate) fn parse(scenario: &Scenario, given: &[String]) -> Result<Self, String> {
         let roles = scenario.roles();
-        let mut by_role = vec![Vec::new(); roles.len()];
+        let mut by_role: Vec<_> = roles.iter().map(|role| (role.name, Vec::new())).collect();
         for feature in given.iter().filter(|feature| !feature.is_empty()) {
             match (feature.split_once('='), roles) {
                 (Some((role, feature)), _) => {
-                    let Some(at) = roles.iter().position(|each| each.name == role) else {
+                    let Some((_, features)) = by_role.iter_mut().find(|(name, _)| *name == role)
+                    else {
                         return Err(format!(
                             "the scenario `{}` has no role `{role}` for --features {role}={feature}",
                             scenario.name
                         ));
                     };
-                    if let Some(features) = by_role.get_mut(at) {
-                        features.push(feature.to_owned());
-                    }
+                    features.push(feature.to_owned());
                 }
                 (None, [_]) => {
-                    if let Some(features) = by_role.first_mut() {
+                    if let Some((_, features)) = by_role.first_mut() {
                         features.push(feature.clone());
                     }
                 }
@@ -169,19 +168,19 @@ impl RoleFeatures {
         Ok(Self(by_role))
     }
 
-    /// The features of the role at `at`.
-    pub(crate) fn of(&self, at: usize) -> &[String] {
-        self.0.get(at).map_or(&[], Vec::as_slice)
+    /// The features of `role`; none where the scenario has no such role.
+    pub(crate) fn of(&self, role: &str) -> Option<&[String]> {
+        let of_it = self.0.iter().find(|(name, _)| *name == role);
+        of_it.map(|(_, features)| features.as_slice())
     }
 
     /// Whether `build` is met by these features.
-    pub(crate) fn meets(&self, scenario: &Scenario, build: Build) -> bool {
+    pub(crate) fn meets(&self, build: Build) -> bool {
         match build {
             Build::Any => true,
             Build::Roles(roles) => roles.iter().all(|(role, features)| {
-                let at = scenario.roles().iter().position(|each| each.name == *role);
-                at.is_some_and(|at| {
-                    let built = self.of(at).iter().map(String::as_str);
+                self.of(role).is_some_and(|built| {
+                    let built = built.iter().map(String::as_str);
                     built.collect::<BTreeSet<_>>() == features.iter().copied().collect()
                 })
             }),
@@ -216,10 +215,7 @@ pub(crate) fn select<'a>(
             }
         }
     }
-    if !groups
-        .iter()
-        .any(|group| built.meets(scenario, group.build))
-    {
+    if !groups.iter().any(|group| built.meets(group.build)) {
         let builds = groups
             .iter()
             .map(|group| group.build.to_string())
@@ -236,7 +232,7 @@ pub(crate) fn select<'a>(
             .find(|group| group.cases.iter().any(|case| case.name == name.as_str()));
         match group {
             None => return Err(format!("the scenario has no case `{name}`")),
-            Some(group) if !built.meets(scenario, group.build) => {
+            Some(group) if !built.meets(group.build) => {
                 return Err(format!(
                     "the case `{name}` is for the build {}, not this run's",
                     group.build
@@ -257,7 +253,7 @@ pub(crate) fn select<'a>(
     }
     Ok(groups
         .iter()
-        .filter(|group| built.meets(scenario, group.build))
+        .filter(|group| built.meets(group.build))
         .flat_map(|group| group.cases)
         .filter(|case| names.is_empty() || names.iter().any(|name| name == case.name))
         .collect())
