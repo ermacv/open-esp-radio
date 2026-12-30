@@ -42,10 +42,14 @@ include!(concat!(env!("OUT_DIR"), "/chain.rs"));
 pub(crate) const AHEAD: usize = DATAGRAMS / 8 * 3;
 const NEIGHBORS: usize = 4;
 pub(crate) const CREDITS: usize = DATAGRAMS - AHEAD;
-/// What a stream has under way each way, in texts: sixteen, 23 KiB, by which one that comes back at 30 Mbit/s bears a
-/// round trip of 6 ms. Four beside a radio of short chains, whose image is to be small.
-const GIVEN: usize = if CHAIN > 8 { 16 } else { 4 };
-const READ: usize = 2;
+/// What a stream has under way each way, in texts: 32, 47 KiB. On one hart it sends 28 Mbit/s with 16, by a round trip of
+/// 6 ms, and 36 with 32; it receives 34 with 16 and 40 with 32. Four beside a radio of short chains, whose image is to be
+/// small.
+const GIVEN: usize = if CHAIN > 8 { 32 } else { 4 };
+/// The texts that its reader has at once: as many as a turn of the network reads. The window that a reading frees is told
+/// each turn, and that is a frame of its own: with two for the reader two of three segments had one, and one hart received
+/// 13 Mbit/s.
+const READ: usize = if CHAIN > 8 { 8 } else { 2 };
 
 const PLACES: CopyPlaces<SIZE> = match CopyPlaces::new(Mtu::ETHERNET) {
     Some(right) => right,

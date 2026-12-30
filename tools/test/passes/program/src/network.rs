@@ -61,7 +61,7 @@ const SERVED: u16 = 7;
 /// The plan of the station's image.
 struct Shares;
 impl Plan<1> for Shares {
-    const SEATS: [Share; 1] = [Share::new(16, 16, 2).unwrap()];
+    const SEATS: [Share; 1] = [Share::new(32, 32, 8).unwrap()];
     const WAITING: Waiting = Waiting::new(1, 1).unwrap();
     const DATAGRAMS: usize = DATAGRAMS + 4;
 }
