@@ -10,10 +10,11 @@ use oer::network::core::{
 };
 use oer::network::ethernet::{FramePort, FrameSource};
 use oer::network::runtime::{
-    Birth, Born, Datagrams, Listen, LongestTurn, MemoryPolicy, Opening, Plan, SeatStorage, Server,
-    Service, Share, Sizes, Socket, SocketLanes, StopLane, Waiting, WithTcp, born,
+    Birth, Born, Datagrams, Listen, LongestTurn, MemoryPolicy, Opening, Plan, RoomOf, SeatStorage,
+    Server, Service, Share, Sizes, Socket, SocketLanes, StopLane, Waiting, WithTcp, born,
 };
 use oer::network::wire::ip::Dscp;
+use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Duration;
 
 /// What waits longer than this is for nobody.
@@ -108,8 +109,7 @@ type Storage<B> = ConnectionStorage<
 >;
 type Lanes<B> = SocketLanes<'static, 'static, B, SIZE, DATAGRAMS, CREDITS>;
 /// The network's service, over port `P`.
-pub type Net<B, P> =
-    Service<'static, 'static, B, SIZE, 1, CREDITS, DATAGRAMS, NEIGHBORS, P, WithTcp>;
+pub type Net<B, P> = Service<'static, B, SIZE, 1, CREDITS, DATAGRAMS, NEIGHBORS, P, WithTcp>;
 /// The echo's sockets.
 pub type Udp<B> = Socket<'static, 'static, B, SIZE, DATAGRAMS, CREDITS>;
 pub type Tcp<B> = Server<'static, 'static, B, SIZE>;
@@ -127,7 +127,7 @@ pub struct Places<
     seats: MaybeUninit<SeatStorage<'static, 'static, B, SIZE, 1>>,
     lanes: MaybeUninit<Lanes<B>>,
     stop: MaybeUninit<StopLane>,
-    service: MaybeUninit<Net<B, P>>,
+    service: RoomOf<Net<B, P>>,
 }
 
 /// What the network's users have of it.
@@ -142,7 +142,7 @@ pub struct Made<
     P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'static, B, SIZE>> + 'static,
 > {
     /// For its task, once.
-    pub service: &'static mut Net<B, P>,
+    pub service: Occupied<'static, Net<B, P>>,
     pub ends: Ends<B>,
 }
 
@@ -170,7 +170,7 @@ pub fn network<B: Brand, P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'st
     let (_stop, stop) = places.stop.write(StopLane::empty()).split();
     let (seats, [server]) = seats.open(SeatStorage::place(&mut places.seats));
     let lanes = SocketLanes::place(&mut places.lanes);
-    let (service, udp) = Service::place_with::<Shares, 1>(
+    let (mut service, udp) = Service::place_with::<Shares, 1>(
         &mut places.service,
         Opening {
             brand,

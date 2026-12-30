@@ -13,7 +13,7 @@ use crate::{
 
 const PORT: u16 = 9;
 
-fn arrives<B>(stack: &mut Stack<B>, data: &[u8], holding: Holding) {
+fn arrives<B>(stack: &mut Stack<'_, B>, data: &[u8], holding: Holding) {
     stack
         .port_mut()
         .received
@@ -207,7 +207,7 @@ fn a_lender_s_place_is_no_socket_s_number() {
     with_local_network(|right| {
         let (mut pool, brand) = claimed(right);
         pool.loans().pool(crate::LENDERS, 0).unwrap();
-        let mut stack: super::ported::NetworkOwner<'static, _, SIZE, 20, 1, 1, 2, Port> =
+        let mut stack: super::ported::NetworkOwner<'_, _, SIZE, 20, 1, 1, 2, Port> =
             super::ported::NetworkOwner::new(
                 brand,
                 interface(OUR_IP, 24, None),

@@ -94,7 +94,7 @@ impl Sent {
 
 /// The link's state at the port, then one pass of the owner: link, tick,
 /// and every ready work sent. What went out.
-fn turn<B>(stack: &mut Stack<B>, now: Instant, events: &mut Dropped) -> Vec<Vec<u8>> {
+fn turn<B>(stack: &mut Stack<'_, B>, now: Instant, events: &mut Dropped) -> Vec<Vec<u8>> {
     stack.observe_link(now);
     stack.tick(now, events);
     let before = stack.port().sent.len();
@@ -110,7 +110,7 @@ fn turn<B>(stack: &mut Stack<B>, now: Instant, events: &mut Dropped) -> Vec<Vec<
 }
 
 /// The DHCP messages one pass sent.
-fn dhcp_turn<B>(stack: &mut Stack<B>, now: Instant) -> Vec<Sent> {
+fn dhcp_turn<B>(stack: &mut Stack<'_, B>, now: Instant) -> Vec<Sent> {
     turn(stack, now, &mut Dropped::default())
         .iter()
         .filter_map(|frame| Sent::parse(frame))
@@ -118,22 +118,22 @@ fn dhcp_turn<B>(stack: &mut Stack<B>, now: Instant) -> Vec<Sent> {
 }
 
 /// The one DHCP message one pass sent.
-fn one<B>(stack: &mut Stack<B>, now: Instant) -> Sent {
+fn one<B>(stack: &mut Stack<'_, B>, now: Instant) -> Sent {
     let mut sent = dhcp_turn(stack, now);
     assert_eq!(sent.len(), 1, "{sent:?}");
     sent.remove(0)
 }
 
-fn quiet<B>(stack: &mut Stack<B>, now: Instant) {
+fn quiet<B>(stack: &mut Stack<'_, B>, now: Instant) {
     let sent = dhcp_turn(stack, now);
     assert!(sent.is_empty(), "at {now:?}: {sent:?}");
 }
 
-fn link_up<B>(stack: &mut Stack<B>, epoch: u64) {
+fn link_up<B>(stack: &mut Stack<'_, B>, epoch: u64) {
     stack.port_mut().up = Some(epoch);
 }
 
-fn link_down<B>(stack: &mut Stack<B>) {
+fn link_down<B>(stack: &mut Stack<'_, B>) {
     stack.port_mut().up = None;
 }
 
@@ -321,7 +321,7 @@ pub(super) fn udp_from(
     frame
 }
 
-fn give<B>(stack: &mut Stack<B>, now: Instant, frame: &[u8]) -> Dropped {
+fn give<B>(stack: &mut Stack<'_, B>, now: Instant, frame: &[u8]) -> Dropped {
     let mut dropped = Dropped::default();
     stack.input(now, frame, &mut dropped);
     dropped
@@ -408,7 +408,7 @@ fn assert_extension(sent: &Sent, extension: Extension) -> u32 {
     sent.xid()
 }
 
-fn configuration<B>(stack: &Stack<B>) -> Configuration {
+fn configuration<B>(stack: &Stack<'_, B>) -> Configuration {
     stack.configuration()
 }
 
@@ -422,7 +422,7 @@ fn leased_ipv4() -> Ipv4 {
 }
 
 /// DISCOVER, OFFER, REQUEST: all at `now`. The exchange's xid.
-fn requesting<B>(stack: &mut Stack<B>, now: Instant) -> u32 {
+fn requesting<B>(stack: &mut Stack<'_, B>, now: Instant) -> u32 {
     link_up(stack, 1);
     let xid = assert_discover(&one(stack, now));
     assert!(
@@ -435,7 +435,11 @@ fn requesting<B>(stack: &mut Stack<B>, now: Instant) -> u32 {
 }
 
 /// Bound at `now` with `options`.
-fn bound_with<B>(stack: &mut Stack<B>, now: Instant, options: Vec<(OptionCode, Vec<u8>)>) -> u32 {
+fn bound_with<B>(
+    stack: &mut Stack<'_, B>,
+    now: Instant,
+    options: Vec<(OptionCode, Vec<u8>)>,
+) -> u32 {
     let xid = requesting(stack, now);
     let mut ack = Reply::new(MessageType::Ack, xid);
     ack.options = options;
@@ -443,12 +447,12 @@ fn bound_with<B>(stack: &mut Stack<B>, now: Instant, options: Vec<(OptionCode, V
     xid
 }
 
-fn bound<B>(stack: &mut Stack<B>, now: Instant) -> u32 {
+fn bound<B>(stack: &mut Stack<'_, B>, now: Instant) -> u32 {
     bound_with(stack, now, ack_options())
 }
 
 /// The server answers our request for its address, so a unicast can go.
-fn server_answers_arp<B>(stack: &mut Stack<B>, now: Instant) {
+fn server_answers_arp<B>(stack: &mut Stack<'_, B>, now: Instant) {
     let reply = arp_frame(Operation::Reply, (SERVER, SERVER_IP), OFFERED);
     stack.input(now, &reply, &mut ());
 }
@@ -610,7 +614,7 @@ fn an_ack_after_requests_repeated_still_binds() {
 /// One pass whose every ready work the port refuses for good: how many it
 /// refused. Nothing is left ready at `now` after it, so the client waits for
 /// a time of its own.
-fn refused_turn<B>(stack: &mut Stack<B>, now: Instant) -> usize {
+fn refused_turn<B>(stack: &mut Stack<'_, B>, now: Instant) -> usize {
     stack.port_mut().room = Some(0);
     stack.observe_link(now);
     stack.tick(now, &mut Dropped::default());
@@ -1089,7 +1093,7 @@ fn a_nak_to_init_reboot_starts_discovery_without_the_address() {
 
 /// The link is another one from 11 s on, and nobody lets the client keep its lease, bound at 0: its REQUEST
 /// goes three times, and then a DISCOVER, which is given back with its time.
-fn reselecting<B>(stack: &mut Stack<B>) -> (Instant, Sent) {
+fn reselecting<B>(stack: &mut Stack<'_, B>) -> (Instant, Sent) {
     bound(stack, at(0));
     link_down(stack);
     quiet(stack, secs(10));
@@ -1134,7 +1138,7 @@ fn reselecting<B>(stack: &mut Stack<B>) -> (Instant, Sent) {
 }
 
 /// The client asks anew, and uses its lease, the one that the first ACK granted.
-fn assert_reselecting<B>(stack: &Stack<B>) {
+fn assert_reselecting<B>(stack: &Stack<'_, B>) {
     let configured = configuration(stack);
     assert!(matches!(
         configured.address,
@@ -1520,7 +1524,7 @@ fn a_duplicate_ack_in_bound_is_unexpected() {
     });
 }
 
-fn times_of<B>(stack: &mut Stack<B>, t1: Option<u32>, t2: Option<u32>) -> (u64, u64) {
+fn times_of<B>(stack: &mut Stack<'_, B>, t1: Option<u32>, t2: Option<u32>) -> (u64, u64) {
     let mut options = ack_options();
     if let Some(t1) = t1 {
         options.push((OptionCode::RENEWAL_TIME, t1.to_be_bytes().to_vec()));
@@ -1545,7 +1549,7 @@ macro_rules! times {
     }};
 }
 
-fn micros_of<B>(stack: &mut Stack<B>, t1: Option<u32>, t2: Option<u32>) -> (u64, u64) {
+fn micros_of<B>(stack: &mut Stack<'_, B>, t1: Option<u32>, t2: Option<u32>) -> (u64, u64) {
     times_of(stack, t1, t2);
     let lease = configuration(stack).lease().unwrap();
     (lease.renew.as_micros(), lease.rebind.as_micros())

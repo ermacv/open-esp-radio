@@ -18,7 +18,7 @@ const FLOW_BLOCKS: usize = FLOW_CREDITS + RESERVE_AHEAD;
 const FLOW_CREDITS: usize = LONGEST + 8;
 
 type FlowSocket<'n, B> = Socket<'n, 'n, B, SIZE, RECEIVED, FLOW_CREDITS>;
-type FlowService<'n, B> = Service<'n, 'n, B, SIZE, 1, FLOW_CREDITS, RECEIVED, 2, WirePort>;
+type FlowService<'n, B> = Service<'n, B, SIZE, 1, FLOW_CREDITS, RECEIVED, 2, WirePort>;
 
 fn flow<'n, B: Brand + 'n>(
     right: NetworkClaim<B>,
@@ -77,7 +77,7 @@ fn flow_at<'n, B: Brand + 'n>(
         Mtu::ETHERNET,
         AGE,
     );
-    let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
+    let owner = Parts::new(brand, interface, pool, wire.clone());
     let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
     let socket = service
@@ -513,9 +513,9 @@ fn ready_work_the_port_has_no_room_for_leaves_the_service_waiting() {
             Mtu::ETHERNET,
             AGE,
         );
-        let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
+        let owner = Parts::new(brand, interface, pool, wire.clone());
         let (_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-        let mut service: Service<'_, '_, _, SIZE, 1, FLOW_CREDITS, RECEIVED, 2, WirePort> =
+        let mut service: Service<'_, _, SIZE, 1, FLOW_CREDITS, RECEIVED, 2, WirePort> =
             Service::new(owner, MemoryPolicy::KEEP, stopping);
         wire.0.borrow_mut().switches.on(WireSwitch::Full);
         let mut socket = service

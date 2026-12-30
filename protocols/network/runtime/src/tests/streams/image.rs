@@ -6,14 +6,14 @@ use core::mem::MaybeUninit;
 
 use bytemuck::Zeroable;
 use oer_portable_memory_placement::zeroed::zeroed;
-use oer_portable_memory_placement::{Next, Rights, Test};
+use oer_portable_memory_placement::{Next, Occupied, Rights, Test};
 use oer_protocols_network_core::{Arrival, ImageNetwork, Ipv4, Mtu, PrefixLength};
 
 use super::*;
-use crate::{Opening, Service, Watch};
+use crate::{Opening, RoomOf, Service, Watch};
 
 /// A network's service, whose port the image has beside it.
-pub type Placed<'n, B> = Service<'n, 'n, B, SIZE, 2, CREDITS, RECEIVED, 3, WirePort, WithTcp>;
+pub type Placed<'n, B> = Service<'n, B, SIZE, 2, CREDITS, RECEIVED, 3, WirePort, WithTcp>;
 
 /// Who the rights of these tests are of.
 struct ThisImage;
@@ -34,7 +34,7 @@ struct Places<B: Brand + 'static> {
     lanes: MaybeUninit<Lanes<B>>,
     stop: MaybeUninit<StopLane>,
     watch: MaybeUninit<ConfigurationWatch>,
-    service: MaybeUninit<Placed<'static, B>>,
+    service: RoomOf<Placed<'static, B>>,
 }
 
 /// The boot's zeroes, on the test's heap.
@@ -58,7 +58,7 @@ fn open<B: Brand + 'static>(
     places: &'static mut Places<B>,
     memory: MemoryPolicy,
     address: [u8; 4],
-) -> (&'static mut Placed<'static, B>, Ends<B>) {
+) -> (Occupied<'static, Placed<'static, B>>, Ends<B>) {
     let terms = TcpTerms::new(Duration::from_millis(40), REST).unwrap();
     let ((pool, brand), (table, holds)) = claim_with_tcp(
         right,
@@ -82,7 +82,7 @@ fn open<B: Brand + 'static>(
     );
     let (stop, stopping) = places.stop.write(StopLane::empty()).split();
     let (ends, seats) = Seats::open(kept, SeatStorage::place(&mut places.seats));
-    let service = Service::place(
+    let mut service = Service::place(
         &mut places.service,
         Opening {
             brand,
@@ -191,8 +191,8 @@ fn an_image_places_two_networks_and_runs_each_beside_its_application() {
     }
     let station: NetworkClaim<Station> = NetworkClaim::of(station);
     let access: NetworkClaim<Access> = NetworkClaim::of(access);
-    let (first, ends) = open(station, places(), MemoryPolicy::KEEP, OUR_IP);
-    let (second, others) = open(access, places(), MemoryPolicy::KEEP, OUR_IP);
+    let (mut first, ends) = open(station, places(), MemoryPolicy::KEEP, OUR_IP);
+    let (mut second, others) = open(access, places(), MemoryPolicy::KEEP, OUR_IP);
     let mut peer = Peer::on(one.clone());
     let app = task(echo(ends));
     let meets = async {
@@ -232,7 +232,7 @@ fn a_placed_service_evicts_as_its_policy_says() {
     let policy = MemoryPolicy {
         evict_after: Some(Duration::from_millis(50)),
     };
-    let (service, ends) = open(right, places(), policy, OUR_IP);
+    let (mut service, ends) = open(right, places(), policy, OUR_IP);
     let Ends {
         mut udp,
         light,

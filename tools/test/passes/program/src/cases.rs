@@ -447,4 +447,7 @@ cases! {
     network_sends_8_at_once: network::run(8, 8), 8_u16;
     network_sends_32_at_once: network::run(32, 32), 32_u16;
     network_sends_60_by_4_a_turn: network::run(60, 4), 60_u16;
+    network_hears_1: network::hears(1), 1_u16;
+    network_hears_8_at_once: network::hears(8), 8_u16;
+    network_hears_32_at_once: network::hears(32), 32_u16;
 }

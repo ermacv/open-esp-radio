@@ -11,7 +11,7 @@ use oer_protocols_network_wire::address::Ipv4Address;
 
 const POOL: usize = 8;
 
-type Pair<'n, B> = Service<'n, 'n, B, SIZE, 2, CREDITS, RECEIVED, 2, WirePort>;
+type Pair<'n, B> = Service<'n, B, SIZE, 2, CREDITS, RECEIVED, 2, WirePort>;
 
 /// A block granted to `socket` and not yet taken, if any; with blocks still
 /// asked for, it asks for nothing more.
@@ -41,7 +41,7 @@ fn sockets_of_one_group_share_a_turn_s_blocks_whatever_each_asks() {
             Mtu::ETHERNET,
             AGE,
         );
-        let owner = NetworkOwner::new(brand, interface, pool, WirePort::default());
+        let owner = Parts::new(brand, interface, pool, WirePort::default());
         let (_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut service: Pair<'_, _> = Service::new(owner, MemoryPolicy::KEEP, stopping);
         let dscp = Dscp::default();

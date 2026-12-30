@@ -40,7 +40,7 @@ use oer_protocols_network_wire::dhcp::{
     self, DhcpMessage, Fixed, Flags, HardwareType, MessageType, Op, OptionCode,
 };
 
-use self::ported::{NetworkOwner, Service};
+use self::ported::{Parts, Service};
 use crate::{
     ConfigurationWatch, MemoryPolicy, Observer, Refusal, RestingLanes, Sent, Socket, SocketClosed,
     SocketLanes, StopLane,
@@ -526,7 +526,7 @@ fn dhcp_messages(sent: &[Vec<u8>]) -> Vec<(MessageType, u32)> {
 }
 
 type TestSocket<'n, B> = Socket<'n, 'n, B, SIZE, RECEIVED, CREDITS>;
-type TestService<'n, B> = Service<'n, 'n, B, SIZE, 1, CREDITS, RECEIVED, 2, WirePort>;
+type TestService<'n, B> = Service<'n, B, SIZE, 1, CREDITS, RECEIVED, 2, WirePort>;
 
 /// A stack of brand `B`, its one socket, and the test's handles.
 struct Bench<'n, B> {
@@ -554,7 +554,7 @@ fn bench<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Bench<'n, B> {
         Mtu::ETHERNET,
         AGE,
     );
-    let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
+    let owner = Parts::new(brand, interface, pool, wire.clone());
     bench_on(owner, wire)
 }
 
@@ -562,10 +562,7 @@ fn storage<'n, B: 'n>() -> RestingLanes<'n, 'n, B, SIZE, RECEIVED, CREDITS> {
     SocketLanes::place(Box::leak(Box::new_uninit()))
 }
 
-fn bench_on<'n, B: 'n>(
-    owner: NetworkOwner<'n, B, SIZE, 1, CREDITS, RECEIVED, 2, WirePort>,
-    wire: WirePort,
-) -> Bench<'n, B> {
+fn bench_on<'n, B: 'n>(owner: Parts<'n, B, SIZE, WirePort>, wire: WirePort) -> Bench<'n, B> {
     let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
     let socket = service
@@ -1311,10 +1308,10 @@ fn a_refused_bind_changes_nothing_and_the_storage_serves_again() {
         );
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
-        let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, WirePort> =
-            NetworkOwner::new(brand, interface, pool, wire.clone());
+        let owner = Parts::new(brand, interface, pool, wire.clone());
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-        let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
+        let mut service: Service<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, WirePort> =
+            Service::new(owner, MemoryPolicy::KEEP, stopping);
         let dscp = Dscp::default();
         let mut first = service
             .bind(5000, dscp, Group::shared(), storage())
@@ -1596,10 +1593,10 @@ fn sockets_waiting_for_blocks_take_turns() {
             Mtu::ETHERNET,
             AGE,
         );
-        let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, WirePort> =
-            NetworkOwner::new(brand, interface, pool, WirePort::default());
+        let owner = Parts::new(brand, interface, pool, WirePort::default());
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-        let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
+        let mut service: Service<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, WirePort> =
+            Service::new(owner, MemoryPolicy::KEEP, stopping);
         let dscp = Dscp::default();
         let mut first = service
             .bind(5000, dscp, Group::shared(), storage())
@@ -1648,10 +1645,10 @@ fn three_sockets_waiting_for_two_blocks_all_take_turns() {
             Mtu::ETHERNET,
             AGE,
         );
-        let owner: NetworkOwner<'_, _, SIZE, 3, CREDITS, RECEIVED, 2, WirePort> =
-            NetworkOwner::new(brand, interface, pool, WirePort::default());
+        let owner = Parts::new(brand, interface, pool, WirePort::default());
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-        let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
+        let mut service: Service<'_, _, SIZE, 3, CREDITS, RECEIVED, 2, WirePort> =
+            Service::new(owner, MemoryPolicy::KEEP, stopping);
         let dscp = Dscp::default();
         let mut first = service
             .bind(5000, dscp, Group::shared(), storage())
@@ -1695,7 +1692,7 @@ fn three_sockets_waiting_for_two_blocks_all_take_turns() {
 }
 
 /// A service of two sockets over `N` blocks, by hand.
-type TestPair<'n, B, const N: usize> = Service<'n, 'n, B, SIZE, 2, CREDITS, RECEIVED, 2, WirePort>;
+type TestPair<'n, B, const N: usize> = Service<'n, B, SIZE, 2, CREDITS, RECEIVED, 2, WirePort>;
 
 /// Two sockets, the second's group limited to `limit` and the pool to `BLOCKS`.
 fn pair<'n, B: Brand + 'n>(
@@ -1725,7 +1722,7 @@ fn pair<'n, B: Brand + 'n>(
     );
     let wire = WirePort::default();
     wire.0.borrow_mut().switches.on(WireSwitch::Answers);
-    let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
+    let owner = Parts::new(brand, interface, pool, wire.clone());
     let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let mut service = Service::new(owner, memory, stopping);
     let dscp = Dscp::default();
@@ -1911,13 +1908,13 @@ fn pressure_spares_a_group_that_holds_less_however_old_its_work() {
         );
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Full);
-        let owner: NetworkOwner<'_, _, SIZE, 3, CREDITS, RECEIVED, 2, WirePort> =
-            NetworkOwner::new(brand, interface, pool, wire.clone());
+        let owner = Parts::new(brand, interface, pool, wire.clone());
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let evict = MemoryPolicy {
             evict_after: Some(Duration::from_millis(100)),
         };
-        let mut service = Service::new(owner, evict, stopping);
+        let mut service: Service<'_, _, SIZE, 3, CREDITS, RECEIVED, 2, WirePort> =
+            Service::new(owner, evict, stopping);
         let dscp = Dscp::default();
         let mut few = service
             .bind(5000, dscp, Group::shared(), storage())
@@ -2041,10 +2038,10 @@ fn a_dropped_socket_leaves_its_blocks_charged_until_they_return() {
             AGE,
         );
         let wire = WirePort::default();
-        let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, WirePort> =
-            NetworkOwner::new(brand, interface, pool, wire);
+        let owner = Parts::new(brand, interface, pool, wire);
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-        let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
+        let mut service: Service<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, WirePort> =
+            Service::new(owner, MemoryPolicy::KEEP, stopping);
         let dscp = Dscp::default();
         let mut first = service.bind(5000, dscp, group, storage()).ok().unwrap();
         let mut second = service.bind(5001, dscp, group, storage()).ok().unwrap();
@@ -2109,10 +2106,10 @@ fn a_group_has_one_limit_however_many_sockets_it_has() {
             Mtu::ETHERNET,
             AGE,
         );
-        let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, WirePort> =
-            NetworkOwner::new(brand, interface, pool, WirePort::default());
+        let owner = Parts::new(brand, interface, pool, WirePort::default());
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-        let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
+        let mut service: Service<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, WirePort> =
+            Service::new(owner, MemoryPolicy::KEEP, stopping);
         let dscp = Dscp::default();
         let mut first = service.bind(5000, dscp, group, storage()).ok().unwrap();
         let mut second = service.bind(5001, dscp, group, storage()).ok().unwrap();
@@ -2163,7 +2160,7 @@ fn before_the_service<'n, B: Brand + 'n>(
     );
     let wire = WirePort::default();
     wire.0.borrow_mut().switches.on(WireSwitch::Full);
-    let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
+    let owner = Parts::new(brand, interface, pool, wire.clone());
     let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let evict = MemoryPolicy {
         evict_after: Some(Duration::from_millis(100)),
@@ -2283,7 +2280,7 @@ fn a_receive_loan_stays_owed_across_a_retired_service() {
             Mtu::ETHERNET,
             AGE,
         );
-        let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
+        let owner = Parts::new(brand, interface, pool, wire.clone());
         let (mut ended, _, ()) = run(bench_on(owner, wire), async |_, _| {});
         let loans = ended.pool().loans();
         assert_eq!(loans.outstanding(), 1);
@@ -2332,7 +2329,7 @@ fn a_final_refusal_passes_the_turn_to_the_next_socket() {
         );
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
-        let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
+        let owner = Parts::new(brand, interface, pool, wire.clone());
         let (_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut service: TestPair<'_, _, 4> = Service::new(owner, MemoryPolicy::KEEP, stopping);
         let dscp = Dscp::default();
@@ -2682,7 +2679,7 @@ fn a_lease_ends_in_the_service_s_own_wait_and_the_watch_tells() {
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
         let interface = Interface::dhcp(Eui48::new(LOCAL), Mtu::ETHERNET, AGE, 3);
-        let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
+        let owner = Parts::new(brand, interface, pool, wire.clone());
         let mut bench = bench_on(owner, wire);
         let mut watch = bench
             .service
@@ -2805,7 +2802,7 @@ fn the_next_run_has_a_lease_of_its_own_and_the_same_watch_says_it() {
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
         let interface = Interface::dhcp(Eui48::new(LOCAL), Mtu::ETHERNET, AGE, 3);
-        let owner = NetworkOwner::new(brand, interface, pool.plain(), wire.clone());
+        let owner = Parts::new(brand, interface, pool.plain(), wire.clone());
         let Bench {
             mut service,
             stop,

@@ -263,7 +263,7 @@ fn a_network_without_connections_is_of_the_same_type() {
             claim_with_tcp(right, memory, storage, terms, Secret::new([3, 5]));
         let (kept, pool) = Kept::<_, NoSeats, 0>::of(pool, holds);
         assert_eq!(pool.free_for(Group::shared()), POOL);
-        let owner = NetworkOwner::with_tcp(brand, interface, pool, wire.clone(), table);
+        let owner = Parts::with_tcp(brand, interface, pool, wire.clone(), table);
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let (mut service, []): (Net<'_, _>, _) =
             Service::with_streams(owner, MemoryPolicy::KEEP, stopping, kept, seats());

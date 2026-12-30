@@ -48,14 +48,14 @@ pub(super) fn echo(sequence: u16, data: &[u8]) -> Vec<u8> {
     message
 }
 
-fn ask<B>(stack: &mut Stack<B>, now: Instant, message: &[u8]) -> Vec<NetEvent> {
+fn ask<B>(stack: &mut Stack<'_, B>, now: Instant, message: &[u8]) -> Vec<NetEvent> {
     let mut dropped = Dropped::default();
     stack.input(now, &icmp_frame(OUR_IP, message), &mut dropped);
     dropped.0
 }
 
 /// Every ready work sent; what went.
-fn flush<B>(stack: &mut Stack<B>, now: Instant) -> Vec<Vec<u8>> {
+fn flush<B>(stack: &mut Stack<'_, B>, now: Instant) -> Vec<Vec<u8>> {
     let before = stack.port().sent.len();
     let mut passes = Passes::default();
     while let Some(demand) = stack.poll_demand(now) {
@@ -281,7 +281,7 @@ fn a_reply_the_port_refuses_waits_and_retirement_brings_its_block_home() {
         });
         // Retirement: the owed reply's block goes home with the rest.
         let (pool, brand) = claimed(right);
-        let mut stack: Stack<_> =
+        let mut stack: Stack<'_, _> =
             NetworkOwner::new(brand, interface(OUR_IP, 24, None), pool, Port::default());
         knows_peer(&mut stack);
         assert!(ask(&mut stack, at(0), &echo(1, b"ping")).is_empty());

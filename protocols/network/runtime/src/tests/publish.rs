@@ -3,7 +3,7 @@
 //! stop or a cancelled run.
 
 use crate::tests::Room;
-use crate::tests::ported::{NetworkOwner, Service};
+use crate::tests::ported::{Parts, Service};
 use core::cell::Cell;
 use core::future::poll_fn;
 use oer_protocols_ieee802_wire::Eui48;
@@ -20,7 +20,7 @@ const PLAN_CREDITS: usize = 8;
 
 type PlanSocket<'n, B> = Socket<'n, 'n, B, SIZE, RECEIVED, PLAN_CREDITS>;
 type PlanService<'n, B, D = ()> =
-    Service<'n, 'n, B, SIZE, 2, PLAN_CREDITS, RECEIVED, 2, WirePort, NoTcp, D>;
+    Service<'n, B, SIZE, 2, PLAN_CREDITS, RECEIVED, 2, WirePort, NoTcp, D>;
 
 /// What the service's sink heard of its publishing, in order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -86,10 +86,9 @@ fn plan_bench_on<'n, B: Brand + 'n, D: crate::Diagnostics>(
     let pool = pool.plain();
     let wire = WirePort::default();
     wire.0.borrow_mut().switches.on(WireSwitch::Answers);
-    let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
+    let owner = Parts::new(brand, interface, pool, wire.clone());
     let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-    let mut service =
-        Service::new(owner, MemoryPolicy::KEEP, stopping).with_diagnostics(diagnostics);
+    let mut service = Service::diagnosed(owner, MemoryPolicy::KEEP, stopping, diagnostics);
     let sockets = [5000, 5001].map(|port| {
         service
             .bind(

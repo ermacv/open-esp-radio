@@ -11,10 +11,11 @@ use oer::network::core::{
 use oer::network::ethernet::{FramePort, FrameSource, NoPlace};
 use oer::network::runtime::{
     Birth, Born, Counters, Counting, Counts, CountsReader, Datagrams, Listen, LongestTurn,
-    MemoryPolicy, Opening, Plan, ReadingClock, SeatStorage, Server, Service, Share, Sizes, Socket,
-    SocketLanes, StopLane, Waiting, WithTcp, born,
+    MemoryPolicy, Opening, Plan, ReadingClock, RoomOf, SeatStorage, Server, Service, Share, Sizes,
+    Socket, SocketLanes, StopLane, Waiting, WithTcp, born,
 };
 use oer::network::wire::ip::Dscp;
+use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Duration;
 
 /// The console reads what the network writes: what waits longer than this is for nobody.
@@ -97,19 +98,8 @@ type Storage<B> = ConnectionStorage<
 >;
 type Lanes<B> = SocketLanes<'static, 'static, B, SIZE, RECEIVED, CREDITS>;
 /// The network's service, over port `P`, counting by clock `C`.
-pub type Net<B, P, C> = Service<
-    'static,
-    'static,
-    B,
-    SIZE,
-    1,
-    CREDITS,
-    RECEIVED,
-    NEIGHBORS,
-    P,
-    WithTcp,
-    Counts<'static, C>,
->;
+pub type Net<B, P, C> =
+    Service<'static, B, SIZE, 1, CREDITS, RECEIVED, NEIGHBORS, P, WithTcp, Counts<'static, C>>;
 /// The echo's sockets.
 pub type Udp<B> = Socket<'static, 'static, B, SIZE, RECEIVED, CREDITS>;
 pub type Tcp<B> = Server<'static, 'static, B, SIZE>;
@@ -129,7 +119,7 @@ pub struct Places<
     lanes: MaybeUninit<Lanes<B>>,
     stop: MaybeUninit<StopLane>,
     counters: MaybeUninit<Counters>,
-    service: MaybeUninit<Net<B, P, C>>,
+    service: RoomOf<Net<B, P, C>>,
 }
 
 /// What the network's users have of it.
@@ -142,7 +132,7 @@ pub struct Ends<B: 'static> {
 /// The network, made.
 pub struct Made<B: 'static, P: FramePort + FrameSource<CopyPlace = NoPlace> + 'static, C: 'static> {
     /// For its task, once.
-    pub service: &'static mut Net<B, P, C>,
+    pub service: Occupied<'static, Net<B, P, C>>,
     pub ends: Ends<B>,
 }
 

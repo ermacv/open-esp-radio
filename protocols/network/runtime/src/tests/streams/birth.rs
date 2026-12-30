@@ -2,7 +2,7 @@
 
 use super::image::Placed;
 use super::*;
-use crate::{Birth, Born, Datagrams, Opening, Service, born};
+use crate::{Birth, Born, Datagrams, Opening, RoomOf, Service, born};
 
 impl Birth<SEATS> for Shares {
     const LISTEN: Listen = LISTEN;
@@ -46,9 +46,9 @@ fn a_network_serves_from_its_birth_and_its_next_run_opens_the_same_again() {
             seats,
         };
         let lanes = SocketLanes::place(Box::leak(Box::new_uninit()));
-        let place: &mut core::mem::MaybeUninit<Placed<'_, _>> = Box::leak(Box::new_uninit());
-        let (service, mut udp) =
-            Service::place_with::<Shares, SEATS>(place, opening, Group::shared(), lanes);
+        let room: &mut RoomOf<Placed<'_, _>> = Box::leak(Box::default());
+        let (mut service, mut udp) =
+            Service::place_with::<Shares, SEATS>(room, opening, Group::shared(), lanes);
         let clock: &'static VirtualClock = Box::leak(Box::new(VirtualClock::new()));
         for _ in 0..2 {
             let mut wire = WirePort::default();

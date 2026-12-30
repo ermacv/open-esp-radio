@@ -74,7 +74,7 @@ impl FramePort for Radio {
     }
 }
 
-type Net<B> = NetworkOwner<'static, B, SIZE, 2, 4, 2, 4, Radio, u32>;
+type Net<'n, B> = NetworkOwner<'n, B, SIZE, 2, 4, 2, 4, Radio, u32>;
 
 /// What the core said beside its answers.
 #[derive(Default)]
@@ -87,7 +87,7 @@ impl EventSink<NetEvent> for Heard {
 }
 
 /// A core over a radio that opens the lowest priority and knows both peers at the start.
-fn world(test: impl for<'n> FnOnce(&mut Net<LocalNetwork<'n>>)) {
+fn world(test: impl for<'n> FnOnce(&mut Net<'n, LocalNetwork<'n>>)) {
     with_local_network(|right| {
         let (pool, brand) = claimed(right);
         let ipv4 = Ipv4::new(
@@ -98,7 +98,7 @@ fn world(test: impl for<'n> FnOnce(&mut Net<LocalNetwork<'n>>)) {
         .unwrap();
         let age = Age::new(SHORT).unwrap();
         let interface = Interface::new(Eui48::new(LOCAL), ipv4, Mtu::ETHERNET, age);
-        let mut net: Net<_> = NetworkOwner::new(brand, interface, pool, Radio::default());
+        let mut net: Net<'_, _> = NetworkOwner::new(brand, interface, pool, Radio::default());
         net.port_mut().open = Priorities::NONE.with(Priority::BEST_EFFORT);
         for peer in [(PEER, PEER_IP), (OTHER, OTHER_IP)] {
             net.input(at(0), &arp_frame(Operation::Request, peer, OUR_IP), &mut ());
@@ -110,7 +110,7 @@ fn world(test: impl for<'n> FnOnce(&mut Net<LocalNetwork<'n>>)) {
 }
 
 /// Let all that may go at `now` go.
-fn goes<B: core::fmt::Debug>(net: &mut Net<B>, now: Instant) {
+fn goes<B: core::fmt::Debug>(net: &mut Net<'_, B>, now: Instant) {
     loop {
         let next = net.raise(now, |_| true, &());
         match net.publish(now, next, unproduced, |_| true, &()) {
@@ -122,7 +122,7 @@ fn goes<B: core::fmt::Debug>(net: &mut Net<B>, now: Instant) {
 }
 
 /// The peers' addresses stay known: they are asked for again, and answer, as time goes.
-fn keeps<B: core::fmt::Debug>(net: &mut Net<B>, now: Instant) {
+fn keeps<B: core::fmt::Debug>(net: &mut Net<'_, B>, now: Instant) {
     for peer in [(PEER, PEER_IP), (OTHER, OTHER_IP)] {
         net.input(now, &arp_frame(Operation::Request, peer, OUR_IP), &mut ());
     }
@@ -134,7 +134,7 @@ fn dscp(code: u8) -> Dscp {
 }
 
 fn send<B: core::fmt::Debug>(
-    net: &mut Net<B>,
+    net: &mut Net<'_, B>,
     now: Instant,
     socket: &crate::SocketId<B>,
     to: [u8; 4],

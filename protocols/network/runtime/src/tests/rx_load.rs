@@ -10,7 +10,7 @@
 extern crate std;
 
 use crate::tests::AGE;
-use crate::tests::ported::{NetworkOwner, Service};
+use crate::tests::ported::{Parts, Service};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 use std::boxed::Box;
@@ -84,9 +84,9 @@ fn a_receive_load_lends_every_frame_and_counts_its_turns() {
             state.switches.on(super::WireSwitch::Answers);
             state.holding = Some(Holding::Lendable);
         }
-        let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
+        let owner = Parts::new(brand, interface, pool, wire.clone());
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-        let mut service: Service<'_, '_, _, SIZE, 2, CREDITS, RECEIVED, 2, WirePort> =
+        let mut service: Service<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, WirePort> =
             Service::new(owner, MemoryPolicy::KEEP, stopping);
         let lanes: crate::RestingLendingLanes<'_, '_, _, SIZE, RECEIVED, CREDIT, WireHeld> =
             LendingLanes::place(Box::leak(Box::new_uninit()));

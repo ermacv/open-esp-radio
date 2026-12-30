@@ -18,7 +18,7 @@ const FIRST: [u8; 4] = [192, 0, 2, 100];
 /// Either network: the server is a variant of its interface, not a type of
 /// its own, so an image with both holds this code once.
 type Board<'n, B> =
-    Service<'n, 'n, B, SIZE, 1, CREDITS, RECEIVED, 2, WirePort, NoTcp, (), (), Server<'n>>;
+    Service<'n, B, SIZE, 1, CREDITS, RECEIVED, 2, WirePort, NoTcp, (), (), Server<'n>>;
 
 fn network<'n, B: Brand + 'n>(
     right: NetworkClaim<B>,
@@ -29,7 +29,7 @@ fn network<'n, B: Brand + 'n>(
     let pool = pool.plain();
     let wire = WirePort::default();
     let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-    let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
+    let owner = Parts::new(brand, interface, pool, wire.clone());
     (
         Service::new(owner, MemoryPolicy::KEEP, stopping),
         wire,

@@ -61,7 +61,7 @@ pub type Storage<'n, B, const SEATS: usize> = SeatStorage<'n, 'n, B, SIZE, SEATS
 pub type OneSeat<'n, B> = Seat<'n, 'n, B, SIZE>;
 pub type OneClient<'n, B> = Client<'n, 'n, B, SIZE>;
 pub type OneServer<'n, B> = Server<'n, 'n, B, SIZE>;
-pub type Net<'n, B> = Service<'n, 'n, B, SIZE, 2, CREDITS, RECEIVED, 3, WirePort, WithTcp>;
+pub type Net<'n, B> = Service<'n, B, SIZE, 2, CREDITS, RECEIVED, 3, WirePort, WithTcp>;
 
 pub const OPTIONS: ConnectionOptions = ConnectionOptions {
     dscp: Dscp::new(0).unwrap(),
@@ -77,19 +77,7 @@ pub const LISTEN: Listen = Listen {
     options: OPTIONS,
 };
 
-pub type OneOwner<'n, B> = NetworkOwner<
-    'n,
-    B,
-    SIZE,
-    2,
-    CREDITS,
-    RECEIVED,
-    3,
-    WirePort,
-    (),
-    NoServer,
-    &'n mut Table<'n, B>,
->;
+pub type OneOwner<'n, B> = Parts<'n, B, SIZE, WirePort, NoServer, &'n mut Table<'n, B>>;
 
 /// A service with seats, and the peer it talks to.
 pub struct Bench<'n, B> {
@@ -150,7 +138,7 @@ pub fn grouped_owner_at<
         claim_with_tcp(right, memory, storage, terms, Secret::new([3, 5]));
     let (pool, groups) = pool.groups(limits);
     let (kept, pool) = Kept::of(pool, holds);
-    let owner = NetworkOwner::with_tcp(brand, interface, pool, wire.clone(), table);
+    let owner = Parts::with_tcp(brand, interface, pool, wire.clone(), table);
     (owner, wire, kept, groups)
 }
 

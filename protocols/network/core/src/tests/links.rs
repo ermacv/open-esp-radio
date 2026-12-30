@@ -89,13 +89,13 @@ impl FramePort for Links {
     }
 }
 
-type Net<B> = NetworkOwner<'static, B, SIZE, 2, 2, 2, 4, Links, u32>;
+type Net<'n, B> = NetworkOwner<'n, B, SIZE, 2, 2, 2, 4, Links, u32>;
 
 /// A core over `links` that knows both peers, whose answers have gone.
-fn world(links: Links, test: impl for<'n> FnOnce(&mut Net<LocalNetwork<'n>>)) {
+fn world(links: Links, test: impl for<'n> FnOnce(&mut Net<'n, LocalNetwork<'n>>)) {
     with_local_network(|right| {
         let (pool, brand) = claimed(right);
-        let mut net: Net<_> =
+        let mut net: Net<'_, _> =
             NetworkOwner::new(brand, interface(OUR_IP, 24, None), pool, Links::default());
         net.port_mut().links = vec![(Reaches::Everyone, Priorities::NONE)];
         for peer in [(PEER, PEER_IP), (OTHER, OTHER_IP)] {
@@ -108,7 +108,7 @@ fn world(links: Links, test: impl for<'n> FnOnce(&mut Net<LocalNetwork<'n>>)) {
 }
 
 /// Let `net` fill a buffer for each of `asked`, and the destinations and payloads that went.
-fn lends<B: core::fmt::Debug>(net: &mut Net<B>, asked: &[(Reaches, u8)]) -> Vec<([u8; 6], u8)> {
+fn lends<B: core::fmt::Debug>(net: &mut Net<'_, B>, asked: &[(Reaches, u8)]) -> Vec<([u8; 6], u8)> {
     let mut next = net.raise(at(1), |_| true, &());
     let asked = asked
         .iter()

@@ -66,9 +66,9 @@ impl Count for Counter {
 }
 
 /// Four places a socket, the peer known.
-type Wide<B> = NetworkOwner<'static, B, SIZE, 2, 4, 2, 2, Port>;
+type Wide<'n, B> = NetworkOwner<'n, B, SIZE, 2, 4, 2, 2, Port>;
 
-fn wide(test: impl for<'n> FnOnce(&mut Wide<LocalNetwork<'n>>)) {
+fn wide(test: impl for<'n> FnOnce(&mut Wide<'n, LocalNetwork<'n>>)) {
     with_local_network(|right| {
         let (pool, brand) = claimed(right);
         let mut stack =
@@ -85,7 +85,7 @@ fn wide(test: impl for<'n> FnOnce(&mut Wide<LocalNetwork<'n>>)) {
 }
 
 fn send_to<B: core::fmt::Debug>(
-    stack: &mut Wide<B>,
+    stack: &mut Wide<'_, B>,
     socket: &crate::SocketId<B>,
     remote: Remote,
     data: &[u8],
@@ -95,7 +95,7 @@ fn send_to<B: core::fmt::Debug>(
 }
 
 /// Three datagrams for the known peer and one whose neighbor is not known.
-fn four_running<B: core::fmt::Debug>(stack: &mut Wide<B>) -> crate::SocketId<B> {
+fn four_running<B: core::fmt::Debug>(stack: &mut Wide<'_, B>) -> crate::SocketId<B> {
     let socket = stack.open(5000, best_effort()).unwrap();
     let unknown = Remote {
         address: Ipv4Address::new([192, 0, 2, 9]),
@@ -177,7 +177,10 @@ fn ends_and_frames_count_where_they_are_told_and_built() {
 }
 
 /// Four works through the core: each step's answers, then the port's frames.
-fn script<B: core::fmt::Debug>(counter: &Counter, stack: &mut Wide<B>) -> Vec<std::string::String> {
+fn script<B: core::fmt::Debug>(
+    counter: &Counter,
+    stack: &mut Wide<'_, B>,
+) -> Vec<std::string::String> {
     let socket = four_running(stack);
     let ends = socket.ends();
     let mut seen = Vec::new();

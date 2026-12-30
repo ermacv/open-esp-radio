@@ -18,7 +18,7 @@ use oer_protocols_network_core::{
     BlockStorage, DatagramSize, Declined, Payload, SendRefusal, TagState, Undelivered,
 };
 use oer_protocols_network_runtime::{
-    Diagnosis, Diagnostics, Interest, LocalEnd, Next, Offer, Produce, Work,
+    Diagnosis, Diagnostics, Interest, LocalEnd, Next, Offer, Produce, Producer, Work,
 };
 use oer_protocols_network_runtime::{Reading, TurnEnd};
 
@@ -41,18 +41,6 @@ const FILLER: u8 = 0x5a;
 const LOAD_PORT: u16 = 5001;
 /// How long the load runs.
 const RUN: u64 = SECOND / 10;
-
-type LoadOwner<'n, B> = NetworkOwner<
-    'n,
-    B,
-    LOAD_SIZE,
-    LOAD_SOCKETS,
-    LOAD_CREDITS,
-    LOAD_RECEIVED,
-    LOAD_NEIGHBORS,
-    // The load producer's tag, kept in each declared work's place.
-    u64,
->;
 
 /// What the producer was asked.
 #[derive(Clone, Copy, Debug, Default)]
@@ -254,7 +242,6 @@ fn load_on<B: Brand>(right: NetworkClaim<B>, each: Duration) -> Account {
     let memory = Box::leak(Box::new(BlockStorage::<LOAD_SIZE, LOAD_BLOCKS>::uninit()));
     let (pool, brand) = claim(right, memory);
     let pool = pool.plain();
-    let owner: LoadOwner<'_, B> = NetworkOwner::new(brand, interface(), pool);
     let (stop, stopping): (Stopper, _) = Box::leak(Box::new(StopLane::empty())).split();
     let asked = Rc::new(RefCell::new(Asked::default()));
     let producer = Load {
@@ -267,9 +254,8 @@ fn load_on<B: Brand>(right: NetworkClaim<B>, each: Duration) -> Account {
     };
     let end: &'static LocalEnd = Box::leak(Box::new(LocalEnd::new()));
     let counted = Counted::default();
-    let mut service: Service<
-        '_,
-        '_,
+    type Served<'n, B> = Service<
+        'n,
         B,
         LOAD_SIZE,
         LOAD_SOCKETS,
@@ -279,9 +265,24 @@ fn load_on<B: Brand>(right: NetworkClaim<B>, each: Duration) -> Account {
         Medium,
         NoTcp,
         Counted,
-        _,
-    > = Service::with_producer(owner, MemoryPolicy::KEEP, stopping, producer, end)
-        .with_diagnostics(counted.clone());
+        Producer<'n, B, Load, LOAD_CREDITS>,
+    >;
+    let room: &mut RoomOf<Served<'_, B>> = Box::leak(Box::default());
+    let mut service = Service::place(
+        room,
+        Opening {
+            brand,
+            pool,
+            interface: interface(),
+            tcp: NoTcp,
+            memory: MemoryPolicy::KEEP,
+            turn: LongestTurn::CHAIN,
+            stop: stopping,
+            producer: Producer::new(producer, end),
+            diagnostics: counted.clone(),
+            seats: (),
+        },
+    );
     service.bind_local(LOAD_PORT, Dscp::default()).unwrap();
     let moved = Rc::new(RefCell::new(Moved::default()));
     let mut sink = MovedSink(moved.clone());

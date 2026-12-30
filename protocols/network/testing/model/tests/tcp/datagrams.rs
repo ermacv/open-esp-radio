@@ -44,8 +44,13 @@ fn send(way: Way, datagrams: &[(u16, usize)]) -> (Vec<Option<Undelivered>>, Vec<
             went: Rc::clone(&went),
             raised: false,
         };
-        let mut net: NetworkOwner<'_, _, SIZE, 1, 1, 2, 2, (), _, _> =
-            NetworkOwner::with_tcp(brand, interface, pool.plain(), table);
+        let mut net: NetworkOwner<'_, _, SIZE, 1, 1, 2, 2, (), _, _> = NetworkOwner::with_tcp(
+            Box::leak(Box::default()),
+            brand,
+            interface,
+            pool.plain(),
+            table,
+        );
         let ours = net.open(5000, Dscp::default()).unwrap();
 
         let mut wire = Wire::default();

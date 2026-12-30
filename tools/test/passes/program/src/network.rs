@@ -5,9 +5,11 @@
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
+use alloc::rc::Rc;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 use core::future::{Future, pending};
 use core::pin::pin;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -28,8 +30,8 @@ use oer_protocols_network_core::{
     with_local_network,
 };
 use oer_protocols_network_runtime::{
-    Birth, Born, Datagrams, Listen, LongestTurn, MemoryPolicy, Opening, Plan, SeatStorage, Service,
-    Share, Socket, SocketLanes, StopLane, Waiting, WithTcp, born,
+    Birth, Born, Datagrams, Listen, LongestTurn, MemoryPolicy, Opening, Plan, RoomOf, SeatStorage,
+    Service, Share, Socket, SocketLanes, StopLane, Waiting, WithTcp, born,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
@@ -76,10 +78,10 @@ impl Birth<1> for Shares {
     };
 }
 
-type Storage<'t, B> = ConnectionStorage<'t, 'static, B, SIZE, 2, 4, 4, 8, 2, 1>;
-type Lanes<'t, B> = SocketLanes<'t, 'static, B, SIZE, RECEIVED, CREDITS>;
-type Net<'t, B> = Service<'t, 'static, B, SIZE, 1, CREDITS, RECEIVED, 4, Wire, WithTcp>;
-type Udp<'t, B> = Socket<'t, 'static, B, SIZE, RECEIVED, CREDITS>;
+type Storage<'t, B> = ConnectionStorage<'t, 't, B, SIZE, 2, 4, 4, 8, 2, 1>;
+type Lanes<'t, B> = SocketLanes<'t, 't, B, SIZE, RECEIVED, CREDITS>;
+type Net<'t, B> = Service<'t, B, SIZE, 1, CREDITS, RECEIVED, 4, Wire, WithTcp>;
+type Udp<'t, B> = Socket<'t, 't, B, SIZE, RECEIVED, CREDITS>;
 
 /// What the bridge to a radio says of a buffer of a station's: it reaches everyone, and is for one priority. A port
 /// that says [`Asked::ANY`] spares the network a walk which the radio's does not.
@@ -93,7 +95,10 @@ struct Wire {
     /// Something waits, by the network's word, since a buffer was lent last.
     raised: bool,
     buffer: Vec<u8>,
-    incoming: VecDeque<Vec<u8>>,
+    /// What comes, which a case adds to while the service has the wire.
+    incoming: Rc<RefCell<VecDeque<Vec<u8>>>>,
+    /// The last frame of a datagram that the network wrote.
+    last: Rc<RefCell<Vec<u8>>>,
     /// The buffers that it lends a turn, and those of this turn that are left.
     a_turn: usize,
     left: usize,
@@ -128,10 +133,12 @@ impl FramePort for Wire {
             Answer::Unused => {}
             Answer::Written { more, .. } => {
                 self.raised = more != More::NONE;
-                if EthernetHeader::parse(&self.buffer)
-                    .is_ok_and(|(header, _)| header.ether_type == EtherType::ARP)
-                {
-                    self.incoming.push_back(answer());
+                match EthernetHeader::parse(&self.buffer).map(|(header, _)| header.ether_type) {
+                    Ok(EtherType::ARP) => self.incoming.borrow_mut().push_back(answer()),
+                    Ok(EtherType::IPV4) if self.last.borrow().is_empty() => {
+                        self.last.borrow_mut().extend_from_slice(&self.buffer);
+                    }
+                    _ => {}
                 }
             }
         }
@@ -164,7 +171,7 @@ impl PortWakes for Wire {
     fn register(&mut self, _: &mut Context<'_>) -> Poll<()> {
         let more = self.raised && self.left == 0;
         self.left = self.a_turn;
-        if self.incoming.is_empty() && !more {
+        if self.incoming.borrow().is_empty() && !more {
             Poll::Pending
         } else {
             Poll::Ready(())
@@ -183,7 +190,7 @@ impl FrameSource for Wire {
         &mut self,
         read: impl FnOnce(EthernetFrameView<'_>, Holding) -> Keep,
     ) -> Taken<Held, NoPlace> {
-        let Some(frame) = self.incoming.pop_front() else {
+        let Some(frame) = self.incoming.borrow_mut().pop_front() else {
             return Taken::Empty;
         };
         if let Ok((header, payload)) = EthernetHeader::parse(&frame) {
@@ -232,15 +239,38 @@ impl alloc::task::Wake for Flag {
 
 /// `at_once` whole datagrams of a program's at a time, over a port that lends `a_turn` buffers a turn.
 pub(crate) fn run(at_once: usize, a_turn: usize) {
-    with_local_network(|right| network(right, at_once, a_turn));
+    with_local_network(|right| network(right, at_once, a_turn, Goes::Out));
 }
 
-fn network<'t, B: Brand + 't>(right: NetworkClaim<B>, at_once: usize, a_turn: usize) {
+/// `at_once` whole datagrams for a program at a time, each read and let go.
+pub(crate) fn hears(at_once: usize) {
+    with_local_network(|right| network(right, at_once, at_once, Goes::In));
+}
+
+/// Which way the datagrams of a case go.
+#[derive(Clone, Copy)]
+enum Goes {
+    Out,
+    In,
+}
+
+/// `frame` as its receiver would send it back: each pair of addresses and of ports is swapped, which no sum tells.
+fn back(mut frame: Vec<u8>) -> Vec<u8> {
+    // The stations, the addresses of a header without options, and the ports.
+    for (at, long) in [(0, 6), (26, 4), (34, 2)] {
+        if let Some(pair) = frame.get_mut(at..at + 2 * long) {
+            pair.rotate_left(long);
+        }
+    }
+    frame
+}
+
+fn network<'t, B: Brand + 't>(right: NetworkClaim<B>, at_once: usize, a_turn: usize, goes: Goes) {
     let table = ConnectionStorage::place(Box::leak(Box::<Storage<'t, B>>::new_uninit()));
     let terms = TcpTerms::new(Duration::from_millis(40), Duration::from_secs(60))
         .ok()
         .unwrap();
-    let blocks = Box::leak(Box::new(BlockStorage::<'static, SIZE, POOL>::uninit()));
+    let blocks = Box::leak(Box::new(BlockStorage::<'t, SIZE, POOL>::uninit()));
     let Born {
         brand,
         pool,
@@ -261,12 +291,13 @@ fn network<'t, B: Brand + 't>(right: NetworkClaim<B>, at_once: usize, a_turn: us
         Age::new(Duration::from_secs(5)).unwrap(),
     );
     let (_stop, stop) = Box::leak(Box::new(StopLane::empty())).split();
-    let (seats, _server) = seats.open(SeatStorage::<'t, 'static, B, SIZE, 1>::place(Box::leak(
+    let (seats, _server) = seats.open(SeatStorage::<'t, 't, B, SIZE, 1>::place(Box::leak(
         Box::new_uninit(),
     )));
     let lanes = Lanes::<'t, B>::place(Box::leak(Box::new_uninit()));
-    let (service, mut udp): (&'t mut Net<'t, B>, Udp<'t, B>) = Service::place_with::<Shares, 1>(
-        Box::leak(Box::new_uninit()),
+    let room: &'t mut RoomOf<Net<'t, B>> = Box::leak(Box::default());
+    let (mut service, mut udp): (_, Udp<'t, B>) = Service::place_with::<Shares, 1>(
+        room,
         Opening {
             brand,
             pool,
@@ -282,10 +313,15 @@ fn network<'t, B: Brand + 't>(right: NetworkClaim<B>, at_once: usize, a_turn: us
         Group::shared(),
         lanes,
     );
+    let (incoming, last) = (
+        Rc::<RefCell<VecDeque<_>>>::default(),
+        Rc::<RefCell<_>>::default(),
+    );
     let mut wire = Wire {
         raised: false,
         buffer: vec![0; 1600],
-        incoming: VecDeque::new(),
+        incoming: incoming.clone(),
+        last: last.clone(),
         a_turn,
         left: a_turn,
     };
@@ -307,6 +343,41 @@ fn network<'t, B: Brand + 't>(right: NetworkClaim<B>, at_once: usize, a_turn: us
         };
     }
     rests!();
+    if let Goes::In = goes {
+        // One that goes out shows what one that comes looks like.
+        while last.borrow().is_empty() {
+            if let Ok(Some(mut block)) = udp.try_reserve() {
+                let _ = block.set_length(WHOLE);
+                drop(udp.send(to, block));
+            }
+            flag.0.store(true, Ordering::Relaxed);
+            rests!();
+        }
+        udp.reserve_ahead(1);
+        let frame = back(last.take());
+        for go in 1..=WARM + COUNTED {
+            incoming
+                .borrow_mut()
+                .extend((0..at_once).map(|_| frame.clone()));
+            flag.0.store(true, Ordering::Relaxed);
+            if go > WARM {
+                mark(1);
+            }
+            let mut left = at_once;
+            rests!();
+            while left != 0 {
+                if udp.try_receive().is_none() {
+                    panic!("it came");
+                }
+                left -= 1;
+            }
+            rests!();
+            if go > WARM {
+                mark(2);
+            }
+        }
+        return;
+    }
     for go in 1..=WARM + COUNTED {
         // Blocks lie ready before the count begins, as in a steady flow.
         while udp.try_reserve().is_ok_and(|block| block.is_none()) {
