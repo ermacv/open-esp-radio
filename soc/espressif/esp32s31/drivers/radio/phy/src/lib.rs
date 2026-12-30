@@ -135,7 +135,6 @@ mod journal_runs;
 pub use analog::crystal_duty::{FIRST_PASS, crystal_duty};
 pub use analog::dcode::dcode;
 pub use analog::frequency::{PhyChannelFrequencyInitRequest, channel_frequency_init};
-pub use analog::i2c::PHY_I2C_SDM_STABLE_VALUE;
 pub use analog::i2c::{SdmStability, open_i2c_power, open_i2c_xpd};
 pub use analog::pbus::ForceTxRxDepth;
 pub use analog::pbus::memory::pbus_memory;

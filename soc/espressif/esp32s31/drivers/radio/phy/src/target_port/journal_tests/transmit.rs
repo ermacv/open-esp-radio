@@ -6,15 +6,13 @@
 //! writes, its tables and thresholds and its faults ([`order`]).
 
 use oer_ip_espressif_fe_block::power_detector::DetectorReference;
-use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
-use oer_ip_espressif_fe_model::power_detector::Conversion;
 use oer_ip_espressif_fe_model::power_detector::Samples;
 use oer_ip_espressif_fe_model::power_detector::Sar;
 use oer_ip_espressif_fe_model::power_detector::SarScript;
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_ip_espressif_fe_model::transmit_dc_offset::Comparator;
-use oer_ip_espressif_fe_model::transmit_dc_offset::Measurement;
 use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcMeasurement;
 use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcScript;
 use oer_portable_machine_model::JournalPlaces;
@@ -56,21 +54,17 @@ const MOVING: Samples = Samples::Cycling {
 /// comparator high at every third read and the Q at two of every five,
 /// PBUS as `pbus` says, every analog host idle and the synthesizer ready
 /// at once.
-fn devices(ready: Conversion, pbus: PbusScript) -> Devices {
+fn devices(ready: Readiness, pbus: PbusScript) -> Devices {
     sampled(ready, MOVING, pbus)
 }
 
 /// As [`devices`], the SAR's sample as `samples` says.
-fn sampled(ready: Conversion, samples: Samples, pbus: PbusScript) -> Devices {
+fn sampled(ready: Readiness, samples: Samples, pbus: PbusScript) -> Devices {
     let mut devices = PhyDevices::new(pbus, WifiBaseband::Enabled, FromFacts);
-    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, Readiness::AtFirstRead);
     devices.fe.sar = Sar::new(SarScript { ready, samples });
     devices.fe.tx_dc = TxDcMeasurement::new(TxDcScript {
-        ready: match ready {
-            Conversion::After(reads) => Measurement::After(reads),
-            Conversion::StuckFrom(stuck) => Measurement::StuckFrom(stuck),
-            Conversion::Never => Measurement::Never,
-        },
+        ready,
         i: Comparator::Cycling {
             every: 3,
             from: 0,
@@ -390,7 +384,7 @@ fn sample_of(power: i16) -> u16 {
 #[test]
 fn a_conversion_never_ready_ends_after_its_poll() {
     for site in [WaitSite::TxCap, WaitSite::TxPowerDetector] {
-        let log = JournalLog::new(sampled(Conversion::Never, Samples::Constant(0), IDLE));
+        let log = JournalLog::new(sampled(Readiness::Never, Samples::Constant(0), IDLE));
         let mut record = PhyRecord::CLEAN;
         let result = with_sensed_hardware(&log, |hardware| {
             crate::tx::sar::convert::<_, _>(

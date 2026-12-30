@@ -3,9 +3,9 @@
 //! forced TX/RX its callers hold, and a fault inside its scopes with the
 //! take-downs that follow, which are the vendor's own.
 
-use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, JournalLog};
@@ -51,7 +51,7 @@ const DEPTHS: [ForceTxRxDepth; 3] = [
 /// The models of a channel with the bus's hosts as `hosts` says and the
 /// synthesizer as `ready` says: PBUS idle, the baseband enabled, the
 /// analog registers as written.
-fn models(hosts: HostScript, ready: FrequencyReadiness) -> PhyDevices<FromFacts> {
+fn models(hosts: HostScript, ready: Readiness) -> PhyDevices<FromFacts> {
     let mut devices = PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
@@ -66,7 +66,7 @@ fn models(hosts: HostScript, ready: FrequencyReadiness) -> PhyDevices<FromFacts>
 fn ready() -> PhyDevices<FromFacts> {
     models(
         HostScript::Idle(HostIdle::AtFirstRead),
-        FrequencyReadiness::After(0),
+        Readiness::AtFirstRead,
     )
 }
 
@@ -420,10 +420,7 @@ fn the_success_trace_is_the_vendor_s_at_each_depth() {
 /// The models with the bus's hosts idle for the first `commands` commands
 /// and busy from then on.
 fn bus_stuck_from(commands: usize) -> PhyDevices<FromFacts> {
-    models(
-        HostScript::StuckFrom(commands),
-        FrequencyReadiness::After(0),
-    )
+    models(HostScript::StuckFrom(commands), Readiness::AtFirstRead)
 }
 
 /// The fewest commands for which the program passes its temperature and
@@ -477,7 +474,7 @@ fn a_fault_inside_the_scopes_takes_all_three_down_as_the_vendor_does() {
     let cases: [Case; 3] = [
         (
             "temperature",
-            || models(HostScript::StuckFrom(0), FrequencyReadiness::After(0)),
+            || models(HostScript::StuckFrom(0), Readiness::AtFirstRead),
             (
                 Err(crate::fault::PhyFault),
                 Some((
@@ -488,12 +485,7 @@ fn a_fault_inside_the_scopes_takes_all_three_down_as_the_vendor_does() {
         ),
         (
             "frequency",
-            || {
-                models(
-                    HostScript::Idle(HostIdle::AtFirstRead),
-                    FrequencyReadiness::Never,
-                )
-            },
+            || models(HostScript::Idle(HostIdle::AtFirstRead), Readiness::Never),
             FREQUENCY_FAULT,
         ),
         ("TX capacitance", stuck_at_the_tx_capacitance, TX_CAP_FAULT),
@@ -573,7 +565,7 @@ fn the_program_writes_the_temperature_it_read() {
 
     let mut log = JournalLog::new(models(
         HostScript::Idle(HostIdle::AtFirstRead),
-        FrequencyReadiness::Never,
+        Readiness::Never,
     ));
     let (answer, state) = over(&mut log, async |timer, hardware, state| {
         state.apply_temperature_outcome(crate::PhyTemperatureOutcome {
@@ -603,16 +595,11 @@ fn each_fault_is_recorded_at_the_channel_s_site() {
     type Models = fn() -> PhyDevices<FromFacts>;
     let sites: [(Models, WaitSite); 4] = [
         (
-            || models(HostScript::StuckFrom(0), FrequencyReadiness::After(0)),
+            || models(HostScript::StuckFrom(0), Readiness::AtFirstRead),
             WaitSite::ChannelTemperature,
         ),
         (
-            || {
-                models(
-                    HostScript::Idle(HostIdle::AtFirstRead),
-                    FrequencyReadiness::Never,
-                )
-            },
+            || models(HostScript::Idle(HostIdle::AtFirstRead), Readiness::Never),
             WaitSite::ChannelFrequency,
         ),
         (stuck_at_the_tx_capacitance, WaitSite::ChannelTxCap),
@@ -684,8 +671,7 @@ fn the_command_memory_takes_the_byte_read_back() {
             ),
             FromFacts,
         );
-        devices.fe.frequency =
-            FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+        devices.fe.frequency = FrequencySynthesizer::with_readiness(0, Readiness::AtFirstRead);
         let mut log = JournalLog::new(devices);
         let (answer, _) = over(&mut log, async |timer, hardware, state| {
             channel::<_, _, _>(

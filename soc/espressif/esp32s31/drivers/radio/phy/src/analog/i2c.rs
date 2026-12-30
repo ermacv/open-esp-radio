@@ -34,7 +34,7 @@ pub(crate) use procedure::{
 ///
 /// SOURCE: rev0 ROM `phy_wait_i2c_sdm_stable` samples the byte until it
 /// reads `0x5b`.
-pub const PHY_I2C_SDM_STABLE_VALUE: u8 = 0x5b;
+pub(crate) const PHY_I2C_SDM_STABLE_VALUE: u8 = 0x5b;
 
 /// Program the complete PHY-I2C command RAM from Rust-owned cold state.
 ///

@@ -1,10 +1,9 @@
 //! Every word of the PHY behind an operation: what a close and a wake leave as it was, and a
 //! registration behind another.
 
-use oer_ip_espressif_fe_model::power_detector::{Conversion, Samples, Sar, SarScript};
-use oer_ip_espressif_fe_model::transmit_dc_offset::{
-    Comparator, Measurement, TxDcMeasurement, TxDcScript,
-};
+use oer_ip_espressif_fe_model::power_detector::{Samples, Sar, SarScript};
+use oer_ip_espressif_fe_model::readiness::Readiness;
+use oer_ip_espressif_fe_model::transmit_dc_offset::{Comparator, TxDcMeasurement, TxDcScript};
 
 use super::super::state::{every, leaves, parted};
 use super::*;
@@ -14,7 +13,7 @@ use super::*;
 fn devices() -> Devices {
     let mut devices = models_of(HostScript::Idle(HostIdle::AtFirstRead));
     devices.fe.sar = Sar::new(SarScript {
-        ready: Conversion::After(0),
+        ready: Readiness::AtFirstRead,
         // The power detector's bowl over the two DCO codes, its least at 261 and 253.
         samples: Samples::OfDcos(|[i, q]| {
             let squared = |code: u16, least: u16| u32::from(code.abs_diff(least)).pow(2);
@@ -23,7 +22,7 @@ fn devices() -> Devices {
         }),
     });
     devices.fe.tx_dc = TxDcMeasurement::new(TxDcScript {
-        ready: Measurement::After(0),
+        ready: Readiness::AtFirstRead,
         i: Comparator::Constant(true),
         q: Comparator::Constant(false),
     });

@@ -33,11 +33,10 @@ use oer_ip_espressif_fe_model::estimator::Accumulators;
 use oer_ip_espressif_fe_model::estimator::Activity;
 use oer_ip_espressif_fe_model::estimator::Estimator;
 use oer_ip_espressif_fe_model::estimator::EstimatorScript;
-use oer_ip_espressif_fe_model::estimator::Readiness;
 use oer_ip_espressif_fe_model::estimator::Signal;
-use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::{Pbus, PbusScript};
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_portable_machine_model::{Answers, host_idle::HostIdle};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
@@ -64,7 +63,7 @@ fn models(estimator: EstimatorScript) -> PhyDevices<FromFacts, Space> {
         AT_ONCE,
         CountedSpace::new(synthesizer as fn(Address, u32) -> Option<u8>),
     );
-    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, Readiness::AtFirstRead);
     devices.fe.estimator = Estimator::new(estimator);
     devices
 }
@@ -74,7 +73,7 @@ fn models(estimator: EstimatorScript) -> PhyDevices<FromFacts, Space> {
 /// `signal` says.
 fn estimating(power: i32, signal: Signal) -> EstimatorScript {
     EstimatorScript {
-        ready: Readiness::After(0),
+        ready: Readiness::AtFirstRead,
         beside: 0,
         activity: Activity::First(0),
         accumulators: Accumulators::Constant([0, 0, power]),
@@ -707,7 +706,7 @@ fn the_rf_calibration_runs_the_cover_inside_the_tone() {
             || {
                 models(EstimatorScript {
                     ready: if ready {
-                        Readiness::After(0)
+                        Readiness::AtFirstRead
                     } else {
                         Readiness::Never
                     },

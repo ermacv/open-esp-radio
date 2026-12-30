@@ -134,6 +134,22 @@ pub(crate) fn wait<T: Timer>(counter: &T, micros: u64) {
     assert!(wait.as_mut().poll(&mut context).is_ready());
 }
 
+/// How long behind a channel's switch the last sample of the wait for the synthesizer comes, on a
+/// counter that a reading moves a microsecond: a synthesizer ready by then is seen, one a microsecond
+/// later is not.
+pub(crate) const LAST_READY_SAMPLE: oer_portable_time_values::Duration =
+    oer_portable_time_values::Duration::from_micros(20_011);
+
+/// The channel index that the synthesizer's control word selects in `log`.
+pub(crate) fn selected_channel<A: Answers>(log: &JournalLog<A>) -> Option<u8> {
+    use oer_ip_espressif_fe_block::registers::frequency_control;
+    let control = log.word(
+        oer_soc_espressif_esp32s31_testing_models::regions::fe::REGION,
+        oer_portable_machine_model::offset!(frequency_control::OFFSET),
+    )?;
+    oer_ip_espressif_fe_model::frequency::FrequencySynthesizer::channel_of(control)
+}
+
 /// The chip's blocks over the models `A`.
 pub(crate) type Journalled<'h, 'a, A> =
     oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware<

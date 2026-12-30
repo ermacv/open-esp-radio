@@ -10,25 +10,11 @@ use oer_ip_espressif_fe_block::registers::{Baseband, SIZE, tx_dc_measurement_con
 use oer_portable_machine_model::{BlockWords, Read, Write, offset};
 
 use crate::pbus::Pbus;
+use crate::readiness::{Begun, Readiness};
 use oer_ip_espressif_fe_block::registers::pbus_command::{Path as PbusPath, Selector};
 
 /// The words of the front-end block a copy holds: the block's window.
 const FE_WORDS: usize = SIZE / 4;
-
-/// When a measurement reads ready, counted in reads of its word since the
-/// start that began it (made up for a test: how long a measurement takes
-/// is the stand's).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Measurement {
-    /// From the read that follows this many reads since the start; none
-    /// begun: never.
-    After(u32),
-    /// At its first read for the measurements before this one, counted from
-    /// 0, and never from it on.
-    StuckFrom(u32),
-    /// Never: every read finds the measurement busy.
-    Never,
-}
 
 /// When one comparator reads high, by the reads of the word before (made
 /// up for a test: a residual offset's sign as the comparator sees it).
@@ -60,8 +46,9 @@ impl Comparator {
 /// How a run scripts the TX DC measurement.
 #[derive(Clone, Copy, Debug)]
 pub struct TxDcScript {
-    /// When a measurement reads ready.
-    pub ready: Measurement,
+    /// When a measurement reads ready. No source says how long one takes: a length is made up for a
+    /// test.
+    pub ready: Readiness,
     /// The I comparator.
     pub i: Comparator,
     /// The Q comparator.
@@ -71,7 +58,7 @@ pub struct TxDcScript {
 impl TxDcScript {
     /// Each measurement ready at its first read, both comparators low.
     pub const QUIET: Self = Self {
-        ready: Measurement::After(0),
+        ready: Readiness::AtFirstRead,
         i: Comparator::Constant(false),
         q: Comparator::Constant(false),
     };
@@ -80,8 +67,8 @@ impl TxDcScript {
 /// The TX DC measurement.
 ///
 /// - A write of the word whose start rises (set where the word as last
-///   written held it clear) begins a measurement; the reads of the word
-///   count from it.
+///   written held it clear) begins a measurement, and its time runs
+///   from there.
 /// - The ready flag and the two comparators read as the script says; each
 ///   is read-only, placed by its generated mask over the word as written.
 ///
@@ -90,13 +77,8 @@ impl TxDcScript {
 #[derive(Debug)]
 pub struct TxDcMeasurement {
     script: TxDcScript,
-    /// The word as last written.
-    control: Cell<u32>,
-    /// The reads of the word since the last measurement began; none before
-    /// the first.
-    since_start: Cell<Option<u32>>,
     /// The measurements begun.
-    measurements: Cell<u32>,
+    begun: Begun,
     /// The reads of the word.
     reads: Cell<u32>,
 }
@@ -106,16 +88,14 @@ impl TxDcMeasurement {
     pub const fn new(script: TxDcScript) -> Self {
         Self {
             script,
-            control: Cell::new(0),
-            since_start: Cell::new(None),
-            measurements: Cell::new(0),
+            begun: Begun::none(),
             reads: Cell::new(0),
         }
     }
 
     /// The measurements begun.
     pub fn measurements(&self) -> u32 {
-        self.measurements.get()
+        self.begun.count()
     }
 
     /// Whether the word `word` holds the start set.
@@ -137,11 +117,8 @@ impl TxDcMeasurement {
             return;
         }
         if Self::started(write.word) && !Self::started(write.before) {
-            self.since_start.set(Some(0));
-            self.measurements
-                .set(self.measurements.get().saturating_add(1));
+            self.begun.begin(write.now);
         }
-        self.control.set(write.word);
     }
 
     /// `read` comes: what the device holds then in a word of its own is put into `block`.
@@ -160,19 +137,10 @@ impl TxDcMeasurement {
         if read.offset != offset!(tx_dc_measurement_control_status::OFFSET) {
             return None;
         }
-        let since = self.since_start.get();
-        let ready = match (self.script.ready, since) {
-            (Measurement::After(reads), Some(since)) => since >= reads,
-            (Measurement::StuckFrom(stuck), Some(_)) => self.measurements.get() <= stuck,
-            (Measurement::After(_) | Measurement::StuckFrom(_), None) | (Measurement::Never, _) => {
-                false
-            }
-        };
-        self.since_start
-            .set(since.map(|reads| reads.saturating_add(1)));
+        let ready = self.begun.is_ready(self.script.ready, read.now);
         let earlier = self.reads.get();
         self.reads.set(earlier.saturating_add(1));
-        let codes = since.map(|_| {
+        let codes = (self.begun.count() != 0).then(|| {
             [Selector::DcoA, Selector::DcoB]
                 .map(|selector| pbus.forced(selector, PbusPath::First).unwrap_or(0))
         });

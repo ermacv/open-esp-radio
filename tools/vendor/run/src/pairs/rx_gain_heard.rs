@@ -7,9 +7,10 @@ use oer_ip_espressif_fe_block::registers::{
     control, estimator_config, pbus_command, word_0800_opaque,
 };
 use oer_ip_espressif_fe_model::estimator::{
-    Accumulators, Activity, Estimator, EstimatorScript, Readiness, Signal,
+    Accumulators, Activity, Estimator, EstimatorScript, Signal,
 };
-use oer_ip_espressif_fe_model::frequency::{FrequencyReadiness, FrequencySynthesizer};
+use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_portable_machine_model::offset;
 use oer_portable_machine_model::{Direction, JournalLog};
 use oer_portable_values_address_space::Offset;
@@ -58,9 +59,9 @@ pub const PAIR: Pair<Channel> = Pair {
 
 fn models(case: Channel) -> Devices {
     let mut devices = super::as_written(case);
-    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, Readiness::AtFirstRead);
     devices.fe.estimator = Estimator::new(EstimatorScript {
-        ready: Readiness::After(0),
+        ready: Readiness::AtFirstRead,
         beside: 0,
         activity: Activity::First(0),
         accumulators: Accumulators::Constant([

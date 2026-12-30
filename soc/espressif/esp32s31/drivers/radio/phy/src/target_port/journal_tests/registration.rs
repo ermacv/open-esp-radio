@@ -7,17 +7,14 @@ use oer_ip_espressif_fe_model::estimator::Accumulators;
 use oer_ip_espressif_fe_model::estimator::Activity;
 use oer_ip_espressif_fe_model::estimator::Estimator;
 use oer_ip_espressif_fe_model::estimator::EstimatorScript;
-use oer_ip_espressif_fe_model::estimator::Readiness;
 use oer_ip_espressif_fe_model::estimator::Signal;
-use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
-use oer_ip_espressif_fe_model::power_detector::Conversion;
 use oer_ip_espressif_fe_model::power_detector::Samples;
 use oer_ip_espressif_fe_model::power_detector::Sar;
 use oer_ip_espressif_fe_model::power_detector::SarScript;
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_ip_espressif_fe_model::transmit_dc_offset::Comparator;
-use oer_ip_espressif_fe_model::transmit_dc_offset::Measurement;
 use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcMeasurement;
 use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcScript;
 use oer_portable_machine_model::JournalPlaces;
@@ -28,7 +25,6 @@ use oer_soc_espressif_esp32s31_hal::analog_i2c;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Host;
 use oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
@@ -38,7 +34,7 @@ use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 use std::vec::Vec;
 
 use super::state::leaves;
-use super::{Devices, SdmStable};
+use super::{Devices, settled};
 use crate::{
     PhyConfig, PhyState,
     analog::pbus::{ForceTxRx, force_txrx},
@@ -54,7 +50,7 @@ type Hardware<'a, 'b, A> = SensedHardware<
 
 /// The SAR's sample moving.
 pub(super) const SAR: SarScript = SarScript {
-    ready: Conversion::After(0),
+    ready: Readiness::AtFirstRead,
     samples: Samples::Cycling {
         base: 0x0f0,
         step: 37,
@@ -64,7 +60,7 @@ pub(super) const SAR: SarScript = SarScript {
 
 /// The TX DC's comparators cycling.
 pub(super) const TX_DC: TxDcScript = TxDcScript {
-    ready: Measurement::After(0),
+    ready: Readiness::AtFirstRead,
     i: Comparator::Cycling {
         every: 3,
         from: 0,
@@ -79,7 +75,7 @@ pub(super) const TX_DC: TxDcScript = TxDcScript {
 
 /// The estimator ready with a steady signal.
 pub(super) const ESTIMATOR: EstimatorScript = EstimatorScript {
-    ready: Readiness::After(0),
+    ready: Readiness::AtFirstRead,
     beside: 0,
     activity: Activity::First(0),
     accumulators: Accumulators::Constant([0, 0, 0x0080_0000]),
@@ -99,13 +95,10 @@ pub(super) fn models_of(hosts: HostScript) -> Devices {
     let mut devices = PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
-        AnalogMaster::new(
-            hosts,
-            SdmStable(AnalogAsWritten::behind_the_sensor_s_power_on()),
-        ),
+        AnalogMaster::new(hosts, settled()),
         FromFacts,
     );
-    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, Readiness::AtFirstRead);
     devices.fe.sar = Sar::new(SAR);
     devices.fe.tx_dc = TxDcMeasurement::new(TX_DC);
     devices.fe.estimator = Estimator::new(ESTIMATOR);

@@ -8,7 +8,7 @@ use oer_ip_espressif_fe_block::power_detector::SarCode;
 /// The conversion with `arm` over a SAR ready as `ready` says,
 /// against the vendor's: its result and its record.
 fn converted(
-    ready: Conversion,
+    ready: Readiness,
     arm: ToneArm,
     site: WaitSite,
 ) -> (Result<SarCode, PhyFault>, PhyRecord) {
@@ -38,11 +38,20 @@ fn never_ready(site: WaitSite) -> (Result<SarCode, PhyFault>, PhyRecord) {
 #[test]
 fn a_conversion_arms_triggers_polls_forty_reads_and_reads_its_result() {
     for (ready, in_time) in [
-        (Conversion::After(0), true),
-        (Conversion::After(3), true),
-        (Conversion::After(39), true),
-        (Conversion::After(40), false),
-        (Conversion::Never, false),
+        (Readiness::AtFirstRead, true),
+        (
+            Readiness::After(oer_portable_time_values::Duration::from_micros(9)),
+            true,
+        ),
+        (
+            Readiness::After(oer_portable_time_values::Duration::from_micros(81)),
+            true,
+        ),
+        (
+            Readiness::After(oer_portable_time_values::Duration::from_micros(82)),
+            false,
+        ),
+        (Readiness::Never, false),
     ] {
         for (arm, site) in [ToneArm::Kept, ToneArm::Cleared]
             .into_iter()
@@ -72,7 +81,7 @@ fn a_watcher_is_told_the_poll_from_the_trigger_s_settle() {
         }
     }
     let mut seen = Seen(std::vec::Vec::new());
-    let mut log = JournalLog::new(devices(Conversion::After(0), IDLE));
+    let mut log = JournalLog::new(devices(Readiness::AtFirstRead, IDLE));
     let (result, _) = journalled(&mut log, |counter, hardware, record| {
         convert::<_, _>(
             counter,
@@ -125,13 +134,10 @@ fn the_tone_s_average_is_its_conversions_sum_over_their_count_rounded_down() {
     };
     for (count, expected) in [(1, 0x101), (2, 0x101), (3, 0x102), (4, 0x103)] {
         assert_eq!(
-            average(Conversion::After(0), count),
+            average(Readiness::AtFirstRead, count),
             (Ok(SarCode::new(expected)), PhyRecord::CLEAN),
             "{count}"
         );
     }
-    assert_eq!(
-        average(Conversion::Never, 4),
-        never_ready(WaitSite::TxPower)
-    );
+    assert_eq!(average(Readiness::Never, 4), never_ready(WaitSite::TxPower));
 }

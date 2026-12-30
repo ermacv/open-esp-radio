@@ -10,11 +10,13 @@ use oer_ip_espressif_fe_block::{
         pbus_command::{Path as PbusPath, Selector},
     },
 };
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_ip_espressif_fe_model::{
-    estimator::{Accumulators, Activity, EstimatorScript, Readiness, Signal},
+    estimator::{Accumulators, Activity, EstimatorScript, Signal},
     pbus::{Pbus, PbusScript},
 };
-use oer_portable_machine_model::{JournalLog, host_idle::HostIdle};
+use oer_portable_machine_model::{JournalLog, RunDuration, host_idle::HostIdle};
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::{U16, U32};
 
 use crate::on_journal::{Devices, FrontEnd, on_journal, same};
@@ -101,11 +103,8 @@ fn each_enable_is_one_read_modify_write_of_its_bit() {
             hardware.estimator.set_measurement_started(measurement);
         });
         assert_eq!(
-            log.answers().estimator.enables(),
-            (
-                start == EstimatorEnable::Enabled,
-                measurement == MeasurementStart::Started
-            )
+            log.answers().estimator.estimates_begun(),
+            u32::from(measurement == MeasurementStart::Started)
         );
     }
 }
@@ -114,7 +113,7 @@ fn each_enable_is_one_read_modify_write_of_its_bit() {
 fn readiness_reads_the_activity_only_while_not_ready() {
     for (ready, activity, expected) in [
         (
-            Readiness::After(0),
+            Readiness::AtFirstRead,
             Activity::First(1),
             EstimatorReadiness::Ready,
         ),
@@ -133,11 +132,15 @@ fn readiness_reads_the_activity_only_while_not_ready() {
         same_accesses(
             script,
             |hardware| {
-                hardware.estimator.configure(U16::ZERO);
+                hardware
+                    .estimator
+                    .set_measurement_started(MeasurementStart::Started);
                 assert_eq!(hardware.estimator.sample_readiness(), expected);
             },
             |hardware| {
-                hardware.estimator.configure(U16::ZERO);
+                hardware
+                    .estimator
+                    .set_measurement_started(MeasurementStart::Started);
                 let estimator = &hardware.estimator;
                 let _ready = estimator.read_estimator_ready_status();
                 if expected != EstimatorReadiness::Ready {
@@ -163,7 +166,7 @@ fn the_activity_is_one_read_of_the_pair() {
 
 #[test]
 fn the_accumulators_read_i_q_then_power() {
-    let script = script(Readiness::After(0), Activity::First(0));
+    let script = script(Readiness::AtFirstRead, Activity::First(0));
     same_accesses(
         script,
         |hardware| {
@@ -199,7 +202,7 @@ fn the_accumulators_read_i_q_then_power() {
 
 #[test]
 fn each_signal_reading_has_its_vendor_s_order() {
-    let script = script(Readiness::After(0), Activity::First(0));
+    let script = script(Readiness::AtFirstRead, Activity::First(0));
     let words = Correlations {
         first: Accumulated::new(0x0004_5678),
         second: Accumulated::new(-0x0001_2345),
@@ -234,8 +237,8 @@ fn each_signal_reading_has_its_vendor_s_order() {
     );
 }
 
-/// The readiness of `reads` samples after a write of the control, then of
-/// `more` after a second write, with the model's reads of the ready status
+/// The readiness of `reads` samples, a microsecond apart, from a start of the measurement, then of
+/// `more` from a second start, with the model's reads of the ready status
 /// and of the activity.
 fn readiness(script: EstimatorScript, reads: u32, more: u32) -> (Vec<bool>, (u32, u32)) {
     let mut log = JournalLog::new(Devices::new(script));
@@ -244,9 +247,10 @@ fn readiness(script: EstimatorScript, reads: u32, more: u32) -> (Vec<bool>, (u32
         for reads in [reads, more] {
             hardware
                 .estimator
-                .set_estimator_enabled(EstimatorEnable::Enabled);
+                .set_measurement_started(MeasurementStart::Started);
             for _ in 0..reads {
                 seen.push(hardware.estimator.sample_readiness() == EstimatorReadiness::Ready);
+                hardware.time.advance(RunDuration::from_micros(1));
             }
         }
         seen
@@ -256,20 +260,23 @@ fn readiness(script: EstimatorScript, reads: u32, more: u32) -> (Vec<bool>, (u32
 }
 
 #[test]
-fn the_ready_status_follows_its_script_from_each_control_write() {
+fn the_ready_status_follows_its_script_from_each_start() {
     let quiet = |ready| script(ready, Activity::First(0));
-    // After two reads since each write of the control.
-    let (seen, _) = readiness(quiet(Readiness::After(2)), 3, 3);
+    // From two microseconds behind each start.
+    let (seen, _) = readiness(quiet(Readiness::After(Duration::from_micros(2))), 3, 3);
     assert_eq!(seen, [false, false, true, false, false, true]);
-    // For the run's first two reads.
-    let (seen, _) = readiness(quiet(Readiness::For(2)), 3, 3);
-    assert_eq!(seen, [true, true, false, false, false, false]);
+    // For the run's first estimate alone.
+    let (seen, _) = readiness(quiet(Readiness::StuckFrom(1)), 3, 3);
+    assert_eq!(seen, [true, true, true, false, false, false]);
+    // By its reads: two of each start find it busy.
+    let (seen, _) = readiness(quiet(Readiness::BusyReads(2)), 3, 3);
+    assert_eq!(seen, [false, false, true, false, false, true]);
     let (seen, reads) = readiness(quiet(Readiness::Never), 2, 1);
     assert_eq!(seen, [false; 3]);
     // Each not-ready sample read the activity too.
     assert_eq!(reads, (3, 3));
-    // One whose control was never written is ready at no read.
-    let mut log = JournalLog::new(Devices::new(quiet(Readiness::After(0))));
+    // One whose measurement was never started is ready at no read.
+    let mut log = JournalLog::new(Devices::new(quiet(Readiness::AtFirstRead)));
     let seen = on_journal(&mut log, 0, |hardware| {
         hardware.estimator.sample_readiness()
     });
@@ -462,24 +469,4 @@ fn pbus_holds_each_point_s_last_value_and_its_scripted_results() {
         [other, LEVEL].map(|point| hardware.pbus.read_result(point).get())
     });
     assert_eq!(results, [0x105, 0x07f]);
-}
-
-/// Busy for so many reads behind each command, whatever the time, and idle before the first.
-#[test]
-fn a_bus_busy_for_reads_counts_them_behind_each_command() {
-    let mut devices = Devices::new(EstimatorScript::QUIET);
-    devices.pbus = Pbus::new(PbusScript::BusyReads(2));
-    let mut log = JournalLog::new(devices);
-    let busy = on_journal(&mut log, 0, |hardware| {
-        let bus = &mut hardware.pbus;
-        let before = bus.is_busy();
-        let behind = [1, 2].map(|value| {
-            bus.publish_command(ForceTest::new(LEVEL, value));
-            let busy = [(); 4].map(|()| bus.is_busy());
-            bus.clear_transaction();
-            busy
-        });
-        (before, behind)
-    });
-    assert_eq!(busy, (false, [[true, true, false, false]; 2]));
 }

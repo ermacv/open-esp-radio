@@ -62,7 +62,7 @@ fn listed(count: u32, sample: impl Fn(u32) -> u16) -> Samples {
 /// The models, each conversion ready at its first read, its samples as
 /// `samples` says.
 fn models(samples: Samples) -> Devices {
-    sampled(Conversion::After(0), samples, IDLE)
+    sampled(Readiness::AtFirstRead, samples, IDLE)
 }
 
 /// A cover's sixteen conversions an iteration: the inverted polarity's
@@ -697,7 +697,7 @@ fn every_fault_of_the_calibration_takes_its_levels_down() {
             );
         }
         let (result, record) = calibrated(
-            || sampled(Conversion::Never, Samples::Constant(0), IDLE),
+            || sampled(Readiness::Never, Samples::Constant(0), IDLE),
             variant,
             STOPPED,
         );
@@ -801,9 +801,9 @@ fn root_models<S: AnalogSpace>(
     samples: Samples,
 ) -> oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices<FromFacts, S> {
     let mut devices = crate::analog::rfpll::journal_tests::models(AT_ONCE, space);
-    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, Readiness::AtFirstRead);
     devices.fe.sar = Sar::new(SarScript {
-        ready: Conversion::After(0),
+        ready: Readiness::AtFirstRead,
         samples,
     });
     devices

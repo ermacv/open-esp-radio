@@ -6,16 +6,17 @@
 //! good one has it: but for the settings of [`SETTINGS`], none of which a result depends on.
 
 use core::cell::{Cell, RefCell};
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use std::collections::{BTreeMap, BTreeSet};
 use std::vec::Vec;
 
 use oer_ip_espressif_fe_block::registers as fe;
 use oer_ip_espressif_fe_model::{
-    estimator::{Accumulators, Activity, Estimator, EstimatorScript, Readiness, Signal},
-    frequency::{FrequencyReadiness, FrequencySynthesizer},
+    estimator::{Accumulators, Activity, Estimator, EstimatorScript, Signal},
+    frequency::FrequencySynthesizer,
     pbus::{PbusScript, Published},
-    power_detector::{Conversion, Samples, Sar, SarScript},
-    transmit_dc_offset::{Comparator, Measurement, TxDcMeasurement, TxDcScript},
+    power_detector::{Samples, Sar, SarScript},
+    transmit_dc_offset::{Comparator, TxDcMeasurement, TxDcScript},
 };
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
 use oer_portable_machine_model::Place as WordPlace;
@@ -58,7 +59,7 @@ pub(super) enum Late {
     /// This measurement of the transmitter's DC offset and those behind it.
     Measurement(u32),
     /// This switch of the channel and those behind it.
-    Switch(usize),
+    Switch(u32),
 }
 
 /// Longer than one wait of the bus or of PBUS, and over before a second one's end.
@@ -95,27 +96,27 @@ fn devices(late: Late) -> Devices {
     }
     if let Late::Switch(switch) = late {
         devices.fe.frequency =
-            FrequencySynthesizer::with_readiness(0, FrequencyReadiness::StuckFrom(switch));
+            FrequencySynthesizer::with_readiness(0, Readiness::StuckFrom(switch));
     }
     devices.fe.sar = Sar::new(SarScript {
         ready: match late {
-            Late::Conversion(conversion) => Conversion::StuckFrom(conversion),
-            _ => Conversion::After(0),
+            Late::Conversion(conversion) => Readiness::StuckFrom(conversion),
+            _ => Readiness::AtFirstRead,
         },
         samples: Samples::Constant(0x0f0),
     });
     devices.fe.tx_dc = TxDcMeasurement::new(TxDcScript {
         ready: match late {
-            Late::Measurement(measurement) => Measurement::StuckFrom(measurement),
-            _ => Measurement::After(0),
+            Late::Measurement(measurement) => Readiness::StuckFrom(measurement),
+            _ => Readiness::AtFirstRead,
         },
         i: Comparator::Constant(true),
         q: Comparator::Constant(false),
     });
     devices.fe.estimator = Estimator::new(EstimatorScript {
         ready: match late {
-            Late::Estimate(estimate) => Readiness::For(estimate),
-            _ => Readiness::After(0),
+            Late::Estimate(estimate) => Readiness::StuckFrom(estimate),
+            _ => Readiness::AtFirstRead,
         },
         activity: Activity::First(0),
         accumulators: Accumulators::Constant([0, 0, 0x0080_0000]),
@@ -157,7 +158,7 @@ impl Chip {
 
     /// The analog registers.
     pub(super) fn analog(&self) -> &AnalogAsWritten {
-        &self.next.analog.space().0
+        self.next.analog.space().space()
     }
 
     /// The commands of the analog bus and the force tests of PBUS that the first devices were given.
@@ -257,7 +258,7 @@ pub(super) fn state(log: &JournalLog<Chip>) -> State {
     words
         .chain(
             analog
-                .0
+                .space()
                 .written_bytes()
                 .into_iter()
                 .map(|(address, byte)| (Place::Analog(address), byte.into())),
@@ -738,10 +739,10 @@ fn a_force_test_that_runs_out_leaves_nothing_for_the_next_calibration() {
 
 #[test]
 fn a_measurement_that_never_ends_leaves_nothing_for_the_next_calibration() {
-    let failures = (0..329)
+    let failures = (0..335)
         .step_by(9)
-        // The one of the RX DC offset.
-        .chain([194])
+        // One of the RX DC offset and one of the RX IQ's gain.
+        .chain([197, 201])
         .map(Late::Estimate)
         .chain((0..410).step_by(13).map(Late::Conversion))
         .chain([0, 59, 60, 95].map(Late::Measurement))

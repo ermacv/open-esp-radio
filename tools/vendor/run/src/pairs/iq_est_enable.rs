@@ -5,8 +5,9 @@ use oer_analysis_journal_run::planes::{Mark, Time};
 use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_fe_block::registers::estimator_ready_status;
 use oer_ip_espressif_fe_model::estimator::{
-    Accumulators, Activity, Estimator, EstimatorScript, Readiness, Signal,
+    Accumulators, Activity, Estimator, EstimatorScript, Signal,
 };
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_portable_machine_model::{JournalLog, RunDuration, offset};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{Window, start_estimate, wait::Seen};
@@ -19,6 +20,7 @@ use super::{Devices, Pair, Start, Step, found_at};
 const READY: Offset = offset!(estimator_ready_status::OFFSET);
 
 /// The estimator of a case: the samples that find it busy, and those of them that find it active.
+/// Counted in samples, for the vendor's loop is of two words ([`Readiness::BusyReads`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Busy {
     samples: u32,
@@ -69,7 +71,7 @@ pub const PAIR: Pair<Busy> = Pair {
 fn models(case: Busy) -> Devices {
     let mut devices = super::as_written(case);
     devices.fe.estimator = Estimator::new(EstimatorScript {
-        ready: Readiness::After(case.samples),
+        ready: Readiness::BusyReads(case.samples),
         beside: 0,
         activity: Activity::First(case.active),
         accumulators: Accumulators::Constant([0; 3]),

@@ -5,8 +5,10 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_fe_block::registers::frequency_parameter_1_status;
-use oer_ip_espressif_fe_model::frequency::{FrequencyReadiness, FrequencySynthesizer};
+use oer_ip_espressif_fe_model::frequency::{FrequencySynthesizer, READY_BEHIND_A_SWITCH};
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_portable_machine_model::{JournalLog, JournalPlaces, RunDuration, offset};
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     TableFrequency, await_frequency,
     fault::PhyFault,
@@ -19,13 +21,12 @@ use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 use super::{Devices, Pair, Start, Step, with_pace};
 
-/// The reads that find the synthesizer busy.
+/// How long the synthesizer takes from its switch, or from the run's beginning where the run makes none.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Busy(u32);
+pub struct Busy(Duration);
 
-/// Ready at once, and 19 reads later, the most that a board's switch took
-/// (HW_S31_SYNTHESIZER_READY_BEHIND_A_SWITCH_20261230).
-const CASES: [Busy; 2] = [Busy(0), Busy(19)];
+/// Ready at once, and as long as a board's switch took.
+const CASES: [Busy; 2] = [Busy(Duration::ZERO), Busy(READY_BEHIND_A_SWITCH)];
 
 /// The pair.
 pub const PAIR: Pair<Busy> = Pair {
@@ -42,10 +43,9 @@ pub const PAIR: Pair<Busy> = Pair {
     answers: super::Answers::Left,
     cases: &CASES,
     starts: super::Starts::ZerosAndOnes,
-    models: |Busy(reads)| {
+    models: |Busy(length)| {
         let mut devices = super::as_written(());
-        devices.fe.frequency =
-            FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(reads));
+        devices.fe.frequency = FrequencySynthesizer::with_readiness(0, Readiness::After(length));
         devices
     },
     run_ours: |_, counter, log| {

@@ -8,7 +8,7 @@ use oer_ip_espressif_fe_block::{
     },
     registers::{
         Frequency,
-        frequency_control::HardwareFrequencyDisable,
+        frequency_control::{self, HardwareFrequencyDisable},
         frequency_parameter_1_status::BasebandMode,
         layouts::{
             PhyFrequencyI2cCommandCommand, PhyFrequencyMemoryRecordCapAndSdm,
@@ -16,13 +16,15 @@ use oer_ip_espressif_fe_block::{
         },
     },
 };
-use oer_ip_espressif_fe_model::frequency::{FrequencyReadiness, FrequencySynthesizer, MemoryWord};
+use oer_ip_espressif_fe_model::frequency::{FrequencySynthesizer, MemoryWord};
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_portable_machine_mmio::LayoutWord;
-use oer_portable_machine_model::JournalLog;
+use oer_portable_machine_model::{JournalLog, Region, RunDuration, offset};
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::{Index, bits::U32};
 
 use super::on_journal::{
-    self as journal, Devices, FrontEnd, Placed, on_journal, quiet, same, same_over_fills,
+    self as journal, Devices, FrontEnd, Placed, Unit, on_journal, quiet, same, same_over_fills,
 };
 
 /// The devices, the memory's addresses never written latching `unwritten`.
@@ -194,13 +196,19 @@ fn the_channel_index_is_restored_without_a_switch() {
         },
     );
     let mut log = JournalLog::new(devices(0));
-    assert_eq!(log.answers().frequency.channel_index(), None);
     on_journal(&mut log, 0, |hardware| {
         hardware
             .frequency
             .set_channel_index(Index::constant::<0x2c>())
     });
-    assert_eq!(log.answers().frequency.channel_index(), Some(0x2c));
+    assert_eq!(selected(&log), Some(0x2c));
+}
+
+/// The channel index that the control word selects.
+fn selected(log: &JournalLog<impl oer_portable_machine_model::Answers>) -> Option<u8> {
+    FrequencySynthesizer::channel_of(
+        log.word(Region::of::<Unit>(), offset!(frequency_control::OFFSET))?,
+    )
 }
 
 #[test]
@@ -233,7 +241,7 @@ fn a_switch_selects_its_index_pulses_and_its_clear_ends_the_pulse() {
             .frequency
             .start_channel_switch(Index::constant::<0x31>())
     });
-    assert_eq!(log.answers().frequency.channel_index(), Some(0x31));
+    assert_eq!(selected(&log), Some(0x31));
 }
 
 #[test]
@@ -250,28 +258,36 @@ fn the_ready_sample_is_one_read_of_the_status() {
     );
 }
 
-/// The ready field reads not ready for the reads its readiness names after
-/// a write of the control word, ready from then on; never ready, never;
-/// unanswered, as written.
+/// The ready field reads not ready until its length has passed since the switch, ready from then on;
+/// never ready, never; not said, as written.
 #[test]
 fn the_frequency_reads_ready_as_its_readiness_says() {
     for (readiness, expected) in [
-        (FrequencyReadiness::After(0), [true, true, true]),
-        (FrequencyReadiness::After(2), [false, false, true]),
-        (FrequencyReadiness::Never, [false, false, false]),
-        (FrequencyReadiness::Unanswered, [false, false, false]),
+        (Some(Readiness::AtFirstRead), [true, true, true]),
+        (
+            Some(Readiness::After(Duration::from_micros(3))),
+            [false, false, true],
+        ),
+        (Some(Readiness::Never), [false, false, false]),
+        (None, [false, false, false]),
     ] {
         let mut d = devices(0);
-        d.frequency = FrequencySynthesizer::with_readiness(0, readiness);
+        if let Some(readiness) = readiness {
+            d.frequency = FrequencySynthesizer::with_readiness(0, readiness);
+        }
         let mut log = JournalLog::new(d);
         let found = on_journal(&mut log, 0, |hardware| {
             hardware
                 .frequency
                 .start_channel_switch(Index::constant::<0x31>());
-            // Reads before the switch's clear do not count after it.
-            let _early = hardware.frequency.frequency_ready();
+            // The time runs from the switch, not from the clear of its pulse.
+            hardware.time.advance(RunDuration::from_micros(1));
             hardware.frequency.clear_channel_switch();
-            [(); 3].map(|()| hardware.frequency.frequency_ready())
+            [(); 3].map(|()| {
+                let ready = hardware.frequency.frequency_ready();
+                hardware.time.advance(RunDuration::from_micros(1));
+                ready
+            })
         });
         assert_eq!(found, expected, "{readiness:?}");
     }
@@ -282,7 +298,7 @@ fn the_frequency_reads_ready_as_its_readiness_says() {
 #[test]
 fn the_frequency_sticks_from_the_switch_its_readiness_names() {
     let mut d = devices(0);
-    d.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::StuckFrom(1));
+    d.frequency = FrequencySynthesizer::with_readiness(0, Readiness::StuckFrom(1));
     let mut log = JournalLog::new(d);
     let found = on_journal(&mut log, 0, |hardware| {
         [0x31, 0x32, 0x33].map(|index| {

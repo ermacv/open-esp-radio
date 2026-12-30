@@ -7,11 +7,13 @@ use oer_ip_espressif_fe_block::{
     power_detector::{POWER_DETECTOR_REGISTRATION_CALIBRATION, POWER_DETECTOR_REGISTRATION_TABLE},
     registers::{self as fe, Baseband},
 };
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_ip_espressif_fe_model::{
-    power_detector::{Conversion, Samples, SarScript},
+    power_detector::{Samples, SarScript},
     transmit_dc_offset::TxDcScript,
 };
-use oer_portable_machine_model::JournalLog;
+use oer_portable_machine_model::{JournalLog, RunDuration};
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 
 use super::on_journal::{Devices, Placed, devices, on_journal, quiet, same};
@@ -225,7 +227,7 @@ fn the_registration_s_power_detector_values_are_what_its_initialization_writes()
     }
 }
 
-/// The SAR's readiness at each of `reads` reads after each of `triggers`
+/// The SAR's readiness at each of `reads` reads, a microsecond apart, after each of `triggers`
 /// triggers, and the conversions it counted.
 fn sar_readiness(script: SarScript, triggers: usize, reads: usize) -> (Vec<bool>, u32) {
     let mut log = JournalLog::new(devices(script, TxDcScript::QUIET));
@@ -234,7 +236,11 @@ fn sar_readiness(script: SarScript, triggers: usize, reads: usize) -> (Vec<bool>
         seen.push(hardware.baseband.power_detector_ready());
         for _ in 0..triggers {
             hardware.baseband.trigger_power_detector_sar();
-            seen.extend((0..reads).map(|_| hardware.baseband.power_detector_ready()));
+            seen.extend((0..reads).map(|_| {
+                let ready = hardware.baseband.power_detector_ready();
+                hardware.time.advance(RunDuration::from_micros(1));
+                ready
+            }));
         }
         seen
     });
@@ -247,13 +253,14 @@ fn a_conversion_reads_ready_as_its_script_says_from_each_trigger() {
         ready,
         samples: Samples::Constant(0),
     };
-    // None started: not ready; then after two reads since each trigger.
-    let (seen, conversions) = sar_readiness(script(Conversion::After(2)), 2, 3);
+    // None started: not ready; then from two microseconds behind each trigger.
+    let (seen, conversions) =
+        sar_readiness(script(Readiness::After(Duration::from_micros(2))), 2, 3);
     assert_eq!(seen, [false, false, false, true, false, false, true]);
     assert_eq!(conversions, 2);
-    let (seen, _) = sar_readiness(script(Conversion::After(0)), 1, 2);
+    let (seen, _) = sar_readiness(script(Readiness::AtFirstRead), 1, 2);
     assert_eq!(seen, [false, true, true]);
-    let (seen, conversions) = sar_readiness(script(Conversion::Never), 2, 2);
+    let (seen, conversions) = sar_readiness(script(Readiness::Never), 2, 2);
     assert_eq!(seen, [false; 5]);
     assert_eq!(conversions, 2);
 }
@@ -262,7 +269,7 @@ fn a_conversion_reads_ready_as_its_script_says_from_each_trigger() {
 fn a_write_that_keeps_the_trigger_set_starts_no_conversion() {
     let mut log = JournalLog::new(devices(
         SarScript {
-            ready: Conversion::After(1),
+            ready: Readiness::After(Duration::from_micros(1)),
             samples: Samples::Constant(0),
         },
         TxDcScript::QUIET,
@@ -270,6 +277,7 @@ fn a_write_that_keeps_the_trigger_set_starts_no_conversion() {
     let seen = on_journal(&mut log, 0, |hardware| {
         hardware.baseband.trigger_power_detector_sar();
         let first = hardware.baseband.power_detector_ready();
+        hardware.time.advance(RunDuration::from_micros(1));
         // The calibration field rewritten, the trigger still set.
         hardware.baseband.modify_power_detector_control(|w| {
             w.set_bits_4_11_opaque(0x78);
@@ -285,7 +293,7 @@ fn the_samples_follow_their_script() {
     let samples = |samples| {
         let mut log = JournalLog::new(devices(
             SarScript {
-                ready: Conversion::After(0),
+                ready: Readiness::AtFirstRead,
                 samples,
             },
             TxDcScript::QUIET,
@@ -322,7 +330,7 @@ fn a_sample_of_the_forced_codes_reads_their_power() {
     };
     let mut log = JournalLog::new(devices(
         SarScript {
-            ready: Conversion::After(0),
+            ready: Readiness::AtFirstRead,
             samples: Samples::OfDcos(|[a, b]| a.wrapping_mul(2).wrapping_add(b)),
         },
         TxDcScript::QUIET,

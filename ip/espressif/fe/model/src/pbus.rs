@@ -36,9 +36,6 @@ pub enum PbusScript {
     /// written over it while its transaction bit is set is no new command:
     /// it finds the status as that one leaves it.
     BusyAfter { command: usize, busy: Duration },
-    /// Each command busy at this many reads of the status behind its publication, then idle: for two runs whose
-    /// clocks count otherwise and which read the word alike.
-    BusyReads(u32),
 }
 
 /// A force test as PBUS saw it published: its command's selector and path
@@ -100,8 +97,6 @@ pub struct Pbus {
     /// Whether the last read of the status found it busy; none before the
     /// first.
     busy_at_last_read: Cell<Option<bool>>,
-    /// The reads of the status since the last publication; none before the first.
-    reads_since: Cell<Option<u32>>,
 }
 
 impl core::fmt::Debug for Pbus {
@@ -131,7 +126,6 @@ impl Pbus {
             published_at: Cell::new(None),
             open: Cell::new(false),
             busy_at_last_read: Cell::new(None),
-            reads_since: Cell::new(None),
         }
     }
 
@@ -200,7 +194,6 @@ impl Pbus {
         // The test value's field is narrower than a halfword: it fits.
         if let (true, Ok(value)) = (rises, u16::try_from(value)) {
             self.published_at.set(Some(write.now));
-            self.reads_since.set(Some(0));
             let mut published = self.published.take();
             published.push(Published {
                 selector,
@@ -237,11 +230,7 @@ impl Pbus {
         if read.offset.get() / 4 != offset!(status_clock_force::OFFSET).get() / 4 {
             return None;
         }
-        let earlier = self.reads_since.get();
-        self.reads_since
-            .set(earlier.map(|reads| reads.saturating_add(1)));
         let idle = match self.script {
-            PbusScript::BusyReads(busy) => earlier.is_none_or(|reads| reads >= busy),
             PbusScript::Idle(idle) => idle.idle(read.now, self.command_word_at.get()),
             PbusScript::StuckFrom(command) => self.commands() <= command,
             PbusScript::BusyAfter { command, busy } => {

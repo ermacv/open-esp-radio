@@ -3,9 +3,9 @@
 //! channel's switch, reset and reads, the codes read, the channel whose
 //! frequency is not ready, the fault at each command, and the bounds.
 
-use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_portable_machine_model::JournalLog;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
@@ -22,10 +22,7 @@ use super::{ChannelDcodes, dcode, reset_ckgen};
 use crate::{
     analog::{
         i2c::{Address, analog_i2c},
-        rfpll::{
-            FREQUENCY_READY,
-            journal_tests::{CountedSpace, OBSERVATION_BOUND},
-        },
+        rfpll::journal_tests::{CountedSpace, OBSERVATION_BOUND},
     },
     fault::PhyFault,
     journal_runs::RunCounter,
@@ -49,7 +46,7 @@ type Bytes = CountedSpace<fn(Address, u32) -> Option<u8>>;
 /// enabled, every other word as written.
 type Devices = PhyDevices<FromFacts, Bytes>;
 
-fn devices(ready: FrequencyReadiness, script: HostScript) -> Devices {
+fn devices(ready: Readiness, script: HostScript) -> Devices {
     let mut devices: Devices = PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
@@ -185,7 +182,7 @@ fn the_dcode_s_order_is_the_vendor_s() {
         with_sensed_hardware(log, |hardware| body(&counter, hardware));
     }
     let difference = compare_runs_by(
-        || devices(FrequencyReadiness::After(0), AT_ONCE),
+        || devices(Readiness::AtFirstRead, AT_ONCE),
         bus_view,
         |log| {
             journalled(log, |counter, hardware| {
@@ -201,7 +198,7 @@ fn the_dcode_s_order_is_the_vendor_s() {
 
 #[test]
 fn each_channel_s_two_codes_are_their_six_bit_fields() {
-    let run = run(devices(FrequencyReadiness::After(0), AT_ONCE));
+    let run = run(devices(Readiness::AtFirstRead, AT_ONCE));
     // The two bytes' six-bit fields, written out: 0b1110_1011 and
     // 0b0101_0110.
     let (low, high) = (0b10_1011, 0b01_0110);
@@ -217,8 +214,8 @@ fn each_channel_s_two_codes_are_their_six_bit_fields() {
 
 #[test]
 fn the_dcode_ends_at_the_channel_whose_frequency_is_not_ready() {
-    for channel in 0..4 {
-        let run = run(devices(FrequencyReadiness::StuckFrom(channel), AT_ONCE));
+    for (channel, stuck) in (0..4).zip(0..) {
+        let run = run(devices(Readiness::StuckFrom(stuck), AT_ONCE));
         assert_eq!(run.result, Err(PhyFault), "{channel}");
         assert_eq!(
             run.record.last().map(|last| (last.site, last.transaction)),
@@ -239,7 +236,7 @@ fn the_dcode_stops_at_each_command_and_records_it() {
     // The question is the n-th command: the script names it by its ordinal.
     for command in 0..4 * CHANNEL_COMMANDS {
         let run = run(devices(
-            FrequencyReadiness::After(0),
+            Readiness::AtFirstRead,
             HostScript::StuckFrom(command),
         ));
         assert_eq!(run.result, Err(PhyFault), "{command}");
@@ -263,7 +260,7 @@ fn the_dcode_ends_done_or_at_the_command_that_ran_out() {
     let mut done = 0;
     for idle in HostIdle::every_for(OBSERVATION_BOUND) {
         let run = run(devices(
-            FrequencyReadiness::After(FREQUENCY_READY.samples() - 1),
+            Readiness::After(crate::journal_runs::LAST_READY_SAMPLE),
             HostScript::Idle(idle),
         ));
         match run.result {
@@ -292,7 +289,7 @@ struct Reset {
 }
 
 fn reset(script: HostScript) -> Reset {
-    let log = JournalLog::new(devices(FrequencyReadiness::After(0), script));
+    let log = JournalLog::new(devices(Readiness::AtFirstRead, script));
     let mut record = PhyRecord::CLEAN;
     let result = {
         let log = &log;

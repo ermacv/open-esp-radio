@@ -5,11 +5,13 @@ use oer_ip_espressif_fe_block::{
     registers::pbus_command::{Path as PbusPath, Selector},
     transmit_dc_offset::OffsetReads,
 };
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_ip_espressif_fe_model::{
     power_detector::SarScript,
-    transmit_dc_offset::{Comparator, Measurement, TxDcScript},
+    transmit_dc_offset::{Comparator, TxDcScript},
 };
-use oer_portable_machine_model::JournalLog;
+use oer_portable_machine_model::{JournalLog, RunDuration};
+use oer_portable_time_values::Duration;
 
 use super::on_journal::{devices, on_journal, quiet, same};
 
@@ -58,7 +60,7 @@ fn a_cycling_comparator_is_high_within_its_window() {
     let mut log = JournalLog::new(devices(
         SarScript::QUIET,
         TxDcScript {
-            ready: Measurement::After(0),
+            ready: Readiness::AtFirstRead,
             i: Comparator::Cycling {
                 every: 4,
                 from: 1,
@@ -116,7 +118,7 @@ fn a_measurement_reads_ready_and_its_comparators_as_its_script_says() {
     let mut log = JournalLog::new(devices(
         SarScript::QUIET,
         TxDcScript {
-            ready: Measurement::After(1),
+            ready: Readiness::After(Duration::from_micros(1)),
             i: Comparator::Constant(true),
             q: Comparator::Cycling {
                 every: 3,
@@ -128,10 +130,11 @@ fn a_measurement_reads_ready_and_its_comparators_as_its_script_says() {
     let seen = on_journal(&mut log, 0, |hardware| {
         let before = hardware.baseband.tx_dc_measurement_is_ready();
         hardware.baseband.trigger_tx_dc_measurement();
-        let ready = [
-            hardware.baseband.tx_dc_measurement_is_ready(),
-            hardware.baseband.tx_dc_measurement_is_ready(),
-        ];
+        let ready = [(); 2].map(|()| {
+            let ready = hardware.baseband.tx_dc_measurement_is_ready();
+            hardware.time.advance(RunDuration::from_micros(1));
+            ready
+        });
         // Reads 3 and 4 of the word, then 5 and 6.
         let comparators = [
             hardware.baseband.sample_tx_dc_comparators(),
@@ -145,7 +148,7 @@ fn a_measurement_reads_ready_and_its_comparators_as_its_script_says() {
     let mut never = JournalLog::new(devices(
         SarScript::QUIET,
         TxDcScript {
-            ready: Measurement::Never,
+            ready: Readiness::Never,
             ..TxDcScript::QUIET
         },
     ));

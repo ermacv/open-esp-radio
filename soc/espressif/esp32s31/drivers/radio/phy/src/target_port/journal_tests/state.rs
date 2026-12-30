@@ -8,8 +8,6 @@ use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::{phy::devices::PhyDevices, regions};
 
-use super::SdmStable;
-
 /// Devices that say which analog registers were written, each with its last byte.
 pub(super) trait WrittenBytes {
     fn written_bytes(&self) -> Vec<(Address, u8)>;
@@ -21,9 +19,9 @@ impl WrittenBytes for PhyDevices<FromFacts> {
     }
 }
 
-impl WrittenBytes for PhyDevices<FromFacts, SdmStable> {
+impl WrittenBytes for super::Devices {
     fn written_bytes(&self) -> Vec<(Address, u8)> {
-        self.analog.space().0.written_bytes()
+        self.analog.space().space().written_bytes()
     }
 }
 

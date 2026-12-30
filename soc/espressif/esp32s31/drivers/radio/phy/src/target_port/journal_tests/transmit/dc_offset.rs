@@ -61,8 +61,8 @@ const UP: [u16; 12] = [256, 380, 443, 475, 492, 501, 506, 509, 511, 511, 511, 51
 
 /// The models: each measurement ready as `ready` says, the comparators as
 /// `i` and `q` say, PBUS as `pbus` says.
-fn comparing(ready: Measurement, i: Comparator, q: Comparator, pbus: PbusScript) -> Devices {
-    let mut devices = devices(Conversion::After(0), pbus);
+fn comparing(ready: Readiness, i: Comparator, q: Comparator, pbus: PbusScript) -> Devices {
+    let mut devices = devices(Readiness::AtFirstRead, pbus);
     devices.fe.tx_dc = TxDcMeasurement::new(TxDcScript { ready, i, q });
     devices
 }
@@ -246,7 +246,7 @@ fn wi_fi_s_graph_searches_its_five_gains_between_the_entry_and_the_exit() {
     let (result, record, _) = run(
         || {
             comparing(
-                Measurement::After(0),
+                Readiness::AtFirstRead,
                 Comparator::Constant(true),
                 Comparator::Constant(false),
                 IDLE,
@@ -277,7 +277,7 @@ fn the_found_code_averages_the_last_four_iterations_results() {
     let (result, record, _) = run(
         || {
             comparing(
-                Measurement::After(0),
+                Readiness::AtFirstRead,
                 Comparator::Cycling {
                     every: GAIN_READS,
                     from: 0,
@@ -319,7 +319,7 @@ fn bluetooth_s_graph_prepares_its_path_and_searches_three_gains() {
         let (result, record, _) = run(
             || {
                 let mut devices = comparing(
-                    Measurement::After(0),
+                    Readiness::AtFirstRead,
                     Comparator::Constant(false),
                     Comparator::Constant(true),
                     IDLE,
@@ -367,7 +367,7 @@ fn a_force_test_that_runs_out_ends_the_search_and_takes_its_levels_down() {
             let (result, record, ran_out) = run(
                 || {
                     comparing(
-                        Measurement::After(0),
+                        Readiness::AtFirstRead,
                         Comparator::Constant(true),
                         Comparator::Constant(false),
                         PbusScript::StuckFrom(stuck),
@@ -409,7 +409,7 @@ fn comparators_that_never_read_ready_take_every_level_down() {
     let (result, record, ran_out) = run(
         || {
             comparing(
-                Measurement::Never,
+                Readiness::Never,
                 Comparator::Constant(true),
                 Comparator::Constant(false),
                 IDLE,

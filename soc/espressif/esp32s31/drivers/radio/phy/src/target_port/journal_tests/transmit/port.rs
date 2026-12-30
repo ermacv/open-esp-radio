@@ -184,9 +184,9 @@ const TX_DC_PWDET: [crate::TransmitDcPoints; 3] = [
 fn bluetooth_s_tx_power_is_the_vendor_s_text_with_its_level_s_end() {
     use crate::record::Cause;
     let mut answers = std::vec::Vec::new();
-    let runs = [(Conversion::After(0), IDLE), (Conversion::Never, IDLE)]
+    let runs = [(Readiness::AtFirstRead, IDLE), (Readiness::Never, IDLE)]
         .into_iter()
-        .chain((0..40).map(|from| (Conversion::After(0), PbusScript::StuckFrom(from))));
+        .chain((0..40).map(|from| (Readiness::AtFirstRead, PbusScript::StuckFrom(from))));
     for (ready, pbus) in runs {
         let mut ours = None;
         let mut vendor = None;
@@ -249,7 +249,7 @@ fn a_bus_wait_of_the_bluetooth_control_that_runs_out_is_kept_in_the_record() {
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
         AnalogAsWritten, AnalogMaster, HostScript,
     };
-    let mut models = devices(Conversion::After(0), IDLE);
+    let mut models = devices(Readiness::AtFirstRead, IDLE);
     models.analog = AnalogMaster::new(
         HostScript::StuckFrom(0),
         AnalogAsWritten::behind_the_sensor_s_power_on(),
@@ -292,7 +292,7 @@ fn the_power_level_s_take_down_runs_the_exit_after_the_control_s_fault() {
         AnalogAsWritten, AnalogMaster, HostScript,
     };
     let take_down = |control: HostScript, pbus: PbusScript| {
-        let mut models = devices(Conversion::After(0), pbus);
+        let mut models = devices(Readiness::AtFirstRead, pbus);
         models.analog = AnalogMaster::new(control, AnalogAsWritten::behind_the_sensor_s_power_on());
         let mut log = JournalLog::new(models);
         on(&mut log, |timer, registers, record| {
@@ -343,7 +343,7 @@ fn a_set_up_s_pbus_fault_is_recorded_at_the_environment_s_site() {
     use crate::record::Cause;
     let busy = oer_portable_time_values::Duration::from_micros(30);
     let mut log = JournalLog::new(devices(
-        Conversion::After(0),
+        Readiness::AtFirstRead,
         PbusScript::BusyAfter { command: 0, busy },
     ));
     let (answer, record) = on(&mut log, |timer, registers, record| {
@@ -396,7 +396,7 @@ fn the_gain_s_publication_is_bracketed_as_its_nesting_asks() {
         ForceTxRxDepth::Outermost.nested().nested(),
     ] {
         let difference = compare_runs(
-            || devices(Conversion::After(0), IDLE),
+            || devices(Readiness::AtFirstRead, IDLE),
             |log| {
                 let _ = on(log, |timer, registers, _| {
                     super::super::super::bluetooth::publish_gain::<_, _>(
@@ -442,7 +442,7 @@ fn an_observer_is_told_every_conversion_of_the_search() {
             self.0.push((elapsed, observations, ready));
         }
     }
-    fn searched(ready: Conversion, watch: &mut impl crate::tx::sar::Watch) {
+    fn searched(ready: Readiness, watch: &mut impl crate::tx::sar::Watch) {
         let mut log = JournalLog::new(devices(ready, IDLE));
         let _ended = on(&mut log, |timer, registers, record| {
             let mut place = crate::tx::dc_offset::TxDc::with_power_detector_rows(TX_DC_PWDET);
@@ -457,8 +457,11 @@ fn an_observer_is_told_every_conversion_of_the_search() {
         });
     }
     for (ready, seen) in [
-        (Conversion::After(3), Seen::Ready),
-        (Conversion::Never, Seen::NotReady),
+        (
+            Readiness::After(oer_portable_time_values::Duration::from_micros(9)),
+            Seen::Ready,
+        ),
+        (Readiness::Never, Seen::NotReady),
     ] {
         let mut watched = Kept::default();
         searched(ready, &mut watched);
@@ -483,7 +486,7 @@ fn an_observer_is_told_every_conversion_of_the_search() {
 /// SOURCE: phy_txdc_cal_pwdet_init (pinned esp-phy-lib).
 #[test]
 fn the_level_sets_the_fields_and_writes_them_back() {
-    for ready in [Conversion::After(0), Conversion::Never] {
+    for ready in [Readiness::AtFirstRead, Readiness::Never] {
         let mut wrapped = None;
         let difference = compare_runs(
             || devices(ready, IDLE),
@@ -524,7 +527,7 @@ fn the_level_sets_the_fields_and_writes_them_back() {
         assert_eq!(difference, None, "{ready:?}");
         let (result, record) = wrapped.expect("the level ran");
         match ready {
-            Conversion::StuckFrom(_) | Conversion::Never => {
+            Readiness::StuckFrom(_) | Readiness::Never => {
                 assert_eq!(result, Err(PhyFault));
                 assert_eq!(
                     record.last_cause(),
@@ -534,7 +537,7 @@ fn the_level_sets_the_fields_and_writes_them_back() {
                     ))
                 );
             }
-            Conversion::After(_) => assert!(result.is_ok(), "{result:?}"),
+            Readiness::AtFirstRead | Readiness::After(_) => assert!(result.is_ok(), "{result:?}"),
         }
     }
 }
