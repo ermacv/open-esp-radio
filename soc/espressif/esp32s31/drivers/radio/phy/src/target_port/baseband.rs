@@ -136,7 +136,9 @@ where
             // AGC's updates rewrote the AGC's registers: it leaves no word
             // behind it, and a strong signal does not show a lost sensitivity;
             // so the enable stays whole.
-            crate::hardware::enable_phy_agc(mode.registers);
+            if !crate::MARKS_OUT {
+                crate::hardware::enable_phy_agc(mode.registers);
+            }
             channel::<_, _, _>(timer, mode.registers, observer, state, request)
         },
     );
@@ -257,7 +259,9 @@ where
     // others. Not known: other boards and temperatures, an effect of the
     // writes beyond their values, and whether the steps between (saturation
     // check, RX gain) need the first one; so both stay.
-    crate::hardware::configure_phy_bb_agc_register_update(registers);
+    if !crate::MARKS_OUT {
+        crate::hardware::configure_phy_bb_agc_register_update(registers);
+    }
     crate::registers::baseband_agc(registers).update_post_initialization();
     Ok(())
 }

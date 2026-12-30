@@ -107,6 +107,10 @@ macro_rules! routed_field {
 pub mod hooked;
 pub mod places;
 pub mod registers;
+/// TRIAL, no request: a build with `OER_MARKS_OUT` has none of the vendor's steps of the marks 8, 9 and 12
+/// of `HW_S31_PHY_MARKS_20261223`, and its `VENDOR_ORDER` turned.
+pub(crate) const MARKS_OUT: bool = option_env!("OER_MARKS_OUT").is_some();
+
 mod target_port;
 pub mod wait;
 

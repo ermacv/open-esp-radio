@@ -181,9 +181,17 @@ impl<R: SharedPhyAccess> Level for SoftwareFrequency<'_, R> {
         // (a field of the front end's frequency control, a field of the
         // analog-I2C master's control word). The order stays until the owner's
         // word.
-        crate::registers::front_end_frequency(self.registers)
-            .set_hardware_control(PhyFrequencyControl::Hardware);
-        crate::registers::analog_bus(self.registers).set_bbpll_calibration(BbpllCalMode::Disabled);
+        if crate::MARKS_OUT {
+            crate::registers::analog_bus(self.registers)
+                .set_bbpll_calibration(BbpllCalMode::Disabled);
+            crate::registers::front_end_frequency(self.registers)
+                .set_hardware_control(PhyFrequencyControl::Hardware);
+        } else {
+            crate::registers::front_end_frequency(self.registers)
+                .set_hardware_control(PhyFrequencyControl::Hardware);
+            crate::registers::analog_bus(self.registers)
+                .set_bbpll_calibration(BbpllCalMode::Disabled);
+        }
         Ok(())
     }
 }

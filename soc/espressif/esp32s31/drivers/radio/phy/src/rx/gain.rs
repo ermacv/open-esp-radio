@@ -250,7 +250,9 @@ fn published<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     // that recalibrated and after a wake, and received as the others. Not
     // known: other boards and temperatures, and an effect of the write beyond
     // its value; so it stays.
-    crate::registers::front_end_baseband(registers).enable_iq_corrections();
+    if !crate::MARKS_OUT {
+        crate::registers::front_end_baseband(registers).enable_iq_corrections();
+    }
     Ok(())
 }
 

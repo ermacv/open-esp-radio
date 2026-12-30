@@ -20,7 +20,12 @@ use crate::station::{joins, leases, names, stands};
 use crate::{LINK, leaves};
 
 /// The rows that are told and not judged, for the question what the router's rates are to the station.
-const CASES: [Case; 3] = [
+const CASES: [Case; 4] = [
+    Case {
+        name: "marks",
+        within: Duration::from_secs(480),
+        run: marks,
+    },
     Case {
         name: "he-held",
         within: Duration::from_secs(600),
@@ -84,6 +89,30 @@ pub fn he(cx: &mut Cx<'_>) -> Result<(), Failure> {
         at(9, HeGuard::Ns3200),
     ];
     forth_and_back(cx, demanding(HeBasicSet::To7), &rows)
+}
+
+/// How long the radio stays down: RF is shut behind its policy's idle time.
+const SHUT: Duration = Duration::from_secs(10);
+
+/// TRIAL: HE-MCS 7 near its limit, behind a radio that was down, so that RF was woken and not registered alone. The
+/// board is where it hears the router at -62 to -66 dBm by the router's own power.
+pub fn marks(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let network = Network::of(cx, RouterSecurity::Wpa3, demanding(HeBasicSet::To7))?;
+    for time in 0..2 {
+        names(cx, &network, Security::Wpa3, network.passphrase())?;
+        joins(cx, LINK)?;
+        if time == 0 {
+            leaves(cx)?;
+            crate::ends(cx)?;
+            std::thread::sleep(SHUT);
+        }
+    }
+    let address = leases(cx, LINK)?;
+    let joined = Joined::at(cx, "", address, 20)?;
+    let seven = at(7, HeGuard::Ns800);
+    let rows = [13, 11, 9, 7].map(|dbm| below(seven, dbm));
+    go(&mut Device { cx, joined }, "", &rows)?;
+    leaves(cx)
 }
 
 pub fn ht(cx: &mut Cx<'_>) -> Result<(), Failure> {
