@@ -9,6 +9,7 @@ use oer_protocols_network_core::{Ipv4, Mtu, PrefixLength};
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use super::*;
+use crate::service::TURN_FRAMES;
 use crate::{PublishEnd, RequestKind, ServiceEvent, TurnEnd};
 
 /// The geometry of a sender that holds blocks ahead: every block it may ask
@@ -667,7 +668,7 @@ fn a_spent_publishing_budget_turns_again_unwoken() {
 fn a_service_looks_for_a_buffer_behind_a_bounded_intake() {
     with_local_network(|right| {
         let (mut service, _socket, wire, _stop) = flow(right);
-        let frames = 5 * crate::FRAMES_BETWEEN_LOOKS + 1;
+        let frames = 5 * TURN_FRAMES + 1;
         for _ in 0..frames {
             let frame = udp_frame(5000, &[7; 64]);
             wire.0.borrow_mut().incoming.push_back(frame);
@@ -681,7 +682,7 @@ fn a_service_looks_for_a_buffer_behind_a_bounded_intake() {
         }
         let wire = wire.0.borrow();
         assert!(wire.incoming.is_empty());
-        assert_eq!(wire.most_since_look, crate::FRAMES_BETWEEN_LOOKS);
+        assert_eq!(wire.most_since_look, TURN_FRAMES);
     });
 }
 
@@ -826,21 +827,24 @@ fn one_pass(longest: crate::LongestTurn, lie: Lie, waiting: Vec<Vec<u8>>) -> (Ve
         wire.0.borrow_mut().incoming.extend(waiting);
         pass(&mut run);
         let wire = wire.0.borrow();
+        assert!(wire.most_since_look <= crate::FRAMES_BETWEEN_LOOKS);
         (wire.sent[sent..].to_vec(), all - wire.incoming.len())
     })
 }
 
-/// The image says how long a turn is, and a long one takes in as much for what it sends as short ones do.
+/// The image says how long a turn is, and a long one takes in as much for what it sends as short ones do. One of a
+/// network on its own hart takes eight as it begins, and behind each eight that it sends sixteen, where so many wait.
 #[test]
-fn a_turn_is_as_long_as_the_image_says_and_takes_in_as_much_as_it_sends() {
-    for (longest, frames) in [
-        (crate::LongestTurn::SHORT, 8),
-        (crate::LongestTurn::CHAIN, 32),
+fn a_turn_is_as_long_and_takes_in_as_much_as_the_image_says() {
+    for (longest, frames, taken) in [
+        (crate::LongestTurn::SHORT, 8, 8),
+        (crate::LongestTurn::CHAIN, 32, 32),
+        (crate::LongestTurn::CHAIN_ON_ITS_OWN_HART, 32, 8 + 3 * 16),
     ] {
         for lie in [Lie::InTheLane, Lie::InTheCore] {
             let waiting = std::vec![udp_frame(5000, &[7; 64]); 2 * LONGEST];
             let (sent, took) = one_pass(longest, lie, waiting);
-            assert_eq!((sent.len(), took), (frames, frames), "{longest:?}, {lie:?}");
+            assert_eq!((sent.len(), took), (frames, taken), "{longest:?}, {lie:?}");
         }
     }
 }
