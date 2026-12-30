@@ -95,8 +95,7 @@ fn closes(word: u32) -> bool {
 }
 
 /// How SPI0's transfers end once its interface is closed; while it is
-/// open one always runs. No source says how long the last one takes, so
-/// the length is made up.
+/// open one always runs.
 #[derive(Clone, Copy)]
 enum Transfers {
     /// [`LAST_TRANSFER`] behind the close.
@@ -106,8 +105,11 @@ enum Transfers {
     NeverAfterCloses(u32),
 }
 
-/// The last transfer behind a close: longer than a look at the flag.
-const LAST_TRANSFER: Duration = Duration::from_micros(3);
+/// The last transfer behind a close, the longest seen on one board, rounded up: the interface closed inside a preload of
+/// eight lines, the flash at the ROM's clock.
+///
+/// SOURCE: HW_S31_SPI0_BEHIND_A_CLOSE_20261230.
+const LAST_TRANSFER: Duration = Duration::from_micros(23);
 
 /// SPI0's transfers as its interface leaves them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

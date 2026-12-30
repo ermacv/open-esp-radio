@@ -15,8 +15,11 @@
 //! hold, from the slow clock's measured rate ([`stage0_hold`]), and
 //! [`BootWatchdogs::hand_off`] feeds it, the boot's last write before the
 //! jump to stage two: no step of a start runs without a watchdog. Every boot wait runs under one deadline below it.
-//! Timer group one's main watchdog is not armed by the ROM and its bus clock
-//! is gated at reset, so the bootstrap leaves it alone.
+//! Timer group one's main watchdog reads as group zero's behind the ROM, its
+//! flash boot protection's bit set and its clocks open
+//! (HW_S31_WORDS_BEHIND_THE_ROM_20261230). Nobody clears that bit, and no reset
+//! came of it in the nine seconds that a hung bootstrap stood
+//! (HW_S31_HUNG_BOOTSTRAP_RESET_20261230), so the bootstrap leaves it alone.
 //!
 //! **The runtime.** [`arm_runtime`] runs timer group zero's T0 on the
 //! crystal and timer group one from its reset, stops both main watchdogs

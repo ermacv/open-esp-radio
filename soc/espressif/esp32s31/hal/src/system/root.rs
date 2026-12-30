@@ -176,7 +176,8 @@ impl Root {
     }
 
     /// What the bus monitor keeps of `hart`'s last lock-up, however long ago it was. It
-    /// writes nothing, and the loader opened the block's gate.
+    /// writes nothing: the block's gate is open as the ROM hands the chip over
+    /// (HW_S31_WORDS_BEHIND_THE_ROM_20261230).
     pub fn lockup(
         &self,
         hart: crate::system::platform::Hart,

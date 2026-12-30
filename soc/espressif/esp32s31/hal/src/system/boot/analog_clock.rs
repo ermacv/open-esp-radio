@@ -17,8 +17,12 @@
 //! The force (`MODEM_LPCON.CLK_CONF_FORCE_ON.CLK_I2C_MST_FO`) is not
 //! written, and today's loader leaves it set. It opens the clock whatever the
 //! modem's gating says; the vendor's later loader drops it (ESP-IDF 0c0ba6b1) and
-//! opens the master's map and the active code instead. Whether the bus answers
-//! under a loader that does neither has not been seen.
+//! opens the master's map and the active code instead. It is the loader's:
+//! behind the ROM it reads 0 (HW_S31_WORDS_BEHIND_THE_ROM_20261230). Without
+//! the force, the map and the code the bus takes no command, its gate open too,
+//! and each poll ends at once, for the words read zero
+//! (HW_S31_ANALOG_MASTER_WITHOUT_ITS_FORCE_20261230). So this device rests on
+//! the loader's force or its maps.
 //!
 //! In stage two the radio's clocks are these fields' one writer
 //! (`radio/clocks/device.rs`); the bootstrap's image holds them alone.
