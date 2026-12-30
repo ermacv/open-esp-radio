@@ -354,6 +354,11 @@ pub struct CirculationReceive<'place, G, T, E, const DEPTH: usize> {
 }
 
 impl<G, T, E, const DEPTH: usize> CirculationReceive<'_, G, T, E, DEPTH> {
+    /// Whether none waits. One that is sent behind this look tells of itself as any other.
+    pub fn is_empty(&self) -> bool {
+        self.place.down.is_empty()
+    }
+
     /// The next buffer sent down, its ticket with it; `None` while none
     /// waits.
     pub fn receive(&mut self) -> Option<(Ticket<G, DEPTH>, T)> {
@@ -389,6 +394,11 @@ pub struct CirculationTake<'place, G, T, E, const DEPTH: usize> {
 }
 
 impl<G, T, E, const DEPTH: usize> CirculationTake<'_, G, T, E, DEPTH> {
+    /// Whether none was given up that was not taken.
+    pub fn is_empty(&self) -> bool {
+        self.place.up.is_empty()
+    }
+
     /// The next ticket given up, with its end, in the order they were; `None` while
     /// none is.
     #[must_use = "a ticket taken and dropped is lost until the next split"]

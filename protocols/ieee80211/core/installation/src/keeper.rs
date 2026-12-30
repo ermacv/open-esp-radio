@@ -245,6 +245,32 @@ impl<'id, C, T> Keeper<'id, C, T> {
     }
 }
 
+/// What is under way with the radio ([`Keeper::stands`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RadioStands {
+    /// It runs and nothing is asked of it: neither of the two machines waits for anything, and what comes next is
+    /// a command, or the port's need of a stop.
+    Runs,
+    /// It is stopped, or on its way from one to another: a machine may go on at any wake.
+    Otherwise,
+}
+
+impl<C, T> Keeper<'_, C, T> {
+    /// Whether the radio runs with nothing under way.
+    pub const fn stands(&self) -> RadioStands {
+        match &self.at {
+            At::Rest(AtRest::Runs(..)) => RadioStands::Runs,
+            At::Rest(AtRest::Stopped(_) | AtRest::Ready(..))
+            | At::Starts { .. }
+            | At::Moves { .. }
+            | At::Falls { .. }
+            | At::Releases { .. }
+            | At::Released
+            | At::Out => RadioStands::Otherwise,
+        }
+    }
+}
+
 impl<'id, C: Copy, T> Keeper<'id, C, T> {
     /// Take the next command that `next` gives, while the radio is at rest: `None` when it is not or
     /// nothing is there. What lies in the lane meanwhile waits for the end of what is under way.

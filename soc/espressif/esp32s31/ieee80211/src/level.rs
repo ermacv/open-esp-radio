@@ -2,7 +2,7 @@
 
 use core::convert::Infallible;
 use core::mem::MaybeUninit;
-use core::task::Context;
+use core::task::{Context, Poll};
 
 use oer_ip_espressif_wifi_mac_block::transmit::{TxInstallation, TxTable};
 use oer_portable_memory_dma::arena::Arena;
@@ -11,7 +11,7 @@ use oer_portable_memory_hand_over::AtomicWaker;
 use oer_portable_memory_placement::{Ground, Uncached, pinned};
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::{Duration, NonZeroDuration};
-use oer_protocols_ieee80211_contracts_lower_mac::{Install, PortPools};
+use oer_protocols_ieee80211_contracts_lower_mac::{Install, PortPools, Signal};
 use oer_protocols_ieee80211_core_datapath::engine::{InterfacePolicy, Lending, ReceivePolicy};
 use oer_protocols_ieee80211_core_datapath::plane::BssData;
 use oer_protocols_ieee80211_core_installation::keeper::Keeper;
@@ -77,6 +77,13 @@ pub(crate) struct Counts<T: Table>(pub(crate) CountedAnswers<T>);
 impl<T: Table> Reads<StationPort<'_, '_, '_, T>, Engine<'_, '_, '_, '_, T>, T::Heard>
     for Counts<T>
 {
+    fn asked(&mut self, cx: &mut Context<'_>) -> Signal {
+        match self.0.poll_arrived(cx) {
+            Poll::Ready(()) => Signal::Raised,
+            Poll::Pending => Signal::Quiet,
+        }
+    }
+
     fn read(
         &mut self,
         port: &StationPort<'_, '_, '_, T>,

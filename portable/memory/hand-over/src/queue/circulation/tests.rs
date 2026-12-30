@@ -41,12 +41,14 @@ fn the_queue_fills_to_its_depth_by_the_tickets_and_gives_them_back_in_order() {
             let value = 100 + u16::try_from(ticket.index().get()).unwrap();
             send.send(ticket, value);
         }
+        assert!(!receive.is_empty());
         let mut back = Vec::new();
         while let Some((ticket, value)) = receive.receive() {
             assert_eq!(usize::from(value - 100), ticket.index().get());
             back.push(ticket);
         }
         assert_eq!(indices(&back), [0, 1, 2, 3]);
+        assert!(receive.is_empty() && take.is_empty());
         let tickets: [Ticket<_, 4>; 4] = back.try_into().unwrap();
         let _whole = Circulation::reunite(
             Ends {

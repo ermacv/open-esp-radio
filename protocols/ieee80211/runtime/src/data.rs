@@ -176,7 +176,7 @@ where
 }
 
 /// The sooner of the engine's deadline and the port's.
-fn wake_at(engine: Option<Instant>, port: Option<Instant>) -> Option<Instant> {
+pub(crate) fn wake_at(engine: Option<Instant>, port: Option<Instant>) -> Option<Instant> {
     engine.into_iter().chain(port).min()
 }
 

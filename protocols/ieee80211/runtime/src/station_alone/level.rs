@@ -19,6 +19,7 @@ use oer_protocols_ieee80211_core_datapath::heard::{Given, Heard, Stranger, UnitD
 use oer_protocols_ieee80211_core_datapath::network::Network;
 use oer_protocols_ieee80211_core_datapath::record::EnginePort;
 use oer_protocols_ieee80211_core_installation::Waited;
+use oer_protocols_ieee80211_core_installation::keeper::RadioStands;
 
 use crate::data::{self, NetworkWake};
 use crate::heard::RadioUnits;
@@ -222,13 +223,28 @@ const fn either(one: Signal, other: Signal) -> Signal {
 /// Who asks the level of its port `P`, its engine `E` and the sink of its events `V`: what they counted,
 /// which stays theirs.
 pub trait Reads<P, E, V> {
+    /// Raised while a question lies there; else `cx` is woken by one.
+    fn asked(&mut self, cx: &mut Context<'_>) -> Signal;
     /// Behind a pass: a question that lies there is answered, and else `cx` is woken by one.
     fn read(&mut self, port: &P, engine: &mut E, events: &mut V, cx: &mut Context<'_>);
 }
 
 /// Nobody.
 impl<P, E, V> Reads<P, E, V> for () {
+    fn asked(&mut self, _: &mut Context<'_>) -> Signal {
+        Signal::Quiet
+    }
     fn read(&mut self, _: &P, _: &mut E, _: &mut V, _: &mut Context<'_>) {}
+}
+
+/// What a wake of the level is for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Woken {
+    /// A pass has work, or may have.
+    Pass,
+    /// Nothing that a pass would do: the wait goes on. So wakes the MAC's handler for units in a ring that is
+    /// not read now ([`Reading::Drains`](oer_protocols_ieee80211_core_datapath::engine::Reading)).
+    Nothing,
 }
 
 /// What a level lends each of its passes: the port, and those about the engine but for the controller.
@@ -329,22 +345,39 @@ where
         if between.goes_on() {
             continue;
         }
-        pinned!(mut came = data::wait(engine, port, network, between.data, timer));
-        pinned!(
-            mut moves = async {
-                match between.until {
-                    Some(at) => timer.wait_until(at).await,
-                    None => core::future::pending().await,
+        loop {
+            let deadline = data::wake_at(engine.deadline(), port.deadline());
+            pinned!(mut came = data::wait(engine, port, network, between.data, timer));
+            pinned!(
+                mut moves = async {
+                    match between.until {
+                        Some(at) => timer.wait_until(at).await,
+                        None => core::future::pending().await,
+                    }
                 }
+            );
+            // The first `Ready` ends the wait: neither is polled after its end. What came is asked anew.
+            let woken = poll_fn(|cx| {
+                let Poll::Ready(came) = came.as_mut().poll(cx) else {
+                    return moves.as_mut().poll(cx).map(|()| Woken::Pass);
+                };
+                // Whoever put something into a lane before this was asked is found, and who does it behind
+                // this wakes the task.
+                told.register(cx);
+                // A radio that is on its way, or stopped, goes on by wakes that no fact tells of.
+                let quiet = came.is_empty()
+                    && deadline.is_none_or(|at| timer.now() < at)
+                    && level.keeper.stands() == RadioStands::Runs
+                    && level.lane.commands.is_empty()
+                    && station.commands.is_empty()
+                    && up.units.read.is_empty()
+                    && !reads.asked(cx).is_raised();
+                Poll::Ready(if quiet { Woken::Nothing } else { Woken::Pass })
+            })
+            .await;
+            if woken == Woken::Pass {
+                break;
             }
-        );
-        // The first `Ready` ends the wait: neither is polled after its end. What came is asked anew.
-        poll_fn(|cx| {
-            if came.as_mut().poll(cx).is_ready() {
-                return Poll::Ready(());
-            }
-            moves.as_mut().poll(cx)
-        })
-        .await;
+        }
     }
 }

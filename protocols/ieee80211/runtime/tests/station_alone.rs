@@ -22,7 +22,7 @@ use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::{Duration, NonZeroDuration};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Install, PhyRate, PortPools, RxMeta, StationChannel,
+    Install, PhyRate, PortPools, RxMeta, Signal, StationChannel,
 };
 use oer_protocols_ieee80211_core_arbiter::ArbiterPolicy;
 use oer_protocols_ieee80211_core_controller::retry::Attempts;
@@ -70,7 +70,7 @@ use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_radio_contracts_installation::branded;
 
-own_series! { Keeping; Linked; Alone; Stopped; Secrets; Asking; }
+own_series! { Keeping; Linked; Alone; Stopped; Secrets; Asking; Woken; }
 type OfRadio<T> = Right<Own<T>>;
 type OfStation<T> = Right<Next<Own<T>>>;
 type OfUnits<T> = Right<Next<Next<Own<T>>>>;
@@ -226,10 +226,22 @@ struct Asked {
     lies: Cell<bool>,
     waits: RefCell<Option<Waker>>,
     answered: Cell<u32>,
+    /// The passes of the level, and how many they were as it was last woken for nothing.
+    passes: Cell<u32>,
+    before: Cell<u32>,
 }
 
 impl<P, E, V> level::Reads<P, E, V> for &Asked {
+    fn asked(&mut self, cx: &mut Context<'_>) -> Signal {
+        *self.waits.borrow_mut() = Some(cx.waker().clone());
+        match self.lies.get() {
+            true => Signal::Raised,
+            false => Signal::Quiet,
+        }
+    }
+
     fn read(&mut self, _: &P, _: &mut E, _: &mut V, cx: &mut Context<'_>) {
+        self.passes.set(self.passes.get() + 1);
         if self.lies.take() {
             self.answered.set(self.answered.get() + 1);
         }
@@ -486,6 +498,9 @@ enum Does {
     /// The level is asked of its engine, and has answered this often.
     Asks,
     HasAnswered(u32),
+    /// The level is woken, and nothing is there for it; it made no pass since.
+    WakesForNothing,
+    HasNotPassed,
 }
 
 /// The software's curve.
@@ -705,6 +720,13 @@ fn with_secrets<T: Once>(
                 let waits = world.asked.waits.take();
                 waits.expect("a level that sleeps waits for it").wake();
             }
+            Does::WakesForNothing => {
+                world.asked.before.set(world.asked.passes.get());
+                level_told.wake();
+            }
+            Does::HasNotPassed => {
+                assert_eq!(world.asked.passes.get(), world.asked.before.get());
+            }
             Does::HasAnswered(often) => assert_eq!(world.asked.answered.get(), often),
         };
         let owner = pin!(async {
@@ -818,6 +840,38 @@ fn a_question_of_the_engine_is_answered_by_a_level_that_rests() {
             does(Does::HasAnswered(often));
         }
         stops(asks).await;
+    });
+}
+
+/// So wakes the MAC's handler for a ring that is not read now. What comes behind such a wake is heard as before: a
+/// question, and a command, which tells of itself by nothing but its lane.
+#[test]
+fn a_wake_that_finds_nothing_is_no_pass() {
+    station_of::<Woken>(By::Product, async |asks, clock, does| {
+        let (_, network) = asks
+            .network
+            .ask(profile(false, Network::Open, 0))
+            .answered()
+            .await;
+        let out = asks.connect.ask(());
+        // It listens on a channel of its scan.
+        clock.wait_until(clock.now().saturating_add(ms(5))).await;
+        for _ in 0..3 {
+            does(Does::WakesForNothing);
+            clock.wait_until(clock.now().saturating_add(ms(1))).await;
+            does(Does::HasNotPassed);
+        }
+        does(Does::Asks);
+        clock.wait_until(clock.now().saturating_add(ms(1))).await;
+        does(Does::HasAnswered(1));
+        does(Does::WakesForNothing);
+        let asked = clock.now();
+        let (ended, _) = asks.stop.ask(()).answered().await;
+        assert_eq!(ended, Ok(()));
+        assert_eq!(clock.now(), asked, "no clock had to move for it");
+        let (came, _) = out.answered().await;
+        assert!(matches!(came, Ok(Ok(Connected::Replaced))), "{came:?}");
+        drop(network);
     });
 }
 
