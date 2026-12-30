@@ -295,6 +295,8 @@ pub struct Counts {
     /// The MSDUs that were refused since the ring stood for the long place of their unit: among
     /// `no_place_to_wait` too.
     pub gave_way: u16,
+    /// MEASURE: the sounding's words of the MAC, as they are read last.
+    pub mac: [u32; 8],
 }
 
 impl Counts {
@@ -329,6 +331,7 @@ impl Counts {
             in_parts: self.in_parts.saturating_sub(before.in_parts),
             in_parts_lost: self.in_parts_lost.saturating_sub(before.in_parts_lost),
             gave_way: self.gave_way.saturating_sub(before.gave_way),
+            mac: self.mac,
         }
     }
 

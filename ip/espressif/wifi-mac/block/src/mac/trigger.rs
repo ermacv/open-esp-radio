@@ -162,6 +162,11 @@ impl<P: Placement> Mac<P> {
         });
     }
 
+    /// MEASURE.
+    pub fn sounding(&self) -> [u32; 8] {
+        crate::registers::sounding(&self.words)
+    }
+
     /// Read the counters of the Triggers and of the answers.
     ///
     /// SOURCE(esp32s31): complete pinned

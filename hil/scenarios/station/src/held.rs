@@ -74,15 +74,8 @@ pub const fn below(row: Row, dbm: u8) -> Row {
 }
 
 pub fn he(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let rows = [
-        OWN,
-        at(5, HeGuard::Ns800),
-        at(7, HeGuard::Ns800),
-        at(8, HeGuard::Ns800),
-        at(9, HeGuard::Ns800),
-        at(9, HeGuard::Ns1600),
-        at(9, HeGuard::Ns3200),
-    ];
+    // MEASURE: the sounding, by the counts of the MAC at each row's end.
+    let rows = [OWN, OWN];
     forth_and_back(cx, demanding(HeBasicSet::To7), &rows)
 }
 

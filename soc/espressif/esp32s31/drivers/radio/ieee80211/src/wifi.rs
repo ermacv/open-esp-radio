@@ -657,6 +657,10 @@ impl<'r, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'id, C, T, W> {
     }
 }
 
+/// MEASURE: the sounding's words of the MAC as the port looked last.
+pub static SOUNDING: [core::sync::atomic::AtomicU32; 8] =
+    [const { core::sync::atomic::AtomicU32::new(0) }; 8];
+
 /// What the end of a run asks of a transmit side.
 pub trait TransmitSide {
     /// [`TxAir::ended_by_reset`].
@@ -1213,6 +1217,12 @@ where
     /// The facts. What rises pends the task's line, but for a loan that comes home: that wakes who waits for
     /// it, by `cx`.
     fn poll_facts(&mut self, cx: &mut Context<'_>, _: Instant) -> Facts {
+        if let Some(runs) = self.parts.radio.runs() {
+            let words = runs.mac.open().mac().sounding();
+            for (place, word) in SOUNDING.iter().zip(words) {
+                place.store(word, core::sync::atomic::Ordering::SeqCst);
+            }
+        }
         let tx = self.transmit(|port| port.device.has_ended());
         // Before the ring is walked: a unit that lands behind the walk leaves its word for the next
         // look. Taken behind it, the word would go with a walk that had not seen the unit.

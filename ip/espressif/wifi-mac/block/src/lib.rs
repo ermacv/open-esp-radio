@@ -22,6 +22,23 @@ extern crate std;
 )]
 pub mod registers {
     include!(concat!(env!("OUT_DIR"), "/registers.rs"));
+
+    /// MEASURE: the words of a sounding, whole: the reports, their failures, the switches, the rates, the association, the
+    /// hand's own setting, the answers' cares and the mode.
+    pub fn sounding<P: oer_portable_machine_mmio::Placement>(words: &MacWords<P>) -> [u32; 8] {
+        [
+            words.read_rx_trigger().0,
+            words.read_frequency_hop_error().0,
+            words.read_bf_timing_control().0,
+            words.read_bf_report_rate().0,
+            words
+                .read_bssid_high(oer_portable_values_bounded::Index::FIRST)
+                .0,
+            words.read_configuration().0,
+            words.read_ersu_and_vht_control().0,
+            words.read_bf_mode_control().0,
+        ]
+    }
 }
 
 pub mod events;
