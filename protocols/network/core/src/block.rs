@@ -12,7 +12,9 @@ use oer_protocols_network_contracts_ethernet::{CopyPlace, NoPlace};
 
 use oer_portable_values_bounded::{Index, Length, copy};
 use oer_protocols_ieee802_wire::ethernet;
-use oer_protocols_network_wire::{ip::IPV4_HEADER_LEN, tcp, udp_frame::UDP_FRAME_HEADERS};
+use oer_protocols_network_wire::{
+    checksum::Checksum, ip::IPV4_HEADER_LEN, tcp, udp_frame::UDP_FRAME_HEADERS,
+};
 
 /// Who a value belongs to: a brand no other network shares. Invariant, so no
 /// subtyping between two brands carries a value from one to the other.
@@ -421,6 +423,25 @@ impl<B, const SIZE: usize> Block<'_, B, SIZE> {
         });
         copy(bytes.get_mut(..length.get()).unwrap_or(&mut []), octets);
         Ok(())
+    }
+
+    /// [`Self::fill`], and `sum` with the octets added: both in one pass over them.
+    ///
+    /// # Errors
+    /// `octets` do not fit; the block stays as it was.
+    pub(crate) fn fill_summed(
+        &mut self,
+        octets: &[u8],
+        sum: Checksum,
+    ) -> Result<Checksum, BlockTooShort> {
+        let length = Length::new(octets.len()).map_err(|_| BlockTooShort)?;
+        let (span, _) = self.view();
+        let bytes = self.holds(Span {
+            length,
+            begins: 0,
+            ..span
+        });
+        sum.copied(octets, bytes).map_err(|_| BlockTooShort)
     }
 
     /// The block holds `length` octets from its `begins`th on.

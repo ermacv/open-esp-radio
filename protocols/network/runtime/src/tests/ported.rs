@@ -26,6 +26,7 @@ pub struct Parts<'m, B, const SIZE: usize, P, S = NoServer, X = NoTcp> {
     pool: Pool<'m, B, SIZE>,
     port: P,
     tcp: X,
+    turn: LongestTurn,
 }
 
 impl<'m, B, const SIZE: usize, P, S> Parts<'m, B, SIZE, P, S> {
@@ -53,7 +54,13 @@ impl<'m, B, const SIZE: usize, P, S, X> Parts<'m, B, SIZE, P, S, X> {
             pool,
             port,
             tcp,
+            turn: LongestTurn::CHAIN,
         }
+    }
+
+    /// The same for a service whose turn is as long as `turn`.
+    pub fn turning(self, turn: LongestTurn) -> Self {
+        Self { turn, ..self }
     }
 }
 
@@ -105,6 +112,7 @@ impl<
             pool,
             port,
             tcp,
+            turn,
         } = parts;
         let room: &'m mut RoomOf<
             crate::Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S>,
@@ -117,7 +125,7 @@ impl<
                 interface,
                 tcp,
                 memory,
-                turn: LongestTurn::CHAIN,
+                turn,
                 stop,
                 producer,
                 diagnostics,

@@ -57,6 +57,32 @@ fn a_lendable_datagram_stays_in_the_port_s_buffer_under_a_loan() {
     });
 }
 
+/// However the port holds it, one with a wrong sum is told so, and is lent and copied to nobody.
+#[test]
+fn a_datagram_with_a_wrong_sum_is_not_lent() {
+    for holding in [
+        Holding::Lendable,
+        Holding::Copied(CopyReason::Pressure),
+        Holding::Copied(CopyReason::Format),
+    ] {
+        lending!(|stack, group| {
+            stack.pool().loans().pool(4, 1).unwrap();
+            let socket = stack.open_lending(PORT, best_effort(), group, 2).unwrap();
+            let free = stack.pool().free();
+            let mut frame = udp_frame(7, PORT, b"wrong");
+            *frame.last_mut().unwrap() ^= 1;
+            stack.port_mut().received.push_back((frame, holding));
+            let mut dropped = Dropped::default();
+            let taken = stack.take_frame(at(0), &mut dropped, &());
+            assert!(matches!(taken, Intake::Read), "{holding:?}");
+            assert_eq!(dropped.0, [NetEvent::Checksum], "{holding:?}");
+            assert!(matches!(stack.receive(&socket), Ok(None)));
+            assert!(stack.pool().loans().released());
+            assert_eq!(stack.pool().free(), free);
+        });
+    }
+}
+
 #[test]
 fn a_socket_at_its_credit_drops_with_no_credit_and_the_port_keeps_the_buffer() {
     lending!(|stack, group| {

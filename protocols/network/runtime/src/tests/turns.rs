@@ -28,7 +28,7 @@ fn flow<'n, B: Brand + 'n>(
     WirePort,
     Sender<'n, (), 1>,
 ) {
-    flow_at(right, 0)
+    flow_at(right, 0, crate::LongestTurn::CHAIN)
 }
 
 /// Take `count` blocks, the service's turns between.
@@ -55,6 +55,7 @@ fn blocks_ahead<'n, B: Brand + 'n, R: Future>(
 fn flow_at<'n, B: Brand + 'n>(
     right: NetworkClaim<B>,
     dscp: u8,
+    longest: crate::LongestTurn,
 ) -> (
     FlowService<'n, B>,
     FlowSocket<'n, B>,
@@ -77,7 +78,7 @@ fn flow_at<'n, B: Brand + 'n>(
         Mtu::ETHERNET,
         AGE,
     );
-    let owner = Parts::new(brand, interface, pool, wire.clone());
+    let owner = Parts::new(brand, interface, pool, wire.clone()).turning(longest);
     let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
     let socket = service
@@ -715,7 +716,8 @@ fn a_close_is_served_behind_the_sends_before_it() {
 fn a_turn_publishes_what_lies_and_tells_before_it_yields() {
     for (dscp, frames) in [(0, LONGEST), (46, 8)] {
         with_local_network(|right| {
-            let (mut service, mut socket, wire, _stop) = flow_at(right, dscp);
+            let (mut service, mut socket, wire, _stop) =
+                flow_at(right, dscp, crate::LongestTurn::CHAIN);
             let clock: &VirtualClock = Box::leak(Box::new(VirtualClock::new()));
             let mut seen = Seen::default();
             let mut run = pin!(service.run(clock, &mut seen));
@@ -758,8 +760,7 @@ enum Lie {
 /// or in the core, for the port had no buffer when they were sent.
 fn one_pass(longest: crate::LongestTurn, lie: Lie, waiting: Vec<Vec<u8>>) -> (Vec<Vec<u8>>, usize) {
     with_local_network(|right| {
-        let (mut service, mut socket, wire, _stop) = flow(right);
-        service.turns_for(longest);
+        let (mut service, mut socket, wire, _stop) = flow_at(right, 0, longest);
         let clock: &VirtualClock = Box::leak(Box::new(VirtualClock::new()));
         let mut events = ();
         let mut run = pin!(service.run(clock, &mut events));

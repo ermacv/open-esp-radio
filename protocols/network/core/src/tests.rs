@@ -1440,6 +1440,50 @@ fn received_datagrams_are_refused_with_a_counted_reason() {
     });
 }
 
+/// A datagram is summed as it is copied, so its block is taken first: one with a wrong sum leaves nothing behind it,
+/// whatever its length and wherever the octet that changed, and one whose sender computed no sum is taken as it is.
+#[test]
+fn a_datagram_with_a_wrong_sum_takes_no_block_and_reaches_nobody() {
+    const HEADERS: usize = oer_protocols_network_wire::udp_frame::UDP_FRAME_HEADERS;
+    for length in 0..12 {
+        let text = &b"abcdefghijkl"[..length];
+        let right = udp_frame(7, 5000, text);
+        for changed in HEADERS - 8..right.len() {
+            // The length says how much is summed, and a changed port is another socket's.
+            if (HEADERS - 6..HEADERS - 2).contains(&changed) {
+                continue;
+            }
+            world!(|stack| {
+                let mut dropped = Dropped::default();
+                let socket = stack.open(5000, best_effort()).unwrap();
+                let known = stack.neighbor_writes();
+                let mut wrong = right.clone();
+                wrong[changed] ^= 0x10;
+                stack.input(at(0), &wrong, &mut dropped);
+                assert_eq!(
+                    dropped.0,
+                    [NetEvent::Checksum],
+                    "octet {changed} of {length}"
+                );
+                assert!(stack.receive(&socket).unwrap().is_none());
+                assert_eq!(stack.pool().free(), BLOCKS);
+                assert_eq!(stack.neighbor_writes(), known);
+                stack.input(at(0), &right, &mut dropped);
+                let received = datagram(stack.receive(&socket).unwrap().unwrap());
+                assert_eq!(received.block.octets(), text);
+            });
+        }
+        world!(|stack| {
+            let socket = stack.open(5000, best_effort()).unwrap();
+            let mut unsummed = right.clone();
+            unsummed[HEADERS - 2..HEADERS].fill(0);
+            stack.input(at(0), &unsummed, &mut ());
+            let received = datagram(stack.receive(&socket).unwrap().unwrap());
+            assert_eq!(received.block.octets(), text);
+        });
+    }
+}
+
 /// A datagram without a block is counted by what it lacked: one that is free for
 /// its socket, or room below its group's limit.
 #[test]
