@@ -329,6 +329,106 @@ fn wire_peer_connects_sae_only_transition_and_resumes_pmksa() {
     }
 }
 
+/// A station that was linked by SAE comes again and names the key that it kept: its Open System authentication is out.
+fn comes_again(world: &mut World<'_>, beacon: &[u8], pwe: SaePwe) {
+    begin(world, beacon, 0, 91);
+    let keys = authenticate(world, pwe, 30);
+    finish_handshake(world, beacon, Akm::Sae, &keys.pmk, 32);
+    world.command(at(40), 92, StaCommand::Disconnect).unwrap();
+    world.run(at(40));
+    world.take();
+    begin(world, beacon, 100, 93);
+    outgoing_authentication(world.frames.last().unwrap(), 0, 1);
+}
+
+fn pmkids(world: &World<'_>) -> usize {
+    let association = association_rsn(world);
+    RsnElement::parse(&association).unwrap().pmkids().count()
+}
+
+/// Why the station said that it is not connected, if it did.
+fn gave_up(world: &World<'_>) -> Option<StaDisconnectReason> {
+    world.seen.iter().find_map(|seen| match seen {
+        Seen::Notify(StaNotice::Disconnected(why)) => Some(*why),
+        _ => None,
+    })
+}
+
+/// The access point started anew and has no key of anybody's. The station goes on in the same join, with a whole exchange
+/// and no word to its application, whether the association is refused or the authentication before it.
+#[test]
+fn an_access_point_that_forgot_the_key_is_joined_by_a_whole_exchange() {
+    for pwe in [SaePwe::HuntingAndPecking, SaePwe::HashToElement] {
+        for at_the_association in [true, false] {
+            installed(|mint| {
+                let mut world = World::with_security(mint, 3, sae_alone());
+                let beacon = advertised(Transition::SaeOnly, pwe);
+                comes_again(&mut world, &beacon, pwe);
+                let before = world.frames.len();
+                if at_the_association {
+                    world.answer_authentication(at(130), 0);
+                    assert_eq!(pmkids(&world), 1);
+                    world.receive(at(131), &association_response(53));
+                } else {
+                    world.answer_authentication(at(130), 13);
+                }
+                let keys = authenticate(&mut world, pwe, 132);
+                assert_eq!(pmkids(&world), 0, "the new association names no key");
+                // Behind the refusal went a Commit, a Confirm and a request, and no Probe Request.
+                let kinds: Vec<_> = world.frames[before..].iter().map(|wire| wire[0]).collect();
+                assert!(kinds.ends_with(&[0xb0, 0xb0, 0]), "{kinds:x?}");
+                assert!(!kinds.contains(&0x40));
+                assert_eq!(gave_up(&world), None);
+                finish_handshake(&mut world, &beacon, Akm::Sae, &keys.pmk, 140);
+            });
+        }
+    }
+}
+
+/// Once a join, and for no other refusal: the next one would come to the same.
+#[test]
+fn a_join_exchanges_anew_once_and_only_where_the_key_was_refused() {
+    let beacon = advertised(Transition::SaeOnly, SaePwe::HashToElement);
+    // The access point has no room, or refuses for no said reason.
+    for status in [1, 17] {
+        installed(|mint| {
+            let mut world = World::with_security(mint, 3, sae_alone());
+            comes_again(&mut world, &beacon, SaePwe::HashToElement);
+            world.answer_authentication(at(130), 0);
+            world.receive(at(131), &association_response(status));
+            world.run(at(132));
+            assert_eq!(
+                gave_up(&world),
+                Some(StaDisconnectReason::AssociationFailed)
+            );
+        });
+        installed(|mint| {
+            let mut world = World::with_security(mint, 3, sae_alone());
+            comes_again(&mut world, &beacon, SaePwe::HashToElement);
+            world.answer_authentication(at(130), status);
+            world.run(at(132));
+            assert_eq!(
+                gave_up(&world),
+                Some(StaDisconnectReason::AuthenticationFailed)
+            );
+        });
+    }
+    // The second association named no key, and is refused as if it had.
+    installed(|mint| {
+        let mut world = World::with_security(mint, 3, sae_alone());
+        comes_again(&mut world, &beacon, SaePwe::HashToElement);
+        world.answer_authentication(at(130), 0);
+        world.receive(at(131), &association_response(53));
+        authenticate(&mut world, SaePwe::HashToElement, 132);
+        world.receive(at(140), &association_response(53));
+        world.run(at(141));
+        assert_eq!(
+            gave_up(&world),
+            Some(StaDisconnectReason::AssociationFailed)
+        );
+    });
+}
+
 /// A station that takes SAE alone joins no network of its name that has a pre-shared key and nothing
 /// else, where the one that takes both does.
 #[test]
@@ -639,7 +739,8 @@ fn a_key_that_no_longer_serves_is_offered_once() {
     use oer_protocols_ieee80211_wire::status::ReasonCode;
     let farewells = [2, 6, 7, 15, 49, 50, 51].map(|code| (Second::Farewell(code), false));
     let others = [
-        (Second::AssociationRefused(53), false),
+        // The refusal of the key itself goes on in the same join: `an_access_point_that_forgot_the_key_is_joined_by_a_whole_exchange`.
+        (Second::AssociationRefused(17), false),
         (Second::NoAnswer, false),
         (Second::HandshakeOver, false),
         (Second::Farewell(ReasonCode::DEAUTH_LEAVING.value()), true),

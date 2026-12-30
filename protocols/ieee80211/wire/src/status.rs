@@ -19,6 +19,8 @@ impl StatusCode {
     pub const SUCCESS: Self = Self(0);
     /// Unspecified failure.
     pub const UNSPECIFIED_FAILURE: Self = Self(1);
+    /// The responding STA does not support the specified authentication algorithm.
+    pub const UNSUPPORTED_AUTH_ALGORITHM: Self = Self(13);
     /// Authentication is rejected because of challenge failure.
     pub const CHALLENGE_FAILURE: Self = Self(15);
     /// Association is denied because the AP is unable to handle additional

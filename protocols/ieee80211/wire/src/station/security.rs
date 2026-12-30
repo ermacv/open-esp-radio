@@ -99,6 +99,54 @@ impl SelectedRsn {
             oer_portable_values_bounded::Length::new(behind.checked_add(rest.len())?).ok()?;
         Some(resumed)
     }
+
+    /// The same selection as it was before [`Self::with_pmkid`], for an access point that does not go on by the key that
+    /// was named; `None` of one that names none.
+    pub fn without_pmkid(self) -> Option<Self> {
+        let AssociationSecurity::Rsn(association @ RsnAssociation { pmkid: Some(_), .. }) =
+            self.security
+        else {
+            return None;
+        };
+        let mut plain = self;
+        plain.security = AssociationSecurity::Rsn(RsnAssociation {
+            pmkid: None,
+            ..association
+        });
+        let mut reader = oer_portable_values_wire::Reader::new(self.as_bytes());
+        reader
+            .array::<{ SELECTED_RSN_IE_LEN + PMKID_LIST_LEN }>()
+            .ok()?;
+        // The suite, if there is one, and the RSNXE.
+        let rest = reader.remaining();
+        let element = plain.bytes.first_chunk_mut::<2>()?;
+        let header = crate::management::ElementHeader::from_bytes(*element);
+        // A suite stands behind a list, and an empty one takes the PMKID's place.
+        let goes_on =
+            usize::from(header.length()) > const { SELECTED_RSN_IE_LEN + PMKID_LIST_LEN - 2 };
+        let shrinks = if goes_on {
+            const { crate::encoding::octet::<{ PMKID_LIST_LEN - 2 }>() }
+        } else {
+            const { crate::encoding::octet::<PMKID_LIST_LEN>() }
+        };
+        *element = header
+            .with_length(header.length().checked_sub(shrinks)?)
+            .to_bytes();
+        crate::encoding::write_array::<SELECTED_RSN_IE_LEN, _, _>(&mut plain.bytes, &[0; 2]);
+        let behind = if goes_on {
+            const { SELECTED_RSN_IE_LEN + 2 }
+        } else {
+            SELECTED_RSN_IE_LEN
+        };
+        let end = behind.checked_add(rest.len())?;
+        oer_portable_values_wire::Writer::new(plain.bytes.get_mut(behind..)?)
+            .write(rest)
+            .ok()?;
+        plain.length = oer_portable_values_bounded::Length::new(end).ok()?;
+        // As it was made: no octet of the key's name stays behind its end.
+        plain.bytes.get_mut(end..)?.fill(0);
+        Some(plain)
+    }
 }
 
 impl SelectedRsn {
