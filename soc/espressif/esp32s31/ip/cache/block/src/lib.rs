@@ -59,11 +59,13 @@ extern crate std;
 
 use oer_portable_machine_mmio::{At, Fence, Placement};
 use oer_portable_values_bounded::bits::U32;
+/// The octets of a line of each cache.
+pub use oer_soc_espressif_esp32s31_pac::cache::LINE_BYTES;
 /// The model's names of the data cache's arbitration, and of an instruction bus's
 /// access to its cache.
 pub use oer_soc_espressif_esp32s31_pac::cache::dictionaries::{CacheArbitration, IbusAccess};
 use oer_soc_espressif_esp32s31_pac::{
-    cache::{CacheBoot, LINE_BYTES},
+    cache::CacheBoot,
     dictionaries::{L1Cache as Cache, L1CacheMap},
     instances,
 };

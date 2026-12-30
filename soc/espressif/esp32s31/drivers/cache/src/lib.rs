@@ -157,6 +157,12 @@ pub enum CachesStart {
 /// One word of the caches stays as the ROM leaves it, for the ROM runs at every
 /// start: `L1_CACHE_ACS_FAIL_CTRL`, by which a failed access of a cache reaches
 /// the bus that asked (ROM_REV0_BOOT_CACHE_ACCESS_FAIL).
+///
+/// Two more stand as the reset leaves them. The early restart is on: a hart goes on once its
+/// word has come, and `L1_CACHE_MISS_ACCESS_CTRL` would only disable it, for 9 cycles more a line of
+/// code and up to 36 a line of data (HW_S31_CACHE_LINE_COSTS_20261230). The critical word first is
+/// off: with `L1_CACHE_WRAP_AROUND_CTRL` a program in the PSRAM faults
+/// (HW_S31_CACHE_WORD_FIRST_FAULTS_20261230).
 pub fn take<P: Placement, K: Placement>(
     cache: &mut L1Cache<P>,
     clock: &mut CacheClock<K>,

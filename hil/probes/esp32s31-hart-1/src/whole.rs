@@ -292,7 +292,7 @@ pub struct Pass {
 }
 
 /// The octets of a line of the data cache.
-const LINE: usize = 64;
+const LINE: usize = oer_soc_espressif_esp32s31_ip_cache_block::LINE_BYTES as usize;
 
 /// Where the PSRAM begins, where the program ends in it and where it ends.
 fn places() -> Option<(u32, u32, u32)> {

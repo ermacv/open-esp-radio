@@ -42,9 +42,7 @@ const SENTINEL: u32 = 0xffff_fff0;
 /// Far above what any case runs: the program stays in a loop.
 const MOST: u64 = 100_000_000;
 /// The octets of a line of the code's cache.
-///
-/// SOURCE(esp32s31): S31_CACHE_LINE_GEOMETRY, HW_S31_CODE_CACHE_LINE_WAIT_20261227.
-const LINE: u32 = 64;
+use oer_soc_espressif_esp32s31_ip_cache_block::LINE_BYTES as LINE;
 
 /// The engine's steps that the report tells, by the names of their functions: those that the
 /// counters of a stand run stood around ([the page](../README.md)). They lie in each other:
