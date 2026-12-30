@@ -23,7 +23,7 @@ use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
 use oer_protocols_network_wire::dhcp;
 use oer_protocols_network_wire::icmp::{self, Echo, Notice};
 use oer_protocols_network_wire::ip::{
-    Dscp, IPV4_HEADER_LEN, Ipv4Fields, Ipv4Header, Ipv4VersionIhl,
+    DsField, Dscp, IPV4_HEADER_LEN, Ipv4Fields, Ipv4Header, Ipv4VersionIhl,
 };
 use oer_protocols_network_wire::tcp::{self, QuotedSegment, SegmentSize, Span};
 use oer_protocols_network_wire::transport::{Ports, UDP_HEADER_LEN, UdpHeader};
@@ -467,6 +467,63 @@ struct Prepared {
     /// The look and the station address it found; none for a broadcast.
     found: Option<(Holds, Eui48)>,
     template: UdpFrameTemplate,
+}
+
+/// Where a socket's next datagrams go: to `remote` through `hop`.
+struct Through {
+    remote: Remote,
+    /// The address in use, by its changes.
+    version: u32,
+    /// None for a broadcast.
+    hop: Option<Ipv4Address>,
+    /// The station, its address and the socket's port.
+    from: (Eui48, Ipv4Address, u16),
+    services: DsField,
+}
+
+impl Through {
+    /// What those datagrams have in common, for as long as the neighbor's entry holds; none where it has none any more.
+    fn prepare<const NEIGHBORS: usize>(
+        &self,
+        now: Instant,
+        neighbors: &Neighbors<NEIGHBORS>,
+    ) -> Option<Prepared> {
+        let Self {
+            remote,
+            version,
+            hop,
+            from: (hardware, source, port),
+            services,
+        } = *self;
+        let found = match hop {
+            Some(hop) => {
+                let found = neighbors.find(now, hop)?;
+                Some((found.holds(), found.hardware.get()))
+            }
+            None => None,
+        };
+        let ethernet = EthernetHeader {
+            destination: found.map_or(Eui48::BROADCAST, |(_, peer)| peer),
+            source: hardware,
+            ether_type: EtherType::IPV4,
+        };
+        let ip = Ipv4Fields {
+            services,
+            total_length: 0,
+            identification: 0,
+            time_to_live: TIME_TO_LIVE,
+            protocol: IpProtocol::UDP,
+            source,
+            destination: remote.address,
+        };
+        let ports = Ports {
+            source: port,
+            destination: remote.port,
+        };
+        Some(Prepared::new(
+            remote, version, hop, found, &ethernet, &ip, ports,
+        ))
+    }
 }
 
 impl Prepared {
@@ -1046,7 +1103,9 @@ fn end_waiting<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: u
 /// What data protects in the neighbor table: the neighbors of datagrams, of
 /// echo replies and of connections.
 struct DataNeeds<'s, 'm, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: usize, T, X> {
-    sockets: &'s [Occupied<'m, Socket<'m, B, SIZE, CREDITS, RECEIVED, T>>],
+    sockets: [&'s [Occupied<'m, Socket<'m, B, SIZE, CREDITS, RECEIVED, T>>]; 2],
+    /// The places of the socket that is written beside this, which is not among those.
+    apart: Option<&'s Places<'m, B, SIZE, CREDITS, T>>,
     echoes: &'s Echoes<'m, B, SIZE>,
     connections: &'s X,
 }
@@ -1074,7 +1133,15 @@ impl<
     }
 
     fn packets(&self, address: Ipv4Address) -> bool {
-        self.sockets.iter().any(|socket| socket.needs(address)) || self.echoes.needs(address)
+        let socket = |places: &Places<'m, B, SIZE, CREDITS, T>| places.needs(address);
+        self.apart.is_some_and(socket)
+            || self
+                .sockets
+                .iter()
+                .copied()
+                .flatten()
+                .any(|it| socket(&it.places))
+            || self.echoes.needs(address)
     }
 
     fn streams(&self, address: Ipv4Address, counts: impl Fn(Works) -> bool) -> bool {
@@ -1082,6 +1149,55 @@ impl<
             .filter_map(|nth| self.connections.hop(self.connections.place(nth)?))
             .any(|(hop, works)| hop == address && counts(works))
     }
+}
+
+/// [`Core::data_may_resolve`], of what the core has.
+fn may_resolve<
+    'm,
+    B,
+    S: Serves,
+    const NEIGHBORS: usize,
+    const SIZE: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    T: Copy,
+    X: Streams<'m, B, SIZE>,
+>(
+    address: &Address<S>,
+    neighbors: &Neighbors<NEIGHBORS>,
+    needs: &DataNeeds<'_, 'm, B, SIZE, CREDITS, RECEIVED, T, X>,
+    hop: Ipv4Address,
+) -> bool {
+    if address.client().is_none() || needs.keeps(hop) {
+        return true;
+    }
+    neighbors.count(|address| needs.keeps(address)) < NEIGHBORS.saturating_sub(1)
+}
+
+/// [`Core::resolve_for_data`], of what the core has.
+fn resolve<
+    'm,
+    B,
+    S: Serves,
+    const NEIGHBORS: usize,
+    const SIZE: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    T: Copy,
+    X: Streams<'m, B, SIZE>,
+>(
+    address: &Address<S>,
+    (neighbors, serial): (&mut Neighbors<NEIGHBORS>, &mut Serials),
+    needs: &DataNeeds<'_, 'm, B, SIZE, CREDITS, RECEIVED, T, X>,
+    (now, hop): (Instant, Ipv4Address),
+) -> Look<NEIGHBORS> {
+    if !may_resolve(address, neighbors, needs, hop) {
+        return Look::Full;
+    }
+    let dhcp = address.dhcp_hop();
+    neighbors.resolve(now, hop, serial.next(), |address| {
+        needs.keeps(address) || dhcp == Some(address)
+    })
 }
 
 /// The interface's address, and who holds it.
@@ -1096,6 +1212,14 @@ enum Address<S> {
 }
 
 impl<S: Serves> Address<S> {
+    /// The limited broadcast address, or the network's own.
+    fn is_broadcast(&self, address: Ipv4Address) -> bool {
+        address == Ipv4Address::BROADCAST
+            || self
+                .ipv4()
+                .is_some_and(|ipv4| ipv4.is_directed_broadcast(address))
+    }
+
     /// The address in use.
     fn ipv4(&self) -> Option<Ipv4> {
         match self {
@@ -1273,13 +1397,6 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: usize, T: C
             Err(_) => Laid::NoRoom,
         }
     }
-
-    /// Whether running work here goes through `address`.
-    fn needs(&self, address: Ipv4Address) -> bool {
-        self.places
-            .running()
-            .any(|(_, place)| place.run().and_then(Run::hop) == Some(address))
-    }
 }
 
 /// Whether a word lies where its reader finds it.
@@ -1291,10 +1408,33 @@ enum Laid {
     NoRoom,
 }
 
-/// A free place a datagram may run in, and the neighbor it goes through.
-struct Admitted<const CREDITS: usize> {
+/// A free place of an open socket that a datagram may run in, and the neighbor it goes through.
+struct Admitted<'s, 'm, B, const SIZE: usize, const CREDITS: usize, T> {
+    places: &'s mut Places<'m, B, SIZE, CREDITS, T>,
     vacant: Vacant<CREDITS>,
     hop: Option<Ipv4Address>,
+    serial: &'s mut Serials,
+}
+
+impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy>
+    Admitted<'_, 'm, B, SIZE, CREDITS, T>
+{
+    /// Run what `run` makes in the place that was found free.
+    fn start(
+        self,
+        run: impl FnOnce(Option<Ipv4Address>) -> Run<'m, B, SIZE, CREDITS, T>,
+    ) -> WorkId {
+        let Self {
+            places,
+            vacant,
+            hop,
+            serial,
+        } = self;
+        let serial = serial.next();
+        let place = vacant.number().erased();
+        places.start(vacant, serial, run(hop));
+        WorkId { serial, place }
+    }
 }
 
 /// A reply owed to an asker.
@@ -1682,11 +1822,7 @@ impl<
 
     /// The limited broadcast address, or the network's own.
     fn is_broadcast(&self, address: Ipv4Address) -> bool {
-        address == Ipv4Address::BROADCAST
-            || self
-                .address
-                .ipv4()
-                .is_some_and(|ipv4| ipv4.is_directed_broadcast(address))
+        self.address.is_broadcast(address)
     }
 
     /// Whether data may protect `hop`'s neighbor entry: with a DHCP client,
@@ -1696,16 +1832,13 @@ impl<
     /// data protects already stays its own, cached or expired, and one that
     /// is merely cached costs a place like any other.
     fn data_may_resolve(&self, hop: Ipv4Address) -> bool {
-        let needs = self.data_needs();
-        if self.address.client().is_none() || needs.keeps(hop) {
-            return true;
-        }
-        self.neighbors.count(|address| needs.keeps(address)) < NEIGHBORS.saturating_sub(1)
+        may_resolve(&self.address, &self.neighbors, &self.data_needs(), hop)
     }
 
     const fn data_needs(&self) -> DataNeeds<'_, 'm, B, SIZE, CREDITS, RECEIVED, T, X> {
         DataNeeds {
-            sockets: &self.sockets,
+            sockets: [&self.sockets, &[]],
+            apart: None,
             echoes: &self.echoes,
             connections: &self.tcp,
         }
@@ -1718,19 +1851,14 @@ impl<
 
     /// Resolve `hop` for data, within the control reserve.
     fn resolve_for_data(&mut self, now: Instant, hop: Ipv4Address) -> Look<NEIGHBORS> {
-        if !self.data_may_resolve(hop) {
-            return Look::Full;
-        }
-        let serial = self.next_serial();
         let needs = DataNeeds {
-            sockets: &self.sockets,
+            sockets: [&self.sockets, &[]],
+            apart: None,
             echoes: &self.echoes,
             connections: &self.tcp,
         };
-        let dhcp = self.address.dhcp_hop();
-        self.neighbors.resolve(now, hop, serial, |address| {
-            needs.keeps(address) || dhcp == Some(address)
-        })
+        let resolving = (&mut self.neighbors, &mut self.serial);
+        resolve(&self.address, resolving, &needs, (now, hop))
     }
 
     fn next_serial(&mut self) -> Serial {
@@ -1859,7 +1987,7 @@ impl<
         let length = DatagramSize::of(block.length());
         let waits = self.waits(now);
         match self.admit(now, socket, remote, length) {
-            Ok(admitted) => Ok(self.place(socket, admitted, |hop| {
+            Ok(admitted) => Ok(admitted.start(|hop| {
                 Run::Sending(Sending {
                     remote,
                     block,
@@ -1891,7 +2019,7 @@ impl<
     ) -> Result<WorkId, SendRefusal> {
         let waits = self.waits(now);
         let admitted = self.admit(now, socket, remote, length)?;
-        Ok(self.place(socket, admitted, |hop| {
+        Ok(admitted.start(|hop| {
             Run::Declared(Declared {
                 remote,
                 length,
@@ -1910,125 +2038,93 @@ impl<
         socket: &SocketId<B>,
         remote: Remote,
         length: DatagramSize,
-    ) -> Result<Admitted<CREDITS>, SendRefusal> {
+    ) -> Result<Admitted<'_, 'm, B, SIZE, CREDITS, T>, SendRefusal> {
         if length > DatagramSize::within(self.station.mtu.octets()) {
             return Err(SendRefusal::TooLong);
         }
         let usable = self.usable(now);
-        let open = Some(socket.index.within().entry(&self.sockets))
-            .filter(|open| {
-                open.serial == Opening::Last(socket.serial)
-                    && matches!(open.opened, Opened::Open { .. })
-            })
-            .ok_or(SendRefusal::Stale)?;
-        let vacant = open.places.vacant().ok_or(SendRefusal::NoPlace)?;
+        // The socket is written beside the others, which are read, so it is looked for once.
+        let (open, sockets) = socket.index.within().apart(&mut self.sockets);
+        let Socket {
+            serial: opening,
+            opened,
+            dscp,
+            places,
+            ..
+        } = &mut **open;
+        let Opened::Open { port, prepared, .. } = opened else {
+            return Err(SendRefusal::Stale);
+        };
+        if *opening != Opening::Last(socket.serial) {
+            return Err(SendRefusal::Stale);
+        }
+        let vacant = places.vacant().ok_or(SendRefusal::NoPlace)?;
         let ipv4 = usable.ok_or(SendRefusal::NoAddress)?;
+        let needs = DataNeeds {
+            sockets,
+            apart: Some(&*places),
+            echoes: &self.echoes,
+            connections: &self.tcp,
+        };
         // What the last datagram to this remote prepared holds: its route
         // and its neighbor are this one's, and the neighbor is known, so a
         // resolve takes nothing. Only the data's share of the table is
         // asked again, the same as a resolve asks it, unless no DHCP client
         // keeps a reserve or this socket's own work already needs it.
-        if let Some(prepared) = open.opened.prepared()
+        let hop = if let Some(prepared) = prepared.as_ref()
             && prepared.serves(remote, prepared.hop, self.version, &self.neighbors, now)
         {
             let hop = prepared.hop;
             let reserved = self.address.client().is_some()
-                && hop.is_some_and(|hop| !open.needs(hop) && !self.data_may_resolve(hop));
+                && hop.is_some_and(|hop| {
+                    !places.needs(hop) && !may_resolve(&self.address, &self.neighbors, &needs, hop)
+                });
             if reserved {
                 return Err(SendRefusal::NeighborsFull);
             }
-            return Ok(Admitted { vacant, hop });
-        }
-        let (hop, known) = if self.is_broadcast(remote.address) {
-            (None, true)
+            hop
         } else {
-            let hop = ipv4.next_hop(remote.address).ok_or(SendRefusal::NoRoute)?;
-            match self.resolve_for_data(now, hop) {
-                Look::Full => return Err(SendRefusal::NeighborsFull),
-                Look::Known => (Some(hop), true),
-                Look::Asking | Look::Room(_) => (Some(hop), false),
+            let (hop, known) = if self.address.is_broadcast(remote.address) {
+                (None, true)
+            } else {
+                let hop = ipv4.next_hop(remote.address).ok_or(SendRefusal::NoRoute)?;
+                let resolving = (&mut self.neighbors, &mut self.serial);
+                match resolve(&self.address, resolving, &needs, (now, hop)) {
+                    Look::Full => return Err(SendRefusal::NeighborsFull),
+                    Look::Known => (Some(hop), true),
+                    Look::Asking | Look::Room(_) => (Some(hop), false),
+                }
+            };
+            if known {
+                let through = Through {
+                    remote,
+                    version: self.version,
+                    hop,
+                    from: (self.station.hardware, ipv4.address(), *port),
+                    services: dscp.field(),
+                };
+                if let Some(made) = through.prepare(now, &self.neighbors) {
+                    *prepared = Some(made);
+                    #[cfg(test)]
+                    {
+                        self.prepares = self.prepares.wrapping_add(1);
+                    }
+                }
             }
+            hop
         };
-        if known {
-            self.prepare(now, socket, remote, hop, ipv4.address());
-        }
-        Ok(Admitted { vacant, hop })
-    }
-
-    /// Prepare `socket`'s next datagrams to `remote` through `hop`, whose
-    /// neighbor is known, from `source`.
-    fn prepare(
-        &mut self,
-        now: Instant,
-        socket: &SocketId<B>,
-        remote: Remote,
-        hop: Option<Ipv4Address>,
-        source: Ipv4Address,
-    ) {
-        let found = match hop {
-            Some(hop) => match self.neighbors.find(now, hop) {
-                Some(found) => Some((found.holds(), found.hardware.get())),
-                None => return,
-            },
-            None => None,
-        };
-        let (version, hardware) = (self.version, self.station.hardware);
-        let Some(open) = self.socket_mut(socket.index, socket.serial) else {
-            return;
-        };
-        let services = open.dscp.field();
-        let Opened::Open { port, prepared, .. } = &mut open.opened else {
-            return;
-        };
-        let ethernet = EthernetHeader {
-            destination: found.map_or(Eui48::BROADCAST, |(_, peer)| peer),
-            source: hardware,
-            ether_type: EtherType::IPV4,
-        };
-        let ip = Ipv4Fields {
-            services,
-            total_length: 0,
-            identification: 0,
-            time_to_live: TIME_TO_LIVE,
-            protocol: IpProtocol::UDP,
-            source,
-            destination: remote.address,
-        };
-        let ports = Ports {
-            source: *port,
-            destination: remote.port,
-        };
-        *prepared = Some(Prepared::new(
-            remote, version, hop, found, &ethernet, &ip, ports,
-        ));
-        #[cfg(test)]
-        {
-            self.prepares = self.prepares.wrapping_add(1);
-        }
+        Ok(Admitted {
+            places,
+            vacant,
+            hop,
+            serial: &mut self.serial,
+        })
     }
 
     /// How often a socket's datagrams were prepared.
     #[cfg(test)]
     pub(crate) const fn prepares(&self) -> usize {
         self.prepares
-    }
-
-    /// Run what `run` makes in the place `admitted` found free.
-    fn place(
-        &mut self,
-        socket: &SocketId<B>,
-        admitted: Admitted<CREDITS>,
-        run: impl FnOnce(Option<Ipv4Address>) -> Run<'m, B, SIZE, CREDITS, T>,
-    ) -> WorkId {
-        let serial = self.next_serial();
-        let Admitted { vacant, hop } = admitted;
-        let place = vacant.number().erased();
-        // `admit` found this place free in this open socket, and nothing ran
-        // since.
-        if let Some(open) = self.socket_mut(socket.index, socket.serial) {
-            open.places.start(vacant, serial, run(hop));
-        }
-        WorkId { serial, place }
     }
 
     /// Something that may have freed a neighbor entry for a new send.
@@ -2071,7 +2167,8 @@ impl<
 
     fn forget_unneeded(&mut self) {
         let needs = DataNeeds {
-            sockets: &self.sockets,
+            sockets: [&self.sockets, &[]],
+            apart: None,
             echoes: &self.echoes,
             connections: &self.tcp,
         };
@@ -2910,7 +3007,8 @@ impl<
         // table names its expired entries, usually none, so a turn walks no
         // work unless an entry expired.
         let needs = DataNeeds {
-            sockets: &self.sockets,
+            sockets: [&self.sockets, &[]],
+            apart: None,
             echoes: &self.echoes,
             connections: &self.tcp,
         };

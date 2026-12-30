@@ -331,6 +331,26 @@ impl<const COUNT: usize> Index<COUNT> {
         &mut table[self.0 % Self::LENGTH]
     }
 
+    /// The entry of `table` at this index, to write, and those before and behind it, to read beside it.
+    ///
+    /// ```
+    /// use oer_portable_values_bounded::Index;
+    /// let mut table = [1, 2, 3, 4];
+    /// let (this, [before, behind]) = Index::<4>::constant::<1>().apart(&mut table);
+    /// *this = before.iter().chain(behind).sum();
+    /// assert_eq!(table, [1, 8, 3, 4]);
+    /// ```
+    #[expect(
+        clippy::indexing_slicing,
+        clippy::disallowed_methods,
+        reason = "the index is reduced below the table's length, so what begins at it has one entry at least"
+    )]
+    pub fn apart<T>(self, table: &mut [T; COUNT]) -> (&mut T, [&[T]; 2]) {
+        let (before, rest) = table.split_at_mut(self.0 % Self::LENGTH);
+        let (this, behind) = rest.split_at_mut(1);
+        (&mut this[0], [before, behind])
+    }
+
     /// The index a number of `WIDTH` bits names, when the width's every
     /// value is an index: `COUNT` is `2^WIDTH`, checked where it is
     /// monomorphized. Another bound refuses to build:
