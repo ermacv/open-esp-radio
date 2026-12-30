@@ -1483,7 +1483,9 @@ where
         &mut self,
         turn: &mut Turn<'_, P, X>,
     ) -> Rest {
+        oer_portable_machine_riscv::probe::mark(1);
         self.settled(turn);
+        oer_portable_machine_riscv::probe::mark(2);
         let places = self.advance_places(turn);
         places.and(self.intake(turn))
     }
@@ -1919,22 +1921,27 @@ where
                 }
             }
             let granted = loop {
+                oer_portable_machine_riscv::probe::mark(3);
                 if self.answers(turn) == Answered::Laid {
                     answered = Answered::Laid;
                 }
+                oer_portable_machine_riscv::probe::mark(4);
                 self.raises(turn);
                 self.goers_behind(&mut goers, turn.port);
                 let (asking, granted) = self.asking(turn.port, &goers);
                 self.queues.level(&asking);
+                oer_portable_machine_riscv::probe::mark(5);
                 match self.grants(turn, (&goers, granted), &mut budget) {
                     Granting::Granted => {}
                     ended => break ended,
                 }
             };
+            oer_portable_machine_riscv::probe::mark(6);
             // A poll that finds nothing is known once the network has answered.
             self.end_polls(turn.port);
             // Behind the grants: what the data left the port is the engine's own.
             self.parts.write_own(turn.port, turn.now);
+            oer_portable_machine_riscv::probe::mark(7);
             let did = if again == Again::ByAFrame
                 && answered == Answered::Nothing
                 && self.parts.own_frames(turn.port) == OwnFrames::None
@@ -1955,6 +1962,7 @@ where
                 };
             }
         };
+        oer_portable_machine_riscv::probe::mark(8);
         // Behind the loop: in it the last buffer of a named TID may come back unused, or its
         // last frame go, and no other call would find its number.
         self.parts.drained(turn.port);

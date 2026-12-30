@@ -306,3 +306,99 @@ mod tests {
         assert_eq!(trigger::mcontrol::DMODE, 1 << (usize::BITS - 5));
     }
 }
+
+/// MEASURE: what a level does from one look to the next.
+pub mod probe {
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    /// The phases: other, settled, places, answers, raises and asking, grants, own frames, publish, makes ready,
+    /// receive, commands and reads.
+    const PHASES: usize = 11;
+    const ZERO: AtomicU32 = AtomicU32::new(0);
+    static NOW: [AtomicU32; PHASES] = [ZERO; PHASES];
+    /// The phase that runs, since when; the last look; passes since it, the pass's begin, the longest.
+    static AT: [AtomicU32; 6] = [ZERO; 6];
+    static TOLD: [AtomicU32; 32] = [ZERO; 32];
+    fn cycles() -> u32 {
+        #[cfg(target_arch = "riscv32")]
+        return crate::cycle32().count();
+        #[cfg(not(target_arch = "riscv32"))]
+        0
+    }
+    fn get(of: &[AtomicU32], at: usize) -> u32 {
+        of.get(at).map_or(0, |word| word.load(Relaxed))
+    }
+    fn set(of: &[AtomicU32], at: usize, value: u32) {
+        if let Some(word) = of.get(at) {
+            word.store(value, Relaxed);
+        }
+    }
+    pub fn mark(phase: usize) {
+        let now = cycles();
+        let runs = get(&AT, 0) as usize;
+        let took = now.wrapping_sub(get(&AT, 1));
+        set(&NOW, runs, get(&NOW, runs).wrapping_add(took));
+        set(&AT, 0, phase as u32);
+        set(&AT, 1, now);
+    }
+    /// An entry of the level begins: what lay before it is no work.
+    pub fn entry() {
+        set(&AT, 1, cycles());
+        set(&AT, 2, 0);
+        for at in 0..PHASES {
+            set(&NOW, at, 0);
+        }
+        set(&AT, 3, 0);
+        set(&AT, 5, 0);
+    }
+    pub fn pass() {
+        set(&AT, 3, get(&AT, 3) + 1);
+        set(&AT, 4, cycles());
+    }
+    pub fn passed() {
+        let took = cycles().wrapping_sub(get(&AT, 4));
+        if took > get(&AT, 5) {
+            set(&AT, 5, took);
+        }
+    }
+    fn keep(at: usize, value: u32) {
+        if value > get(&TOLD, at) {
+            set(&TOLD, at, value);
+            set(&TOLD, at + 1, get(&AT, 3));
+            set(&TOLD, at + 2, get(&AT, 5));
+            for phase in 0..PHASES {
+                set(&TOLD, at + 3 + phase, get(&NOW, phase));
+            }
+        }
+    }
+    /// The ring is looked at; `told` is when its MAC told of a unit, and zero where it told of none.
+    pub fn look(told: u32) {
+        mark(9);
+        let now = cycles() | 1;
+        let before = get(&AT, 2);
+        if before != 0 {
+            keep(0, now.wrapping_sub(before));
+        }
+        if told != 0 {
+            let late = now.wrapping_sub(told);
+            keep(14, late);
+            for (at, us) in [(28, 500), (29, 1_000), (30, 2_000), (31, 2_900)] {
+                set(&TOLD, at, get(&TOLD, at) + u32::from(late > us * 320));
+            }
+        }
+        entry();
+        set(&AT, 2, now);
+    }
+    /// In microseconds, and the counts as they are.
+    pub fn take() -> [u16; 32] {
+        core::array::from_fn(|at| {
+            let value = get(&TOLD, at);
+            set(&TOLD, at, 0);
+            let value = if at >= 28 || at == 1 || at == 15 {
+                value
+            } else {
+                value / 320
+            };
+            u16::try_from(value).unwrap_or(u16::MAX)
+        })
+    }
+}

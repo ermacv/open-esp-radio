@@ -162,8 +162,12 @@ fn radio_run(start: Occupied<'static, RadioStart>, own: OwnLevel) -> RadioRun {
         let timer = LevelTimer::new(clock);
         pinned!(
             body = async {
-                pinned!(served = radio::radio_level(start, line.closed(own.hart()), &timer));
-                served.await
+                pinned!(mut served = radio::radio_level(start, line.closed(own.hart()), &timer));
+                core::future::poll_fn(|cx| {
+                    oer_portable_machine_riscv::probe::entry();
+                    served.as_mut().poll(cx)
+                })
+                .await
             }
         );
         let mut alarm = alarm.on(own.hart());

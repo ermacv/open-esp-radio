@@ -184,7 +184,9 @@ where
         data: came,
         network_stopped: between.network,
     };
+    oer_portable_machine_riscv::probe::mark(10);
     let owed = take_commands(engine, station, between.data, turn);
+    oer_portable_machine_riscv::probe::mark(0);
     // A controller asks for a release with every ticket and every room of its own at home: a release finds
     // nothing of its commands in the engine.
     let mut others = Others {
@@ -314,8 +316,13 @@ where
                 draws,
                 now,
             };
+            oer_portable_machine_riscv::probe::pass();
+            oer_portable_machine_riscv::probe::mark(0);
             let passed = pass(level, station, engine, between, came, &mut turn, cx);
+            oer_portable_machine_riscv::probe::mark(10);
             reads.read(port, engine, events, cx);
+            oer_portable_machine_riscv::probe::mark(0);
+            oer_portable_machine_riscv::probe::passed();
             Poll::Ready(passed)
         })
         .await;

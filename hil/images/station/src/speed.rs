@@ -118,6 +118,7 @@ impl<'a, I: Idles> Window<'a, I> {
             beside: None,
             meanwhile: None,
             refused: None,
+            measured: [0; 32],
         })
     }
 }

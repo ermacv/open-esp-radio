@@ -1987,6 +1987,7 @@ dependencies = [
  "oer-hil-agent",
  "oer-hil-services-profile",
  "oer-hil-services-station",
+ "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
@@ -3713,6 +3714,7 @@ dependencies = [
 name = "oer-protocols-ieee80211-core-datapath"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-machine-riscv",
  "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",
  "oer-portable-time-values",
@@ -3864,6 +3866,7 @@ dependencies = [
  "oer-portable-crypto-contracts-engine",
  "oer-portable-crypto-software-aes",
  "oer-portable-crypto-software-curve",
+ "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",
@@ -4334,6 +4337,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-esp32s31-testing-radio",
+ "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-radio-coex",

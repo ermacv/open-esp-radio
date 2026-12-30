@@ -932,6 +932,11 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
     const RING: RingUnits = W::UNITS;
 
     fn round_open(&mut self, _: &Sealed, _: Instant) -> usize {
+        oer_portable_machine_riscv::probe::look(
+            crate::TOLD
+                .shared()
+                .swap(0, core::sync::atomic::Ordering::Relaxed),
+        );
         let served = self.parts.radio.run().map(|runs| &runs.served);
         self.parts.rx.open(served, &self.parts.hart)
     }

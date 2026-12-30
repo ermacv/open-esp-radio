@@ -226,6 +226,16 @@ pub fn mac_entry<E: MacEvents, H: HandlerRaise>(events: &mut E, hears: &mut H) -
             events.acknowledge(status);
             return Leaves::Stands;
         }
+        if seen.contains(MacInterruptSeen::Received) {
+            use core::sync::atomic::Ordering::Relaxed;
+            let told = crate::TOLD.shared();
+            #[cfg(target_arch = "riscv32")]
+            if told.load(Relaxed) == 0 {
+                told.store(oer_portable_machine_riscv::cycle32().count() | 1, Relaxed);
+            }
+            #[cfg(not(target_arch = "riscv32"))]
+            let _ = told.load(Relaxed);
+        }
         hears.raise(seen);
         let cleared = events.acknowledge(status);
         status = events.status();

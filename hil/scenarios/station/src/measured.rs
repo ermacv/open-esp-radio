@@ -527,6 +527,7 @@ fn moved(answer: DatagramsMoved) -> Result<Moved, Failure> {
 
 fn told(moved: &Moved) -> serde_json::Value {
     json!({
+        "measured": moved.measured,
         "datagrams": moved.datagrams,
         "octets": moved.octets,
         "us": moved.us,

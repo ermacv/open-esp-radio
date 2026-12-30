@@ -169,6 +169,7 @@ impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Commands<'_,
 
     async fn move_datagrams(&mut self, asked: MoveDatagrams) -> DatagramsMoved {
         let earlier = self.refused().await;
+        let _before = oer_portable_machine_riscv::probe::take();
         let (begun, before) = (self.clock.now(), self.beside.idle());
         let moved = self.speed.ask(asked).await;
         let us = whole(self.clock.now().saturating_duration_since(begun));
@@ -186,6 +187,7 @@ impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Commands<'_,
             Some(DatagramsMoved::Moved(moved)) => DatagramsMoved::Moved(Moved {
                 beside,
                 refused,
+                measured: oer_portable_machine_riscv::probe::take(),
                 ..moved
             }),
             Some(other) => other,
