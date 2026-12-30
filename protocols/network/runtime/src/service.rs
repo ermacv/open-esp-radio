@@ -17,8 +17,8 @@ use oer_protocols_network_contracts_ethernet::{
     Bringer, CopyPlace as _, FramePort, FrameSource, Priority,
 };
 use oer_protocols_network_core::{
-    CopyPlaces, CoreBrand, CoreRoom, Count, Demand, Ends, Evicted, Eviction, Flow, Grant, Group,
-    Intake, Interface, LentDatagram, LinkNews, LoansRefused, NeighborWrites, NetEvent,
+    Block, CopyPlaces, CoreBrand, CoreRoom, Count, Demand, Ends, Evicted, Eviction, Flow, Grant,
+    Group, Intake, Interface, LentDatagram, LinkNews, LoansRefused, NeighborWrites, NetEvent,
     NetworkOwner, NoServer, NoTcp, OpenRefused, Outcome, Payload, PlaceOfBlocks, Pool, Serves,
     SocketEnd, SocketId, StaleSocket, Streams, Tells, Told, Unsent, Went, Whose,
 };
@@ -1259,28 +1259,20 @@ impl<
             // one group take turns within a pass too, however much one asks.
             let first = self.next_block;
             let pool = self.owner.pool();
-            let pool = &*pool;
-            let bound = &self.bound;
-            let next = (0..SOCKETS)
-                .filter_map(|offset| {
-                    let index = first.advance(offset);
-                    let socket = index.entry(bound).as_ref()?;
-                    (socket.waiting() && pool.free_for(socket.group) != 0).then_some((
-                        pool.held(socket.group),
-                        offset,
-                        index,
-                    ))
+            let next = (self.bound.iter_mut().zip(Index::every()))
+                .filter_map(|(place, index)| {
+                    let owed = place.as_mut()?.owed()?;
+                    (pool.free_for(owed.group) != 0)
+                        .then(|| (pool.held(owed.group), first.distance_to(index), index, owed))
                 })
-                .min_by_key(|(held, offset, _)| (*held, *offset));
-            let Some((_, _, index)) = next else {
+                .min_by_key(|(held, offset, ..)| (*held, *offset));
+            let Some((_, _, index, owed)) = next else {
                 break;
             };
-            let Some(bound) = &mut **index.slot(&mut self.bound) else {
+            let Ok(block) = pool.take_as(owed.group) else {
                 break;
             };
-            let Granted::Block = bound.reserve(self.owner.pool()) else {
-                break;
-            };
+            owed.give(block);
             self.next_block = index.advance(1);
         }
     }
@@ -1651,10 +1643,21 @@ impl<
     }
 }
 
-/// Whether a socket got a block it is owed.
-enum Granted {
-    Block,
-    Nothing,
+/// The blocks that an open socket is owed, one at the least.
+struct Owed<'b, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize> {
+    group: Group<B>,
+    reserving: &'b mut Length<CREDITS>,
+    ending: &'b Ending<'m, 'm, B, SIZE, RECEIVED, CREDITS>,
+}
+
+impl<'m, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
+    Owed<'_, 'm, B, SIZE, RECEIVED, CREDITS>
+{
+    /// Give it `block`, one of those.
+    fn give(self, block: Block<'m, B, SIZE>) {
+        *self.reserving = self.reserving.decrement();
+        self.ending.0.told.grants(block);
+    }
 }
 
 impl<'m, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H>
@@ -1700,22 +1703,14 @@ impl<'m, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H>
             .is_some_and(|open| open.reserving != Length::ZERO)
     }
 
-    /// Grant the open socket one block it is owed, if one is free: only now
-    /// does the block count toward the group.
-    fn reserve(&mut self, pool: &mut Pool<'m, B, SIZE>) -> Granted {
-        let Some(open) = self
-            .stands
-            .open_mut()
-            .filter(|open| open.reserving != Length::ZERO)
-        else {
-            return Granted::Nothing;
-        };
-        let Ok(block) = pool.take_as(self.group) else {
-            return Granted::Nothing;
-        };
-        open.reserving = open.reserving.decrement();
-        self.ending.0.told.grants(block);
-        Granted::Block
+    /// What the open socket is owed; none where that is nothing.
+    fn owed(&mut self) -> Option<Owed<'_, 'm, B, SIZE, RECEIVED, CREDITS>> {
+        let reserving = &mut self.stands.open_mut()?.reserving;
+        (*reserving != Length::ZERO).then_some(Owed {
+            group: self.group,
+            reserving,
+            ending: &self.ending,
+        })
     }
 
     /// The socket's close ended.

@@ -736,6 +736,12 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
         (place, place.next())
     }
 
+    /// Whether a running command goes through `address`.
+    pub(crate) fn needs(&self, address: Ipv4Address) -> bool {
+        self.running()
+            .any(|(_, place)| place.run().and_then(Run::hop) == Some(address))
+    }
+
     /// The running commands, oldest first.
     pub(crate) fn running(
         &self,
