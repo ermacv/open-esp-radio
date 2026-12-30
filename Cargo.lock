@@ -4298,7 +4298,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-modem-syscon-model",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
  "oer-soc-espressif-esp32s31-testing-models",
- "oer-soc-espressif-esp32s31-testing-radio",
  "oer-soc-espressif-family-radio-coex",
  "oer-tools-test-ui-cases",
 ]
@@ -4330,7 +4329,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model",
  "oer-soc-espressif-esp32s31-ip-modem-syscon-model",
  "oer-soc-espressif-esp32s31-testing-models",
- "oer-soc-espressif-esp32s31-testing-radio",
 ]
 
 [[package]]
@@ -4833,20 +4831,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-soc-espressif-esp32s31-testing-radio"
-version = "0.1.0"
-dependencies = [
- "oer-ip-espressif-wifi-bb-block",
- "oer-ip-espressif-wifi-mac-block",
- "oer-portable-machine-mmio",
- "oer-portable-machine-model",
- "oer-soc-espressif-esp32s31-drivers-radio-clocks",
- "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
- "oer-soc-espressif-esp32s31-drivers-radio-phy",
- "oer-soc-espressif-esp32s31-hal",
-]
-
-[[package]]
 name = "oer-soc-espressif-family-boot"
 version = "0.1.0"
 dependencies = [
@@ -5335,7 +5319,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model",
  "oer-soc-espressif-esp32s31-ip-modem-syscon-model",
  "oer-soc-espressif-esp32s31-testing-models",
- "oer-soc-espressif-esp32s31-testing-radio",
  "oer-soc-espressif-family-radio-coex",
  "oer-soc-espressif-family-radio-ieee80211-policy",
  "oer-soc-espressif-family-radio-ieee80211-transmit-book",

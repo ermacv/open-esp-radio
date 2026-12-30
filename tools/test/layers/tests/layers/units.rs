@@ -184,7 +184,6 @@ mod pac_authority {
                             Some(
                                 super::Role::ChipBlock
                                     | super::Role::ChipModels
-                                    | super::Role::ChipRadio
                                     | super::Role::BlockModel
                             )
                         )

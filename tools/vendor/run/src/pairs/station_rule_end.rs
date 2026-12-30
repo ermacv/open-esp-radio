@@ -13,10 +13,10 @@ use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     InterfaceProtection, ReceiveRule, Receives, StationReceive, SupportedFilter, VifRole,
 };
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::hooked::with_mac;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes::LinkWrites;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::radio::stand;
-use oer_soc_espressif_esp32s31_testing_radio::with_mac;
 
 use super::rates::Minted;
 use super::{Devices, First, FirstSteps, Made, Pair, Start, Step, interface_end};

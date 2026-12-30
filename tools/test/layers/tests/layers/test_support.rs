@@ -47,20 +47,13 @@ fn test_support_breaches(
         // dependency (`tools/vendor/run` runs the HAL's models).
         if !matches!(
             role_of_package(package),
-            Some(
-                Role::TestSupport
-                    | Role::ChipModels
-                    | Role::ChipRadio
-                    | Role::BlockModel
-                    | Role::UnitModel
-            )
+            Some(Role::TestSupport | Role::ChipModels | Role::BlockModel | Role::UnitModel)
         ) || matches!(
             role(path),
             Some(
                 Role::Tool
                     | Role::TestSupport
                     | Role::ChipModels
-                    | Role::ChipRadio
                     | Role::BlockModel
                     | Role::UnitModel
             )
@@ -77,7 +70,6 @@ fn test_support_breaches(
             Role::Tool
                 | Role::TestSupport
                 | Role::ChipModels
-                | Role::ChipRadio
                 | Role::BlockModel
                 | Role::UnitModel
                 | Role::Protocol(ProtocolRole::Radios)
@@ -128,32 +120,6 @@ fn test_support_is_reached_only_by_tests() {
         })
         .collect();
     assert!(breaches.is_empty(), "{}", breaches.join("\n"));
-}
-
-/// `soc/<vendor>/<soc>/testing/radio` makes the radio of what only the PAC's partitions give on the chip: a normal
-/// dependency on it is a host tool's alone.
-#[test]
-fn the_radio_of_a_test_is_taken_by_tests_and_host_tools() {
-    let radio = "soc/espressif/esp32s31/testing/radio";
-    assert_eq!(role(radio), Some(Role::ChipRadio));
-    let taken = |by: &str, table: &str, optional: bool| {
-        let manifest = toml::from_str(&format!(
-            "[{table}]\nradio = {{ path = \"radio\", optional = {optional} }}\n\
-             [features]\ntest-support = [\"dep:radio\"]\n"
-        ))
-        .expect("a manifest");
-        let workspace = toml::Value::Table(toml::Table::new());
-        let of = |name: &str| (name == "radio").then_some(Role::ChipRadio);
-        test_support_breaches(by, &manifest, &workspace, of)
-    };
-    let driver = "soc/espressif/esp32s31/drivers/radio/phy";
-    assert!(!taken(driver, "dependencies", false).is_empty());
-    assert!(!taken(driver, "dependencies", true).is_empty());
-    assert!(taken(driver, "dev-dependencies", false).is_empty());
-    assert!(taken("tools/vendor/run", "dependencies", false).is_empty());
-    assert!(!role_allows(Role::Hal, Role::ChipRadio, radio));
-    assert!(!role_allows(Role::HardwareDriver, Role::ChipRadio, radio));
-    assert!(!role_allows(Role::Composition, Role::ChipRadio, radio));
 }
 
 #[test]
@@ -518,9 +484,8 @@ fn the_hals_host_constructors_are_reached_only_by_tests() {
     let mut tests = 0;
     for (path, manifest) in &packages {
         // A host tool runs the HAL's models on the host and reaches no
-        // image (`tools/vendor/run`), and the radio of a test is a test's code, which no product
-        // package takes ([`the_radio_of_a_test_is_taken_by_tests_and_host_tools`]).
-        let tool = matches!(role(path), Some(Role::Tool | Role::ChipRadio));
+        // image (`tools/vendor/run`).
+        let tool = role(path) == Some(Role::Tool);
         for (package, feature) in &reaching {
             for table in ["dependencies", "build-dependencies"] {
                 if tool {

@@ -32,13 +32,13 @@ use oer_portable_machine_model::offset;
 use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Region, Width};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_counter::Hertz;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::hooked::at_reset;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::hooked::with_mac_parts;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::init::{
     MacColdStartConfig, MacDelayEntropy, Started,
 };
 use oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod;
 use oer_soc_espressif_esp32s31_testing_models::regions;
-use oer_soc_espressif_esp32s31_testing_radio::at_reset;
-use oer_soc_espressif_esp32s31_testing_radio::with_mac_parts;
 
 use super::left_out::{Gone, left_out};
 use super::{Devices, Made, Pair, Pointee, Start, Step, Structures};

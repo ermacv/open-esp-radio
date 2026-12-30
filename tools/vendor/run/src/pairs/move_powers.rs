@@ -12,9 +12,9 @@ use oer_ip_espressif_wifi_mac_block::registers::control;
 use oer_portable_machine_model::offset;
 use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Region, Width};
 use oer_portable_values_address_space::Offset;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::hooked::running;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::hooked::with_mac_parts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
-use oer_soc_espressif_esp32s31_testing_radio::running;
-use oer_soc_espressif_esp32s31_testing_radio::with_mac_parts;
 
 use super::{Devices, Made, Pair, Start, Step, Structures};
 

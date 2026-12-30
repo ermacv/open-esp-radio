@@ -21,7 +21,7 @@ oer-ip-espressif-wifi-mac-block = { path = "../../../ip/espressif/wifi-mac/block
 oer-soc-espressif-family-radio-coex = { path = "../../../soc/espressif/family/radio/coex" }
 oer-soc-espressif-esp32s31-drivers-radio-clocks = { path = "../../../soc/espressif/esp32s31/drivers/radio/clocks" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal", features = ["test-support"] }
-oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../../../soc/espressif/esp32s31/drivers/radio/ieee80211" }
+oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../../../soc/espressif/esp32s31/drivers/radio/ieee80211", features = ["test-support"] }
 oer-soc-espressif-family-radio-ieee80211-policy = { path = "../../../soc/espressif/family/radio/ieee80211/policy" }
 oer-soc-espressif-family-radio-ieee80211-transmit-book = { path = "../../../soc/espressif/family/radio/ieee80211/transmit-book" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
@@ -34,7 +34,6 @@ oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }
 oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
 oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../../../soc/espressif/esp32s31/drivers/radio/phy", features = ["test-support"] }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../soc/espressif/esp32s31/testing/models" }
-oer-soc-espressif-esp32s31-testing-radio = { path = "../../../soc/espressif/esp32s31/testing/radio" }
 oer-soc-espressif-esp32s31-ip-modem-syscon-model = { path = "../../../soc/espressif/esp32s31/ip/modem-syscon/model" }
 oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model = { path = "../../../soc/espressif/esp32s31/ip/i2c-ana-mst/model" }
 oer-ip-espressif-tsens-model = { path = "../../../ip/espressif/tsens/model" }

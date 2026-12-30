@@ -2,7 +2,7 @@
 
 extern crate std;
 
-use crate::over_journal::at_reset;
+use crate::hooked::at_reset;
 use oer_ip_espressif_wifi_mac_block::MacAddress;
 use oer_ip_espressif_wifi_mac_block::registers;
 use oer_portable_machine_mmio::Block;
@@ -16,7 +16,7 @@ use super::*;
 use crate::client::{
     HaltedMac, MacAtRest, OpenMac, PreparedMac, ReadyMac, ResetMac, StartingMac, UnresetMac,
 };
-use crate::over_journal::{MacParts, with_mac_parts};
+use crate::hooked::{MacParts, with_mac_parts};
 use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled, WalkerStart};
 
 // The proof of a reset or of a preparation is the MAC itself: one more value of

@@ -232,7 +232,6 @@ only for code proved neutral.
 | `bootstrap` | A chip's first image |
 | `model` | In the chip's roots, what stands in for a thing in a test. On the computer a thing as data: the registers' model (`build/registers/model`), a laboratory's (`lab/model`), a program's (`analysis/riscv-model`) |
 | `testing/models` | The chip's composition of its units' host models (a bus on its clock, a port on the die the package wires to it), read by the tests of more than one crate; a product package takes it as a dev-dependency |
-| `testing/radio` | The chip's Wi-Fi over the register journal: the port's own values over the PAC's partitions of a journal, lent to the tests of the drivers and to the comparison with the vendor; a product package takes it as a dev-dependency, and the HAL never |
 
 `soc/<vendor>/<soc>/hal/src/` groups its modules in `power`, `peripherals`
 and `system`, each used by those behind it alone; `peripherals` there holds a block's atoms, not

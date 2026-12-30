@@ -5,8 +5,9 @@
 extern crate std;
 
 use crate::client::{OpenMac, WifiOn};
-use crate::over_journal::running;
-use crate::over_journal::{MacParts, with_mac_parts};
+use crate::hooked::running;
+use crate::hooked::{MacParts, with_mac_parts};
+use crate::over_phy::clocks_and_phy;
 use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled};
 use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerIndex, TxPowerPair};
@@ -89,11 +90,9 @@ fn up(access: OpenMac<Placement<'_>>) -> TestRun<'_> {
 fn a_stop_closes_the_banks_behind_the_edge_and_resets_the_block_last() {
     let one_by_one = over(READY, u32::MAX, |log, parts| {
         let MacParts {
-            mut radio,
-            access,
-            mut walker,
-            ..
+            access, mut walker, ..
         } = parts;
+        let mut radio = clocks_and_phy(log);
         let mut steps = Vec::new();
         let mut mac = running(access);
         let mut edge = None;
@@ -123,11 +122,9 @@ fn a_stop_closes_the_banks_behind_the_edge_and_resets_the_block_last() {
     });
     let whole = over(READY, u32::MAX, |log, parts| {
         let MacParts {
-            mut radio,
-            access,
-            mut walker,
-            ..
+            access, mut walker, ..
         } = parts;
+        let mut radio = clocks_and_phy(log);
         let run = up(access);
         // The words again as the other journal's stop finds them.
         let from = log.accesses().len();
@@ -221,11 +218,9 @@ fn a_quiet_mac_takes_the_powers_before_it_runs() {
 fn a_busy_mac_leaves_a_run_that_only_halts() {
     over(BusyFor::Ever, 0, |log, parts| {
         let MacParts {
-            mut radio,
-            access,
-            mut walker,
-            ..
+            access, mut walker, ..
         } = parts;
+        let mut radio = clocks_and_phy(log);
         let mut run = up(access);
         let Run::Up(up) = run.now() else {
             panic!("the MAC runs")

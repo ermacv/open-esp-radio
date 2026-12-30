@@ -2,7 +2,7 @@
 //! journal: what went is read where the hardware reads it, from the queue's words
 //! and its chain of descriptors.
 
-use crate::over_journal::at_reset;
+use crate::hooked::at_reset;
 use oer_ip_espressif_wifi_mac_block::with_open;
 use std::vec::Vec;
 

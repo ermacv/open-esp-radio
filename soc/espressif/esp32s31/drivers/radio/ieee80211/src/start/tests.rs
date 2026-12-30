@@ -1,4 +1,4 @@
-use crate::over_journal::at_reset;
+use crate::hooked::at_reset;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use oer_ip_espressif_wifi_mac_block::MacAddress;
@@ -7,8 +7,8 @@ use oer_ip_espressif_wifi_mac_model::{edge::MacReadyEdge, words};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
+use crate::hooked::{MacParts, with_mac_parts};
 use crate::init::MacDelayEntropy;
-use crate::over_journal::{MacParts, with_mac_parts};
 use oer_portable_machine_model::{Direction, JournalLog, Place, Unmarked, host_idle::HostIdle};
 use oer_portable_time_contracts_clock::Clock;
 

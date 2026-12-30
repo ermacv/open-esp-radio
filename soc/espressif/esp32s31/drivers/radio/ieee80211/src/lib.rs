@@ -33,13 +33,15 @@ use walk::{Down, Ends, Served, Spares, Stop};
 pub mod capabilities;
 pub mod client;
 pub mod he;
+#[cfg(any(test, feature = "test-support"))]
+pub mod hooked;
 pub mod init;
 mod last_buffer;
 pub mod life;
 pub mod link;
 mod mac;
 #[cfg(test)]
-pub(crate) mod over_journal;
+mod over_phy;
 pub mod places;
 pub mod power;
 pub mod powers;

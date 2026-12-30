@@ -10,8 +10,8 @@ description = "The ESP32-S31 Wi-Fi driver, which fulfils the lower MAC's contrac
 readme = "README.md"
 
 [features]
-# What a test takes beside the public constructors: a MAC in a state that it did not come to.
-test-support = []
+# What a test takes beside the public constructors: Wi-Fi over a hook, and a MAC in a state that it did not come to.
+test-support = ["oer-ip-espressif-wifi-mac-block/test-support", "oer-soc-espressif-esp32s31-drivers-radio-clocks/test-support", "oer-soc-espressif-esp32s31-hal/test-support", "oer-portable-machine-mmio/test-support"]
 
 [dependencies]
 oer-soc-espressif-esp32s31-drivers-radio-clocks = { path = "../clocks" }

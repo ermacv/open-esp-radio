@@ -15,8 +15,9 @@ use oer_analysis_journal_run::planes::Mark;
 use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 use oer_portable_machine_model::{Direction, Entry, JournalLog, RawAccess, Region};
 use oer_portable_values_address_space::Offset;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::hooked::{below, wifi_off};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::{hooked::registers, registers::PhyRegisters};
 use oer_soc_espressif_esp32s31_testing_models::regions;
-use oer_soc_espressif_esp32s31_testing_radio::{wifi_off, with_mac_parts};
 
 use super::mac_start::{OPERATING_SYSTEM, operating_system};
 use super::{Devices, Made, Pair, Start, Step, Structures};
@@ -71,8 +72,9 @@ fn run_ours<'c>(
     log: &'c JournalLog<Devices, Mark>,
 ) -> Result<Made, String> {
     let wifi = wifi_off(log);
-    with_mac_parts(log, |mut parts| {
-        let on = pin!(wifi.on(&mut parts.radio, async |on, mac| {
+    let mut below = below(log, registers(log), PhyRegisters::write_back_in_the_mac);
+    {
+        let on = pin!(wifi.on(&mut below, async |on, mac| {
             let begins = log.entries().len();
             let mac = on.first_reset(mac, width);
             (mac.into(), begins..log.entries().len())
@@ -95,7 +97,7 @@ fn run_ours<'c>(
             entries: made.end,
             left: Vec::new(),
         })
-    })
+    }
 }
 
 /// How ours differs from the vendor's steps on [`WORDS`]: **the channel's nibble is written first**,

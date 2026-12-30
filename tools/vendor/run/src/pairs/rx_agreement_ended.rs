@@ -8,8 +8,8 @@ use oer_portable_machine_model::JournalLog;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{AgreementAt, VifRole};
 use oer_protocols_ieee80211_wire::qos::Tid;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::hooked::with_mac;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes;
-use oer_soc_espressif_esp32s31_testing_radio::with_mac;
 
 use super::rx_agreement_added::{counts, stores_behind_reads};
 use super::{Devices, Made, Pair, Start, Step, Structures};
