@@ -1,5 +1,9 @@
 //! What the station's one hart did for a frame, of what the device counted in a window.
 
+use std::collections::BTreeMap;
+
+use oer_hil_host_harness::names::short;
+use oer_hil_host_harness::{Owned, Owner};
 use oer_hil_services_station::{Bus, Spent, Work};
 use serde_json::{Value, json};
 
@@ -39,6 +43,59 @@ pub fn by_the_frame(spent: Option<Spent>, frames: u64) -> Value {
     })
 }
 
+/// How many functions are told by their names.
+const FUNCTIONS: usize = 60;
+
+/// Whose the hart's cycles were that it did not wait for an interrupt: of `frames`, by the ticks of a sampler. A cycle that
+/// waited for code or for data is of the function that waited.
+pub fn by_the_owner(owned: &[Owned], spent: &Spent, frames: u64) -> Value {
+    let works = || owned.iter().filter(|owned| owned.owner != Owner::Wait);
+    let all: u64 = works().map(|owned| u64::from(owned.samples)).sum();
+    let ticks: u64 = owned.iter().map(|owned| u64::from(owned.samples)).sum();
+    let busy = u128::from(spent.all.cycles)
+        .saturating_mul(spent.us.saturating_sub(spent.idle_us).into())
+        .checked_div(spent.us.into())
+        .unwrap_or(0);
+    let cycles = |samples: u64| {
+        busy.saturating_mul(samples.into())
+            .checked_div(u128::from(all).saturating_mul(frames.into()))
+            .and_then(|cycles| u64::try_from(cycles).ok())
+    };
+    let mut groups = BTreeMap::<_, u64>::new();
+    for owned in works() {
+        let group = groups.entry((owned.level, owned.owner)).or_default();
+        *group = group.saturating_add(owned.samples.into());
+    }
+    let mut groups: Vec<_> = groups.into_iter().collect();
+    groups.sort_by_key(|(_, samples)| core::cmp::Reverse(*samples));
+    let groups: Vec<_> = groups
+        .into_iter()
+        .map(|((level, owner), samples)| {
+            let owner = match owner {
+                Owner::Of(group) => format!("{group:?}"),
+                other => format!("{other:?}"),
+            };
+            json!([level, owner.to_lowercase(), cycles(samples)])
+        })
+        .collect();
+    let functions: Vec<_> = works()
+        .take(FUNCTIONS)
+        .map(|owned| {
+            json!([
+                owned.level,
+                short(&owned.function),
+                cycles(owned.samples.into())
+            ])
+        })
+        .collect();
+    json!({
+        "ticks": ticks,
+        "ticks_of_work": all,
+        "cycles_of_a_frame_by_level_and_owner": groups,
+        "functions": functions,
+    })
+}
+
 /// The hart's work below the radio's level: the network, the program and the console, and the wait where its cycles count.
 const fn below(spent: &Spent) -> Work {
     let Spent {
@@ -62,6 +119,8 @@ const fn below(spent: &Spent) -> Work {
 
 #[cfg(test)]
 mod tests {
+    use oer_hil_host_harness::names::Group;
+
     use super::*;
 
     const fn work(cycles: u64, instructions: u64, entries: u32) -> Work {
@@ -97,6 +156,30 @@ mod tests {
         assert_eq!(at("level", "entries_of_a_thousand_frames"), Some(500));
         assert_eq!(at("code", "lines_of_a_thousand_frames"), Some(3_000));
         assert_eq!(told["counted_per_us"].as_u64(), Some(320));
+    }
+
+    #[test]
+    fn an_owner_has_its_part_of_the_cycles_that_did_not_wait() {
+        let owned = |level, owner, function: &str, samples| Owned {
+            level: Some(level),
+            owner,
+            function: function.to_owned(),
+            samples,
+        };
+        let samples = [
+            owned(0, Owner::Wait, "x::wait", 10),
+            owned(63, Owner::Of(Group::Engine), "x::intake", 60),
+            owned(63, Owner::Of(Group::Engine), "x::publish", 20),
+            owned(0, Owner::Of(Group::Network), "x::input", 20),
+        ];
+        // 90 us of 100 are work: 28 800 cycles, 2 880 a frame.
+        let told = by_the_owner(&samples, &SPENT, 10);
+        assert_eq!(told["ticks"].as_u64(), Some(110));
+        assert_eq!(
+            told["cycles_of_a_frame_by_level_and_owner"],
+            json!([[63, "engine", 2_304], [0, "network", 576]])
+        );
+        assert_eq!(told["functions"][1], json!([63, "x::publish", 576]));
     }
 
     #[test]

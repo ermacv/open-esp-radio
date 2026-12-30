@@ -3,7 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use crate::names::{Writer, path, short, writer};
+use oer_analysis_profile::names::{path, short};
+
+use crate::names::{Writer, writer};
 
 /// What a copy moves.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
