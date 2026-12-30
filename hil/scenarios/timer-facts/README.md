@@ -14,11 +14,13 @@ act and strobes the load at the act; offsets are counted from the strobe.
 | `f-hart-1-beside` | hart 1 loads comparator 2 in a loop while a and the sweep of d′ run on comparator 1 | a's counts exact, hart 1's alarms equal to its loads, none missed, no future target of d′ left without an alarm |
 | `g2-far-targets-around-the-half` | over a target still ahead, targets 2^51 − 16, 2^51, 2^51 + 16 and 2^51 + 2^40 ticks ahead | answered |
 | `h-the-short-timer` | over the reached reference and over a target still ahead, a target 10 ticks behind to 10 ahead of the counter at the strobe in quarter ticks, one read of the counter after the strobe, then the watch; 8 trials a distance | answered, and no trial without an alarm whose read still had the target ahead |
+| `level-wait` | a level's task, between the handlers and the executor, waits by its own timer (TIMG0 T0): 104 waits each of 10, 100, 1 000 and 10 000 us; as controls 16 waits with a shorter one kept beside, and 16 with a shorter one asked and let go | none shorter than asked by the system timer's clock, and in each one alarm, in the first control two |
+| `level-restart` | the task ended, retired and started again with what it gave back, ten times; then with a pend made while its line was closed. Behind each start 8 waits of 100 us | a pend behind the end polls nothing, a start polls once, in the last twice; the waits as in `level-wait` |
 | `enables-at-the-end` | the enables | every comparator enabled and every interrupt of theirs, as the start wrote them |
 
 Every answer is a measure of the results file: the tallies (trials, alarms
 before and after the strobe, early ones, those at the expected cycle and
-their spread), d′'s attempts, h's trials, g′'s table, hart 1's counts and
+their spread), d′'s attempts, h's trials, g′'s table, the level's waits and polls, hart 1's counts and
 the enables, with the two refuting counts (`*/future-without-alarm`,
 `h/refuting`). Times are the hart's cycles; `rate` converts them.
 

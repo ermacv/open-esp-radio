@@ -63,7 +63,7 @@ fails it, and so does a stale entry.
 | A state is a sum | Lints: `struct_excessive_bools`, `fn_params_excessive_bools`, with the root `clippy.toml`'s thresholds (`layers/` `the_clippy_configuration_holds_the_rules_thresholds`, `no_source_allows_or_expects_a_bool_lint`) | build |
 | | The lint `option_option`: an `Option` of an `Option` is an enum that names its cases | build |
 | | `layers/`: `hidden_flags_are_listed_and_only_shrink`, `hidden_bool_parameters_are_listed_and_only_shrink`, `option_slots_are_listed_and_only_shrink` | build |
-| Set up, take down | `hil/scenarios/radio-pair`'s level restarts (`level_restart.rs`): ten restarts of each board's task, each judged | stand |
+| Set up, take down | `hil/scenarios/timer-facts`'s case `level-restart` (`level.rs`): ten restarts of a level's task, each judged | stand |
 | | That a block is reset by its owner alone, goes into its reset by value and comes back as another type; that nothing is released by a token | types where the block has them, review elsewhere |
 | | That a stop leaves the state its start begins from, and every split has its reunion | review |
 | A level is a guard | Lints: `mem_forget` (the spelling and not the property: a guard can be leaked another way), `let_underscore_drop` (a guard dropped at once) | build |
