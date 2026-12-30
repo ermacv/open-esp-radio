@@ -57,7 +57,7 @@ reason = "One instruction each under the probe's own trap entry, written as asse
 
 [[package.metadata.open-radio.stack-reviews]]
 symbols = ["line_walk"]
-source = "hil/probes/esp32s31-hart-extensions/src/depth.rs"
+source = "hil/probes/esp32s31-hart-extensions/src/fills.rs"
 reason = "A walk over lines of code, each a leaf that returns, without a stack."
 
 [package.metadata.open-radio.panic-budget]

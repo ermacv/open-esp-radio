@@ -19,7 +19,7 @@ mod cases;
     unsafe_code,
     reason = "MEASURE: the probe owns the lines of code that it walks"
 )]
-mod depth;
+mod fills;
 #[cfg(target_arch = "riscv32")]
 mod image;
 #[cfg(not(target_arch = "riscv32"))]

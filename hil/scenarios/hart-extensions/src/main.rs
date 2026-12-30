@@ -117,29 +117,26 @@ fn unsound(hart: Which, registers: &[(&str, Register)]) -> Option<String> {
 
 /// Read every register once on `hart`.
 fn windows(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let mut kinds = vec![0xff_u8];
-    // Off, at each arbitration; forward and jumping.
-    for arbitration in 0..3_u8 {
-        kinds.extend([arbitration << 3, arbitration << 3 | 1]);
-    }
-    // On at 0, by each value of the bits.
-    for bits in 0..8_u8 {
-        kinds.extend([bits << 5 | 4, bits << 5 | 5]);
-    }
-    // On at 1: four rounds, then a hundred; and a hundred at 0 beside.
-    kinds.extend([
-        6,
-        7,
-        1 << 3 | 4,
-        1 << 3 | 5,
-        1 << 3 | 6,
-        1 << 3 | 7,
-        1 << 3 | 6,
-        1 << 3 | 7,
-    ]);
-    for kind in kinds {
-        let window = cx.call(oer_hil_services_hart_extensions::AskWindow { kind }, ANSWER)?;
-        cx.measure(format!("ahead-{kind}"), serde_json::json!(window.numbers));
+    let left = [
+        (0_u8, 1..16_u8),
+        (1, 1..16),
+        (2, 3..16),
+        (3, 3..16),
+        (4, 1..15),
+        (5, 1..15),
+        (6, 1..2),
+        (7, 1..2),
+        (8, 0..12),
+    ];
+    for (kind, words) in left {
+        for word in words {
+            let kind = kind << 4 | word;
+            let window = cx.call(oer_hil_services_hart_extensions::AskWindow { kind }, ANSWER)?;
+            cx.measure(
+                format!("fills-{}-{word}", kind >> 4),
+                serde_json::json!(window.numbers),
+            );
+        }
     }
     Ok(())
 }
