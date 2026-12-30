@@ -82,7 +82,7 @@ const _: () = {
 };
 /// The long places and the octets of each: a unit of two buffers.
 const LONG: usize = 2;
-pub(crate) const LONG_OCTETS: usize = 3_328;
+pub(crate) const LONG_OCTETS: usize = 4_992;
 /// A cell for every buffer beyond the ring's and for each long place.
 const DOWN: usize = RECEIVED - RING + LONG;
 /// The longest MPDU of a buffer, without its MIC and FCS, whichever way it goes: a longer frame is no
