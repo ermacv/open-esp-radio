@@ -16,8 +16,8 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_datapath::engine::Peer;
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{
-    Answer, CopiesFrames, First, Gives, GivesPlaces, Grant, GrantWay, LendsUnit, Receives, Room,
-    Sends, Stands, TakesGrant,
+    Answer, BothLacked, CopiesFrames, First, Gives, GivesPlaces, Grant, GrantWay, LendsUnit,
+    Receives, Room, Sends, Stands, TakesGrant,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
 use oer_protocols_ieee80211_wire::data::MsduParts;
@@ -609,7 +609,7 @@ impl<
         let (cell, place) = match self.lacked.get() {
             Lacked::Nothing => return Poll::Pending,
             Lacked::Place => (false, true),
-            Lacked::Both => (true, true),
+            Lacked::Both => (true, matches!(H::BOTH_LACKED, BothLacked::Either)),
         };
         let room = cell && self.units.poll_room(cx).is_ready();
         let copies = place && self.places.poll_asked(cx).is_ready();
