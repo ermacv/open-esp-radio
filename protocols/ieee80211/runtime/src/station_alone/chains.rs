@@ -2,7 +2,8 @@
 //! hears nothing has no code and no octet of it.
 
 use oer_portable_records_contracts_events::EventSink;
-use oer_protocols_ieee80211_core_datapath::engine::{JoinedUnits, RxRefusals};
+use oer_protocols_ieee80211_contracts_lower_mac::JoinedUnits;
+use oer_protocols_ieee80211_core_datapath::engine::{RxRefusals, UnitsInParts};
 use oer_protocols_ieee80211_core_datapath::events::DataEvent;
 
 /// A sink of the engine's events, and what it answers when the application asks. The level makes one for each
@@ -33,8 +34,10 @@ pub struct Counted<H: Hears> {
     /// What the engine refused of what was received, by its reasons and since the installation began. `None`
     /// while no data flows.
     pub refused: Option<RxRefusals>,
-    /// The units that it joined of several buffers, as long and as `None`.
-    pub joined: Option<JoinedUnits>,
+    /// The units of which the network got a part before the rest, as long and as `None`.
+    pub in_parts: Option<UnitsInParts>,
+    /// The units that the port joined of several buffers, since the level began.
+    pub joined: JoinedUnits,
     /// The word of the program's own sink.
     pub heard: H::Word,
 }

@@ -1362,13 +1362,24 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
     }
 
     /// A read of a wait's sample: answered by the models as every read is,
-    /// and not recorded. Its reader counts it.
+    /// and not recorded. Its reader counts it, and records the one that ended the wait
+    /// ([`Self::record_sample`]).
     pub fn sample_at(&self, memory: JournalBlock, offset: Offset, width: Width) -> u32 {
         self.answer(memory, offset, width)
     }
 
+    /// The read that [`Self::sample_at`] answered `value`, recorded: the last sample of a wait.
+    pub fn record_sample(&self, memory: JournalBlock, offset: Offset, width: Width, value: u32) {
+        self.record_read(memory, offset, width, value);
+    }
+
     fn read(&self, memory: JournalBlock, offset: Offset, width: Width) -> u32 {
         let value = self.answer(memory, offset, width);
+        self.record_read(memory, offset, width, value);
+        value
+    }
+
+    fn record_read(&self, memory: JournalBlock, offset: Offset, width: Width, value: u32) {
         let region = self.region(memory);
         let mut accesses = self.accesses.take();
         accesses.push(Access {
@@ -1379,7 +1390,6 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             value,
         });
         self.accesses.set(accesses);
-        value
     }
 
     fn write(&self, memory: JournalBlock, offset: Offset, width: Width, value: u32) {

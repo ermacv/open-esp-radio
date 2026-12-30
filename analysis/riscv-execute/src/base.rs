@@ -181,7 +181,8 @@ impl Machine {
         let arrival = (address, registers);
         match self.arrivals.insert(self.pc, arrival) {
             Some(previous) if previous == arrival => Repeat::Unchanged,
-            Some(_) | None => Repeat::Changed,
+            Some(_) => Repeat::Moved,
+            None => Repeat::Changed,
         }
     }
 

@@ -5,6 +5,7 @@
 //! [`left_out`] takes out these and no other. A step that the vendor makes no more stays in the expectation, and so does
 //! one that is another than its name; ours has neither, so the pair parts on it.
 
+use oer_analysis_journal_run::planes::Time;
 use oer_portable_machine_model::{Direction, Region};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
@@ -33,7 +34,8 @@ pub enum Gone {
     },
     /// A write of `value`, whatever the word held.
     Store { place: Place, value: u32 },
-    /// The command that reads an analog register: its byte is the hardware's.
+    /// The command that reads an analog register, and the wait for its host where it was busy: the byte
+    /// is the hardware's.
     Analog(Address),
 }
 
@@ -71,7 +73,10 @@ impl Gone {
             }
             Self::Analog(address) => matches!(steps.first(), Some(Step::Command(command))
                 if command.direction == ReadWrite::Read && command.address == address)
-            .then_some(1),
+            .then(|| match steps.get(1) {
+                Some(Step::Time(Time::Wait { .. })) => 2,
+                _ => 1,
+            }),
         }
     }
 

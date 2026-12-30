@@ -74,9 +74,12 @@ pub(crate) struct Lanes {
 /// The end by which the level says what was counted in it.
 pub(crate) struct Counts<T: Table>(pub(crate) CountedAnswers<T>);
 
-impl<T: Table> Reads<Engine<'_, '_, '_, '_, T>, T::Heard> for Counts<T> {
+impl<T: Table> Reads<StationPort<'_, '_, '_, T>, Engine<'_, '_, '_, '_, T>, T::Heard>
+    for Counts<T>
+{
     fn read(
         &mut self,
+        port: &StationPort<'_, '_, '_, T>,
         engine: &mut Engine<'_, '_, '_, '_, T>,
         heard: &mut T::Heard,
         cx: &mut Context<'_>,
@@ -86,7 +89,8 @@ impl<T: Table> Reads<Engine<'_, '_, '_, '_, T>, T::Heard> for Counts<T> {
         {
             reply.give(Counted {
                 refused: engine.interface().map(|flowing| flowing.refusals()),
-                joined: engine.interface().map(|flowing| flowing.joined_units()),
+                in_parts: engine.interface().map(|flowing| flowing.units_in_parts()),
+                joined: port.joined_units(),
                 heard: heard.word(),
             });
         }

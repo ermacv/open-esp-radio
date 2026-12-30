@@ -21,12 +21,14 @@ fn the_take_down_entry_switches_the_parts_off() {
     same(
         |hardware| super::own_fields::switch_off(hardware),
         |hardware| {
-            let blocks = phy_blocks_mut(hardware);
-            blocks.modem_syscon_radio.set_wifi(WifiEnable::Disabled);
-            blocks.modem_syscon_radio.set_mac_side(
+            let mut baseband = super::modem_baseband(hardware);
+            baseband.set_wifi(WifiEnable::Disabled);
+            baseband.set_mac_side(
                 oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::Bit28Opaque::Disabled,
             );
-            blocks.active_power.disable_frontend_baseband_i2c_power();
+            phy_blocks_mut(hardware)
+                .active_power
+                .disable_frontend_baseband_i2c_power();
         },
     );
 }

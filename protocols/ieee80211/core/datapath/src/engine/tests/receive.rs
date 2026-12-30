@@ -656,7 +656,8 @@ fn a_protected_link_takes_unprotected_eapol_alone() {
 }
 
 /// An A-MSDU is one loan, whose MSDUs lie in it in order, and holds one place until it comes home.
-/// Where the network lends nothing each is copied, when it takes them all.
+/// Where the network lends nothing each is copied, as far as it takes them, and the unit waits with the
+/// others.
 #[test]
 fn an_a_msdu_is_one_loan_or_a_copy_of_each_in_order() {
     for (loans, copies) in [(1, 0), (0, 3), (0, 2)] {
@@ -678,7 +679,8 @@ fn an_a_msdu_is_one_loan_or_a_copy_of_each_in_order() {
                     assert_eq!(around.port.places_held(), 0, "copied: back at once");
                 }
                 _ => {
-                    assert!(around.net.received.is_empty(), "all or none");
+                    let went = each[..2].iter().cloned().map(Got::Copied);
+                    assert!(went.eq(around.net.received.iter().cloned()));
                     assert_eq!(around.port.places_held(), 1, "it waits");
                 }
             }
@@ -1144,32 +1146,31 @@ fn a_hole_that_gives_way_to_a_full_network_costs_one_frame() {
     });
 }
 
-/// A joined unit, which cannot be lent, holds its place for no time. Behind a hole the window
-/// begins at it: what was retained goes before it, and the hole's frame is late. A network without
-/// room for it at once costs it alone.
+/// The first joined unit is lent as any other. The last of the port's few places for them is not: behind
+/// a hole the window begins at the unit in it, so what was retained goes before it and the hole's frame is
+/// late, and it goes to the network an MSDU at a time, as that has places, what came later behind it.
 #[test]
-fn a_joined_unit_waits_for_no_hole_and_for_no_room() {
+fn the_last_joined_unit_waits_for_no_hole_and_goes_in_parts() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         agreed(&mut *engine, &mut around, 100);
-        // 101 to 102 wait behind 100; 103 is missing too.
-        for sequence in [101, 102] {
-            around
-                .port
-                .land(&qos_data(sequence, sequence as u8), meta());
-        }
-        let _ = engine.received(&mut around.turn());
-        assert!(tags(&around).is_empty());
         around
             .port
-            .land_joined(&amsdu_numbered(104, &[41, 42]), meta());
+            .land_joined(&amsdu_numbered(100, &[1, 2, 3, 4, 5]), meta());
+        // 102 waits behind 101; 103 is missing too.
+        around.port.land(&qos_data(102, 102), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.net.lent.len(), 1, "the first, whole");
+        assert_eq!(lent_frames(&around, 0).len(), 5);
+        around.net.copy_room = 2;
+        around
+            .port
+            .land_joined(&amsdu_numbered(104, &[41, 42, 43, 44, 45]), meta());
+        around.port.land(&qos_data(105, 105), meta());
         assert_eq!(engine.received(&mut around.turn()), Rest::Event);
-        assert_eq!(tags(&around), [101, 102, 41, 42]);
-        assert_eq!(around.port.places_held(), 2, "101 and 102, lent");
-        assert_eq!(engine.deadline(), None, "no hole is open and nothing waits");
+        assert_eq!(tags(&around), [5, 102, 41, 42]);
         assert_eq!(station_flowing(&mut *engine).windows_moved(), 1);
-        assert_eq!(refusals(&mut *engine), RxRefusals::default());
         around.port.land(&qos_data(103, 103), meta());
         let _ = engine.received(&mut around.turn());
         let late = RxRefusals {
@@ -1177,28 +1178,66 @@ fn a_joined_unit_waits_for_no_hole_and_for_no_room() {
             ..RxRefusals::default()
         };
         assert_eq!(refusals(&mut *engine), late);
-        // In its turn it moves nothing; without room it is refused, and the next frame goes on.
+        for (room, tags_now) in [
+            (1, &[5, 102, 41, 42, 43][..]),
+            (3, &[5, 102, 41, 42, 43, 44, 45, 105]),
+        ] {
+            around.net.copy_room = room;
+            let _ = engine.returned(&mut around.turn());
+            assert_eq!(tags(&around), tags_now);
+        }
+        assert_eq!(refusals(&mut *engine), late);
+        assert_eq!(engine.deadline(), None, "nothing waits");
+        assert_eq!(around.port.places_held(), 3, "100, 102 and 105, lent");
+        let parts = UnitsInParts { begun: 1, lost: 0 };
+        assert_eq!(station_flowing(&mut *engine).units_in_parts(), parts);
+    });
+}
+
+/// What of a unit did not go in time is refused by the MSDU, and what waits behind it goes on.
+#[test]
+fn the_rest_of_a_unit_that_is_late_is_counted_by_the_msdu() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        around.port.keep_joined();
         around.net.copy_room = 1;
         around
             .port
-            .land_joined(&amsdu_numbered(105, &[51, 52]), meta());
-        around.port.land(&qos_data(106, 106), meta());
-        assert_eq!(engine.received(&mut around.turn()), Rest::Event);
-        assert_eq!(tags(&around), [101, 102, 41, 42, 106]);
-        assert_eq!(station_flowing(&mut *engine).windows_moved(), 1);
+            .land_joined(&amsdu_numbered(7, &[1, 2, 3, 4]), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [1]);
+        let until = engine.deadline().expect("the rest waits");
+        around.micros = until.as_micros() - 1;
+        around.port.land(&qos_data(8, 8), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [1, 8]);
         assert_eq!(
             refusals(&mut *engine),
             RxRefusals {
-                no_room_at_once: 1,
-                ..late
+                late: 3,
+                ..RxRefusals::default()
             }
         );
-        assert_eq!(engine.deadline(), None, "it does not wait");
-        let joined = JoinedUnits {
-            came: 2,
-            dropped: 1,
-        };
-        assert_eq!(station_flowing(&mut *engine).joined_units(), joined);
+        let parts = UnitsInParts { begun: 1, lost: 3 };
+        assert_eq!(station_flowing(&mut *engine).units_in_parts(), parts);
+        assert_eq!(around.port.places_held(), 1, "the one that is lent");
+    });
+}
+
+/// The controller is lent a frame that the port joined, in the last of its few places too.
+#[test]
+fn a_joined_frame_of_the_controllers_is_read_whole() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        around.port.keep_joined();
+        let mut long = beacon(1);
+        long.extend((0..2_000_u16).map(|at| at.to_le_bytes()[0]));
+        around.port.land_joined(&long, meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.told.frames, [(Some(0), long)]);
+        assert_eq!(around.told.up.len(), 1, "it has the unit itself");
     });
 }
 
@@ -1477,11 +1516,7 @@ fn architect_a_later_unit_does_not_overtake_one_that_waits() {
         around.port.land(&amsdu(&[1, 2]), meta());
         around.port.land(&data(2, IPV4, 3), meta());
         let _ = engine.received(&mut around.turn());
-        assert!(
-            around.net.received.is_empty(),
-            "the A-MSDU waits (room for one copy), and 3 went ahead of it: {:?}",
-            around.net.received
-        );
+        assert_eq!(tags(&around), [1], "2 waits, and 3 behind it");
     });
 }
 
@@ -1499,11 +1534,7 @@ fn architect_a_released_unit_does_not_overtake_one_that_waits() {
         around.port.land(&amsdu(&[1, 2]), meta());
         around.port.land(&qos_data(1, 3), meta());
         let _ = engine.received(&mut around.turn());
-        assert!(
-            around.net.received.is_empty(),
-            "the A-MSDU waits, and 3 went ahead of it: {:?}",
-            around.net.received
-        );
+        assert_eq!(tags(&around), [1], "2 waits, and 3 behind it");
     });
 }
 

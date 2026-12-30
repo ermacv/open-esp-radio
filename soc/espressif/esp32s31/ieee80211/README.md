@@ -34,7 +34,7 @@ are still taken down: a register is reached only behind the MAC, which the sessi
 | the order of the ring, the staging places, what lies between the ring's server and the port, the port's parts, the lanes of the bridge to the network, the way home of a received unit | uncached (`uncached_static!`): `Uncached`, from the table, and `Lent` |
 | the engine, the frames on the air, the station's machine, the lanes of its controller | the image's one static of `Places` |
 
-**The image chooses how much of it there is**, by four numbers in its manifest
+**The image chooses how much of it there is**, by five numbers in its manifest
 ([`build/image/radio`](../../../../build/image/radio/src/lib.rs)), which this package's recipe renders as
 constants. There is no other value for an image that names none: it does not build.
 
@@ -44,6 +44,7 @@ constants. There is no other value for an image that names none: it does not bui
 | `longest-chain` | the transmit side's buffers: a chain on the air, and one frame each of the engine and of the station; what the network fills at once, a chain and four; at 1 it sends no aggregate |
 | `gathers` | `beside-the-air`, the buffers of a second chain, gathered while the first is on the air; `behind-the-air`, none |
 | `ring` | the descriptors, each with its buffer, and with the window how many units come for one interrupt |
+| `units-over-buffers` | the places where a received A-MSDU over several buffers is joined, 4 992 octets each of the memory behind the cache: the network has all but one, so two at the least |
 
 The network holds as many units as come for one interrupt, four at the least, and the controller four. The
 receive side has three spares beside the ring's buffers and the staging places. A set that cannot work does
@@ -71,6 +72,7 @@ The two sizes that hang on the image's table, the engine's and the port's, are c
 ## What it does not do
 
 - HE: the port's set is HT at 20 and 40 MHz (`Caps`).
-- A frame that cannot be lent to the network is copied on the radio's level into one of four places of the
-  network's: a joined A-MSDU, an MSDU of fragments, and any frame while the network holds as many units as it is lent. An
-  A-MSDU is copied whole or not at all, so one of more MSDUs than there are places is lost.
+- A frame that is not lent to the network is copied on the radio's level into one of four places of the
+  network's: an A-MSDU joined in the last of the long places, an MSDU of fragments, and any frame while
+  the network holds as many units as it is lent. Of an A-MSDU of more MSDUs than places are free the rest
+  follows as they come back, and what of it did not go in 20 ms is lost.

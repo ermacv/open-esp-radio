@@ -307,26 +307,16 @@ fn wake_body<R: CalibrationAccess>(
     )?;
     crate::hardware::configure_phy_channel_bandwidth(calibrating.registers(), width);
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(calibrating.registers()).enable();
-    // The synthesizer's readiness, waited for as the channel's selection does: some 20 µs, and its bound of
-    // 10 ms is met by a synthesizer that never answers alone, which ends the wake.
+    // The synthesizer's readiness: some 20 µs, and the bound of 10 ms is met by a synthesizer that never
+    // answers alone, which ends the wake.
     //
-    // SOURCE: BLOB_LIBPHY_PHY_WAKEUP_INIT; the vendor's `phy_wait_freq_set_busy` has no bound.
-    let Ok(sampled) = crate::analog::rfpll::FREQUENCY_READY.tallied(
+    // SOURCE: BLOB_LIBPHY_PHY_WAKEUP_INIT.
+    crate::analog::rfpll::await_frequency(
         timer,
-        crate::wait::Polled::FrequencyReady,
-        || {
-            Ok::<_, core::convert::Infallible>(
-                crate::wake::frequency_ready(&mut calibrating).then_some(()),
-            )
-        },
-    );
-    if sampled.seen() == crate::wait::Seen::NotReady {
-        state.record_mut().exhausted(
-            crate::record::WaitSite::WakeFrequencyReady,
-            crate::record::Transaction::FrequencyReady,
-        );
-        return Err(PhyFault);
-    }
+        calibrating.registers(),
+        state.record_mut(),
+        crate::record::WaitSite::WakeFrequencyReady,
+    )?;
     bus::reset_clock_generator(&mut calibrating, timer, state.record_mut())?;
     Ok(())
 }

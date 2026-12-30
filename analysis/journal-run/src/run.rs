@@ -9,7 +9,7 @@
 //!   microsecond before it reads, the models answer it, and the journal
 //!   does not record it. The samples are counted, and their count is
 //!   marked once, [`Mark::Samples`], before the next entry or at the run's
-//!   end.
+//!   end; the last of them, which found what the wait was for, is recorded behind the mark.
 //! - A call to the hold the caller names, `a0` = n, is taken: it is marked
 //!   [`Asked::Hold`](oer_portable_machine_model::Asked::Hold) and moves the run's time n microseconds. Its own code
 //!   may read what no instruction of the set reads, such as the CPU's
@@ -26,12 +26,15 @@ use oer_analysis_riscv_execute::{
     Bus, C, Called, End, F, FRM, FReg, Loaded, M, Machine, Memory, Reg, Register, Registers,
     Repeat, Runs, Stop, Stored,
 };
-use oer_portable_machine_model::{Answers, EntryIndex, JournalLog, RunDuration};
+use oer_portable_machine_model::{Answers, EntryIndex, JournalBlock, JournalLog, RunDuration};
 
 use oer_analysis_riscv_model::CallAbi;
 
-use crate::{image::Image, planes::Mark};
-use oer_portable_values_address_space::{Address, Image as Space};
+use crate::{
+    image::Image,
+    planes::{Begins, Mark},
+};
+use oer_portable_values_address_space::{Address, Image as Space, Offset};
 
 #[cfg(test)]
 mod tests;
@@ -140,6 +143,14 @@ pub struct Calls<'c> {
     pub weak: &'c [Address<Space>],
 }
 
+/// Samples of one wait.
+#[derive(Clone, Copy)]
+struct Samples {
+    count: u32,
+    /// The last one: its word, its width and what it was answered.
+    last: (JournalBlock, Offset, oer_portable_machine_model::Width, u32),
+}
+
 /// The run's bus onto a journal.
 struct JournalBus<'l, A: Answers> {
     log: &'l JournalLog<A, Mark>,
@@ -147,11 +158,14 @@ struct JournalBus<'l, A: Answers> {
     /// The entries the run made.
     entries: EntryIndex,
     /// The samples counted since the last entry: reads that repeated a load
-    /// that changed nothing, answered and not recorded.
-    samples: u32,
+    /// that changed nothing, answered and not recorded yet.
+    samples: Option<Samples>,
     /// The address of the last read recorded, while no other entry
     /// followed it: the word a sample must read to be that read's.
     waited: Option<Address<Space>>,
+    /// The instruction that made that read, and whether it had read the word just before too: which read
+    /// a wait begins with.
+    reader: Option<(Address<Space>, Begins)>,
     /// The address each run of entries was made from, with the index of
     /// the entry it begins at; the report names its function.
     labels: Vec<(EntryIndex, Address<Space>)>,
@@ -173,8 +187,9 @@ impl<'l, A: Answers> JournalBus<'l, A> {
             log,
             calls,
             entries: EntryIndex::new(0),
-            samples: 0,
+            samples: None,
             waited: None,
+            reader: None,
             labels: Vec::new(),
             marked_return: vec![None; calls.marked.len()],
             paired_returns: Vec::new(),
@@ -183,11 +198,17 @@ impl<'l, A: Answers> JournalBus<'l, A> {
     }
 
     /// The samples counted since the last entry, marked as one entry
-    /// before the next.
+    /// before the next, and the last of them recorded behind it.
     fn flush(&mut self) {
-        if self.samples > 0 {
-            let samples = core::mem::take(&mut self.samples);
-            self.mark(Mark::Samples(samples));
+        if let Some(Samples { count, last }) = self.samples.take() {
+            let begins = self.reader.map_or(Begins::AtTheLast, |(_, begins)| begins);
+            self.mark(Mark::Samples {
+                repeats: count,
+                begins,
+            });
+            let (memory, offset, width, value) = last;
+            self.log.record_sample(memory, offset, width, value);
+            self.entries = self.entries.next();
         }
     }
 
@@ -228,13 +249,31 @@ impl<A: Answers> Bus for JournalBus<'_, A> {
         }
         if repeat == Repeat::Unchanged && self.waited == Some(address) {
             // A sample of a wait: its time moves, the models answer it, and
-            // it is counted, not recorded.
+            // it is counted, and recorded where it is the last.
             self.log.time().advance(RunDuration::from_micros(1));
-            self.samples = self.samples.saturating_add(1);
-            return Loaded::Value(self.log.sample_at(memory, offset, journal_width(width)));
+            let width = journal_width(width);
+            let value = self.log.sample_at(memory, offset, width);
+            self.samples = Some(Samples {
+                count: self
+                    .samples
+                    .map_or(1, |samples| samples.count.saturating_add(1)),
+                last: (memory, offset, width, value),
+            });
+            return Loaded::Value(value);
         }
         self.flush();
         self.label(pc);
+        let again = repeat == Repeat::Moved
+            && self.waited == Some(address)
+            && self.reader.is_some_and(|(reader, _)| reader == pc);
+        self.reader = Some((
+            pc,
+            if again {
+                Begins::AtTheOneBefore
+            } else {
+                Begins::AtTheLast
+            },
+        ));
         self.waited = Some(address);
         let value = self.log.read_at(memory, offset, journal_width(width));
         self.entries = self.entries.next();

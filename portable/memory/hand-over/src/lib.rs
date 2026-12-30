@@ -42,8 +42,8 @@ pub use lossy::{Came, LossyQueue, LossyReceiver, LossySender, Sent, Wish};
 pub use queue::{
     AffineSpscQueue, AffineSpscReceiver, AffineSpscSendPermit, AffineSpscSender,
     AffineSpscTryReceiveError, AffineSpscTrySendError, Circulating, Circulation, CirculationRaise,
-    CirculationReceive, CirculationSend, CirculationTake, Ends, Grant, Lender, Lending, Lent,
-    Scope, Ticket, Whole, generation,
+    CirculationReceive, CirculationSend, CirculationTake, Ends, Grant, HandedIn, Lender, Lending,
+    Lent, Scope, Ticket, Whole, generation,
 };
 pub use waking::{
     BurstPermit, BurstToAsker, NotifyCell, QueueNotify, WakingSpscQueue, WakingSpscReceiver,

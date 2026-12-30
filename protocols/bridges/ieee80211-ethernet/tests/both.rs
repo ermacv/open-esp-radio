@@ -671,6 +671,7 @@ fn the_end_of_one_touches_nothing_of_the_other() {
         assert_eq!(access_point.link(), up);
         assert_eq!(write(access_point, (OWN, CLIENT), 2), Lent::One);
         land(&mut model, &from_client(1, 3));
+        model.keep_joined();
         model.land_joined(&from_client(2, 4), RxMeta::unavailable(channel()));
         pass!(engine, both, model, &mut cx);
         assert_eq!(went(&model), [(CLIENT, 2)]);

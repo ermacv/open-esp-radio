@@ -274,9 +274,7 @@ impl Root {
                 ),
                 crate::system::boot::AnalogMasterClock::new(
                     radio_clocks.modem_lpcon_chip_clocks,
-                    oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemGates::new(
-                        radio_clocks.modem_syscon_clocks,
-                    ),
+                    radio_clocks.modem_syscon_clocks,
                 ),
             ),
             timer_group0: TimerGroup0Clock::new(hp_sys_clkrst_timg0),

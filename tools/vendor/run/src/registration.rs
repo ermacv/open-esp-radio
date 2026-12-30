@@ -2,6 +2,7 @@
 //! given ESP-IDF's default `init_data` and a zeroed `cal_data`, against our
 //! `register_state`, each on a journal of its own over the same models.
 
+use core::cell::Cell;
 use oer_analysis_journal_run::{
     image::{Image, LoadError},
     planes::{self, Mark, Viewed},
@@ -9,7 +10,7 @@ use oer_analysis_journal_run::{
 };
 use oer_analysis_riscv_execute::{Contents, Reg, Segment};
 use oer_ip_espressif_fe_model::estimator::{
-    Accumulators, DcoCodes, Estimator, EstimatorScript, Signal,
+    Accumulators, DcoCodes, Estimator, EstimatorScript, Readiness, Signal,
 };
 use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
@@ -18,10 +19,11 @@ use oer_ip_espressif_fe_model::power_detector::Conversion;
 use oer_ip_espressif_fe_model::power_detector::Samples;
 use oer_ip_espressif_fe_model::power_detector::Sar;
 use oer_ip_espressif_fe_model::power_detector::SarScript;
-use oer_ip_espressif_fe_model::transmit_dc_offset::{Comparator, TxDcMeasurement, TxDcScript};
+use oer_ip_espressif_fe_model::transmit_dc_offset::{
+    Comparator, Measurement, TxDcMeasurement, TxDcScript,
+};
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
 use oer_portable_machine_model::JournalPlaces;
-use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, EntryIndex, JournalLog, Region, RunInstant};
 use oer_portable_values_address_space::{Address as ImageAddress, Image as Space};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
@@ -112,21 +114,47 @@ pub const ARGUMENTS: [(Reg, u32); 3] = [
 ///   written. SOURCE: rev0 ROM `phy_rfpll_chgp_cal` reads the lock status
 ///   up to 100 times, 20 µs apart, and prints when it never sees it
 ///   (`CHARGE_PUMP_POLL` in the PHY crate).
-pub struct Settled(pub AnalogAsWritten);
+pub struct Settled {
+    space: AnalogAsWritten,
+    /// The reads of either, since the last write to the space, that find it not there yet.
+    unsettled: u32,
+    /// Those reads so far.
+    reads: Cell<u32>,
+}
+
+impl Settled {
+    /// Over `space`, each there behind `unsettled` reads.
+    pub const fn behind(unsettled: u32, space: AnalogAsWritten) -> Self {
+        Self {
+            space,
+            unsettled,
+            reads: Cell::new(0),
+        }
+    }
+
+    /// Whether this read of one of the two finds it there.
+    fn is_there(&self) -> bool {
+        let earlier = self.reads.get();
+        self.reads.set(earlier.saturating_add(1));
+        earlier >= self.unsettled
+    }
+}
 
 impl AnalogSpace for Settled {
     fn written(&self, address: Address, byte: u8, now: RunInstant) {
-        self.0.written(address, byte, now);
+        self.reads.set(0);
+        self.space.written(address, byte, now);
     }
 
     fn answer(&self, address: Address, now: RunInstant) -> u8 {
         use analog_i2c::rfpll::charge_pump_lock_status::{ADDRESS, CHARGE_PUMP_LOCK_STATUS};
-        let byte = self.0.answer(address, now);
+        let byte = self.space.answer(address, now);
         if address == analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
-            oer_soc_espressif_esp32s31_drivers_radio_phy::PHY_I2C_SDM_STABLE_VALUE
+            let stable = oer_soc_espressif_esp32s31_drivers_radio_phy::PHY_I2C_SDM_STABLE_VALUE;
+            if self.is_there() { stable } else { !stable }
         } else if address == ADDRESS {
             CHARGE_PUMP_LOCK_STATUS
-                .place(1)
+                .place(u8::from(self.is_there()))
                 .map_or(byte, |locked| locked.apply(byte))
         } else {
             byte
@@ -171,6 +199,30 @@ impl World {
         }
     }
 
+    /// Made up: more than one read each, and no length that a side gives up at.
+    const fn takes(self) -> Takes {
+        match self {
+            Self::Still => Takes {
+                pbus: 0,
+                analog: 0,
+                settling: 0,
+                synthesizer: 0,
+                detector: 0,
+                estimator: 0,
+                tx_dc: 0,
+            },
+            Self::Moving | Self::Far => Takes {
+                pbus: 2,
+                analog: 3,
+                settling: 2,
+                synthesizer: 4,
+                detector: 2,
+                estimator: 3,
+                tx_dc: 2,
+            },
+        }
+    }
+
     const fn detector(self) -> Detector {
         match self {
             Self::Still => Detector::Quiet,
@@ -192,6 +244,25 @@ impl World {
             Self::Moving | Self::Far => MOVING_TX_DC,
         }
     }
+}
+
+/// How long each device takes: the reads of its status that find it busy behind what started it. Counted in reads and
+/// not in time, for the two sides' clocks move otherwise; and the hold that a side makes between them is its own.
+struct Takes {
+    /// PBUS, behind a force test.
+    pbus: u32,
+    /// A host of the analog bus, behind a command.
+    analog: u32,
+    /// The analog supply's settling and the charge pump's lock.
+    settling: u32,
+    /// The frequency synthesizer, behind a channel's switch.
+    synthesizer: u32,
+    /// The power detector's conversion.
+    detector: u32,
+    /// The receive estimator's measurement.
+    estimator: u32,
+    /// The TX DC's measurement.
+    tx_dc: u32,
 }
 
 /// A receiver whose offset lies a little off the middle of each DCO's range, on either side of it, and a
@@ -281,25 +352,33 @@ fn far(codes: [u16; 2]) -> u16 {
     bowl(codes, [276, 239])
 }
 
-/// The models: PBUS and the analog master idle at their first read, the
-/// Wi-Fi baseband enabled, the analog devices settled ([`Settled`]), the frequency
-/// synthesizer ready at the first read after each software start, as the
-/// HAL's model of it says a ready synthesizer reads; the measurements as
-/// `world` says.
+/// The models: the Wi-Fi baseband enabled, the analog registers behind a power cycle; the measurements, and how long
+/// each device takes, as `world` says.
 pub fn devices(world: World) -> Devices {
+    let takes = world.takes();
     let mut devices = PhyDevices::with_analog(
-        PbusScript::Idle(HostIdle::AtFirstRead),
+        PbusScript::BusyReads(takes.pbus),
         WifiBaseband::Enabled,
         AnalogMaster::new(
-            HostScript::Idle(HostIdle::AtFirstRead),
-            Settled(behind_a_power_cycle()),
+            HostScript::BusyReads(takes.analog),
+            Settled::behind(takes.settling, behind_a_power_cycle()),
         ),
         FromFacts,
     );
-    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
-    devices.fe.sar = Sar::new(world.detector().script());
-    devices.fe.estimator = Estimator::new(world.estimator());
-    devices.fe.tx_dc = TxDcMeasurement::new(world.tx_dc());
+    devices.fe.frequency =
+        FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(takes.synthesizer));
+    devices.fe.sar = Sar::new(SarScript {
+        ready: Conversion::After(takes.detector),
+        ..world.detector().script()
+    });
+    devices.fe.estimator = Estimator::new(EstimatorScript {
+        ready: Readiness::After(takes.estimator),
+        ..world.estimator()
+    });
+    devices.fe.tx_dc = TxDcMeasurement::new(TxDcScript {
+        ready: Measurement::After(takes.tx_dc),
+        ..world.tx_dc()
+    });
     devices
 }
 
@@ -409,7 +488,7 @@ pub struct State {
 pub fn state(log: &JournalLog<Devices, Mark>) -> State {
     State {
         memories: log.memories(),
-        analog: log.answers().analog.space().0.written_bytes(),
+        analog: log.answers().analog.space().space.written_bytes(),
     }
 }
 
@@ -635,7 +714,7 @@ mod tests {
     #[test]
     fn the_settled_devices_answer_stable_and_locked_and_the_rest_as_written() {
         use analog_i2c::rfpll::charge_pump_lock_status::{ADDRESS, CHARGE_PUMP_LOCK_STATUS};
-        let space = Settled(AnalogAsWritten::behind_the_sensor_s_power_on());
+        let space = Settled::behind(0, AnalogAsWritten::behind_the_sensor_s_power_on());
         let sdm = analog_i2c::sdm::update_enable::UPDATE_ENABLE.address();
         assert_eq!(
             space.answer(sdm, oer_portable_machine_model::RunInstant::from_micros(0)),

@@ -104,7 +104,7 @@ pub const WHOLE: Pair<Stack> = Pair {
             ("phy_get_dco_comp", Answered::By(0)),
         ],
         Some(Structures {
-            given: |_| vec![super::structure(GIVEN, &[])],
+            given: |_| vec![super::structure(GIVEN, &[(0, super::unused(4))])],
             left: |_| Vec::new(),
         }),
         held_alone,
@@ -140,7 +140,7 @@ pub const ONE_STEP: Pair<Stack> = frame(
         ("phy_get_data_sat", Answered::By(0)),
     ],
     Some(Structures {
-        given: |_| vec![super::structure(GIVEN, &[])],
+        given: |_| vec![super::structure(GIVEN, &[(0, super::unused(4))])],
         left: |_| Vec::new(),
     }),
     held_alone,

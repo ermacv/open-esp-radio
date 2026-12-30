@@ -144,7 +144,9 @@ fn fixture(services: Vec<Service<u32>>) -> Fixture {
                 ends: Ends {
                     down: down.split().0,
                     spares: Box::leak(Box::default()),
-                    places: places.of([(); 2].map(|()| &mut *Box::leak(Box::new([0; L])))),
+                    places: places
+                        .of([(); 2].map(|()| &mut *Box::leak(Box::new([0; L]))))
+                        .0,
                 },
                 orders: orders_taken,
                 indication: indicated,

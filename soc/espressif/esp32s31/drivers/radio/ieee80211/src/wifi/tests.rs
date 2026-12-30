@@ -88,9 +88,10 @@ const TABLE_AT: u32 = ARENA_AT + 0x1_0000;
 /// The ring's buffers, one a staging place and one in reserve, and the transmit side's.
 const COUNT: usize = RING + STAGING + 1 + FRAMES;
 const PLACE: usize = COUNT * SIZE;
-/// A long place: a frame over two buffers, of which there is one.
+/// A long place: a frame over two buffers, of which there are two.
 const LONG: usize = 2 * SIZE;
-const DOWN: usize = STAGING + 2;
+const LONGS: usize = 2;
+const DOWN: usize = STAGING + 1 + LONGS;
 
 /// The set of these tests' image: the port's without HE, with their buffers.
 struct Caps;
@@ -319,7 +320,7 @@ impl<H: Dma> PublishedRing for SuiteRing<H> {
 }
 
 type Server<H> = TaskServer<SuiteRing<H>, LONG>;
-type Side<H> = RxSide<'static, H, Server<H>, PLACE, LONG, DOWN, 1, STAGING>;
+type Side<H> = RxSide<'static, H, Server<H>, PLACE, LONG, DOWN, LONGS, STAGING>;
 type At<H> = <Side<H> as ReceiveSide>::Resting;
 
 /// The receive side, whose server may end late.
@@ -338,8 +339,8 @@ impl<H: Dma> ReceiveSide for Lingering<H> {
     type Resting = At<H>;
     type Serving = <Side<H> as ReceiveSide>::Serving;
     type Stops = Lingers<H>;
-    type Held = Held<H>;
-    type Lent = Loan<H, PLACE>;
+    type Held = HeldUnit<H>;
+    type Lent = LentUnit<H, PLACE, LONG>;
     const STAGING: usize = STAGING;
     const UNITS: RingUnits = <Side<H> as ReceiveSide>::UNITS;
 
@@ -398,8 +399,11 @@ impl<H: Dma> ReceiveSide for Lingering<H> {
     fn home(&mut self) -> Result<PlacesHome<'_>, usize> {
         self.side.home()
     }
-    fn open(&mut self) -> usize {
-        self.side.open()
+    fn open(&mut self, served: Option<&Self::Serving>, hart: &()) -> usize {
+        self.side.open(served, hart)
+    }
+    fn joined_units(&self) -> JoinedUnits {
+        self.side.joined_units()
     }
     fn service(
         &mut self,
@@ -410,19 +414,16 @@ impl<H: Dma> ReceiveSide for Lingering<H> {
     ) -> Emptied {
         self.side.service(served, reception, hart, staged)
     }
-    fn take(&mut self, place: Index<PLACES>) -> Option<Taken<Held<H>>> {
+    fn take(&mut self, place: Index<PLACES>) -> Option<Taken<HeldUnit<H>>> {
         self.side.take(place)
     }
     fn unit(&self, place: Index<PLACES>) -> &Staged<UnitMeta> {
         self.side.unit(place)
     }
-    fn held<'s>(&'s self, held: &'s Held<H>) -> &'s [u8] {
-        self.side.held(held)
+    fn held<'s>(&'s self, place: Index<PLACES>, held: &'s HeldUnit<H>) -> &'s [u8] {
+        self.side.held(place, held)
     }
-    fn joined(&self, place: Index<PLACES>) -> &[u8] {
-        self.side.joined(place)
-    }
-    fn lend(&mut self, place: Index<PLACES>, held: Held<H>) -> Loan<H, PLACE> {
+    fn lend(&mut self, place: Index<PLACES>, held: HeldUnit<H>) -> LentUnit<H, PLACE, LONG> {
         self.side.lend(place, held)
     }
     fn close(&mut self, served: Option<&Self::Serving>, back: PlaceSet, hart: &()) -> Rest {
@@ -496,8 +497,8 @@ where
         let book = Box::leak(Box::new(BookPlace::EMPTY));
         let (book, installation) = device::transmit_side(arena, rooms, book);
         let (down_tx, down) = Box::leak(Box::new(AffineSpscQueue::new())).split();
-        let long: &'static mut [u8; LONG] = Box::leak(Box::new([0; LONG]));
-        let places = Box::leak(Box::new(Lending::new())).of([long]);
+        let stores = [(); LONGS].map(|()| &mut *Box::leak(Box::new([0; LONG])));
+        let (places, long) = Box::leak(Box::new(Lending::new())).of(stores);
         let (session, link) = Session::new(Rc::new(RingMemory {
             descriptors,
             at: TABLE_AT,
@@ -550,7 +551,7 @@ where
         let side = RxSide::new::<FRAMES>(
             arena,
             oer_portable_memory_placement::Uncached::host(Box::leak(Box::new(Staging::new()))),
-            Receive::new(TaskServer::new(), PortEnds { down, spares }),
+            Receive::new(TaskServer::new(), PortEnds { down, spares, long }),
         );
         let (raise, seen) = mac_hand_over(
             Box::leak(Box::new(Latch::new())),
@@ -1341,7 +1342,13 @@ cases! {
         |stand, rights| suite::a_unit_is_in_one_place(&mut stand, rights);
     a_frame_of_several_buffers_is_handed_joined: StationModel, "wifi_test_joined",
         |stand, rights| suite::a_frame_of_several_buffers_is_handed_joined(
-            &mut stand, rights, 200, 1);
+            &mut stand, rights, 200, LONGS);
+    a_ring_that_stands_for_a_joined_unit_goes_on: StationModel, "wifi_test_stands_long",
+        |stand, rights| suite::a_ring_that_stands_for_a_joined_unit_goes_on_as_a_loan_comes_home(
+            &mut stand, rights, 200, LONGS);
+    the_last_joined_unit_is_not_for_the_network: StationModel, "wifi_test_last",
+        |stand, rights| suite::the_last_joined_unit_is_not_for_the_network(
+            &mut stand, rights, 200, LONGS);
     a_dropped_unit_keeps_its_place_until_the_stop: StationModel, "wifi_test_dropped",
         |stand, rights| suite::a_dropped_unit_keeps_its_place_until_the_stop(&mut stand, rights);
     a_buffer_being_written_keeps_the_memory_out: StationModel, "wifi_test_written",
@@ -1668,7 +1675,7 @@ cases! {
             let resting = spares.resting();
             let mut came = spares.pick().expect("a spare");
             arena.bytes_mut(&mut came).fill(7);
-            let mut unit: Loan<AtHome, PLACE> = arena.loan(arena.hold(came));
+            let mut unit: oer_portable_memory_dma::arena::Loan<AtHome, PLACE> = arena.loan(arena.hold(came));
             // As the engine lends it: from the frame on.
             unit.advance(8).expect("the room of an entry");
             let front = Length::constant::<FRONT>();

@@ -138,8 +138,8 @@ pub use life::{
     Stopping, UnitsHome,
 };
 pub use receive::{
-    Joined, Lendable, PLACES, PlaceSet, ReceivePort, Received, Rest, RingUnits, Round, RxHead,
-    RxHeader, Staged, StagedPlaces, Taken, UnitHandle, UnitRef,
+    JoinedUnits, Last, Lendable, PLACES, PlaceSet, ReceivePort, Received, Rest, RingUnits, Round,
+    RxHead, RxHeader, Staged, StagedPlaces, Taken, UnitHandle, UnitRef,
 };
 pub use transmit::{
     Behind, ByContender, ChainKey, Delivery, Elsewhere, Exchange, FrameRoom, Frames, FrontLength,

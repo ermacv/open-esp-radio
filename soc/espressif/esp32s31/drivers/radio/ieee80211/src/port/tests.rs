@@ -241,6 +241,7 @@ fn fixture() -> Fixture {
     let (order, orders) = Box::leak(Box::new(Latch::<Orders>::new())).split();
     let (indicated, indications) = Box::leak(Box::new(Latch::<Indication>::new())).split();
     let (down_tx, down_rx) = down.split();
+    let (places, long) = places.of([Box::leak(Box::new([0; L]))]);
     spares.0.borrow_mut().extend(100..104);
     let raises = Raises::default();
     let port = Receive::new(
@@ -256,6 +257,7 @@ fn fixture() -> Fixture {
         PortEnds {
             down: down_rx,
             spares,
+            long,
         },
     );
     let at = AtRest::new(
@@ -264,7 +266,7 @@ fn fixture() -> Fixture {
             ends: Ends {
                 down: down_tx,
                 spares,
-                places: places.of([Box::leak(Box::new([0; L]))]),
+                places,
             },
             orders,
             indication: indicated,
@@ -444,15 +446,16 @@ fn by_the_task(
     let (down_tx, down) =
         Box::leak(Box::new(AffineSpscQueue::<Down<'static, u32, L>, N>::new())).split();
     let places = Box::leak(Box::new(Lending::<&'static mut [u8; L], 1>::new()));
+    let (places, long) = places.of([Box::leak(Box::new([0; L]))]);
     let spares: &'static Pool = Box::leak(Box::default());
     spares.0.borrow_mut().extend(100..104);
     log.borrow_mut().clear();
     (
-        Receive::new(TaskServer::new(), PortEnds { down, spares }),
+        Receive::new(TaskServer::new(), PortEnds { down, spares, long }),
         Ends {
             down: down_tx,
             spares,
-            places: places.of([Box::leak(Box::new([0; L]))]),
+            places,
         },
     )
 }

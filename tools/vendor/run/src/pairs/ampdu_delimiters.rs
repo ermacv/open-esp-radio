@@ -50,7 +50,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Device as _, Laid, Links as _};
 
 use super::rates::{Minted, minting};
-use super::{Devices, Made, Pair, Start, Step, Structures, structure};
+use super::{Devices, Made, Pair, Start, Step, Structures, structure, unused};
 use crate::within;
 
 /// One case: the rate the aggregate is sent at, the recipient's minimum
@@ -241,10 +241,13 @@ fn given(case: Case) -> Vec<Segment> {
                 (52, &FLAGS.get().to_le_bytes()),
             ],
         ),
-        structure(FLAGS, &[(0, &(1_u32 << 18).to_le_bytes())]),
+        structure(FLAGS, &[(0, &(1_u32 << 18).to_le_bytes()), (16, &[0; 4])]),
         structure(PEER, &[(0x82, &case.spacing.vendor().to_le_bytes())]),
-        structure(DESCRIPTOR, &[(4, &BUFFER.get().to_le_bytes())]),
-        structure(BUFFER, &[]),
+        structure(
+            DESCRIPTOR,
+            &[(0, unused(4)), (4, &BUFFER.get().to_le_bytes())],
+        ),
+        structure(BUFFER, &[(30, unused(2))]),
     ]
 }
 

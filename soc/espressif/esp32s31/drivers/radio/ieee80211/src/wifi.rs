@@ -40,7 +40,7 @@ use oer_ip_espressif_wifi_mac_block::{
     events::MacInterruptSeen,
     transmit::{TxInstallation, TxRoom},
 };
-use oer_portable_memory_dma::arena::{Arena, Brand, HandleSet, Held, Home, Loan};
+use oer_portable_memory_dma::arena::{Arena, Brand, HandleSet, Home};
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_placement::{Occupied, Uncached};
 use oer_portable_time_contracts_clock::Clock;
@@ -52,12 +52,12 @@ use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Agreement, AgreementSlot, Behind, ChainKey, ControlCommands, Facts, FrontLength, GatePort,
     GroupSlot, HardwareIs, Ieee80211Capabilities, InstalledGroup, InstalledPairwise,
-    InterfaceProtection, InterfaceRole, Laying, LayingBlock, Layout, LinkCommands, NoBuffer,
-    NotLaid, PLACES, PairwiseSlot, PlaceSet, PortBase, PortRates, PortWake, Prepared, Publish,
-    Published, QueueNow, ReceiveOff, ReceivePort, Receiving, Rest, RingUnits, RxCryptoStatus,
-    RxHead, RxHeader, SentOf, Settlement, Signal, Staged, StagedPlaces, Start, SupportedBlockAck,
-    SupportedChannel, Taken, TsfRunning, TsfStopped, TxContender, TxPort, TxQueue, TxQueuePlace,
-    TxTypes, ValueCommand, data::Sealed,
+    InterfaceProtection, InterfaceRole, JoinedUnits, Laying, LayingBlock, Layout, LinkCommands,
+    NoBuffer, NotLaid, PLACES, PairwiseSlot, PlaceSet, PortBase, PortRates, PortWake, Prepared,
+    Publish, Published, QueueNow, ReceiveOff, ReceivePort, Receiving, Rest, RingUnits,
+    RxCryptoStatus, RxHead, RxHeader, SentOf, Settlement, Signal, Staged, StagedPlaces, Start,
+    SupportedBlockAck, SupportedChannel, Taken, TsfRunning, TsfStopped, TxContender, TxPort,
+    TxQueue, TxQueuePlace, TxTypes, ValueCommand, data::Sealed,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, channel::Channel, power::Dbm};
@@ -83,7 +83,7 @@ use crate::{
     powers::{ChannelPowers, PowerTargets},
     received::UnitMeta,
     server::{Ended, Ending, RingServer},
-    staged::{Asked, PlacesHome, Reception, Staging, Up},
+    staged::{Asked, HeldUnit, LentUnit, PlacesHome, Reception, Staging, Up},
     transmit::{
         AirOut, NoDenial, TX_QUEUES, TxAir, TxCounts, TxDevice, TxLaid, TxMac, TxParts, TxTime,
     },
@@ -269,7 +269,7 @@ pub trait ReceiveSide {
     type Serving;
     /// Its stop under way.
     type Stops;
-    /// The owner of a taken unit's buffer: it borrows nothing.
+    /// The owner of a taken unit's octets: it borrows nothing.
     type Held: 'static;
     /// A unit lent to the network.
     type Lent: AsRef<[u8]>;
@@ -324,8 +324,10 @@ pub trait ReceiveSide {
     fn home(&mut self) -> Result<PlacesHome<'_>, usize>;
     /// [`Staging::waits`], of a task that looks at [`Self::home`] behind it.
     fn waits_home(&self, cx: &Context<'_>);
-    /// [`Staging::open`].
-    fn open(&mut self) -> usize;
+    /// [`Staging::open`], and whoever serves the ring told of what went up.
+    fn open(&mut self, served: Option<&Self::Serving>, hart: &Self::Hart) -> usize;
+    /// [`Staging::joined_units`].
+    fn joined_units(&self) -> JoinedUnits;
     /// The ring served, and what is down staged ([`Staging::stage`]) as `staged` says; whether the queue down is
     /// empty behind it.
     fn service(
@@ -339,10 +341,8 @@ pub trait ReceiveSide {
     fn take(&mut self, place: Index<PLACES>) -> Option<Taken<Self::Held>>;
     /// [`Staging::unit`].
     fn unit(&self, place: Index<PLACES>) -> &Staged<UnitMeta>;
-    /// [`Arena::held_bytes`].
-    fn held<'s>(&'s self, held: &'s Self::Held) -> &'s [u8];
-    /// [`Staging::joined`].
-    fn joined(&self, place: Index<PLACES>) -> &[u8];
+    /// [`Staging::held`].
+    fn held<'s>(&'s self, place: Index<PLACES>, held: &'s Self::Held) -> &'s [u8];
     /// [`Staging::lend`].
     fn lend(&mut self, place: Index<PLACES>, held: Self::Held) -> Self::Lent;
     /// [`Staging::close`], and whoever serves the ring told of what went up.
@@ -373,8 +373,8 @@ impl<
     type Resting = V::Resting;
     type Serving = V::Serving;
     type Stops = V::Stops;
-    type Held = Held<H>;
-    type Lent = Loan<H, BYTES>;
+    type Held = HeldUnit<H>;
+    type Lent = LentUnit<H, BYTES, L>;
     const STAGING: usize = STAGING;
     const UNITS: RingUnits = {
         // A unit in each descriptor, and one in each cell of the queue down.
@@ -442,23 +442,30 @@ impl<
         // with no spare and no unit down every place holds one. Nobody else waits: the next round
         // takes it.
         if !self.staging.has_room().is_raised() {
-            return self.staging.waits_for_one(cx);
+            return self.staging.waits_for_one(&self.receive.ends, cx);
         }
         let nobody_down = match &served {
             Some(_) => Signal::Quiet,
-            None => self.staging.waits_for_one(cx),
+            None => self.staging.waits_for_one(&self.receive.ends, cx),
         };
-        if let Some(served) = served {
+        let ends = &self.receive.ends;
+        let stands = served.is_some_and(|served| {
             self.receive.look(served);
+            ends.down.is_empty() && self.receive.wants_place(served).is_raised()
+        });
+        // A ring that stands for a long place waits for one, whatever is free here.
+        if stands {
+            return self.staging.waits_for_long(ends, cx);
         }
-        match self.receive.ends.down.is_empty() {
+        match ends.down.is_empty() {
             true => nobody_down,
             false => Signal::Raised,
         }
     }
 
     fn home(&mut self) -> Result<PlacesHome<'_>, usize> {
-        self.staging.open(self.receive.ends.spares);
+        // The radio does not run: nobody serves its ring.
+        let _: (usize, Up) = self.staging.open(&mut self.receive.ends);
         self.staging.home()
     }
 
@@ -467,8 +474,17 @@ impl<
     }
 
     #[oer_portable_memory_hot::uncached]
-    fn open(&mut self) -> usize {
-        self.staging.open(self.receive.ends.spares)
+    fn open(&mut self, served: Option<&V::Serving>, hart: &V::Hart) -> usize {
+        let (freed, up) = self.staging.open(&mut self.receive.ends);
+        if let (Some(served), Up::Something) = (served, up) {
+            // As in `service`: a server in the port's own task has its next look.
+            let _: Rest = self.receive.went_up(served, hart);
+        }
+        freed
+    }
+
+    fn joined_units(&self) -> JoinedUnits {
+        self.staging.joined_units()
     }
 
     #[oer_portable_memory_hot::uncached]
@@ -497,23 +513,19 @@ impl<
         }
     }
 
-    fn take(&mut self, place: Index<PLACES>) -> Option<Taken<Held<H>>> {
-        self.staging.take(&self.arena, place)
+    fn take(&mut self, place: Index<PLACES>) -> Option<Taken<HeldUnit<H>>> {
+        self.staging.take::<BYTES, LONG>(&self.arena, place)
     }
 
     fn unit(&self, place: Index<PLACES>) -> &Staged<UnitMeta> {
         self.staging.unit(place)
     }
 
-    fn held<'s>(&'s self, held: &'s Held<H>) -> &'s [u8] {
-        self.arena.held_bytes(held)
+    fn held<'s>(&'s self, place: Index<PLACES>, held: &'s HeldUnit<H>) -> &'s [u8] {
+        self.staging.held(&self.arena, place, held)
     }
 
-    fn joined(&self, place: Index<PLACES>) -> &[u8] {
-        self.staging.joined(place)
-    }
-
-    fn lend(&mut self, place: Index<PLACES>, held: Held<H>) -> Loan<H, BYTES> {
+    fn lend(&mut self, place: Index<PLACES>, held: HeldUnit<H>) -> LentUnit<H, BYTES, L> {
         self.staging.lend(&self.arena, place, held)
     }
 
@@ -659,6 +671,11 @@ impl<'r, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'id, C, T, W> {
     /// What was served in the last run that ended, and how.
     pub const fn last_run(&self) -> &LastRun<W::Ring> {
         &self.parts.last
+    }
+
+    /// The units that it joined of several buffers since its parts were made.
+    pub fn joined_units(&self) -> JoinedUnits {
+        self.parts.rx.joined_units()
     }
 
     /// How long the primary channel was busy, this board's own frames among it: two readings give the
@@ -915,7 +932,8 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
     const RING: RingUnits = W::UNITS;
 
     fn round_open(&mut self, _: &Sealed, _: Instant) -> usize {
-        self.parts.rx.open()
+        let served = self.parts.radio.run().map(|runs| &runs.served);
+        self.parts.rx.open(served, &self.parts.hart)
     }
 
     fn round_service(&mut self, _: &Sealed, staged: &mut StagedPlaces) {
@@ -948,12 +966,8 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
         self.parts.rx.unit(place)
     }
 
-    fn round_held<'s>(&'s self, _: &Sealed, held: &'s W::Held) -> &'s [u8] {
-        self.parts.rx.held(held)
-    }
-
-    fn round_joined(&self, _: &Sealed, place: Index<PLACES>) -> &[u8] {
-        self.parts.rx.joined(place)
+    fn round_held<'s>(&'s self, _: &Sealed, place: Index<PLACES>, held: &'s W::Held) -> &'s [u8] {
+        self.parts.rx.held(place, held)
     }
 
     fn round_lend(&mut self, _: &Sealed, place: Index<PLACES>, held: W::Held) -> W::Lent {

@@ -2,7 +2,9 @@ use super::*;
 use crate::radio::over_journal::with_hardware;
 use oer_portable_machine_mmio::StandsOn;
 use oer_portable_machine_model::JournalLog;
-use oer_soc_espressif_esp32s31_pac::modem_lpcon::clocks as low_power;
+use oer_soc_espressif_esp32s31_pac::{
+    modem_lpcon::clocks as low_power, modem_syscon::clocks as modem_system,
+};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 /// Every bit set: the registration's fields at their most.
@@ -14,9 +16,12 @@ fn the_take_down_switches_power_enables_and_resets_off() {
     log.fill(ALL);
     let read = with_hardware(&log, |hardware| {
         let registers = &mut *hardware.registers;
-        switch_off_parts(&mut registers.peripherals);
+        switch_off_parts(&mut registers.peripherals, &hardware.phy);
         let parts = &registers.peripherals;
-        let baseband = parts.modem_syscon_radio.read();
+        let baseband = parts
+            .modem_syscon_radio
+            .read(&hardware.phy)
+            .read_wifi_bb_cfg();
         (
             baseband.wifi_enable(),
             baseband.bit_28_opaque(),
@@ -30,7 +35,12 @@ fn the_take_down_switches_power_enables_and_resets_off() {
 }
 
 /// The configuration the registration writes and the take-down leaves.
-fn config<P: RadioPlaces<LowPower: StandsOn<low_power::Bus, ()>>>(
+fn config<
+    P: RadioPlaces<
+            LowPower: StandsOn<low_power::Bus, ()>,
+            ModemSystem: StandsOn<modem_system::Bus, ()>,
+        >,
+>(
     parts: &RadioPhyParts<P>,
 ) -> (
     oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::BssCbw40Digital,
@@ -38,7 +48,7 @@ fn config<P: RadioPlaces<LowPower: StandsOn<low_power::Bus, ()>>>(
     oer_portable_values_bounded::bits::U32<2>,
     oer_portable_values_bounded::bits::U32<6>,
 ) {
-    let baseband = parts.modem_syscon_radio.read();
+    let baseband = parts.modem_syscon_radio.read(&()).read_wifi_bb_cfg();
     (
         baseband.bss_cbw_40_digital(),
         baseband.bit_11_opaque(),
@@ -58,7 +68,7 @@ fn configuration_is_left_for_the_next_take() {
     let (before, after) = with_hardware(&log, |hardware| {
         let registers = &mut *hardware.registers;
         let before = config(&registers.peripherals);
-        switch_off_parts(&mut registers.peripherals);
+        switch_off_parts(&mut registers.peripherals, &hardware.phy);
         (before, config(&registers.peripherals))
     });
     assert_eq!(before, after);

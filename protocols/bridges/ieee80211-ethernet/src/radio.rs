@@ -316,7 +316,7 @@ impl<
 
     fn room(&self, _: Peer<PEERS>) -> Room {
         let (cells, places) = (self.units.free_capacity(), self.held.len());
-        // A unit has one cell whatever is in it, and is copied whole or not at all.
+        // A unit has one cell whatever is in it, and each MSDU that is copied a place.
         self.lacked.set(match (cells, places) {
             (0, 0) => Lacked::Both,
             (0, _) => Lacked::Cell,

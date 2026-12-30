@@ -11,7 +11,7 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   - It is started with the published ring in its place, its walker enabled
     by the port's start.
   - Each entry serves the ring once through `oer-soc-espressif-family-radio-ieee80211-receive-keeper`'s
-    queue of the units that go down, its long places, each lent with a joined unit and home by itself,
+    queue of the units that go down, its long places, each lent with a joined unit and its ways home,
     and its spares from the set where they rest.
   - It raises the port's task for what went down.
   - An anomaly of the walk raises one indication with no payload and ends
@@ -185,10 +185,15 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   buffer to one set of handles at rest, from which a round's close takes one for
   each unit released, and a round's opening every one there is, freeing a lent
   place for each that has one. The place of a unit that was dropped is the
-  stop's to free (`Staging::stop`). A joined unit is read and rewritten in its
-  long place, which stays in the table, and is never lent.
+  stop's to free (`Staging::stop`).
   That the arena is the ring, a buffer a staging place and a reserve, and that
   the queue down has a cell for all that can be in it, is held at build.
+- **A joined unit** stays in the table as it is taken, in its long place, and is lent with it
+  (`LentUnit::Long`). Let go, on any hart, the place is handed in to the port's next round
+  (`Lent::hand_in`), which frees the staging place and gives the long one back to the ring's server. All
+  long places but one may be with the network: the unit that is taken while the others are is told as the
+  last (`Taken::Last`), so the network holds up no ring. The controller may be lent any. A ring that
+  stands for a long place asks for no round until one is handed in (`RingServer::wants_place`).
 
 The crate names no executor and no hart. It is written over the
 platform's level-task contract: the keeper raises the port and waits for

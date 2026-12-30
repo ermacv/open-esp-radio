@@ -116,8 +116,8 @@ const SWITCH_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
 /// microsecond's settle follows each busy one but the last.
 ///
 /// SOURCE: rev0 ROM `phy_wait_freq_set_busy` polls without a bound; the
-/// count is ours, the count of the channel's own poll before the channel
-/// called this procedure, and no stand record holds the edge yet.
+/// count is ours. HW_S31_SYNTHESIZER_READY_BEHIND_A_SWITCH_20261230: 19 samples and 22 µs
+/// at most.
 pub(crate) const FREQUENCY_READY: BoundedPoll =
     BoundedPoll::constant::<10_000>(SETTLE_ONE_MICRO, Holds::Between);
 
@@ -451,6 +451,53 @@ fn search<K: SettleCounter + crate::wait::WaitTally + ?Sized, R: SharedPhyAccess
     Ok(())
 }
 
+/// The wait for the synthesizer behind a switch, rev0 ROM `phy_wait_freq_set_busy`, by [`FREQUENCY_READY`]:
+/// with an end and a hold between its samples, which the vendor's has not (the pair `synthesizer-ready` says so).
+///
+/// # Errors
+///
+/// [`PhyFault`]: the frequency was not ready within its poll; the record keeps `site`.
+pub fn await_frequency<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<(), PhyFault> {
+    let Ok(sampled) = FREQUENCY_READY.tallied(counter, Polled::FrequencyReady, || {
+        let ready = oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
+            .frequency_ready()
+            .then_some(());
+        Ok::<_, core::convert::Infallible>(ready)
+    });
+    if sampled.seen() == crate::wait::Seen::NotReady {
+        record.exhausted(site, Transaction::FrequencyReady);
+        return Err(PhyFault);
+    }
+    Ok(())
+}
+
+/// The synthesizer's switch to a frequency of its table, rev0 ROM `phy_set_chan_freq_sw_start` whole: the
+/// switch started, its one-microsecond settle, the clear, its ten, then the wait ([`await_frequency`]).
+///
+/// # Errors
+///
+/// As [`await_frequency`].
+pub fn switch_synthesizer<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    frequency: TableFrequency,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<(), PhyFault> {
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
+        .start_channel_switch(frequency.index());
+    crate::wait::short_settle(counter, SETTLE_ONE_MICRO);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
+        .clear_channel_switch();
+    crate::wait::short_settle(counter, SWITCH_SETTLE);
+    await_frequency::<K>(counter, registers, record, site)
+}
+
 /// `phy_set_channel_rfpll_freq_new` for a table frequency, whole: the
 /// switch started, its one-microsecond settle, the clear, its ten, the
 /// ready poll, then the NRX's frequency.
@@ -467,22 +514,7 @@ pub(crate) fn set_table_frequency<K: SettleCounter + crate::wait::WaitTally + ?S
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<(), PhyFault> {
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
-        .start_channel_switch(frequency.index());
-    crate::wait::short_settle(counter, SETTLE_ONE_MICRO);
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
-        .clear_channel_switch();
-    crate::wait::short_settle(counter, SWITCH_SETTLE);
-    let Ok(sampled) = FREQUENCY_READY.tallied(counter, Polled::FrequencyReady, || {
-        let ready = oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
-            .frequency_ready()
-            .then_some(());
-        Ok::<_, core::convert::Infallible>(ready)
-    });
-    if sampled.seen() == crate::wait::Seen::NotReady {
-        record.exhausted(site, Transaction::FrequencyReady);
-        return Err(PhyFault);
-    }
+    switch_synthesizer::<K>(counter, registers, frequency, record, site)?;
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband_channel(registers)
         .configure_receiver_frequency(oer_ip_espressif_wifi_bb_block::channel::ReceiverMhz::new(
             frequency.mhz(),

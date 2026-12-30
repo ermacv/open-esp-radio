@@ -149,17 +149,18 @@ It is lent to the network while that has room to borrow (`Receives::room`,
 `Receives::lent`): **an A-MSDU is one loan too**, whose MSDUs the network reads
 where they lie, in any of its turns (`lent::LentData`, `NextMsdu`), and which
 holds one staging place until the last of them is read and it is dropped. Else
-each of its MSDUs is copied while the network has room for them all
-(`Receives::copied`), once, into a block of the network's own that its end here
-already holds. Else the unit waits, taken, behind
+its MSDUs are copied, each once, into blocks of the network's own that its end here
+already holds (`Receives::copied`), as many as it has room for: how many a unit has is
+never a reason to refuse it. Else the unit waits, taken, with what is left of it, behind
 what already waits, in the order of the moment each began to wait. A
 unit keeps a place (lent or waiting) only while a place stays free beside
 all that are taken, the one the control plane passes through: in the last
-place it is copied, when nothing waits and the network can copy it, or
-refused for no place to wait. A unit that cannot be lent (one that the port joined from
-several buffers) holds a place of the port's of which there are few, and
-keeps it past no round: it is copied at once, or refused by a name of its
-own (`RxRefusal::NoRoomAtOnce`). A unit that waited `late` (a policy
+place it is copied, when nothing waits, as far as the network can, and the rest
+refused for no place to wait. A unit in the last of the few places where the port
+joins those of several buffers is not lent to the network (`UnitHandle::Last`), which could keep it: it
+waits as any other and goes by copies alone, and a hole of its agreement does not hold it
+(`FlowingData::windows_moved`). What was refused of a unit is counted by the MSDU, and the units that
+went in parts beside it (`FlowingData::units_in_parts`). A unit that waited `late` (a policy
 value the composition gives `Engine::place` beside its `Lending`) from its own
 moment is refused at the head, every late head in one round; a waiting
 unit of a held link is refused when it reaches the head. Data that does not

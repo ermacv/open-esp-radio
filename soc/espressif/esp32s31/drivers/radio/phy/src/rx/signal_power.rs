@@ -54,14 +54,14 @@ pub(crate) fn signal_power<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<SignalPower, crate::fault::PhyFault> {
-    use crate::calibration::estimator::{await_ready, disable, enable};
+    use crate::calibration::estimator::{disable, start_estimate};
     oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
         .set_tx_clock_pair(PhyClockPair::Enabled);
     oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
         .set_rx_clock_pair(PhyClockPair::Enabled);
     disable::<K>(counter, registers);
-    enable::<K>(counter, registers, window.window());
-    if await_ready::<K>(counter, registers).ready == crate::wait::Seen::NotReady {
+    if start_estimate::<K>(counter, registers, window.window()).ready == crate::wait::Seen::NotReady
+    {
         disable::<K>(counter, registers);
         record.exhausted(site, crate::record::Transaction::EstimatorReady);
         return Err(crate::fault::PhyFault);
