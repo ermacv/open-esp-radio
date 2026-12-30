@@ -122,6 +122,13 @@ The vendor is who defines the registers or commands, the maker or the body of th
 standard it follows, and the unit is named after its type, never after an
 instance.
 
+**What makes a block a unit is that other chips have it too**, as it is or in another version, and not whom it
+serves: a DMA controller and the gates of a modem's clocks are units, though their lines lead to other
+blocks. The unit that needs such a line names it by a role, and the chip joins the two. A block that every
+chip has of its own, since its words count that chip's blocks, stays the chip's. What such keepers have in
+common, how a gate or a reset is moved, is written once and is no block. Where the words of two chips' blocks
+differ, they are two versions of the type: a unit has no condition on a chip.
+
 ## The groups of `portable/`
 
 | Group | The question | Holds | What its path says |
@@ -217,7 +224,7 @@ only for code proved neutral.
 
 | Word | Meaning |
 | --- | --- |
-| `soc/<vendor>/<soc>/ip/<block>` | A block of the chip's own, whose fields name other blocks of it (a clock and reset keeper, the pad mux), or one that has no facts or no render of its own yet, which becomes a unit of the root's `ip/` when it has both, never before: `block/`, its devices and their atoms over its PAC partitions, on the PAC, the facts (the chip's `knowledge`, the family's register vocabulary), `portable/` and the MMIO alone; and `model/`, its host model, which answers the writes to that block's words (the command port's model turns them into a transaction) |
+| `soc/<vendor>/<soc>/ip/<block>` | A block of the chip's own, whose words are the list of this chip's blocks (the keepers of its clocks, resets and power, the pad mux, the fuses' map), or one that has no facts or no render of its own yet, which becomes a unit of the root's `ip/` when it has both, never before: `block/`, its devices and their atoms over its PAC partitions, on the PAC, the facts (the chip's `knowledge`, the family's register vocabulary), `portable/` and the MMIO alone; and `model/`, its host model, which answers the writes to that block's words (the command port's model turns them into a transaction) |
 | `hal` | Owners and hardware atoms over the PAC; one crate per chip; the chip's composition of its IP blocks |
 | `drivers/`, a `driver` | Sequences and state over HAL atoms, a register port or IP blocks; a driver on IP blocks names no HAL item |
 | `backend` | Who fulfils a protocol's contract: a chip's driver or a host model |
@@ -286,6 +293,8 @@ is `ip/<vendor>/testing/words`, taken as a model is.
 
 ## Known deviations
 
+- `soc/espressif/esp32s31/ip/{modem-syscon,modem-lpcon,pvt,i2c-ana-mst}` stand in other chips of the family, the
+  same or in another version. Each becomes a unit as its code is next worked on.
 - `portable/records` knows who reports: `trace` numbers the domains, the PHY and
   Wi-Fi among them. The numbers go to their owners.
 - Two packages have a role their folder does not say
