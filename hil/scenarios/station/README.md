@@ -20,6 +20,7 @@ router.
 | `ht40-both-ways-65` | 65 Mbit/s each way, which the air carries nearly: 95 of a hundred lone echoes over TCP are back within 50 ms |
 | `ht40-both-ways-full` | More each way than the air carries: neither way is under 10 Mbit/s, none that the MAC acknowledged is lost for want of room, and 95 of a hundred lone echoes over TCP are back within 150 ms, for they wait in the router's queue too |
 | `ht40-stream-both-ways` | A stream of 30 Mbit/s over TCP, which the device sends back as it comes: 25 and more each way |
+| `ht40-stream-sends`, `ht40-stream-receives` | A stream of whole segments over TCP one way for ten seconds, as fast as it goes. Told alone; every octet comes |
 | `ht40-short` | Datagrams of 64 octets to the device, as fast as this host and the router send them. Told alone |
 | `ht20-sends`, `ht40-sends` | In a network of that width the device sends datagrams of 1 472 octets to this host for ten seconds. Its last frame went at MCS 7, as wide as the network, with the short guard interval |
 | `ht20-receives`, `ht40-receives` | This host sends a little more than the link carries for as long. The router's last frame went at MCS 7, as wide as the network; the guard interval is the router's choice |
@@ -28,7 +29,7 @@ Behind every run of datagrams both ways each of the device's that did not come i
 by its reason, or not taken. One in none fails the case, whatever the speed.
 
 The four of both ways at 40 MHz are judged where the network has a hart of its own (`station-two-harts`), and told
-elsewhere: one hart is slower than the air. The last eleven are of an image built with `speed`, and need both channels of 40 MHz. **Beside each figure stands how busy
+elsewhere: one hart is slower than the air. The last thirteen are of an image built with `speed`, and need both channels of 40 MHz. **Beside each figure stands how busy
 the channel was**, by the router's survey, for three seconds before and while the datagrams went: a figure without it
 says nothing. Read out with it: what was missing, the busy share of the network's hart and of the console's where they are two, the length of the chains (the device counts
 its own, the router's radio those that it sent), and what the radio refused while the datagrams went. With `--profile=1000` the run names the

@@ -1,12 +1,12 @@
-//! The network's users: an echo over UDP and one over TCP. The first has the socket, so the host's measurement
-//! of the link ([`speed`]) is a question to it.
+//! The network's users: an echo over UDP and one over TCP. The one has the socket and the other the server's seat, so the
+//! host's measurements of the link ([`speed`]) are questions to them.
 
 use core::future::Future;
 
 use embassy_futures::select::{Either, select};
 use oer::network::core::{Arrival, Brand};
 use oer::network::runtime::{Said, Watch};
-use oer_hil_services_station::{DatagramsMoved, MoveDatagrams};
+use oer_hil_services_station::{DatagramsMoved, MoveDatagrams, MoveStream, StreamMoved};
 use oer_portable_memory_hand_over::exchange::Answering;
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::Duration;
@@ -72,17 +72,44 @@ pub async fn addresses(mut watch: Watch<'_>, asked: &mut Answering<'_, (), Addre
 pub const IDLE: Duration = Duration::from_secs(60);
 
 /// What `wait` gives, unless the peer does nothing for [`IDLE`].
-async fn soon<T>(timer: &impl Timer, wait: impl Future<Output = T>) -> Option<T> {
+pub(crate) async fn soon<T>(timer: &impl Timer, wait: impl Future<Output = T>) -> Option<T> {
     match select(wait, timer.wait_until(timer.now().saturating_add(IDLE))).await {
         Either::First(given) => Some(given),
         Either::Second(()) => None,
     }
 }
 
+/// How long the host may take to connect behind its question for a stream.
+const CONNECTS: Duration = Duration::from_secs(5);
+
 /// Send each stream back as it comes, one connection after another, until the
-/// network ends. A connection whose peer is idle too long is let go, which resets it.
-pub async fn streams<B: Brand>(tcp: &mut Tcp<B>, timer: &impl Timer) {
-    while let Ok(mut connection) = tcp.accept().await {
+/// network ends, and have the one behind a question that is `asked` go one way. A connection whose peer is idle too
+/// long is let go, which resets it.
+pub async fn streams<B: Brand>(
+    tcp: &mut Tcp<B>,
+    asked: &mut Answering<'_, MoveStream, StreamMoved>,
+    timer: &impl Timer,
+    idles: &impl Idles,
+) {
+    loop {
+        // What was asked for comes before who connects for it.
+        if let Some(reply) = asked.try_next() {
+            let until = timer.now().saturating_add(CONNECTS);
+            let moved = match select(tcp.accept(), timer.wait_until(until)).await {
+                Either::First(Ok(connection)) => {
+                    speed::streams(connection, reply.question(), timer, idles).await
+                }
+                Either::First(Err(_)) => return,
+                Either::Second(()) => StreamMoved::NoneCame,
+            };
+            reply.give(moved);
+            continue;
+        }
+        let mut connection = match select(asked.arrived(), tcp.accept()).await {
+            Either::First(()) => continue,
+            Either::Second(Ok(connection)) => connection,
+            Either::Second(Err(_)) => return,
+        };
         let (mut writer, mut reader) = connection.halves();
         while let Some(Said::Text(text)) = soon(timer, reader.received()).await {
             let Some(Ok(mut room)) = soon(timer, writer.reserve()).await else {

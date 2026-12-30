@@ -191,6 +191,45 @@ impl Echoes {
     }
 }
 
+/// The stream that the device gives over one connection, to its end: its octets, and how long it took.
+pub fn read_stream(address: Ipv4Addr) -> Result<(u64, Duration), Failure> {
+    let mut stream = TcpStream::connect_timeout(&SocketAddr::from((address, ECHO)), STEP)
+        .map_err(io("the connection"))?;
+    stream
+        .set_read_timeout(Some(STEP))
+        .map_err(io("the connection"))?;
+    let (begun, mut octets, mut heard) = (Instant::now(), 0_u64, vec![0; 64 * 1_024]);
+    loop {
+        match stream.read(&mut heard).map_err(io("the stream"))? {
+            0 => return Ok((octets, begun.elapsed())),
+            more => octets = octets.saturating_add(u64::try_from(more).unwrap_or(0)),
+        }
+    }
+}
+
+/// A stream to the device over one connection for `whole`, as fast as it takes it, to the device's own end: its octets,
+/// and how long it took.
+pub fn write_stream(address: Ipv4Addr, whole: Duration) -> Result<(u64, Duration), Failure> {
+    const PART: usize = 16 * 1_024;
+    let mut stream = TcpStream::connect_timeout(&SocketAddr::from((address, ECHO)), STEP)
+        .map_err(io("the connection"))?;
+    stream
+        .set_read_timeout(Some(STEP))
+        .and_then(|()| stream.set_write_timeout(Some(STEP)))
+        .map_err(io("the connection"))?;
+    let (begun, mut octets) = (Instant::now(), 0_u64);
+    while begun.elapsed() < whole {
+        stream.write_all(&[0x5a; PART]).map_err(io("the stream"))?;
+        octets = octets.saturating_add(PART as u64);
+    }
+    stream
+        .shutdown(std::net::Shutdown::Write)
+        .map_err(io("the stream's end"))?;
+    // The device ends its own behind all of ours.
+    while stream.read(&mut [0; 16]).map_err(io("the stream's end"))? != 0 {}
+    Ok((octets, begun.elapsed()))
+}
+
 /// `offered` bits a second for `whole` over one connection, which the device sends back: the octets that went and
 /// those that came back within `whole`.
 pub fn paced_stream(
