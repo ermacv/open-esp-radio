@@ -58,8 +58,8 @@ use oer_protocols_ieee80211_wire::phy::{HtGuardInterval, HtMcs, HtRate, PpduBand
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_network_contracts_ethernet::{
-    Answer, Asked, Bringer, EthernetFrameView, FramePort, FrameSource, Holding, Keep, Lent,
-    LinkSnapshot, PortWakes, Priority, Slot, Taken, Way as Raises,
+    Answer, Asked, Bringer, EthernetFrame, EthernetFrameView, FramePort, FrameSource, Holding,
+    Keep, Lent, LinkSnapshot, PortWakes, Priority, Slot, Taken, Way as Raises,
 };
 use oer_protocols_network_core::{
     Age, Arrival, Away, BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionOptions,
@@ -67,8 +67,9 @@ use oer_protocols_network_core::{
     PrefixLength, Remote, Secret, TcpTerms, with_local_network,
 };
 use oer_protocols_network_runtime::{
-    Birth, Born, Datagrams, Listen, LongestTurn, MemoryPolicy, Opening, Plan, RoomOf, SeatStorage,
-    Service, Share, Sizes, Socket, SocketLanes, StopLane, Waiting, WithTcp, born,
+    Birth, Born, Datagrams, LendingLanes, LendingSocket, Listen, LongestTurn, MemoryPolicy,
+    Opening, Plan, Received, RoomOf, SeatStorage, Service, Share, Sizes, Socket, SocketLanes,
+    StopLane, Waiting, WithTcp, born,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
@@ -204,6 +205,36 @@ type Section<'t, 'p, 'id, 'n, B> =
 
 /// The radio's level is due.
 static DUE: AtomicBool = AtomicBool::new(false);
+
+/// The socket of the program: a datagram comes to it in a block, or is lent where it lies.
+enum Program<'t, B, H> {
+    InBlocks(Udp<'t, B>),
+    Lent(LendingSocket<'t, 't, B, SIZE, DATAGRAMS, CREDITS, H>),
+}
+
+impl<'t, B: Brand, H: EthernetFrame> Program<'t, B, H> {
+    /// What it sends by.
+    fn socket(&mut self) -> &mut Udp<'t, B> {
+        match self {
+            Self::InBlocks(socket) => socket,
+            Self::Lent(socket) => socket.socket(),
+        }
+    }
+
+    /// Read the next datagram, look how long it is, and let it go; none where none came.
+    fn reads(&mut self) -> Option<usize> {
+        match self {
+            Self::InBlocks(socket) => socket.try_receive().map(|arrival| match arrival {
+                Arrival::Datagram(datagram) => datagram.block.octets().len(),
+                Arrival::Undelivered(_) => panic!("each of ours arrived"),
+            }),
+            Self::Lent(socket) => socket.try_receive().map(|received| match received {
+                Received::Lent(mut lent) => lent.data().map_or(0, <[u8]>::len),
+                Received::Copied(_) | Received::Undelivered(_) => panic!("each is lent"),
+            }),
+        }
+    }
+}
 
 /// What wakes the radio's level.
 struct OfRadio;
@@ -398,6 +429,8 @@ enum Way {
     /// So many datagrams, [`TOLD`] an interrupt, that all land before the network has its turn, and more than there
     /// are places: until a program read them.
     Behind(u16),
+    /// As [`Way::Received`], and the program reads each where the radio put it.
+    Lent(u16),
     /// So many datagrams that a program gives at once, until the air has ended each of them.
     Sent(u16),
 }
@@ -728,26 +761,36 @@ fn plays<'t, 'p: 't, B: Brand + 't, L: FnMut() + 't>(
     let (seats, _server) = seats.open(SeatStorage::<'t, 't, B, SIZE, 1>::place(Box::leak(
         Box::new_uninit(),
     )));
-    let lanes = SocketLanes::place(Box::leak(Box::new_uninit()));
     let room: &mut RoomOf<Net<'t, B, Cut<'p, &'t mut NetPort<'t, B>, L>>> =
         Box::leak(Box::default());
-    let (mut service, mut udp): (_, Udp<'t, B>) = Service::place_with::<Shape, 1>(
-        room,
-        Opening {
-            brand,
-            pool,
-            interface: Interface::new(Eui48::new(STATION), ipv4, Mtu::ETHERNET, age),
-            tcp,
-            memory: MemoryPolicy::KEEP,
-            turn: LongestTurn::CHAIN,
-            stop,
-            producer: (),
-            diagnostics: (),
-            seats,
-        },
-        Group::shared(),
-        lanes,
-    );
+    let opening = Opening {
+        brand,
+        pool,
+        interface: Interface::new(Eui48::new(STATION), ipv4, Mtu::ETHERNET, age),
+        tcp,
+        memory: MemoryPolicy::KEEP,
+        turn: LongestTurn::CHAIN,
+        stop,
+        producer: (),
+        diagnostics: (),
+        seats,
+    };
+    let (mut service, mut program) = if let Way::Lent(_) = way {
+        let mut service = Service::place(room, opening);
+        let lanes = LendingLanes::place(Box::leak(Box::new_uninit()));
+        if service.lend_from(UNITS, 0).is_err() {
+            panic!("the network has so many units at once");
+        }
+        let Ok(socket) = service.bind_lending::<UNITS>(SERVED, NONE, Group::shared(), lanes) else {
+            panic!("the only socket finds its place");
+        };
+        (service, Program::Lent(socket))
+    } else {
+        let lanes = SocketLanes::place(Box::leak(Box::new_uninit()));
+        let (service, socket) =
+            Service::place_with::<Shape, 1>(room, opening, Group::shared(), lanes);
+        (service, Program::InBlocks(socket))
+    };
     service.copy_into(Group::shared(), places);
 
     let flag = Arc::new(Flag(AtomicBool::new(true)));
@@ -808,7 +851,7 @@ fn plays<'t, 'p: 't, B: Brand + 't, L: FnMut() + 't>(
         }
         true
     };
-    while !sends(&mut udp) {
+    while !sends(program.socket()) {
         flag.0.store(true, Ordering::SeqCst);
         rests!();
     }
@@ -819,13 +862,16 @@ fn plays<'t, 'p: 't, B: Brand + 't, L: FnMut() + 't>(
     airs!();
     let text = datagram();
     if let Way::Sent(_) = way {
-        udp.reserve_ahead(AHEAD);
+        program.socket().reserve_ahead(AHEAD);
         rests!();
     }
     for go in 1..=WARM + COUNTED {
         now.set(now.get().saturating_add(Duration::from_millis(1)));
         match way {
-            Way::Received(at_once) | Way::Meanwhile(at_once) | Way::Behind(at_once) => {
+            Way::Received(at_once)
+            | Way::Meanwhile(at_once)
+            | Way::Behind(at_once)
+            | Way::Lent(at_once) => {
                 let mut frames = |count| -> Vec<_> {
                     (0..count).map(|_| next(EtherType::IPV4, &text)).collect()
                 };
@@ -845,18 +891,16 @@ fn plays<'t, 'p: 't, B: Brand + 't, L: FnMut() + 't>(
                             runs(level);
                         }
                     }
-                    Way::Received(_) | Way::Meanwhile(_) | Way::Sent(_) => arrive(&first),
+                    Way::Received(_) | Way::Meanwhile(_) | Way::Lent(_) | Way::Sent(_) => {
+                        arrive(&first);
+                    }
                 }
                 rests!();
-                while let Some(arrival) = udp.try_receive() {
-                    let Arrival::Datagram(datagram) = arrival else {
-                        panic!("each of ours arrived");
-                    };
-                    if datagram.block.octets().len() != WHOLE {
+                while let Some(octets) = program.reads() {
+                    if octets != WHOLE {
                         panic!("a datagram is whole");
                     }
                     left -= 1;
-                    drop(datagram);
                     rests!();
                 }
                 if left != 0 {
@@ -869,7 +913,7 @@ fn plays<'t, 'p: 't, B: Brand + 't, L: FnMut() + 't>(
                 }
                 let mut left = at_once;
                 while left != 0 {
-                    if sends(&mut udp) {
+                    if sends(program.socket()) {
                         left -= 1;
                     } else {
                         rests!();
@@ -891,6 +935,9 @@ cases! {
     station_received_8_at_once: Way::Received(8), 1, 8_u16;
     station_received_8_and_8_meanwhile: Way::Meanwhile(8), 1, 16_u16;
     station_received_48_behind: Way::Behind(48), 1, 48_u16;
+    station_lent_1: Way::Lent(1), 1, 1_u16;
+    station_lent_4_at_once: Way::Lent(4), 1, 4_u16;
+    station_lent_8_at_once: Way::Lent(8), 1, 8_u16;
     station_sent_1: Way::Sent(1), 1, 1_u16;
     station_sent_4_at_once: Way::Sent(4), 1, 4_u16;
     station_sent_32_at_once: Way::Sent(32), 1, 32_u16;
