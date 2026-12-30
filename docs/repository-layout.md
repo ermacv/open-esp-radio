@@ -245,7 +245,7 @@ contract (`ieee80211`).
 Every package is `oer-` and its whole path: `protocols/ieee80211/wire` is
 `oer-protocols-ieee80211-wire`, `soc/espressif/esp32s31/hal` is
 `oer-soc-espressif-esp32s31-hal`, `tools/fw` is `oer-tools-fw` and
-`hil/probes/esp32s31-rx-ring` is `oer-hil-probes-esp32s31-rx-ring`. What
+`hil/probes/esp32s31-port` is `oer-hil-probes-esp32s31-port`. What
 an application names (`oer/`) is `oer`. Rust imports replace hyphens with
 underscores. A program called by name, such as the image linker, sets its
 binary name with `[[bin]] name`. `cargo fw` names an image by its

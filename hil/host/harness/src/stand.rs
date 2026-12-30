@@ -625,8 +625,8 @@ mod tests {
 
     const ONE: Scenario = Scenario::new("aes", "hil-aes", &[]);
     const PAIR_ROLES: &[crate::Role] = &[
-        crate::Role::new("receiver", "esp32s31-rx-ring", &[]),
-        crate::Role::new("sender", "esp32s31-case-c-sender", &[]),
+        crate::Role::new("receiver", "esp32s31-port", &[]),
+        crate::Role::new("sender", "esp32s31-timer-facts", &[]),
     ];
     const PAIR: Scenario = Scenario::with_roles("pair", PAIR_ROLES);
 

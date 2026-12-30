@@ -59,7 +59,6 @@ oer-soc-espressif-family-contracts-platform = { path = "../../../soc/espressif/f
 oer-soc-espressif-family-interrupt-table = { path = "../../../soc/espressif/family/interrupt-table" }
 oer-soc-espressif-family-platform-executor = { path = "../../../soc/espressif/family/platform/executor" }
 oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/family/platform/runtime" }
-oer-soc-espressif-family-radio-ieee80211-receive-keeper.workspace = true
 oer-soc-espressif-family-radio-ieee80211-transmit-book = { path = "../../../soc/espressif/family/radio/ieee80211/transmit-book" }
 
 [build-dependencies]

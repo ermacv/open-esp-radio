@@ -77,7 +77,7 @@ pub mod radio;
 use radio::{AtRest, LastRun, Radio, RestParts, Runs};
 
 use crate::{
-    ClosedLine, KeeperRing, MacSeen, OpenLine, PublishedRing, Receive, he,
+    ClosedLine, MacSeen, OpenLine, PublishedRing, Receive, ServedRing, he,
     life::{Down, LineIs, Needs, Rights},
     link::{PortLink, Questions, StopNeeded},
     powers::{ChannelPowers, PowerTargets},
@@ -123,7 +123,7 @@ pub struct RxSide<
     const LONG: usize,
     const STAGING: usize,
 > where
-    <V::Ring as KeeperRing>::Spares: 'static,
+    <V::Ring as ServedRing>::Spares: 'static,
 {
     arena: Arena<H::Brand, BYTES>,
     staging: &'p mut Staging<H, L, STAGING>,
@@ -133,7 +133,7 @@ pub struct RxSide<
 impl<
     'p,
     H: Home,
-    V: RingServer<L, DOWN, LONG, Ring: KeeperRing<Spares = HandleSet<H::Brand>>>,
+    V: RingServer<L, DOWN, LONG, Ring: ServedRing<Spares = HandleSet<H::Brand>>>,
     const BYTES: usize,
     const L: usize,
     const DOWN: usize,
@@ -234,7 +234,7 @@ impl<
         receive: Receive<V, L, DOWN, LONG>,
     ) -> Self {
         const {
-            let ring = <V::Ring as KeeperRing>::DESCRIPTORS;
+            let ring = <V::Ring as ServedRing>::DESCRIPTORS;
             let Some(received) = <H::Brand as Brand>::COUNT.checked_sub(ROOMS) else {
                 panic!("the arena has the transmit side's rooms");
             };
@@ -283,12 +283,12 @@ pub trait ReceiveSide {
         &self,
         rest: <Self::Ring as PublishedRing>::Rest,
         mac: &mut OpenMac<<Self::Ring as PublishedRing>::Mac, Q>,
-    ) -> (Self::Ring, <Self::Ring as KeeperRing>::Enabled);
+    ) -> (Self::Ring, <Self::Ring as ServedRing>::Enabled);
     /// [`Receive::start`].
     fn start(
         &mut self,
         at: Self::Resting,
-        ring: (Self::Ring, <Self::Ring as KeeperRing>::Enabled),
+        ring: (Self::Ring, <Self::Ring as ServedRing>::Enabled),
         hart: &Self::Hart,
     ) -> Self::Serving;
     /// [`Receive::stop`].
@@ -385,7 +385,7 @@ impl<
     const STAGING: usize = STAGING;
     const UNITS: RingUnits = {
         // A unit in each descriptor, and one in each cell of the queue down.
-        let units = <V::Ring as KeeperRing>::DESCRIPTORS.saturating_add(DOWN);
+        let units = <V::Ring as ServedRing>::DESCRIPTORS.saturating_add(DOWN);
         match Index::<256>::new(units) {
             Ok(units) => match NonZeroU8::new(units.to_u8()) {
                 Some(units) => RingUnits::new(units),
@@ -399,14 +399,14 @@ impl<
         &self,
         rest: <V::Ring as PublishedRing>::Rest,
         mac: &mut OpenMac<<V::Ring as PublishedRing>::Mac, Q>,
-    ) -> (V::Ring, <V::Ring as KeeperRing>::Enabled) {
+    ) -> (V::Ring, <V::Ring as ServedRing>::Enabled) {
         <V::Ring as PublishedRing>::publish::<L, _>(rest, mac)
     }
 
     fn start(
         &mut self,
         at: V::Resting,
-        (ring, walker): (V::Ring, <V::Ring as KeeperRing>::Enabled),
+        (ring, walker): (V::Ring, <V::Ring as ServedRing>::Enabled),
         hart: &V::Hart,
     ) -> V::Serving {
         self.receive.start(at, ring, walker, hart)
@@ -671,7 +671,7 @@ impl<'r, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'id, C, T, W> {
     /// of none before.
     pub const fn over(rights: Rights<'id>, tx: T, parts: &'r mut PortParts<C, W>) -> Self {
         const {
-            let ring = <W::Ring as KeeperRing>::DESCRIPTORS;
+            let ring = <W::Ring as ServedRing>::DESCRIPTORS;
             if ring < C::UNITS_PER_INTERRUPT as usize + 2 {
                 panic!("the ring holds every unit that comes before the MAC tells of one");
             }

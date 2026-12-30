@@ -118,10 +118,10 @@ fn the_hello_and_its_answers_keep_their_bytes() {
     assert_eq!(
         json(&Request::Hello {
             protocol: 8,
-            client: "hil radio-pair".to_owned(),
+            client: "hil wifi-port".to_owned(),
             run: None,
         }),
-        r#"{"request":"hello","protocol":8,"client":"hil radio-pair","run":null}"#
+        r#"{"request":"hello","protocol":8,"client":"hil wifi-port","run":null}"#
     );
     assert_eq!(json(&Reply::Retiring), r#"{"reply":"retiring"}"#);
     assert_eq!(

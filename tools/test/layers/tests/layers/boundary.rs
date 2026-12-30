@@ -274,7 +274,7 @@ fn the_boundary_is_named_by_package_or_domain() {
         "soc/espressif/esp32s31/hal",
         "soc/espressif/family/platform/runtime",
         "os/serial",
-        "hil/probes/esp32s31-case-c-sender",
+        "hil/probes/esp32s31-port",
     ] {
         assert!(below_the_boundary(package), "{package}");
     }

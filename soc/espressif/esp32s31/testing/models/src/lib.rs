@@ -13,6 +13,8 @@
 //! - [`phy`]: the router of a run's accesses to the models of the blocks that the PHY reaches, each beside its
 //!   block (`ip/espressif/{fe,wifi-bb,tsens}/model`, `ip/{modem-syscon,i2c-ana-mst}/model` of the chip), read by the
 //!   HAL, the PHY and the vendor's runs.
+//! - [`pll`]: the calibrations of the CPU's and of the memory's PLL, which share a word, read by the drivers of the
+//!   CPU's clock and of the PSRAM.
 //! - [`psram`]: the PSRAM die on `MEMSPI3`'s command port, the
 //!   composition of the die's model and the port's, read by the port's IP
 //!   block and the PSRAM's driver.
@@ -31,6 +33,7 @@ pub mod command_port;
 pub mod counter;
 pub mod facts;
 pub mod phy;
+pub mod pll;
 pub mod psram;
 pub mod radio;
 pub mod regions;

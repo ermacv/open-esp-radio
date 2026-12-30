@@ -51,6 +51,7 @@ use oer_soc_espressif_esp32s31_pac::{
     spi1_mem_s::Memspi3Psram,
 };
 use oer_soc_espressif_esp32s31_testing_models::command_port::{Begins, Foreign};
+use oer_soc_espressif_esp32s31_testing_models::pll::{MEMORY_PLL_CALIBRATED, Pll, PllCalibration};
 use oer_soc_espressif_esp32s31_testing_models::{
     psram::Psram as Model, psram::Transaction, regions,
 };
@@ -167,6 +168,8 @@ struct Timed {
     model: Model,
     /// What of the stand never ends, or not at first.
     stuck: Stuck,
+    /// The memory PLL's calibration.
+    pll: PllCalibration,
     analog: AnalogMaster<AnalogAsWritten>,
     caches: Caches,
     /// The sync engine's commands.
@@ -220,6 +223,38 @@ impl Pads {
     }
 }
 
+/// The memory PLL's lane of the PMU's ties.
+///
+/// SOURCE: ESP-IDF 4d80c1b2 `components/soc/esp32s31/register/soc/pmu_reg.h:1964-2133` (a bit a PLL, the
+/// memory's the highest of each field).
+const MEMORY_LANE: u32 = 0b1000;
+
+impl Timed {
+    /// Whether `write` makes the memory PLL calibrate: its power, as it comes; or, of one that does not do
+    /// it from the cold, its divider's second write, behind the vendor's values.
+    fn calibrates(&self, write: &Write) -> bool {
+        use oer_soc_espressif_esp32s31_pac::pmu::imm_hp_ck_power_1::{
+            OFFSET, TIE_HIGH_XPD_PLL_START, TIE_HIGH_XPD_PLL_WIDTH,
+        };
+        let is = |region, offset| (write.region, write.offset) == (region, offset);
+        match self.stuck {
+            Stuck::FirstCalibration => {
+                let divider = (regions::lp_aon_clkrst::REGION, offset!(mspi_div::OFFSET));
+                let writes = self.writes.borrow();
+                let earlier = writes
+                    .iter()
+                    .filter(|(region, at, _)| (*region, *at) == divider);
+                is(divider.0, divider.1) && earlier.count() == 1
+            }
+            Stuck::Nothing | Stuck::Calibration | Stuck::AnalogHosts | Stuck::CacheSync => {
+                let powered =
+                    U32::<TIE_HIGH_XPD_PLL_WIDTH>::field::<TIE_HIGH_XPD_PLL_START>(write.value);
+                is(regions::pmu::REGION, offset!(OFFSET)) && powered.get() & MEMORY_LANE != 0
+            }
+        }
+    }
+}
+
 impl Answers for Timed {
     fn facts(
         &self,
@@ -246,6 +281,9 @@ impl Answers for Timed {
         if self.model.transactions().len() != started {
             self.changed.set(false);
         }
+        if self.calibrates(write) {
+            self.pll.begins(write.now);
+        }
         self.analog.written(write);
         self.synced
             .borrow_mut()
@@ -261,32 +299,7 @@ impl Answers for Timed {
         {
             return block.set(read.offset, 0);
         }
-        if read.region == regions::hp_sys_clkrst::REGION && read.offset == CALIBRATIONS {
-            use ana_pll_ctrl0::{REG_MSPI_CAL_END_START, REG_MSPI_CAL_END_WIDTH};
-            let at_its_rate = || {
-                let divider = (regions::lp_aon_clkrst::REGION, offset!(mspi_div::OFFSET));
-                let writes = self.writes.borrow();
-                writes
-                    .iter()
-                    .filter(|(region, at, _)| (*region, *at) == divider)
-                    .count()
-                    == 2
-            };
-            let calibrated = match self.stuck {
-                Stuck::Calibration => false,
-                Stuck::FirstCalibration => at_its_rate(),
-                Stuck::Nothing | Stuck::AnalogHosts | Stuck::CacheSync => true,
-            };
-            let ended = if calibrated {
-                U32::<REG_MSPI_CAL_END_WIDTH>::ONES
-            } else {
-                U32::ZERO
-            };
-            return block.set(
-                read.offset,
-                ended.place::<REG_MSPI_CAL_END_START>(read.word),
-            );
-        }
+        self.pll.read(block, read);
         self.analog.read(block, read);
         self.caches.read(block, read);
         self.model.read(block, read);
@@ -309,6 +322,14 @@ fn journal_heard(registers: [u8; 10], ends: HostIdle, stuck: Stuck, heard: Vec<u
     let log = JournalLog::new(Timed {
         model: Model::new(registers, ends),
         stuck,
+        pll: PllCalibration::new(
+            Pll::Memory,
+            if stuck == Stuck::Calibration {
+                HostIdle::NeverAfterCommand
+            } else {
+                HostIdle::AfterEachCommand(MEMORY_PLL_CALIBRATED)
+            },
+        ),
         analog: AnalogMaster::new(
             HostScript::Idle(if stuck == Stuck::AnalogHosts {
                 HostIdle::Never

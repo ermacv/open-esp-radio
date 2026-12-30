@@ -30,7 +30,7 @@ one too: `ChainUnit::fit::<L>` answers with the proof whose join into a place
 of `L` bytes cannot refuse, or with what refuses (`CopyRefused`), the unit
 back. A chain is joined from its unit's first octet, its header included, so a
 joined unit is read as a rebound one is. What is done with each unit is decided by
-who takes the walk: `oer-soc-espressif-family-radio-ieee80211-receive-keeper`.
+who takes the walk, the driver.
 
 The state between services has three parts, `start`, the tail and what the walker
 has shown since the publication (`ReceiveList`), held by the ring in its place. The crate is sans-IO: no `unsafe`, no panic path. Its

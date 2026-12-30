@@ -487,7 +487,7 @@ mod tests {
     fn one_board_alone_needs_no_laboratory_and_all_else_is_named() {
         assert_eq!(Beside::default().alone(1), Ok(()));
         let radio = Beside {
-            scenario: Some("radio-pair"),
+            scenario: Some("wifi-port"),
             equipment: vec!["router"],
             claims: vec![Claim::exclusive("router"), Claim::exclusive(AIR)],
         };

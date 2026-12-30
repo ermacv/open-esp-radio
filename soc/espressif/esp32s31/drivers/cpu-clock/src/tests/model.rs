@@ -4,69 +4,70 @@
 //! and the dividers staged at its start, the CPU PLL's pair, its ties, its
 //! gate, its active-state power, and its calibration's start and stop.
 //!
-//! The handshakes are made up for the tests, each with the lever a test
-//! turns ([`Update`], [`Calibration`], [`Selector`]); they do not come from
-//! a run:
+//! It asks nothing of the code under test: it reads the blocks' words by the PAC's names, and says itself
+//! what a field makes of the clock ([`Staged`]), so that a driver that reads and writes a field alike and
+//! wrong is seen.
 //!
-//! - `ROOT_CLK_CTRL0.REG_SOC_CLK_UPDATE` clears once its update is done;
-//! - `ANA_PLL_CTRL0.REG_CPU_PLL_CAL_END` reads set while the calibration
-//!   runs (`REG_CPU_PLL_CAL_STOP` clear) and has ended.
+//! The handshakes, each with the lever a test turns:
+//!
+//! - `ROOT_CLK_CTRL0.REG_SOC_CLK_UPDATE` reads set while an update runs. No source says how long one takes,
+//!   so its length is made up;
+//! - `ANA_PLL_CTRL0.REG_CPU_PLL_CAL_END` reads set once the calibration has ended
+//!   ([`PllCalibration`]), which its stop bit's clearing began.
 //!
 //! Every other word reads as written.
 
 use core::cell::{Cell, RefCell};
-use std::{vec, vec::Vec};
+use std::vec::Vec;
 
-use oer_portable_machine_model::{Answers, BlockWords, Read, Region, RunInstant, Write};
+use oer_portable_machine_model::{
+    Answers, BlockWords, Read, Region, RunInstant, Write, host_idle::HostIdle, offset,
+};
 use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, BusDividers, CpuRoot};
-use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, CpllDividers};
 use oer_soc_espressif_esp32s31_pac::{
     hp_alive_sys::HpAliveSysPllClock,
+    hp_sys_clkrst::soc_clk_sel::RegSocClkSel,
     hp_sys_clkrst::{HpSysClkrstBootClock, ana_pll_ctrl0, root_clk_ctrl0, soc_clk_sel},
     instances,
     lp_aonclkrst::LpAonClkrstCpll,
     pmu::{PmuActiveCkPower, imm_hp_ck_power_1},
 };
+use oer_soc_espressif_esp32s31_testing_models::pll::{Pll, PllCalibration};
 
 pub const HP_SYS_CLKRST: Region = Region::of::<instances::HpSysClkrst>();
 pub const LP_AON_CLKRST: Region = Region::of::<instances::LpAonClkrst>();
 pub const HP_ALIVE_SYS: Region = Region::of::<instances::HpAliveSys>();
 pub const PMU: Region = Region::of::<instances::Pmu>();
 
-const fn offset(bytes: usize) -> Offset {
-    match Offset::of_usize(bytes) {
-        Some(offset) => offset,
-        None => panic!("a block's offset fits 32 bits"),
-    }
+const ROOT_CLK_CTRL0: Offset = offset!(root_clk_ctrl0::OFFSET);
+const ANA_PLL_CTRL0: Offset = offset!(ana_pll_ctrl0::OFFSET);
+const SOC_CLK_SEL: Offset = offset!(soc_clk_sel::OFFSET);
+const IMM_HP_CK_POWER_1: Offset = offset!(imm_hp_ck_power_1::OFFSET);
+
+/// The clock that the words stage, as the hardware makes it: the root's code, and by how much each branch
+/// divides what feeds it. The CPU's divides the root, the memory's and the system's the CPU's, the APB's the
+/// system's; a divider's code is the divisor less one, the memory's one bit of it.
+///
+/// SOURCE: ESP-IDF 4d80c1b2 `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:613-632` (the root's
+/// codes) and `:664-762` (the dividers).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Staged {
+    pub root: RegSocClkSel,
+    pub cpu: u32,
+    pub mem: u32,
+    pub sys: u32,
+    pub apb: u32,
 }
 
-const ROOT_CLK_CTRL0: Offset = offset(root_clk_ctrl0::OFFSET);
-const ANA_PLL_CTRL0: Offset = offset(ana_pll_ctrl0::OFFSET);
-const SOC_CLK_SEL: Offset = offset(soc_clk_sel::OFFSET);
-const IMM_HP_CK_POWER_1: Offset = offset(imm_hp_ck_power_1::OFFSET);
-
-/// How the SOC clock update behaves.
+/// The CPU PLL's pair, its feedback over its reference.
+///
+/// SOURCE: ESP-IDF 4d80c1b2 `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:422-440`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Update {
-    /// A started update is done at once: its bit reads clear.
-    Completes,
-    /// A started update never ends: its bit reads set from its start on.
-    NeverEnds,
-    /// An update the earlier stage started runs for this many reads of the
-    /// word, then ends; one started after it is done at once.
-    RunsFor(u32),
-}
-
-/// How the CPU PLL's calibration behaves.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Calibration {
-    /// It ends as soon as it runs.
-    Ends,
-    /// It never ends.
-    NeverEnds,
+pub struct Pair {
+    pub feedback: u8,
+    pub reference: u8,
 }
 
 /// How the root selector behaves.
@@ -91,9 +92,9 @@ pub enum Tie {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Seen {
     /// An update started, with the root and the dividers staged then.
-    Update(CpuRoot, BusDividers),
+    Update(Staged),
     /// A write of the CPU PLL's pair, with the pair it leaves.
-    Pair(CpllDividers),
+    Pair(Pair),
     /// One of the CPU PLL's ties raised.
     CpuTie(Tie),
     /// One of another PLL's ties raised.
@@ -104,37 +105,43 @@ pub enum Seen {
     CpllActive,
     /// The calibration was let run (a write that leaves its stop bit
     /// clear), with the CPU on this root then.
-    CalibrationStarted(CpuRoot),
+    CalibrationStarted(RegSocClkSel),
     /// The calibration was stopped this long after its end was first read.
     CalibrationStopped(Duration),
 }
 
 /// The four blocks.
 pub struct ClockTree {
-    update: Update,
-    calibration: Calibration,
+    /// How an update that the code under test started ends.
+    update: HostIdle,
+    /// How the one that an earlier stage started does, by the run's time.
+    earlier: HostIdle,
+    calibration: PllCalibration,
     selector: Selector,
-    /// Reads left of the update the earlier stage started.
-    running: Cell<u32>,
+    /// When the last update started; none before the first.
+    updated: Cell<Option<RunInstant>>,
     /// When the calibration's end was first read.
     ended_at: Cell<Option<RunInstant>>,
     seen: RefCell<Vec<Seen>>,
 }
 
 impl ClockTree {
-    /// The blocks with no handshake under way but the earlier stage's update.
-    pub fn new(update: Update, calibration: Calibration, selector: Selector) -> Self {
+    /// The blocks with no handshake under way, an update and a calibration ending as said of a command.
+    pub fn new(update: HostIdle, calibration: HostIdle, selector: Selector) -> Self {
         Self {
             update,
-            calibration,
+            earlier: HostIdle::AtFirstRead,
+            calibration: PllCalibration::new(Pll::Cpu, calibration),
             selector,
-            running: Cell::new(match update {
-                Update::RunsFor(reads) => reads,
-                Update::Completes | Update::NeverEnds => 0,
-            }),
+            updated: Cell::new(None),
             ended_at: Cell::new(None),
             seen: RefCell::new(Vec::new()),
         }
+    }
+
+    /// The same as an earlier stage's update runs, which ends as `earlier` says by the run's time.
+    pub fn under_an_update(self, earlier: HostIdle) -> Self {
+        Self { earlier, ..self }
     }
 
     /// What the hardware saw so far.
@@ -146,23 +153,41 @@ impl ClockTree {
         self.seen.borrow_mut().push(seen);
     }
 
-    /// The root and the dividers in the `words` of `HP_SYS_CLKRST`.
-    fn staged(mut words: Vec<u32>) -> (CpuRoot, BusDividers) {
-        let clocks = BootClocks::new(
-            HpSysClkrstBootClock::host(&mut words).expect("the copy holds the block"),
+    /// The clock that the `words` of `HP_SYS_CLKRST` stage.
+    fn staged(mut words: Vec<u32>) -> Staged {
+        let clocks = HpSysClkrstBootClock::host(&mut words).expect("the copy holds the block");
+        let (cpu, sys, apb) = (
+            clocks.read_cpu_freq_ctrl0(),
+            clocks.read_sys_freq_ctrl0(),
+            clocks.read_apb_freq_ctrl0(),
         );
-        (
-            clocks.root(),
-            clocks
-                .dividers()
-                .expect("a stage leaves no fractional part"),
-        )
+        assert_eq!(
+            (
+                cpu.reg_cpu_clk_div_numerator().get(),
+                sys.reg_sys_clk_div_numerator().get(),
+                apb.reg_apb_clk_div_numerator().get(),
+            ),
+            (0, 0, 0),
+            "a stage leaves no fractional part"
+        );
+        Staged {
+            root: clocks.read_soc_clk_sel().reg_soc_clk_sel(),
+            cpu: u32::from(cpu.reg_cpu_clk_div_num()) + 1,
+            mem: u32::from(clocks.read_mem_freq_ctrl0().reg_mem_clk_div_num()) + 1,
+            sys: u32::from(sys.reg_sys_clk_div_num()) + 1,
+            apb: u32::from(apb.reg_apb_clk_div_num()) + 1,
+        }
     }
 
     /// The pair in the `words` of `LP_AON_CLKRST`.
-    fn pair(mut words: Vec<u32>) -> CpllDividers {
-        CpllDivider::new(LpAonClkrstCpll::host(&mut words).expect("the copy holds the block"))
-            .dividers()
+    fn pair(mut words: Vec<u32>) -> Pair {
+        let word = LpAonClkrstCpll::host(&mut words)
+            .expect("the copy holds the block")
+            .read_cpll_div();
+        Pair {
+            feedback: word.cpll_fb_div(),
+            reference: word.cpll_ref_div().to_u8(),
+        }
     }
 
     /// Whether the gate is open in the `words` of `HP_ALIVE_SYS`.
@@ -181,15 +206,6 @@ impl ClockTree {
         word.hp_active_xpd_cpll() && word.hp_active_xpd_cpll_i2c()
     }
 
-    fn calibration_stopped(word: u32) -> bool {
-        let mut words = vec![0; HP_SYS_CLKRST.words().count()];
-        words[ANA_PLL_CTRL0.get() as usize / 4] = word;
-        HpSysClkrstBootClock::host(&mut words)
-            .expect("the copy holds the block")
-            .read_ana_pll_ctrl0()
-            .reg_cpu_pll_cal_stop()
-    }
-
     fn told(&self, block: &BlockWords<'_>, write: &Write) {
         // Whether the write is what makes `holds` true of the block's words.
         let rises = |holds: fn(Vec<u32>) -> bool| {
@@ -199,11 +215,14 @@ impl ClockTree {
         };
         if write.region == HP_SYS_CLKRST && write.offset == ROOT_CLK_CTRL0 {
             if update_bit(write.value) {
-                let (root, dividers) = Self::staged(block.image());
-                self.note(Seen::Update(root, dividers));
+                self.updated.set(Some(write.now));
+                self.note(Seen::Update(Self::staged(block.image())));
             }
         } else if write.region == HP_SYS_CLKRST && write.offset == ANA_PLL_CTRL0 {
-            if Self::calibration_stopped(write.word) {
+            if self.calibration.lets_run(write) {
+                self.calibration.begins(write.now);
+                self.note(Seen::CalibrationStarted(Self::staged(block.image()).root));
+            } else {
                 let settled = self
                     .ended_at
                     .get()
@@ -212,8 +231,6 @@ impl ClockTree {
                         Duration::from_micros(settled.as_micros())
                     });
                 self.note(Seen::CalibrationStopped(settled));
-            } else {
-                self.note(Seen::CalibrationStarted(Self::staged(block.image()).0));
             }
         } else if write.region == LP_AON_CLKRST {
             self.note(Seen::Pair(Self::pair(block.image())));
@@ -259,26 +276,13 @@ impl ClockTree {
     }
 
     fn update_word(&self, read: &Read) -> u32 {
-        let running = self.running.get();
-        if running > 0 {
-            self.running.set(running - 1);
-            return with_update(read.word);
+        let ended =
+            self.earlier.idle(read.now, None) && self.update.idle(read.now, self.updated.get());
+        if ended {
+            without_update(read.word)
+        } else {
+            with_update(read.word)
         }
-        match self.update {
-            Update::RunsFor(_) => without_update(read.word),
-            Update::Completes | Update::NeverEnds => read.word,
-        }
-    }
-
-    fn calibration_word(&self, read: &Read) -> u32 {
-        let word = without_calibration_end(read.word);
-        if self.calibration == Calibration::Ends && !Self::calibration_stopped(word) {
-            if self.ended_at.get().is_none() {
-                self.ended_at.set(Some(read.now));
-            }
-            return with_calibration_end(word);
-        }
-        word
     }
 }
 
@@ -300,19 +304,6 @@ const fn without_update(word: u32) -> u32 {
     U32::<REG_SOC_CLK_UPDATE_WIDTH>::ZERO.place::<REG_SOC_CLK_UPDATE_START>(word)
 }
 
-/// `word` with the PLL calibration's end bit set: a read-only bit, which
-/// the PAC gives no setter.
-const fn with_calibration_end(word: u32) -> u32 {
-    use ana_pll_ctrl0::{REG_CPU_PLL_CAL_END_START, REG_CPU_PLL_CAL_END_WIDTH};
-    U32::<REG_CPU_PLL_CAL_END_WIDTH>::ONES.place::<REG_CPU_PLL_CAL_END_START>(word)
-}
-
-/// `word` with the PLL calibration's end bit cleared.
-const fn without_calibration_end(word: u32) -> u32 {
-    use ana_pll_ctrl0::{REG_CPU_PLL_CAL_END_START, REG_CPU_PLL_CAL_END_WIDTH};
-    U32::<REG_CPU_PLL_CAL_END_WIDTH>::ZERO.place::<REG_CPU_PLL_CAL_END_START>(word)
-}
-
 impl Answers for ClockTree {
     fn facts(
         &self,
@@ -327,7 +318,12 @@ impl Answers for ClockTree {
         }
         let word = match read.offset {
             offset if offset == ROOT_CLK_CTRL0 => self.update_word(read),
-            offset if offset == ANA_PLL_CTRL0 => self.calibration_word(read),
+            offset if offset == ANA_PLL_CTRL0 => {
+                if self.calibration.is_ended(read.now) && self.ended_at.get().is_none() {
+                    self.ended_at.set(Some(read.now));
+                }
+                return self.calibration.read(block, read);
+            }
             offset if offset == SOC_CLK_SEL && self.selector == Selector::StuckAtCrystal => {
                 U32::<{ soc_clk_sel::REG_SOC_CLK_SEL_WIDTH }>::ZERO
                     .place::<{ soc_clk_sel::REG_SOC_CLK_SEL_START }>(read.word)
@@ -338,12 +334,6 @@ impl Answers for ClockTree {
     }
 
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
-        if write.region == HP_SYS_CLKRST
-            && write.offset == ROOT_CLK_CTRL0
-            && self.update != Update::NeverEnds
-        {
-            block.set(write.offset, without_update(write.word));
-        }
         self.told(block, write);
     }
 }
