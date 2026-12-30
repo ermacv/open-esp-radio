@@ -17,6 +17,7 @@ one-hart = []
 default = ["one-hart"]
 
 [dependencies]
+oer-portable-records-contracts-events = { path = "../../../portable/records/contracts/events" }
 oer = { path = "../../../oer", features = ["station"] }
 oer-hil-services-station = { path = "../../services/station" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }

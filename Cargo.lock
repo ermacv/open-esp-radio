@@ -1989,6 +1989,7 @@ dependencies = [
  "oer-hil-services-station",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
+ "oer-portable-records-contracts-events",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-protocols-hil-agent",

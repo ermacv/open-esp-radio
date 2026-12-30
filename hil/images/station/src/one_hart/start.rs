@@ -329,7 +329,7 @@ fn users<C: Clock, I: Idles>(
         net = async {
             // Nobody stops it: whatever ends a run, the next goes on.
             loop {
-                service.run(port, timer, &mut ()).await;
+                service.run(port, timer, &mut crate::full::Counts).await;
             }
         }
     );

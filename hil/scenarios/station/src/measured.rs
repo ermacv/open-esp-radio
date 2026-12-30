@@ -470,12 +470,25 @@ fn receives(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
 /// The host's datagrams in a network as `wide`, and the rate of the router's last frame.
 fn received(cx: &mut Cx<'_>, wide: Wide) -> Result<Option<Bitrate>, Failure> {
     let joined = Joined::to(cx, wide)?;
+    // MEASURE: a hundred echoes of the router's, each alone.
+    let mut lone = Vec::new();
+    for ten in 0..10 {
+        lone.extend(traffic::pings(
+            cx,
+            &format!("ht40-receives-lone-{ten}"),
+            joined.address,
+        )?);
+    }
+    cx.measure("lone-echoes", json!(lone));
+    let chains = own_chains(cx)?;
     let taken = to_the_station(
         cx,
         &joined.socket,
         (wide.offered(), OCTETS),
         &mut Beside::Nobody,
     )?;
+    let now = own_chains(cx)?;
+    cx.measure("its-chains", json!(difference(&chains, &now)));
     let behind = Network::link(cx, "received-ends", joined.own)?;
     cx.measure("received", taken.told);
     cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
@@ -842,6 +855,8 @@ fn own_chains(cx: &mut Cx<'_>) -> Result<Vec<(&'static str, u32)>, Failure> {
         ("retried", counts.retried),
         ("dropped", counts.dropped),
         ("alone", counts.alone),
+        ("full_socket", counts.full[0]),
+        ("no_block", counts.full[1]),
         ("lost_indeterminate", counts.lost.indeterminate),
         ("lost_expired", counts.lost.expired),
         ("lost_retry_limit", counts.lost.retry_limit),
