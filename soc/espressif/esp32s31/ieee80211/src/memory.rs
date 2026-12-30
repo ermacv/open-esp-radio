@@ -328,9 +328,11 @@ pub type NetPort<T> = bridge::Port<
 /// The port of the table `T` says of the network's hart what its engine is told ([`Table::Network`]): for a constant of
 /// the table's.
 pub const fn checks_the_network_s_place<T: Table>() {
-    match (<NetPort<T> as FrameSource>::BRINGER, T::Network::PARTIAL) {
-        (Bringer::TakesTheHart, Partial::Waits) | (Bringer::WorksBeside, Partial::Goes) => {}
-        _ => panic!("the network's port and the radio's engine name one place of the network"),
+    const {
+        match (<NetPort<T> as FrameSource>::BRINGER, T::Network::PARTIAL) {
+            (Bringer::TakesTheHart, Partial::Waits) | (Bringer::WorksBeside, Partial::Goes) => {}
+            _ => panic!("the network's port and the radio's engine name one place of the network"),
+        }
     }
 }
 
