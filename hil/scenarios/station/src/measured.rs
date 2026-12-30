@@ -5,19 +5,21 @@ use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::time::{Duration, Instant};
 
+use oer_hil_host_air::{self as air, Rates};
 use oer_hil_host_harness::{Cause, Cx, Failure, check};
 use oer_hil_services_station::{
     Chains, Counts, DatagramsMoved, LinkStands, MoveDatagrams, MoveStream, Moved, ReadChains,
     Security, Spent, StreamMoved, StreamWay, Way,
 };
-use oer_lab_records::router::{RouterChannelWidth, RouterSecurity};
-use oer_lab_records::station_link::{Bitrate, RateFormat, StationLink};
+use oer_lab_records::router::{CaptureWidth, RouterChannelWidth, RouterSecurity};
+use oer_lab_records::station_link::{Bitrate, StationLink};
 use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee80211_wire::phy::{HtRate, PhyRate, PpduBandwidth};
 use serde_json::json;
 
 use crate::beside::{Beside, Ear, while_it_goes};
 use crate::hart;
-use crate::network::Network;
+use crate::network::{Listens, Network};
 use crate::station::{ANSWER, DUT, joins, leases, names, stands};
 use crate::traffic::{self, ECHO, ECHOES};
 use crate::{LINK, leaves, none_lost};
@@ -49,6 +51,20 @@ impl Wide {
         match self {
             Self::Mhz20 => 20,
             Self::Mhz40 => 40,
+        }
+    }
+
+    const fn bandwidth(self) -> PpduBandwidth {
+        match self {
+            Self::Mhz20 => PpduBandwidth::Mhz20,
+            Self::Mhz40 => PpduBandwidth::Mhz40,
+        }
+    }
+
+    const fn capture(self) -> CaptureWidth {
+        match self {
+            Self::Mhz20 => CaptureWidth::Ht20,
+            Self::Mhz40 => CaptureWidth::Ht40Below,
         }
     }
 
@@ -459,22 +475,21 @@ impl Joined {
 fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     let joined = Joined::to(cx, wide)?;
     let chains = own_chains(cx)?;
+    let ear = Listens::by_the_observer(cx, "sent.pcap", wide.capture())?;
     let (sent, _) = from_the_station(cx, &joined.socket, Goes::One, &mut Beside::Nobody)?;
+    // The ear ends behind the router's word, so that it has the frame that is the last to that.
     let behind = Network::link(cx, "sent-ends", joined.own)?;
+    let heard = ear.ends_with_rates(air::Way::From(joined.own))?;
     let now = own_chains(cx)?;
     cx.measure("sent", sent);
     cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
     cx.measure("its-chains", json!(difference(&chains, &now)));
     cx.measure("the-router-meanwhile", radio(&joined.quiet, &behind));
-    cx.measure("rate-from-the-station", json!(behind.rx_bitrate));
+    cx.measure("last-rate-from-the-station", json!(behind.rx_bitrate));
+    cx.measure("rates-from-the-station", json!(heard.told()));
     leaves(cx)?;
-    let rate = behind.rx_bitrate.as_ref();
-    fastest(rate, wide)?;
     // The guard interval of what it sends is the station's choice.
-    check(
-        rate.is_some_and(|rate| rate.short_gi),
-        "the station sends the long guard interval",
-    )
+    fastest(&heard, wide, HtRate::short_gi)
 }
 
 /// Of so many datagrams of a way, those that did not come; and the rate of its last frame.
@@ -593,14 +608,15 @@ pub fn one_after_the_other(cx: &mut Cx<'_>, joined: &Joined) -> Result<[Went; 2]
 }
 
 fn receives(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
-    let rate = received(cx, wide)?;
+    let heard = received(cx, wide)?;
     // The guard interval is the router's choice: it sends the long one to other stations too, whatever they receive.
-    fastest(rate.as_ref(), wide)
+    fastest(&heard, wide, |_| true)
 }
 
-/// The host's datagrams in a network as `wide`, and the rate of the router's last frame.
-fn received(cx: &mut Cx<'_>, wide: Wide) -> Result<Option<Bitrate>, Failure> {
+/// The host's datagrams in a network as `wide`: the rates of the router's frames.
+fn received(cx: &mut Cx<'_>, wide: Wide) -> Result<Rates, Failure> {
     let joined = Joined::to(cx, wide)?;
+    let ear = Listens::by_the_observer(cx, "received.pcap", wide.capture())?;
     let taken = to_the_station(
         cx,
         &joined.socket,
@@ -608,25 +624,36 @@ fn received(cx: &mut Cx<'_>, wide: Wide) -> Result<Option<Bitrate>, Failure> {
         &mut Beside::Nobody,
     )?;
     let behind = Network::link(cx, "received-ends", joined.own)?;
+    let heard = ear.ends_with_rates(air::Way::To(joined.own))?;
     cx.measure("received", taken.told);
     cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
     cx.measure("the-routers-chains", radio(&joined.quiet, &behind));
-    cx.measure("rate-to-the-station", json!(behind.tx_bitrate));
+    cx.measure("last-rate-to-the-station", json!(behind.tx_bitrate));
+    cx.measure("rates-to-the-station", json!(heard.told()));
     leaves(cx)?;
-    Ok(behind.tx_bitrate)
+    Ok(heard)
 }
 
-/// The last frame went at MCS 7, as wide as the network.
-fn fastest(rate: Option<&Bitrate>, wide: Wide) -> Result<(), Failure> {
-    let is = rate.is_some_and(|rate| {
-        (rate.format, rate.mcs, rate.width_mhz) == (RateFormat::Ht, Some(7), wide.mhz())
-    });
+/// So many of the frames of ten seconds say which rate most went at.
+const ENOUGH: u64 = 1_000;
+
+/// Most of the frames with data went at MCS 7, as wide as the network and with a guard interval of which `guard` says that it
+/// is right, by the ear. Any one frame may go at another rate and says nothing
+/// of the way.
+fn fastest(heard: &Rates, wide: Wide, guard: impl Fn(HtRate) -> bool) -> Result<(), Failure> {
+    if heard.data() < ENOUGH {
+        return Err(Failure::NotJudged(
+            Cause::Evidence,
+            format!("the ear heard {} frames with data", heard.data()),
+        ));
+    }
+    let is = |rate| {
+        matches!(rate, PhyRate::Ht(rate)
+            if (rate.mcs().index(), rate.bandwidth()) == (7, wide.bandwidth()) && guard(rate))
+    };
     check(
-        is,
-        format!(
-            "the last frame went at {}",
-            rate.map_or("no rate", |rate| rate.text.as_str())
-        ),
+        heard.most(is),
+        format!("the frames went so: {:?}", heard.told()),
     )
 }
 

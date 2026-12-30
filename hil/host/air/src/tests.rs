@@ -8,8 +8,8 @@ use oer_protocols_ieee80211_wire::phy::{LegacyRate, PhyRate};
 use oer_protocols_ieee80211_wire::security::overriding::RsnVariant;
 
 use crate::{
-    Count, End, Listened, Rate, Refusal, Request, Response, Row, Station, Touch, Ways, joining,
-    judge, levels, radiotap, sent_by,
+    Count, End, Listened, Rate, Rates, Refusal, Request, Response, Row, Station, Touch, Way, Ways,
+    joining, judge, levels, radiotap, sent_by,
 };
 
 const SENDER: [u8; 6] = [2, 0, 0, 0, 0, 1];
@@ -657,6 +657,54 @@ fn the_frames_of_one_sender_are_told_by_kind_and_rate() {
         told,
         [("BlockAck Ofdm6M", 2, -30.5), ("Data Ofdm6M", 1, -40.0)]
     );
+}
+
+/// One frame at the lowest rate, whenever it goes, is not the rate of the way, and is told with what it was. Two rates
+/// that share the frames are none.
+#[test]
+fn a_way_goes_at_the_rate_of_most_of_its_data() {
+    let data = |to| between([0x88, 0x01], SENDER, to, &[0, 0]);
+    let again = between([0x88, 0x09], SENDER, RECEIVER, &[0, 0]);
+    let null = between([0xc8, 0x01], SENDER, RECEIVER, &[0, 0]);
+    let file = File::new()
+        .heard(Ppdu::In(1), &data(RECEIVER), 0)
+        .heard(Ppdu::In(1), &again, 0)
+        .heard(Ppdu::In(1), &data(RECEIVER), 0)
+        .heard(Ppdu::Alone, &data(RECEIVER), 0)
+        .heard(Ppdu::Alone, &null, 0)
+        // Another station's, and one to it.
+        .heard(
+            Ppdu::Alone,
+            &between([0x88, 0x01], STRANGER, RECEIVER, &[0, 0]),
+            0,
+        )
+        .heard(Ppdu::Alone, &null, 0);
+    let from = Rates::of(&file.octets, Way::From(Eui48::new(SENDER))).unwrap();
+    assert_eq!(from.data(), 4);
+    let fast = |rate| matches!(rate, PhyRate::Ht(rate) if rate.mcs().index() == 7);
+    assert!(from.most(fast) && !from.most(|rate| !fast(rate)));
+    let told = from.told();
+    let told: Vec<_> = told
+        .iter()
+        .map(|(name, frames, again)| (name.as_str(), *frames, *again))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("Data HT MCS 7 40 MHz short", 3, 1),
+            ("Null Ofdm6M", 2, 0),
+            ("Data Ofdm6M", 1, 0)
+        ]
+    );
+    // The stranger's goes to the same receiver.
+    let to = Rates::of(&file.octets, Way::To(Eui48::new(RECEIVER))).unwrap();
+    assert_eq!(to.data(), 5);
+    let shared =
+        File::new()
+            .heard(Ppdu::In(1), &data(RECEIVER), 0)
+            .heard(Ppdu::Alone, &data(RECEIVER), 0);
+    let shared = Rates::of(&shared.octets, Way::From(Eui48::new(SENDER))).unwrap();
+    assert!(!shared.most(fast) && !shared.most(|rate| !fast(rate)));
 }
 
 /// The last request says which element it goes by.
