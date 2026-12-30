@@ -53,7 +53,8 @@ impl<P: Placement> Mac<P> {
     /// `wifi_htc_omc_txcb` and `libpp.a[hal_mac_ctl.o]::hal_he_set_ul_mu`.
     /// The callback takes `UL MU Disable` and `UL MU Data Disable` from
     /// HT-Control bits 11 and 17; the leaf publishes them to bits 31 and 30 of
-    /// `0x2010_4c80` by two fresh-read RMWs.
+    /// `0x2010_4c80` by two fresh-read RMWs. The leaf runs against this:
+    /// `BLOB_LIBPP_TRIGGER_ANSWERS_RUN_20261230`.
     pub fn set_he_uplink_multi_user_disable(
         &mut self,
         uplink: UlMuDisable,
@@ -76,7 +77,8 @@ impl<P: Placement> Mac<P> {
     /// `libpp.a[hal_mac_ctl.o]::hal_he_set_tid_bitmap` and
     /// `libpp.a[hal_mac_ctl.o]::hal_he_clr_tid_bitmap`, which the BlockAck
     /// agreements' ends in `libnet80211.a[ieee80211_ht.o]` call: a read that
-    /// gives the eight identifiers' bits, and an RMW of the word with them.
+    /// gives the eight identifiers' bits, and an RMW of the word with them. Both run against this:
+    /// `BLOB_LIBPP_TRIGGER_ANSWERS_RUN_20261230`.
     pub fn set_he_trigger_based_tid(&mut self, tid: MacHeTid, state: TriggerBasedTid) {
         let words = &mut self.words;
         // REDUNDANT: the read before the change. The vendor takes the eight
@@ -119,7 +121,7 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): complete pinned
     /// `libpp.a[hal_debug.o]::dbg_tb_ignore_cca_enable` and its strings: a set
     /// bit is "tb care CCA and NAV", and the vendor's switch, which none of its
-    /// own code calls, clears it.
+    /// own code calls, clears it. It runs against this: `BLOB_LIBPP_TRIGGER_ANSWERS_RUN_20261230`.
     pub fn set_he_trigger_based_cca_and_nav_care(&mut self, care: TbCareCcaAndNav) {
         self.words.modify_ersu_and_vht_control(|w| {
             w.set_tb_care_cca_and_nav(care);
@@ -133,7 +135,8 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): complete pinned
     /// `libpp.a[hal_mac_ctl.o]::hal_he_disable_obss_narrow_bw_ru`, size `0x3e`:
     /// a store of the bitmap, not read before, and two fresh-read RMWs. The whole is its name's meaning; what a bit of
-    /// the bitmap and of the five classes stands for is not established.
+    /// the bitmap and of the five classes stands for is not established. It runs against this:
+    /// `BLOB_LIBPP_TRIGGER_ANSWERS_RUN_20261230`.
     pub fn set_he_obss_narrow_band_ru(&mut self, state: GlobalDisable) {
         let (bitmap, classes) = match state {
             GlobalDisable::Enabled => (U32::ZERO, ClassDisable::AllEnabled),
