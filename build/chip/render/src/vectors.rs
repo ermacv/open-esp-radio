@@ -91,7 +91,7 @@ pub fn secondary_rust(vectors: &Vectors) -> String {
     for hart in vectors.secondaries() {
         add_line!(
             text,
-            "impl crate::secondary::Entry for crate::secondary::SecondaryHart<{hart}> {{\n    const HART: u8 = {hart};\n}}\nimpl crate::secondary::entered::Entered for crate::secondary::SecondaryHart<{hart}> {{\n    fn entry() -> oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry {{\n        // SAFETY: `{entry}` is the generated entry of hart {hart} in this\n        // module's assembly: it implements the ROM-entry and launch handshake\n        // contract of `SecondaryEntry::new` and runs only from internal SRAM.\n        unsafe {{\n            oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry::new::<{hart}>(\n                core::ptr::addr_of!({entry}) as usize as u32,\n            )\n        }}\n    }}\n}}",
+            "impl crate::secondary::Entry for crate::secondary::SecondaryHart<{hart}> {{\n    const HART: oer_portable_machine_riscv::HartId = oer_portable_machine_riscv::OnHart::<{hart}>::HART;\n}}\nimpl crate::secondary::entered::Entered for crate::secondary::SecondaryHart<{hart}> {{\n    fn entry() -> oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry {{\n        // SAFETY: `{entry}` is the generated entry of hart {hart} in this\n        // module's assembly: it implements the ROM-entry and launch handshake\n        // contract of `SecondaryEntry::new` and runs only from internal SRAM.\n        unsafe {{\n            oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry::new::<{hart}>(\n                core::ptr::addr_of!({entry}) as usize as u32,\n            )\n        }}\n    }}\n}}",
             entry = Vectors::secondary_entry(hart),
         );
     }
@@ -213,9 +213,8 @@ pub fn pending_banks(vectors: &Vectors, pac: &str) -> String {
     });
     let bounds = of(&|hart| format!("P{hart}: Placement,"));
     let names = of(&|hart| format!("P{hart},"));
-    let choices = of(&|hart| {
-        format!("crate::system::platform::Hart::H{hart} => pending_in(&self.hart{hart}, source),\n")
-    });
+    let choices =
+        of(&|hart| format!("crate::system::platform::Hart::H{hart} => self.hart{hart}.words(),\n"));
     let statuses = of(&|hart| format!("pending_status!(InterruptCore{hart}Status);\n"));
     let taken = of(&|hart| format!("hart{hart}: $parts.interrupt_core{hart}_status,\n"));
     let words = of(&|hart| format!("hart{hart},"));
@@ -227,7 +226,7 @@ pub fn pending_banks(vectors: &Vectors, pac: &str) -> String {
     format!(
         "struct PendingBanks<\n{placements}> {{\n{owners}}}\n\
          impl<{bounds}> PendingBanks<{names}> {{\n\
-         fn is_pending(&self, hart: crate::system::platform::Hart, source: SourceNumber) -> bool {{\n\
+         fn pending(&self, hart: crate::system::platform::Hart) -> [u32; SOURCE_WORDS] {{\n\
          match hart {{\n{choices}}}\n}}\n}}\n\
          {statuses}\
          macro_rules! take_pending {{ ($parts:ident) => {{ PendingBanks {{\n{taken}}} }}; }}\n\

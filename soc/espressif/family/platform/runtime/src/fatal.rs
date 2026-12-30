@@ -147,7 +147,7 @@ fn end<P: Platform>(said: Said) -> ! {
             Ok(claim) => claim,
             Err(taken) => return reset_unclaimed::<P>(fatal, taken),
         };
-        let (head, text) = said.record(crate::fault_record::HartId::running());
+        let (head, text) = said.record(oer_portable_machine_riscv::HartId::running());
         let recorded = claim.record_by(&crate::panic::SLOT, head, |slot, head| {
             slot.write_text(head, text);
         });

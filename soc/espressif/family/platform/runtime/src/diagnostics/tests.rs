@@ -89,6 +89,6 @@ fn a_panic_in_an_interrupt_is_whole_with_both_its_lines() {
 
 #[test]
 fn a_reset_s_cause_is_told_by_its_raw_code() {
-    let line = reset_cause(crate::fault_record::HartId::new(1), 0x3f);
+    let line = reset_cause(oer_portable_machine_riscv::HartId::new(1), 0x3f);
     assert_eq!(Bare::new(line.values()).unwrap().to_string(), "1 0x3f");
 }

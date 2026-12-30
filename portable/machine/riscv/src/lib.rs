@@ -108,7 +108,7 @@ pub mod machine {
 pub mod clic;
 
 mod hart;
-pub use hart::{OnHart, OtherHart};
+pub use hart::{HartId, OnHart, OtherHart};
 
 /// The cycle counter of the hart that reads it (`mcycle`).
 ///

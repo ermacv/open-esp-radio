@@ -180,7 +180,8 @@ impl<T: Entry, R: Entry, X: Entry, L: PendLine<H>, const H: u8> Pend<T, R, X, L,
             if !matches!(T::CLASS, Class::LevelTask) {
                 panic!("a pend wakes a level task's line")
             }
-            if T::HART != H || R::HART != H || X::HART != H {
+            let hart = OnHart::<H>::HART;
+            if !T::HART.is(hart) || !R::HART.is(hart) || !X::HART.is(hart) {
                 panic!("a level task and its raisers share its hart")
             }
             if L::LINE != T::LINE {

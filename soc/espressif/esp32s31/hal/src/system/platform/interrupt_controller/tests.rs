@@ -379,6 +379,7 @@ fn the_router_silences_boot_leftovers_then_writes_its_rows_with_every_line_close
 
 #[test]
 fn a_source_is_pending_at_its_bit_of_its_status_word() {
+    use super::PendingStatus as _;
     // Status word n holds the sources 32n to 32n + 31.
     let mut words = vec![0; instances::interrupt_core0::SIZE / 4];
     words[interrupt_core::int_status_reg_2::OFFSET / 4] = 1 << (68 % 32); // FROM_CPU_INTR3
@@ -386,14 +387,7 @@ fn a_source_is_pending_at_its_bit_of_its_status_word() {
     let status =
         oer_soc_espressif_esp32s31_pac::interrupt_core::InterruptCore0Status::host(&mut words)
             .expect("the memory holds the bank");
-    assert!(super::pending_in(&status, SourceNumber::new(68)));
-    assert!(super::pending_in(&status, SourceNumber::new(168)));
-    assert!(!super::pending_in(&status, SourceNumber::new(67)));
-    assert!(
-        !super::pending_in(&status, SourceNumber::new(169)),
-        "no such source"
-    );
-    assert!(!super::pending_in(&status, SourceNumber::new(u16::MAX)));
+    assert_eq!(status.words(), [0, 0, 1 << 4, 0, 0, 1 << 8]);
 }
 
 #[test]
@@ -405,12 +399,12 @@ fn pending_reads_select_only_the_named_harts_bank() {
         active.at_mut(&mut words)[interrupt_core::int_status_reg_2::OFFSET / 4] = 1 << (68 % 32);
         let banks = host_pending!(&mut words);
         for observed in Hart::ALL {
-            assert_eq!(
-                banks.is_pending(observed, SourceNumber::new(68)),
-                observed == active
-            );
-            assert!(!banks.is_pending(observed, SourceNumber::new(67)));
-            assert!(!banks.is_pending(observed, SourceNumber::new(u16::MAX)));
+            let expected = if observed == active {
+                [0, 0, 1 << 4, 0, 0, 0]
+            } else {
+                [0; 6]
+            };
+            assert_eq!(banks.pending(observed), expected);
         }
     }
 }
@@ -418,10 +412,10 @@ fn pending_reads_select_only_the_named_harts_bank() {
 #[test]
 fn each_banks_controller_names_its_own_hart() {
     use super::Hart1Controller;
-    assert_eq!(<Ours<'_> as Controller>::HART, 0);
+    assert_eq!(<Ours<'_> as Controller>::HART.get(), 0);
     // Only hart 1's proof builds hart 1's controller: another hart's does
     // not type-check (`tests/ui/interrupt_grant_is_one_per_hart.rs`).
-    assert_eq!(<Hart1Controller as Controller>::HART, 1);
+    assert_eq!(<Hart1Controller as Controller>::HART.get(), 1);
 }
 
 /// The wiring leaves the enable alone, and the take-down stores it off first: the line is

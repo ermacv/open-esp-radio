@@ -1,5 +1,5 @@
 //! Stage-two adoption, over the same driver API isolated verifiers use.
-use crate::{Adopted, BootError};
+use crate::Adopted;
 use oer_soc_espressif_family_boot::adoption::{self as driver, Port};
 use oer_soc_espressif_family_contracts_platform::EndLog;
 use oer_soc_espressif_family_interrupt_table::Controller;
@@ -66,7 +66,6 @@ impl<H, C: Controller, T: oer_soc_espressif_family_interrupt_table::Table> Runti
 pub enum Error {
     /// The bootstrap left no rate of the slow clock, or one no hold can be counted at.
     SlowClock(driver::NoSlowClock),
-    Context(BootError),
 }
 
 impl Error {
@@ -75,7 +74,6 @@ impl Error {
             Self::SlowClock(driver::NoSlowClock) => {
                 crate::name!("slow-clock-rate-unknown"; 32)
             }
-            Self::Context(error) => error.name(),
         }
     }
 }
@@ -120,12 +118,12 @@ fn complete<B: Binding, T: oer_soc_espressif_family_interrupt_table::Table>(
         <B::Driver as Port>::Watchdogs,
     ) -> Result<<B::Driver as Port>::ArmedWatchdogs, driver::NoSlowClock>,
     before_adoption: impl FnOnce(&mut B::Hardware),
-    adopt: impl FnOnce(&mut B::Hardware, B::Interrupts) -> Result<Adopted<B::Controller, T>, BootError>,
+    adopt: impl FnOnce(&mut B::Hardware, B::Interrupts) -> Adopted<B::Controller, T>,
 ) -> Result<Runtime<B::Hardware, B::Controller, T>, Error> {
     let parts = driver::initialize(owners, arm_watchdogs).map_err(Error::SlowClock)?;
     let (mut hardware, grant) = B::split(parts);
     before_adoption(&mut hardware);
-    let interrupts = adopt(&mut hardware, grant).map_err(Error::Context)?;
+    let interrupts = adopt(&mut hardware, grant);
     Ok(Runtime {
         hardware,
         interrupts,

@@ -8,9 +8,11 @@ use crate::fault_record::{Domain, View};
 #[cfg(any(test, target_arch = "riscv32"))]
 use crate::{
     Name,
-    fault_record::{Class, HartId, Head},
+    fault_record::{Class, Head},
     name,
 };
+#[cfg(any(test, target_arch = "riscv32"))]
+use oer_portable_machine_riscv::HartId;
 use oer_soc_espressif_family_starts::stage::BootStage;
 pub use oer_soc_espressif_family_starts::words::Refused;
 

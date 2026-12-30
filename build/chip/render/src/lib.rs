@@ -427,7 +427,7 @@ pub fn layout_source(staged: &StagedLayout) -> String {
          \x20   flash_tuning_page_bytes: {tuning_page:#x},\n\
          }};\n\n\
          const _: () = if let Some(fault) = LAYOUT.fault() {{ panic!(\"{{}}\", fault.message()); }};\n\
-         const _: () = if LAYOUT.boot_hart as usize != oer_soc_espressif_family_contracts_layout::boot::BOOT_HART {{ panic!(\"layout boot hart disagrees with the boot contract\"); }};\n",
+         const _: () = if LAYOUT.boot_hart != oer_soc_espressif_family_contracts_layout::boot::BOOT_HART as u32 {{ panic!(\"layout boot hart disagrees with the boot contract\"); }};\n",
         id = staged.id,
         board = staged.board,
         sram = region(staged.sram),
@@ -564,6 +564,8 @@ pub const fn constant<const ID: usize>() -> Self {
     }
 }
 pub const fn get(self) -> usize { self as usize }
+/// Its number, as `mhartid` reads it there.
+pub const fn id(self) -> oer_portable_machine_riscv::HartId { oer_portable_machine_riscv::HartId::new(self as u32) }
 pub const fn index(self) -> oer_portable_values_bounded::Index<HARTS> { match self {
 "#,
     );

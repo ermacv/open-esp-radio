@@ -9,9 +9,9 @@ use core::arch::asm;
 
 use oer_portable_values_counter::Reading;
 
-use crate::HartCycles;
+use crate::{HartCycles, machine};
 
-/// The machine registers read here by their numbers.
+/// The machine registers read here by their numbers, beside those of [`machine`].
 ///
 /// SOURCE: RISC-V Privileged Architecture, "CSR Listing" (the
 /// machine-level registers).
@@ -21,10 +21,6 @@ mod number {
     pub(super) const MCYCLEH: u16 = 0xb80;
     pub(super) const MINSTRET: u16 = 0xb02;
     pub(super) const MINSTRETH: u16 = 0xb82;
-    pub(super) const MTVEC: u16 = 0x305;
-    pub(super) const MSCRATCH: u16 = 0x340;
-    pub(super) const MEPC: u16 = 0x341;
-    pub(super) const MCAUSE: u16 = 0x342;
     pub(super) const MTVAL: u16 = 0x343;
 }
 
@@ -40,10 +36,10 @@ fn read<const CSR: u16>() -> usize {
             | number::MCYCLEH
             | number::MINSTRET
             | number::MINSTRETH
-            | number::MTVEC
-            | number::MSCRATCH
-            | number::MEPC
-            | number::MCAUSE
+            | machine::MTVEC
+            | machine::MSCRATCH
+            | machine::MEPC
+            | machine::MCAUSE
             | number::MTVAL
             | crate::clic::MTVT
             | crate::clic::MINTSTATUS
@@ -329,13 +325,13 @@ pub fn stack_pointer() -> usize {
 /// Read this hart's `mcause` without accessing memory.
 #[inline(always)]
 pub fn read_mcause() -> usize {
-    read::<{ number::MCAUSE }>()
+    read::<{ machine::MCAUSE }>()
 }
 
 /// Read this hart's `mepc` without accessing memory.
 #[inline(always)]
 pub fn read_mepc() -> usize {
-    read::<{ number::MEPC }>()
+    read::<{ machine::MEPC }>()
 }
 
 /// Read this hart's `mtval` without accessing memory.
@@ -347,13 +343,13 @@ pub fn read_mtval() -> usize {
 /// Read this hart's `mscratch` without accessing memory.
 #[inline(always)]
 pub fn read_mscratch() -> usize {
-    read::<{ number::MSCRATCH }>()
+    read::<{ machine::MSCRATCH }>()
 }
 
 /// Read this hart's `mtvec` without accessing memory.
 #[inline(always)]
 pub fn read_mtvec() -> usize {
-    read::<{ number::MTVEC }>()
+    read::<{ machine::MTVEC }>()
 }
 
 /// Read this hart's `mtvt` without accessing memory.

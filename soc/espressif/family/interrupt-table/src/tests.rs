@@ -77,7 +77,10 @@ fn install_closes_every_line_then_writes_the_rows_of_its_hart_once() {
 fn a_level_task_is_laid_out_in_its_own_table_and_never_in_the_source_table() {
     assert_eq!(<KeeperToken as Entry>::CLASS, crate::Class::LevelTask);
     assert_eq!(
-        (<KeeperToken as Entry>::LEVEL, <KeeperToken as Entry>::HART),
+        (
+            <KeeperToken as Entry>::LEVEL,
+            <KeeperToken as Entry>::HART.get()
+        ),
         (3, 0)
     );
     // The exported task table: the keeper's task, then the one the build

@@ -419,6 +419,7 @@ fn link(
         parts::image(&rows, spec.hot.map_or(0, u8::from))?.as_bytes(),
     )?;
     let mut data = parts::LinkData {
+        purpose: parts::Purpose::Analysis,
         stacks: stacks.clone(),
         strict: parts::Strict::default(),
     };
@@ -438,64 +439,59 @@ fn link(
     let mut placement =
         strict::analyze(parent, fs, &spec, directory, &output, sections, &mut inputs)?;
     laps.lap("the analysis after the first link");
-    if !placement.functions.is_empty()
-        || !placement.objects.is_empty()
-        || !placement.isr_stacks.is_empty()
-        || !placement.stacks.is_empty()
-    {
-        let analysis = |fact: String| parts::Datum {
-            value: 0,
-            source: parts::Source::new(fact, strict::PLACEMENT),
+    let analysis = |fact: String| parts::Datum {
+        value: 0,
+        source: parts::Source::new(fact, strict::PLACEMENT),
+    };
+    for allocation in &placement.isr_stacks {
+        let hart = stacks
+            .iter_mut()
+            .find(|hart| hart.hart == allocation.hart)
+            .ok_or_else(|| format!("the analysis sized hart {}", allocation.hart))?;
+        hart.interrupt = parts::Datum {
+            value: allocation.bytes,
+            ..analysis(format!("hart {}'s interrupt stack", allocation.hart))
         };
-        for allocation in &placement.isr_stacks {
-            let hart = stacks
-                .iter_mut()
-                .find(|hart| hart.hart == allocation.hart)
-                .ok_or_else(|| format!("the analysis sized hart {}", allocation.hart))?;
-            hart.interrupt = parts::Datum {
-                value: allocation.bytes,
-                ..analysis(format!("hart {}'s interrupt stack", allocation.hart))
-            };
-            hart.interrupt_guard = parts::Datum {
-                value: allocation.guard_bytes,
-                ..analysis(format!("hart {}'s interrupt stack guard", allocation.hart))
-            };
-            hart.interrupt_from_bound = Some(parts::Datum {
-                value: u32::from(allocation.from_bound),
-                ..analysis(format!(
-                    "whether hart {}'s interrupt stack is sized from its bound",
-                    allocation.hart
-                ))
-            });
-        }
-        for stack in &placement.stacks {
-            let hart = stacks
-                .iter_mut()
-                .find(|hart| hart.hart == stack.hart)
-                .ok_or_else(|| format!("the analysis sized hart {}", stack.hart))?;
-            hart.task = parts::Datum {
-                value: stack.bytes,
-                ..analysis(format!("hart {}'s task stack", stack.hart))
-            };
-            hart.task_guard = parts::Datum {
-                value: stack.guard_bytes,
-                ..analysis(format!("hart {}'s task stack guard", stack.hart))
-            };
-        }
-        data = parts::LinkData {
-            stacks,
-            strict: placement.strict(),
+        hart.interrupt_guard = parts::Datum {
+            value: allocation.guard_bytes,
+            ..analysis(format!("hart {}'s interrupt stack guard", allocation.hart))
         };
-        crate::write_over(
-            fs,
-            directory.join(parts::LINK),
-            parts::link(&rows, &data)?.as_bytes(),
-        )?;
-        let code = run_linker(arguments);
-        laps.lap("the second link");
-        if code != 0 {
-            return failed(code, spec.sections);
-        }
+        hart.interrupt_from_bound = Some(parts::Datum {
+            value: u32::from(allocation.from_bound),
+            ..analysis(format!(
+                "whether hart {}'s interrupt stack is sized from its bound",
+                allocation.hart
+            ))
+        });
+    }
+    for stack in &placement.stacks {
+        let hart = stacks
+            .iter_mut()
+            .find(|hart| hart.hart == stack.hart)
+            .ok_or_else(|| format!("the analysis sized hart {}", stack.hart))?;
+        hart.task = parts::Datum {
+            value: stack.bytes,
+            ..analysis(format!("hart {}'s task stack", stack.hart))
+        };
+        hart.task_guard = parts::Datum {
+            value: stack.guard_bytes,
+            ..analysis(format!("hart {}'s task stack guard", stack.hart))
+        };
+    }
+    data = parts::LinkData {
+        purpose: parts::Purpose::Image,
+        stacks,
+        strict: placement.strict(),
+    };
+    crate::write_over(
+        fs,
+        directory.join(parts::LINK),
+        parts::link(&rows, &data)?.as_bytes(),
+    )?;
+    let code = run_linker(arguments);
+    laps.lap("the second link");
+    if code != 0 {
+        return failed(code, spec.sections);
     }
     strict::verify(
         parent,

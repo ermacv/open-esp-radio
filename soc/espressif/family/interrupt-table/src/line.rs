@@ -57,7 +57,7 @@ impl<E: Entry> core::fmt::Debug for Line<E> {
 
 impl<E: Entry> Line<E> {
     pub const LEVEL: u8 = E::LEVEL;
-    pub const HART: u8 = E::HART;
+    pub const HART: oer_portable_machine_riscv::HartId = E::HART;
 
     pub(crate) const fn new(byte: E::Byte) -> Self {
         Self { byte }

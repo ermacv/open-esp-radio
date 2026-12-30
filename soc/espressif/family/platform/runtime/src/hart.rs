@@ -22,8 +22,8 @@ pub struct Hart<const H: u8> {
 
 impl<const H: u8> Hart<H> {
     /// The architectural identity, admitted against the chip geometry.
-    pub const fn id(&self) -> u8 {
-        H
+    pub const fn id(&self) -> oer_portable_machine_riscv::HartId {
+        oer_portable_machine_riscv::OnHart::<H>::HART
     }
 
     /// The proof that the code runs on hart `H`, for the tasks the hart
@@ -102,9 +102,9 @@ mod tests {
     #[test]
     fn admission_keeps_the_facts_defined_local_identity_without_storage() {
         let admission = PreAdmission::<{ crate::BOOT_HART }>::new();
-        assert_eq!(admission.hart().id(), crate::BOOT_HART);
+        assert_eq!(admission.hart().id().octet(), crate::BOOT_HART);
         assert_eq!(core::mem::size_of_val(&admission), 0);
         let hart = admission.into_hart();
-        assert_eq!(hart.id(), crate::BOOT_HART);
+        assert_eq!(hart.id().octet(), crate::BOOT_HART);
     }
 }

@@ -91,7 +91,7 @@ impl<B: Counts, const SWI: u8, A: Entry<Part: RowAlarm<B, SWI>>> HartAlarm<B, SW
     /// The alarm of the row that `line` is of, by a started timer.
     pub const fn of(clock: SystemClock<B>, line: Line<A>, target: TargetOf<B, SWI, A>) -> Self {
         const {
-            if A::HART != SWI {
+            if !A::HART.is(oer_portable_machine_riscv::OnHart::<SWI>::HART) {
                 panic!("an executor's alarm is on its own hart");
             }
         };

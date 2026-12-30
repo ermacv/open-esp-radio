@@ -46,6 +46,9 @@ impl Stack {
     }
 }
 
+/// Defined in the runtime's first link alone, which the analysis reads and no chip runs: it places no guard yet.
+pub const ANALYSIS_LINK: &str = "__runtime_link_for_analysis";
+
 /// A symbol the linker defines for a hart's runtime stack.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Symbol {
@@ -60,6 +63,9 @@ pub enum Symbol {
     GuardStart,
     /// The end of the interrupt stack's guard, which starts at its bottom.
     IsrGuardEnd,
+    /// The runtime's code watches the guard below the stack: an absolute symbol of the runtime's, defined for no other
+    /// stack.
+    GuardWatched(Stack),
     /// Whether the interrupt stack was sized from its proven bound (1) or
     /// declared by the image (0), an absolute symbol the image linker
     /// defines.
@@ -75,6 +81,7 @@ pub fn symbol(hart: impl Display, symbol: Symbol) -> String {
         Symbol::GuardBytes(stack) => (stack, "guard_bytes"),
         Symbol::GuardStart => (Stack::Main, "guard_start"),
         Symbol::IsrGuardEnd => (Stack::Isr, "guard_end"),
+        Symbol::GuardWatched(stack) => (stack, "guard_watched"),
         Symbol::IsrSizedFromBound => (Stack::Isr, "sized_from_bound"),
     };
     format!("__runtime_{}stack_hart{hart}_{end}", stack.word())

@@ -10,8 +10,9 @@
 //! A boot has one terminal, so the number of its start ([`crate::starts`]) names it:
 //! every record it commits carries that number, and one left by an earlier start, whose
 //! registers may be the same, an earlier one.
-use crate::fault_record::{HartId, Head, Record, Whole};
+use crate::fault_record::{Head, Record, Whole};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use oer_portable_machine_riscv::HartId;
 use oer_portable_memory_placement::retained::{RetainedCell, RetainedGuard};
 
 use crate::starts::Start;

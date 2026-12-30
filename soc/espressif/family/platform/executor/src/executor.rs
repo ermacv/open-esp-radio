@@ -69,9 +69,12 @@ pub(crate) fn running<B: Binding>() -> Option<SoftwareInterrupt> {
 }
 
 /// [`running`] for the execution contexts, which name no binding: an
-/// architectural ID that names no hart runs no executor's context. Every
-/// round enters its context through [`as_running`], whose hart check
-/// records that ID and resets first.
+/// architectural ID that names no hart runs no executor's context.
+///
+/// This is where a round asks whose context it is in; [`as_running`] asks nothing, for no other hart comes to
+/// it. The runtime's entry (`_runtime_start`) stops every hart but the boot hart before it touches data or a stack, a
+/// secondary's root compares `mhartid` with its own number and records another's, and an executor runs with
+/// the runtime's `Hart<SWI>`, which is made behind those two alone and never leaves its hart.
 fn running_context() -> Option<SoftwareInterrupt> {
     crate::chip::checked_hart()?
         .at(&RUNNING)
@@ -88,10 +91,11 @@ pub(crate) fn ready(executor: SoftwareInterrupt) -> &'static Ready {
     executor.at(&READY)
 }
 
-/// Run `poll` as executor `swi`'s context, at the caller's interrupt level,
+/// Run `poll` as executor `SWI`'s context, on its hart, at the caller's interrupt level,
 /// and restore the preempted one.
-fn as_running<B: Binding, R>(swi: SoftwareInterrupt, poll: impl FnOnce() -> R) -> R {
-    let hart = crate::chip::current_hart::<B>();
+fn as_running<B: Binding, R, const SWI: u8>(poll: impl FnOnce() -> R) -> R {
+    let swi = const { SoftwareInterrupt::constant::<SWI>() };
+    let hart = crate::chip::hart_of::<SWI>();
     #[cfg(oer_trace)]
     let observer = B::observer();
     #[cfg(oer_trace)]
@@ -339,7 +343,7 @@ where
     // hardware preconditions (`software_line.rs`), as every raise does.
     let swi = const { SoftwareInterrupt::constant::<SWI>() };
     swi.at(&WORK_PENDING.0).store(0, Ordering::Release);
-    as_running::<B, _>(swi, || {
+    as_running::<B, _, SWI>(|| {
         served.dispatch();
         // Raised signals wake their tasks before the round; a signal
         // raised meanwhile marks the work flag again.

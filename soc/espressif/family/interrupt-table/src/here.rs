@@ -83,7 +83,7 @@ impl<E: Entry> Here<'_, E> {
     #[inline(always)]
     pub fn on_hart<const H: u8>(&self) -> OnHart<H> {
         const {
-            if E::HART != H {
+            if !E::HART.is(OnHart::<H>::HART) {
                 panic!("an entry's witness proves the entry's own hart")
             }
         };

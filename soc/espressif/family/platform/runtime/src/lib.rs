@@ -111,33 +111,6 @@ pub use oer_soc_espressif_family_contracts_layout::section;
 #[doc(hidden)]
 pub use oer_portable_memory_placement as __placement;
 
-/// A refused stage-two interrupt installation or enable. The image reports
-/// this through its existing boot-failure path, with interrupts disabled.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BootError {
-    /// The current hart has no runtime interrupt stack.
-    NoInterruptStack,
-    /// The linker-provided stack guard cannot be encoded as an aligned NAPOT region.
-    InvalidStackGuard {
-        /// None where it has no octets.
-        guard: Option<stacks::Stretch>,
-    },
-}
-
-impl BootError {
-    /// The boot-failure reason carried by the image's diagnostic record.
-    pub const fn name(self) -> crate::Name<32> {
-        match self {
-            Self::NoInterruptStack => {
-                crate::name!("interrupt-stack"; 32)
-            }
-            Self::InvalidStackGuard { .. } => {
-                crate::name!("interrupt-stack-guard"; 32)
-            }
-        }
-    }
-}
-
 /// What the runtime's entry gives the image, once: the program's rights from their
 /// beginning, and the boot hart as `_runtime_start` left it. [`entry!`] makes it for
 /// the image's `main`, with the image's platform `P` (the chip HAL's port type).
@@ -203,10 +176,6 @@ impl<P> Entered<P> {
     ///
     /// Before that, the previous boot's record is reported through `early`, and
     /// what the chip read after an exception, beside it, by `beside`.
-    ///
-    /// # Errors
-    ///
-    /// A missing interrupt stack or an invalid stack guard returns [`BootError`].
     #[cfg(target_arch = "riscv32")]
     pub(crate) fn adopt<
         I,
@@ -220,22 +189,22 @@ impl<P> Entered<P> {
         controller: impl FnOnce(I, oer_portable_machine_riscv::OnHart<BOOT_HART>) -> C,
         early: &mut E,
         beside: impl FnOnce(&mut E, &trap::PreviousException, &[u8]) -> Result<(), adoption::Refused>,
-    ) -> Result<Adopted<C, T>, BootError> {
+    ) -> Adopted<C, T> {
         // This start comes up whether or not the last one's end was said: a record that stays, for
         // whichever reason, is the next start's to say, with the number of the start it ended.
         let _kept = panic::report_previous_fault(early, beside);
         let controller = controller(interrupts, self.admission.hart().on_hart());
-        stacks::install_interrupt_stack(&mut self.admission)?;
+        stacks::install_interrupt_stack(&mut self.admission);
         let router =
             oer_soc_espressif_family_interrupt_table::Router::install(controller, interrupt_table);
         // Interrupts are disabled and trigger 0 is the runtime's; the
         // generated table names this checked hart's stack guard.
         #[cfg(stack_guard)]
-        stacks::guard_stack::<DEFAULT_HART>()?;
-        Ok(Adopted {
+        stacks::guard_stack::<DEFAULT_HART>();
+        Adopted {
             router,
             admission: self.admission,
-        })
+        }
     }
 }
 
@@ -254,13 +223,29 @@ pub struct Adopted<
     admission: PreAdmission<H>,
 }
 
+/// The harts that run the image, as it declares them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HartsRun {
+    /// The boot hart, and nobody starts another.
+    BootAlone,
+    /// It starts others too, or it is not said which run.
+    More,
+}
+
+/// Which harts run this image.
+pub const HARTS_RUN: HartsRun = if cfg!(boot_hart_alone) {
+    HartsRun::BootAlone
+} else {
+    HartsRun::More
+};
+
 /// The hart of an [`Adopted`] context that names none: the boot hart. A
 /// build without chip vectors takes the layout's, which every facts-generated
 /// layout compares with its boot-hart fact.
 #[cfg(chip_vectors)]
 const DEFAULT_HART: u8 = BOOT_HART;
 #[cfg(not(chip_vectors))]
-const DEFAULT_HART: u8 = oer_soc_espressif_family_contracts_layout::boot::BOOT_HART as u8;
+const DEFAULT_HART: u8 = oer_soc_espressif_family_contracts_layout::boot::BOOT_HART;
 
 impl<
     C: oer_soc_espressif_family_interrupt_table::Controller,

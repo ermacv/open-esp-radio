@@ -2,6 +2,8 @@
 
 use core::marker::PhantomData;
 
+use oer_portable_machine_riscv::HartId;
+
 use crate::{Entry, InterruptSource};
 
 use super::SignalExecutor;
@@ -26,7 +28,7 @@ pub trait Raisers: sealed::Sealed {
 #[doc(hidden)]
 pub enum Raising {
     /// A handler, on this hart.
-    Handler(u8),
+    Handler(HartId),
     Pair(&'static Raising, &'static Raising),
 }
 
@@ -40,7 +42,7 @@ impl<A: Raisers, B: Raisers> Raisers for (A, B) {
 
 /// The hart executor `X`'s tasks run on, through its wake entry `E`: the entry must
 /// name `X`'s own software interrupt.
-pub(super) const fn executor_hart<X: SignalExecutor, E: Entry>() -> Result<u8, &'static str>
+pub(super) const fn executor_hart<X: SignalExecutor, E: Entry>() -> Result<HartId, &'static str>
 where
     E::Part: InterruptSource,
 {
@@ -53,10 +55,10 @@ where
 impl Raising {
     /// Whether each raiser may raise a signal of an executor on `hart`. A
     /// handler is above every executor, which polls below the handlers.
-    pub(super) const fn check(&self, hart: u8) -> Result<(), &'static str> {
+    pub(super) const fn check(&self, hart: HartId) -> Result<(), &'static str> {
         match self {
             Self::Handler(from) => {
-                if *from != hart {
+                if !from.is(hart) {
                     return Err("a signal and its raiser must share a hart");
                 }
             }

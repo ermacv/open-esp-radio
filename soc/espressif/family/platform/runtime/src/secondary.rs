@@ -63,8 +63,7 @@ pub(crate) enum EarlyKind {
     /// entry, plus 0x100 for its address), `pc` = the value written, `value` =
     /// the value read.
     Pma = 3,
-    /// The interrupt-stack installation refused: `cause` = its code.
-    InterruptStack = 4,
+    // 4 named a refused interrupt stack, which the link refuses now: an older record may hold it.
     /// The root found no hand-over: `cause` = a [`NoHandOver`], `value` = the hart that ran.
     HandOver = 5,
 }
@@ -296,7 +295,7 @@ pub struct SecondaryHart<const H: u8>;
 )]
 pub trait Entry: entered::Entered {
     /// Its number.
-    const HART: u8;
+    const HART: oer_portable_machine_riscv::HartId;
 }
 
 /// What the generated code gives the launch.
@@ -336,7 +335,7 @@ where
     H: Entry,
 {
     const {
-        if P::HART != H::HART {
+        if !P::HART.is(H::HART) {
             panic!("the hart is the one the platform starts");
         }
     }
@@ -496,15 +495,9 @@ where
     // once, only the launch's one permit fills one, and the hart check above
     // keeps it on hart `H`.
     let mut admission = crate::PreAdmission::<H>::new();
-    if let Err(error) = crate::stacks::install_interrupt_stack(&mut admission) {
-        HANDSHAKE.report_fault(EarlyKind::InterruptStack, boot_error_code(error), 0, 0);
-        crate::halt()
-    }
+    crate::stacks::install_interrupt_stack(&mut admission);
     #[cfg(stack_guard)]
-    if let Err(error) = crate::stacks::guard_stack::<H>() {
-        HANDSHAKE.report_fault(EarlyKind::InterruptStack, boot_error_code(error), 0, 0);
-        crate::halt()
-    }
+    crate::stacks::guard_stack::<H>();
     // ORDERING: Release, stronger than it needs: the boot hart reads nothing after it but
     // the word itself.
     HANDSHAKE.ready.store(READY, Ordering::Release);
@@ -518,19 +511,6 @@ where
         parts,
     );
     crate::halt()
-}
-
-/// A refused installation's code. 1, 4 and 5 named refusals that are gone: an older
-/// record may hold them.
-#[cfg_attr(
-    not(target_arch = "riscv32"),
-    expect(dead_code, reason = "the hart's code alone reports")
-)]
-const fn boot_error_code(error: crate::BootError) -> u32 {
-    match error {
-        crate::BootError::NoInterruptStack => 2,
-        crate::BootError::InvalidStackGuard { .. } => 3,
-    }
 }
 
 #[cfg(test)]

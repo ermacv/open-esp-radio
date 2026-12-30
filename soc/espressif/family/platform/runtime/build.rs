@@ -6,18 +6,20 @@
 //! `vectors.rs`, `vector-tables.rs`, `vector-markers.rs`, `vectors.s`, the
 //! secondary harts' entries and roots (`secondary.s`, `secondary.rs`), and sets
 //! `chip_vectors`. Without a chip (host tests of
-//! this package alone) it generates nothing.
+//! this package alone) it generates nothing. An image of the boot hart alone sets `boot_hart_alone`.
 //!
 //! It also sets `isr_stack_guard` where a hart's interrupt stack has its guard
 //! (`OPEN_RADIO_ISR_STACK_GUARDS`, one bit a hart, which the image pipeline sets
 //! from each hart's declaration, `[package.metadata.open-radio.harts]`; absent,
 //! as in host tests, every hart's), and `stack_guard` where a task stack has its
 //! own (`OPEN_RADIO_STACK_GUARDS`): only then is a guard's arming compiled, for
-//! the harts of `guards.rs` alone. And `stack_paint`
+//! the harts of `guards.rs` alone, each marked for the link, which refuses an image without that guard. And `stack_paint`
 //! unless the pipeline says that the image's stacks are `plain`
 //! (`OPEN_RADIO_STACK_PAINT`): only then does the start paint them and is their depth asked.
 
 use std::path::{Path, PathBuf};
+
+use oer_build_chip_facts::stacks::Stack;
 
 /// The variable that carries the image's used harts, one bit a hart.
 const USED_HARTS: &str = "OPEN_RADIO_USED_HARTS";
@@ -26,6 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=DEP_OER_SOC_ESPRESSIF_FAMILY_CONTRACTS_PLATFORM_CHIP");
     println!("cargo::rustc-check-cfg=cfg(chip_vectors)");
+    println!("cargo::rustc-check-cfg=cfg(boot_hart_alone)");
     choice(
         "OPEN_RADIO_STACK_PAINT",
         "stack_paint",
@@ -56,6 +59,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err(format!("{USED_HARTS} {value:?} is not UTF-8").into());
         }
     };
+    if vectors.secondaries().next().is_none() {
+        println!("cargo::rustc-cfg=boot_hart_alone");
+    }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../..");
     for file in files {
         println!("cargo:rerun-if-changed={}", root.join(file).display());
@@ -111,7 +117,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ),
         (
             "vectors.s",
-            oer_build_chip_render::vectors::assembly(&vectors),
+            [
+                oer_build_chip_render::vectors::assembly(&vectors),
+                oer_build_chip_render::stacks::watched(
+                    &vectors,
+                    [(Stack::Isr, isr_guards), (Stack::Main, task_guards)],
+                ),
+            ]
+            .concat(),
         ),
         (
             "stack-paint.s",

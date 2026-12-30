@@ -24,7 +24,10 @@ pub struct Port;
 
 /// The port's hart geometry is the PAC's: both come from the same facts.
 const _: () = {
-    if port::BOOT_HART.get() != crate::system::platform::BOOT_HART.get() {
+    if !port::BOOT_HART
+        .id()
+        .is(crate::system::platform::BOOT_HART.id())
+    {
         panic!("the port's boot hart is the PAC's");
     }
 };
@@ -102,7 +105,7 @@ impl port::Platform for Port {
 
 impl port::SecondaryStart for Port {
     type Cores = cores::Cores;
-    const HART: u8 = 1;
+    const HART: oer_portable_machine_riscv::HartId = Self::OnHart::HART;
     type Permit = cores::LaunchPermit;
     type StartError = cores::CoresError;
     type Interrupts = crate::system::platform::Hart1Grant;
@@ -188,10 +191,8 @@ mod tests {
     fn nothing_is_observed_before_the_banks_are_published() {
         // The host test binary never splits the root's interrupt matrix.
         for hart in oer_soc_espressif_family_contracts_platform::Hart::ALL {
-            assert!(!crate::system::platform::interrupt_controller::is_pending(
-                super::hart(hart),
-                oer_portable_machine_mmio::SourceNumber::new(68)
-            ));
+            let pending = crate::system::platform::interrupt_controller::pending(super::hart(hart));
+            assert!(pending.iter().all(|word| *word == 0));
             assert!(!Port::debugger_connected(hart));
         }
     }

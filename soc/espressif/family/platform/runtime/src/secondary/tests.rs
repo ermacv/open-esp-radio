@@ -180,7 +180,7 @@ fn a_hart_that_never_reports_ready_or_faults_after_the_acknowledgement_fails() {
     );
     let mut hart = Hart::new();
     let fault = EarlyFault {
-        kind: EarlyKind::InterruptStack as u32,
+        kind: EarlyKind::HandOver as u32,
         cause: 2,
         pc: 0,
         value: 0,

@@ -17,7 +17,7 @@ impl SecondaryEntry {
     ///
     /// ```compile_fail,E0080
     /// use oer_soc_espressif_family_contracts_layout::{boot::BOOT_HART, handoff::SecondaryEntry};
-    /// const ENTRY: SecondaryEntry = unsafe { SecondaryEntry::new::<{ BOOT_HART as u8 }>(0x2f00_0000) };
+    /// const ENTRY: SecondaryEntry = unsafe { SecondaryEntry::new::<{ BOOT_HART }>(0x2f00_0000) };
     /// ```
     ///
     /// # Safety
@@ -34,7 +34,7 @@ impl SecondaryEntry {
     )]
     pub const unsafe fn new<const H: u8>(address: u32) -> Self {
         const {
-            if H as usize == crate::boot::BOOT_HART {
+            if H == crate::boot::BOOT_HART {
                 panic!("a secondary entry names a secondary hart");
             }
         }

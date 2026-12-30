@@ -6,14 +6,8 @@
 //! Every step is a register read or a bounded copy, without a wait or a panic, since the fatal
 //! path makes it.
 
-use oer_portable_machine_mmio::SourceNumber;
-
 use super::Hart;
-use super::interrupt_controller::{SOURCE_WORDS, is_pending};
-
-const _: () = if SOURCE_WORDS * 32 > u16::MAX as usize + 1 {
-    panic!("every source number the words hold fits a u16");
-};
+use super::interrupt_controller::{SOURCE_WORDS, pending};
 
 /// [`Words::flags`]: [`Observed::stop_confirmed`].
 const STOP_CONFIRMED: u32 = 1 << 0;
@@ -91,9 +85,7 @@ impl Observed {
             mtvec: super::word(oer_portable_machine_riscv::read_mtvec()),
             mtvt: super::word(oer_portable_machine_riscv::read_mtvt()),
             pending: Hart::new(super::word(oer_portable_machine_riscv::hart_id()))
-                .map_or([0; SOURCE_WORDS], |hart| {
-                    pending(|source| is_pending(hart, source))
-                }),
+                .map_or([0; SOURCE_WORDS], pending),
         }
     }
 
@@ -104,23 +96,9 @@ impl Observed {
             stop_confirmed: stop.is_ok(),
             mtvec: 0,
             mtvt: 0,
-            pending: pending(|source| is_pending(Hart::H0, source)),
+            pending: pending(Hart::H0),
         }
     }
-}
-
-/// A bit for each source that `is_pending`: source `32 * n + k` is bit `k` of word `n`.
-#[inline(always)]
-fn pending(is_pending: impl Fn(SourceNumber) -> bool) -> [u32; SOURCE_WORDS] {
-    let mut words = [0; SOURCE_WORDS];
-    for (word, number) in words.iter_mut().zip(0_u16..) {
-        for bit in 0..32 {
-            if is_pending(SourceNumber::new(number << 5 | bit)) {
-                *word |= 1 << bit;
-            }
-        }
-    }
-    words
 }
 
 #[cfg(test)]
@@ -152,14 +130,5 @@ mod tests {
         let mut words = Words::from(OBSERVED);
         words.flags |= 1 << 1;
         assert_eq!(Observed::of(bytemuck::bytes_of(&words)), None);
-    }
-
-    #[test]
-    fn a_source_is_the_bit_of_its_number() {
-        let set = [0, 71, 191];
-        assert_eq!(
-            pending(|source| set.contains(&source.get())),
-            OBSERVED.pending
-        );
     }
 }

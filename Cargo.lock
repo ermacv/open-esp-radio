@@ -4865,6 +4865,7 @@ dependencies = [
  "oer-build-chip-facts",
  "oer-build-chip-render",
  "oer-portable-machine-mmio",
+ "oer-portable-machine-riscv",
  "oer-portable-memory-placement",
  "oer-portable-values-bounded",
  "oer-protocols-host-link-line",

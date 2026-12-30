@@ -53,8 +53,8 @@ macro_rules! panic_handler {
 /// [`started`] to print once it is.
 #[cfg(target_arch = "riscv32")]
 pub fn start(stood: Stood) -> Found {
-    let hart = oer_portable_machine_riscv::hart_id();
-    if !oer_soc_espressif_family_contracts_layout::boot::may_boot(hart) {
+    use oer_soc_espressif_family_contracts_layout::boot::BOOT_HART;
+    if oer_portable_machine_riscv::OnHart::<BOOT_HART>::check().is_err() {
         // Silent: the boot hart may be at the console.
         halt();
     }

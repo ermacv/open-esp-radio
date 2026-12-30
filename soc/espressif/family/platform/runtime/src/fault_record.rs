@@ -10,6 +10,7 @@
 //! while it is written leaves the record whole and the supplement absent.
 
 use core::ops::DerefMut;
+use oer_portable_machine_riscv::HartId;
 
 use oer_portable_values_bounded::Length;
 
@@ -80,33 +81,6 @@ pub enum Error {
     Corrupt,
     Payload,
     Domain,
-}
-
-/// The number by which a hart names itself (`mhartid`). A path that fails may read one that no
-/// hart of the chip has, and records it as it is.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct HartId(u32);
-
-impl HartId {
-    pub const fn new(raw: u32) -> Self {
-        Self(raw)
-    }
-
-    /// The running hart's.
-    #[cfg(target_arch = "riscv32")]
-    pub fn running() -> Self {
-        Self(oer_portable_machine_riscv::hart_id() as u32)
-    }
-
-    pub const fn get(self) -> u32 {
-        self.0
-    }
-
-    /// In one octet, for who has no room for more: 255 for every number past it, which no hart of
-    /// a chip has.
-    pub fn octet(self) -> u8 {
-        u8::try_from(self.0).unwrap_or(u8::MAX)
-    }
 }
 
 /// What a record says of itself, before what it observed.
