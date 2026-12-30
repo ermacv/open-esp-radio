@@ -941,6 +941,11 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
         let Some(runs) = self.parts.radio.runs() else {
             return;
         };
+        let most = match self.tx.air.deadline() {
+            Some(_) => crate::staged::BESIDE_A_CHAIN,
+            None => usize::MAX,
+        };
+        crate::staged::MOST.store(most, core::sync::atomic::Ordering::Relaxed);
         let mac = runs.mac.open();
         // Before the ring is served: what began before it lies there, or runs yet.
         let began = self.parts.writes.round_begins(|| mac.mac_local_time());
