@@ -46,7 +46,7 @@ use crate::{
     calibration::cold::ColdResults,
     fault::PhyFault,
     record::{PhyRecord, WaitSite},
-    wait::{Kind, delay},
+    wait::delay,
 };
 
 type Hardware<'a, 'b, A> = SensedHardware<
@@ -170,12 +170,7 @@ async fn vendor_until_clear<A: Answers>(
     open_i2c_xpd::<_>(timer, hardware, record, WaitSite::ColdOpenI2c).await?;
     // Ours, a stated difference of the pair `cargo vendor-run pair open-i2c-xpd`.
     known_values(timer, hardware, record)?;
-    delay::<_>(
-        timer,
-        Kind::Settle,
-        oer_portable_time_values::Duration::from_micros(10),
-    )
-    .await;
+    delay::<_>(timer, oer_portable_time_values::Duration::from_micros(10)).await;
     pbus_clear::<_>(timer, hardware, record, WaitSite::ColdPbusClear)
 }
 

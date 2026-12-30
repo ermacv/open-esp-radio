@@ -1,7 +1,7 @@
 //! Target execution for whole-PHY close and retained-wake transactions.
 
-use super::{CalibrationAccess, Kind, PhyFault, PhyState, SharedPhyAccess, delay};
-use crate::scope::within_waiting;
+use super::{CalibrationAccess, PhyFault, PhyState, SharedPhyAccess};
+use crate::scope::within;
 use crate::wake::{CalibrationMode, ForcedTxRx, SoftwareFrequency};
 
 /// The close's temperature read, whole, dated by `clock`, then published to
@@ -184,9 +184,9 @@ pub(crate) fn reset_wake_i2c_master<
 /// A wait that ran out: [`PhyFault`], the
 /// record keeping its site, after the three take-downs. The SDM not seen
 /// stable goes on (the record keeps it).
-pub async fn execute_rf_wake_with_hal(
+pub fn execute_rf_wake_with_hal(
     timer: &(
-         impl oer_portable_time_contracts_clock::Timer
+         impl oer_portable_time_contracts_clock::Clock
          + oer_portable_time_contracts_settle::SettleCounter
          + crate::wait::WaitTally
      ),
@@ -194,33 +194,30 @@ pub async fn execute_rf_wake_with_hal(
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
 ) -> Result<(), PhyFault> {
-    within_waiting(
+    within(
         CalibrationMode::over(registers),
-        async |mode: &mut CalibrationMode<'_, _>| {
-            within_waiting(
+        |mode: &mut CalibrationMode<'_, _>| {
+            within(
                 ForcedTxRx::<_, _>::within(mode, timer),
-                async |forced: &mut ForcedTxRx<'_, '_, _, _>| {
-                    within_waiting(
+                |forced: &mut ForcedTxRx<'_, '_, _, _>| {
+                    within(
                         SoftwareFrequency::within(forced),
-                        async |software: &mut SoftwareFrequency<'_, _>| {
-                            wake_body::<_>(timer, software, state, channel).await
+                        |software: &mut SoftwareFrequency<'_, _>| {
+                            wake_body::<_>(timer, software, state, channel)
                         },
                     )
-                    .await
                 },
             )
-            .await
         },
     )
-    .await
 }
 
 /// The wake's steps 4 to 31, inside its three levels, in the vendor's
 /// order: the steps through the analog-I2C master and the synthesizer take
 /// the BBPLL calibration's proof, the others the registers.
-async fn wake_body<R: CalibrationAccess>(
+fn wake_body<R: CalibrationAccess>(
     timer: &(
-         impl oer_portable_time_contracts_clock::Timer
+         impl oer_portable_time_contracts_clock::Clock
          + oer_portable_time_contracts_settle::SettleCounter
          + crate::wait::WaitTally
      ),
@@ -310,23 +307,16 @@ async fn wake_body<R: CalibrationAccess>(
     )?;
     crate::hardware::configure_phy_channel_bandwidth(calibrating.registers(), width);
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(calibrating.registers()).enable();
-    // The synthesizer's readiness: a 20 µs edge deadline, retried at the
-    // vendor's 10 µs cadence through the timer.
-    use crate::record::{Transaction, WaitSite};
-    use oer_portable_time_values::Duration;
-    const READY: WaitSite = WaitSite::WakeFrequencyReady;
-    const READY_WITHIN: Duration = Duration::from_micros(20);
-    const READY_RETRY: Duration = Duration::from_micros(10);
-    let deadline = timer.now().saturating_add(READY_WITHIN);
-    while !crate::wake::frequency_ready(&mut calibrating) {
-        if timer.now() >= deadline {
-            state
-                .record_mut()
-                .exhausted(READY, Transaction::FrequencyReady);
-            return Err(PhyFault);
-        }
-        delay::<_>(timer, Kind::Completion, READY_RETRY).await;
-    }
+    // The synthesizer's readiness: some 20 µs, and the bound of 10 ms is met by a synthesizer that never
+    // answers alone, which ends the wake.
+    //
+    // SOURCE: BLOB_LIBPHY_PHY_WAKEUP_INIT.
+    crate::analog::rfpll::await_frequency(
+        timer,
+        calibrating.registers(),
+        state.record_mut(),
+        crate::record::WaitSite::WakeFrequencyReady,
+    )?;
     bus::reset_clock_generator(&mut calibrating, timer, state.record_mut())?;
     Ok(())
 }

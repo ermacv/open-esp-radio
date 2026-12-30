@@ -25,7 +25,7 @@ use crate::{
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
     wait::{
-        Kind, Polled, WaitTally, delay,
+        Polled, WaitTally, delay,
         poll::{BoundedPoll, Holds},
     },
 };
@@ -79,7 +79,7 @@ pub async fn open_i2c_xpd<T: Timer + SettleCounter + WaitTally + ?Sized>(
     // The vendor reads the power word here and writes its tie zero; ours
     // writes nothing, the tie being a write trigger: a stated difference of
     // the pair `cargo vendor-run pair open-i2c-xpd`.
-    delay::<T>(timer, Kind::Settle, OPEN_I2C_DELAY).await;
+    delay::<T>(timer, OPEN_I2C_DELAY).await;
     open_i2c_power::<T>(timer, registers, record, site)
 }
 
@@ -555,7 +555,7 @@ pub(crate) async fn rc_calibration<T: Timer + SettleCounter + WaitTally + ?Sized
     for value in RC_START {
         write_field(timer, registers, value, record, site)?;
     }
-    delay::<T>(timer, Kind::Settle, RC_DELAY).await;
+    delay::<T>(timer, RC_DELAY).await;
     rc_result(timer, registers, record, site).map(RcCalibration::from_result)
 }
 

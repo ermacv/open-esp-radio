@@ -417,7 +417,7 @@ fn a_lossy_queue_tells_each_value_or_its_loss() {
 fn a_lent_value_comes_home_whole() {
     check(|| {
         let lending = placed(Lending::<usize, 1>::new());
-        let mut lender = lending.of([1]);
+        let (mut lender, _) = lending.of([1]);
         let beside = Arc::new(AtomicUsize::new(0));
         let (down, lies) = placed(AffineSpscQueue::<Lent<'static, usize>, 1>::new()).split();
         assert!(down.try_send(lender.lend().expect("at home")).is_ok());
@@ -434,5 +434,33 @@ fn a_lent_value_comes_home_whole() {
         }
         other.join().unwrap();
         assert_eq!(lender.at_home(), 1);
+    });
+}
+
+/// A value is handed in by another context while a third end looks for it, which gives it back while
+/// the lender looks, and again: neither cell is seen half written, and what was written there comes
+/// with it.
+#[test]
+fn a_value_handed_in_goes_home_by_its_taker() {
+    check(|| {
+        let lending = placed(Lending::<usize, 1>::new());
+        let (mut lender, mut handed_in) = lending.of([1]);
+        let out = lender.lend().expect("at home");
+        let other = thread::spawn(move || {
+            let mut lent = out;
+            *lent = 2;
+            lent.hand_in();
+            lender
+        });
+        let taken = handed_in.take().inspect(|lent| assert_eq!(**lent, 2));
+        let mut lender = other.join().unwrap();
+        taken
+            .or_else(|| handed_in.take())
+            .expect("it was handed in")
+            .give_back();
+        let again = lender.lend().expect("at home");
+        assert_eq!(*again, 2);
+        again.hand_in();
+        assert!(handed_in.take().is_some_and(|lent| *lent == 2));
     });
 }

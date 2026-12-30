@@ -8,7 +8,6 @@ use oer_ip_espressif_fe_block::{
     pbus::{ForceTest, PbusPoint},
     registers::pbus_command::{Path as PbusPath, Selector},
 };
-use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_tsens_driver::{Powered, Settled, TemperatureSensor};
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
@@ -435,7 +434,7 @@ fn the_close_releases_the_clock_and_the_wake_holds_it_again() {
         assert_eq!(clock.among(log, from), clock.released);
         assert_eq!(modem_bus_clock(log), Some(RegModemClkEn::Disabled));
         let from = log.accesses().len();
-        assert!(run(closed(&mut phy).wake()).is_ok());
+        assert!(closed(&mut phy).wake().is_ok());
         assert_eq!(clock.among(log, from), clock.begun());
         assert_eq!(modem_bus_clock(log), Some(RegModemClkEn::Enabled));
     });
@@ -477,7 +476,7 @@ fn each_operation_gives_the_view_of_the_state_it_left() {
         assert_eq!(open.channel(), REGISTRATION_CHANNEL);
         let closed = open.close(sensor.settled()).expect("the close ends");
         assert_eq!(closed.channel(), REGISTRATION_CHANNEL);
-        let open = run(closed.wake()).expect("the wake ends");
+        let open = closed.wake().expect("the wake ends");
         assert_eq!(open.channel(), REGISTRATION_CHANNEL);
         let _open = self::open(&mut phy);
         drop(phy);
@@ -533,7 +532,7 @@ fn a_failed_close_leaves_the_phy_up_and_offers_nothing() {
 fn a_failed_wake_leaves_the_phy_up_and_offers_nothing() {
     fails_and_stays_up(|phy, _sensor| {
         phy.0.rf = RfState::Closed(REGISTRATION_CHANNEL);
-        run(closed(phy).wake()).map(|_open| ())
+        closed(phy).wake().map(|_open| ())
     });
 }
 
@@ -614,26 +613,6 @@ fn a_registration_let_go_takes_the_phy_down_and_frees_the_place() {
     });
 }
 
-#[test]
-fn a_wake_let_go_leaves_the_phy_up_and_offers_nothing() {
-    // The wake's one wait on its timer: a synthesizer not ready at once.
-    let devices = super::with_frequency(
-        models_of(HostScript::Idle(HostIdle::AtFirstRead)),
-        FrequencyReadiness::After(1),
-    );
-    over(devices, |log, place, sensor| {
-        let mut phy = opened(place);
-        assert!(open(&mut phy).close(sensor.settled()).is_ok());
-        phy.0.timer.stalled.set(true);
-        let_go(closed(&mut phy).wake());
-        assert!(is_out(&mut phy));
-        assert_eq!(phy.0.last_take_down(), None);
-        drop(phy);
-        assert!(place.last_take_down().is_some());
-        assert_eq!(modem_bus_clock(log), Some(RegModemClkEn::Disabled));
-    });
-}
-
 // What the views tell.
 
 #[test]
@@ -652,7 +631,7 @@ fn the_last_pass_and_the_record_outlive_rf_closed() {
         let closed = closed(&mut phy);
         assert_eq!(closed.state().tracked_at(), Some(at));
         assert_eq!(closed.state().record().count(), 1);
-        let open = run(closed.wake()).expect("the wake ends");
+        let open = closed.wake().expect("the wake ends");
         assert_eq!(open.state().tracked_at(), Some(at));
         assert_eq!(
             open.state().record().last().map(|last| last.site),
@@ -724,7 +703,7 @@ fn a_channel_tuned_is_every_later_view_s() {
         let closed = lent_again.close(sensor.settled()).expect("the close ends");
         assert_eq!(closed.channel(), FOURTEEN);
         assert_eq!(closed.channel_power_cap(), Some(QuarterDbm::new(0x30)));
-        let woken = run(closed.wake()).expect("the wake ends");
+        let woken = closed.wake().expect("the wake ends");
         assert_eq!(woken.channel(), FOURTEEN);
         assert_eq!(number(woken.calibration_snapshot()), 14);
         assert_eq!(open(&mut phy).channel(), FOURTEEN);
@@ -746,7 +725,7 @@ fn a_wake_tunes_the_channel_rf_was_closed_on() {
         let fourteen = frequency(&mut tuned);
         assert_ne!(fourteen, registration);
         let closed = tuned.close(sensor.settled()).expect("the close ends");
-        let mut woken = run(closed.wake()).expect("the wake ends");
+        let mut woken = closed.wake().expect("the wake ends");
         assert_eq!(frequency(&mut woken), fourteen);
     });
 }

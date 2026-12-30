@@ -3,6 +3,7 @@
 use oer::station::{
     self, Asker, ConnectEnd, Counted, Hears, JoinedUnits, Named as Taken, Network, NetworkName,
     Passphrase, Password, RxRefusals, SaePassword, StaPhyRequest, StaProfile, StationRefusal,
+    UnitsInParts,
 };
 use oer::time::Clock;
 use oer_hil_services_station::{
@@ -89,7 +90,7 @@ impl<K, H: Hears, N: QueueNotify, C, I> Commands<'_, K, H, N, C, I> {
     /// What the radio refused since its installation began; `None` where no data flows.
     async fn refused(&mut self) -> Option<Counts> {
         let counted = self.counted.ask(()).await?;
-        Some(counts(&counted.refused?, counted.joined?))
+        Some(counts(&counted.refused?, counted.in_parts?, counted.joined))
     }
 }
 
@@ -155,10 +156,14 @@ impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Commands<'_,
 
     async fn read_refused(&mut self, ReadRefused: ReadRefused) -> Refused {
         let counted = self.counted.ask(()).await;
-        match counted.map(|counted| counted.refused.zip(counted.joined)) {
-            Some(Some((refused, joined))) => Refused::Counted(counts(&refused, joined)),
-            Some(None) => Refused::NoData,
-            None => Refused::Unserved,
+        let Some(counted) = counted else {
+            return Refused::Unserved;
+        };
+        match counted.refused.zip(counted.in_parts) {
+            Some((refused, in_parts)) => {
+                Refused::Counted(counts(&refused, in_parts, counted.joined))
+            }
+            None => Refused::NoData,
         }
     }
 
@@ -209,10 +214,9 @@ const fn chains(sent: &station::Chains) -> ChainCounts {
     }
 }
 
-const fn counts(refused: &RxRefusals, joined: JoinedUnits) -> Counts {
+const fn counts(refused: &RxRefusals, in_parts: UnitsInParts, joined: JoinedUnits) -> Counts {
     Counts {
         no_place_to_wait: refused.no_place_to_wait,
-        no_room_at_once: refused.no_room_at_once,
         late: refused.late,
         fragment: refused.fragment,
         link_held: refused.link_held,
@@ -229,7 +233,10 @@ const fn counts(refused: &RxRefusals, joined: JoinedUnits) -> Counts {
         amsdu_addresses: refused.amsdu_addresses,
         no_agreement: refused.no_agreement,
         reorder: refused.reorder,
-        joined: joined.came,
-        joined_dropped: joined.dropped,
+        joined_two: joined.two,
+        joined_three: joined.three,
+        joined_lent: joined.lent,
+        in_parts: in_parts.begun,
+        in_parts_lost: in_parts.lost,
     }
 }

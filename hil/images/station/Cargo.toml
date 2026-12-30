@@ -55,6 +55,7 @@ receive-window = 32
 longest-chain = 32
 gathers = "beside-the-air"
 ring = 32
+units-over-buffers = 4
 
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each a

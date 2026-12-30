@@ -2876,15 +2876,14 @@ where
     }
 
     /// How often a receive agreement's window waited no more for the holes before a unit, since
-    /// the unit cannot be lent and so keeps no place: what comes of the holes later is late.
-    /// [`RxRefusals::no_room_at_once`] is the other end of such units.
+    /// the unit lies in the last of the port's few long places: what comes of the holes later is late.
     pub fn windows_moved(&self) -> u16 {
         self.0.0.receive.windows_moved()
     }
 
-    /// The units that the port joined of several buffers, and how many of them brought nothing.
-    pub fn joined_units(&self) -> JoinedUnits {
-        self.0.0.receive.joined()
+    /// The units of which the network got a part before the rest, and what it did not get of them.
+    pub fn units_in_parts(&self) -> UnitsInParts {
+        self.0.0.receive.in_parts()
     }
 
     /// `peer`'s place.
@@ -4611,7 +4610,7 @@ pub use permit::Permit;
 pub(crate) use radio::LiesFor;
 use radio::Stay;
 pub use radio::{Announced, Arrival, Arrived, FrameGoes, Leaves, Stays};
-pub use receive::{CopyPermit, JoinedUnits, LendPermit, Room, RxRefusal, RxRefusals};
+pub use receive::{CopyPermit, LendPermit, Room, RxRefusal, RxRefusals, UnitsInParts};
 use receive::{Receive, ReceiveRoom, Ring, Rounded};
 use room::EngineRoom;
 pub use room::{RoomOf, Roomed};

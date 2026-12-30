@@ -6,6 +6,8 @@
 pub use oer_portable_crypto_contracts_engine::engines::{Engines, Pair};
 /// A set of formats.
 pub use oer_portable_values_bounded::Set;
+/// What the engine refused of what it received, by its reasons.
+pub use oer_protocols_ieee80211_contracts_lower_mac::JoinedUnits;
 /// Channels of an application, of a country's domain.
 pub use oer_protocols_ieee80211_contracts_lower_mac::{
     Channel, ChannelRefused, ChannelWidth, PhyFormat, Width,
@@ -18,8 +20,7 @@ pub use oer_protocols_ieee80211_core_controller::{
     retry::{Attempts, RetryPolicy, RetryPolicyValues},
     station::{Connected, Link, StationFailure, StationPolicy, StationRefusal},
 };
-/// What the engine refused of what it received, by its reasons.
-pub use oer_protocols_ieee80211_core_datapath::engine::{JoinedUnits, RxRefusals};
+pub use oer_protocols_ieee80211_core_datapath::engine::{RxRefusals, UnitsInParts};
 /// The network of the station, and the numbers of its joins and of its link.
 pub use oer_protocols_ieee80211_core_roles_sta::{
     association::{StaPhyRequest, StaPhyRequestError},

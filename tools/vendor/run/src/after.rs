@@ -458,16 +458,9 @@ impl Family {
             // temperature's read, then the close.
             Self::Close => Some(close(counter, hardware, state)),
             Self::Wake => Some(
-                to_end(
-                    execute_rf_wake_with_hal(counter, hardware, state, tuned),
-                    POLLS,
-                )
-                .ok_or_else(|| format!("our wake did not end within {POLLS} polls"))
-                .and_then(|woken| {
-                    woken
-                        .map(|()| "()".to_owned())
-                        .map_err(|error| format!("{error:?}"))
-                }),
+                execute_rf_wake_with_hal(counter, hardware, state, tuned)
+                    .map(|()| "()".to_owned())
+                    .map_err(|error| format!("{error:?}")),
             ),
             // The vendor's force count after the registration: no caller
             // holds a force level.

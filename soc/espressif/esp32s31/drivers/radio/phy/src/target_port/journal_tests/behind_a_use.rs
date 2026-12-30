@@ -105,7 +105,7 @@ fn behind_uses(uses: &[Use], late: Late, bits: Bits) -> Behind {
                         open.track(settled, NoopPhyObserver, measured.decide(EVERY), &())?;
                     }
                     Use::CloseAndWake => {
-                        run(open.close(settled)?.wake())?;
+                        open.close(settled)?.wake()?;
                     }
                 }
                 Ok(())

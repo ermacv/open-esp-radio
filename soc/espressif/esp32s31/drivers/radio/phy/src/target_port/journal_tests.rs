@@ -13,7 +13,6 @@ use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, JournalLog, compare_runs};
-use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_hal::analog_i2c;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
@@ -65,12 +64,12 @@ fn close_and_wake<A: Answers>(log: &mut JournalLog<A>) -> Outcomes {
                     state.record_mut(),
                 )
             });
-        let woken = run(radio_lifecycle::execute_rf_wake_with_hal(
+        let woken = radio_lifecycle::execute_rf_wake_with_hal(
             &timer,
             hardware,
             &mut state,
             crate::channel::REGISTRATION_CHANNEL,
-        ));
+        );
         Outcomes { closed, woken }
     })
 }
@@ -81,12 +80,12 @@ fn wake<A: Answers>(log: &mut JournalLog<A>) {
     let timer = RunCounter::new(log);
     let mut state = PhyState::new(PhyConfig::production());
     let woken = with_sensed_hardware(log, |hardware| {
-        run(radio_lifecycle::execute_rf_wake_with_hal(
+        radio_lifecycle::execute_rf_wake_with_hal(
             &timer,
             hardware,
             &mut state,
             crate::channel::REGISTRATION_CHANNEL,
-        ))
+        )
     });
     assert_eq!(woken, Ok(()));
 }
@@ -459,12 +458,12 @@ fn woken(devices: Devices) -> Result<(), super::PhyFault> {
     let mut log = JournalLog::new(devices);
     let mut state = PhyState::new(PhyConfig::production());
     on(&mut log, |timer, hardware| {
-        run(radio_lifecycle::execute_rf_wake_with_hal(
+        radio_lifecycle::execute_rf_wake_with_hal(
             timer,
             hardware,
             &mut state,
             crate::channel::REGISTRATION_CHANNEL,
-        ))
+        )
     })
 }
 
@@ -480,68 +479,20 @@ fn the_wake_s_frequency_wait_reads_again_within_its_deadline() {
     );
 }
 
-/// A timer that counts the waits it is asked for, and ends each at once.
-struct Asked<'t, A: Answers> {
-    counter: RunCounter<'t, A>,
-    waits: core::cell::Cell<u32>,
-}
-
-impl<A: Answers> oer_portable_time_contracts_clock::Clock for Asked<'_, A> {
-    fn now(&self) -> Instant {
-        Instant::from_micros(0)
-    }
-}
-
-impl<A: Answers> oer_portable_time_contracts_clock::Timer for Asked<'_, A> {
-    fn wait_until(&self, _: Instant) -> impl Future<Output = ()> {
-        self.waits.set(self.waits.get() + 1);
-        core::future::ready(())
-    }
-}
-
-impl<A: Answers> oer_portable_time_contracts_settle::SettleCounter for Asked<'_, A> {
-    type Counter = oer_portable_machine_model::RunSteps;
-    fn begin(
-        &self,
-        ask: oer_portable_time_contracts_settle::Ask,
-    ) -> oer_portable_values_counter::Ticks<Self::Counter> {
-        self.counter.begin(ask)
-    }
-    fn cycles(
-        &self,
-        limit: oer_portable_time_contracts_settle::SettleLimit,
-    ) -> oer_portable_values_counter::Ticks<Self::Counter> {
-        self.counter.cycles(limit)
-    }
-    fn sample(&self) -> oer_portable_values_counter::Reading<Self::Counter> {
-        self.counter.sample()
-    }
-}
-
-impl<A: Answers> crate::wait::WaitTally for Asked<'_, A> {
-    const COUNTS: bool = false;
-    fn waited(
-        &self,
-        _kind: crate::wait::Waited,
-        _asked: oer_portable_time_values::Duration,
-        _taken: oer_portable_time_values::Duration,
-    ) {
-    }
-    fn polled(
-        &self,
-        _kind: crate::wait::Polled,
-        _reads: u32,
-        _ready: crate::wait::Seen,
-        _taken: crate::wait::PollSpan,
-    ) {
-    }
-}
-
-/// The wake's second I2C stage spins its observation settles and arms no
-/// timer: with the synthesizer ready at once the whole wake waits for none, and
-/// the stage's pairs all reach the bus, host zero's byte then host one's.
+/// The wake waits for a synthesizer as long as the channel's selection does: ready at the last read of that wait
+/// it ends well.
 #[test]
-fn the_wake_s_second_i2c_stage_arms_no_timer() {
+fn the_wake_waits_for_the_synthesizer_as_the_channel_does() {
+    let reads = crate::analog::rfpll::FREQUENCY_READY.samples();
+    let mut log = JournalLog::new(frequency_ready(FrequencyReadiness::After(reads - 1)));
+    let (woken, record) = wake_to_its_ends(&mut log);
+    assert_eq!(woken, Ok(()));
+    assert_eq!(record, crate::record::PhyRecord::CLEAN);
+}
+
+/// The pairs of the wake's second I2C stage all reach the bus, host zero's byte then host one's.
+#[test]
+fn the_wake_s_second_i2c_stage_puts_its_pairs_on_the_bus() {
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{OnTheBus, ReadWrite, bus_view};
     let log = JournalLog::new(with_frequency(
         PhyDevices::with_analog(
@@ -559,23 +510,16 @@ fn the_wake_s_second_i2c_stage_arms_no_timer() {
     ));
     let mut state = PhyState::new(PhyConfig::production());
     let parameters = state.rf_init_parameter_snapshot();
-    let (woken, waits) = {
-        let log = &log;
-        let timer = Asked {
-            counter: RunCounter::new(log),
-            waits: core::cell::Cell::new(0),
-        };
-        let woken = with_sensed_hardware(log, |hardware| {
-            run(radio_lifecycle::execute_rf_wake_with_hal(
-                &timer,
-                hardware,
-                &mut state,
-                crate::channel::REGISTRATION_CHANNEL,
-            ))
-        });
-        (woken, timer.waits.get())
-    };
-    assert_eq!((woken, waits), (Ok(()), 0));
+    let timer = RunCounter::new(&log);
+    let woken = with_sensed_hardware(&log, |hardware| {
+        radio_lifecycle::execute_rf_wake_with_hal(
+            &timer,
+            hardware,
+            &mut state,
+            crate::channel::REGISTRATION_CHANNEL,
+        )
+    });
+    assert_eq!(woken, Ok(()));
     let written: std::vec::Vec<(Address, u8)> = bus_view(&log.entries())
         .into_iter()
         .filter_map(|(_, entry)| match entry {
@@ -657,12 +601,12 @@ fn wake_to_its_ends(
     let log = &*log;
     let timer = RunCounter::new(log);
     let answer = with_sensed_hardware(log, |hardware| {
-        let answer = run(radio_lifecycle::execute_rf_wake_with_hal(
+        let answer = radio_lifecycle::execute_rf_wake_with_hal(
             &timer,
             hardware,
             &mut state,
             crate::channel::REGISTRATION_CHANNEL,
-        ));
+        );
         assert!(
             places(log).ends_with(&wake_take_downs()),
             "the three take-downs end the wake"

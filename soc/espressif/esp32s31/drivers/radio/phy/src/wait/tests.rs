@@ -10,7 +10,7 @@ mod delays {
     use oer_portable_time_values::{Duration, Instant};
 
     use super::super::{
-        Kind, PollSpan, Polled, Seen, delay,
+        PollSpan, Polled, Seen, delay,
         poll::{BoundedPoll, Holds, Sampled},
     };
 
@@ -22,9 +22,7 @@ mod delays {
     fn a_short_settle_completes_at_once_without_the_timer() {
         let clock: VirtualClock = VirtualClock::new();
         assert_eq!(
-            poll(pin!(
-                delay(&clock, Kind::Settle, Duration::from_micros(20),)
-            )),
+            poll(pin!(delay(&clock, Duration::from_micros(20),))),
             Poll::Ready(())
         );
         // Spun at the first poll: its twenty microseconds passed on the
@@ -34,10 +32,10 @@ mod delays {
     }
 
     #[test]
-    fn backoff_and_long_settles_wait_on_the_timer_from_the_call() {
-        for (kind, micros) in [(Kind::Settle, 21), (Kind::Completion, 1)] {
+    fn a_long_settle_waits_on_the_timer_from_the_call() {
+        for micros in [21, 1_000] {
             let clock: VirtualClock = VirtualClock::starting_at(Instant::from_micros(100));
-            let mut wait = pin!(delay(&clock, kind, Duration::from_micros(micros),));
+            let mut wait = pin!(delay(&clock, Duration::from_micros(micros),));
             clock.advance(Duration::from_micros(micros - 1)).unwrap();
             assert_eq!(poll(wait.as_mut()), Poll::Pending);
             assert_eq!(
@@ -75,13 +73,11 @@ mod delays {
         let kept = Kept::default();
         let timer = PhyTimer::counted(&clock, &clock, &kept);
         assert_eq!(
-            poll(pin!(
-                delay(&timer, Kind::Settle, Duration::from_micros(20),)
-            )),
+            poll(pin!(delay(&timer, Duration::from_micros(20),))),
             Poll::Ready(())
         );
-        for (kind, micros, late) in [(Kind::Settle, 21, 4), (Kind::Completion, 1, 2)] {
-            let mut wait = pin!(delay(&timer, kind, Duration::from_micros(micros),));
+        for (micros, late) in [(21, 4), (30, 2)] {
+            let mut wait = pin!(delay(&timer, Duration::from_micros(micros),));
             assert_eq!(poll(wait.as_mut()), Poll::Pending);
             clock.advance(Duration::from_micros(micros + late)).unwrap();
             assert_eq!(poll(wait.as_mut()), Poll::Ready(()));
@@ -93,7 +89,7 @@ mod delays {
                 // twenty microseconds and the read that saw them.
                 (Waited::SettleSpun, 20, 21),
                 (Waited::SettleTimed, 21, 25),
-                (Waited::Completion, 1, 3),
+                (Waited::SettleTimed, 30, 32),
             ]
             .map(|(kind, asked, taken)| (
                 kind,

@@ -44,7 +44,7 @@ fn a_close_and_a_wake_leave_every_word_as_the_tuning_did() {
                 !parted(&before, &every(log)).is_empty(),
                 "the close turned it off"
             );
-            run(closed.wake()).expect("the wake ends");
+            closed.wake().expect("the wake ends");
             assert_eq!(
                 parted(&before, &every(log)),
                 [
@@ -70,7 +70,7 @@ fn a_second_wake_leaves_every_word_as_the_first_did() {
             let closed = open(&mut phy)
                 .close(sensor.settled())
                 .expect("the close ends");
-            run(closed.wake()).expect("the wake ends");
+            closed.wake().expect("the wake ends");
             woken.push(every(log));
         }
         let [first, second] = woken.as_slice() else {

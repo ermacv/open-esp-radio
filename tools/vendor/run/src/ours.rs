@@ -113,7 +113,7 @@ mod tests {
             Duration::from_micros(2),
         );
         counter.waited(
-            Waited::Completion,
+            Waited::SettleTimed,
             Duration::from_micros(50),
             Duration::from_micros(50),
         );

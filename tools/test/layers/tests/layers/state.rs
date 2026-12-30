@@ -1062,6 +1062,10 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         RECORD,
     ),
     (
+        "soc/espressif/esp32s31/drivers/radio/ieee80211/src/staged/unit.rs::LongLoan.joined",
+        "correct: the long place that the destructor hands in, which cannot give it by value",
+    ),
+    (
         "soc/espressif/esp32s31/drivers/radio/phy/src/state.rs::PhyState.tracked_at",
         "correct: the instant of the last tracking pass, absent before the first; assigned, never taken",
     ),

@@ -351,12 +351,18 @@ control frame's Frame Control (a BlockAckReq), whose reader parses its
 bytes; a frame that is neither is counted and goes back to the ring at its
 staging, as a frame the air damaged.
 
-**The owner of a taken unit's buffer goes with the unit.** The port makes it as the unit is taken
+**The owner of a taken unit's octets goes with the unit.** The port makes it as the unit is taken
 (`ReceivePort::Held`), and from then on its table has of that place the head and the evidence
-alone. A unit that can be lent and one that cannot are two types (`Lendable`, `Joined`): a loan
-takes the first alone, so a port is never asked to lend what lies in no buffer. The octets of a
-joined unit stay in the port's table, and its handle is an index of it: that the port still has
-them is the handle's word and no type's, so a port reads no octets for any other place.
+alone, and the octets of a unit that lies in the port's own memory and in no buffer of the ring:
+that they are there still is the owner's word and no type's.
+
+**A unit over several buffers is joined in one of the port's few places for it, and the last of
+those is not for the network.** The port says of each unit, as it is taken, whom it may be lent to
+(`Taken`), and the two are two types: `Lendable`, which `Round::lend` takes for the network, and
+`Last`, which it does not. With every such place out the port leaves the next such unit in the ring,
+and what is behind it; so one of them stays with the engine, which bounds how long it keeps it. The
+controller reads what it is lent at once, so it is lent either (`Round::lend_to_controller`). A unit
+of either kind may stay with the engine over many rounds.
 
 **Nothing above the port writes into a received unit.** A round reads it, and a loan is read by
 whoever has it, wherever that is (`ReceivePort::Lent`: `AsRef<[u8]>`).

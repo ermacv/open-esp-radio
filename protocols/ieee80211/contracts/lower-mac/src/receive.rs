@@ -133,20 +133,21 @@ pub struct Received<'a, M> {
     pub bytes: &'a [u8],
 }
 
-/// What the port gives of a staged unit as it is taken: the owner of its buffer, or nothing.
+/// What the port gives of a staged unit as it is taken: the owner of its octets, and who may be
+/// lent it.
 #[derive(Debug)]
 pub enum Taken<H> {
-    /// The unit's buffer goes with it.
+    /// Whoever takes units.
     Lendable(H),
-    /// The unit lies in the port's own memory and stays there.
-    Joined,
+    /// The controller, and the network never: it lies in the last of the port's places of its kind.
+    Last(H),
 }
 
-/// A taken unit that can be lent: its place, and the owner of its buffer.
+/// A taken unit that can be lent to the network: its place, and the owner of its octets.
 ///
 /// Its head and its evidence stay in the port's table, its octets are read through the owner. One
-/// that is dropped brings its buffer home by itself, and nobody learns whose place that was: the
-/// place stays taken until the radio's stop, which frees it.
+/// that is dropped brings its memory home by itself, then or at the radio's stop, and nobody learns
+/// whose place that was: the place stays taken until the stop, which frees it.
 #[must_use = "a taken unit is released or lent: dropped, it leaves its place taken until the stop"]
 #[derive(Debug)]
 pub struct Lendable<'id, H> {
@@ -162,15 +163,17 @@ impl<H> Lendable<'_, H> {
     }
 }
 
-/// A taken unit that cannot be lent.
+/// A taken unit that the network is not lent.
 ///
-/// It holds a place of the port's of which there are few, beside its staging place: with all of
-/// them taken the port leaves the next such unit in the ring, and what is behind it. So the engine
-/// keeps it for nothing: it copies it or gives it back in the round that staged it.
+/// It lies in the last of the few places that a unit over several buffers is joined in: lent, it would
+/// come back when the network pleases, and until then the port leaves the next such unit in the ring,
+/// and what is behind it. The engine copies it, over as many rounds as the network needs for its
+/// MSDUs, and bounds how long. The controller, which gives back what it read at once, may be lent it.
 #[must_use = "a taken unit is released: dropped, it leaves its place taken until the stop"]
 #[derive(Debug)]
-pub struct Joined<'id> {
+pub struct Last<'id, H> {
     place: Index<PLACES>,
+    held: H,
     brand: Brand<'id>,
 }
 
@@ -178,10 +181,10 @@ pub struct Joined<'id> {
 #[must_use = "a taken unit is released or lent"]
 #[derive(Debug)]
 pub enum UnitHandle<'id, H> {
-    /// It can be lent.
+    /// It can be lent to the network.
     Lendable(Lendable<'id, H>),
     /// It cannot.
-    Joined(Joined<'id>),
+    Last(Last<'id, H>),
 }
 
 impl<H> UnitHandle<'_, H> {
@@ -189,7 +192,7 @@ impl<H> UnitHandle<'_, H> {
     pub const fn place(&self) -> Index<PLACES> {
         match self {
             Self::Lendable(unit) => unit.place,
-            Self::Joined(unit) => unit.place,
+            Self::Last(unit) => unit.place,
         }
     }
 }
@@ -200,40 +203,58 @@ impl<'id, H> From<Lendable<'id, H>> for UnitHandle<'id, H> {
     }
 }
 
-impl<'id, H> From<Joined<'id>> for UnitHandle<'id, H> {
-    fn from(unit: Joined<'id>) -> Self {
-        Self::Joined(unit)
+impl<'id, H> From<Last<'id, H>> for UnitHandle<'id, H> {
+    fn from(unit: Last<'id, H>) -> Self {
+        Self::Last(unit)
     }
 }
 
 /// A taken unit of either kind, to read.
 #[derive(Debug)]
-pub enum UnitRef<'u, 'id, H> {
-    /// One that can be lent.
-    Lendable(&'u Lendable<'id, H>),
-    /// One that cannot.
-    Joined(&'u Joined<'id>),
+pub struct UnitRef<'u, 'id, H> {
+    place: Index<PLACES>,
+    held: &'u H,
+    brand: Brand<'id>,
 }
 
 impl<'u, 'id, H> From<&'u UnitHandle<'id, H>> for UnitRef<'u, 'id, H> {
     fn from(unit: &'u UnitHandle<'id, H>) -> Self {
         match unit {
-            UnitHandle::Lendable(unit) => Self::Lendable(unit),
-            UnitHandle::Joined(unit) => Self::Joined(unit),
+            UnitHandle::Lendable(unit) => unit.into(),
+            UnitHandle::Last(unit) => unit.into(),
         }
     }
 }
 
 impl<'u, 'id, H> From<&'u Lendable<'id, H>> for UnitRef<'u, 'id, H> {
-    fn from(unit: &'u Lendable<'id, H>) -> Self {
-        Self::Lendable(unit)
+    fn from(Lendable { place, held, brand }: &'u Lendable<'id, H>) -> Self {
+        Self {
+            place: *place,
+            held,
+            brand: *brand,
+        }
     }
 }
 
-impl<'u, 'id, H> From<&'u Joined<'id>> for UnitRef<'u, 'id, H> {
-    fn from(unit: &'u Joined<'id>) -> Self {
-        Self::Joined(unit)
+impl<'u, 'id, H> From<&'u Last<'id, H>> for UnitRef<'u, 'id, H> {
+    fn from(Last { place, held, brand }: &'u Last<'id, H>) -> Self {
+        Self {
+            place: *place,
+            held,
+            brand: *brand,
+        }
     }
+}
+
+/// The units that the port joined of several buffers, each count saturating.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct JoinedUnits {
+    /// Those of two.
+    pub two: u16,
+    /// Those of three.
+    pub three: u16,
+    /// Those of either that were lent, to the network or the controller.
+    pub lent: u16,
 }
 
 /// What comes after a round.
@@ -282,11 +303,11 @@ impl RingUnits {
 pub trait ReceivePort<'id>: PortBase<'id> {
     /// What the hardware observed of a unit.
     type Meta: RxMetadata;
-    /// The owner of a taken unit's buffer, which the port alone makes, as the unit is taken.
+    /// The owner of a taken unit's octets, which the port alone makes, as the unit is taken.
     ///
-    /// Dropped, it brings the buffer home by itself, wherever that is: a round's opening takes
+    /// Dropped, a buffer comes home by itself, wherever that is: a round's opening takes
     /// every buffer that came home. It says nothing of the unit's place, which is given back by a
-    /// round's close, or freed by the radio's stop.
+    /// round's close, or freed by the radio's stop, with octets that lie in the port's own memory.
     /// Whoever keeps it for the installation's time may: it borrows nothing shorter.
     type Held: 'id;
     /// A unit lent out of its round, in place: its octets are the MPDU's, from its header to the end
@@ -312,14 +333,17 @@ pub trait ReceivePort<'id>: PortBase<'id> {
     fn round_take(&mut self, seal: &Sealed, place: Index<PLACES>) -> Option<Taken<Self::Held>>;
     /// What the unit at `place` is and the evidence of it, whoever has its octets.
     fn round_unit(&self, seal: &Sealed, place: Index<PLACES>) -> &Staged<Self::Meta>;
-    /// The octets of the unit that `held` owns.
-    fn round_held<'s>(&'s self, seal: &Sealed, held: &'s Self::Held) -> &'s [u8];
-    /// The octets of the unit at `place`, taken as [`Taken::Joined`].
-    fn round_joined(&self, seal: &Sealed, place: Index<PLACES>) -> &[u8];
+    /// The octets of the unit that `held` owns, taken from `place`.
+    fn round_held<'s>(
+        &'s self,
+        seal: &Sealed,
+        place: Index<PLACES>,
+        held: &'s Self::Held,
+    ) -> &'s [u8];
     /// Lend the unit of `held`, taken from `place`, in place.
     fn round_lend(&mut self, seal: &Sealed, place: Index<PLACES>, held: Self::Held) -> Self::Lent;
     /// Close the round: the places of `back` are free, and what lies in one goes back to the ring.
-    /// The buffer of one that was taken as [`Taken::Lendable`] came home before.
+    /// The buffer of one that was taken came home before.
     fn round_close(&mut self, seal: &Sealed, back: PlaceSet) -> Rest;
 }
 
@@ -504,7 +528,7 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
         let brand = PhantomData;
         Some(match taken {
             Taken::Lendable(held) => Lendable { place, held, brand }.into(),
-            Taken::Joined => Joined { place, brand }.into(),
+            Taken::Last(held) => Last { place, held, brand }.into(),
         })
     }
 
@@ -514,10 +538,8 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
         P::Held: 'u,
         'id: 'u,
     {
-        let (place, bytes) = match unit.into() {
-            UnitRef::Lendable(unit) => (unit.place, self.port.round_held(&self.seal, &unit.held)),
-            UnitRef::Joined(unit) => (unit.place, self.port.round_joined(&self.seal, unit.place)),
-        };
+        let UnitRef { place, held, .. } = unit.into();
+        let bytes = self.port.round_held(&self.seal, place, held);
         let Staged { head, meta } = self.port.round_unit(&self.seal, place);
         Received { head, meta, bytes }
     }
@@ -529,6 +551,13 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
             held,
             brand: _,
         } = unit;
+        self.port.round_lend(&self.seal, place, held)
+    }
+
+    /// Lend a taken unit to the controller, of either kind: it keeps its place.
+    pub fn lend_to_controller(&mut self, unit: UnitHandle<'id, P::Held>) -> P::Lent {
+        let (UnitHandle::Lendable(Lendable { place, held, .. })
+        | UnitHandle::Last(Last { place, held, .. })) = unit;
         self.port.round_lend(&self.seal, place, held)
     }
 

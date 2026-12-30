@@ -44,7 +44,7 @@ use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_receive_order::Anomaly;
 use oer_portable_memory_dma::arena::{Brand, Handle, HandleSet};
 use oer_portable_memory_hand_over::{
-    AffineSpscQueue, AffineSpscReceiver, LatchRaise, LatchTake, Lending,
+    AffineSpscQueue, AffineSpscReceiver, HandedIn, LatchRaise, LatchTake, Lending,
 };
 use oer_portable_memory_placement::{Occupied, Uncached};
 use oer_soc_espressif_family_contracts_platform::LevelRun;
@@ -400,11 +400,13 @@ fn entry<
 
 /// The port's ends of what goes between the ring's server and it. A long place comes down with its
 /// way home. [`ReceiveQueues::open`] alone gives them, with the server's.
-pub struct PortEnds<S: Spares + 'static, const L: usize, const DOWN: usize> {
+pub struct PortEnds<S: Spares + 'static, const L: usize, const DOWN: usize, const PLACES: usize> {
     /// Units down.
     pub(crate) down: AffineSpscReceiver<'static, Down<'static, S::Buffer, L>, DOWN>,
     /// Where the spares rest.
     pub(crate) spares: &'static S,
+    /// The long places that a loan ended with, on their way to the server by the port's round.
+    pub(crate) long: HandedIn<'static, &'static mut [u8; L], PLACES>,
 }
 
 /// What lies between the ring's server and the port, in its place: the units on their way down in
@@ -440,7 +442,7 @@ impl<B: Brand, const L: usize, const DOWN: usize, const PLACES: usize>
         spares: impl Iterator<Item = Handle<B>>,
     ) -> (
         Ends<'static, 'static, HandleSet<B>, L, LONGEST, DOWN, PLACES>,
-        PortEnds<HandleSet<B>, L, DOWN>,
+        PortEnds<HandleSet<B>, L, DOWN, PLACES>,
     ) {
         let Self {
             down,
@@ -452,15 +454,17 @@ impl<B: Brand, const L: usize, const DOWN: usize, const PLACES: usize>
             rest.put(spare);
         }
         let (sender, receiver) = down.split();
+        let (places, handed_in) = lent.of(long);
         (
             Ends {
                 down: sender,
                 spares: rest,
-                places: lent.of(long),
+                places,
             },
             PortEnds {
                 down: receiver,
                 spares: rest,
+                long: handed_in,
             },
         )
     }
@@ -474,7 +478,9 @@ impl<B: Brand, const L: usize, const DOWN: usize, const PLACES: usize> Default
     }
 }
 
-impl<S: Spares + 'static, const L: usize, const DOWN: usize> PortEnds<S, L, DOWN> {
+impl<S: Spares + 'static, const L: usize, const DOWN: usize, const PLACES: usize>
+    PortEnds<S, L, DOWN, PLACES>
+{
     /// The units that are down, for who serves the port itself.
     pub const fn down(&self) -> &AffineSpscReceiver<'static, Down<'static, S::Buffer, L>, DOWN> {
         &self.down

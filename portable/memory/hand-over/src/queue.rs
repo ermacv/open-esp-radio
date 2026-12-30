@@ -200,6 +200,11 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
         consumer.to(Cursor(self.producer.theirs())).get()
     }
 
+    /// Whether it has none, by the same snapshot.
+    fn is_empty(&self) -> bool {
+        self.consumer.theirs() == self.producer.theirs()
+    }
+
     fn slot(&self, cursor: Cursor<DEPTH>) -> &UnsafeCell<MaybeUninit<T>> {
         cursor.cell().entry(&self.values)
     }
@@ -365,12 +370,14 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
         //   by the receive of a question asked after the last answer's. What an
         //   earlier pair of ends left is received by the split. That receive
         //   happened before this write, by the other place's own hand-over.
-        // - A lent value's way home (`lending.rs`): its cell is a queue of depth
-        //   one, which one value enters, by the filling under the exclusive
-        //   borrow. The value outside it with its way home was made by the
-        //   receive of that value, and is the only one there is until this
-        //   write takes it. What carried it from that receive to this context
-        //   orders the two.
+        // - A lent value's way home (`lending.rs`): its cells are two queues of
+        //   depth one, which one value enters, by the filling under the
+        //   exclusive borrow. The value outside them with its ways was made by
+        //   the receive of that value from one of the two, and is the only one
+        //   there is until this write takes it: so both are empty, and each
+        //   earlier value of the cell written here was received before that
+        //   one was sent on. What carried it from that receive to this context
+        //   orders them.
         // The consumer can only free more cells before the Release below.
         unsafe {
             (*slot).write(value);
@@ -458,7 +465,7 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscSender<'_, T, DEPTH, W> {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.queue.is_empty()
     }
 
     pub fn free_capacity(&self) -> usize {
@@ -519,7 +526,7 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscReceiver<'_, T, DEPTH, W> {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.queue.is_empty()
     }
 }
 
@@ -530,7 +537,7 @@ pub use circulation::{
     Circulating, Circulation, CirculationRaise, CirculationReceive, CirculationSend,
     CirculationTake, Ends, Grant, Scope, Ticket, Whole, generation,
 };
-pub use lending::{Lender, Lending, Lent};
+pub use lending::{HandedIn, Lender, Lending, Lent};
 
 #[cfg(all(test, not(feature = "loom")))]
 mod tests;
