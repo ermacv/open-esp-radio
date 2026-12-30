@@ -20,6 +20,14 @@ pub(crate) const CASES: Group = Group::for_role(
     &["access-point"],
     &[
         Case {
+            name: "second-channel",
+            run: second_channel,
+        },
+        Case {
+            name: "answer-bits",
+            run: answer_bits,
+        },
+        Case {
             name: "last-buffer",
             run: last_buffer,
         },
@@ -451,6 +459,180 @@ fn clock_and_halves(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     println!("enabled {enabled:08x} {ticks:#?}");
     keep(cx, b, "written/first-bank", &ticks);
+    Ok(())
+}
+
+/// Words of a board: where, which bits are put, and to what.
+type Puts<'a> = &'a [(&'a str, u16, u32, u32)];
+
+/// `b` and `ap` at 40 MHz, linked in the open, with no BSS.
+fn wide_pair(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [b, _] = STATIONS;
+    boot(cx)?;
+    let ap = start(cx, AP)?.access_point;
+    let own = start(cx, b)?.station;
+    for (role, peer) in [(AP, own), (b, ap)] {
+        let protection = Protection::Open;
+        join(
+            cx,
+            role,
+            Join {
+                at: 0,
+                peer,
+                protection,
+                traffic: Traffic::Qos,
+            },
+        )?;
+    }
+    for role in [AP, b] {
+        moved(cx, role, crate::HOME, Width::Mhz40, Stay::Home)?;
+    }
+    Ok(())
+}
+
+/// One row: the words put over what they were, 50 frames of `b` at 40 MHz, 10 at 20, the words put back.
+fn bits_row(
+    cx: &mut Cx<'_>,
+    name: &str,
+    puts: Puts<'_>,
+    all: &mut Vec<String>,
+) -> Result<(), Failure> {
+    let [b, _] = STATIONS;
+    let mut were = Vec::new();
+    let mut said = Vec::new();
+    for &(role, at, mask, value) in puts {
+        let was = word(cx, role, at, None)?;
+        word(cx, role, at, Some(was & !mask | value))?;
+        let now = word(cx, role, at, None)?;
+        were.push((role, at, was));
+        said.push(format!("{role} {at:03x} {was:08x} to {now:08x}"));
+    }
+    let mut ends = Vec::new();
+    for (width, frames) in [(Width::Mhz40, 50), (Width::Mhz20, 10)] {
+        cx.device(b)?.call(
+            SetRate {
+                rate: Rate::Ht { mcs: 3, width },
+            },
+            STEP,
+        )?;
+        let send = Send {
+            to: 0,
+            first: 0,
+            frames,
+            long: Long::Full,
+            pace: Pace::AtOnce,
+            category: Category::BestEffort,
+        };
+        ends.push(match cx.device(b)?.call(send, STEP)? {
+            oer_hil_services_wifi_port::Sent::Sent(settled) => settled.acknowledged.to_string(),
+            other => format!("{other:?}"),
+        });
+    }
+    for (role, at, was) in were.into_iter().rev() {
+        word(cx, role, at, Some(was))?;
+    }
+    let row = format!("{name}: acknowledged {ends:?}; {}", said.join(", "));
+    println!("{row}");
+    all.push(row);
+    // The rows are told apart in the capture by the pause between them.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    Ok(())
+}
+
+fn second_channel(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [b, _] = STATIONS;
+    wide_pair(cx)?;
+    let mut words = Vec::new();
+    for at in [
+        0x400, 0x404, 0x408, 0x40c, 0x410, 0x414, 0x418, 0x41c, 0x44c, 0x458, 0xc5c, 0xc7c, 0xc8c,
+        0xc94, 0xc98, 0xca0,
+    ] {
+        words.push(format!("{at:03x} {:08x}", word(cx, AP, at, None)?));
+    }
+    println!("{words:?}");
+    keep(cx, AP, "written/words", &words);
+    let answers: [(&str, Puts<'_>); 7] = [
+        ("nothing", &[]),
+        ("c5c 27:26", &[(AP, 0xc5c, 3 << 26, 3 << 26)]),
+        ("c8c 25", &[(AP, 0xc8c, 1 << 25, 1 << 25)]),
+        ("c7c 18", &[(AP, 0xc7c, 1 << 18, 1 << 18)]),
+        ("44c 21", &[(AP, 0x44c, 0xff << 16, 0x29 << 16)]),
+        (
+            "44c 21, 458 21",
+            &[
+                (AP, 0x44c, 0xff << 16, 0x29 << 16),
+                (AP, 0x458, 0xff << 16, 0x29 << 16),
+            ],
+        ),
+        ("nothing again", &[]),
+    ];
+    const BUSY: u32 = 3 << 28;
+    let minds: [(&str, Puts<'_>); 11] = [
+        ("nothing", &[]),
+        ("sender c5c 29:28", &[(b, 0xc5c, BUSY, BUSY)]),
+        (
+            "sender c5c, c94 27",
+            &[(b, 0xc5c, BUSY, BUSY), (b, 0xc94, 1 << 27, 1 << 27)],
+        ),
+        (
+            "sender c5c, c94 26",
+            &[(b, 0xc5c, BUSY, BUSY), (b, 0xc94, 1 << 26, 1 << 26)],
+        ),
+        (
+            "sender c5c, c94 29",
+            &[(b, 0xc5c, BUSY, BUSY), (b, 0xc94, 1 << 29, 1 << 29)],
+        ),
+        (
+            "sender c5c, c94 28",
+            &[(b, 0xc5c, BUSY, BUSY), (b, 0xc94, 1 << 28, 1 << 28)],
+        ),
+        ("sender c94 27", &[(b, 0xc94, 1 << 27, 1 << 27)]),
+        ("receiver c5c 29:28", &[(AP, 0xc5c, BUSY, BUSY)]),
+        (
+            "receiver c5c, c94 31",
+            &[(AP, 0xc5c, BUSY, BUSY), (AP, 0xc94, 1 << 31, 1 << 31)],
+        ),
+        (
+            "receiver c5c, c94 30",
+            &[(AP, 0xc5c, BUSY, BUSY), (AP, 0xc94, 1 << 30, 1 << 30)],
+        ),
+        ("nothing again", &[]),
+    ];
+    for (name, on, rows) in [
+        ("answers-lower", LOWER, &answers[..]),
+        ("answers-wide", WIDE, &answers[..]),
+        ("minds-wide", WIDE, &minds[..]),
+    ] {
+        let listening = ear::listens(cx, &format!("{name}.pcap"), on)?;
+        let mut all = Vec::new();
+        for (row, puts) in rows {
+            bits_row(cx, row, puts, &mut all)?;
+        }
+        let _unused = ear::heard(listening)?;
+        keep(cx, AP, &format!("written/{name}"), &all);
+    }
+    Ok(())
+}
+
+/// The unnamed bits of `+0x400`, each turned about in the receiver, the ear on the lower half.
+fn answer_bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    wide_pair(cx)?;
+    let was = word(cx, AP, 0x400, None)?;
+    let listening = ear::listens(cx, "answer-bits.pcap", LOWER)?;
+    let mut all = Vec::new();
+    bits_row(cx, "nothing", &[], &mut all)?;
+    for bit in (10..=16).chain(18..=29) {
+        let mask = 1_u32 << bit;
+        bits_row(
+            cx,
+            &format!("400 {bit}"),
+            &[(AP, 0x400, mask, !was & mask)],
+            &mut all,
+        )?;
+    }
+    bits_row(cx, "nothing again", &[], &mut all)?;
+    let _unused = ear::heard(listening)?;
+    keep(cx, AP, "written/answer-bits", &all);
     Ok(())
 }
 
