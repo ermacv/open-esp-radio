@@ -62,7 +62,7 @@ impl Bound {
 /// answer, a SIFS between each two), the PPDU at 1 Mb/s, or the longest of an HT or HE rate.
 /// SOURCE(esp32s31): HW_WIFIMAC_TX_LONGEST_EXCHANGE_20261226: 14.4 ms at the longest, 1 500 octets at
 /// 1 Mb/s behind an RTS.
-pub(super) const LONGEST_EXCHANGE: Duration = Duration::from_millis(25);
+pub(super) const LONGEST_EXCHANGE: Duration = Duration::from_millis(40);
 
 /// The 2.4 GHz SIFS (IEEE Std 802.11-2024, Table 19-25).
 const SIFS: Duration = Duration::from_micros(10);
