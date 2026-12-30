@@ -483,6 +483,8 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         text!("watchdog"),
         B::arm_rtc_watchdog(watchdogs, slow_clock_rate),
     );
+    // Measured, never merged (tasks/709, 709/9, row 6): the bootstrap hangs behind the arming.
+    hang(slow_clock_rate.rate().get());
     let bias = checked(
         console,
         text!("bias-reference"),
@@ -658,5 +660,39 @@ mod tests {
                 read: 0,
             })
         );
+    }
+}
+
+/// The bootstrap that hangs (tasks/709, 709/9, row 6). LP memory, which this watchdog's reset keeps, tells of each start
+/// in eight words from 0x2e004040 on: the reset's cause at its begin, the slow clock's measured rate, the RTC timer and
+/// the hart's cycles at the first turn and at the last.
+#[cfg(target_arch = "riscv32")]
+#[expect(unsafe_code, reason = "a measurement, never merged")]
+fn hang(rate: u32) {
+    const HEAD: usize = 0x2e00_4000;
+    // SAFETY: words of LP memory that no part of the image has, and registers read by their addresses.
+    let rd = |a: usize| unsafe { (a as *const u32).read_volatile() };
+    // SAFETY: as above; the one register written latches the RTC timer's count.
+    let wr = |a: usize, v: u32| unsafe { (a as *mut u32).write_volatile(v) };
+    let cycles = || oer_portable_machine_riscv::cycle32().count();
+    let timer = || {
+        wr(0x2080_0010, rd(0x2080_0010) | 1 << 27);
+        let from = cycles();
+        while cycles().wrapping_sub(from) < 8_000 {}
+        rd(0x2080_0014)
+    };
+    let starts = if rd(HEAD) == 0x4841_4e47 { rd(HEAD + 4) } else { 0 };
+    let at = HEAD + 0x40 + 32 * (starts as usize & 15);
+    wr(at, rd(0x2070_1030));
+    wr(at + 4, rate);
+    wr(at + 8, timer());
+    wr(at + 12, cycles());
+    wr(at + 24, rd(0x2080_1004));
+    wr(at + 28, rd(0x2080_1000));
+    wr(HEAD + 4, starts.wrapping_add(1));
+    wr(HEAD, 0x4841_4e47);
+    while rd(HEAD) == 0x4841_4e47 {
+        wr(at + 16, timer());
+        wr(at + 20, cycles());
     }
 }
