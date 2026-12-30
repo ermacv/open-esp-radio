@@ -41,7 +41,7 @@
 //! esp-hal 1f646c5 `esp-hal/src/psram/oct_hex.rs:332`. The ROM's
 //! four-byte address flag (`CACHE_FCTRL.CACHE_USR_ADDR_4BYTE`) also
 //! controls user commands on this port: it must accompany a 32-bit
-//! address. SOURCE: HW5_PSRAM_USER_ADDRESS_20261026, runs
+//! address. SOURCE(esp32s31): HW5_PSRAM_USER_ADDRESS_20261026, runs
 //! hw5-20261026-density-04/05; `esp_rom_spi_cmd_config`
 //! @0x2f811516-0x2f811524 sets the flag for 32 bits.
 

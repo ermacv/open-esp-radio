@@ -7176,6 +7176,12 @@ code = "452bb6040d3261bfbebb99667e6d0589126450f35a008f9b498d6fb5b3f24bc3"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "esp_rom_spiflash_cache_mode_config"
+code = "87b7a7e80064de86fa96da9406bc5047b7546920d2e039f33267d50f42ba0617"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "esp_rom_spiflash_config_readmode"
 code = "c38bef07baedb7cd199bcf6b4892c54e251fb38bdbbe6ccd35cfd0926a54975b"
 
@@ -8780,6 +8786,12 @@ artifact = "rom"
 member = ""
 symbol = "spi_cache_mode_switch"
 code = "dd09aec65e78a10ca5bb0f141fffa996360462981932fb84e66c70b50e80799b"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "spi_common_set_flash_cs_timing"
+code = "c39e889c4cd2361a00e6a97e9aa6a1cf09d0e279df9171a2352844b9c461de30"
 
 [[function]]
 artifact = "rom"

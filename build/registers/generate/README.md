@@ -82,6 +82,11 @@ from the inherited known reset. Same-position same-word preservation and
 whole-word reset writes are not uses. Unknown reset or stored value remains
 unknown unless an explicit replacement mask establishes use.
 
+A use that reaches more than half of a word at once takes the word whole and names no bit of it: a word compared
+with zero, handed on or stored anew, and what is left of a word whose one field was cut out. It is no violation.
+`whole_word_bits` has the bits without a field that such uses alone reach, and the report lists each word and each use
+under `WHOLE WORD`, for a field of the vendor's that is so wide and that the model lacks would stand there too.
+
 The check writes `target/register-inventory/<chip>/report.txt` and `report.json`
 before failing on used bits without fields. A blocked function's coverage gap carries its `reason`;
 `analysis_resources` records the run's name `register-inventory`, its limits,

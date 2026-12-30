@@ -54,12 +54,17 @@ pub struct Word {
     pub reserved_violation_bits: u32,
     pub absent_violation_bits: u32,
     pub unknown_bits: u32,
-    /// Observed only as preserved, unused, diagnostic or equal to known reset.
+    /// The bits without a field that only a use of the word whole reaches ([`takes_the_word_whole`]): no violation, for
+    /// such a use names no bit.
+    pub whole_word_bits: u32,
+    /// Observed only as preserved, unused, diagnostic, equal to known reset or by a use of the word whole.
     /// These are relative to this corpus; coverage gaps still apply.
     pub inactive_bits: u32,
     pub uses: Vec<Evidence>,
     pub unknown: Vec<Evidence>,
     pub diagnostics: Vec<Evidence>,
+    /// The uses of the word whole.
+    pub whole: Vec<Evidence>,
 }
 
 /// An address the corpus cannot place, or cannot enumerate completely.
@@ -257,6 +262,13 @@ impl Report {
                 .map(|word| word.absent_violation_bits.count_ones())
                 .sum::<u32>(),
         ));
+        text.push_str(&format!(
+            "  taken whole, which names no bit and is no violation: {} words\n",
+            self.words
+                .iter()
+                .filter(|word| word.whole_word_bits != 0)
+                .count(),
+        ));
         // The name, the limit and the chip's IDF contracts are what the
         // native run used (`inventory::run`).
         let mut command = format!(
@@ -291,7 +303,7 @@ impl Report {
         }
         text.push_str(&command);
         text.push('\n');
-        text.push_str("  Corpus: every function of the listed pinned vendor binaries; static may-accesses in owned MMIO ranges.\n  Excludes firmware outputs, non-binary sources, accesses outside these ranges, and RAM layouts.\n  Blocked/gap code and unresolved addresses cannot establish absence; large/unbounded indexed accesses compare only declared arrays/runs.\n  Named diagnostic calls in the cited fixed list do not count as use; all other sinks and Exact/May do. Read-selection does not. Unknown is neither use nor absence.\n");
+        text.push_str("  Corpus: every function of the listed pinned vendor binaries; static may-accesses in owned MMIO ranges.\n  Excludes firmware outputs, non-binary sources, accesses outside these ranges, and RAM layouts.\n  Blocked/gap code and unresolved addresses cannot establish absence; large/unbounded indexed accesses compare only declared arrays/runs.\n  Named diagnostic calls in the cited fixed list do not count as use; all other sinks and Exact/May do. Read-selection does not. A use of more than half of a word at once names no bit and is listed apart. Unknown is neither use nor absence.\n");
         self.resolved_indexed_reads
             .render(&mut text, "resolved/indexed MMIO");
         self.all_reads
@@ -324,6 +336,24 @@ impl Report {
                 .uses
                 .iter()
                 .filter(|e| e.bits & word.violation_bits != 0)
+            {
+                render_evidence(&mut text, evidence);
+            }
+        }
+        for word in self.words.iter().filter(|word| word.whole_word_bits != 0) {
+            text.push_str(&format!(
+                "\nWHOLE WORD 0x{:08x} {} [{}] bits without a field 0x{:08x} declared 0x{:08x}{}\n",
+                word.address,
+                word.region,
+                word.registers.join(", "),
+                word.whole_word_bits,
+                word.declared_bits,
+                if word.cited { " cited" } else { "" },
+            ));
+            for evidence in word
+                .whole
+                .iter()
+                .filter(|e| e.bits & word.whole_word_bits != 0)
             {
                 render_evidence(&mut text, evidence);
             }
@@ -556,10 +586,12 @@ impl<'a> Accumulator<'a> {
                     reserved_violation_bits: 0,
                     absent_violation_bits: 0,
                     unknown_bits: 0,
+                    whole_word_bits: 0,
                     inactive_bits: 0,
                     uses: Vec::new(),
                     unknown: Vec::new(),
                     diagnostics: Vec::new(),
+                    whole: Vec::new(),
                 });
                 let lane = (byte_address & 3) * 8;
                 if previous_word.replace(word_address) != Some(word_address) {
@@ -571,8 +603,8 @@ impl<'a> Accumulator<'a> {
                 word.functions.insert(function.clone());
                 let project = |bits: u32| ((bits >> (byte * 8)) & 0xff) << lane;
                 word.observed_bits |= project(full);
-                for (bits, reason, kind) in &evidence {
-                    let bits = project(*bits);
+                for (used, reason, kind) in &evidence {
+                    let bits = project(*used);
                     if bits == 0 {
                         continue;
                     }
@@ -592,6 +624,12 @@ impl<'a> Accumulator<'a> {
                         EvidenceKind::Diagnostic => {
                             word.diagnostic_bits |= bits;
                             word.diagnostics.push(entry);
+                        }
+                        EvidenceKind::Exact | EvidenceKind::May
+                            if takes_the_word_whole(width, *used) =>
+                        {
+                            word.whole_word_bits |= bits;
+                            word.whole.push(entry);
                         }
                         EvidenceKind::Exact | EvidenceKind::May => {
                             word.used_bits |= bits;
@@ -627,6 +665,8 @@ impl<'a> Accumulator<'a> {
             word.inactive_bits = word.observed_bits & !(word.used_bits | word.unknown_bits);
             merge_evidence(&mut word.uses);
             merge_evidence(&mut word.unknown);
+            word.whole_word_bits &= !(word.declared_bits | word.violation_bits);
+            merge_evidence(&mut word.whole);
         }
         all_reads.finish(policy);
         resolved_indexed_reads.finish(policy);
@@ -674,6 +714,14 @@ fn merge_evidence(evidence: &mut Vec<Evidence>) {
             },
         )
         .collect();
+}
+
+/// Whether a use of `bits` by an access of `width` octets takes the word whole and names no bit of it: it reaches more
+/// than half of the word at once, as a word compared with zero does, one handed on, one stored anew, and what is left
+/// of a word whose one field was cut out. A register with a wider field that the model lacks would be told as such a
+/// use too, so the report lists each.
+const fn takes_the_word_whole(width: u8, bits: u32) -> bool {
+    width == 4 && bits.count_ones() > u32::BITS / 2
 }
 
 fn width_mask(width: u8) -> Result<u32> {

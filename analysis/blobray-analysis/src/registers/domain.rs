@@ -466,7 +466,7 @@ impl<'f, 'a> FlowEngine<'f, 'a, Reads> {
                         address: loaded,
                         width: loaded_width,
                         ..
-                    } => same_word(loaded, loaded_width, address, width),
+                    } => same_word(self.facts, loaded, loaded_width, address, width),
                     ReadOrigin::Entry(_)
                     | ReadOrigin::MissingResult { .. }
                     | ReadOrigin::CallResult { .. } => false,

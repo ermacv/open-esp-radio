@@ -70,3 +70,15 @@ description = "Stand run of the probe hil/probes/esp32s31-flash-reset at bbcf7e1
 [[sources]]
 id = "S31_MMU_TABLE_GEOMETRY"
 description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/include/soc/ext_mem_defs.h:85 (SOC_MMU_ENTRY_NUM): the flash and PSRAM MMU tables each contain 1024 entries. The page size is selected by the boot profile; physical-page widths are in MMU_ITEM_CONTENT.PADDR."
+
+[[sources]]
+id = "ROM_REV0_SPI0_USER_PHASES"
+description = "SOURCE: Blobray, the complete ESP32-S31 rev0 ROM ELF sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, spi_cache_mode_switch at 0x2f80e99e: at 0x20500018 it clears bit 27 (stores 0x2f80e9cc, 0x2f80ea04, 0x2f80ea76) and then sets bits 30:28 (stores 0x2f80e9d6, 0x2f80ea0e) or bits 30 and 28 (store 0x2f80ea80), keeping the word's other bits as read. The vendor's SPI1 header names bits 27, 28 and 30 of the same word USR_MOSI, USR_MISO and USR_ADDR; its SPI0 header (spi_mem_c_reg.h) declares only bit 29 of these. Whether SPI0 takes the writes is not known."
+
+[[sources]]
+id = "ROM_REV0_SPI0_USER_WRITE_LINES"
+description = "SOURCE: Blobray, the complete ESP32-S31 rev0 ROM ELF sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, esp_rom_spi_set_op_mode at 0x2f811334 takes the controller's number and changes bits 15:12 of the word at +0x18; esp_rom_spiflash_cache_mode_config calls it at 0x2f80f3a8 with the number 0, which is SPI0. The vendor's SPI1 header names the four bits FWRITE_DUAL, FWRITE_QUAD, FWRITE_DIO and FWRITE_QIO; its SPI0 header (spi_mem_c_reg.h) declares none. Whether SPI0 takes the writes is not known."
+
+[[sources]]
+id = "ROM_REV0_SPI_INIT_CHIP_SELECTS"
+description = "SOURCE: Blobray, the complete ESP32-S31 rev0 ROM ELF sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, SPI_init at 0x2f80eb0e: at 0x20500034 it clears bit 0 (store 0x2f80eb8c) and then sets bit 1 (store 0x2f80eb94), keeping the word's other bits as read. The vendor's SPI1 header names the two bits CS0_DIS and CS1_DIS; its SPI0 header (spi_mem_c_reg.h) declares neither. Whether SPI0 takes the writes is not known."
