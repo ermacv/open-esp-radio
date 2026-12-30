@@ -291,6 +291,7 @@ oer_portable_values_wire::bitfield! {
         pub greenfield, with_greenfield: bool = 4..5;
         pub short_gi20, with_short_gi20: bool = 5..6;
         pub short_gi40, with_short_gi40: bool = 6..7;
+        pub receives_stbc, with_receives_stbc: u8 = 8..10;
         /// DSSS/CCK Mode in 40 MHz: an access point's allows its stations DSSS and CCK in a 40 MHz
         /// BSS (IEEE Std 802.11-2024, 11.15.8).
         pub dsss_cck_40, with_dsss_cck_40: bool = 12..13;

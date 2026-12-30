@@ -5,7 +5,7 @@
 use oer_hil_host_harness::{Cx, Failure, check};
 use oer_hil_services_station::Security;
 use oer_lab_records::router::{
-    HeBasicSet, HeGuard, HeldRate, RouterChannelWidth, RouterFormat, RouterSecurity,
+    CaptureWidth, HeBasicSet, HeGuard, HeldRate, RouterChannelWidth, RouterFormat, RouterSecurity,
 };
 use serde_json::json;
 
@@ -47,16 +47,63 @@ pub fn he(cx: &mut Cx<'_>) -> Result<(), Failure> {
     forth_and_back(cx, demanding(HeBasicSet::To7), &rows)
 }
 
+/// The router's radio has one antenna, both ways, from its next start on until this ends.
+struct OneAntenna;
+
+impl OneAntenna {
+    const NONE: &str = "uci -q delete wireless.radio0.txantenna; uci -q delete wireless.radio0.rxantenna; uci commit wireless";
+
+    fn tells(script: &str) -> Result<String, Failure> {
+        let said = std::process::Command::new("ssh")
+            .args([
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=5",
+                "open-radio-ap",
+                script,
+            ])
+            .output()
+            .map_err(|error| Failure::Incomplete(format!("ssh: {error}")))?;
+        Ok(String::from_utf8_lossy(&said.stdout).trim().to_owned())
+    }
+
+    fn set() -> Result<Self, Failure> {
+        let one = Self;
+        Self::tells(
+            "uci set wireless.radio0.txantenna=1; uci set wireless.radio0.rxantenna=1; uci commit wireless",
+        )?;
+        Ok(one)
+    }
+}
+
+impl Drop for OneAntenna {
+    fn drop(&mut self) {
+        let _ = Self::tells(Self::NONE).is_ok();
+    }
+}
+
+/// The same rows with one antenna of the router's.
+pub fn he_one(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let _one = OneAntenna::set()?;
+    he(cx)
+}
+
 pub fn ht(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let held = Row {
+    of_ht(cx, RouterChannelWidth::Mhz20)
+}
+
+pub fn ht40(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    of_ht(cx, RouterChannelWidth::Mhz40Below)
+}
+
+fn of_ht(cx: &mut Cx<'_>, width: RouterChannelWidth) -> Result<(), Failure> {
+    let seven = Row {
         rate: Some(HeldRate::Ht { mcs: 7 }),
         dbm: None,
     };
-    forth_and_back(
-        cx,
-        RouterFormat::Ht(RouterChannelWidth::Mhz20),
-        &[OWN, held],
-    )
+    let rows = [OWN, seven, below(OWN, 9), below(seven, 9)];
+    forth_and_back(cx, RouterFormat::Ht(width), &rows)
 }
 
 /// The router's most is some 17 dBm: these are 8 and 16 dB less. That it obeys is the ear's to say.
@@ -81,15 +128,23 @@ pub fn he_less_power(cx: &mut Cx<'_>) -> Result<(), Failure> {
     forth_and_back(cx, demanding(HeBasicSet::To7), &rows)
 }
 
+fn wide(format: RouterFormat) -> bool {
+    matches!(format, RouterFormat::Ht(RouterChannelWidth::Mhz40Below))
+}
+
 fn forth_and_back(cx: &mut Cx<'_>, format: RouterFormat, rows: &[Row]) -> Result<(), Failure> {
     let network = Network::of(cx, RouterSecurity::Wpa3, format)?;
     names(cx, &network, Security::Wpa3, network.passphrase())?;
     joins(cx, LINK)?;
     let address = leases(cx, LINK)?;
-    let joined = Joined::at(cx, network, address, 20)?;
+    let joined = Joined::at(cx, network, address, if wide(format) { 40 } else { 20 })?;
+    cx.measure(
+        "antennas",
+        json!(OneAntenna::tells("iw phy phy0 info | grep Configured")?),
+    );
     let before = stands(cx)?;
     for (number, row) in rows.iter().chain(rows.iter().rev()).enumerate() {
-        let told = held_to(cx, &joined, number, *row)?;
+        let told = held_to(cx, &joined, number, *row, wide(format))?;
         cx.measure(format!("row-{number}"), told);
     }
     let now = stands(cx)?;
@@ -105,6 +160,7 @@ fn held_to(
     joined: &Joined,
     number: usize,
     row: Row,
+    wide: bool,
 ) -> Result<serde_json::Value, Failure> {
     let rate = row
         .rate
@@ -114,7 +170,15 @@ fn held_to(
         .dbm
         .map(|dbm| Network::limits(cx, &format!("power-{number}"), dbm))
         .transpose()?;
-    let ear = Listens::to_headers(cx, &format!("ear-{number}.pcap"))?;
+    let ear = Listens::to_headers(
+        cx,
+        &format!("ear-{number}.pcap"),
+        if wide {
+            CaptureWidth::Ht40Below
+        } else {
+            CaptureWidth::Ht20
+        },
+    )?;
     seen(cx, 4)?;
     std::thread::sleep(std::time::Duration::from_millis(400));
     let before = seen(cx, 4)?;

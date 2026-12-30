@@ -14,15 +14,19 @@ use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
 use crate::measured::{Joined, Went, one_after_the_other, own_chains};
-use crate::network::{Listens, NEEDS, Network};
+use crate::network::{Listens, NEEDS, Network, WIDE_HEARD};
 use crate::station::{joins, leases, names, stands};
 use crate::{LINK, held, leaves, traffic};
 
 /// The rows that are told and not judged, for the question what the router's rates are to the station.
-const HELD: [Case; 3] = [
+const HELD: [Case; 4] = [
     Case {
         name: "he-held",
         run: held::he,
+    },
+    Case {
+        name: "he-one",
+        run: held::he_one,
     },
     Case {
         name: "ht-held",
@@ -61,6 +65,15 @@ pub fn main() -> Main {
         &[
             Group::for_role("dut", &["speed"], &CASES).leasing(&NEEDS),
             Group::for_role("dut", &["speed"], &HELD).leasing(&NEEDS),
+            Group::for_role(
+                "dut",
+                &["speed"],
+                &[Case {
+                    name: "ht40-held",
+                    run: held::ht40,
+                }],
+            )
+            .leasing(&WIDE_HEARD),
         ],
     )
 }

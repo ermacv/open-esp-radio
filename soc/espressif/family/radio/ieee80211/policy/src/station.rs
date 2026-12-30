@@ -80,6 +80,7 @@ pub const fn ht_capabilities<
             .with_sm_power_save(HtCapabilityInfo::SM_POWER_SAVE_DISABLED)
             .with_short_gi20(K::CAPS.rates.ht_short_guard.includes(Width::Mhz20.set()))
             .with_short_gi40(K::CAPS.rates.ht_short_guard.includes(Width::Mhz40.set()))
+            .with_receives_stbc(U8::constant::<{ SAYS_STBC as u8 }>())
             .with_dsss_cck_40(K::CAPS.rates.dsss_cck.is_supported()),
         const {
             match longest_ampdu(BUFFERS) {
@@ -179,13 +180,17 @@ pub const fn he_capability<K: Ieee80211Capabilities>() -> [u8; 24] {
                 .with_ldpc_coding_in_payload(K::CAPS.rates.he_ldpc.is_supported())
                 .with_su_beamformee(true)
                 .with_beamformee_sts_under_80_mhz(FOUR_STREAMS)
-                .with_nominal_padding(PADDING_16_US),
+                .with_nominal_padding(PADDING_16_US)
+                .with_stbc_receive_under_80_mhz(SAYS_STBC),
             receive: one_stream,
             transmit: one_stream,
         },
         HeChannelWidthSet::MHZ20,
     )
 }
+
+/// MEASURE: what the build is told to say.
+pub const SAYS_STBC: bool = option_env!("OER_SAYS_STBC").is_some();
 
 /// 16 us, in both fields of a padding.
 const PADDING_16_US: U8<2> = U8::constant::<2>();

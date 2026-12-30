@@ -49,6 +49,9 @@ pub const WIDE_NEEDS: [Need; 2] = [
     },
 ];
 
+/// With the laptop that listens.
+pub const WIDE_HEARD: [Need; 3] = [WIDE_NEEDS[0], Need::Exclusive(LAPTOP), WIDE_NEEDS[1]];
+
 /// What is kept of each frame that is heard: radiotap and an Association Request, whole.
 const WHOLE_REQUEST: u16 = 512;
 
@@ -230,13 +233,13 @@ impl Listens {
     }
 
     /// The laptop, keeping the headers of each frame alone, in the file `name`.
-    pub fn to_headers(cx: &mut Cx<'_>, name: &str) -> Result<Self, Failure> {
+    pub fn to_headers(cx: &mut Cx<'_>, name: &str, width: CaptureWidth) -> Result<Self, Failure> {
         let listening = cx.operate(
             name,
             Operation::Laptop {
                 request: LaptopOperation::Listen {
                     channel: CHANNEL,
-                    width: CaptureWidth::Ht20,
+                    width,
                     octets: CAPTURE_OCTETS,
                 },
             },
