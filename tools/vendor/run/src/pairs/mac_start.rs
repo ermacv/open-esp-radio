@@ -21,9 +21,9 @@ use oer_ip_espressif_wifi_bb_block::registers::agc_init_high_control;
 use oer_ip_espressif_wifi_mac_block::registers::{
     ack_rate_table, address_high, beamforming, bssid_high, channel_tx_offset_control, control,
     core_enable_control, cts_rate_table, delay_primary, delay_secondary, enable,
-    interrupt_1_enable, ofdma_tb_and_beamforming, policy, radio_init_control, rx_control,
-    rx_csi_control, rx_descriptor_high_window, rx_descriptor_lower_limit,
-    rx_descriptor_upper_limit, word_007c_opaque,
+    interrupt_1_enable, last_rx_buffer_control, ofdma_tb_and_beamforming, policy,
+    radio_init_control, rx_control, rx_csi_control, rx_descriptor_high_window,
+    rx_descriptor_lower_limit, rx_descriptor_upper_limit, word_007c_opaque,
 };
 use oer_ip_espressif_wifi_mac_block::{MacAddress, RxUnitsPerInterrupt};
 use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerIndex, TxPowerPair, TxPowerTable};
@@ -115,6 +115,7 @@ pub const PAIR: Pair<Cold> = Pair {
         "the two interface addresses follow, and both contexts are closed",
         "the wait for the ready edge has a bound",
         "the MAC tells of eight units of a PPDU by one interrupt, where the vendor stores one",
+        "the last receive buffer is kept for four of the vendor's six rules, at the first four places",
     ],
     expected: super::Expected::from_the_start(expected),
 };
@@ -312,7 +313,8 @@ fn run_ours<'c>(
 mod word {
     use oer_ip_espressif_wifi_mac_block::registers::{
         address_high, address_low, bssid_high, channel_tx_offset_control, control,
-        core_enable_control, immediate_response, multi_bssid_control, policy, radio_init_control,
+        core_enable_control, immediate_response, last_rx_buffer_control, last_rx_rule_mask,
+        last_rx_rule_pattern, last_rx_rule_place, multi_bssid_control, policy, radio_init_control,
         rx_csi_control, rx_descriptor_base, rx_descriptor_high_window, rx_descriptor_lower_limit,
         rx_descriptor_upper_limit, tb_ru_power, word_007c_opaque,
     };
@@ -351,6 +353,24 @@ mod word {
     pub const CONTROL: Offset = offset!(control::OFFSET);
     /// The receive control whose second octet says how many units one interrupt tells of.
     pub const RECEIVE_CONTROL: Offset = offset!(rx_csi_control::OFFSET);
+    /// The three words of each rule of the last receive buffer, and the word that turns the rules on.
+    pub const RULES: [[Offset; 3]; last_rx_rule_place::COUNT] = [
+        rule::<0>(),
+        rule::<1>(),
+        rule::<2>(),
+        rule::<3>(),
+        rule::<4>(),
+        rule::<5>(),
+        rule::<6>(),
+    ];
+    const fn rule<const K: usize>() -> [Offset; 3] {
+        [
+            offset!(last_rx_rule_place::OFFSET + K * last_rx_rule_place::STRIDE),
+            offset!(last_rx_rule_pattern::OFFSET + K * last_rx_rule_pattern::STRIDE),
+            offset!(last_rx_rule_mask::OFFSET + K * last_rx_rule_mask::STRIDE),
+        ]
+    }
+    pub const RULES_ON: Offset = offset!(last_rx_buffer_control::OFFSET);
     /// The receive policy of the station and of the access point, and the high word of the BSSID of each.
     pub const POLICY: [Offset; 2] = [
         offset!(policy::OFFSET),
@@ -527,6 +547,11 @@ pub(super) const GONE: [Gone; 36] = {
 /// 10. **One interrupt tells of eight units of a PPDU** ([`word::RECEIVE_CONTROL`], bits 15:8), where
 ///     the vendor stores one. SOURCE: the owner's word, 2026-12-28;
 ///     `HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228`.
+/// 11. **Four of the vendor's six rules keep the last receive buffer** ([`KEPT_RULES`]): his 08 08 and his ICMP are left
+///     out, the other four go to the first places in his order, their words his own, and each enable field has these four
+///     and no other. His are for frames that nobody sends on a network of ours, and for a ping, which its sender's MAC
+///     repeats and which had the one buffer before a beacon. SOURCE: the owner's word, 2026-12-30;
+///     `HW_WIFIMAC_LAST_RX_BUFFER_KEEPS_FOR_20261230`.
 fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
     let access = |step: &Step| match step {
         Step::Access(access) => Some(*access),
@@ -539,6 +564,7 @@ fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
     let mut powers = Vec::new();
     let mut steps: Vec<Step> = changed(words::RX_CONTROL, fill, fill & !WALKER_ENABLE).into();
     let mut handshake = 0_u8;
+    let mut rules_on = OUR_RULES_ON.into_iter();
     for step in left_out(vendor, &GONE) {
         let Some(made) = access(&step) else {
             steps.push(step);
@@ -569,6 +595,18 @@ fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
                     value: made.value & !UNITS | OUR_UNITS,
                     ..made
                 }));
+            }
+            // Ours turns its own on, in the vendor's two edges (11).
+            (Some(word::RULES_ON), Direction::Read) => {}
+            (Some(word::RULES_ON), Direction::Write) => {
+                if let Some((field, value)) = rules_on.next() {
+                    change(&mut steps, fill, word::RULES_ON, field, value);
+                }
+            }
+            (Some(offset), Direction::Write) if rule_word(offset).is_some() => {
+                if let Some(at) = rule_word(offset).and_then(moved) {
+                    steps.push(accessed(at, Direction::Write, made.value));
+                }
             }
             _ => steps.push(step),
         }
@@ -658,6 +696,35 @@ const RECEIVE_SUCCESS: u32 = enable::RX_SUCCESS_MASK;
 const UNITS: u32 = rx_csi_control::RX_UNITS_PER_INTERRUPT_MASK;
 const VENDORS_UNITS: u32 = 1 << rx_csi_control::RX_UNITS_PER_INTERRUPT_START;
 const OUR_UNITS: u32 = 8 << rx_csi_control::RX_UNITS_PER_INTERRUPT_START;
+
+/// The vendor's rules of the last receive buffer that ours keeps, each at the place of its order here: ARP, EAPOL and
+/// DHCP both ways.
+const KEPT_RULES: [usize; 4] = [0, 2, 3, 4];
+/// The two fields that turn the rules on, the higher first, each whole, with the first four rules on.
+const OUR_RULES_ON: [(u32, u32); 2] = [
+    (
+        last_rx_buffer_control::RULES_ON_HIGH_MASK,
+        0b111_1000 << last_rx_buffer_control::RULES_ON_HIGH_START,
+    ),
+    (
+        last_rx_buffer_control::RULES_ON_LOW_MASK,
+        0b111_1000 << last_rx_buffer_control::RULES_ON_LOW_START,
+    ),
+];
+
+/// Which rule's word lies at `offset`, and which of its three.
+fn rule_word(offset: Offset) -> Option<(usize, usize)> {
+    word::RULES
+        .iter()
+        .enumerate()
+        .find_map(|(rule, words)| Some((rule, words.iter().position(|at| *at == offset)?)))
+}
+
+/// Where ours has the word of the vendor's rule, if it keeps the rule.
+fn moved((rule, word): (usize, usize)) -> Option<Offset> {
+    let place = KEPT_RULES.iter().position(|kept| *kept == rule)?;
+    word::RULES.get(place)?.get(word).copied()
+}
 
 /// Append the change of `bits` of the word at `offset` to `value`, over what the
 /// steps so far left in it.

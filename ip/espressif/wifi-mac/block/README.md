@@ -32,7 +32,7 @@ file each under `src/mac/`:
 | `trigger.rs` | what the MAC does about a Trigger by itself: the uplink's two switches, the traffic identifiers it counts, whether an answer minds the channel, the narrow units; its counters and its last answer |
 | `trigger_queue.rs` | a queue whose chain goes as the answer to a Trigger, and the end of that |
 | `beamforming_report.rs` | the rate of a beamforming report and of the extended-range answers with it |
-| `last_rx_buffer.rs` | `mac_last_rxbuf_init` |
+| `last_rx_buffer.rs` | `mac_last_rxbuf_init`: the data frames that the ring's last buffer is kept for, a table that the caller has |
 | `transmit.rs`, `transmit/` | an ordinary queue: a PPDU's program in each format and its start, what ended, a completion with the BlockAck it captured, an abort, a queue's snapshot |
 | `transmit/quantities.rs` | a program's values, each its field's type |
 | `transmit_power.rs` | the power table a queue's powers come from; the powers of the answers to a Trigger, by rate and by RU, and of the immediate responses |

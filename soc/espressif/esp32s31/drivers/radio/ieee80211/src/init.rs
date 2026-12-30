@@ -3,12 +3,13 @@
 //! it asks beside the MAC.
 
 use crate::client::{PreparedMac, ReadyMac, StartingMac};
+use crate::last_buffer::LAST_BUFFER;
 use crate::places::MacPlaces;
 use crate::registers::{RadioAccess, WifiRxDmaRegisters, WithMac};
 use oer_ip_espressif_modem_pwr_block::SlowClockPeriod;
 use oer_ip_espressif_wifi_bb_block::registers::dictionaries::LowRate;
 use oer_ip_espressif_wifi_mac_block::{
-    Addresses, AtReset, Beside, ColdPriorities, DelaySlot, Look, Mac, Pti, Ready,
+    Addresses, AtReset, Beside, ColdPriorities, DelaySlot, LastBufferRules, Look, Mac, Pti, Ready,
     RxUnitsPerInterrupt, Starting,
 };
 
@@ -105,6 +106,7 @@ struct Around<'c, M: MacPlaces, S> {
 
 impl<M: MacPlaces, S: MacDelayEntropy> Beside<M::WifiMac> for Around<'_, M, S> {
     const PRIORITIES: ColdPriorities = COLD_PRIORITIES;
+    const LAST_BUFFER: LastBufferRules = LAST_BUFFER;
 
     fn delay(&mut self) -> DelaySlot {
         DelaySlot::from_random(self.platform.mac_delay_random())
