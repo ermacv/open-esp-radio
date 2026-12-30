@@ -202,7 +202,7 @@ impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Commands<'_,
     }
 }
 
-const fn chains(sent: &station::Chains) -> ChainCounts {
+fn chains(sent: &station::Chains) -> ChainCounts {
     ChainCounts {
         answered: sent.answered,
         unanswered: sent.unanswered,
@@ -210,6 +210,7 @@ const fn chains(sent: &station::Chains) -> ChainCounts {
         retried: sent.retried,
         dropped: sent.dropped,
         lengths: sent.lengths,
+        measured: oer_portable_machine_riscv::measure::read(),
         alone: sent.alone,
     }
 }

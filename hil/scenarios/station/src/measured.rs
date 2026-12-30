@@ -591,6 +591,7 @@ fn own_chains(cx: &mut Cx<'_>) -> Result<Vec<(&'static str, u32)>, Failure> {
     let Chains::Counted(counts) = cx.call(ReadChains, ANSWER)? else {
         return Err(Failure::Fail("the image counts no chains".to_owned()));
     };
+    cx.measure("measured", json!(counts.measured));
     let [a, b, c, d, e, f, g, h] = counts.lengths;
     Ok(vec![
         ("answered", counts.answered),

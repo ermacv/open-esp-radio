@@ -198,16 +198,38 @@ where
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
     X: Surrounds<'id, P, PEERS, MSDU>,
 {
+    use oer_portable_machine_riscv::measure;
+    // MEASURE: whether the last pass was a receive run that found no end of ours at its start.
+    static RAN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    let ended = came.port.tx.is_raised();
+    if ended {
+        measure::add(0, 12, 1);
+        if RAN.load(core::sync::atomic::Ordering::Relaxed) {
+            measure::add(0, 11, 1);
+        }
+    }
+    let ran = !ended && came.port.rx.is_raised();
+    RAN.store(ran, core::sync::atomic::Ordering::Relaxed);
+    let began = measure::now();
     let mut rest = Rest::Event;
     if came.port.tx.is_raised() {
         rest = rest.and(engine.transmitted(turn));
+        measure::add(0, 13, measure::now().wrapping_sub(began) / 64);
     }
+    let began = measure::now();
     // A round offers what waits before it reads the ring, so one serves both.
     rest = rest.and(match (came.port.rx, came.network.receives) {
         (Signal::Raised, _) => engine.received(turn),
         (Signal::Quiet, Signal::Raised) => engine.returned(turn),
         (Signal::Quiet, Signal::Quiet) => Rest::Event,
     });
+    if came.port.rx.is_raised() {
+        let took = measure::now().wrapping_sub(began);
+        measure::add(0, 0, 1);
+        measure::add(0, 1, took / 64);
+        // Bins of 50 us, at 320 MHz.
+        measure::add(0, usize::try_from(took / 16_000).unwrap_or(8).min(8) + 2, 1);
+    }
     // Asked now: the round may have moved it.
     if engine.deadline().is_some_and(|at| at <= turn.now) {
         rest = rest.and(engine.due(turn));

@@ -13,6 +13,7 @@
 //! assembly takes the same constants as `const` operands.
 
 /// Machine-level CSRs of the privileged architecture.
+pub mod measure;
 pub mod machine {
     use oer_portable_values_bounded::bits::Usize;
 

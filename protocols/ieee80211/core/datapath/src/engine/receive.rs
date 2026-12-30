@@ -732,6 +732,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             // nothing that was released to the next.
             parts.ready(self, &mut section);
         }
+        oer_portable_machine_riscv::measure::add(1, staged, 1);
         // Behind what this round was given: a hole whose time is over is filled by the frame that
         // just landed, and an agreement that was idle too long by the one that shows it is not.
         // One service is not the ring: a hole's frame that lies deeper, behind more units than

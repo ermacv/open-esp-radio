@@ -395,6 +395,7 @@ pub struct ChainCounts {
     pub lengths: [u32; 8],
     /// The frames that went alone.
     pub alone: u32,
+    pub measured: [[u32; 16]; 5],
 }
 
 oer_protocols_host_link_device::service! {

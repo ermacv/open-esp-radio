@@ -2214,6 +2214,38 @@ where
             .map(|category| turn.port.ready(TxContender::Category(category)))
             .map(|list| list.and_then(TxList::data));
         let may = self.may_go_next(turn, ready);
+        // MEASURE: what lay behind a chain of best effort as its end was read.
+        {
+            use oer_portable_machine_riscv::measure::add;
+            let best = WmmAccessCategory::BestEffort;
+            let port = &*turn.port;
+            let queue = port
+                .held()
+                .data
+                .each_of(best)
+                .find(|queue| port.queue(queue.list()).out.get() != 0);
+            if let Some(queue) = queue {
+                let now = port.queue(queue.list());
+                let (waits, lent) = (now.waiting().get(), now.lent.get());
+                add(2, 0, 1);
+                let is = if port.ready(TxContender::Category(best)).is_some() {
+                    1
+                } else if waits == 0 && lent == 0 {
+                    2
+                } else if waits < 32 && lent != 0 {
+                    3
+                } else if waits < 32 {
+                    4
+                } else if lent == 0 {
+                    5
+                } else {
+                    6
+                };
+                add(2, is, 1);
+                add(3, waits.div_ceil(4), 1);
+                add(4, lent.div_ceil(4), 1);
+            }
+        }
         // The chains that are out now, one a hardware queue: one that goes behind an end here has its own
         // in a later section.
         let out = CONTENDERS
@@ -2248,6 +2280,16 @@ where
                     NextIs::Missed => NextChain::Missed,
                     NextIs::Held => NextChain::Held,
                 };
+                oer_portable_machine_riscv::measure::add(
+                    2,
+                    match next {
+                        NextChain::Went => 7,
+                        NextChain::Missed => 8,
+                        NextChain::Held => 9,
+                        _ => 10,
+                    },
+                    1,
+                );
                 report(turn.events, || DataEvent::NextChain(next));
             }
         }
