@@ -79,7 +79,8 @@ impl<P: Placement> Mac<P> {
     /// rise told of, also where its last one was lost; 5 rises at the last unit of every PPDU that came
     /// whole to its end. 14 rises with them and **once more behind the BlockAck**, where nothing is left:
     /// a pass of the level for nothing for each PPDU. By the owner's word, 2026-12-29.
-    /// SOURCE: `HW_WIFIMAC_RECEIVE_BY_5_AND_24_20261229`, of HT alone: a port with HE does not build.
+    /// Of HE SU 24 tells alone, at the end of a PPDU of one frame too.
+    /// SOURCE: `HW_WIFIMAC_RECEIVE_BY_5_AND_24_20261229`, `HW_WIFIMAC_HE_RECEIVE_BY_24_20261230`.
     pub fn open_interrupts(&mut self) {
         self.close_interrupts();
         enable(&mut self.words, Causes::Served);

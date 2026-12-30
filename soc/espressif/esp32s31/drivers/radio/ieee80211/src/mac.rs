@@ -276,7 +276,7 @@ impl<S, P> MacRaise<S, P> {
     {
         self.seen.raise(seen);
         // The unit lies in the ring as its cause rises, and none rises behind the answer.
-        // SOURCE: HW_WIFIMAC_RECEIVE_BY_5_AND_24_20261229.
+        // SOURCE: HW_WIFIMAC_RECEIVE_BY_5_AND_24_20261229, HW_WIFIMAC_HE_RECEIVE_BY_24_20261230.
         if seen.contains(MacInterruptSeen::Received) {
             self.ring.pend(here);
         }
