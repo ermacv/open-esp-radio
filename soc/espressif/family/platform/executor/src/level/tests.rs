@@ -206,7 +206,7 @@ fn end_of(
     line: &mut TestLine,
     running: Running<TestLevel>,
 ) -> Result<(super::Ended<TestLevel>, u32), Running<TestLevel>> {
-    line.try_ended(running)
+    line.poll_ended(running, &mut Context::from_waker(Waker::noop()))
 }
 
 #[test]
@@ -505,18 +505,37 @@ fn a_wait_for_the_end_let_go_loses_nothing() {
     give_back(line, resting, &model, shared);
 }
 
-/// A pend of the owner behind the end enters the line and polls nothing.
+/// A driver's run of the line through the platform's contract alone.
+fn run_through_the_contract<L>(
+    line: &mut L,
+    resting: L::Resting,
+    model: &mut Line,
+) -> (L::Resting, u32)
+where
+    L: oer_soc_espressif_family_contracts_platform::LevelTaskLine<
+            Hart = OnHart<0>,
+            Start = u8,
+            Output = u32,
+        >,
+{
+    let running = line.start(resting, 0, &OnHart::host());
+    model.run();
+    // The owner's pend after the end: the line enters and polls nothing.
+    line.pend(&OnHart::host());
+    model.run();
+    let ended = line.poll_ended(running, &mut Context::from_waker(Waker::noop()));
+    let Ok((ended, output)) = ended else {
+        panic!("the task returned at its first poll");
+    };
+    (line.retire(ended, &OnHart::host()), output)
+}
+
 #[test]
-fn a_run_writes_its_line_s_words_in_their_order() {
+fn a_driver_starts_pends_ends_and_retires_the_line_through_the_contract() {
     let (mut line, resting, mut model, shared) = bound();
     POLLS.store(0, Ordering::Relaxed);
     let before = model.log.lock().unwrap().len();
-    let running = line.start(resting, 0, &OnHart::host());
-    model.run();
-    line.pend(&OnHart::host());
-    model.run();
-    let (ended, output) = line.try_ended(running).ok().expect("ended");
-    let resting = line.retire(ended, &OnHart::host());
+    let (resting, output) = run_through_the_contract(&mut line, resting, &mut model);
     let stores: Vec<_> = model.log.lock().unwrap()[before..]
         .iter()
         .map(|(_, write)| *write)

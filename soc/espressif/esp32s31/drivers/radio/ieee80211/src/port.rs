@@ -6,7 +6,7 @@ use core::task::{Context, Poll};
 use oer_protocols_ieee80211_contracts_lower_mac::{Rest, Signal};
 
 use crate::{
-    PortEnds, ServedRing,
+    KeeperRing, PortEnds,
     server::{Ended, Ending, RingServer},
 };
 
@@ -18,23 +18,23 @@ pub struct Receive<
     const DOWN: usize,
     const PLACES: usize,
 > where
-    <V::Ring as ServedRing>::Spares: 'static,
+    <V::Ring as KeeperRing>::Spares: 'static,
 {
     server: V,
     /// The port's ends; the units down are its reader's to take and give
     /// back while the port runs.
-    pub ends: PortEnds<<V::Ring as ServedRing>::Spares, L, DOWN, PLACES>,
+    pub ends: PortEnds<<V::Ring as KeeperRing>::Spares, L, DOWN, PLACES>,
 }
 
 impl<V: RingServer<L, DOWN, PLACES>, const L: usize, const DOWN: usize, const PLACES: usize>
     Receive<V, L, DOWN, PLACES>
 where
-    <V::Ring as ServedRing>::Spares: 'static,
+    <V::Ring as KeeperRing>::Spares: 'static,
 {
     /// The receive side over the ring's server and the port's ends.
     pub const fn new(
         server: V,
-        ends: PortEnds<<V::Ring as ServedRing>::Spares, L, DOWN, PLACES>,
+        ends: PortEnds<<V::Ring as KeeperRing>::Spares, L, DOWN, PLACES>,
     ) -> Self {
         Self { server, ends }
     }
@@ -47,7 +47,7 @@ where
         &mut self,
         at: V::Resting,
         ring: V::Ring,
-        walker: <V::Ring as ServedRing>::Enabled,
+        walker: <V::Ring as KeeperRing>::Enabled,
         hart: &V::Hart,
     ) -> V::Serving {
         self.server.start(at, ring, walker, hart)

@@ -17,7 +17,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_testing_model::{ModelCaps, StationModel};
 
-use crate::walk::Place;
+use oer_soc_espressif_family_radio_ieee80211_receive_keeper::Place;
 
 use super::*;
 
@@ -228,7 +228,7 @@ where
         (bench, ring)
     }
 
-    /// The ring's service sends `frame` down in `buffer`, `header` before it.
+    /// The ring's service sends `frame` down in `buffer`, `header` before it, as the keeper does.
     fn lands(&self, mut buffer: Handle<H::Brand>, frame: &[u8], header: [u8; HEADER]) {
         self.arena.bytes_mut(&mut buffer)[..frame.len()].copy_from_slice(frame);
         self.headers.borrow_mut().insert(frame[NUMBER], header);
@@ -369,7 +369,7 @@ fn what_the_port_cannot_give_goes_back_at_once_and_is_counted_by_its_reason() {
         let mut round = bench.open();
         assert!(round.staged().is_none(), "row {row}");
         assert_eq!(round.close(), Rest::Signal);
-        // The server is told of the spare that the service itself gave.
+        // The keeper is told of the spare that the service itself gave.
         assert_eq!(bench.up, [Up::Something, Up::Nothing], "row {row}");
         assert_eq!(bench.ends.spares.resting(), resting, "row {row}");
         expected(&mut returned, row);

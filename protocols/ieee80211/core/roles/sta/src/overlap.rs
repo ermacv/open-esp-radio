@@ -19,7 +19,7 @@ use oer_protocols_ieee80211_wire::coexistence::{
     OverlapScanParameters, ScanTimes,
 };
 
-/// From the beginning of one absence to the next one's at the least: one of 30 ms takes 7.5 % of the time.
+/// From the beginning of one absence to the next one's at the least: one of 35 ms takes 8.75 % of the time.
 const PACE: Duration = Duration::from_millis(400);
 
 /// The operating classes that a report names, beside the unknown one.
@@ -365,8 +365,8 @@ impl Plan {
         longest: NonZeroDuration,
     ) -> Self {
         // DEPARTURE: IEEE Std 802.11-2024, 11.15.5, asks that a stretch on a channel last no less than the
-        // access point's dwell: 20 TU by listening, where it says nothing else. An absence is 30 ms at the
-        // most and leaves 12.6 ms of it to listen, so a stretch is as long as an absence holds where the
+        // access point's dwell: 20 TU by listening, where it says nothing else. An absence is 35 ms at the
+        // most and leaves 10.6 ms of it to listen, so a stretch is as long as an absence holds where the
         // dwell is longer: on a channel where the domain forbids to ask, and for an access point that asks
         // for more. The time on a channel in all is kept. The owner's word, 2026-12-28.
         let times = |times: ScanTimes| {

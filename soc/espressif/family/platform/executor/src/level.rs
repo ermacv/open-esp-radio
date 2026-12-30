@@ -70,6 +70,9 @@ use place::LevelOwner;
 
 use crate::task::{PollBoundary, Wakes, WakingHart};
 
+mod next_entry;
+pub use next_entry::NextEntry;
+
 pub use place::{Ended, LevelPlace, Resting, Running};
 
 /// A level task's host, declared by [`level_task!`](crate::level_task): its
@@ -174,6 +177,22 @@ impl<H: LevelHost, K: TaskLineControl<0>> LevelLine<H, K> {
         self.place.try_ended(running)
     }
 
+    /// [`Self::try_ended`]; if the task runs still, `cx` hears of its end.
+    ///
+    /// # Errors
+    ///
+    /// It runs still: its proof is given back.
+    pub fn poll_ended(
+        &mut self,
+        running: Running<H>,
+        cx: &mut Context<'_>,
+    ) -> Result<(Ended<H>, H::Output), Running<H>> {
+        match self.place.poll_arrived(&running, cx) {
+            Poll::Ready(()) => self.place.try_ended(running),
+            Poll::Pending => Err(running),
+        }
+    }
+
     /// Pend the task's line from its owner, on its hart.
     pub fn pend(&self, hart: &OnHart<0>) {
         self.pend.pend(hart);
@@ -197,9 +216,41 @@ impl<H: LevelHost, K: TaskLineControl<0>> LevelLine<H, K> {
     }
 }
 
+impl<H: LevelHost, K: TaskLineControl<0>> oer_soc_espressif_family_contracts_platform::LevelTaskLine
+    for LevelLine<H, K>
+{
+    type Hart = OnHart<0>;
+    type Resting = Resting<H>;
+    type Running = Running<H>;
+    type Ended = Ended<H>;
+    type Start = H::Start;
+    type Output = H::Output;
+
+    fn start(&mut self, resting: Resting<H>, start: H::Start, hart: &OnHart<0>) -> Running<H> {
+        LevelLine::start(self, resting, start, hart)
+    }
+
+    fn pend(&self, hart: &OnHart<0>) {
+        LevelLine::pend(self, hart);
+    }
+
+    fn poll_ended(
+        &mut self,
+        running: Running<H>,
+        cx: &mut Context<'_>,
+    ) -> Result<(Ended<H>, H::Output), Running<H>> {
+        LevelLine::poll_ended(self, running, cx)
+    }
+
+    fn retire(&mut self, ended: Ended<H>, hart: &OnHart<0>) -> Resting<H> {
+        LevelLine::retire(self, ended, hart)
+    }
+}
+
 /// A level task's own level, as its future holds it: the proof of the
-/// task's hart its entry handed down when the future was made. Made in the
-/// future from that proof, it never crosses a task.
+/// task's hart its entry handed down when the future was made, and the
+/// wait for its own next entry. Made in the future from that proof, it
+/// never crosses a task.
 pub struct OwnLevel {
     hart: OnHart<0>,
 }
@@ -214,6 +265,12 @@ impl OwnLevel {
     /// The task's hart.
     pub const fn hart(&self) -> &OnHart<0> {
         &self.hart
+    }
+}
+
+impl oer_soc_espressif_family_contracts_platform::LevelWait for OwnLevel {
+    fn next_entry(&self) -> impl Future<Output = ()> {
+        next_entry::next_entry()
     }
 }
 
@@ -318,6 +375,88 @@ where
             WakingHart::Hart0(hart) => self.pend.from_task(&hart),
             WakingHart::Hart1(hart) => self.pend.from_hart_1(&hart),
         }
+    }
+}
+
+/// A level task's raise of the level task below it on its hart: a pend of
+/// the lower task's line through its
+/// [`Pend`](oer_soc_espressif_family_interrupt_table::Pend), whose raiser
+/// above (`R`) is the raising level task, checked at build. It is on that hart by the proof of its
+/// own level.
+pub struct LevelRaise<B, T, R, X, L> {
+    own: OwnLevel,
+    pend: oer_soc_espressif_family_interrupt_table::Pend<T, R, X, L, 0>,
+    _binding: PhantomData<fn() -> B>,
+}
+
+impl<B, T, R, X, L> LevelRaise<B, T, R, X, L>
+where
+    B: Wakes,
+    T: oer_soc_espressif_family_interrupt_table::Entry,
+    R: oer_soc_espressif_family_interrupt_table::Entry,
+    X: oer_soc_espressif_family_interrupt_table::Entry,
+    L: oer_soc_espressif_family_interrupt_table::PendLine<0>,
+{
+    /// The raise through `pend`, built with the raising task's own level.
+    pub const fn new(
+        own: OwnLevel,
+        pend: oer_soc_espressif_family_interrupt_table::Pend<T, R, X, L, 0>,
+    ) -> Self {
+        Self {
+            own,
+            pend,
+            _binding: PhantomData,
+        }
+    }
+
+    /// Pend the lower task's line, from the raising level task's task, on
+    /// the hart its own level proves.
+    pub fn raise(&self) {
+        self.pend.from_level(self.own.hart());
+    }
+
+    /// The pend the raise was built with: what a start carries across.
+    pub fn into_pend(self) -> oer_soc_espressif_family_interrupt_table::Pend<T, R, X, L, 0> {
+        self.pend
+    }
+}
+
+/// A raise given back as the pend it was built with, at the end of the
+/// task that held it: what its start carries across again.
+impl<B, T, R, X, L> From<LevelRaise<B, T, R, X, L>>
+    for oer_soc_espressif_family_interrupt_table::Pend<T, R, X, L, 0>
+where
+    B: Wakes,
+    T: oer_soc_espressif_family_interrupt_table::Entry,
+    R: oer_soc_espressif_family_interrupt_table::Entry,
+    X: oer_soc_espressif_family_interrupt_table::Entry,
+    L: oer_soc_espressif_family_interrupt_table::PendLine<0>,
+{
+    fn from(raise: LevelRaise<B, T, R, X, L>) -> Self {
+        raise.into_pend()
+    }
+}
+
+/// The raising task's wait for its own next entry: its own level's.
+impl<B, T, R, X, L> oer_soc_espressif_family_contracts_platform::LevelWait
+    for LevelRaise<B, T, R, X, L>
+{
+    fn next_entry(&self) -> impl Future<Output = ()> {
+        oer_soc_espressif_family_contracts_platform::LevelWait::next_entry(&self.own)
+    }
+}
+
+impl<B, T, R, X, L> oer_soc_espressif_family_contracts_platform::LevelRun
+    for LevelRaise<B, T, R, X, L>
+where
+    B: Wakes,
+    T: oer_soc_espressif_family_interrupt_table::Entry,
+    R: oer_soc_espressif_family_interrupt_table::Entry,
+    X: oer_soc_espressif_family_interrupt_table::Entry,
+    L: oer_soc_espressif_family_interrupt_table::PendLine<0>,
+{
+    fn raise(&self) {
+        LevelRaise::raise(self);
     }
 }
 

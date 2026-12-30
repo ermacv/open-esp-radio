@@ -1,11 +1,10 @@
-//! The HAL's receive ring as the port serves it.
+//! The HAL's receive ring as its keeper serves it.
 
 use core::mem::MaybeUninit;
 
 use crate::client::{OpenMac, ResetMac};
 use crate::places::MacPlaces;
 use crate::registers::WifiRxDmaRegisters;
-use crate::walk::Ends;
 use oer_ip_espressif_wifi_mac_block::receive::{
     RxRing, RxRingParts, Walker, WalkerEdge, WalkerEnabled,
 };
@@ -15,8 +14,9 @@ use oer_portable_time_contracts_settle::SettleCounter;
 use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiRxDmaDescriptorControl};
 use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
+use oer_soc_espressif_family_radio_ieee80211_receive_keeper::Ends;
 
-use crate::{ServedRing, Service};
+use crate::{KeeperRing, Service};
 
 /// The walker of the MAC `M` started on its published ring.
 pub type Enabled<M> = WalkerEnabled<<M as RadioPlaces>::WifiMac>;
@@ -24,7 +24,7 @@ pub type Enabled<M> = WalkerEnabled<<M as RadioPlaces>::WifiMac>;
 /// A ring that its port publishes at each start and releases at each stop, and that rests in the
 /// port in between ([`Self::Rest`]): its table, its walker's registers and every buffer's handle.
 pub trait PublishedRing:
-    ServedRing<Enabled = Enabled<Self::Mac>, Edge = WalkerEdge<<Self::Mac as RadioPlaces>::WifiMac>>
+    KeeperRing<Enabled = Enabled<Self::Mac>, Edge = WalkerEdge<<Self::Mac as RadioPlaces>::WifiMac>>
     + Sized
 {
     /// Where the registers of the walker's MAC lie.
@@ -82,7 +82,7 @@ impl<
     }
 }
 
-impl<B, const BYTES: usize, const N: usize, K, C> ServedRing for HalRing<B, BYTES, N, K, C>
+impl<B, const BYTES: usize, const N: usize, K, C> KeeperRing for HalRing<B, BYTES, N, K, C>
 where
     B: Brand<Window = DmaWindow> + 'static,
     K: Walker<DmaWindow> + 'static,
@@ -174,7 +174,7 @@ pub struct OwnRing<
     parts: &'static mut MaybeUninit<Parts<B, BYTES, N, M>>,
 }
 
-impl<B, const BYTES: usize, const N: usize, M, C> ServedRing for OwnRing<B, BYTES, N, M, C>
+impl<B, const BYTES: usize, const N: usize, M, C> KeeperRing for OwnRing<B, BYTES, N, M, C>
 where
     B: Brand<Window = DmaWindow> + 'static,
     M: MacPlaces + 'static,

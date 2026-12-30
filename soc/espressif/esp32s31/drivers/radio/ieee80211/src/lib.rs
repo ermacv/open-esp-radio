@@ -1,13 +1,20 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! The ESP32-S31 Wi-Fi port's receive side: the HAL's receive ring served by the port's own task,
-//! and the port's start and stop around it.
+//! The ESP32-S31 Wi-Fi port's receive side: the HAL's receive ring served by
+//! its keeper, a level's task above the port's, or by the port's own task, and the
+//! port's start and stop around it.
 //!
-//! - The ring is served as the port takes units down ([`server`]): the walk's units go through
-//!   [`walk`]'s queues.
-//! - An **anomaly** of the walk (what the hardware must not do) is kept by the server, which serves
-//!   nothing after it and asks for the port's stop; the stop's outcome tells it ([`RingOutcome`]).
+//! - The **keeper** ([`keep`]) is a level task's future, started with the
+//!   walker enabled by the port's start. It serves the ring once an entry (the walk's
+//!   units through [`oer_soc_espressif_family_radio_ieee80211_receive_keeper`]'s queues), and gives the
+//!   CPU up until its next entry. Its line is pended by the MAC handler
+//!   above it, for a receive, and by the port below it, for spares and
+//!   places given back and for its stop. It raises the port's task for
+//!   what it sent down.
+//! - An **anomaly** of the walk (what the hardware must not do) raises one
+//!   indication with no payload ([`Indication`]) and ends the keeper's
+//!   service: its outcome keeps it ([`KeeperOutcome`]), given with its end.
 //! - The way to the MAC's handler is the port's: its line, closed ([`ClosedLine`]) but for as long
 //!   as a run listens ([`MacSeen::listen`]). The enables of the MAC's two banks are the MAC's own,
 //!   from its run's start to its halt. The power bank stays closed until there is a beat; its
@@ -15,21 +22,33 @@
 //! - The MAC's run ([`run`]) is a place whose view offers what its state
 //!   allows: the quiet around a move of the channel, the release after it,
 //!   and from every state the halt whose end is the block's reset.
+//! - Who serves the ring ([`server`]) is a type of the composition's: the keeper over
+//!   its level's line
+//!   ([`LevelTaskLine`](oer_soc_espressif_family_contracts_platform::LevelTaskLine)),
+//!   or the port's task itself.
 //! - The port's receive side ([`Receive`]) starts that server with the published ring (the
 //!   acceptance point), before the handler's line opens; the stop closes the line, ends the service and
 //!   halts the MAC, its banks closed.
 //!
-//! The service is written over [`ServedRing`], which the HAL's ring
+//! The keeper runs over its level's raise and wait
+//! ([`LevelRun`](oer_soc_espressif_family_contracts_platform::LevelRun)), which the
+//! executor implements as it does the line.
+//!
+//! The keeper is written over [`KeeperRing`], which the HAL's ring
 //! implements ([`HalRing`]); the port names no other chip.
 
 #[cfg(test)]
 extern crate std;
 
+use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_receive_order::Anomaly;
 use oer_portable_memory_dma::arena::{Brand, Handle, HandleSet};
-use oer_portable_memory_hand_over::{AffineSpscQueue, AffineSpscReceiver, HandedIn, Lending};
-use oer_portable_memory_placement::Uncached;
-use walk::{Down, Ends, Served, Spares, Stop};
+use oer_portable_memory_hand_over::{
+    AffineSpscQueue, AffineSpscReceiver, HandedIn, LatchRaise, LatchTake, Lending,
+};
+use oer_portable_memory_placement::{Occupied, Uncached};
+use oer_soc_espressif_family_contracts_platform::LevelRun;
+use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Served, Spares, Stop};
 
 pub mod capabilities;
 pub mod client;
@@ -52,7 +71,6 @@ pub mod server;
 pub mod staged;
 pub mod start;
 pub mod transmit;
-pub mod walk;
 pub mod wifi;
 pub mod writes;
 pub use mac::{
@@ -63,6 +81,7 @@ pub use port::Receive;
 pub use ring::{HalRing, OwnRing, PublishedRing, RingRest};
 
 use oer_ip_espressif_wifi_mac_block::RxUnitsPerInterrupt;
+use oer_portable_values_bounded::Set;
 
 /// Whether an originator may be granted A-MSDUs in the aggregates of a receive agreement
 /// (`LowerMacCapabilities::rx_amsdu_in_ampdu`): no, as the vendor's station answers: its
@@ -112,19 +131,47 @@ pub const fn units_per_interrupt<const RING: usize, const WINDOW: usize>() -> Rx
 #[cfg(test)]
 mod tests;
 
-/// One service of a ring: what was served and the walk's end.
+oer_portable_values_bounded::members! {
+    /// An order of the port to its keeper.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub enum Order {
+        /// End the service: the walker's edge, and the keeper's end.
+        Stop,
+    }
+}
+
+/// What the port orders its keeper, as the orders' latch holds them.
+pub type Orders = Set<Order>;
+
+oer_portable_values_bounded::members! {
+    /// What the keeper indicates to the port. An indication carries no
+    /// payload; what was observed is the keeper's outcome
+    /// ([`KeeperOutcome`]), given with its end.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub enum Indicated {
+        /// The walk saw what the hardware must not do.
+        Anomaly,
+        /// A service left a unit over several buffers for want of a long place: the ring stands until one goes up.
+        NoPlace,
+    }
+}
+
+/// The keeper's indications to the port, as their latch holds them.
+pub type Indication = Set<Indicated>;
+
+/// One service of a ring: what the keeper served and the walk's end.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Service<C> {
-    /// The report of the service.
+    /// The keeper's report of the service.
     pub served: Served,
     /// The walk's end: `Ok`, or the anomaly the order observed.
     pub end: Result<(), Anomaly<C>>,
 }
 
-/// The ring that is served: its walker's edge, and one service over the
-/// server's queues. The port's start enables the walker and the MAC's receive
-/// before the server's start.
-pub trait ServedRing {
+/// The ring a keeper serves: its walker's edge, and one service over the
+/// keeper's queues. The port's start enables the walker and the MAC's receive
+/// before the keeper's start.
+pub trait KeeperRing {
     /// The proof the walker is enabled.
     type Enabled;
     /// The walker's edge, which the MAC's stop request takes.
@@ -145,11 +192,11 @@ pub trait ServedRing {
     ) -> Service<Self::Control>;
 }
 
-/// What the server counted over a run: its diagnostic record, returned
+/// What the keeper counted over its run: its diagnostic record, returned
 /// with its end.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct RingRecord {
-    /// Its services.
+pub struct KeeperRecord {
+    /// Its entries.
     pub entries: u32,
     /// Single units rebound and sent down.
     pub rebound: u32,
@@ -167,16 +214,16 @@ pub struct RingRecord {
     pub blocked: u32,
 }
 
-/// How the service of a run ended.
+/// How a keeper's run ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RingOutcome<C> {
+pub enum KeeperOutcome<C> {
     /// Its stop, with no anomaly seen.
     Stopped,
     /// Its stop, after the anomaly it kept: nothing was served after it.
     AfterAnomaly(Anomaly<C>),
 }
 
-impl RingRecord {
+impl KeeperRecord {
     /// A service counted.
     fn count(&mut self, served: &Served) {
         self.rebound = self.rebound.saturating_add(served.rebound);
@@ -193,6 +240,173 @@ impl RingRecord {
             *count = count.saturating_add(1);
         }
     }
+}
+
+/// What a keeper is started with: the ring in its place (a handle), the
+/// walker's start, its ends of the queues and latches, and the pend of the
+/// port's task, a datum its future makes its raise of.
+pub struct KeeperStart<
+    R: KeeperRing + 'static,
+    P: 'static,
+    const L: usize,
+    const LONGEST: usize,
+    const DOWN: usize,
+    const PLACES: usize,
+> where
+    R::Spares: 'static,
+{
+    /// The published ring.
+    pub ring: R,
+    /// The proof its walker is enabled.
+    pub walker: R::Enabled,
+    /// Where the spares rest, and the keeper's ends of the two queues.
+    pub ends: Ends<'static, 'static, R::Spares, L, LONGEST, DOWN, PLACES>,
+    /// What the port orders.
+    pub orders: LatchTake<Orders>,
+    /// The keeper's indication.
+    pub indication: LatchRaise<Indication>,
+    /// The pend of the port's task.
+    pub pend: P,
+    /// Where its end goes.
+    pub end: &'static mut MaybeUninit<KeeperEnd<R, P, L, LONGEST, DOWN, PLACES>>,
+}
+
+/// What a keeper's end gives back: everything its start took, the walker's
+/// edge for its start, what it counted and its outcome.
+pub struct KeeperEnd<
+    R: KeeperRing + 'static,
+    P: 'static,
+    const L: usize,
+    const LONGEST: usize,
+    const DOWN: usize,
+    const PLACES: usize,
+> where
+    R::Spares: 'static,
+{
+    /// The ring, in its place.
+    pub ring: R,
+    /// The walker's edge.
+    pub edge: R::Edge,
+    /// Where the spares rest, and the keeper's ends of the two queues.
+    pub ends: Ends<'static, 'static, R::Spares, L, LONGEST, DOWN, PLACES>,
+    /// What the port orders.
+    pub orders: LatchTake<Orders>,
+    /// The keeper's indication.
+    pub indication: LatchRaise<Indication>,
+    /// The pend of the port's task.
+    pub pend: P,
+    /// What it counted.
+    pub record: KeeperRecord,
+    /// How its run ended.
+    pub outcome: KeeperOutcome<R::Control>,
+    /// Where its start lay.
+    pub start: &'static mut MaybeUninit<KeeperStart<R, P, L, LONGEST, DOWN, PLACES>>,
+}
+
+/// The keeper: one service at each entry, until the port's stop, which makes
+/// the walker's edge and ends it. It raises the port for what a service sent
+/// down, and once for an anomaly. After the anomaly it serves nothing more and
+/// raises nothing more for it (the port learns of it from the indication); it
+/// waits for its stop. No timer and no wait but the next entry. Its raise of
+/// the port is made by `raise` from the pend its start carries, and given back
+/// as that pend with its end.
+///
+/// Its future lies in the place of its level's task, which alone drops it, once it
+/// has returned: it is awaited to its end, which the port's stop asks. Its start and its end cross
+/// the level as the handles of their places.
+pub async fn keep<
+    R: KeeperRing + 'static,
+    P: 'static,
+    U: LevelRun + Into<P>,
+    const L: usize,
+    const LONGEST: usize,
+    const DOWN: usize,
+    const PLACES: usize,
+>(
+    start: Occupied<'static, KeeperStart<R, P, L, LONGEST, DOWN, PLACES>>,
+    raise: impl FnOnce(P) -> U,
+) -> Occupied<'static, KeeperEnd<R, P, L, LONGEST, DOWN, PLACES>>
+where
+    R::Spares: 'static,
+{
+    let (
+        KeeperStart {
+            mut ring,
+            walker,
+            mut ends,
+            mut orders,
+            indication,
+            pend,
+            end,
+        },
+        start,
+    ) = start.vacate();
+    // The raise of the port's task, made in this future from its own level.
+    let raise = raise(pend);
+    let enabled = walker;
+    let mut record = KeeperRecord::default();
+    let outcome = loop {
+        if orders.take().contains(Order::Stop) {
+            break KeeperOutcome::Stopped;
+        }
+        record.entries = record.entries.saturating_add(1);
+        if let Err(anomaly) = entry(&mut ring, &mut ends, &mut record, (&raise, &indication)) {
+            indication.raise(Indicated::Anomaly.set());
+            // The port is raised once, for the unit and the anomaly both.
+            raise.raise();
+            // Nothing more is served: the stop awaited.
+            loop {
+                raise.next_entry().await;
+                if orders.take().contains(Order::Stop) {
+                    break;
+                }
+                record.entries = record.entries.saturating_add(1);
+            }
+            break KeeperOutcome::AfterAnomaly(anomaly);
+        }
+        raise.next_entry().await;
+    };
+    let edge = ring.stop(enabled);
+    Occupied::fill(
+        end,
+        KeeperEnd {
+            ring,
+            edge,
+            ends,
+            orders,
+            indication,
+            pend: raise.into(),
+            record,
+            outcome,
+            start,
+        },
+    )
+}
+
+/// One entry's service: the ring served and counted, the port raised for
+/// what went down, and told of a ring that stands for a long place; the walk's anomaly given back.
+#[oer_portable_memory_hot::uncached]
+fn entry<
+    R: KeeperRing,
+    U: LevelRun,
+    const L: usize,
+    const LONGEST: usize,
+    const DOWN: usize,
+    const PLACES: usize,
+>(
+    ring: &mut R,
+    ends: &mut Ends<'static, 'static, R::Spares, L, LONGEST, DOWN, PLACES>,
+    record: &mut KeeperRecord,
+    (raise, indication): (&U, &LatchRaise<Indication>),
+) -> Result<(), Anomaly<R::Control>> {
+    let (stop, sent) = server::service(ring, ends, record)?;
+    if stop == Stop::NoPlace {
+        indication.raise(Indicated::NoPlace.set());
+    }
+    if sent == server::Sent::Units || stop == Stop::NoPlace {
+        raise.raise();
+    }
+    Ok(())
 }
 
 /// The port's ends of what goes between the ring's server and it. A long place comes down with its

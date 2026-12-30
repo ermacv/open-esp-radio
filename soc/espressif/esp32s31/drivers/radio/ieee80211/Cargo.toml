@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "The ESP32-S31 Wi-Fi driver, which fulfils the lower MAC's contract: its receive side over the HAL's ring (its service, the queues it fills, the port's start and stop) and its transmit device over the MAC's queues"
+description = "The ESP32-S31 Wi-Fi driver, which fulfils the lower MAC's contract: its receive side over the HAL's ring (the keeper as a level's task, the queues it serves, the port's start and stop and the indication) and its transmit device over the MAC's queues"
 readme = "README.md"
 
 [features]
@@ -24,10 +24,12 @@ oer-portable-values-counter = { path = "../../../../../../portable/values/counte
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal" }
 oer-ip-espressif-wifi-mac-receive-order = { workspace = true }
 oer-soc-espressif-family-interrupt-table = { path = "../../../../family/interrupt-table" }
+oer-soc-espressif-family-contracts-platform = { path = "../../../../family/contracts/platform" }
 oer-portable-memory-hot = { path = "../../../../../../portable/memory/hot" }
 oer-portable-memory-dma = { path = "../../../../../../portable/memory/dma" }
 oer-portable-memory-placement = { path = "../../../../../../portable/memory/placement" }
 oer-portable-memory-hand-over = { path = "../../../../../../portable/memory/hand-over" }
+oer-soc-espressif-family-radio-ieee80211-receive-keeper = { workspace = true }
 oer-portable-time-values = { path = "../../../../../../portable/time/values" }
 oer-portable-time-contracts-clock = { path = "../../../../../../portable/time/contracts/clock" }
 oer-portable-time-contracts-settle = { path = "../../../../../../portable/time/contracts/settle" }

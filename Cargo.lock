@@ -2018,6 +2018,55 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-probes-esp32s31-case-c-sender"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "oer-build-chip-render",
+ "oer-hil-agent",
+ "oer-hil-services-radio-pair",
+ "oer-ip-espressif-tsens-driver",
+ "oer-ip-espressif-wifi-mac-block",
+ "oer-ip-espressif-wifi-mac-receive-order",
+ "oer-portable-crypto-software-aes",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-riscv",
+ "oer-portable-memory-dma",
+ "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
+ "oer-portable-records-contracts-events",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-contracts-settle",
+ "oer-portable-time-values",
+ "oer-portable-values-bounded",
+ "oer-protocols-hil-agent",
+ "oer-protocols-ieee802-wire",
+ "oer-protocols-ieee80211-contracts-lower-mac",
+ "oer-protocols-ieee80211-contracts-security",
+ "oer-protocols-ieee80211-core-datapath",
+ "oer-protocols-ieee80211-core-security-cipher",
+ "oer-protocols-ieee80211-core-upper-mac",
+ "oer-protocols-ieee80211-wire",
+ "oer-protocols-radio-contracts-installation",
+ "oer-protocols-radio-regulatory",
+ "oer-soc-espressif-esp32s31-composition",
+ "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
+ "oer-soc-espressif-esp32s31-drivers-radio-phy",
+ "oer-soc-espressif-esp32s31-drivers-radio-session",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-platform-board",
+ "oer-soc-espressif-family-contracts-layout",
+ "oer-soc-espressif-family-contracts-platform",
+ "oer-soc-espressif-family-interrupt-table",
+ "oer-soc-espressif-family-platform-executor",
+ "oer-soc-espressif-family-platform-runtime",
+ "oer-soc-espressif-family-radio-ieee80211-transmit-book",
+ "static_cell",
+]
+
+[[package]]
 name = "oer-hil-probes-esp32s31-ecc-facts"
 version = "0.1.0"
 dependencies = [
@@ -2204,6 +2253,7 @@ dependencies = [
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
+ "oer-soc-espressif-family-radio-ieee80211-receive-keeper",
  "oer-soc-espressif-family-radio-ieee80211-transmit-book",
 ]
 
@@ -2228,6 +2278,51 @@ dependencies = [
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
+]
+
+[[package]]
+name = "oer-hil-probes-esp32s31-rx-ring"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "oer-build-chip-render",
+ "oer-hil-agent",
+ "oer-hil-services-radio-pair",
+ "oer-ip-espressif-fe-block",
+ "oer-ip-espressif-tsens-driver",
+ "oer-ip-espressif-wifi-mac-block",
+ "oer-ip-espressif-wifi-mac-receive-order",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-riscv",
+ "oer-portable-memory-dma",
+ "oer-portable-memory-hand-over",
+ "oer-portable-memory-hot",
+ "oer-portable-memory-placement",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-contracts-settle",
+ "oer-portable-time-values",
+ "oer-portable-values-bounded",
+ "oer-portable-values-counter",
+ "oer-protocols-hil-agent",
+ "oer-protocols-ieee802-wire",
+ "oer-protocols-ieee80211-contracts-lower-mac",
+ "oer-protocols-ieee80211-wire",
+ "oer-protocols-radio-regulatory",
+ "oer-soc-espressif-esp32s31-composition",
+ "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
+ "oer-soc-espressif-esp32s31-drivers-radio-phy",
+ "oer-soc-espressif-esp32s31-drivers-radio-session",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-platform-board",
+ "oer-soc-espressif-family-contracts-layout",
+ "oer-soc-espressif-family-contracts-platform",
+ "oer-soc-espressif-family-interrupt-table",
+ "oer-soc-espressif-family-platform-executor",
+ "oer-soc-espressif-family-platform-runtime",
+ "oer-soc-espressif-family-radio-ieee80211-receive-keeper",
+ "static_cell",
 ]
 
 [[package]]
@@ -2363,6 +2458,21 @@ dependencies = [
  "oer-hil-services-profile",
  "oer-hil-services-profile-shares",
  "oer-protocols-host-link-wire",
+ "serde_json",
+]
+
+[[package]]
+name = "oer-hil-scenarios-radio-pair"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-host-air",
+ "oer-hil-host-harness",
+ "oer-hil-services-radio-pair",
+ "oer-lab-records",
+ "oer-protocols-host-link-wire",
+ "oer-protocols-ieee802-wire",
+ "oer-protocols-ieee80211-wire",
+ "serde",
  "serde_json",
 ]
 
@@ -2527,6 +2637,19 @@ version = "0.1.0"
 dependencies = [
  "oer-protocols-host-link-device",
  "oer-protocols-host-link-wire",
+ "postcard-schema",
+ "serde",
+]
+
+[[package]]
+name = "oer-hil-services-radio-pair"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "oer-portable-values-counter",
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
+ "postcard",
  "postcard-schema",
  "serde",
 ]
@@ -4210,9 +4333,11 @@ dependencies = [
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-esp32s31-testing-radio",
+ "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-radio-coex",
  "oer-soc-espressif-family-radio-ieee80211-policy",
+ "oer-soc-espressif-family-radio-ieee80211-receive-keeper",
  "oer-soc-espressif-family-radio-ieee80211-transmit-book",
  "static_assertions",
 ]
@@ -4984,6 +5109,17 @@ dependencies = [
  "oer-protocols-ieee80211-wire",
  "oer-protocols-radio-contracts-installation",
  "oer-protocols-radio-regulatory",
+]
+
+[[package]]
+name = "oer-soc-espressif-family-radio-ieee80211-receive-keeper"
+version = "0.1.0"
+dependencies = [
+ "oer-ip-espressif-wifi-mac-model",
+ "oer-ip-espressif-wifi-mac-receive-order",
+ "oer-portable-memory-dma",
+ "oer-portable-memory-hand-over",
+ "oer-portable-values-bounded",
 ]
 
 [[package]]

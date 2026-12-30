@@ -189,11 +189,11 @@ where
 ///   sender (`register-micros`, the pair's run of `1d5010803`, leases
 ///   #2549–#2552; 42 720 and 40 185 at `fb6c39916`), its waits included.
 /// - **Instructions:** the stretches' report gives roots, not procedures.
-///   The radio level's root in the pair's receiver (`hart0-P2`, line 17) is at least
+///   The radio level's root in rx-ring (`hart0-P2`, line 17) is at least
 ///   294 280 instructions at `1d5010803`, and its longest path enters the
 ///   registration twice (a turn's take-down and its cold start), so one
 ///   registration is a part of that figure the report does not separate.
-/// - **What it holds off** in a probe whose radio's session runs it
+/// - **What it holds off** in the pair's probes, whose radio's session runs it
 ///   on the application's level: the application's other tasks (the HIL console
 ///   and the watchdog's feeding task, every `RTC_WATCHDOG_FEED_PERIOD` = 1000 ms). Their one written deadline is the RTC watchdog's,
 ///   `RTC_WATCHDOG_BUDGET` = 9 000 ms: 43 ms is about 4 % of a feeding period

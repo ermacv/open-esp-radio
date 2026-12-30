@@ -27,7 +27,7 @@ struct Served {
 
 /// How a service treats its units: every single for one of `spares` while
 /// they last, then stop; every chain joined, or with `NoPlace` every chain
-/// left (a server with no long place), singles served without limit.
+/// left (the keeper with no long place), singles served without limit.
 #[derive(Clone, Copy, Debug)]
 enum Keep {
     Spares(usize),
@@ -718,7 +718,7 @@ fn a_chain_ending_in_the_tail_is_given_once_the_walker_leaves_it() {
 enum Event {
     /// A frame of `descriptors` from the walker's way on.
     Frame { descriptors: usize, air: Air },
-    /// A service whose server does as `keep` says.
+    /// A service with the keeper as `keep` says.
     Serve(Keep),
 }
 

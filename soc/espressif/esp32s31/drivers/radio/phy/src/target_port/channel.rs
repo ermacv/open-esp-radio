@@ -27,8 +27,8 @@
 //! on the pair's receiver the radio's level task (P2) and the
 //! application's executor (P1), which has no deadline; the tracking's
 //! restore cut it into 8-entry atoms of about 50 µs before (the
-//! owner's word). The handlers, at P4,
-//! are not held off.
+//! owner's word). The levels above (the
+//! keeper at P3, the handlers at P4) are not held off.
 
 use core::convert::Infallible;
 

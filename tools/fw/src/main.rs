@@ -497,7 +497,7 @@ mod tests {
             "esp32s31-hart-1",
             "esp32s31-timer-facts",
             "station",
-            "esp32s31-port",
+            "esp32s31-rx-ring",
         ] {
             assert!(matches!(
                 parse(&format!("fw build {image}")).unwrap().command,
@@ -521,7 +521,7 @@ mod tests {
         }
         assert!(matches!(
             parse(
-                "fw build esp32s31-port --bin oer-hil-probes-esp32s31-port-hardware --diagnostic"
+                "fw build esp32s31-rx-ring --bin oer-hil-probes-esp32s31-rx-ring-hardware --diagnostic"
             )
             .unwrap()
             .command,
@@ -532,10 +532,10 @@ mod tests {
             }
         ));
         for (line, asked) in [
-            ("fw run esp32s31-port --board b", false),
-            ("fw run esp32s31-port --board b --diagnostic", true),
-            ("fw flash esp32s31-port --board b", false),
-            ("fw flash esp32s31-port --board b --diagnostic", true),
+            ("fw run esp32s31-rx-ring --board b", false),
+            ("fw run esp32s31-rx-ring --board b --diagnostic", true),
+            ("fw flash esp32s31-rx-ring --board b", false),
+            ("fw flash esp32s31-rx-ring --board b --diagnostic", true),
         ] {
             match parse(line).unwrap().command {
                 Command::Run { diagnostic, .. } | Command::Flash { diagnostic, .. } => {
@@ -546,16 +546,16 @@ mod tests {
         }
         // The level: the product's size by default, speed by its name.
         for (line, level) in [
-            ("fw build esp32s31-port", LevelArg::Size),
-            ("fw build esp32s31-port --level size", LevelArg::Size),
-            ("fw build esp32s31-port --level speed", LevelArg::Speed),
+            ("fw build esp32s31-rx-ring", LevelArg::Size),
+            ("fw build esp32s31-rx-ring --level size", LevelArg::Size),
+            ("fw build esp32s31-rx-ring --level speed", LevelArg::Speed),
         ] {
             match parse(line).unwrap().command {
                 Command::Build { level: parsed, .. } => assert_eq!(parsed, level, "{line}"),
                 _ => panic!("a build"),
             }
         }
-        assert!(parse("fw build esp32s31-port --level fast").is_err());
+        assert!(parse("fw build esp32s31-rx-ring --level fast").is_err());
         // The seed: none by default, and never zero, which the linker reads
         // as a random one.
         for command in [

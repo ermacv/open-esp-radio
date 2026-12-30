@@ -8,7 +8,7 @@ use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::{Block, Instance, hook::Hooked};
-use oer_portable_machine_model::{Access, Direction, JournalLog, Probe, host_idle::HostIdle};
+use oer_portable_machine_model::{Access, Direction, JournalLog, Probe};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
@@ -19,14 +19,15 @@ use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, CpllDivider
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, CoreSupply, Plls};
 use oer_soc_espressif_esp32s31_pac::{
     hp_alive_sys::HpAliveSysPllClock, hp_sys_clkrst::HpSysClkrstBootClock,
-    hp_sys_clkrst::soc_clk_sel::RegSocClkSel, lp_aonclkrst::LpAonClkrstCpll, pmu::PmuActiveCkPower,
-    pmu::PmuBootClock, pmu::PmuCoreSupply,
+    lp_aonclkrst::LpAonClkrstCpll, pmu::PmuActiveCkPower, pmu::PmuBootClock, pmu::PmuCoreSupply,
 };
-use oer_soc_espressif_esp32s31_testing_models::pll::MEMORY_PLL_CALIBRATED;
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait, TICK, WaitFailure};
 
-use super::{ClockStart, ClockWaits, CpuClockDevices, CpuClockFailure, bring_up};
-use model::{ClockTree, PMU, Pair, Seen, Selector, Staged, Tie};
+use super::{
+    ClockStart, ClockWaits, CpuClockDevices, CpuClockFailure, RESET_DIVIDERS, RESET_ROOT, bring_up,
+};
+use model::{Calibration, ClockTree, PMU};
+use model::{Seen, Selector, Tie, Update};
 
 const fn wait(name: &'static str, bound: Duration) -> BootWait {
     match BootWait::new(name, bound) {
@@ -53,35 +54,6 @@ const PAIR: CpllDividers = CpllDividers {
     feedback: 8,
     reference: U32::constant::<1>(),
 };
-
-/// What the hardware is to make of [`ROOT`] and [`DIVIDERS`]: the CPU at half of its PLL, the memory at the
-/// CPU's rate, the system at half of it and the APB at half of the system's.
-const WANTED: Staged = Staged {
-    root: RegSocClkSel::Cpll,
-    cpu: 2,
-    mem: 1,
-    sys: 2,
-    apb: 2,
-};
-/// The clock of a power-on reset, 40, 20, 13.3 and 6.7 MHz.
-///
-/// SOURCE: ESP-IDF 4d80c1b2 `components/esp_hw_support/port/esp32s31/rtc_clk.c:159-182,535-540`.
-const RESET: Staged = Staged {
-    root: RegSocClkSel::Xtal,
-    cpu: 1,
-    mem: 2,
-    sys: 3,
-    apb: 2,
-};
-/// The pair of 320 MHz, 8 over 1.
-const WANTED_PAIR: Pair = Pair {
-    feedback: 8,
-    reference: 1,
-};
-
-/// An update's length, made up, and a calibration's, the memory PLL's: no source has either.
-const UPDATE: HostIdle = HostIdle::AfterEachCommand(Duration::from_micros(3));
-const CALIBRATION: HostIdle = HostIdle::AfterEachCommand(MEMORY_PLL_CALIBRATED);
 
 /// How an earlier stage left the clock.
 #[derive(Clone, Copy, Debug)]
@@ -274,7 +246,7 @@ fn run(tree: ClockTree, found: Found) -> Run {
     Run { log, answered }
 }
 
-fn tree(update: HostIdle, calibration: HostIdle) -> ClockTree {
+fn tree(update: Update, calibration: Calibration) -> ClockTree {
     ClockTree::new(update, calibration, Selector::Follows)
 }
 
@@ -287,27 +259,31 @@ fn assert_set_up(seen: &[Seen]) {
     assert_eq!(
         stop,
         [
-            Seen::Update(RESET),
-            Seen::Pair(WANTED_PAIR),
+            Seen::Update(RESET_ROOT, RESET_DIVIDERS),
+            Seen::Pair(PAIR),
             Seen::CpuTie(Tie::Power),
             Seen::CpuTie(Tie::AnalogI2c),
             Seen::CpuTie(Tie::ClockGate),
             Seen::CpllGate,
             Seen::CpllActive,
-            Seen::CalibrationStarted(RegSocClkSel::Xtal),
+            Seen::CalibrationStarted(CpuRoot::Xtal),
         ],
         "{seen:?}"
     );
-    let [Seen::CalibrationStopped(settled), Seen::Update(applied)] = rest else {
+    let [
+        Seen::CalibrationStopped(settled),
+        Seen::Update(root, dividers),
+    ] = rest
+    else {
         panic!("the calibration stops, then the wanted clock is applied: {seen:?}");
     };
     assert!(*settled >= WAITS.calibration_settle.bound(), "{settled:?}");
-    assert_eq!(*applied, WANTED);
+    assert_eq!((*root, *dividers), (ROOT, DIVIDERS));
 }
 
 #[test]
 fn a_clock_already_as_wanted_is_kept_unwritten() {
-    let run = run(tree(UPDATE, CALIBRATION), Found::Wanted);
+    let run = run(tree(Update::Completes, Calibration::Ends), Found::Wanted);
     assert_eq!(run.answered, Ok(ClockStart::Kept));
     assert_eq!(run.after_the_active_state(), []);
     assert_eq!(run.seen(), []);
@@ -322,7 +298,7 @@ fn every_difference_runs_the_one_set_up_from_the_reset_clock() {
         Found::OtherRoot,
         Found::Fractional,
     ] {
-        let run = run(tree(UPDATE, CALIBRATION), found);
+        let run = run(tree(Update::Completes, Calibration::Ends), found);
         assert_eq!(run.answered, Ok(ClockStart::SetUp), "{found:?}");
         assert!(!run.after_the_active_state().is_empty(), "{found:?}");
         let seen = run.seen();
@@ -335,7 +311,7 @@ fn every_difference_runs_the_one_set_up_from_the_reset_clock() {
 /// word; the polls round it stand by their reads alone.
 #[test]
 fn the_calibration_s_settle_is_held_before_its_stop() {
-    let run = run(tree(UPDATE, CALIBRATION), Found::Loader);
+    let run = run(tree(Update::Completes, Calibration::Ends), Found::Loader);
     assert_eq!(run.answered, Ok(ClockStart::SetUp));
     let [(at, length)] = run.log.spun_at()[..] else {
         panic!("one hold: {:?}", run.log.spun_at());
@@ -353,7 +329,10 @@ fn the_calibration_s_settle_is_held_before_its_stop() {
 
 #[test]
 fn a_calibration_that_never_ends_is_a_named_timeout_on_the_crystal() {
-    let run = run(tree(UPDATE, HostIdle::NeverAfterCommand), Found::Loader);
+    let run = run(
+        tree(Update::Completes, Calibration::NeverEnds),
+        Found::Loader,
+    );
     assert_eq!(
         run.answered,
         Err(CpuClockFailure::Wait(WaitFailure::TimedOut(
@@ -364,44 +343,42 @@ fn a_calibration_that_never_ends_is_a_named_timeout_on_the_crystal() {
     // The CPU stays on the reset clock: no PLL feeds it, and the
     // calibration is left running.
     let seen = run.log.answers().seen();
-    assert_eq!(
-        seen.last(),
-        Some(&Seen::CalibrationStarted(RegSocClkSel::Xtal))
-    );
+    assert_eq!(seen.last(), Some(&Seen::CalibrationStarted(CpuRoot::Xtal)));
     assert_eq!(
         seen.iter()
             .filter(|seen| matches!(seen, Seen::Update(..)))
             .collect::<Vec<_>>(),
-        [&Seen::Update(RESET)]
+        [&Seen::Update(RESET_ROOT, RESET_DIVIDERS)]
     );
 }
 
 #[test]
 fn an_update_that_never_ends_is_a_named_timeout_after_its_one_start() {
-    let run = run(
-        tree(HostIdle::NeverAfterCommand, CALIBRATION),
-        Found::Loader,
-    );
+    let run = run(tree(Update::NeverEnds, Calibration::Ends), Found::Loader);
     assert_eq!(
         run.answered,
         Err(CpuClockFailure::Wait(WaitFailure::TimedOut("clock-update")))
     );
-    assert_eq!(run.log.answers().seen().last(), Some(&Seen::Update(RESET)));
+    assert_eq!(
+        run.log.answers().seen().last(),
+        Some(&Seen::Update(RESET_ROOT, RESET_DIVIDERS))
+    );
 }
 
 #[test]
 fn a_selector_that_does_not_read_back_is_a_readback_failure() {
-    let tree = ClockTree::new(UPDATE, CALIBRATION, Selector::StuckAtCrystal);
+    let tree = ClockTree::new(
+        Update::Completes,
+        Calibration::Ends,
+        Selector::StuckAtCrystal,
+    );
     let run = run(tree, Found::Loader);
     assert_eq!(run.answered, Err(CpuClockFailure::Readback));
 }
 
 #[test]
 fn an_update_starts_once_the_running_one_ends_and_never_over_it() {
-    let run = run(
-        tree(UPDATE, CALIBRATION).under_an_update(HostIdle::After(Duration::from_micros(40))),
-        Found::Loader,
-    );
+    let run = run(tree(Update::RunsFor(20), Calibration::Ends), Found::Loader);
     assert_eq!(run.answered, Ok(ClockStart::SetUp));
     assert_set_up(&run.seen());
 }
@@ -409,7 +386,7 @@ fn an_update_starts_once_the_running_one_ends_and_never_over_it() {
 #[test]
 fn an_update_that_never_lets_the_next_start_is_a_named_timeout_unstarted() {
     let run = run(
-        tree(UPDATE, CALIBRATION).under_an_update(HostIdle::Never),
+        tree(Update::RunsFor(u32::MAX), Calibration::Ends),
         Found::Loader,
     );
     assert_eq!(

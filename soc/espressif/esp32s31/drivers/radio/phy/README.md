@@ -370,7 +370,8 @@ ROM reference (`phy_pwdet_tone_start`) supplies the 1/2 µs minima and no
 readiness deadline; the forty samples are ours, from the stand's measurement.
 A read precedes the bound's end, so a sample that reads ready succeeds,
 and the bound ends only the not-ready case, a `PhyFault` with `SarReady`
-in the record, with no result read. Nothing of a conversion yields.
+in the record, with no result read. Nothing of a conversion yields; the stand's pair reports each
+tracked pass's conversions (`hil/scenarios/radio-pair`, R6).
 The IQ calibrations are plain procedures in the same form, called whole by
 the baseband initialization of cold registration: the TX IQ's linear and
 mismatch powers, its cover, its loopback, its calibration in both forms and
@@ -612,8 +613,8 @@ What a test on the journal cannot show stands in
 [its page](../../../../../../portable/machine/model/README.md#what-a-record-cannot-show):
 an expectation by the author of a procedure repeats that author's misreading, so a
 procedure's order and values are the vendor's only where the vendor's own ran beside it
-(`cargo vendor-run`). The scenario `wifi-port` runs registrations, passes, channels and
-take-downs on three boards, and judges no calibration.
+(`cargo vendor-run`). The scenario `radio-pair` runs a registration, passes, channels and
+take-downs on two boards, and judges no calibration.
 [Tracking](src/tracking/README.md) and [RFPLL](src/tracking/rfpll/README.md)
 describe the production algorithms and their terminal obligations.
 

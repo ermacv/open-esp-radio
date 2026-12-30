@@ -99,8 +99,8 @@ the ring's order; a single unit answers whether it may be exchanged for a
 spare (`exchange`, the proof the rebind atom takes, or what blocks it); a
 chain answers whether it fits a place of `L` bytes (`fit`, whose `join`
 cannot refuse, or what refuses), or is discarded (`discard`); a unit let go
-stays, ending the walk. The order's walk is the walk that the driver
-(`oer-soc-espressif-esp32s31-drivers-radio-ieee80211`, `walk`) serves. The walker writes the tail too, with frames
+stays, ending the walk. The order's walk is the walk the keeper
+(`oer-soc-espressif-family-radio-ieee80211-receive-keeper`) serves. The walker writes the tail too, with frames
 nobody acknowledges (`HW_RX_UNACKNOWLEDGED_TAIL_WRITTEN_20261127`), and then
 stands at LAST with NEXT zero; LAST's unit is given only after a cursor read
 of the service showed NEXT off zero (`HW_RX_WITHHELD_LAST_LEAVES_ZERO_20261127`).
@@ -166,7 +166,7 @@ reset; the next start is cold, from the preparation, with the `ResetMac` the
 stop gave. The body of `WifiOff::on` gives the MAC back at rest (`MacAtRest`),
 which a MAC that was asked to start becomes only through its block's reset.
 
-On the stand: 50 stops in this order each ended with
+On the stand (`esp32s31-rx-ring`): 50 stops in this order each ended with
 every handle back and receive alive after the next cold start
 (`HW_RX_RING_STOP_RELEASE_RESTART_20261120`); chains of 3 to 7 descriptors
 were copied in place with every byte as sent

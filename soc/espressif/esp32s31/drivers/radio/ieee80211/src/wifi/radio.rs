@@ -50,7 +50,7 @@ use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 
 use super::{Port, PortTypes, ReceiveSide, TransmitSide};
 use crate::{
-    ClosedLine, MacSeen, OpenLine, PublishedRing, RingOutcome, RingRecord, ServedRing,
+    ClosedLine, KeeperOutcome, KeeperRecord, KeeperRing, MacSeen, OpenLine, PublishedRing,
     life::Down,
     link::{self, Home, NeedsMac, NoRadio, TuneFailed},
     run::{MacRun, Run, RunUp},
@@ -203,18 +203,18 @@ enum Step {
 
 /// What was served in the last run that ended, and how its service ended: a record, by which nothing
 /// is decided. Before the first it says that nothing was.
-pub struct LastRun<R: ServedRing> {
+pub struct LastRun<R: KeeperRing> {
     /// What was served.
-    pub record: RingRecord,
+    pub record: KeeperRecord,
     /// How the service ended.
-    pub outcome: RingOutcome<R::Control>,
+    pub outcome: KeeperOutcome<R::Control>,
 }
 
-impl<R: ServedRing> LastRun<R> {
+impl<R: KeeperRing> LastRun<R> {
     pub(super) fn before_any() -> Self {
         Self {
-            record: RingRecord::default(),
-            outcome: RingOutcome::Stopped,
+            record: KeeperRecord::default(),
+            outcome: KeeperOutcome::Stopped,
         }
     }
 }

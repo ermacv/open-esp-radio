@@ -9,7 +9,7 @@ use std::vec::Vec;
 use oer_ip_espressif_timg_block::registers::{Calibration, rtccalicfg, rtccalicfg1, rtccalicfg2};
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{
-    Answers, BlockWords, JournalLog, Probe, Read, RunInstant, Unmarked, Write, offset,
+    Answers, BlockWords, JournalLog, Probe, Read, Unmarked, Write, offset,
 };
 use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::Offset;
@@ -42,28 +42,15 @@ const PROFILE: Profile = Profile::new(
     },
 );
 
-/// How a count started by the rising edge of the start ends. Its length is its own number: it counts
-/// the crystal's cycles.
+/// How a count started by the rising edge of the start ends.
 #[derive(Clone, Copy)]
 enum Ends {
-    /// Ready once so many of the crystal's cycles were counted.
-    Ready(CrystalCycles),
-    /// By the counter's own timeout, once the crystal ran the threshold's cycles: a slow clock that
-    /// stands.
-    TimedOut,
+    /// Ready at the `n`th sample, with the crystal cycles counted.
+    Ready(u32, u32),
+    /// The counter's own timeout at the `n`th sample.
+    TimedOut(u32),
     /// Never.
     Never,
-}
-
-/// The crystal's cycles in a microsecond.
-const CYCLES_A_MICRO: u64 = 40;
-
-/// A count of `cycles`.
-const fn cycles(cycles: u32) -> CrystalCycles {
-    match U32::new(cycles) {
-        Ok(cycles) => CrystalCycles(cycles),
-        Err(_) => panic!("the field holds the count"),
-    }
 }
 
 /// The periodic calculation as the earlier stage left it.
@@ -83,8 +70,8 @@ struct Counter {
     cycling: Cell<bool>,
     ending: Cell<bool>,
     periodic: Periodic,
-    /// When the count started; none while its start stands clear.
-    started: Cell<Option<RunInstant>>,
+    started: Cell<bool>,
+    samples: Cell<u32>,
     ends: Ends,
 }
 
@@ -94,33 +81,25 @@ impl Counter {
             cycling: Cell::new(periodic != Periodic::Off),
             ending: Cell::new(false),
             periodic,
-            started: Cell::new(None),
+            started: Cell::new(false),
+            samples: Cell::new(0),
             ends,
         }
     }
 
-    /// Whether the crystal has run `cycles` by `now` since the count's start.
-    fn has_run(&self, cycles: u32, now: RunInstant) -> bool {
-        self.started.get().is_some_and(|at| {
-            now.checked_duration_since(at)
-                .is_some_and(|passed| passed.as_micros() * CYCLES_A_MICRO >= u64::from(cycles))
-        })
-    }
-
-    fn ready(&self, now: RunInstant) -> Option<u32> {
+    fn ready(&self) -> Option<u32> {
         match self.ends {
-            Ends::Ready(CrystalCycles(cycles)) => {
-                self.has_run(cycles.get(), now).then_some(cycles.get())
+            Ends::Ready(at, cycles) if self.started.get() && self.samples.get() >= at => {
+                Some(cycles)
             }
-            Ends::TimedOut | Ends::Never => None,
+            _ => None,
         }
     }
 
-    /// Whether the timeout's flag stands at `now`, its threshold in `word`.
-    fn timed_out(&self, word: u32, now: RunInstant) -> bool {
-        let count = matches!(self.ends, Ends::TimedOut) && self.has_run(threshold(word), now);
-        let periodic =
-            self.ending.get() && self.periodic == Periodic::Ends && self.started.get().is_none();
+    fn timed_out(&self) -> bool {
+        let count = matches!(self.ends, Ends::TimedOut(at)
+            if self.started.get() && self.samples.get() >= at);
+        let periodic = self.ending.get() && self.periodic == Periodic::Ends && !self.started.get();
         count || periodic
     }
 }
@@ -157,12 +136,11 @@ impl Answers for Counter {
         }
         if write.offset == CONFIGURATION {
             self.cycling.set(cycling(write.word));
-            self.started
-                .set(match (started(write.word), self.started.get()) {
-                    (false, _) => None,
-                    (true, None) => Some(write.now),
-                    (true, since) => since,
-                });
+            let start = started(write.word);
+            if start && !self.started.get() {
+                self.samples.set(0);
+            }
+            self.started.set(start);
         } else if write.offset == TIMEOUT {
             if threshold(write.word) == 1 && self.cycling.get() {
                 self.ending.set(true);
@@ -177,6 +155,9 @@ impl Answers for Counter {
             return;
         }
         let word = if read.offset == CONFIGURATION {
+            if self.started.get() {
+                self.samples.set(self.samples.get() + 1);
+            }
             use rtccalicfg::{
                 RTC_CALI_RDY_START, RTC_CALI_RDY_WIDTH, RTC_CALI_START_CYCLING_START,
                 RTC_CALI_START_CYCLING_WIDTH,
@@ -187,7 +168,7 @@ impl Answers for Counter {
                 U32::<RTC_CALI_START_CYCLING_WIDTH>::ZERO
             }
             .place::<RTC_CALI_START_CYCLING_START>(read.word);
-            if self.ready(read.now).is_some() {
+            if self.ready().is_some() {
                 U32::<RTC_CALI_RDY_WIDTH>::ONES
             } else {
                 U32::<RTC_CALI_RDY_WIDTH>::ZERO
@@ -197,11 +178,11 @@ impl Answers for Counter {
             use rtccalicfg1::{RTC_CALI_VALUE_START, RTC_CALI_VALUE_WIDTH};
             // The counted cycles' low bits that the field holds, in a word
             // of nothing else.
-            U32::<RTC_CALI_VALUE_WIDTH>::field::<0>(self.ready(read.now).unwrap_or(0))
+            U32::<RTC_CALI_VALUE_WIDTH>::field::<0>(self.ready().unwrap_or(0))
                 .place::<RTC_CALI_VALUE_START>(0)
         } else if read.offset == TIMEOUT {
             use rtccalicfg2::{RTC_CALI_TIMEOUT_START, RTC_CALI_TIMEOUT_WIDTH};
-            if self.timed_out(read.word, read.now) {
+            if self.timed_out() {
                 U32::<RTC_CALI_TIMEOUT_WIDTH>::ONES
             } else {
                 U32::<RTC_CALI_TIMEOUT_WIDTH>::ZERO
@@ -300,7 +281,7 @@ const COUNT: [Step; 10] = [
 #[test]
 fn a_ready_count_is_the_rate_of_the_crystal_cycles_it_counted() {
     // 1024 cycles of a 136 kHz clock: 301 176 crystal cycles.
-    let (log, outcome) = run(Counter::new(Periodic::Off, Ends::Ready(cycles(301_176))), 0);
+    let (log, outcome) = run(Counter::new(Periodic::Off, Ends::Ready(3, 301_176)), 0);
     let rate = outcome.expect("a rate");
     assert_eq!(rate.rate().get(), 136_000);
     assert_eq!(rate.slow_cycles(), 1024);
@@ -310,10 +291,7 @@ fn a_ready_count_is_the_rate_of_the_crystal_cycles_it_counted() {
 
 #[test]
 fn a_running_periodic_calculation_ends_before_the_clock_is_selected() {
-    let (log, outcome) = run(
-        Counter::new(Periodic::Ends, Ends::Ready(cycles(301_176))),
-        0,
-    );
+    let (log, outcome) = run(Counter::new(Periodic::Ends, Ends::Ready(1, 301_176)), 0);
     assert!(outcome.is_ok());
     let steps = steps(&log);
     assert_eq!(steps.first(), Some(&END_PERIODIC));
@@ -337,7 +315,7 @@ fn a_periodic_calculation_that_never_ends_is_refused_before_any_count() {
 fn every_end_of_a_count_takes_the_count_then_the_selection_down() {
     for (ends, failure) in [
         (
-            Ends::TimedOut,
+            Ends::TimedOut(2),
             MeasureFailure::Count(SlowClockFailure::Timeout),
         ),
         (
@@ -345,12 +323,12 @@ fn every_end_of_a_count_takes_the_count_then_the_selection_down() {
             MeasureFailure::Wait(WaitFailure::TimedOut("rc-slow-count")),
         ),
         (
-            Ends::Ready(cycles(0)),
+            Ends::Ready(1, 0),
             MeasureFailure::Count(SlowClockFailure::NoCount),
         ),
         // 600 005 Hz, the first count above the profile's highest.
         (
-            Ends::Ready(cycles(68_266)),
+            Ends::Ready(1, 68_266),
             MeasureFailure::Count(SlowClockFailure::RateOutOfRange),
         ),
     ] {
@@ -362,7 +340,7 @@ fn every_end_of_a_count_takes_the_count_then_the_selection_down() {
 
 #[test]
 fn the_highest_rate_is_one() {
-    let (_, outcome) = run(Counter::new(Periodic::Off, Ends::Ready(cycles(68_267))), 0);
+    let (_, outcome) = run(Counter::new(Periodic::Off, Ends::Ready(1, 68_267)), 0);
     assert_eq!(outcome.map(|rate| rate.rate().get()), Ok(599_997));
 }
 

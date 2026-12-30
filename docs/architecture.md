@@ -172,7 +172,7 @@ eight: a higher one interrupts a lower one, equal ones never interrupt each othe
 | --- | --- |
 | P5 `profile` | what samples the program counter, above all it sees |
 | P4 `radio` | a source's handler: it reads its hardware, clears exactly what it read, latches it and pends the task below, and says what it leaves: what stands closes its own line. It shares no state and no lock |
-| P3 | no image has an entry here: it is for a level's task whose deadline is shorter than the radio task's longest run |
+| P3 `keeper` | a level's task, where an image declares one, whose deadline is shorter than the radio task's longest run |
 | P2 `radio_executor` | the radio's task: the port, which owns the MAC while it runs |
 | P1 and thread | the application's executor: the owners, the services and the application, which never preempt one another |
 

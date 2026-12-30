@@ -48,7 +48,7 @@ as there were chains. The product holds no counter for it.
 
 The probe starts and stops the radio by the port's contract alone (`RadioPort`), its pump running
 meanwhile. It shares with the pair's probes the split of the radio between the session and the
-port, and what a cold start asks of the platform (`src/radio.rs`).
+port, and what a cold start asks of the platform (`../esp32s31-case-c-sender/src/radio.rs`).
 
 ## How it ends
 

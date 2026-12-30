@@ -22,6 +22,7 @@ mod network;
 #[cfg(target_arch = "riscv32")]
 mod owner;
 #[cfg(target_arch = "riscv32")]
+#[path = "../../esp32s31-case-c-sender/src/radio.rs"]
 mod radio;
 #[cfg(target_arch = "riscv32")]
 mod role;

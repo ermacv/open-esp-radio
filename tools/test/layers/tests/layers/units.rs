@@ -117,6 +117,14 @@ mod pac_authority {
 
     /// It reads hart 1's own words beside their owner.
     const HART_1: &str = "hil/probes/esp32s31-hart-1";
+    /// The receive ring's probe: its one claim of the modem's bus clock word,
+    /// opened behind the HAL to read the modem's words at rest, names the PAC's
+    /// part type.
+    const RX_RING: &str = "hil/probes/esp32s31-rx-ring";
+    /// The pair's sender: its one claim of the MAC's transmit words, for the
+    /// frames it sends on queues 4 to 7, which the HAL has no operation for,
+    /// names the PAC's part types.
+    const SENDER: &str = "hil/probes/esp32s31-case-c-sender";
     /// The CPU clock driver: its tests place its blocks' partitions over the
     /// register journal (a dev-dependency; its code names no PAC item).
     const CPU_CLOCK: &str = "soc/espressif/esp32s31/drivers/cpu-clock";
@@ -178,28 +186,29 @@ mod pac_authority {
                         .get("package")
                         .and_then(toml::Value::as_str)
                         .unwrap_or(alias);
-                    let admitted = matches!(owner, "soc/espressif/esp32s31/hal" | HART_1)
-                        || matches!(
-                            super::role(owner),
-                            Some(
-                                super::Role::ChipBlock
-                                    | super::Role::ChipModels
-                                    | super::Role::ChipRadio
-                                    | super::Role::BlockModel
-                            )
+                    let admitted = matches!(
+                        owner,
+                        "soc/espressif/esp32s31/hal" | HART_1 | RX_RING | SENDER
+                    ) || matches!(
+                        super::role(owner),
+                        Some(
+                            super::Role::ChipBlock
+                                | super::Role::ChipModels
+                                | super::Role::ChipRadio
+                                | super::Role::BlockModel
                         )
-                        || (matches!(
-                            owner,
-                            CPU_CLOCK
-                                | AUTOMATIC_VOLTAGE
-                                | BIAS_REFERENCE
-                                | BROWNOUT
-                                | LP_CLOCKS
-                                | CACHE
-                                | WATCHDOG
-                                | PSRAM
-                                | FLASH
-                        ) && key == "dev-dependencies");
+                    ) || (matches!(
+                        owner,
+                        CPU_CLOCK
+                            | AUTOMATIC_VOLTAGE
+                            | BIAS_REFERENCE
+                            | BROWNOUT
+                            | LP_CLOCKS
+                            | CACHE
+                            | WATCHDOG
+                            | PSRAM
+                            | FLASH
+                    ) && key == "dev-dependencies");
                     if name == PAC && !admitted {
                         found.push(format!("{owner}: direct PAC dependency"));
                     }
@@ -236,7 +245,8 @@ mod pac_authority {
     fn aliases_targets_and_other_facts_suffixes_do_not_expand_the_exception() {
         let spec: toml::Value = toml::from_str("[target.'cfg(test)'.dependencies]\nrenamed = { package = 'oer-soc-espressif-esp32s31-pac', path = 'pac' }\n").unwrap();
         for owner in [
-            HART_1,
+            RX_RING,
+            SENDER,
             "soc/espressif/esp32s31/hal",
             "soc/espressif/esp32s31/ip/pmu/block",
         ] {
@@ -245,8 +255,9 @@ mod pac_authority {
             assert!(found.is_empty());
         }
         for owner in [
-            "hil/probes/esp32s31-hart-1-2",
+            "hil/probes/esp32s31-case-c-sender-2",
             "hil/probes/other-facts",
+            "hil/probes/esp32s31-rx-ring-2",
             "examples/x",
             "soc/espressif/esp32s31/ip/unlisted",
             CPU_CLOCK,

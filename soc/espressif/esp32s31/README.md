@@ -11,7 +11,7 @@ The chip implementation, from its facts up to what an image on `oer` starts with
 | Platform | [`platform/layout/`](platform/layout/README.md), [`platform/board/`](platform/board/README.md) | The address map, the board's settings |
 | First image | [`bootstrap/`](bootstrap/README.md) | Cold boot |
 | Drivers | [`drivers/radio/phy/`](drivers/radio/phy/README.md) | Calibration, tracking, retained state and RF lifecycle |
-| Wi-Fi driver | [`drivers/radio/ieee80211/`](drivers/radio/ieee80211/README.md) | What fulfils the lower MAC's contract over the HAL: the ring's service, the MAC bank's handler |
+| Wi-Fi driver | [`drivers/radio/ieee80211/`](drivers/radio/ieee80211/README.md) | What fulfils the lower MAC's contract over the HAL: the ring's keeper, the MAC bank's handler |
 | Session | [`drivers/radio/session/`](drivers/radio/session/README.md) | The radio's session: the PHY's registration, Wi-Fi's level and the port's questions as one task's life |
 | Composition | [`composition/`](composition/README.md) | The image's chip platform and retained faults |
 | Interrupt table | [`interrupt-table/`](interrupt-table/README.md) | The one table of the images on `oer`, the console's opening |

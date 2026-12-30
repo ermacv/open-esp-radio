@@ -259,7 +259,7 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
             &[],
         ),
         member("portable/memory/placement", &[], &[]),
-        member("hil/probes/port", &[], &["build/link/script"]),
+        member("hil/probes/rx-ring", &[], &["build/link/script"]),
         // A recipe on a product crate directly, and on `oer`.
         member(
             "soc/espressif/esp32s31/hal",
@@ -269,13 +269,16 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
         member("examples/blink", &[], &["oer"]),
         member("oer", &["portable/memory/placement"], &[]),
         // A tool's own recipe is a recipe too.
-        member("build/image/build", &[], &["hil/probes/port"]),
+        member("build/image/build", &[], &["hil/probes/rx-ring"]),
     ];
     assert_eq!(
         recipes_compiling_a_product(&members),
         BTreeSet::from(
             [
-                ("hil/probes/port", "soc/espressif/family/contracts/layout"),
+                (
+                    "hil/probes/rx-ring",
+                    "soc/espressif/family/contracts/layout"
+                ),
                 (
                     "soc/espressif/esp32s31/hal",
                     "soc/espressif/esp32s31/platform/layout"
@@ -285,7 +288,7 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
                     "soc/espressif/family/contracts/layout"
                 ),
                 ("examples/blink", "oer"),
-                ("build/image/build", "hil/probes/port"),
+                ("build/image/build", "hil/probes/rx-ring"),
             ]
             .map(|(from, to)| (from.to_owned(), to.to_owned()))
         )

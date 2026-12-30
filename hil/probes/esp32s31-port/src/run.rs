@@ -35,7 +35,7 @@ use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_radio_contracts_installation::branded;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
-    RingOutcome,
+    KeeperOutcome,
     life::Rights,
     wifi::{Cold, TxSide, radio::RestParts},
 };
@@ -403,7 +403,7 @@ async fn live<'id, 'w>(
         radio.rests(&stopped, timer.now());
         let last = radio.port.last_run();
         let services = last.record.entries;
-        let anomaly = !matches!(last.outcome, RingOutcome::Stopped);
+        let anomaly = !matches!(last.outcome, KeeperOutcome::Stopped);
         commands = reply.answer(Reply::Host(Answer::Stopped(Stopped::Stopped {
             home: radio.is_home(timer).await,
             services,

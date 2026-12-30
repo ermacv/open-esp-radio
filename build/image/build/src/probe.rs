@@ -336,7 +336,7 @@ mod tests {
     fn only_a_verification_package_of_a_known_chip_is_a_probe() {
         let chips = chips();
         assert_eq!(
-            chip_of("oer-hil-probes-esp32s31-port", &chips).unwrap(),
+            chip_of("oer-hil-probes-esp32s31-rx-ring", &chips).unwrap(),
             "esp32s31"
         );
         assert_eq!(
@@ -397,7 +397,14 @@ mod tests {
         let mut compiler = Program::new("cargo");
         let pinned = "-Zmerge-functions=disabled\x1f-C\x1flinker=image-linker";
         compiler.env("CARGO_ENCODED_RUSTFLAGS", pinned);
-        let command = command(compiler, root, "oer-hil-probes-esp32s31-port", "rv", None).unwrap();
+        let command = command(
+            compiler,
+            root,
+            "oer-hil-probes-esp32s31-rx-ring",
+            "rv",
+            None,
+        )
+        .unwrap();
         let env: Vec<_> = command.get_envs().collect();
         assert!(env.contains(&(
             std::ffi::OsStr::new("CARGO_TARGET_DIR"),

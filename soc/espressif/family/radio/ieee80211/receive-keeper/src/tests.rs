@@ -1,4 +1,4 @@
-//! The service over the order and the walker that follows links
+//! The keeper over the order and the walker that follows links
 //! (`oer_ip_espressif_wifi_mac_model`): what it takes from
 //! each place, what it sends down, and which units it asks about.
 
@@ -50,7 +50,7 @@ enum Came {
     Joined(u32, usize),
 }
 
-/// A list with its walker, and what its service is given.
+/// A list with its walker, and what the keeper is given.
 struct Bench {
     model: Model<N>,
     list: ReceiveList<N>,
