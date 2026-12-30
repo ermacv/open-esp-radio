@@ -8,7 +8,7 @@ use oer_protocols_ieee80211_wire::phy::{LegacyRate, PhyRate};
 
 use crate::{
     Count, End, Listened, Rate, Rates, Refusal, Request, Response, Row, Station, Touch, Way, Ways,
-    joining, judge, levels, name, radiotap, sent_by,
+    joining, judge, levels, radiotap, sent_by,
 };
 
 const SENDER: [u8; 6] = [2, 0, 0, 0, 0, 1];
@@ -680,10 +680,8 @@ fn a_way_goes_at_the_rate_of_most_of_its_data() {
         .heard(Ppdu::Alone, &null, 0);
     let from = Rates::of(&file.octets, Way::From(Eui48::new(SENDER))).unwrap();
     assert_eq!(from.data(), 4);
-    assert_eq!(
-        from.of_most().map(name).as_deref(),
-        Some("HT MCS 7 40 MHz short")
-    );
+    let fast = |rate| matches!(rate, PhyRate::Ht(rate) if rate.mcs().index() == 7);
+    assert!(from.most(fast) && !from.most(|rate| !fast(rate)));
     let told = from.told();
     let told: Vec<_> = told
         .iter()
@@ -705,5 +703,5 @@ fn a_way_goes_at_the_rate_of_most_of_its_data() {
             .heard(Ppdu::In(1), &data(RECEIVER), 0)
             .heard(Ppdu::Alone, &data(RECEIVER), 0);
     let shared = Rates::of(&shared.octets, Way::From(Eui48::new(SENDER))).unwrap();
-    assert_eq!(shared.of_most(), None);
+    assert!(!shared.most(fast) && !shared.most(|rate| !fast(rate)));
 }

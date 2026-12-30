@@ -477,8 +477,9 @@ fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     let chains = own_chains(cx)?;
     let ear = Listens::by_the_observer(cx, "sent.pcap", wide.capture())?;
     let (sent, _) = from_the_station(cx, &joined.socket, Goes::One, &mut Beside::Nobody)?;
-    let heard = ear.ends_with_rates(air::Way::From(joined.own))?;
+    // The ear ends behind the router's word, so that it has the frame that is the last to that.
     let behind = Network::link(cx, "sent-ends", joined.own)?;
+    let heard = ear.ends_with_rates(air::Way::From(joined.own))?;
     let now = own_chains(cx)?;
     cx.measure("sent", sent);
     cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
@@ -487,9 +488,8 @@ fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     cx.measure("last-rate-from-the-station", json!(behind.rx_bitrate));
     cx.measure("rates-from-the-station", json!(heard.told()));
     leaves(cx)?;
-    let rate = fastest(&heard, wide)?;
     // The guard interval of what it sends is the station's choice.
-    check(rate.short_gi(), "the station sends the long guard interval")
+    fastest(&heard, wide, HtRate::short_gi)
 }
 
 /// Of so many datagrams of a way, those that did not come; and the rate of its last frame.
@@ -610,7 +610,7 @@ pub fn one_after_the_other(cx: &mut Cx<'_>, joined: &Joined) -> Result<[Went; 2]
 fn receives(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     let heard = received(cx, wide)?;
     // The guard interval is the router's choice: it sends the long one to other stations too, whatever they receive.
-    fastest(&heard, wide).map(drop)
+    fastest(&heard, wide, |_| true)
 }
 
 /// The host's datagrams in a network as `wide`: the rates of the router's frames.
@@ -623,8 +623,8 @@ fn received(cx: &mut Cx<'_>, wide: Wide) -> Result<Rates, Failure> {
         (wide.offered(), OCTETS),
         &mut Beside::Nobody,
     )?;
-    let heard = ear.ends_with_rates(air::Way::To(joined.own))?;
     let behind = Network::link(cx, "received-ends", joined.own)?;
+    let heard = ear.ends_with_rates(air::Way::To(joined.own))?;
     cx.measure("received", taken.told);
     cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
     cx.measure("the-routers-chains", radio(&joined.quiet, &behind));
@@ -637,27 +637,24 @@ fn received(cx: &mut Cx<'_>, wide: Wide) -> Result<Rates, Failure> {
 /// So many of the frames of ten seconds say which rate most went at.
 const ENOUGH: u64 = 1_000;
 
-/// Most of the frames with data went at MCS 7, as wide as the network, by the ear. Any one frame may go at another rate, a
-/// repeat or one that tells of the power management, and says nothing of the way.
-fn fastest(heard: &Rates, wide: Wide) -> Result<HtRate, Failure> {
+/// Most of the frames with data went at MCS 7, as wide as the network and with a guard interval of which `guard` says that it
+/// is right, by the ear. Any one frame may go at another rate, as the station's answer to a new group key does, and says
+/// nothing of the way.
+fn fastest(heard: &Rates, wide: Wide, guard: impl Fn(HtRate) -> bool) -> Result<(), Failure> {
     if heard.data() < ENOUGH {
         return Err(Failure::NotJudged(
             Cause::Evidence,
             format!("the ear heard {} frames with data", heard.data()),
         ));
     }
-    match heard.of_most() {
-        Some(PhyRate::Ht(rate))
-            if (rate.mcs().index(), rate.bandwidth()) == (7, wide.bandwidth()) =>
-        {
-            Ok(rate)
-        }
-        other => Err(Failure::Fail(format!(
-            "most of the frames went at {}: {:?}",
-            other.map_or_else(|| "no one rate".to_owned(), air::name),
-            heard.told()
-        ))),
-    }
+    let is = |rate| {
+        matches!(rate, PhyRate::Ht(rate)
+            if (rate.mcs().index(), rate.bandwidth()) == (7, wide.bandwidth()) && guard(rate))
+    };
+    check(
+        heard.most(is),
+        format!("the frames went so: {:?}", heard.told()),
+    )
 }
 
 /// How long this host sends beside the device's ten seconds, so that the last lies within.

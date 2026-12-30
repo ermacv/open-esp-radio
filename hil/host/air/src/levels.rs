@@ -208,13 +208,14 @@ impl Rates {
             .fold(0, |sum, row| sum.saturating_add(row.frames))
     }
 
-    /// The rate at which more than half of the frames with data went; none where they went at several.
-    pub fn of_most(&self) -> Option<PhyRate> {
-        let half = self.data() / 2;
-        self.0
+    /// Whether more than half of the frames with data went at a rate of which `is_it` says so.
+    pub fn most(&self, is_it: impl Fn(PhyRate) -> bool) -> bool {
+        let of_them = self
+            .0
             .iter()
-            .find(|row| row.kind == Kind::Data && row.frames > half)
-            .map(|row| row.rate)
+            .filter(|row| row.kind == Kind::Data && is_it(row.rate))
+            .fold(0_u64, |sum, row| sum.saturating_add(row.frames));
+        of_them > self.data() / 2
     }
 
     /// Each row by its names, for a run's results.
@@ -232,8 +233,7 @@ impl Rates {
     }
 }
 
-/// `rate` in words.
-pub fn name(rate: PhyRate) -> String {
+fn name(rate: PhyRate) -> String {
     match rate {
         PhyRate::Legacy(rate) => format!("{rate:?}"),
         PhyRate::Ht(rate) => format!(
