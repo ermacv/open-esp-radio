@@ -212,7 +212,9 @@ pub fn radio_level<T: Table, const ENGINE: usize, const PORT: usize>(
                             identity.addresses.station,
                             InterfacePolicy {
                                 bss: BssData::unknown(),
-                                rts: RtsThreshold::Off,
+                                rts: RtsThreshold::At(
+                                    const { oer_protocols_ieee80211_wire::ampdu::PsduOctets::new(4_096) },
+                                ),
                                 agreements: BankShare::new(RECEIVE_AGREEMENTS),
                                 rates: (),
                             },
