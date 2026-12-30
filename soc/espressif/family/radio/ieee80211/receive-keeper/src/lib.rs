@@ -137,7 +137,11 @@ pub struct Ends<
 }
 
 /// MEASURE: the longest join, in cycles of the hart.
-pub static JOIN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub const JOIN: oer_portable_memory_placement::UncachedRef<core::sync::atomic::AtomicU32> =
+    JOINS.shared();
+oer_soc_espressif_family_contracts_layout::uncached_static! {
+    static JOINS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0), shared, in "measure_join";
+}
 
 /// Why a service stopped.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

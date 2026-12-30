@@ -10,6 +10,8 @@ description = "The keeper of a receive walk: each unit rebound for a spare or jo
 readme = "README.md"
 
 [dependencies]
+oer-soc-espressif-family-contracts-layout = { path = "../../../contracts/layout" }
+oer-portable-memory-placement = { path = "../../../../../../portable/memory/placement" }
 oer-portable-machine-riscv = { path = "../../../../../../portable/machine/riscv" }
 oer-portable-memory-dma = { path = "../../../../../../portable/memory/dma" }
 oer-portable-memory-hand-over = { path = "../../../../../../portable/memory/hand-over" }
