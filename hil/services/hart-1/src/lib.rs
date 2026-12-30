@@ -580,8 +580,9 @@ pub struct Locking;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Crash {
     /// Hart 1 executes an illegal instruction, and hart 0 panics so many microseconds before
-    /// that instant, at most [`MOST_AHEAD_MICROS`]: a panic comes to its record later than an exception.
-    PanicBesideATrap { ahead_micros: u32 },
+    /// that instant, or behind it where the number is negative: at most [`MOST_APART_MICROS`] either way. Which of the
+    /// two comes to its record sooner is the image's layout's to say.
+    PanicBesideATrap { ahead_micros: i32 },
     /// Hart 0 executes an illegal instruction while hart 1 does as `peer` says.
     TrapBeside { peer: Peer, stop: Stop },
     /// A hart executes an illegal instruction in a handler of the doors' level, entered from the
@@ -616,7 +617,7 @@ pub enum Then {
 }
 
 /// The most of [`Crash::PanicBesideATrap`].
-pub const MOST_AHEAD_MICROS: u32 = 500;
+pub const MOST_APART_MICROS: i32 = 500;
 /// The probe's file that the panic of [`Crash::PanicBesideATrap`] is in.
 pub const PANICS_IN: &str = "hart-1/src/harts.rs";
 /// The functions of the probe that a trap in nested interrupts is told to have been in, from the
