@@ -64,7 +64,10 @@ sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_CAC
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_CACHE_LINE_COSTS_20261230"]
 
 [review.entity."L1_DCACHE_PRELOAD_CTRL.L1_DCACHE_PRELOAD_MODE"]
-sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_CACHE_LINE_COSTS_20261230"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_CACHE_LINE_COSTS_20261230", "HW_S31_DCACHE_CLAIMED_LINES_20261230"]
+
+[review.entity."L1_ICACHE0_AUTOLOAD_CTRL"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_ICACHE_AUTOLOAD_REACH_20261230"]
 
 [review.entity."L1_CACHE_DEBUG_BUS"]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
@@ -1585,7 +1588,7 @@ description = "Configures the gid of l1 dcache preload."
 name = "L1_DCACHE_PRELOAD_MODE"
 bits = "7"
 class = "plain"
-description = "Configures the mode of l1 dcache preload, 0: load data from next level memory, 1: not load data from next level memory. On the stand 1 claims the lines without their fetch."
+description = "Configures the mode of l1 dcache preload, 0: load data from next level memory, 1: not load data from next level memory. On the stand 1 claims the lines without their fetch, and they read zero."
 
 [[registers]]
 name = "L1_DCACHE_PRELOAD_ADDR"
@@ -1615,7 +1618,7 @@ description = "Configures the size of the first section of prelock on L1-DCache,
 [[registers]]
 name = "L1_ICACHE0_AUTOLOAD_CTRL"
 offset = 0xe8
-description = "L1 instruction Cache 0 autoload-operation control register"
+description = "L1 instruction Cache 0 autoload-operation control register. On the stand bits 7:5, where the ESP32-S2 and the ESP32-S3 have the number of lines, keep nothing."
 reset = { value = 0x2 }
 reserved = { mask = 0xffffc0e0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H"] }
 
