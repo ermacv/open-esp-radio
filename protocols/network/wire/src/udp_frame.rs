@@ -61,19 +61,13 @@ impl UdpFrameTemplate {
         }
         .to_bytes();
         let mut octets = [0; UDP_FRAME_HEADERS];
-        put(&mut octets, 0, ethernet.to_bytes());
-        put(&mut octets, IP_AT, ip_octets);
-        put(&mut octets, UDP_AT, udp_octets);
+        put::<0, _>(&mut octets, ethernet.to_bytes());
+        put::<IP_AT, _>(&mut octets, ip_octets);
+        put::<UDP_AT, _>(&mut octets, udp_octets);
         Self {
             octets,
             ip: Checksum::new().with(&ip_octets),
-            udp: Checksum::new()
-                .with(&ipv4_pseudo_header(
-                    ip.source,
-                    ip.destination,
-                    IpProtocol::UDP,
-                    0,
-                ))
+            udp: ipv4_pseudo_header(ip.source, ip.destination, IpProtocol::UDP, 0)
                 .with(&udp_octets),
         }
     }
@@ -102,31 +96,23 @@ impl UdpFrameTemplate {
         *head = self.octets;
         let ip = Ipv4Numbers::from_bytes([0; 4])
             .with_total_length(total_length)
-            .with_identification(identification)
-            .to_bytes();
-        // Its checksum is zero until `close`, and adds nothing to the sum.
-        let udp = UdpNumbers::from_bytes([0; 4])
-            .with_length(udp_length)
-            .to_bytes();
-        put(head, IP_NUMBERS_AT, ip);
-        put(
+            .with_identification(identification);
+        put::<IP_NUMBERS_AT, _>(head, ip.to_bytes());
+        put::<IP_CHECKSUM_AT, _>(
             head,
-            IP_CHECKSUM_AT,
-            checksum_octets(self.ip.with(&ip).finish()),
+            checksum_octets(self.ip.numbers([total_length, identification]).finish()),
         );
-        put(head, UDP_NUMBERS_AT, udp);
+        // Its checksum is zero until `close`, and adds nothing to the sum.
+        let udp = UdpNumbers::from_bytes([0; 4]).with_length(udp_length);
+        put::<UDP_NUMBERS_AT, _>(head, udp.to_bytes());
         // The length is in the pseudo header and the header both.
-        Ok(self.udp.with(&udp).with(&udp))
+        Ok(self.udp.numbers([udp_length, udp_length]))
     }
 
     /// Write the UDP checksum `sum` finishes into `head`, once the data it
     /// covers is summed.
     pub fn close(head: &mut [u8; UDP_FRAME_HEADERS], sum: Checksum) {
-        put(
-            head,
-            UDP_CHECKSUM_AT,
-            checksum_octets(udp_field(sum.finish())),
-        );
+        put::<UDP_CHECKSUM_AT, _>(head, checksum_octets(udp_field(sum.finish())));
     }
 }
 
@@ -137,11 +123,15 @@ const fn checksum_octets(checksum: u16) -> [u8; 2] {
         .to_bytes()
 }
 
-/// `octets` at `at`, a constant offset whose field lies inside the
-/// headers.
-fn put<const N: usize>(head: &mut [u8; UDP_FRAME_HEADERS], at: usize, octets: [u8; N]) {
-    for (place, octet) in head.iter_mut().skip(at).zip(octets) {
-        *place = octet;
+/// `octets` at `AT`, where a field of theirs lies inside the headers.
+fn put<const AT: usize, const N: usize>(head: &mut [u8; UDP_FRAME_HEADERS], octets: [u8; N]) {
+    const {
+        if AT + N > UDP_FRAME_HEADERS {
+            panic!("a field lies inside the headers");
+        }
+    }
+    if let Some(place) = head.get_mut(AT..).and_then(<[u8]>::first_chunk_mut) {
+        *place = octets;
     }
 }
 

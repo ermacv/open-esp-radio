@@ -11,6 +11,7 @@ use std::task::Wake;
 use std::vec;
 use std::vec::Vec;
 
+use core::marker::PhantomData;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 
@@ -21,9 +22,9 @@ use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_contracts_ethernet::{
-    Answer, Asked, CopyReason, EthernetFrame, EthernetFrameView, FrameLengthError, FramePort,
-    FrameSource, Holding, Keep, Lent, LinkSnapshot, LinkState, More, PortWakes, Priority, Slot,
-    Taken, Way,
+    Answer, Asked, Bringer, CopyReason, EthernetFrame, EthernetFrameView, FrameLengthError,
+    FramePort, FrameSource, Holding, Keep, Lent, LinkSnapshot, LinkState, More, PortWakes,
+    Priority, Slot, Taken, Way,
 };
 use oer_protocols_network_core::{
     Block, BlockStorage, Brand, Eviction, Group, Interface, Ipv4, Mtu, NetworkClaim, OpenRefused,
@@ -31,7 +32,7 @@ use oer_protocols_network_core::{
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
-use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header, udp_field};
+use oer_protocols_network_wire::checksum::{ipv4_pseudo_header, udp_field};
 use oer_protocols_network_wire::ip::{DsField, Dscp, Ipv4Fields, Ipv4Header};
 use oer_protocols_network_wire::transport::{Ports, UdpHeader};
 
@@ -71,7 +72,7 @@ const PEER_IP: [u8; 4] = [192, 0, 2, 2];
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Switches<F> {
     bits: u16,
-    kind: core::marker::PhantomData<F>,
+    kind: PhantomData<F>,
 }
 
 /// A fake's switch: its bit in [`Switches`].
@@ -83,7 +84,7 @@ impl<F> Default for Switches<F> {
     fn default() -> Self {
         Self {
             bits: 0,
-            kind: core::marker::PhantomData,
+            kind: PhantomData,
         }
     }
 }
@@ -194,13 +195,43 @@ impl Wire {
     }
 }
 
-#[derive(Clone, Default)]
-struct WirePort(Rc<RefCell<Wire>>);
+/// A wire whose frames `H` brings.
+struct WireOf<H>(Rc<RefCell<Wire>>, PhantomData<H>);
+/// One whose frames come between the network's writes, as it takes the hart for them.
+type WirePort = WireOf<OnThisHart>;
+
+impl<H> Clone for WireOf<H> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone(), PhantomData)
+    }
+}
+
+impl<H> Default for WireOf<H> {
+    fn default() -> Self {
+        Self(Rc::default(), PhantomData)
+    }
+}
+
+/// Who brings a wire's frames.
+trait Brings {
+    const BRINGER: Bringer;
+}
+
+struct OnThisHart;
+struct OnAnother;
+
+impl Brings for OnThisHart {
+    const BRINGER: Bringer = Bringer::TakesTheHart;
+}
+
+impl Brings for OnAnother {
+    const BRINGER: Bringer = Bringer::WorksBeside;
+}
 
 /// The octets of the wire's buffers: a whole Ethernet frame.
 const BUFFER: usize = 1514;
 
-impl FramePort for WirePort {
+impl<H> FramePort for WireOf<H> {
     /// Expedited Forwarding is voice; the rest is best effort.
     fn priority(dscp: Dscp) -> Priority {
         if dscp.value() == 46 {
@@ -268,7 +299,7 @@ impl FramePort for WirePort {
     }
 }
 
-impl PortWakes for WirePort {
+impl<H> PortWakes for WireOf<H> {
     fn register(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         let mut wire = self.0.borrow_mut();
         wire.waker = Some(cx.waker().clone());
@@ -283,7 +314,8 @@ impl PortWakes for WirePort {
     }
 }
 
-impl FrameSource for WirePort {
+impl<H: Brings> FrameSource for WireOf<H> {
+    const BRINGER: Bringer = H::BRINGER;
     type Held = WireHeld;
     type CopyPlace = oer_protocols_network_contracts_ethernet::NoPlace;
 
@@ -397,13 +429,7 @@ fn udp_frame(destination_port: u16, data: &[u8]) -> Vec<u8> {
         IpProtocol::UDP,
         length,
     );
-    let checksum = udp_field(
-        Checksum::new()
-            .with(&pseudo)
-            .with(&unfilled.to_bytes())
-            .with(data)
-            .finish(),
-    );
+    let checksum = udp_field(pseudo.with(&unfilled.to_bytes()).with(data).finish());
     let mut frame = EthernetHeader {
         destination: Eui48::new(LOCAL),
         source: Eui48::new(PEER),
@@ -496,15 +522,14 @@ fn dhcp_reply(kind: MessageType, xid: u32, lease: u32) -> Vec<u8> {
     frame[34..36].copy_from_slice(&dhcp::SERVER_PORT.to_be_bytes());
     let udp_length = u16::try_from(8 + message.len()).unwrap();
     frame[40..42].copy_from_slice(&[0, 0]);
-    let sum = Checksum::new()
-        .with(&ipv4_pseudo_header(
-            Ipv4Address::new(PEER_IP),
-            Ipv4Address::new(OUR_IP),
-            IpProtocol::UDP,
-            udp_length,
-        ))
-        .with(&frame[34..])
-        .finish();
+    let sum = ipv4_pseudo_header(
+        Ipv4Address::new(PEER_IP),
+        Ipv4Address::new(OUR_IP),
+        IpProtocol::UDP,
+        udp_length,
+    )
+    .with(&frame[34..])
+    .finish();
     frame[40..42]
         .copy_from_slice(&oer_protocols_network_wire::checksum::udp_field(sum).to_be_bytes());
     frame

@@ -16,8 +16,8 @@
 //!
 //! ```compile_fail,E0451
 //! use oer_soc_espressif_esp32s31_hal::radio::phy::{Clocked, PhyModule};
-//! fn forge<'m, 'a>(module: &'m mut PhyModule<'a>) -> Clocked<'m, 'a> {
-//!     Clocked { module }
+//! fn forge<'m>(module: &'m mut PhyModule<'_>) -> Clocked<'m> {
+//!     Clocked { clocks: todo!(), registers: todo!(), bus: todo!() }
 //! }
 //! ```
 //!
@@ -31,10 +31,11 @@
 //!     let _registers = clocked.hardware();
 //! }
 //! ```
-use super::{FrontEndRead, PhyHardware, PhyLoan, PhyPartition, WithoutCalibration, front_end_read};
+use super::{FrontEndRead, PhyHardware, PhyLoan, PhyPartition, front_end_read};
 use crate::peripherals::temperature_sensor::Reader;
-use crate::power::clock::ModemClockModule;
-use crate::radio::clocks::{RadioClocks, WithCalibration, WithCoexistence, WithPhy};
+use crate::radio::clocks::{
+    CalibrationHeld, CoexistenceHeld, PhyHeld, RadioClocks, WithCalibration, WithoutCalibration,
+};
 use crate::radio::owner::SensedHardware;
 use crate::radio::places::{RadioAnalogBus, RadioPlaces};
 use oer_portable_machine_mmio::ChipPlaces;
@@ -88,27 +89,17 @@ impl<'a, P: RadioPlaces> PhyModule<'a, P> {
     /// `esp_phy_enable`, or the writes of a take-down with RF closed): the dependencies that no
     /// other module holds, and the modem's power state where nobody holds any. Where RF is open
     /// they are on, and it writes nothing.
-    pub fn clocked(&mut self) -> Clocked<'_, 'a, P> {
-        if !self.clocks.holds(ModemClockModule::Phy) {
-            self.clocks.acquire(ModemClockModule::Phy);
+    pub fn clocked(&mut self) -> Clocked<'_, P> {
+        Clocked {
+            clocks: self.clocks.hold_phy(),
+            registers: self.registers,
+            bus: self.bus,
         }
-        Clocked { module: self }
     }
 
     /// The radio's clocks, reached through the module: Wi-Fi's level holds its own beside the PHY's.
     pub const fn clocks(&mut self) -> &mut RadioClocks<P> {
         self.clocks
-    }
-
-    /// The radio's power, clock and reset words, and the modem's register bus: its words and its proof where its
-    /// gates read open. Writes nothing.
-    pub fn observe_power(
-        &self,
-    ) -> (
-        super::power_words::RadioPowerWords,
-        super::power_words::ModemBus<'_>,
-    ) {
-        super::power_words::observe_power(&self.clocks.parts, &self.registers.registers)
     }
 
     /// Write the PHY's words in the MAC's block back, which the reset of that block cleared
@@ -147,16 +138,18 @@ impl<'a, P: RadioPlaces> PhyModule<'a, P> {
 /// The PHY's module with its clocks held: the one view that lends the PHY's
 /// registers. Letting it go leaves the clocks held; [`Self::release`]
 /// switches them off.
-pub struct Clocked<'m, 'a, P: RadioPlaces = ChipPlaces> {
-    module: &'m mut PhyModule<'a, P>,
+pub struct Clocked<'m, P: RadioPlaces = ChipPlaces> {
+    clocks: PhyHeld<'m, P>,
+    registers: &'m mut PhyPartition<P>,
+    bus: &'m mut RadioAnalogBus<P>,
 }
 
-impl<'m, 'a, P: RadioPlaces> Clocked<'m, 'a, P> {
+impl<'m, P: RadioPlaces> Clocked<'m, P> {
     /// RF closed, or the PHY taken down: the PHY module's clocks released
     /// (`modem_clock_module_disable` at the last `esp_phy_disable`); only
     /// dependencies no other module holds are switched off.
     pub fn release(self) {
-        self.module.clocks.release(ModemClockModule::Phy);
+        self.clocks.release();
     }
 
     /// One registration's or wake's calibration as a level: the PHY
@@ -169,41 +162,38 @@ impl<'m, 'a, P: RadioPlaces> Clocked<'m, 'a, P> {
     ///
     /// ```compile_fail,E0499
     /// use oer_soc_espressif_esp32s31_hal::radio::phy::Clocked;
-    /// fn twice(clocked: &mut Clocked<'_, '_>) {
+    /// fn twice(clocked: &mut Clocked<'_>) {
     ///     let first = clocked.calibrating();
     ///     let _second = clocked.calibrating();
     ///     drop(first);
     /// }
     /// ```
-    pub fn calibrating(&mut self) -> Calibrating<'_, 'a, P> {
-        self.module.clocks.acquire(ModemClockModule::PhyCalibration);
+    pub fn calibrating(&mut self) -> Calibrating<'_, P> {
         Calibrating {
-            clocked: Clocked {
-                module: &mut *self.module,
-            },
+            clocks: self.clocks.calibrating(),
+            registers: self.registers,
+            bus: self.bus,
         }
     }
 
     /// Lend the PHY's registers.
     pub fn hardware(&mut self) -> PhyHardware<'_, P> {
-        let PhyModule { registers, bus, .. } = &mut *self.module;
-        PhyHardware {
-            registers: &mut registers.registers,
-            bus,
-            phy: WithPhy::by_its_guard(),
-            clocks: WithoutCalibration::ALONE,
-        }
+        PhyHardware::new(
+            &mut self.registers.registers,
+            self.bus,
+            self.clocks.proof(),
+            WithoutCalibration::alone(),
+        )
     }
 
     /// The PHY's registers for the view's whole borrow.
     pub fn into_hardware(self) -> PhyHardware<'m, P> {
-        let PhyModule { registers, bus, .. } = self.module;
-        PhyHardware {
-            registers: &mut registers.registers,
-            bus,
-            phy: WithPhy::by_its_guard(),
-            clocks: WithoutCalibration::ALONE,
-        }
+        PhyHardware::new(
+            &mut self.registers.registers,
+            self.bus,
+            self.clocks.into_proof(),
+            WithoutCalibration::alone(),
+        )
     }
 
     /// Lend the PHY's registers with the powered temperature sensor beside
@@ -219,67 +209,56 @@ impl<'m, 'a, P: RadioPlaces> Clocked<'m, 'a, P> {
     /// coexistence module's clocks held (`PERIPH_COEX_MODULE`) beside the PHY module's for the life
     /// of the guard, which lends the PHY's registers with the request. Where Wi-Fi's module holds
     /// the same clocks, neither the hold nor the release writes.
-    pub fn protecting(&mut self) -> Protecting<'_, 'a, P> {
-        self.module.clocks.acquire(ModemClockModule::Coexistence);
+    pub fn protecting(&mut self) -> Protecting<'_, P> {
         Protecting {
-            clocked: Clocked {
-                module: &mut *self.module,
-            },
+            clocks: self.clocks.protecting(),
+            registers: self.registers,
+            bus: self.bus,
         }
     }
 }
 
 /// The coexistence module's clocks held for a pass of the PHY's ([`Clocked::protecting`]): it lends
-/// the PHY's registers with its request to the arbiter, and its destructor releases the module.
+/// the PHY's registers with its request to the arbiter, and its end releases the module.
 #[must_use = "letting the guard go releases the coexistence module's clocks"]
-pub struct Protecting<'m, 'a, P: RadioPlaces = ChipPlaces> {
-    clocked: Clocked<'m, 'a, P>,
+pub struct Protecting<'m, P: RadioPlaces = ChipPlaces> {
+    clocks: CoexistenceHeld<'m, P>,
+    registers: &'m mut PhyPartition<P>,
+    bus: &'m mut RadioAnalogBus<P>,
 }
 
-impl<P: RadioPlaces> Protecting<'_, '_, P> {
+impl<P: RadioPlaces> Protecting<'_, P> {
     /// Lend the PHY's registers with the request to the arbiter.
     pub fn loan(&mut self) -> PhyLoan<'_, P> {
-        let PhyModule { registers, bus, .. } = &mut *self.clocked.module;
+        let (phy, clock) = self.clocks.proofs();
         let PhyPartition {
             registers,
             grant_timer,
             ..
-        } = &mut **registers;
+        } = &mut *self.registers;
         PhyLoan {
-            hardware: PhyHardware {
-                registers,
-                bus,
-                phy: WithPhy::by_its_guard(),
-                clocks: WithoutCalibration::ALONE,
-            },
+            hardware: PhyHardware::new(registers, self.bus, phy, WithoutCalibration::alone()),
             grant_timer,
-            clock: WithCoexistence::by_its_guard(),
+            clock,
         }
-    }
-}
-
-impl<P: RadioPlaces> Drop for Protecting<'_, '_, P> {
-    /// The coexistence module's release: no wait and no refusal.
-    fn drop(&mut self) {
-        self.clocked
-            .module
-            .clocks
-            .release(ModemClockModule::Coexistence);
     }
 }
 
 /// The PHY calibration module's clocks held for one registration's or
 /// wake's calibration ([`Clocked::calibrating`]): it lends the PHY's
-/// registers, and its destructor releases the calibration module.
+/// registers, and its end releases the calibration module.
 #[must_use = "letting the guard go releases the calibration module's clocks"]
-pub struct Calibrating<'m, 'a, P: RadioPlaces = ChipPlaces> {
-    clocked: Clocked<'m, 'a, P>,
+pub struct Calibrating<'m, P: RadioPlaces = ChipPlaces> {
+    clocks: CalibrationHeld<'m, P>,
+    registers: &'m mut PhyPartition<P>,
+    bus: &'m mut RadioAnalogBus<P>,
 }
 
-impl<P: RadioPlaces> Calibrating<'_, '_, P> {
+impl<P: RadioPlaces> Calibrating<'_, P> {
     /// The PHY's registers.
     pub fn hardware(&mut self) -> PhyHardware<'_, P, WithCalibration> {
-        self.clocked.hardware().with_calibration()
+        let (phy, calibration) = self.clocks.proofs();
+        PhyHardware::new(&mut self.registers.registers, self.bus, phy, calibration)
     }
 
     /// The PHY's registers with the powered temperature sensor beside them.
@@ -291,19 +270,9 @@ impl<P: RadioPlaces> Calibrating<'_, '_, P> {
     }
 }
 
-impl<P: RadioPlaces> Drop for Calibrating<'_, '_, P> {
-    /// The calibration module's release: no wait and no refusal.
-    fn drop(&mut self) {
-        self.clocked
-            .module
-            .clocks
-            .release(ModemClockModule::PhyCalibration);
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::ModemClockModule;
+    use crate::power::clock::ModemClockModule;
     use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
     /// The calibration guard over a domain on a journal: the calibration
@@ -317,12 +286,9 @@ mod tests {
         let log = JournalLog::new(FromFacts);
         let (inside, after, phy) = with_phy_module(&log, |mut module, _sensor| {
             let mut clocked = module.clocked();
+            let from = log.accesses().len();
             let calibrating = clocked.calibrating();
-            let inside = calibrating
-                .clocked
-                .module
-                .clocks
-                .holds(ModemClockModule::PhyCalibration);
+            let inside = log.accesses().len() > from;
             drop(calibrating);
             (
                 inside,
@@ -330,7 +296,7 @@ mod tests {
                 module.clocks().holds(ModemClockModule::Phy),
             )
         });
-        assert!(inside);
+        assert!(inside, "the module's clocks go on");
         assert!(!after, "the guard's end releases the calibration module");
         assert!(
             phy,

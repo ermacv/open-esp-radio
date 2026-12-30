@@ -16,11 +16,11 @@ fn the_take_down_switches_power_enables_and_resets_off() {
     log.fill(ALL);
     let read = with_hardware(&log, |hardware| {
         let registers = &mut *hardware.registers;
-        switch_off_parts(&mut registers.peripherals, &hardware.phy);
+        switch_off_parts(&mut registers.peripherals, hardware.phy.proof());
         let parts = &registers.peripherals;
         let baseband = parts
             .modem_syscon_radio
-            .read(&hardware.phy)
+            .read(hardware.phy.proof())
             .read_wifi_bb_cfg();
         (
             baseband.wifi_enable(),
@@ -68,7 +68,7 @@ fn configuration_is_left_for_the_next_take() {
     let (before, after) = with_hardware(&log, |hardware| {
         let registers = &mut *hardware.registers;
         let before = config(&registers.peripherals);
-        switch_off_parts(&mut registers.peripherals, &hardware.phy);
+        switch_off_parts(&mut registers.peripherals, hardware.phy.proof());
         (before, config(&registers.peripherals))
     });
     assert_eq!(before, after);

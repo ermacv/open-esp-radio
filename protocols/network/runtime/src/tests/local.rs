@@ -38,7 +38,7 @@ use oer_protocols_network_core::{
     with_local_network,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
-use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
+use oer_protocols_network_wire::checksum::ipv4_pseudo_header;
 use oer_protocols_network_wire::ip::{Dscp, Ipv4Header};
 use oer_protocols_network_wire::transport::UdpHeader;
 
@@ -433,6 +433,8 @@ impl PortWakes for LocalPort {
 }
 
 impl FrameSource for LocalPort {
+    const BRINGER: oer_protocols_network_contracts_ethernet::Bringer =
+        oer_protocols_network_contracts_ethernet::Bringer::TakesTheHart;
     type Held = oer_protocols_network_contracts_ethernet::NeverHeld;
     type CopyPlace = oer_protocols_network_contracts_ethernet::NoPlace;
 
@@ -658,15 +660,14 @@ fn a_refused_offer_does_not_hold_back_the_next_in_the_first_poll() {
         let (udp, data) = UdpHeader::parse(ip.payload()).unwrap();
         assert_eq!(data, data_of(tag(0, 1), 40));
         assert!(
-            Checksum::new()
-                .with(&ipv4_pseudo_header(
-                    Ipv4Address::new(OUR_IP),
-                    Ipv4Address::new([192, 0, 2, 255]),
-                    IpProtocol::UDP,
-                    udp.length
-                ))
-                .with(ip.payload())
-                .verifies()
+            ipv4_pseudo_header(
+                Ipv4Address::new(OUR_IP),
+                Ipv4Address::new([192, 0, 2, 255]),
+                IpProtocol::UDP,
+                udp.length
+            )
+            .with(ip.payload())
+            .verifies()
         );
         for _ in 0..4 {
             let _pending = poll(&mut run, cx);

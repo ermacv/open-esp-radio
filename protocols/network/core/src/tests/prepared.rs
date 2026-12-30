@@ -24,13 +24,7 @@ fn read(frame: &[u8]) -> ([u8; 6], (u16, u16), Dscp, Vec<u8>) {
         IpProtocol::UDP,
         udp.length,
     );
-    assert!(
-        Checksum::new()
-            .with(&pseudo)
-            .with(packet.payload())
-            .verifies(),
-        "UDP sum"
-    );
+    assert!(pseudo.with(packet.payload()).verifies(), "UDP sum");
     (
         ethernet.destination.octets(),
         (udp.ports.source, udp.ports.destination),

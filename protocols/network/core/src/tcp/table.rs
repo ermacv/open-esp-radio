@@ -15,7 +15,7 @@ use oer_portable_values_bounded::{Entries, Filled, Length, Row, RowIndex};
 use oer_portable_values_wire::Writer;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_network_wire::address::Ipv4Address;
-use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
+use oer_protocols_network_wire::checksum::ipv4_pseudo_header;
 use oer_protocols_network_wire::ip::{Dscp, IPV4_HEADER_LEN, IpProtocol};
 use oer_protocols_network_wire::tcp::{
     Control, Header, SackBlocks, Segment, SegmentSize, SequenceNumber, Span, Then, Way, Window,
@@ -968,13 +968,7 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
         let now = reached.now;
         let segment = Segment::parse(reached.octets).map_err(|_| Told::Malformed)?;
         let length = u16::try_from(reached.octets.len()).map_err(|_| Told::Malformed)?;
-        let sum = Checksum::new()
-            .with(&ipv4_pseudo_header(
-                reached.source,
-                reached.destination,
-                IpProtocol::TCP,
-                length,
-            ))
+        let sum = ipv4_pseudo_header(reached.source, reached.destination, IpProtocol::TCP, length)
             .with(segment.header);
         let Ports {
             source,
@@ -1430,14 +1424,13 @@ impl<B, const SIZE: usize> SegmentText for SegmentFrame<'_, '_, '_, B, SIZE> {
         self.header
             .write(&mut Writer::new(head))
             .map_err(|_| SegmentShort)?;
-        let mut sum = Checksum::new()
-            .with(&ipv4_pseudo_header(
-                self.pair.local,
-                self.pair.remote.address,
-                IpProtocol::TCP,
-                length.to_u16(),
-            ))
-            .with(head);
+        let mut sum = ipv4_pseudo_header(
+            self.pair.local,
+            self.pair.remote.address,
+            IpProtocol::TCP,
+            length.to_u16(),
+        )
+        .with(head);
         if let Some((at, _, store)) = self.text {
             sum = store.cut(at, text, sum).map_err(|_| SegmentShort)?;
         }

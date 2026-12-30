@@ -13,10 +13,10 @@ use oer_protocols_ieee802_wire::{Eui48, Eui48Kind};
 use oer_protocols_ieee80211_contracts_lower_mac::FrameRoom;
 use oer_protocols_ieee80211_core_datapath::engine::Peer;
 use oer_protocols_ieee80211_core_datapath::lent::{LentData, NextMsdu};
-use oer_protocols_ieee80211_core_datapath::network::{self, Stands};
+use oer_protocols_ieee80211_core_datapath::network::{self, Partial, Stands};
 use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_network_contracts_ethernet::{
-    Answer, Asked, CopiedFrame, CopyPlace, CopyReason, EthernetFrame, EthernetFrameView,
+    Answer, Asked, Bringer, CopiedFrame, CopyPlace, CopyReason, EthernetFrame, EthernetFrameView,
     FrameLengthError, FramePort, FrameSource, Holding, Keep, Lent, LinkSnapshot, LinkState, More,
     PortWakes, Priorities, Priority, Reaches, Slot, Taken, Way,
 };
@@ -488,6 +488,12 @@ impl<
     H: Stands,
 > FrameSource for Port<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>
 {
+    const BRINGER: Bringer = match H::PARTIAL {
+        // Below the radio's level, which cuts in.
+        Partial::Waits => Bringer::TakesTheHart,
+        Partial::Goes => Bringer::WorksBeside,
+    };
+
     type Held = Kept<L, PEERS>;
     type CopyPlace = C;
 

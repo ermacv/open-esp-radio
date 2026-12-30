@@ -98,6 +98,7 @@ impl radio::Table for Table {
     type Heard = Heard;
 }
 
+const _: () = radio::checks_the_network_s_place::<Table>();
 const ENGINE: usize = radio::engine_octets::<Table>();
 const PORT: usize = radio::parts_octets::<Table>();
 type Places = radio::Places<Table, ENGINE>;

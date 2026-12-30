@@ -417,7 +417,7 @@ fn a_filled_checksum_verifies_and_only_with_its_own_octets() {
             IpProtocol::TCP,
             u16::try_from(octets.len()).unwrap(),
         );
-        let sum = |octets: &[u8]| Checksum::new().with(&pseudo).with(octets);
+        let sum = |octets: &[u8]| pseudo.with(octets);
         let whole = sum(&octets);
         fill_checksum(&mut octets, whole).unwrap();
         let segment = Segment::parse(&octets).unwrap();

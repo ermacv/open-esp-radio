@@ -76,14 +76,7 @@ fn frame(header: &Header, text: &[u8]) -> Vec<u8> {
     segment.extend_from_slice(text);
     let length = u16::try_from(segment.len()).unwrap();
     let (source, destination) = (Ipv4Address::new(PEER_IP), Ipv4Address::new(OUR_IP));
-    let sum = Checksum::new()
-        .with(&ipv4_pseudo_header(
-            source,
-            destination,
-            IpProtocol::TCP,
-            length,
-        ))
-        .with(&segment);
+    let sum = ipv4_pseudo_header(source, destination, IpProtocol::TCP, length).with(&segment);
     fill_checksum(&mut segment, sum).unwrap();
     let mut frame = EthernetHeader {
         destination: Eui48::new(LOCAL),

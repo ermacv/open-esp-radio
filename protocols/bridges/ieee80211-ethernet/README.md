@@ -22,7 +22,7 @@ One pair of ends is one interface, a station's or an access point's.
 
 `Lanes` and both ends carry it as their last type, `BelowTheLevel` or `OnItsOwnHart` of the engine, and the composition
 names it: the engine holds a chain that is not whole for the first alone (**On one hart a chain waits for its buffers**, in
-its page). A `Port` of the first is not `Send`, so a composition that hands it to the other hart does not build.
+its page), and the port tells the network by it who brings the frames (`FrameSource::BRINGER`). A `Port` of the first is not `Send`, so a composition that hands it to the other hart does not build.
 
 ## Two interfaces of one radio
 

@@ -603,18 +603,6 @@ description = "The resets of the modem's blocks. Its owner is the radio's, which
 sources = ["S31_MODEM_SYSCON_STRUCT", "ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK"]
 
 [[partitions.parts]]
-name = "BluetoothLpTimerClock"
-instance = "MODEM_LPCON"
-registers = ["LP_TIMER_CONF"]
-description = "Bluetooth low-power timer clock selection."
-
-[[partitions.parts]]
-name = "CoexLpClock"
-instance = "MODEM_LPCON"
-registers = ["COEX_LP_CLK_CONF"]
-description = "Coexistence timer clock selection."
-
-[[partitions.parts]]
 name = "ModemLpconChipClocks"
 instance = "MODEM_LPCON"
 registers = ["CLK_CONF"]
@@ -635,7 +623,7 @@ description = "LP root clock word: bootstrap selects LP-fast before consumers st
 [[partitions]]
 name = "UnreadCoexistencePeripherals"
 member = "unread_coexistence"
-description = "The arbiter's words that nobody reads or writes while one radio is in the build: its slices, its external side and the front end's priority. They come back with the second radio."
+description = "The words that nobody reads or writes while one radio is in the build: the arbiter's slices, its external side, the front end's priority, and the low-power clocks of the arbiter and of Bluetooth's timer. They come back with the second radio."
 
 [[partitions.parts]]
 name = "CoexPolicyTimers"
@@ -651,6 +639,18 @@ division = "External"
 name = "PhyFecoexRecovered"
 instance = "FE"
 division = "CoexPriority"
+
+[[partitions.parts]]
+name = "BluetoothLpTimerClock"
+instance = "MODEM_LPCON"
+registers = ["LP_TIMER_CONF"]
+description = "Bluetooth low-power timer clock selection."
+
+[[partitions.parts]]
+name = "CoexLpClock"
+instance = "MODEM_LPCON"
+registers = ["COEX_LP_CLK_CONF"]
+description = "Coexistence timer clock selection."
 
 [[partitions]]
 name = "RadioPhyPeripherals"

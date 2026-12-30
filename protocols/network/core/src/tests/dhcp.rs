@@ -57,15 +57,14 @@ impl Sent {
         assert_eq!(udp.ports.source, wire::CLIENT_PORT);
         assert_eq!(udp.ports.destination, wire::SERVER_PORT);
         assert!(
-            Checksum::new()
-                .with(&ipv4_pseudo_header(
-                    Ipv4Address::new(source),
-                    Ipv4Address::new(destination),
-                    IpProtocol::UDP,
-                    udp.length
-                ))
-                .with(ip.payload())
-                .verifies()
+            ipv4_pseudo_header(
+                Ipv4Address::new(source),
+                Ipv4Address::new(destination),
+                IpProtocol::UDP,
+                udp.length
+            )
+            .with(ip.payload())
+            .verifies()
         );
         Some(Self {
             hardware: ethernet.destination.octets(),
@@ -280,16 +279,15 @@ pub(super) fn udp_from(
         checksum: 0,
     };
     let checksum = udp_field(
-        Checksum::new()
-            .with(&ipv4_pseudo_header(
-                Ipv4Address::new(from),
-                Ipv4Address::new(to),
-                IpProtocol::UDP,
-                length,
-            ))
-            .with(&unfilled.to_bytes())
-            .with(data)
-            .finish(),
+        ipv4_pseudo_header(
+            Ipv4Address::new(from),
+            Ipv4Address::new(to),
+            IpProtocol::UDP,
+            length,
+        )
+        .with(&unfilled.to_bytes())
+        .with(data)
+        .finish(),
     );
     let mut frame = EthernetHeader {
         destination: Eui48::new(LOCAL),
