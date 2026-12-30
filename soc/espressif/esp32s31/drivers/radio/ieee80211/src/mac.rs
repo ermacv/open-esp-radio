@@ -283,6 +283,18 @@ impl<S, P> MacRaise<S, P> {
         } else {
             8
         });
+        #[cfg(target_arch = "riscv32")]
+        if !seen
+            .intersection(
+                MacInterruptSeen::TxComplete
+                    .set()
+                    .union(MacInterruptSeen::TxTimeout.set())
+                    .union(MacInterruptSeen::TxQueueCollision.set()),
+            )
+            .is_empty()
+        {
+            oer_portable_machine_riscv::passes::chain_ended();
+        }
         // The unit lies in the ring as its cause rises, and none rises behind the answer.
         // SOURCE: HW_WIFIMAC_RECEIVE_BY_5_AND_24_20261229, HW_WIFIMAC_HE_RECEIVE_BY_24_20261230.
         if seen.contains(MacInterruptSeen::Received) {

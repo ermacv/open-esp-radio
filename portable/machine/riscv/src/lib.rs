@@ -380,6 +380,43 @@ pub mod passes {
         }
     }
 
+    /// When the last chain ended, by the handler, and whether a unit was taken from the ring since. Zero: none waits.
+    #[expect(unsafe_code, reason = "a measure")]
+    #[unsafe(link_section = ".critical.data.passes")]
+    static ENDED: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+
+    /// A chain ended: the handler's word.
+    pub fn chain_ended() {
+        ENDED[1].store(0, Relaxed);
+        ENDED[0].store((crate::cycle64().count() as u32) | 1, Relaxed);
+    }
+
+    /// The engine took a received unit.
+    pub fn unit_taken() {
+        ENDED[1].store(1, Relaxed);
+    }
+
+    /// A chain starts. Row 3: 12 so many, 13 their microseconds, 16 to 19 by under 32, 128, 512 us and more; 14, 15 and
+    /// 20 to 23 the same of those with a unit taken since the end.
+    pub fn chain_started() {
+        let from = ENDED[0].load(Relaxed);
+        if from == 0 {
+            return;
+        }
+        ENDED[0].store(0, Relaxed);
+        let us = (crate::cycle64().count() as u32).wrapping_sub(from) / 320;
+        let with = (ENDED[1].load(Relaxed) & 1) as usize;
+        add(3, 12 + 2 * with, 1);
+        add(3, 13 + 2 * with, us);
+        let long = match us {
+            0..32 => 0,
+            32..128 => 1,
+            128..512 => 2,
+            _ => 3,
+        };
+        add(3, 16 + 4 * with + long, 1);
+    }
+
     /// The network was given a received frame: 28 lent, 29 copied.
     pub fn gives(copied: bool) {
         GAVE.fetch_add(1, Relaxed);

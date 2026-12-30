@@ -477,6 +477,8 @@ impl<
     }
 
     fn take(&mut self, place: Index<PLACES>) -> Option<Taken<HeldUnit<H, L>>> {
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::unit_taken();
         self.staging.take::<BYTES, LONG>(&self.arena, place)
     }
 
