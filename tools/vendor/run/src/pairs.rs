@@ -90,6 +90,7 @@ pub mod station_rule_end;
 pub mod synthesizer_ready;
 pub mod systimer_target;
 pub mod tone_sar;
+pub mod trigger_queue;
 pub mod tsens;
 pub mod tsens_init;
 pub mod tx_ended;
@@ -1368,6 +1369,8 @@ pub enum Paired {
     HeCoHosted,
     /// `hal_he_set_multi_bssid`, the set of BSSIDs that the station's network is in, against ours.
     BssidSet,
+    /// `mac_tx_set_tb`, by which a queue's chain may answer a Trigger, against ours.
+    TriggerQueue,
     /// `mac_rxbuf_init`, the walker's configuration and the ring's head, against our publication.
     RingPublished,
     /// `hal_agreement_add_extra_softap_rx_ba`, an access point's receive agreement, against ours.
@@ -1378,7 +1381,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 69] = [
+    pub const ALL: [Self; 70] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::OpenI2cXpdResetReleased,
@@ -1445,6 +1448,7 @@ impl Paired {
         Self::RateHighest,
         Self::HeCoHosted,
         Self::BssidSet,
+        Self::TriggerQueue,
         Self::RingPublished,
         Self::SecondBankAdded,
         Self::SecondBankEnded,
@@ -1519,6 +1523,7 @@ impl Paired {
             Self::RateHighest => rate_highest::PAIR.name,
             Self::HeCoHosted => he_co_hosted::PAIR.name,
             Self::BssidSet => bssid_set::PAIR.name,
+            Self::TriggerQueue => trigger_queue::PAIR.name,
             Self::RingPublished => ring_published::PAIR.name,
             Self::SecondBankAdded => second_bank::ADDED.name,
             Self::SecondBankEnded => second_bank::ENDED.name,
@@ -1594,6 +1599,7 @@ impl Paired {
             Self::RateHighest => rate_highest::PAIR.vendor,
             Self::HeCoHosted => he_co_hosted::PAIR.vendor,
             Self::BssidSet => bssid_set::PAIR.vendor,
+            Self::TriggerQueue => trigger_queue::PAIR.vendor,
             Self::RingPublished => ring_published::PAIR.vendor,
             Self::SecondBankAdded => second_bank::ADDED.vendor,
             Self::SecondBankEnded => second_bank::ENDED.vendor,
@@ -1671,6 +1677,7 @@ impl Paired {
             Self::RateHighest => rate_highest::PAIR.standing(),
             Self::HeCoHosted => he_co_hosted::PAIR.standing(),
             Self::BssidSet => bssid_set::PAIR.standing(),
+            Self::TriggerQueue => trigger_queue::PAIR.standing(),
             Self::RingPublished => ring_published::PAIR.standing(),
             Self::SecondBankAdded => second_bank::ADDED.standing(),
             Self::SecondBankEnded => second_bank::ENDED.standing(),
@@ -1746,6 +1753,7 @@ impl Paired {
             Self::RateHighest => rate_highest::PAIR.differences.len(),
             Self::HeCoHosted => he_co_hosted::PAIR.differences.len(),
             Self::BssidSet => bssid_set::PAIR.differences.len(),
+            Self::TriggerQueue => trigger_queue::PAIR.differences.len(),
             Self::RingPublished => ring_published::PAIR.differences.len(),
             Self::SecondBankAdded => second_bank::ADDED.differences.len(),
             Self::SecondBankEnded => second_bank::ENDED.differences.len(),
@@ -1821,6 +1829,7 @@ impl Paired {
             Self::RateHighest => rate_highest::PAIR.starts,
             Self::HeCoHosted => he_co_hosted::PAIR.starts,
             Self::BssidSet => bssid_set::PAIR.starts,
+            Self::TriggerQueue => trigger_queue::PAIR.starts,
             Self::RingPublished => ring_published::PAIR.starts,
             Self::SecondBankAdded => second_bank::ADDED.starts,
             Self::SecondBankEnded => second_bank::ENDED.starts,
@@ -1896,6 +1905,7 @@ impl Paired {
             Self::RateHighest => rate_highest::PAIR.start,
             Self::HeCoHosted => he_co_hosted::PAIR.start,
             Self::BssidSet => bssid_set::PAIR.start,
+            Self::TriggerQueue => trigger_queue::PAIR.start,
             Self::RingPublished => ring_published::PAIR.start,
             Self::SecondBankAdded => second_bank::ADDED.start,
             Self::SecondBankEnded => second_bank::ENDED.start,
@@ -2145,6 +2155,9 @@ impl Paired {
                 format!("{case:?}")
             }),
             Self::RateHighest => report(&rate_highest::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::TriggerQueue => report(&trigger_queue::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
             Self::BssidSet => report(&bssid_set::PAIR, image, functions, hold, |case| {

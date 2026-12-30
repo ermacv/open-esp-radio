@@ -238,7 +238,7 @@ impl<P: Placement> Mac<P> {
     ///
     /// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::mac_tx_set_tb` and
     /// `libpp[hal_mac_tx.o]::mac_tx_set_mplen`, whose bitmap of free entries
-    /// is software's alone.
+    /// is software's alone; the pair `trigger-queue`.
     pub fn prepare_he_trigger_based_queue(&mut self, program: MacHeTbProgram<'_>) {
         let queue = program.queue;
         let element = queue.queue().bank();

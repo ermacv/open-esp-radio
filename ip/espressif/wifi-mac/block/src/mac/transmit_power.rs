@@ -172,7 +172,8 @@ impl<P: Placement> Mac<P> {
     /// Replace the power of one RU, the others' kept.
     ///
     /// SOURCE(esp32s31): complete `hal_mac_set_tb_max_pwr` with both its jump tables: one
-    /// fresh-read edge of the six-bit field.
+    /// fresh-read edge of the six-bit field. It runs against this:
+    /// `BLOB_LIBPP_TRIGGER_ANSWERS_RUN_20261230`.
     pub fn set_partial_ru_power(&mut self, ru: PartialRu, power: TxPowerIndex) {
         let words = &mut self.words;
         // The packed words hold the 26-, the 52- and the 106-tone RUs in the
