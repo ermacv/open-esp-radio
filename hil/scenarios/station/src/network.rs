@@ -111,10 +111,18 @@ impl Network {
         off_the_air(cx)
     }
 
-    /// It is on the air again, as it was.
-    pub fn comes_back(&self, cx: &mut Cx<'_>) -> Result<(), Failure> {
+    /// It leaves the air, and nobody is told. `name` is the operation's, one a case.
+    pub fn vanishes(&self, cx: &mut Cx<'_>, name: &str) -> Result<(), Failure> {
+        let request = RouterOperation::VanishAccessPoint;
+        cx.operate(name, Operation::Router { request })?
+            .finished(SERVED)?;
+        Ok(())
+    }
+
+    /// It is on the air again, as it was, by the operation `name`.
+    pub fn comes_back(&self, cx: &mut Cx<'_>, name: &str) -> Result<(), Failure> {
         let request = RouterOperation::StartAccessPoint;
-        cx.operate("router-on", Operation::Router { request })?
+        cx.operate(name, Operation::Router { request })?
             .finished(SERVED)?;
         Ok(())
     }
