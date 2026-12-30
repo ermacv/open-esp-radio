@@ -5,6 +5,7 @@ use std::time::Duration;
 use oer_portable_values_power::Dbm;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_wire::phy::{LegacyRate, PhyRate};
+use oer_protocols_ieee80211_wire::security::overriding::RsnVariant;
 
 use crate::{
     Count, End, Listened, Rate, Rates, Refusal, Request, Response, Row, Station, Touch, Way, Ways,
@@ -704,4 +705,25 @@ fn a_way_goes_at_the_rate_of_most_of_its_data() {
             .heard(Ppdu::Alone, &data(RECEIVER), 0);
     let shared = Rates::of(&shared.octets, Way::From(Eui48::new(SENDER))).unwrap();
     assert!(!shared.most(fast) && !shared.most(|rate| !fast(rate)));
+}
+
+/// The last request says which element it goes by.
+#[test]
+fn a_joining_tells_which_rsn_element_its_request_names() {
+    let request = |elements: &[u8]| {
+        let body = [&[0x11, 0, 1, 0][..], elements].concat();
+        between([0, 0], SENDER, RECEIVER, &body)
+    };
+    let of = |elements: &[&[u8]]| {
+        let file = elements.iter().fold(File::new(), |file, one| {
+            file.heard(Ppdu::Alone, &request(one), 0)
+        });
+        joining(&file.octets, Eui48::new(SENDER)).unwrap().selection
+    };
+    let named = |variant| [0xdd, 5, 0x50, 0x6f, 0x9a, 0x2c, variant];
+    let another = [0xdd, 5, 0x50, 0x6f, 0x9a, 0x20, 1];
+    assert_eq!(of(&[&another]), None);
+    let both = [&another[..], &named(1)].concat();
+    assert_eq!(of(&[&named(0), &both]), Some(RsnVariant::RsneOverride));
+    assert_eq!(of(&[&both, &named(0)]), Some(RsnVariant::Rsne));
 }

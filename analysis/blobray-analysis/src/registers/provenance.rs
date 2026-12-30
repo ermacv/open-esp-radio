@@ -444,12 +444,17 @@ impl Domain for Provenance {
     }
 }
 
-fn same_provenance_word(a: &AbstractValue, aw: u8, b: &AbstractValue, bw: u8) -> bool {
-    aw == bw
-        && match (exact_address(a), exact_address(b)) {
-            (Some(a), Some(b)) => a == b,
-            _ => a == b,
-        }
+fn same_provenance_word(
+    facts: &Expressions<'_>,
+    a: &AbstractValue,
+    aw: u8,
+    b: &AbstractValue,
+    bw: u8,
+) -> bool {
+    match (exact_address(a), exact_address(b)) {
+        (Some(a), Some(b)) => aw == bw && a == b,
+        _ => same_word(facts, a, aw, b, bw),
+    }
 }
 
 /// Stored bits from a second instantiation of the shared CFG engine.
@@ -553,6 +558,7 @@ impl<S> StoredProvenanceEvaluator<'_, '_, S> {
                                 width: loaded_width,
                                 low,
                                 same_word: same_provenance_word(
+                                    self.engine.facts,
                                     loaded,
                                     loaded_width,
                                     address,

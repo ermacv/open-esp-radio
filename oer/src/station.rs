@@ -25,7 +25,10 @@ pub use oer_protocols_ieee80211_core_datapath::engine::{RxRefusals, UnitsInParts
 /// The network of the station, and the numbers of its joins and of its link.
 pub use oer_protocols_ieee80211_core_roles_sta::{
     association::{StaPhyRequest, StaPhyRequestError},
-    join::{association::StaAssociationPolicy, sae::StaSaePolicy},
+    join::{
+        association::StaAssociationPolicy,
+        sae::{StaSaeFailure, StaSaePolicy},
+    },
     link_monitor::StaLinkPolicy,
     machine::{
         BeaconContradiction, BeaconRefusals, BeaconsStand, ScanEnds, StaDisconnectReason,
@@ -63,6 +66,7 @@ pub use oer_protocols_ieee80211_wire::{
     block_ack::frame::BlockAckWindow,
     frame::FrameProtection,
     security::{LinkSecurity, rsn::Akm},
+    status::{ReasonCode, StatusCode},
     tsf::{ComebackTime, NonZeroTimeUnits},
 };
 /// The rules of a country.

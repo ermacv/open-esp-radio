@@ -3,17 +3,20 @@
 use embassy_futures::select::{Either, select};
 use oer::network::Eui48;
 use oer::station::{
-    self, BeaconRefusals, BeaconsStand, Link, LinkSecurity, StaDisconnectReason, StationFailure,
+    self, BeaconRefusals, BeaconsStand, Link, LinkSecurity, StaDisconnectReason, StaSaeFailure,
+    StationFailure,
 };
 use oer::time::{Clock, Instant};
 use oer_hil_services_station::{
-    Akm, Beacons, LinkStands, Linked, Management, Observer, Protection, Read, Refusals, Stands, Why,
+    Akm, Beacons, LinkStands, Linked, Management, Observer, Protection, Read, Refusals, Stands,
+    Transition, Why,
 };
 use oer_portable_memory_hand_over::exchange::Asking;
 use oer_portable_memory_hand_over::one_context::Latest;
 
 /// Nothing came yet.
 pub const NOTHING: Stands = Stands {
+    transition: Transition::Unsaid,
     beacons: Beacons::Open,
     beacon_news: 0,
     own: [0; 6],
@@ -60,6 +63,10 @@ pub async fn follow(
                         BeaconsStand::Open => Beacons::Open,
                         BeaconsStand::Proven => Beacons::Proven,
                         BeaconsStand::Refused(refused) => Beacons::Refused(refusals(refused)),
+                    };
+                    now.transition = match said.transition {
+                        station::Transition::Unsaid => Transition::Unsaid,
+                        station::Transition::Over => Transition::Over,
                     };
                     if beacons != now.beacons {
                         now.beacons = beacons;
@@ -135,6 +142,9 @@ pub fn why(failure: StationFailure) -> Why {
         StationFailure::Station(reason) => match reason {
             StaDisconnectReason::NotFound { .. } => Why::NotFound,
             StaDisconnectReason::HandshakeFailed => Why::Handshake,
+            StaDisconnectReason::Sae(StaSaeFailure::Rejected { status_code }) => Why::SaeRefused {
+                status: status_code.value(),
+            },
             StaDisconnectReason::Sae(_) => Why::Sae,
             StaDisconnectReason::NoHashToElement { .. } => Why::NoHashToElement,
             StaDisconnectReason::AuthenticationFailed => Why::Authentication,

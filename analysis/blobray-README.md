@@ -50,7 +50,9 @@ with precedence `uses` > `unknown` > `preserved` > `unused`:
   an untracked or escaping stack spill, an unsupported operation, or a work
   limit. An unrelated unknown value does not affect other loads.
 - `preserved` identifies bits only stored back into the same word at their
-  original positions, unchanged. A moved or inverted bit has a `Store` sink.
+  original positions, unchanged. A moved or inverted bit has a `Store` sink. An
+  address computed anew by the same operations on the same values is the same
+  word: a block's base made of its number, for one.
 - `unused` contains the remaining bits proven to reach no sink or stopping
   point in the analyzed function.
 
