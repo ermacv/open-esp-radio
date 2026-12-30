@@ -5150,7 +5150,9 @@ dependencies = [
  "oer-portable-machine-riscv",
  "oer-portable-memory-dma",
  "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
  "oer-portable-values-bounded",
+ "oer-soc-espressif-family-contracts-layout",
 ]
 
 [[package]]
