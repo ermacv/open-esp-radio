@@ -176,9 +176,8 @@ fn a_word_of_what_no_socket_sent_is_a_stray() {
         assert_eq!(input!(stack, quench), [NetEvent::Icmp(IcmpDrop::Other)]);
         assert_eq!(heard!(stack, &socket), None);
         // A closed socket hears nothing.
-        let close = stack.close(socket).unwrap();
+        let _closing = stack.close(socket).unwrap();
         assert_eq!(input!(stack, says(NOBODY, ours)), STRAY);
-        stack.drop_observer(close);
     });
 }
 
@@ -307,7 +306,7 @@ fn a_word_left_unread_goes_with_its_socket() {
         assert!(input!(stack, says(NOBODY, quote(PEER_IP, 53, 30))).is_empty());
         let close = stack.close(socket).unwrap();
         assert_eq!(stack.pool().free(), free);
-        stack.drop_observer(close);
+        stack.closed(close);
         let again = stack.open(PORT, best_effort()).unwrap();
         assert_eq!(heard!(stack, &again), None, "it was the last one's");
     });

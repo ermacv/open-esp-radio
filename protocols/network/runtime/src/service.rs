@@ -17,10 +17,10 @@ use oer_protocols_network_contracts_ethernet::{
     Bringer, CopyPlace as _, FramePort, FrameSource, Priority,
 };
 use oer_protocols_network_core::{
-    CommandId, CommandState, CopyPlaces, CoreBrand, CoreRoom, Count, Demand, Ends, Evicted,
-    Eviction, Flow, Grant, Group, Intake, Interface, LentDatagram, LinkNews, LoansRefused,
-    NeighborWrites, NetEvent, NetworkOwner, NoServer, NoTcp, OpenRefused, Outcome, Payload,
-    PlaceOfBlocks, Pool, Serves, SocketId, Streams, Tells, Told, Unsent,
+    CopyPlaces, CoreBrand, CoreRoom, Count, Demand, Ends, Evicted, Eviction, Flow, Grant, Group,
+    Intake, Interface, LentDatagram, LinkNews, LoansRefused, NeighborWrites, NetEvent,
+    NetworkOwner, NoServer, NoTcp, OpenRefused, Outcome, Payload, PlaceOfBlocks, Pool, Serves,
+    SocketEnd, SocketId, StaleSocket, Streams, Tells, Told, Unsent, Went, Whose,
 };
 use oer_protocols_network_wire::ip::Dscp;
 
@@ -234,8 +234,8 @@ struct Open<B, const CREDITS: usize> {
 /// Whether a socket is open in the core.
 enum Standing<B, const CREDITS: usize> {
     Open(Open<B, CREDITS>),
-    /// Its close is asked, and its result did not come.
-    Closing(CommandId<B>),
+    /// Its close is asked, and the core did not tell it yet.
+    Closing,
     Closed,
 }
 
@@ -243,24 +243,24 @@ impl<B, const CREDITS: usize> Standing<B, CREDITS> {
     const fn open(&self) -> Option<&Open<B, CREDITS>> {
         match self {
             Self::Open(open) => Some(open),
-            Self::Closing(_) | Self::Closed => None,
+            Self::Closing | Self::Closed => None,
         }
     }
 
     const fn open_mut(&mut self) -> Option<&mut Open<B, CREDITS>> {
         match self {
             Self::Open(open) => Some(open),
-            Self::Closing(_) | Self::Closed => None,
+            Self::Closing | Self::Closed => None,
         }
     }
 
     /// Close it by `close`, if it is open.
-    fn close(&mut self, close: impl FnOnce(SocketId<B>) -> Option<CommandId<B>>) {
+    fn close(&mut self, close: impl FnOnce(SocketId<B>) -> Result<(), StaleSocket>) {
         if let Self::Open(_) = self
             && let Self::Open(Open { id, .. }) = replace(self, Self::Closed)
-            && let Some(close) = close(id)
+            && let Ok(()) = close(id)
         {
-            *self = Self::Closing(close);
+            *self = Self::Closing;
         }
     }
 }
@@ -273,10 +273,6 @@ struct Bound<'m, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usi
     stands: Standing<B, CREDITS>,
     /// Where the core tells this socket's ends, which outlives its close.
     ends: Ends<B>,
-    /// The right to each accepted command's result and the socket's tag of
-    /// it, at the command's place in the core: an end the core tells is
-    /// matched here by place and generation.
-    commands: [Commanded<B, CREDITS>; CREDITS],
     /// Whether its received datagrams flow to its lane.
     delivery: Delivery<'m, B, SIZE, RECEIVED, CREDITS>,
     /// What this socket's reserved blocks count toward.
@@ -1223,12 +1219,8 @@ impl<
                 bound.unsent(tag, Sent::Ended(Outcome::Closed));
                 continue;
             };
-            match self.owner.send(now, socket, remote, block) {
-                Ok(command) => {
-                    let work = command.work();
-                    if let Some(place) = work.place() {
-                        *place.slot(&mut bound.commands) = Commanded::Runs(command, tag);
-                    }
+            match self.owner.send(now, socket, remote, block, tag) {
+                Ok(work) => {
                     if raised != Some(remote) {
                         let told = self.owner.tell(port, now, socket, work);
                         raised = (told == Told::Raised).then_some(remote);
@@ -1248,7 +1240,7 @@ impl<
             asks.close.take();
             report(events, || ServiceEvent::Took(crate::RequestKind::Close));
             if bound.stands.open().is_some() {
-                bound.stands.close(|id| self.owner.close(id).ok());
+                bound.stands.close(|id| self.owner.close(id));
                 if let Standing::Closed = bound.stands {
                     bound.closed();
                 }
@@ -1408,9 +1400,28 @@ impl<
                         most = most.min(usize::from(TURN_PROMPT));
                     }
                     report(events, || ServiceEvent::Accepted);
-                    // The datagram's one outcome is its producer's now.
-                    if let Some((work, tag)) = transmitted.ended {
-                        self.local.accepted(work, tag);
+                    // The datagram's one end is told here, to whoever it is of.
+                    match transmitted.ended {
+                        Some(Went {
+                            flow,
+                            whose: Whose::Credit(credit),
+                            ..
+                        }) => {
+                            if let Some(bound) = self
+                                .bound
+                                .iter()
+                                .filter_map(|place| place.as_ref())
+                                .find(|bound| bound.is_of(flow))
+                            {
+                                bound.ended(credit, Sent::Ended(Outcome::Accepted));
+                            }
+                        }
+                        Some(Went {
+                            work,
+                            whose: Whose::Produced(tag),
+                            ..
+                        }) => self.local.accepted(work, tag),
+                        None => {}
                     }
                 }
                 Err(Unsent::NoBuffer) if waits => break PublishEnd::NoBuffer,
@@ -1640,16 +1651,6 @@ impl<
     }
 }
 
-/// What runs in a command's place, and the tag of its credit.
-///
-/// Nothing is told by a zero octet, so an empty table is one stretch of zeroes and is written where the service
-/// stays: a table that is not is built on the stack and moved, whatever its length.
-#[repr(u8)]
-enum Commanded<B, const CREDITS: usize> {
-    Nothing,
-    Runs(CommandId<B>, Index<CREDITS>),
-}
-
 /// Whether a socket got a block it is owed.
 enum Granted {
     Block,
@@ -1676,9 +1677,15 @@ impl<'m, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H>
                 id,
                 reserving: Length::ZERO,
             }),
-            commands: [const { Commanded::Nothing }; CREDITS],
             delivery: Delivery::Flowing,
         }
+    }
+
+    /// Whether the open socket's work is `flow`.
+    fn is_of(&self, flow: Flow) -> bool {
+        self.stands
+            .open()
+            .is_some_and(|open| open.id.flow() == flow)
     }
 
     /// How many sends lie in its lane.
@@ -1726,15 +1733,11 @@ impl<'m, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H>
         self.ending.0.credits.tell(tag, sent);
     }
 
-    /// Whether nothing of a dropped socket is left: its close and its commands ended, and nobody
-    /// has the right to a result of theirs.
+    /// Whether nothing of a dropped socket is left: its close ended, and each credit is free, which is a
+    /// command's until its end was told and nobody has the right to it.
     fn rests(&self) -> bool {
         matches!(self.delivery, Delivery::Abandoned(_))
             && matches!(self.stands, Standing::Closed)
-            && self
-                .commands
-                .iter()
-                .all(|place| matches!(place, Commanded::Nothing))
             && self.ending.0.credits.all_free()
     }
 
@@ -1755,7 +1758,7 @@ impl<'m, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H>
             self.ended(tag, Sent::Ended(Outcome::Closed));
         }
         self.ending.0.asks.empties();
-        self.stands.close(|id| owner.close(id).ok());
+        self.stands.close(|id| owner.close(id));
         self.delivery = Delivery::Abandoned(side);
     }
 
@@ -1771,44 +1774,24 @@ impl<'m, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H>
         owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
         count: &impl Count,
     ) {
-        // Only what the core told ended: running commands are not looked at.
-        while let Some(work) = owner.next_end(&self.ends, count) {
-            if let Standing::Closing(close) = &self.stands
-                && close.work() == work
-            {
-                if let Standing::Closing(close) = replace(&mut self.stands, Standing::Closed) {
-                    match owner.take_result(close) {
-                        CommandState::Finished(_) | CommandState::Gone => self.closed(),
-                        // An end is told once it is a result, so this keeps its right.
-                        CommandState::Running(close) => self.stands = Standing::Closing(close),
-                    }
+        // Only what the core tells: running commands are not looked at, and what the port took ended as it went.
+        while let Some(end) = owner.next_end(&self.ends, count) {
+            match end {
+                SocketEnd::Work {
+                    whose: Whose::Credit(credit),
+                    outcome,
+                    ..
+                } => self.ended(credit, Sent::Ended(outcome)),
+                SocketEnd::Closed => {
+                    self.stands = Standing::Closed;
+                    self.closed();
                 }
-                continue;
+                // No producer declares on a socket of an application's.
+                SocketEnd::Work {
+                    whose: Whose::Produced(_),
+                    ..
+                } => {}
             }
-            // The generation decides: a told end that is not this right's
-            // command leaves the right where it is.
-            let Some(slot) = work
-                .place()
-                .map(|place| place.slot(&mut self.commands))
-                .filter(
-                    |slot| matches!(slot, Commanded::Runs(command, _) if command.work() == work),
-                )
-            else {
-                continue;
-            };
-            let Commanded::Runs(command, tag) = core::mem::replace(slot, Commanded::Nothing) else {
-                continue;
-            };
-            let sent = match owner.take_result(command) {
-                CommandState::Finished(outcome) => Sent::Ended(outcome),
-                // An end is told once it is a result, so this keeps its right.
-                CommandState::Running(command) => {
-                    *slot = Commanded::Runs(command, tag);
-                    continue;
-                }
-                CommandState::Gone => Sent::Ended(Outcome::Unknown),
-            };
-            self.ended(tag, sent);
         }
         if let Delivery::Blocked = self.delivery {
             self.delivery = Delivery::Flowing;

@@ -1,12 +1,11 @@
-//! Each work's one record: its end told once, by place and generation, the
-//! told end no right to its result, and running work offered in the order it
-//! was accepted.
+//! Each work's one record: its end told once, with what named it, its place
+//! free from then on, and running work offered in the order it was accepted.
 
 use oer_protocols_network_wire::address::Ipv4Address;
 use std::vec::Vec;
 
 use super::*;
-use crate::{CommandId, Ends, WorkId};
+use crate::{Ends, SocketEnd, Whose, WorkId};
 use oer_portable_values_bounded::Index;
 
 /// Four places a socket, to see an order among them.
@@ -28,14 +27,13 @@ fn wide(test: impl for<'n> FnOnce(&mut Wide<'n, LocalNetwork<'n>>)) {
     });
 }
 
-fn told<B, P: FramePort, const S: usize, const C: usize>(
-    stack: &mut NetworkOwner<'_, B, SIZE, S, C, 2, 2, P>,
-    ends: &Ends<B>,
-) -> Vec<WorkId> {
-    // One more than the ends there can be, so that a core that tells one for
-    // ever fails the test and does not fill the memory.
-    core::iter::from_fn(|| stack.next_end(ends, &()))
-        .take(S * C + 1)
+/// What ended of `ends`' socket and the port did not take: each work and how, `None` its close.
+fn told<B>(stack: &mut Wide<'_, B>, ends: &Ends<B>) -> Vec<Option<(WorkId, Outcome)>> {
+    finite(core::iter::from_fn(|| stack.next_end(ends, &())))
+        .map(|end| match end {
+            SocketEnd::Work { work, outcome, .. } => Some((work, outcome)),
+            SocketEnd::Closed => None,
+        })
         .collect()
 }
 
@@ -43,7 +41,7 @@ fn send_wide<B: core::fmt::Debug>(
     stack: &mut Wide<'_, B>,
     socket: &crate::SocketId<B>,
     data: &[u8],
-) -> CommandId<B> {
+) -> WorkId {
     let block = filled(stack.pool(), data);
     stack.send(at(1), socket, peer(), block).unwrap()
 }
@@ -55,13 +53,50 @@ fn transmit_next<B>(stack: &mut Wide<'_, B>) {
         .unwrap();
 }
 
-/// The command place of `work`, of a socket with three at the most; none of a close.
-fn nth(work: WorkId) -> Option<usize> {
-    work.place::<3>().map(Index::get)
+/// The core takes back the `nth` datagram of those that wait, oldest first.
+fn evicts<B: core::fmt::Debug>(stack: &mut Wide<'_, B>, nth: usize) {
+    let queued = stack.queued().nth(nth).unwrap();
+    assert_eq!(
+        stack.evict(queued, Eviction::MemoryPressure),
+        Evicted::TakenBack
+    );
+}
+
+const EVICTED: Outcome = Outcome::Evicted(Eviction::MemoryPressure);
+
+/// The port took it: its end comes with the call that sent it, with its credit, and its place serves the next.
+#[test]
+fn a_datagram_that_went_ends_with_its_frame() {
+    wide(|stack| {
+        let socket = stack.open(5000, best_effort()).unwrap();
+        let ends = socket.ends();
+        for nth in [2, 0, 3] {
+            let credit = Index::residue(nth);
+            let block = filled(stack.pool(), b"goes");
+            let owner = &mut **stack;
+            let work = owner.send(at(1), &socket, peer(), block, credit).unwrap();
+            assert_eq!(work.place::<4>(), Index::FIRST, "the place that freed");
+            let mut next = stack.poll_demand(at(1)).map(|demand| demand.grant());
+            let mut port = Port::default();
+            let owner = &mut **stack;
+            let went = owner
+                .transmit(&mut port, at(1), &mut next, unproduced, |_| true, &())
+                .unwrap();
+            assert_eq!(
+                went.ended,
+                Some(crate::Went {
+                    work,
+                    flow: socket.flow(),
+                    whose: Whose::Credit(credit),
+                })
+            );
+            assert!(told(stack, &ends).is_empty(), "told once");
+        }
+    });
 }
 
 #[test]
-fn each_end_is_told_once_in_the_order_it_came() {
+fn each_other_end_is_told_once_in_the_order_it_came() {
     wide(|stack| {
         let socket = stack.open(5000, best_effort()).unwrap();
         let ends = socket.ends();
@@ -69,22 +104,15 @@ fn each_end_is_told_once_in_the_order_it_came() {
         let second = send_wide(stack, &socket, b"two");
         let third = send_wide(stack, &socket, b"three");
         assert!(told(stack, &ends).is_empty(), "running work is not told");
-        // Three commands at once take the first three places.
-        assert_eq!(
-            [first.work(), second.work(), third.work()].map(nth),
-            [Some(0), Some(1), Some(2)]
-        );
+        // Three at once take the first three places.
+        assert_eq!([first, second, third].map(nth), [0, 1, 2]);
+        evicts(stack, 2);
+        assert_eq!(told(stack, &ends), [Some((third, EVICTED))]);
+        evicts(stack, 1);
         transmit_next(stack);
-        assert_eq!(told(stack, &ends), [first.work()]);
-        transmit_next(stack);
-        transmit_next(stack);
-        assert_eq!(told(stack, &ends), [second.work(), third.work()]);
+        assert_eq!(told(stack, &ends), [Some((second, EVICTED))]);
         assert!(told(stack, &ends).is_empty(), "told once");
-        // A told end is no right: the result waits for its command.
-        for command in [first, second, third] {
-            assert_eq!(finished(stack.take_result(command)), Outcome::Accepted);
-        }
-        assert!(told(stack, &ends).is_empty());
+        assert_eq!(finished(stack.take_result(first)), Outcome::Accepted);
     });
 }
 
@@ -93,69 +121,38 @@ fn an_end_met_again_is_not_told_again() {
     wide(|stack| {
         let socket = stack.open(5000, best_effort()).unwrap();
         let ends = socket.ends();
-        let command = send_wide(stack, &socket, b"evicted");
+        let work = send_wide(stack, &socket, b"evicted");
         let stale = stack.poll_demand(at(1)).unwrap().grant();
-        let queued = stack.queued().next().unwrap();
-        assert_eq!(
-            stack.evict(queued, Eviction::MemoryPressure),
-            Evicted::TakenBack
-        );
+        evicts(stack, 0);
         // Its grant and its socket's close meet an end already.
         assert_eq!(
             stack.transmit(at(1), stale, unproduced, |_| true, &()),
             Err(Unsent::Stale)
         );
         assert!(stack.queued().next().is_none());
-        let close = stack.close(socket).unwrap();
-        assert_eq!(told(stack, &ends), [command.work(), close.work()]);
-        assert_eq!(
-            finished(stack.take_result(command)),
-            Outcome::Evicted(Eviction::MemoryPressure)
-        );
-        assert_eq!(finished(stack.take_result(close)), Outcome::SocketClosed);
+        let _closing = stack.close(socket).unwrap();
+        assert_eq!(told(stack, &ends), [Some((work, EVICTED)), None]);
     });
 }
 
+/// A place whose end waits to be told is taken by nobody, and once it is told the next work there is another.
 #[test]
-fn a_result_read_before_its_end_is_told_is_never_told() {
+fn a_place_is_free_once_its_end_is_told() {
     wide(|stack| {
         let socket = stack.open(5000, best_effort()).unwrap();
         let ends = socket.ends();
-        let read = send_wide(stack, &socket, b"read");
-        transmit_next(stack);
-        let place = nth(read.work());
-        assert_eq!(finished(stack.take_result(read)), Outcome::Accepted);
-        let unobserved = send_wide(stack, &socket, b"unobserved");
-        transmit_next(stack);
-        stack.drop_observer(unobserved);
-        assert!(told(stack, &ends).is_empty());
-        // The place serves again, under another generation.
-        let next = send_wide(stack, &socket, b"next");
-        assert_eq!(nth(next.work()), place, "the first place freed");
-        transmit_next(stack);
-        assert_eq!(told(stack, &ends), [next.work()]);
-        assert_eq!(finished(stack.take_result(next)), Outcome::Accepted);
-    });
-}
-
-#[test]
-fn a_told_end_names_its_generation_and_an_old_right_finds_nothing() {
-    wide(|stack| {
-        let socket = stack.open(5000, best_effort()).unwrap();
-        let ends = socket.ends();
-        let old = send_wide(stack, &socket, b"old");
-        transmit_next(stack);
-        assert_eq!(told(stack, &ends), [old.work()]);
-        let old_work = old.work();
-        assert_eq!(finished(stack.take_result(old)), Outcome::Accepted);
-        let new = send_wide(stack, &socket, b"new");
-        transmit_next(stack);
-        let [end] = told(stack, &ends)[..] else {
-            panic!("one end");
-        };
-        assert_eq!(nth(end), nth(old_work));
-        assert_ne!(end, old_work, "another generation");
-        assert_eq!(end, new.work());
+        let works = [b"a", b"b", b"c", b"d"].map(|data| send_wide(stack, &socket, data));
+        evicts(stack, 2);
+        let block = filled(stack.pool(), b"refused");
+        let refused = stack.send(at(1), &socket, peer(), block).unwrap_err();
+        assert_eq!(refused.reason, SendRefusal::NoPlace);
+        assert_eq!(told(stack, &ends), [Some((works[2], EVICTED))]);
+        let next = stack
+            .send(at(1), &socket, peer(), refused.block)
+            .ok()
+            .unwrap();
+        assert_eq!(nth(next), nth(works[2]));
+        assert_ne!(next, works[2], "another generation");
     });
 }
 
@@ -165,24 +162,18 @@ fn the_ends_of_a_closed_socket_tell_nothing_of_the_next_in_its_place() {
         let first = stack.open(5000, best_effort()).unwrap();
         let old = first.ends();
         let close = stack.close(first).unwrap();
-        assert_eq!(
-            finite(core::iter::from_fn(|| stack.next_end(&old, &()))).count(),
-            1
-        );
-        assert_eq!(finished(stack.take_result(close)), Outcome::SocketClosed);
+        stack.closed(close);
         let second = stack.open(5001, best_effort()).unwrap();
         let block = stack.pool().take().unwrap();
         let broadcast = Remote {
             address: Ipv4Address::new([192, 0, 2, 255]),
             port: 7,
         };
-        let command = stack.send(at(0), &second, broadcast, block).unwrap();
-        let demand = stack.poll_demand(at(0)).unwrap();
-        stack
-            .transmit(at(0), demand.grant(), unproduced, |_| true, &())
-            .unwrap();
-        assert_eq!(stack.next_end(&old, &()), None, "another socket's end");
-        assert_eq!(stack.next_end(&second.ends(), &()), Some(command.work()));
+        let _work = stack.send(at(0), &second, broadcast, block).unwrap();
+        let of_it = second.ends();
+        let _closing = stack.close(second).unwrap();
+        assert!(stack.next_end(&old, &()).is_none(), "another socket's end");
+        assert!(stack.next_end(&of_it, &()).is_some());
     });
 }
 
@@ -196,7 +187,7 @@ fn running_work_is_offered_in_the_order_it_was_accepted() {
         assert_eq!(finished(stack.take_result(first)), Outcome::Accepted);
         // The third takes the first's place, and goes after the second.
         let third = send_wide(stack, &socket, b"third");
-        assert_eq!(nth(third.work()), Some(0));
+        assert_eq!(nth(third), 0);
         transmit_next(stack);
         transmit_next(stack);
         assert_eq!(finished(stack.take_result(second)), Outcome::Accepted);
@@ -211,14 +202,14 @@ fn a_close_tells_every_running_end_before_its_own() {
     wide(|stack| {
         let socket = stack.open(5000, best_effort()).unwrap();
         let ends = socket.ends();
-        let commands: Vec<_> = (0..4_u8).map(|n| send_wide(stack, &socket, &[n])).collect();
-        let close = stack.close(socket).unwrap();
-        let mut expected: Vec<_> = commands.iter().map(CommandId::work).collect();
-        expected.push(close.work());
+        let works: Vec<_> = (0..4_u8).map(|n| send_wide(stack, &socket, &[n])).collect();
+        let _closing = stack.close(socket).unwrap();
+        let mut expected: Vec<_> = works
+            .iter()
+            .map(|work| Some((*work, Outcome::Closed)))
+            .collect();
+        expected.push(None);
         assert_eq!(told(stack, &ends), expected);
-        for command in commands {
-            assert_eq!(finished(stack.take_result(command)), Outcome::Closed);
-        }
         assert_eq!(stack.pool().free(), BLOCKS);
     });
 }
@@ -250,15 +241,7 @@ fn acceptance_order_is_no_send_order_a_ready_datagram_goes_before_one_waiting_fo
     });
 }
 
-/// A close's result read before its end was told frees its place: no end of
-/// it is told after.
-#[test]
-fn a_close_read_before_its_end_is_told_is_told_no_more() {
-    wide(|stack| {
-        let socket = stack.open(5000, best_effort()).unwrap();
-        let ends = socket.ends();
-        let close = stack.close(socket).unwrap();
-        assert_eq!(finished(stack.take_result(close)), Outcome::SocketClosed);
-        assert!(told(stack, &ends).is_empty());
-    });
+/// The place of `work`.
+fn nth(work: WorkId) -> usize {
+    work.place::<4>().get()
 }

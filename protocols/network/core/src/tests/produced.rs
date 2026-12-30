@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::vec::Vec;
 
 use super::*;
-use crate::{Declined, Ends, Payload, TagState, WorkId};
+use crate::{Declined, Ends, Payload, SocketEnd, TagState, Whose, WorkId};
 
 /// The data a producer writes for `work`: its place, then a count.
 fn pattern(length: usize) -> Vec<u8> {
@@ -58,7 +58,14 @@ fn produce_next<B>(
 /// The next declared work of `ends`' socket to end, with its tag and
 /// outcome.
 fn end_of<B>(stack: &mut Stack<'_, B>, ends: &Ends<B>) -> Option<(WorkId, u32, Outcome)> {
-    stack.next_declared_end(ends, &())
+    match stack.next_end(ends, &())? {
+        SocketEnd::Work {
+            work,
+            whose: Whose::Produced(tag),
+            outcome,
+        } => Some((work, tag, outcome)),
+        other => panic!("{other:?}"),
+    }
 }
 
 /// Every tag is current but `stale`.
@@ -143,7 +150,7 @@ fn a_declaration_is_refused_as_a_send_is() {
             Some(SendRefusal::NeighborsFull)
         );
         let close = stack.close(other).unwrap();
-        assert_eq!(finished(stack.take_result(close)), Outcome::SocketClosed);
+        stack.closed(close);
         assert!(stack.declare(at(0), &socket, third, octets(10), 9).is_ok());
     });
 }
@@ -450,7 +457,7 @@ fn a_close_ends_declared_work_and_its_stale_grant_fills_nothing() {
         );
         assert_eq!(calls.get(), 0, "no fill");
         assert_eq!(end_of(stack, &ends), Some((work, 26, Outcome::Closed)));
-        assert_eq!(finished(stack.take_result(close)), Outcome::SocketClosed);
+        stack.closed(close);
         assert!(stack.port().sent.is_empty());
     });
 }
@@ -645,7 +652,7 @@ fn the_neighbor_counter_moves_on_every_release_of_protection() {
         let close = stack.close(socket).unwrap();
         moved(stack, "a close");
         assert_eq!(end_of(stack, &ends).map(|end| end.0), Some(work));
-        let _ = stack.take_result(close);
+        stack.closed(close);
         // A resolution given up.
         let socket = stack.open_local(6001, best_effort()).unwrap();
         let far = Remote {

@@ -39,7 +39,7 @@ use crate::loans::{Lender, LoansRefused, NotLent};
 use crate::neighbor::{Holds, Learned, Look, NeighborWrites, Neighbors};
 use crate::payload::Payload;
 use crate::places::{
-    Declared, Place, PlaceAt, PlaceNumber, Places, Protection, Run, Sending, Vacant, Waits,
+    Declared, Place, Places, Protection, Run, Sending, ToldEnd, Vacant, Waits, Whose,
 };
 use crate::serial::{Serial, Serials};
 use crate::tcp::connection::Works;
@@ -84,7 +84,7 @@ enum Work {
     },
     Datagram {
         socket: RowIndex,
-        place: PlaceAt,
+        place: RowIndex,
         serial: Serial,
         /// While what its demand found of the next hop holds: none for a
         /// broadcast. The station address found goes with the grant.
@@ -249,22 +249,19 @@ pub enum LinkNews {
     Changed,
 }
 
-/// One declared work, unique for its brand's life: no two open works share
+/// One accepted work, unique for its brand's life: no two open works share
 /// it, and a place's next work has another.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WorkId {
     serial: Serial,
-    place: PlaceAt,
+    place: RowIndex,
 }
 
 impl WorkId {
-    /// The command place it runs in, among the `CREDITS` of its socket; none of a close. Its
-    /// serial tells it from the place's other works.
-    pub fn place<const CREDITS: usize>(self) -> Option<Index<CREDITS>> {
-        match self.place {
-            PlaceAt::Command(at) => Some(at.within()),
-            PlaceAt::Close => None,
-        }
+    /// The command place it runs in, among the `CREDITS` of its socket. Its serial tells it from the place's other
+    /// works.
+    pub fn place<const CREDITS: usize>(self) -> Index<CREDITS> {
+        self.place.within()
     }
 }
 
@@ -598,7 +595,7 @@ pub struct Queued<B> {
     pub group: Group<B>,
     /// When it was accepted.
     pub since: Instant,
-    place: PlaceAt,
+    place: RowIndex,
     serial: Serial,
     brand: Tag<B>,
 }
@@ -610,23 +607,26 @@ impl<B> Queued<B> {
     }
 }
 
-/// A running command's right to its one result.
-#[derive(Debug, Eq, PartialEq)]
-pub struct CommandId<B> {
-    socket: RowIndex,
-    place: PlaceAt,
-    serial: Serial,
-    brand: Tag<B>,
+/// A work that ended with its frame, which the port took.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Went<T, const CREDITS: usize> {
+    pub work: WorkId,
+    /// Its socket's.
+    pub flow: Flow,
+    pub whose: Whose<T, CREDITS>,
 }
 
-impl<B> CommandId<B> {
-    /// The work this command runs.
-    pub const fn work(&self) -> WorkId {
-        WorkId {
-            serial: self.serial,
-            place: self.place,
-        }
-    }
+/// An end that a socket is told of ([`Core::next_end`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SocketEnd<T, const CREDITS: usize> {
+    /// A work's, which the port did not take.
+    Work {
+        work: WorkId,
+        whose: Whose<T, CREDITS>,
+        outcome: Outcome,
+    },
+    /// The socket's close, behind the ends of all its works.
+    Closed,
 }
 
 /// How a command ended.
@@ -638,11 +638,6 @@ pub enum Outcome {
     Unreachable,
     /// The socket closed before the port accepted it.
     Closed,
-    /// The socket's close finished.
-    SocketClosed,
-    /// Its result was taken before, so whether the datagram went out is not known here. It is
-    /// not sent again.
-    Unknown,
     /// The core's run ended before the port accepted it.
     Retired,
     /// The stack took it back before the port accepted it.
@@ -708,17 +703,6 @@ fn trouble_of(notice: &Notice<'_>) -> Trouble {
 fn text_within(mtu: u16) -> SegmentSize {
     const HEADERS: usize = IPV4_HEADER_LEN + tcp::HEADER_LEN;
     SegmentSize::nearest(Span::up_to(usize::from(mtu).saturating_sub(HEADERS)))
-}
-
-/// What became of a command.
-#[derive(Debug, Eq, PartialEq)]
-pub enum CommandState<B> {
-    /// It ended; its place freed.
-    Finished(Outcome),
-    /// It runs; the right to its result comes back.
-    Running(CommandId<B>),
-    /// Not this core's, or of a run that is over.
-    Gone,
 }
 
 /// A datagram that was received.
@@ -1841,7 +1825,8 @@ impl<
 
     /// Commit `block` as a datagram to `remote`. This is the acceptance
     /// point: a refusal returns the block and moved nothing, and after it
-    /// the block is the core's until the command's outcome.
+    /// the block is the core's until the datagram's end. That is told once, with `credit`: by the publication
+    /// whose frame its port took, or by [`Self::next_end`].
     ///
     /// # Errors
     /// [`SendRefused`], with the block.
@@ -1851,7 +1836,8 @@ impl<
         socket: &SocketId<B>,
         remote: Remote,
         block: Block<'m, B, SIZE>,
-    ) -> Result<CommandId<B>, SendRefused<'m, B, SIZE>> {
+        credit: Index<CREDITS>,
+    ) -> Result<WorkId, SendRefused<'m, B, SIZE>> {
         let length = DatagramSize::of(block.length());
         let waits = self.waits(now);
         match self.admit(now, socket, remote, length) {
@@ -1861,6 +1847,7 @@ impl<
                     block,
                     waits,
                     hop,
+                    credit,
                 })
             })),
             Err(reason) => Err(SendRefused { reason, block }),
@@ -1872,7 +1859,7 @@ impl<
     /// is the acceptance point: it takes a command place as [`Self::send`]
     /// does, with the same refusals, and no block. A refusal moved nothing;
     /// after it the work has one outcome, given with its tag once: by
-    /// [`Self::next_declared_end`] or by the publication its port took. Its place is its one record.
+    /// [`Self::next_end`] or by the publication its port took. Its place is its one record.
     ///
     /// # Errors
     /// [`SendRefusal`].
@@ -1886,7 +1873,7 @@ impl<
     ) -> Result<WorkId, SendRefusal> {
         let waits = self.waits(now);
         let admitted = self.admit(now, socket, remote, length)?;
-        let command = self.place(socket, admitted, |hop| {
+        Ok(self.place(socket, admitted, |hop| {
             Run::Declared(Declared {
                 remote,
                 length,
@@ -1894,8 +1881,7 @@ impl<
                 hop,
                 tag,
             })
-        });
-        Ok(command.work())
+        }))
     }
 
     /// Admit a datagram of `length` octets on `socket` to `remote`: its free
@@ -2014,8 +2000,8 @@ impl<
         &mut self,
         socket: &SocketId<B>,
         admitted: Admitted<CREDITS>,
-        run: impl FnOnce(Option<Ipv4Address>) -> Run<'m, B, SIZE, T>,
-    ) -> CommandId<B> {
+        run: impl FnOnce(Option<Ipv4Address>) -> Run<'m, B, SIZE, CREDITS, T>,
+    ) -> WorkId {
         let serial = self.next_serial();
         let Admitted { vacant, hop } = admitted;
         let place = vacant.number().erased();
@@ -2024,12 +2010,7 @@ impl<
         if let Some(open) = self.socket_mut(socket.index, socket.serial) {
             open.places.start(vacant, serial, run(hop));
         }
-        CommandId {
-            socket: socket.index,
-            place,
-            serial,
-            brand: PhantomData,
-        }
+        WorkId { serial, place }
     }
 
     /// Something that may have freed a neighbor entry for a new send.
@@ -2081,55 +2062,30 @@ impl<
             .forget_unneeded(|address| needs.keeps(address) || dhcp == Some(address));
     }
 
-    /// The command's result, once it ended: its place frees.
-    pub fn take_result(&mut self, command: CommandId<B>) -> CommandState<B> {
-        let socket = command.socket.within().slot(&mut self.sockets);
-        let taken = socket.places.take(command.place, command.serial);
-        match taken {
-            None => CommandState::Gone,
-            Some(crate::places::Taken::Ended(outcome)) => CommandState::Finished(outcome),
-            Some(crate::places::Taken::Running) => CommandState::Running(command),
-        }
-    }
-
-    /// The next of `ends`' socket's commands to end since this last told it,
-    /// oldest end first, the close's among them: each end is told once, as
-    /// the work's place and generation. Its result stays in its place for
-    /// whoever holds its [`CommandId`] ([`CommandId::work`] is the same
-    /// value), so a told end is no right to anything. A socket reopened in
+    /// The next of `ends`' socket's works to end since this last told it, oldest
+    /// end first, with what named it, and its close behind them: each end is told
+    /// once, and its place frees. A work whose frame the port took is not among
+    /// them: its end came with the publication ([`Went`]). A socket reopened in
     /// the same place is another, and the ends of an earlier one tell it
     /// nothing. `count` hears each end told ([`Count::told`]).
-    pub fn next_end<C: Count + ?Sized>(&mut self, ends: &Ends<B>, count: &C) -> Option<WorkId> {
-        let (place, serial) = self.socket_mut(ends.index, ends.serial)?.places.tell()?;
-        counted(count, Count::told);
-        Some(WorkId {
-            serial,
-            place: place.erased(),
-        })
-    }
-
-    /// The next of `ends`' socket's declared works to end since this last
-    /// told it, oldest end first, with its tag and outcome: its place frees,
-    /// so the outcome is given once. An end of other work on the way is told
-    /// and stays for its [`CommandId`]'s holder. `count` hears each end told.
-    pub fn next_declared_end<C: Count + ?Sized>(
+    pub fn next_end<C: Count + ?Sized>(
         &mut self,
         ends: &Ends<B>,
         count: &C,
-    ) -> Option<(WorkId, T, Outcome)> {
-        let (place, serial, outcome, tag) = self
-            .socket_mut(ends.index, ends.serial)?
-            .places
-            .tell_declared()?;
+    ) -> Option<SocketEnd<T, CREDITS>> {
+        let end = self.socket_mut(ends.index, ends.serial)?.places.tell()?;
         counted(count, Count::told);
-        Some((
-            WorkId {
-                serial,
-                place: place.erased(),
+        Some(match end {
+            ToldEnd::Work(place, serial, whose, outcome) => SocketEnd::Work {
+                work: WorkId {
+                    serial,
+                    place: place.erased(),
+                },
+                whose,
+                outcome,
             },
-            tag,
-            outcome,
-        ))
+            ToldEnd::Closed => SocketEnd::Closed,
+        })
     }
 
     /// Every datagram [`Self::evict`] can take back.
@@ -2176,14 +2132,6 @@ impl<
         Evicted::TakenBack
     }
 
-    /// Nobody will read this command's result. A finished command's place
-    /// frees now; a running command keeps it until its end, so that end
-    /// never reaches a later command.
-    pub fn drop_observer(&mut self, command: CommandId<B>) {
-        let socket = command.socket.within().slot(&mut self.sockets);
-        socket.places.unobserve(command.place, command.serial);
-    }
-
     /// The next arrival of `socket`: a datagram, whose block is the caller's and
     /// goes back to the pool by [`Pool::give`], or a word of one that it sent.
     ///
@@ -2221,8 +2169,7 @@ impl<
         &mut self,
         socket: SocketId<B>,
         pool: &mut Pool<'m, B, SIZE>,
-    ) -> Result<CommandId<B>, StaleSocket> {
-        let serial = self.next_serial();
+    ) -> Result<(), StaleSocket> {
         let open = self
             .socket_mut(socket.index, socket.serial)
             .filter(|open| matches!(open.opened, Opened::Open { .. }))
@@ -2242,17 +2189,12 @@ impl<
         }
         let released = open.places.protects();
         open.places.end_all(Outcome::Closed, pool);
-        open.places.close(serial);
+        open.places.close();
         if released {
             self.neighbors_moved();
         }
         self.forget_unneeded();
-        Ok(CommandId {
-            socket: socket.index,
-            place: PlaceAt::Close,
-            serial,
-            brand: PhantomData,
-        })
+        Ok(())
     }
 
     /// Take one received frame. Its octets are read here and copied only
@@ -3322,13 +3264,13 @@ impl<
         now: Instant,
         index: Index<SOCKETS>,
         socket: &Socket<'m, B, SIZE, CREDITS, RECEIVED, T>,
-        number: PlaceNumber<CREDITS>,
+        number: Index<CREDITS>,
         place: &Place<'m, B, SIZE, CREDITS, T>,
     ) -> Option<Demand<B>> {
         let (remote, hop) = match place.run()? {
             Run::Sending(sending) => (sending.remote, sending.hop),
             Run::Declared(declared) => (declared.remote, declared.hop),
-            Run::Finished(_) | Run::Ended { .. } => return None,
+            Run::Ended { .. } => return None,
         };
         let serial = place.serial()?;
         let found = match (hop, socket.opened.prepared()) {
@@ -3749,7 +3691,7 @@ impl<
     fn write_datagram(
         &self,
         now: Instant,
-        (socket, place, serial): (RowIndex, PlaceAt, Serial),
+        (socket, place, serial): (RowIndex, RowIndex, Serial),
         (peer, found): (Eui48, Option<&Holds>),
         room: &mut Slot<'_>,
         produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
@@ -3773,7 +3715,7 @@ impl<
                 declared.length,
                 Data::Produced(declared.tag),
             ),
-            Run::Finished(_) | Run::Ended { .. } => return None,
+            Run::Ended { .. } => return None,
         };
         let own;
         let template = match open.opened.prepared() {
@@ -3975,15 +3917,14 @@ impl<
     }
 
     /// The granted work's frame was written: it is the port's from now on. A
-    /// declared work ends `Accepted`
-    /// here, its place free, and comes back with its tag for its producer:
-    /// its one outcome, given at once.
+    /// datagram ends `Accepted` here, its place free, and comes back with what
+    /// named it: its one end, told at once.
     pub(crate) fn commit(
         &mut self,
         now: Instant,
         grant: &Grant<B>,
         pool: &mut Pool<'m, B, SIZE>,
-    ) -> Option<(WorkId, T)> {
+    ) -> Option<Went<T, CREDITS>> {
         match grant.work {
             Work::Reply { serial } => {
                 self.replies.retain(|reply| reply.serial != serial);
@@ -4024,14 +3965,18 @@ impl<
                 self.identification = self.identification.wrapping_add(1);
                 let places = &mut index.slot(&mut self.sockets).places;
                 let running = places.of(place, serial).map(|(number, _)| number);
-                let (protection, given) = match running {
-                    Some(number) => places.end_given(number, Outcome::Accepted, pool),
+                let (protection, whose) = match running {
+                    Some(number) => places.accepted(number, pool),
                     None => (Protection::NoneHeld, None),
                 };
                 if protection == Protection::Ended {
                     self.neighbors_moved();
                 }
-                return given.map(|tag| (WorkId { serial, place }, tag));
+                return whose.map(|whose| Went {
+                    work: WorkId { serial, place },
+                    flow: Flow::socket(socket),
+                    whose,
+                });
             }
         }
         None
@@ -4294,7 +4239,7 @@ enum DemandAt<const CREDITS: usize, const NEIGHBORS: usize> {
     /// chain's head is next), or a connection's next text.
     Datagrams {
         offset: usize,
-        at: Option<PlaceNumber<CREDITS>>,
+        at: Option<Index<CREDITS>>,
     },
     Done,
 }

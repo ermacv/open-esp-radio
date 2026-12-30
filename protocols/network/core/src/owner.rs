@@ -3,6 +3,7 @@
 use crate::block::{CopyPlaces, PlaceOfBlocks};
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::Instant;
+use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_contracts_ethernet::{
     Answer, Asked, CopiedFrame, FramePort, FrameSource, Keep, Lent, More, Taken, Way,
@@ -15,10 +16,10 @@ use crate::diagnostics::{Count, counted};
 use crate::interface::Interface;
 use crate::loans::{Loan, NotLent};
 use crate::machine::{
-    Arrival, CommandId, CommandState, Configuration, Core, CoreRoom, DatagramSize, Declined,
-    Demand, Ends, Evicted, Eviction, FillFailed, FirstSocket, Flow, Grant, LinkNews, NetEvent,
-    OpenRefused, Outcome, Queued, Remote, SendRefusal, SendRefused, SocketId, StaleSocket,
-    TagState, Undelivered, WorkId,
+    Arrival, Configuration, Core, CoreRoom, DatagramSize, Declined, Demand, Ends, Evicted,
+    Eviction, FillFailed, FirstSocket, Flow, Grant, LinkNews, NetEvent, OpenRefused, Outcome,
+    Queued, Remote, SendRefusal, SendRefused, SocketEnd, SocketId, StaleSocket, TagState,
+    Undelivered, Went, WorkId,
 };
 use crate::neighbor::NeighborWrites;
 use crate::payload::Payload;
@@ -31,9 +32,9 @@ use crate::tcp::{
 
 /// A frame that was written in the port's buffer.
 #[derive(Debug, Eq, PartialEq)]
-pub struct Transmitted<T> {
-    /// The declared work that ended `Accepted` with this frame, with its producer's tag.
-    pub ended: Option<(WorkId, T)>,
+pub struct Transmitted<T, const CREDITS: usize> {
+    /// The datagram that ended [`Outcome::Accepted`](crate::Outcome::Accepted) with this frame, if it is one's.
+    pub ended: Option<Went<T, CREDITS>>,
     /// The DSCP that its header has.
     pub dscp: Dscp,
 }
@@ -308,7 +309,7 @@ impl<
         produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
         (goes, behind): (impl Fn(&Demand<B>) -> bool, impl Fn(Flow) -> usize),
         count: &C,
-    ) -> Result<Transmitted<T>, Unsent> {
+    ) -> Result<Transmitted<T, CREDITS>, Unsent> {
         let another = |core: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
                        asked: Asked| {
             let takes = |demand: &Demand<B>| is_for::<P>(asked, demand.goes_to()) && goes(demand);
@@ -330,7 +331,7 @@ impl<
         produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
         goes: impl Fn(&Demand<B>) -> bool,
         count: &C,
-    ) -> Result<Transmitted<T>, Unsent> {
+    ) -> Result<Transmitted<T, CREDITS>, Unsent> {
         if let Some(grant) = next
             && raised(port, grant) == Way::Nowhere
         {
@@ -359,7 +360,7 @@ impl<
         produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
         (goes, behind): (impl Fn(&Demand<B>) -> bool, impl Fn(Flow) -> usize),
         count: &C,
-    ) -> Result<Transmitted<T>, Unsent> {
+    ) -> Result<Transmitted<T, CREDITS>, Unsent> {
         let Self { core, pool } = self;
         // What the call below says, if the port has a buffer.
         let mut sent = Err(Unsent::NoBuffer);
@@ -639,13 +640,13 @@ impl<
         self.core.withdraw_declared(socket, state)
     }
 
-    /// See [`Core::next_declared_end`].
-    pub fn next_declared_end<C: Count + ?Sized>(
+    /// See [`Core::next_end`].
+    pub fn next_end<C: Count + ?Sized>(
         &mut self,
         ends: &Ends<B>,
         count: &C,
-    ) -> Option<(WorkId, T, Outcome)> {
-        self.core.next_declared_end(ends, count)
+    ) -> Option<SocketEnd<T, CREDITS>> {
+        self.core.next_end(ends, count)
     }
 
     /// The writes of the neighbors until now.
@@ -668,8 +669,9 @@ impl<
         socket: &SocketId<B>,
         remote: Remote,
         block: Block<'m, B, SIZE>,
-    ) -> Result<CommandId<B>, SendRefused<'m, B, SIZE>> {
-        self.core.send(now, socket, remote, block)
+        credit: Index<CREDITS>,
+    ) -> Result<WorkId, SendRefused<'m, B, SIZE>> {
+        self.core.send(now, socket, remote, block, credit)
     }
 
     /// See [`Core::receive`].
@@ -692,7 +694,7 @@ impl<
     ///
     /// # Errors
     /// [`StaleSocket`].
-    pub fn close(&mut self, socket: SocketId<B>) -> Result<CommandId<B>, StaleSocket> {
+    pub fn close(&mut self, socket: SocketId<B>) -> Result<(), StaleSocket> {
         self.core.close(socket, &mut self.pool)
     }
 
@@ -733,21 +735,6 @@ impl<
     /// See [`Core::evict`].
     pub fn evict(&mut self, queued: Queued<B>, eviction: Eviction) -> Evicted {
         self.core.evict(queued, eviction, &mut self.pool)
-    }
-
-    /// See [`Core::take_result`].
-    pub fn take_result(&mut self, command: CommandId<B>) -> CommandState<B> {
-        self.core.take_result(command)
-    }
-
-    /// See [`Core::next_end`].
-    pub fn next_end<C: Count + ?Sized>(&mut self, ends: &Ends<B>, count: &C) -> Option<WorkId> {
-        self.core.next_end(ends, count)
-    }
-
-    /// See [`Core::drop_observer`].
-    pub fn drop_observer(&mut self, command: CommandId<B>) {
-        self.core.drop_observer(command);
     }
 
     /// The pool, for blocks to fill and blocks to give back.

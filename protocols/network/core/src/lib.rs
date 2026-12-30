@@ -134,14 +134,15 @@ pub use echo::{ECHO_RATE, ECHOES, IcmpDrop};
 pub use interface::{Age, Interface, Ipv4, Ipv4Refused, Mtu, PrefixLength, ServingMtu};
 pub use loans::{LENDERS, Lender, Loan, Loans, LoansRefused, NotLent};
 pub use machine::{
-    AddressState, Arrival, Class, CommandId, CommandState, Configuration, Core, CoreRoom, Datagram,
-    DatagramSize, Declined, Demand, Ends, Evicted, Eviction, FillFailed, FirstSocket, Flow, Grant,
-    LendTo, LinkNews, NetEvent, OpenRefused, Outcome, Queued, Ready, Remote, SendRefusal,
-    SendRefused, SocketId, StaleSocket, TagState, Undelivered, WhyUndelivered, WorkId,
+    AddressState, Arrival, Class, Configuration, Core, CoreRoom, Datagram, DatagramSize, Declined,
+    Demand, Ends, Evicted, Eviction, FillFailed, FirstSocket, Flow, Grant, LendTo, LinkNews,
+    NetEvent, OpenRefused, Outcome, Queued, Ready, Remote, SendRefusal, SendRefused, SocketEnd,
+    SocketId, StaleSocket, TagState, Undelivered, Went, WhyUndelivered, WorkId,
 };
 pub use neighbor::NeighborWrites;
 pub use owner::{Intake, LentDatagram, NetworkOwner, Tells, Told, Transmitted, Unsent};
 pub use payload::{Payload, PayloadFull};
+pub use places::Whose;
 pub use tcp::{
     Accepted, Asking, ClosedWindow, Coalesce, ConnectRefused, ConnectionId, ConnectionOptions,
     ConnectionStorage, Connections, Connects, Delivery, Dropped, End, Ending, FirstListener, Holds,

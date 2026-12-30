@@ -1,6 +1,7 @@
 //! What the device is put through.
 
 use oer_portable_time_values::{Duration, Instant};
+use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_core::{
@@ -105,9 +106,10 @@ fn send<'s, B: Brand + 's, D: Device>(
     if let Ok(mut block) = host.net.pool().take() {
         // One it cannot hold goes empty, and does not come back as it should.
         let _fits = block.fill(data);
-        match host.net.send(now, socket, ECHO, block) {
-            Ok(command) => host.net.drop_observer(command),
-            Err(refused) => host.net.pool().give(refused.block),
+        // Nobody hears how it ended.
+        while host.net.next_end(&socket.ends(), &()).is_some() {}
+        if let Err(refused) = host.net.send(now, socket, ECHO, block, Index::FIRST) {
+            host.net.pool().give(refused.block);
         }
     }
 }
