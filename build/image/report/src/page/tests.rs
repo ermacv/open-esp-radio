@@ -1,6 +1,6 @@
 use super::*;
 
-/// A record of an `esp32s31-rx-ring` build of this line, its long lists cut
+/// A record of a build of a probe that is gone, its long lists cut
 /// to their first entries.
 fn record() -> Report {
     Report::from_bytes(include_bytes!("record.json")).unwrap()

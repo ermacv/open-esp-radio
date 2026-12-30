@@ -42,8 +42,6 @@ members = [
     "hil/probes/esp32s31-ecc-facts",
     "hil/probes/esp32s31-port",
     "hil/probes/esp32s31-profile-shares",
-    "hil/probes/esp32s31-case-c-sender",
-    "hil/probes/esp32s31-rx-ring",
     "hil/probes/esp32s31-timer-facts",
     "hil/probes/esp32s31-hart-extensions",
     "hil/probes/esp32s31-flash-reset",
@@ -72,7 +70,6 @@ members = [
     "hil/services/aes",
     "hil/services/ethernet",
     "hil/services/station",
-    "hil/services/radio-pair",
     "hil/services/timer-facts",
     "hil/scenarios/ecc-facts",
     "hil/scenarios/wifi-port",
@@ -87,7 +84,6 @@ members = [
     "hil/scenarios/last-boot",
     "hil/scenarios/hart-1",
     "hil/agent",
-    "hil/scenarios/radio-pair",
     "hil/scenarios/aes",
     "hil/scenarios/network",
     "hil/scenarios/station",
@@ -204,7 +200,6 @@ members = [
     "soc/espressif/esp32s31/drivers/radio/ieee80211",
     "soc/espressif/esp32s31/drivers/radio/session",
     "soc/espressif/family/radio/coex",
-    "soc/espressif/family/radio/ieee80211/receive-keeper",
     "soc/espressif/family/drivers/usb-serial-jtag",
     "soc/espressif/family/boot",
     "soc/espressif/family/registers/analog-i2c",
@@ -304,7 +299,6 @@ default-members = [
     "hil/services/aes",
     "hil/services/ethernet",
     "hil/services/station",
-    "hil/services/radio-pair",
     "hil/services/timer-facts",
     "hil/scenarios/ecc-facts",
     "hil/scenarios/wifi-port",
@@ -319,7 +313,6 @@ default-members = [
     "hil/scenarios/last-boot",
     "hil/scenarios/hart-1",
     "hil/agent",
-    "hil/scenarios/radio-pair",
     "hil/scenarios/aes",
     "hil/scenarios/network",
     "hil/scenarios/station",
@@ -463,7 +456,6 @@ default-members = [
     "soc/espressif/esp32s31/drivers/radio/ieee80211",
     "soc/espressif/esp32s31/drivers/radio/session",
     "soc/espressif/family/radio/coex",
-    "soc/espressif/family/radio/ieee80211/receive-keeper",
     "soc/espressif/family/drivers/usb-serial-jtag",
     "soc/espressif/family/boot",
     "soc/espressif/family/registers/analog-i2c",
@@ -546,7 +538,6 @@ static_assertions = "1.1.0"
 static_cell = "2.1.1"
 oer-soc-espressif-family-contracts-layout = { path = "soc/espressif/family/contracts/layout" }
 oer-ip-espressif-wifi-mac-receive-order = { path = "ip/espressif/wifi-mac/receive-order" }
-oer-soc-espressif-family-radio-ieee80211-receive-keeper = { path = "soc/espressif/family/radio/ieee80211/receive-keeper" }
 oer-soc-espressif-family-drivers-usb-serial-jtag = { path = "soc/espressif/family/drivers/usb-serial-jtag" }
 oer-soc-espressif-esp32s31-platform-layout = { path = "soc/espressif/esp32s31/platform/layout" }
 # The HIL agent images' shared dependencies.

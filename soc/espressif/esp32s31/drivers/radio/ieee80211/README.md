@@ -5,38 +5,23 @@ contract: its receive side over the receive
 ring, its transmit device (`transmit`), the map of the port's keys to the entries of the
 MAC's key table (`transmit::entries`) and the MAC's run (`run`).
 
-- **The keeper** (`keep`) is a level task's future: the task of its own
-  level, between the MAC handler above it and the port's task below it.
-  - Its future lies in the place of its level's task, which awaits it to its end.
-  - It is started with the published ring in its place, its walker enabled
-    by the port's start.
-  - Each entry serves the ring once through `oer-soc-espressif-family-radio-ieee80211-receive-keeper`'s
-    queue of the units that go down, its long places, each lent with a joined unit and its ways home,
-    and its spares from the set where they rest.
-  - It raises the port's task for what went down.
-  - An anomaly of the walk raises one indication with no payload and ends
-    its service: its end's outcome (`KeeperOutcome`) keeps it. After it the
-    keeper serves nothing more and raises nothing more for it; it waits for
-    its stop.
-  - A stop order makes the walker's edge and ends it. The end gives back
-    the ring, the edge, the queues' and latches' ends, its counts and its
-    outcome.
-- **Who serves the ring** (`server`) is the composition's choice, by a type: the
-  keeper on a level of its own (`LevelServer`), or the port's own task as it
-  takes units down (`TaskServer`). Both enter one service over the same
-  queues, and the port asks both the same: a start, that the MAC received, a look
-  before the port asks whether a unit is down, a service before units are
-  taken down, what follows when spares or places went up (a pend of the keeper, or
-  one more round of the port), whether the walk asks for a stop, and a stop.
-  `LevelServer` works over the keeper's line as the platform's contract gives it
-  (`LevelTaskLine` of `oer-soc-espressif-family-contracts-platform`), which the
-  executor implements for its level task's line; its stop orders the keeper
-  (`Order::Stop`), pends its line, awaits its end, retires the line and
-  takes the indication its life raised.
-  `TaskServer` walks the ring at a look only where there is a reason: a walk is
+- **The ring is served by the port's own task** as it takes units down (`server`: `TaskServer`, which the
+  port asks by `RingServer`). A service goes through the walk's units in their order (`walk`):
+  - A single unit is rebound for a spare and its buffer goes down. With no spare it is left, and the
+    service stops.
+  - A chain is joined into a long place, which goes down, its header at the head as in a buffer. One
+    longer than a place is discarded and counted. With no place it is left, and the service stops.
+  - Nothing is taken before the step that could still refuse has answered: the slot down reserved, the
+    unit asked for the proof of its exchange or its fit, the spare or the place taken, the walk's atom,
+    the send.
+  - A long place is lent with its way home, and spares rest in a set that has room for each, so nobody
+    who gives one back is refused.
+- **The ring is walked at a look only where there is a reason**: a walk is
   owed since the start or since the MAC said that it received, or the last one
   ended before the ring's end. The reason stands until a walk is made. The
   service of a round walks always: the end of a removed key's doubt stands on it.
+- **An anomaly of the walk** is kept by the server, which serves nothing after it and asks for the
+  port's stop. The stop's outcome tells it (`RingOutcome`).
 - **The ring's path runs without the cache**, code and state, so that a walk waits for nothing that
   the engine or the network did to it. Its functions are `#[uncached]`: the link places them and all
   that they reach in SRAM, or is refused with the path. Its state is taken by its type alone
@@ -134,7 +119,7 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
     that the PHY may tune. It takes the proof that no chain is out
     (`NothingOut`), which the shut gate's view, the transmit half's answer
     (`TxAir::out`) make; a run whose opening gave its queues up
-    (`Silent`) asks for no proof (`quiet_unsent`). The walker, the ring, its keeper and the banks stay as they are.
+    (`Silent`) asks for no proof (`quiet_unsent`). The walker, the ring and the banks stay as they are.
   - `halt` ends the run from any state: the MAC's timers stopped (the station's
     TBTT and TSF, the access point's TSF), its own banks closed and
     cleared, the MAC asked to stop. It takes the handler's closed line as the proof that nobody
@@ -194,21 +179,11 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   long places but one may be with the network: the unit that is taken while the others are is told as the
   last (`Taken::Last`), so the network holds up no ring. The controller may be lent any. A ring that
   stands for a long place asks for no round until one is handed in, and a round says so to the engine
-  (`RingServer::wants_place`). The keeper of a level of its own says it by its indication at each service
-  that ended so. The port forgets it as a place went up, and pends the keeper behind that: one that lacks
-  another says it anew.
+  (`RingServer::wants_place`).
 
-The crate names no executor and no hart. It is written over the
-platform's level-task contract: the keeper raises the port and waits for
-its next entry through `LevelRun`, and the port reaches the keeper's line
-through `LevelTaskLine`, whose end is all it waits for here, by the proof of its start. A task's own level
-is made in its future and never crosses a task: the keeper's start carries the
-pend of the port's task, a datum, of which the keeper's future makes its raise
-(`keep`'s `raise`) and which its end gives back. The executor implements them, once,
-for its `LevelLine`, `OwnLevel` and `LevelRaise`; the composition writes no
-adapter. Its code
-builds and is tested on the host over a scripted ring (`KeeperRing`). The
-HAL's ring implements `KeeperRing` (`HalRing`); a port publishes and releases it itself as
+The crate names no executor and no hart. Its code
+builds and is tested on the host over a scripted ring (`ServedRing`). The
+HAL's ring implements `ServedRing` (`HalRing`); a port publishes and releases it itself as
 `PublishedRing` (`OwnRing`, at rest `RingRest`).
 
 ## Wi-Fi's level

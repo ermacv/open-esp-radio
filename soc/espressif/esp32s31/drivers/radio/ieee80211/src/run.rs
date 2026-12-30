@@ -170,17 +170,16 @@ impl<M: MacPlaces, Q> MacRun<M, Q> {
 
 impl<'r, M: MacPlaces, Q> RunUp<'r, M, Q> {
     /// Ask the MAC to stop, and wait until it is idle: the PHY may tune then.
-    /// `out` proves that the request cuts no chain. The walker, the ring, its
-    /// keeper and both banks stay as they are.
+    /// `out` proves that the request cuts no chain. The walker, the ring
+    /// and both banks stay as they are.
     ///
     /// The longest stretch is 45 µs, in three settles
     /// ([`Open::quiet`](oer_ip_espressif_wifi_mac_block::Open::quiet)),
-    /// with nothing masked. The levels above its caller's enter as ever: the
-    /// MAC's handler, and the ring's keeper, whose deadline is the ring's. It
+    /// with nothing masked. The MAC's handler enters as ever. It
     /// holds off the radio's own level and the application's:
     ///
     /// - on the radio's, no chain waits for its end (`out`), and no unit comes
-    ///   while the MAC takes none: what the keeper sent down before waits
+    ///   while the MAC takes none: what was sent down before waits
     ///   45 µs in a queue that does not grow;
     /// - on the application's, no deadline is in microseconds, and the tune
     ///   that follows runs there for about 140 µs.

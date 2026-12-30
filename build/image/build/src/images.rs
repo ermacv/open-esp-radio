@@ -330,13 +330,13 @@ mod tests {
         let fs = repository(&[
             "hil/probes/esp32s31-hart-1",
             "hil/images/aes",
-            "hil/probes/esp32s31-rx-ring",
+            "hil/probes/esp32s31-port",
         ]);
         let root = Path::new(ROOT);
         for (image, package) in [
             ("esp32s31-hart-1", "oer-hil-probes-esp32s31-hart-1"),
             ("hil-aes", "oer-hil-images-aes"),
-            ("esp32s31-rx-ring", "oer-hil-probes-esp32s31-rx-ring"),
+            ("esp32s31-port", "oer-hil-probes-esp32s31-port"),
         ] {
             for broken in [WhenBroken::Refused, WhenBroken::Named] {
                 // A probe alone is built with `--diagnostic`.

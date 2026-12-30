@@ -436,30 +436,11 @@ const BY_TESTS: &str = "correct: a host test's value for its thread's life, behi
 /// the probes' (`try_take`, `try_init`, `try_uninit`, a `take()` answered by a
 /// refusal, a cell filled once), by file with their count. The list only
 /// shrinks.
-const CLAIMS: &[(&str, usize, &str)] = &[
-    ("hil/probes/esp32s31-case-c-sender/src/image.rs", 1, "757/1"),
-    (
-        "hil/probes/esp32s31-case-c-sender/src/image/queues.rs",
-        3,
-        "757/1",
-    ),
-    (
-        "hil/probes/esp32s31-case-c-sender/src/image/stream.rs",
-        1,
-        "757/1",
-    ),
-    (
-        "hil/probes/esp32s31-case-c-sender/src/image/transmit.rs",
-        4,
-        "757/1",
-    ),
-    ("hil/probes/esp32s31-rx-ring/src/receive.rs", 3, "757/1"),
-    (
-        "soc/espressif/family/platform/runtime/src/secondary.rs",
-        1,
-        "764/4",
-    ),
-];
+const CLAIMS: &[(&str, usize, &str)] = &[(
+    "soc/espressif/family/platform/runtime/src/secondary.rs",
+    1,
+    "764/4",
+)];
 /// S3: error types that name the caller's state (an enum named `…Error`,
 /// `…Refused`, `…Refusal`, `…Failure`, `…Fault` or `…Unavailable` with a
 /// variant `Already…`, `Not…` of a state, `Running`, `Stopped`, `Closed`,
