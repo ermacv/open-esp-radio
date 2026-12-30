@@ -278,7 +278,9 @@ impl Joined {
 fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     let joined = Joined::to(cx, wide)?;
     let chains = own_chains(cx)?;
+    let echoes = traffic::Echoes::begin(joined.address)?;
     let (sent, _) = from_the_station(cx, &joined.socket, Goes::One)?;
+    cx.measure("echoes", spread(&echoes.ended()?));
     let behind = Network::link(cx, "sent-ends", joined.own)?;
     let now = own_chains(cx)?;
     cx.measure("sent", sent);
@@ -298,7 +300,9 @@ fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
 
 fn receives(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     let joined = Joined::to(cx, wide)?;
+    let echoes = traffic::Echoes::begin(joined.address)?;
     let taken = to_the_station(cx, &joined.socket, (wide.offered(), OCTETS))?;
+    cx.measure("echoes", spread(&echoes.ended()?));
     let behind = Network::link(cx, "received-ends", joined.own)?;
     cx.measure("received", taken.told);
     cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
