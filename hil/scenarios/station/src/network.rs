@@ -86,7 +86,9 @@ impl Network {
         security: RouterSecurity,
         format: RouterFormat,
     ) -> Result<Self, Failure> {
-        Self::drawn()?.applied(cx, security, format, None)
+        let network = Self::drawn()?;
+        network.applied(cx, "network", (security, format), None)?;
+        Ok(network)
     }
 
     /// The same at 20 MHz of HT, whose password has an identifier in SAE, which is given too.
@@ -96,24 +98,40 @@ impl Network {
     ) -> Result<(Self, String), Failure> {
         let identifier = format!("oer-{}", random(4)?);
         let format = RouterFormat::Ht(RouterChannelWidth::Mhz20);
-        let network = Self::drawn()?.applied(cx, security, format, Some(identifier.clone()))?;
+        let network = Self::drawn()?;
+        network.applied(cx, "network", (security, format), Some(identifier.clone()))?;
         Ok((network, identifier))
     }
 
-    fn applied(
-        self,
+    /// The network of this name and passphrase is joined by `security` from here on, by the operation `name`.
+    pub fn joined_by(
+        &self,
         cx: &mut Cx<'_>,
+        name: &str,
         security: RouterSecurity,
-        format: RouterFormat,
+    ) -> Result<(), Failure> {
+        let format = RouterFormat::Ht(RouterChannelWidth::Mhz20);
+        self.applied(cx, name, (security, format), None)
+    }
+
+    /// One of a fresh name, which the router does not serve yet.
+    pub fn unserved() -> Result<Self, Failure> {
+        Self::drawn()
+    }
+
+    fn applied(
+        &self,
+        cx: &mut Cx<'_>,
+        name: &str,
+        (security, format): (RouterSecurity, RouterFormat),
         password_identifier: Option<String>,
-    ) -> Result<Self, Failure> {
-        let network = self;
+    ) -> Result<(), Failure> {
         cx.operate(
-            "network",
+            name,
             Operation::Router {
                 request: RouterOperation::ApplyStationProfile {
-                    ssid: network.name.clone(),
-                    passphrase: network.passphrase.clone(),
+                    ssid: self.name.clone(),
+                    passphrase: self.passphrase.clone(),
                     password_identifier,
                     channel: CHANNEL,
                     format,
@@ -124,7 +142,7 @@ impl Network {
             },
         )?
         .finished(SERVED)?;
-        Ok(network)
+        Ok(())
     }
 
     /// It leaves the air, and its stations are told.
