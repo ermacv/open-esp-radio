@@ -54,16 +54,15 @@ use oer_portable_memory_dma::arena::Brand;
 use oer_portable_memory_placement::Occupied;
 
 use crate::places::MacPlaces;
+use crate::registers::WifiPartition;
 use crate::registers::{MacPowerInterrupts, RadioAccess, WifiRxDmaRegisters, WithMac};
 use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 use oer_portable_machine_mmio::ChipPlaces;
-use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-use oer_soc_espressif_esp32s31_hal::radio::clocks::ShowsWifiBus;
-use oer_soc_espressif_esp32s31_hal::radio::clocks::{
+use oer_soc_espressif_esp32s31_drivers_radio_clocks::ShowsWifiBus;
+use oer_soc_espressif_esp32s31_drivers_radio_clocks::{
     RadioClocks, WifiBusHeld, WifiHeld, WifiMacLine,
 };
-use oer_soc_espressif_esp32s31_hal::radio::partitions::WifiPartition;
-use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
+use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 
 /// What Wi-Fi's level stands on: the radio's clocks, which others hold beside it, and whoever has words in the MAC's
 /// block. The session implements it over the PHY's guard: it alone knows both sides.
@@ -202,7 +201,7 @@ impl<'r, R: LendsRadio> WifiOn<'r, R> {
     /// ```compile_fail,E0277
     /// use oer_portable_machine_mmio::ChipPlaces;
     /// use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::{LendsRadio, WifiOn};
-    /// use oer_soc_espressif_esp32s31_hal::radio::clocks::WithPhy;
+    /// use oer_soc_espressif_esp32s31_drivers_radio_clocks::WithPhy;
     /// fn on<R: LendsRadio<Placement = ChipPlaces>>(over: &mut R, phy: &WithPhy) {
     ///     let _ = WifiOn::opened(over, phy);
     /// }
@@ -225,7 +224,7 @@ impl<R: LendsRadio> WifiOn<'_, R> {
     /// own words. It is lent no longer than this borrow, so no longer than Wi-Fi is on.
     ///
     /// ```compile_fail,E0515
-    /// use oer_soc_espressif_esp32s31_hal::radio::clocks::WifiBusHeld;
+    /// use oer_soc_espressif_esp32s31_drivers_radio_clocks::WifiBusHeld;
     /// use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::{LendsRadio, WifiOn};
     /// fn kept<R: LendsRadio>(mut on: WifiOn<'_, R>) -> &'static WifiBusHeld {
     ///     on.over_and_bus().1
@@ -240,7 +239,7 @@ impl<R: LendsRadio> WifiOn<'_, R> {
     fn pulse<T>(
         &mut self,
         width: PhyChannelWidth,
-        pulse: impl for<'l> FnOnce(&WifiMacLine<'l, <R::Placement as RadioPlaces>::ModemSystem>) -> T,
+        pulse: impl for<'l> FnOnce(&WifiMacLine<'l, <R::Placement as oer_soc_espressif_esp32s31_drivers_radio_clocks::places::ClockPlaces>::ModemSystem>) -> T,
     ) -> T {
         let mac = pulse(&self.over.clocks().mac_reset(self.bus));
         // Nothing of it before the pulse, which would clear it.
@@ -292,7 +291,10 @@ impl<R: LendsRadio> WifiOn<'_, R> {
 }
 
 /// The MAC clocked, its block not reset since.
-pub type UnresetMac<M = ChipPlaces> = RadioAccess<M, Unreset<<M as RadioPlaces>::WifiMac>>;
+pub type UnresetMac<M = ChipPlaces> = RadioAccess<
+    M,
+    Unreset<<M as oer_soc_espressif_esp32s31_drivers_radio_clocks::places::ClockPlaces>::WifiMac>,
+>;
 
 /// The MAC at its reset: the pulse was made with its clocks on, and the
 /// foreign words inside the block are written back.
@@ -332,7 +334,10 @@ pub type UnresetMac<M = ChipPlaces> = RadioAccess<M, Unreset<<M as RadioPlaces>:
 ///     mac.mac_mut();
 /// }
 /// ```
-pub type ResetMac<M = ChipPlaces> = RadioAccess<M, AtReset<<M as RadioPlaces>::WifiMac>>;
+pub type ResetMac<M = ChipPlaces> = RadioAccess<
+    M,
+    AtReset<<M as oer_soc_espressif_esp32s31_drivers_radio_clocks::places::ClockPlaces>::WifiMac>,
+>;
 
 impl<M: MacPlaces> RadioAccess<M, AtReset<M::WifiMac>> {
     /// Erase the key table: the ten words of each of its 25 entries written
@@ -396,7 +401,10 @@ impl<M: MacPlaces> RadioAccess<M, AtReset<M::WifiMac>> {
 ///     PreparedMac { mac: open.mac }
 /// }
 /// ```
-pub type PreparedMac<M = ChipPlaces> = RadioAccess<M, Prepared<<M as RadioPlaces>::WifiMac>>;
+pub type PreparedMac<M = ChipPlaces> = RadioAccess<
+    M,
+    Prepared<<M as oer_soc_espressif_esp32s31_drivers_radio_clocks::places::ClockPlaces>::WifiMac>,
+>;
 
 /// The MAC asked to start, its walker off and its core closed.
 ///
@@ -417,10 +425,16 @@ pub type PreparedMac<M = ChipPlaces> = RadioAccess<M, Prepared<<M as RadioPlaces
 ///     prepared.into()
 /// }
 /// ```
-pub type StartingMac<M = ChipPlaces> = RadioAccess<M, Starting<<M as RadioPlaces>::WifiMac>>;
+pub type StartingMac<M = ChipPlaces> = RadioAccess<
+    M,
+    Starting<<M as oer_soc_espressif_esp32s31_drivers_radio_clocks::places::ClockPlaces>::WifiMac>,
+>;
 
 /// The MAC ready to be configured, its walker off and its core closed.
-pub type ReadyMac<M = ChipPlaces> = RadioAccess<M, Ready<<M as RadioPlaces>::WifiMac>>;
+pub type ReadyMac<M = ChipPlaces> = RadioAccess<
+    M,
+    Ready<<M as oer_soc_espressif_esp32s31_drivers_radio_clocks::places::ClockPlaces>::WifiMac>,
+>;
 
 impl<M: MacPlaces> RadioAccess<M, Starting<M::WifiMac>> {
     /// Give it up: nothing is written, since nothing of it runs ([`HaltedMac`]).
@@ -449,7 +463,10 @@ impl<M: MacPlaces> RadioAccess<M, Prepared<M::WifiMac>> {
 /// The MAC, its core open: what the ring is published over, and what a port's
 /// run works with, its keys, its agreements, its rules and its readings among it. It holds the right
 /// to the four transmit queues, `Q`, until its halt.
-pub type OpenMac<M = ChipPlaces, Q = Sends> = RadioAccess<M, Open<<M as RadioPlaces>::WifiMac, Q>>;
+pub type OpenMac<M = ChipPlaces, Q = Sends> = RadioAccess<
+    M,
+    Open<<M as oer_soc_espressif_esp32s31_drivers_radio_clocks::places::ClockPlaces>::WifiMac, Q>,
+>;
 
 impl<M: MacPlaces> RadioAccess<M, Open<M::WifiMac>> {
     /// The core is open: the MAC's timers may run.
@@ -563,7 +580,10 @@ impl<M: MacPlaces, Q> RadioAccess<M, Open<M::WifiMac, Q>> {
 ///     halted.into()
 /// }
 /// ```
-pub type MacAtRest<M = ChipPlaces> = RadioAccess<M, Off<<M as RadioPlaces>::WifiMac>>;
+pub type MacAtRest<M = ChipPlaces> = RadioAccess<
+    M,
+    Off<<M as oer_soc_espressif_esp32s31_drivers_radio_clocks::places::ClockPlaces>::WifiMac>,
+>;
 
 impl<M: MacPlaces> From<UnresetMac<M>> for MacAtRest<M> {
     fn from(mac: UnresetMac<M>) -> Self {
@@ -588,7 +608,10 @@ impl<M: MacPlaces> From<ResetMac<M>> for MacAtRest<M> {
 /// Only [`WifiOn::reset_halted`] takes it and gives
 /// the MAC back at its reset, so the ring and the queues' chains, whose release
 /// borrows that, are not released while the MAC is not given away.
-pub type HaltedMac<M = ChipPlaces> = RadioAccess<M, Halted<<M as RadioPlaces>::WifiMac>>;
+pub type HaltedMac<M = ChipPlaces> = RadioAccess<
+    M,
+    Halted<<M as oer_soc_espressif_esp32s31_drivers_radio_clocks::places::ClockPlaces>::WifiMac>,
+>;
 
 #[cfg(any(test, feature = "test-support"))]
 impl<M: MacPlaces> RadioAccess<M, Open<M::WifiMac>> {

@@ -11,9 +11,10 @@ use std::path::Path;
 use syn::visit::{self, Visit};
 
 /// The packages whose operations are generic over the radio's places
-/// (`oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces`).
+/// (`ClockPlaces`, and with the bounds of its own blocks each driver's).
 const PACKAGES: &[&str] = &[
     "soc/espressif/esp32s31/hal",
+    "soc/espressif/esp32s31/drivers/radio/clocks",
     "soc/espressif/esp32s31/drivers/radio/ieee80211",
     "soc/espressif/esp32s31/drivers/radio/phy",
     "soc/espressif/esp32s31/drivers/radio/session",

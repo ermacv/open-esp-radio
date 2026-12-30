@@ -51,6 +51,7 @@ oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../../../soc/espr
 oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../../../soc/espressif/esp32s31/drivers/radio/phy" }
 oer-soc-espressif-esp32s31-drivers-radio-session = { path = "../../../soc/espressif/esp32s31/drivers/radio/session" }
 oer-ip-espressif-tsens-driver = { path = "../../../ip/espressif/tsens/driver" }
+oer-soc-espressif-esp32s31-drivers-radio-clocks = { path = "../../../soc/espressif/esp32s31/drivers/radio/clocks" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-esp32s31-platform-board = { path = "../../../soc/espressif/esp32s31/platform/board" }
 oer-soc-espressif-family-contracts-layout = { path = "../../../soc/espressif/family/contracts/layout" }

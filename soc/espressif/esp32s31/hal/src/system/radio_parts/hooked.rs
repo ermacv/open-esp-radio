@@ -2,7 +2,7 @@
 //! makes an owner of its partitions.
 
 use oer_portable_machine_mmio::hook::{Hook, HookedPlaces};
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, Share, holder, node};
 use oer_soc_espressif_esp32s31_pac::ownership::{
     AnalogBusPeripherals, BootPeripherals, CoexistencePeripherals, MacLocalTimePeripherals,
     RadioClockPeripherals, RadioPhyPeripherals, SharedRadioPeripherals,
@@ -10,20 +10,10 @@ use oer_soc_espressif_esp32s31_pac::ownership::{
     WifiRxDmaPeripherals,
 };
 
-use super::{
-    clocks::{RadioClocks, Reference},
-    partitions::RadioParts,
-    places::RadioPlaces,
-};
-/// The modules of the modem's clocks, by which a test asks what is held.
-pub use oer_soc_espressif_esp32s31_knowledge::modem_clock::ModemClockModule;
+use super::RadioParts;
 
-/// Whether `module` is held, which the clocks tell a test alone: a guard is what a product knows it by.
-pub fn holds<P: RadioPlaces>(clocks: &RadioClocks<P>, module: ModemClockModule) -> bool {
-    clocks.holds(module)
-}
-
-/// The radio's partitions over the memories of `log`, a journal or what stands before one.
+/// The radio's partitions over the memories of `log`, a journal or what stands before one. They
+/// have no DMA memory, which a test that needs it gives.
 pub fn parts<H: Hook>(log: &H) -> RadioParts<HookedPlaces<'_, H>> {
     RadioParts {
         wifi_mac: WifiMacPeripherals::hooked(log),
@@ -36,11 +26,12 @@ pub fn parts<H: Hook>(log: &H) -> RadioParts<HookedPlaces<'_, H>> {
         shared_radio: SharedRadioPeripherals::hooked(log),
         analog_bus: AnalogBusPeripherals::hooked(log),
         temperature_sensor: TemperatureSensorPeripherals::hooked(log),
+        dma: 0..0,
     }
 }
 
 /// The radio's share of a clock tree over the memories of `log`. No access.
-pub fn reference<H: Hook>(log: &H) -> Reference {
+pub fn reference<H: Hook>(log: &H) -> Share<node::Reference160, holder::Radio> {
     let boot = BootPeripherals::hooked(log);
     let (_trunk, shares) = BootClocks::new(boot.hp_sys_clkrst_boot_clock).share_out();
     shares.radio

@@ -6,4 +6,5 @@ pub mod cores;
 pub mod cycles;
 pub mod memory;
 pub mod platform;
+pub mod radio_parts;
 pub mod root;

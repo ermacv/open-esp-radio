@@ -58,7 +58,7 @@ fn sensed<R>(
         &mut SensedHardware<
             '_,
             JournalPlaces<'l, Devices, Unmarked>,
-            oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
+            oer_soc_espressif_esp32s31_drivers_radio_clocks::WithCalibration,
         >,
     ) -> R,
 ) -> (R, RangeSince) {

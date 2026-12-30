@@ -32,22 +32,21 @@
 //! }
 //! ```
 use super::{FrontEndRead, PhyHardware, PhyLoan, PhyRegisters, SensedHardware, front_end_read};
+use crate::places::PhyPlaces;
 use oer_portable_machine_mmio::ChipPlaces;
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Reader;
-use oer_soc_espressif_esp32s31_hal::radio::clocks::{
+use oer_soc_espressif_esp32s31_drivers_radio_clocks::{
     CalibrationHeld, CoexistenceHeld, PhyHeld, RadioClocks, WithCalibration, WithoutCalibration,
 };
-use oer_soc_espressif_esp32s31_hal::radio::partitions::PhyPartition;
-use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Reader;
 
 /// The PHY's module: the radio's clocks and the PHY's registers.
 #[must_use = "the PHY's place is made from its module"]
-pub struct PhyModule<'a, P: RadioPlaces = ChipPlaces> {
+pub struct PhyModule<'a, P: PhyPlaces = ChipPlaces> {
     clocks: &'a mut RadioClocks<P>,
     registers: &'a mut PhyRegisters<P>,
 }
 
-impl<'a, P: RadioPlaces> PhyModule<'a, P> {
+impl<'a, P: PhyPlaces> PhyModule<'a, P> {
     /// The PHY's module over the two, with no write: its clocks are held only by
     /// [`Self::clocked`].
     pub const fn over(clocks: &'a mut RadioClocks<P>, registers: &'a mut PhyRegisters<P>) -> Self {
@@ -95,7 +94,7 @@ impl<'a, P: RadioPlaces> PhyModule<'a, P> {
     pub fn write_back_in_the_mac(
         &mut self,
         width: oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth,
-        wifi: &oer_soc_espressif_esp32s31_hal::radio::clocks::WifiBusHeld,
+        wifi: &oer_soc_espressif_esp32s31_drivers_radio_clocks::WifiBusHeld,
     ) {
         self.registers.write_back_in_the_mac(width, wifi);
     }
@@ -126,12 +125,12 @@ impl<'a, P: RadioPlaces> PhyModule<'a, P> {
 /// The PHY's module with its clocks held: the one view that lends the PHY's
 /// registers. Letting it go leaves the clocks held; [`Self::release`]
 /// switches them off.
-pub struct Clocked<'m, P: RadioPlaces = ChipPlaces> {
+pub struct Clocked<'m, P: PhyPlaces = ChipPlaces> {
     clocks: PhyHeld<'m, P>,
     registers: &'m mut PhyRegisters<P>,
 }
 
-impl<'m, P: RadioPlaces> Clocked<'m, P> {
+impl<'m, P: PhyPlaces> Clocked<'m, P> {
     /// RF closed, or the PHY taken down: the PHY module's clocks released
     /// (`modem_clock_module_disable` at the last `esp_phy_disable`); only
     /// dependencies no other module holds are switched off.
@@ -205,21 +204,21 @@ impl<'m, P: RadioPlaces> Clocked<'m, P> {
 /// The coexistence module's clocks held for a pass of the PHY's ([`Clocked::protecting`]): it lends
 /// the PHY's registers with its request to the arbiter, and its end releases the module.
 #[must_use = "letting the guard go releases the coexistence module's clocks"]
-pub struct Protecting<'m, P: RadioPlaces = ChipPlaces> {
+pub struct Protecting<'m, P: PhyPlaces = ChipPlaces> {
     clocks: CoexistenceHeld<'m, P>,
     registers: &'m mut PhyRegisters<P>,
 }
 
-impl<P: RadioPlaces> Protecting<'_, P> {
+impl<P: PhyPlaces> Protecting<'_, P> {
     /// Lend the PHY's registers with the request to the arbiter.
     pub fn loan(&mut self) -> PhyLoan<'_, P> {
         let (phy, clock) = self.clocks.proofs();
-        let PhyPartition {
+        let PhyRegisters {
             registers,
             analog_bus,
             coexistence,
             shared_radio: _,
-        } = &mut self.registers.partition;
+        } = &mut *self.registers;
         PhyLoan {
             hardware: PhyHardware::new(registers, analog_bus, phy, WithoutCalibration::alone()),
             grant_timer: &mut coexistence.phy_grant_protect_timer,
@@ -232,12 +231,12 @@ impl<P: RadioPlaces> Protecting<'_, P> {
 /// wake's calibration ([`Clocked::calibrating`]): it lends the PHY's
 /// registers, and its end releases the calibration module.
 #[must_use = "letting the guard go releases the calibration module's clocks"]
-pub struct Calibrating<'m, P: RadioPlaces = ChipPlaces> {
+pub struct Calibrating<'m, P: PhyPlaces = ChipPlaces> {
     clocks: CalibrationHeld<'m, P>,
     registers: &'m mut PhyRegisters<P>,
 }
 
-impl<P: RadioPlaces> Calibrating<'_, P> {
+impl<P: PhyPlaces> Calibrating<'_, P> {
     /// The PHY's registers.
     pub fn hardware(&mut self) -> PhyHardware<'_, P, WithCalibration> {
         let (phy, calibration) = self.clocks.proofs();

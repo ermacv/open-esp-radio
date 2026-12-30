@@ -21,6 +21,11 @@ impl<P: Placement> SensorClock<P> {
         Self(part)
     }
 
+    /// Its part again.
+    pub fn into_part(self) -> LpPericlkrst<P> {
+        self.0
+    }
+
     /// Open the sensor's clock.
     ///
     /// SOURCE: BLOB_LIBPHY_PHY_TSENS_READ_INIT.

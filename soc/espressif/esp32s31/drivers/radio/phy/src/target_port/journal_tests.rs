@@ -185,7 +185,7 @@ fn on<A: Answers, R>(
         &mut crate::registers::SensedHardware<
             '_,
             oer_portable_machine_model::JournalPlaces<'_, A, oer_portable_machine_model::Unmarked>,
-            oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
+            oer_soc_espressif_esp32s31_drivers_radio_clocks::WithCalibration,
         >,
     ) -> R,
 ) -> R {
@@ -551,12 +551,12 @@ fn wake_take_downs() -> std::vec::Vec<Place> {
 }
 
 /// The wake's three take-downs, written out.
-fn write_wake_take_downs<P: oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces>(
+fn write_wake_take_downs<P: crate::places::PhyPlaces>(
     timer: &(impl oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally),
     hardware: &mut crate::registers::SensedHardware<
         '_,
         P,
-        oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
+        oer_soc_espressif_esp32s31_drivers_radio_clocks::WithCalibration,
     >,
 ) {
     use oer_ip_espressif_fe_block::registers::{

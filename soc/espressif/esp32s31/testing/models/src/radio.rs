@@ -45,6 +45,10 @@ pub fn stand<A: Answers, M: Copy>(log: &JournalLog<A, M>, fill: u32) {
 
 /// The modem's register bus clock's gate, as [`modem_bus_clock`] reads it.
 pub use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
+/// The modem's power state as its words name it: a clock's map, and the PMU's code.
+pub use oer_soc_espressif_esp32s31_pac::{
+    dictionaries::IcgStateMap, pmu::hp_active_icg_modem::HpActiveDigIcgModemCode,
+};
 
 /// The modem's register bus clock as `log`'s memory of `HP_SYS_CLKRST`
 /// holds it now: what the PHY module's first hold opens and its last

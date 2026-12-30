@@ -21,8 +21,21 @@ use oer_portable_values_counter::Reading;
 
 use crate::places::MacPlaces;
 use oer_portable_machine_mmio::ChipPlaces;
-use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
-use oer_soc_espressif_esp32s31_hal::radio::{clocks::WifiHeld, partitions::WifiPartition};
+use oer_soc_espressif_esp32s31_drivers_radio_clocks::WifiHeld;
+use oer_soc_espressif_esp32s31_hal::system::radio_parts::{
+    MacLocalTimePeripherals, WifiInterruptPeripherals, WifiMacPeripherals, WifiRxDmaPeripherals,
+};
+
+/// Wi-Fi's partitions as the chip's root gives them out, and the memory that its receive walker is held to. The MAC is put
+/// together of them, once.
+#[must_use = "dropping a radio partition permanently loses its register authority"]
+pub struct WifiPartition<M: MacPlaces = ChipPlaces> {
+    pub mac: WifiMacPeripherals<M>,
+    pub rx_dma: WifiRxDmaPeripherals<M>,
+    pub interrupts: WifiInterruptPeripherals<M>,
+    pub local_time: MacLocalTimePeripherals<M>,
+    pub dma: core::ops::Range<usize>,
+}
 
 /// There is a MAC with its clocks on, and so the module of Wi-Fi's is held and the clock gate of its power's block is open: a MAC becomes
 /// clocked by [`WifiHeld`] alone. It opens what stands beside the MAC: Wi-Fi's words of `MODEM_PWR`
@@ -99,7 +112,10 @@ impl<M: MacPlaces> RadioAccess<M, Off<M::WifiMac>> {
 /// }
 /// ```
 #[must_use = "the MAC goes home to Wi-Fi's level"]
-pub struct RadioAccess<M: MacPlaces = ChipPlaces, S = Open<<M as RadioPlaces>::WifiMac>> {
+pub struct RadioAccess<
+    M: MacPlaces = ChipPlaces,
+    S = Open<<M as oer_soc_espressif_esp32s31_drivers_radio_clocks::places::ClockPlaces>::WifiMac>,
+> {
     /// The MAC: every part of its block but the walker's and the interrupt
     /// banks'.
     pub(crate) mac: S,
@@ -204,16 +220,18 @@ impl<M: MacPlaces> RadioAccess<M, Off<M::WifiMac>> {
 }
 
 /// The registers of the receive walker of this chip's MAC.
-pub type WifiRxDmaRegisters<M = ChipPlaces> = ReceiveWalker<<M as RadioPlaces>::WifiMac>;
+pub type WifiRxDmaRegisters<M = ChipPlaces> = ReceiveWalker<
+    <M as oer_soc_espressif_esp32s31_drivers_radio_clocks::places::ClockPlaces>::WifiMac,
+>;
 
 /// The interrupt bank of Wi-Fi's words in `MODEM_PWR`, for as long as an open MAC lends it.
 pub type MacPowerInterrupts<'m, M = ChipPlaces> =
-    MacPowerInterruptRegisters<On<'m, <M as RadioPlaces>::ModemPwr>>;
+    MacPowerInterruptRegisters<On<'m, <M as MacPlaces>::ModemPwr>>;
 
 /// The words of the MAC's first interrupt bank that its handler has, of this chip.
 pub type MacInterruptEventRegisters<M = ChipPlaces> =
     oer_ip_espressif_wifi_mac_block::events::MacInterruptEventRegisters<
-        <M as RadioPlaces>::WifiMac,
+        <M as oer_soc_espressif_esp32s31_drivers_radio_clocks::places::ClockPlaces>::WifiMac,
     >;
 
 impl<M: MacPlaces, Q> RadioAccess<M, Open<M::WifiMac, Q>> {

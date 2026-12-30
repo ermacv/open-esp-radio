@@ -10,7 +10,7 @@ use crate::registers::PhyHardware;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration;
+use oer_soc_espressif_esp32s31_drivers_radio_clocks::WithCalibration;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 

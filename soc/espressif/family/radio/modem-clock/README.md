@@ -35,4 +35,4 @@ A chip binding supplies:
 
 The crate performs no MMIO. The ESP32-S31 table is in
 `oer_soc_espressif_esp32s31_knowledge::modem_clock`; the HAL's newtype implements the
-family contract, and the HAL's radio domain holds the accounting.
+family contract, and the chip's `drivers/radio/clocks` holds the accounting.

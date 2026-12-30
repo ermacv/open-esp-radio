@@ -2,17 +2,15 @@
 // A forgotten owner never releases what it holds, such as a modem clock lease,
 // so radio ownership must end in `Drop`.
 
-//! ESP32-S31 register transactions and affine radio ownership.
+//! The ESP32-S31's register transactions and their owners.
 //!
 //! Each first-level module uses those before it in this order alone:
 //!
-//! - [`types`]: values, without access to a register; [`power`]: the accounting of the modem's
-//!   clocks, and sleep;
+//! - [`types`]: values, without access to a register; [`power`]: sleep;
 //! - [`peripherals`]: the ordinary blocks;
-//! - [`radio`]: the radio's partitions and their root ([`radio::partitions`]), its clocks, which the PHY
-//!   and each protocol share ([`radio::clocks`]);
 //! - [`system`]: the root ([`system::root`]), which claims the chip once and splits the PAC's
-//!   partitions among all of these, the bootstrap's owners, the harts and the platform's port.
+//!   partitions among all of these, the bootstrap's owners, the harts and the platform's port. The
+//!   radio's it hands out as they are ([`system::radio_parts`]): its drivers lie above.
 //!
 //! A protocol's policy and an executor's waits belong to the protocol's and the runtime's crates.
 
@@ -23,13 +21,15 @@ extern crate std;
 extern crate alloc;
 
 pub mod power;
-pub mod radio;
 pub mod system;
 pub mod types;
 
 /// The memory layouts the radio hardware reads and writes in RAM, from the
 /// PAC: the protocol layers above reach them through these types only.
 pub use oer_soc_espressif_esp32s31_pac::layouts;
+
+/// The names of the chip's instances, from the PAC: by them a driver above says where its blocks lie.
+pub use oer_soc_espressif_esp32s31_pac::instances;
 
 /// The rates of the clock sources that the chip fixes, the crystal's among them, from the PAC: what
 /// may not depend on it reads them here.

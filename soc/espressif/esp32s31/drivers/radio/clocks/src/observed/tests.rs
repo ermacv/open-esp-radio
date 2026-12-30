@@ -1,5 +1,5 @@
 use super::*;
-use crate::radio::{clocks::RadioClocks, over_journal::clocks};
+use crate::{RadioClocks, hooked::clocks};
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::{Direction, JournalLog, Unmarked};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
@@ -36,7 +36,7 @@ impl Bus {
         let log = JournalLog::new(FromFacts);
         log.fill(self.fill());
         let mut radio = clocks(&log);
-        let bus = &mut radio.parts.modem_clocks;
+        let mut bus = radio.parts.modem_clocks();
         match self.clock {
             RegModemClkEn::Enabled => bus.open_register_bus(),
             RegModemClkEn::Disabled => bus.close_register_bus(),

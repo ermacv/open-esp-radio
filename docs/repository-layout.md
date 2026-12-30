@@ -233,11 +233,11 @@ only for code proved neutral.
 | `testing/models` | The chip's composition of its units' host models (a bus on its clock, a port on the die the package wires to it), read by the tests of more than one crate; a product package takes it as a dev-dependency |
 | `testing/radio` | The chip's Wi-Fi over the register journal: the port's own values over the PAC's partitions of a journal, lent to the tests of the drivers and to the comparison with the vendor; a product package takes it as a dev-dependency, and the HAL never |
 
-`soc/<vendor>/<soc>/hal/src/` groups its modules in `power`, `peripherals`, `radio`
+`soc/<vendor>/<soc>/hal/src/` groups its modules in `power`, `peripherals`
 and `system`, each used by those behind it alone; `peripherals` there holds a block's atoms, not
 its driver.
-`soc/<vendor>/<soc>/drivers/radio/` holds the crates above the HAL's radio atoms: the PHY
-driver, the radio's session and each protocol's driver, which fulfils its
+`soc/<vendor>/<soc>/drivers/radio/` holds the crates that make the radio of the partitions that
+the HAL hands out: its clocks (`clocks`), the PHY's driver, the radio's session and each protocol's driver, which fulfils its
 contract (`ieee80211`).
 
 ## Names

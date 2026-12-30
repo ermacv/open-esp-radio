@@ -32,7 +32,7 @@ fn the_take_down_switches_power_enables_and_resets_off() {
 }
 
 /// The configuration the registration writes and the take-down leaves.
-fn config<P: RadioPlaces>(
+fn config<P: PhyPlaces>(
     parts: &RadioPhyPeripherals<P>,
     phy: &WithPhy,
 ) -> (

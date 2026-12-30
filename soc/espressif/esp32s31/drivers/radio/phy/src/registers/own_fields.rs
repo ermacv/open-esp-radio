@@ -17,10 +17,10 @@ use oer_portable_machine_mmio::RegisterOwner as _;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::{BasebandConfig, Bit28Opaque, WifiEnable};
 use oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower;
 
+use crate::places::PhyPlaces;
 use crate::registers::access::{SharedPhyAccess, clocked_blocks_mut};
-use oer_soc_espressif_esp32s31_hal::radio::clocks::WithPhy;
-use oer_soc_espressif_esp32s31_hal::radio::partitions::RadioPhyPeripherals;
-use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
+use oer_soc_espressif_esp32s31_drivers_radio_clocks::WithPhy;
+use oer_soc_espressif_esp32s31_hal::system::radio_parts::RadioPhyPeripherals;
 
 /// Write the PHY's own power, enable and reset fields off: the Wi-Fi
 /// baseband and the MAC's baseband interface disabled
@@ -32,7 +32,7 @@ pub fn switch_off(registers: &mut impl SharedPhyAccess) {
     switch_off_parts(blocks, phy);
 }
 
-fn switch_off_parts<P: RadioPlaces>(blocks: &mut RadioPhyPeripherals<P>, phy: &WithPhy) {
+fn switch_off_parts<P: PhyPlaces>(blocks: &mut RadioPhyPeripherals<P>, phy: &WithPhy) {
     let mut baseband = BasebandConfig::new(blocks.modem_syscon_radio.opened(phy));
     baseband.set_wifi(WifiEnable::Disabled);
     baseband.set_mac_side(Bit28Opaque::Disabled);

@@ -1,5 +1,5 @@
 use super::*;
-use crate::radio::over_journal::clocks;
+use crate::hooked::clocks;
 use oer_portable_machine_model::{JournalLog, Unmarked};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
@@ -33,12 +33,9 @@ fn the_phy_and_its_calibration_hold_their_dependencies_until_released() {
 fn the_macs_reset_is_its_own_line() {
     use oer_ip_espressif_wifi_mac_block::registers::resets;
     use oer_portable_machine_mmio::{At, ResetBy};
-    use oer_soc_espressif_esp32s31_pac::{
-        instances::{ModemSyscon, WifiMac},
-        modem_syscon::ModemSysconResetsWifiMac,
-    };
+    use oer_soc_espressif_esp32s31_hal::instances::{ModemSyscon, WifiMac};
     fn held<L, P: ResetBy<resets::Mac, L>>() {}
-    held::<ModemSysconResetsWifiMac<'_, At<ModemSyscon>>, At<WifiMac>>();
+    held::<WifiMacLine<'_, At<ModemSyscon>>, At<WifiMac>>();
 }
 
 /// Wi-Fi's low-power clock follows the RTC's slow clock: the crystal where it runs from it, and the
@@ -55,6 +52,7 @@ fn wifi_s_low_power_clock_follows_the_rtc_s() {
             let _held = radio.switch_wifi_on();
             let word = radio
                 .parts
+                .words
                 .modem_lpcon_power
                 .read(&())
                 .read_wifi_lp_clk_conf();

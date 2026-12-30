@@ -1,6 +1,9 @@
 #![no_std]
 use core::mem::MaybeUninit;
-use oer_soc_espressif_esp32s31_hal::radio::partitions::RadioPartitions;
+use oer_soc_espressif_esp32s31_drivers_radio_clocks::RadioClocks;
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
+    SensorPlacement, SensorSupply, ShutSensor,
+};
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PhyPlace, registers::PhyRegisters, wait::WaitTally,
@@ -8,21 +11,22 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
 
 pub async fn reunite<T>(
     timer: &T,
-    mut partitions: RadioPartitions,
+    clocks: &mut RadioClocks,
+    mut registers: PhyRegisters,
+    (mut sensor, mut supply): (ShutSensor<SensorPlacement>, SensorSupply),
 ) where
     T: oer_portable_time_contracts_clock::Timer
         + oer_portable_time_contracts_settle::SettleCounter
         + oer_portable_time_contracts_clock::Clock
         + WaitTally,
 {
-    let mut sensor = TemperatureSensor::take(&mut partitions.sensor, &mut partitions.sensor_supply);
+    let mut sensor = TemperatureSensor::take(&mut sensor, &mut supply);
     let mut powered = sensor.power_on(|| {}, timer);
     let settled = powered.settled(timer).await;
     let mut slot = MaybeUninit::uninit();
-    let mut registers = PhyRegisters::new(partitions.phy);
     let place = PhyPlace::<_>::place(
         &mut slot,
-        &mut partitions.clocks,
+        clocks,
         &mut registers,
         timer,
     );

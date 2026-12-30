@@ -4,30 +4,28 @@
 use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 use oer_ip_espressif_wifi_mac_block::{AtReset, Mac, Open, receive::Limits};
 use oer_portable_machine_mmio::hook::{Hook, HookedPlaces};
-use oer_soc_espressif_esp32s31_drivers_radio_phy::registers::PhyRegisters;
-use oer_soc_espressif_esp32s31_hal::radio::{
-    clocks::{RadioClocks, WifiBusHeld},
-    hooked::{parts, reference},
-    partitions::{RadioHardware, RadioPartitions},
-    places::RadioPlaces,
+use oer_soc_espressif_esp32s31_drivers_radio_clocks::{RadioClocks, WifiBusHeld, hooked::clocks};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::{
+    hooked, places::PhyPlaces, registers::PhyRegisters,
 };
+use oer_soc_espressif_esp32s31_hal::system::radio_parts::hooked::parts;
 
 use crate::{
     client::{LendsRadio, OpenMac, ResetMac, WifiOff},
     places::MacPlaces,
-    registers::{MacInterruptEventRegisters, RadioAccess, WifiRxDmaRegisters},
+    registers::{MacInterruptEventRegisters, RadioAccess, WifiPartition, WifiRxDmaRegisters},
 };
 
 /// The DMA memory of the image that a journal's run stands for.
 pub(crate) const DMA_MEMORY: core::ops::Range<usize> = 0x2f00_5100..0x2f01_f300;
 
 /// The radio's clocks with nothing held and the PHY's words, for a test of Wi-Fi's level without a PHY.
-pub(crate) struct ClocksAndPhy<P: RadioPlaces> {
+pub(crate) struct ClocksAndPhy<P: PhyPlaces> {
     pub(crate) clocks: RadioClocks<P>,
     pub(crate) phy: PhyRegisters<P>,
 }
 
-impl<P: MacPlaces> LendsRadio for ClocksAndPhy<P> {
+impl<P: MacPlaces + PhyPlaces> LendsRadio for ClocksAndPhy<P> {
     type Placement = P;
     fn clocks(&mut self) -> &mut RadioClocks<P> {
         &mut self.clocks
@@ -39,18 +37,27 @@ impl<P: MacPlaces> LendsRadio for ClocksAndPhy<P> {
 
 /// Both over `log`.
 pub(crate) fn clocks_and_phy<H: Hook>(log: &H) -> ClocksAndPhy<HookedPlaces<'_, H>> {
-    let RadioPartitions { clocks, phy, .. } =
-        RadioHardware::compose(parts(log), 0..0).split(reference(log));
     ClocksAndPhy {
-        clocks,
-        phy: PhyRegisters::new(phy),
+        clocks: clocks(log),
+        phy: hooked::registers(log),
+    }
+}
+
+/// Wi-Fi's partition over `log`.
+fn partition<H: Hook>(log: &H) -> WifiPartition<HookedPlaces<'_, H>> {
+    let parts = parts(log);
+    WifiPartition {
+        mac: parts.wifi_mac,
+        rx_dma: parts.wifi_rx_dma,
+        interrupts: parts.wifi_interrupts,
+        local_time: parts.mac_local_time,
+        dma: DMA_MEMORY,
     }
 }
 
 /// The Wi-Fi MAC's registers over `log`, the MAC taken as open.
 fn mac<H: Hook>(log: &H) -> OpenMac<HookedPlaces<'_, H>> {
-    let partitions = RadioHardware::compose(parts(log), DMA_MEMORY).split(reference(log));
-    let (off, _walker) = RadioAccess::new(partitions.wifi);
+    let (off, _walker) = RadioAccess::new(partition(log));
     off.modelled(|_off| Open::of_modelled(Mac::hooked(log)))
 }
 
@@ -101,7 +108,6 @@ pub(crate) fn at_reset<P: MacPlaces>(access: OpenMac<P>) -> ResetMac<P> {
 
 /// Wi-Fi off, its MAC's registers over `log`.
 pub(crate) fn wifi_off<H: Hook>(log: &H) -> WifiOff<HookedPlaces<'_, H>> {
-    let partitions = RadioHardware::compose(parts(log), DMA_MEMORY).split(reference(log));
-    let (wifi, _walker) = WifiOff::from_partition(partitions.wifi);
+    let (wifi, _walker) = WifiOff::from_partition(partition(log));
     wifi
 }

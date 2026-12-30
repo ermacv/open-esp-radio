@@ -1,8 +1,11 @@
+#![no_std]
+#![forbid(unsafe_code)]
+
 //! The radio's clocks: the words by which the modem is clocked, one owner for the PHY and for each
 //! protocol.
 //!
 //! [`RadioClocks`] holds them with the set of the modules that are held
-//! ([`crate::power::clock`]), and derives each dependency's edge from it, so
+//! ([`accounting`]), and derives each dependency's edge from it, so
 //! a module leaving never disables a clock another still holds. Each hold is a
 //! guard's, which holds its module as it is made and releases it at its end, so
 //! a module is held once and released once and neither can refuse: Wi-Fi's level
@@ -12,6 +15,9 @@
 //! [`RadioClocks::hold_phy`] and [`PhyHeld::release`] change.
 //! What each edge writes is `device`'s, and what stands while anything is held `power_state`'s.
 //!
+//! What a held module shows of a block's clock is a value of this package's alone ([`Held`]), and `places` says of which
+//! of the chip's blocks each is the proof.
+//!
 //! No owner of common power exists. Wi-Fi's power-up is Wi-Fi's own two
 //! things, the clock gate of its power's block and its low-power clock; every
 //! field the radio's modules share is this accounting's, written
@@ -19,33 +25,37 @@
 //!
 //! The clocks are not a coexistence grant: they serialize register access, not
 //! air time. No lock is shared with an interrupt handler.
-#![forbid(unsafe_code)]
 
-use oer_portable_machine_mmio::{ChipPlaces, Shut};
+#[cfg(test)]
+extern crate std;
+
+use oer_portable_machine_mmio::{ChipPlaces, On, RegisterOwner as _};
+use oer_soc_espressif_esp32s31_hal::system::radio_parts::RadioClockPeripherals;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{self as tree, ModemClocks as ModemSource};
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{RtcSlowClock, SlowSource};
-use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::{LowPowerGates, LowPowerSources, WifiSource};
+use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::{
+    ClockGate, LowPowerGates, LowPowerSources, WifiSource,
+};
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::wifi_mac_line;
 use oer_soc_espressif_esp32s31_ip_pmu_block::ModemGating;
-use oer_soc_espressif_esp32s31_pac::{
-    dictionaries::ClockGate,
-    instances,
-    modem_lpcon::{self, clocks::Bus},
-    modem_syscon,
-    ownership::RadioClockPeripherals,
-};
 
-use crate::power::clock::{ModemClockModule, ModemClocks};
-use crate::radio::places::RadioPlaces;
+use accounting::{ModemClockModule, ModemClocks};
+use places::ClockPlaces;
 
 /// The line that holds the MAC's block in its reset, as the clocks lend it.
 pub use oer_soc_espressif_esp32s31_ip_modem_syscon_block::WifiMacLine;
 
+mod accounting;
 mod device;
 mod observed;
 mod phy;
 mod power_state;
 mod proofs;
+
+pub mod places;
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod hooked;
 #[cfg(test)]
 mod tests;
 
@@ -57,46 +67,26 @@ pub use proofs::{
     every_clock_of_the_phy,
 };
 
-/// The words by which the modem is clocked. What stands behind the modem's register bus is shut, and opens by
-/// [`ModemBusHeld`].
-pub(crate) struct ClockParts<P: RadioPlaces = ChipPlaces> {
-    /// The modem's clock from the chip's tree.
-    pub(crate) modem_clocks: ModemSource<P::At<instances::HpSysClkrst>>,
-    /// The code by which the PMU gates it.
-    pub(crate) gating: ModemGating<P::At<instances::Pmu>>,
-    pub(crate) modem_syscon_clocks:
-        Shut<modem_syscon::ModemSysconClocks<P::ModemSystem>, modem_syscon::clocks::Bus>,
-    /// The resets of the modem's blocks, which it lends.
-    pub(crate) modem_syscon_resets:
-        Shut<modem_syscon::ModemSysconResets<P::ModemSystem>, modem_syscon::clocks::Bus>,
-    /// The gates of the modem's low-power side.
-    pub(crate) modem_lpcon_chip_clocks: Shut<modem_lpcon::ModemLpconChipClocks<P::LowPower>, Bus>,
-    pub(crate) modem_lpcon_power: Shut<modem_lpcon::ModemLpconPower<P::LowPower>, Bus>,
-    /// What the RTC's slow clock runs from, which Wi-Fi's low-power clock follows.
-    pub(crate) rtc_slow_clock: RtcSlowClock<P::At<instances::LpAonClkrst>>,
+/// The words by which the modem is clocked, as the chip's root gives them. What stands behind the modem's register bus is
+/// shut, and opens by [`ModemBusHeld`].
+pub(crate) struct ClockParts<P: ClockPlaces = ChipPlaces> {
+    pub(crate) words: RadioClockPeripherals<P>,
 }
 
-impl<P: RadioPlaces> ClockParts<P> {
-    pub(crate) fn new(
-        RadioClockPeripherals {
-            hp_sys_clkrst_radio,
-            pmu_modem_gating,
-            modem_syscon_clocks,
-            modem_syscon_resets,
-            modem_lpcon_chip_clocks,
-            modem_lpcon_power,
-            lp_aon_radio_clock,
-        }: RadioClockPeripherals<P>,
-    ) -> Self {
-        Self {
-            modem_clocks: ModemSource::new(hp_sys_clkrst_radio),
-            gating: ModemGating::new(pmu_modem_gating),
-            modem_syscon_clocks,
-            modem_syscon_resets,
-            modem_lpcon_chip_clocks,
-            modem_lpcon_power,
-            rtc_slow_clock: RtcSlowClock::new(lp_aon_radio_clock),
-        }
+impl<P: ClockPlaces> ClockParts<P> {
+    /// The modem's clock from the chip's tree.
+    pub(crate) fn modem_clocks(&mut self) -> ModemSource<On<'_, P::Tree>> {
+        ModemSource::new(self.words.hp_sys_clkrst_radio.lent())
+    }
+
+    /// The code by which the PMU gates it.
+    pub(crate) fn gating(&mut self) -> ModemGating<On<'_, P::Pmu>> {
+        ModemGating::new(self.words.pmu_modem_gating.lent())
+    }
+
+    /// What the RTC's slow clock runs from, which Wi-Fi's low-power clock follows.
+    fn slow_source(&mut self) -> SlowSource {
+        RtcSlowClock::new(self.words.lp_aon_radio_clock.lent()).source()
     }
 }
 
@@ -107,14 +97,14 @@ pub type Reference = tree::Share<tree::node::Reference160, tree::holder::Radio>;
 /// eight octets, and moves as a handle does.
 ///
 /// ```compile_fail,E0277
-/// use oer_soc_espressif_esp32s31_hal::radio::clocks::RadioClocks;
+/// use oer_soc_espressif_esp32s31_drivers_radio_clocks::RadioClocks;
 /// fn requires_clone<T: Clone>() {}
 /// requires_clone::<RadioClocks>();
 /// ```
 ///
-/// Its placement is the chip's; `testing/radio` places it over a journal.
+/// Its placement is the chip's, or a journal's in a test.
 #[must_use = "dropping the radio's clocks permanently loses their registers"]
-pub struct RadioClocks<P: RadioPlaces = ChipPlaces> {
+pub struct RadioClocks<P: ClockPlaces = ChipPlaces> {
     pub(crate) parts: ClockParts<P>,
     held: ModemClocks<ModemBusHeld>,
     /// The radio runs from the 160 MHz reference for as long as this is: the source of the
@@ -128,19 +118,25 @@ const _: () = {
     }
 };
 
-impl<P: RadioPlaces> RadioClocks<P> {
+impl<P: ClockPlaces> RadioClocks<P> {
     /// Over their partition, nothing held. This performs no MMIO.
-    pub fn new(parts: RadioClockPeripherals<P>, reference: Reference) -> Self {
-        Self::of(ClockParts::new(parts), reference)
-    }
-
-    /// Over the parts that the root keeps.
-    pub(crate) const fn of(parts: ClockParts<P>, reference: Reference) -> Self {
+    pub fn new(words: RadioClockPeripherals<P>, reference: Reference) -> Self {
         Self {
-            parts,
+            parts: ClockParts { words },
             held: ModemClocks::new(),
             reference,
         }
+    }
+
+    /// The partition and the share again, for the reunion of the root. Nothing is held: each hold is a guard's, which
+    /// borrows this.
+    pub fn into_parts(self) -> (RadioClockPeripherals<P>, Reference) {
+        (self.parts.words, self.reference)
+    }
+
+    /// The words of the clocks as they stand. Writes nothing.
+    pub fn observe(&self) -> ClockWords {
+        self.parts.observe()
     }
 
     /// Hold `module`, which nobody holds: a guard's making.
@@ -193,12 +189,7 @@ impl<P: RadioPlaces> RadioClocks<P> {
     /// (the port's `LendsRadio::write_back`). `wifi` shows its module
     /// held, and with it the modem's register bus open.
     pub fn mac_reset<'c>(&'c mut self, wifi: &'c WifiBusHeld) -> WifiMacLine<'c, P::ModemSystem> {
-        wifi_mac_line(self.parts.modem_syscon_resets.lent(wifi))
-    }
-
-    /// The parts, as the root keeps them. Nothing is held: each hold is a guard's, which borrows this.
-    pub(crate) fn into_parts(self) -> (ClockParts<P>, Reference) {
-        (self.parts, self.reference)
+        wifi_mac_line(self.parts.words.modem_syscon_resets.lent(wifi))
     }
 
     /// Whether each modem clock dependency `module` lists is on, for a test
@@ -219,7 +210,7 @@ impl<P: RadioPlaces> RadioClocks<P> {
 /// it (`HW_S31_WIFI_POWER_GATE_BEHIND_A_CLOSED_BUS_20261225`).
 ///
 /// Letting it go leaves the clocks held; `release` switches them off.
-struct WifiClocked<'r, P: RadioPlaces> {
+struct WifiClocked<'r, P: ClockPlaces> {
     clocks: &'r mut RadioClocks<P>,
     bus: ModemBusHeld,
 }
@@ -230,7 +221,7 @@ struct WifiClocked<'r, P: RadioPlaces> {
 /// ([`RadioClocks::switch_wifi_on`]), and Wi-Fi's level keeps it as long as they are on.
 ///
 /// ```compile_fail,E0423
-/// use oer_soc_espressif_esp32s31_hal::radio::clocks::WifiHeld;
+/// use oer_soc_espressif_esp32s31_drivers_radio_clocks::WifiHeld;
 /// let _made = WifiHeld(());
 /// ```
 pub struct WifiHeld(WifiBusHeld);
@@ -242,7 +233,7 @@ impl WifiHeld {
     }
 }
 
-impl<P: RadioPlaces> WifiClocked<'_, P> {
+impl<P: ClockPlaces> WifiClocked<'_, P> {
     /// Wi-Fi's power-up, its own two things: the clock gate of its power's block opens, then its
     /// low-power clock is selected.
     ///
@@ -259,24 +250,24 @@ impl<P: RadioPlaces> WifiClocked<'_, P> {
         let parts = &mut self.clocks.parts;
         // SOURCE: esp-hal 1f646c5 `esp-hal/src/rtc_cntl/rtc/esp32s31.rs:670`
         // and `esp-hal/src/soc/esp32s31/regi2c.rs` (`enable_wifi_power_clock`).
-        LowPowerGates::new(parts.modem_lpcon_chip_clocks.opened(&self.bus))
+        LowPowerGates::new(parts.words.modem_lpcon_chip_clocks.opened(&self.bus))
             .set_wifi_power(ClockGate::Enabled);
         // SOURCE: ESP_IDF_4D59230D_S31_WIFI_LOW_POWER_CLOCK (`esp_perip_clk_init`): the crystal where
         // the RTC's slow clock runs from it, and the oscillator for every other source, one that
         // the vendor calls invalid among them.
-        let source = match parts.rtc_slow_clock.source() {
+        let source = match parts.slow_source() {
             SlowSource::Crystal32Khz => WifiSource::Crystal32Khz,
             SlowSource::SlowOscillator | SlowSource::Invalid => WifiSource::SlowOscillator,
         };
-        LowPowerSources::new(parts.modem_lpcon_power.opened(&self.bus)).select_wifi(source);
+        LowPowerSources::new(parts.words.modem_lpcon_power.opened(&self.bus)).select_wifi(source);
     }
 
     /// Wi-Fi's power-down: its low-power clock deselected to its reset
     /// values, and the clock gate of its power's block closes last.
     fn power_down(&mut self) {
         let parts = &mut self.clocks.parts;
-        LowPowerSources::new(parts.modem_lpcon_power.opened(&self.bus)).deselect_wifi();
-        LowPowerGates::new(parts.modem_lpcon_chip_clocks.opened(&self.bus))
+        LowPowerSources::new(parts.words.modem_lpcon_power.opened(&self.bus)).deselect_wifi();
+        LowPowerGates::new(parts.words.modem_lpcon_chip_clocks.opened(&self.bus))
             .set_wifi_power(ClockGate::Disabled);
     }
 

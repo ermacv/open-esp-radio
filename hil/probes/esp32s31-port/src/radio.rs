@@ -14,12 +14,12 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
 use oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel;
 use oer_protocols_ieee80211_wire::channel::{Channel, Ghz2_4Channel};
 use oer_protocols_radio_regulatory::{Country, Mbm, Permitted, PowerLimits, RegulatoryDomain};
+use oer_soc_espressif_esp32s31_drivers_radio_clocks::RadioClocks;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTxTargetPowerProfile;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::registers::PhyRegisters;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     SensorPlacement, SensorSupply, ShutSensor,
 };
-use oer_soc_espressif_esp32s31_hal::radio::clocks::RadioClocks;
 use oer_soc_espressif_esp32s31_platform_board as board;
 
 /// The radio level's one timer: TIMG0 T0's deadline, read on the
@@ -69,23 +69,23 @@ pub(crate) const POLICY: oer_soc_espressif_esp32s31_drivers_radio_session::RfPol
 
 /// Split the radio between its two tasks. No register is written.
 pub(crate) fn split(
-    radio: oer_soc_espressif_esp32s31_hal::radio::partitions::RadioHardware,
-    reference: oer_soc_espressif_esp32s31_hal::radio::clocks::Reference,
+    radio: oer_soc_espressif_esp32s31_hal::system::radio_parts::RadioParts,
+    reference: oer_soc_espressif_esp32s31_drivers_radio_clocks::Reference,
     identity: Identity,
     cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
 ) -> (SessionParts, PortParts) {
-    let oer_soc_espressif_esp32s31_hal::radio::partitions::RadioPartitions {
+    let oer_soc_espressif_esp32s31_drivers_radio_session::parts::RadioPartitions {
         clocks,
         phy,
         wifi,
         sensor,
         sensor_supply,
-    } = radio.split(reference);
+    } = oer_soc_espressif_esp32s31_drivers_radio_session::parts::split(radio, reference);
     let (wifi, walker) = WifiOff::from_partition(wifi);
     (
         SessionParts {
             clocks,
-            phy: PhyRegisters::new(phy),
+            phy,
             sensor,
             sensor_supply,
             wifi,

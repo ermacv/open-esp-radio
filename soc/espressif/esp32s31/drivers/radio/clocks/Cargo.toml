@@ -1,0 +1,45 @@
+[package]
+name = "oer-soc-espressif-esp32s31-drivers-radio-clocks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "The ESP32-S31 radio's clocks: the words by which its modem is clocked, the guards of its modules and what each shows"
+readme = "README.md"
+
+[features]
+# What a test takes beside the public constructors: the clocks over a hook, and what is held.
+test-support = ["oer-soc-espressif-esp32s31-hal/test-support", "oer-portable-machine-mmio/test-support"]
+
+[dependencies]
+oer-ip-espressif-coex-block = { path = "../../../../../../ip/espressif/coex/block" }
+oer-ip-espressif-fe-block = { path = "../../../../../../ip/espressif/fe/block" }
+oer-ip-espressif-wifi-bb-block = { path = "../../../../../../ip/espressif/wifi-bb/block" }
+oer-ip-espressif-wifi-mac-block = { path = "../../../../../../ip/espressif/wifi-mac/block" }
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
+oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
+oer-soc-espressif-esp32s31-hal = { path = "../../../hal" }
+oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../../ip/hp-sys-clkrst/block" }
+oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block = { path = "../../../ip/i2c-ana-mst/block" }
+oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block = { path = "../../../ip/lp-aon-clkrst/block" }
+oer-soc-espressif-esp32s31-ip-modem-lpcon-block = { path = "../../../ip/modem-lpcon/block" }
+oer-soc-espressif-esp32s31-ip-modem-syscon-block = { path = "../../../ip/modem-syscon/block" }
+oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../../../ip/pmu/block" }
+oer-soc-espressif-esp32s31-knowledge = { path = "../../../knowledge" }
+oer-soc-espressif-family-radio-modem-clock = { path = "../../../../family/radio/modem-clock" }
+
+[dev-dependencies]
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio", features = ["test-support"] }
+oer-portable-machine-model = { path = "../../../../../../portable/machine/model" }
+oer-soc-espressif-esp32s31-hal = { path = "../../../hal", features = ["test-support"] }
+oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+# Chip APIs exist only for the chip target; document them there alone.
+default-target = "riscv32imafc-unknown-none-elf"
+targets = []

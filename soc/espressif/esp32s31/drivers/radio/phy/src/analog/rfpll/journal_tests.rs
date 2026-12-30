@@ -745,7 +745,7 @@ fn a_table_frequency_is_one_of_the_table_s_eighty_five() {
 type JournalHardware<'h, 'a, S> = crate::registers::SensedHardware<
     'h,
     oer_portable_machine_model::JournalPlaces<'a, Devices<S>, oer_portable_machine_model::Unmarked>,
-    oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
+    oer_soc_espressif_esp32s31_drivers_radio_clocks::WithCalibration,
 >;
 
 /// The bus's observation wait of a command, as an expectation writes it:
@@ -782,7 +782,7 @@ fn vendor_direct<S: AnalogSpace>(
 pub(crate) type JournalOver<'h, 'a, A> = crate::registers::SensedHardware<
     'h,
     oer_portable_machine_model::JournalPlaces<'a, A, oer_portable_machine_model::Unmarked>,
-    oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
+    oer_soc_espressif_esp32s31_drivers_radio_clocks::WithCalibration,
 >;
 
 /// [`vendor_direct`]'s order, the SDM's four values as `sdm` gives them

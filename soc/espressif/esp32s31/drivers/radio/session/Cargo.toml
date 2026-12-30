@@ -10,6 +10,8 @@ description = "The ESP32-S31 radio's session: the PHY's registration, Wi-Fi's le
 readme = "README.md"
 
 [dependencies]
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
+oer-soc-espressif-esp32s31-drivers-radio-clocks = { path = "../clocks" }
 oer-ip-espressif-wifi-bb-block = { path = "../../../../../../ip/espressif/wifi-bb/block" }
 oer-portable-memory-placement = { path = "../../../../../../portable/memory/placement" }
 oer-portable-time-contracts-clock = { path = "../../../../../../portable/time/contracts/clock" }
@@ -26,6 +28,7 @@ oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../phy" }
 oer-ip-espressif-tsens-driver = { path = "../../../../../../ip/espressif/tsens/driver" }
 
 [dev-dependencies]
+oer-soc-espressif-esp32s31-drivers-radio-clocks = { path = "../clocks", features = ["test-support"] }
 oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../phy", features = ["test-support"] }
 oer-portable-values-address-space = { path = "../../../../../../portable/values/address-space" }
 oer-ip-espressif-fe-model = { path = "../../../../../../ip/espressif/fe/model" }

@@ -375,14 +375,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         slow_clock: oer_soc_espressif_esp32s31_composition::slow_clock_period()?,
     };
 
-    let started = {
-        let words = chip.radio.observe_clocks();
-        service::Started {
-            modem_conf: words.modem_conf,
-            clk_conf1: words.modem_gates,
-        }
-    };
-
     let (writer, rights) = chip.rights.next();
     let (link, rights) = rights.next();
     let (commands, rights) = rights.next();
@@ -433,6 +425,13 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             cycles,
         },
     ) = radio::split(chip.radio, shares.radio, identity, chip.cycles);
+    let started = {
+        let words = session.clocks.observe();
+        service::Started {
+            modem_conf: words.modem_conf,
+            clk_conf1: words.modem_gates,
+        }
+    };
     let (link, mut session_link) = LINK
         .take(link)
         .write(Link::new(|| RadioNotify::new(pend())))

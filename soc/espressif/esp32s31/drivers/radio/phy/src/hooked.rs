@@ -1,22 +1,32 @@
-//! The PHY over a hook, for the tests of this package and of those above it: the HAL's radio over the same
-//! ([`oer_soc_espressif_esp32s31_hal::radio::hooked`]), and of it the PHY's own values, put together by their constructors.
+//! The PHY over a hook, for the tests of this package and of those above it: the root's partitions over the same
+//! ([`oer_soc_espressif_esp32s31_hal::system::radio_parts::hooked`]), and of it the PHY's own values, put together by their constructors.
 //! This is their one maker.
 
 use oer_ip_espressif_tsens_block::RangeSince;
 use oer_portable_machine_mmio::hook::{Hook, HookedPlaces};
+use oer_soc_espressif_esp32s31_drivers_radio_clocks::{
+    WithCalibration, every_clock_of_the_phy, hooked::clocks,
+};
 use oer_soc_espressif_esp32s31_hal::{
-    peripherals::temperature_sensor::{Reader, Sensor, SensorSupply, ShutSensor},
-    radio::{
-        clocks::{WithCalibration, every_clock_of_the_phy},
-        hooked::{parts, reference},
-        partitions::{RadioHardware, RadioPartitions},
-    },
+    peripherals::temperature_sensor::{self, Reader, Sensor, SensorSupply, ShutSensor},
+    system::radio_parts::hooked::parts,
 };
 
-use crate::registers::{PhyHardware, PhyModule, PhyRegisters, SensedHardware};
+use crate::registers::{PhyHardware, PhyModule, PhyPartition, PhyRegisters, SensedHardware};
 
 /// Where the sensor lies over a hook.
 type SensorPlace<'l, H> = <HookedPlaces<'l, H> as oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorPlaces>::Sensor;
+
+/// The PHY's registers over `log`.
+pub fn registers<H: Hook>(log: &H) -> PhyRegisters<HookedPlaces<'_, H>> {
+    let parts = parts(log);
+    PhyRegisters::new(PhyPartition {
+        registers: parts.radio_phy,
+        analog_bus: parts.analog_bus,
+        coexistence: parts.coexistence,
+        shared_radio: parts.shared_radio,
+    })
+}
 
 /// Lend `run` the PHY's registers over `log`, every clock of theirs taken as open: whether a gate stood open in
 /// a run is the journal's model to say.
@@ -53,13 +63,8 @@ pub fn with_hardware_and_sensor<'l, H: Hook, R>(
         &'h mut SensorSupply<HookedPlaces<'l, H>>,
     ) -> R,
 ) -> R {
-    let RadioPartitions {
-        phy,
-        mut sensor,
-        mut sensor_supply,
-        ..
-    } = RadioHardware::compose(parts(log), 0..0).split(reference(log));
-    let mut registers = PhyRegisters::new(phy);
+    let (mut sensor, mut sensor_supply) = temperature_sensor::parts(parts(log).temperature_sensor);
+    let mut registers = registers(log);
     let (registers, bus) = registers.lent();
     let (phy, calibration) = every_clock_of_the_phy::<HookedPlaces<'_, H>, _>(&());
     run(
@@ -82,16 +87,8 @@ pub fn with_phy_module<'l, H: Hook, R>(
         ),
     ) -> R,
 ) -> R {
-    let RadioPartitions {
-        mut clocks,
-        phy,
-        sensor,
-        sensor_supply,
-        ..
-    } = RadioHardware::compose(parts(log), 0..0).split(reference(log));
-    let mut phy = PhyRegisters::new(phy);
     run(
-        PhyModule::over(&mut clocks, &mut phy),
-        (sensor, sensor_supply),
+        PhyModule::over(&mut clocks(log), &mut registers(log)),
+        temperature_sensor::parts(parts(log).temperature_sensor),
     )
 }

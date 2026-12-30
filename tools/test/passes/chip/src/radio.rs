@@ -20,6 +20,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_radio_contracts_installation::branded;
 use oer_protocols_radio_regulatory::{Mbm, MilliBel, PowerLimits, TEST_DOMAIN};
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
+use oer_soc_espressif_esp32s31_drivers_radio_clocks::{RadioClocks, WifiBusHeld};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::WifiOff;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::init::MacColdStartConfig;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::MacInterruptEventRegisters;
@@ -32,8 +33,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     wifi_interrupt as handles,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_phy::registers::PhyRegisters;
+use oer_soc_espressif_esp32s31_drivers_radio_session::parts::split;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{HangReset, Holds, arm_runtime};
-use oer_soc_espressif_esp32s31_hal::radio::clocks::{RadioClocks, WifiBusHeld};
 use oer_soc_espressif_esp32s31_hal::system::platform::Port;
 use oer_soc_espressif_esp32s31_hal::system::root::{
     Armed, ProgramRight, Root, WatchdogParts, Watchdogs,
@@ -165,10 +166,10 @@ fn entered(handoff: Handoff<Port>) -> ! {
     let _line = adopted.router().bind(token, part);
     let (link, session) = LINK.take(link).write(Link::new(|| Nobody)).split();
     let (_tree, shares) = hardware.clocks.running();
-    let partitions = hardware.radio.split(shares.radio);
+    let partitions = split(hardware.radio, shares.radio);
     let mut below = Below {
         clocks: partitions.clocks,
-        phy: PhyRegisters::new(partitions.phy),
+        phy: partitions.phy,
     };
     let (wifi, walker) = WifiOff::from_partition(partitions.wifi);
     let cycles = hardware.cycles;

@@ -81,6 +81,8 @@ pub use modem::ModemClocks;
 pub use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
 /// A reset's two states, as [`PsramControllerClock::reset_controller`] takes them.
 pub use oer_soc_espressif_esp32s31_pac::dictionaries::Reset;
+/// The states of the modem's register bus, as the word that [`ModemClocks`] writes reads them.
+pub use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
 pub use psram::PsramControllerClock;
 pub use shares::{Share, Shares, Trunk, holder, node};
 pub use timer_group::{

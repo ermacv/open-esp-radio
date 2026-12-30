@@ -23,12 +23,9 @@ oer-ip-espressif-aes-block = { path = "../../../../ip/espressif/aes/block" }
 oer-ip-espressif-ecc-block = { path = "../../../../ip/espressif/ecc/block" }
 oer-ip-espressif-sha-block = { path = "../../../../ip/espressif/sha/block" }
 oer-ip-espressif-timg-block = { path = "../../../../ip/espressif/timg/block" }
-oer-ip-espressif-coex-block = { path = "../../../../ip/espressif/coex/block" }
-oer-ip-espressif-fe-block = { path = "../../../../ip/espressif/fe/block" }
 oer-ip-espressif-modem-pwr-block = { path = "../../../../ip/espressif/modem-pwr/block" }
 oer-ip-espressif-tsens-block = { path = "../../../../ip/espressif/tsens/block" }
 oer-ip-espressif-usb-serial-jtag-block = { path = "../../../../ip/espressif/usb-serial-jtag/block" }
-oer-ip-espressif-wifi-bb-block = { path = "../../../../ip/espressif/wifi-bb/block" }
 oer-ip-espressif-wifi-mac-block = { path = "../../../../ip/espressif/wifi-mac/block" }
 oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 oer-soc-espressif-esp32s31-knowledge = { path = "../knowledge" }
@@ -68,7 +65,6 @@ oer-soc-espressif-esp32s31-ip-memspi3-block = { path = "../ip/memspi3/block" }
 oer-soc-espressif-esp32s31-ip-spi-mem-c-block = { path = "../ip/spi-mem-c/block" }
 oer-soc-espressif-esp32s31-ip-spi1-mem-c-block = { path = "../ip/spi1-mem-c/block" }
 oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block = { path = "../ip/iomux-mspi-pin/block" }
-oer-soc-espressif-family-radio-modem-clock = { path = "../../family/radio/modem-clock" }
 oer-soc-espressif-family-drivers-usb-serial-jtag = { path = "../../family/drivers/usb-serial-jtag" }
 # The HAL implements the family platform contracts and selects its chip.
 oer-soc-espressif-family-contracts-platform = { path = "../../family/contracts/platform", features = ["esp32s31"] }
