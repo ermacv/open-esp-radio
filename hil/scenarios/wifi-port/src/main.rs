@@ -1192,7 +1192,7 @@ fn other_causes(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let [station, _] = STATIONS;
     let eight = [(8_u8, true)];
     let pace = Pace::Every { micros: 10_000 };
-    for rate in [Rate::HtMcs7, Rate::HtMcs7Wide, Rate::Ofdm24M] {
+    for rate in [Rate::HeMcs7, Rate::HeMcs3] {
         aggregating(cx, 0)?;
         let set = cx.device(station)?.call(SetRate { rate }, STEP)?;
         check(set == RateSet::Set, format!("other-causes: {set:?}"))?;
@@ -1202,7 +1202,7 @@ fn other_causes(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
     }
     group_told(cx, &eight, &[0, 0, 0, 1, 1, 1, 1, 10, 10, 10])?;
-    for rate in [Rate::HtMcs7, Rate::HtMcs7Wide] {
+    for rate in [Rate::HeMcs7, Rate::HeMcs3] {
         ends_at(cx, None, (rate, 10), &[200; 8], &eight)?;
         for window in [2, 3, 10, 16] {
             ends_at(cx, None, (rate, window), &[0; 4], &eight)?;
@@ -1218,7 +1218,7 @@ fn other_causes(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// The same under a sender that is hardly heard, in aggregates that the watch has room for.
 fn other_causes_lost(cx: &mut Cx<'_>) -> Result<(), Failure> {
     // The wide one of this branch has the short guard interval.
-    for rate in [Rate::HtMcs7Wide, Rate::HtMcs7] {
+    for rate in [Rate::HeMcs7] {
         ends_at(cx, None, (rate, 10), &[100; 4], &[(8, true)])?;
         for _ in 0..3 {
             ends_at(cx, Some(-44), (rate, 5), &[0; 40], &[(4, true)])?;

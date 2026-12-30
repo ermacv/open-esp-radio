@@ -345,7 +345,8 @@ impl RateControl for Steadily {
                 service::Rate::Ofdm24M => PhyRate::Legacy(LegacyRate::Ofdm24M),
                 service::Rate::HtMcs7 => PhyRate::Ht(HT),
                 service::Rate::HtMcs7Wide => PhyRate::Ht(WIDE_HT),
-                service::Rate::HeMcs7 => PhyRate::He(HE),
+                service::Rate::HeMcs7 => PhyRate::He(he::<7>()),
+                service::Rate::HeMcs3 => PhyRate::He(he::<3>()),
                 service::Rate::HtMcs0 => PhyRate::Ht(SLOW_HT),
                 service::Rate::Dsss1M => PhyRate::Legacy(LegacyRate::Dsss1M),
             },
@@ -358,7 +359,8 @@ impl RateControl for Steadily {
         match self.0.at.get() {
             service::Rate::HtMcs0 => PhyRate::Ht(SLOW_HT),
             service::Rate::HtMcs7Wide => PhyRate::Ht(WIDE_HT),
-            service::Rate::HeMcs7 => PhyRate::He(HE),
+            service::Rate::HeMcs7 => PhyRate::He(he::<7>()),
+            service::Rate::HeMcs3 => PhyRate::He(he::<3>()),
             service::Rate::Ofdm24M | service::Rate::HtMcs7 | service::Rate::Dsss1M => {
                 PhyRate::Ht(HT)
             }
@@ -396,26 +398,28 @@ const HT: HtRate = match HtMcs::new(7) {
     None => panic!("HT has MCS 7"),
 };
 
-/// HE at MCS 7 and 20 MHz.
-const HE: oer_protocols_ieee80211_wire::phy::HeRate = {
-    use oer_protocols_ieee80211_wire::phy::{
-        Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, SpatialStreams,
-    };
-    let Some(mcs) = HeMcs::new(7) else {
-        panic!("HE has MCS 7");
-    };
-    match HeRate::new(
-        mcs,
-        SpatialStreams::ONE,
-        PpduBandwidth::Mhz20,
-        HeGiLtf::Ltf2xGi800Ns,
-        FecCoding::Bcc,
-        Dcm::NotUsed,
-    ) {
-        Some(rate) => rate,
-        None => panic!("HE has it"),
+/// HE at an MCS and 20 MHz.
+const fn he<const MCS: u8>() -> oer_protocols_ieee80211_wire::phy::HeRate {
+    const {
+        use oer_protocols_ieee80211_wire::phy::{
+            Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, SpatialStreams,
+        };
+        let Some(mcs) = HeMcs::new(MCS) else {
+            panic!("HE has MCS 7");
+        };
+        match HeRate::new(
+            mcs,
+            SpatialStreams::ONE,
+            PpduBandwidth::Mhz20,
+            HeGiLtf::Ltf2xGi800Ns,
+            FecCoding::Bcc,
+            Dcm::NotUsed,
+        ) {
+            Some(rate) => rate,
+            None => panic!("HE has it"),
+        }
     }
-};
+}
 
 /// MCS 7 at 40 MHz.
 const WIDE_HT: HtRate = match HtMcs::new(7) {

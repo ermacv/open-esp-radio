@@ -515,6 +515,8 @@ pub enum Rate {
     HtMcs7Wide,
     /// HE at MCS 7, 20 MHz.
     HeMcs7,
+    /// The same at MCS 3.
+    HeMcs3,
     /// HT at MCS 0, else the same.
     HtMcs0,
     /// DSSS at 1 Mb/s, the slowest: a frame of [`PAYLOAD`] octets takes 2 ms.

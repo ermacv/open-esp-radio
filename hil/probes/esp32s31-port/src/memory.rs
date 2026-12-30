@@ -173,10 +173,7 @@ impl<'e> PortTypes for Types<'e> {
 pub(crate) struct Caps;
 impl Ieee80211Capabilities for Caps {
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
-        formats: FormatWidths {
-            ht: CAPS.formats.ht,
-            ..CAPS.formats
-        },
+        formats: FormatWidths { ..CAPS.formats },
         rates: RateSupport { ..CAPS.rates },
         ampdu: AmpduCapabilities {
             max_subframes: ChainLength::constant::<16>(),
