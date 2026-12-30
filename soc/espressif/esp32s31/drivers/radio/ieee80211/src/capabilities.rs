@@ -47,7 +47,12 @@ use oer_protocols_ieee80211_wire::qos::Tid;
 /// 2^16 - 1 octets) and HE as many, which the queue's length holds. The rate's longest PPDU bounds
 /// both besides.
 const AMPDU_LENGTHS: AmpduLengthTable =
-    AmpduLengthTable::uniform(Some(LongestAmpdu::constant::<65_535>()));
+    // MEASURE: HE above HT's longest PSDU.
+    AmpduLengthTable::uniform(Some(if option_env!("OER_ABOVE").is_some() {
+            LongestAmpdu::constant::<0x1_ffff>()
+        } else {
+            LongestAmpdu::constant::<65_535>()
+        }));
 
 /// What the port does at the most. A form that no run has shown over the MAC's queues is not here:
 /// HE's LDPC and its dual carrier modulation, and HE at 40 MHz.

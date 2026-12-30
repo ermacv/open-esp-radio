@@ -248,7 +248,11 @@ fn new_link(ends: DataLinkEnds) -> PeerLink {
         }),
         ht: Some(HtLimits {
             spacing: MinimumMpduStartSpacing::NoRestriction,
-            max_length: PsduOctets::new(65_535),
+            max_length: PsduOctets::new(if option_env!("OER_ABOVE").is_some() {
+                0x1_ffff
+            } else {
+                65_535
+            }),
         }),
         windows: [None; 8],
         management: FrameProtection::Unprotected,

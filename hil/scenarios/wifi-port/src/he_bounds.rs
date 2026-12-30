@@ -26,6 +26,11 @@ pub(crate) const CASES: Group = Group::built(
             run: he_behind_an_rts,
         },
         Case {
+            name: "he-above",
+            within: Duration::from_secs(180),
+            run: he_above,
+        },
+        Case {
             name: "he-to-the-bound",
             within: Duration::from_secs(300),
             run: he_to_the_bound,
@@ -98,6 +103,27 @@ fn he_to_the_bound(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
     }
     check(wrong.is_empty(), wrong.join("; "))
+}
+
+/// MEASURE: full frames at HE-MCS 9, as many in one as the build lets.
+fn he_above(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    joined(cx, Protection::Open, Reserves::Nothing)?;
+    let listening = ear::the_laptop_listens(cx, "he-above.pcap", CHANNEL)?;
+    let mut wrong = Vec::new();
+    for (from, to) in [(station, AP), (AP, station)] {
+        agrees(cx, from, Category::BestEffort)?;
+        goes_at(cx, from, 9, HeGuard::Ltf2xNs800)?;
+        for first in [0, FRAMES, 400, 600] {
+            let what = (first, Long::Full, Category::BestEffort);
+            wrong.extend(aggregated(cx, (from, to), what, &format!("above/{first}")).err());
+        }
+    }
+    ear::heard(listening)?;
+    match wrong.into_iter().next() {
+        Some(first) => Err(first),
+        None => Ok(()),
+    }
 }
 
 fn agrees(cx: &mut Cx<'_>, role: &str, category: Category) -> Result<(), Failure> {

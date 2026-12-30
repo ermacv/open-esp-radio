@@ -238,12 +238,12 @@ impl MacHtLength {
 /// The APEP_LENGTH of an HE SU PPDU: the octets of its A-MPDU before its
 /// padding (IEEE Std 802.11-2024, 27.3.11.7), never zero.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct MacHeApepLength(NonZeroU16);
+pub struct MacHeApepLength(core::num::NonZeroU32);
 
 impl MacHeApepLength {
     /// `octets` octets.
     pub const fn octets(octets: NonZeroU16) -> Self {
-        Self(octets)
+        Self(core::num::NonZeroU32::MIN.saturating_add(octets.get() as u32 - 1))
     }
 
     /// The S-MPDU of the PSDU a lay of the installation made: its delimiter's
@@ -271,7 +271,9 @@ impl MacHeApepLength {
         let filled = psdu.octets().saturating_add(3) & !3;
         let [low, high, ..] = filled.to_le_bytes();
         // The delimiter's four octets are one and three more.
-        Self(NonZeroU16::MIN.saturating_add(u16::from_le_bytes([low, high]).saturating_add(3)))
+        Self::octets(
+            NonZeroU16::MIN.saturating_add(u16::from_le_bytes([low, high]).saturating_add(3)),
+        )
     }
 
     /// The octets of an A-MPDU, delimiters and padding included, its last
@@ -279,19 +281,20 @@ impl MacHeApepLength {
     /// A-MPDU Length and by the rate's longest; one past the field, which it
     /// never makes, reads as the longest.
     pub const fn of_ampdu(octets: u32) -> Self {
-        Self(MacHtLength::of_ampdu(octets).0)
+        // MEASURE: the field's 17 bits.
+        let held = if octets > 0x1_ffff { 0x1_ffff } else { octets };
+        Self(core::num::NonZeroU32::MIN.saturating_add(held.saturating_sub(1)))
     }
 
     /// The octets.
-    pub const fn get(self) -> u16 {
+    pub const fn get(self) -> u32 {
         self.0.get()
     }
 
     /// The octets as `HE_SU_SIGNAL_A2_LENGTH.APEP_LENGTH` holds them, which is wider: that the MAC
     /// sends more than a halfword tells was not seen.
     pub(super) const fn field(self) -> U32<{ he_su_signal_a2_length::APEP_LENGTH_WIDTH }> {
-        // The widening builds only while the field holds every halfword.
-        U32::<{ u16::BITS }>::field::<0>(word_of_u16(self.0.get())).widen()
+        U32::<{ he_su_signal_a2_length::APEP_LENGTH_WIDTH }>::field::<0>(self.0.get())
     }
 }
 
