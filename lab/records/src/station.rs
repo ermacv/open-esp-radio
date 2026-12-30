@@ -38,6 +38,8 @@ pub enum StationSecurity {
     Wpa2,
     /// By SAE, with that protection.
     Wpa3,
+    /// The same, and it reads the elements of RSN overriding, where a network may have SAE alone.
+    Wpa3Overriding,
 }
 
 /// Where its address is from.

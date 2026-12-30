@@ -46,7 +46,8 @@ const POLL: Duration = Duration::from_millis(100);
 
 /// Print the router's time since the epoch, seconds and nanoseconds: its `date` knows whole
 /// seconds alone.
-const TIME: &str = "ucode -e 'let now = clock(); print(now[0], \" \", now[1], \"\\n\")'\n";
+pub(crate) const TIME: &str =
+    "ucode -e 'let now = clock(); print(now[0], \" \", now[1], \"\\n\")'\n";
 
 /// The router the stand file names, and its AP.
 struct Fixture {

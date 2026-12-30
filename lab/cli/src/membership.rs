@@ -20,7 +20,7 @@ use oer_lab_records::{
     },
     laptop::{LaptopOperation, SERVED_ADDRESS},
     readiness::{LAPTOP, ROUTER},
-    router::{EchoCount, RouterCoexistence, RouterOperation, RouterSecurity},
+    router::{EchoCount, RouterCoexistence, RouterOperation, RouterSecurity, RsnOverriding},
     station::{
         ACCESS_POINT_OVER_THE_ROUTER, StationAddress, StationJoined, StationLeft, StationProfile,
         StationSecurity,
@@ -118,6 +118,10 @@ pub(crate) fn check(
         channel,
         security: match args.security.is() {
             RouterSecurity::Wpa2(_) => StationSecurity::Wpa2,
+            RouterSecurity::Wpa2AndWpa3 {
+                overriding: RsnOverriding::Alone,
+                ..
+            } => StationSecurity::Wpa3Overriding,
             RouterSecurity::Wpa3 | RouterSecurity::Wpa2AndWpa3 { .. } => StationSecurity::Wpa3,
         },
         address: if args.fixed_address {

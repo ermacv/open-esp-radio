@@ -1,6 +1,6 @@
 use super::*;
 use oer_lab_records::claims::{AIR, Claim};
-use oer_lab_records::readiness::{Emission, PHONE, ROUTER};
+use oer_lab_records::readiness::{Emission, OBSERVER, PHONE, ROUTER};
 
 const A: &str = "board:02:00:00:00:00:0a";
 const B: &str = "board:02:00:00:00:00:0b";
@@ -477,13 +477,19 @@ fn a_service_that_knows_no_phone_leaves_no_word_of_it() {
 /// An older tree left it unavailable, for it had no driver, or its owner took it along: a new start
 /// asks it again, and until a person looks at the stand nobody waits for the air.
 #[test]
-fn an_unavailable_phone_is_asked_again_at_a_start() {
-    let stand = || [stand(), vec![PHONE.to_owned()]].concat();
+fn an_unavailable_phone_or_observer_is_asked_again_at_a_start() {
+    for resource in [PHONE, OBSERVER] {
+        asked_again(resource);
+    }
+}
+
+fn asked_again(resource: &str) {
+    let stand = || [stand(), vec![resource.to_owned()]].concat();
     let (mut scheduler, resumed) = Scheduler::resume(State::default(), stand(), now());
     for recovery in &resumed.recoveries {
-        let confirmation = if recovery.resource == PHONE {
+        let confirmation = if recovery.resource == resource {
             Confirmation::Unavailable {
-                reason: "no driver recovers `phone`".to_owned(),
+                reason: "nobody answers".to_owned(),
                 emission: Emission::Unknown,
             }
         } else {

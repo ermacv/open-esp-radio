@@ -595,6 +595,14 @@ pub(crate) fn devices(
         }
         Some(DevicesCommand::Release {
             board: Some(board), ..
+        }) if board == oer_lab_records::readiness::OBSERVER => {
+            // Its recovery asks it again: nothing to confirm.
+            client.return_resource(oer_lab_records::readiness::OBSERVER)?;
+            println!("the air observer is being recovered");
+            return Ok(std::process::ExitCode::SUCCESS);
+        }
+        Some(DevicesCommand::Release {
+            board: Some(board), ..
         }) if board == oer_lab_records::readiness::PHONE => {
             // Its recovery asks the phone again: nothing to confirm.
             client.return_resource(oer_lab_records::readiness::PHONE)?;

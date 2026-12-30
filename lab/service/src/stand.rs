@@ -30,7 +30,7 @@ use oer_lab_records::{
     journal::ImageIdentity,
     laptop::LaptopOperation,
     phone::PhoneOperation,
-    readiness::{Emission, LAPTOP, PHONE, ROUTER, resources},
+    readiness::{Emission, LAPTOP, OBSERVER, PHONE, ROUTER, resources},
 };
 
 use crate::service::{Drivers, OperationIo};
@@ -403,6 +403,20 @@ impl Drivers for StandDrivers {
                 },
             };
         }
+        if recovery.resource == OBSERVER {
+            // Its end state: nothing of ours on it. It never sends, so one that is switched off closes the air to
+            // nobody.
+            let settled = self
+                .stand()
+                .and_then(|stand| crate::observer::settle(self.parent, &stand));
+            return match settled {
+                Ok(()) => Confirmation::Ready,
+                Err(reason) => Confirmation::Unavailable {
+                    reason: format!("the air observer does not answer: {reason}"),
+                    emission: Emission::Quiet,
+                },
+            };
+        }
         if recovery.resource == PHONE {
             // Its end state: nothing of ours on it. Whatever it sends then is
             // its owner's, as any phone's near the stand.
@@ -628,6 +642,20 @@ impl Drivers for StandDrivers {
                     );
                 }
                 crate::laptop::run(self.parent, request, &self.stand()?, &io)
+            }
+            Operation::Observe {
+                channel,
+                width,
+                octets,
+            } => {
+                if !covers(claims, &[Claim::exclusive(OBSERVER)]) {
+                    return Err(
+                        "to observe the air needs a lease that holds the observer exclusively"
+                            .to_owned(),
+                    );
+                }
+                let what = (*channel, *width, *octets);
+                crate::observer::listen(self.parent, &self.stand()?, what, &io)
             }
             Operation::Phone { request } => {
                 if !covers(claims, &[Claim::exclusive(PHONE)]) {

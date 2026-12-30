@@ -20,7 +20,7 @@ use oer_portable_time_values::Instant;
 use oer_lab_records::{
     claims::{Claim, conflict, normalize},
     history::{GrantReason, LeaseOutcome, LeaseRecord, OwnerBalance},
-    readiness::{PHONE, Readiness},
+    readiness::{OBSERVER, PHONE, Readiness},
     standing::Standing,
 };
 
@@ -103,8 +103,9 @@ impl Scheduler {
     ///
     /// What the state has of a resource that `stand` does not name goes: a service of another
     /// tree, which knows it, meets it as one never seen, and never in a state that this one gave
-    /// it without a driver. An unavailable resource waits for a person, but the phone: it goes
-    /// away and comes back with its owner, and its recovery is asked again.
+    /// it without a driver. An unavailable resource waits for a person, but the phone, which
+    /// goes away and comes back with its owner, and the observer, a router that is switched off and on: their
+    /// recovery is asked again.
     ///
     /// The time since
     /// the stopped service last settled is the wall clock's, the one clock
@@ -119,7 +120,7 @@ impl Scheduler {
             let lease = match readiness {
                 Readiness::Recovering { lease, .. } => *lease,
                 Readiness::Ready { .. } => None,
-                Readiness::Unavailable { .. } if resource == PHONE => None,
+                Readiness::Unavailable { .. } if resource == PHONE || resource == OBSERVER => None,
                 Readiness::InUse { .. } | Readiness::Unavailable { .. } => continue,
             };
             let generation = readiness.generation() + 1;

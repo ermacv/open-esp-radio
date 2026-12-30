@@ -495,6 +495,24 @@ fn a_phone_operation_needs_the_phone_and_the_air_where_it_sends() {
     assert!(air_refusal(&state, &[phone]).is_none());
 }
 
+/// It never sends, so it may stand beside who holds the air; it is nobody's but its lease's.
+#[test]
+fn the_observer_is_a_resource_that_listens_beside_a_run() {
+    let fs = Memory::new();
+    fs.create_dir(Path::new("/config")).unwrap();
+    let file =
+        b"schema = 2\n[air_observer]\nssh_target = \"-\"\nphy = \"phy0\"\ninterface = \"i\"\n";
+    oer_os_files::write(&fs, Path::new(STAND_FILE), file, 0o600).unwrap();
+    let drivers = drivers(&fs);
+    assert_eq!(Drivers::resources(&drivers), Ok(vec![OBSERVER.to_owned()]));
+    let listens = Operation::Observe {
+        channel: 13,
+        width: oer_lab_records::router::CaptureWidth::Ht40Below,
+        octets: 128,
+    };
+    assert!(air_refusal(&listens, &[Claim::exclusive(OBSERVER)]).is_none());
+}
+
 /// A laptop whose stand file names an interface that is none: nothing of the host is asked.
 #[test]
 fn the_laptop_s_radio_is_a_resource_that_a_lease_of_the_whole_stand_does_not_need() {

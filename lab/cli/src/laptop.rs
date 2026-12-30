@@ -119,7 +119,7 @@ impl NetworkArg {
 }
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
-enum WidthArg {
+pub(crate) enum WidthArg {
     Ht20,
     Ht40Above,
     Ht40Below,
@@ -150,7 +150,21 @@ pub(crate) fn laptop(
             width,
             seconds,
             output,
-        } => listen(owner, channel, width, seconds, &output),
+        } => {
+            let ear = Ear {
+                resource: LAPTOP,
+                name: "the laptop",
+                command: "stand laptop listen",
+                asks: |channel, width| Operation::Laptop {
+                    request: LaptopOperation::Listen {
+                        channel,
+                        width,
+                        octets: CAPTURE_OCTETS,
+                    },
+                },
+            };
+            ear.listens(owner, channel, width, seconds, &output)
+        }
         LaptopCommand::Serve {
             channel,
             network,
@@ -177,54 +191,71 @@ pub(crate) fn laptop(
                 ),
             };
             let mut nothing = |_: &[u8]| Ok(());
-            let served = during(&mut client, request, seconds, "serves", &mut nothing)?;
+            let request = Operation::Laptop { request };
+            let served = during(
+                &mut client,
+                request,
+                seconds,
+                "the laptop serves",
+                &mut nothing,
+            )?;
             println!("{}", serde_json::to_string_pretty(&served)?);
             Ok(crate::service::end_lease(&mut client, ExitCode::SUCCESS))
         }
     }
 }
 
-fn listen(
-    owner: String,
-    channel: u8,
-    width: WidthArg,
-    seconds: u16,
-    output: &Path,
-) -> Result<ExitCode> {
-    let (recorded, width) = width.of();
-    let on = Ghz2_4Channel::new(channel, width).map_err(|error| error.to_string())?;
-    let mut file = std::fs::File::create_new(output)
-        .map_err(|error| format!("{}: {error}", output.display()))?;
-    let mut claims = vec![Claim::exclusive(LAPTOP)];
-    claims.extend(Spectrum::wifi(on, Need::None, Emits::None).claims());
-    let mut client = crate::service::lease(owner, String::from("stand laptop listen"), claims)?;
-    let request = LaptopOperation::Listen {
-        channel,
-        width: recorded,
-        octets: CAPTURE_OCTETS,
-    };
-    let report = during(&mut client, request, seconds, "listens", &mut |octets| {
-        Ok(file.write_all(octets)?)
-    })?;
-    let report: CaptureReport = serde_json::from_value(report)?;
-    println!("{}", serde_json::to_string_pretty(&report)?);
-    Ok(crate::service::end_lease(&mut client, ExitCode::SUCCESS))
+/// A radio of the laboratory's that listens.
+pub(crate) struct Ear {
+    pub(crate) resource: &'static str,
+    pub(crate) name: &'static str,
+    /// What its lease is for.
+    pub(crate) command: &'static str,
+    pub(crate) asks: fn(u8, CaptureWidth) -> Operation,
 }
 
-/// Run `request` for `seconds` from the moment that the laptop does it, its octets to `takes`: its result.
+impl Ear {
+    /// It listens for `seconds` on `channel` into the new file `output`, under a lease of its own or the caller's.
+    pub(crate) fn listens(
+        &self,
+        owner: String,
+        channel: u8,
+        width: WidthArg,
+        seconds: u16,
+        output: &Path,
+    ) -> Result<ExitCode> {
+        let (recorded, width) = width.of();
+        let on = Ghz2_4Channel::new(channel, width).map_err(|error| error.to_string())?;
+        let mut file = std::fs::File::create_new(output)
+            .map_err(|error| format!("{}: {error}", output.display()))?;
+        let mut claims = vec![Claim::exclusive(self.resource)];
+        claims.extend(Spectrum::wifi(on, Need::None, Emits::None).claims());
+        let mut client = crate::service::lease(owner, self.command.to_owned(), claims)?;
+        let request = (self.asks)(channel, recorded);
+        let does = format!("{} listens", self.name);
+        let report = during(&mut client, request, seconds, &does, &mut |octets| {
+            Ok(file.write_all(octets)?)
+        })?;
+        let report: CaptureReport = serde_json::from_value(report)?;
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        Ok(crate::service::end_lease(&mut client, ExitCode::SUCCESS))
+    }
+}
+
+/// Run `request` for `seconds` from the moment that it is done, as `does` says it, its octets to `takes`: its result.
 fn during(
     client: &mut Client,
-    request: LaptopOperation,
+    request: Operation,
     seconds: u16,
     does: &str,
     takes: &mut dyn FnMut(&[u8]) -> Result<()>,
 ) -> Result<serde_json::Value> {
-    let mut running = client.start(Operation::Laptop { request })?;
+    let mut running = client.start(request)?;
     let stop = std::sync::Arc::new(running.input());
     loop {
         match running.event() {
             Event::Ready => {
-                eprintln!("stand: the laptop {does}");
+                eprintln!("stand: {does}");
                 let stop = std::sync::Arc::clone(&stop);
                 std::thread::spawn(move || {
                     // A signal ends the wait early, and the operation with it.

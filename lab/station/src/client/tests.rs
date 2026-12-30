@@ -32,6 +32,8 @@ fn a_station_joins_by_the_one_way_it_was_asked_for() {
     let file = |security| Client::new(&profile(security)).unwrap().configuration();
     let (wpa2, wpa3) = (file(StationSecurity::Wpa2), file(StationSecurity::Wpa3));
     assert!(has(&wpa3, "key_mgmt=SAE") && has(&wpa3, "ieee80211w=2"));
+    let overriding = file(StationSecurity::Wpa3Overriding);
+    assert_eq!(overriding, format!("rsn_overriding=2\n{wpa3}"));
     assert!(!wpa3.contains("psk="));
     assert!(has(&wpa2, "key_mgmt=WPA-PSK WPA-PSK-SHA256") && has(&wpa2, "ieee80211w=1"));
     assert!(!wpa2.contains("SAE") && !wpa2.contains("sae_password"));

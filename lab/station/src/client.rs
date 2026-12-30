@@ -103,16 +103,23 @@ impl Client {
             .collect::<String>();
         let megahertz = self.channel.center_frequency().mhz();
         let passphrase = &self.passphrase;
+        // 2: also where the driver does not say that it knows of it, for the program alone reads the elements.
+        //
+        // SOURCE: `wpa_supplicant` 2.12, `wpa_supplicant.conf`, `rsn_overriding`: 0 is its default.
+        let overriding = match self.security {
+            StationSecurity::Wpa3Overriding => "rsn_overriding=2\n",
+            StationSecurity::Wpa2 | StationSecurity::Wpa3 => "",
+        };
         let joins = match self.security {
             StationSecurity::Wpa2 => {
                 format!("key_mgmt=WPA-PSK WPA-PSK-SHA256\npsk=\"{passphrase}\"\nieee80211w=1")
             }
-            StationSecurity::Wpa3 => {
+            StationSecurity::Wpa3 | StationSecurity::Wpa3Overriding => {
                 format!("key_mgmt=SAE\nsae_password=\"{passphrase}\"\nieee80211w=2")
             }
         };
         format!(
-            "sae_pwe=2\nnetwork={{\nssid={ssid}\nscan_ssid=1\nscan_freq={megahertz}\nfreq_list={megahertz}\n\
+            "{overriding}sae_pwe=2\nnetwork={{\nssid={ssid}\nscan_ssid=1\nscan_freq={megahertz}\nfreq_list={megahertz}\n\
              proto=RSN\npairwise=CCMP\ngroup=CCMP\n{joins}\n}}\n"
         )
     }
