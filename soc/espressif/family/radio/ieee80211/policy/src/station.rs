@@ -80,7 +80,11 @@ pub const fn ht_capabilities<
             .with_sm_power_save(HtCapabilityInfo::SM_POWER_SAVE_DISABLED)
             .with_short_gi20(K::CAPS.rates.ht_short_guard.includes(Width::Mhz20.set()))
             .with_short_gi40(K::CAPS.rates.ht_short_guard.includes(Width::Mhz40.set()))
-            .with_receives_stbc(U8::constant::<{ SAYS_STBC as u8 }>())
+            .with_receives_stbc(if SAYS_STBC {
+                U8::constant::<1>()
+            } else {
+                U8::constant::<0>()
+            })
             .with_dsss_cck_40(K::CAPS.rates.dsss_cck.is_supported()),
         const {
             match longest_ampdu(BUFFERS) {
