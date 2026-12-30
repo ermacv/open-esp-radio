@@ -233,7 +233,7 @@ impl World<'_, '_> {
 
 fn replay(path: &[Move]) -> Visit<Move, Fact> {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::uninit();
+        let mut slot = Ground::new();
         let (engine, mut around) = station(run, &mut slot, 2, 8, HOUR);
         super::receive::protect(engine, &mut around);
         super::lists::transmissions(engine, 8);

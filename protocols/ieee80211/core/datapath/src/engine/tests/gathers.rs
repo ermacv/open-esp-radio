@@ -85,7 +85,7 @@ macro_rules! went {
 /// A station with an agreement of four, whose network answers when the test says so.
 fn on_station(test: impl for<'e, 'id> FnOnce(&'e mut Engine<'e, 'id>, Around<'id, StationModel>)) {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<Engine<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<Engine<'_, '_>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 4, HOUR);
         linked(&mut *engine, |peer| agree(peer, UP0, 4, &mut around));
         around.net.pace = Pace::Later;
@@ -185,7 +185,7 @@ fn voice_waits_for_nothing() {
 #[test]
 fn another_client_goes_past_one_that_waits() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<Two<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<Two<'_, '_>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 8);
         for client in [0, 1] {
             super::clients::agree(engine, &mut around, client, 4);

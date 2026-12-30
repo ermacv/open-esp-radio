@@ -164,7 +164,7 @@ fn one_interface_stops_whole_and_begins_again_beside_the_others_chain() {
     for side in [VifRole::Station, VifRole::AccessPoint] {
         for on_the_air in [OnTheAir::Others, OnTheAir::Own] {
             running::<Layout, _>(|run| {
-                let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
+                let mut slot = Ground::<RoomOf<BothEngine<'_, '_>>>::new();
                 let (engine, mut around, ..) = both(run, &mut slot);
                 around.port.set_air_of(TxContender::Beacon, Air::Ack);
                 for each in [VifRole::Station, VifRole::AccessPoint] {

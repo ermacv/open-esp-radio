@@ -19,6 +19,7 @@ use super::receive::{addba, data, meta, qos_data};
 use super::*;
 use oer_protocols_ieee80211_wire::fuzz::XorShift;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::string::String;
 
 /// One of the two interfaces.
@@ -96,6 +97,28 @@ impl Reach {
     }
 }
 
+/// The states that a search saw, each by 128 bits of its key and not by the key, which is some kilobytes. Two states of
+/// the same bits would be taken for one, and what lies behind the second would go unseen: of 300 000 states that is less
+/// likely than one in 10^27.
+#[derive(Default)]
+pub(super) struct Seen(HashSet<[u64; 2]>);
+
+impl Seen {
+    /// Whether the state of `key` is new.
+    pub(super) fn insert(&mut self, key: &str) -> bool {
+        let half = |salt: u8| {
+            let mut hasher = DefaultHasher::new();
+            (salt, key).hash(&mut hasher);
+            hasher.finish()
+        };
+        self.0.insert([half(0), half(1)])
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
 /// Every order of the moves `replay` offers, as far as `reach`, within `ceiling` states; none finds a
 /// problem and each of `must` is reached.
 pub(super) fn search<M: Copy + core::fmt::Debug, F: Copy + core::fmt::Debug + PartialEq>(
@@ -105,7 +128,7 @@ pub(super) fn search<M: Copy + core::fmt::Debug, F: Copy + core::fmt::Debug + Pa
     reach: Reach,
     replay: impl Fn(&[M]) -> Visit<M, F>,
 ) {
-    let mut seen = HashSet::new();
+    let mut seen = Seen::default();
     let mut found: BTreeMap<&'static str, String> = BTreeMap::new();
     let mut missing = must.to_vec();
     let mut ahead = VecDeque::from([Vec::new()]);
@@ -119,7 +142,7 @@ pub(super) fn search<M: Copy + core::fmt::Debug, F: Copy + core::fmt::Debug + Pa
                 .entry(problem)
                 .or_insert_with(|| std::format!("{path:?}"));
         }
-        if !seen.insert(visit.key) {
+        if !seen.insert(&visit.key) {
             continue;
         }
         assert!(
@@ -189,9 +212,21 @@ mod air {
     const HOLDS: u8 = 1;
     /// The times that an interface which stopped begins again.
     const STARTS: u8 = 1;
-    /// The most chains of the other interface that a peer which asks sees begin: the
-    /// publication laid ahead of it, and one that levels them.
-    const PATIENCE: u32 = 2;
+    /// The most chains of the other interface that a peer which asks sees begin. It may be two ahead: the one that
+    /// was on the air as the other began to ask, and the one made ready behind it, which nobody's debt takes back.
+    /// Two level them, a missed one as well as another, for it cost the air as much. At the same air what lies goes
+    /// before what the network still holds: that is the third, and behind it the peer had less.
+    const PATIENCE: u32 = 3;
+    /// The most chains that the air one interface had is ahead of the other's, whoever is ahead, so that each has half
+    /// of it for as long as both ask:
+    ///
+    /// - a debt grows only while the other one waits, and there is none where nobody does;
+    /// - who asks for nothing saves nothing up: what it was owed is gone, and what it owes it owes still. Who is
+    ///   stopped asks for nothing, so a stop is no case of its own;
+    /// - what is on the air as a count begins counts for its own, once the other asks.
+    ///
+    /// Each chain here is one frame of one length at one rate, a missed one too, so chains count the air.
+    const LEAD: i32 = 2;
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub(super) enum Move {
@@ -214,6 +249,8 @@ mod air {
         PastAMissedOne,
         /// The client slept with data waiting, and the station's chain went.
         PastASleeper,
+        /// One had two chains more than the other, and both asked.
+        TwoAhead,
         /// The data stopped with its chain on the air, and the other's went at its end.
         StoppedOnTheAir(Side),
         /// It stopped with a frame laid behind the other's chain.
@@ -224,7 +261,8 @@ mod air {
         BeganAgainBesideAChain(Side),
     }
 
-    pub(super) const MUST: [Fact; 11] = [
+    pub(super) const MUST: [Fact; 12] = [
+        Fact::TwoAhead,
         Fact::BeganAgainBesideAChain(Station),
         Fact::BeganAgainBesideAChain(AccessPoint),
         Fact::InTurns,
@@ -237,6 +275,14 @@ mod air {
         Fact::StoppedWaiting(Station),
         Fact::StoppedWaiting(AccessPoint),
     ];
+
+    /// What a chain of `side` adds to the station's lead.
+    const fn ahead(side: Side) -> i32 {
+        match side {
+            Station => 1,
+            AccessPoint => -1,
+        }
+    }
 
     struct World<'w, 'id> {
         engine: &'w mut BothEngine<'w, 'id>,
@@ -256,6 +302,14 @@ mod air {
         began: BTreeSet<Side>,
         /// The chains of the other each side saw since it asks.
         passed: BTreeMap<Side, u32>,
+        /// The station's chains less the access point's, for as long as one of them asks. Who asks nothing gathers no
+        /// credit: what the other sends meanwhile takes from what that one is behind, and no more.
+        lead: i32,
+        /// Who asked behind the last move.
+        asked: BTreeSet<Side>,
+        /// The one whose chain on the air began while the other asked nothing, past what it was behind. It counts
+        /// once the other asks beside it.
+        alone: Option<Side>,
         /// The chains seen so far, and the interface whose stopped chain is out.
         chains: usize,
         out_at_stop: Option<Side>,
@@ -402,7 +456,8 @@ mod air {
 
         /// The interface of `side` begins again, whatever the other does meanwhile.
         fn starts_again(&mut self, side: Side) {
-            self.starts -= 1;
+            // A path of its own may have more of them than the search.
+            self.starts = self.starts.saturating_sub(1);
             let other = side.other();
             if self.on_air() == Some(other) {
                 self.began.insert(side);
@@ -478,8 +533,51 @@ mod air {
                 }
                 self.passed.insert(side, 0);
                 *self.passed.get_mut(&side.other()).unwrap() += 1;
+                let lead = self.lead + ahead(side);
+                self.alone = None;
+                self.lead = match self.asked.contains(&side.other()) {
+                    true => lead,
+                    false if lead * ahead(side) > 0 => {
+                        self.alone = Some(side);
+                        0
+                    }
+                    false => lead,
+                };
             }
             self.chains = went.len();
+            self.asked = SIDES.into_iter().filter(|side| self.asks(*side)).collect();
+            // What it was owed is gone with who asks for nothing, and all is where nobody asks.
+            let owed = match self.lead.signum() {
+                1 => Some(AccessPoint),
+                -1 => Some(Station),
+                _ => None,
+            };
+            if self.asked.is_empty() || owed.is_some_and(|side| !self.asked.contains(&side)) {
+                self.lead = 0;
+                self.alone = self.on_air();
+            }
+            if let Some(side) = self.alone
+                && self.on_air() == Some(side)
+                && self.asked.contains(&side.other())
+            {
+                self.lead += ahead(side);
+                self.alone = None;
+            }
+            let behind = match self.lead > 0 {
+                true => AccessPoint,
+                false => Station,
+            };
+            if self.lead.abs() > LEAD && self.asked.contains(&behind) {
+                self.problems
+                    .push("B8 one interface is further ahead than two chains of one that asks");
+            }
+            if self.lead.abs() == LEAD {
+                self.reached.push(Fact::TwoAhead);
+            }
+            let published = self.around.port.published();
+            if published.windows(2).any(|two| two[0].rate != two[1].rate) {
+                self.problems.push("two chains cost not the same air");
+            }
             for side in SIDES {
                 if !self.asks(side) {
                     self.passed.insert(side, 0);
@@ -506,7 +604,7 @@ mod air {
                 self.holds,
                 self.held,
                 self.stopped,
-                self.passed,
+                (&self.passed, self.lead, self.alone, &self.asked),
                 self.out_at_stop,
                 self.missed,
                 went(&self.around).iter().rev().take(2).collect::<Vec<_>>(),
@@ -519,7 +617,7 @@ mod air {
 
     pub(super) fn replay(offers: u32, path: &[Move]) -> Visit<Move, Fact> {
         running::<Layout, _>(|run| {
-            let mut slot = MaybeUninit::uninit();
+            let mut slot = Ground::new();
             let (engine, around, _) = both(run, &mut slot);
             super::super::lists::transmissions(engine, 2);
             let mut world = World {
@@ -535,6 +633,9 @@ mod air {
                 starts: STARTS,
                 began: BTreeSet::new(),
                 passed: SIDES.map(|side| (side, 0)).into(),
+                lead: 0,
+                alone: None,
+                asked: BTreeSet::new(),
                 chains: 0,
                 out_at_stop: None,
                 missed: None,
@@ -575,6 +676,9 @@ mod ring {
     /// The station's frame behind a hole, then its stop: what a stopped interface's agreement
     /// is to the other, whose two clients fill the places afterwards.
     pub(super) const OVER_A_HOLE: [Move; 2] = [Move::Lands(Station, 1), Move::Stop(Station)];
+    /// How far behind a bound its move goes, in microseconds: two holes whose moments this move parts are further apart
+    /// than a bound, so that nothing that began to wait at the first one's gap comes to its bound beside another move.
+    const BEHIND: u64 = 500;
     /// Copies the network makes room for, one after another.
     const COPIES: u8 = 2;
 
@@ -588,6 +692,8 @@ mod ring {
         Room,
         /// The deadline of the first hole.
         Gap,
+        /// The bound of the last that waits for the network, so that no bound falls into another move.
+        Late,
         Stop(Side),
     }
 
@@ -607,6 +713,8 @@ mod ring {
         Foreign,
         /// A hole's time ran out as the other's was open.
         GapBesideTheOthers,
+        /// A unit that waits took the last place.
+        EveryPlaceTaken,
     }
 
     pub(super) const MUST: [Fact; 11] = [
@@ -638,6 +746,8 @@ mod ring {
         /// Since when the window of each peer, a ten of the tags, waits for its hole, with
         /// something retained behind it.
         holes: BTreeMap<u32, u64>,
+        /// Since when each that waits for the network does.
+        since: BTreeMap<u32, u64>,
         reached: Vec<Fact>,
         problems: Vec<&'static str>,
     }
@@ -719,6 +829,9 @@ mod ring {
             if !self.holes.is_empty() {
                 moves.push(Move::Gap);
             }
+            if !self.waiting().is_empty() {
+                moves.push(Move::Late);
+            }
             for side in SIDES {
                 if !self.stopped.contains(&side) && self.came(side) > 0 {
                     moves.push(Move::Stop(side));
@@ -730,6 +843,7 @@ mod ring {
         fn apply(&mut self, action: Move) {
             let refused = self.engine.rx_refusals();
             let holes = SIDES.map(|side| (side, self.retained(side)));
+            let waited = self.waiting();
             let of_it = |tag: &&u32| matches!(action, Move::Stop(side) if Side::of(**tag) == side);
             let held = self.placed().iter().filter(of_it).count();
             let before = self.got.len();
@@ -768,10 +882,15 @@ mod ring {
                         self.around.micros.max(first + POLICY.gap.get().as_micros());
                     let _ = self.engine.due(&mut self.around.turn());
                 }
+                Move::Late => {
+                    let last = self.since.values().max().copied().unwrap();
+                    self.around.micros = last + LATE.as_micros() + BEHIND;
+                    let _ = self.engine.due(&mut self.around.turn());
+                }
                 Move::Stop(side) => self.stop(side),
             }
             self.read();
-            self.check(action, &holes, refused);
+            self.check(action, (&holes, &waited), refused);
             let held = held - self.got[before..].iter().filter(of_it).count();
             self.counts(action, refused, u16::try_from(held).unwrap());
         }
@@ -860,11 +979,46 @@ mod ring {
             }
         }
 
-        fn check(&mut self, action: Move, before: &[(Side, Vec<u32>); 2], refused: RxRefusals) {
-            if self.around.port.held_places().len() >= P {
-                self.problems.push("R2 a round closed with no place free");
-            }
+        fn check(
+            &mut self,
+            action: Move,
+            (before, waited): (&[(Side, Vec<u32>); 2], &[u32]),
+            refused: RxRefusals,
+        ) {
             let waits = self.waiting();
+            // The last place is a waiting unit's, and only while the ring is left and that unit has its bound.
+            if self.around.port.held_places().len() >= P {
+                let bound = self.around.micros + LATE.as_micros();
+                let bounded = self
+                    .engine
+                    .deadline()
+                    .is_some_and(|at| at <= Instant::from_micros(bound));
+                if waits.is_empty() || !bounded || self.engine.reading() != Reading::Drains {
+                    self.problems
+                        .push("R2 no place is free, and no bound of one that waits frees it");
+                }
+                self.reached.push(Fact::EveryPlaceTaken);
+            }
+            // It is free again as the network has room, and as the bound is over.
+            let left = waited.iter().filter(|tag| !waits.contains(tag)).count();
+            match action {
+                Move::Room if !waited.is_empty() && left == 0 => self
+                    .problems
+                    .push("R2 the network has room, and nobody that waited went"),
+                _ => {}
+            }
+            let now = self.around.micros;
+            self.since.retain(|tag, _| waits.contains(tag));
+            for tag in &waits {
+                self.since.entry(*tag).or_insert(now);
+            }
+            if self
+                .since
+                .values()
+                .any(|since| since + LATE.as_micros() <= now)
+            {
+                self.problems.push("R2 one waits yet whose bound is over");
+            }
             if SIDES
                 .iter()
                 .all(|side| waits.iter().any(|tag| Side::of(*tag) == *side))
@@ -952,7 +1106,7 @@ mod ring {
 
     fn replay_of(path: &[Move], frames: usize, second: &[u16], agrees: bool) -> Visit<Move, Fact> {
         crate::model::running_on::<Layout, P, _>(|run| {
-            let mut slot = MaybeUninit::uninit();
+            let mut slot = Ground::new();
             let (engine, mut around, _) = both(run, &mut slot);
             around.net.lend_limit = 0;
             around.net.copy_room = 0;
@@ -976,6 +1130,7 @@ mod ring {
                 stopped: BTreeSet::new(),
                 got: Vec::new(),
                 holes: BTreeMap::new(),
+                since: BTreeMap::new(),
                 reached: Vec::new(),
                 problems: Vec::new(),
             };
@@ -999,7 +1154,8 @@ mod ring {
 /// the air and all its frames.
 fn shares_the_air(offers: u32, reach: Reach) {
     let of = |path: &[air::Move]| air::replay(offers, path);
-    search("both, the air", 120_000, &air::MUST, reach, of);
+    // 121 657 states and a tenth. They were 108 999: a state holds now what each is ahead by.
+    search("both, the air", 134_000, &air::MUST, reach, of);
 }
 
 /// The short run has every order of the first 6 moves.
@@ -1012,6 +1168,37 @@ fn search_both_every_order_shares_the_air() {
 #[ignore = "the wide bounds: run by name"]
 fn search_both_every_order_shares_the_air_at_the_wide_bounds() {
     shares_the_air(air::OFFERS_WIDE, Reach::Whole);
+}
+
+/// Five stops of the access point, each inside a chain of the station's, which sends seven chains meanwhile. Behind them
+/// both ask all the time: what went before a stop is nobody's debt, and each has half of the air from there on.
+#[test]
+fn both_share_the_air_anew_behind_stops() {
+    use air::Move::{Ends, Offers, Starts, Stop};
+    let point = Side::AccessPoint;
+    let mut path = [Offers(Side::Station); 12].to_vec();
+    path.push(Offers(point));
+    for _ in 0..5 {
+        path.extend([Ends(true), Stop(point), Starts(point), Offers(point)]);
+    }
+    path.extend([Offers(point); 9]);
+    for _ in 0..14 {
+        path.push(Ends(true));
+        let visit = air::replay(20, &path);
+        assert!(visit.problems.is_empty(), "{:?}", visit.problems);
+    }
+}
+
+/// A chain of the access point's that misses, between the two that level the station's: the longest that the station
+/// waits.
+#[test]
+fn both_a_miss_among_the_chains_that_level_makes_nobody_wait_longer() {
+    use air::Move::{Ends, Offers};
+    let mut path = [Offers(Side::Station); 3].to_vec();
+    path.extend([Offers(Side::AccessPoint); 2]);
+    path.extend([true, true, false, true, true].map(Ends));
+    let visit = air::replay(air::OFFERS_WIDE, &path);
+    assert!(visit.problems.is_empty(), "{:?}", visit.problems);
 }
 
 /// The station's data stopped over a hole: whatever its access point receives then, a place
@@ -1034,6 +1221,36 @@ fn search_both_every_order_over_a_stopped_ones_hole_at_the_wide_bounds() {
     over_a_stopped_ones_hole(ring::FRAMES_WIDE, Reach::Whole);
 }
 
+/// The last place is one's that waits, of either interface: it goes as the network has room, and at its bound where
+/// that has none.
+#[test]
+fn both_the_last_place_is_free_again_by_room_or_by_the_bound() {
+    use ring::Move::{Lands, Late, Room};
+    let of_the_station = [
+        Lands(Side::Station, 1),
+        Lands(Side::Station, 0),
+        Lands(Side::Station, 2),
+        Lands(Side::AccessPoint, 1),
+    ];
+    let of_the_access_point = [
+        Lands(Side::AccessPoint, 1),
+        Lands(Side::AccessPoint, 0),
+        Lands(Side::AccessPoint, 2),
+        Lands(Side::AccessPoint, 11),
+    ];
+    for path in [of_the_station, of_the_access_point] {
+        let visit = ring::replay(ring::FRAMES_WIDE, &path);
+        assert!(visit.reached.contains(&ring::Fact::EveryPlaceTaken));
+        assert!(visit.problems.is_empty(), "{:?}", visit.problems);
+        for then in [Room, Late] {
+            let mut path = path.to_vec();
+            path.push(then);
+            let visit = ring::replay(ring::FRAMES_WIDE, &path);
+            assert!(visit.problems.is_empty(), "{then:?}: {:?}", visit.problems);
+        }
+    }
+}
+
 /// Whatever one interface receives, retains or stops, the other gets its frames in their
 /// order, and a place stays free.
 fn shares_the_places(frames: usize, reach: Reach) {
@@ -1042,6 +1259,9 @@ fn shares_the_places(frames: usize, reach: Reach) {
     let gives_way = |fact: &ring::Fact| matches!(fact, ring::Fact::ThisHoleGaveWay(_));
     let mut must = ring::MUST.to_vec();
     must.retain(|fact| frames == ring::FRAMES_WIDE || !gives_way(fact));
+    if frames == ring::FRAMES_WIDE {
+        must.push(ring::Fact::EveryPlaceTaken);
+    }
     search("both, the ring", 120_000, &must, reach, of);
 }
 

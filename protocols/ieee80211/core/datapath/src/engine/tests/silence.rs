@@ -188,7 +188,7 @@ fn a_silence_keeps_no_end_back() {
 fn a_link_is_behind_a_silence_as_it_was_before() {
     for went in [false, true] {
         running::<StationModel, _>(|run| {
-            let mut slot = MaybeUninit::<RoomOf<Station<'_, '_>>>::uninit();
+            let mut slot = Ground::<RoomOf<Station<'_, '_>>>::new();
             let (engine, mut around) = protecting_over_qos(run, &mut slot);
             linked(&mut *engine, |peer| {
                 let _ = peer.hold(&mut around.turn());

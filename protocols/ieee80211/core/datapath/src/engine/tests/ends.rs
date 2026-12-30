@@ -132,7 +132,7 @@ fn a_stations_engine_gives_every_room_back() {
         (Stands::NotFollowed, 2),
     ] {
         running::<StationModel, _>(|run| {
-            let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+            let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
             let (engine, mut around, right) = station_with_radio(run, &mut slot, 4, 2, HOUR);
             let mut rooms = Rooms::default();
             around.port.set_air(VOICE, Air::Hold);
@@ -197,7 +197,7 @@ fn a_stations_engine_gives_every_room_back() {
 #[test]
 fn the_ends_that_nobody_asked_for_come_with_the_engines() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around, right) = station_with_radio(run, &mut slot, 4, 2, HOUR);
         around.port.set_air(VOICE, Air::Hold);
         let order = order(FrameClass::Management, FrameProtection::Unprotected);
@@ -242,7 +242,7 @@ fn the_ends_that_nobody_asked_for_come_with_the_engines() {
 fn an_access_points_engine_gives_every_room_back() {
     for stops in [false, true] {
         running::<AccessPointModel<2>, _>(|run| {
-            let mut slot = MaybeUninit::<RoomOf<Two<'_, '_>>>::uninit();
+            let mut slot = Ground::<RoomOf<Two<'_, '_>>>::new();
             let (engine, mut around, right) = access_point_with_radio(run, &mut slot, 8);
             let mut rooms = Rooms::default();
             serves(engine, &mut around, &mut rooms);
@@ -308,7 +308,7 @@ where
 #[test]
 fn an_engine_of_both_gives_back_what_each_was_given() {
     running::<Layout, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<BothEngine<'_, '_>>>::new();
         let (engine, mut around, right) = both(run, &mut slot);
         let mut rooms = Rooms::default();
         let facts = clients::facts();

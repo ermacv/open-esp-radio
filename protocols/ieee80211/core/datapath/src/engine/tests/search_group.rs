@@ -473,7 +473,7 @@ impl World<'_, '_> {
 
 fn replay(bounds: Bounds, path: &[Move]) -> Visit<Move, Fact> {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::uninit();
+        let mut slot = Ground::new();
         let (engine, mut around) = access_point(run, &mut slot, 16);
         around.port.set_air(WmmAccessCategory::Voice, Air::Hold);
         around.net.pace = Pace::Later;

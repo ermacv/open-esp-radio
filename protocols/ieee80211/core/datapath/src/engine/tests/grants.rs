@@ -15,7 +15,7 @@ type Engine<'r, 'id> = StationEngine<'r, 'id, 4>;
 /// A station whose network answers when the test says so.
 fn on_later(test: impl for<'e, 'id> FnOnce(&'e mut Engine<'e, 'id>, Around<'id, StationModel>)) {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<Engine<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<Engine<'_, '_>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.net.pace = Pace::Later;
         test(engine, around);
@@ -90,7 +90,7 @@ fn a_run_of_grants_is_as_long_as_what_waits_and_what_may_be_out() {
 #[test]
 fn a_run_past_the_budget_goes_on_in_the_round_that_is_owed() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 2, 2, HOUR);
         around.net.pace = Pace::Later;
         linked(&mut *engine, |peer| agree(peer, UP0, 8, &mut around));
@@ -110,7 +110,7 @@ fn a_run_past_the_budget_goes_on_in_the_round_that_is_owed() {
 #[test]
 fn a_queue_past_the_budget_is_owed_a_round() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<Engine<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<Engine<'_, '_>>>::new();
         let (engine, mut around) = station(run, &mut slot, 2, 2, HOUR);
         around.net.pace = Pace::Later;
         around.net.offer(1, UP0, DESTINATION);
@@ -381,7 +381,7 @@ fn a_grant_names_every_priority_that_goes_its_way() {
 #[test]
 fn a_busy_queue_whose_bit_falls_keeps_the_air_it_is_owed() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         let queue = |peer: u8| QueueId::new(Peer::new(peer).unwrap(), UP0);
         for id in 0..8 {

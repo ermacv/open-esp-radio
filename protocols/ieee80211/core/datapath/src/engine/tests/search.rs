@@ -30,6 +30,8 @@ use std::string::String;
 
 const TIDS: [WmmUserPriority; 2] = [WmmUserPriority::UP0, WmmUserPriority::UP3];
 const WINDOW: u16 = 2;
+/// The most frames of a publication under it: no more than the window.
+const PUBLICATION: u16 = WINDOW;
 const LENT: usize = 3;
 const BUDGET: u8 = 2;
 const ATTEMPTS: u8 = 2;
@@ -91,6 +93,8 @@ enum Fact {
     AskedToMove,
     /// An agreement's window was full, and an MSDU waited for it at the network.
     TheWindowWasFull,
+    /// An MSDU numbered past its TID's window lies, and waits for the window.
+    LayPastTheWindow,
     /// Of an aggregate some frames were acknowledged, and one that was not stayed.
     PartOfAnAggregateStayed,
     /// A frame that missed went again.
@@ -260,7 +264,7 @@ struct World<'w, 'id> {
 impl<'w, 'id> World<'w, 'id> {
     fn new(
         run: Running<'id, StationModel>,
-        slot: &'w mut MaybeUninit<RoomOf<StationEngine<'w, 'id, LENT>>>,
+        slot: &'w mut Ground<RoomOf<StationEngine<'w, 'id, LENT>>>,
         bounds: Bounds,
     ) -> Self {
         let Running {
@@ -270,9 +274,10 @@ impl<'w, 'id> World<'w, 'id> {
             live,
             right,
         } = run;
+        let (room, contexts) = slot.parts();
         Self {
             engine: held(StationEngine::place(
-                slot,
+                room,
                 (
                     OneShare,
                     Lending {
@@ -284,7 +289,7 @@ impl<'w, 'id> World<'w, 'id> {
                 (station_address(), interface(BssData::unknown())),
                 rights,
                 gate,
-                contexts(),
+                contexts,
             )),
             around: Around::new(
                 port,
@@ -859,9 +864,9 @@ impl<'w, 'id> World<'w, 'id> {
         self.check_blocked(&after);
     }
 
-    /// No MSDU numbered beyond its TID's window is in the book: the window
-    /// begins at the oldest number the book holds of the TID, and one
-    /// beyond it waits in its queue.
+    /// What lies past its TID's window is the next publication at the most. The window begins at the oldest number
+    /// the book holds of the TID, and bounds what is transmitted (IEEE Std 802.11-2024, 10.25.6.7), which is held
+    /// where a chain goes; what lies is gathered while a chain as long as the window is out.
     fn check_window(&mut self, laid: &[u32]) {
         for (tid, up) in TIDS.iter().enumerate() {
             if !self.agreed[tid] {
@@ -884,8 +889,12 @@ impl<'w, 'id> World<'w, 'id> {
             if let (Some(oldest), Some(newest)) = (numbers.iter().min(), numbers.iter().max())
                 && newest - oldest >= WINDOW
             {
-                self.problems
-                    .push("an MSDU numbered beyond its TID's window is in the book");
+                self.reached.push(Fact::LayPastTheWindow);
+                if newest - oldest >= WINDOW + PUBLICATION {
+                    self.problems.push(
+                        "an MSDU numbered past its TID's window and one publication is in the book",
+                    );
+                }
             }
         }
     }
@@ -1319,7 +1328,7 @@ struct Visit {
 
 fn replay(path: &[Move], bounds: Bounds) -> Visit {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::uninit();
+        let mut slot = Ground::new();
         let mut world = World::new(run, &mut slot, bounds);
         for (index, step) in path.iter().enumerate() {
             if index + 1 == path.len() {
@@ -1356,7 +1365,7 @@ fn search(from: &[Move], bounds: Bounds, reach: Reach, ceiling: usize) -> Found 
         reached: Vec::new(),
         problems: Vec::new(),
     };
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = super::search_both::Seen::default();
     let mut ahead = std::collections::VecDeque::from([from.to_vec()]);
     while let Some(path) = ahead.pop_front() {
         let visit = replay(&path, bounds);
@@ -1374,7 +1383,7 @@ fn search(from: &[Move], bounds: Bounds, reach: Reach, ceiling: usize) -> Found 
         }
         // A state reached before is not explored again; the step into it
         // was checked above.
-        if !seen.insert(visit.key) {
+        if !seen.insert(&visit.key) {
             continue;
         }
         found.nodes += 1;
@@ -1418,10 +1427,11 @@ const ORDINARY_CEILING: usize = 200_000;
 const NAMED_CEILING: usize = 3_000_000;
 
 /// What each search beside a network that answers at once must reach.
-const EVERY: [Fact; 12] = [
+const EVERY: [Fact; 13] = [
     Fact::AskedToMove,
     Fact::AnAggregateWent,
     Fact::TheWindowWasFull,
+    Fact::LayPastTheWindow,
     Fact::PartOfAnAggregateStayed,
     Fact::WentAgain,
     Fact::WroteAtAChainsEnd,
@@ -1483,8 +1493,36 @@ fn every_order_of_the_station_engines_sections_keeps_its_properties() {
         ORDINARY_CEILING,
         &EVERY
             .into_iter()
-            .filter(|fact| !matches!(fact, Fact::TheWindowWasFull | Fact::OwedARound))
+            .filter(|fact| {
+                !matches!(
+                    fact,
+                    Fact::TheWindowWasFull | Fact::LayPastTheWindow | Fact::OwedARound
+                )
+            })
             .collect::<Vec<_>>(),
+    );
+}
+
+/// Three MSDUs wait as an agreement of two begins: two go, and the third lies behind them and does not go.
+#[test]
+fn what_is_gathered_past_the_window_waits_for_it() {
+    let mut path = [Ask::Flows, Ask::Link, Ask::Sequence(0)]
+        .into_iter()
+        .map(Move::Asked)
+        .collect::<Vec<_>>();
+    path.extend([Move::Offer(0); 3]);
+    path.extend([Ask::Agree(0), Ask::OpenGate].map(Move::Asked));
+    run(
+        &path,
+        Bounds {
+            offers: 3,
+            losses: 0,
+            requests: 5,
+            pace: Pace::AtOnce,
+        },
+        Reach::Moves(path.len() + 2),
+        ORDINARY_CEILING,
+        &[Fact::AnAggregateWent, Fact::LayPastTheWindow],
     );
 }
 
