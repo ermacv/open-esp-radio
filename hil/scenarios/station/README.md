@@ -33,7 +33,7 @@ elsewhere: one hart is slower than the air. The last thirteen are of an image bu
 the channel was**, by the router's survey, for three seconds before and while the datagrams went: a figure without it
 says nothing. Read out with it: what was missing, the busy share of the network's hart and of the console's where they are two, the length of the chains (the device counts
 its own, the router's radio those that it sent), and what the radio refused while the datagrams went. With `--profile=1000` the run names the
-functions that took the hart's time. A shorter period loses ticks, since the console is served behind the network.
+functions that took the hart's time. The device keeps 8 192 ticks until the console takes them, 8 s at that period.
 
 Read out and not judged: how long a secret takes, the time from the link to the first lease, the round trips, and what the radio
 refused of what it received, by reason, with what it lost for want of room at the network. A frame that cannot be

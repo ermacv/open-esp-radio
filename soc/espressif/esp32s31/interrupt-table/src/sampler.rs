@@ -9,8 +9,10 @@ use oer_soc_espressif_family_interrupt_table::Line;
 
 use crate::{InterruptTable, SampleToken, WakeToken};
 
-/// The samples that wait for the host: 85 ms at one in 250 us.
-pub const SAMPLES: usize = 341;
+/// The samples that wait for the host: 8 s of them at one a millisecond, 128 KiB of an image of this class alone. The
+/// console that takes them to the host runs behind the network, and where the radio and the network leave it no time
+/// they wait here: a queue of a third of a second lost the ticks of the fullest stretches.
+pub const SAMPLES: usize = 8_192;
 pub(crate) type SamplePart = SamplerPart<SAMPLES>;
 
 oer_soc_espressif_family_platform_runtime::placed_static! {
