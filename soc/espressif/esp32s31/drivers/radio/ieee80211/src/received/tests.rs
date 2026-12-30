@@ -145,7 +145,7 @@ fn a_header_of_ht_tells_an_aggregate_by_its_ht_sig() {
     assert!(told.iter().all(|&count| count != 0), "{told:?}");
 }
 
-/// A receive header as the MAC writes it with nothing optional: the tail's two lengths and its state.
+/// A receive header as the MAC writes it without HE-SIG-B: the tail's two lengths and its state.
 fn header(signal: u16, dump: u16, state: u8) -> [u8; HEADER] {
     let mut header = [0; HEADER];
     let tail = header.last_chunk_mut::<8>().unwrap();
@@ -203,10 +203,10 @@ fn lengths_that_do_not_agree_are_refused() {
     assert_eq!(taken, [33, 33, 34, 34, 35, 35, 36, 36]);
 }
 
-/// A state of either end that is not success, and optional octets, which make the tail lie
-/// elsewhere, are refused before any length is believed.
+/// A state of either end that is not success, and HE-SIG-B, which makes the tail lie elsewhere, are
+/// refused before any length is believed. A length of the channel's estimate is no octet in the buffer.
 #[test]
-fn a_failed_reception_and_optional_octets_are_refused() {
+fn a_failed_reception_and_he_sig_b_are_refused_and_an_estimates_length_is_not() {
     let written = FrameBytes::new(28);
     let good = header(32, 36, 0);
     assert!(frame(&good, written).is_ok());
@@ -216,22 +216,22 @@ fn a_failed_reception_and_optional_octets_are_refused() {
             Err(Unvouched::State(state))
         );
     }
-    let mut told = [0_usize; 2];
+    let mut told = [0_usize; 3];
     for (at, value) in
         (0..WifiRxControlPrefix::SIZE).flat_map(|at| (1..=u8::MAX).map(move |value| (at, value)))
     {
         let mut header = good;
         header[at] = value;
         let prefix = WifiRxControlPrefix::new(header.first_chunk().unwrap());
-        let optional = prefix.channel_estimate().length() != 0 || prefix.he_sig_b().present();
         let state = prefix.rxend_state().value();
-        let expected = if optional {
+        let expected = if prefix.he_sig_b().present() {
             told[0] += 1;
-            Err(Unvouched::Optional)
+            Err(Unvouched::HeSigB)
         } else if state != 0 {
             told[1] += 1;
             Err(Unvouched::State(state))
         } else {
+            told[2] += usize::from(prefix.channel_estimate().length() != 0);
             Ok((28, Mic::AsSent))
         };
         let told = frame(&header, written).map(|told| (told.octets.get(), told.mic));

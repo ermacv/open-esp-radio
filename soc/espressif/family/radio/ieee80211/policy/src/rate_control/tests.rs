@@ -36,12 +36,14 @@ fn state() -> RateControlState {
 const BOTH: HeLowMetricReportFeatures = HeLowMetricReportFeatures {
     dcm_receive: DcmReceive::Supported,
     extended_range_single_user_permitted: true,
+    ofdm_6m: Ofdm6M::Supported,
 };
 
 /// The DCM receive alone.
 const DCM_ONLY: HeLowMetricReportFeatures = HeLowMetricReportFeatures {
     dcm_receive: DcmReceive::Supported,
     extended_range_single_user_permitted: false,
+    ofdm_6m: Ofdm6M::Supported,
 };
 
 #[test]
@@ -463,6 +465,7 @@ fn associated_he_owner_joins_schedule_and_report_rate_without_c_layout() {
         he_low_metric_report: HeLowMetricReportFeatures {
             dcm_receive: DcmReceive::Supported,
             extended_range_single_user_permitted: true,
+            ofdm_6m: Ofdm6M::Supported,
         },
     });
 
@@ -579,6 +582,7 @@ fn associated_he_owner_keeps_low_metric_feature_gates_explicit() {
     input.he_low_metric_report = HeLowMetricReportFeatures {
         dcm_receive: DcmReceive::Supported,
         extended_range_single_user_permitted: true,
+        ofdm_6m: Ofdm6M::Supported,
     };
     assert_eq!(
         StaRateControlAssociation::new(input).report(),

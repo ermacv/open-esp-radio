@@ -64,8 +64,8 @@ pub trait Reception {
 pub struct Returned {
     /// The MAC ended their reception with a state that is not success.
     pub state: u32,
-    /// Optional octets lay before the frame.
-    pub optional: u32,
+    /// HE-SIG-B lay before the frame.
+    pub he_sig_b: u32,
     /// Their lengths did not agree.
     pub length: u32,
     /// They were neither data, management nor control.
@@ -78,7 +78,7 @@ impl Returned {
     fn count(&mut self, why: Why) {
         let count = match why {
             Why::Unvouched(Unvouched::State(_)) => &mut self.state,
-            Why::Unvouched(Unvouched::Optional) => &mut self.optional,
+            Why::Unvouched(Unvouched::HeSigB) => &mut self.he_sig_b,
             Why::Unvouched(Unvouched::Length) => &mut self.length,
             Why::Unread => &mut self.unread,
             Why::Unasked => &mut self.unasked,
@@ -195,7 +195,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
             }; STAGING],
             returned: Returned {
                 state: 0,
-                optional: 0,
+                he_sig_b: 0,
                 length: 0,
                 unread: 0,
                 unasked: 0,
