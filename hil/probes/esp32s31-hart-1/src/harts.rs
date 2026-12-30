@@ -260,11 +260,11 @@ pub struct Ends0 {
     pub level: LevelEnd,
 }
 
-/// What hart 0 asks by.
+/// What hart 0 asks by. An order takes the end that it asks by, and gives that back.
 pub struct Askings {
-    down: Asks<Ask<u32>, u32>,
-    job: Asks<Ask<Job>, Did>,
-    beside: Asks<Ask<Beside>, Was>,
+    pub down: Downs,
+    pub job: Jobs,
+    pub beside: Besides,
 }
 
 /// Hart 1's ends, which it is lent for each run.
@@ -297,9 +297,9 @@ impl Shared {
         (
             Ends0 {
                 asking: Askings {
-                    down: asks_down,
-                    job: asks_job,
-                    beside: asks_beside,
+                    down: Downs(asks_down),
+                    job: Jobs(asks_job),
+                    beside: Besides(asks_beside),
                 },
                 up: answers_up,
                 level: answers_level,
@@ -555,15 +555,24 @@ async fn within<Q, A>(
     }
 }
 
-impl Askings {
+/// Hart 0's questions, each answered at once.
+pub struct Downs(Asks<Ask<u32>, u32>);
+
+/// What hart 0 has hart 1 do.
+pub struct Jobs(Asks<Ask<Job>, Did>);
+
+/// What hart 0 has hart 1 do beside it.
+pub struct Besides(Asks<Ask<Beside>, Was>);
+
+impl Downs {
     /// Ask hart 1 one question, to know that it lives.
     ///
     /// # Errors
     /// No answer before `deadline`.
     pub async fn lives(self, timer: &impl Timer, deadline: Instant) -> Result<Self, Late> {
-        let Self { down, job, beside } = self;
+        let Self(down) = self;
         let (_, down) = within(down.ask(Ask::This(0)), timer, deadline).await?;
-        Ok(Self { down, job, beside })
+        Ok(Self(down))
     }
 
     /// Have the harts wake each other's tasks as `asked`.
@@ -572,12 +581,13 @@ impl Askings {
     /// They did not end before `deadline`.
     pub async fn cross(
         self,
+        Jobs(job): Jobs,
         asked: Crossing,
         wakes: &Wakes,
         timer: &impl Timer,
         deadline: Instant,
-    ) -> Result<(HasCrossed, Self), Late> {
-        let Self { down, job, beside } = self;
+    ) -> Result<(HasCrossed, Self, Jobs), Late> {
+        let Self(down) = self;
         wakes.taken();
         let began = timer.now();
         let (its, own) = match asked {
@@ -616,9 +626,11 @@ impl Askings {
             }),
             _ => return Err(Late),
         };
-        Ok((crossed, Self { down, job, beside }))
+        Ok((crossed, Self(down), Jobs(job)))
     }
+}
 
+impl Besides {
     /// Have hart 1 poll its word while this hart walks its memory, `reads` times, with the
     /// data cache's arbitration as asked. The arbitration is the image's own again before
     /// hart 1 is told to end.
@@ -632,7 +644,7 @@ impl Askings {
         timer: &impl Timer,
         deadline: Instant,
     ) -> Result<(Missed, Self), Late> {
-        let Self { down, job, beside } = self;
+        let Self(beside) = self;
         misses::begin_polling();
         let polling = beside.ask(Ask::This(Beside::Poll));
         // Hart 1 is at its word long before this: a wake takes microseconds.
@@ -665,7 +677,7 @@ impl Askings {
                 walked,
                 lies,
             },
-            Self { down, job, beside },
+            Self(beside),
         ))
     }
 
@@ -682,7 +694,7 @@ impl Askings {
         timer: &impl Timer,
         deadline: Instant,
     ) -> Result<(Clocked, Self), Late> {
-        let Self { down, job, beside } = self;
+        let Self(beside) = self;
         between.begin();
         between.seen.begin(latch);
         let other = beside.ask(Ask::This(Beside::Clock));
@@ -700,7 +712,7 @@ impl Askings {
         let Was::Read(hart1) = was else {
             return Err(Late);
         };
-        Ok((Clocked { hart0, hart1 }, Self { down, job, beside }))
+        Ok((Clocked { hart0, hart1 }, Self(beside)))
     }
 
     /// Have both harts wait as `asked`, from one instant.
@@ -713,7 +725,7 @@ impl Askings {
         timer: &impl Timer,
         deadline: Instant,
     ) -> Result<(Waited, Self), Late> {
-        let Self { down, job, beside } = self;
+        let Self(beside) = self;
         let from = timer.now().saturating_add(Duration::from_millis(2));
         let other = beside.ask(Ask::This(Beside::Wait(asked, from)));
         let mut mine = None;
@@ -725,7 +737,7 @@ impl Askings {
         let (Some(hart0), Was::Waited(hart1)) = (mine, was) else {
             return Err(Late);
         };
-        Ok((Waited { hart0, hart1 }, Self { down, job, beside }))
+        Ok((Waited { hart0, hart1 }, Self(beside)))
     }
 
     /// Walk this hart's memory, alone or while hart 1 walks its own.
@@ -739,11 +751,7 @@ impl Askings {
         timer: &impl Timer,
         deadline: Instant,
     ) -> Result<(Walked, Self), Late> {
-        let Self {
-            down,
-            job,
-            mut beside,
-        } = self;
+        let Self(mut beside) = self;
         let (walk, hart1) = match asked.other {
             Other::Rests => (misses::walk(asked.reads), None),
             Other::Walks => {
@@ -768,7 +776,7 @@ impl Askings {
                 hart1,
                 lies: misses::lies(),
             },
-            Self { down, job, beside },
+            Self(beside),
         ))
     }
 
@@ -784,7 +792,7 @@ impl Askings {
         timer: &impl Timer,
         deadline: Instant,
     ) -> Result<(Copied, Self), Late> {
-        let Self { down, job, beside } = self;
+        let Self(beside) = self;
         let (controller, cache) = by_whom;
         // The copy goes first, so that hart 1 walks beside it alone: it lasts five
         // milliseconds at the least.
@@ -838,7 +846,7 @@ impl Askings {
                 Lies::Elsewhere
             },
         };
-        Ok((copied, Self { down, job, beside }))
+        Ok((copied, Self(beside)))
     }
 
     /// Have both harts write the whole PSRAM and read it back. They meet inside, each with
@@ -853,7 +861,7 @@ impl Askings {
         timer: &impl Timer,
         deadline: Instant,
     ) -> Result<(Wrote, Self), Late> {
-        let Self { down, job, beside } = self;
+        let Self(beside) = self;
         let pass = whole::asked(asked);
         let other = beside.ask(Ask::This(Beside::Whole(pass)));
         let cycles = whole::pass(pass);
@@ -861,9 +869,11 @@ impl Askings {
         let Was::Wrote = was else {
             return Err(Late);
         };
-        Ok((whole::found(cycles), Self { down, job, beside }))
+        Ok((whole::found(cycles), Self(beside)))
     }
+}
 
+impl Jobs {
     /// Have hart 1 open a line without a row, whose source stands.
     ///
     /// # Errors
@@ -873,12 +883,12 @@ impl Askings {
         timer: &impl Timer,
         deadline: Instant,
     ) -> Result<(Strayed, Self), Late> {
-        let Self { down, job, beside } = self;
+        let Self(job) = self;
         let (did, job) = within(job.ask(Ask::This(Job::Stray)), timer, deadline).await?;
         let Did::Strayed(strayed) = did else {
             return Err(Late);
         };
-        Ok((strayed, Self { down, job, beside }))
+        Ok((strayed, Self(job)))
     }
 
     /// Have hart 1 do its `part` at the doors while this hart does `mine`, which keeps it.
@@ -892,68 +902,57 @@ impl Askings {
         timer: &impl Timer,
         deadline: Instant,
     ) -> Result<(R, Came, Self), Late> {
-        let Self { down, job, beside } = self;
+        let Self(job) = self;
         let theirs = job.ask(Ask::This(Job::Door(part)));
         let mine = mine();
         let (did, job) = within(theirs, timer, deadline).await?;
         let Did::Came(came) = did else {
             return Err(Late);
         };
-        Ok((mine, came, Self { down, job, beside }))
+        Ok((mine, came, Self(job)))
     }
 
     /// Have hart 1 stand as `asked`, and ask it nothing any more.
     pub fn stand(self, asked: Ring) {
-        let _in_work = self.job.ask(Ask::This(Job::Door(Part::Stand(asked))));
+        let _in_work = self.0.ask(Ask::This(Job::Door(Part::Stand(asked))));
     }
 
+    /// Have hart 1 trap `at` that instant, and ask it nothing any more.
+    pub fn trap(self, at: Instant) {
+        let _in_work = self.0.ask(Ask::This(Job::Trap(at)));
+    }
+
+    /// Have hart 1 trap in nested interrupts, and ask it nothing any more.
+    pub fn trap_nested(self) {
+        let _in_work = self.0.ask(Ask::This(Job::TrapNested));
+    }
+
+    /// Have hart 1 keep itself, and ask it nothing by this end any more.
+    pub fn hang(self) {
+        let Self(job) = self;
+        let _in_work = job.ask(Ask::This(Job::Hang));
+    }
+}
+
+impl Askings {
     /// Have every task of hart 1's run end.
     ///
     /// # Errors
     /// One did not before `deadline`.
     pub async fn end(self, timer: &impl Timer, deadline: Instant) -> Result<Self, Late> {
-        let Self { down, job, beside } = self;
+        let Self {
+            down: Downs(down),
+            job: Jobs(job),
+            beside: Besides(beside),
+        } = self;
         let (_, down) = within(down.ask(Ask::End), timer, deadline).await?;
         let (_, job) = within(job.ask(Ask::End), timer, deadline).await?;
         let (_, beside) = within(beside.ask(Ask::End), timer, deadline).await?;
-        Ok(Self { down, job, beside })
-    }
-
-    /// Have hart 1 trap `at` that instant, and ask it nothing any more.
-    pub fn trap(self, at: Instant) {
-        let _in_work = self.job.ask(Ask::This(Job::Trap(at)));
-    }
-
-    /// Have hart 1 trap in nested interrupts, and ask it nothing any more.
-    pub fn trap_nested(self) {
-        let _in_work = self.job.ask(Ask::This(Job::TrapNested));
-    }
-
-    /// Have hart 1 keep itself, and ask it nothing by this end any more.
-    pub fn hang(self) -> Hung {
-        let Self {
-            down,
-            job,
-            beside: _,
-        } = self;
-        let _in_work = job.ask(Ask::This(Job::Hang));
-        Hung { down }
-    }
-}
-
-/// What is left to ask by once hart 1 was told to hang.
-pub struct Hung {
-    down: Asks<Ask<u32>, u32>,
-}
-
-impl Hung {
-    /// Ask hart 1 one question, to know that it lives.
-    ///
-    /// # Errors
-    /// No answer before `deadline`.
-    pub async fn lives(self, timer: &impl Timer, deadline: Instant) -> Result<Self, Late> {
-        let (_, down) = within(self.down.ask(Ask::This(0)), timer, deadline).await?;
-        Ok(Self { down })
+        Ok(Self {
+            down: Downs(down),
+            job: Jobs(job),
+            beside: Besides(beside),
+        })
     }
 }
 

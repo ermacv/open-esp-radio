@@ -4,8 +4,11 @@
 
 use core::{
     convert::Infallible,
+    future::Future,
     mem::MaybeUninit,
+    pin::Pin,
     sync::atomic::{AtomicBool, AtomicU32},
+    task::{Context, Poll},
 };
 
 use oer_hil_agent::{Mount, Writer};
@@ -54,8 +57,8 @@ use crate::{
     copies::{self, Controller},
     doors::{self, Bell, Below, Beside, ByFromCpu, ByMsip, ByPend},
     harts::{
-        self, Askings, AtOnce, Came, Crossing, Ends0, Ends1, HasCrossed, Hung, Late, Part, Shared,
-        Wakes,
+        self, Askings, AtOnce, Besides, Came, Crossing, Downs, Ends0, Ends1, HasCrossed, Jobs,
+        Late, Part, Shared, Wakes,
     },
     stray, texts,
     words::{Differs, Own, Words},
@@ -457,7 +460,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     };
     pinned!(
         asks = async {
-            let reason = bench.run(serving).await;
+            let reason = match bench.run(serving).await {
+                Ok(reason) => reason,
+                Err(Late) => stuck(),
+            };
             let Bench { cores, .. } = bench;
             program_fault(cores, reason)
         }
@@ -611,194 +617,86 @@ struct Bench<'t> {
     clock: SystemClock,
 }
 
+/// Await a future where it is made, polled in a frame of its own: whatever lies on the stack of its poll lies there as long
+/// as that, and the awaiting one's frame does not grow with it.
+macro_rules! apart {
+    ($future:expr) => {{
+        pinned!(mut it = $future);
+        core::future::poll_fn(|cx| turn_of(it.as_mut(), cx)).await
+    }};
+}
+
+#[inline(never)]
+fn turn_of<F: Future>(it: Pin<&mut F>, cx: &mut Context<'_>) -> Poll<F::Output> {
+    it.poll(cx)
+}
+
 impl Bench<'_> {
     /// Ask hart 1 what the host asks, until it does not answer: why the program ends.
-    async fn run(&mut self, serving: Serving) -> Name<32> {
+    ///
+    /// One order after another. Each has its frame to itself ([`apart!`]) and takes the ends it asks by, so this one
+    /// grows with none.
+    ///
+    /// # Errors
+    /// An order did not end in time.
+    async fn run(&mut self, serving: Serving) -> Result<Name<32>, Late> {
         let Serving {
             mut running,
-            mut asking,
+            asking:
+                Askings {
+                    mut down,
+                    mut job,
+                    mut beside,
+                },
         } = serving;
-        let hung = loop {
+        loop {
             let Some(order) = self.next().await else {
-                match asking.lives(&self.timer, self.after(LIVES)).await {
-                    Ok(end) => asking = end,
-                    Err(Late) => return silent(),
+                match down.lives(&self.timer, self.after(LIVES)).await {
+                    Ok(end) => down = end,
+                    Err(Late) => return Ok(silent()),
                 }
                 continue;
             };
-            let deadline = self.after(RUN);
+            let until = self.after(RUN);
             match order {
                 Order::Cross(asked) => {
-                    match asking.cross(asked, &WAKES, &self.timer, deadline).await {
-                        Ok((crossed, end)) => {
-                            asking = end;
-                            match crossed {
-                                HasCrossed::Executors(crossed) => {
-                                    self.crossed.ready().await.send(crossed);
-                                }
-                                HasCrossed::Level(entered) => {
-                                    self.entered.ready().await.send(entered);
-                                }
-                            }
-                        }
-                        Err(Late) => return stuck(),
-                    }
+                    (down, job) = apart!(self.cross(asked, down, job, until))?;
                 }
-                Order::Window => {
-                    doors::begin_look();
-                    let on = &self.on;
-                    let mine = || doors::windows(on);
-                    match asking.door(Part::Look, mine, &self.timer, deadline).await {
-                        Ok((windowed, _, end)) => {
-                            asking = end;
-                            self.windowed.ready().await.send(windowed);
-                        }
-                        Err(Late) => return stuck(),
-                    }
+                Order::Window => job = apart!(self.window(job, until))?,
+                Order::Ring(asked) => job = apart!(self.ring(asked, job, until))?,
+                Order::RingBoth(asked) => job = apart!(self.ring_both(asked, job, until))?,
+                Order::Stray(which) => job = apart!(self.stray(which, job, until))?,
+                Order::Miss(asked) => beside = apart!(self.miss(asked, beside, until))?,
+                Order::Clock(reads) => beside = apart!(self.clock(reads, beside, until))?,
+                Order::Whole(asked) => beside = apart!(self.whole(asked, beside, until))?,
+                Order::Copy(asked) => beside = apart!(self.copy(asked, beside, until))?,
+                Order::Walk(asked) => beside = apart!(self.walk(asked, beside, until))?,
+                Order::Wait(asked) => beside = apart!(self.wait(asked, beside, until))?,
+                Order::Upkeep(asked) => apart!(self.upkeep(asked)),
+                Order::Text(asked) => apart!(self.text(asked)),
+                Order::Runs(rounds) => {
+                    let asking = Askings { down, job, beside };
+                    let serving = apart!(self.runs(rounds, Serving { running, asking }, until))?;
+                    running = serving.running;
+                    Askings { down, job, beside } = serving.asking;
                 }
-                Order::Ring(asked) => {
-                    match ring(asked, asking, &self.on, &self.timer, deadline).await {
-                        Ok((rung, end)) => {
-                            asking = end;
-                            self.rung.ready().await.send(rung);
-                        }
-                        Err(Late) => return stuck(),
-                    }
-                }
-                Order::RingBoth(asked) => {
-                    doors::begin_both();
-                    let on = &self.on;
-                    let mine = || doors::both::<0, 1>(asked, on);
-                    match asking
-                        .door(Part::Both(asked), mine, &self.timer, deadline)
-                        .await
-                    {
-                        Ok((hart0, Came::Half(hart1), end)) => {
-                            asking = end;
-                            self.both.ready().await.send(RungBoth { hart0, hart1 });
-                        }
-                        Ok(_) | Err(Late) => return stuck(),
-                    }
+                Order::Looks(rounds) => {
+                    let asking = Askings { down, job, beside };
+                    let serving = apart!(self.looks(rounds, Serving { running, asking }, until))?;
+                    running = serving.running;
+                    Askings { down, job, beside } = serving.asking;
                 }
                 Order::Hold(asked) => {
                     // The answer goes out before it.
                     self.timer
                         .wait_until(self.after(Duration::from_millis(20)))
                         .await;
-                    return self.hold(asked, asking);
-                }
-                Order::Miss(asked) => {
-                    let ran = asking
-                        .miss(asked, &mut self.cache, &self.timer, deadline)
-                        .await;
-                    match ran {
-                        Ok((missed, end)) => {
-                            asking = end;
-                            self.missed.ready().await.send(missed);
-                        }
-                        Err(Late) => return stuck(),
-                    }
-                }
-                Order::Clock(reads) => {
-                    match asking
-                        .clock(reads, &AT_ONCE, self.clock.latch(), &self.timer, deadline)
-                        .await
-                    {
-                        Ok((clocked, end)) => {
-                            asking = end;
-                            self.clocked.ready().await.send(clocked);
-                        }
-                        Err(Late) => return stuck(),
-                    }
-                }
-                Order::Whole(asked) => match asking.whole(asked, &self.timer, deadline).await {
-                    Ok((wrote, end)) => {
-                        asking = end;
-                        self.wrote.ready().await.send(wrote);
-                    }
-                    Err(Late) => return stuck(),
-                },
-                Order::Copy(asked) => {
-                    let by_whom = (&mut self.controller, &mut self.cache);
-                    match asking
-                        .copy(asked, by_whom, &AT_ONCE, &self.timer, deadline)
-                        .await
-                    {
-                        Ok((copied, end)) => {
-                            asking = end;
-                            self.copied.ready().await.send(copied);
-                        }
-                        Err(Late) => return stuck(),
-                    }
-                }
-                Order::Upkeep(Upkeep {
-                    work,
-                    octets,
-                    hart0,
-                }) => {
-                    let kept = copies::upkeep(&mut self.cache, work, octets, hart0);
-                    self.kept.ready().await.send(kept);
-                }
-                Order::Text(asked) => {
-                    let ran = texts::goes(&mut self.cache, self.texts, asked)
-                        .map_or(TextRan::Refused, TextRan::Ran);
-                    self.went.ready().await.send(ran);
-                }
-                Order::Walk(asked) => {
-                    match asking.walk(asked, &AT_ONCE, &self.timer, deadline).await {
-                        Ok((walked, end)) => {
-                            asking = end;
-                            self.walked.ready().await.send(walked);
-                        }
-                        Err(Late) => return stuck(),
-                    }
-                }
-                Order::Wait(asked) => match asking.wait(asked, &self.timer, deadline).await {
-                    Ok((waited, end)) => {
-                        asking = end;
-                        self.waited.ready().await.send(waited);
-                    }
-                    Err(Late) => return stuck(),
-                },
-                Order::Runs(rounds) => {
-                    let serving = Serving { running, asking };
-                    match runs(rounds, serving, &self.timer, deadline).await {
-                        Ok((ran, serving)) => {
-                            Serving { running, asking } = serving;
-                            self.ran.ready().await.send(ran);
-                        }
-                        Err(Late) => return stuck(),
-                    }
-                }
-                Order::Looks(rounds) => {
-                    let serving = Serving { running, asking };
-                    match looks(rounds, serving, &self.timer, deadline).await {
-                        Ok((looked, serving)) => {
-                            Serving { running, asking } = serving;
-                            self.looked.ready().await.send(looked);
-                        }
-                        Err(Late) => return stuck(),
-                    }
-                }
-                Order::Stray(which) => {
-                    self.stands.raise();
-                    let strayed = match which {
-                        Which::Hart0 => stray::on_hart0(&self.on),
-                        Which::Hart1 => match asking.stray(&self.timer, deadline).await {
-                            Ok((strayed, end)) => {
-                                asking = end;
-                                strayed
-                            }
-                            Err(Late) => return stuck(),
-                        },
-                    };
-                    self.stands.lower();
-                    self.strayed.ready().await.send(strayed);
+                    return Ok(self.hold(asked, job));
                 }
                 Order::Trap => {
                     // The answer goes out before it, and hart 1 is at its loop.
                     let at = self.after(Duration::from_millis(20));
-                    asking.trap(at);
+                    job.trap(at);
                     self.timer
                         .wait_until(self.after(Duration::from_millis(19)))
                         .await;
@@ -808,31 +706,201 @@ impl Bench<'_> {
                     // The answer goes out before it. Hart 0 waits, and is stopped so.
                     let at = self.after(Duration::from_millis(100));
                     crate::ends::trap_again();
-                    asking.trap(at);
+                    job.trap(at);
                     self.wait_on().await
                 }
-                Order::Crash(crash) => self.crash(crash, asking).await,
-                Order::Hang => break asking.hang(),
+                Order::Crash(crash) => self.crash(crash, job).await,
+                Order::Hang => {
+                    job.hang();
+                    return Ok(self.watch(down).await);
+                }
             }
+        }
+    }
+
+    async fn cross(
+        &mut self,
+        asked: Crossing,
+        down: Downs,
+        job: Jobs,
+        until: Instant,
+    ) -> Result<(Downs, Jobs), Late> {
+        let (crossed, down, job) = down.cross(job, asked, &WAKES, &self.timer, until).await?;
+        match crossed {
+            HasCrossed::Executors(crossed) => self.crossed.ready().await.send(crossed),
+            HasCrossed::Level(entered) => self.entered.ready().await.send(entered),
+        }
+        Ok((down, job))
+    }
+
+    async fn window(&mut self, job: Jobs, until: Instant) -> Result<Jobs, Late> {
+        doors::begin_look();
+        let mine = || doors::windows(&self.on);
+        let (windowed, _, job) = job.door(Part::Look, mine, &self.timer, until).await?;
+        self.windowed.ready().await.send(windowed);
+        Ok(job)
+    }
+
+    async fn ring(&mut self, asked: Ring, job: Jobs, until: Instant) -> Result<Jobs, Late> {
+        let (rung, job) = ring(asked, job, &self.on, &self.timer, until).await?;
+        self.rung.ready().await.send(rung);
+        Ok(job)
+    }
+
+    async fn ring_both(
+        &mut self,
+        asked: RingBoth,
+        job: Jobs,
+        until: Instant,
+    ) -> Result<Jobs, Late> {
+        doors::begin_both();
+        let mine = || doors::both::<0, 1>(asked, &self.on);
+        let part = Part::Both(asked);
+        let (hart0, Came::Half(hart1), job) = job.door(part, mine, &self.timer, until).await?
+        else {
+            return Err(Late);
         };
-        self.watch(hung).await
+        self.both.ready().await.send(RungBoth { hart0, hart1 });
+        Ok(job)
+    }
+
+    async fn stray(&mut self, which: Which, job: Jobs, until: Instant) -> Result<Jobs, Late> {
+        self.stands.raise();
+        let (strayed, job) = match which {
+            Which::Hart0 => (stray::on_hart0(&self.on), job),
+            Which::Hart1 => job.stray(&self.timer, until).await?,
+        };
+        self.stands.lower();
+        self.strayed.ready().await.send(strayed);
+        Ok(job)
+    }
+
+    async fn miss(
+        &mut self,
+        asked: Miss,
+        beside: Besides,
+        until: Instant,
+    ) -> Result<Besides, Late> {
+        let cache = &mut self.cache;
+        let (missed, beside) = beside.miss(asked, cache, &self.timer, until).await?;
+        self.missed.ready().await.send(missed);
+        Ok(beside)
+    }
+
+    async fn clock(
+        &mut self,
+        reads: u32,
+        beside: Besides,
+        until: Instant,
+    ) -> Result<Besides, Late> {
+        let latch = self.clock.latch();
+        let (clocked, beside) = beside
+            .clock(reads, &AT_ONCE, latch, &self.timer, until)
+            .await?;
+        self.clocked.ready().await.send(clocked);
+        Ok(beside)
+    }
+
+    async fn whole(
+        &mut self,
+        asked: Whole,
+        beside: Besides,
+        until: Instant,
+    ) -> Result<Besides, Late> {
+        let (wrote, beside) = beside.whole(asked, &self.timer, until).await?;
+        self.wrote.ready().await.send(wrote);
+        Ok(beside)
+    }
+
+    async fn copy(
+        &mut self,
+        asked: Copy,
+        beside: Besides,
+        until: Instant,
+    ) -> Result<Besides, Late> {
+        let by_whom = (&mut self.controller, &mut self.cache);
+        let (copied, beside) = beside
+            .copy(asked, by_whom, &AT_ONCE, &self.timer, until)
+            .await?;
+        self.copied.ready().await.send(copied);
+        Ok(beside)
+    }
+
+    async fn walk(
+        &mut self,
+        asked: Walk,
+        beside: Besides,
+        until: Instant,
+    ) -> Result<Besides, Late> {
+        let (walked, beside) = beside.walk(asked, &AT_ONCE, &self.timer, until).await?;
+        self.walked.ready().await.send(walked);
+        Ok(beside)
+    }
+
+    async fn wait(
+        &mut self,
+        asked: Wait,
+        beside: Besides,
+        until: Instant,
+    ) -> Result<Besides, Late> {
+        let (waited, beside) = beside.wait(asked, &self.timer, until).await?;
+        self.waited.ready().await.send(waited);
+        Ok(beside)
+    }
+
+    async fn upkeep(&mut self, asked: Upkeep) {
+        let Upkeep {
+            work,
+            octets,
+            hart0,
+        } = asked;
+        let kept = copies::upkeep(&mut self.cache, work, octets, hart0);
+        self.kept.ready().await.send(kept);
+    }
+
+    async fn text(&mut self, asked: Text) {
+        let ran =
+            texts::goes(&mut self.cache, self.texts, asked).map_or(TextRan::Refused, TextRan::Ran);
+        self.went.ready().await.send(ran);
+    }
+
+    async fn runs(
+        &mut self,
+        rounds: u32,
+        serving: Serving,
+        until: Instant,
+    ) -> Result<Serving, Late> {
+        let (ran, serving) = runs(rounds, serving, &self.timer, until).await?;
+        self.ran.ready().await.send(ran);
+        Ok(serving)
+    }
+
+    async fn looks(
+        &mut self,
+        rounds: u32,
+        serving: Serving,
+        until: Instant,
+    ) -> Result<Serving, Late> {
+        let (looked, serving) = looks(rounds, serving, &self.timer, until).await?;
+        self.looked.ready().await.send(looked);
+        Ok(serving)
     }
 
     /// End the program by `crash`. The answer goes out before it.
-    async fn crash(&self, crash: Crash, asking: Askings) -> ! {
+    async fn crash(&self, crash: Crash, job: Jobs) -> ! {
         let now = self.timer.now();
         let after = |micros| now.saturating_add(Duration::from_micros(micros));
         let (before, at) = (after(99_000), after(100_000));
         match crash {
             Crash::PanicBesideATrap { ahead_micros } => {
-                asking.trap(at);
+                job.trap(at);
                 self.timer.wait_until(before).await;
                 let ahead = u64::from(ahead_micros.min(MOST_AHEAD_MICROS));
                 harts::panic_at(&self.timer, after(100_000_u64.saturating_sub(ahead)))
             }
             Crash::TrapBeside { peer, stop } => {
                 if peer == Peer::Computes {
-                    let _computes = asking.hang();
+                    job.hang();
                 }
                 if stop == Stop::Refused {
                     crate::ends::refuse_the_stop();
@@ -848,7 +916,7 @@ impl Bench<'_> {
                 match hart {
                     Which::Hart0 => doors::trap_nested(&self.on),
                     Which::Hart1 => {
-                        asking.trap_nested();
+                        job.trap_nested();
                         self.wait_on().await
                     }
                 }
@@ -857,7 +925,7 @@ impl Bench<'_> {
     }
 
     /// Hold hart 1 while it computes, ring it, and say how that went.
-    fn hold(&mut self, Hold { way, door }: Hold, asking: Askings) -> Name<32> {
+    fn hold(&mut self, Hold { way, door }: Hold, job: Jobs) -> Name<32> {
         let asked = Ring {
             target: Which::Hart1,
             door,
@@ -868,7 +936,7 @@ impl Bench<'_> {
             rounds: 1,
         };
         doors::begin(&asked);
-        asking.stand(asked);
+        job.stand(asked);
         let Some(held) = doors::Held::wait(&self.on) else {
             return stuck();
         };
@@ -917,11 +985,11 @@ impl Bench<'_> {
     }
 
     /// Ask on until hart 1 does not answer.
-    async fn watch(&mut self, mut hung: Hung) -> Name<32> {
+    async fn watch(&mut self, mut down: Downs) -> Name<32> {
         loop {
             self.timer.wait_until(self.after(PERIOD)).await;
-            match hung.lives(&self.timer, self.after(LIVES)).await {
-                Ok(end) => hung = end,
+            match down.lives(&self.timer, self.after(LIVES)).await {
+                Ok(end) => down = end,
                 Err(Late) => return silent(),
             }
         }
@@ -964,27 +1032,22 @@ const fn silent() -> Name<32> {
 /// Have one hart stand as `asked` and the other ring it.
 async fn ring(
     asked: Ring,
-    asking: Askings,
+    job: Jobs,
     on: &OnHart<0>,
     timer: &Timer<'_>,
     deadline: Instant,
-) -> Result<(Rung, Askings), Late> {
+) -> Result<(Rung, Jobs), Late> {
     doors::begin(&asked);
     match asked.target {
         Which::Hart1 => {
             let mine = || doors::give::<0, 1>(asked, on);
-            let (rung, _, asking) = asking
-                .door(Part::Stand(asked), mine, timer, deadline)
-                .await?;
-            Ok((rung, asking))
+            let (rung, _, job) = job.door(Part::Stand(asked), mine, timer, deadline).await?;
+            Ok((rung, job))
         }
         Which::Hart0 => {
             let mine = || doors::stand(asked, on);
-            match asking
-                .door(Part::Give(asked), mine, timer, deadline)
-                .await?
-            {
-                (_, Came::Rung(rung), asking) => Ok((rung, asking)),
+            match job.door(Part::Give(asked), mine, timer, deadline).await? {
+                (_, Came::Rung(rung), job) => Ok((rung, job)),
                 _ => Err(Late),
             }
         }
@@ -1055,10 +1118,13 @@ async fn runs(
     let mut slowest = Duration::ZERO;
     for _ in 0..rounds {
         let run = timer.now();
-        let Serving { running, asking } = serving;
-        let (crossed, asking) = asking
-            .cross(Crossing::Executors(QUESTIONS), &WAKES, timer, deadline)
-            .await?;
+        let Serving {
+            running,
+            asking: Askings { down, job, beside },
+        } = serving;
+        let questions = Crossing::Executors(QUESTIONS);
+        let (crossed, down, job) = down.cross(job, questions, &WAKES, timer, deadline).await?;
+        let asking = Askings { down, job, beside };
         ran.wrong = ran.wrong.saturating_add(crossed.wrong());
         let resting = Serving { running, asking }.end(timer, deadline).await?;
         ran.set = resting.lent.parts.before.set();
