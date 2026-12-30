@@ -288,7 +288,7 @@ fn beside(cx: &mut Cx<'_>) -> Result<(), Failure> {
     join(cx, CLIENT, 0, own.1, Protection::Open)?;
     let mut next = Next::default();
     let mut bad = Vec::new();
-    for every in [0, 0, 15_000, 15_000, 0] {
+    for every in [15_000; 30].into_iter().chain([0; 30]) {
         reads(cx, every)?;
         let began = std::time::Instant::now();
         let mut calls = Vec::new();
