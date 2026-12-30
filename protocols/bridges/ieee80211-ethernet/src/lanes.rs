@@ -7,6 +7,9 @@
 //! it: `LANE` is the sum of the three, of the copies, and of one for the word that the
 //! radio copies no more.
 //!
+//! **A cell first**: whoever sends has the cell before the value leaves its owner, so a lane that were full would lose
+//! nothing. The value stays where it was, and goes in the next pass.
+//!
 //! - *Buffers*: no more are out than the engine lends at once, and one that lends more than
 //!   `BUFFERS` does not build with it.
 //! - *Links*: a peer has one change in the lane. A newer one waits at the radio's end until the
@@ -55,7 +58,7 @@ pub(crate) struct Station {
 }
 
 /// What goes from the radio to the network.
-pub(crate) enum Down<B, const PEERS: usize, const MSDU: usize> {
+pub(crate) enum Down<B, C, const PEERS: usize, const MSDU: usize> {
     /// The link of a peer from here on, or none.
     Link {
         peer: Peer<PEERS>,
@@ -65,8 +68,8 @@ pub(crate) enum Down<B, const PEERS: usize, const MSDU: usize> {
     Grant(Grant<B, PEERS, MSDU>),
     /// A received unit: the next of its lane.
     Unit,
-    /// A frame that was copied: the next of its lane.
-    Copy,
+    /// A frame that was copied, in its place of the network's.
+    Copy(CopiedFrame<C>),
     /// The radio copies no more. Said once.
     Gone,
 }
@@ -243,13 +246,12 @@ pub struct Lanes<
     M,
     H,
 > {
-    down: WakingSpscQueue<Down<B, PEERS, MSDU>, LANE, M, Unheard>,
+    down: WakingSpscQueue<Down<B, C, PEERS, MSDU>, LANE, M, Unheard>,
     answers: WakingSpscQueue<Answer<B, PEERS, MSDU>, BUFFERS, N, Unheard>,
     units: WakingSpscQueue<LentData<L, PEERS>, UNITS, Unheard, N>,
-    /// Places for the radio to copy into, and what comes back: a frame in each, or nothing. There
-    /// are `COPIES` of them in all, so each lane has a cell for whichever comes.
+    /// Places for the radio to copy into, and those that come back empty; with a frame in it one comes in `down`.
+    /// There are `COPIES` of them in all, so each lane has a cell for whichever comes.
     places: WakingSpscQueue<C, COPIES, N, Unheard>,
-    written: WakingSpscQueue<CopiedFrame<C>, COPIES, Unheard, Unheard>,
     empty: WakingSpscQueue<C, COPIES, M, Unheard>,
     /// Tells the radio of the marks.
     marked: N,
@@ -338,12 +340,16 @@ impl<
                 panic!("the engine reads the room for units as an octet, and brings none without");
             }
         }
+        Self::of(network, home, answers, room, places, marked)
+    }
+
+    /// The same of a lane of any length.
+    pub(crate) const fn of(network: M, home: M, answers: N, room: N, places: N, marked: N) -> Self {
         Self {
             down: WakingSpscQueue::with_notifies(network, Unheard),
             answers: WakingSpscQueue::with_notifies(answers, Unheard),
             units: WakingSpscQueue::with_notifies(Unheard, room),
             places: WakingSpscQueue::with_notifies(places, Unheard),
-            written: WakingSpscQueue::with_notifies(Unheard, Unheard),
             empty: WakingSpscQueue::with_notifies(home, Unheard),
             marked,
             stands: PhantomData,
@@ -362,20 +368,19 @@ impl<
         let (answer, answers) = self.answers.split();
         let (give, units) = self.units.split();
         let (give_places, places) = self.places.split();
-        let (write, written) = self.written.split();
         let (give_empty, empty) = self.empty.split();
         let (marked, marking, links) = marks.split();
         let tells = &self.marked;
         (
             Radio::place(
                 radio,
-                (send, give, write, give_empty),
+                (send, give, give_empty),
                 (answers, places),
                 (marked, tells),
             ),
             Port::place(
                 port,
-                (receive, units, written, empty),
+                (receive, units, empty),
                 (answer, give_places),
                 (marking, tells),
                 (interface, links),

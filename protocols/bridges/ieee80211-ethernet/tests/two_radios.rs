@@ -3,6 +3,7 @@
 //! engines, the installations' machines, the bridges and the networks are those of an image; the ports are models,
 //! and the time is virtual.
 
+use core::num::NonZeroU16;
 use oer_protocols_network_core::NoTcp;
 use std::cell::{Cell, RefCell};
 use std::future::{Future, poll_fn};
@@ -21,10 +22,9 @@ use oer_protocols_bridges_ieee80211_ethernet::{Lanes, Marks, RadioEnd as _};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::Signal;
 use oer_protocols_ieee80211_core_controller::retry::{Attempts, RetryPolicy};
-use oer_protocols_ieee80211_core_datapath::engine::{CopyPermit, LendPermit, Peer, Room};
-use oer_protocols_ieee80211_core_datapath::lent::LentData;
+use oer_protocols_ieee80211_core_datapath::engine::Peer;
 use oer_protocols_ieee80211_core_datapath::network::{
-    Answer, Grant, OnItsOwnHart, Receives, Sends,
+    Answer, First, Gives, GivesPlaces, GrantWay, OnItsOwnHart, Receives, Room, Sends,
 };
 use oer_protocols_ieee80211_core_datapath::queues::QueueSet;
 use oer_protocols_ieee80211_runtime::data::{NetworkReady, NetworkWake};
@@ -36,7 +36,6 @@ use oer_protocols_ieee80211_testing_radios::stand::{
     By, Do, FOREVER, Own, Pace, Plan, STEADY, Shown, Told, retry,
 };
 use oer_protocols_ieee80211_testing_radios::{both, own};
-use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_network_contracts_ethernet::CopyPlace;
 use oer_protocols_network_core::{
     Age, Arrival, Away, BlockStorage, Brand, CopyPlaces, Interface, Ipv4, LeaseTable, LeaseTime,
@@ -167,7 +166,7 @@ enum Copies {
     Home,
 }
 
-impl<C, const PEERS: usize, const LANE: usize> Behind<PEERS> for Ours<'_, C, PEERS, LANE>
+impl<'net, C, const PEERS: usize, const LANE: usize> Behind<PEERS> for Ours<'net, C, PEERS, LANE>
 where
     C: CopyPlace,
 {
@@ -217,7 +216,7 @@ where
     }
 }
 
-impl<C, const PEERS: usize, const LANE: usize> NetworkWake for Ours<'_, C, PEERS, LANE>
+impl<'net, C, const PEERS: usize, const LANE: usize> NetworkWake for Ours<'net, C, PEERS, LANE>
 where
     C: CopyPlace,
 {
@@ -233,27 +232,41 @@ where
     }
 }
 
-impl<C, const PEERS: usize, const LANE: usize> Receives<ModelLent, PEERS>
-    for Ours<'_, C, PEERS, LANE>
+impl<'net, C, const PEERS: usize, const LANE: usize> Receives<ModelLent, PEERS>
+    for Ours<'net, C, PEERS, LANE>
 where
     C: CopyPlace,
 {
     fn round_begins(&mut self) {
         self.radio.round_begins();
     }
+    type Cell<'n>
+        = <Radio<'net, C, PEERS, LANE> as Receives<ModelLent, PEERS>>::Cell<'n>
+    where
+        Self: 'n;
+    type Places<'n>
+        = <Radio<'net, C, PEERS, LANE> as Receives<ModelLent, PEERS>>::Places<'n>
+    where
+        Self: 'n;
+
     fn room(&self, peer: Peer<PEERS>) -> Room {
-        self.radio.room(peer)
+        Receives::<ModelLent, PEERS>::room(&*self.radio, peer)
     }
-    fn lent(&mut self, permit: LendPermit, data: LentData<ModelLent, PEERS>) {
-        self.radio.lent(permit, data);
+    fn give(
+        &mut self,
+        peer: Peer<PEERS>,
+        first: First,
+        most: NonZeroU16,
+    ) -> Gives<Self::Cell<'_>, Self::Places<'_>> {
+        Receives::<ModelLent, PEERS>::give(&mut *self.radio, peer, first, most)
     }
-    fn copied(&mut self, peer: Peer<PEERS>, permit: CopyPermit, msdu: MsduParts<'_>) {
-        self.radio.copied(peer, permit, msdu);
+    fn places(&mut self, peer: Peer<PEERS>, most: NonZeroU16) -> GivesPlaces<Self::Places<'_>> {
+        Receives::<ModelLent, PEERS>::places(&mut *self.radio, peer, most)
     }
 }
 
-impl<C, const PEERS: usize, const LANE: usize> Sends<ModelRoom, PEERS, MSDU>
-    for Ours<'_, C, PEERS, LANE>
+impl<'net, C, const PEERS: usize, const LANE: usize> Sends<ModelRoom, PEERS, MSDU>
+    for Ours<'net, C, PEERS, LANE>
 where
     C: CopyPlace,
 {
@@ -269,8 +282,13 @@ where
     fn raised(&mut self) -> QueueSet<PEERS> {
         self.radio.raised()
     }
-    fn grant(&mut self, grant: Grant<ModelRoom, PEERS, MSDU>) {
-        self.radio.grant(grant);
+    type Way<'n>
+        = <Radio<'net, C, PEERS, LANE> as Sends<ModelRoom, PEERS, MSDU>>::Way<'n>
+    where
+        Self: 'n;
+
+    fn way(&mut self, peer: Peer<PEERS>) -> GrantWay<Self::Way<'_>> {
+        Sends::<ModelRoom, PEERS, MSDU>::way(&mut *self.radio, peer)
     }
     fn answer(&mut self) -> Option<Answer<ModelRoom, PEERS, MSDU>> {
         self.radio.answer()

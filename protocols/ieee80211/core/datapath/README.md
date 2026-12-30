@@ -145,12 +145,12 @@ frame of a linked peer to the network; anything else back to the ring at
 the round's close. The ring is read in every round while places are free: a management frame,
 EAPOL and a BlockAckReq pass at once, whatever waits for the network. A
 data unit for the network is read whole once, and nothing is written into it.
-It is lent to the network while that has room to borrow (`Receives::room`,
-`Receives::lent`): **an A-MSDU is one loan too**, whose MSDUs the network reads
+It is lent to the network while that gives a cell for it (`Receives::give`,
+`LendsUnit::lend`): **an A-MSDU is one loan too**, whose MSDUs the network reads
 where they lie, in any of its turns (`lent::LentData`, `NextMsdu`), and which
 holds one staging place until the last of them is read and it is dropped. Else
 its MSDUs are copied, each once, into blocks of the network's own that its end here
-already holds (`Receives::copied`), as many as it has room for: how many a unit has is
+already holds (`Receives::places`, `CopiesFrames::copy`), as many as it gives: how many a unit has is
 never a reason to refuse it. Else the unit waits, taken, with what is left of it, behind
 what already waits, in the order of the moment each began to wait. **It waits in the last
 place as in any other**, and from there on no round reads the ring until nobody waits for a network

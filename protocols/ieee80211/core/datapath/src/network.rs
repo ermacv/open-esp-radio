@@ -39,6 +39,7 @@
 //! - *Behind [`Sends::linked`] an intake runs before the next change of that peer.*
 
 use core::marker::PhantomData;
+use core::num::NonZeroU16;
 
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Length;
@@ -48,7 +49,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::FrameRoom;
 use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_ieee80211_wire::qos::Priorities;
 
-use crate::engine::{CopyPermit, LendPermit, Peer, Room};
+use crate::engine::Peer;
 use crate::lent::LentData;
 use crate::queues::QueueSet;
 
@@ -60,36 +61,121 @@ use crate::queues::QueueSet;
 /// which one it came to.
 pub trait Receives<L, const PEERS: usize> {
     /// A receive round begins: what the network raised of its room is taken here, and the round
-    /// reads the room ([`Self::room`]) after it. So room that is made during the round raises
+    /// asks for room after it. So room that is made during the round raises
     /// again, and what was raised stands no longer than to the next round, whether or not
     /// anything waits for the network.
     ///
-    /// **When the network raises**: its room grew since an answer behind which it was given
-    /// nothing, whatever that answer was. A frame may wait behind "some" too: one that is not lent,
-    /// where there is room to lend alone. A unit that went in part is asked for again, so that the network
-    /// hears that more of it waits. So the network marks that it was asked before it reads its
-    /// room, what it is given ([`Self::lent`], [`Self::copied`]) takes the mark away, and so does
+    /// **When the network raises**: its room grew since an answer that gave less than was asked for
+    /// ([`Self::room`], [`Self::give`], [`Self::places`]), whatever it gave. A frame may wait behind "some" too: one
+    /// that is not lent, where there is a cell alone. So the network marks that it was asked before it reads its
+    /// room; an answer that gives all takes the mark away, and so does
     /// raising. An application that reads what it was given costs the radio no wake. Each
     /// network answers for itself.
     fn round_begins(&mut self);
 
-    /// What the network of `peer` takes of received frames now, what it was given
-    /// before this counted. It is asked for each unit that may go to it; while the network
-    /// holds a lent unit, the binding counts it against its lend limit, which
-    /// leaves the ring its reserve.
+    /// The cell for one unit, borrowed until the unit lies in it.
+    type Cell<'n>: LendsUnit<L, PEERS>
+    where
+        Self: 'n;
+
+    /// Places to copy frames into, borrowed until they were.
+    type Places<'n>: CopiesFrames
+    where
+        Self: 'n;
+
+    /// Whether the network of `peer` has room for a received frame, what it was given before this counted. It is asked
+    /// before a unit is taken to go there.
     fn room(&self, peer: Peer<PEERS>) -> Room;
 
-    /// A received unit, lent in place: one MSDU, or an A-MSDU, whose MSDUs the network reads where
-    /// they lie. It comes home when the network drops it.
-    fn lent(&mut self, permit: LendPermit, data: LentData<L, PEERS>);
+    /// A cell for one unit of `most` MSDUs, or places to copy them into, whichever comes `first` where it has both.
+    ///
+    /// **What was asked for and not given arms the wake** ([`Self::round_begins`]), and so do fewer places than were
+    /// asked for: whoever goes on with the rest needs no second question. While the network holds a lent unit, the
+    /// binding counts it against its lend limit, which leaves the ring its reserve.
+    fn give(
+        &mut self,
+        peer: Peer<PEERS>,
+        first: First,
+        most: NonZeroU16,
+    ) -> Gives<Self::Cell<'_>, Self::Places<'_>>;
 
-    /// A received MSDU of `peer`, to copy in this call: what it lies in goes back behind it. So
-    /// goes one that came in fragments, one whose unit the port cannot lend, and one past the
-    /// network's loans.
+    /// Places to copy into for `most` MSDUs of a unit that goes in no other way: one that came in fragments, one that
+    /// the port cannot lend, and the rest of one that was begun.
+    fn places(&mut self, peer: Peer<PEERS>, most: NonZeroU16) -> GivesPlaces<Self::Places<'_>>;
+}
+
+/// Whether a network has room for a received frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Room {
+    /// A cell for a unit, a place to copy into, or both.
+    Some,
+    /// Neither. The network wakes who asked once there is one.
+    NoneYet,
+}
+
+/// What is taken first where a network has both.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum First {
+    Cell,
+    Places,
+}
+
+/// What a network gives for a unit.
+#[derive(Debug)]
+pub enum Gives<C, P> {
+    /// The unit is lent.
+    Cell(C),
+    /// So many of its MSDUs are copied.
+    Places(P),
+    /// Nothing: it wakes who asked once it has something.
+    NoneYet,
+}
+
+/// What a network gives for frames that are copied alone.
+#[derive(Debug)]
+pub enum GivesPlaces<P> {
+    Places(P),
+    /// None: it wakes who asked once it has one.
+    NoneYet,
+}
+
+/// The cell for one unit, which is vacant for as long as this lives. Let go, it stays the network's.
+pub trait LendsUnit<L, const PEERS: usize> {
+    /// Lend `data` in place: one MSDU, or an A-MSDU, whose MSDUs the network reads where
+    /// they lie. It comes home when the network drops it.
+    fn lend(self, data: LentData<L, PEERS>);
+}
+
+/// Places for so many frames.
+pub trait CopiesFrames {
+    /// How many there are, one at the least.
+    fn count(&self) -> u16;
+
+    /// Copy `msdu` into the next, in this call: what it lies in goes back behind it.
     ///
     /// **It is copied once**: into a block of the network's own storage, which its end here holds
-    /// already. [`Room`]'s copies are the number of those blocks.
-    fn copied(&mut self, peer: Peer<PEERS>, permit: CopyPermit, msdu: MsduParts<'_>);
+    /// already.
+    fn copy(&mut self, msdu: MsduParts<'_>);
+}
+
+/// The cell and the places of a network that takes nothing: there is none.
+#[derive(Debug)]
+pub enum TakesNone {}
+
+impl<L, const PEERS: usize> LendsUnit<L, PEERS> for TakesNone {
+    fn lend(self, _: LentData<L, PEERS>) {
+        match self {}
+    }
+}
+
+impl CopiesFrames for TakesNone {
+    fn count(&self) -> u16 {
+        match *self {}
+    }
+
+    fn copy(&mut self, _: MsduParts<'_>) {
+        match *self {}
+    }
 }
 
 /// Where the network runs, of two: [`BelowTheLevel`] or [`OnItsOwnHart`]. The composition knows, which places the
@@ -140,8 +226,8 @@ mod sealed {
 }
 
 /// The network's transmit half, `B` a buffer the port lends, for the engine of `PEERS`
-/// peers and frames of at most `MSDU` octets behind their Ethernet header. No call of it
-/// refuses: it has room for every buffer that can be out ([`Self::BUFFERS`]).
+/// peers and frames of at most `MSDU` octets behind their Ethernet header. It has room
+/// for every buffer that can be out ([`Self::BUFFERS`]), and gives each a way before it is lent.
 pub trait Sends<B, const PEERS: usize, const MSDU: usize> {
     /// The most buffers that it has room for at once: every one that was granted and whose answer
     /// was not taken, those of links that ended among them. An engine that lends more does not
@@ -173,11 +259,41 @@ pub trait Sends<B, const PEERS: usize, const MSDU: usize> {
     /// An intake asks it behind the answers that it took, and before it grants.
     fn raised(&mut self) -> QueueSet<PEERS>;
 
-    /// A buffer for the oldest work of a peer and of any of the priorities.
-    fn grant(&mut self, grant: Grant<B, PEERS, MSDU>);
+    /// The way of one buffer, borrowed until it goes there.
+    type Way<'n>: TakesGrant<B, PEERS, MSDU>
+    where
+        Self: 'n;
+
+    /// The way of a buffer for `peer`. It is asked before the port lends one, so without a way the buffer stays where
+    /// it is and what was raised stands: the next intake asks again.
+    fn way(&mut self, peer: Peer<PEERS>) -> GrantWay<Self::Way<'_>>;
 
     /// The next answer, in the order of the grants.
     fn answer(&mut self) -> Option<Answer<B, PEERS, MSDU>>;
+}
+
+/// The way of a buffer to the network.
+#[derive(Debug)]
+pub enum GrantWay<W> {
+    Free(W),
+    /// Every cell is taken. No network that has room for [`Sends::BUFFERS`] says so while no more are out.
+    Taken,
+}
+
+/// The way of one buffer, free for as long as this lives. Let go, it stays the network's.
+pub trait TakesGrant<B, const PEERS: usize, const MSDU: usize> {
+    /// A buffer for the oldest work of a peer and of any of the priorities.
+    fn grant(self, grant: Grant<B, PEERS, MSDU>);
+}
+
+/// The way to a network that is granted nothing: there is none.
+#[derive(Debug)]
+pub enum NoWay {}
+
+impl<B, const PEERS: usize, const MSDU: usize> TakesGrant<B, PEERS, MSDU> for NoWay {
+    fn grant(self, _: Grant<B, PEERS, MSDU>) {
+        match self {}
+    }
 }
 
 /// That the network `N` has room for the `LENT` buffers that its engine has out at once: a constant

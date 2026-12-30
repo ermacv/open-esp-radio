@@ -220,12 +220,12 @@ impl<'a, T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
     /// Reserve one vacant cell now, without waiting or registering a wake;
     /// `None` while the queue is full. The caller keeps its value until it
     /// sends through the permit.
-    pub fn try_reserve(&mut self) -> Option<WakingSpscSendPermit<'_, T, DEPTH, C, W>> {
-        let permit = self.sender.try_reserve().ok()?;
-        Some(WakingSpscSendPermit {
-            permit,
-            consumer: self.consumer,
-        })
+    pub fn try_reserve(&mut self) -> Option<WakingSpscSendPermit<'_, T, DEPTH, C, P, W>> {
+        // The look is the permit's proof, and the borrow of this end keeps it: see `AffineSpscQueue::publish`.
+        if self.sender.try_reserve().is_err() {
+            return None;
+        }
+        Some(WakingSpscSendPermit { sender: self })
     }
 
     /// A burst for a consumer that wants a value only now and then: it is told once, by the burst's end,
@@ -285,14 +285,8 @@ impl<'a, T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
     ///     drop(sender.ready().await);
     /// }
     /// ```
-    pub async fn ready(&mut self) -> WakingSpscSendPermit<'_, T, DEPTH, C, W> {
-        SendReady {
-            sender: Some(&mut self.sender),
-            consumer: self.consumer,
-            producer: self.producer,
-            producer_waits: self.producer_waits,
-        }
-        .await
+    pub async fn ready(&mut self) -> WakingSpscSendPermit<'_, T, DEPTH, C, P, W> {
+        SendReady { sender: Some(self) }.await
     }
 }
 
@@ -308,23 +302,34 @@ impl<'a, T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
 ///     permit.send(2);
 /// }
 /// ```
+///
+/// It is one machine word.
 #[must_use = "send a value or drop the permit to release the sender borrow"]
 pub struct WakingSpscSendPermit<
     'sender,
     T,
     const DEPTH: usize,
     C = AtomicWaker,
+    P = AtomicWaker,
     W: Word = AtomicUsize,
 > {
-    permit: AffineSpscSendPermit<'sender, T, DEPTH, W>,
-    consumer: &'sender C,
+    /// The sender, borrowed alone since a vacant cell was seen.
+    sender: &'sender WakingSpscSender<'sender, T, DEPTH, C, P, W>,
 }
 
-impl<T, const DEPTH: usize, C: QueueNotify, W: Word> WakingSpscSendPermit<'_, T, DEPTH, C, W> {
+impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
+    WakingSpscSendPermit<'_, T, DEPTH, C, P, W>
+{
     /// Publish once and wake the consumer. The reserved cell cannot be full.
     pub fn send(self, value: T) {
-        self.permit.send(value);
-        self.consumer.notify();
+        self.sender.sender.send_to_the_vacant(value);
+        self.sender.consumer.notify();
+    }
+
+    /// The same within a burst, whose end tells the consumer ([`WakingSpscSender::flush`]).
+    pub fn send_held(self, value: T) {
+        self.sender.sender.send_to_the_vacant(value);
+        self.sender.held.set(true);
     }
 }
 
@@ -378,16 +383,13 @@ impl<T, const DEPTH: usize, W: Word> BurstPermit<'_, T, DEPTH, W> {
 
 struct SendReady<'sender, 'queue, T, const DEPTH: usize, C, P, W: Word> {
     // None only after returning the permit; repolling a completed wait parks.
-    sender: Option<&'sender mut AffineSpscSender<'queue, T, DEPTH, W>>,
-    consumer: &'sender C,
-    producer: &'sender P,
-    producer_waits: &'sender W,
+    sender: Option<&'sender mut WakingSpscSender<'queue, T, DEPTH, C, P, W>>,
 }
 
 impl<'sender, T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word> Future
     for SendReady<'sender, '_, T, DEPTH, C, P, W>
 {
-    type Output = WakingSpscSendPermit<'sender, T, DEPTH, C, W>;
+    type Output = WakingSpscSendPermit<'sender, T, DEPTH, C, P, W>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
@@ -398,17 +400,13 @@ impl<'sender, T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word> Fu
         // try_reserve; reclamation after it sees the flag and wakes this
         // sole registration. A ready poll keeps the flag: its caller may
         // wait for more than this cell, and the next reclamation clears it.
-        this.producer.register(cx);
-        this.producer_waits.raise();
-        match sender.try_reserve() {
-            Ok(permit) => Poll::Ready(WakingSpscSendPermit {
-                permit,
-                consumer: this.consumer,
-            }),
-            Err(sender) => {
-                this.sender = Some(sender);
-                Poll::Pending
-            }
+        sender.producer.register(cx);
+        sender.producer_waits.raise();
+        if sender.sender.try_reserve().is_ok() {
+            Poll::Ready(WakingSpscSendPermit { sender })
+        } else {
+            this.sender = Some(sender);
+            Poll::Pending
         }
     }
 }

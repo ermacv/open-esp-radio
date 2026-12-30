@@ -1,14 +1,18 @@
 //! A radio of two interfaces, a station and an access point, each with a network of its own: one
 //! engine sees both as one.
 
+use core::num::NonZeroU16;
 use core::task::{Context, Poll};
 
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::FrameRoom;
-use oer_protocols_ieee80211_core_datapath::engine::{CopyPermit, LendPermit, Peer, Room, Whose};
+use oer_protocols_ieee80211_core_datapath::engine::{Peer, Whose};
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
-use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
+use oer_protocols_ieee80211_core_datapath::network::{
+    Answer, CopiesFrames, First, Gives, GivesPlaces, Grant, GrantWay, LendsUnit, Receives, Room,
+    Sends, TakesGrant,
+};
 use oer_protocols_ieee80211_core_datapath::queues::QueueSet;
 use oer_protocols_ieee80211_wire::data::MsduParts;
 
@@ -92,12 +96,95 @@ where
         }
     }
 
-    fn lent(&mut self, permit: LendPermit, data: LentData<L, PEERS>) {
-        whose!(self, data.peer(), |end| end.lent(permit, data));
+    type Cell<'n>
+        = Either<S::Cell<'n>, A::Cell<'n>>
+    where
+        Self: 'n;
+    type Places<'n>
+        = Either<S::Places<'n>, A::Places<'n>>
+    where
+        Self: 'n;
+
+    fn give(
+        &mut self,
+        peer: Peer<PEERS>,
+        first: First,
+        most: NonZeroU16,
+    ) -> Gives<Self::Cell<'_>, Self::Places<'_>> {
+        match Whose::<CLIENTS>::of(peer) {
+            Whose::Station(_) => match self.station.give(peer, first, most) {
+                Gives::Cell(cell) => Gives::Cell(Either::Station(cell)),
+                Gives::Places(places) => Gives::Places(Either::Station(places)),
+                Gives::NoneYet => Gives::NoneYet,
+            },
+            Whose::AccessPoint(_) => match self.access_point.give(peer, first, most) {
+                Gives::Cell(cell) => Gives::Cell(Either::AccessPoint(cell)),
+                Gives::Places(places) => Gives::Places(Either::AccessPoint(places)),
+                Gives::NoneYet => Gives::NoneYet,
+            },
+        }
     }
 
-    fn copied(&mut self, peer: Peer<PEERS>, permit: CopyPermit, msdu: MsduParts<'_>) {
-        whose!(self, peer, |end| end.copied(peer, permit, msdu));
+    fn places(&mut self, peer: Peer<PEERS>, most: NonZeroU16) -> GivesPlaces<Self::Places<'_>> {
+        match Whose::<CLIENTS>::of(peer) {
+            Whose::Station(_) => match self.station.places(peer, most) {
+                GivesPlaces::Places(places) => GivesPlaces::Places(Either::Station(places)),
+                GivesPlaces::NoneYet => GivesPlaces::NoneYet,
+            },
+            Whose::AccessPoint(_) => match self.access_point.places(peer, most) {
+                GivesPlaces::Places(places) => GivesPlaces::Places(Either::AccessPoint(places)),
+                GivesPlaces::NoneYet => GivesPlaces::NoneYet,
+            },
+        }
+    }
+}
+
+/// What the one network gave, or the other.
+#[derive(Debug)]
+pub enum Either<S, A> {
+    Station(S),
+    AccessPoint(A),
+}
+
+impl<L, S, A, const PEERS: usize> LendsUnit<L, PEERS> for Either<S, A>
+where
+    S: LendsUnit<L, PEERS>,
+    A: LendsUnit<L, PEERS>,
+{
+    fn lend(self, data: LentData<L, PEERS>) {
+        match self {
+            Self::Station(cell) => cell.lend(data),
+            Self::AccessPoint(cell) => cell.lend(data),
+        }
+    }
+}
+
+impl<S: CopiesFrames, A: CopiesFrames> CopiesFrames for Either<S, A> {
+    fn count(&self) -> u16 {
+        match self {
+            Self::Station(places) => places.count(),
+            Self::AccessPoint(places) => places.count(),
+        }
+    }
+
+    fn copy(&mut self, msdu: MsduParts<'_>) {
+        match self {
+            Self::Station(places) => places.copy(msdu),
+            Self::AccessPoint(places) => places.copy(msdu),
+        }
+    }
+}
+
+impl<S, A, B, const PEERS: usize, const MSDU: usize> TakesGrant<B, PEERS, MSDU> for Either<S, A>
+where
+    S: TakesGrant<B, PEERS, MSDU>,
+    A: TakesGrant<B, PEERS, MSDU>,
+{
+    fn grant(self, grant: Grant<B, PEERS, MSDU>) {
+        match self {
+            Self::Station(way) => way.grant(grant),
+            Self::AccessPoint(way) => way.grant(grant),
+        }
     }
 }
 
@@ -132,8 +219,22 @@ where
         raised
     }
 
-    fn grant(&mut self, grant: Grant<B, PEERS, MSDU>) {
-        whose!(self, grant.peer(), |end| end.grant(grant));
+    type Way<'n>
+        = Either<S::Way<'n>, A::Way<'n>>
+    where
+        Self: 'n;
+
+    fn way(&mut self, peer: Peer<PEERS>) -> GrantWay<Self::Way<'_>> {
+        match Whose::<CLIENTS>::of(peer) {
+            Whose::Station(_) => match self.station.way(peer) {
+                GrantWay::Free(way) => GrantWay::Free(Either::Station(way)),
+                GrantWay::Taken => GrantWay::Taken,
+            },
+            Whose::AccessPoint(_) => match self.access_point.way(peer) {
+                GrantWay::Free(way) => GrantWay::Free(Either::AccessPoint(way)),
+                GrantWay::Taken => GrantWay::Taken,
+            },
+        }
     }
 
     /// The station's first, each network's in the order of its grants. An intake takes them until

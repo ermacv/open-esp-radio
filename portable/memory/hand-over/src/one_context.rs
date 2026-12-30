@@ -50,7 +50,7 @@ pub type Receiver<'a, T, const DEPTH: usize> =
     WakingSpscReceiver<'a, T, DEPTH, TaskWaker, TaskWaker, Cell<usize>>;
 /// Its sender's right to one cell.
 pub type SendPermit<'a, T, const DEPTH: usize> =
-    WakingSpscSendPermit<'a, T, DEPTH, TaskWaker, Cell<usize>>;
+    WakingSpscSendPermit<'a, T, DEPTH, TaskWaker, TaskWaker, Cell<usize>>;
 
 /// The waker of the one task that waits, registered and woken in its own
 /// context.

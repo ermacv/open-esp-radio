@@ -4,6 +4,7 @@
 
 use core::cell::Cell;
 use core::mem::MaybeUninit;
+use core::num::NonZeroU16;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use oer_portable_values_power::Dbm;
@@ -30,17 +31,16 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Signal, Station, StationReceive, Stopped, SupportedChannel,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Carrying, CopyPermit, EngineData, EngineGate, EngineOfStation, FragmentContext,
-    InterfacePolicy, LendPermit, NewLink, Part, Peer, PeerPlace, ReceivePolicy, ReceiveRule, Rest,
-    Room, RoomOf, StationLink, Told, Turn,
+    Carrying, EngineData, EngineGate, EngineOfStation, FragmentContext, InterfacePolicy, NewLink,
+    Part, Peer, PeerPlace, ReceivePolicy, ReceiveRule, Rest, RoomOf, StationLink, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::{DataEvent, DataLoss};
 use oer_protocols_ieee80211_core_datapath::heard::{
     Heard as HeardUnit, Shares, Stranger, UnitDesk, UnitTicket,
 };
-use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{
-    Answer, Grant, More, OnItsOwnHart, Receives, Sends,
+    Answer, CopiesFrames, First, Gives, GivesPlaces, Grant, GrantWay, More, OnItsOwnHart, Receives,
+    Room, Sends, TakesGrant, TakesNone,
 };
 use oer_protocols_ieee80211_core_datapath::plane::{BssData, PeerLink};
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
@@ -166,18 +166,49 @@ impl Receives<ModelLent, 1> for Net {
     fn round_begins(&mut self) {
         self.room_again = false;
     }
-    fn room(&self, _peer: Peer<1>) -> Room {
+    type Cell<'n>
+        = TakesNone
+    where
+        Self: 'n;
+    type Places<'n>
+        = Copies<'n>
+    where
+        Self: 'n;
+
+    fn room(&self, _: Peer<1>) -> Room {
         // Before the room is read, so that what is made beside the reading raises.
         self.asked_in_vain.set(true);
-        Room::new(0, self.copy_room)
+        match self.copy_room {
+            0 => Room::NoneYet,
+            _ => Room::Some,
+        }
     }
-    fn lent(&mut self, _: LendPermit, _unit: LentData<ModelLent, 1>) {
-        unreachable!("the network takes copies");
+    fn give(&mut self, peer: Peer<1>, _: First, most: NonZeroU16) -> Gives<TakesNone, Copies<'_>> {
+        match self.places(peer, most) {
+            GivesPlaces::Places(places) => Gives::Places(places),
+            GivesPlaces::NoneYet => Gives::NoneYet,
+        }
     }
-    fn copied(&mut self, _: Peer<1>, _: CopyPermit, _frame: MsduParts<'_>) {
-        self.asked_in_vain.set(false);
-        self.copy_room -= 1;
-        self.received += 1;
+    fn places(&mut self, _: Peer<1>, most: NonZeroU16) -> GivesPlaces<Copies<'_>> {
+        let count = most.get().min(self.copy_room.into());
+        self.asked_in_vain.set(count < most.get());
+        match count {
+            0 => GivesPlaces::NoneYet,
+            _ => GivesPlaces::Places(Copies(self, count)),
+        }
+    }
+}
+
+/// So many places of the network's.
+struct Copies<'n>(&'n mut Net, u16);
+
+impl CopiesFrames for Copies<'_> {
+    fn count(&self) -> u16 {
+        self.1
+    }
+    fn copy(&mut self, _: MsduParts<'_>) {
+        self.0.copy_room -= 1;
+        self.0.received += 1;
     }
 }
 
@@ -196,7 +227,21 @@ impl Sends<ModelRoom, 1, MSDU> for Net {
         }
         raised
     }
-    fn grant(&mut self, mut grant: Grant<ModelRoom, 1, MSDU>) {
+    type Way<'n>
+        = &'n mut Self
+    where
+        Self: 'n;
+
+    fn way(&mut self, _: Peer<1>) -> GrantWay<Self::Way<'_>> {
+        GrantWay::Free(self)
+    }
+    fn answer(&mut self) -> Option<Answer<ModelRoom, 1, MSDU>> {
+        self.answers.pop_front()
+    }
+}
+
+impl TakesGrant<ModelRoom, 1, MSDU> for &mut Net {
+    fn grant(self, mut grant: Grant<ModelRoom, 1, MSDU>) {
         if self.holds {
             self.held.push(grant);
             return;
@@ -210,9 +255,6 @@ impl Sends<ModelRoom, 1, MSDU> for Net {
             grant.written(Length::constant::<40>(), more)
         };
         self.answers.push_back(answer);
-    }
-    fn answer(&mut self) -> Option<Answer<ModelRoom, 1, MSDU>> {
-        self.answers.pop_front()
     }
 }
 

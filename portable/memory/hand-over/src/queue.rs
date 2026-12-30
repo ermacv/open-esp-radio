@@ -350,7 +350,9 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
         // writes it, by one of these proofs.
         // - A permit: `vacant_slot`'s Acquire load of the consumer's cursor
         //   saw the cell's prior read complete, and the producer stays
-        //   borrowed by the permit until this write.
+        //   borrowed by the permit until this write. A waking sender's permit
+        //   (`waking.rs`) borrows its whole end alone since the same look, so
+        //   the producer's cursor names the cell still that was seen.
         // - A circulation's ticket (`circulation.rs`): its brand is one
         //   grant's, unique to the circulation: of a scope's fresh lifetime,
         //   or of a type whose one value the grant used up (`Single`'s
@@ -452,6 +454,12 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscSender<'_, T, DEPTH, W> {
     /// Send without asking whether the cell is vacant: the exchange's, whose ends'
     /// turns keep it so ([`AffineSpscQueue::publish`] has the argument).
     pub(crate) fn send_in_turn(&self, value: T) {
+        self.queue.publish_next(value);
+    }
+
+    /// Send into the cell that [`Self::try_reserve`] found vacant, with this end borrowed alone since: a waking
+    /// sender's permit ([`AffineSpscQueue::publish`] has the argument).
+    pub(crate) fn send_to_the_vacant(&self, value: T) {
         self.queue.publish_next(value);
     }
 

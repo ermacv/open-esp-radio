@@ -23,11 +23,13 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_core_datapath::network::BelowTheLevel;
 use oer_protocols_ieee80211_core_datapath::{
-    engine::{CopyPermit, EmptyKeyRoom, FrameOf, LendPermit, Peer, Readers, Room, Told, Turn},
+    engine::{EmptyKeyRoom, FrameOf, Peer, Readers, Told, Turn},
     events::{AloneEnd, DataEvent, NextChain},
     heard::{Heard as HeardUnit, Shares, Stranger, UnitDesk, UnitTicket},
     lent::LentData,
-    network::{Answer, Grant, Receives, Sends},
+    network::{
+        Answer, CopiesFrames, First, Gives, GivesPlaces, GrantWay, LendsUnit, Receives, Room, Sends,
+    },
     queues::QueueSet,
 };
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
@@ -52,7 +54,7 @@ use oer_protocols_ieee80211_wire::{
 
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::Room as Lendable;
 
-use crate::memory::{BUFFERS, NetEnd, ProbePort, STAGING, TxBuffer, Unit, Words};
+use crate::memory::{BUFFERS, NetEnd, NetIs, ProbePort, STAGING, TxBuffer, Unit, Words};
 use crate::radio::Identity;
 use crate::role::{self, LENT, MSDU, PEERS};
 
@@ -228,17 +230,55 @@ impl Receives<Unit, PEERS> for Net {
         self.bridge.round_begins();
     }
 
+    type Cell<'n>
+        = Seen<<NetIs as Receives<Unit, PEERS>>::Cell<'n>>
+    where
+        Self: 'n;
+    type Places<'n>
+        = Seen<<NetIs as Receives<Unit, PEERS>>::Places<'n>>
+    where
+        Self: 'n;
+
     fn room(&self, peer: Peer<PEERS>) -> Room {
         self.bridge.room(peer)
     }
+    fn give(
+        &mut self,
+        peer: Peer<PEERS>,
+        first: First,
+        most: NonZeroU16,
+    ) -> Gives<Self::Cell<'_>, Self::Places<'_>> {
+        match self.bridge.give(peer, first, most) {
+            Gives::Cell(cell) => Gives::Cell(Seen(cell)),
+            Gives::Places(places) => Gives::Places(Seen(places)),
+            Gives::NoneYet => Gives::NoneYet,
+        }
+    }
+    fn places(&mut self, peer: Peer<PEERS>, most: NonZeroU16) -> GivesPlaces<Self::Places<'_>> {
+        match self.bridge.places(peer, most) {
+            GivesPlaces::Places(places) => GivesPlaces::Places(Seen(places)),
+            GivesPlaces::NoneYet => GivesPlaces::NoneYet,
+        }
+    }
+}
 
-    fn lent(&mut self, permit: LendPermit, data: LentData<Unit, PEERS>) {
-        self.bridge.lent(permit, data);
+/// What the bridge gave, each frame of which this probe counts.
+pub(crate) struct Seen<G>(G);
+
+impl<G: LendsUnit<Unit, PEERS>> LendsUnit<Unit, PEERS> for Seen<G> {
+    fn lend(self, data: LentData<Unit, PEERS>) {
+        self.0.lend(data);
         took_a_frame();
     }
+}
 
-    fn copied(&mut self, peer: Peer<PEERS>, permit: CopyPermit, msdu: MsduParts<'_>) {
-        self.bridge.copied(peer, permit, msdu);
+impl<G: CopiesFrames> CopiesFrames for Seen<G> {
+    fn count(&self) -> u16 {
+        self.0.count()
+    }
+
+    fn copy(&mut self, msdu: MsduParts<'_>) {
+        self.0.copy(msdu);
         took_a_frame();
     }
 }
@@ -262,8 +302,13 @@ impl Sends<Buffer, PEERS, MSDU> for Net {
         self.bridge.raised()
     }
 
-    fn grant(&mut self, grant: Grant<Buffer, PEERS, MSDU>) {
-        self.bridge.grant(grant);
+    type Way<'n>
+        = <NetIs as Sends<Buffer, PEERS, MSDU>>::Way<'n>
+    where
+        Self: 'n;
+
+    fn way(&mut self, peer: Peer<PEERS>) -> GrantWay<Self::Way<'_>> {
+        self.bridge.way(peer)
     }
 
     fn answer(&mut self) -> Option<Answer<Buffer, PEERS, MSDU>> {
