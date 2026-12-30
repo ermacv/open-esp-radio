@@ -1,7 +1,7 @@
 //! Active modem selection changes its field and preserves the inherited word.
 use oer_soc_espressif_esp32s31_pac::{
     instances,
-    pmu::{PmuRadio, hp_active_icg_modem},
+    pmu::{PmuModemGating, hp_active_icg_modem},
 };
 
 #[test]
@@ -18,7 +18,7 @@ fn active_icg_selection_preserves_inherited_bits_and_other_words() {
         let mut memory = vec![inherited; instances::pmu::SIZE.div_ceil(size_of::<u32>())];
         let mut expected = memory.clone();
         expected[hp_active_icg_modem::OFFSET / size_of::<u32>()] = selected;
-        PmuRadio::host(&mut memory)
+        PmuModemGating::host(&mut memory)
             .expect("host memory holds the PMU owner")
             .modify_hp_active_icg_modem(|w| {
                 w.set_hp_active_dig_icg_modem_code(

@@ -1,8 +1,6 @@
 //! What a package is, by its path, and what each role may depend on.
 
-use crate::edges::{
-    Deviation, deviation_differences, forbidden_edges, the_same_image_on_two_harts,
-};
+use crate::edges::{Deviation, a_form_of_the_same_image, deviation_differences, forbidden_edges};
 use crate::sans_io::forbidden_paths;
 use crate::tree::{
     Built, Member, member, normal_dependencies, packages, workspace_dependency_graph,
@@ -800,7 +798,7 @@ fn outside_its_role(from: &Member, to: &Member) -> bool {
     match (role(&from.path), role(&to.path)) {
         (Some(from_role), Some(to_role)) => {
             !role_allows(from_role, to_role, &to.path)
-                && !the_same_image_on_two_harts(&from.path, &to.path)
+                && !a_form_of_the_same_image(&from.path, &to.path)
         }
         _ => false,
     }
