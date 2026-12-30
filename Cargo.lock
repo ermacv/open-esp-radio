@@ -2245,6 +2245,7 @@ dependencies = [
  "oer-hil-services-timer-facts",
  "oer-ip-espressif-systimer-access-order",
  "oer-portable-machine-riscv",
+ "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-contracts-settle",

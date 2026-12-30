@@ -135,8 +135,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (_clocks, shares) = chip.clocks.running();
     let console = CONSOLE.device(hart.router(), chip.console, console_usb, shares.console);
     let (writer, rights) = chip.rights.next();
-    let (line, resting, bound) =
-        level::bind::<crate::level::Level, _, 0, _>(hart.router(), level_task);
+    let (line, bound) = level::bind::<crate::level::Level, _, 0, _>(hart.router(), level_task);
     let pend = || LevelPend::of_task(&bound, chip.pend_lines.line::<17>());
     let timg0 = chip.timg0_alarm.take();
     let alarm = hart.router().bind(
@@ -148,7 +147,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     );
     let parts = crate::level::Parts {
         line,
-        resting,
         alarm: Timg0LevelAlarm::new(timg0.alarm, alarm),
         told: pend(),
         clock: time.clock,
@@ -160,6 +158,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         cycles: chip.cycles,
         per_micro,
     });
+    let (owner, level) = crate::level::owned(rights, parts, hart.on_hart(), own.timer());
+    pinned!(level_runs = async { owner.run().await });
     let mut host = Host {
         console,
         hart: hart.on_hart(),
@@ -172,7 +172,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             bench,
             rate,
             hart1: Hart1::Idle { last: 0 },
-            level: crate::level::Owner::start(rights, parts, hart.on_hart(), own.timer()),
+            level,
             timer: own.timer(),
         },
     };
@@ -184,7 +184,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         lines.line0,
         wake,
         lines.irq0,
-        Root::new(host),
+        (Root::new(host), Root::new(level_runs)),
     )
 }
 
@@ -627,7 +627,7 @@ struct Owner<'t> {
     bench: Bench,
     rate: Calibrated,
     hart1: Hart1,
-    level: crate::level::Owner<'t>,
+    level: crate::level::Level0,
     timer: Timer<'t>,
 }
 

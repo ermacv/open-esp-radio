@@ -267,7 +267,7 @@ pub fn start(
         cycles,
     } = devices;
     let router = hart.router();
-    let (mut radio_line, resting, bound) = level::bind::<RadioLevel, _, 0, _>(router, rows.radio);
+    let (radio_line, bound) = level::bind::<RadioLevel, _, 0, _>(router, rows.radio);
     let pend = || RadioPend::of_task(&bound, pend_lines.line::<RADIO_LINE>());
     let from_wifi = || RadioFromWifi::of_task(&bound, pend_lines.line::<RADIO_LINE>());
 
@@ -346,8 +346,8 @@ pub fn start(
     } = ecc;
     let (block, done) = split(engine, operands, status);
     let right = EccRight::new(router.bind(rows.ecc, done), hart.on_hart());
-    radio_line.start(
-        resting,
+    // Nobody stops the radio's level: it lives as long as the program, and this returns.
+    radio_line.start_for_good(
         Occupied::fill(
             START.take(level_start),
             RadioStart {

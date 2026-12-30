@@ -392,8 +392,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
 
     // The radio's level: its line, its timer's and the MAC's, bound and closed.
     let on_hart = hart.on_hart();
-    let (mut radio_line, resting, bound) =
-        level::bind::<RadioLevel, _, 0, _>(hart.router(), radio_token);
+    let (radio_line, bound) = level::bind::<RadioLevel, _, 0, _>(hart.router(), radio_token);
     let lines = chip.pend_lines;
     let pend = || RadioPend::of_task(&bound, lines.line::<17>());
     let from_wifi = || RadioFromWifi::of_task(&bound, lines.line::<17>());
@@ -452,8 +451,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (orders, ordered) = ORDERS.take(orders).split();
     let (lane, said) = LANE.take(lane).split(text!("radio"), time.clock);
     let mut lanes = Lanes::new([said]);
-    radio_line.start(
-        resting,
+    radio_line.start_for_good(
         Occupied::fill(
             START.take(level_start),
             RadioStart {

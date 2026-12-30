@@ -15,6 +15,7 @@ oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/c
 bytemuck = { version = "1.25.2", default-features = false }
 heapless = "0.9.3"
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
+oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../portable/values/counter" }

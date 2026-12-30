@@ -12,6 +12,7 @@ use oer_hil_services_timer_facts::{
     Withdraw,
 };
 use oer_portable_machine_riscv::{OnHart, cycle32};
+use oer_portable_memory_hand_over::{WakingSpscQueue, WakingSpscReceiver, WakingSpscSender};
 use oer_portable_memory_placement::{Next, Occupied, Place, Rights, pinned};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_contracts_settle::SettleCounter as _;
@@ -24,7 +25,7 @@ use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, TaskControl};
 use oer_soc_espressif_family_interrupt_table::{Here, Leaves, Pend, WithPend};
 use oer_soc_espressif_family_platform_executor::{
-    LevelLine, LevelNotify, LevelTimer, OwnLevel, Resting, Running, level,
+    LevelLine, LevelNotify, LevelTimer, OwnLevel, level,
 };
 
 use crate::image::{LevelAlarm, LevelTask, WakeToken};
@@ -77,6 +78,8 @@ type Asks = lent::Asks<'static, 'static, Ask, Answer, Notify>;
 pub(crate) type OfAsks = Next<start::First>;
 type OfAnswer = Next<OfAsks>;
 type OfStart = Next<OfAnswer>;
+type OfOrders = Next<OfStart>;
+type OfTold = Next<OfOrders>;
 static ASKS: Place<OfAsks, MaybeUninit<lent::Lent<'static, Ask, Answer, Notify>>> =
     Place::new(MaybeUninit::uninit());
 /// What lies there first is nobody's answer.
@@ -213,126 +216,193 @@ async fn waits(
 
 pub(crate) type Line = LevelLine<Level, TaskControl>;
 
-/// Where the level's task is.
-enum Where {
-    Runs(Running<Level>),
-    /// A restart of it has the proof. One that was let go in its middle leaves it so, and there is no other.
-    Restarts,
+/// What the host asks of the level's task.
+#[derive(Clone, Copy)]
+enum Order {
+    Wait(LevelWait),
+    Restart(DisabledPend),
 }
 
-/// The owner of the level's task, a task of the application's level.
-pub(crate) struct Owner<'t> {
-    asks: lent::Line<'static, 'static, Ask, Answer, Notify>,
-    line: Line,
-    task: Where,
-    hart: OnHart<0>,
-    timer: Timer<'t>,
+/// What came of it.
+enum Told {
+    Waited(LevelWaited),
+    Restarted(LevelRestarted),
+}
+
+/// The host's orders on their way to the future that has the level's line, and what came of them.
+static ORDERS: Place<OfOrders, WakingSpscQueue<Order, 1>> = Place::new(WakingSpscQueue::new());
+static TOLD: Place<OfTold, WakingSpscQueue<Told, 1>> = Place::new(WakingSpscQueue::new());
+
+/// The host's end of the level's task.
+pub(crate) struct Level0 {
+    order: WakingSpscSender<'static, Order, 1>,
+    told: WakingSpscReceiver<'static, Told, 1>,
+}
+
+impl Level0 {
+    /// The waits of `asked` on the level's timer.
+    pub(crate) async fn wait(&mut self, asked: LevelWait) -> LevelWaited {
+        match self.asks(Order::Wait(asked)).await {
+            Told::Waited(waited) => waited,
+            Told::Restarted(_) => LevelWaited::Refused(Refusal::LevelSilent),
+        }
+    }
+
+    /// The task ended, stopped and started again with what it gave back.
+    pub(crate) async fn restart(&mut self, disabled: DisabledPend) -> LevelRestarted {
+        match self.asks(Order::Restart(disabled)).await {
+            Told::Restarted(restarted) => restarted,
+            Told::Waited(_) => LevelRestarted::Refused(Refusal::LevelSilent),
+        }
+    }
+
+    async fn asks(&mut self, order: Order) -> Told {
+        self.order.ready().await.send(order);
+        loop {
+            if let Some(told) = self.told.try_receive() {
+                return told;
+            }
+            self.told.ready().await;
+        }
+    }
 }
 
 /// The device's parts that the level's task takes: its line at rest, the alarm with its line, the pend by which
 /// it is told, and its clocks.
 pub(crate) struct Parts {
     pub(crate) line: Line,
-    pub(crate) resting: Resting<Level>,
     pub(crate) alarm: Timg0LevelAlarm<LevelAlarm>,
     pub(crate) told: LevelPend,
     pub(crate) clock: SystemClock,
     pub(crate) cycles: CycleCounter,
 }
 
-impl<'t> Owner<'t> {
-    /// The level's task started with `parts`; its first entry comes once the hart takes interrupts.
-    pub(crate) fn start(
-        rights: Rights<OfAsks>,
-        parts: Parts,
-        hart: OnHart<0>,
-        timer: Timer<'t>,
-    ) -> Self {
-        let Parts {
-            mut line,
-            resting,
+/// The owner of the level's task, a task of the application's level.
+pub(crate) struct Owner<'t> {
+    asks: lent::Line<'static, 'static, Ask, Answer, Notify>,
+    line: Line,
+    start: Occupied<'static, LevelStart>,
+    ordered: WakingSpscReceiver<'static, Order, 1>,
+    tells: WakingSpscSender<'static, Told, 1>,
+    hart: OnHart<0>,
+    timer: Timer<'t>,
+}
+
+/// The owner of the task that has `parts`, and the host's end of it.
+pub(crate) fn owned(
+    rights: Rights<OfAsks>,
+    parts: Parts,
+    hart: OnHart<0>,
+    timer: Timer<'_>,
+) -> (Owner<'_>, Level0) {
+    let Parts {
+        line,
+        alarm,
+        told,
+        clock,
+        cycles,
+    } = parts;
+    let (asks, rights) = rights.next();
+    let (answer, rights) = rights.next();
+    let (start, rights) = rights.next();
+    let (orders, rights) = rights.next();
+    let (tells, _rights) = rights.next();
+    let (asking, asks) = ASKS
+        .take(asks)
+        .write(lent::exchange(LevelNotify::new(told)))
+        .split();
+    let start = Occupied::fill(
+        START.take(start),
+        LevelStart {
+            asks,
             alarm,
-            told,
             clock,
             cycles,
-        } = parts;
-        let (asks, rights) = rights.next();
-        let (answer, rights) = rights.next();
-        let (start, _rights) = rights.next();
-        let (asking, asks) = ASKS
-            .take(asks)
-            .write(lent::exchange(LevelNotify::new(told)))
-            .split();
-        let start = Occupied::fill(
-            START.take(start),
-            LevelStart {
-                asks,
-                alarm,
-                clock,
-                cycles,
-            },
-        );
-        let running = line.start(resting, start, &hart);
-        Self {
-            asks: lent::Line::new(asking, lent::Blank::new(ANSWER.take(answer))),
-            line,
-            task: Where::Runs(running),
+        },
+    );
+    let (order, ordered) = ORDERS.take(orders).split();
+    let (tells, told) = TOLD.take(tells).split();
+    let owner = Owner {
+        asks: lent::Line::new(asking, lent::Blank::new(ANSWER.take(answer))),
+        line,
+        start,
+        ordered,
+        tells,
+        hart,
+        timer,
+    };
+    (owner, Level0 { order, told })
+}
+
+impl Owner<'_> {
+    /// Run the level's task, one run behind another: a restart ends one, and the next begins with what it gave back. Its
+    /// first entry comes once the hart takes interrupts.
+    pub(crate) async fn run(self) -> ! {
+        let Self {
+            mut asks,
+            mut line,
+            mut start,
+            mut ordered,
+            mut tells,
             hart,
             timer,
-        }
-    }
-
-    /// The waits of `asked` on the level's timer.
-    pub(crate) async fn wait(&mut self, asked: LevelWait) -> LevelWaited {
-        match self.asks.call(Ask::Wait(asked)).await {
-            Ok(Answer::Waited(waited)) => waited.clone(),
-            Ok(Answer::Ends) | Err(_) => LevelWaited::Refused(Refusal::LevelSilent),
-        }
-    }
-
-    /// The task ended, retired and started again with what it gave back: its polls counted behind a late pend of
-    /// the line that is open still, and behind the start.
-    pub(crate) async fn restart(&mut self, disabled: DisabledPend) -> LevelRestarted {
-        const SILENT: LevelRestarted = LevelRestarted::Refused(Refusal::LevelSilent);
-        let Ok(Answer::Ends) = self.asks.call(Ask::End).await else {
-            return SILENT;
+        } = self;
+        // A millisecond, in which a pended task was polled.
+        let settle = async || {
+            let until = timer.now().saturating_add(Duration::from_millis(1));
+            timer.wait_until(until).await;
         };
-        let Where::Runs(running) = &self.task else {
-            return SILENT;
-        };
-        self.line.arrived(running).await;
-        let Where::Runs(running) = core::mem::replace(&mut self.task, Where::Restarts) else {
-            return SILENT;
-        };
-        let (ended, start) = match self.line.try_ended(running) {
-            Ok(ended) => ended,
-            Err(running) => {
-                self.task = Where::Runs(running);
-                return SILENT;
+        // The polls behind the late pend of the run before, which its restart is told with.
+        let mut restarts: Option<u32> = None;
+        loop {
+            let before = POLLS.load(Relaxed);
+            let mut runs = line.start(start, &hart);
+            if let Some(late_polls) = restarts.take() {
+                settle().await;
+                let restarted = LevelRestarted::Restarted {
+                    late_polls,
+                    start_polls: POLLS.load(Relaxed).wrapping_sub(before),
+                };
+                tells.ready().await.send(Told::Restarted(restarted));
             }
-        };
-        let before = POLLS.load(Relaxed);
-        // The entry finds the place ended.
-        self.line.pend(&self.hart);
-        self.settle().await;
-        let late_polls = POLLS.load(Relaxed).wrapping_sub(before);
-        let resting = self.line.retire(ended, &self.hart);
-        if let DisabledPend::With = disabled {
-            self.line.pend(&self.hart);
-            self.settle().await;
-        }
-        let before = POLLS.load(Relaxed);
-        self.task = Where::Runs(self.line.start(resting, start, &self.hart));
-        self.settle().await;
-        LevelRestarted::Restarted {
-            late_polls,
-            start_polls: POLLS.load(Relaxed).wrapping_sub(before),
+            let disabled = loop {
+                match next(&mut ordered).await {
+                    Order::Wait(asked) => {
+                        let waited = match asks.call(Ask::Wait(asked)).await {
+                            Ok(Answer::Waited(waited)) => waited.clone(),
+                            Ok(Answer::Ends) | Err(_) => LevelWaited::Refused(Refusal::LevelSilent),
+                        };
+                        tells.ready().await.send(Told::Waited(waited));
+                    }
+                    Order::Restart(disabled) => {
+                        if let Ok(Answer::Ends) = asks.call(Ask::End).await {
+                            break disabled;
+                        }
+                        let silent = LevelRestarted::Refused(Refusal::LevelSilent);
+                        tells.ready().await.send(Told::Restarted(silent));
+                    }
+                }
+            };
+            start = runs.ended().await;
+            let before = POLLS.load(Relaxed);
+            // The entry finds the place ended.
+            runs.pend();
+            settle().await;
+            restarts = Some(POLLS.load(Relaxed).wrapping_sub(before));
+            drop(runs);
+            if let DisabledPend::With = disabled {
+                line.pend(&hart);
+                settle().await;
+            }
         }
     }
+}
 
-    /// A millisecond, in which a pended task was polled.
-    async fn settle(&self) {
-        let until = self.timer.now().saturating_add(Duration::from_millis(1));
-        self.timer.wait_until(until).await;
+async fn next(ordered: &mut WakingSpscReceiver<'static, Order, 1>) -> Order {
+    loop {
+        if let Some(order) = ordered.try_receive() {
+            return order;
+        }
+        ordered.ready().await;
     }
 }

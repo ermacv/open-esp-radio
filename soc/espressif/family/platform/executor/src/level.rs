@@ -11,20 +11,24 @@
 //!   line's pend and its control, once; the pend goes
 //!   to the place's slot. The owner's handle ([`LevelLine`]) holds the
 //!   place's owner side, the control and a pend, and stays in its owner's
-//!   place: every transition takes it by `&mut`, and the order is kept by
-//!   three zero-sized proofs, [`Resting`], [`Running`] and [`Ended`].
-//! - **A start** ([`LevelLine::start`]) takes [`Resting`], writes the start
+//!   place. It is the task at rest.
+//! - **A start** ([`LevelLine::start`]) borrows the line and the proof of its hart, writes the start
 //!   into the place, enables the line and pends it: the acceptance point. It gives
-//!   [`Running`].
+//!   [`Running`], **a guard**: the task runs no longer than that lives.
 //! - **The poll** ([`enter`]) is the place's one entry operation, under the
 //!   vector's witness: the future made in place from the start
 //!   at the first entry, polled with the level waker, and at its end dropped and its
 //!   output sent.
-//! - **The end** ([`LevelLine::try_ended`]) takes [`Running`] and gives the output with
-//!   [`Ended`]: at rest, and a second time, nobody waits for one. A wait for it
-//!   ([`LevelLine::arrived`]) takes nothing;
-//!   **the retirement** ([`LevelLine::retire`]) takes it, disables the line,
-//!   clears its pending byte, empties the place and gives [`Resting`].
+//! - **The end** ([`Running::ended`]) waits for the output and takes it; a wait let go has taken nothing.
+//! - **The stop** is the guard's destructor: the line disabled, its pending byte
+//!   cleared, the place empty. A future that did not finish is dropped there, on the owner's level, with all that it
+//!   holds: the last resort. Who wants the task's parts back asks it to end and awaits that.
+//! - A start does the same before it writes, so a guard that was forgotten leaves nothing
+//!   that a start could write over.
+//! - **A task for the program's life** ([`LevelLine::start_for_good`]) takes the line and gives no guard.
+//!
+//! **The line and its guard stay in the context that bound them**: neither is `Send` or `Sync`. So the drop of a waiting
+//! future runs below the task on its hart, never in a handler above it that found the task in the middle of a step.
 //!
 //! The level waker's data is the address of the place's pend slot: even by
 //! the slot's alignment, which the place checks at build, where a task's
@@ -47,7 +51,7 @@
 //! a proof that hart 1 is not held in its reset, which nothing gives today.
 #![expect(
     unsafe_code,
-    reason = "the level waker is made from the place's pend slot and reads it back from its word, and the place's bind, entry and return to rest are called under their contracts"
+    reason = "the level waker is made from the place's pend slot and reads it back from its word, and the place's bind, entry, start and emptying are called under their contracts"
 )]
 
 use core::{
@@ -70,7 +74,7 @@ use place::LevelOwner;
 
 use crate::task::{PollBoundary, Wakes, WakingHart};
 
-pub use place::{Ended, LevelPlace, Resting, Running};
+pub use place::LevelPlace;
 
 /// A level task's host, declared by [`level_task!`](crate::level_task): its
 /// entry, its binding, its start, future and output, and its place.
@@ -95,20 +99,30 @@ pub trait LevelHost: Sized + 'static {
     fn make(start: Self::Start, own: OwnLevel) -> Self::Future;
 }
 
-/// The line of level task `H`: the place's owner side, the line's control
+/// The line of level task `H`, which is at rest: the place's owner side, the line's control
 /// `K` and its pend. Made once by the bind; it stays in its owner's place,
-/// and every transition takes it by `&mut`.
+/// and in the context that bound it: it is neither `Send` nor `Sync`.
 pub struct LevelLine<H: LevelHost, K> {
     place: LevelOwner<H>,
     control: K,
     pend: <H::Binding as Wakes>::LevelPend,
+    /// It leaves this context for no other: a handler above the task, or the other hart, would let the task's future go
+    /// in the middle of a step.
+    _here: PhantomData<*const ()>,
 }
 
-/// What a bind gives: the line, the proof of its rest and the proof of the
+/// Level task `H` running: made by a start, and its end the stop. It gives the output once the task's future returned
+/// ([`Self::ended`]). As the line it borrows it stays in its context.
+#[must_use = "the task runs no longer than its guard lives"]
+pub struct Running<'l, H: LevelHost, K: TaskLineControl<0>> {
+    line: &'l mut LevelLine<H, K>,
+    hart: &'l OnHart<0>,
+}
+
+/// What a bind gives: the line and the proof of the
 /// bind, from which the task's pends are made.
 type Bound<H, K> = (
     LevelLine<H, K>,
-    Resting<H>,
     oer_soc_espressif_family_interrupt_table::TaskBound<<H as LevelHost>::Entry>,
 );
 
@@ -130,48 +144,30 @@ where
     // other operation on it ran before: the entry runs only
     // with its line enabled, which only a start through the `LevelLine` this
     // gives does, and a level waker exists only from an entry.
-    let (place, resting) = unsafe { H::place().bind(pend.clone()) };
+    let place = unsafe { H::place().bind(pend.clone()) };
     (
         LevelLine {
             place,
             control,
             pend,
+            _here: PhantomData,
         },
-        resting,
         bound,
     )
 }
 
 impl<H: LevelHost, K: TaskLineControl<0>> LevelLine<H, K> {
-    /// Start the task with `start`, taking the proof of its rest: the start
+    /// Start the task with `start`: the start
     /// into its place, its line enabled and pended, the acceptance point.
     /// Refuses nothing.
-    pub fn start(&mut self, resting: Resting<H>, start: H::Start, hart: &OnHart<0>) -> Running<H> {
-        let running = self.place.start(resting, start);
-        // The entry reads the start on this hart, from the line's enabling on:
-        // the volatile store below orders no plain write by itself.
-        // ORDERING: SeqCst: the start's writes stay before the enabling store;
-        // one hart runs both sides, so the compiler alone is held.
-        compiler_fence(Ordering::SeqCst);
-        self.control.enable(hart);
-        self.pend.pend(hart);
-        running
+    pub fn start<'l>(&'l mut self, start: H::Start, hart: &'l OnHart<0>) -> Running<'l, H, K> {
+        self.goes(start, hart);
+        Running { line: self, hart }
     }
 
-    /// Wait until the running task's future returned, without taking its end
-    /// ([`Self::try_ended`]). Let go, it has taken nothing.
-    pub async fn arrived(&mut self, running: &Running<H>) {
-        core::future::poll_fn(|cx| self.place.poll_arrived(running, cx)).await;
-    }
-
-    /// The end of the task: if its future returned, its output with the
-    /// proof of it, for the proof that it runs.
-    ///
-    /// # Errors
-    ///
-    /// It runs still: its proof is given back.
-    pub fn try_ended(&mut self, running: Running<H>) -> Result<(Ended<H>, H::Output), Running<H>> {
-        self.place.try_ended(running)
+    /// Start the task with `start` for the program's life: nobody stops it, and nobody hears of an end.
+    pub fn start_for_good(mut self, start: H::Start, hart: &OnHart<0>) {
+        self.goes(start, hart);
     }
 
     /// Pend the task's line from its owner, on its hart.
@@ -179,21 +175,54 @@ impl<H: LevelHost, K: TaskLineControl<0>> LevelLine<H, K> {
         self.pend.pend(hart);
     }
 
-    /// Retire the ended task, taking the proof of its end: its line disabled
-    /// and its pending byte cleared, then its place empty; the proof of its
-    /// rest.
-    pub fn retire(&mut self, ended: Ended<H>, hart: &OnHart<0>) -> Resting<H> {
+    fn goes(&mut self, start: H::Start, hart: &OnHart<0>) {
+        // A guard that was forgotten left its task here.
+        self.stops(hart);
+        // SAFETY: the line is disabled and the place empty by the call above, and nothing enabled it since. This handle is
+        // in the context that bound it, on the task's hart and below its entry.
+        unsafe { self.place.start(start) };
+        // The entry reads the start on this hart, from the line's enabling on:
+        // the volatile store below orders no plain write by itself.
+        // ORDERING: SeqCst: the start's writes stay before the enabling store;
+        // one hart runs both sides, so the compiler alone is held.
+        compiler_fence(Ordering::SeqCst);
+        self.control.enable(hart);
+        self.pend.pend(hart);
+    }
+
+    /// The line disabled, its pending byte cleared, then the place empty.
+    fn stops(&mut self, hart: &OnHart<0>) {
         self.control.disable(hart);
         self.control.clear(hart);
         // ORDERING: SeqCst: the place's writes at rest stay after the store
-        // that disabled the line, as `start`'s stay before the enabling one.
+        // that disabled the line, as a start's stay before the enabling one.
         compiler_fence(Ordering::SeqCst);
         // SAFETY: the line is disabled by the store above, made by its
-        // holder on its hart, where the owner runs below the entry: no entry
+        // holder on its hart, where the owner runs below the entry: it is in the context that bound the
+        // line, for neither the line nor its guard leaves that. No entry
         // runs now or until the next start enables it. One the controller
         // took before that store came at once, between two instructions of
-        // the owner, found the task ended and touched its stage alone.
-        unsafe { self.place.rest(ended) }
+        // the owner, and ran to its end.
+        unsafe { self.place.empties() };
+    }
+}
+
+impl<H: LevelHost, K: TaskLineControl<0>> Running<'_, H, K> {
+    /// Wait until the task's future returned, and take its output: it is there once a start. Let go before that, it has
+    /// taken nothing.
+    pub async fn ended(&mut self) -> H::Output {
+        core::future::poll_fn(|cx| self.line.place.poll_ended(cx)).await
+    }
+
+    /// Pend the task's line from its owner.
+    pub fn pend(&self) {
+        self.line.pend(self.hart);
+    }
+}
+
+impl<H: LevelHost, K: TaskLineControl<0>> Drop for Running<'_, H, K> {
+    fn drop(&mut self) {
+        self.line.stops(self.hart);
     }
 }
 
