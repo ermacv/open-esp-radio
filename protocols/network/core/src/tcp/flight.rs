@@ -175,6 +175,11 @@ impl FlightView {
         self.records.back().map_or(self.first, |last| last.end)
     }
 
+    /// Whether some of it is lost.
+    pub(crate) const fn has_lost(&self) -> bool {
+        self.lost != 0
+    }
+
     /// FlightSize: what was sent and is not acknowledged.
     pub(crate) fn outstanding(&self) -> Span {
         span(self.first, self.high())

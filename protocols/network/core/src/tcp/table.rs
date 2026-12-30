@@ -11,7 +11,7 @@ use core::num::NonZeroU16;
 use heapless::{Deque, Vec, VecView};
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
-use oer_portable_values_bounded::{Entries, Filled, Length, Row, RowIndex};
+use oer_portable_values_bounded::{Entries, Filled, Length, RowIndex};
 use oer_portable_values_wire::Writer;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_network_wire::address::Ipv4Address;
@@ -31,6 +31,7 @@ use crate::tcp::connection::{
     Arrival, Cut, Delivery, Last, Open, Opening, PeerSyn, Reaction, Resting, Room, State, Stores,
 };
 use crate::tcp::flight::Flight;
+use crate::tcp::noted::{Has, Noted, Places, Sender};
 use crate::tcp::send::Given;
 use crate::tcp::{
     BadChecksum, ConnectionOptions, Dropped, Ending, Pair, ReceivedText, Secret, SendStore,
@@ -90,7 +91,7 @@ pub struct ConnectionStorage<
     /// on the stack and moved here.
     lying: [Lying<'t, 'm, B, SIZE, BLOCKS, CELLS, SEGMENTS>; PLACES],
     /// Where each lies, for the table; made by [`Self::open`], as `table` is.
-    row: Option<[&'t mut Place<'t, 'm, B, SIZE>; PLACES]>,
+    row: Option<[&'t mut Noted<Place<'t, 'm, B, SIZE>>; PLACES]>,
     waits: Vec<Wait, WAITS>,
     answers: Vec<Answer, ANSWERS>,
     listeners: Vec<Listening, LISTENERS>,
@@ -110,7 +111,7 @@ struct Lying<
     const SEGMENTS: usize,
 > {
     rings: MaybeUninit<Rings<'m, B, SIZE, BLOCKS, CELLS, SEGMENTS>>,
-    place: MaybeUninit<Place<'t, 'm, B, SIZE>>,
+    place: MaybeUninit<Noted<Place<'t, 'm, B, SIZE>>>,
 }
 
 /// What one place's stores lie in.
@@ -205,15 +206,15 @@ impl<
                 flight: Flight::new(),
                 cells: Deque::new(),
             });
-            place.write(Place {
+            place.write(Noted::empty(Place {
                 standing: Standing::vacant(),
                 stores: Stores::new(&mut rings.given, rings.flight.view_mut(), &mut rings.cells),
-            })
+            }))
         }));
         let table = table.insert(Connections {
             terms,
             secret,
-            places: Row::new(row),
+            places: Places::new(row),
             waits,
             answers,
             listeners,
@@ -430,7 +431,7 @@ impl<B, const PLACES: usize, const BLOCKS: usize, const CELLS: usize> Copy
 pub struct Connections<'t, 'm, B, const SIZE: usize> {
     terms: TcpTerms,
     secret: Secret,
-    places: Row<'t, &'t mut Place<'t, 'm, B, SIZE>>,
+    places: Places<'t, Place<'t, 'm, B, SIZE>>,
     /// Oldest first.
     waits: &'t mut VecView<Wait>,
     /// Oldest first.
@@ -453,6 +454,22 @@ pub struct Connections<'t, 'm, B, const SIZE: usize> {
 struct Place<'t, 'm, B, const SIZE: usize> {
     standing: Standing,
     stores: Stores<'t, 'm, B, SIZE>,
+}
+
+impl<B, const SIZE: usize> Place<'_, '_, B, SIZE> {
+    /// Whether a connection has it.
+    const fn runs(&self) -> bool {
+        matches!(self.standing, Standing::Running(_))
+    }
+}
+
+impl<B, const SIZE: usize> Sender for Place<'_, '_, B, SIZE> {
+    fn has(&self) -> Has {
+        match &self.standing {
+            Standing::Running(running) => running.state.has(&self.stores),
+            Standing::Ended { .. } => Has::Nothing,
+        }
+    }
 }
 
 /// Who has a place.
@@ -818,7 +835,7 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
     /// peer would take a new SYN for an old one's, and no listener its port.
     fn is_free(&self, pair: &Pair) -> bool {
         let runs = |place: &Place<'t, 'm, B, SIZE>| matches!(&place.standing, Standing::Running(running) if running.pair == *pair);
-        !self.places.iter().any(|place| runs(place))
+        !self.places.iter().any(runs)
             && !self.halves.iter().any(|half| half.pair == *pair)
             && !self.waits.iter().any(|wait| wait.pair == *pair)
             && !self.listeners.iter().any(|heard| heard.port == pair.port)
@@ -992,16 +1009,8 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
         if self.completes(reached, pair, &arrival, pool, serials)? == After::Done {
             return Ok(());
         }
-        let found = self
-            .places
-            .iter_mut()
-            .find_map(|place| match &mut place.standing {
-                Standing::Running(running) if running.pair == pair => {
-                    Some((running, &mut place.stores))
-                }
-                _ => None,
-            });
-        let Some((running, stores)) = found else {
+        let of_the_pair = |place: &Place<'t, 'm, B, SIZE>| matches!(&place.standing, Standing::Running(running) if running.pair == pair);
+        let Some(at) = self.places.find(of_the_pair) else {
             if !sum.with(segment.text).verifies() {
                 return Err(Told::Checksum);
             }
@@ -1012,11 +1021,18 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
                 (None, None) => self.strange(reached.from, pair, &segment, serials),
             };
         };
-        let serial = running.serial;
-        let reaction = running
-            .state
-            .arrives(&arrival, stores, &running.options, pool)
-            .map_err(|BadChecksum| Told::Checksum)?;
+        let (serial, reaction) = {
+            let mut place = self.places.slot(at);
+            let Place { standing, stores } = &mut *place;
+            let Standing::Running(running) = standing else {
+                return Ok(());
+            };
+            let reaction = running
+                .state
+                .arrives(&arrival, stores, &running.options, pool)
+                .map_err(|BadChecksum| Told::Checksum)?;
+            (running.serial, reaction)
+        };
         match reaction {
             Reaction::Stays => Ok(()),
             Reaction::Lost(why) => Err(Told::Lost(why)),
@@ -1163,16 +1179,20 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
     /// The oldest connection of the listener nobody was given yet: it is the
     /// application's now.
     fn oldest(&mut self, id: &ListenerId<B>) -> Option<Accepted<B>> {
-        let (place, running) = self
+        let (place, _) = self
             .places
-            .indexed_mut()
-            .filter_map(|(at, place)| match &mut place.standing {
+            .indexed()
+            .filter_map(|(at, place)| match &place.standing {
                 Standing::Running(running) if running.holder == Holder::Listener(id.serial) => {
-                    Some((at, running))
+                    Some((at, running.serial))
                 }
                 _ => None,
             })
-            .min_by_key(|(_, running)| running.serial)?;
+            .min_by_key(|(_, serial)| *serial)?;
+        let mut of = self.places.slot(place);
+        let Standing::Running(running) = &mut of.standing else {
+            return None;
+        };
         running.holder = Holder::Application;
         Some(Accepted {
             connection: ConnectionId {
@@ -1265,12 +1285,12 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
             .find(|heard| heard.serial == listener)
             .map(|heard| heard.options.connection)
             .ok_or(Told::OpeningDropped)?;
-        let place = self
+        let free = self
             .places
-            .iter_mut()
             .find(|place| place.standing.is_free())
             .ok_or(Told::OpeningDropped)?;
         let half = take_out(&mut *self.halves, at).ok_or(Told::OpeningDropped)?;
+        let mut place = self.places.slot(free);
         place.stores.send.begin(half.opening.first(), pool);
         place.stores.acknowledged = StreamLength::ZERO;
         let settled = half.opening.settles(arrival, syn, &mut place.stores, pool);
@@ -1311,25 +1331,22 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
     /// The connection of `serial` ended as `ending`: its blocks go home, but
     /// what it received before the peer's close stays to be read.
     fn end(&mut self, serial: Serial, ending: Ending, pool: &mut Pool<'m, B, SIZE>) {
-        let place = self
-            .places
-            .iter_mut()
-            .find(|place| matches!(&place.standing, Standing::Running(running) if running.serial == serial));
-        if let Some(place) = place {
-            place.end(ending, pool);
+        let of_it = |place: &Place<'t, 'm, B, SIZE>| matches!(&place.standing, Standing::Running(running) if running.serial == serial);
+        if let Some(at) = self.places.find(of_it) {
+            self.places.slot(at).end(ending, pool);
             self.ends = self.ends.wrapping_add(1);
         }
     }
 
     fn end_all(&mut self, pool: &mut Pool<'m, B, SIZE>, ends: impl Fn(&Running) -> Option<Ending>) {
-        for place in self.places.iter_mut() {
+        self.places.each(Place::runs, |place| {
             if let Standing::Running(running) = &place.standing
                 && let Some(ending) = ends(running)
             {
                 place.end(ending, pool);
                 self.ends = self.ends.wrapping_add(1);
             }
-        }
+        });
     }
 }
 
@@ -1518,13 +1535,14 @@ pub(crate) mod sealed {
     use super::{
         Accepted, Answer, Carries, ConnectRefused, ConnectionId, Connections, DueSegment, End,
         HANDSHAKE, Holder, ListenOptions, ListenRefused, ListenerId, Listening, NoSegment, NoTcp,
-        NotEnded, Progress, Reached, Read, Running, Says, SegmentFrame, SegmentText, Standing,
-        Stored, Stray, StreamLength, Told, Wanted, Which, WriteRefusal, WriteRefused,
+        NotEnded, Place, Progress, Reached, Read, Running, Says, SegmentFrame, SegmentText,
+        Standing, Stored, Stray, StreamLength, Told, Wanted, Which, WriteRefusal, WriteRefused,
     };
     use crate::block::{Block, Group, Pool};
     use crate::interface::Ipv4;
     use crate::serial::{Serial, Serials};
     use crate::tcp::connection::{Cut, Hears, Heeded, Owes, Room, Speaks, State, Works};
+    use crate::tcp::noted::Has;
     use crate::tcp::{Ending, GiveRefusal, NoBlock, Pair, Trouble, WindowBlocks};
 
     /// What the core asks of its connections. The names in it are public in
@@ -1553,6 +1571,10 @@ pub(crate) mod sealed {
         /// The `nth` answer owed to a stranger, the station it goes to and its
         /// length: to segments of no connection first, then to SYNs.
         fn answer(&self, nth: usize) -> Option<(Which, IndividualAddress)>;
+        /// Whether any connection has something to send, or may have.
+        fn any(&self) -> Has;
+        /// Whether the one at `place` has, or may have. With [`Has::Nothing`] [`Self::due`] is none.
+        fn has(&self, place: RowIndex) -> Has;
         /// What the connection at `place` would send now.
         fn due(&self, place: RowIndex) -> Option<DueSegment>;
         /// How many segments the connection of `which` could send one behind another, that one among
@@ -1694,6 +1716,12 @@ pub(crate) mod sealed {
         fn answer(&self, _: usize) -> Option<(Which, IndividualAddress)> {
             None
         }
+        fn any(&self) -> Has {
+            Has::Nothing
+        }
+        fn has(&self, _: RowIndex) -> Has {
+            Has::Nothing
+        }
         fn due(&self, _: RowIndex) -> Option<DueSegment> {
             None
         }
@@ -1784,6 +1812,14 @@ pub(crate) mod sealed {
                 }
                 _ => 1,
             }
+        }
+
+        fn any(&self) -> Has {
+            self.places.any()
+        }
+
+        fn has(&self, place: RowIndex) -> Has {
+            self.places.has(place)
         }
 
         fn due(&self, place: RowIndex) -> Option<DueSegment> {
@@ -1881,13 +1917,12 @@ pub(crate) mod sealed {
                     }
                 }
                 Which::Of { place, serial, cut } => {
-                    let place = self.places.slot(place);
-                    if let Standing::Running(running) = &mut place.standing
+                    let mut place = self.places.slot(place);
+                    let Place { standing, stores } = &mut *place;
+                    if let Standing::Running(running) = standing
                         && running.serial == serial
                     {
-                        running
-                            .state
-                            .went(now, cut, &mut place.stores, &running.options);
+                        running.state.went(now, cut, stores, &running.options);
                     }
                 }
             }
@@ -1912,7 +1947,8 @@ pub(crate) mod sealed {
             self.waits.retain(|wait| now < wait.until);
             self.halves
                 .retain_mut(|half| half.opening.tick(now, HANDSHAKE).is_ok());
-            for place in self.places.iter_mut() {
+            let ends = &mut self.ends;
+            self.places.each(Place::runs, |place| {
                 let free = pool.free_for(Group::streams());
                 if let Standing::Running(running) = &mut place.standing
                     && let Err(ending) = running.state.tick(
@@ -1924,9 +1960,9 @@ pub(crate) mod sealed {
                     )
                 {
                     place.end(ending, pool);
-                    self.ends = self.ends.wrapping_add(1);
+                    *ends = ends.wrapping_add(1);
                 }
-            }
+            });
         }
 
         fn deadline(&self) -> Option<Instant> {
@@ -1967,15 +2003,17 @@ pub(crate) mod sealed {
             trouble: Trouble,
             pool: &mut Pool<'m, B, SIZE>,
         ) -> Result<(), Stray> {
-            for place in self.places.iter_mut() {
-                let Standing::Running(running) = &mut place.standing else {
-                    continue;
+            let of_the_pair = |place: &Place<'t, 'm, B, SIZE>| matches!(&place.standing, Standing::Running(running) if running.pair == pair);
+            if let Some(found) = self.places.find(of_the_pair) {
+                let mut place = self.places.slot(found);
+                let Place { standing, stores } = &mut *place;
+                let Standing::Running(running) = standing else {
+                    return Err(Stray);
                 };
-                if running.pair != pair {
-                    continue;
-                }
-                let state = &mut running.state;
-                return match state.troubled(now, trouble, at, &mut place.stores, &running.options) {
+                return match running
+                    .state
+                    .troubled(now, trouble, at, stores, &running.options)
+                {
                     Heeded::Stays => Ok(()),
                     Heeded::Stray => Err(Stray),
                     Heeded::Ends(ending) => {
@@ -1996,27 +2034,30 @@ pub(crate) mod sealed {
                 (running.pair.local != ipv4.address()).then_some(Ending::AddressLost)
             });
             self.halves.retain(|half| half.pair.local == ipv4.address());
-            for place in self.places.iter_mut() {
+            self.places.each(Place::runs, |place| {
                 if let Standing::Running(running) = &mut place.standing
                     && let Some(hop) = ipv4.next_hop(running.pair.remote.address)
                 {
                     running.through = hop;
                 }
-            }
+            });
         }
 
         fn retire(&mut self, pool: &mut Pool<'m, B, SIZE>) {
             self.end_all(pool, |_| Some(Ending::Retired));
-            for place in self.places.iter_mut() {
-                // Its holder read not all of it, and now never will: it does
-                // not hear that it has everything.
-                if let Standing::Ended { ending, .. } = &mut place.standing
-                    && place.stores.receive.unread() != Span::ZERO
-                {
-                    *ending = Ending::Retired;
-                }
-                place.stores.receive.release(pool);
-            }
+            self.places.each(
+                |_| true,
+                |place| {
+                    // Its holder read not all of it, and now never will: it does
+                    // not hear that it has everything.
+                    if let Standing::Ended { ending, .. } = &mut place.standing
+                        && place.stores.receive.unread() != Span::ZERO
+                    {
+                        *ending = Ending::Retired;
+                    }
+                    place.stores.receive.release(pool);
+                },
+            );
             self.answers.clear();
             self.halves.clear();
             self.listeners.clear();
@@ -2058,7 +2099,8 @@ pub(crate) mod sealed {
         ) -> Option<Accepted<B>> {
             let Room { most, .. } = self.room(window);
             let accepted = self.oldest(id)?;
-            let place = self.places.slot(accepted.connection.place);
+            let mut of = self.places.slot(accepted.connection.place);
+            let place = &mut *of;
             if let Standing::Running(Running {
                 state: State::Open(open),
                 ..
@@ -2117,7 +2159,8 @@ pub(crate) mod sealed {
             let pair = self.pair(local, remote);
             let room = self.room(window);
             let number = self.secret.first_number(now, &pair);
-            let at = self.places.slot(place);
+            let mut of = self.places.slot(place);
+            let at = &mut *of;
             at.stores.send.begin(number.plus(Span::ONE), pool);
             at.stores.acknowledged = StreamLength::ZERO;
             at.standing = Standing::Running(Running {
@@ -2128,6 +2171,7 @@ pub(crate) mod sealed {
                 holder: Holder::Application,
                 state: State::open(now, number, room),
             });
+            drop(of);
             // The place was a handshake's to come: the oldest gives way.
             if self.halves.len() > self.free_places() {
                 super::take_out(&mut *self.halves, 0);
@@ -2145,7 +2189,8 @@ pub(crate) mod sealed {
             block: Block<'m, B, SIZE>,
         ) -> Result<(), WriteRefused<'m, B, SIZE>> {
             let refused = |reason, block| Err(WriteRefused { reason, block });
-            let place = self.places.slot(id.place);
+            let mut of = self.places.slot(id.place);
+            let place = &mut *of;
             let Standing::Running(running) = &mut place.standing else {
                 return refused(WriteRefusal::Over, block);
             };
@@ -2178,7 +2223,8 @@ pub(crate) mod sealed {
             segment_size: SegmentSize,
             pool: &mut Pool<'m, B, SIZE>,
         ) -> Result<Read<'m, B, SIZE>, NoBlock> {
-            let place = self.places.slot(id.place);
+            let mut of = self.places.slot(id.place);
+            let place = &mut *of;
             let text = place.stores.receive.read(pool)?;
             if let Standing::Running(Running {
                 state: State::Open(open),
@@ -2209,7 +2255,8 @@ pub(crate) mod sealed {
         }
 
         fn finish(&mut self, now: Instant, id: &ConnectionId<B>, pool: &mut Pool<'m, B, SIZE>) {
-            let place = self.places.slot(id.place);
+            let mut of = self.places.slot(id.place);
+            let place = &mut *of;
             let Standing::Running(running) = &mut place.standing else {
                 return;
             };
@@ -2232,7 +2279,8 @@ pub(crate) mod sealed {
             serials: &mut Serials,
             pool: &mut Pool<'m, B, SIZE>,
         ) -> (End, Result<(), Told>) {
-            let place = self.places.slot(id.place);
+            let mut of = self.places.slot(id.place);
+            let place = &mut *of;
             // RFC 9293, 3.10.5: a synchronized peer is told. If its station
             // is not known, its next segment is.
             let told = match &place.standing {
@@ -2253,6 +2301,7 @@ pub(crate) mod sealed {
                 _ => None,
             };
             let end = place.leave(pool);
+            drop(of);
             (end, told.map_or(Ok(()), |answer| self.owe(answer)))
         }
 
@@ -2291,7 +2340,8 @@ pub(crate) mod sealed {
             id: ConnectionId<B>,
             pool: &mut Pool<'m, B, SIZE>,
         ) -> Result<End, NotEnded<B>> {
-            let place = self.places.slot(id.place);
+            let mut of = self.places.slot(id.place);
+            let place = &mut *of;
             if matches!(place.standing, Standing::Running(_)) {
                 return Err(NotEnded(id));
             }

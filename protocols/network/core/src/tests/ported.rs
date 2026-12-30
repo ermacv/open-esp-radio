@@ -187,6 +187,17 @@ impl<
         }
     }
 
+    /// The next ready work.
+    pub(crate) fn poll_demand(&self, now: Instant) -> Option<Demand<B>> {
+        self.walks_alike(now);
+        self.net.poll_demand(now)
+    }
+
+    /// What is told of who has work is what a walk of all of them finds, order and all: asked at every step of every test.
+    fn walks_alike(&self, now: Instant) {
+        assert!(self.net.walks_alike(now), "the two walks part");
+    }
+
     /// Close `socket`.
     pub(crate) fn close(&mut self, socket: SocketId<B>) -> Result<Closing<B>, StaleSocket> {
         let ends = socket.ends();
@@ -275,6 +286,7 @@ impl<
         goes: impl Fn(&Demand<B>) -> bool,
         count: &C,
     ) -> Option<Grant<B>> {
+        self.walks_alike(now);
         self.net
             .raise(&mut self.port, now, (crate::Tells::All, goes), count)
     }
@@ -300,6 +312,7 @@ impl<
         goes: impl Fn(&Demand<B>) -> bool,
         count: &C,
     ) -> Result<Transmitted<T, CREDITS>, Unsent> {
+        self.walks_alike(now);
         let (port, goes) = (&mut self.port, (goes, |_| 0));
         self.net.publish(port, now, next, produce, goes, count)
     }
@@ -312,6 +325,7 @@ impl<
         goes: impl Fn(&Demand<B>) -> bool,
         count: &C,
     ) -> Result<Went<B, T>, Unsent> {
+        self.walks_alike(now);
         let (port, mut next) = (&mut self.port, Some(grant));
         let sent = self
             .net
@@ -320,7 +334,9 @@ impl<
     }
 
     pub(crate) fn tick(&mut self, now: Instant, events: &mut impl EventSink<NetEvent>) {
+        self.walks_alike(now);
         self.net.tick(&self.port, now, events);
+        self.walks_alike(now);
     }
 
     pub(crate) fn observe_link(&mut self, now: Instant)

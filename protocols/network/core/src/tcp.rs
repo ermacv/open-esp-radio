@@ -16,6 +16,7 @@ use crate::machine::Remote;
 
 pub(crate) mod connection;
 mod flight;
+pub(crate) mod noted;
 mod rack;
 mod receive;
 mod reno;

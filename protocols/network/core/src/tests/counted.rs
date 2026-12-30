@@ -197,7 +197,7 @@ fn script<B: core::fmt::Debug>(
     let mut seen = Vec::new();
     for _ in 0..4 {
         let demands: Vec<_> = finite(stack.demands(at(1), counter))
-            .map(|demand| *demand.ready())
+            .map(|demand| demand.ready())
             .collect();
         seen.push(std::format!("{demands:?}"));
         let demand = stack.demands(at(1), counter).next().unwrap();

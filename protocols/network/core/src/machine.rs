@@ -42,7 +42,8 @@ use crate::places::{
     Declared, Place, Places, Protection, Run, Sending, ToldEnd, Vacant, Waits, Whose,
 };
 use crate::serial::{Serial, Serials};
-use crate::tcp::connection::Works;
+use crate::tcp::connection::{Cut, Works};
+use crate::tcp::noted::Has;
 use crate::tcp::table::{
     Carries, Hop, NoTcp, Reached, SegmentText, Stray, Streams, Told, Wanted, Which,
 };
@@ -119,37 +120,63 @@ enum Work {
 /// ```compile_fail,E0616
 /// # use oer_protocols_network_core::Demand;
 /// fn retarget<B>(demand: &mut Demand<B>) {
-///     demand.ready.peer = [0x02; 6];
+///     demand.peer = [0x02; 6];
 /// }
 /// ```
 #[derive(Debug, Eq, PartialEq)]
 pub struct Demand<B> {
-    /// What is known of it, as the core found it: read only, for its grant
-    /// names the station address in it.
-    ready: Ready,
     work: Work,
+    /// The station address it was found for: another is other work.
+    peer: Eui48,
+    dscp: Dscp,
     brand: Tag<B>,
 }
 
 impl<B> Demand<B> {
     /// What is known of it.
-    pub const fn ready(&self) -> &Ready {
-        &self.ready
+    pub const fn ready(&self) -> Ready {
+        let flow = self.flow();
+        Ready {
+            class: match flow {
+                Some(_) => Class::Data,
+                None => Class::Control,
+            },
+            peer: self.peer,
+            flow,
+            dscp: self.dscp,
+        }
     }
 
     /// The station that its frame goes to, and the DSCP that its header has.
     pub(crate) const fn goes_to(&self) -> (Eui48, Dscp) {
-        (self.ready.peer, self.ready.dscp)
+        (self.peer, self.dscp)
+    }
+
+    /// Whose data it carries: a socket's or a connection's; none of control work.
+    pub(crate) const fn flow(&self) -> Option<Flow> {
+        match self.work {
+            Work::Datagram { socket, .. } => Some(Flow::socket(socket)),
+            Work::Segment {
+                which:
+                    Which::Of {
+                        place,
+                        cut: Cut::Piece(_),
+                        ..
+                    },
+                ..
+            } => Some(Flow(FlowOf::Connection(place))),
+            Work::Segment { .. }
+            | Work::Reply { .. }
+            | Work::Request { .. }
+            | Work::Dhcp { .. }
+            | Work::Leasing { .. }
+            | Work::Echo { .. } => None,
+        }
     }
 
     /// Choose this work.
     pub const fn grant(self) -> Grant<B> {
-        Grant {
-            work: self.work,
-            peer: self.ready.peer,
-            dscp: self.ready.dscp,
-            brand: self.brand,
-        }
+        Grant(self)
     }
 }
 
@@ -174,33 +201,24 @@ pub struct Ready {
     pub dscp: Dscp,
 }
 
-/// The right to send one piece of work, and no other.
+/// The right to send one piece of work, and no other: the demand that was chosen.
 #[derive(Debug, Eq, PartialEq)]
-pub struct Grant<B> {
-    work: Work,
-    /// The station address it was chosen for: another is other work.
-    peer: Eui48,
-    dscp: Dscp,
-    brand: Tag<B>,
-}
+pub struct Grant<B>(Demand<B>);
 
 impl<B> Grant<B> {
-    /// The station that its frame goes to, and the DSCP that its header has.
-    pub(crate) const fn goes_to(&self) -> (Eui48, Dscp) {
-        (self.peer, self.dscp)
+    /// The work, as it was found.
+    pub(crate) const fn demand(&self) -> &Demand<B> {
+        &self.0
     }
 
-    /// The flow of the socket whose datagram it is; none of any other work.
+    /// The station that its frame goes to, and the DSCP that its header has.
+    pub(crate) const fn goes_to(&self) -> (Eui48, Dscp) {
+        self.0.goes_to()
+    }
+
+    /// Whose data it carries.
     pub(crate) const fn flow(&self) -> Option<Flow> {
-        match self.work {
-            Work::Datagram { socket, .. } => Some(Flow::socket(socket)),
-            Work::Segment { .. }
-            | Work::Reply { .. }
-            | Work::Request { .. }
-            | Work::Dhcp { .. }
-            | Work::Leasing { .. }
-            | Work::Echo { .. } => None,
-        }
+        self.0.flow()
     }
 }
 
@@ -3108,19 +3126,23 @@ impl<
     /// neighbor table comes last, a look at each of its `NEIGHBORS` entries.
     /// `false` says only that work may be ready.
     pub fn idle(&self) -> bool {
-        self.replies.is_empty()
+        self.control() == Has::Nothing && self.sockets.iter().all(|socket| !socket.places.runs())
+    }
+
+    /// Whether control work may be there: whose sources hold nothing has certainly none. A connection's
+    /// acknowledgement is control and its text is not, so one that has something may have it.
+    fn control(&self) -> Has {
+        let none = self.replies.is_empty()
             && self.echoes.none()
             && self.address.client().and_then(Client::owed).is_none()
             && self
                 .address
                 .server()
                 .is_none_or(|server| server.due_after(None).is_none())
-            && self.sockets.iter().all(|socket| !socket.places.runs())
+            && self.tcp.any() == Has::Nothing
             && self.tcp.answer(0).is_none()
-            && (0..self.tcp.places())
-                .filter_map(|nth| self.tcp.place(nth))
-                .all(|place| self.tcp.due(place).is_none())
-            && !self.neighbors.owes_request()
+            && !self.neighbors.owes_request();
+        if none { Has::Nothing } else { Has::Something }
     }
 
     /// Every piece of work ready now, with no frame built: control first,
@@ -3137,38 +3159,34 @@ impl<
             core: self,
             now,
             count,
-            at: DemandAt::Replies(0),
+            // Asked once, and not source by source: a run of datagrams has none before each of its frames.
+            at: match self.control() {
+                Has::Something => DemandAt::Replies(0),
+                Has::Nothing => DemandAt::DATAGRAMS,
+            },
         }
     }
 
-    /// [`Self::demands`] as the chain of iterators it was: the reference a
-    /// test compares the cursor with.
+    /// [`Self::demands`] by a walk of every source whatever its notes say, each connection asked for its segment:
+    /// the reference a test compares it with.
     #[cfg(test)]
     pub(crate) fn demands_chain<'s, C: Count + ?Sized>(
         &'s self,
         now: Instant,
         count: &'s C,
-    ) -> impl Iterator<Item = Demand<B>> + Clone + 's {
+    ) -> impl Iterator<Item = Demand<B>> + 's {
         let brand = self.brand;
         let replies = self.replies.iter().map(move |reply| Demand {
-            ready: Ready {
-                class: Class::Control,
-                peer: reply.hardware.get(),
-                flow: None,
-                dscp: BEST_EFFORT,
-            },
+            peer: reply.hardware.get(),
+            dscp: BEST_EFFORT,
             work: Work::Reply {
                 serial: reply.serial,
             },
             brand,
         });
         let requests = self.neighbors.owed_requests().map(move |owed| Demand {
-            ready: Ready {
-                class: Class::Control,
-                peer: Eui48::BROADCAST,
-                flow: None,
-                dscp: BEST_EFFORT,
-            },
+            peer: Eui48::BROADCAST,
+            dscp: BEST_EFFORT,
             work: Work::Request {
                 neighbor: owed.index.erased(),
                 serial: owed.serial,
@@ -3186,12 +3204,8 @@ impl<
             })
             .into_iter()
             .map(move |(serial, peer)| Demand {
-                ready: Ready {
-                    class: Class::Control,
-                    peer,
-                    flow: None,
-                    dscp: BEST_EFFORT,
-                },
+                peer,
+                dscp: BEST_EFFORT,
                 work: Work::Dhcp { serial },
                 brand,
             });
@@ -3205,12 +3219,8 @@ impl<
                 })
             })
             .map(move |due| Demand {
-                ready: Ready {
-                    class: Class::Control,
-                    peer: leasing_peer(&due),
-                    flow: None,
-                    dscp: BEST_EFFORT,
-                },
+                peer: leasing_peer(&due),
+                dscp: BEST_EFFORT,
                 work: Work::Leasing { serial: due.serial },
                 brand,
             });
@@ -3218,12 +3228,8 @@ impl<
             let found = self.neighbors.find(now, owed.hop)?;
             let peer = found.hardware.get();
             Some(Demand {
-                ready: Ready {
-                    class: Class::Control,
-                    peer,
-                    flow: None,
-                    dscp: BEST_EFFORT,
-                },
+                peer,
+                dscp: BEST_EFFORT,
                 work: Work::Echo {
                     serial: owed.serial,
                     found: found.holds(),
@@ -3231,21 +3237,55 @@ impl<
                 brand,
             })
         });
-        let datagrams = (0..SOCKETS)
-            .map(|offset| Index::<SOCKETS>::residue(self.cursor.wrapping_add(offset)))
-            .flat_map(move |index| {
-                let socket = index.entry(&self.sockets);
-                socket.places.running().filter_map(move |(number, place)| {
-                    counted(count, Count::walked);
-                    self.datagram_demand(now, index, socket, number, place)
-                })
+        let answers = (0..)
+            .map_while(|nth| self.tcp.answer(nth))
+            .map(move |(which, peer)| Demand {
+                peer: peer.get(),
+                dscp: BEST_EFFORT,
+                work: Work::Segment { which, found: None },
+                brand,
+            });
+        let connections = self.connections();
+        let of = move |nth, carries| {
+            self.tcp
+                .place(nth)
+                .and_then(|place| self.segment_demand(now, place, carries))
+        };
+        let acknowledgements = (0..connections).filter_map(move |nth| of(nth, Carries::Control));
+        let flows = SOCKETS + connections;
+        let datagrams = (0..flows)
+            .map(move |offset| (self.cursor.wrapping_add(offset)) % flows)
+            .flat_map(move |flow| {
+                let text = flow
+                    .checked_sub(SOCKETS)
+                    .and_then(|nth| of(nth, Carries::Text));
+                let socket = Index::<SOCKETS>::new(flow).ok();
+                let of_the_socket = socket.into_iter().flat_map(move |index| {
+                    let socket = index.entry(&self.sockets);
+                    socket.places.running().filter_map(move |(number, place)| {
+                        counted(count, Count::walked);
+                        self.datagram_demand(now, index, socket, number, place)
+                    })
+                });
+                text.into_iter().chain(of_the_socket)
             });
         replies
             .chain(requests)
             .chain(dhcp)
             .chain(leasing)
             .chain(echoes)
+            .chain(answers)
+            .chain(acknowledgements)
             .chain(datagrams)
+    }
+
+    /// Whether [`Self::demands`] lists what the walk of every source does, in its order.
+    #[cfg(test)]
+    pub(crate) fn walks_alike(&self, now: Instant) -> bool {
+        let of = |demand: Demand<B>| (demand.ready(), demand.work);
+        self.demands(now, &())
+            .map(of)
+            .eq(self.demands_chain(now, &()).map(of))
     }
 
     /// The station address the client's owed message goes to.
@@ -3288,12 +3328,8 @@ impl<
         };
         let peer = found.map_or(Eui48::BROADCAST, |(_, peer)| peer);
         Some(Demand {
-            ready: Ready {
-                class: Class::Data,
-                peer,
-                flow: Some(Flow::socket(index.erased())),
-                dscp: socket.dscp,
-            },
+            peer,
+            dscp: socket.dscp,
             work: Work::Datagram {
                 socket: index.erased(),
                 place: number.erased(),
@@ -3335,17 +3371,9 @@ impl<
             return None;
         }
         let found = self.neighbors.find(now, due.hop)?;
-        let (class, flow) = match carries {
-            Carries::Control => (Class::Control, None),
-            Carries::Text => (Class::Data, Some(Flow(FlowOf::Connection(place)))),
-        };
         Some(Demand {
-            ready: Ready {
-                class,
-                peer: found.hardware.get(),
-                flow,
-                dscp: due.dscp,
-            },
+            peer: found.hardware.get(),
+            dscp: due.dscp,
             work: Work::Segment {
                 which: due.which,
                 found: Some(found.holds()),
@@ -3371,9 +3399,9 @@ impl<
             place,
             serial,
             found,
-        } = &grant.work
+        } = &grant.0.work
         {
-            let (at, to) = ((*socket, *place, *serial), (grant.peer, found.as_ref()));
+            let (at, to) = ((*socket, *place, *serial), (grant.0.peer, found.as_ref()));
             return self.write_datagram(now, at, to, slot, produce);
         }
         let frame = self.frame(now, grant)?;
@@ -3386,7 +3414,7 @@ impl<
     /// its socket, the segments that its connection could send. The other sources are not counted, nor
     /// is it looked whom each goes to: it is a hint ([`More`](oer_protocols_network_contracts_ethernet::More)).
     pub(crate) fn source_of(&self, grant: &Grant<B>) -> u8 {
-        match grant.work {
+        match grant.0.work {
             Work::Datagram { socket, .. } => {
                 let index: Index<SOCKETS> = socket.within();
                 let runs = index.entry(&self.sockets).places.count_running();
@@ -3401,20 +3429,24 @@ impl<
         }
     }
 
-    /// The first of [`Self::demands`] that `goes`. Its walk has a frame of its own, which whoever
-    /// writes a frame beside it does not carry.
+    /// Leave in `next` the first of [`Self::demands`] that `goes`, or nothing. It is written where it stays: a grant is
+    /// the longest of what goes round here. The walk has a frame of its own, which whoever writes a frame beside it does
+    /// not carry.
     #[inline(never)]
-    pub fn first<C: Count + ?Sized>(
+    pub(crate) fn first<C: Count + ?Sized>(
         &self,
         now: Instant,
         goes: impl Fn(&Demand<B>) -> bool,
         count: &C,
-    ) -> Option<Demand<B>> {
-        // Certainly no work: nothing is walked.
-        if self.idle() {
-            return None;
+        next: &mut Option<Grant<B>>,
+    ) {
+        let mut walk = self.demands(now, count);
+        loop {
+            walk.step(next);
+            if next.as_ref().is_none_or(|next| goes(next.demand())) {
+                return;
+            }
         }
-        self.demands(now, count).find(goes)
     }
 
     /// The next ready work, and the next socket's turn. A direct interface
@@ -3432,7 +3464,7 @@ impl<
         now: Instant,
         grant: &Grant<B>,
     ) -> Option<Frame<'_, S::Reply<'_>, X::Segment<'_>>> {
-        match grant.work {
+        match grant.0.work {
             Work::Reply { serial } => {
                 let reply = self.replies.iter().find(|reply| reply.serial == serial)?;
                 self.arp_frame(
@@ -3456,11 +3488,11 @@ impl<
             }
             // It is written from its place.
             Work::Datagram { .. } => None,
-            Work::Dhcp { serial } => self.dhcp_frame(now, serial, grant.peer),
+            Work::Dhcp { serial } => self.dhcp_frame(now, serial, grant.0.peer),
             Work::Leasing { serial } => self.leasing_frame(serial),
-            Work::Echo { serial, found } => self.echo_frame(now, serial, grant.peer, &found),
+            Work::Echo { serial, found } => self.echo_frame(now, serial, grant.0.peer, &found),
             Work::Segment { which, found } => {
-                self.segment_frame(now, which, grant.peer, found.as_ref())
+                self.segment_frame(now, which, grant.0.peer, found.as_ref())
             }
         }
     }
@@ -3810,7 +3842,7 @@ impl<
         outcome: Outcome,
         pool: &mut Pool<'m, B, SIZE>,
     ) {
-        match grant.work {
+        match grant.0.work {
             Work::Reply { serial } => {
                 self.replies.retain(|reply| reply.serial != serial);
             }
@@ -3901,7 +3933,7 @@ impl<
             place,
             serial,
             ..
-        } = grant.work
+        } = grant.0.work
         else {
             return;
         };
@@ -3925,7 +3957,7 @@ impl<
         grant: &Grant<B>,
         pool: &mut Pool<'m, B, SIZE>,
     ) -> Option<Went<T, CREDITS>> {
-        match grant.work {
+        match grant.0.work {
             Work::Reply { serial } => {
                 self.replies.retain(|reply| reply.serial != serial);
             }
@@ -4244,6 +4276,14 @@ enum DemandAt<const CREDITS: usize, const NEIGHBORS: usize> {
     Done,
 }
 
+impl<const CREDITS: usize, const NEIGHBORS: usize> DemandAt<CREDITS, NEIGHBORS> {
+    /// The first of the sockets and the connections.
+    const DATAGRAMS: Self = Self::Datagrams {
+        offset: 0,
+        at: None,
+    };
+}
+
 /// Every piece of work ready now, as [`Core::demands`] walks it: control
 /// first (ARP replies, requests, the DHCP client's message, the DHCP
 /// server's replies, echo replies), then
@@ -4340,15 +4380,33 @@ impl<
     type Item = Demand<B>;
 
     fn next(&mut self) -> Option<Demand<B>> {
+        let mut next = None;
+        self.step(&mut next);
+        next.map(|Grant(demand)| demand)
+    }
+}
+
+impl<
+    'm,
+    B,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    T: Copy,
+    C: Count + ?Sized,
+    S: Serves,
+    X: Streams<'m, B, SIZE>,
+> Demands<'_, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S, X>
+{
+    /// Leave the next in `into`, or nothing. It is written where it stays.
+    pub(crate) fn step(&mut self, into: &mut Option<Grant<B>>) {
         let core = self.core;
         let brand = core.brand;
         let control = |peer: Eui48, work: Work| Demand {
-            ready: Ready {
-                class: Class::Control,
-                peer,
-                flow: None,
-                dscp: BEST_EFFORT,
-            },
+            peer,
+            dscp: BEST_EFFORT,
             work,
             brand,
         };
@@ -4359,12 +4417,13 @@ impl<
                 DemandAt::Replies(index) => match core.replies.get(index) {
                     Some(reply) => {
                         self.at = DemandAt::Replies(index.saturating_add(1));
-                        return Some(control(
+                        *into = Some(Grant(control(
                             reply.hardware.get(),
                             Work::Reply {
                                 serial: reply.serial,
                             },
-                        ));
+                        )));
+                        return;
                     }
                     None => self.at = DemandAt::Requests(Some(Index::FIRST)),
                 },
@@ -4372,13 +4431,14 @@ impl<
                     match from.and_then(|from| core.neighbors.owed_request_from(from)) {
                         Some(owed) => {
                             self.at = DemandAt::Requests(owed.index.next());
-                            return Some(control(
+                            *into = Some(Grant(control(
                                 Eui48::BROADCAST,
                                 Work::Request {
                                     neighbor: owed.index.erased(),
                                     serial: owed.serial,
                                 },
-                            ));
+                            )));
+                            return;
                         }
                         None => self.at = DemandAt::Dhcp,
                     }
@@ -4392,7 +4452,8 @@ impl<
                         Some((serial, peer))
                     });
                     if let Some((serial, peer)) = owed {
-                        return Some(control(peer, Work::Dhcp { serial }));
+                        *into = Some(Grant(control(peer, Work::Dhcp { serial })));
+                        return;
                     }
                 }
                 DemandAt::Leasing(after) => {
@@ -4403,10 +4464,11 @@ impl<
                     {
                         Some(due) => {
                             self.at = DemandAt::Leasing(Some(due.serial));
-                            return Some(control(
+                            *into = Some(Grant(control(
                                 leasing_peer(&due),
                                 Work::Leasing { serial: due.serial },
-                            ));
+                            )));
+                            return;
                         }
                         None => self.at = DemandAt::Echoes(None),
                     }
@@ -4417,13 +4479,14 @@ impl<
                         // An echo whose neighbor is not known waits, as a
                         // datagram does.
                         if let Some(found) = core.neighbors.find(self.now, owed.hop) {
-                            return Some(control(
+                            *into = Some(Grant(control(
                                 found.hardware.get(),
                                 Work::Echo {
                                     serial: owed.serial,
                                     found: found.holds(),
                                 },
-                            ));
+                            )));
+                            return;
                         }
                     }
                     None => self.at = DemandAt::Answers(0),
@@ -4431,22 +4494,26 @@ impl<
                 DemandAt::Answers(nth) => match core.tcp.answer(nth) {
                     Some((which, peer)) => {
                         self.at = DemandAt::Answers(nth.saturating_add(1));
-                        return Some(control(peer.get(), Work::Segment { which, found: None }));
+                        *into = Some(Grant(control(
+                            peer.get(),
+                            Work::Segment { which, found: None },
+                        )));
+                        return;
                     }
                     None => self.at = DemandAt::Acknowledgements(core.tcp.place(0)),
                 },
                 DemandAt::Acknowledgements(place) => {
                     let Some(place) = place else {
-                        self.at = DemandAt::Datagrams {
-                            offset: 0,
-                            at: None,
-                        };
+                        self.at = DemandAt::DATAGRAMS;
                         continue;
                     };
                     let next = core.tcp.before(place).saturating_add(1);
                     self.at = DemandAt::Acknowledgements(core.tcp.place(next));
-                    if let Some(demand) = core.segment_demand(self.now, place, Carries::Control) {
-                        return Some(demand);
+                    if core.tcp.has(place) == Has::Something
+                        && let Some(demand) = core.segment_demand(self.now, place, Carries::Control)
+                    {
+                        *into = Some(Grant(demand));
+                        return;
                     }
                 }
                 DemandAt::Datagrams { offset, at } => {
@@ -4456,18 +4523,32 @@ impl<
                         continue;
                     }
                     let index = core.cursor.wrapping_add(offset).checked_rem(flows);
-                    let place = index
-                        .and_then(|index| index.checked_sub(SOCKETS))
-                        .and_then(|nth| core.tcp.place(nth));
+                    let nth = index.and_then(|index| index.checked_sub(SOCKETS));
+                    if let Some(nth) = nth
+                        && core.tcp.any() == Has::Nothing
+                    {
+                        // None of the connections: on to the first socket behind them.
+                        let behind = core.connections().saturating_sub(nth).max(1);
+                        self.at = DemandAt::Datagrams {
+                            offset: offset.saturating_add(behind),
+                            at: None,
+                        };
+                        continue;
+                    }
+                    let place = nth.and_then(|nth| core.tcp.place(nth));
                     if let Some(place) = place {
                         self.at = DemandAt::Datagrams {
                             offset: offset.saturating_add(1),
                             at: None,
                         };
-                        match core.segment_demand(self.now, place, Carries::Text) {
-                            Some(demand) => return Some(demand),
-                            None => continue,
+                        if core.tcp.has(place) == Has::Something
+                            && let Some(demand) =
+                                core.segment_demand(self.now, place, Carries::Text)
+                        {
+                            *into = Some(Grant(demand));
+                            return;
                         }
+                        continue;
                     }
                     let index = index.and_then(|index| Index::<SOCKETS>::new(index).ok());
                     let Some(index) = index else {
@@ -4500,10 +4581,14 @@ impl<
                     if let Some(demand) =
                         core.datagram_demand(self.now, index, socket, number, place)
                     {
-                        return Some(demand);
+                        *into = Some(Grant(demand));
+                        return;
                     }
                 }
-                DemandAt::Done => return None,
+                DemandAt::Done => {
+                    *into = None;
+                    return;
+                }
             }
         }
     }
