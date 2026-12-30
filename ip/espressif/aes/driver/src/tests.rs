@@ -144,8 +144,8 @@ impl Chip {
             mode::Mode::Decrypt128 => cipher.decrypt_block(&mut text),
             other => panic!("{other:?}"),
         }
-        for (index, word) in text.chunks_exact(4).enumerate() {
-            let word = u32::from_le_bytes(word.try_into().expect("four octets"));
+        for (index, word) in text.as_chunks::<4>().0.iter().enumerate() {
+            let word = u32::from_le_bytes(*word);
             block.set(place(text_out::OFFSET, index), word);
         }
     }
