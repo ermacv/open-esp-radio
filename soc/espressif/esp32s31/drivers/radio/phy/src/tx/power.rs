@@ -569,6 +569,7 @@ impl PhyTxPowerMode {
         })
     }
 }
+
 /// The two tone conversions of each of a point's two measurements.
 const TWO_SAMPLES: core::num::NonZeroU8 = match core::num::NonZeroU8::new(2) {
     Some(samples) => samples,
