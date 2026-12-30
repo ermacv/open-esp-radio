@@ -119,15 +119,14 @@ const WIDE: [Row; 4] = [
 fn two_navs(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let [asks, speaks] = STATIONS;
     boot(cx)?;
-    let third = start(cx, AP)?;
-    let asked = start(cx, asks)?.station;
+    let third = start(cx, AP)?.station;
+    let _asked = start(cx, asks)?;
     let _speaker = start(cx, speaks)?;
-    // Nobody is the network's access point; the third board is a station of it.
-    let (ap, third) = (third.access_point, third.station);
-    for role in [AP, asks] {
+    // Nobody is the network's access point; the third board is a station of it, and the speaker knows its address.
+    for (role, peer) in [(AP, Cycle::AP), (asks, Cycle::AP), (speaks, third)] {
         let link = Join {
             at: 0,
-            peer: ap,
+            peer,
             protection: Protection::Open,
             traffic: Traffic::Qos,
             reserves: Reserves::Nothing,
@@ -136,8 +135,7 @@ fn two_navs(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     let first = count(cx, Some(Cycle::AID))?;
     keep(cx, asks, "installed", &first);
-    let of = [ap, asked, third];
-    rows(cx, "two-navs.pcap", &ROWS, of)?;
+    rows(cx, "two-navs.pcap", &ROWS)?;
     for role in [AP, asks, speaks] {
         let wide = Move {
             to: CHANNEL.primary(),
@@ -150,15 +148,10 @@ fn two_navs(cx: &mut Cx<'_>) -> Result<(), Failure> {
             format!("{role}: {moved:?}"),
         )?;
     }
-    rows(cx, "two-navs-40.pcap", &WIDE, of)
+    rows(cx, "two-navs-40.pcap", &WIDE)
 }
 
-fn rows(
-    cx: &mut Cx<'_>,
-    file: &str,
-    rows: &[Row],
-    [ap, asked, third]: [[u8; 6]; 3],
-) -> Result<(), Failure> {
+fn rows(cx: &mut Cx<'_>, file: &str, rows: &[Row]) -> Result<(), Failure> {
     let [asks, speaks] = STATIONS;
     let listening = ear::the_laptop_listens(cx, file, CHANNEL)?;
     for &(name, reserves, ended_by, sense, after_millis) in rows {
@@ -169,9 +162,6 @@ fn rows(
             sense,
             after_millis,
             times: TIMES,
-            ap,
-            asked,
-            third,
         };
         let went = cx.device(speaks)?.call(cycle, STEP)?;
         std::thread::sleep(Duration::from_millis(30));

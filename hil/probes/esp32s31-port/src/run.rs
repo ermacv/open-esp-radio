@@ -763,10 +763,17 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
 
     /// MEASURE: the frames of the host's, so many times.
     async fn cycles(&mut self, asked: &service::Cycle, timer: &RadioTimer<'_>) -> service::Cycled {
+        // The speaker is linked with the board that answers.
+        let third = role::numbered(0)
+            .ok()
+            .and_then(|peer| self.ends.net.address(peer));
+        let Some(third) = third else {
+            return service::Cycled::Refused(Refusal::NotLinked);
+        };
         let mut went = 0_u16;
         for _ in 0..asked.times {
             for at in 0..3 {
-                let Some(after_micros) = asked.frame(at).map(|frame| frame.goes().2) else {
+                let Some(after_micros) = asked.frame(at, third).map(|frame| frame.goes().2) else {
                     continue;
                 };
                 if after_micros > 0 {
@@ -782,7 +789,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 let Some(bound) = timer.now().checked_add(BOUND) else {
                     return service::Cycled::Hung(went);
                 };
-                let Some(frame) = asked.frame(at) else {
+                let Some(frame) = asked.frame(at, third) else {
                     continue;
                 };
                 match role::raw(self.on(timer.now()), &frame) {

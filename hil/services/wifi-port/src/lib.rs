@@ -384,45 +384,44 @@ pub struct Cycle {
     pub sense: bool,
     pub after_millis: u8,
     pub times: u8,
-    pub ap: [u8; 6],
-    pub asked: [u8; 6],
-    pub third: [u8; 6],
 }
 
 impl Cycle {
     /// The identifier of the station that is asked.
     pub const AID: u16 = 0x123;
+    /// The access point's address, which no board has.
+    pub const AP: [u8; 6] = [0x02, 0x6f, 0x65, 0x72, 0x00, 0x74];
 
-    const fn address(&self, who: Who) -> [u8; 6] {
+    const fn address(who: Who, third: [u8; 6]) -> [u8; 6] {
         match who {
             Who::Stranger => [0x02, 0x6f, 0x65, 0x72, 0x00, 0x71],
             Who::Member => [0x02, 0x6f, 0x65, 0x72, 0x00, 0x72],
             Who::Nobody => [0x02, 0x6f, 0x65, 0x72, 0x00, 0x73],
-            Who::Ap => self.ap,
-            Who::Third => self.third,
+            Who::Ap => Self::AP,
+            Who::Third => third,
         }
     }
 
-    /// Its frame `at` of three.
-    pub const fn frame(&self, at: u8) -> Option<Raw> {
+    /// Its frame `at` of three, where the board that answers is `third`.
+    pub const fn frame(&self, at: u8, third: [u8; 6]) -> Option<Raw> {
         match at {
             0 => match self.reserves {
                 Some((from, to, wide)) => Some(Raw::Reserves {
-                    from: self.address(from),
-                    to: self.address(to),
+                    from: Self::address(from, third),
+                    to: Self::address(to, third),
                     wide,
                 }),
                 None => None,
             },
             1 => match self.ended_by {
                 Some(of) => Some(Raw::CfEnd {
-                    of: self.address(of),
+                    of: Self::address(of, third),
                 }),
                 None => None,
             },
             _ => Some(Raw::Trigger {
-                ap: self.ap,
-                to: self.asked,
+                ap: Self::AP,
+                to: [0xff; 6],
                 aid: Self::AID,
                 sense: self.sense,
                 after_millis: self.after_millis,
