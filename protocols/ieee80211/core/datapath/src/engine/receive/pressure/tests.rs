@@ -1287,6 +1287,28 @@ fn the_bound_is_that_of_the_first_to_wait_of_either_kind() {
     }
 }
 
+/// A client's first data is before one that waits already, once its link carries, and began to wait behind it: the bound
+/// is the other's.
+#[test]
+fn the_first_in_an_access_points_line_is_not_the_first_to_be_over() {
+    let mut core = Pressure::<u8, u8, SLOTS, SLOTS>::new(LATE);
+    core.waits_for(LATE, Duration::from_micros(100));
+    let places = Places {
+        outside: Length::ZERO,
+        staging: 4,
+    };
+    let (line, at) = (VifRole::AccessPoint, Instant::from_micros);
+    let first = (Need::Data((), 1), Link::First(1, at(1)));
+    let full = (Need::Data((), 1), Link::Carrying((), Room::new(0, 0)));
+    for (unit, need, now) in [(0, first, 1), (1, full, 2)] {
+        let kept = core.offer(unit, line, need, places, at(now));
+        assert!(matches!(kept, Decision::Kept));
+    }
+    assert_eq!(core.first_data(|_| Stands::Goes, at(3)), None);
+    assert_eq!(core.units.first(line).map(|of| of.handle), Some(0));
+    assert_eq!(core.bound(), at(2).checked_add(LATE));
+}
+
 /// An interface whose network takes nothing holds up nobody of the other's: each has its
 /// line.
 #[test]
