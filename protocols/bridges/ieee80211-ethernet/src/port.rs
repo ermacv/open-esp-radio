@@ -376,6 +376,8 @@ impl<
             let this = Peers::one(peer);
             *raised = raised.and(this);
             of.entry(&self.marks.waits).raise(this);
+            #[cfg(target_arch = "riscv32")]
+            oer_portable_machine_riscv::passes::count(1);
             self.marked.notify();
         }
         Way::Raised(Asked {
@@ -439,6 +441,8 @@ impl<
     }
 
     fn flush(&mut self) {
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::count(2);
         self.answers.flush();
     }
 }
@@ -459,6 +463,8 @@ impl<
 > PortWakes for Port<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>
 {
     fn register(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::tick(11);
         if self.lane.poll_ready(cx).is_ready() {
             // The links that came are those that the next turn asks for.
             self.pull();
@@ -500,6 +506,8 @@ impl<
                 return;
             };
             let Some(place) = next() else { return };
+            #[cfg(target_arch = "riscv32")]
+            oer_portable_machine_riscv::passes::tick(9);
             cell.send(place);
             self.out = self.out.saturating_add(1);
         }

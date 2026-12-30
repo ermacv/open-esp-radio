@@ -224,6 +224,8 @@ impl<
         if self.copying == Copying::Goes {
             self.copying = Copying::Ended;
             self.send(Down::Gone);
+            #[cfg(target_arch = "riscv32")]
+            oer_portable_machine_riscv::passes::told();
             self.lane.flush();
         }
         self.marked.register(cx);
@@ -272,6 +274,8 @@ impl<
                 *peer.index().slot(&mut self.links) = Told::Behind(station);
             }
         }
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::told();
         self.lane.flush();
     }
 
@@ -298,6 +302,11 @@ impl<
     /// The lane has a cell for whatever is sent: see [`crate::lanes`]. The network hears of it as [`Stands::TOLD`] has
     /// it.
     fn send(&self, down: Down<B, PEERS, MSDU>) {
+        #[cfg(target_arch = "riscv32")]
+        match H::TOLD {
+            network::Told::BehindThePass => oer_portable_machine_riscv::passes::held(),
+            network::Told::AtOnce => oer_portable_machine_riscv::passes::tick(10),
+        }
         let _sent = match H::TOLD {
             network::Told::BehindThePass => self.lane.try_send_held(down),
             network::Told::AtOnce => self.lane.try_send(down),
@@ -341,6 +350,8 @@ impl<
     }
 
     fn lent(&mut self, _: LendPermit, data: LentData<L, PEERS>) {
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::gives(false);
         self.lacked.set(Lacked::Nothing);
         // Given for a cell: without one it would go home here.
         if self.units.try_send_held(data).is_ok() {
@@ -355,6 +366,8 @@ impl<
     /// nobody. It is to be held against the time between two frames at 40 MHz of HT, 80 us for so
     /// many octets at 150 Mbit/s.
     fn copied(&mut self, _: Peer<PEERS>, _: CopyPermit, msdu: MsduParts<'_>) {
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::gives(true);
         self.lacked.set(Lacked::Nothing);
         let Some(place) = self.held.last_mut() else {
             return;
@@ -445,11 +458,18 @@ impl<
     ///
     /// The two promises that this stands on are the engine's ([`Sends`]).
     fn grant(&mut self, grant: Grant<B, PEERS, MSDU>) {
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::count(0);
         self.send(Down::Grant(grant));
     }
 
     fn answer(&mut self) -> Option<Answer<B, PEERS, MSDU>> {
-        self.answers.try_receive()
+        let answer = self.answers.try_receive();
+        #[cfg(target_arch = "riscv32")]
+        if answer.is_some() {
+            oer_portable_machine_riscv::passes::takes();
+        }
+        answer
     }
 }
 
@@ -474,8 +494,14 @@ impl<
         self.marked.register(cx);
         self.look();
         // Behind the look, which may have sent a change of a link.
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::told();
         self.lane.flush();
         let goes = |waits: &Peers| waits.each().any(|peer| self.is_read(peer));
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::cause(
+            u32::from(answered.is_ready()) << 2 | u32::from(self.waits.iter().any(goes)) << 3,
+        );
         if self.waits.iter().any(goes) {
             Poll::Ready(())
         } else {

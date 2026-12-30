@@ -303,9 +303,21 @@ where
         let passed = poll_fn(|cx| {
             // Before the lanes are looked into: what is put there from here on wakes this task.
             told.register(cx);
+            #[cfg(target_arch = "riscv32")]
+            oer_portable_machine_riscv::passes::begins();
             up.take_read();
             let now = timer.now();
             let came = data::Came::poll(port, network, cx, now);
+            #[cfg(target_arch = "riscv32")]
+            let facts = {
+                use oer_protocols_ieee80211_contracts_lower_mac::{HardwareIs, TxContender};
+                let out = port.air(TxContender::Category(
+                    oer_protocols_ieee80211_wire::qos::WmmAccessCategory::BestEffort,
+                )) == HardwareIs::Out;
+                u32::from(came.port.tx.is_raised())
+                    | u32::from(came.port.rx.is_raised()) << 1
+                    | u32::from(out) << 4
+            };
             let mut turn = Turn::<P, (N, V, Up<'_, OfUnits, P::Lent, P::Meta, PEERS, UNITS>, D)> {
                 port,
                 network,
@@ -315,6 +327,8 @@ where
                 now,
             };
             let passed = pass(level, station, engine, between, came, &mut turn, cx);
+            #[cfg(target_arch = "riscv32")]
+            oer_portable_machine_riscv::passes::ends(facts);
             reads.read(port, engine, events, cx);
             Poll::Ready(passed)
         })

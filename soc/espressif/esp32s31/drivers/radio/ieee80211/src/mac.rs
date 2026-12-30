@@ -275,6 +275,14 @@ impl<S, P> MacRaise<S, P> {
         P: HandlerPend<R>,
     {
         self.seen.raise(seen);
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::tick(if seen.contains(MacInterruptSeen::Received) {
+            6
+        } else if seen.contains(MacInterruptSeen::Nothing) {
+            7
+        } else {
+            8
+        });
         // The unit lies in the ring as its cause rises, and none rises behind the answer.
         // SOURCE: HW_WIFIMAC_RECEIVE_BY_5_AND_24_20261229, HW_WIFIMAC_HE_RECEIVE_BY_24_20261230.
         if seen.contains(MacInterruptSeen::Received) {

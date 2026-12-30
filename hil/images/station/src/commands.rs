@@ -202,7 +202,11 @@ impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Commands<'_,
     }
 }
 
-const fn chains(sent: &station::Chains) -> ChainCounts {
+fn chains(sent: &station::Chains) -> ChainCounts {
+    #[cfg(target_arch = "riscv32")]
+    let (row, passes) = oer_portable_machine_riscv::passes::next();
+    #[cfg(not(target_arch = "riscv32"))]
+    let (row, passes) = (0, [0; 32]);
     ChainCounts {
         answered: sent.answered,
         unanswered: sent.unanswered,
@@ -211,6 +215,8 @@ const fn chains(sent: &station::Chains) -> ChainCounts {
         dropped: sent.dropped,
         lengths: sent.lengths,
         alone: sent.alone,
+        passes,
+        row,
     }
 }
 
