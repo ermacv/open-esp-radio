@@ -1096,3 +1096,41 @@ fn independent_input_limits_are_summed_and_retained_in_inventory_json() {
     assert_eq!(limited["events_by_reason"][0]["functions"], 2);
     assert_eq!(limited["events_by_reason"][0]["results"], 7);
 }
+
+/// A word that is compared with zero or handed on whole, and one whose one field was cut out of it, names none of its
+/// bits: each is listed and none is a violation. A use of a field beside it stays one.
+#[test]
+fn a_use_of_the_word_whole_is_listed_and_names_no_bit() {
+    let used = |bits: u32| read(vec![branch(bits, ReadPrecision::Exact)], vec![], 0, !bits);
+    for bits in [u32::MAX, 0xffbf_ffff, 0xffff_8000] {
+        let report = run(vec![used(bits)], None, 1);
+        let word = &report.words[0];
+        assert_eq!((report.violations(), word.used_bits), (0, 0), "{bits:#x}");
+        assert_eq!(word.whole_word_bits, bits & !1, "{bits:#x}");
+        let text = report.render("fixture");
+        assert!(text.contains("WHOLE WORD 0x00001000"), "{text}");
+        assert!(text.contains("no violation: 1 words"), "{text}");
+    }
+    // Half of the word is a field yet.
+    let report = run(vec![used(0xffff_0000)], None, 1);
+    assert_eq!(report.words[0].violation_bits, 0xffff_0000);
+    let report = run(vec![used(u32::MAX), used(4)], None, 1);
+    let word = &report.words[0];
+    assert_eq!((word.violation_bits, word.whole_word_bits), (4, !5));
+}
+
+/// An access of an octet reaches a part of the word, which it names.
+#[test]
+fn a_whole_octet_is_no_whole_word() {
+    let mut octet = observation(MemoryKind::Load, Some(0x1001), 1);
+    if let RegisterAccess::Observation { reads, .. } = &mut octet {
+        *reads = Some(ReadUses {
+            uses: vec![branch(0xff, ReadPrecision::Exact)],
+            unknown: vec![],
+            preserved: 0,
+            unused: 0,
+        });
+    }
+    let report = run(vec![octet], None, 1);
+    assert_eq!(report.words[0].violation_bits, 0xff00);
+}
