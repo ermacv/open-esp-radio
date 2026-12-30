@@ -66,7 +66,7 @@ pub const PAIR: Pair<Ends> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &[Ends],
-    fills: &[key_end::EVERY_ENTRY],
+    fills: &[key_end::ONES],
     models: super::as_written,
     run_ours,
     answered: &[],

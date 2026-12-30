@@ -16,7 +16,7 @@
 #![forbid(unsafe_code)]
 
 use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerGates;
-use oer_soc_espressif_esp32s31_ip_modem_syscon_block::Gates;
+use oer_soc_espressif_esp32s31_ip_modem_syscon_block::{Gates, ModemGates, ModemResets};
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::ClockGate, modem_syscon::clk_conf::ClkI2cMstSel160m,
 };
@@ -80,16 +80,15 @@ impl<P: RadioPlaces> RegisterPort<Dependency> for ClockParts<P> {
     fn open(&mut self, dependency: Dependency, bus: &ModemBusHeld) {
         let parts = self;
         match Device::of(dependency) {
-            Device::Gates(gates) => parts.modem_syscon_clocks.set(gates, ClockGate::Enabled),
-            Device::WifiBaseband => parts
-                .modem_syscon_clocks
-                .open_wifi_baseband(&mut parts.modem_syscon_resets),
+            Device::Gates(gates) => ModemGates::new(parts.modem_syscon_clocks.opened(bus))
+                .set(gates, ClockGate::Enabled),
+            Device::WifiBaseband => ModemGates::new(parts.modem_syscon_clocks.opened(bus))
+                .open_wifi_baseband(&mut ModemResets::new(parts.modem_syscon_resets.opened(bus))),
             Device::PllSource => parts.modem_clocks.run_from_pll(),
             Device::AnalogMaster => {
                 LowPowerGates::new(parts.modem_lpcon_chip_clocks.opened(bus))
                     .set_analog_master(ClockGate::Enabled);
-                parts
-                    .modem_syscon_clocks
+                ModemGates::new(parts.modem_syscon_clocks.opened(bus))
                     .select_analog_master_source(ClkI2cMstSel160m::I2cMst160m);
             }
             Device::Coexistence => LowPowerGates::new(parts.modem_lpcon_chip_clocks.opened(bus))
@@ -102,14 +101,16 @@ impl<P: RadioPlaces> RegisterPort<Dependency> for ClockParts<P> {
     fn close(&mut self, dependency: Dependency, bus: &ModemBusHeld) {
         let parts = self;
         match Device::of(dependency) {
-            Device::Gates(gates) => parts.modem_syscon_clocks.set(gates, ClockGate::Disabled),
-            Device::WifiBaseband => parts.modem_syscon_clocks.close_wifi_baseband(),
+            Device::Gates(gates) => ModemGates::new(parts.modem_syscon_clocks.opened(bus))
+                .set(gates, ClockGate::Disabled),
+            Device::WifiBaseband => {
+                ModemGates::new(parts.modem_syscon_clocks.opened(bus)).close_wifi_baseband()
+            }
             Device::PllSource => parts.modem_clocks.run_from_crystal(),
             Device::AnalogMaster => {
                 // SOURCE: S31_ESP_PACS_SVD and the IDF header (the select's
                 // reset value 0, `ClkI2cMstSel160m::Default`).
-                parts
-                    .modem_syscon_clocks
+                ModemGates::new(parts.modem_syscon_clocks.opened(bus))
                     .select_analog_master_source(ClkI2cMstSel160m::Default);
                 LowPowerGates::new(parts.modem_lpcon_chip_clocks.opened(bus))
                     .set_analog_master(ClockGate::Disabled);

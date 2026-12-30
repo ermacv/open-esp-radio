@@ -7,7 +7,7 @@
 //! SOURCE: ESP-IDF b30ad8ba, `hal/esp32s31/include/hal/modem_syscon_ll.h`,
 //! `hal/esp32s31/modem_clock_hal.c` and `esp_hw_support/modem/`, but where a test names another.
 
-use oer_portable_machine_mmio::{Block, ResetLine, hook::Hooked};
+use oer_portable_machine_mmio::{Block, RegisterOwner, ResetLine, hook::Hooked};
 use oer_portable_machine_model::{JournalLog, Probe, compare_runs};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::instances;
@@ -21,7 +21,7 @@ use oer_soc_espressif_esp32s31_pac::{
 };
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
-use crate::{AgcUpdate, BasebandConfig, Gates, ModemGates, ModemResets};
+use crate::{AgcUpdate, BasebandConfig, Gates, ModemGates, ModemResets, wifi_mac_line};
 
 type Placed<'l> = Hooked<'l, JournalLog<FromFacts>, instances::ModemSyscon>;
 
@@ -218,9 +218,8 @@ fn the_wifi_baseband_is_reset_before_its_gates_open_and_not_when_they_close() {
 #[test]
 fn the_wifi_mac_s_line_is_its_reset_alone() {
     same(
-        |r| {
-            let mut resets = ModemResets::new(r.resets);
-            let line = resets.wifi_mac();
+        |mut r| {
+            let line = wifi_mac_line(&mut r.resets);
             ResetLine::assert(&line);
             ResetLine::release(&line);
         },
@@ -264,10 +263,11 @@ fn the_domains_run_in_the_states_that_the_vendor_names() {
 fn the_maps_are_emptied_whatever_stood_there() {
     for fill in [0, u32::MAX, 0x5a5a_a5a5] {
         let mut log = JournalLog::new(FromFacts);
-        let mut gates = ModemGates::new(parts(&mut log, fill).clocks);
+        let mut clocks = parts(&mut log, fill).clocks;
+        let mut gates = ModemGates::new(clocks.lent());
         gates.publish_maps();
         gates.empty_maps();
-        let maps = gates.maps();
+        let maps = clocks.read_clk_conf_power_st();
         assert_eq!(
             [
                 maps.clk_zb_st_map(),
@@ -304,14 +304,6 @@ fn the_analog_master_s_source_is_a_field() {
 /// neighbour both states clear).
 #[test]
 fn the_wifi_baseband_s_settings_change_what_each_operation_names() {
-    same(
-        |r| BasebandConfig::new(r.radio).clear_cold_start(),
-        |mut r| {
-            r.radio.modify_wifi_bb_cfg(|w| {
-                w.clear_bit_0_opaque().set_wifi_enable(WifiEnable::Disabled);
-            });
-        },
-    );
     for state in [WifiEnable::Disabled, WifiEnable::Enabled] {
         same(
             |r| BasebandConfig::new(r.radio).set_wifi(state),
@@ -386,15 +378,7 @@ fn the_gain_control_s_updates_are_the_rom_s_and_keep_the_rest() {
 fn the_baseband_s_settings_are_written_field_by_field() {
     type Operation = fn(&mut BasebandConfig<Placed<'_>>);
     type Expected = fn(&mut ModemSysconRadio<Placed<'_>>);
-    let settings: [(Operation, Expected); 6] = [
-        (
-            |config| config.clear_cold_start(),
-            |radio| {
-                radio.modify_wifi_bb_cfg(|w| {
-                    w.clear_bit_0_opaque().set_wifi_enable(WifiEnable::Disabled);
-                });
-            },
-        ),
+    let settings: [(Operation, Expected); 5] = [
         (
             |config| config.set_wifi(WifiEnable::Enabled),
             |radio| {

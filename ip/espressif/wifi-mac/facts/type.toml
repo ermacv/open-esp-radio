@@ -2272,9 +2272,8 @@ provenance = "observed"
 sources = ["BLOB_LIBPP_HAL_CRYPTO"]
 provenance = "observed"
 
-[review.entity."KEY_VALID_BITMAP.RESERVED_HIGH"]
+[review.entity."KEY_VALID_BITMAP.BITS_25_31_OPAQUE"]
 sources = ["BLOB_LIBPP_HAL_CRYPTO"]
-provenance = "observed"
 
 [review.entity."CORE_ENABLE_CONTROL"]
 sources = ["BLOB_LIBPP_HAL_ENABLE_MAC", "BLOB_LIBPP_DEBUG_STATISTICS_CONTROL"]
@@ -9880,11 +9879,10 @@ class = "plain"
 description = "Validity of key-table entry twenty-four."
 
 [[registers.fields]]
-name = "RESERVED_HIGH"
+name = "BITS_25_31_OPAQUE"
 bits = "31:25"
 class = "plain"
-description = "Reserved bits 31:25. Complete validity writes publish zero here."
-write-range = { min = 0x0, max = 0x0 }
+description = "No entry of the 25 has these. hal_crypto_set_key_entry and hal_crypto_clr_key_entry each read the word, change the one bit of their entry and store it, so what is read here is written back."
 
 [[registers]]
 name = "CORE_ENABLE_CONTROL"

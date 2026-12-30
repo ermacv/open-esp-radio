@@ -4,7 +4,7 @@
 use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::modem_syscon::{
-    ModemSysconRadio, wifi_bb_cfg,
+    ModemSysconRadio,
     wifi_bb_cfg::{Bit28Opaque, BssCbw40Digital, WifiEnable},
 };
 
@@ -28,16 +28,6 @@ impl<P: Placement> BasebandConfig<P> {
     /// Own the settings' word. No MMIO.
     pub const fn new(part: ModemSysconRadio<P>) -> Self {
         Self(part)
-    }
-
-    /// Clear the enable and the unnamed bit beside it, as a registration begins.
-    ///
-    /// SOURCE: S31_MODEM_SYSCON_STRUCT, S31_ESP_PACS_SVD.
-    pub fn clear_cold_start(&mut self) {
-        self.0.modify_wifi_bb_cfg(|w| {
-            w.clear_bit_0_opaque();
-            w.set_wifi_enable(WifiEnable::Disabled);
-        });
     }
 
     /// Switch the baseband on or off.
@@ -91,10 +81,5 @@ impl<P: Placement> BasebandConfig<P> {
         self.set_mac_side(Bit28Opaque::Enabled);
         self.set_wifi(WifiEnable::Disabled);
         self.set_wifi(WifiEnable::Enabled);
-    }
-
-    /// The settings as they stand. The PHY's PBUS force asks the enable, as the vendor does.
-    pub fn read(&self) -> wifi_bb_cfg::R {
-        self.0.read_wifi_bb_cfg()
     }
 }

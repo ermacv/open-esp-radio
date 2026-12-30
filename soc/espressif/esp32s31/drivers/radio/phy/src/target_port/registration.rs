@@ -18,7 +18,7 @@
 use oer_ip_espressif_fe_block::registers::frequency_control::HardwareFrequencyDisable as PhyFrequencyControl;
 use oer_soc_espressif_esp32s31_hal::{
     analog_i2c::Host, radio::owner::CalibrationAccess, radio::phy::prelude,
-    types::PhyBbpllCalibration,
+    types::PhyBbpllCalibration, types::PhyWifiEnable,
 };
 
 use super::{PhyObserver, Timer};
@@ -71,7 +71,7 @@ where
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(self.registers)
-            .clear_cold_start();
+            .set_wifi(PhyWifiEnable::Disabled);
         force_txrx::<_>(self.timer, self.registers, ForceTxRx::Hold);
         Ok(())
     }
