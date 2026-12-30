@@ -37,9 +37,9 @@ mod quantities;
 mod queue;
 
 pub use quantities::{
-    MacAifsn, MacBackoff, MacHeApepLength, MacHeDcm, MacHeSpatialReuse, MacHtLength,
-    MacLegacyLength, MacMinimumMpduLength, MacTxDescriptorCount, MacTxKey, MacTxTimeout,
-    TX_CCMP_MIC_BYTES, TX_FCS_BYTES, TX_TAIL_BYTES, TxMic, TxPsdu,
+    CCMP_MIC_BYTES, FCS_BYTES, MacAifsn, MacBackoff, MacHeApepLength, MacHeDcm, MacHeSpatialReuse,
+    MacHtLength, MacLegacyLength, MacMinimumMpduLength, MacTxDescriptorCount, MacTxKey,
+    MacTxTimeout, TX_TAIL_BYTES, TxMic, TxPsdu,
 };
 
 /// The four power codes of an ordinary queue.

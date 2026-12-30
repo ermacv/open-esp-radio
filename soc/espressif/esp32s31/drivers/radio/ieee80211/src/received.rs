@@ -3,8 +3,8 @@
 //! evidence.
 
 use oer_ip_espressif_modem_pwr_block::MacTime;
-use oer_ip_espressif_wifi_mac_block::MacLegacyRate;
 use oer_ip_espressif_wifi_mac_block::receive::FRAME_AT;
+use oer_ip_espressif_wifi_mac_block::{CCMP_MIC_BYTES, FCS_BYTES, MacLegacyRate};
 use oer_ip_espressif_wifi_mac_receive_order::FrameBytes;
 use oer_portable_values_bounded::{Length, bits::U32};
 use oer_portable_values_counter::Reading;
@@ -42,11 +42,6 @@ pub const LONG_PLACE: usize = 4_992;
 pub const fn longest_in(place: usize) -> usize {
     place.saturating_sub(HEADER)
 }
-
-/// A frame's FCS, which the MAC checks and writes to no buffer.
-const FCS: usize = 4;
-/// The MIC of CCMP-128, the one cipher whose keys the port writes (IEEE Std 802.11-2024, 12.5.2.2).
-const MIC: usize = 8;
 
 /// Why the port cannot vouch for a unit, which goes back unread.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -151,7 +146,7 @@ pub fn frame(header: &[u8; HEADER], written: FrameBytes) -> Result<Frame<'_>, Un
         }
     }
     let lies = usize::from(tail.dump_length().length()).checked_sub(WifiRxControlTail::SIZE);
-    let sent = usize::from(tail.signal_length().length()).checked_sub(FCS);
+    let sent = usize::from(tail.signal_length().length()).checked_sub(FCS_BYTES);
     let (Some(octets), Some(sent)) = (lies, sent) else {
         return Err(Unvouched::Length);
     };
@@ -160,7 +155,8 @@ pub fn frame(header: &[u8; HEADER], written: FrameBytes) -> Result<Frame<'_>, Un
     }
     let mic = match sent.checked_sub(octets) {
         Some(0) => Mic::AsSent,
-        Some(MIC) => Mic::Checked,
+        // CCMP-128's is the one cipher whose keys the port writes.
+        Some(CCMP_MIC_BYTES) => Mic::Checked,
         _ => return Err(Unvouched::Length),
     };
     match Length::new(octets) {

@@ -26,15 +26,16 @@ pub enum TxMic {
     Ccmp128,
 }
 
-/// The FCS the MAC appends after the MPDU and its MIC.
-pub const TX_FCS_BYTES: usize = 4;
+/// The FCS behind an MPDU and its MIC: the MAC appends it to what it sends, and checks it of what it receives and
+/// writes it to no buffer.
+pub const FCS_BYTES: usize = 4;
 
 /// The room after a buffer's MPDU: the longest MIC of [`TxMic`] and the
 /// FCS the MAC appends.
-pub const TX_TAIL_BYTES: usize = TX_CCMP_MIC_BYTES + TX_FCS_BYTES;
+pub const TX_TAIL_BYTES: usize = CCMP_MIC_BYTES + FCS_BYTES;
 
 /// The octets of a CCMP-128 MIC (IEEE Std 802.11-2024, 12.5.2.2).
-pub const TX_CCMP_MIC_BYTES: usize = 8;
+pub const CCMP_MIC_BYTES: usize = 8;
 
 /// The PSDU of a frame in a buffer of `BYTES` octets of MPDU room: the
 /// MPDU, its MIC and its FCS, which the MAC adds. At least the FCS and at
@@ -62,9 +63,9 @@ impl<const BYTES: usize> TxPsdu<BYTES> {
         let Self(mpdu, mic) = self;
         let mic = match mic {
             TxMic::None => 0,
-            TxMic::Ccmp128 => TX_CCMP_MIC_BYTES,
+            TxMic::Ccmp128 => CCMP_MIC_BYTES,
         };
-        mpdu.get().saturating_add(TX_FCS_BYTES).saturating_add(mic)
+        mpdu.get().saturating_add(FCS_BYTES).saturating_add(mic)
     }
 }
 
