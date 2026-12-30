@@ -1110,6 +1110,11 @@ impl<
         if kind == Turn::Full {
             self.publish_configuration();
         }
+        #[cfg(target_arch = "riscv32")]
+        {
+            oer_portable_machine_riscv::trial::read_all(took != Took::Full);
+            Self::has_room(self.owner.pool(), &mut self.bound);
+        }
         self.turn_ended(events);
         tally.stage(Stage::Settle, &mut self.diagnostics);
         tally.end(&mut self.diagnostics);
@@ -1192,6 +1197,20 @@ impl<
             bound.hand_back(&mut self.owner, tally.steps());
         }
         self.local.deliver(&mut self.owner, events, tally.steps());
+    }
+
+    /// MEASURE: what the sockets' lanes and the pool have free, for the level's ring.
+    #[cfg(target_arch = "riscv32")]
+    fn has_room(
+        pool: &mut Pool<'m, B, SIZE>,
+        bound: &mut [Option<Bound<'a, 'm, B, SIZE, RECEIVED, CREDITS, P::Held>>; SOCKETS],
+    ) {
+        pool.take_home();
+        for bound in bound.iter_mut().flatten() {
+            let blocks = pool.free_for(bound.group);
+            let free = bound.side.end().arrivals.free_capacity();
+            oer_portable_machine_riscv::trial::room(RECEIVED, free, blocks);
+        }
     }
 
     /// Tell `events` what was free when the turn ended.
@@ -1599,6 +1618,8 @@ impl<
                 report(events, || ServiceEvent::Returned { work });
                 ready |= work;
             }
+            #[cfg(target_arch = "riscv32")]
+            Self::has_room(owner.pool(), bound);
             report(events, || ServiceEvent::Waited { ready });
             if ready {
                 Poll::Ready(())

@@ -1994,6 +1994,7 @@ dependencies = [
  "oer-portable-time-values",
  "oer-protocols-hil-agent",
  "oer-protocols-host-link-wire",
+ "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-ip-cache-block",
 ]
 
@@ -3889,6 +3890,7 @@ dependencies = [
  "bytemuck",
  "embassy-futures",
  "heapless",
+ "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",

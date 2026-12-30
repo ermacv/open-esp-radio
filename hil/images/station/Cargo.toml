@@ -33,6 +33,7 @@ oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer = { path = "../../../oer", features = ["console", "station"] }
 oer-hil-agent = { path = "../../agent" }
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
+oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s31/composition" }
 oer-soc-espressif-esp32s31-ip-cache-block = { path = "../../../soc/espressif/esp32s31/ip/cache/block" }
 oer-hil-services-profile = { path = "../../services/profile" }
 

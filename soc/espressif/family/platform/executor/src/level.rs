@@ -271,6 +271,11 @@ pub(crate) fn wake_level<W: Wakes>(data: *const ()) {
     // place whose pend is binding `W`'s (the place's entry makes the waker
     // only after its bind, from `LevelHost::Binding = W`).
     let pend = unsafe { place::level_pend_at::<W::LevelPend>(data) };
+    #[cfg(target_arch = "riscv32")]
+    if oer_portable_machine_riscv::trial::inside() {
+        oer_portable_machine_riscv::trial::woke_itself();
+        return;
+    }
     match W::waking_hart() {
         WakingHart::Hart0(hart) => pend.pend(&hart),
         WakingHart::Hart1(hart) => pend.pend_from_hart_1(&hart),
@@ -316,6 +321,10 @@ where
     fn notify(&self) {
         match B::waking_hart() {
             WakingHart::Hart0(hart) => {
+                #[cfg(target_arch = "riscv32")]
+                if oer_portable_machine_riscv::trial::inside() {
+                    return;
+                }
                 #[cfg(target_arch = "riscv32")]
                 oer_portable_machine_riscv::passes::tick(4);
                 self.pend.from_task(&hart)

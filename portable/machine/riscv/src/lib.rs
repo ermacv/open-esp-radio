@@ -421,6 +421,22 @@ pub mod passes {
         add(3, 16 + 4 * with + long, 1);
     }
 
+    /// The network was polled by the level: 31 so many, 30 their time in 16 cycles.
+    pub fn network_polled(cycles: u32) {
+        add(3, 31, 1);
+        add(3, 30, cycles / 16);
+    }
+    /// The ring was shut: 24 so many times, 25 for so many microseconds in all.
+    pub fn ring_opened(us: u32) {
+        add(3, 24, 1);
+        add(3, 25, us);
+    }
+    /// It was opened for a pass, for it was shut long.
+    pub fn ring_guarded() {
+        add(3, 3, 1);
+        add(3, 25, 10_000);
+    }
+
     /// The longest poll of the program, of 26, and the sum of them, of 27: both in 16 cycles.
     pub fn program_polled(cycles: u32) {
         let took = cycles / 16;
@@ -463,5 +479,128 @@ pub mod passes {
         if cause & 12 != 0 {
             add(2, NOW[1].load(Relaxed).min(31) as usize, 1);
         }
+    }
+}
+
+/// MEASURE, 770/7: the radio's level polls the network of the image.
+#[cfg(target_arch = "riscv32")]
+pub mod trial {
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    use core::task::Context;
+
+    /// The level is within its loop, so whoever wakes it from there wakes itself.
+    const INSIDE: usize = 0;
+    /// It woke itself: the network's turn left work.
+    const AGAIN: usize = 1;
+    /// The network has not read all that the radio gave it.
+    const UNREAD: usize = 2;
+    /// No unit is taken from the ring: the network has no room for more.
+    const SHUT: usize = 3;
+    /// Microseconds until the network's next time, and none by the highest.
+    const DELAY: usize = 4;
+    /// When the ring was shut, in cycles.
+    const SINCE: usize = 5;
+
+    #[expect(unsafe_code, reason = "a measure")]
+    #[unsafe(link_section = ".critical.data.trial")]
+    static WORDS: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
+
+    #[expect(unsafe_code, reason = "a measure")]
+    unsafe extern "Rust" {
+        /// One poll of the image's network.
+        safe fn oer_trial_network(cx: &mut Context<'_>);
+    }
+
+    fn get(at: usize) -> u32 {
+        WORDS[at].load(Relaxed)
+    }
+    fn set(at: usize, to: u32) {
+        WORDS[at].store(to, Relaxed);
+    }
+
+    pub fn enters() {
+        set(INSIDE, 1);
+    }
+    pub fn leaves() {
+        set(INSIDE, 0);
+    }
+    pub fn inside() -> bool {
+        get(INSIDE) != 0
+    }
+    pub fn woke_itself() {
+        set(AGAIN, 1);
+    }
+
+    /// Whether a unit may be taken from the ring.
+    pub fn takes() -> bool {
+        get(UNREAD) == 0 && !is_shut()
+    }
+    pub fn is_shut() -> bool {
+        get(SHUT) != 0
+    }
+
+    /// A turn of the network: whether it left work, and the microseconds until its next time.
+    pub fn turn(cx: &mut Context<'_>) -> (bool, Option<u32>) {
+        set(AGAIN, 0);
+        set(DELAY, u32::MAX);
+        let from = crate::cycle64().count() as u32;
+        oer_trial_network(cx);
+        crate::passes::network_polled((crate::cycle64().count() as u32).wrapping_sub(from));
+        let delay = get(DELAY);
+        (get(AGAIN) != 0, (delay != u32::MAX).then_some(delay))
+    }
+
+    /// The network waits for a time so far away.
+    pub fn waits(us: u32) {
+        set(DELAY, get(DELAY).min(us));
+    }
+
+    /// A look at the lane between two frames is over: whether all was read.
+    pub fn read_all(all: bool) {
+        set(UNREAD, u32::from(!all));
+    }
+
+    /// What the socket's lane and the pool have free.
+    pub fn room(cells: usize, free: usize, blocks: usize) {
+        let now = crate::cycle64().count() as u32;
+        if is_shut() {
+            if free * 4 >= cells * 3 && blocks >= 16 {
+                set(SHUT, 0);
+                crate::passes::ring_opened(now.wrapping_sub(get(SINCE)) / 320);
+            }
+        } else if free * 4 <= cells || blocks <= 8 {
+            set(SHUT, 1);
+            set(SINCE, now);
+        }
+    }
+
+    /// Shut for 10 ms: one pass takes all the same.
+    pub fn guard() -> bool {
+        let long =
+            is_shut() && (crate::cycle64().count() as u32).wrapping_sub(get(SINCE)) >= 3_200_000;
+        if long {
+            set(SINCE, crate::cycle64().count() as u32);
+            crate::passes::ring_guarded();
+        }
+        long
+    }
+
+    /// Hold off the levels up to the radio's, whose byte is 0x5f, and what was held off before.
+    pub fn hold_off() -> usize {
+        let before: usize;
+        #[expect(unsafe_code, reason = "a measure")]
+        // SAFETY: the threshold changes only what this hart admits.
+        unsafe {
+            core::arch::asm!("csrrw {before}, 0x347, {to}", before = out(reg) before, to = in(reg) 0x5f_usize)
+        };
+        before
+    }
+
+    pub fn let_in(before: usize) {
+        #[expect(unsafe_code, reason = "a measure")]
+        // SAFETY: as in `hold_off`.
+        unsafe {
+            core::arch::asm!("csrw 0x347, {to}", "nop", "nop", "nop", to = in(reg) before)
+        };
     }
 }

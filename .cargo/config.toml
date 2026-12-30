@@ -48,7 +48,7 @@ git-fetch-with-cli = true
 # The firmware crates that declare a level's task (`level_task!`) keep its future in a static of
 # its own type, `type_alias_impl_trait`. The list is the crates that take an
 # unstable feature, no more and no fewer (the layer tests).
-RUSTC_BOOTSTRAP = "oer_build_image_compiler_facts,oer_hil_probes_esp32s31_port,oer_hil_probes_esp32s31_hart_1,oer_hil_probes_esp32s31_timer_facts,oer_soc_espressif_esp32s31_interrupt_table"
+RUSTC_BOOTSTRAP = "oer_hil_images_station,oer_build_image_compiler_facts,oer_hil_probes_esp32s31_port,oer_hil_probes_esp32s31_hart_1,oer_hil_probes_esp32s31_timer_facts,oer_soc_espressif_esp32s31_interrupt_table"
 # The numbers of a radio (`build/image/radio`) for what does not go through the image pipeline: lints, tests, `cargo
 # check`, an editor. An image never gets them: the pipeline sets the variable for every image, by its manifest.
 OER_RADIO = """

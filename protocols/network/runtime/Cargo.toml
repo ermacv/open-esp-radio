@@ -22,6 +22,9 @@ oer-protocols-network-core = { path = "../core" }
 oer-protocols-network-contracts-ethernet = { path = "../contracts/ethernet" }
 oer-protocols-network-wire = { path = "../wire" }
 
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
+
 [dev-dependencies]
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics", "zeroable_maybe_uninit"] }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }

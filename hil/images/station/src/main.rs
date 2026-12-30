@@ -1,5 +1,5 @@
 #![cfg_attr(target_arch = "riscv32", no_std, no_main)]
-#![forbid(unsafe_code)]
+#![allow(unsafe_code, reason = "a measure")]
 
 //! The HIL image of a Wi-Fi station ([`oer_hil_images_station`]).
 

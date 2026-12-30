@@ -30,9 +30,10 @@ use oer_portable_memory_placement::{Next, Place, pinned, zeroed::zeroed};
 use crate::commands::{AsksStanding, Commands};
 use crate::place::{self, Ends, Made, Places};
 use crate::settings::start::{PHY, SETTINGS};
-use crate::speed::{Idles, NothingBeside};
+use crate::speed::{Idles, NothingBeside, whole};
 use crate::stands::{Address, NOTHING, Reads, follow};
 use crate::{echo, services};
+use oer_soc_espressif_esp32s31_composition::start::SystemClock;
 use oer_soc_espressif_esp32s31_ip_cache_block::counters::{Bus, CacheCounters};
 
 /// The console's state: only the console's future touches it.
@@ -170,7 +171,7 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
         network,
         NETWORK.take(memory),
         (addresses.station.get(), u64::from(seed)),
-        LongestTurn::CHAIN,
+        LongestTurn::SHORT,
     );
 
     let mut clocks = chip.crypto_clocks.sharing(shares.crypto);
@@ -219,6 +220,7 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
                 (time.clock, NothingBeside),
             ),
             cache: chip.cache_counters,
+            level_clock: time.clock,
         },
     ) {}
 }
@@ -233,6 +235,7 @@ impl<F: core::future::Future + Unpin> core::future::Future for Timed<F> {
         mut self: core::pin::Pin<&mut Self>,
         cx: &mut core::task::Context<'_>,
     ) -> core::task::Poll<F::Output> {
+        let before = oer_portable_machine_riscv::trial::hold_off();
         let from = oer_portable_machine_riscv::cycle64().count();
         let polled = core::pin::Pin::new(&mut self.0).poll(cx);
         oer_portable_machine_riscv::passes::program_polled(
@@ -240,7 +243,64 @@ impl<F: core::future::Future + Unpin> core::future::Future for Timed<F> {
                 .count()
                 .wrapping_sub(from) as u32,
         );
+        oer_portable_machine_riscv::trial::let_in(before);
         polled
+    }
+}
+
+/// MEASURE: the network's times are told to the level that polls it.
+struct TellsTheLevel<C>(C);
+
+impl<C: Clock> Clock for TellsTheLevel<C> {
+    fn now(&self) -> oer::time::Instant {
+        self.0.now()
+    }
+}
+
+impl<C: Clock> Timer for TellsTheLevel<C> {
+    fn wait_until(&self, at: oer::time::Instant) -> impl core::future::Future<Output = ()> {
+        core::future::poll_fn(move |_| {
+            let left = at.saturating_duration_since(self.0.now());
+            if left.is_zero() {
+                return core::task::Poll::Ready(());
+            }
+            oer_portable_machine_riscv::trial::waits(whole(left));
+            core::task::Poll::Pending
+        })
+    }
+}
+
+/// MEASURE: the network's future, where the level finds it.
+type NetRun = impl core::future::Future<Output = ()>;
+
+#[define_opaque(NetRun)]
+fn net_run(
+    service: &'static mut place::Net<NetworkBrand, NetPort>,
+    port: &'static mut NetPort,
+    clock: SystemClock,
+) -> NetRun {
+    async move {
+        let timer = TellsTheLevel(clock);
+        // Nobody stops it: whatever ends a run, the next goes on.
+        loop {
+            service.run(port, &timer, &mut ()).await;
+        }
+    }
+}
+
+struct OfTheLevel(core::cell::UnsafeCell<Option<NetRun>>);
+// SAFETY: written once by the start with the level held off, and from there on the level's alone.
+unsafe impl Sync for OfTheLevel {}
+static NET_RUN: OfTheLevel = OfTheLevel(core::cell::UnsafeCell::new(None));
+
+// SAFETY: the one function of its name.
+#[unsafe(no_mangle)]
+fn oer_trial_network(cx: &mut core::task::Context<'_>) {
+    // SAFETY: the level's loop alone calls this, and never within itself.
+    let run = unsafe { &mut *NET_RUN.0.get() };
+    if let Some(run) = run {
+        // SAFETY: it lies in a static and is never moved.
+        let _ = core::future::Future::poll(unsafe { core::pin::Pin::new_unchecked(run) }, cx);
     }
 }
 
@@ -289,6 +349,7 @@ impl<I: Fn() -> Option<oer::time::Duration>> Idles for Counts<I> {
 /// What the users of the radio have.
 struct Beside<'a, C> {
     cache: CacheCounters,
+    level_clock: SystemClock,
     runner: Runner<'a>,
     /// The station's address.
     own: Eui48,
@@ -357,6 +418,7 @@ fn users<C: Clock>(
         sampler,
         station: (commands, standing),
         cache,
+        level_clock,
     } = beside;
     let Ends { mut udp, mut tcp } = ends;
     let on_hart = runner.hart.on_hart();
@@ -379,14 +441,12 @@ fn users<C: Clock>(
     );
     #[cfg(not(oer_profile))]
     let (core::marker::PhantomData, mut reads, mut commands) = (sampler, reads, commands);
-    pinned!(
-        net = async {
-            // Nobody stops it: whatever ends a run, the next goes on.
-            loop {
-                service.run(port, timer, &mut ()).await;
-            }
-        }
-    );
+    {
+        let before = oer_portable_machine_riscv::trial::hold_off();
+        // SAFETY: the level is held off, and nobody else reaches it.
+        unsafe { *NET_RUN.0.get() = Some(net_run(service, port, level_clock)) };
+        oer_portable_machine_riscv::trial::let_in(before);
+    }
     pinned!(
         echoes = async {
             pinned!(datagrams = echo::datagrams(&mut udp, &mut speed, timer, &idles));
@@ -417,7 +477,7 @@ fn users<C: Clock>(
     runner.run((
         (Root::new(radio), (Root::new(control), Root::new(curves))),
         (
-            (Root::new(net), Root::new(core::pin::pin!(Timed(echoes)))),
+            Root::new(core::pin::pin!(Timed(echoes))),
             (Root::new(follows), Root::new(host)),
         ),
     ))

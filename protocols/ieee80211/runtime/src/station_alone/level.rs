@@ -240,6 +240,18 @@ pub struct Around<'t, P, N, V, D, A> {
     pub reads: &'t mut A,
 }
 
+/// MEASURE: what came, without the ring's units and the network's room, while no unit is to be taken.
+#[cfg(target_arch = "riscv32")]
+fn without_the_ring(came: data::Came, all_the_same: bool) -> data::Came {
+    if all_the_same || oer_portable_machine_riscv::trial::takes() {
+        return came;
+    }
+    let mut came = came;
+    came.port.rx = Signal::Quiet;
+    came.network.receives = Signal::Quiet;
+    came
+}
+
 /// Serve an installation until it is released: a pass, and the wait for the next one ([`data::wait`]).
 ///
 /// The controller tells this task by `told` of a command, and of a frame that it read; `controller` tells
@@ -299,6 +311,8 @@ where
         reads,
     } = around;
     let mut between = Between::FIRST;
+    #[cfg(target_arch = "riscv32")]
+    let mut left = (false, None);
     loop {
         let passed = poll_fn(|cx| {
             // Before the lanes are looked into: what is put there from here on wakes this task.
@@ -307,7 +321,11 @@ where
             oer_portable_machine_riscv::passes::begins();
             up.take_read();
             let now = timer.now();
+            #[cfg(target_arch = "riscv32")]
+            oer_portable_machine_riscv::trial::enters();
             let came = data::Came::poll(port, network, cx, now);
+            #[cfg(target_arch = "riscv32")]
+            let came = without_the_ring(came, oer_portable_machine_riscv::trial::guard());
             #[cfg(target_arch = "riscv32")]
             let facts = {
                 use oer_protocols_ieee80211_contracts_lower_mac::{HardwareIs, TxContender};
@@ -330,6 +348,15 @@ where
             #[cfg(target_arch = "riscv32")]
             oer_portable_machine_riscv::passes::ends(facts);
             reads.read(port, engine, events, cx);
+            #[cfg(target_arch = "riscv32")]
+            {
+                left = if passed.released.is_none() {
+                    oer_portable_machine_riscv::trial::turn(cx)
+                } else {
+                    (false, None)
+                };
+                oer_portable_machine_riscv::trial::leaves();
+            }
             Poll::Ready(passed)
         })
         .await;
@@ -343,10 +370,50 @@ where
         if between.goes_on() {
             continue;
         }
+        #[cfg(target_arch = "riscv32")]
+        if left.0 {
+            continue;
+        }
+        // The network's time is one of the level's.
+        #[cfg(target_arch = "riscv32")]
+        let until = {
+            let now = timer.now();
+            let after = |us: u32| {
+                now.saturating_add(oer_portable_time_values::Duration::from_micros(us.into()))
+            };
+            let guard = oer_portable_machine_riscv::trial::is_shut().then(|| after(10_000));
+            [between.until, left.1.map(after), guard]
+                .into_iter()
+                .flatten()
+                .min()
+        };
+        #[cfg(not(target_arch = "riscv32"))]
+        let until = between.until;
+        #[cfg(target_arch = "riscv32")]
+        if oer_portable_machine_riscv::trial::is_shut() {
+            // The ring stands: whatever else comes ends the wait, and any wake that is not of a unit.
+            pinned!(mut time = async {
+                match until {
+                    Some(at) => timer.wait_until(at).await,
+                    None => core::future::pending().await,
+                }
+            });
+            let mut woken = false;
+            poll_fn(|cx| {
+                let came = data::Came::poll(port, network, cx, timer.now());
+                if woken || !without_the_ring(came, false).is_empty() {
+                    return Poll::Ready(());
+                }
+                woken = true;
+                time.as_mut().poll(cx)
+            })
+            .await;
+            continue;
+        }
         pinned!(mut came = data::wait(engine, port, network, between.data, timer));
         pinned!(
             mut moves = async {
-                match between.until {
+                match until {
                     Some(at) => timer.wait_until(at).await,
                     None => core::future::pending().await,
                 }
