@@ -481,6 +481,23 @@ impl Network {
         for (at, side) in sides.iter_mut().enumerate() {
             let own = side.own;
             let late = side.every;
+            // MEASURE: a frame is overdue by 50 ms. A buffer lies in the lane that nobody woke for (1), or none
+            // does (2): then the radio is told again, and what comes of it is seen at the next look.
+            if let Work::Offers(offers) = work
+                && offers.side == at
+                && offers.left > 0
+                && offers.due.saturating_add(Duration::from_millis(50)) < now
+            {
+                if side.port.register(cx).is_ready() {
+                    came.stall |= 1;
+                } else {
+                    came.stall |= if came.stall & 2 == 0 { 2 } else { 4 };
+                    side.port.tells_again();
+                    if side.port.register(cx).is_ready() {
+                        came.stall |= 8;
+                    }
+                }
+            }
             let quiet = late.is_some() && now < side.reads_at;
             loop {
                 if !quiet {
@@ -504,25 +521,11 @@ impl Network {
                     }
                     Work::Offers(_) | Work::Nothing => {}
                 }
-                let overdue = match work {
-                    Work::Offers(offers) if offers.side == at && offers.left > 0 => {
-                        offers.due.saturating_add(Duration::from_secs(1)) < now
-                    }
-                    _ => false,
-                };
-                let mut first = true;
-                loop {
-                    let lent = side
-                        .port
-                        .lend(|asked, slot| work.write(ways, (own, asked), slot, now));
-                    if overdue && first && came.stall == 0 {
-                        came.stall = if lent == Lent::One { 1 } else { 2 };
-                    }
-                    first = false;
-                    if lent != Lent::One {
-                        break;
-                    }
-                }
+                while side
+                    .port
+                    .lend(|asked, slot| work.write(ways, (own, asked), slot, now))
+                    == Lent::One
+                {}
                 side.port.flush();
                 if late.is_some() || side.port.register(cx).is_pending() {
                     break;
@@ -546,6 +549,8 @@ impl Network {
             // A side that is read late is looked at each half a millisecond: its lane wakes nobody then.
             let looks = self.sides.iter().any(|side| side.every.is_some());
             let looks = looks.then(|| now.saturating_add(Duration::from_micros(500)));
+            let offers = matches!(&self.work, Work::Offers(offers) if offers.left > 0);
+            let looks = looks.or(offers.then(|| now.saturating_add(Duration::from_millis(60))));
             let due = self.work.due(now);
             let next = [due, until, looks].into_iter().flatten().min();
             pinned!(

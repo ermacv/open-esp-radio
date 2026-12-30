@@ -248,6 +248,11 @@ impl<
     H: Stands,
 > Port<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>
 {
+    /// MEASURE: tell the radio's level again, of nothing new.
+    pub fn tells_again(&mut self) {
+        self.marked.notify();
+    }
+
     /// Take from the lane up to the next unit, which is read next.
     fn pull(&mut self) {
         while self.front.is_lane() {
