@@ -478,6 +478,10 @@ fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     let ear = Listens::by_the_observer(cx, "sent.pcap", wide.capture())?;
     let (sent, _) = from_the_station(cx, &joined.socket, Goes::One, &mut Beside::Nobody)?;
     // The ear ends behind the router's word, so that it has the frame that is the last to that.
+    let before = own_passes(cx)?;
+    let (sent, _) = from_the_station(cx, &joined.socket, Goes::One, &mut Beside::Nobody)?;
+    let after = own_passes(cx)?;
+    cx.measure("passes", json!([before, after]));
     let behind = Network::link(cx, "sent-ends", joined.own)?;
     let heard = ear.ends_with_rates(air::Way::From(joined.own))?;
     let now = own_chains(cx)?;
