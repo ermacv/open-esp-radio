@@ -16,7 +16,7 @@ impl Birth<SEATS> for Shares {
 fn a_network_serves_from_its_birth_and_its_next_run_opens_the_same_again() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new(BlockStorage::<SIZE, POOL>::uninit()));
-        let storage: &mut ConnectionStorage<'_, '_, _, SIZE, PLACES, GIVEN, CELLS, 8, 4, 4, 2> =
+        let storage: &mut ConnectionStorage<'_, '_, _, SIZE, PLACES, GIVEN, CELLS, 8, 4, 2> =
             ConnectionStorage::place(Box::leak(Box::new_uninit()));
         let terms = TcpTerms::new(Duration::from_millis(40), REST).unwrap();
         let Born {
@@ -24,7 +24,7 @@ fn a_network_serves_from_its_birth_and_its_next_run_opens_the_same_again() {
             pool,
             tcp,
             seats: kept,
-        }: Born<'_, '_, _, Shares, SIZE, POOL, SEATS> =
+        }: Born<'_, '_, _, Shares, SIZE, SEATS> =
             born(right, memory, storage, terms, Secret::new([3, 5]));
         let ipv4 = Ipv4::new(
             Ipv4Address::new(OUR_IP),

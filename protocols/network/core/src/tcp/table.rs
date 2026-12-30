@@ -42,27 +42,32 @@ const FIRST_PORT: u16 = 1024;
 /// How many there are from it on.
 const PORTS: usize = (u16::MAX - FIRST_PORT) as usize + 1;
 
+/// The answers owed at once to segments of no connection.
+///
+/// They wait for a buffer of the port alone, so two are many. One past them is not made and told, and nothing is lost
+/// by that: whoever sent the segment sends it again (RFC 9293, 3.8.1) and is answered then. So it is no
+/// composition's to choose.
+pub(crate) const ANSWERS: usize = 2;
+
 /// The memory of one interface's connections, which its composition owns:
 /// [`claim_with_tcp`] makes the table over it.
 ///
 /// `PLACES` connections at once, each with at most `BLOCKS` blocks given and
 /// not acknowledged, `SEGMENTS` segments under way, and a window of `CELLS`
-/// blocks. `WAITS` pairs are in TIME-WAIT, and `ANSWERS` answers owed at once
-/// to segments of no connection: one past them is not made, and its sender's
-/// next segment gets one. `LISTENERS` ports are listened on at once.
+/// blocks. `WAITS` pairs are in TIME-WAIT. `LISTENERS` ports are listened on at once.
 ///
 /// A block given is a segment at least, so there are as many records of those:
 ///
 /// ```
 /// # use oer_protocols_network_core::ConnectionStorage;
 /// let mut place = core::mem::MaybeUninit::uninit();
-/// ConnectionStorage::<'_, '_, (), 64, 2, 2, 2, 2, 1, 1, 1>::place(&mut place);
+/// ConnectionStorage::<'_, '_, (), 64, 2, 2, 2, 2, 1, 1>::place(&mut place);
 /// ```
 ///
 /// ```compile_fail,E0080
 /// # use oer_protocols_network_core::ConnectionStorage;
 /// let mut place = core::mem::MaybeUninit::uninit();
-/// ConnectionStorage::<'_, '_, (), 64, 2, 2, 2, 1, 1, 1, 1>::place(&mut place);
+/// ConnectionStorage::<'_, '_, (), 64, 2, 2, 2, 1, 1, 1>::place(&mut place);
 /// ```
 ///
 /// The numbers end here: a table is of one type whatever they are, so its code
@@ -79,7 +84,6 @@ pub struct ConnectionStorage<
     const CELLS: usize,
     const SEGMENTS: usize,
     const WAITS: usize,
-    const ANSWERS: usize,
     const LISTENERS: usize,
 > {
     /// Each made where it lies, by [`Self::open`]: an array of them would be made
@@ -128,7 +132,7 @@ struct Rings<
 /// listens, and its composition opens none. A table has a place at least, so
 /// that a [`ConnectionId`] always finds one.
 pub type NoConnections<'t, 'm, B, const SIZE: usize> =
-    ConnectionStorage<'t, 'm, B, SIZE, 1, 1, 1, 1, 1, 1, 0>;
+    ConnectionStorage<'t, 'm, B, SIZE, 1, 1, 1, 1, 1, 0>;
 
 impl<
     't,
@@ -140,16 +144,15 @@ impl<
     const CELLS: usize,
     const SEGMENTS: usize,
     const WAITS: usize,
-    const ANSWERS: usize,
     const LISTENERS: usize,
-> ConnectionStorage<'t, 'm, B, SIZE, PLACES, BLOCKS, CELLS, SEGMENTS, WAITS, ANSWERS, LISTENERS>
+> ConnectionStorage<'t, 'm, B, SIZE, PLACES, BLOCKS, CELLS, SEGMENTS, WAITS, LISTENERS>
 {
     /// Made in `place`, where it stays: no table is over it yet. Its numbers are
     /// checked when this compiles.
     pub fn place(place: &mut MaybeUninit<Self>) -> &mut Self {
         const {
-            if WAITS == 0 || ANSWERS == 0 {
-                panic!("a table has a wait and an answer");
+            if WAITS == 0 {
+                panic!("a table has a wait");
             }
             if SEGMENTS < BLOCKS {
                 panic!("a block given is a segment at least");
@@ -248,11 +251,11 @@ pub type Opened<
 /// # use oer_protocols_network_core::{BlockStorage, Brand, ConnectionStorage, NetworkClaim, Secret, TcpTerms, claim_with_tcp};
 /// fn twice<B: Brand>(right: NetworkClaim<B>, terms: TcpTerms, secret: Secret) {
 ///     let blocks = Box::leak(Box::new(BlockStorage::<64, 1>::uninit()));
-///     let table: &mut ConnectionStorage<'_, '_, B, 64, 1, 1, 1, 1, 1, 1, 1> =
+///     let table: &mut ConnectionStorage<'_, '_, B, 64, 1, 1, 1, 1, 1, 1> =
 ///         ConnectionStorage::place(Box::leak(Box::new_uninit()));
 ///     let first = claim_with_tcp(right, blocks, table, terms, secret);
 ///     let blocks = Box::leak(Box::new(BlockStorage::<64, 1>::uninit()));
-///     let table: &mut ConnectionStorage<'_, '_, B, 64, 2, 1, 1, 1, 1, 1, 1> =
+///     let table: &mut ConnectionStorage<'_, '_, B, 64, 2, 1, 1, 1, 1, 1> =
 ///         ConnectionStorage::place(Box::leak(Box::new_uninit()));
 ///     let second = claim_with_tcp(right, blocks, table, terms, secret);
 /// }
@@ -264,7 +267,7 @@ pub type Opened<
 /// # use oer_protocols_network_core::{BlockStorage, Brand, ConnectionStorage, NetworkClaim, Secret, TcpTerms, claim_with_tcp};
 /// fn once<B: Brand>(right: NetworkClaim<B>, terms: TcpTerms, secret: Secret) {
 ///     let blocks = Box::leak(Box::new(BlockStorage::<64, 1>::uninit()));
-///     let table: &mut ConnectionStorage<'_, '_, B, 64, 1, 1, 1, 1, 1, 1, 1> =
+///     let table: &mut ConnectionStorage<'_, '_, B, 64, 1, 1, 1, 1, 1, 1> =
 ///         ConnectionStorage::place(Box::leak(Box::new_uninit()));
 ///     let first = claim_with_tcp(right, blocks, table, terms, secret);
 /// }
@@ -280,7 +283,6 @@ pub fn claim_with_tcp<
     const CELLS: usize,
     const SEGMENTS: usize,
     const WAITS: usize,
-    const ANSWERS: usize,
     const LISTENERS: usize,
 >(
     right: NetworkClaim<B>,
@@ -295,7 +297,6 @@ pub fn claim_with_tcp<
         CELLS,
         SEGMENTS,
         WAITS,
-        ANSWERS,
         LISTENERS,
     >,
     terms: TcpTerms,
@@ -322,7 +323,7 @@ pub struct FirstListener {
 ///
 /// ```compile_fail,E0080
 /// # use oer_protocols_network_core::{BlockStorage, ConnectionStorage, FirstListener, ImageNetwork, NetworkClaim, Secret, TcpTerms, claim_listening};
-/// type Table = ConnectionStorage<'static, 'static, ImageNetwork<()>, 64, 1, 1, 1, 1, 1, 1, 0>;
+/// type Table = ConnectionStorage<'static, 'static, ImageNetwork<()>, 64, 1, 1, 1, 1, 1, 0>;
 /// fn made(
 ///     right: NetworkClaim<ImageNetwork<()>>,
 ///     blocks: &'static mut BlockStorage<'static, 64, 1>,
@@ -338,7 +339,7 @@ pub struct FirstListener {
 ///
 /// ```
 /// # use oer_protocols_network_core::{BlockStorage, ConnectionStorage, FirstListener, ImageNetwork, NetworkClaim, Secret, TcpTerms, claim_listening};
-/// type Table = ConnectionStorage<'static, 'static, ImageNetwork<()>, 64, 1, 1, 1, 1, 1, 1, 1>;
+/// type Table = ConnectionStorage<'static, 'static, ImageNetwork<()>, 64, 1, 1, 1, 1, 1, 1>;
 /// fn made(
 ///     right: NetworkClaim<ImageNetwork<()>>,
 ///     blocks: &'static mut BlockStorage<'static, 64, 1>,
@@ -360,7 +361,6 @@ pub fn claim_listening<
     const CELLS: usize,
     const SEGMENTS: usize,
     const WAITS: usize,
-    const ANSWERS: usize,
     const LISTENERS: usize,
 >(
     right: NetworkClaim<B>,
@@ -375,7 +375,6 @@ pub fn claim_listening<
         CELLS,
         SEGMENTS,
         WAITS,
-        ANSWERS,
         LISTENERS,
     >,
     terms: TcpTerms,
@@ -960,10 +959,10 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
         })
     }
 
-    fn arrives<const N: usize>(
+    fn arrives(
         &mut self,
         reached: &Reached<'_>,
-        pool: &mut Pool<'m, B, SIZE, N>,
+        pool: &mut Pool<'m, B, SIZE>,
         serials: &mut Serials,
     ) -> Result<(), Told> {
         let now = reached.now;
@@ -1200,12 +1199,12 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
     /// A segment of a pair in its handshake with a listener. If it ends the
     /// handshake, the connection has its place from here on, and the segment
     /// goes on to it.
-    fn completes<const N: usize>(
+    fn completes(
         &mut self,
         reached: &Reached<'_>,
         pair: Pair,
         arrival: &Arrival<'_>,
-        pool: &mut Pool<'m, B, SIZE, N>,
+        pool: &mut Pool<'m, B, SIZE>,
         serials: &mut Serials,
     ) -> Result<After, Told> {
         let Some(at) = self.halves.iter().position(|half| half.pair == pair) else {
@@ -1317,12 +1316,7 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
 
     /// The connection of `serial` ended as `ending`: its blocks go home, but
     /// what it received before the peer's close stays to be read.
-    fn end<const N: usize>(
-        &mut self,
-        serial: Serial,
-        ending: Ending,
-        pool: &mut Pool<'m, B, SIZE, N>,
-    ) {
+    fn end(&mut self, serial: Serial, ending: Ending, pool: &mut Pool<'m, B, SIZE>) {
         let place = self
             .places
             .iter_mut()
@@ -1333,11 +1327,7 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
         }
     }
 
-    fn end_all<const N: usize>(
-        &mut self,
-        pool: &mut Pool<'m, B, SIZE, N>,
-        ends: impl Fn(&Running) -> Option<Ending>,
-    ) {
+    fn end_all(&mut self, pool: &mut Pool<'m, B, SIZE>, ends: impl Fn(&Running) -> Option<Ending>) {
         for place in self.places.iter_mut() {
             if let Standing::Running(running) = &place.standing
                 && let Some(ending) = ends(running)
@@ -1387,7 +1377,7 @@ impl<'t, 'm, B, const SIZE: usize> Place<'t, 'm, B, SIZE> {
     }
 
     /// How the connection here ended: so, or before.
-    fn end<const N: usize>(&mut self, ending: Ending, pool: &mut Pool<'m, B, SIZE, N>) -> Ending {
+    fn end(&mut self, ending: Ending, pool: &mut Pool<'m, B, SIZE>) -> Ending {
         let holder = match &self.standing {
             Standing::Running(running) => running.holder,
             Standing::Ended { ending, .. } => return *ending,
@@ -1411,7 +1401,7 @@ impl<'t, 'm, B, const SIZE: usize> Place<'t, 'm, B, SIZE> {
     }
 
     /// The place is free, and its end told. A running connection is aborted.
-    fn leave<const N: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, N>) -> End {
+    fn leave(&mut self, pool: &mut Pool<'m, B, SIZE>) -> End {
         let ending = self.end(Ending::Aborted, pool);
         self.stores.receive.release(pool);
         self.standing = Standing::Ended {
@@ -1561,10 +1551,10 @@ pub(crate) mod sealed {
         fn before(&self, place: RowIndex) -> usize;
         /// A segment reached the interface; its address is ours, and its
         /// source a host's.
-        fn input<const N: usize>(
+        fn input(
             &mut self,
             reached: &Reached<'_>,
-            pool: &mut Pool<'m, B, SIZE, N>,
+            pool: &mut Pool<'m, B, SIZE>,
             serials: &mut Serials,
         ) -> Result<(), Told>;
         /// The `nth` answer owed to a stranger, the station it goes to and its
@@ -1590,12 +1580,7 @@ pub(crate) mod sealed {
         /// something for it.
         fn hop(&self, place: RowIndex) -> Option<(Ipv4Address, Works)>;
         /// Take what time brings at `now`, with `free` blocks in the pool.
-        fn tick<const N: usize>(
-            &mut self,
-            now: Instant,
-            segment_size: SegmentSize,
-            pool: &mut Pool<'m, B, SIZE, N>,
-        );
+        fn tick(&mut self, now: Instant, segment_size: SegmentSize, pool: &mut Pool<'m, B, SIZE>);
         /// When [`Self::tick`] has something.
         fn deadline(&self) -> Option<Instant>;
         /// A wrapping count that moves whenever a connection ends by itself.
@@ -1604,25 +1589,21 @@ pub(crate) mod sealed {
         fn opens(&self) -> u32;
         /// No neighbor answers at `hop`: what is being opened through it
         /// ends.
-        fn unreachable<const N: usize>(
-            &mut self,
-            hop: Ipv4Address,
-            pool: &mut Pool<'m, B, SIZE, N>,
-        );
+        fn unreachable(&mut self, hop: Ipv4Address, pool: &mut Pool<'m, B, SIZE>);
         /// A message tells of `trouble` with a segment of ours: the one of
         /// `pair` that began at `at`.
-        fn troubled<const N: usize>(
+        fn troubled(
             &mut self,
             now: Instant,
             pair: Pair,
             at: SequenceNumber,
             trouble: Trouble,
-            pool: &mut Pool<'m, B, SIZE, N>,
+            pool: &mut Pool<'m, B, SIZE>,
         ) -> Result<(), Stray>;
         /// The interface's address is `ipv4` now.
-        fn readdressed<const N: usize>(&mut self, ipv4: &Ipv4, pool: &mut Pool<'m, B, SIZE, N>);
+        fn readdressed(&mut self, ipv4: &Ipv4, pool: &mut Pool<'m, B, SIZE>);
         /// The core ends, and every connection with it.
-        fn retire<const N: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, N>);
+        fn retire(&mut self, pool: &mut Pool<'m, B, SIZE>);
     }
 
     /// What an application asks of a table, through the core.
@@ -1636,34 +1617,34 @@ pub(crate) mod sealed {
         ) -> Result<ListenerId<B>, ListenRefused>;
         /// The oldest connection of the listener nobody was given yet: its
         /// window may grow to `window`.
-        fn accept<const N: usize>(
+        fn accept(
             &mut self,
             id: &ListenerId<B>,
             window: WindowBlocks,
             segment_size: SegmentSize,
-            pool: &Pool<'m, B, SIZE, N>,
+            pool: &Pool<'m, B, SIZE>,
         ) -> Option<Accepted<B>>;
         /// End the listener, its handshakes and the connections nobody was
         /// given: `Ok(Err(_))` if a peer could not be told.
-        fn unlisten<const N: usize>(
+        fn unlisten(
             &mut self,
             id: ListenerId<B>,
             station: impl Fn(Ipv4Address) -> Option<IndividualAddress>,
             serials: &mut Serials,
-            pool: &mut Pool<'m, B, SIZE, N>,
+            pool: &mut Pool<'m, B, SIZE>,
         ) -> Result<(), Told>;
         /// Whether a place is free.
         ///
         /// # Errors
         /// [`ConnectRefused::NoPlace`].
         fn vacant(&self) -> Result<RowIndex, ConnectRefused>;
-        fn open<const N: usize>(
+        fn open(
             &mut self,
             now: Instant,
             place: RowIndex,
             wanted: Wanted,
             serial: Serial,
-            pool: &mut Pool<'m, B, SIZE, N>,
+            pool: &mut Pool<'m, B, SIZE>,
         ) -> ConnectionId<B>;
         fn write(
             &mut self,
@@ -1671,38 +1652,29 @@ pub(crate) mod sealed {
             id: &ConnectionId<B>,
             block: Block<'m, B, SIZE>,
         ) -> Result<(), WriteRefused<'m, B, SIZE>>;
-        fn read<const N: usize>(
+        fn read(
             &mut self,
             id: &ConnectionId<B>,
             segment_size: SegmentSize,
-            pool: &mut Pool<'m, B, SIZE, N>,
+            pool: &mut Pool<'m, B, SIZE>,
         ) -> Result<Read<'m, B, SIZE>, NoBlock>;
-        fn finish<const N: usize>(
-            &mut self,
-            now: Instant,
-            id: &ConnectionId<B>,
-            pool: &mut Pool<'m, B, SIZE, N>,
-        );
-        fn abort<const N: usize>(
+        fn finish(&mut self, now: Instant, id: &ConnectionId<B>, pool: &mut Pool<'m, B, SIZE>);
+        fn abort(
             &mut self,
             id: ConnectionId<B>,
             station: impl FnOnce(Ipv4Address) -> Option<IndividualAddress>,
             serials: &mut Serials,
-            pool: &mut Pool<'m, B, SIZE, N>,
+            pool: &mut Pool<'m, B, SIZE>,
         ) -> (End, Result<(), Told>);
         /// The end of a connection, which it has now if it had none: its peer is
         /// not told.
-        fn leave<const N: usize>(
-            &mut self,
-            id: ConnectionId<B>,
-            pool: &mut Pool<'m, B, SIZE, N>,
-        ) -> End;
+        fn leave(&mut self, id: ConnectionId<B>, pool: &mut Pool<'m, B, SIZE>) -> End;
         fn progress(&self, id: &ConnectionId<B>) -> Progress;
         fn stored(&self, id: &ConnectionId<B>) -> Stored;
-        fn take_end<const N: usize>(
+        fn take_end(
             &mut self,
             id: ConnectionId<B>,
-            pool: &mut Pool<'m, B, SIZE, N>,
+            pool: &mut Pool<'m, B, SIZE>,
         ) -> Result<End, NotEnded<B>>;
     }
 
@@ -1718,10 +1690,10 @@ pub(crate) mod sealed {
         fn before(&self, _: RowIndex) -> usize {
             0
         }
-        fn input<const N: usize>(
+        fn input(
             &mut self,
             _: &Reached<'_>,
-            _: &mut Pool<'m, B, SIZE, N>,
+            _: &mut Pool<'m, B, SIZE>,
             _: &mut Serials,
         ) -> Result<(), Told> {
             Ok(())
@@ -1743,13 +1715,7 @@ pub(crate) mod sealed {
         fn hop(&self, _: RowIndex) -> Option<(Ipv4Address, Works)> {
             None
         }
-        fn tick<const N: usize>(
-            &mut self,
-            _: Instant,
-            _: SegmentSize,
-            _: &mut Pool<'m, B, SIZE, N>,
-        ) {
-        }
+        fn tick(&mut self, _: Instant, _: SegmentSize, _: &mut Pool<'m, B, SIZE>) {}
         fn deadline(&self) -> Option<Instant> {
             None
         }
@@ -1759,19 +1725,19 @@ pub(crate) mod sealed {
         fn opens(&self) -> u32 {
             0
         }
-        fn unreachable<const N: usize>(&mut self, _: Ipv4Address, _: &mut Pool<'m, B, SIZE, N>) {}
-        fn troubled<const N: usize>(
+        fn unreachable(&mut self, _: Ipv4Address, _: &mut Pool<'m, B, SIZE>) {}
+        fn troubled(
             &mut self,
             _: Instant,
             _: Pair,
             _: SequenceNumber,
             _: Trouble,
-            _: &mut Pool<'m, B, SIZE, N>,
+            _: &mut Pool<'m, B, SIZE>,
         ) -> Result<(), Stray> {
             Err(Stray)
         }
-        fn readdressed<const N: usize>(&mut self, _: &Ipv4, _: &mut Pool<'m, B, SIZE, N>) {}
-        fn retire<const N: usize>(&mut self, _: &mut Pool<'m, B, SIZE, N>) {}
+        fn readdressed(&mut self, _: &Ipv4, _: &mut Pool<'m, B, SIZE>) {}
+        fn retire(&mut self, _: &mut Pool<'m, B, SIZE>) {}
     }
 
     impl<'t, 'm, B, const SIZE: usize> Streams<'m, B, SIZE> for &mut Connections<'t, 'm, B, SIZE> {
@@ -1792,10 +1758,10 @@ pub(crate) mod sealed {
             self.places.before(place)
         }
 
-        fn input<const N: usize>(
+        fn input(
             &mut self,
             reached: &Reached<'_>,
-            pool: &mut Pool<'m, B, SIZE, N>,
+            pool: &mut Pool<'m, B, SIZE>,
             serials: &mut Serials,
         ) -> Result<(), Told> {
             self.arrives(reached, pool, serials)
@@ -1949,12 +1915,7 @@ pub(crate) mod sealed {
             Some((running.through, works))
         }
 
-        fn tick<const N: usize>(
-            &mut self,
-            now: Instant,
-            segment_size: SegmentSize,
-            pool: &mut Pool<'m, B, SIZE, N>,
-        ) {
+        fn tick(&mut self, now: Instant, segment_size: SegmentSize, pool: &mut Pool<'m, B, SIZE>) {
             self.waits.retain(|wait| now < wait.until);
             self.halves
                 .retain_mut(|half| half.opening.tick(now, HANDSHAKE).is_ok());
@@ -1998,24 +1959,20 @@ pub(crate) mod sealed {
             self.opens
         }
 
-        fn unreachable<const N: usize>(
-            &mut self,
-            hop: Ipv4Address,
-            pool: &mut Pool<'m, B, SIZE, N>,
-        ) {
+        fn unreachable(&mut self, hop: Ipv4Address, pool: &mut Pool<'m, B, SIZE>) {
             self.end_all(pool, |running| {
                 let opening = matches!(running.state, State::Opening(_));
                 (opening && running.through == hop).then_some(Ending::Unreachable)
             });
         }
 
-        fn troubled<const N: usize>(
+        fn troubled(
             &mut self,
             now: Instant,
             pair: Pair,
             at: SequenceNumber,
             trouble: Trouble,
-            pool: &mut Pool<'m, B, SIZE, N>,
+            pool: &mut Pool<'m, B, SIZE>,
         ) -> Result<(), Stray> {
             for place in self.places.iter_mut() {
                 let Standing::Running(running) = &mut place.standing else {
@@ -2040,7 +1997,7 @@ pub(crate) mod sealed {
             Err(Stray)
         }
 
-        fn readdressed<const N: usize>(&mut self, ipv4: &Ipv4, pool: &mut Pool<'m, B, SIZE, N>) {
+        fn readdressed(&mut self, ipv4: &Ipv4, pool: &mut Pool<'m, B, SIZE>) {
             // MUST-45: a connection has one local address for its life.
             self.end_all(pool, |running| {
                 (running.pair.local != ipv4.address()).then_some(Ending::AddressLost)
@@ -2055,7 +2012,7 @@ pub(crate) mod sealed {
             }
         }
 
-        fn retire<const N: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, N>) {
+        fn retire(&mut self, pool: &mut Pool<'m, B, SIZE>) {
             self.end_all(pool, |_| Some(Ending::Retired));
             for place in self.places.iter_mut() {
                 // Its holder read not all of it, and now never will: it does
@@ -2099,12 +2056,12 @@ pub(crate) mod sealed {
             })
         }
 
-        fn accept<const N: usize>(
+        fn accept(
             &mut self,
             id: &ListenerId<B>,
             window: WindowBlocks,
             segment_size: SegmentSize,
-            pool: &Pool<'m, B, SIZE, N>,
+            pool: &Pool<'m, B, SIZE>,
         ) -> Option<Accepted<B>> {
             let Room { most, .. } = self.room(window);
             let accepted = self.oldest(id)?;
@@ -2124,12 +2081,12 @@ pub(crate) mod sealed {
             Some(accepted)
         }
 
-        fn unlisten<const N: usize>(
+        fn unlisten(
             &mut self,
             id: ListenerId<B>,
             station: impl Fn(Ipv4Address) -> Option<IndividualAddress>,
             serials: &mut Serials,
-            pool: &mut Pool<'m, B, SIZE, N>,
+            pool: &mut Pool<'m, B, SIZE>,
         ) -> Result<(), Told> {
             let mut told = Ok(());
             while let Some(Accepted { connection, .. }) = self.oldest(&id) {
@@ -2149,13 +2106,13 @@ pub(crate) mod sealed {
                 .ok_or(ConnectRefused::NoPlace)
         }
 
-        fn open<const N: usize>(
+        fn open(
             &mut self,
             now: Instant,
             place: RowIndex,
             wanted: Wanted,
             serial: Serial,
-            pool: &mut Pool<'m, B, SIZE, N>,
+            pool: &mut Pool<'m, B, SIZE>,
         ) -> ConnectionId<B> {
             let Wanted {
                 local,
@@ -2222,11 +2179,11 @@ pub(crate) mod sealed {
             }
         }
 
-        fn read<const N: usize>(
+        fn read(
             &mut self,
             id: &ConnectionId<B>,
             segment_size: SegmentSize,
-            pool: &mut Pool<'m, B, SIZE, N>,
+            pool: &mut Pool<'m, B, SIZE>,
         ) -> Result<Read<'m, B, SIZE>, NoBlock> {
             let place = self.places.slot(id.place);
             let text = place.stores.receive.read(pool)?;
@@ -2258,12 +2215,7 @@ pub(crate) mod sealed {
             })
         }
 
-        fn finish<const N: usize>(
-            &mut self,
-            now: Instant,
-            id: &ConnectionId<B>,
-            pool: &mut Pool<'m, B, SIZE, N>,
-        ) {
+        fn finish(&mut self, now: Instant, id: &ConnectionId<B>, pool: &mut Pool<'m, B, SIZE>) {
             let place = self.places.slot(id.place);
             let Standing::Running(running) = &mut place.standing else {
                 return;
@@ -2280,12 +2232,12 @@ pub(crate) mod sealed {
             }
         }
 
-        fn abort<const N: usize>(
+        fn abort(
             &mut self,
             id: ConnectionId<B>,
             station: impl FnOnce(Ipv4Address) -> Option<IndividualAddress>,
             serials: &mut Serials,
-            pool: &mut Pool<'m, B, SIZE, N>,
+            pool: &mut Pool<'m, B, SIZE>,
         ) -> (End, Result<(), Told>) {
             let place = self.places.slot(id.place);
             // RFC 9293, 3.10.5: a synchronized peer is told. If its station
@@ -2311,11 +2263,7 @@ pub(crate) mod sealed {
             (end, told.map_or(Ok(()), |answer| self.owe(answer)))
         }
 
-        fn leave<const N: usize>(
-            &mut self,
-            id: ConnectionId<B>,
-            pool: &mut Pool<'m, B, SIZE, N>,
-        ) -> End {
+        fn leave(&mut self, id: ConnectionId<B>, pool: &mut Pool<'m, B, SIZE>) -> End {
             self.places.slot(id.place).leave(pool)
         }
 
@@ -2345,10 +2293,10 @@ pub(crate) mod sealed {
             }
         }
 
-        fn take_end<const N: usize>(
+        fn take_end(
             &mut self,
             id: ConnectionId<B>,
-            pool: &mut Pool<'m, B, SIZE, N>,
+            pool: &mut Pool<'m, B, SIZE>,
         ) -> Result<End, NotEnded<B>> {
             let place = self.places.slot(id.place);
             if matches!(place.standing, Standing::Running(_)) {

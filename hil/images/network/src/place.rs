@@ -11,8 +11,8 @@ use oer::network::core::{
 use oer::network::ethernet::{FramePort, FrameSource, NoPlace};
 use oer::network::runtime::{
     Birth, Born, Counters, Counting, Counts, CountsReader, Datagrams, Listen, LongestTurn,
-    MemoryPolicy, Opening, Plan, ReadingClock, SeatStorage, Seats, Server, Service, Share, Socket,
-    SocketLanes, StopLane, Waiting, born,
+    MemoryPolicy, Opening, Plan, ReadingClock, SeatStorage, Seats, Server, Service, Share, Sizes,
+    Socket, SocketLanes, StopLane, Waiting, born,
 };
 use oer::network::wire::ip::Dscp;
 use oer_portable_time_values::Duration;
@@ -33,17 +33,12 @@ pub const STATION: Eui48 = Eui48::new([2, 0, 0, 0, 0, 1]);
 
 /// A block holds a frame's packet.
 pub const SIZE: usize = 1536;
-const DATAGRAMS: usize = 6;
-/// The seat's (4 + 4 + 2), one stranger who waits, and the datagrams'.
-const POOL: usize = 17;
 const NEIGHBORS: usize = 4;
 const CREDITS: usize = 4;
 const RECEIVED: usize = 4;
-const REQUESTS: usize = 8;
 const GIVEN: usize = 4;
 const WINDOW: usize = 4;
 const READ: usize = 2;
-const CONNECTIONS: usize = 2;
 
 const SHARE: Share = match Share::new(GIVEN, WINDOW, READ) {
     Some(share) => share,
@@ -60,7 +55,7 @@ struct Shares;
 impl Plan<1> for Shares {
     const SEATS: [Share; 1] = [SHARE];
     const WAITING: Waiting = ONE_WAITS;
-    const DATAGRAMS: usize = DATAGRAMS;
+    const DATAGRAMS: usize = 6;
 }
 
 /// An acknowledgement waits 40 ms at the most, and a pair rests a minute.
@@ -89,9 +84,19 @@ impl Birth<1> for Shares {
 }
 
 type Table<B> = Connections<'static, 'static, B, SIZE>;
-type Storage<B> =
-    ConnectionStorage<'static, 'static, B, SIZE, CONNECTIONS, GIVEN, WINDOW, 8, 2, 2, 1>;
-type Lanes<B> = SocketLanes<'static, 'static, B, SIZE, REQUESTS, RECEIVED, CREDITS>;
+type Storage<B> = ConnectionStorage<
+    'static,
+    'static,
+    B,
+    SIZE,
+    { Shares::PLACES },
+    { Shares::GIVEN },
+    { Shares::WINDOW },
+    { Shares::SEGMENTS },
+    2,
+    1,
+>;
+type Lanes<B> = SocketLanes<'static, 'static, B, SIZE, RECEIVED, CREDITS>;
 /// The network's service, over port `P`, counting by clock `C`.
 pub type Net<B, P, C> = Service<
     'static,
@@ -102,9 +107,6 @@ pub type Net<B, P, C> = Service<
     CREDITS,
     RECEIVED,
     NEIGHBORS,
-    POOL,
-    REQUESTS,
-    RECEIVED,
     P,
     (),
     Counts<'static, C>,
@@ -113,7 +115,7 @@ pub type Net<B, P, C> = Service<
     Seats<'static, 'static, B, SIZE>,
 >;
 /// The echo's sockets.
-pub type Udp<B> = Socket<'static, 'static, B, SIZE, REQUESTS, RECEIVED, CREDITS>;
+pub type Udp<B> = Socket<'static, 'static, B, SIZE, RECEIVED, CREDITS>;
 pub type Tcp<B> = Server<'static, 'static, B, SIZE>;
 
 /// All that the network has. Places alone, so the boot's zeroes are the whole of
@@ -125,7 +127,7 @@ pub struct Places<
     P: FramePort + FrameSource<CopyPlace = NoPlace> + 'static,
     C: 'static,
 > {
-    blocks: BlockStorage<'static, SIZE, POOL>,
+    blocks: BlockStorage<'static, SIZE, { Shares::POOL }>,
     table: MaybeUninit<Storage<B>>,
     seats: MaybeUninit<SeatStorage<'static, 'static, B, SIZE, 1>>,
     lanes: MaybeUninit<Lanes<B>>,
@@ -168,8 +170,7 @@ pub fn network<B: Brand, P: FramePort + FrameSource<CopyPlace = NoPlace>, C: Rea
         pool,
         tcp,
         seats,
-    }: Born<'_, '_, _, Shares, SIZE, POOL, 1> =
-        born(right, &mut places.blocks, table, TERMS, secret);
+    }: Born<'_, '_, _, Shares, SIZE, 1> = born(right, &mut places.blocks, table, TERMS, secret);
     let interface = Interface::dhcp(STATION, Mtu::ETHERNET, AGE, seed);
     // Nobody stops this network: its image runs it for good.
     let (_stop, stop) = places.stop.write(StopLane::empty()).split();

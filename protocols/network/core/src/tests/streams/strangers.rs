@@ -3,7 +3,8 @@ extern crate std;
 use oer_protocols_network_wire::tcp::{Control, Header, SequenceNumber, SynOptions, Then};
 
 use super::super::at;
-use super::bench::{ANSWERS, bench, frame};
+use super::bench::{bench, frame};
+use crate::tcp::table::ANSWERS;
 use crate::{NetEvent, Read};
 
 /// RFC 9293, 3.10.7.1: each question has its own answer, and a RST none.

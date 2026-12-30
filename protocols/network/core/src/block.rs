@@ -76,7 +76,7 @@ pub fn claim<'m, B: Brand, const SIZE: usize, const BLOCKS: usize>(
 #[derive(Debug)]
 #[must_use = "a brand has one pool"]
 pub struct NewPool<'m, B, const SIZE: usize, const BLOCKS: usize, const NAMED: usize = 0>(
-    Pool<'m, B, SIZE, BLOCKS>,
+    Pool<'m, B, SIZE>,
 );
 
 impl<'m, B, const SIZE: usize, const BLOCKS: usize> NewPool<'m, B, SIZE, BLOCKS> {
@@ -136,7 +136,7 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize, const NAMED: usize>
     NewPool<'m, B, SIZE, BLOCKS, NAMED>
 {
     /// The pool, which keeps no block for streams.
-    pub fn plain(self) -> Pool<'m, B, SIZE, BLOCKS> {
+    pub fn plain(self) -> Pool<'m, B, SIZE> {
         self.0
     }
 
@@ -146,7 +146,7 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize, const NAMED: usize>
     /// is memory that is there.
     ///
     /// More than it has are all it has. Nothing of it is out, so nothing refuses.
-    pub fn keeping(self, blocks: usize) -> Pool<'m, B, SIZE, BLOCKS> {
+    pub fn keeping(self, blocks: usize) -> Pool<'m, B, SIZE> {
         let Self(mut pool) = self;
         pool.streams = blocks.min(BLOCKS);
         pool
@@ -575,10 +575,7 @@ pub trait PlaceOfBlocks<'m, B, const SIZE: usize>: CopyPlace + Sized {
     fn of(next: impl FnOnce() -> Option<Away<'m, B, SIZE>>) -> Option<Self>;
 
     /// The block that it is, of `pool`, whose brand it has: a brand has one pool.
-    fn into_block<const BLOCKS: usize>(
-        self,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) -> Block<'m, B, SIZE>;
+    fn into_block(self, pool: &mut Pool<'m, B, SIZE>) -> Block<'m, B, SIZE>;
 }
 
 impl<'m, B, const SIZE: usize> PlaceOfBlocks<'m, B, SIZE> for Away<'m, B, SIZE> {
@@ -586,10 +583,7 @@ impl<'m, B, const SIZE: usize> PlaceOfBlocks<'m, B, SIZE> for Away<'m, B, SIZE> 
         next()
     }
 
-    fn into_block<const BLOCKS: usize>(
-        self,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) -> Block<'m, B, SIZE> {
+    fn into_block(self, pool: &mut Pool<'m, B, SIZE>) -> Block<'m, B, SIZE> {
         pool.back(self)
     }
 }
@@ -599,10 +593,7 @@ impl<'m, B, const SIZE: usize> PlaceOfBlocks<'m, B, SIZE> for NoPlace {
         None
     }
 
-    fn into_block<const BLOCKS: usize>(
-        self,
-        _: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) -> Block<'m, B, SIZE> {
+    fn into_block(self, _: &mut Pool<'m, B, SIZE>) -> Block<'m, B, SIZE> {
         match self {}
     }
 }
@@ -706,8 +697,10 @@ struct Account {
 /// so one that comes back always has its place. The last to come back is the
 /// next taken; the first taken of all is the storage's last.
 #[derive(Debug)]
-pub struct Pool<'m, B, const SIZE: usize, const BLOCKS: usize> {
+pub struct Pool<'m, B, const SIZE: usize> {
     free: Chain<'m, SIZE>,
+    /// How many blocks its storage has. The number ends here: a pool is of one type whatever it is.
+    blocks: usize,
     home: &'m Homeward<'m, SIZE>,
     /// By group: the composition's, the shared one and the streams'. One that has no name has no
     /// block.
@@ -721,8 +714,8 @@ pub struct Pool<'m, B, const SIZE: usize, const BLOCKS: usize> {
     loans: Loans<'m, B>,
 }
 
-impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
-    fn new(storage: &'m mut BlockStorage<'m, SIZE, BLOCKS>) -> Self {
+impl<'m, B, const SIZE: usize> Pool<'m, B, SIZE> {
+    fn new<const BLOCKS: usize>(storage: &'m mut BlockStorage<'m, SIZE, BLOCKS>) -> Self {
         const { Placed::<SIZE>::AS_IN_A_FRAME };
         let BlockStorage { home, places } = storage;
         let home = &*home.write(Homeward::new());
@@ -742,6 +735,7 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
         }
         Self {
             free,
+            blocks: BLOCKS,
             home,
             groups,
             streams: 0,
@@ -939,7 +933,7 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
 
     /// How many blocks are free.
     pub fn free(&self) -> usize {
-        BLOCKS.saturating_sub(self.outstanding())
+        self.blocks.saturating_sub(self.outstanding())
     }
 
     /// How many blocks are out: behind an end, what applications still have,

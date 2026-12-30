@@ -16,25 +16,10 @@ use crate::PublishEnd;
 
 const PLAN_BLOCKS: usize = 32;
 const PLAN_CREDITS: usize = 8;
-const PLAN_DEPTH: usize = 16;
 
-type PlanSocket<'n, B> = Socket<'n, 'n, B, SIZE, PLAN_DEPTH, RECEIVED, PLAN_CREDITS>;
-type PlanService<'n, B, D = ()> = Service<
-    'n,
-    'n,
-    B,
-    SIZE,
-    2,
-    PLAN_CREDITS,
-    RECEIVED,
-    2,
-    PLAN_BLOCKS,
-    PLAN_DEPTH,
-    RECEIVED,
-    WirePort,
-    (),
-    D,
->;
+type PlanSocket<'n, B> = Socket<'n, 'n, B, SIZE, RECEIVED, PLAN_CREDITS>;
+type PlanService<'n, B, D = ()> =
+    Service<'n, 'n, B, SIZE, 2, PLAN_CREDITS, RECEIVED, 2, WirePort, (), D>;
 
 /// What the service's sink heard of its publishing, in order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

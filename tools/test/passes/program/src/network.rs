@@ -42,7 +42,6 @@ const DATAGRAMS: usize = 64;
 const POOL: usize = 11 + DATAGRAMS + 4;
 const CREDITS: usize = DATAGRAMS;
 const RECEIVED: usize = DATAGRAMS;
-const REQUESTS: usize = CREDITS + 2;
 const LOCAL: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const PEER: [u8; 6] = [2, 0, 0, 0, 0, 2];
 const OUR_IP: [u8; 4] = [192, 0, 2, 1];
@@ -78,8 +77,8 @@ impl Birth<1> for Shares {
 }
 
 type Table<'t, B> = &'t mut Connections<'t, 'static, B, SIZE>;
-type Storage<'t, B> = ConnectionStorage<'t, 'static, B, SIZE, 2, 4, 4, 8, 2, 2, 1>;
-type Lanes<'t, B> = SocketLanes<'t, 'static, B, SIZE, REQUESTS, RECEIVED, CREDITS>;
+type Storage<'t, B> = ConnectionStorage<'t, 'static, B, SIZE, 2, 4, 4, 8, 2, 1>;
+type Lanes<'t, B> = SocketLanes<'t, 'static, B, SIZE, RECEIVED, CREDITS>;
 type Net<'t, B> = Service<
     't,
     'static,
@@ -89,9 +88,6 @@ type Net<'t, B> = Service<
     CREDITS,
     RECEIVED,
     4,
-    POOL,
-    REQUESTS,
-    RECEIVED,
     Wire,
     (),
     (),
@@ -99,7 +95,7 @@ type Net<'t, B> = Service<
     Table<'t, B>,
     Seats<'t, 'static, B, SIZE>,
 >;
-type Udp<'t, B> = Socket<'t, 'static, B, SIZE, REQUESTS, RECEIVED, CREDITS>;
+type Udp<'t, B> = Socket<'t, 'static, B, SIZE, RECEIVED, CREDITS>;
 
 /// What the bridge to a radio says of a buffer of a station's: it reaches everyone, and is for one priority. A port
 /// that says [`Asked::ANY`] spares the network a walk which the radio's does not.
@@ -266,8 +262,7 @@ fn network<'t, B: Brand + 't>(right: NetworkClaim<B>, at_once: usize, a_turn: us
         pool,
         tcp,
         seats,
-    }: Born<'_, '_, _, Shares, SIZE, POOL, 1> =
-        born(right, blocks, table, terms, Secret::new([1, 2]));
+    }: Born<'_, '_, _, Shares, SIZE, 1> = born(right, blocks, table, terms, Secret::new([1, 2]));
     let ipv4 = Ipv4::new(
         Ipv4Address::new(OUR_IP),
         PrefixLength::constant::<24>(),

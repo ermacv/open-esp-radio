@@ -62,7 +62,6 @@ const SIZE: usize = 256;
 const BLOCKS: usize = 4;
 const CREDITS: usize = 2;
 const RECEIVED: usize = 2;
-const DEPTH: usize = 5;
 const LOCAL: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const PEER: [u8; 6] = [2, 0, 0, 0, 0, 2];
 const OUR_IP: [u8; 4] = [192, 0, 2, 1];
@@ -526,9 +525,8 @@ fn dhcp_messages(sent: &[Vec<u8>]) -> Vec<(MessageType, u32)> {
         .collect()
 }
 
-type TestSocket<'n, B> = Socket<'n, 'n, B, SIZE, DEPTH, RECEIVED, CREDITS>;
-type TestService<'n, B> =
-    Service<'n, 'n, B, SIZE, 1, CREDITS, RECEIVED, 2, BLOCKS, DEPTH, RECEIVED, WirePort>;
+type TestSocket<'n, B> = Socket<'n, 'n, B, SIZE, RECEIVED, CREDITS>;
+type TestService<'n, B> = Service<'n, 'n, B, SIZE, 1, CREDITS, RECEIVED, 2, WirePort>;
 
 /// A stack of brand `B`, its one socket, and the test's handles.
 struct Bench<'n, B> {
@@ -560,12 +558,12 @@ fn bench<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Bench<'n, B> {
     bench_on(owner, wire)
 }
 
-fn storage<'n, B: 'n>() -> RestingLanes<'n, 'n, B, SIZE, DEPTH, RECEIVED, CREDITS> {
+fn storage<'n, B: 'n>() -> RestingLanes<'n, 'n, B, SIZE, RECEIVED, CREDITS> {
     SocketLanes::place(Box::leak(Box::new_uninit()))
 }
 
 fn bench_on<'n, B: 'n>(
-    owner: NetworkOwner<'n, B, SIZE, 1, CREDITS, RECEIVED, 2, BLOCKS, WirePort>,
+    owner: NetworkOwner<'n, B, SIZE, 1, CREDITS, RECEIVED, 2, WirePort>,
     wire: WirePort,
 ) -> Bench<'n, B> {
     let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
@@ -724,17 +722,6 @@ pub(crate) fn datagram<B, const SIZE: usize>(
     match arrival {
         oer_protocols_network_core::Arrival::Datagram(datagram) => datagram,
         oer_protocols_network_core::Arrival::Undelivered(word) => panic!("a word came: {word:?}"),
-    }
-}
-
-/// Have `socket` ask for `count` blocks, each by a request of its own: it has none ready.
-fn ask_ones<'n, B: 'n, const D: usize>(
-    socket: &mut Socket<'n, 'n, B, SIZE, D, RECEIVED, CREDITS>,
-    count: usize,
-) {
-    for ahead in 1..=count {
-        socket.reserve_ahead(ahead);
-        assert!(socket.try_reserve().unwrap().is_none());
     }
 }
 
@@ -1324,7 +1311,7 @@ fn a_refused_bind_changes_nothing_and_the_storage_serves_again() {
         );
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
-        let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, BLOCKS, WirePort> =
+        let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, WirePort> =
             NetworkOwner::new(brand, interface, pool, wire.clone());
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
@@ -1548,7 +1535,7 @@ fn a_stopped_run_may_start_again() {
     });
 }
 
-fn a_service_end_ends_a_full_lane_wait<'n, B: Brand + 'n>(
+fn a_service_end_ends_a_wait_for_a_credit<'n, B: Brand + 'n>(
     right: NetworkClaim<B>,
     end: impl FnOnce(TestService<'n, B>),
 ) {
@@ -1565,31 +1552,30 @@ fn a_service_end_ends_a_full_lane_wait<'n, B: Brand + 'n>(
         blocks_by_hand(&mut socket, &mut run, 2)
     };
     wire.0.borrow_mut().switches.on(WireSwitch::Full);
-    ask_ones(&mut socket, DEPTH - 2);
     let first = socket.send(peer(), blocks.pop().unwrap()).ok().unwrap();
     let second = socket.send(peer(), blocks.pop().unwrap()).ok().unwrap();
-    let (roomy, room_waker) = counter();
-    let room_cx = &mut Context::from_waker(&room_waker);
-    let mut room = pin!(socket.room());
-    assert!(room.as_mut().poll(room_cx).is_pending());
+    let (freed, credit_waker) = counter();
+    let cx = &mut Context::from_waker(&credit_waker);
+    let mut credit = pin!(socket.credit());
+    assert!(credit.as_mut().poll(cx).is_pending());
     end(service);
-    assert!(roomy.0.load(Ordering::SeqCst) >= 1, "the end wakes room");
-    assert_eq!(room.as_mut().poll(room_cx), Poll::Ready(Err(SocketClosed)));
+    assert!(freed.0.load(Ordering::SeqCst) >= 1, "the end wakes it");
+    assert_eq!(credit.as_mut().poll(cx), Poll::Ready(Err(SocketClosed)));
     assert_eq!(first.take().ok(), Some(Sent::Ended(Outcome::Retired)));
     assert_eq!(second.take().ok(), Some(Sent::Ended(Outcome::Retired)));
 }
 
 #[test]
-fn a_retirement_ends_a_full_lane_wait() {
+fn a_retirement_ends_a_wait_for_a_credit() {
     with_local_network(|right| {
-        a_service_end_ends_a_full_lane_wait(right, |service| drop(service.ended()));
+        a_service_end_ends_a_wait_for_a_credit(right, |service| drop(service.ended()));
     });
 }
 
 #[test]
-fn a_dropped_service_ends_a_full_lane_wait() {
+fn a_dropped_service_ends_a_wait_for_a_credit() {
     with_local_network(|right| {
-        a_service_end_ends_a_full_lane_wait(right, drop);
+        a_service_end_ends_a_wait_for_a_credit(right, drop);
     });
 }
 
@@ -1610,7 +1596,7 @@ fn sockets_waiting_for_blocks_take_turns() {
             Mtu::ETHERNET,
             AGE,
         );
-        let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, 1, WirePort> =
+        let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, WirePort> =
             NetworkOwner::new(brand, interface, pool, WirePort::default());
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
@@ -1662,7 +1648,7 @@ fn three_sockets_waiting_for_two_blocks_all_take_turns() {
             Mtu::ETHERNET,
             AGE,
         );
-        let owner: NetworkOwner<'_, _, SIZE, 3, CREDITS, RECEIVED, 2, 2, WirePort> =
+        let owner: NetworkOwner<'_, _, SIZE, 3, CREDITS, RECEIVED, 2, WirePort> =
             NetworkOwner::new(brand, interface, pool, WirePort::default());
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
@@ -1709,8 +1695,7 @@ fn three_sockets_waiting_for_two_blocks_all_take_turns() {
 }
 
 /// A service of two sockets over `N` blocks, by hand.
-type TestPair<'n, B, const N: usize> =
-    Service<'n, 'n, B, SIZE, 2, CREDITS, RECEIVED, 2, N, DEPTH, RECEIVED, WirePort>;
+type TestPair<'n, B, const N: usize> = Service<'n, 'n, B, SIZE, 2, CREDITS, RECEIVED, 2, WirePort>;
 
 /// Two sockets, the second's group limited to `limit` and the pool to `BLOCKS`.
 fn pair<'n, B: Brand + 'n>(
@@ -1926,7 +1911,7 @@ fn pressure_spares_a_group_that_holds_less_however_old_its_work() {
         );
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Full);
-        let owner: NetworkOwner<'_, _, SIZE, 3, CREDITS, RECEIVED, 2, 3, WirePort> =
+        let owner: NetworkOwner<'_, _, SIZE, 3, CREDITS, RECEIVED, 2, WirePort> =
             NetworkOwner::new(brand, interface, pool, wire.clone());
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let evict = MemoryPolicy {
@@ -2056,7 +2041,7 @@ fn a_dropped_socket_leaves_its_blocks_charged_until_they_return() {
             AGE,
         );
         let wire = WirePort::default();
-        let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, 2, WirePort> =
+        let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, WirePort> =
             NetworkOwner::new(brand, interface, pool, wire);
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
@@ -2124,7 +2109,7 @@ fn a_group_has_one_limit_however_many_sockets_it_has() {
             Mtu::ETHERNET,
             AGE,
         );
-        let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, 2, WirePort> =
+        let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, WirePort> =
             NetworkOwner::new(brand, interface, pool, WirePort::default());
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
@@ -2488,7 +2473,7 @@ fn a_dropped_socket_gives_back_the_blocks_it_held_ahead() {
 }
 
 #[test]
-fn a_socket_cannot_ask_ahead_past_the_lane_of_answers() {
+fn a_socket_cannot_ask_ahead_past_its_credits() {
     with_local_network(|right| {
         let (mut ended, socket, ()) = run(bench(right), async |socket, _| {
             socket.reserve_ahead(usize::MAX);

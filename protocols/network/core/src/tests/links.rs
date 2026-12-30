@@ -89,7 +89,7 @@ impl FramePort for Links {
     }
 }
 
-type Net<B> = NetworkOwner<'static, B, SIZE, 2, 2, 2, 4, BLOCKS, Links, u32>;
+type Net<B> = NetworkOwner<'static, B, SIZE, 2, 2, 2, 4, Links, u32>;
 
 /// A core over `links` that knows both peers, whose answers have gone.
 fn world(links: Links, test: impl for<'n> FnOnce(&mut Net<LocalNetwork<'n>>)) {

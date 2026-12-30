@@ -474,12 +474,12 @@ impl State {
     ///
     /// # Errors
     /// [`BadChecksum`]: nothing changed.
-    pub(crate) fn arrives<'t, 'm, B, const SIZE: usize, const N: usize>(
+    pub(crate) fn arrives<'t, 'm, B, const SIZE: usize>(
         &mut self,
         arrival: &Arrival<'_>,
         stores: &mut Stores<'t, 'm, B, SIZE>,
         options: &ConnectionOptions,
-        pool: &mut Pool<'m, B, SIZE, N>,
+        pool: &mut Pool<'m, B, SIZE>,
     ) -> Result<Reaction, BadChecksum> {
         if let Self::Opening(opening) = self {
             // The whole is summed first: an opening keeps no text.
@@ -858,12 +858,12 @@ impl Opening {
     }
 
     /// The handshake ended with `syn`: both halves are open.
-    pub(crate) fn settles<'t, 'm, B, const SIZE: usize, const N: usize>(
+    pub(crate) fn settles<'t, 'm, B, const SIZE: usize>(
         &self,
         arrival: &Arrival<'_>,
         syn: PeerSyn,
         stores: &mut Stores<'t, 'm, B, SIZE>,
-        pool: &mut Pool<'m, B, SIZE, N>,
+        pool: &mut Pool<'m, B, SIZE>,
     ) -> SettledOpening {
         let now = arrival.now;
         let first = self.number.plus(Span::ONE);
@@ -1205,12 +1205,12 @@ impl Open {
         Verdict::Take(number)
     }
 
-    fn arrives<'t, 'm, B, const SIZE: usize, const N: usize>(
+    fn arrives<'t, 'm, B, const SIZE: usize>(
         &mut self,
         arrival: &Arrival<'_>,
         stores: &mut Stores<'t, 'm, B, SIZE>,
         options: &ConnectionOptions,
-        pool: &mut Pool<'m, B, SIZE, N>,
+        pool: &mut Pool<'m, B, SIZE>,
     ) -> Result<Reaction, BadChecksum> {
         let segment = &arrival.segment;
         let now = arrival.now;
@@ -1298,13 +1298,13 @@ impl Open {
 
     /// The acknowledgement and the window of an acceptable segment. What the
     /// connection became, if it ended.
-    fn acknowledged<'t, 'm, B, const SIZE: usize, const N: usize>(
+    fn acknowledged<'t, 'm, B, const SIZE: usize>(
         &mut self,
         number: SequenceNumber,
         arrival: &Arrival<'_>,
         stores: &mut Stores<'t, 'm, B, SIZE>,
         options: &ConnectionOptions,
-        pool: &mut Pool<'m, B, SIZE, N>,
+        pool: &mut Pool<'m, B, SIZE>,
     ) -> Option<Reaction> {
         let expects = self.expects(&stores.receive);
         let beside = self.beside(&stores.receive);

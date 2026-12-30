@@ -154,8 +154,7 @@ impl CopyPlace for Place {
 
 const SIZE: usize = 1500;
 const BLOCKS: usize = 16;
-type Net<'n, 'p, B> =
-    Service<'n, 'n, B, SIZE, 2, 4, 4, 2, BLOCKS, 8, 4, Port<'p, Away<'n, B, SIZE>>>;
+type Net<'n, 'p, B> = Service<'n, 'n, B, SIZE, 2, 4, 4, 2, Port<'p, Away<'n, B, SIZE>>>;
 
 const OWN: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const ACCESS_POINT: [u8; 6] = [2, 0, 0, 0, 0, 2];

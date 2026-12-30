@@ -12,7 +12,7 @@ use oer::network::core::{
 use oer::network::ethernet::{FramePort, FrameSource};
 use oer::network::runtime::{
     Birth, Born, Datagrams, Listen, LongestTurn, MemoryPolicy, Opening, Plan, SeatStorage, Seats,
-    Server, Service, Share, Socket, SocketLanes, StopLane, Waiting, born,
+    Server, Service, Share, Sizes, Socket, SocketLanes, StopLane, Waiting, born,
 };
 use oer::network::wire::ip::Dscp;
 use oer_portable_time_values::Duration;
@@ -40,28 +40,18 @@ include!(concat!(env!("OUT_DIR"), "/chain.rs"));
 /// Of their blocks, those that the socket holds ready as it sends; the others are out with its credits. **Both together
 /// are no more than its datagrams**, however fast it sends.
 pub(crate) const AHEAD: usize = DATAGRAMS / 8 * 3;
-/// Beyond them the pool has blocks for a whole chain that comes meanwhile.
-const COMES: usize = CHAIN;
-/// The seat's, one stranger who waits, the datagrams', what comes, and those that the port copies into.
-const POOL: usize = GIVEN + WINDOW + READ + 1 + DATAGRAMS + COMES + COPIES;
 const NEIGHBORS: usize = 4;
 pub(crate) const CREDITS: usize = DATAGRAMS - AHEAD;
-const RECEIVED: usize = DATAGRAMS;
-/// A command for each credit, one that asks for blocks and the socket's end.
-const REQUESTS: usize = CREDITS + 2;
 /// What a stream has under way each way, in texts: sixteen, 23 KiB, by which one that comes back at 30 Mbit/s bears a
 /// round trip of 6 ms. Four beside a radio of short chains, whose image is to be small.
 const GIVEN: usize = if CHAIN > 8 { 16 } else { 4 };
-const WINDOW: usize = GIVEN;
 const READ: usize = 2;
-const SEGMENTS: usize = 2 * GIVEN;
-const CONNECTIONS: usize = 2;
 
 const PLACES: CopyPlaces<SIZE> = match CopyPlaces::new(Mtu::ETHERNET) {
     Some(right) => right,
     None => panic!("a block holds a packet"),
 };
-const SHARE: Share = match Share::new(GIVEN, WINDOW, READ) {
+const SHARE: Share = match Share::new(GIVEN, GIVEN, READ) {
     Some(share) => share,
     None => panic!("a share has some of each"),
 };
@@ -76,7 +66,8 @@ struct Shares;
 impl Plan<1> for Shares {
     const SEATS: [Share; 1] = [SHARE];
     const WAITING: Waiting = ONE_WAITS;
-    const DATAGRAMS: usize = DATAGRAMS + COMES;
+    /// The socket's, a whole chain that comes meanwhile, and those that the port copies into.
+    const DATAGRAMS: usize = DATAGRAMS + CHAIN + COPIES;
 }
 
 /// An acknowledgement waits 40 ms at the most, and a pair rests a minute.
@@ -105,9 +96,19 @@ impl Birth<1> for Shares {
 }
 
 type Table<B> = Connections<'static, 'static, B, SIZE>;
-type Storage<B> =
-    ConnectionStorage<'static, 'static, B, SIZE, CONNECTIONS, GIVEN, WINDOW, SEGMENTS, 2, 2, 1>;
-type Lanes<B> = SocketLanes<'static, 'static, B, SIZE, REQUESTS, RECEIVED, CREDITS>;
+type Storage<B> = ConnectionStorage<
+    'static,
+    'static,
+    B,
+    SIZE,
+    { Shares::PLACES },
+    { Shares::GIVEN },
+    { Shares::WINDOW },
+    { Shares::SEGMENTS },
+    2,
+    1,
+>;
+type Lanes<B> = SocketLanes<'static, 'static, B, SIZE, DATAGRAMS, CREDITS>;
 /// The network's service, over port `P`.
 pub type Net<B, P> = Service<
     'static,
@@ -116,11 +117,8 @@ pub type Net<B, P> = Service<
     SIZE,
     1,
     CREDITS,
-    RECEIVED,
+    DATAGRAMS,
     NEIGHBORS,
-    POOL,
-    REQUESTS,
-    RECEIVED,
     P,
     (),
     (),
@@ -129,7 +127,7 @@ pub type Net<B, P> = Service<
     Seats<'static, 'static, B, SIZE>,
 >;
 /// The echo's sockets.
-pub type Udp<B> = Socket<'static, 'static, B, SIZE, REQUESTS, RECEIVED, CREDITS>;
+pub type Udp<B> = Socket<'static, 'static, B, SIZE, DATAGRAMS, CREDITS>;
 pub type Tcp<B> = Server<'static, 'static, B, SIZE>;
 
 /// All that the network has. Places alone, so the boot's zeroes are the whole of
@@ -140,7 +138,7 @@ pub struct Places<
     B: Brand + 'static,
     P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'static, B, SIZE>> + 'static,
 > {
-    blocks: BlockStorage<'static, SIZE, POOL>,
+    blocks: BlockStorage<'static, SIZE, { Shares::POOL }>,
     table: MaybeUninit<Storage<B>>,
     seats: MaybeUninit<SeatStorage<'static, 'static, B, SIZE, 1>>,
     lanes: MaybeUninit<Lanes<B>>,
@@ -182,8 +180,7 @@ pub fn network<B: Brand, P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'st
         pool,
         tcp,
         seats,
-    }: Born<'_, '_, _, Shares, SIZE, POOL, 1> =
-        born(right, &mut places.blocks, table, TERMS, secret);
+    }: Born<'_, '_, _, Shares, SIZE, 1> = born(right, &mut places.blocks, table, TERMS, secret);
     let interface = Interface::dhcp(own, Mtu::ETHERNET, AGE, seed);
     // Nobody stops this network: its image runs it for good.
     let (_stop, stop) = places.stop.write(StopLane::empty()).split();
@@ -218,8 +215,8 @@ mod tests {
     /// A block is out with each command and each is held that may be, and the port and the server have theirs.
     #[test]
     fn a_sender_leaves_a_whole_chain_s_blocks_to_what_comes() {
-        let server = GIVEN + WINDOW + READ + 1;
-        let left = POOL - (CREDITS + AHEAD) - COPIES - server;
-        assert!(left >= CHAIN, "{left} of {POOL}");
+        let server = GIVEN + GIVEN + READ + 1;
+        let left = Shares::POOL - (CREDITS + AHEAD) - COPIES - server;
+        assert!(left >= CHAIN, "{left} of {}", Shares::POOL);
     }
 }

@@ -76,7 +76,6 @@ type Core<'s, B> = NetworkOwner<
     4,
     RECEIVED,
     2,
-    POOL,
     (),
     Server<'s>,
     &'s mut Connections<'s, 's, B, SIZE>,
@@ -194,7 +193,7 @@ pub fn with_host_of<D: Device, C: Case<D>>(
         let mut table = LeaseTable::<1>::new(terms());
         let mut blocks = BlockStorage::<SIZE, POOL>::uninit();
         let mut storage = MaybeUninit::uninit();
-        let table_of_tcp: &mut ConnectionStorage<'_, '_, _, SIZE, 1, GIVEN, WINDOW, 16, 1, 2, 1> =
+        let table_of_tcp: &mut ConnectionStorage<'_, '_, _, SIZE, 1, GIVEN, WINDOW, 16, 1, 1> =
             ConnectionStorage::place(&mut storage);
         let ((pool, brand), (tcp, _)) = claim_with_tcp(
             right,

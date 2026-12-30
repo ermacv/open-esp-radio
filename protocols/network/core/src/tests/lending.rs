@@ -4,8 +4,8 @@ use oer_protocols_network_contracts_ethernet::{CopyReason, EthernetFrame, Holdin
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use super::{
-    BLOCKS, Dropped, OUR_IP, PEER_IP, Port, PortFault, SIZE, Stack, at, best_effort, claimed,
-    datagram, interface, run_with_group, udp_frame,
+    Dropped, OUR_IP, PEER_IP, Port, PortFault, SIZE, Stack, at, best_effort, claimed, datagram,
+    interface, run_with_group, udp_frame,
 };
 use crate::{
     Group, Intake, LoansRefused, NetEvent, NotLent, OpenRefused, Remote, with_local_network,
@@ -207,7 +207,7 @@ fn a_lender_s_place_is_no_socket_s_number() {
     with_local_network(|right| {
         let (mut pool, brand) = claimed(right);
         pool.loans().pool(crate::LENDERS, 0).unwrap();
-        let mut stack: super::ported::NetworkOwner<'static, _, SIZE, 20, 1, 1, 2, BLOCKS, Port> =
+        let mut stack: super::ported::NetworkOwner<'static, _, SIZE, 20, 1, 1, 2, Port> =
             super::ported::NetworkOwner::new(
                 brand,
                 interface(OUR_IP, 24, None),

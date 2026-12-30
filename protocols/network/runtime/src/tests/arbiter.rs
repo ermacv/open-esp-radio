@@ -11,8 +11,7 @@ use oer_protocols_network_wire::address::Ipv4Address;
 
 const POOL: usize = 8;
 
-type Pair<'n, B> =
-    Service<'n, 'n, B, SIZE, 2, CREDITS, RECEIVED, 2, POOL, DEPTH, RECEIVED, WirePort>;
+type Pair<'n, B> = Service<'n, 'n, B, SIZE, 2, CREDITS, RECEIVED, 2, WirePort>;
 
 /// A block granted to `socket` and not yet taken, if any; with blocks still
 /// asked for, it asks for nothing more.

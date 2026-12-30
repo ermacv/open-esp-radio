@@ -20,8 +20,8 @@ use oer_protocols_network_core::{
 use oer_protocols_network_wire::ip::Dscp;
 
 use super::{
-    BLOCKS, CREDITS, DEPTH, LOCAL, OUR_IP, RECEIVED, SIZE, TestPair, TestSocket, WireHeld,
-    WirePort, run_tasks, settle, storage, udp_frame,
+    BLOCKS, CREDITS, LOCAL, OUR_IP, RECEIVED, SIZE, TestPair, TestSocket, WireHeld, WirePort,
+    run_tasks, settle, storage, udp_frame,
 };
 use crate::{
     LendingLanes, LendingSocket, MemoryPolicy, Received, RestingLendingLanes, ServiceEvent,
@@ -31,7 +31,7 @@ use crate::{
 const LENDING: u16 = 6000;
 const COPYING: u16 = 5000;
 
-type Lending<'n, B> = LendingSocket<'n, 'n, B, SIZE, DEPTH, RECEIVED, CREDITS, WireHeld>;
+type Lending<'n, B> = LendingSocket<'n, 'n, B, SIZE, RECEIVED, CREDITS, WireHeld>;
 
 /// What the core dropped, and why.
 #[derive(Default)]
@@ -47,8 +47,8 @@ impl EventSink<ServiceEvent> for Drops {
     fn event(&mut self, _: ServiceEvent) {}
 }
 
-fn lending_storage<'n, B: 'n>()
--> RestingLendingLanes<'n, 'n, B, SIZE, DEPTH, RECEIVED, CREDITS, WireHeld> {
+fn lending_storage<'n, B: 'n>() -> RestingLendingLanes<'n, 'n, B, SIZE, RECEIVED, CREDITS, WireHeld>
+{
     LendingLanes::place(Box::leak(Box::new_uninit()))
 }
 
@@ -79,7 +79,7 @@ fn lending_diagnosed<'n, B: Brand + 'n, D: crate::Diagnostics>(
     reserve: usize,
     diagnostics: D,
 ) -> (
-    Service<'n, 'n, B, SIZE, 2, CREDITS, RECEIVED, 2, BLOCKS, DEPTH, RECEIVED, WirePort, (), D>,
+    Service<'n, 'n, B, SIZE, 2, CREDITS, RECEIVED, 2, WirePort, (), D>,
     TestSocket<'n, B>,
     Lending<'n, B>,
     WirePort,
@@ -210,7 +210,10 @@ fn a_lent_datagram_is_not_copied_and_one_the_port_copied_once_more() {
             run_tasks(clock, service.run(clock, &mut ()), drive);
             let mut ended = service.ended();
             // The port's buffer, and the blocks.
-            assert_eq!(1 + blocks(ended.pool(), &mark()), 1 + copies);
+            assert_eq!(
+                1 + blocks::<_, _, BLOCKS>(ended.pool(), &mark()),
+                1 + copies
+            );
             drop(copying);
         });
     }

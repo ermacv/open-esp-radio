@@ -93,33 +93,24 @@ pub struct LendingLanes<
     'm,
     B,
     const SIZE: usize,
-    const DEPTH: usize,
     const RECEIVED: usize,
     const CREDITS: usize,
     H,
 > {
-    lanes: SocketLanes<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
+    lanes: SocketLanes<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
     lent: Queue<Lent<'m, B, H>, RECEIVED>,
     // Made when the lanes are split.
     lane: Option<LentLane<'a, 'm, B, H, RECEIVED>>,
-    service: Option<LendingService<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS, H>>,
+    service: Option<LendingService<'a, 'm, B, SIZE, RECEIVED, CREDITS, H>>,
 }
 
-impl<
-    'a,
-    'm,
-    B,
-    const SIZE: usize,
-    const DEPTH: usize,
-    const RECEIVED: usize,
-    const CREDITS: usize,
-    H,
-> LendingLanes<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS, H>
+impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H>
+    LendingLanes<'a, 'm, B, SIZE, RECEIVED, CREDITS, H>
 {
     /// Made in `place`, where they stay, for the first socket that has them.
     pub fn place(
         place: &'a mut MaybeUninit<Self>,
-    ) -> RestingLendingLanes<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS, H> {
+    ) -> RestingLendingLanes<'a, 'm, B, SIZE, RECEIVED, CREDITS, H> {
         let Self {
             lanes,
             lent,
@@ -150,38 +141,29 @@ pub struct RestingLendingLanes<
     'm,
     B,
     const SIZE: usize,
-    const DEPTH: usize,
     const RECEIVED: usize,
     const CREDITS: usize,
     H,
 > {
-    pub(crate) side: SideOf<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
-    pub(crate) service: &'a mut LendingService<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS, H>,
+    pub(crate) side: SideOf<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
+    pub(crate) service: &'a mut LendingService<'a, 'm, B, SIZE, RECEIVED, CREDITS, H>,
 }
 
-impl<
-    'a,
-    'm,
-    B,
-    const SIZE: usize,
-    const DEPTH: usize,
-    const RECEIVED: usize,
-    const CREDITS: usize,
-    H,
-> RestingLendingLanes<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS, H>
+impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H>
+    RestingLendingLanes<'a, 'm, B, SIZE, RECEIVED, CREDITS, H>
 {
     /// The lending socket's [`RestingLanes::again`].
     pub(crate) fn again(
-        side: SideOf<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
-        service: &'a mut LendingService<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS, H>,
-        ending: Ending<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
+        side: SideOf<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
+        service: &'a mut LendingService<'a, 'm, B, SIZE, RECEIVED, CREDITS, H>,
+        ending: Ending<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
     ) -> Self {
         ending.rests(side);
         Self { side, service }
     }
 
     /// The lending socket's [`RestingLanes::wakes`].
-    pub(crate) fn wakes(self) -> LendingWoken<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS, H> {
+    pub(crate) fn wakes(self) -> LendingWoken<'a, 'm, B, SIZE, RECEIVED, CREDITS, H> {
         let Self { side, service } = self;
         let ending = Ending(service.end.ears);
         let socket = LendingSocket {
@@ -199,14 +181,13 @@ pub(crate) type LendingWoken<
     'm,
     B,
     const SIZE: usize,
-    const DEPTH: usize,
     const RECEIVED: usize,
     const CREDITS: usize,
     H,
 > = (
-    LendingSocket<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS, H>,
-    &'a mut LendingService<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS, H>,
-    Ending<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
+    LendingSocket<'a, 'm, B, SIZE, RECEIVED, CREDITS, H>,
+    &'a mut LendingService<'a, 'm, B, SIZE, RECEIVED, CREDITS, H>,
+    Ending<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
 );
 
 /// The service's side of a lending socket's lanes.
@@ -215,12 +196,11 @@ pub(crate) struct LendingService<
     'm,
     B,
     const SIZE: usize,
-    const DEPTH: usize,
     const RECEIVED: usize,
     const CREDITS: usize,
     H,
 > {
-    pub(crate) end: &'a mut ServiceSide<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
+    pub(crate) end: &'a mut ServiceSide<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
     pub(crate) lent: LentEnd<'a, 'm, B, H, RECEIVED>,
 }
 
@@ -269,38 +249,29 @@ pub struct LendingSocket<
     'm,
     B,
     const SIZE: usize,
-    const DEPTH: usize,
     const RECEIVED: usize,
     const CREDITS: usize,
     H,
 > {
-    socket: Socket<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
+    socket: Socket<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
     lent: &'a LentLane<'a, 'm, B, H, RECEIVED>,
     /// Whose turn it is at the next receive.
     next: Next,
 }
 
-impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CREDITS: usize, H> Drop
-    for LendingSocket<'_, '_, B, SIZE, DEPTH, RECEIVED, CREDITS, H>
+impl<B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H> Drop
+    for LendingSocket<'_, '_, B, SIZE, RECEIVED, CREDITS, H>
 {
     fn drop(&mut self) {
         while self.lent.hears.try_receive().is_some() {}
     }
 }
 
-impl<
-    'a,
-    'm,
-    B,
-    const SIZE: usize,
-    const DEPTH: usize,
-    const RECEIVED: usize,
-    const CREDITS: usize,
-    H,
-> LendingSocket<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS, H>
+impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H>
+    LendingSocket<'a, 'm, B, SIZE, RECEIVED, CREDITS, H>
 {
     /// The socket, for all but receiving.
-    pub const fn socket(&mut self) -> &mut Socket<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS> {
+    pub const fn socket(&mut self) -> &mut Socket<'a, 'm, B, SIZE, RECEIVED, CREDITS> {
         &mut self.socket
     }
 
@@ -398,13 +369,13 @@ mod tests {
         }
     }
 
-    type Socket<'n, B> = LendingSocket<'n, 'n, B, SIZE, 4, LANE, 2, Frame>;
+    type Socket<'n, B> = LendingSocket<'n, 'n, B, SIZE, LANE, 2, Frame>;
 
     struct Ends<'n, B> {
         socket: Socket<'n, B>,
-        service: &'n mut LendingService<'n, 'n, B, SIZE, 4, LANE, 2, Frame>,
-        _ending: super::Ending<'n, 'n, B, SIZE, 4, LANE, 2>,
-        pool: Pool<'n, B, SIZE, 1>,
+        service: &'n mut LendingService<'n, 'n, B, SIZE, LANE, 2, Frame>,
+        _ending: super::Ending<'n, 'n, B, SIZE, LANE, 2>,
+        pool: Pool<'n, B, SIZE>,
         lender: Lender<B>,
     }
 

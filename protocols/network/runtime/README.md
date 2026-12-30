@@ -6,8 +6,10 @@ task that polls `Service::run`. The port is not the service's: each run is lent 
 end and begin while its network rests, and what comes between two runs waits in the port, by its own
 bounds.
 
-One task owns the core. A socket asks it by a queue of requests, in the order it asks, and blocks
-travel by value. A socket's lanes are its own, so one socket waits for no
+One task owns the core. A socket's sends reach it by a lane, in their order, and blocks travel by
+value. Beside the lane the socket has two bells: one rings for each block it asks for, and one as it
+closes. A turn hears both first, then empties the lane, and closes the socket only where the lane is
+empty behind that: so a close waits for every send before it. A socket's lanes are its own, so one socket waits for no
 other's room. A local producer instead is called by the task itself, in its own
 turn: it needs no queue and no block.
 
@@ -81,18 +83,19 @@ comes after its command ended `Accepted`, which says that the port took the fram
 A block comes from the service, which takes a turn. `reserve_ahead` lets a socket hold
 as many ready as it says, so a sender runs a batch on one turn. One that says fewer than before
 gives back what is ready beyond them, and what comes yet as it is read next. A socket asks for
-what it lacks in one request. Taking a block
+what it lacks at once, and what it asks for between two turns is one sum. That is never more than its
+credits, which are the most it may look ahead. Taking a block
 asks again once half the look-ahead is out, ready or asked for, so the next request
 goes while the rest still cover the sender. With a look-ahead of sixteen, a sender
 taking the same c blocks between two turns of the service never finds none ready after
 its first for c of 1 to 10, 12 and 16. Other bursts, and a larger burst after a smaller
 one (sixteen after nine), can still find none and wait for the next request. A
 look-ahead of one block asks when it finds none. The service grants
-them one by one as blocks come free, each chosen anew among the waiting sockets, so a
-larger request gains no place. A block counts toward its group from its grant, not
-from the request. Granted blocks stay out of other sockets' reach while they wait, and
+them one by one as blocks come free, each chosen anew among the waiting sockets, so whoever
+asks for more gains no place. A block counts toward its group from its grant, not
+from the asking. Granted blocks stay out of other sockets' reach while they wait, and
 a stop or a dropped socket brings them home with the rest of its lanes. A cancelled
-`reserve` leaves its request in place for the next one. A close ends what the socket
+`reserve` leaves what it asked for in place for the next one. A close ends what the socket
 was still owed, and what it was granted stays its own.
 
 ## Publishing
@@ -258,7 +261,9 @@ A composition writes its numbers as a `Plan`: for each seat how many blocks it m
 and have unacknowledged, how many its window has, and how many texts its reader has out;
 how many strangers may wait for a seat, and the window of each until then; and what is left
 for datagrams. The numbers of a seat are its own, up to the table's `BLOCKS` and
-`CELLS`.
+`CELLS`. What follows from them for the storages every plan has as constants (`Sizes`): the table's
+places, its largest share, and the pool's blocks. A composition writes those where the storages are,
+and the build compares them with the plan.
 
 The table's type has no numbers, so `claim_with_tcp` gives their proof beside it, `Holds`,
 which is of the brand's only table. `Kept::of` takes that and the pool as it was claimed, and

@@ -548,7 +548,7 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     ),
     (
         "protocols/network/runtime/src/socket.rs::_any",
-        2,
+        1,
         "correct: which of the waits ended first: what waits is read after it",
     ),
     (

@@ -142,7 +142,7 @@ fn a_slow_reader_stops_its_own_peer_alone() {
 
 fn storage_of<'n, B: Brand + 'n>(
     service: &mut Net<'n, B>,
-) -> Socket<'n, 'n, B, SIZE, DEPTH, RECEIVED, CREDITS> {
+) -> Socket<'n, 'n, B, SIZE, RECEIVED, CREDITS> {
     service
         .bind(
             5000,

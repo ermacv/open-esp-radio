@@ -66,7 +66,7 @@ impl Count for Counter {
 }
 
 /// Four places a socket, the peer known.
-type Wide<B> = NetworkOwner<'static, B, SIZE, 2, 4, 2, 2, BLOCKS, Port>;
+type Wide<B> = NetworkOwner<'static, B, SIZE, 2, 4, 2, 2, Port>;
 
 fn wide(test: impl for<'n> FnOnce(&mut Wide<LocalNetwork<'n>>)) {
     with_local_network(|right| {

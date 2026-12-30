@@ -11,7 +11,6 @@ use crate::{Interest, LocalEnd, Next, Offer, Produce, Producer, Work};
 
 const STATIONS: usize = 3;
 const PLACES: usize = 16;
-const LANE: usize = PLACES + 2;
 const POOL: usize = 40;
 /// The ports of the two sockets, the second of voice, and of the producer.
 const SOCKETS: [(u16, u8); 2] = [(5001, 0), (5002, 46)];
@@ -317,8 +316,8 @@ fn played<B: Brand>(
     let mut stop = StopLane::empty();
     let (_stop, stopping) = stop.split();
     let (makes, end) = (Makes::default(), LocalEnd::new());
-    let mut lanes: [core::mem::MaybeUninit<SocketLanes<'_, '_, B, SIZE, LANE, RECEIVED, PLACES>>;
-        2] = [const { core::mem::MaybeUninit::uninit() }; 2];
+    let mut lanes: [core::mem::MaybeUninit<SocketLanes<'_, '_, B, SIZE, RECEIVED, PLACES>>; 2] =
+        [const { core::mem::MaybeUninit::uninit() }; 2];
     let [first, second] = &mut lanes;
     let mut service: Service<
         '_,
@@ -329,9 +328,6 @@ fn played<B: Brand>(
         PLACES,
         RECEIVED,
         STATIONS,
-        POOL,
-        LANE,
-        RECEIVED,
         Port,
         Producer<'_, B, Makes, PLACES>,
     > = Service::with_producer(owner, MemoryPolicy::KEEP, stopping, makes.clone(), &end);

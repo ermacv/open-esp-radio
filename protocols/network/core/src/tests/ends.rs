@@ -10,7 +10,7 @@ use crate::{CommandId, Ends, WorkId};
 use oer_portable_values_bounded::Index;
 
 /// Four places a socket, to see an order among them.
-type Wide<B> = NetworkOwner<'static, B, SIZE, 2, 4, 2, 2, BLOCKS, Port>;
+type Wide<B> = NetworkOwner<'static, B, SIZE, 2, 4, 2, 2, Port>;
 
 fn wide(test: impl for<'n> FnOnce(&mut Wide<LocalNetwork<'n>>)) {
     with_local_network(|right| {
@@ -29,7 +29,7 @@ fn wide(test: impl for<'n> FnOnce(&mut Wide<LocalNetwork<'n>>)) {
 }
 
 fn told<B, P: FramePort, const S: usize, const C: usize>(
-    stack: &mut NetworkOwner<'static, B, SIZE, S, C, 2, 2, BLOCKS, P>,
+    stack: &mut NetworkOwner<'static, B, SIZE, S, C, 2, 2, P>,
     ends: &Ends<B>,
 ) -> Vec<WorkId> {
     // One more than the ends there can be, so that a core that tells one for

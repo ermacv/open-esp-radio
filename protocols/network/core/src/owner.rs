@@ -138,13 +138,12 @@ pub struct NetworkOwner<
     const CREDITS: usize,
     const RECEIVED: usize,
     const NEIGHBORS: usize,
-    const BLOCKS: usize,
     T = (),
     S = NoServer,
     X = NoTcp,
 > {
     core: Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
-    pool: Pool<'m, B, SIZE, BLOCKS>,
+    pool: Pool<'m, B, SIZE>,
 }
 
 impl<
@@ -155,17 +154,12 @@ impl<
     const CREDITS: usize,
     const RECEIVED: usize,
     const NEIGHBORS: usize,
-    const BLOCKS: usize,
     T: Copy,
     S: Serves,
-> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, T, S>
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S>
 {
     /// The owner of `brand`'s core, which carries no connections.
-    pub fn new(
-        brand: CoreBrand<B>,
-        interface: Interface<S>,
-        pool: Pool<'m, B, SIZE, BLOCKS>,
-    ) -> Self {
+    pub fn new(brand: CoreBrand<B>, interface: Interface<S>, pool: Pool<'m, B, SIZE>) -> Self {
         Self::with_tcp(brand, interface, pool, NoTcp)
     }
 }
@@ -178,18 +172,17 @@ impl<
     const CREDITS: usize,
     const RECEIVED: usize,
     const NEIGHBORS: usize,
-    const BLOCKS: usize,
     T: Copy,
     S: Serves,
     X: Streams<'m, B, SIZE>,
-> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, T, S, X>
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>
 {
     /// The owner of `brand`'s core, whose connections are `tcp`'s.
     #[inline(always)]
     pub fn with_tcp(
         brand: CoreBrand<B>,
         interface: Interface<S>,
-        pool: Pool<'m, B, SIZE, BLOCKS>,
+        pool: Pool<'m, B, SIZE>,
         tcp: X,
     ) -> Self {
         Self {
@@ -206,7 +199,7 @@ impl<
     pub fn with_first(
         brand: CoreBrand<B>,
         interface: Interface<S>,
-        pool: Pool<'m, B, SIZE, BLOCKS>,
+        pool: Pool<'m, B, SIZE>,
         tcp: X,
         first: FirstSocket<B>,
     ) -> Self {
@@ -751,7 +744,7 @@ impl<
     }
 
     /// The pool, for blocks to fill and blocks to give back.
-    pub const fn pool(&mut self) -> &mut Pool<'m, B, SIZE, BLOCKS> {
+    pub const fn pool(&mut self) -> &mut Pool<'m, B, SIZE> {
         &mut self.pool
     }
 
@@ -784,11 +777,10 @@ impl<
     const CREDITS: usize,
     const RECEIVED: usize,
     const NEIGHBORS: usize,
-    const BLOCKS: usize,
     T: Copy,
     S: Serves,
     X: Connects<'m, B, SIZE>,
-> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, T, S, X>
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>
 {
     /// The end of a connection behind [`Self::ends`], which gave it one if nothing else had:
     /// [`Ending::Retired`](crate::Ending::Retired). A peer's close is said only if all before it was

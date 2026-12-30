@@ -40,9 +40,9 @@ const PEER_IP: [u8; 4] = [192, 0, 2, 2];
 const GATEWAY: [u8; 4] = [192, 0, 2, 254];
 
 /// A declared work's tag in these tests: a number each test chooses.
-type Stack<B> = NetworkOwner<'static, B, SIZE, 2, 2, 2, 2, BLOCKS, Port, u32>;
-type Small<B> = NetworkOwner<'static, B, SIZE, 1, 1, 1, 2, BLOCKS, Port, u32>;
-type Blocks<B> = Pool<'static, B, SIZE, BLOCKS>;
+type Stack<B> = NetworkOwner<'static, B, SIZE, 2, 2, 2, 2, Port, u32>;
+type Small<B> = NetworkOwner<'static, B, SIZE, 1, 1, 1, 2, Port, u32>;
+type Blocks<B> = Pool<'static, B, SIZE>;
 
 #[derive(Default)]
 struct Dropped(Vec<NetEvent>);
@@ -1170,7 +1170,7 @@ fn a_confirmed_result_outlives_the_end_unread() {
     with_local_network(|right| {
         let (pool, brand) = claimed(right);
         let local = interface(OUR_IP, 24, Some(GATEWAY));
-        let mut stack: NetworkOwner<'static, _, SIZE, 3, 2, 2, 2, BLOCKS, Port> =
+        let mut stack: NetworkOwner<'static, _, SIZE, 3, 2, 2, 2, Port> =
             NetworkOwner::new(brand, local, pool, Port::default());
         let request = arp_frame(Operation::Request, (PEER, PEER_IP), OUR_IP);
         stack.input(at(0), &request, &mut ());

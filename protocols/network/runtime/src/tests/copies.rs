@@ -22,7 +22,7 @@ fn holds(place: &[u8], text: &[u8]) -> bool {
 
 /// How many blocks of `pool`, all of them home, hold `text`.
 pub(super) fn blocks<B, const SIZE: usize, const BLOCKS: usize>(
-    pool: &mut Pool<'_, B, SIZE, BLOCKS>,
+    pool: &mut Pool<'_, B, SIZE>,
     text: &[u8],
 ) -> usize {
     assert_eq!(pool.free(), BLOCKS, "a block that is out may hold it too");
@@ -62,7 +62,7 @@ fn a_datagram_that_a_socket_sends_is_copied_once() {
             );
         });
         // Its own block, which the application wrote in, and the port's buffer.
-        let places = blocks(ended.pool(), &mark());
+        let places = blocks::<_, _, BLOCKS>(ended.pool(), &mark());
         assert_eq!(places + sent(&ended.port, &mark()), 1 + 1);
         drop(socket);
     });
@@ -79,7 +79,7 @@ fn a_datagram_that_a_copying_socket_receives_is_copied_once() {
             settle().await;
         });
         // The port's buffer, which went home, and the block.
-        assert_eq!(1 + blocks(ended.pool(), &mark()), 1 + 1);
+        assert_eq!(1 + blocks::<_, _, BLOCKS>(ended.pool(), &mark()), 1 + 1);
         drop(socket);
     });
 }
@@ -92,7 +92,7 @@ fn a_ping_is_copied_twice() {
             comes(wire, super::local::pings(&mark()));
             settle().await;
         });
-        let places = 1 + blocks(ended.pool(), &mark());
+        let places = 1 + blocks::<_, _, BLOCKS>(ended.pool(), &mark());
         assert_eq!(places + sent(&ended.port, &mark()), 1 + 2);
         drop(socket);
     });

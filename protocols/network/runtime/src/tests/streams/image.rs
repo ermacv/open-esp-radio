@@ -21,9 +21,6 @@ pub type Placed<'n, B> = Service<
     CREDITS,
     RECEIVED,
     3,
-    POOL,
-    DEPTH,
-    RECEIVED,
     WirePort,
     (),
     (),
@@ -38,16 +35,15 @@ struct ThisImage;
 type Station = ImageNetwork<Test<ThisImage>>;
 type Access = ImageNetwork<Next<Test<ThisImage>>>;
 
-type Lanes<B> = SocketLanes<'static, 'static, B, SIZE, DEPTH, RECEIVED, CREDITS>;
-type Udp<B> = Socket<'static, 'static, B, SIZE, DEPTH, RECEIVED, CREDITS>;
+type Lanes<B> = SocketLanes<'static, 'static, B, SIZE, RECEIVED, CREDITS>;
+type Udp<B> = Socket<'static, 'static, B, SIZE, RECEIVED, CREDITS>;
 
 /// All that one network has, in memory the boot zeroes.
 #[derive(Zeroable)]
 #[zeroable(bound = "")]
 struct Places<B: Brand + 'static> {
     blocks: BlockStorage<'static, SIZE, POOL>,
-    table:
-        MaybeUninit<ConnectionStorage<'static, 'static, B, SIZE, PLACES, GIVEN, CELLS, 8, 4, 4, 2>>,
+    table: MaybeUninit<ConnectionStorage<'static, 'static, B, SIZE, PLACES, GIVEN, CELLS, 8, 4, 2>>,
     seats: MaybeUninit<Storage<'static, B, SEATS>>,
     lanes: MaybeUninit<Lanes<B>>,
     stop: MaybeUninit<StopLane>,

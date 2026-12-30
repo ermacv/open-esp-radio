@@ -14,7 +14,7 @@ use oer_portable_records_contracts_events::EventSink;
 pub enum RequestKind {
     /// A reservation of `blocks`, one at the least, granted one by one later.
     Reserve {
-        blocks: u8,
+        blocks: usize,
     },
     Send,
     Close,
