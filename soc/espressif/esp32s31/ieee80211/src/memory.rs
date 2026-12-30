@@ -45,7 +45,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::capabilities::CAPS;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::Link;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received::UnitMeta;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::WifiRxDmaRegisters;
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::server::TaskServer;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::staged::{LentUnit, Staging};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{TX_QUEUES, TxAir, TxLaid};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::{
@@ -171,8 +170,7 @@ impl Home for Lent {
 pub type Ring = RxRing<Buffers, PLACE, RING, WifiRxDmaRegisters>;
 type Served = OwnRing<Buffers, PLACE, RING, ChipPlaces>;
 /// The port's own task serves the ring.
-type Server = TaskServer<Served, LONG_OCTETS>;
-pub(crate) type RxParts = RxSide<'static, Lent, Server, PLACE, LONG_OCTETS, DOWN, LONG, STAGING>;
+pub(crate) type RxParts = RxSide<'static, Lent, Served, PLACE, LONG_OCTETS, DOWN, LONG, STAGING>;
 pub(crate) type RingParts = RxRingParts<Buffers, PLACE, RING, WifiRxDmaRegisters>;
 pub(crate) type RingAtRest = RingRest<Buffers, PLACE, RING, ChipPlaces>;
 pub(crate) type ServerAtRest = <RxParts as ReceiveSide>::Resting;

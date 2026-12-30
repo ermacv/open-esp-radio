@@ -1,4 +1,4 @@
-//! The port's start and stop through its public API, its own task serving a ring of the tests.
+//! A service from its start to its stop, over a ring of the tests.
 
 use std::boxed::Box;
 use std::cell::RefCell;
@@ -6,18 +6,13 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::vec::Vec;
 
-use core::future::Future;
-use core::task::{Context, Poll};
-
 use crate::walk::{Down, Ends, Served, Spares, Stop};
 use oer_ip_espressif_wifi_mac_receive_order::{Anomaly, FrameBytes};
 use oer_portable_memory_hand_over::{AffineSpscQueue, Lending};
 use oer_protocols_ieee80211_contracts_lower_mac::{Rest, Signal};
 
-use crate::{
-    PortEnds, Receive, RingOutcome, ServedRing, Service,
-    server::{Ended as ServerEnded, TaskServer},
-};
+use super::{Ended as ServerEnded, Serving};
+use crate::{PortEnds, RingOutcome, ServedRing, Service};
 
 /// What the ring was asked, in order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -121,7 +116,7 @@ impl ServedRing for Units {
     }
 }
 
-type Port = Receive<TaskServer<Units, L>, L, N, 1>;
+type Port = PortEnds<Pool, L, N, 1>;
 type Rested = Ends<'static, 'static, Pool, L, L, N, 1>;
 
 /// The levers of the ring that the port serves.
@@ -153,7 +148,7 @@ fn port() -> (Port, Rested) {
     let spares: &'static Pool = Box::leak(Box::default());
     spares.0.borrow_mut().extend(100..104);
     (
-        Receive::new(TaskServer::new(), PortEnds { down, spares, long }),
+        PortEnds { down, spares, long },
         Ends {
             down: down_tx,
             spares,
@@ -162,26 +157,14 @@ fn port() -> (Port, Rested) {
     )
 }
 
-/// The one poll of `future` that ends it: the port's task waits for nobody.
-fn finish<F: Future>(future: F) -> F::Output {
-    let mut future = core::pin::pin!(future);
-    match future
-        .as_mut()
-        .poll(&mut Context::from_waker(core::task::Waker::noop()))
-    {
-        Poll::Ready(output) => output,
-        Poll::Pending => panic!("it waits for nobody"),
-    }
-}
-
 /// The reader's part: every unit down taken, its buffer sent back up.
 fn give_back(port: &Port) -> u32 {
     let mut taken = 0;
-    while let Ok(down) = port.ends.down.try_receive() {
+    while let Ok(down) = port.down.try_receive() {
         let Down::Rebound { buffer, .. } = down else {
             panic!("the ring of the tests joins nothing");
         };
-        port.ends.spares.0.borrow_mut().push_back(buffer);
+        port.spares.0.borrow_mut().push_back(buffer);
         taken += 1;
     }
     taken
@@ -192,20 +175,20 @@ fn give_back(port: &Port) -> u32 {
 #[test]
 fn the_ports_task_serves_its_ring_between_a_start_and_a_stop() {
     let levers = Levers::default();
-    let (mut port, mut at) = port();
+    let (port, mut at) = port();
     let mut ring = levers.ring();
     for _ in 0..2 {
         levers.log.borrow_mut().clear();
         *levers.pending.borrow_mut() = 6;
-        let mut running = port.start(at, ring, Enabled, &());
-        port.serve(&mut running);
+        let mut running = Serving::start(at, ring, Enabled);
+        running.serve();
         assert_eq!(give_back(&port), 4, "a unit for each spare");
-        assert_eq!(port.went_up(&mut running, &()), Rest::Round, "two are left");
-        port.serve(&mut running);
+        assert_eq!(running.went_up(), Rest::Round, "two are left");
+        running.serve();
         assert_eq!(give_back(&port), 2);
-        assert_eq!(port.went_up(&mut running, &()), Rest::Signal, "none is");
-        assert_eq!(port.needs_stop(&mut running), Signal::Quiet);
-        let stopped = finish(port.stopped(running, &()));
+        assert_eq!(running.went_up(), Rest::Signal, "none is");
+        assert_eq!(running.needs_stop(), Signal::Quiet);
+        let stopped = running.stop(&port);
         assert_eq!(
             *levers.log.borrow(),
             [Event::Served, Event::Served, Event::Edge],
@@ -229,34 +212,34 @@ fn the_ports_task_serves_its_ring_between_a_start_and_a_stop() {
 #[test]
 fn a_ring_that_stands_for_a_long_place_says_so_and_no_longer() {
     let levers = Levers::default();
-    let (mut port, at) = port();
-    let mut running = port.start(at, levers.ring(), Enabled, &());
-    assert_eq!(port.wants_place(&mut running), Signal::Quiet);
+    let (_port, at) = port();
+    let mut running = Serving::start(at, levers.ring(), Enabled);
+    assert_eq!(running.wants_place(), Signal::Quiet);
     for (lacks, stands) in [(2, Signal::Raised), (1, Signal::Raised), (0, Signal::Quiet)] {
         *levers.lacks.borrow_mut() = lacks;
-        port.serve(&mut running);
+        running.serve();
         for _ in 0..2 {
-            assert_eq!(port.wants_place(&mut running), stands, "{lacks}");
+            assert_eq!(running.wants_place(), stands, "{lacks}");
         }
-        assert_eq!(port.needs_stop(&mut running), Signal::Quiet);
+        assert_eq!(running.needs_stop(), Signal::Quiet);
         let rest = match stands {
             Signal::Raised => Rest::Round,
             Signal::Quiet => Rest::Signal,
         };
-        assert_eq!(port.went_up(&mut running, &()), rest, "{lacks}");
+        assert_eq!(running.went_up(), rest, "{lacks}");
     }
 }
 
 #[test]
 fn a_stop_brings_home_what_nobody_read() {
     let levers = Levers::default();
-    let (mut port, at) = port();
+    let (port, at) = port();
     *levers.pending.borrow_mut() = 2;
-    let mut running = port.start(at, levers.ring(), Enabled, &());
-    port.serve(&mut running);
-    assert_eq!(port.ends.spares.0.borrow().len(), 2, "two are down");
-    let _stopped = finish(port.stopped(running, &()));
-    assert_eq!(port.ends.spares.0.borrow().len(), 4, "all four rest");
+    let mut running = Serving::start(at, levers.ring(), Enabled);
+    running.serve();
+    assert_eq!(port.spares.0.borrow().len(), 2, "two are down");
+    let _stopped = running.stop(&port);
+    assert_eq!(port.spares.0.borrow().len(), 4, "all four rest");
     assert_eq!(give_back(&port), 0, "nothing is left to read");
 }
 
@@ -265,27 +248,30 @@ fn a_stop_brings_home_what_nobody_read() {
 #[test]
 fn nothing_is_served_after_an_anomaly_until_the_next_start() {
     let levers = Levers::default();
-    let (mut port, at) = port();
-    let mut running = port.start(at, levers.ring(), Enabled, &());
+    let (port, at) = port();
+    let mut running = Serving::start(at, levers.ring(), Enabled);
     *levers.anomaly.borrow_mut() = true;
-    port.serve(&mut running);
+    running.serve();
     *levers.anomaly.borrow_mut() = false;
     *levers.pending.borrow_mut() = 1;
     for _ in 0..2 {
-        port.serve(&mut running);
+        // That the MAC goes on receiving forgets nothing.
+        running.came();
+        running.look();
+        running.serve();
         assert_eq!(give_back(&port), 0);
-        assert_eq!(port.needs_stop(&mut running), Signal::Raised);
-        assert_eq!(port.went_up(&mut running, &()), Rest::Signal);
+        assert_eq!(running.needs_stop(), Signal::Raised);
+        assert_eq!(running.went_up(), Rest::Signal);
     }
-    let stopped = finish(port.stopped(running, &()));
+    let stopped = running.stop(&port);
     assert_eq!(
         stopped.outcome,
         RingOutcome::AfterAnomaly(Anomaly::Length { word: 0xbad })
     );
     assert_eq!(stopped.record.entries, 1);
     let ServerEnded { at, ring, .. } = stopped;
-    let mut running = port.start(at, ring, Enabled, &());
-    assert_eq!(port.needs_stop(&mut running), Signal::Quiet);
-    port.serve(&mut running);
+    let mut running = Serving::start(at, ring, Enabled);
+    assert_eq!(running.needs_stop(), Signal::Quiet);
+    running.serve();
     assert_eq!(give_back(&port), 1);
 }

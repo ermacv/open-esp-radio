@@ -47,7 +47,7 @@ use oer_ip_espressif_modem_pwr_block::registers::WifiWords;
 use oer_ip_espressif_wifi_mac_block::{
     AtReset, Halted, Off, Open, Prepared, Ready, Starting, TxPowerTable, Unreset,
     receive::{RxRing, RxRingParts, Walker, WalkerEdge, WalkerEnabled, WalkerStart},
-    transmit::{Sends, Silent, TxQueues},
+    transmit::{Sends, TxQueues},
 };
 use oer_portable_machine_mmio::On;
 use oer_portable_memory_dma::arena::Brand;
@@ -460,12 +460,6 @@ impl<M: MacPlaces> RadioAccess<M, Open<M::WifiMac>> {
     /// The four transmit queues.
     pub const fn transmit(&mut self) -> TxQueues<'_, M::WifiMac, DmaWindow> {
         self.mac.transmit()
-    }
-
-    /// The MAC of a port that sends nothing: the queues given up until its
-    /// reset.
-    pub fn without_transmit(self) -> OpenMac<M, Silent> {
-        self.bring(Open::silent)
     }
 }
 

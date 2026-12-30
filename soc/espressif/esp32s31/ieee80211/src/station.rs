@@ -47,12 +47,9 @@ use oer_protocols_ieee80211_wire::station::AssociationCapabilities;
 use oer_protocols_radio_regulatory::Mbm;
 use oer_soc_espressif_esp32s31_composition::start::SystemClock;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{Link, SessionLink};
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::server::TaskServer;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::CONTENDER_QUEUES;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::RxSide;
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
-    MacSeen, Receive, ReceiveQueues, RingRest,
-};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{MacSeen, ReceiveQueues, RingRest};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::PhyTimer;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{NoopPhyObserver, PhyPlace};
 use oer_soc_espressif_esp32s31_drivers_radio_session::{self as session, Release};
@@ -279,11 +276,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
         uncached.ring,
         cycles,
     );
-    let rx = RxSide::new::<BUFFERS>(
-        arena,
-        uncached.stages,
-        Receive::new(TaskServer::new(), down),
-    );
+    let rx = RxSide::new::<BUFFERS>(arena, uncached.stages, down);
 
     // The bridge to the network.
     let bridge = uncached.bridge.into_mut();

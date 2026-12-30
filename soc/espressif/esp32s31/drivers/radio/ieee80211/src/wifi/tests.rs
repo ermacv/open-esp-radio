@@ -5,7 +5,7 @@
 
 extern crate std;
 
-use core::cell::{Cell, RefCell};
+use core::cell::RefCell;
 use core::mem::MaybeUninit;
 use core::pin::pin;
 use core::task::Waker;
@@ -71,7 +71,6 @@ mod session;
 mod whose;
 use crate::capabilities::CAPS;
 use crate::received::{HEADER, tests::LATE};
-use crate::server::TaskServer;
 use crate::transmit::CONTENDER_QUEUES;
 use crate::transmit::tests::suite::{self as device, FRAMES, OverTheDevice, Queue, Seat};
 use crate::transmit::tests::{BYTES as TX_BYTES, KEY, RATE};
@@ -320,125 +319,11 @@ impl<H: Dma> PublishedRing for SuiteRing<H> {
     }
 }
 
-type Server<H> = TaskServer<SuiteRing<H>, LONG>;
-type Side<H> = RxSide<'static, H, Server<H>, PLACE, LONG, DOWN, LONGS, STAGING>;
-type At<H> = <Side<H> as ReceiveSide>::Resting;
-
-/// The receive side, whose server may end late.
-struct Lingering<H: Dma> {
-    side: Side<H>,
-    /// Whether a stopped server's end is waited for.
-    lingers: Rc<Cell<bool>>,
-}
-
-/// The end of a server that lingers.
-type Lingers<H> = Ended<At<H>, SuiteRing<H>>;
-
-impl<H: Dma> ReceiveSide for Lingering<H> {
-    type Ring = SuiteRing<H>;
-    type Hart = ();
-    type Resting = At<H>;
-    type Serving = <Side<H> as ReceiveSide>::Serving;
-    type Stops = Lingers<H>;
-    type Held = HeldUnit<H, LONG>;
-    type Lent = LentUnit<H, PLACE, LONG>;
-    const STAGING: usize = STAGING;
-    const UNITS: RingUnits = <Side<H> as ReceiveSide>::UNITS;
-
-    fn publish<Q>(
-        &self,
-        rest: SuiteRest<H>,
-        mac: &mut OpenMac<Mac, Q>,
-    ) -> (SuiteRing<H>, crate::ring::Enabled<Mac>) {
-        self.side.publish(rest, mac)
-    }
-    fn start(
-        &mut self,
-        at: At<H>,
-        ring: (SuiteRing<H>, crate::ring::Enabled<Mac>),
-        hart: &(),
-    ) -> Self::Serving {
-        self.side.start(at, ring, hart)
-    }
-    fn stop(
-        &mut self,
-        served: Self::Serving,
-        hart: &(),
-    ) -> Ending<Ended<At<H>, SuiteRing<H>>, Lingers<H>> {
-        match self.side.stop(served, hart) {
-            Ending::Ended(ended) if self.lingers.get() => Ending::Waits(ended),
-            Ending::Ended(ended) => Ending::Ended(ended),
-            Ending::Waits(never) => match never {},
-        }
-    }
-    fn poll_ended(
-        &mut self,
-        stops: Lingers<H>,
-        (): &(),
-        _: &mut Context<'_>,
-    ) -> Result<Ended<At<H>, SuiteRing<H>>, Lingers<H>> {
-        match self.lingers.get() {
-            true => Err(stops),
-            false => Ok(stops),
-        }
-    }
-    fn at_reset(&mut self) {
-        self.side.at_reset();
-    }
-    fn needs_stop(&mut self, served: &mut Self::Serving) -> Signal {
-        self.side.needs_stop(served)
-    }
-    fn came(&mut self, served: &mut Self::Serving) {
-        self.side.came(served);
-    }
-    fn has_work(&mut self, served: Option<&mut Self::Serving>, cx: &Context<'_>) -> Signal {
-        self.side.has_work(served, cx)
-    }
-    fn waits_home(&self, cx: &Context<'_>) {
-        self.side.waits_home(cx);
-    }
-    fn home(&mut self) -> Result<PlacesHome<'_>, usize> {
-        self.side.home()
-    }
-    fn stands(&mut self, served: &mut Self::Serving) -> Signal {
-        self.side.stands(served)
-    }
-    fn open(&mut self, served: Option<&mut Self::Serving>, hart: &()) -> usize {
-        self.side.open(served, hart)
-    }
-    fn joined_units(&self) -> JoinedUnits {
-        self.side.joined_units()
-    }
-    fn service(
-        &mut self,
-        served: &mut Self::Serving,
-        reception: &impl Reception,
-        hart: &(),
-        staged: &mut StagedPlaces,
-    ) -> Emptied {
-        self.side.service(served, reception, hart, staged)
-    }
-    fn take(&mut self, place: Index<PLACES>) -> Option<Taken<HeldUnit<H, LONG>>> {
-        self.side.take(place)
-    }
-    fn unit(&self, place: Index<PLACES>) -> &Staged<UnitMeta> {
-        self.side.unit(place)
-    }
-    fn held<'s>(&'s self, place: Index<PLACES>, held: &'s HeldUnit<H, LONG>) -> &'s [u8] {
-        self.side.held(place, held)
-    }
-    fn lend(&mut self, place: Index<PLACES>, held: HeldUnit<H, LONG>) -> LentUnit<H, PLACE, LONG> {
-        self.side.lend(place, held)
-    }
-    fn close(&mut self, served: Option<&mut Self::Serving>, back: PlaceSet, hart: &()) -> Rest {
-        self.side.close(served, back, hart)
-    }
-}
+type Side<H> = RxSide<'static, H, SuiteRing<H>, PLACE, LONG, DOWN, LONGS, STAGING>;
 
 type Transmit<'p, B> = TxSide<'p, Queue, Record, B, PLACE, FRAMES, TX_BYTES, 4>;
-type TestParts<H, L> = PortParts<Types<L>, Lingering<H>>;
-type TestPort<'p, 'id, H, L> =
-    Port<'p, 'id, Types<L>, Transmit<'p, <H as Home>::Brand>, Lingering<H>>;
+type TestParts<H, L> = PortParts<Types<L>, Side<H>>;
+type TestPort<'p, 'id, H, L> = Port<'p, 'id, Types<L>, Transmit<'p, <H as Home>::Brand>, Side<H>>;
 
 /// The home of an arena in the MAC's window.
 trait Dma: Home<Brand: Brand<Window = DmaWindow>> {}
@@ -455,7 +340,6 @@ struct Bench<H: Dma, L: Layout + 'static> {
     transmit: Occupied<'static, device::SuiteInstallation<H::Brand, PLACE>>,
     session: Rc<Session>,
     lines: LineStores,
-    lingers: Rc<Cell<bool>>,
     clock: &'static VirtualClock,
 }
 
@@ -465,7 +349,6 @@ struct Stand<'p, 'id, H: Dma, L: Layout> {
     session: Rc<Session>,
     /// What was done to the handler's line, over every run.
     lines: LineStores,
-    lingers: Rc<Cell<bool>>,
     clock: &'static VirtualClock,
     /// What may go wrong now.
     wrongs: Vec<Wrong>,
@@ -508,7 +391,7 @@ where
             at: TABLE_AT,
             device: arena.device(),
         }));
-        let (lines, lingers) = (LineStores::default(), Rc::<Cell<bool>>::default());
+        let lines = LineStores::default();
         let clock: &'static VirtualClock = Box::leak(Box::default());
         let rest = RestParts {
             ring: SuiteRest {
@@ -555,7 +438,7 @@ where
         let side = RxSide::new::<FRAMES>(
             arena,
             oer_portable_memory_placement::Uncached::host(Box::leak(Box::new(Staging::new()))),
-            Receive::new(TaskServer::new(), PortEnds { down, spares, long }),
+            PortEnds { down, spares, long },
         );
         let (raise, seen) = mac_hand_over(
             Box::leak(Box::new(Latch::new())),
@@ -569,23 +452,16 @@ where
                 oer_portable_memory_placement::Uncached::host(Box::leak(Box::new(
                     MaybeUninit::uninit(),
                 ))),
-                (
-                    Lingering {
-                        side,
-                        lingers: Rc::clone(&lingers),
-                    },
-                    rest,
-                ),
+                (side, rest),
                 (cold, Ceiling, LIMITS),
                 (seen, link),
-                (session.counter(), clock, ()),
+                (session.counter(), clock),
                 channel(),
             ),
             book,
             transmit: installation,
             session,
             lines,
-            lingers,
             clock,
         }
     }
@@ -604,7 +480,6 @@ impl<'p, 'id, H: Dma, L: Layout + 'static> Stand<'p, 'id, H, L> {
             transmit,
             session,
             lines,
-            lingers,
             clock,
         } = bench;
         let tx = TxSide {
@@ -616,7 +491,6 @@ impl<'p, 'id, H: Dma, L: Layout + 'static> Stand<'p, 'id, H, L> {
             port: Port::over(Rights::new(key), tx, parts),
             session: Rc::clone(session),
             lines: Rc::clone(lines),
-            lingers: Rc::clone(lingers),
             clock,
             wrongs: [Wrong::Walk, Wrong::Fatal, Wrong::Phy].to_vec(),
             // Some events before its turn.
@@ -1371,7 +1245,7 @@ cases! {
         };
     an_unclassifiable_frame_goes_back_at_its_staging: StationModel, "wifi_test_unread",
         |stand, rights| suite::an_unclassifiable_frame_goes_back_at_its_staging(
-            &mut stand, rights, |stand| stand.port.parts.rx.side.staging.returned().unread);
+            &mut stand, rights, |stand| stand.port.parts.rx.staging.returned().unread);
 }
 
 /// The handler's line over two runs: it opens behind every store of a start, opens again behind an
@@ -1674,8 +1548,8 @@ cases! {
         |stand, _rights| {
             const FRONT: usize = 34;
             let port = &mut stand.port;
-            let arena = port.parts.rx.side.arena;
-            let spares = port.parts.rx.side.receive.ends.spares;
+            let arena = port.parts.rx.arena;
+            let spares = port.parts.rx.ends.spares;
             let resting = spares.resting();
             let mut came = spares.pick().expect("a spare");
             arena.bytes_mut(&mut came).fill(7);
@@ -1720,7 +1594,7 @@ fn an_engine_runs_on_the_port() {
         'id,
         Types<StationModel>,
         TxSide<'p, TxList<PEERS>, Frame, <H as Home>::Brand, PLACE, FRAMES, TX_BYTES, QUEUES>,
-        Lingering<H>,
+        Side<H>,
     >;
     /// The receive window leaves a staging place free.
     type Engine<'r, 'p, 'id, H> = EngineOfStation<

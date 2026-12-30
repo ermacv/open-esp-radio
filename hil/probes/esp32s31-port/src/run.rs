@@ -127,7 +127,7 @@ pub(crate) async fn serve(
             radio::power_limits(),
         ),
         (seen, link),
-        (*cycles, *clock, ()),
+        (*cycles, *clock),
         channel,
     );
     let mut installation = MaybeUninit::uninit();

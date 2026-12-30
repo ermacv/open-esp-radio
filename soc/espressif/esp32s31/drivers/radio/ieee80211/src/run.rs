@@ -43,7 +43,7 @@ use crate::places::MacPlaces;
 use oer_ip_espressif_wifi_mac_block::MacBusy;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled};
-use oer_ip_espressif_wifi_mac_block::transmit::{Sends, Silent};
+use oer_ip_espressif_wifi_mac_block::transmit::Sends;
 use oer_portable_machine_mmio::ChipPlaces;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_protocols_ieee80211_contracts_lower_mac::ShutGate;
@@ -199,22 +199,6 @@ impl<'r, M: MacPlaces, Q> RunUp<'r, M, Q> {
         run.open.mac_mut().quiet(counter)?;
         run.state = RunState::Quiet;
         Ok(RunQuiet { run })
-    }
-}
-
-impl<'r, M: MacPlaces> RunUp<'r, M, Silent> {
-    /// [`Self::quiet`] of a run that starts no chain: its MAC gave the queues
-    /// up at its opening
-    /// ([`OpenMac::without_transmit`]).
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::quiet`].
-    pub fn quiet_unsent<K: SettleCounter + ?Sized>(
-        self,
-        counter: &K,
-    ) -> Result<RunQuiet<'r, M, Silent>, MacBusy> {
-        self.quiet(NothingOut::proved(), counter)
     }
 }
 

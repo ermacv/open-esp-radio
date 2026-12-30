@@ -77,16 +77,17 @@ pub mod radio;
 use radio::{AtRest, LastRun, Radio, RestParts, Runs};
 
 use crate::{
-    ClosedLine, MacSeen, OpenLine, PublishedRing, Receive, ServedRing, he,
+    ClosedLine, MacSeen, OpenLine, PortEnds, PublishedRing, ServedRing, he,
     life::{Down, LineIs, Needs, Rights},
     link::{PortLink, Questions, StopNeeded},
     powers::{ChannelPowers, PowerTargets},
     received::UnitMeta,
-    server::{Ended, Ending, RingServer},
+    server::{Ended, Serving},
     staged::{Asked, HeldUnit, LentUnit, PlacesHome, Reception, Staging, Up},
     transmit::{
         AirOut, NoDenial, TX_QUEUES, TxAir, TxCounts, TxDevice, TxLaid, TxMac, TxParts, TxTime,
     },
+    walk::Ends,
     writes::{self, LinkWrites},
 };
 
@@ -111,35 +112,35 @@ pub struct TxSide<
     pub air: Occupied<'p, TxAir<Chain<Q>, N>>,
 }
 
-/// The receive side's parts: `STAGING` places over the arena of `H`'s brand, and the server of a
-/// ring whose units go down a queue of `DOWN` cells and are joined in `LONG` places of `L` octets.
+/// The receive side's parts: `STAGING` places over the arena of `H`'s brand, and the port's ends of what lies
+/// between it and the service of a ring `R`, whose units go down a queue of `DOWN` cells and are joined in `LONG`
+/// places of `L` octets.
 pub struct RxSide<
     'p,
     H: Home,
-    V: RingServer<L, DOWN, LONG>,
+    R: ServedRing<Spares: 'static>,
     const BYTES: usize,
     const L: usize,
     const DOWN: usize,
     const LONG: usize,
     const STAGING: usize,
-> where
-    <V::Ring as ServedRing>::Spares: 'static,
-{
+> {
     arena: Arena<H::Brand, BYTES>,
     staging: &'p mut Staging<H, L, STAGING>,
-    receive: Receive<V, L, DOWN, LONG>,
+    ends: PortEnds<R::Spares, L, DOWN, LONG>,
+    ring: PhantomData<fn() -> R>,
 }
 
 impl<
     'p,
     H: Home,
-    V: RingServer<L, DOWN, LONG, Ring: ServedRing<Spares = HandleSet<H::Brand>>>,
+    R: ServedRing<Spares = HandleSet<H::Brand>>,
     const BYTES: usize,
     const L: usize,
     const DOWN: usize,
     const LONG: usize,
     const STAGING: usize,
-> RxSide<'p, H, V, BYTES, L, DOWN, LONG, STAGING>
+> RxSide<'p, H, R, BYTES, L, DOWN, LONG, STAGING>
 {
     /// The parts put together. `ROOMS` of the arena's buffers are its transmit side's, and none is
     /// where that has an arena of its own. The others are the ring's, one a staging place and a
@@ -150,7 +151,7 @@ impl<
     /// # use oer_portable_memory_dma::arena::{Arena, HandleSet, Home};
     /// # use oer_portable_memory_placement::{Uncached, UncachedRef, UncachedShared};
     /// # use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
-    /// #     HalRing, Receive, server::TaskServer, staged::Staging, wifi::RxSide,
+    /// #     HalRing, PortEnds, staged::Staging, wifi::RxSide,
     /// # };
     /// # use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::WifiRxDmaRegisters;
     /// # oer_portable_memory_dma::arena! {
@@ -164,21 +165,21 @@ impl<
     /// #     type Brand = Rx;
     /// #     const SET: UncachedRef<HandleSet<Rx>> = SET.shared();
     /// # }
-    /// type Server = TaskServer<HalRing<Rx, 2048, 10, WifiRxDmaRegisters>, 192>;
+    /// type Ring = HalRing<Rx, 2048, 10, WifiRxDmaRegisters>;
     /// // Sixteen buffers: ten in the ring, two staging places, one more, and three rooms of the
     /// // transmit side; and one long place.
     /// pub fn side(
     ///     arena: Arena<Rx, 2048>,
     ///     staging: Uncached<'static, Staging<Port, 192, 2>>,
-    ///     receive: Receive<Server, 192, 4, 1>,
-    /// ) -> RxSide<'static, Port, Server, 2048, 192, 4, 1, 2> {
-    ///     RxSide::new::<3>(arena, staging, receive)
+    ///     ends: PortEnds<HandleSet<Rx>, 192, 4, 1>,
+    /// ) -> RxSide<'static, Port, Ring, 2048, 192, 4, 1, 2> {
+    ///     RxSide::new::<3>(arena, staging, ends)
     /// }
     /// # let _made: fn(
     /// #     Arena<Rx, 2048>,
     /// #     Uncached<'static, Staging<Port, 192, 2>>,
-    /// #     Receive<Server, 192, 4, 1>,
-    /// # ) -> RxSide<'static, Port, Server, 2048, 192, 4, 1, 2> = side;
+    /// #     PortEnds<HandleSet<Rx>, 192, 4, 1>,
+    /// # ) -> RxSide<'static, Port, Ring, 2048, 192, 4, 1, 2> = side;
     /// ```
     ///
     /// Another geometry does not build:
@@ -187,7 +188,7 @@ impl<
     /// # use oer_portable_memory_dma::arena::{Arena, HandleSet, Home};
     /// # use oer_portable_memory_placement::{Uncached, UncachedRef, UncachedShared};
     /// # use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
-    /// #     HalRing, Receive, server::TaskServer, staged::Staging, wifi::RxSide,
+    /// #     HalRing, PortEnds, staged::Staging, wifi::RxSide,
     /// # };
     /// # use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::WifiRxDmaRegisters;
     /// # oer_portable_memory_dma::arena! {
@@ -201,20 +202,20 @@ impl<
     /// #     type Brand = Rx;
     /// #     const SET: UncachedRef<HandleSet<Rx>> = SET.shared();
     /// # }
-    /// type Server = TaskServer<HalRing<Rx, 2048, 10, WifiRxDmaRegisters>, 192>;
+    /// type Ring = HalRing<Rx, 2048, 10, WifiRxDmaRegisters>;
     /// // A cell too few in the queue down.
     /// pub fn side(
     ///     arena: Arena<Rx, 2048>,
     ///     staging: Uncached<'static, Staging<Port, 192, 2>>,
-    ///     receive: Receive<Server, 192, 3, 1>,
-    /// ) -> RxSide<'static, Port, Server, 2048, 192, 3, 1, 2> {
-    ///     RxSide::new::<3>(arena, staging, receive)
+    ///     ends: PortEnds<HandleSet<Rx>, 192, 3, 1>,
+    /// ) -> RxSide<'static, Port, Ring, 2048, 192, 3, 1, 2> {
+    ///     RxSide::new::<3>(arena, staging, ends)
     /// }
     /// # let _made: fn(
     /// #     Arena<Rx, 2048>,
     /// #     Uncached<'static, Staging<Port, 192, 2>>,
-    /// #     Receive<Server, 192, 3, 1>,
-    /// # ) -> RxSide<'static, Port, Server, 2048, 192, 3, 1, 2> = side;
+    /// #     PortEnds<HandleSet<Rx>, 192, 3, 1>,
+    /// # ) -> RxSide<'static, Port, Ring, 2048, 192, 3, 1, 2> = side;
     /// ```
     ///
     /// The staging runs without the cache, so its places lie in memory that is not cached. The borrow
@@ -231,10 +232,10 @@ impl<
     pub const fn new<const ROOMS: usize>(
         arena: Arena<H::Brand, BYTES>,
         staging: Uncached<'p, Staging<H, L, STAGING>>,
-        receive: Receive<V, L, DOWN, LONG>,
+        ends: PortEnds<HandleSet<H::Brand>, L, DOWN, LONG>,
     ) -> Self {
         const {
-            let ring = <V::Ring as ServedRing>::DESCRIPTORS;
+            let ring = R::DESCRIPTORS;
             let Some(received) = <H::Brand as Brand>::COUNT.checked_sub(ROOMS) else {
                 panic!("the arena has the transmit side's rooms");
             };
@@ -251,24 +252,20 @@ impl<
         Self {
             arena,
             staging: staging.into_mut(),
-            receive,
+            ends,
+            ring: PhantomData,
         }
     }
 }
 
-/// What a port asks of its receive side, whatever serves its ring: [`RxSide`]'s operations under
-/// names that say no geometry.
+/// What a port asks of its receive side: [`RxSide`]'s operations under names that say no geometry.
 pub trait ReceiveSide {
     /// The ring served.
     type Ring: PublishedRing;
-    /// The proof that the port runs where the server's operations may.
-    type Hart;
-    /// The server at rest.
+    /// The server's ends, while no ring is served.
     type Resting;
-    /// The server at work.
+    /// The ring at work.
     type Serving;
-    /// Its stop under way.
-    type Stops;
     /// The owner of a taken unit's octets: it borrows nothing.
     type Held: 'static;
     /// A unit lent to the network.
@@ -284,40 +281,24 @@ pub trait ReceiveSide {
         rest: <Self::Ring as PublishedRing>::Rest,
         mac: &mut OpenMac<<Self::Ring as PublishedRing>::Mac, Q>,
     ) -> (Self::Ring, <Self::Ring as ServedRing>::Enabled);
-    /// [`Receive::start`].
+    /// [`Serving::start`].
     fn start(
         &mut self,
         at: Self::Resting,
         ring: (Self::Ring, <Self::Ring as ServedRing>::Enabled),
-        hart: &Self::Hart,
     ) -> Self::Serving;
-    /// [`Receive::stop`].
-    fn stop(
-        &mut self,
-        served: Self::Serving,
-        hart: &Self::Hart,
-    ) -> Ending<Ended<Self::Resting, Self::Ring>, Self::Stops>;
-    /// [`Receive::poll_ended`].
-    ///
-    /// # Errors
-    ///
-    /// The stop is under way still.
-    fn poll_ended(
-        &mut self,
-        stops: Self::Stops,
-        hart: &Self::Hart,
-        cx: &mut Context<'_>,
-    ) -> Result<Ended<Self::Resting, Self::Ring>, Self::Stops>;
+    /// [`Serving::stop`].
+    fn stop(&mut self, served: Self::Serving) -> Ended<Self::Resting, Self::Ring>;
     /// [`Staging::stop`].
     fn at_reset(&mut self);
-    /// [`Receive::needs_stop`].
+    /// [`Serving::needs_stop`].
     fn needs_stop(&mut self, served: &mut Self::Serving) -> Signal;
-    /// [`Receive::came`].
+    /// [`Serving::came`].
     fn came(&mut self, served: &mut Self::Serving);
     /// Whether a round has work: a place is free for a unit that is down, or a loan came home that
     /// somebody waits for ([`Facts::rx`](oer_protocols_ieee80211_contracts_lower_mac::Facts::rx)). The
     /// ring of a port that serves it itself is served for the answer where a walk is owed
-    /// ([`Receive::look`]); `None`: no ring is served. Of a loan that is waited for and did not come, the
+    /// ([`Serving::look`]); `None`: no ring is served. Of a loan that is waited for and did not come, the
     /// one that comes next wakes `cx`.
     fn has_work(&mut self, served: Option<&mut Self::Serving>, cx: &Context<'_>) -> Signal;
     /// [`Staging::home`], what came home taken first.
@@ -325,8 +306,8 @@ pub trait ReceiveSide {
     /// [`Staging::waits`], of a task that looks at [`Self::home`] behind it.
     fn waits_home(&self, cx: &Context<'_>);
     /// [`Staging::open`], and whoever serves the ring told of what went up.
-    fn open(&mut self, served: Option<&mut Self::Serving>, hart: &Self::Hart) -> usize;
-    /// [`Receive::wants_place`].
+    fn open(&mut self, served: Option<&mut Self::Serving>) -> usize;
+    /// [`Serving::wants_place`].
     fn stands(&mut self, served: &mut Self::Serving) -> Signal;
     /// [`Staging::joined_units`].
     fn joined_units(&self) -> JoinedUnits;
@@ -336,7 +317,6 @@ pub trait ReceiveSide {
         &mut self,
         served: &mut Self::Serving,
         reception: &impl Reception,
-        hart: &Self::Hart,
         staged: &mut StagedPlaces,
     ) -> Emptied;
     /// [`Staging::take`].
@@ -348,12 +328,7 @@ pub trait ReceiveSide {
     /// [`Staging::lend`].
     fn lend(&mut self, place: Index<PLACES>, held: Self::Held) -> Self::Lent;
     /// [`Staging::close`], and whoever serves the ring told of what went up.
-    fn close(
-        &mut self,
-        served: Option<&mut Self::Serving>,
-        back: PlaceSet,
-        hart: &Self::Hart,
-    ) -> Rest;
+    fn close(&mut self, served: Option<&mut Self::Serving>, back: PlaceSet) -> Rest;
 }
 
 /// Whether the queue down is empty behind a service.
@@ -367,25 +342,23 @@ pub enum Emptied {
 
 impl<
     H: Home,
-    V: RingServer<L, DOWN, LONG, Ring: PublishedRing<Spares = HandleSet<H::Brand>>>,
+    R: PublishedRing<Spares = HandleSet<H::Brand>>,
     const BYTES: usize,
     const L: usize,
     const DOWN: usize,
     const LONG: usize,
     const STAGING: usize,
-> ReceiveSide for RxSide<'_, H, V, BYTES, L, DOWN, LONG, STAGING>
+> ReceiveSide for RxSide<'_, H, R, BYTES, L, DOWN, LONG, STAGING>
 {
-    type Ring = V::Ring;
-    type Hart = V::Hart;
-    type Resting = V::Resting;
-    type Serving = V::Serving;
-    type Stops = V::Stops;
+    type Ring = R;
+    type Resting = Ends<'static, 'static, R::Spares, L, L, DOWN, LONG>;
+    type Serving = Serving<R, L, DOWN, LONG>;
     type Held = HeldUnit<H, L>;
     type Lent = LentUnit<H, BYTES, L>;
     const STAGING: usize = STAGING;
     const UNITS: RingUnits = {
         // A unit in each descriptor, and one in each cell of the queue down.
-        let units = <V::Ring as ServedRing>::DESCRIPTORS.saturating_add(DOWN);
+        let units = R::DESCRIPTORS.saturating_add(DOWN);
         match Index::<256>::new(units) {
             Ok(units) => match NonZeroU8::new(units.to_u8()) {
                 Some(units) => RingUnits::new(units),
@@ -395,71 +368,49 @@ impl<
         }
     };
 
-    fn publish<Q>(
-        &self,
-        rest: <V::Ring as PublishedRing>::Rest,
-        mac: &mut OpenMac<<V::Ring as PublishedRing>::Mac, Q>,
-    ) -> (V::Ring, <V::Ring as ServedRing>::Enabled) {
-        <V::Ring as PublishedRing>::publish::<L, _>(rest, mac)
+    fn publish<Q>(&self, rest: R::Rest, mac: &mut OpenMac<R::Mac, Q>) -> (R, R::Enabled) {
+        R::publish::<L, _>(rest, mac)
     }
 
-    fn start(
-        &mut self,
-        at: V::Resting,
-        (ring, walker): (V::Ring, <V::Ring as ServedRing>::Enabled),
-        hart: &V::Hart,
-    ) -> V::Serving {
-        self.receive.start(at, ring, walker, hart)
+    fn start(&mut self, at: Self::Resting, (ring, walker): (R, R::Enabled)) -> Self::Serving {
+        Serving::start(at, ring, walker)
     }
 
-    fn stop(
-        &mut self,
-        served: V::Serving,
-        hart: &V::Hart,
-    ) -> Ending<Ended<V::Resting, V::Ring>, V::Stops> {
-        self.receive.stop(served, hart)
-    }
-
-    fn poll_ended(
-        &mut self,
-        stops: V::Stops,
-        hart: &V::Hart,
-        cx: &mut Context<'_>,
-    ) -> Result<Ended<V::Resting, V::Ring>, V::Stops> {
-        self.receive.poll_ended(stops, hart, cx)
+    fn stop(&mut self, served: Self::Serving) -> Ended<Self::Resting, R> {
+        served.stop(&self.ends)
     }
 
     fn at_reset(&mut self) {
-        self.staging.stop(&self.receive.ends);
+        self.staging.stop(&self.ends);
     }
 
-    fn needs_stop(&mut self, served: &mut V::Serving) -> Signal {
-        self.receive.needs_stop(served)
+    fn needs_stop(&mut self, served: &mut Self::Serving) -> Signal {
+        served.needs_stop()
     }
 
-    fn came(&mut self, served: &mut V::Serving) {
-        self.receive.came(served);
+    fn came(&mut self, served: &mut Self::Serving) {
+        served.came();
     }
 
     #[oer_portable_memory_hot::uncached]
-    fn has_work(&mut self, served: Option<&mut V::Serving>, cx: &Context<'_>) -> Signal {
+    fn has_work(&mut self, served: Option<&mut Self::Serving>, cx: &Context<'_>) -> Signal {
         // Who waits for a buffer that came home: a unit without a place, and of a radio that does not
         // run whoever waits for all of its memory. A ring that stands without a spare waits for a
         // place too: the arena has a buffer a staging place beyond the ring's (`RxSide::new`), so
         // with no spare and no unit down every place holds one. Nobody else waits: the next round
         // takes it.
         if !self.staging.has_room().is_raised() {
-            return self.staging.waits_for_one(&self.receive.ends, cx);
+            return self.staging.waits_for_one(&self.ends, cx);
         }
         let nobody_down = match &served {
             Some(_) => Signal::Quiet,
-            None => self.staging.waits_for_one(&self.receive.ends, cx),
+            None => self.staging.waits_for_one(&self.ends, cx),
         };
         let stands = served.is_some_and(|served| {
-            self.receive.look(served);
-            self.receive.ends.down.is_empty() && self.receive.wants_place(served).is_raised()
+            served.look();
+            self.ends.down.is_empty() && served.wants_place().is_raised()
         });
-        let ends = &self.receive.ends;
+        let ends = &self.ends;
         // A ring that stands for a long place waits for one, whatever is free here.
         if stands {
             return self.staging.waits_for_long(ends, cx);
@@ -472,7 +423,7 @@ impl<
 
     fn home(&mut self) -> Result<PlacesHome<'_>, usize> {
         // The radio does not run: nobody serves its ring.
-        let _: (usize, Up) = self.staging.open(&mut self.receive.ends);
+        let _: (usize, Up) = self.staging.open(&mut self.ends);
         self.staging.home()
     }
 
@@ -481,16 +432,16 @@ impl<
     }
 
     #[oer_portable_memory_hot::uncached]
-    fn stands(&mut self, served: &mut V::Serving) -> Signal {
-        self.receive.wants_place(served)
+    fn stands(&mut self, served: &mut Self::Serving) -> Signal {
+        served.wants_place()
     }
 
     #[oer_portable_memory_hot::uncached]
-    fn open(&mut self, served: Option<&mut V::Serving>, hart: &V::Hart) -> usize {
-        let (freed, up) = self.staging.open(&mut self.receive.ends);
+    fn open(&mut self, served: Option<&mut Self::Serving>) -> usize {
+        let (freed, up) = self.staging.open(&mut self.ends);
         if let (Some(served), Up::Something) = (served, up) {
-            // As in `service`: a server in the port's own task has its next look.
-            let _: Rest = self.receive.went_up(served, hart);
+            // As in `service`: the port's next look serves what was left.
+            let _: Rest = served.went_up();
         }
         freed
     }
@@ -502,24 +453,24 @@ impl<
     #[oer_portable_memory_hot::uncached]
     fn service(
         &mut self,
-        served: &mut V::Serving,
+        served: &mut Self::Serving,
         reception: &impl Reception,
-        hart: &V::Hart,
         staged: &mut StagedPlaces,
     ) -> Emptied {
         let Self {
             arena,
             staging,
-            receive,
+            ends,
+            ..
         } = self;
-        receive.serve(served);
-        let up = staging.stage(arena, &receive.ends, reception, staged);
+        served.serve();
+        let up = staging.stage(arena, ends, reception, staged);
         if up == Up::Something {
-            // A server in the port's own task answers that it left units for want of what went up
-            // now: the port's next look at its facts serves them.
-            let _: Rest = receive.went_up(served, hart);
+            // Units may be left in the ring for want of what went up now: the port's next look at
+            // its facts serves them.
+            let _: Rest = served.went_up();
         }
-        match receive.ends.down.is_empty() {
+        match ends.down.is_empty() {
             true => Emptied::Yes,
             false => Emptied::No,
         }
@@ -542,10 +493,10 @@ impl<
     }
 
     #[oer_portable_memory_hot::uncached]
-    fn close(&mut self, served: Option<&mut V::Serving>, back: PlaceSet, hart: &V::Hart) -> Rest {
-        let (rest, up) = self.staging.close(&mut self.receive.ends, back);
+    fn close(&mut self, served: Option<&mut Self::Serving>, back: PlaceSet) -> Rest {
+        let (rest, up) = self.staging.close(&mut self.ends, back);
         let left = match (served, up) {
-            (Some(served), Up::Something) => self.receive.went_up(served, hart),
+            (Some(served), Up::Something) => served.went_up(),
             (None, _) | (_, Up::Nothing) => Rest::Signal,
         };
         match (rest, left) {
@@ -608,7 +559,6 @@ pub struct PortParts<C: PortTypes, W: ReceiveSide> {
     session: StopNeeded,
     counter: C::Counter,
     clock: C::Clock,
-    hart: W::Hart,
     /// The channel of the run, or the last one's.
     channel: SupportedChannel<C::Caps>,
     radio: Radio<C, W>,
@@ -619,14 +569,14 @@ impl<C: PortTypes, W: ReceiveSide> PortParts<C, W> {
     /// among them, and where they stay for the program's life: the
     /// receive side and what a start takes (`rest`), what each cold start asks and the PHY's targets
     /// with the board's limits, what the MAC's handler latches and the session's link, the settles'
-    /// counter, the clock and the proof of the hart that the ports run on. `channel` is what a port
+    /// counter and the clock. `channel` is what a port
     /// answers before the first start.
     pub fn build<'p>(
         place: Uncached<'p, MaybeUninit<Self>>,
         (rx, rest): (W, RestParts<C, W>),
         (cold, targets, limits): (Cold<C::Platform>, C::Targets, PowerLimits),
         (seen, session): (MacSeen, PortLink<C::Notify, C::Mac>),
-        (counter, clock, hart): (C::Counter, C::Clock, W::Hart),
+        (counter, clock): (C::Counter, C::Clock),
         channel: SupportedChannel<C::Caps>,
     ) -> Occupied<'p, Self> {
         crate::transmit::entries::serves::<C::Layout>();
@@ -643,7 +593,6 @@ impl<C: PortTypes, W: ReceiveSide> PortParts<C, W> {
             session,
             counter,
             clock,
-            hart,
             channel,
             radio: Radio::Rests(AtRest::new(rest, way, Down::never_started())),
         };
@@ -945,7 +894,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
 
     fn round_open(&mut self, _: &Sealed, _: Instant) -> usize {
         let served = self.parts.radio.runs().map(|runs| &mut runs.served);
-        self.parts.rx.open(served, &self.parts.hart)
+        self.parts.rx.open(served)
     }
 
     fn round_service(&mut self, _: &Sealed, staged: &mut StagedPlaces) {
@@ -963,8 +912,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
             mac,
         };
         let served = &mut runs.served;
-        let hart = &self.parts.hart;
-        let emptied = self.parts.rx.service(served, &heard, hart, staged);
+        let emptied = self.parts.rx.service(served, &heard, staged);
         if let (Emptied::Yes, Some(began)) = (emptied, began) {
             self.parts.writes.round_emptied(began);
         }
@@ -995,7 +943,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
 
     fn round_close(&mut self, _: &Sealed, back: PlaceSet) -> Rest {
         let served = self.parts.radio.runs().map(|runs| &mut runs.served);
-        self.parts.rx.close(served, back, &self.parts.hart)
+        self.parts.rx.close(served, back)
     }
 }
 

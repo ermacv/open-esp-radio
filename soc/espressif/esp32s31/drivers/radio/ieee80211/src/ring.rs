@@ -75,11 +75,6 @@ impl<
     pub fn ring(&mut self) -> &mut RxRing<B, BYTES, N, K> {
         &mut self.ring
     }
-
-    /// The ring's place, given back.
-    pub fn into_ring(self) -> Occupied<'static, RxRing<B, BYTES, N, K>> {
-        self.ring
-    }
 }
 
 impl<B, const BYTES: usize, const N: usize, K, C> ServedRing for HalRing<B, BYTES, N, K, C>

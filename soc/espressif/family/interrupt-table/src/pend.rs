@@ -139,61 +139,8 @@ pub trait PendLine<const H: u8>: Sync {
 /// let _ = oer_soc_espressif_family_interrupt_table::Pend::<KeeperToken, TimerToken, RadioToken, FakePendLine, 0>::new(&keeper, FakePendLine);
 /// ```
 ///
-/// A level task above pends the level task below it from its task, with its
-/// hart's proof; its entry is the pend's raiser above:
-///
-/// ```
-/// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
-/// # oer_soc_espressif_family_interrupt_table::__fake_controller!();
-/// # pub struct FakePendLine;
-/// # pub static PENDS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-/// # impl oer_soc_espressif_family_interrupt_table::PendLine<0> for FakePendLine {
-/// #     const LINE: u8 = 34;
-/// #     fn pend(&self, _: &oer_portable_machine_riscv::OnHart<0>) {
-/// #         PENDS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-/// #     }
-/// # }
-/// # #[derive(Default)]
-/// # pub struct UpperPart;
-/// # impl oer_soc_espressif_family_interrupt_table::InterruptSources for UpperPart {
-/// #     const SOURCES: &'static [oer_soc_espressif_family_interrupt_table::SourceNumber] = &[];
-/// # }
-/// # pub fn on_keeper(_: &mut KeeperPart) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
-/// # pub fn on_upper(_: &mut UpperPart) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
-/// oer_soc_espressif_family_interrupt_table::interrupt_table! {
-///     lines: FAKE_LINES,
-///     handler_attributes: [];
-///     byte: [FakeByte];
-///     contexts { radio_executor: 2; keeper: 3; upper: 4; }
-///     radio: RadioToken = RadioIrq => on_executor, line 17, context radio_executor, hart 0, Hardware;
-///     keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
-///     upper: UpperToken = UpperPart => on_upper, line 35, context upper, hart 0, LevelTask;
-/// }
-/// # let mut router = oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(FakeController::<0>::new(), InterruptTable);
-/// # let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
-/// let keeper = router.bind(tokens.keeper, KeeperPart::default());
-/// let pend = oer_soc_espressif_family_interrupt_table::Pend::<KeeperToken, UpperToken, RadioToken, FakePendLine, 0>::new(&keeper, FakePendLine);
-/// pend.from_level(&oer_portable_machine_riscv::OnHart::host());
-/// assert_eq!(PENDS.load(core::sync::atomic::Ordering::Relaxed), 1);
-/// ```
-///
-/// and the build refuses the raise from a level when the raiser above is
-/// a handler:
-///
-/// ```compile_fail,E0080
-/// # oer_soc_espressif_family_interrupt_table::__fake_pend!(executor 2, keeper 3, handler 4, line 34);
-/// # let mut router = oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(FakeController::<0>::new(), InterruptTable);
-/// # let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
-/// # let keeper = router.bind(tokens.keeper, KeeperPart::default());
-/// # let timer = router.bind(tokens.timer, TimerIrq::default());
-/// // The timer's entry is a handler: it raises through its witness alone.
-/// KeeperPend::new(&keeper, FakePendLine).from_level(&oer_portable_machine_riscv::OnHart::host());
-/// # let _ = timer;
-/// ```
-///
 /// Level task `T`'s pend, by its two raisers: entry `R` above `T` (a
-/// handler, its raise proven by its witness, [`Pend::from_handler`], or a
-/// level task, its raise from its task, [`Pend::from_level`]) and a task of
+/// handler, its raise proven by its witness, [`Pend::from_handler`]) and a task of
 /// the executor whose entry is `X`, below `T` (its raise named here,
 /// [`Pend::from_task`]). A task of hart 1 pends it too ([`Pend::from_hart_1`]). `T`, `R` and `X` on hart `H`, and `L` the handle
 /// of `T`'s line. Checked at build ([`Pend::new`]).
@@ -257,19 +204,6 @@ impl<T: Entry, R: Entry, X: Entry, L: PendLine<H>, const H: u8> Pend<T, R, X, L,
     #[inline(always)]
     pub fn from_handler(&self, here: &Here<'_, R>) {
         self.line.pend(&here.on_hart::<H>());
-    }
-
-    /// Pend the task from the task of the level task `R` above it, with
-    /// its hart's proof. The build checks that `R` is a level task; that it
-    /// sits above `T` on hart `H` is [`Self::new`]'s check.
-    #[inline(always)]
-    pub fn from_level(&self, hart: &OnHart<H>) {
-        const {
-            if !matches!(R::CLASS, Class::LevelTask) {
-                panic!("a raise from a level is a level task's")
-            }
-        };
-        self.line.pend(hart);
     }
 
     /// Pend the task from a task of the executor `X`, with its hart's
