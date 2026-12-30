@@ -1,8 +1,10 @@
 //! Full frames alone at every rate of HT, 20 and 40 MHz wide, in both ways: how many are acknowledged at their one
 //! attempt, and by the ear of the stand's router that each went at its rate.
 
+use core::time::Duration;
 use oer_hil_host_air::{Station, judge};
-use oer_hil_host_harness::{Case, Cx, Failure, Group, Need};
+
+use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Need};
 use oer_hil_services_wifi_port::{
     Category, Join, Key, Long, Move, Moved, Pace, Protection, Rate, RateSet, Send, SetRate, Stay,
     Traffic, Width,
@@ -28,11 +30,11 @@ const WIDE: Ghz2_4Channel = match Ghz2_4Channel::new(crate::HOME, ChannelWidth::
 const CHANNELS: [(Width, Ghz2_4Channel); 2] = [(Width::Mhz20, NARROW), (Width::Mhz40, WIDE)];
 
 /// The one case.
-pub(crate) const CASES: Group = Group::for_role(
-    AP,
-    &["access-point"],
+pub(crate) const CASES: Group = Group::built(
+    &[(AP, &["access-point"])],
     &[Case {
         name: "every-ht-rate",
+        within: Duration::from_secs(300),
         run: every_ht_rate,
     }],
 )
@@ -101,8 +103,9 @@ fn every_ht_rate(cx: &mut Cx<'_>) -> Result<(), Failure> {
             .into_iter()
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| Failure::Fail("a board's address is no individual one".to_owned()))?;
-        let table = judge(&file, &stations)
-            .map_err(|error| Failure::Incomplete(format!("the capture: {error}")))?;
+        let table = judge(&file, &stations).map_err(|error| {
+            Failure::NotJudged(Cause::Evidence, format!("the capture: {error}"))
+        })?;
         println!("{table}");
         keep(cx, "router", &format!("{name}/heard"), &table);
         for (sender, row) in &table.stations {
@@ -122,10 +125,13 @@ fn every_ht_rate(cx: &mut Cx<'_>) -> Result<(), Failure> {
                     .map(|heard| heard.frames)
                     .sum();
                 if heard < HEARD {
-                    return Err(Failure::Incomplete(format!(
-                        "{name}: the ear heard {heard} frames of {sender} at MCS {mcs}, its kernel dropped {}",
-                        report.counts.dropped
-                    )));
+                    return Err(Failure::NotJudged(
+                        Cause::Evidence,
+                        format!(
+                            "{name}: the ear heard {heard} frames of {sender} at MCS {mcs}, its kernel dropped {}",
+                            report.counts.dropped
+                        ),
+                    ));
                 }
             }
             for other in &row.rates {

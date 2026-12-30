@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use oer_hil_host_harness::{Cx, Failure};
+use oer_hil_host_harness::{Cause, Cx, Failure};
 use oer_hil_services_hart_extensions::{
     Access, AskBuffers, Buffers, End, LINE, Look, PAGE, Ran, Reach, Record, STORED, TIMED, Which,
     pattern,
@@ -181,9 +181,10 @@ fn reach(
         ANSWER,
     )? {
         Ran::Done(record) => Ok(record),
-        Ran::Refused(refusal) => Err(Failure::Incomplete(format!(
-            "{access:?} at {at:#010x}: refused {refusal:?}"
-        ))),
+        Ran::Refused(refusal) => Err(Failure::NotJudged(
+            Cause::Evidence,
+            format!("{access:?} at {at:#010x}: refused {refusal:?}"),
+        )),
     }
 }
 
@@ -337,9 +338,10 @@ pub(crate) fn run(cx: &mut Cx<'_>, hart: Which) -> Result<(), Failure> {
         return Err(Failure::Fail(session.wrong.join("; ")));
     }
     if line.is_none() || page.is_none() {
-        return Err(Failure::Incomplete(format!(
-            "no end in the flash tells a wrong load: a line {line:x?}, a page {page:x?}"
-        )));
+        return Err(Failure::NotJudged(
+            Cause::Evidence,
+            format!("no end in the flash tells a wrong load: a line {line:x?}, a page {page:x?}"),
+        ));
     }
     Ok(())
 }

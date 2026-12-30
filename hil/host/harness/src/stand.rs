@@ -17,7 +17,7 @@ use oer_lab_access::{
 };
 
 use crate::finish::{self, Cleanup, Ending, Waits};
-use crate::operate::{Equipment, Started};
+use crate::operate::{Equipment, Started, Watch};
 use crate::{Need, Scenario};
 
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -436,6 +436,19 @@ fn run_folder(root: &Path, scenario: &Scenario) -> PathBuf {
         .join(format!("{}-{nanos}", scenario.name))
 }
 
+/// The results file and the source of a run of `scenario` that got no device.
+///
+/// # Errors
+/// There is no checkout to keep it in, or Git does not say what the source is.
+pub(crate) fn unopened(
+    parent: oer_os_process::Parent,
+    scenario: &Scenario,
+) -> Result<(PathBuf, crate::source::Source)> {
+    let root = oer_build_repository_checkout::Checkout::discover("HIL scenario")?.root;
+    let source = crate::source::Source::read(parent, &root)?;
+    Ok((run_folder(&root, scenario).join("results.json"), source))
+}
+
 /// The operations on what the session holds beside its boards, and the run's folder.
 pub(crate) struct StandEquipment {
     held: Rc<oer_lab_access::Session>,
@@ -483,6 +496,10 @@ impl Equipment for StandEquipment {
 
     fn clock(&self) -> std::sync::Arc<dyn oer_os_clock::WaitClock> {
         std::sync::Arc::new(oer_os_clock::HostClock::new())
+    }
+
+    fn watch(&self, case: &'static str, within: Duration) -> Watch {
+        Watch::begins(case, within)
     }
 }
 

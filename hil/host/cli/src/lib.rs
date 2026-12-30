@@ -14,6 +14,8 @@ use oer_os_process::{Parent, Program, deadline::Deadline, ending::Ending, grace:
 /// outcome, and what the tool says to the person beside it.
 pub struct Ran {
     pub code: ExitCode,
+    /// How it ended.
+    pub status: std::process::ExitStatus,
     /// How the group was ended where the tool had to kill it.
     pub note: Option<String>,
 }
@@ -41,6 +43,7 @@ pub fn owned(parent: Parent, command: &mut Program, grace: Grace) -> oer_os_proc
     };
     Ok(Ran {
         code: oer_os_process::exit_code(outcome.status()),
+        status: outcome.status(),
         note,
     })
 }

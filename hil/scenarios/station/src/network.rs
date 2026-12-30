@@ -5,7 +5,7 @@ use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
 use oer_hil_host_air::{Joining, joining};
-use oer_hil_host_harness::{Cx, Failure, Need, Operating, Operation};
+use oer_hil_host_harness::{Cause, Cx, Failure, Need, Operating, Operation};
 use oer_lab_records::{
     claims::spectrum::{self, Emits},
     laptop::{LaptopBeacons, LaptopCoexistence, LaptopName, LaptopNetwork, LaptopOperation},
@@ -115,8 +115,12 @@ impl Network {
                 },
             )?
             .finished(READY)?;
-        serde_json::from_value(given.result)
-            .map_err(|error| Failure::Incomplete(format!("the router's word of a link: {error}")))
+        serde_json::from_value(given.result).map_err(|error| {
+            Failure::NotJudged(
+                Cause::Stand,
+                format!("the router's word of a link: {error}"),
+            )
+        })
     }
 
     /// What the router's radio and its program know of `station`.
@@ -130,7 +134,10 @@ impl Network {
             )?
             .finished(READY)?;
         serde_json::from_value(given.result).map_err(|error| {
-            Failure::Incomplete(format!("the router's word of a station: {error}"))
+            Failure::NotJudged(
+                Cause::Stand,
+                format!("the router's word of a station: {error}"),
+            )
         })
     }
 
@@ -239,10 +246,11 @@ impl Listens {
     /// It ends: what it heard of the joinings of `station`.
     pub fn ends(self, station: Eui48) -> Result<Joining, Failure> {
         let given = self.0.end(END)?;
-        let octets = std::fs::read(&given.file)
-            .map_err(|error| Failure::Incomplete(format!("{}: {error}", given.file.display())))?;
+        let octets = std::fs::read(&given.file).map_err(|error| {
+            Failure::NotJudged(Cause::Stand, format!("{}: {error}", given.file.display()))
+        })?;
         joining(&octets, station)
-            .map_err(|error| Failure::Incomplete(format!("the capture: {error}")))
+            .map_err(|error| Failure::NotJudged(Cause::Evidence, format!("the capture: {error}")))
     }
 }
 
@@ -259,7 +267,9 @@ fn random(octets: usize) -> Result<String, Failure> {
     let mut drawn = vec![0; octets];
     std::fs::File::open("/dev/urandom")
         .and_then(|mut source| source.read_exact(&mut drawn))
-        .map_err(|error| Failure::Incomplete(format!("the host's random source: {error}")))?;
+        .map_err(|error| {
+            Failure::NotJudged(Cause::Stand, format!("the host's random source: {error}"))
+        })?;
     Ok(drawn.iter().map(|octet| format!("{octet:02x}")).collect())
 }
 
@@ -273,10 +283,14 @@ fn this_host() -> Result<Ipv4Addr, Failure> {
     };
     match of() {
         Ok(SocketAddr::V4(own)) => Ok(*own.ip()),
-        Ok(SocketAddr::V6(_)) => Err(Failure::Incomplete("no IPv4 way to the router".to_owned())),
-        Err(error) => Err(Failure::Incomplete(format!(
-            "the way to the router: {error}"
-        ))),
+        Ok(SocketAddr::V6(_)) => Err(Failure::NotJudged(
+            Cause::Stand,
+            "no IPv4 way to the router".to_owned(),
+        )),
+        Err(error) => Err(Failure::NotJudged(
+            Cause::Stand,
+            format!("the way to the router: {error}"),
+        )),
     }
 }
 

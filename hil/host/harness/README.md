@@ -3,8 +3,8 @@
 `oer-hil-host-harness` is the life cycle of a HIL scenario program. A scenario
 (`Scenario::new`) names its image (`oer_build_image_build::images`) and the keys
 of the services that image must serve, and gives its cases in groups, each
-for a build (`Group::any`, or `Group::for_role(role, features, cases)`: the
-role's image built with exactly those features); `main` then:
+for a build (`Group::any`, or `Group::built(&[(role, features)], cases)`: the
+image of each role named, built with exactly those features). Each case says how long it may take. `main` then:
 
 1. finds each role's board and the way to it ([`lab/access`](../../../lab/access/README.md)): directly, on a computer
    without a laboratory or with `--direct`, or through the LAB service. A scenario of one board that needs neither the
@@ -41,7 +41,7 @@ role's image built with exactly those features); `main` then:
    pages hold every required key: a build without a service the scenario
    requires (a measuring build without the fault service) is refused there;
 7. runs the cases of the groups this run's build is for: a group for another
-   build is not in the run, neither run nor named in the results; a run whose
+   build is another run's, which `cargo hil run` makes behind this one ([the plan](#the-plan)); a run whose
    build no group is for is refused before the build, the groups' builds
    named, and a case name is the scenario's once, in one group (`--case`
    selects some, refused for a case of another build, which it names;
@@ -51,7 +51,7 @@ role's image built with exactly those features); `main` then:
    writes `target/hil/runs/<scenario>-<time in ns>/results.json` once the lease
    is released. The file opens with the checkout's `tree` and `dirty` paths,
    read by `git -C <checkout>` before the build (`Checkout::discover`). Then
-   come the outcomes, the measurements, the cleanup, the verdict and the
+   come the outcomes ([verdicts](#verdicts)), what `ended` the run early, or null, the measurements, the cleanup, the verdict and the
    build (`build`: the features and the instrumentation the bundle recorded,
    `Cx::built`; `layout_seed`: the seed it recorded, or null; `elf`: the names of the
    image's ELF files in the same folder; `broken_checks`: each check of the linked image
@@ -66,14 +66,53 @@ role's image built with exactly those features); `main` then:
    passing (`cleanup:` names it). On an error, a cancellation or a stage of
    opening that failed the lease is released without that answer.
 
+A run that got no device writes the file too, without devices: each case is there as skipped.
+
+## Verdicts
+
+| In the file | What it says | Exit code of a run whose worst it is |
+| --- | --- | --- |
+| `passed` | Every check of the case held, in its time | 0 |
+| `skipped` | It never began: the run ended before it, it did not fit into the run's time, or a request of the boot has no answer yet. **That is no pass** | 2 |
+| `not-judged` | It ran and says nothing of the device, for the `cause` beside it | 2 |
+| `defect` | The scenario itself is wrong: a role or a profile that it did not declare, a panic of its code | 3 |
+| `failed` | The device refuted it | 1 |
+
+The later ones outrank those before them. A cause is `stand` (boards, equipment, this host), `link` (a request without an
+answer, a start that said nothing), `evidence` (all worked, and what the case judges by did not come: a frame that an ear
+missed, a stack that was not compared), `time` or `cancelled`. A case returns `Failure::Fail`, `NotJudged` with its cause or
+`Defect`; the other two are the runner's. An entry of `outcomes` has `case`, `verdict`, `cause` with `not-judged` alone,
+`reason`, `seconds`, none for one that never began, and `within`, its limit.
+
+What goes wrong between the cases is none of them: it is the run's `ended`, with a cause and a reason, and keeps the run
+from a pass.
+
+## Limits
+
+`Case::within` covers the case with its resets and the ends of its operations. Every wait of `Cx`, on a device or an
+operation, takes the lesser of its own limit and of what is left; `request` alone keeps its own. Past the limit nothing is
+judged but a failure, a pass neither. A case that waits elsewhere, on a socket of its own, does not hear it: such a wait has
+a limit in the case. One that still goes on 30 s past its limit has its run cancelled, as by a signal, and a minute behind
+that the program ends without results, and the LAB service takes the boards back.
+
+`--within <minutes>` bounds a run from its lease on: a case whose limit does not fit into what is left is skipped.
+
+## The plan
+
+`--plan` prints a line of JSON for each run that the chosen cases need (`build`, `cases`, `seconds`: the sum of their
+limits), and `--step <n>` is the n-th of them. `cargo hil run` asks for the one and starts the others
+([`oer-hil-host-cli`](../cli/README.md)). Cases for any build go on the images as they are.
+
+## What a case has
+
 A case talks to the device through `Cx`:
 
 | Method | Gives |
 | --- | --- |
 | `call`, `request` | A request's typed response; `call` turns errors into the case's failure, `request` returns them as they came |
 | `reset` | A new boot of the same image through the first rung of the board's ladder and a reopened console; a first rung that fails is the failure by its name, with the rung's own error saying whether the board was touched, and no other is tried; the boot seen last, also before a failed reset, is no reset |
-| `operate` | An operation of the LAB service beside the case (`Operating`), under the run's lease: `ready` waits until it says that it is, `end` stops it and gives its file, the count of its octets and its result, each wait with the limit that the case names. Dropping it asks for its stop alone. A thread writes its octets to `<case>-<name>` of the run's folder as they come; one that is lost or not written stops the operation and fails it, and the case is incomplete. The runner awaits the end of every operation before the next case begins, up to a minute, and keeps its file and result as the measurement `operation/<name>`; one that runs still ends the run |
-| `power_cycle` | A new boot behind a cut of the board's supply, by its hub's port. On the direct way no hub is known, so the case is incomplete, and says to unplug the board and plug it in |
+| `operate` | An operation of the LAB service beside the case (`Operating`), under the run's lease: `ready` waits until it says that it is, `end` stops it and gives its file, the count of its octets and its result, each wait with the limit that the case names. Dropping it asks for its stop alone. A thread writes its octets to `<case>-<name>` of the run's folder as they come; one that is lost or not written stops the operation and fails it, and the case is not judged. The runner awaits the end of every operation before the next case begins, up to a minute, and keeps its file and result as the measurement `operation/<name>`; one that runs still ends the run |
+| `power_cycle` | A new boot behind a cut of the board's supply, by its hub's port. On the direct way no hub is known, so the case is not judged, and says to unplug the board and plug it in |
 | `leaves_its_boot`, `follow_restart` | How long after the call the device left the boot the case is on, by the loss of its console or another boot's frame on it; then the new boot, known by its number and not by the console, which some resets leave open |
 | `follow_restart_unread` | As `follow_restart`, with nobody at the console for the time given: the device starts as on a charger, and each line of its bootstrap waits for a reader |
 
@@ -83,7 +122,7 @@ serves) and puts them beside the bounds that the image's build proved. A stack d
 bound fails the case, whatever the case itself said: the stack analysis has a defect. A stack without a
 whole proof whose size the image declares is held against that size, and the measurement says that it is
 declared and not proven; one written to its last word fails the case, for it may have gone deeper. Where the
-image has neither, or the device runs on and does not say, the case that would pass is incomplete: "the
+image has neither, or the device runs on and does not say, the case that would pass is not judged: "the
 stacks were not compared". A boot that ended by itself took its paint along and is noted alone. The
 depths and the bounds are the measurement `<role>/stacks`; a depth below its bound proves nothing.
 
@@ -101,9 +140,9 @@ profile decides no case, and one that did not come is said. A scenario whose
 cases judge it has it always (`Scenario::profiled`, `Cx::profile`).
 
 A refusal, a payload of another type or a reboot fails the
-case; a request that was not sent, a request without a response, a broken
-link or a cancellation leaves it incomplete, and an unconfirmed request
-leaves the rest of its boot incomplete. The program prints the device's
+case; with a request that was not sent or got no response, a broken
+link or a cancellation it is not judged, and behind an unconfirmed request
+the rest of its boot is skipped. The program prints the device's
 diagnostic lines, those of its log as text by the image's `texts.json` (copied into the run's folder),
 and how many were lost after each case; at the end of the
 cases, for each device, a line for each boot its links counted with device
@@ -122,14 +161,13 @@ examined by its JTAG (`Operation::Examine`): each hart's `pc`, `mcause`,
 `mepc` and `mtval` or why it was not read, the reset cause, and `pc` and
 `mepc` named by the function of the run's runtime or bootstrap ELF that
 holds them. The record is printed and kept in the results file beside the
-case, as the measurement `<role>/no-hello`; the case stays incomplete. A board that comes
+case, as the measurement `<role>/no-hello`; the case stays not judged. A board that comes
 back from a reset by itself says how the start before it ended: that line is printed, and below it
 each address of code in it (`mepc`, `ra`, the instruction of a refused access, an interrupted `pc`,
 where each hart stood) with the function that holds it and the distance from its start. The debugger that halts
 hart 0 switches the RTC watchdog off (OpenOCD's script for the S31), so after an examination a
 hart that hangs or locks stands until the board is reset. Then it prints the cleanup
-and the summary, and exits 0 when every case passed, 1 when one failed and 2 when one could
-not finish and none failed. A passing scenario whose cleanup was not clean
+and the summary, and exits by the worst verdict. A passing scenario whose cleanup was not clean
 exits 2; a recovery never turns a failure into a pass. The files it writes
 are the run's folder: the results file of step 7, those of the operations
 beside it, and each image's two ELF files (`<role>-runtime.elf`,

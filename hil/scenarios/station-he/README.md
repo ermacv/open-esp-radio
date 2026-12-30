@@ -28,5 +28,5 @@ Not here: an access point that has HE-MCS 0 to 7 alone, for `hostapd` takes its 
 as `hostapd` read them, for it tells them to nobody.
 
 ```console
-cargo hil run station-he --board <id> --features dut=speed
+cargo hil run station-he --board <id>
 ```

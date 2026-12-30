@@ -25,18 +25,22 @@ const SCENARIO: Scenario = Scenario::new("aes", "hil-aes", &[oer_hil_services_ae
 const CASES: [Case; 4] = [
     Case {
         name: "rfc3394-known-answer",
+        within: Duration::from_secs(30),
         run: known_answer,
     },
     Case {
         name: "reference-wraps",
+        within: Duration::from_secs(30),
         run: reference_wraps,
     },
     Case {
         name: "integrity-refused",
+        within: Duration::from_secs(30),
         run: integrity_refused,
     },
     Case {
         name: "length-refused",
+        within: Duration::from_secs(30),
         run: length_refused,
     },
 ];
@@ -51,7 +55,7 @@ fn main() -> oer_hil_host_harness::Main {
 /// The device's answer to unwrapping `wrapped` under `kek`.
 fn unwrap(cx: &mut Cx<'_>, kek: [u8; 16], wrapped: &[u8]) -> Result<Unwrapped, Failure> {
     let wrapped = heapless::Vec::from_slice(wrapped)
-        .map_err(|_| Failure::Incomplete(format!("{} bytes exceed the request", wrapped.len())))?;
+        .map_err(|_| Failure::Defect(format!("{} bytes exceed the request", wrapped.len())))?;
     cx.call(UnwrapKey { kek, wrapped }, UNWRAP_TIMEOUT)
 }
 
@@ -75,7 +79,7 @@ fn known_answer(cx: &mut Cx<'_>) -> Result<(), Failure> {
 fn reference_wraps(cx: &mut Cx<'_>) -> Result<(), Failure> {
     for (index, (kek, data)) in reference::cases().into_iter().enumerate() {
         let wrapped = reference::wrap(&kek, &data).map_err(|error| {
-            Failure::Incomplete(format!("case {index}: the reference refused {error:?}"))
+            Failure::Defect(format!("case {index}: the reference refused {error:?}"))
         })?;
         let answer = unwrap(cx, kek, &wrapped)?;
         let expected = Unwrapped::Plaintext(heapless::Vec::from_slice(&data).unwrap_or_default());

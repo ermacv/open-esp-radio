@@ -17,13 +17,10 @@
 //! the harness prints each case's outcome as it is known, the device's
 //! diagnostic lines and, after the cases, the link's counters that tell of
 //! a loss, finishes the device under the lease, and exits with
-//! the scenario's verdict: 0 when every case passed, 1 when one failed, 2
-//! when one could not finish (the stand, the link, an unconfirmed request
-//! or a cancellation) and none failed, or when the finish was not clean.
-#![expect(
-    clippy::arithmetic_side_effects,
-    reason = "the sites are the host line's debt"
-)]
+//! the scenario's verdict: 0 when every case passed, 1 when one failed, 3 when none
+//! did and the scenario itself is wrong, and 2 when one was not judged (the stand, the
+//! link, what it judges by, its time or a cancellation) or never began, or when the finish
+//! was not clean.
 #![expect(let_underscore_drop, reason = "the sites are the host line's debt")]
 #![expect(
     clippy::let_underscore_must_use,
@@ -31,7 +28,7 @@
 )]
 #![forbid(unsafe_code)]
 
-use std::{num::NonZeroU16, process::ExitCode, time::Duration};
+use std::{num::NonZeroU16, process::ExitCode, sync::Arc, time::Duration};
 
 pub use oer_board_host_link::Stream;
 use oer_board_host_link::{Boot, CallError, Link, Posted};
@@ -62,7 +59,7 @@ pub use oer_build_image_bundle::BuildChoice;
 pub use oer_lab_access::laboratory::Operation;
 pub use operate::{Operated, Operating};
 pub use profile::Profiled;
-pub use run::{Outcome, Verdict};
+pub use run::{Cause, Ended, Outcome, Verdict};
 
 /// What a scenario's `main` returns: this process as the scenario's tool,
 /// or as the stub of one of its children.
@@ -185,10 +182,13 @@ impl Scenario {
     }
 }
 
-/// One case of a scenario: its name and what it runs.
+/// One case of a scenario: its name, how long it may take and what it runs.
 #[derive(Clone, Copy)]
 pub struct Case {
     pub name: &'static str,
+    /// Each of its waits on a device or an operation ends with it, and past it the case is not judged, unless it
+    /// failed.
+    pub within: Duration,
     pub run: fn(&mut Cx<'_>) -> Result<(), Failure>,
 }
 
@@ -197,8 +197,46 @@ pub struct Case {
 pub enum Failure {
     /// The device's behavior refutes the case.
     Fail(String),
-    /// The case could not finish: its verdict is unknown.
-    Incomplete(String),
+    /// The case says nothing of the device, for this cause.
+    NotJudged(Cause, String),
+    /// The scenario is wrong: it asks for what it does not declare, or for what cannot be.
+    Defect(String),
+}
+
+/// The time of a case, which its waits share.
+#[derive(Clone)]
+pub(crate) struct CaseTime {
+    clock: Arc<dyn oer_os_clock::WaitClock>,
+    ends: oer_portable_time_values::Instant,
+}
+
+impl CaseTime {
+    /// From now for `within`.
+    pub(crate) fn of(within: Duration, clock: &Arc<dyn oer_os_clock::WaitClock>) -> Self {
+        Self {
+            ends: clock.now().saturating_add(oer_os_clock::span(within)),
+            clock: Arc::clone(clock),
+        }
+    }
+
+    /// `limit`, or what is left where that is less.
+    pub(crate) fn left(&self, limit: Duration) -> Duration {
+        let left = self.ends.saturating_duration_since(self.clock.now());
+        limit.min(Duration::from_micros(left.as_micros()))
+    }
+
+    /// `limit`, or what is left where that is less, for something new that is asked of a device.
+    ///
+    /// # Errors
+    /// Nothing is left.
+    fn allows(&self, limit: Duration) -> Result<Duration, Failure> {
+        let left = self.left(limit);
+        if left.is_zero() && !limit.is_zero() {
+            let why = "nothing more is asked of a device".to_owned();
+            return Err(Failure::NotJudged(Cause::Time, why));
+        }
+        Ok(left)
+    }
 }
 
 /// `Ok` when `condition` holds, otherwise a failure naming `what`.
@@ -212,7 +250,7 @@ pub fn check(condition: bool, what: impl Into<String>) -> Result<(), Failure> {
 
 /// A case's access to the devices under test and the stand's equipment.
 /// Its own requests, resets and counters go to a scenario's one device; in a
-/// scenario of several roles they leave the case incomplete, and
+/// scenario of several roles they are the scenario's mistake, and
 /// [`Cx::device`] reaches each device by its role.
 pub struct Cx<'a> {
     first: DeviceCx<'a>,
@@ -221,6 +259,7 @@ pub struct Cx<'a> {
     measurements: Vec<(String, serde_json::Value)>,
     case: &'static str,
     equipment: &'a dyn operate::Equipment,
+    time: CaseTime,
     /// The operations the case began, whose ends the runner awaits.
     left: Vec<operate::Left>,
 }
@@ -228,7 +267,7 @@ pub struct Cx<'a> {
 /// A forwarded operation in a scenario of several devices: the case names
 /// the device it reaches.
 fn several(others: usize) -> Failure {
-    Failure::Incomplete(format!(
+    Failure::Defect(format!(
         "the scenario has {} devices: the case names the one it reaches with Cx::device",
         others.saturating_add(1)
     ))
@@ -242,6 +281,7 @@ pub struct DeviceCx<'a> {
     /// A request whose outcome is unknown: the device may still run it, so
     /// the boot takes no further request.
     unconfirmed: Option<u16>,
+    time: CaseTime,
 }
 
 impl<'a> Cx<'a> {
@@ -249,7 +289,7 @@ impl<'a> Cx<'a> {
         case: &'static str,
         first: DeviceCx<'a>,
         others: Vec<DeviceCx<'a>>,
-        equipment: &'a dyn operate::Equipment,
+        (equipment, time): (&'a dyn operate::Equipment, CaseTime),
     ) -> Self {
         Self {
             first,
@@ -257,6 +297,7 @@ impl<'a> Cx<'a> {
             measurements: Vec::new(),
             case,
             equipment,
+            time,
             left: Vec::new(),
         }
     }
@@ -269,18 +310,24 @@ impl<'a> Cx<'a> {
     /// It runs until its guard ends it or is dropped; its end is awaited before the next case.
     ///
     /// # Errors
-    /// The file or the operation was not begun: the case is incomplete.
+    /// The file or the operation was not begun: the case is not judged.
     pub fn operate(&mut self, name: &str, operation: Operation) -> Result<Operating, Failure> {
-        let (operating, left) = operate::start(self.equipment, self.case, name, operation)
-            .map_err(|error| {
-                Failure::Incomplete(format!("the operation `{name}` was not begun: {error}"))
-            })?;
+        let (operating, left) = operate::start(
+            self.equipment,
+            (self.case, self.time.clone()),
+            name,
+            operation,
+        )
+        .map_err(|error| {
+            let why = format!("the operation `{name}` was not begun: {error}");
+            Failure::NotJudged(Cause::Stand, why)
+        })?;
         self.left.push(left);
         Ok(operating)
     }
 
-    /// The device under test of `role`; an unknown role leaves the case
-    /// incomplete: the scenario names no such device.
+    /// The device under test of `role`; an unknown role is the
+    /// scenario's own mistake.
     pub fn device(&mut self, role: &str) -> Result<&mut DeviceCx<'a>, Failure> {
         if self.first.role == role {
             return Ok(&mut self.first);
@@ -288,15 +335,15 @@ impl<'a> Cx<'a> {
         self.others
             .iter_mut()
             .find(|device| device.role == role)
-            .ok_or_else(|| Failure::Incomplete(format!("the scenario has no device `{role}`")))
+            .ok_or_else(|| Failure::Defect(format!("the scenario has no device `{role}`")))
     }
 
     fn devices(self) -> impl Iterator<Item = DeviceCx<'a>> {
         core::iter::once(self.first).chain(self.others)
     }
 
-    /// The scenario's one device, for the forwarded operations below; a
-    /// scenario of several roles leaves the case incomplete there: its case
+    /// The scenario's one device, for the forwarded operations below; in a
+    /// scenario of several roles they are its mistake: its case
     /// names each device it reaches ([`Cx::device`]).
     fn only(&self) -> Result<&DeviceCx<'a>, Failure> {
         if self.others.is_empty() {
@@ -432,12 +479,18 @@ impl<'a> Cx<'a> {
 }
 
 impl<'a> DeviceCx<'a> {
-    fn new(role: &'static str, dut: &'a mut (dyn dut::Device + 'a), boot: Boot) -> Self {
+    fn new(
+        role: &'static str,
+        dut: &'a mut (dyn dut::Device + 'a),
+        boot: Boot,
+        time: CaseTime,
+    ) -> Self {
         Self {
             role,
             dut,
             boot,
             unconfirmed: None,
+            time,
         }
     }
 
@@ -450,7 +503,8 @@ impl<'a> DeviceCx<'a> {
 
     fn link(&self) -> Result<&Link, Failure> {
         self.dut.link().ok_or_else(|| {
-            Failure::Incomplete(format!("the device under test `{}` has no link", self.role))
+            let why = format!("the device under test `{}` has no link", self.role);
+            Failure::NotJudged(Cause::Link, why)
         })
     }
 
@@ -466,7 +520,8 @@ impl<'a> DeviceCx<'a> {
     }
 
     /// Send `request` and wait up to `timeout` for its response, as it came:
-    /// for a case that checks a refusal itself.
+    /// for a case that checks a refusal itself. The case's own time does not shorten it, for the answer has no word
+    /// for that; [`DeviceCx::call`] has.
     pub fn request<E: Whole>(
         &mut self,
         request: E,
@@ -485,14 +540,14 @@ impl<'a> DeviceCx<'a> {
 
     /// End the profile of the case so far, print it and give it, for a case
     /// that judges it; nothing of the case after it is profiled. Without one the case is
-    /// incomplete: the run's `--profile` or the scenario's own period
+    /// not judged: the run's `--profile` or the scenario's own period
     /// ([`Scenario::profiled`]) asks for it.
     pub fn profile(&mut self) -> Result<Profiled, Failure> {
         self.dut
             .profile(&self.boot)
             .unwrap_or_else(|| Err("the case has no profile".to_owned()))
             .inspect(|profiled| println!("{profiled}"))
-            .map_err(Failure::Incomplete)
+            .map_err(|why| Failure::NotJudged(Cause::Evidence, why))
     }
 
     /// Have the case's profile begin here, without what came before; nothing in a run that asks for none.
@@ -505,7 +560,7 @@ impl<'a> DeviceCx<'a> {
         self.dut
             .profile(&self.boot)
             .transpose()
-            .map_err(Failure::Incomplete)
+            .map_err(|why| Failure::NotJudged(Cause::Evidence, why))
     }
 
     /// The link, for a request.
@@ -520,13 +575,14 @@ impl<'a> DeviceCx<'a> {
 
     /// [`DeviceCx::request`] with its errors as the case's failure: a
     /// refusal, a payload of another type or another boot refute the case;
-    /// a request that was not sent or got no response, a broken link or a
-    /// cancellation leave it incomplete.
+    /// one with a request that was not sent or got no response, a broken link or a
+    /// cancellation is not judged.
     pub fn call<E: Whole>(
         &mut self,
         request: E,
         timeout: Duration,
     ) -> Result<E::Response<'static>, Failure> {
+        let timeout = self.time.allows(timeout)?;
         self.request(request, timeout).map_err(failure)
     }
 
@@ -544,6 +600,7 @@ impl<'a> DeviceCx<'a> {
         if let Some(request_id) = self.unconfirmed {
             return Err(failure(CallError::Unconfirmed { request_id }));
         }
+        let timeout = self.time.allows(timeout)?;
         let result = self.link()?.call_told(&self.boot, request, timeout);
         if let Err(CallError::Unconfirmed { request_id }) = result {
             self.unconfirmed = Some(request_id);
@@ -563,6 +620,7 @@ impl<'a> DeviceCx<'a> {
         if let Some(request_id) = self.unconfirmed {
             return Err(failure(CallError::Unconfirmed { request_id }));
         }
+        let timeout = self.time.allows(timeout)?;
         let result = self.link()?.open(&self.boot, request, window, timeout);
         if let Err(CallError::Unconfirmed { request_id }) = result {
             self.unconfirmed = Some(request_id);
@@ -571,7 +629,7 @@ impl<'a> DeviceCx<'a> {
     }
 
     /// The next event of `stream`, which `told` is lent; none where none came `within`. A stream
-    /// that has ended leaves the case incomplete, but one whose device runs another boot refutes
+    /// that has ended leaves the case not judged, but one whose device runs another boot refutes
     /// it.
     pub fn next<E: Opens, T>(
         &mut self,
@@ -582,6 +640,7 @@ impl<'a> DeviceCx<'a> {
     where
         for<'p> E::Event<'p>: Deserialize<'p>,
     {
+        let within = self.time.allows(within)?;
         let event = self.link()?.next(&self.boot, stream, within);
         match event.map_err(failure)? {
             Some(event) => event.read().map(told).map(Some).map_err(failure),
@@ -597,6 +656,7 @@ impl<'a> DeviceCx<'a> {
         if let Some(request_id) = self.unconfirmed {
             return Err(failure(CallError::Unconfirmed { request_id }));
         }
+        self.time.allows(Duration::MAX)?;
         let posted = self.link()?.post(&self.boot, request).map_err(failure)?;
         self.unconfirmed = Some(posted.request_id());
         Ok(posted)
@@ -610,6 +670,7 @@ impl<'a> DeviceCx<'a> {
         posted: Posted<E>,
         timeout: Duration,
     ) -> Result<E::Response<'static>, Failure> {
+        let timeout = self.time.left(timeout);
         let link = self.linked();
         let result = link.and_then(|link| link.wait(&self.boot, posted, timeout));
         if !matches!(result, Err(CallError::Unconfirmed { .. })) {
@@ -637,7 +698,7 @@ impl<'a> DeviceCx<'a> {
     /// the same image; its earlier boot's requests end.
     pub fn reset(&mut self) -> Result<&Boot, Failure> {
         self.ask_stacks();
-        let boot = self.dut.reset().map_err(Failure::Incomplete)?;
+        let boot = self.dut.reset().map_err(by_the_link)?;
         self.boot = boot;
         self.unconfirmed = None;
         Ok(&self.boot)
@@ -647,7 +708,7 @@ impl<'a> DeviceCx<'a> {
     /// built image: a power-on start. The earlier boot's requests end.
     pub fn power_cycle(&mut self) -> Result<&Boot, Failure> {
         self.ask_stacks();
-        let boot = self.dut.power_cycle().map_err(Failure::Incomplete)?;
+        let boot = self.dut.power_cycle().map_err(by_the_link)?;
         self.boot = boot;
         self.unconfirmed = None;
         Ok(&self.boot)
@@ -660,8 +721,8 @@ impl<'a> DeviceCx<'a> {
         let boot = self.boot.boot_id;
         let left = self
             .link()?
-            .left(boot, limit)
-            .map_err(|error| Failure::Incomplete(error.to_string()))?;
+            .left(boot, self.time.left(limit))
+            .map_err(|error| by_the_link(error.to_string()))?;
         left.ok_or_else(|| {
             Failure::Fail(format!(
                 "the device runs boot {boot:016x} still after {limit:?}"
@@ -672,8 +733,8 @@ impl<'a> DeviceCx<'a> {
     /// Continue on the new boot the device started by itself, as after a
     /// fault it was asked to raise, without resetting the board; the earlier
     /// boot's requests end. The same boot answering again fails the case:
-    /// the device did not restart. A console that does not answer leaves it
-    /// incomplete.
+    /// the device did not restart. One whose console does not answer is not
+    /// judged.
     pub fn follow_restart(&mut self) -> Result<&Boot, Failure> {
         self.followed(Duration::ZERO)
     }
@@ -691,8 +752,8 @@ impl<'a> DeviceCx<'a> {
 
     /// Continue on the boot the case is on, whose device took its console off USB and put it
     /// back: the console is opened again, a bounded number of times, and that boot has to
-    /// answer. A request without an answer is not sent again. Another boot fails the case; a
-    /// console that does not answer leaves it incomplete.
+    /// answer. A request without an answer is not sent again. Another boot fails the case; one
+    /// whose console does not answer is not judged.
     pub fn console_returned(&mut self) -> Result<(), Failure> {
         let boot = self
             .dut
@@ -701,7 +762,7 @@ impl<'a> DeviceCx<'a> {
                 if reason.contains("another boot answered") {
                     Failure::Fail(reason)
                 } else {
-                    Failure::Incomplete(reason)
+                    by_the_link(reason)
                 }
             })?;
         self.boot = boot;
@@ -717,13 +778,18 @@ impl<'a> DeviceCx<'a> {
                 if reason.contains("did not restart") {
                     Failure::Fail(reason)
                 } else {
-                    Failure::Incomplete(reason)
+                    by_the_link(reason)
                 }
             })?;
         self.boot = boot;
         self.unconfirmed = None;
         Ok(&self.boot)
     }
+}
+
+/// A device that could not be reached says nothing of itself.
+const fn by_the_link(reason: String) -> Failure {
+    Failure::NotJudged(Cause::Link, reason)
 }
 
 /// The failure a request's error makes of its case.
@@ -735,7 +801,7 @@ fn failure(error: CallError) -> Failure {
         CallError::Unconfirmed { .. }
         | CallError::Gap { .. }
         | CallError::NotSent(_)
-        | CallError::Link(_) => Failure::Incomplete(error.to_string()),
+        | CallError::Link(_) => by_the_link(error.to_string()),
     }
 }
 
@@ -757,6 +823,17 @@ struct Arguments {
     /// Print the cases and exit.
     #[arg(long)]
     list: bool,
+    /// How many minutes the cases may take in all, from the lease on: one that does not fit into what is left is
+    /// skipped. Without it their own limits are the only ones.
+    #[arg(long, value_name = "MINUTES")]
+    within: Option<u32>,
+    /// Print the runs that the chosen cases need, one for each build they are for, a line of JSON each, and exit:
+    /// `cargo hil run` asks.
+    #[arg(long, hide = true)]
+    plan: bool,
+    /// Be the run of this number among those, from 1 up.
+    #[arg(long, hide = true, conflicts_with = "plan")]
+    step: Option<usize>,
     /// Build the image without its package's default features.
     #[arg(long)]
     no_default_features: bool,
@@ -815,14 +892,35 @@ fn scenario_main(
         }
         return ExitCode::SUCCESS;
     }
-    let features = match build::RoleFeatures::parse(scenario, &arguments.features) {
+    let steps = match steps(scenario, groups, &arguments) {
+        Ok(steps) => steps,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    if arguments.plan {
+        for step in &steps {
+            println!("{}", planned(step, groups));
+        }
+        return ExitCode::SUCCESS;
+    }
+    let (asked, names) = match arguments.step.map(|step| steps.get(step.wrapping_sub(1))) {
+        None => (&arguments.features, &arguments.cases),
+        Some(Some(step)) => (&step.features, &step.cases),
+        Some(None) => {
+            eprintln!("error: the plan has {} runs", steps.len());
+            return ExitCode::from(2);
+        }
+    };
+    let features = match build::RoleFeatures::parse(scenario, asked) {
         Ok(features) => features,
         Err(error) => {
             eprintln!("error: {error}");
             return ExitCode::from(2);
         }
     };
-    let selected = match build::select(scenario, groups, &features, &arguments.cases) {
+    let selected = match build::select(scenario, groups, &features, names) {
         Ok(selected) => selected,
         Err(error) => {
             eprintln!("error: {error}");
@@ -841,7 +939,7 @@ fn scenario_main(
         .profile
         .map(|micros| Duration::from_micros(micros.into()))
         .or(scenario.profile);
-    let mut ran = None;
+    let ran;
     let broken = oer_build_image_build::images::WhenBroken::by_flag(arguments.diagnostic);
     let choice = stand::Choice {
         features,
@@ -858,109 +956,123 @@ fn scenario_main(
             false => oer_lab_access::Asked::Nothing,
         },
     };
-    let (outcomes, cleanup) = match stand::Session::open(parent, scenario, &selection, &choice) {
-        Ok(mut session) => {
-            let links = session
-                .devices_mut()
-                .iter_mut()
-                .map(stand::SessionDevice::take_link)
-                .collect::<Vec<_>>();
-            let (run, links) = {
-                let session: &stand::Session = &session;
-                let root = session.root();
-                let devices = session.devices();
-                // The code of each device, whose functions a profile names.
-                let codes = devices
-                    .iter()
-                    .map(|device| {
-                        profiled?;
-                        profile::code(root, device.chip(), device.elfs())
-                            .inspect_err(|error| eprintln!("hil: no profile: {error}"))
-                            .ok()
-                    })
+    let within = arguments
+        .within
+        .map(|minutes| Duration::from_secs(u64::from(minutes).saturating_mul(60)));
+    let (outcomes, ended, cleanup) =
+        match stand::Session::open(parent, scenario, &selection, &choice) {
+            Ok(mut session) => {
+                let links = session
+                    .devices_mut()
+                    .iter_mut()
+                    .map(stand::SessionDevice::take_link)
                     .collect::<Vec<_>>();
-                let mut duts = devices
-                    .iter()
-                    .zip(links)
-                    .zip(&codes)
-                    .map(|((device, link), code)| {
-                        dut::Dut::new(
-                            link,
-                            device.board(),
-                            device.image_crc32(),
-                            device.built().clone(),
-                            dut::RECONNECT,
-                        )
-                        .with_images(device.images())
-                        .with_texts(device.texts())
-                        .with_bounds(device.bounds().clone())
-                        .with_profile(
-                            profiled
-                                .zip(code.as_ref())
-                                .map(|(period, code)| profile::Profile::new(period, code)),
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                let run = run::cases(
-                    &mut duts,
-                    scenario,
-                    &selected,
-                    session.equipment(),
-                    &mut out,
-                    &mut std::io::stderr(),
-                );
-                (
-                    run,
-                    duts.into_iter()
-                        .map(dut::Dut::into_link)
-                        .collect::<Vec<_>>(),
-                )
-            };
-            let boards = session
-                .devices()
-                .iter()
-                .map(|device| run::Ran {
-                    board: device.board_id().to_owned(),
-                    built: device.built().clone(),
-                    level: choice.level,
-                    layout_seed: device.layout_seed(),
-                    elfs: device
-                        .elfs()
+                let (run, links) = {
+                    let session: &stand::Session = &session;
+                    let root = session.root();
+                    let devices = session.devices();
+                    // The code of each device, whose functions a profile names.
+                    let codes = devices
                         .iter()
-                        .filter_map(|(_, elf)| elf.file_name())
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .collect(),
-                    broken: device.broken().to_vec(),
-                })
-                .collect::<Vec<_>>();
-            ran = Some((
-                session.equipment().results(),
-                session.source().clone(),
-                boards,
-                run.measurements,
-            ));
-            let cleanup = session.finish(links, &run.endings);
-            let cleanup = cleanup.released(session.release());
-            (run.outcomes, Some(cleanup))
-        }
-        Err(error) => {
-            let outcome = Outcome::stand(error.to_string());
-            run::print(&outcome, &mut out);
-            (vec![outcome], None)
-        }
-    };
+                        .map(|device| {
+                            profiled?;
+                            profile::code(root, device.chip(), device.elfs())
+                                .inspect_err(|error| eprintln!("hil: no profile: {error}"))
+                                .ok()
+                        })
+                        .collect::<Vec<_>>();
+                    let mut duts = devices
+                        .iter()
+                        .zip(links)
+                        .zip(&codes)
+                        .map(|((device, link), code)| {
+                            dut::Dut::new(
+                                link,
+                                device.board(),
+                                device.image_crc32(),
+                                device.built().clone(),
+                                dut::RECONNECT,
+                            )
+                            .with_images(device.images())
+                            .with_texts(device.texts())
+                            .with_bounds(device.bounds().clone())
+                            .with_profile(
+                                profiled
+                                    .zip(code.as_ref())
+                                    .map(|(period, code)| profile::Profile::new(period, code)),
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    let run = run::cases(
+                        &mut duts,
+                        scenario,
+                        (&selected, within),
+                        session.equipment(),
+                        &mut out,
+                        &mut std::io::stderr(),
+                    );
+                    (
+                        run,
+                        duts.into_iter()
+                            .map(dut::Dut::into_link)
+                            .collect::<Vec<_>>(),
+                    )
+                };
+                let boards = session
+                    .devices()
+                    .iter()
+                    .map(|device| run::Ran {
+                        board: device.board_id().to_owned(),
+                        built: device.built().clone(),
+                        level: choice.level,
+                        layout_seed: device.layout_seed(),
+                        elfs: device
+                            .elfs()
+                            .iter()
+                            .filter_map(|(_, elf)| elf.file_name())
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .collect(),
+                        broken: device.broken().to_vec(),
+                    })
+                    .collect::<Vec<_>>();
+                ran = Some((
+                    session.equipment().results(),
+                    session.source().clone(),
+                    boards,
+                    run.measurements,
+                ));
+                let cleanup = session.finish(links, &run.endings);
+                let cleanup = cleanup.released(session.release());
+                (run.outcomes, run.ended, Some(cleanup))
+            }
+            Err(error) => {
+                let ended = Ended::by(Cause::Stand, error.to_string());
+                println!("the run did not begin: {}", ended.reason);
+                // The record of a run without a device: where it cannot be kept, that is said already.
+                ran = stand::unopened(parent, scenario)
+                    .ok()
+                    .map(|(path, source)| (path, source, Vec::new(), Vec::new()));
+                let skipped = |case: &&Case| run::skipped(case, "the run did not begin");
+                (selected.iter().map(skipped).collect(), Some(ended), None)
+            }
+        };
     let boards = ran
         .as_ref()
         .map_or(&[][..], |(_, _, boards, _)| boards.as_slice());
     let verdict = run::summary(
         scenario,
         (boards, broken),
-        &outcomes,
+        (&outcomes, ended.as_ref()),
         cleanup.as_ref(),
         &mut out,
     );
     if let Some((path, source, boards, measurements)) = ran {
         let mut results = run::results(&source, scenario, &boards, &outcomes, &measurements);
+        let told =
+            |ended: &Ended| serde_json::json!({ "cause": ended.cause, "reason": ended.reason });
+        results
+            .rest
+            .insert("ended".to_owned(), ended.as_ref().map(told).into());
         results.rest.insert(
             "cleanup".to_owned(),
             cleanup
@@ -973,18 +1085,45 @@ fn scenario_main(
             .insert("diagnostic".to_owned(), arguments.diagnostic.into());
         results
             .rest
-            .insert("verdict".to_owned(), verdict_name(&verdict).into());
+            .insert("verdict".to_owned(), verdict.word().into());
         write_results(&path, &results);
     }
     ExitCode::from(verdict.exit_code())
 }
 
-fn verdict_name(verdict: &Verdict) -> &'static str {
-    match verdict {
-        Verdict::Pass => "pass",
-        Verdict::Fail(_) => "fail",
-        Verdict::Incomplete(_) => "incomplete",
+/// The runs that `arguments` ask for: one for each build that their cases are for, or the one whose features they
+/// name.
+fn steps(
+    scenario: &Scenario,
+    groups: &[Group],
+    arguments: &Arguments,
+) -> Result<Vec<build::Step>, String> {
+    if arguments.features.is_empty() {
+        return build::walk(groups, &arguments.cases);
     }
+    let features = build::RoleFeatures::parse(scenario, &arguments.features)?;
+    let cases = build::select(scenario, groups, &features, &arguments.cases)?;
+    let named = arguments
+        .features
+        .iter()
+        .filter(|feature| !feature.is_empty());
+    Ok(vec![build::Step {
+        features: named.cloned().collect(),
+        cases: cases.iter().map(|case| case.name.to_owned()).collect(),
+    }])
+}
+
+/// A line of the plan, which `cargo hil run` reads.
+fn planned(step: &build::Step, groups: &[Group]) -> serde_json::Value {
+    let build = match step.features.as_slice() {
+        [] => "as it is".to_owned(),
+        features => features.join(" "),
+    };
+    serde_json::json!({
+        "build": build,
+        "cases": step.cases,
+        "seconds": step.at_the_most(groups).as_secs(),
+    })
 }
 
 /// Write `results` to the run's results file `path` and print where; a file

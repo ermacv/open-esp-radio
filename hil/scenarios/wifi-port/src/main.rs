@@ -9,7 +9,7 @@ mod rates;
 
 use std::time::Duration;
 
-use oer_hil_host_harness::{Case, CrashChain, Cx, Failure, Group, Role, Scenario, check};
+use oer_hil_host_harness::{Case, Cause, CrashChain, Cx, Failure, Group, Role, Scenario, check};
 use oer_hil_services_wifi_port::{
     Agree, Agreed, AskLines, AskStart, BEACON_MICROS, Beacons, BringUp, BroughtUp, BssStarted,
     Category, ChannelWatched, End, EndInterface, EndRelay, Ending, FromPeer, GroupHeard, GroupSent,
@@ -37,83 +37,103 @@ const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_ex
 const CASES: [Case; 20] = [
     Case {
         name: "bring-up",
+        within: Duration::from_secs(120),
         run: bring_up,
     },
     Case {
         name: "each-way",
+        within: Duration::from_secs(120),
         run: each_way,
     },
     Case {
         name: "sealed",
+        within: Duration::from_secs(120),
         run: sealed,
     },
     Case {
         name: "key-change",
+        within: Duration::from_secs(120),
         run: key_change,
     },
     Case {
         name: "open-behind-sealed",
+        within: Duration::from_secs(120),
         run: open_behind_sealed,
     },
     Case {
         name: "beacons",
+        within: Duration::from_secs(120),
         run: beacons,
     },
     Case {
         name: "beacons-under-load",
+        within: Duration::from_secs(120),
         run: beacons_under_load,
     },
     Case {
         name: "first-chains",
+        within: Duration::from_secs(120),
         run: first_chains,
     },
     Case {
         name: "relay",
+        within: Duration::from_secs(120),
         run: relay,
     },
     Case {
         name: "moves",
+        within: Duration::from_secs(120),
         run: moves,
     },
     Case {
         name: "move-under-a-stream",
+        within: Duration::from_secs(120),
         run: move_under_a_stream,
     },
     Case {
         name: "two-queues",
+        within: Duration::from_secs(120),
         run: two_queues,
     },
     Case {
         name: "aggregates",
+        within: Duration::from_secs(120),
         run: aggregates,
     },
     Case {
         name: "move-on-a-busy-channel",
+        within: Duration::from_secs(120),
         run: move_on_a_busy_channel,
     },
     Case {
         name: "moves-beside-work",
+        within: Duration::from_secs(120),
         run: moves_beside_work,
     },
     Case {
         name: "lines",
+        within: Duration::from_secs(120),
         run: lines,
     },
     Case {
         name: "ends-under-a-stream",
+        within: Duration::from_secs(120),
         run: ends_under_a_stream,
     },
     Case {
         name: "a-trap-in-the-radio-s-level",
+        within: Duration::from_secs(120),
         run: a_trap_in_the_radio_s_level,
     },
     // The last two: they end the runs of all three.
     Case {
         name: "second-start",
+        within: Duration::from_secs(120),
         run: second_start,
     },
     Case {
         name: "second-installation",
+        within: Duration::from_secs(120),
         run: second_installation,
     },
 ];
@@ -123,22 +143,27 @@ const CASES: [Case; 20] = [
 const BOTH: [Case; 5] = [
     Case {
         name: "both-roles",
+        within: Duration::from_secs(120),
         run: both_roles,
     },
     Case {
         name: "probe-requests",
+        within: Duration::from_secs(120),
         run: probe_requests,
     },
     Case {
         name: "scans",
+        within: Duration::from_secs(120),
         run: scans,
     },
     Case {
         name: "one-key-id",
+        within: Duration::from_secs(120),
         run: one_key_id,
     },
     Case {
         name: "one-interface-ends",
+        within: Duration::from_secs(120),
         run: one_interface_ends,
     },
 ];
@@ -216,14 +241,13 @@ const LATER_BY_AGGREGATES: u32 = 5_500;
 const RF_CLOSED: Duration = Duration::from_millis(500);
 
 fn main() -> oer_hil_host_harness::Main {
-    let [both, _] = STATIONS;
     oer_hil_host_harness::main(
         &SCENARIO,
         &[
-            Group::for_role(AP, &["access-point"], &CASES),
+            Group::built(&[(AP, &["access-point"])], &CASES),
             behind_a_beacon::CASES,
             rates::CASES,
-            Group::for_role(both, &["both"], &BOTH),
+            Group::built(&[(AP, &["access-point"]), ("b", &["both"])], &BOTH),
         ],
     )
 }
@@ -494,10 +518,13 @@ fn channel_is_clear(cx: &mut Cx<'_>, name: &str) -> Result<(), Failure> {
     let (busy, lasted) = (sum(|window| window.busy), sum(|window| window.lasted));
     let percent = busy.saturating_mul(100).checked_div(lasted).unwrap_or(100);
     if percent > BUSY_PERCENT {
-        return Err(Failure::Incomplete(format!(
-            "{name}: channel {HOME} is busy for {percent} % of the time before the case sends, above \
+        return Err(Failure::NotJudged(
+            Cause::Evidence,
+            format!(
+                "{name}: channel {HOME} is busy for {percent} % of the time before the case sends, above \
              {BUSY_PERCENT}: others use it, and the case was not begun"
-        )));
+            ),
+        ));
     }
     Ok(())
 }

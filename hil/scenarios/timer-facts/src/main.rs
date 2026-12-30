@@ -17,7 +17,7 @@ mod level;
 
 use std::time::Duration;
 
-use oer_hil_host_harness::{Case, Cx, Failure, Scenario, check};
+use oer_hil_host_harness::{Case, Cause, Cx, Failure, Scenario, check};
 use oer_hil_services_timer_facts::{
     Apart, Attempt, COUNTER_BITS, Calibrate, Calibrated, Case as Load, Concurrent, Far, Looped,
     MOST_ATTEMPTS, MOST_TRIALS, Mixed, New, Order, Ran, Rate, Reached, Request, Run, SWEEP_NEW,
@@ -32,46 +32,57 @@ const SCENARIO: Scenario = Scenario::new("timer-facts", "esp32s31-timer-facts", 
 const CASES: [Case; 11] = [
     Case {
         name: "a-loaded-over-a-standing-target",
+        within: Duration::from_secs(60),
         run: loaded_over_a_standing_target,
     },
     Case {
         name: "b-loaded-after-an-alarm",
+        within: Duration::from_secs(60),
         run: loaded_after_an_alarm,
     },
     Case {
         name: "c2-behind-the-counter",
+        within: Duration::from_secs(60),
         run: behind_the_counter,
     },
     Case {
         name: "d2-strobe-across-the-standing-expiry",
+        within: Duration::from_secs(60),
         run: strobe_across_the_standing_expiry,
     },
     Case {
         name: "e2-the-high-word-changed-by-the-load",
+        within: Duration::from_secs(60),
         run: high_word_changed_by_the_load,
     },
     Case {
         name: "f-hart-1-beside",
+        within: Duration::from_secs(60),
         run: hart_1_beside,
     },
     Case {
         name: "g2-far-targets-around-the-half",
+        within: Duration::from_secs(60),
         run: far_targets,
     },
     Case {
         name: "h-the-short-timer",
+        within: Duration::from_secs(60),
         run: short_timer,
     },
     Case {
         name: "level-wait",
+        within: Duration::from_secs(60),
         run: level::level_wait,
     },
     Case {
         name: "level-restart",
+        within: Duration::from_secs(60),
         run: level::level_restart,
     },
     Case {
         name: "enables-at-the-end",
+        within: Duration::from_secs(60),
         run: enables_at_the_end,
     },
 ];
@@ -108,7 +119,8 @@ fn rate(cx: &mut Cx<'_>) -> Result<Rate<HartCycles>, Failure> {
             );
             Ok(Rate::new(Ticks::new(ticks), Ticks::new(cycles)))
         }
-        Calibrated::Missed => Err(Failure::Incomplete(
+        Calibrated::Missed => Err(Failure::NotJudged(
+            Cause::Evidence,
             "the image's rate measurement saw no alarm".into(),
         )),
     }
@@ -158,7 +170,10 @@ fn tally(cx: &mut Cx<'_>, name: &str, load: Load, trials: u32) -> Result<Tally, 
         )? {
             Ran::Done(part) => total = merged(total, part),
             Ran::Refused(refusal) => {
-                return Err(Failure::Incomplete(format!("{name}: refused {refusal:?}")));
+                return Err(Failure::NotJudged(
+                    Cause::Evidence,
+                    format!("{name}: refused {refusal:?}"),
+                ));
             }
         }
         left = left.saturating_sub(u32::from(run));
@@ -265,9 +280,10 @@ fn sweep(cx: &mut Cx<'_>, rate: Rate<HartCycles>, prefix: &str) -> Result<u32, F
             )? {
                 Swept::Done(attempts) => attempts,
                 Swept::Refused(refusal) => {
-                    return Err(Failure::Incomplete(format!(
-                        "{prefix}{label} at {offset}: refused {refusal:?}"
-                    )));
+                    return Err(Failure::NotJudged(
+                        Cause::Evidence,
+                        format!("{prefix}{label} at {offset}: refused {refusal:?}"),
+                    ));
                 }
             };
             if let New::Future = new {
@@ -331,7 +347,12 @@ fn hart_1_beside(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let rate = rate(cx)?;
     match cx.call(Concurrent::Start, ANSWER)? {
         Looped::Started => {}
-        other => return Err(Failure::Incomplete(format!("f: start answered {other:?}"))),
+        other => {
+            return Err(Failure::NotJudged(
+                Cause::Evidence,
+                format!("f: start answered {other:?}"),
+            ));
+        }
     }
     let a = case_a(cx, "f/a/");
     let d = sweep(cx, rate, "f/d2/");
@@ -354,7 +375,10 @@ fn hart_1_beside(cx: &mut Cx<'_>) -> Result<(), Failure> {
                  d2 beside it left {unraised} future target(s) without an alarm"
             ),
         ),
-        other => Err(Failure::Incomplete(format!("f: stop answered {other:?}"))),
+        other => Err(Failure::NotJudged(
+            Cause::Evidence,
+            format!("f: stop answered {other:?}"),
+        )),
     }
 }
 
@@ -370,9 +394,10 @@ fn far_targets(cx: &mut Cx<'_>) -> Result<(), Failure> {
     for (label, ahead) in aheads {
         let reached = cx.call(Far { ahead }, ANSWER)?;
         if let Reached::Refused(refusal) = reached {
-            return Err(Failure::Incomplete(format!(
-                "g2 {label}: refused {refusal:?}"
-            )));
+            return Err(Failure::NotJudged(
+                Cause::Evidence,
+                format!("g2 {label}: refused {refusal:?}"),
+            ));
         }
         rows.push(serde_json::json!({ "ahead": label, "reached": reached }));
     }
@@ -405,10 +430,10 @@ fn short_timer(cx: &mut Cx<'_>) -> Result<(), Failure> {
             )? {
                 Shot::Done(shots) => shots,
                 Shot::Refused(refusal) => {
-                    return Err(Failure::Incomplete(format!(
-                        "h {} at {quarters}: refused {refusal:?}",
-                        over_name(over)
-                    )));
+                    return Err(Failure::NotJudged(
+                        Cause::Evidence,
+                        format!("h {} at {quarters}: refused {refusal:?}", over_name(over)),
+                    ));
                 }
             };
             let count = shots.iter().filter(|timed| refutes(timed)).count();

@@ -7,7 +7,7 @@
 use std::time::{Duration, Instant};
 
 use oer_board_host_link::CallError;
-use oer_hil_host_harness::{Case, CrashChain, Cx, Failure, Scenario};
+use oer_hil_host_harness::{Case, Cause, CrashChain, Cx, Failure, Scenario};
 use oer_hil_services_hart_1::{
     Arbitration, COPY_READS, Clock, Clocked, Code, Copied, Copy, CopyEnd, Crash, Cross, Crossed,
     Door, Entered, Form, Hang, Harts, Held, Hold, Kept, LOWER_LEVEL, Level, Lies, Lock, Looks,
@@ -103,111 +103,138 @@ const AHEAD_STEP: i32 = 2;
 const CASES: &[Case] = &[
     Case {
         name: "wakes-cross",
+        within: Duration::from_secs(120),
         run: wakes_cross,
     },
     Case {
         name: "the-doors-words",
+        within: Duration::from_secs(120),
         run: the_doors_words,
     },
     Case {
         name: "a-door-by-the-pending-byte",
+        within: Duration::from_secs(120),
         run: |cx| a_door(cx, Door::Pend),
     },
     Case {
         name: "a-door-by-msip",
+        within: Duration::from_secs(120),
         run: |cx| a_door(cx, Door::Msip),
     },
     Case {
         name: "a-door-by-from-cpu",
+        within: Duration::from_secs(120),
         run: |cx| a_door(cx, Door::FromCpu),
     },
     Case {
         name: "both-harts-ring",
+        within: Duration::from_secs(120),
         run: both_harts_ring,
     },
     Case {
         name: "level-woken-across",
+        within: Duration::from_secs(120),
         run: a_level_is_woken_across,
     },
     Case {
         name: "misses-beside-a-polling-hart",
+        within: Duration::from_secs(120),
         run: misses_beside_a_polling_hart,
     },
     Case {
         name: "both-harts-read-the-clock",
+        within: Duration::from_secs(120),
         run: both_harts_read_the_clock,
     },
     Case {
         name: "a-walk-beside-a-walk",
+        within: Duration::from_secs(120),
         run: a_walk_beside_a_walk,
     },
     Case {
         name: "harts-beside-the-dma",
+        within: Duration::from_secs(120),
         run: harts_beside_the_dma,
     },
     Case {
         name: "the-cache-s-upkeep",
+        within: Duration::from_secs(120),
         run: the_cache_s_upkeep,
     },
     Case {
         name: "a-text-copied-and-summed",
+        within: Duration::from_secs(120),
         run: a_text_copied_and_summed,
     },
     Case {
         name: "both-harts-write-the-whole-psram",
+        within: Duration::from_secs(120),
         run: both_harts_write_the_whole_psram,
     },
     Case {
         name: "both-harts-wait",
+        within: Duration::from_secs(120),
         run: both_harts_wait,
     },
     Case {
         name: "starts-ends-and-starts",
+        within: Duration::from_secs(120),
         run: starts_ends_and_starts,
     },
     Case {
         name: "ends-under-a-looking-hart",
+        within: Duration::from_secs(120),
         run: ends_under_a_looking_hart,
     },
     Case {
         name: "a-line-without-a-handler",
+        within: Duration::from_secs(120),
         run: a_line_without_a_handler,
     },
     Case {
         name: "both-harts-trap",
+        within: Duration::from_secs(120),
         run: both_harts_trap,
     },
     Case {
         name: "a-panic-beside-a-trap",
+        within: Duration::from_secs(120),
         run: a_panic_beside_a_trap,
     },
     Case {
         name: "a-stop-that-is-refused",
+        within: Duration::from_secs(120),
         run: a_stop_that_is_refused,
     },
     Case {
         name: "a-resting-hart-is-stalled",
+        within: Duration::from_secs(120),
         run: a_resting_hart_is_stalled,
     },
     Case {
         name: "a-trap-in-nested-interrupts",
+        within: Duration::from_secs(120),
         run: a_trap_in_nested_interrupts,
     },
     Case {
         name: "nested-interrupts-that-lock",
+        within: Duration::from_secs(120),
         run: nested_interrupts_that_lock,
     },
     Case {
         name: "hart-1-stops-hart-0-and-locks",
+        within: Duration::from_secs(120),
         run: hart_1_stops_hart_0_and_locks,
     },
     Case {
         name: "a-hart-that-hangs",
+        within: Duration::from_secs(120),
         run: a_hart_that_hangs,
     },
     // Last: each may end the program by a fault.
     Case {
         name: "a-held-hart-is-rung",
+        within: Duration::from_secs(120),
         run: a_held_hart_is_rung,
     },
 ];
@@ -552,7 +579,12 @@ fn walks(cx: &mut Cx<'_>, arbitration: Arbitration) -> Result<Walks, Failure> {
                 cx.measure("told", serde_json::json!(format!("{:?}", told.end)));
                 break;
             }
-            Err(error) => return Err(Failure::Incomplete(format!("{arbitration:?}: {error}"))),
+            Err(error) => {
+                return Err(Failure::NotJudged(
+                    Cause::Link,
+                    format!("{arbitration:?}: {error}"),
+                ));
+            }
         }
     }
     let of = |value: fn(&Missed) -> u64| walks.runs.iter().map(value).collect::<Vec<_>>();
@@ -1113,10 +1145,10 @@ fn torn(times: &[Left]) -> Result<(), Failure> {
     }
     // Nothing refutes the case then: it was not asked.
     never_first(times).map_or(Ok(()), |hart| {
-        Err(Failure::Incomplete(format!(
-            "hart {hart} came first in none of {} times",
-            times.len()
-        )))
+        Err(Failure::NotJudged(
+            Cause::Evidence,
+            format!("hart {hart} came first in none of {} times", times.len()),
+        ))
     })
 }
 
@@ -1569,7 +1601,7 @@ mod tests {
         }
         // A hart that never came first was not asked: no verdict.
         for (one, never) in [(lawful[0], "hart 1"), (lawful[2], "hart 0")] {
-            let Err(Failure::Incomplete(why)) = torn(&[one; 3]) else {
+            let Err(Failure::NotJudged(Cause::Evidence, why)) = torn(&[one; 3]) else {
                 panic!("no verdict");
             };
             assert!(why.contains(never), "{why}");

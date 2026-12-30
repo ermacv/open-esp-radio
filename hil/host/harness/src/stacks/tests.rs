@@ -4,7 +4,7 @@ use oer_board_host_link::test_support::Device;
 use oer_build_image_report::memory::StackBound;
 
 use super::*;
-use crate::run::{self, Verdict};
+use crate::run::{self, Cause, Verdict};
 use crate::tests::{SCENARIO, hello};
 use crate::{Case, Failure, fakes};
 use oer_protocols_hil_protocol::{GetUnservedLines, UnservedLines};
@@ -42,7 +42,16 @@ fn verdict(
     run: fn(&mut crate::Cx<'_>) -> Result<(), Failure>,
 ) -> (Verdict, serde_json::Value) {
     let bounds = Bounds::of(measured, &[ImageHart::plain(0)]);
-    let (mut verdicts, told) = verdicts(bounds, task, [0; 2], &[Case { name: "case", run }]);
+    let (mut verdicts, told) = verdicts(
+        bounds,
+        task,
+        [0; 2],
+        &[Case {
+            name: "case",
+            within: Duration::from_secs(60),
+            run,
+        }],
+    );
     (verdicts.remove(0), told)
 }
 
@@ -85,7 +94,7 @@ fn verdicts(
     let ran = run::cases(
         &mut dut,
         &SCENARIO,
-        &cases,
+        (&cases, None),
         &fakes::NO_EQUIPMENT,
         &mut Vec::new(),
         &mut Vec::new(),
@@ -95,7 +104,6 @@ fn verdicts(
     let verdicts = ran
         .outcomes
         .iter()
-        .filter(|outcome| outcome.case.is_some())
         .map(|outcome| outcome.verdict.clone())
         .collect();
     let told = ran
@@ -110,9 +118,12 @@ fn verdicts(
 
 #[test]
 fn a_stack_past_its_bound_fails_its_case_and_one_at_it_does_not() {
-    assert_eq!(verdict(&proven(), Some(5_200), |_| Ok(())).0, Verdict::Pass);
+    assert_eq!(
+        verdict(&proven(), Some(5_200), |_| Ok(())).0,
+        Verdict::Passed
+    );
     let (failed, told) = verdict(&proven(), Some(5_204), |_| Ok(()));
-    let Verdict::Fail(reason) = failed else {
+    let Verdict::Failed(reason) = failed else {
         panic!("{failed:?}");
     };
     assert!(
@@ -137,7 +148,7 @@ fn a_failed_case_names_its_reason_and_the_stack() {
     let failed = verdict(&proven(), Some(6_000), |_| {
         Err(Failure::Fail("its own".to_owned()))
     });
-    let Verdict::Fail(reason) = failed.0 else {
+    let Verdict::Failed(reason) = failed.0 else {
         panic!("{failed:?}");
     };
     assert!(
@@ -157,7 +168,7 @@ fn what_was_not_compared_passes_no_case() {
     without.bounds.remove("CPU0 task stack");
     for (measured, task) in [(open, Some(40)), (without, Some(40)), (proven(), None)] {
         let (verdict, _) = verdict(&measured, task, |_| Ok(()));
-        let Verdict::Incomplete(reason) = verdict else {
+        let Verdict::NotJudged(Cause::Evidence, reason) = verdict else {
             panic!("{verdict:?}");
         };
         assert!(
@@ -181,18 +192,19 @@ fn a_declared_size_is_what_an_unproven_stack_is_held_against() {
         let bounds = Bounds::of(&crate::stacks::tests::measured(measured), &[image]);
         let case = Case {
             name: "case",
+            within: Duration::from_secs(60),
             run: |_| Ok(()),
         };
         let (mut verdicts, told) = verdicts(bounds, Some(task), [0; 2], &[case]);
         (verdicts.remove(0), told[0][0]["task"].clone())
     };
     let (passed, told) = run(&open, 8_188);
-    assert_eq!(passed, Verdict::Pass);
+    assert_eq!(passed, Verdict::Passed);
     assert_eq!(
         told,
         serde_json::json!({ "deepest": 8_188, "size": 8_192, "size_is": "declared, not proven" })
     );
-    let (Verdict::Fail(reason), _) = run(&open, 8_192) else {
+    let (Verdict::Failed(reason), _) = run(&open, 8_192) else {
         panic!("a full stack passes");
     };
     assert!(
@@ -203,7 +215,7 @@ fn a_declared_size_is_what_an_unproven_stack_is_held_against() {
         ("CPU0 task stack", 5_200, true),
         ("irq hart 0", 1_088, true),
     ];
-    assert!(matches!(run(&proven, 5_204).0, Verdict::Fail(_)));
+    assert!(matches!(run(&proven, 5_204).0, Verdict::Failed(_)));
 }
 
 /// A failure of the case is not hidden by what was not compared.
@@ -212,7 +224,7 @@ fn a_failure_stays_one_where_nothing_was_compared() {
     let (verdict, _) = verdict(&proven(), None, |_| {
         Err(Failure::Fail("its own".to_owned()))
     });
-    assert_eq!(verdict, Verdict::Fail("its own".to_owned()));
+    assert_eq!(verdict, Verdict::Failed("its own".to_owned()));
 }
 
 /// An interrupt without a handler fails the case that it was told in, whatever the case said, and none
@@ -221,10 +233,12 @@ fn a_failure_stays_one_where_nothing_was_compared() {
 fn an_interrupt_that_nobody_serves_fails_one_case() {
     let quiet = Case {
         name: "quiet",
+        within: Duration::from_secs(60),
         run: |_| Ok(()),
     };
     let raises = Case {
         name: "raises",
+        within: Duration::from_secs(60),
         run: |cx| cx.raises_unserved(1, 30),
     };
     let told = [1 << 5, 1 << 30];
@@ -233,8 +247,8 @@ fn an_interrupt_that_nobody_serves_fails_one_case() {
     assert_eq!(
         verdicts,
         [
-            Verdict::Fail("line 5 of hart 0 raised an interrupt that nobody serves".to_owned()),
-            Verdict::Pass,
+            Verdict::Failed("line 5 of hart 0 raised an interrupt that nobody serves".to_owned()),
+            Verdict::Passed,
         ]
     );
 }
