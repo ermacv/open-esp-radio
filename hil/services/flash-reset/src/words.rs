@@ -144,7 +144,7 @@ macro_rules! cache_side_words {
 }
 
 /// SPI1's recorded words, as [`cache_side_words`]: the readers of
-/// `Spi1Flash`.
+/// `spi1-mem-c`'s `CommandPort`.
 #[macro_export]
 macro_rules! command_port_words {
     ($each:ident) => {

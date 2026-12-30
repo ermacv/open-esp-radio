@@ -1,9 +1,9 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! The flash's command port, `SPI1` (the vendor's `SPI1_MEM_C`, the
+//! Espressif's command port to the flash (the vendor's `SPI1_MEM_C`, the
 //! flash controller's command side): the device [`FlashCommandPort`] over
-//! the PAC's `Spi1Flash` part, its user transactions, each a
+//! the unit's one division, its user transactions, each a
 //! [`Transaction`] of [`SpiMode`] the device behind it builds, to the chip
 //! select its composition gives beside it (the facts' `attach`: the block
 //! names no device's select), and its half of the flash's input timing.
@@ -50,9 +50,19 @@ extern crate std;
 use oer_portable_bus_contracts_command_port::{
     AddressPhase, ChipSelectLine, Data, Dummy, INPUT_WORDS, OUTPUT_WORDS, SpiMode, Transaction,
 };
-use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::{Index, bits::U32};
-use oer_soc_espressif_esp32s31_pac::{instances, spi1_mem_c::Spi1Flash};
+
+use registers::CommandPort;
+
+/// The registers and the divisions, rendered from the unit's facts.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "generated, for good: the value form of a one-bit field (`assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument"
+)]
+pub mod registers {
+    include!(concat!(env!("OUT_DIR"), "/registers.rs"));
+}
 
 #[cfg(test)]
 mod tests;
@@ -60,18 +70,15 @@ mod tests;
 /// The port's first data word.
 const FIRST_WORD: Index<INPUT_WORDS> = Index::constant::<0>();
 
-/// The port's place in the chip: its instance's base.
-pub type Placed = At<instances::Spi1>;
-
 /// The flash's command port.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct FlashCommandPort<P: Placement = Placed> {
-    words: Spi1Flash<P>,
+pub struct FlashCommandPort<P: Placement> {
+    words: CommandPort<P>,
 }
 
 impl<P: Placement> FlashCommandPort<P> {
     /// The device over its part, untouched.
-    pub const fn new(words: Spi1Flash<P>) -> Self {
+    pub const fn new(words: CommandPort<P>) -> Self {
         Self { words }
     }
 
@@ -191,7 +198,7 @@ impl<P: Placement> FlashCommandPort<P> {
 impl<'a> FlashCommandPort<oer_portable_machine_mmio::Host<'a>> {
     /// The port over host memory from the instance's base.
     pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
-        Ok(Self::new(Spi1Flash::host(words)?))
+        Ok(Self::new(CommandPort::host(words)?))
     }
 }
 

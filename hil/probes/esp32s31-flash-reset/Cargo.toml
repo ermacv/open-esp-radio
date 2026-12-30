@@ -20,7 +20,7 @@ oer-hil-agent = { path = "../../agent" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../../soc/espressif/esp32s31/ip/hp-sys-clkrst/block" }
 oer-soc-espressif-esp32s31-ip-spi-mem-c-block = { path = "../../../soc/espressif/esp32s31/ip/spi-mem-c/block" }
-oer-soc-espressif-esp32s31-ip-spi1-mem-c-block = { path = "../../../soc/espressif/esp32s31/ip/spi1-mem-c/block" }
+oer-ip-espressif-spi1-mem-c-block = { path = "../../../ip/espressif/spi1-mem-c/block" }
 oer-soc-espressif-esp32s31-ip-cache-block = { path = "../../../soc/espressif/esp32s31/ip/cache/block" }
 oer-soc-espressif-esp32s31-drivers-cache = { path = "../../../soc/espressif/esp32s31/drivers/cache" }
 oer-soc-espressif-esp32s31-drivers-flash = { path = "../../../soc/espressif/esp32s31/drivers/flash" }

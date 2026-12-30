@@ -1,9 +1,9 @@
-//! The command port of an MSPI controller, `SPI1` to the flash and `MEMSPI3` to the PSRAM, for the
-//! journal of register accesses: one device at either block. It answers the writes to the block's
-//! words and names no device behind it.
+//! The command port to a memory for the journal of register accesses: one device at a block of this
+//! type, or of `spi1-mem-s`, whose words that it reads lie alike, which a chip that has both checks.
+//! It answers the writes to the block's words and names no device behind it.
 //!
 //! - A write of the command word that sets its user command starts a transaction. The model takes it
-//!   from the block's words, read by the PAC's accessors ([`Started`]). The composition hands it to
+//!   from the block's words, read by the unit's accessors ([`Started`]). The composition hands it to
 //!   the device behind the port and gives the port what the device answered ([`CommandPort::load`]).
 //! - The command word reads as written while the transaction runs, by the run's time since its start,
 //!   and every command's bit clear once it ended.
@@ -21,45 +21,23 @@
 //! an operation and is cleared once it is done; the types `spi1-mem-c` and `spi1-mem-s` have the same
 //! word, every command's bit self-clearing).
 
+#![no_std]
+#![forbid(unsafe_code)]
+
 use core::cell::Cell;
 
+use oer_ip_espressif_spi1_mem_c_block::registers::{CommandPort as Words, cmd, w};
 use oer_portable_bus_contracts_command_port::Dummy;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{BlockWords, Read, Region, RunInstant, Write, offset};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::{Index, bits::U32};
-use oer_soc_espressif_esp32s31_pac::{spi1_mem_c as flash, spi1_mem_s as psram};
-
-use flash::{Spi1Flash, cmd, w};
 
 #[cfg(test)]
 mod tests;
 
 /// The port's data words.
 pub const DATA_WORDS: usize = 16;
-
-/// The words and fields that the model reads lie alike in both blocks, so it reads either by the one's
-/// view.
-const _: () = {
-    macro_rules! alike {
-        ($($word:ident: $($name:ident)+;)+) => {
-            $($(
-                if flash::$word::$name as u64 != psram::$word::$name as u64 {
-                    panic!("the two command ports differ in a word that the model reads");
-                }
-            )+)+
-        };
-    }
-    alike! {
-        cmd: OFFSET BUSY USR_MASK;
-        addr: OFFSET USR_ADDR_VALUE_MASK;
-        user: OFFSET USR_DUMMY_MASK USR_MISO_MASK;
-        user1: OFFSET USR_DUMMY_CYCLELEN_MASK;
-        user2: OFFSET USR_COMMAND_VALUE_MASK;
-        miso_dlen: OFFSET USR_MISO_DBITLEN_MASK;
-        w: OFFSET;
-    }
-};
 
 /// One transaction the port started, as its words held it: each a field of the command's wire format,
 /// or a count of the port's cycles or bits.
@@ -153,7 +131,7 @@ impl CommandPort {
             return None;
         }
         let mut image = block.image();
-        let view = Spi1Flash::host(&mut image).ok()?;
+        let view = Words::host(&mut image).ok()?;
         if !view.read_cmd().usr() {
             return None;
         }

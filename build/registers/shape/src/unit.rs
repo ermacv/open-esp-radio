@@ -927,10 +927,7 @@ fn record_words(
         if !held {
             return refused("no division reads the record word");
         }
-        if register.read_side_effect.is_some()
-            || register.fifo.is_some()
-            || register.data_port.is_some()
-        {
+        if register.read_side_effect.is_some() || register.fifo.is_some() {
             return refused("a record word reads without a side effect");
         }
         if register.fields.is_empty()

@@ -8,13 +8,13 @@
 //! `components/esp_hal_mspi/spi_flash_hal_common.inc:239-252` (one read:
 //! address, input length, start, completion, data).
 
+use oer_ip_espressif_spi1_mem_c_block::{Ended, FlashCommandPort};
 use oer_ip_jedec_spi_nor_block::commands;
 use oer_portable_bus_contracts_command_port::{INPUT_WORDS, SpiMode, Transaction};
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::Deadlines;
 use oer_portable_values_bounded::Index;
-use oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::{Ended, FlashCommandPort};
 use oer_soc_espressif_esp32s31_knowledge::devices::FLASH_CHIP_SELECT;
 use oer_soc_espressif_family_boot::{
     BootFailure, FlashFailure, WaitFailure,

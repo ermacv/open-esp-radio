@@ -1,0 +1,63 @@
+# What the facts of the command port to the PSRAM cite: the vendor's headers and driver, and the
+# stand's observations of the block on the ESP32-S31.
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L498"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:498 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L859"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:859 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L861"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:861 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_SPIMEM_FLASH_LL_H_L616"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/spimem_flash_ll.h:614, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. spimem_flash_ll_set_addr_bitlen sets cache_usr_addr_4byte when the address length is 32 bits, separately from usr_addr_bitlen and usr_addr."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_S_REG_H"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/spi1_mem_s_reg.h, sha256 aa63edf881463587765a27e004026ab7872296012bfc83911078ec54199bcdce: the register header whose definitions, field bit positions, access classes, defaults and descriptions the imported registers and fields take."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_S_REG_H_L16"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/spi1_mem_s_reg.h:16 (file sha256 aa63edf881463587765a27e004026ab7872296012bfc83911078ec54199bcdce): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_S_REG_H_L379"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/spi1_mem_s_reg.h:379 (file sha256 aa63edf881463587765a27e004026ab7872296012bfc83911078ec54199bcdce): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_S_REG_H_L610"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/spi1_mem_s_reg.h:610 (file sha256 aa63edf881463587765a27e004026ab7872296012bfc83911078ec54199bcdce): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_S_REG_H_L726"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/spi1_mem_s_reg.h:726 (file sha256 aa63edf881463587765a27e004026ab7872296012bfc83911078ec54199bcdce): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_S_STRUCT_H_L413"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/spi1_mem_s_struct.h:413 (file sha256 d3a92a6660f16a1d4472d6f5bff74048b448a583f741a4b20cc1a524b29b4e5b): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_MSPI_CLK_EQU_SYSCLK"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/soc/esp32s31/register/soc/spi_mem_s_reg.h:385-388 (SPI_MEM_S_CLK_EQU_SYSCLK: 1, one-division mode, the bus clock equals the MSPI module clock), 1070-1074 (SPI_MEM_S_SCLK_EQU_SYSCLK: 1, spi_mem_clk equals the system clock; 0, it is divided from it) and spi_mem_c_reg.h:397-400 (SPI_MEM_C_CLK_EQU_SYSCLK, as the first)."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_MSPI_DDR_CMD_DIS"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/soc/esp32s31/register/soc/spi1_mem_s_reg.h:1429-1431 (SPI1_MEM_S_FMEM_DDR_CMD_DIS) and spi_mem_s_reg.h:1573-1575 (SPI_FMEM_S_DDR_CMD_DIS), 1698-1700 (SPI_SMEM_S_DDR_CMD_DIS): the bit disables dual edge in the command phase in DDR mode."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_PSRAM_BUS_CLOCK"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:488-500: psram_ctrlr_ll_set_bus_clock writes SPI_MEM_S_SCLK_EQU_SYSCLK (MSPI2) or SPI1_MEM_S_CLK_EQU_SYSCLK (MSPI3) alone for a divider of one and the divider's counts otherwise: one is the undivided clock."
+
+[[sources]]
+id = "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"
+description = "Vendor SVD pinned in artifacts.toml: https://github.com/ermacv/esp-pacs at a1f6cf68e199f4ee469dbc7cff9de5539e81d7da, esp32s31/svd/esp32s31.base.svd, sha256 aab379aadb23b2c1f40e3692291347f6be426d711b2fd4d974259e039d13748c (its licenseText). The import takes register and field names, offsets, address-block sizes, interrupt bindings and the reset of bits no header field states from it; every header disagreement is decided by the header."
+
+[[sources]]
+id = "HW5_PSRAM_USER_ADDRESS_20261026"
+kind = "unattested-hil-observation"
+description = "s31-c, hw5-20261026-density-04, lease 793: public psram::bring_up with a forwarding owner recorded reads at MR addresses 0, 4, 8, 2 as 0x8d3b, 0x8d38, 0x8d78, 0x8d3b. Each read followed the preceding write to MR0 instead of selecting the requested address. Pinned esp32s31 rev0 ROM (esp-rom-elfs 20260528), Blobray esp_rom_spi_cmd_config @0x2f811516-0x2f811524 sets controller+0x3c bit 1 for a 32-bit address; the HAL omitted it. With the selector supplied by the same public command setup, hw5-20261026-density-05 (lease 794) read MR2/MR3 as 0xa0dd: density code 5, 16 MiB, and bring-up succeeded. The uninstrumented production into_region path also succeeded in hw5-20261026-density-11-park (lease 800), then the image halted before staging. Report: /home/ermacv/dev/oer-notes/research/hw-psram-density.md."

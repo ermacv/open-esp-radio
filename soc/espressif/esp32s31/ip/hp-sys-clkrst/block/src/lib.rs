@@ -55,6 +55,14 @@ use oer_soc_espressif_esp32s31_pac::{
 /// The clock and reset block's place in the chip: its instance's base.
 pub type Placed = At<instances::HpSysClkrst>;
 
+/// The place of the command port to the flash (`ip/espressif/spi1-mem-c`), which [`FlashControllerClock`] clocks and
+/// resets with the controller beside it.
+pub type FlashPortPlaced = At<instances::Spi1>;
+
+/// The place of the command port to the PSRAM (`ip/espressif/spi1-mem-s`), which [`PsramControllerClock`] clocks and
+/// resets with the controller beside it.
+pub type PsramPortPlaced = At<instances::Memspi3>;
+
 mod bus_monitor;
 mod cache;
 mod calibration;

@@ -17,6 +17,7 @@ use oer_hil_services_flash_reset::{
     Bus, Differs, FlashPage, HALF_WORDS, LoadCycles, Opening, Read, ReadShut, ShutFailure,
     ShutRead, ShutRecord, ShutRecordRead, ShutStep,
 };
+use oer_ip_espressif_spi1_mem_c_block::FlashCommandPort;
 use oer_portable_machine_mmio::{read_volatile, write_volatile};
 use oer_portable_memory_placement::retained::RetainedGuard;
 use oer_portable_time_values::Duration;
@@ -27,7 +28,6 @@ use oer_soc_espressif_esp32s31_hal::system::boot::COMMAND_WAIT;
 use oer_soc_espressif_esp32s31_hal::system::root::FlashParts;
 use oer_soc_espressif_esp32s31_ip_cache_block::{FlashLines, IbusAccess};
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{EntryIndex, FlashController, Page};
-use oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline};
 
 use oer_portable_machine_riscv::HartCycles;
@@ -237,7 +237,7 @@ pub const fn page(record: &Record, read: Read) -> FlashPage {
 /// first request and kept for the next one.
 pub struct Blocks {
     controller: FlashController,
-    port: FlashCommandPort,
+    port: FlashCommandPort<oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::FlashPortPlaced>,
 }
 
 impl Blocks {

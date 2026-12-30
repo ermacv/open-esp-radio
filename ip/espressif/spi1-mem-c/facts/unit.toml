@@ -1,0 +1,147 @@
+# The words of the command port that its one owner holds, and what it asks of the SoC around
+# it. A chip binds the roles for its instance.
+
+[inputs]
+clocks = ["system", "pll", "core"]
+resets = ["axi", "apb"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H"]
+
+[[record-words]]
+register = "SPI_MEM_CMD"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_ADDR"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_CTRL1"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_MOSI_DLEN"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_MISO_DLEN"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_RD_STATUS"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_MISC"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_TX_CRC"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_CACHE_FCTRL"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_FLASH_WAITI_CTRL"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_FLASH_SUS_CTRL"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_FLASH_SUS_CMD"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_SUS_STATUS"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_FLASH_WAITI_CTRL1"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_INT_ENA"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_INT_ST"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_DDR"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_CLOCK_GATE"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_DATE"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_CTRL"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_CLOCK"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_USER"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_USER1"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_USER2"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_TIMING_CALI"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[record-words]]
+register = "SPI_MEM_W%s"
+reason = "The flash reset probe's records keep the word before and after the reset: what the reset clears is the question, undeclared bits among it."
+sources = ["S31_FLASH_RESET_PROBE_WORDS"]
+
+[[divisions]]
+name = "CommandPort"
+registers = ["SPI_MEM_CMD", "SPI_MEM_ADDR", "SPI_MEM_CTRL", "SPI_MEM_CTRL1", "SPI_MEM_CLOCK", "SPI_MEM_USER", "SPI_MEM_USER1", "SPI_MEM_USER2", "SPI_MEM_MOSI_DLEN", "SPI_MEM_MISO_DLEN", "SPI_MEM_RD_STATUS", "SPI_MEM_MISC", "SPI_MEM_TX_CRC", "SPI_MEM_CACHE_FCTRL", "SPI_MEM_W%s", "SPI_MEM_FLASH_WAITI_CTRL", "SPI_MEM_FLASH_SUS_CTRL", "SPI_MEM_FLASH_SUS_CMD", "SPI_MEM_SUS_STATUS", "SPI_MEM_FLASH_WAITI_CTRL1", "SPI_MEM_INT_ENA", "SPI_MEM_INT_ST", "SPI_MEM_DDR", "SPI_MEM_TIMING_CALI", "SPI_MEM_CLOCK_GATE", "SPI_MEM_DATE"]
+description = "A user transaction's phases, its data words and its start, and the port's clock: the flash's driver's."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H"]
+
+[undivided]
+registers = ["SPI_MEM_CTRL2", "SPI_MEM_INT_CLR", "SPI_MEM_INT_RAW"]
+reason = "No owner yet: no driver reaches these words."

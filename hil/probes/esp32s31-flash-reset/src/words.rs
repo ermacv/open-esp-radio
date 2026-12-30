@@ -6,6 +6,7 @@ use oer_hil_services_flash_reset::{
     Controller, Ctrl1, Ctrl2, Found, MMU_CHUNK, RECORD_CHUNK, ResetLine, ResetState, Resets, Start,
     TimingCali, Words,
 };
+use oer_ip_espressif_spi1_mem_c_block::FlashCommandPort;
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_time_values::{CounterRate, Deadlines, DomainInstant, Duration};
 use oer_portable_values_bounded::Index;
@@ -17,7 +18,6 @@ use oer_soc_espressif_esp32s31_ip_cache_block::Placed;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::Reset;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::CPLL;
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{EntryIndex, FlashController};
-use oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
 use oer_soc_espressif_family_boot::flash::{self, FlashStart};
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline};
 

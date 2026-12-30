@@ -126,7 +126,9 @@ pub struct RuntimeResources {
 pub struct FlashParts {
     pub clock: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::FlashControllerClock,
     pub cache_side: oer_soc_espressif_esp32s31_pac::spi_mem_c::Spi0Flash,
-    pub command_port: oer_soc_espressif_esp32s31_pac::spi1_mem_c::Spi1Flash,
+    pub command_port: oer_ip_espressif_spi1_mem_c_block::registers::CommandPort<
+        oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::FlashPortPlaced,
+    >,
 }
 
 /// Adopted hardware owners, also usable by an isolated verifier session.
