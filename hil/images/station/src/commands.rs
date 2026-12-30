@@ -252,7 +252,7 @@ impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Commands<'_,
     }
 }
 
-const fn chains(sent: &station::Chains) -> ChainCounts {
+fn chains(sent: &station::Chains) -> ChainCounts {
     ChainCounts {
         answered: sent.answered,
         unanswered: sent.unanswered,
@@ -261,6 +261,7 @@ const fn chains(sent: &station::Chains) -> ChainCounts {
         dropped: sent.dropped,
         lengths: sent.lengths,
         alone: sent.alone,
+        full: crate::full::read(),
         lost: LostFrames {
             indeterminate: sent.lost.indeterminate,
             expired: sent.lost.expired,
