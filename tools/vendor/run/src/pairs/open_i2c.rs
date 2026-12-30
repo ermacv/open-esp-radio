@@ -1,7 +1,7 @@
 //! The pair of `phy_open_i2c_xpd_new`: the library's opening of the analog
 //! bus's power against ours (`open_i2c_xpd_with_hal`), from the same models.
 
-use oer_analysis_journal_run::planes::{Mark, Time};
+use oer_analysis_journal_run::planes::{Mark, Time, Word};
 use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_fe_block::registers as fe;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
@@ -16,7 +16,7 @@ use oer_soc_espressif_esp32s31_hal::analog_i2c::{self, Address, Field};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{Command, ReadWrite};
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{Command, ReadWrite, control_word};
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::regions;
@@ -63,7 +63,7 @@ pub const PAIR: Pair<OpenI2c> = Pair {
         "the baseband I2C tie's release writes nothing",
         "the tie's set writes its trigger without a read",
         "the peripheral (SAR) analog I2C's power and reset are the sensor's",
-        "the SDM poll counts its samples, not the MAC's time",
+        "the SDM poll counts its samples and holds between them, not the MAC's time",
         "a registration's fields that a failed one can leave on or out are written behind it",
     ],
     expected: super::Expected::Start {
@@ -235,7 +235,8 @@ pub(super) const SDM: Address = analog_i2c::sdm::update_enable::ADDRESS;
 ///    microsecond counter for the poll's deadline (`phy_wait_i2c_sdm_stable`,
 ///    9 999 µs); ours bounds the poll by its count of samples (`SDM_POLL`,
 ///    at least that time in holds): the MAC's clock is not the PHY's to read.
-///    The owner's word, 2026-12-14. Every read of the counter is dropped.
+///    The owner's word, 2026-12-14. Every read of the counter is dropped,
+///    and the holds stand behind the samples ([`held_between_samples`]).
 /// 5. **A registration writes the values that it begins from**
 ///    ([`known_values`]): eight fields that a failed one can leave on, or not written at all.
 ///    The vendor's waits have no end, so none of its registrations fails in the middle and
@@ -247,7 +248,7 @@ fn expected(found: Found, vendor: &[Step]) -> Vec<Step> {
         .iter()
         .position(|step| matches!(step, Step::Time(_)))
         .unwrap_or(0);
-    left_out(vendor, &gone(vendor))
+    held_between_samples(left_out(vendor, &gone(vendor)))
         .into_iter()
         .chain(match vendor.get(first_hold) {
             Some(Step::Time(Time::Hold(held))) if *held == REGISTRATIONS_DELAY => {
@@ -256,6 +257,27 @@ fn expected(found: Found, vendor: &[Step]) -> Vec<Step> {
             _ => Vec::new(),
         })
         .collect()
+}
+
+/// `steps` with the hold of the SDM's poll behind each sample that is not stable: behind its command, and the
+/// wait for the command's host.
+fn held_between_samples(steps: Vec<Step>) -> Vec<Step> {
+    const HOLD: Step = Step::Time(Time::Hold(RunDuration::from_micros(20)));
+    let mut held = Vec::with_capacity(steps.len());
+    let mut is_due = false;
+    for step in steps {
+        if is_due && !matches!(step, Step::Time(Time::Wait { .. })) {
+            held.push(HOLD);
+            is_due = false;
+        }
+        is_due |= matches!(&step, Step::Command(command)
+            if command.direction == ReadWrite::Read
+                && command.address == SDM
+                && command.byte
+                    != oer_soc_espressif_esp32s31_drivers_radio_phy::PHY_I2C_SDM_STABLE_VALUE);
+        held.push(step);
+    }
+    held
 }
 
 /// The vendor's delay of its call with `true`, the registration's.
@@ -347,12 +369,17 @@ fn written_behind(found: Found, vendor: &[Step]) -> Vec<Step> {
 }
 
 /// One transaction of the bus as the call's last one is made: the selection of the hosts, read and
-/// written as it stands, a read's slave of its own, the command.
+/// written as it stands, a read's slave of its own, the command, and the wait for its host where the call's
+/// own commands found it busy.
 fn transaction(vendor: &[Step], address: Address, direction: ReadWrite, byte: u8) -> Vec<Step> {
     let Some(route) = analog_i2c::route(analog_i2c::Profile::LibphyNormal, address.block()) else {
         return Vec::new();
     };
-    // Its four steps: the selection's read and write, the slave's, the command.
+    // Its four steps, and the wait: the selection's read and write, the slave's, the command.
+    let made = match vendor {
+        [made @ .., Step::Time(Time::Wait { .. })] => made,
+        _ => vendor,
+    };
     let Some(
         [
             _,
@@ -360,7 +387,7 @@ fn transaction(vendor: &[Step], address: Address, direction: ReadWrite, byte: u8
             Step::Access(slave),
             Step::Command(_),
         ],
-    ) = vendor.last_chunk::<4>()
+    ) = made.last_chunk::<4>()
     else {
         return Vec::new();
     };
@@ -383,6 +410,26 @@ fn transaction(vendor: &[Step], address: Address, direction: ReadWrite, byte: u8
         direction,
         address,
         byte,
+    }));
+    steps.extend(vendor.windows(2).find_map(|pair| match pair {
+        [
+            Step::Command(_),
+            Step::Time(Time::Wait {
+                word,
+                bound,
+                pace,
+                ended,
+            }),
+        ] => Some(Step::Time(Time::Wait {
+            word: Word {
+                offset: control_word(route.host),
+                ..*word
+            },
+            bound: *bound,
+            pace: *pace,
+            ended: *ended,
+        })),
+        _ => None,
     }));
     steps
 }

@@ -192,15 +192,14 @@ pub(crate) const ENABLE_SETTLE: oer_portable_time_contracts_settle::SettleLimit 
 /// were not ready showed the activity indication, counted with the
 /// vendor's wrap.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Readiness {
-    pub(crate) ready: crate::wait::Seen,
-    pub(crate) activity_edges: u16,
+pub struct Readiness {
+    pub ready: crate::wait::Seen,
+    pub activity_edges: u16,
 }
 
-/// The estimator's readiness poll, the one every procedure over the
-/// estimator takes: [`READINESS_POLL`], tallied as one poll of
+/// The estimator's readiness poll: [`READINESS_POLL`], tallied as one poll of
 /// [`Polled::DcIqReadiness`].
-pub(crate) fn await_ready<K: SettleCounter + WaitTally + ?Sized>(
+fn await_ready<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
 ) -> Readiness {
@@ -224,12 +223,13 @@ pub(crate) fn await_ready<K: SettleCounter + WaitTally + ?Sized>(
 
 /// The estimator's start, as the vendor's `phy_iq_est_enable` begins it:
 /// its window, the start's enable, its 1 µs, the measurement's
-/// enable. The readiness poll ([`await_ready`]) follows.
-pub(crate) fn enable<K: SettleCounter + ?Sized>(
+/// enable; then the readiness poll ([`READINESS_POLL`]), where the vendor's has no
+/// end and holds nothing (the pair `iq-est-enable` says so).
+pub fn start_estimate<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     window: Window,
-) {
+) -> Readiness {
     oer_soc_espressif_esp32s31_hal::radio::phy::estimator(registers).configure(window.0);
     set_enable_target(
         registers,
@@ -240,6 +240,7 @@ pub(crate) fn enable<K: SettleCounter + ?Sized>(
         registers,
         PhyDcIqEnable::Measurement(PhyEstimatorMeasurement::Started),
     );
+    await_ready::<K>(counter, registers)
 }
 
 /// The vendor's `phy_iq_est_disable`, whole: the measurement's disable,
@@ -260,7 +261,7 @@ pub(crate) fn disable<K: SettleCounter + ?Sized>(
 }
 
 /// One DC/IQ estimate, whole: rev0 ROM `phy_dc_iq_est`. The estimator's
-/// start ([`enable`]), the readiness poll ([`await_ready`]), the three
+/// start and its readiness poll ([`start_estimate`]), the three
 /// accumulators when it is ready, then the disable ([`disable`]), which
 /// runs after a poll that ran out too.
 ///
@@ -275,8 +276,7 @@ pub(crate) fn dc_iq<K: SettleCounter + WaitTally + ?Sized>(
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<PhyDcIqEstimateOutcome, PhyFault> {
-    enable::<K>(counter, registers, request.window);
-    let readiness = await_ready::<K>(counter, registers);
+    let readiness = start_estimate::<K>(counter, registers, request.window);
     let accumulators =
         (readiness.ready == crate::wait::Seen::Ready).then(|| read_accumulators_target(registers));
     disable::<K>(counter, registers);

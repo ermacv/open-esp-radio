@@ -60,6 +60,7 @@ pub mod he_packet_padding;
 pub mod he_rts_threshold;
 pub mod interface_edca;
 pub mod interface_end;
+pub mod iq_est_enable;
 pub mod key_end;
 mod key_installed;
 mod left_out;
@@ -84,7 +85,9 @@ pub mod rx_gain_heard;
 pub mod scan_rule;
 pub mod second_bank;
 pub mod station_rule_end;
+pub mod synthesizer_ready;
 pub mod systimer_target;
+pub mod tone_sar;
 pub mod tsens;
 pub mod tsens_init;
 pub mod tx_ended;
@@ -183,6 +186,33 @@ pub enum End {
         greatest: u32,
         rest: u32,
     },
+}
+
+/// `vendor` with `pace` held between the samples of each wait of the word at `offset` in `region`: for a pair
+/// that says why ours does so.
+fn with_pace(
+    vendor: &[Step],
+    region: Region,
+    offset: Offset,
+    pace: Option<RunDuration>,
+) -> Vec<Step> {
+    vendor
+        .iter()
+        .map(|step| match *step {
+            Step::Time(Time::Wait {
+                word,
+                bound,
+                pace: _,
+                ended,
+            }) if word == (planes::Word { region, offset }) => Step::Time(Time::Wait {
+                word,
+                bound,
+                pace,
+                ended,
+            }),
+            other => other,
+        })
+        .collect()
 }
 
 /// The word that `step`, a read of `offset` in `region`, found.
@@ -336,11 +366,17 @@ impl Step {
                 Time::Hold(asked) => format!("hold {} µs", asked.as_micros()),
                 Time::Spun(length) => format!("clock read for {} µs", length.as_micros()),
                 Time::Timer(asked) => format!("timer {} µs", asked.as_micros()),
-                Time::Wait { word, bound, ended } => format!(
-                    "wait {}+{:#05x}, bound {:?}, {ended:?}",
+                Time::Wait {
+                    word,
+                    bound,
+                    pace,
+                    ended,
+                } => format!(
+                    "wait {}+{:#05x}, bound {:?}, pace {:?}, {ended:?}",
                     word.region.name(),
                     word.offset,
-                    bound.map(RunDuration::as_micros)
+                    bound.map(RunDuration::as_micros),
+                    pace.map(RunDuration::as_micros)
                 ),
                 Time::Unended(bound) => format!("poll within {} µs", bound.as_micros()),
                 Time::Unplaced(mark) => format!("mark {mark:?}"),
@@ -1119,6 +1155,11 @@ pub enum Paired {
     /// `phy_xpd_rf_new` against our power-off of the RF circuits.
     XpdRf,
     /// `phy_set_chan_freq_hw_init`, the frequency's registers, its table and its commands, against ours.
+    SynthesizerReady,
+    SynthesizerSwitch,
+    ToneSar,
+    PwdetCodeCal,
+    IqEstEnable,
     FrequencyTable,
     /// `phy_pbus_rx_dco_cal`, the RX DC offset's calibration, against the hold of its control field.
     DcoWhole,
@@ -1252,12 +1293,17 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 64] = [
+    pub const ALL: [Self; 69] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::OpenI2cXpdResetReleased,
         Self::DisHwSetFreq,
         Self::XpdRf,
+        Self::SynthesizerReady,
+        Self::SynthesizerSwitch,
+        Self::ToneSar,
+        Self::PwdetCodeCal,
+        Self::IqEstEnable,
         Self::FrequencyTable,
         Self::DcoWhole,
         Self::PbusMemory,
@@ -1327,6 +1373,11 @@ impl Paired {
             Self::OpenI2cXpdResetReleased => open_i2c::RESET_RELEASED.name,
             Self::DisHwSetFreq => dis_hw_set_freq::PAIR.name,
             Self::XpdRf => xpd_rf::PAIR.name,
+            Self::SynthesizerReady => synthesizer_ready::PAIR.name,
+            Self::SynthesizerSwitch => synthesizer_ready::SWITCH.name,
+            Self::ToneSar => tone_sar::PAIR.name,
+            Self::PwdetCodeCal => tone_sar::REFERENCE.name,
+            Self::IqEstEnable => iq_est_enable::PAIR.name,
             Self::FrequencyTable => frequency_table::PAIR.name,
             Self::DcoWhole => dco_control::WHOLE.name,
             Self::PbusMemory => pbus_memory::PAIR.name,
@@ -1397,6 +1448,11 @@ impl Paired {
             Self::OpenI2cXpdResetReleased => open_i2c::RESET_RELEASED.vendor,
             Self::DisHwSetFreq => dis_hw_set_freq::PAIR.vendor,
             Self::XpdRf => xpd_rf::PAIR.vendor,
+            Self::SynthesizerReady => synthesizer_ready::PAIR.vendor,
+            Self::SynthesizerSwitch => synthesizer_ready::SWITCH.vendor,
+            Self::ToneSar => tone_sar::PAIR.vendor,
+            Self::PwdetCodeCal => tone_sar::REFERENCE.vendor,
+            Self::IqEstEnable => iq_est_enable::PAIR.vendor,
             Self::FrequencyTable => frequency_table::PAIR.vendor,
             Self::DcoWhole => dco_control::WHOLE.vendor,
             Self::PbusMemory => pbus_memory::PAIR.vendor,
@@ -1467,6 +1523,11 @@ impl Paired {
             Self::OpenI2cXpdResetReleased => open_i2c::RESET_RELEASED.standing(),
             Self::DisHwSetFreq => dis_hw_set_freq::PAIR.standing(),
             Self::XpdRf => xpd_rf::PAIR.standing(),
+            Self::SynthesizerReady => synthesizer_ready::PAIR.standing(),
+            Self::SynthesizerSwitch => synthesizer_ready::SWITCH.standing(),
+            Self::ToneSar => tone_sar::PAIR.standing(),
+            Self::PwdetCodeCal => tone_sar::REFERENCE.standing(),
+            Self::IqEstEnable => iq_est_enable::PAIR.standing(),
             Self::FrequencyTable => frequency_table::PAIR.standing(),
             Self::DcoWhole => dco_control::WHOLE.standing(),
             Self::PbusMemory => pbus_memory::PAIR.standing(),
@@ -1539,6 +1600,11 @@ impl Paired {
             Self::OpenI2cXpdResetReleased => open_i2c::RESET_RELEASED.differences.len(),
             Self::DisHwSetFreq => dis_hw_set_freq::PAIR.differences.len(),
             Self::XpdRf => xpd_rf::PAIR.differences.len(),
+            Self::SynthesizerReady => synthesizer_ready::PAIR.differences.len(),
+            Self::SynthesizerSwitch => synthesizer_ready::SWITCH.differences.len(),
+            Self::ToneSar => tone_sar::PAIR.differences.len(),
+            Self::PwdetCodeCal => tone_sar::REFERENCE.differences.len(),
+            Self::IqEstEnable => iq_est_enable::PAIR.differences.len(),
             Self::FrequencyTable => frequency_table::PAIR.differences.len(),
             Self::DcoWhole => dco_control::WHOLE.differences.len(),
             Self::PbusMemory => pbus_memory::PAIR.differences.len(),
@@ -1609,6 +1675,11 @@ impl Paired {
             Self::OpenI2cXpdResetReleased => open_i2c::RESET_RELEASED.start,
             Self::DisHwSetFreq => dis_hw_set_freq::PAIR.start,
             Self::XpdRf => xpd_rf::PAIR.start,
+            Self::SynthesizerReady => synthesizer_ready::PAIR.start,
+            Self::SynthesizerSwitch => synthesizer_ready::SWITCH.start,
+            Self::ToneSar => tone_sar::PAIR.start,
+            Self::PwdetCodeCal => tone_sar::REFERENCE.start,
+            Self::IqEstEnable => iq_est_enable::PAIR.start,
             Self::FrequencyTable => frequency_table::PAIR.start,
             Self::DcoWhole => dco_control::WHOLE.start,
             Self::PbusMemory => pbus_memory::PAIR.start,
@@ -1699,6 +1770,25 @@ impl Paired {
                 format!("{case:?}")
             }),
             Self::XpdRf => report(&xpd_rf::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::SynthesizerReady => {
+                report(&synthesizer_ready::PAIR, image, functions, hold, |case| {
+                    format!("{case:?}")
+                })
+            }
+            Self::SynthesizerSwitch => {
+                report(&synthesizer_ready::SWITCH, image, functions, hold, |case| {
+                    format!("{case:?}")
+                })
+            }
+            Self::ToneSar => report(&tone_sar::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::PwdetCodeCal => report(&tone_sar::REFERENCE, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::IqEstEnable => report(&iq_est_enable::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
             Self::FrequencyTable => {

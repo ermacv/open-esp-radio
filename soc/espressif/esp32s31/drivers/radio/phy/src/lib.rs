@@ -140,7 +140,7 @@ pub use analog::i2c::{SdmStability, open_i2c_power, open_i2c_xpd};
 pub use analog::pbus::ForceTxRxDepth;
 pub use analog::pbus::memory::pbus_memory;
 pub use analog::pbus::pbus_clear;
-pub use calibration::estimator::WholeDb;
+pub use calibration::estimator::{Readiness, WholeDb, Window, start_estimate};
 pub use hardware::ToneSelector;
 pub use rx::dc_offset::ControlCleared;
 pub use rx::gain::{PhyRxGainInitParameters, rx_gain_unless_busy};
@@ -171,14 +171,14 @@ pub use tx::dc_power_detector::{Component, PhyTxDcPwdetSearchRequest, tx_dc_pwde
 pub use tx::gain::GainAdjustment;
 pub use tx::iq::{PhyTxIqCalibrationRequest, PhyTxIqCalibrationVariant, tx_iq_calibration};
 pub use tx::power::{CurveCorrections, GainCurve, PhyTxTargetPowerProfile};
-pub use tx::power_detector::ReferenceCodes;
-pub use tx::sar::Unwatched;
+pub use tx::power_detector::{ReferenceCodes, pwdet};
+pub use tx::sar::{ReadyPoll, Unwatched, start_conversion};
 pub use {
     analog::{
         crystal_duty::{CrystalDuties, CrystalDuty},
         dcode::{ChannelDcodes, DcodePair, Dcodes},
         i2c::{ChargePumpByte, FilterCode, FilterCodes, RcResult},
-        rfpll::TableFrequency,
+        rfpll::{TableFrequency, await_frequency, switch_synthesizer},
         temperature::{PhyTemperatureOutcome, selected_from},
     },
     channel::{ChannelNumber, ChannelRequest, REGISTRATION_CHANNEL},

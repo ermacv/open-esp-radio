@@ -81,9 +81,8 @@ fn rx_iq_estimate<K: SettleCounter + WaitTally + ?Sized, R, T>(
 where
     R: SharedPhyAccess,
 {
-    use crate::calibration::estimator::{await_ready, disable, enable};
-    enable::<K>(counter, registers, window);
-    let readiness = await_ready::<K>(counter, registers);
+    use crate::calibration::estimator::{disable, start_estimate};
+    let readiness = start_estimate::<K>(counter, registers, window);
     let value = (readiness.ready == crate::wait::Seen::Ready).then(|| read(registers));
     disable::<K>(counter, registers);
     value.ok_or_else(|| {

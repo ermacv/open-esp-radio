@@ -45,6 +45,14 @@ const ANSWERED: (u32, u32) = (0x4000_2000, 40);
 /// The answered function as the calls give it.
 const ANSWERS: &[(Address<Space>, Answered)] = &[(at(ANSWERED.0), Answered::By(ANSWERED.1))];
 
+/// The machine's count of `repeats` samples, of a wait that began with the last read.
+const fn samples(repeats: u32) -> Mark {
+    Mark::Samples {
+        repeats,
+        begins: Begins::AtTheLast,
+    }
+}
+
 fn log() -> JournalLog<AsWritten, Mark> {
     let log = JournalLog::marked(AsWritten);
     log.block(STATUS, 0x55);
@@ -127,12 +135,34 @@ fn a_repeat_moves_one_microsecond_is_answered_and_counted_not_recorded() {
     );
     let entries = log.entries();
     assert_eq!(
-        entries.get(..2),
-        Some(&[read(8), Entry::Mark(Mark::Samples(2))][..])
+        entries.get(..3),
+        // The last of them is recorded behind the count.
+        Some(&[read(8), Entry::Mark(samples(2)), read(8)][..])
     );
-    assert_eq!(entries.len(), 3);
+    assert_eq!(entries.len(), 4);
     // One address, one label, from the first entry.
     assert_eq!(bus.labels, [(EntryIndex::new(0), at(CODE))]);
+}
+
+/// Whether the read before the last recorded one is of the wait too: made by the same instruction at the same
+/// word, with nothing between.
+#[test]
+fn a_count_says_which_read_its_wait_begins_with() {
+    let begins = |first: u32, second: Repeat| {
+        let log = log();
+        let mut bus = JournalBus::new(&log, HELD);
+        bus.load(at(0x6000_0008), Width::Word, at(first), Repeat::Changed);
+        bus.load(at(0x6000_0008), Width::Word, at(CODE), second);
+        bus.load(at(0x6000_0008), Width::Word, at(CODE), Repeat::Unchanged);
+        bus.store(at(0x6000_0004), Width::Word, 1, at(CODE));
+        log.entries().iter().find_map(|entry| match entry {
+            Entry::Mark(Mark::Samples { repeats: 1, begins }) => Some(*begins),
+            _ => None,
+        })
+    };
+    assert_eq!(begins(CODE, Repeat::Moved), Some(Begins::AtTheOneBefore));
+    assert_eq!(begins(CODE, Repeat::Changed), Some(Begins::AtTheLast));
+    assert_eq!(begins(CODE + 8, Repeat::Moved), Some(Begins::AtTheLast));
 }
 
 #[test]
@@ -188,10 +218,11 @@ fn the_samples_a_run_ends_in_are_marked_at_its_end() {
     let entries = log.entries();
     assert_eq!(entries.first(), Some(&read(8)));
     assert!(
-        matches!(entries.get(1), Some(Entry::Mark(Mark::Samples(samples))) if *samples > 1_000_000),
+        matches!(entries.get(1), Some(Entry::Mark(Mark::Samples { repeats, .. })) if *repeats > 1_000_000),
         "{entries:?}"
     );
-    assert_eq!(entries.len(), 2);
+    assert_eq!(entries.get(2), Some(&read(8)));
+    assert_eq!(entries.len(), 3);
 }
 
 #[test]
