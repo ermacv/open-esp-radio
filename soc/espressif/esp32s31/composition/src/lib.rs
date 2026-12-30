@@ -37,6 +37,8 @@
 //! [`secondary`] is hart 1: its bring-up by the image's start, and the runs a program
 //! lends it.
 
+#[cfg(all(target_arch = "riscv32", oer_cpu_load))]
+pub mod account;
 pub mod addresses;
 /// The brownout detector, which a program has on from its start: its switch off and on again.
 pub mod brownout {

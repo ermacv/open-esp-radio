@@ -4,6 +4,7 @@
 //!
 //! - [`analog_bus`]: the analog I2C master and its command memory, the bus
 //!   of the analog register space, and its whole transactions;
+//! - [`cache`]: the access counters of the L1 cache;
 //! - [`crypto_clocks`]: the crypto blocks' clocks and their source;
 //! - [`ecc`]: the ECC accelerator;
 //! - [`efuse`]: the factory identity from eFuse;
@@ -18,6 +19,7 @@
 
 pub mod aes;
 pub mod bus_monitor;
+pub mod cache;
 pub mod crypto_clocks;
 pub mod ecc;
 pub mod efuse;

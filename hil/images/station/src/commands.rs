@@ -9,7 +9,7 @@ use oer::time::{Clock, Duration, Instant};
 use oer_hil_services_station::{
     Beside, ChainCounts, Chains, Commander, Connect, Connected, Counts, DatagramsMoved, Disconnect,
     Disconnected, EndRadio, LostFrames, MoveDatagrams, MoveStream, Moved, NameNetwork, Named,
-    RadioEnded, ReadChains, ReadRefused, Refused, Security, StreamMoved, Streamed,
+    RadioEnded, ReadChains, ReadRefused, Refused, Security, Spent, StreamMoved, Streamed,
 };
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_hand_over::exchange::Asking;
@@ -109,15 +109,18 @@ struct Before {
 
 impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commands<'_, K, H, N, C, I> {
     async fn before(&mut self) -> Before {
+        let refused = self.refused().await;
+        self.beside.begins();
         Before {
-            refused: self.refused().await,
+            refused,
             begun: self.clock.now(),
             idle: self.beside.idle(),
         }
     }
 
-    /// The console's hart and what the radio refused since `before`.
-    async fn behind(&mut self, before: Before) -> (Option<Beside>, Option<Counts>) {
+    /// The console's hart, what the radio refused, and what the hart did since `before`.
+    async fn behind(&mut self, before: Before) -> (Option<Beside>, Option<Counts>, Option<Spent>) {
+        let spent = self.beside.spent();
         let us = whole(self.clock.now().saturating_duration_since(before.begun));
         let beside = before
             .idle
@@ -131,7 +134,7 @@ impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commands<'_, K, H, N, C, I
             .refused
             .zip(self.refused().await)
             .map(|(earlier, now)| now.since(&earlier));
-        (beside, refused)
+        (beside, refused, spent)
     }
 }
 
@@ -211,11 +214,12 @@ impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Commands<'_,
     async fn move_datagrams(&mut self, asked: MoveDatagrams) -> DatagramsMoved {
         let before = self.before().await;
         let moved = self.speed.ask(asked).await;
-        let (beside, refused) = self.behind(before).await;
+        let (beside, refused, spent) = self.behind(before).await;
         match moved {
             Some(DatagramsMoved::Moved(moved)) => DatagramsMoved::Moved(Moved {
                 beside,
                 refused,
+                spent,
                 ..moved
             }),
             Some(other) => other,
@@ -226,11 +230,12 @@ impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Commands<'_,
     async fn move_stream(&mut self, asked: MoveStream) -> StreamMoved {
         let before = self.before().await;
         let moved = self.streams.ask(asked).await;
-        let (beside, refused) = self.behind(before).await;
+        let (beside, refused, spent) = self.behind(before).await;
         match moved {
             Some(StreamMoved::Moved(moved)) => StreamMoved::Moved(Streamed {
                 beside,
                 refused,
+                spent,
                 ..moved
             }),
             Some(other) => other,

@@ -8,7 +8,7 @@ use oer::network::runtime::{Connection, Said};
 use oer::network::wire::address::Ipv4Address;
 use oer::time::{Duration, Instant, Timer};
 use oer_hil_services_station::{
-    DatagramsMoved, MoveDatagrams, MoveStream, Moved, StreamMoved, StreamWay, Streamed, Way,
+    DatagramsMoved, MoveDatagrams, MoveStream, Moved, Spent, StreamMoved, StreamWay, Streamed, Way,
 };
 use oer_portable_memory_placement::pinned;
 
@@ -28,6 +28,12 @@ const EACH: u32 = 4;
 /// A hart's time in its wait for an interrupt since its start; `None` where the image keeps no account.
 pub trait Idles {
     fn idle(&self) -> Option<Duration>;
+    /// A window of its account begins.
+    fn begins(&mut self) {}
+    /// What the hart did since the window began, of an image that counts it.
+    fn spent(&mut self) -> Option<Spent> {
+        None
+    }
 }
 
 impl<F: Fn() -> Option<Duration>> Idles for F {
@@ -116,6 +122,7 @@ impl<'a, I: Idles> Window<'a, I> {
             idle_us: self.waited(),
             beside: None,
             refused: None,
+            spent: None,
         }
     }
 
@@ -138,6 +145,7 @@ impl<'a, I: Idles> Window<'a, I> {
             beside: None,
             meanwhile: None,
             refused: None,
+            spent: None,
         })
     }
 }

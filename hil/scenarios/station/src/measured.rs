@@ -16,6 +16,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
 use crate::beside::{Beside, Ear, while_it_goes};
+use crate::hart;
 use crate::network::Network;
 use crate::station::{ANSWER, DUT, joins, leases, names, stands};
 use crate::traffic::{self, ECHO, ECHOES};
@@ -270,6 +271,9 @@ pub fn ht40_stream_receives(cx: &mut Cx<'_>) -> Result<(), Failure> {
     })
 }
 
+/// The text of a segment that fills an Ethernet's packet.
+const SEGMENT: u64 = 1_460;
+
 fn one_way(
     cx: &mut Cx<'_>,
     way: StreamWay,
@@ -298,6 +302,7 @@ fn one_way(
             "network_hart_busy_permille": moved.idle_us.map(|idle| busy(moved.us, idle)),
             "console_hart_busy_permille": moved.beside.map(|beside| busy(beside.us, beside.idle_us)),
             "refused": format!("{:?}", moved.refused),
+            "hart_by_the_segment": hart::by_the_frame(moved.spent, octets.div_ceil(SEGMENT)),
         }),
     );
     cx.measure("its-chains", json!(difference(&chains, &now)));
@@ -697,6 +702,10 @@ fn told(moved: &Moved) -> serde_json::Value {
         "us": moved.us,
         "network_hart_busy_permille": moved.idle_us.map(|idle| busy(moved.us, idle)),
         "console_hart_busy_permille": moved.beside.map(|beside| busy(beside.us, beside.idle_us)),
+        "hart_by_the_datagram": hart::by_the_frame(
+            moved.spent,
+            u64::from(moved.datagrams).saturating_add(moved.meanwhile.unwrap_or(0).into()),
+        ),
     })
 }
 

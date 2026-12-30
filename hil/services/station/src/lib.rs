@@ -365,6 +365,41 @@ pub struct Moved {
     pub meanwhile: Option<u32>,
     /// What the radio refused from the host's question to its answer; `None` where no data flowed.
     pub refused: Option<Counts>,
+    /// What the one hart of the station did meanwhile; `None` in an image that keeps no account.
+    pub spent: Option<Spent>,
+}
+
+/// What a hart did from the host's question to its answer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Spent {
+    pub us: u32,
+    /// How long of it the hart waited for an interrupt.
+    pub idle_us: u32,
+    /// All that its counters counted.
+    pub all: Work,
+    /// Of it the radio's level, without the handlers that came over it, and those handlers.
+    pub level: Work,
+    pub handlers: Work,
+    /// The hart's fetches and its loads and stores behind the cache.
+    pub code: Bus,
+    pub data: Bus,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Work {
+    pub cycles: u64,
+    pub instructions: u64,
+    /// How often its contexts were entered; none is counted of a whole hart.
+    pub entries: u32,
+}
+
+/// What the cache counted of a bus.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Bus {
+    pub lines_filled: u32,
+    pub cycles_waited: u32,
+    /// A count overflowed: they are not exact.
+    pub overflowed: bool,
 }
 
 /// The console's hart, from the host's question to its answer.
@@ -412,6 +447,7 @@ pub struct Streamed {
     pub idle_us: Option<u32>,
     pub beside: Option<Beside>,
     pub refused: Option<Counts>,
+    pub spent: Option<Spent>,
 }
 
 /// Ask how the chains ended that the station sent, since the installation began.

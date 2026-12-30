@@ -31,7 +31,7 @@ by its reason, or not taken. One in none fails the case, whatever the speed.
 The four of both ways at 40 MHz are judged where the network has a hart of its own (`station-two-harts`), and told
 elsewhere: one hart is slower than the air. The last thirteen are of an image built with `speed`, and need both channels of 40 MHz. **Beside each figure stands how busy
 the channel was**, by the router's survey, for three seconds before and while the datagrams went: a figure without it
-says nothing. Read out with it: what was missing, the busy share of the network's hart and of the console's where they are two, the length of the chains (the device counts
+says nothing. Read out with it: what was missing, the busy share of the network's hart and of the console's where they are two, what one hart did for a frame (its cycles and instructions by who ran it, and what its fetches and its data waited for behind the cache), the length of the chains (the device counts
 its own, the router's radio those that it sent), and what the radio refused while the datagrams went. With `--profile=1000` the run names the
 functions that took the hart's time. The device keeps 8 192 ticks until the console takes them, 8 s at that period.
 

@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod beside;
+mod hart;
 mod measured;
 mod network;
 mod station;
