@@ -18,6 +18,9 @@ const NUMBER: usize = 4;
 /// How long the first of the host's may take.
 const FIRST: Duration = Duration::from_secs(5);
 
+/// The end of each fourth command is waited for: they end in their order.
+const EACH: u32 = 4;
+
 /// A hart's time in its wait for an interrupt since its start; `None` where the image keeps no account.
 pub trait Idles {
     fn idle(&self) -> Option<Duration>;
@@ -151,7 +154,7 @@ async fn sends<B: Brand>(
     udp.reserve_ahead(AHEAD);
     let window = Window::from(timer.now(), idles);
     let mut sent = 0_u32;
-    let mut under_way = Deque::<Observer<'static>, CREDITS>::new();
+    let mut under_way = Deque::<Observer<'static>, { CREDITS / EACH as usize }>::new();
     loop {
         let goes = timer.now().saturating_duration_since(window.begun);
         if goes >= lasts {
@@ -196,7 +199,8 @@ async fn sends<B: Brand>(
                     continue;
                 }
             }
-        } else if udp.credit().await.is_err() {
+        }
+        if udp.credit().await.is_err() {
             return DatagramsMoved::Unserved;
         }
         let Ok(mut block) = udp.reserve().await else {
@@ -217,8 +221,7 @@ async fn sends<B: Brand>(
         let Ok(ends) = udp.send(remote, block) else {
             return DatagramsMoved::Unserved;
         };
-        // Nobody else asks for the end of one.
-        if meanwhile.is_some() && under_way.push_back(ends).is_err() {
+        if meanwhile.is_some() && sent.is_multiple_of(EACH) && under_way.push_back(ends).is_err() {
             return DatagramsMoved::Unserved;
         }
         sent = sent.saturating_add(1);
