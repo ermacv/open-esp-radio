@@ -44,6 +44,7 @@ use crate::ours::Counting;
 use crate::within::Within;
 
 pub mod ampdu_delimiters;
+pub mod bssid_set;
 pub mod bt_tx_pwctrl;
 pub mod chain_started;
 pub mod chain_taken_back;
@@ -1365,6 +1366,8 @@ pub enum Paired {
     RateHighest,
     /// `hal_he_set_co_hosted_bss`, the set of BSSIDs an HE network announces, against ours.
     HeCoHosted,
+    /// `hal_he_set_multi_bssid`, the set of BSSIDs that the station's network is in, against ours.
+    BssidSet,
     /// `mac_rxbuf_init`, the walker's configuration and the ring's head, against our publication.
     RingPublished,
     /// `hal_agreement_add_extra_softap_rx_ba`, an access point's receive agreement, against ours.
@@ -1375,7 +1378,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 68] = [
+    pub const ALL: [Self; 69] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::OpenI2cXpdResetReleased,
@@ -1441,6 +1444,7 @@ impl Paired {
         Self::RateGood,
         Self::RateHighest,
         Self::HeCoHosted,
+        Self::BssidSet,
         Self::RingPublished,
         Self::SecondBankAdded,
         Self::SecondBankEnded,
@@ -1514,6 +1518,7 @@ impl Paired {
             Self::RateGood => rate_good::PAIR.name,
             Self::RateHighest => rate_highest::PAIR.name,
             Self::HeCoHosted => he_co_hosted::PAIR.name,
+            Self::BssidSet => bssid_set::PAIR.name,
             Self::RingPublished => ring_published::PAIR.name,
             Self::SecondBankAdded => second_bank::ADDED.name,
             Self::SecondBankEnded => second_bank::ENDED.name,
@@ -1588,6 +1593,7 @@ impl Paired {
             Self::RateGood => rate_good::PAIR.vendor,
             Self::RateHighest => rate_highest::PAIR.vendor,
             Self::HeCoHosted => he_co_hosted::PAIR.vendor,
+            Self::BssidSet => bssid_set::PAIR.vendor,
             Self::RingPublished => ring_published::PAIR.vendor,
             Self::SecondBankAdded => second_bank::ADDED.vendor,
             Self::SecondBankEnded => second_bank::ENDED.vendor,
@@ -1664,6 +1670,7 @@ impl Paired {
             Self::RateGood => rate_good::PAIR.standing(),
             Self::RateHighest => rate_highest::PAIR.standing(),
             Self::HeCoHosted => he_co_hosted::PAIR.standing(),
+            Self::BssidSet => bssid_set::PAIR.standing(),
             Self::RingPublished => ring_published::PAIR.standing(),
             Self::SecondBankAdded => second_bank::ADDED.standing(),
             Self::SecondBankEnded => second_bank::ENDED.standing(),
@@ -1738,6 +1745,7 @@ impl Paired {
             Self::RateGood => rate_good::PAIR.differences.len(),
             Self::RateHighest => rate_highest::PAIR.differences.len(),
             Self::HeCoHosted => he_co_hosted::PAIR.differences.len(),
+            Self::BssidSet => bssid_set::PAIR.differences.len(),
             Self::RingPublished => ring_published::PAIR.differences.len(),
             Self::SecondBankAdded => second_bank::ADDED.differences.len(),
             Self::SecondBankEnded => second_bank::ENDED.differences.len(),
@@ -1812,6 +1820,7 @@ impl Paired {
             Self::RateGood => rate_good::PAIR.starts,
             Self::RateHighest => rate_highest::PAIR.starts,
             Self::HeCoHosted => he_co_hosted::PAIR.starts,
+            Self::BssidSet => bssid_set::PAIR.starts,
             Self::RingPublished => ring_published::PAIR.starts,
             Self::SecondBankAdded => second_bank::ADDED.starts,
             Self::SecondBankEnded => second_bank::ENDED.starts,
@@ -1886,6 +1895,7 @@ impl Paired {
             Self::RateGood => rate_good::PAIR.start,
             Self::RateHighest => rate_highest::PAIR.start,
             Self::HeCoHosted => he_co_hosted::PAIR.start,
+            Self::BssidSet => bssid_set::PAIR.start,
             Self::RingPublished => ring_published::PAIR.start,
             Self::SecondBankAdded => second_bank::ADDED.start,
             Self::SecondBankEnded => second_bank::ENDED.start,
@@ -2135,6 +2145,9 @@ impl Paired {
                 format!("{case:?}")
             }),
             Self::RateHighest => report(&rate_highest::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::BssidSet => report(&bssid_set::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
             Self::HeCoHosted => report(&he_co_hosted::PAIR, image, functions, hold, |case| {

@@ -9,8 +9,8 @@ use oer_ip_espressif_wifi_mac_block::registers::{
 };
 use oer_ip_espressif_wifi_mac_block::{
     MacAssociationId, MacBeamformingReportRate, MacHeAssociation, MacHeBssColor,
-    MacHeDefaultPacketExtension, MacHePacketPadding, MacHePacketPaddings, MacHePeerConfig,
-    MacMinimumMpduStartSpacing,
+    MacHeDefaultPacketExtension, MacHeNetwork, MacHePacketPadding, MacHePacketPaddings,
+    MacHePeerConfig, MacMinimumMpduStartSpacing,
 };
 use oer_portable_values_bounded::{Index, bits::U32};
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -101,16 +101,19 @@ fn associated(association: &HeAssociation) -> MacHeAssociation {
             bss_color,
             bss_color_enabled,
             partial_bss_color,
-            // Eight at the most, as the contract's association is made.
-            max_co_hosted_bssid_indicator: association
-                .max_co_hosted_bssid_indicator()
-                .map(|indicator| Index::residue(usize::from(indicator.get()))),
             extended_range_single_user: if association.extended_range_single_user_disabled() {
                 AutoAckAllowErsu::Disallowed
             } else {
                 AutoAckAllowErsu::Allowed
             },
         },
+        // The station finds no network of a set. An indicator is eight at the most, as the contract's
+        // association is made.
+        network: MacHeNetwork::Outside(
+            association
+                .max_co_hosted_bssid_indicator()
+                .map(|indicator| Index::residue(usize::from(indicator.get()))),
+        ),
         association_id: MacAssociationId::at(association.association_id().index()),
         minimum_mpdu_start_spacing: MacMinimumMpduStartSpacing::code(spacing),
     }

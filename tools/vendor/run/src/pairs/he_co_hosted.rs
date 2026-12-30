@@ -4,6 +4,7 @@
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
+use oer_ip_espressif_wifi_mac_block::registers::multi_bssid_control::MULTI_BSSID_ENABLE_MASK;
 use oer_ip_espressif_wifi_mac_block::with_open;
 use oer_portable_machine_model::{Direction, JournalLog};
 use oer_portable_values_bounded::Index;
@@ -50,12 +51,17 @@ pub const PAIR: Pair<Hosted> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    // The MAC has one BSSID: with several neither side writes.
-    starts: super::Starts::ZerosAndOnes,
+    starts: super::Starts::Its {
+        fills: &[0, !MULTI_BSSID_ENABLE_MASK],
+        why: "the MAC has one BSSID: with several the vendor writes nothing, and ours is not called",
+    },
     models: super::as_written,
     run_ours,
     answered: &[],
-    differences: &["nothing is read back for a log"],
+    differences: &[
+        "whether there is a set of BSSIDs is not asked of the MAC",
+        "nothing is read back for a log",
+    ],
     expected: super::Expected::Call(expected),
 };
 
@@ -80,9 +86,13 @@ fn run_ours<'c>(
 
 /// How ours differs from the vendor's, computed from the vendor's steps:
 ///
-/// **Nothing is read back for a log.** Behind his last store the vendor reads the word once more and
-/// gives a bit of it to `wifi_log`. SOURCE: Blobray `function-records` of `hal_he_set_co_hosted_bss` on
-/// `pin:esp32s31/libpp`.
+/// 1. **Whether there is a set of BSSIDs is not asked of the MAC**: the vendor reads the word first and
+///    does nothing where its set's bit stands. Ours is told by its caller, whose network is in the one or
+///    in the other. SOURCE: IEEE Std 802.11-2024, 11.1.3.8.1, by which an access point with such a set
+///    announces no co-hosted one.
+/// 2. **Nothing is read back for a log.** Behind his last store the vendor reads the word once more
+///    and gives a bit of it to `wifi_log`. SOURCE: Blobray `function-records` of
+///    `hal_he_set_co_hosted_bss` on `pin:esp32s31/libpp`.
 fn expected(vendor: &[Step]) -> Vec<Step> {
     let last_store = vendor.iter().rposition(
         |step| matches!(step, Step::Access(access) if access.direction == Direction::Write),
@@ -91,5 +101,5 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     if let Some(last) = last_store {
         steps.truncate(last.saturating_add(1));
     }
-    steps
+    steps.into_iter().skip(1).collect()
 }

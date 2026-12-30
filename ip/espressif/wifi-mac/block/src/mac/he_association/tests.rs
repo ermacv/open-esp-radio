@@ -10,10 +10,10 @@ use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::{Index, bits::U32};
 
 use super::{
-    MacAssociationId, MacHeAssociation, MacHeDefaultPacketExtension, MacHePacketPadding,
-    MacHePacketPaddings, MacHePeerConfig, MacMinimumMpduStartSpacing,
+    MacAssociationId, MacBssidSet, MacHeAssociation, MacHeDefaultPacketExtension, MacHeNetwork,
+    MacHePacketPadding, MacHePacketPaddings, MacHePeerConfig, MacMinimumMpduStartSpacing,
 };
-use crate::mac::tests::{Registers, same, same_answered};
+use crate::mac::tests::{Registers, same};
 use crate::mac::{Mac, MacBeamformingReportRate, MacHeBssColor};
 use crate::registers::{
     bf_report_rate, broadcast_ru_high, broadcast_ru_low, bssid_high,
@@ -22,7 +22,8 @@ use crate::registers::{
     ersu_and_vht_control::AutoAckAllowErsu,
     he_buffer_status_control, he_default_control, he_packet_padding, he_rts_control,
     multi_bssid_control::{self, BssColorEnable, PartialBssColorEnable},
-    rx_field_control, rx_power_save_control,
+    multi_bssid_high, qos_null_translation_control, queue_control, rx_field_control,
+    rx_power_save_control,
 };
 
 const COLOR: U32<6> = U32::constant::<0x2a>();
@@ -37,9 +38,9 @@ fn association() -> MacHeAssociation {
             bss_color: MacHeBssColor::from_bits(COLOR),
             bss_color_enabled: BssColorEnable::Enabled,
             partial_bss_color: PartialBssColorEnable::Enabled,
-            max_co_hosted_bssid_indicator: None,
             extended_range_single_user: AutoAckAllowErsu::Allowed,
         },
+        network: MacHeNetwork::Outside(None),
         association_id: MacAssociationId::at(Index::<2007>::constant::<0x122>()),
         minimum_mpdu_start_spacing: MacMinimumMpduStartSpacing::code(SPACING),
     }
@@ -88,12 +89,12 @@ fn padded(mac: &mut Registers<'_>, micros: U32<5>) {
     });
 }
 
-/// What an installation does after the co-hosted BSS; `second` is the second
-/// identifier whose resource units it takes.
+/// What an installation does after the co-hosted BSS; `first` and `second` are the
+/// identifiers whose resource units it takes beside its own.
 fn installed_after_the_co_hosted_bss(
     mac: &mut Registers<'_>,
     extended_range: AutoAckAllowErsu,
-    second: U32<11>,
+    (first, second): (U32<11>, U32<11>),
 ) {
     mac.disable_he_rts_threshold();
     match extended_range {
@@ -114,12 +115,11 @@ fn installed_after_the_co_hosted_bss(
     mac.words.modify_broadcast_ru_low(|w| {
         w.set_association_id(ASSOCIATION);
     });
-    mac.words.read_multi_bssid_control();
     mac.words.modify_broadcast_ru_low(|w| {
         w.set_enable();
     });
     mac.words.modify_broadcast_ru_low(|w| {
-        w.set_value(U32::ZERO);
+        w.set_value(first);
     });
     mac.words.modify_broadcast_ru_high(|w| {
         w.set_low_enable();
@@ -183,24 +183,6 @@ fn a_connection_matches_the_bssid_and_takes_the_scan_s_color() {
     }
 }
 
-/// A MAC of one BSSID, whatever its other bits.
-fn of_one_bssid(read: &Read) -> u32 {
-    if read.offset == offset!(multi_bssid_control::OFFSET) {
-        read.word & !multi_bssid_control::MULTI_BSSID_ENABLE_MASK
-    } else {
-        read.word
-    }
-}
-
-/// A MAC of several, whatever its other bits.
-fn of_several_bssids(read: &Read) -> u32 {
-    if read.offset == offset!(multi_bssid_control::OFFSET) {
-        read.word | multi_bssid_control::MULTI_BSSID_ENABLE_MASK
-    } else {
-        read.word
-    }
-}
-
 /// A color that holds and is partial.
 const COLORED: (BssColorEnable, U32<6>, PartialBssColorEnable) = (
     BssColorEnable::Enabled,
@@ -217,23 +199,25 @@ fn an_installation_goes_in_the_vendor_s_order_with_the_co_hosted_set_s_mask() {
         (Some(Index::constant::<3>()), 0xf8),
         (Some(Index::constant::<8>()), 0),
     ] {
-        same_answered(
-            of_one_bssid,
+        same(
             |mac| {
                 let mut association = association();
-                association.peer.max_co_hosted_bssid_indicator = indicator;
+                association.network = MacHeNetwork::Outside(indicator);
                 mac.install_he_association(association);
             },
             |mac| {
                 installed_before_the_co_hosted_bss(mac, COLORED);
-                mac.words.read_multi_bssid_control();
                 mac.words.modify_multi_bssid_control(|w| {
                     w.assign_co_hosted_enable(indicator.is_some());
                 });
                 mac.words.modify_multi_bssid_control(|w| {
                     w.set_multi_bssid_mask(mask);
                 });
-                installed_after_the_co_hosted_bss(mac, AutoAckAllowErsu::Allowed, U32::ZERO);
+                installed_after_the_co_hosted_bss(
+                    mac,
+                    AutoAckAllowErsu::Allowed,
+                    (U32::ZERO, U32::ZERO),
+                );
             },
         );
     }
@@ -244,8 +228,7 @@ fn an_installation_goes_in_the_vendor_s_order_with_the_co_hosted_set_s_mask() {
 #[test]
 fn a_bss_without_a_color_or_the_extended_range_is_installed_without_them() {
     for extended_range in [AutoAckAllowErsu::Allowed, AutoAckAllowErsu::Disallowed] {
-        same_answered(
-            of_one_bssid,
+        same(
             |mac| {
                 let mut association = association();
                 association.peer.bss_color_enabled = BssColorEnable::Disabled;
@@ -262,35 +245,51 @@ fn a_bss_without_a_color_or_the_extended_range_is_installed_without_them() {
                         PartialBssColorEnable::Disabled,
                     ),
                 );
-                mac.words.read_multi_bssid_control();
                 mac.words.modify_multi_bssid_control(|w| {
                     w.clear_co_hosted_enable();
                 });
                 mac.words.modify_multi_bssid_control(|w| {
                     w.set_multi_bssid_mask(0xff);
                 });
-                installed_after_the_co_hosted_bss(mac, extended_range, U32::ZERO);
+                installed_after_the_co_hosted_bss(mac, extended_range, (U32::ZERO, U32::ZERO));
             },
         );
     }
 }
 
+/// The set of eight BSSIDs of which the station's network is number five.
+fn set() -> MacBssidSet {
+    MacBssidSet::new(Index::constant::<2>(), 5, 0x68).expect("one of eight")
+}
+
+/// Of a set each index below its size, and none from it on.
 #[test]
-fn a_mac_of_several_bssids_keeps_its_co_hosted_fields() {
-    same_answered(
-        of_several_bssids,
+fn a_set_has_as_many_networks_as_its_indicator_says() {
+    for indicator in Index::<8>::every() {
+        let members = 2_u32 << indicator.to_u32();
+        for index in 0..=u8::MAX {
+            let made = MacBssidSet::new(indicator, index, 0).is_some();
+            assert_eq!(made, u32::from(index) < members, "{indicator:?} {index}");
+        }
+    }
+}
+
+/// A network of a set has the units of its index and of the whole set, and the mask that the set wrote
+/// stays.
+#[test]
+fn an_association_within_a_set_takes_its_units_and_leaves_the_mask() {
+    same(
         |mac| {
             let mut association = association();
-            association.peer.max_co_hosted_bssid_indicator = Some(Index::constant::<3>());
+            association.network = MacHeNetwork::Within(set());
             mac.install_he_association(association);
         },
         |mac| {
             installed_before_the_co_hosted_bss(mac, COLORED);
-            mac.words.read_multi_bssid_control();
             installed_after_the_co_hosted_bss(
                 mac,
                 AutoAckAllowErsu::Allowed,
-                U32::constant::<0x7ff>(),
+                (U32::constant::<5>(), U32::constant::<2047>()),
             );
         },
     );
@@ -311,9 +310,12 @@ const LOWEST_REPORT: u32 = {
 /// SOURCE(esp32s31): `HW_WIFIMAC_HE_WORDS_OF_THE_START_20261227`; the answers' four rates, the
 /// report's and the color bitmap were not read there: the start writes the first two
 /// ([`crate::Mac::init_he_suffix`], [`crate::Mac::init_he_prefix`]), and a store alone changes the last.
-const STARTED: [(Offset, u32); 16] = [
+/// Nor were those of a set of BSSIDs: the start clears the index and the bit of the eight queues, and the
+/// three words behind them have it clear here, for a set only clears it.
+const STARTED: [(Offset, u32); 28] = [
     (offset!(bssid_high::OFFSET), 0x8000_9c79),
     (offset!(multi_bssid_control::OFFSET), 0x1801_fe00),
+    (offset!(multi_bssid_high::OFFSET), 0),
     (offset!(broadcast_ru_low::OFFSET), 0x007f_e800),
     (offset!(broadcast_ru_high::OFFSET), 0x0080_0800),
     (offset!(rx_power_save_control::OFFSET), 0x3a06_4000),
@@ -336,6 +338,41 @@ const STARTED: [(Offset, u32); 16] = [
     (
         offset!(he_rts_control::OFFSET + 7 * he_rts_control::STRIDE),
         0x0002_0000,
+    ),
+    (offset!(queue_control::OFFSET), 0),
+    (offset!(queue_control::OFFSET + queue_control::STRIDE), 0),
+    (
+        offset!(queue_control::OFFSET + 2 * queue_control::STRIDE),
+        0,
+    ),
+    (
+        offset!(queue_control::OFFSET + 3 * queue_control::STRIDE),
+        0,
+    ),
+    (
+        offset!(queue_control::OFFSET + 4 * queue_control::STRIDE),
+        0,
+    ),
+    (
+        offset!(queue_control::OFFSET + 5 * queue_control::STRIDE),
+        0,
+    ),
+    (
+        offset!(queue_control::OFFSET + 6 * queue_control::STRIDE),
+        0,
+    ),
+    (
+        offset!(queue_control::OFFSET + 7 * queue_control::STRIDE),
+        0,
+    ),
+    (offset!(qos_null_translation_control::OFFSET), 0),
+    (
+        offset!(qos_null_translation_control::OFFSET + qos_null_translation_control::STRIDE),
+        0,
+    ),
+    (
+        offset!(qos_null_translation_control::OFFSET + 2 * qos_null_translation_control::STRIDE),
+        0,
     ),
     (offset!(ersu_ack_rate::OFFSET), ORDINARY_ANSWERS),
     (offset!(bf_report_rate::OFFSET), LOWEST_REPORT),
@@ -382,19 +419,26 @@ fn a_removal_leaves_what_the_start_left() {
     };
     let several = MacHeAssociation {
         peer: MacHePeerConfig {
-            max_co_hosted_bssid_indicator: Some(Index::constant::<3>()),
             extended_range_single_user: AutoAckAllowErsu::Disallowed,
             ..association().peer
         },
+        network: MacHeNetwork::Outside(Some(Index::constant::<3>())),
+        ..association()
+    };
+    let within = MacHeAssociation {
+        network: MacHeNetwork::Within(set()),
         ..association()
     };
     let none: Option<MacHeAssociation> = None;
-    for installed in [none, Some(association()), Some(several)] {
+    for installed in [none, Some(association()), Some(several), Some(within)] {
         let started = BTreeMap::from(STARTED);
         let log = JournalLog::new(Left(RefCell::new(started.clone())));
         let mut mac = Mac::hooked(&log);
         connected(&mut mac);
         if let Some(association) = installed {
+            if let MacHeNetwork::Within(set) = association.network {
+                mac.join_bssid_set(set);
+            }
             mac.install_he_association(association);
             mac.set_beamforming_report_rate(MacBeamformingReportRate::DcmExtendedRange);
             for tid in Index::every() {
