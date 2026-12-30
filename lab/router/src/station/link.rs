@@ -67,6 +67,9 @@ fn script(interface: &str, target: Mac) -> Result<String> {
          if test -r \"$counter\"; then echo \"${{counter##*/}}: $(cat \"$counter\")\"; fi\n\
          done\n\
          awk -F': ' '/^BA miss count/ {{ print \"ba_miss: \" $2 }}' \"$phy\"/mt76/tx_stats 2>/dev/null || true\n\
+         awk '/^Tx Beamformer applied PPDU counts:/ {{ sub(/.*eBF: /, \"\"); print \"steered_ppdus: \" $0 }}\n\
+         /^Tx Beamformer Rx feedback statistics:/ {{ sub(/.*HE: /, \"\"); sub(/,.*/, \"\")\n\
+         print \"he_reports_taken: \" $0 }}' \"$phy\"/mt76/tx_stats 2>/dev/null || true\n\
          awk '/^Length:/ {{ sub(/^Length:/, \"\"); bins = split($0, length_of, \"|\") - 1 }}\n\
          /^Count:/ {{ sub(/^Count:/, \"\"); split($0, count, \"|\")\n\
          for (at = 1; at <= bins; at++) {{ gsub(/ /, \"\", length_of[at]); gsub(/ /, \"\", count[at])\n\

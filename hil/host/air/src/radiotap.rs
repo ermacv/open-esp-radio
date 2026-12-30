@@ -3,6 +3,7 @@
 //! SOURCE: radiotap.org, "Radiotap" (the header, the present words and the alignment of a field
 //! by its own size) and the page of each field named here.
 
+use oer_portable_values_power::Dbm;
 use std::time::Duration;
 
 use oer_portable_values_wire::Reader;
@@ -56,6 +57,8 @@ oer_portable_values_wire::bitfield! {
 pub struct Received<'a> {
     /// Its rate; none where the header says none that the wire crate has a type for.
     pub rate: Option<PhyRate>,
+    /// Its level at the listener.
+    pub signal: Option<Dbm>,
     /// When it came by the radio's own clock.
     pub at: Option<Duration>,
     /// The number of the A-MPDU it came in. Two that share it came in one; two that do not may
@@ -129,6 +132,7 @@ pub fn read(octets: &[u8]) -> Option<Received<'_>> {
     }
     let mut flags = Flags::from_bytes([0]);
     let (mut clock, mut legacy, mut mcs, mut he, mut aggregate) = (None, None, None, None, None);
+    let mut signal = None;
     for (number, (alignment, size)) in FIELDS.into_iter().enumerate() {
         if present >> number & 1 == 0 {
             continue;
@@ -140,6 +144,7 @@ pub fn read(octets: &[u8]) -> Option<Received<'_>> {
             0 => clock = Some(u64::from_le_bytes(*field.first_chunk()?)),
             1 => flags = Flags::from_bytes(*field.first_chunk()?),
             2 => legacy = Some(*field.first()?),
+            5 => signal = Some(Dbm::new(i8::from_le_bytes(*field.first_chunk()?))),
             19 => mcs = Some(Mcs::from_bytes(*field.first_chunk()?)),
             20 => aggregate = Some(u32::from_le_bytes(*field.first_chunk()?)),
             23 => he = Some(He::from_bytes(*field.first_chunk()?)),
@@ -162,6 +167,7 @@ pub fn read(octets: &[u8]) -> Option<Received<'_>> {
     };
     Some(Received {
         rate,
+        signal,
         at: clock.map(Duration::from_micros),
         aggregate,
         fcs: match (flags.fcs(), flags.bad_fcs()) {

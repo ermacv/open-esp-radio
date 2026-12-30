@@ -480,6 +480,32 @@ pub struct Went {
     pub rate: Option<Bitrate>,
 }
 
+/// Datagrams to the device for ten seconds, more than any rate of 20 MHz and one stream carries, and all that the router
+/// tells of them. `row` names it among the case's others.
+pub fn flooded(cx: &mut Cx<'_>, joined: &Joined, row: &str) -> Result<serde_json::Value, Failure> {
+    let before = Network::link(cx, &format!("{row}-begins"), joined.own)?;
+    let offered = (FLOOD, OCTETS);
+    let taken = to_the_station(cx, &joined.socket, offered, &mut Beside::Nobody)?;
+    let behind = Network::link(cx, &format!("{row}-ends"), joined.own)?;
+    let again = behind.tx_retries.saturating_sub(before.tx_retries);
+    let came = taken.of.saturating_sub(taken.missing);
+    Ok(json!({
+        "mbit_per_s": speed(&taken.told),
+        "came": came,
+        "sent_again": again,
+        "sent_again_permille": again.saturating_mul(1_000).checked_div(came),
+        "the_router_hears_dbm": behind.signal_avg_dbm,
+        "last_rate": behind.tx_bitrate.as_ref().map(|rate| &rate.text),
+        "the_router": radio(&before, &behind),
+        "channel": channel(&before, &behind),
+        "hart_busy_permille": taken.told.pointer("/device/network_hart_busy_permille"),
+        "refused": taken.refused.map(|refused| format!("{refused:?}")),
+    }))
+}
+
+/// In bits a second. HE-MCS 9 is 114.7 million of frames.
+const FLOOD: u64 = 120_000_000;
+
 /// The megabits a second of what was `told` of a way, none where nothing came.
 fn speed(told: &serde_json::Value) -> f64 {
     told.get("mbit_per_s")

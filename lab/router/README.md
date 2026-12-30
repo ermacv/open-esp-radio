@@ -267,6 +267,19 @@ their comment. `nft` takes all of them or none. A reload of the firewall drops t
 cargo stand router check --security wpa3 --format ht40
 ```
 
+## What the access point sends by
+
+Two operations hold something of the running access point until they are stopped, and need the router alone
+([`station/held.rs`](src/station/held.rs)):
+
+- `HoldRate`: the stations of a format get one rate, HT MCS 0 to 7 or HE-MCS 0 to 11 with a guard interval, in place of
+  what the radio's firmware would choose. So a loss at a rate is told from the choice of it.
+- `LimitPower`: the radio sends nothing above 1 to 20 dBm, its beacons among it. The operation reads the power before,
+  stands only once the radio says the limit, and fails where the power behind it is not that from before.
+
+Neither lies in the configuration. The end of a lease gives back what a cut operation did not: the interface's next start
+has every rate, and the radio, which would keep a limit without an interface, is told to have its own power.
+
 ## The station profile
 
 `router::Profile::station` uses the isolated station network above and sets only the
