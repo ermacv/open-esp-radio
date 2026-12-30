@@ -30,6 +30,7 @@ layout, since the placement of the code alone moves it.
 | [`hil-network`](images/network/README.md) | Ethernet |
 | [`hil-network-two-harts`](images/network-two-harts/README.md) | Ethernet |
 | [`hil-station`](images/station/README.md) | station |
+| [`hil-station-small`](images/station-small/README.md) | station |
 | [`hil-station-two-harts`](images/station-two-harts/README.md) | station |
 
 The images, scenarios and services of the old Wi-Fi path are at the tag
@@ -41,6 +42,7 @@ The images, scenarios and services of the old Wi-Fi path are at the tag
 | [`network`](scenarios/network/README.md) | [`hil-network`](images/network/README.md) | A network without a radio: a lease from the host, datagrams, pings and a stream there and back over Ethernet frames carried by the console, and what the network counted |
 | [`network-two-harts`](scenarios/network-two-harts/README.md) | [`hil-network-two-harts`](images/network-two-harts/README.md) | The same cases with the network on hart 1 and the console on hart 0 |
 | [`station`](scenarios/station/README.md) | [`hil-station`](images/station/README.md) | A Wi-Fi station joins the stand's router by WPA2 and by WPA3, refuses a wrong password, leases an address, echoes, ends and starts again, and keeps its link while the keys of the group and of the beacons are renewed |
+| [`station-small`](scenarios/station-small/README.md) | [`hil-station-small`](images/station-small/README.md) | The same cases with the least memory of the radio |
 | [`station-two-harts`](scenarios/station-two-harts/README.md) | [`hil-station-two-harts`](images/station-two-harts/README.md) | The same cases with the network on hart 1, and the radio and the console on hart 0 |
 | [`radio-pair`](scenarios/radio-pair/README.md) | the probes [`esp32s31-rx-ring`](probes/esp32s31-rx-ring/README.md) (receiver) and [`esp32s31-case-c-sender`](probes/esp32s31-case-c-sender/README.md) (sender) | The receive ring's cases R1 to R4 over case C's frames, each boot's snapshots and receive counters kept for `radio-pair-compare` |
 | [`ecc-facts`](scenarios/ecc-facts/README.md) | the probe [`esp32s31-ecc-facts`](probes/esp32s31-ecc-facts/README.md) | The ECC accelerator's times and answers against the host's own curve, its borders, a calculation cut in the middle, its interrupt, and AES beside it; every answer is a measure of the results file |

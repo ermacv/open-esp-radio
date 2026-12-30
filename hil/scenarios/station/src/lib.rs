@@ -50,7 +50,15 @@ const CASES: [Case; 6] = [
 ];
 
 /// Those of the figures of speed, each for an image that counts.
-const SPEED: [Case; 4] = [
+const SPEED: [Case; 6] = [
+    Case {
+        name: "ht20-both-ways",
+        run: measured::ht20_both_ways,
+    },
+    Case {
+        name: "ht20-light",
+        run: measured::ht20_light,
+    },
     Case {
         name: "ht20-sends",
         run: measured::ht20_sends,
@@ -211,7 +219,8 @@ fn traffic(cx: &mut Cx<'_>) -> Result<(), Failure> {
         datagrams >= 9,
         format!("{datagrams} of 10 datagrams came back"),
     )?;
-    leaves(cx)
+    leaves(cx)?;
+    none_lost(&lost)
 }
 
 /// A link that ends and is made again; then the radio's end, and its second start.
@@ -347,6 +356,15 @@ fn ends(cx: &mut Cx<'_>) -> Result<(), Failure> {
     check(
         ended == RadioEnded::Done,
         format!("the radio's end: {ended:?}"),
+    )
+}
+
+/// No frame that the MAC had acknowledged was lost for want of room.
+fn none_lost(refused: &Counts) -> Result<(), Failure> {
+    let lost = refused.for_want_of_room();
+    check(
+        lost == 0,
+        format!("{lost} acknowledged frames found no room: {refused:?}"),
     )
 }
 
