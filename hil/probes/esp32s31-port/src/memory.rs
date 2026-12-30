@@ -8,7 +8,7 @@ use oer_ip_espressif_wifi_mac_block::receive::{RxDescriptors, RxRing, RxRingPart
 use oer_ip_espressif_wifi_mac_block::transmit::{TxRoom, TxTable, longest_mpdu};
 use oer_portable_machine_mmio::ChipPlaces;
 use oer_portable_memory_dma::{
-    arena::{Arena, Brand, HandleSet, Home, Loan},
+    arena::{Arena, Brand, HandleSet, Home},
     placed::Placed,
 };
 use oer_portable_memory_hand_over::AtomicWaker;
@@ -45,7 +45,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     capabilities::CAPS,
     link::PortLink,
     server::TaskServer,
-    staged::Staging,
+    staged::{LentUnit, Staging},
     transmit::{CONTENDER_QUEUES, TX_QUEUES, TxAir, TxLaid},
     units_per_interrupt,
     wifi::{Port, PortParts, PortTypes, ReceiveSide, RxSide, TxSide},
@@ -261,7 +261,7 @@ impl CopyPlace for Block {
 
 /// A buffer as the port lends it, and a received unit.
 type Lendable = Room<TxBuffer, BUFFERS>;
-type Unit = Loan<Lent, PLACE>;
+pub(crate) type Unit = LentUnit<Lent, PLACE, LONG_OCTETS>;
 /// How the network's task is told, and the radio's.
 type Told = AtomicWaker;
 type Radio = crate::image::RadioNotify;

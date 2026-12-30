@@ -173,9 +173,10 @@ enum Kind {
     /// An unprotected EAPOL frame of a protected link.
     Stranger,
     Data,
-    /// A data frame carrying an A-MSDU of two MSDUs: copied, never lent.
+    /// A data frame carrying an A-MSDU of two MSDUs.
     Amsdu,
-    /// A data frame that the port joined: never lent, and it waits for nothing.
+    /// A data frame of two MSDUs that the port joined in the last of its long places: never lent to the
+    /// network, and it waits behind no hole.
     Joined,
     /// EAPOL of the linked peer: the controller's.
     Eapol,
@@ -213,8 +214,8 @@ enum Move {
 /// worlds visited say nothing of those the world never offered.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Fact {
-    /// A joined unit was refused in its round: the network took nothing.
-    RefusedAtOnce,
+    /// The network got a unit's MSDUs in more steps than one.
+    WentInParts,
     /// A window began at a joined unit, past a hole.
     TheWindowMovedForOne,
     /// The network gave a lent unit back.
@@ -308,6 +309,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         around.net.copy_room = 0;
         // Two units a service, as the model's frontier.
         around.port.set_frontier(2);
+        around.port.keep_joined();
         if agreement == Agreement::Protected {
             receive::protect(&mut *engine, &mut around);
         }
@@ -567,8 +569,8 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         let mut meta = receive::meta();
         let eapol = oer_protocols_ieee802_wire::EtherType::EAPOL.value();
         let frame = match (kind, self.agreement) {
-            (Kind::Joined, _)
-            | (Kind::Data, Agreement::Tid0 | Agreement::CrowdedTid0 | Agreement::JoinedTid0) => {
+            (Kind::Joined, _) => receive::amsdu_numbered(sequence, &[id, id]),
+            (Kind::Data, Agreement::Tid0 | Agreement::CrowdedTid0 | Agreement::JoinedTid0) => {
                 receive::qos_data(sequence, id)
             }
             (Kind::Data, Agreement::Protected) => {
@@ -862,8 +864,9 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 now.no_place_to_wait > before.no_place_to_wait,
             ),
             (
-                Fact::RefusedAtOnce,
-                now.no_room_at_once > before.no_room_at_once,
+                Fact::WentInParts,
+                went.iter()
+                    .any(|id| self.delivered[..delivered_before].contains(id)),
             ),
             (Fact::RefusedByTheHold, now.link_held > before.link_held),
             (Fact::StoppedOverAWait, stops && !waits_before.is_empty()),
@@ -899,6 +902,27 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         }
     }
 
+    /// The kind of the unit `id`.
+    fn kind(&self, id: u8) -> Option<Kind> {
+        let index = self.arrived.get(usize::from(id).checked_sub(1)?)?;
+        Some(self.kinds()[*index].0)
+    }
+
+    /// Its MSDUs.
+    fn msdus(&self, id: u8) -> usize {
+        match self.kind(id) {
+            Some(Kind::Amsdu | Kind::Joined) => 2,
+            _ => 1,
+        }
+    }
+
+    /// Those of them that were copied for the network.
+    fn copied(&self, id: u8) -> usize {
+        let got = self.around.net.received.iter();
+        got.filter(|got| matches!(got, Got::Copied(frame) if frame.last() == Some(&id)))
+            .count()
+    }
+
     fn refusals(&mut self) -> RxRefusals {
         match self.engine.interface() {
             Some(flowing) => flowing.refusals(),
@@ -923,6 +947,11 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             .map(|index| self.kinds()[*index].1)
             .collect();
         let held_now = self.held_units();
+        // One of which the network has a part is in its place yet, and in its line.
+        let numbers: Vec<u16> = numbers
+            .into_iter()
+            .filter(|number| !held_now.contains(number))
+            .collect();
         let start = self.start;
         let left: Vec<u16> = held_before
             .iter()
@@ -1069,7 +1098,8 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 .filter(|(id, since)| {
                     since + LATE.as_micros() <= now && !self.waits.iter().any(|(w, _)| w == id)
                 })
-                .count();
+                .map(|(id, _)| self.msdus(*id))
+                .sum::<usize>();
             if due < late {
                 self.problems
                     .push("P7 a unit was refused late before it waited LATE from its own moment");
@@ -1089,24 +1119,14 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             self.problems
                 .push("P7 a unit was refused for no place to wait with places free");
         }
-        // P16: a joined unit holds no place past its round, and is refused for want of room in
-        // that round alone.
-        let joined = |id: u8| {
-            let index = self.arrived.get(usize::from(id).wrapping_sub(1));
-            index.is_some_and(|index| self.kinds()[*index].0 == Kind::Joined)
-        };
+        // P16: a joined unit waits for its network alone, behind no hole.
+        let run = self.waiting_run();
         if self.waiting_places().iter().any(|place| {
-            let bytes = self.around.port.place_bytes(*place);
-            bytes
-                .and_then(|bytes| bytes.last())
-                .is_some_and(|id| joined(*id))
+            let id = self.around.port.place_bytes(*place).and_then(<[u8]>::last);
+            id.is_some_and(|id| self.kind(*id) == Some(Kind::Joined)) && !run.contains(place)
         }) {
-            self.problems.push("P16 a joined unit holds its place");
-        }
-        let came = matches!(action, Move::Arrives(index) if self.kinds()[index].0 == Kind::Joined);
-        if refused.no_room_at_once > before.no_room_at_once && !came {
             self.problems
-                .push("P16 a unit was refused at once in another's round");
+                .push("P16 a joined unit is held behind a hole");
         }
         // P8: no unit that waited `late` from its own moment still waits.
         if !self.stopped
@@ -1191,8 +1211,8 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             }
             // The first unit that waits: without an agreement the earliest
             // held (its tag is its id), under one the held unit of the
-            // number the reorder lets go next. A single frame needs room to
-            // lend or one copy, an A-MSDU a copy of each of its two MSDUs.
+            // number the reorder lets go next. It needs room to copy an MSDU, or to
+            // lend it, if it may be lent and no part of it went.
             let lend = usize::from(self.left.loans).saturating_sub(self.around.net.lent.len());
             let start = self.start;
             let agreement = self.agreement;
@@ -1210,25 +1230,21 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                     }
                 })
                 .min()
-                .and_then(|id| self.arrived.get(usize::from(id).checked_sub(1)?))
-                .map(|index| self.kinds()[*index].0);
+                .map(|id| self.kind(id) != Some(Kind::Joined) && self.copied(id) == 0);
             let copies = usize::from(self.around.net.copy_room);
-            let room = match first {
-                Some(Kind::Amsdu) => copies >= 2,
-                _ => lend > 0 || copies > 0,
-            };
+            let room = copies > 0 || (lend > 0 && first != Some(false));
             if room {
                 self.problems
                     .push("a unit waits for a network with room to lend or to copy");
             }
         }
         // A unit is in one place: the ring, a place, or gone (copied, read,
-        // refused, given back by the network).
+        // refused, given back by the network). Of one that is gone each MSDU that the network did not
+        // get is refused: by itself if it came as far as the network's line, else the unit once.
         let refused = {
             let r = refused;
             usize::from(r.link_held)
                 + usize::from(r.no_place_to_wait)
-                + usize::from(r.no_room_at_once)
                 + usize::from(r.late)
                 + usize::from(r.unverified)
                 + usize::from(r.no_key)
@@ -1241,31 +1257,41 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 + usize::from(r.reorder)
                 + usize::from(r.no_link)
         };
-        // Units copied, an A-MSDU's MSDUs (each with its unit's tag) once.
-        let mut copied: Vec<u8> = self
-            .around
-            .net
-            .received
+        let held: Vec<u8> = self
+            .waiting_places()
             .iter()
-            .filter_map(|got| match got {
-                Got::Copied(frame) => frame.last().copied(),
-                Got::Lent(_) => None,
-            })
+            .filter_map(|place| self.around.port.place_bytes(*place)?.last().copied())
             .collect();
-        copied.sort_unstable();
-        copied.dedup();
-        let copied = copied.len();
-        let accounted = self.around.port.ring_len()
-            + (self.around.port.places_held() - self.around.told.up.len())
-            + copied
-            + self.around.told.frames.len()
-            + refused
-            + self.returned;
-        if !self.stopped && accounted != self.arrived.len() {
-            self.problems.push("P1 a unit is in two places or in none");
+        let staged = self
+            .arrived
+            .len()
+            .saturating_sub(self.around.port.ring_len());
+        let (mut units, mut msdus, mut read) = (0, 0, 0);
+        for id in (1..=staged as u8).filter(|id| !held.contains(id)) {
+            let copied = self.copied(id);
+            match self.kind(id) {
+                Some(Kind::Eapol | Kind::Stranger | Kind::Management) => read += 1,
+                // Lent whole.
+                _ if self.delivered.contains(&id) && copied == 0 => {}
+                _ if copied > self.msdus(id) => {
+                    self.problems.push("P1 the network got an MSDU twice");
+                }
+                _ => {
+                    let missing = self.msdus(id) - copied;
+                    units += usize::from(missing > 0);
+                    msdus += missing;
+                }
+            }
         }
-        if self.stopped && accounted > self.arrived.len() {
-            self.problems.push("a unit is in two places");
+        let Some(unread) = usize::checked_sub(read, self.around.told.frames.len()) else {
+            self.problems.push("P1 the controller read a frame twice");
+            return;
+        };
+        if !self.stopped && refused < units + unread {
+            self.problems.push("P1 a unit is in no place");
+        }
+        if refused > msdus + unread {
+            self.problems.push("P1 a unit is in two places");
         }
         // P13: a stop refuses nothing of what waited, which goes back unread.
         if action == Move::Stop && self.engine.rx_refusals() != may_refuse {
@@ -1763,8 +1789,8 @@ fn every_order_with_every_place_taken_behind_a_hole_whole() {
     with_every_place_taken_behind_a_hole_keeps_its_properties_as_far_as(Reach::Whole);
 }
 
-/// Units that the port joined, which hold a place that the port has few of: none is there after
-/// its round, whatever is missing before it and whatever the network takes.
+/// Units that the port joined in the last of its few long places: none waits there behind a hole, and each
+/// goes to a network that takes an MSDU at a time.
 fn with_joined_units_keeps_its_properties_as_far_as(reach: Reach) {
     run::<SMALL_PLACES, SMALL_WINDOW>(
         Bounds {
@@ -1772,7 +1798,7 @@ fn with_joined_units_keeps_its_properties_as_far_as(reach: Reach) {
             lies: 0,
             returns: 1,
             stops: 1,
-            frees: 1,
+            frees: 2,
             gaps: 1,
             holds: 0,
             loans: 1,
@@ -1787,7 +1813,7 @@ fn with_joined_units_keeps_its_properties_as_far_as(reach: Reach) {
             Fact::StoppedOverAWait,
             Fact::ReleasedByItsFrame,
             Fact::ReleasedByTheGap,
-            Fact::RefusedAtOnce,
+            Fact::WentInParts,
             Fact::TheWindowMovedForOne,
         ],
     );

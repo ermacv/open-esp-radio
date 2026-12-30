@@ -16,7 +16,8 @@ Its policy, unit by unit in the walk's order:
 Down goes one sum, `Down`: a rebound buffer with its frame's bytes, or a long
 place with the chain's unit from its first octet, its header included, so that
 a reader finds the header at the head of both. A long place is lent with its way
-home (`Lending`), so whoever read the unit gives it back and is never refused. The queue's ends are `oer-portable-memory-hand-over`'s affine SPSC ends, held in the
+home (`Lending`), so whoever read the unit gives it back and is never refused, itself or through the
+port's round, which hears of it (`Lent::hand_in`). The queue's ends are `oer-portable-memory-hand-over`'s affine SPSC ends, held in the
 keeper's owner's place (`Ends`); their other ends belong to the consumer. Spares have
 no order and any number of givers, so they rest in a set (`Spares`,
 `oer-portable-memory-dma`'s `HandleSet`), which has room for each: none is refused.

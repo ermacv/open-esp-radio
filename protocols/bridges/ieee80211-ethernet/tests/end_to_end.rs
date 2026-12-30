@@ -691,7 +691,10 @@ fn exchange(runs: Runs, answers: Answers, meanwhile: Meanwhile) {
                                     let unit = from_the_air(sequence, ether_type, &msdus);
                                     let meta = RxMeta::unavailable(channel());
                                     match answers {
-                                        Answers::Joined => model.land_joined(&unit, meta),
+                                        Answers::Joined => {
+                                            model.keep_joined();
+                                            model.land_joined(&unit, meta);
+                                        }
                                         Answers::OneByOne | Answers::Together => {
                                             model.land(&unit, meta)
                                         }
@@ -1027,6 +1030,7 @@ fn copied(port: &mut Port<'_, Place>) -> (u8, Vec<u8>) {
 /// Lands a unit of `octets` that the port cannot lend.
 macro_rules! lands_joined {
     ($model:expr, $sequence:expr, $octets:expr) => {
+        $model.keep_joined();
         $model.land_joined(
             &from_the_air($sequence, 0x0806, &[$octets]),
             RxMeta::unavailable(channel()),
@@ -1161,15 +1165,15 @@ fn a_place_that_comes_wakes_a_radio_whose_unit_found_none() {
     });
 }
 
-/// What the radio copied, or refused, since it has its places, and how much of it the network read.
+/// What the radio copied since it has its places, and how much of it the network read.
 #[derive(Clone, Copy, Debug)]
 enum Midway {
     /// One frame is written and unread, and the other place lies empty at the radio.
     Written,
     /// Of an A-MSDU of two the second is longer than a place: the first is written, and its place stays.
     HalfRefused,
-    /// An A-MSDU of three finds two places, and is refused whole.
-    Refused,
+    /// An A-MSDU of three finds two places: both are written, and the third MSDU waits.
+    InPart,
     /// The network read a frame, and its block is home, or the port's again.
     Read,
 }
@@ -1181,7 +1185,7 @@ fn a_pool_has_every_block_behind_a_recall() {
     for midway in [
         Midway::Written,
         Midway::HalfRefused,
-        Midway::Refused,
+        Midway::InPart,
         Midway::Read,
     ] {
         with_local_network(|right| {
@@ -1222,9 +1226,10 @@ fn a_pool_has_every_block_behind_a_recall() {
                 let msdus = match midway {
                     Midway::Written | Midway::Read => vec![vec![9; 50]],
                     Midway::HalfRefused => vec![vec![9; 50], vec![9; SIZE + 1]],
-                    Midway::Refused => vec![vec![9; 50]; COPIES + 1],
+                    Midway::InPart => vec![vec![9; 50]; COPIES + 1],
                 };
                 let unit = from_the_air(1, 0x0806, &msdus);
+                model.keep_joined();
                 model.land_joined(&unit, RxMeta::unavailable(channel()));
                 pass!(engine, radio, model, &mut cx);
                 let counted = radio.counted();
@@ -1233,7 +1238,7 @@ fn a_pool_has_every_block_behind_a_recall() {
                     match midway {
                         Midway::Written | Midway::Read => (1, 0),
                         Midway::HalfRefused => (1, 1),
-                        Midway::Refused => (0, 0),
+                        Midway::InPart => (2, 0),
                     },
                     "{midway:?}"
                 );
@@ -1243,8 +1248,11 @@ fn a_pool_has_every_block_behind_a_recall() {
 
                 {
                     let mut recall = pin!(service.recall(port));
-                    assert!(recall.as_mut().poll(&mut cx).is_pending(), "{midway:?}");
-                    pass!(engine, radio, model, &mut cx);
+                    // Both places of the last are on their way up, and the radio has none to give back.
+                    if !matches!(midway, Midway::InPart) {
+                        assert!(recall.as_mut().poll(&mut cx).is_pending(), "{midway:?}");
+                        pass!(engine, radio, model, &mut cx);
+                    }
                     assert!(recall.as_mut().poll(&mut cx).is_ready(), "{midway:?}");
                 }
                 let pool = service.pool();

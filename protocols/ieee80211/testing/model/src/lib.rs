@@ -705,12 +705,12 @@ struct Laid<R> {
     seal: Seal,
 }
 
-/// Where a received MPDU lies, by which it can be lent or not.
+/// Where a received MPDU lies.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Lies {
-    /// In one buffer of the ring's, which can be lent.
+    /// In one buffer of the ring's.
     InABuffer,
-    /// Over several, so that the port joins them: it cannot be lent.
+    /// Over several, so that the port joins them in one of its [`MODEL_JOINED`] places.
     Joined,
 }
 
@@ -1006,6 +1006,8 @@ pub enum Fault {
     JoinedPastItsPlaces,
     /// What is behind a joined unit that has no place goes before it.
     JoinedIsPassed,
+    /// The last joined unit's place is lent as any other.
+    LastIsLent,
     /// A buffer that is lent is not waited for at the memory's return.
     LentForgotten,
     /// One that is a block is waited for too.
@@ -1102,10 +1104,19 @@ enum PlaceIs {
     Free,
     /// The round.
     Staged,
-    /// The engine, that took its unit.
+    /// The engine, that took its unit and may lend it to the network.
     Taken,
-    /// The network.
+    /// The engine, that took the last joined unit.
+    TakenLast,
+    /// The network, or the controller.
     Lent,
+}
+
+impl PlaceIs {
+    /// Whether the engine took the unit and has it still.
+    fn is_taken(self) -> bool {
+        matches!(self, Self::Taken | Self::TakenLast)
+    }
 }
 
 impl Place {
@@ -1273,6 +1284,8 @@ pub struct ModelPort<
     places: [Place; PLACES],
     /// The most units one service of the ring stages.
     frontier: usize,
+    /// Every joined unit is said to be the last ([`Self::keep_joined`]).
+    keeps_joined: bool,
     /// What a round is handed of what the hardware passed.
     passes: Passes,
     /// What the stop under way does with the hardware.
@@ -1397,6 +1410,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize>
                 is: PlaceIs::Free,
             }),
             frontier: PLACES,
+            keeps_joined: false,
             passes: Passes::Everything,
             left: Left::TakenDown,
             installed: Vec::new(),
@@ -1471,6 +1485,12 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize>
     /// whose service is bounded.
     pub fn set_frontier(&mut self, frontier: usize) {
         self.frontier = frontier;
+    }
+
+    /// From now on every joined unit is the last of its kind, whatever others are out: none is for the
+    /// network.
+    pub fn keep_joined(&mut self) {
+        self.keeps_joined = true;
     }
 
     /// From now on an MPDU of `bytes`, without the hardware's evidence,
@@ -1837,16 +1857,13 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize>
     /// The receive side's state: the ring's frames, each place's unit and
     /// whether it is lent, and the returns not yet taken.
     fn receive_key(&self) -> alloc::string::String {
-        let places: Vec<Option<(&[u8], bool, bool)>> = self
+        let places: Vec<Option<(&[u8], PlaceIs, Lies)>> = self
             .places
             .iter()
             .map(|place| {
-                let lendable = place.lies == Lies::InABuffer;
-                place.holds().then_some((
-                    place.bytes.as_slice(),
-                    place.is == PlaceIs::Lent,
-                    lendable,
-                ))
+                place
+                    .holds()
+                    .then_some((place.bytes.as_slice(), place.is, place.lies))
             })
             .collect();
         // Which installation is history; whether it is still there is not.
@@ -2141,6 +2158,21 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize>
         Index::residue(place.get())
     }
 
+    /// Whether the ring stands for a joined unit that has no place.
+    fn joined_stands(&self) -> bool {
+        let joined = |place: &&Place| place.holds() && place.lies == Lies::Joined;
+        self.ring
+            .front()
+            .is_some_and(|front| front.lies == Lies::Joined)
+            && self.places.iter().filter(joined).count() >= MODEL_JOINED
+            && !self.has(Fault::JoinedPastItsPlaces)
+    }
+
+    /// Whether a round would be handed a unit of the ring's.
+    fn ring_gives(&self) -> bool {
+        !self.ring.is_empty() && self.free_places() > 0 && !self.joined_stands()
+    }
+
     /// The octets in the buffer of `place`.
     fn octets(&self, place: Index<PORT_PLACES>) -> &[u8] {
         let at = Self::own(place);
@@ -2430,7 +2462,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> R
         self.abort_air();
         let keeps = self.has(Fault::DroppedKeepsPlace);
         for place in &mut self.places {
-            if place.is == PlaceIs::Staged || place.is == PlaceIs::Taken && !keeps {
+            if place.is == PlaceIs::Staged || place.is.is_taken() && !keeps {
                 place.is = PlaceIs::Free;
             }
         }
@@ -2509,10 +2541,11 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> P
                 .chains
                 .iter()
                 .any(|chain| matches!(chain.is, ChainIs::Ended(_)));
-        let lies = !silent(Anomaly::WalkerLast) && !self.ring.is_empty() && self.free_places() > 0;
+        let lies = !silent(Anomaly::WalkerLast) && self.ring_gives();
         // A loan that came home is waited for by a unit without a place, and by whoever waits for all
         // of a stopped radio's.
-        let waited = self.free_places() == 0 || self.phase == Phase::Stopped;
+        let waited =
+            self.free_places() == 0 || self.joined_stands() || self.phase == Phase::Stopped;
         if waited && self.returns.get().is_empty() {
             self.waits_for_a_loan(cx);
         }
@@ -3418,7 +3451,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> R
         self.free(returned);
         if self.has(Fault::DroppedFreesPlace) {
             for place in &mut self.places {
-                if place.is == PlaceIs::Taken {
+                if place.is.is_taken() {
                     place.is = PlaceIs::Free;
                 }
             }
@@ -3443,13 +3476,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> R
             {
                 break;
             }
-            let joined = self.places.iter();
-            let joined = joined.filter(|place| place.holds() && place.lies == Lies::Joined);
-            let full = joined.count() >= MODEL_JOINED && !self.has(Fault::JoinedPastItsPlaces);
-            let waits = |landed: &Landed| full && landed.lies == Lies::Joined;
+            let stands = self.joined_stands();
             let next = match (self.has(Fault::RingBackwards), self.ring.front()) {
                 (true, _) => self.ring.pop_back(),
-                (false, Some(front)) if waits(front) => match self.has(Fault::JoinedIsPassed) {
+                (false, Some(_)) if stands => match self.has(Fault::JoinedIsPassed) {
                     true => self.ring.remove(1),
                     // Neither it nor what is behind it.
                     false => None,
@@ -3496,33 +3526,42 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> R
     }
 
     fn round_take(&mut self, _: &Sealed, place: Index<PORT_PLACES>) -> Option<Taken<Self::Held>> {
-        let at = Self::own(place).slot(&mut self.places);
+        let at = Self::own(place).entry(&self.places);
         if at.is != PlaceIs::Staged {
             return None;
         }
-        at.is = PlaceIs::Taken;
-        Some(match at.lies {
-            Lies::InABuffer => {
-                self.out.set(self.out.get().with(place));
-                Taken::Lendable(ModelHeld {
-                    buffer: place,
-                    out: Rc::clone(&self.out),
-                })
-            }
-            Lies::Joined => Taken::Joined,
-        })
+        let last = at.lies == Lies::Joined && {
+            let lent = |at: &&Place| {
+                at.lies == Lies::Joined && matches!(at.is, PlaceIs::Taken | PlaceIs::Lent)
+            };
+            let lent = self.places.iter().filter(lent).count();
+            (self.keeps_joined || lent.saturating_add(1) >= MODEL_JOINED)
+                && !self.has(Fault::LastIsLent)
+        };
+        self.out.set(self.out.get().with(place));
+        let held = ModelHeld {
+            buffer: place,
+            out: Rc::clone(&self.out),
+        };
+        let (is, taken) = match last {
+            true => (PlaceIs::TakenLast, Taken::Last(held)),
+            false => (PlaceIs::Taken, Taken::Lendable(held)),
+        };
+        Self::own(place).slot(&mut self.places).is = is;
+        Some(taken)
     }
 
     fn round_unit(&self, _: &Sealed, place: Index<PORT_PLACES>) -> &Staged<Self::Meta> {
         &Self::own(place).entry(&self.places).staged
     }
 
-    fn round_held<'s>(&'s self, _: &Sealed, held: &'s Self::Held) -> &'s [u8] {
+    fn round_held<'s>(
+        &'s self,
+        _: &Sealed,
+        _: Index<PORT_PLACES>,
+        held: &'s Self::Held,
+    ) -> &'s [u8] {
         self.octets(held.buffer)
-    }
-
-    fn round_joined(&self, _: &Sealed, place: Index<PORT_PLACES>) -> &[u8] {
-        self.octets(place)
     }
 
     fn round_lend(
@@ -3552,7 +3591,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> R
         self.free(back);
         let gives =
             !self.seen.contains(&Anomaly::WalkerLast) || self.has(Fault::RoundAsksForNothing);
-        if gives && !self.ring.is_empty() && self.free_places() > 0 {
+        if gives && self.ring_gives() {
             Rest::Round
         } else {
             Rest::Signal

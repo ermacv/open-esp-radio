@@ -65,8 +65,9 @@ pub trait Receives<L, const PEERS: usize> {
     /// anything waits for the network.
     ///
     /// **When the network raises**: its room grew since an answer behind which it was given
-    /// nothing, whatever that answer was. A frame may wait behind "some" too: an A-MSDU of two
-    /// where there is room for one. So the network marks that it was asked before it reads its
+    /// nothing, whatever that answer was. A frame may wait behind "some" too: one that is not lent,
+    /// where there is room to lend alone. A unit that went in part is asked for again, so that the network
+    /// hears that more of it waits. So the network marks that it was asked before it reads its
     /// room, what it is given ([`Self::lent`], [`Self::copied`]) takes the mark away, and so does
     /// raising. An application that reads what it was given costs the radio no wake. Each
     /// network answers for itself.

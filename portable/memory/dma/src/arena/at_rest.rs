@@ -105,7 +105,10 @@ impl<B: Brand> HandleSet<B> {
 
     /// A handle came to rest, by a [`put`](Self::put) before this: who waits is woken. Where nobody does, this
     /// reads one word.
-    pub(super) fn tell(&self) {
+    ///
+    /// So says also who gives back something else that the same task waits for, beside the handles, and that it
+    /// looks for as it looks for them.
+    pub fn tell(&self) {
         self.waiter.tell();
     }
 

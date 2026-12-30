@@ -62,11 +62,10 @@ shown one after another, each copied by who wants it, and the unit goes home beh
 engine has room for as many units as the lane has free cells, and hears of a freed one only if it
 asked in vain.
 
-What the port cannot lend is copied, in the engine's call, into a place of the network's: the
+What the engine does not lend is copied, in the engine's call, into a place of the network's: the
 network gives `COPIES` of them, and each comes back written, in its order among the units. A round
-takes the places as it begins, so it copies `COPIES` frames at the most. A frame longer than a place
-is dropped and counted (`Radio::counted`); one that finds no place is refused by the engine, which
-counts it (`RxRefusal::NoRoomAtOnce`).
+takes the places as it begins, so it copies `COPIES` frames at the most, and the MSDUs behind them follow
+in the next ones. A frame longer than a place is dropped and counted (`Radio::counted`).
 
 ## Order, and what cannot be full
 

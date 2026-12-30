@@ -9,7 +9,7 @@ use oer_ip_espressif_wifi_mac_block::receive::{RxDescriptors, RxRing, RxRingPart
 use oer_ip_espressif_wifi_mac_block::transmit::{TxRoom, TxTable, longest_mpdu};
 use oer_portable_crypto_contracts_engine::curve::{Completion, Question};
 use oer_portable_machine_mmio::ChipPlaces;
-use oer_portable_memory_dma::arena::{Arena, Brand, Fresh, HandleSet, Home, Loan};
+use oer_portable_memory_dma::arena::{Arena, Brand, Fresh, HandleSet, Home};
 use oer_portable_memory_dma::placed::Placed;
 use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
 use oer_portable_memory_hand_over::{AtomicWaker, Circulation, QueueNotify};
@@ -45,7 +45,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::capabilities::CAPS;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::Link;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received::UnitMeta;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::server::TaskServer;
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::staged::Staging;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::staged::{LentUnit, Staging};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{TX_QUEUES, TxAir, TxLaid};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::{
     Port, PortParts, PortTypes, ReceiveSide, RxSide, TxSide,
@@ -60,7 +60,7 @@ use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::EspressifRateControl;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Block, Book, BookPlace, Chain, Room};
 
-use crate::numbers::{CHAIN, Gathering, Gathers, RING, WINDOW};
+use crate::numbers::{CHAIN, Gathering, Gathers, LONG, RING, WINDOW};
 use crate::parts::Sources;
 
 /// What the radio takes of the interrupt table of its image.
@@ -90,9 +90,8 @@ pub const BUFFERS: usize = Gathers::CHAINS * CHAIN + OWN;
 const OWN: usize = 2;
 /// The octets of all of them.
 pub(crate) const PLACE: usize = Buffers::COUNT * Buffers::SIZE;
-/// The places of a unit over several buffers, and the octets of each: the longest A-MSDU that the
+/// The octets of a place of a unit over several buffers: the longest A-MSDU that the
 /// station's HT Capabilities allow, which [`ASSOCIATION`](crate::ASSOCIATION) compares.
-const LONG: usize = 2;
 pub const LONG_OCTETS: usize = 4_992;
 /// The receive header at the front of one.
 const RECEIVE_HEADER: usize = 64;
@@ -135,9 +134,8 @@ const TOLD: RxUnitsPerInterrupt = units_per_interrupt::<RING, WINDOW>();
 ///
 /// SOURCE(esp32s31): `HW_S31_NETWORK_LANE_20261229`.
 pub const UNITS: usize = if TOLD as usize > 4 { TOLD as usize } else { 4 };
-/// Its places to copy into: two MSDUs of 1 500 octets for each long place, since an A-MSDU is copied whole or not
-/// at all.
-pub const COPIES: usize = 2 * LONG;
+/// Its places to copy into: of a unit with more MSDUs the rest follows as they are free again.
+pub const COPIES: usize = 4;
 /// The received units that the controller has at once.
 pub(crate) const HEARD: usize = 4;
 const LANE: usize = LENT + PEERS + UNITS + COPIES + 1;
@@ -280,7 +278,7 @@ pub const fn parts_octets<T: Table>() -> usize {
 pub(crate) type Lendable = Room<TxBuffer, BUFFERS>;
 /// The room of a frame of the station's own, encoded whole.
 pub(crate) type OwnFrame = Block<TxBuffer, BUFFERS>;
-pub(crate) type Unit = Loan<Lent, PLACE>;
+pub(crate) type Unit = LentUnit<Lent, PLACE, LONG_OCTETS>;
 pub(crate) type Meta = UnitMeta;
 
 type NetLanes<T> = bridge::Lanes<

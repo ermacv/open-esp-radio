@@ -2356,7 +2356,7 @@ pub fn the_transmit_fact_stands_until_the_settlement<'id, H, const G: usize, con
 fn lendable<H>(unit: UnitHandle<'_, H>) -> Lendable<'_, H> {
     match unit {
         UnitHandle::Lendable(unit) => unit,
-        UnitHandle::Joined(_) => panic!("a unit can be lent"),
+        UnitHandle::Last(_) => panic!("a unit can be lent"),
     }
 }
 
@@ -2520,15 +2520,7 @@ pub fn a_frame_of_several_buffers_is_handed_joined<'id, H, const G: usize, const
     assert!(few < staging, "a staging place is free beside the joined");
     let running = run(harness, &mut rights);
     let listening = listen(harness, &mut rights);
-    // Each octet of its body tells where it lies.
-    let tagged = |tag: u8| {
-        let mut frame = data_mpdu(long);
-        let body = frame.iter_mut().skip(QOS_DATA.len());
-        for (octet, at) in body.zip(0_u8..=u8::MAX) {
-            *octet = at ^ tag;
-        }
-        frame
-    };
+    let tagged = |tag| tagged(long, tag);
     // What the rounds hand, each round's units one after the other and each given back.
     let handed = |harness: &mut H| {
         let mut rounds = Vec::new();
@@ -2536,8 +2528,7 @@ pub fn a_frame_of_several_buffers_is_handed_joined<'id, H, const G: usize, const
             let mut round = Round::open(harness.port(), NOW);
             let mut units = Vec::new();
             while let Some(unit) = round.staged() {
-                let joined = matches!(unit, UnitHandle::Joined(_));
-                units.push((joined, round.unit(&unit).bytes.to_vec()));
+                units.push(round.unit(&unit).bytes.to_vec());
                 round.release(unit);
             }
             let rest = round.close();
@@ -2552,12 +2543,8 @@ pub fn a_frame_of_several_buffers_is_handed_joined<'id, H, const G: usize, const
     harness.land(&data_mpdu(30));
     assert_eq!(
         handed(harness).concat(),
-        [
-            (false, data_mpdu(20)),
-            (true, tagged(1)),
-            (false, data_mpdu(30))
-        ],
-        "each as it landed, and the one over several buffers joined"
+        [data_mpdu(20), tagged(1), data_mpdu(30)],
+        "each as it landed, and the one over several buffers whole"
     );
     let longs = || (0_u8..).take(few.saturating_add(1)).map(tagged);
     longs().for_each(|frame| harness.land_long(&frame));
@@ -2568,11 +2555,102 @@ pub fn a_frame_of_several_buffers_is_handed_joined<'id, H, const G: usize, const
         Some(few),
         "no place is left for another, and what is behind it waits"
     );
-    let all = longs().map(|frame| (true, frame));
-    let all: Vec<_> = all.chain([(false, data_mpdu(20))]).collect();
+    let all: Vec<_> = longs().chain([data_mpdu(20)]).collect();
     assert_eq!(rounds.concat(), all, "each comes in its turn");
     stop(harness, &mut rights, running);
     listening.rest(&mut rights);
+}
+
+/// A data frame with `long` octets of body behind its header, each of which tells where it lies.
+fn tagged(long: usize, tag: u8) -> Vec<u8> {
+    let mut frame = data_mpdu(long);
+    let body = frame.iter_mut().skip(QOS_DATA.len());
+    for (octet, at) in body.zip(0_u8..=u8::MAX) {
+        *octet = at ^ tag;
+    }
+    frame
+}
+
+/// The units that a round hands, taken.
+fn taken<'id, H, L: Layout>(
+    harness: &mut H,
+) -> Vec<UnitHandle<'id, <H::Port as ReceivePort<'id>>::Held>>
+where
+    H: Harness<'id, L>,
+{
+    let mut round = Round::open(harness.port(), NOW);
+    let units = core::iter::from_fn(|| round.staged()).collect();
+    let _ = round.close();
+    units
+}
+
+/// **All but one of the few places for joined units may be with the network**: as each of the `few` is
+/// taken the first can be lent, and the last is said not to be; it stays its taker's, whole, over as many
+/// rounds as its taker keeps it. A lent one comes home as any loan, whoever drops it, and frees its
+/// place: the next is handed then, and can be lent. The controller is lent the last one too. One that is
+/// out keeps the memory out past the radio's stop.
+pub fn the_last_joined_unit_is_not_for_the_network<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+    long: usize,
+    few: usize,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    let running = run(harness, &mut rights);
+    let listening = listen(harness, &mut rights);
+    let next = u8::try_from(few).expect("the places are few");
+    (0..=next).for_each(|tag| harness.land_long(&tagged(long, tag)));
+    let mut units = taken(harness);
+    assert_eq!(units.len(), few, "each has a place");
+    let last = units.pop().expect("there is one place at least");
+    assert!(matches!(last, UnitHandle::Last(_)), "the last is not lent");
+    let mut round = Round::open(harness.port(), NOW);
+    let mut lent: Vec<_> = units
+        .into_iter()
+        .map(|unit| round.lend(lendable(unit)))
+        .collect();
+    let _ = round.close();
+    let tags = (0_u8..).zip(&lent);
+    tags.for_each(|(tag, unit)| assert_eq!(unit.as_ref(), tagged(long, tag)));
+    assert!(taken(harness).is_empty(), "no place is left for the next");
+    let round = Round::open(harness.port(), NOW);
+    assert_eq!(
+        round.unit(&last).bytes,
+        tagged(long, next.saturating_sub(1)),
+        "it is whole while its taker keeps it"
+    );
+    let _ = round.close();
+    drop(lent.pop());
+    let mut units = taken(harness);
+    let unit = units.pop().expect("a loan that came home gave its place");
+    assert!(units.is_empty());
+    let mut round = Round::open(harness.port(), NOW);
+    assert_eq!(round.unit(&unit).bytes, tagged(long, next));
+    lent.push(round.lend(lendable(unit)));
+    let up = round.lend_to_controller(last);
+    assert_eq!(up.as_ref(), tagged(long, next.saturating_sub(1)));
+    let _ = round.close();
+    stop(harness, &mut rights, running);
+    listening.rest(&mut rights);
+    drop(lent);
+    assert!(
+        harness.port().poll_units_home(&mut cx()).is_pending(),
+        "the controller's keeps the memory out"
+    );
+    drop(up);
+    assert!(harness.port().poll_units_home(&mut cx()).is_ready());
+    let running = run(harness, &mut rights);
+    let listening = listen(harness, &mut rights);
+    (0..next).for_each(|tag| harness.land_long(&tagged(long, tag)));
+    let units = taken(harness);
+    assert_eq!(units.len(), few, "every place is home behind the stop");
+    let mut round = Round::open(harness.port(), NOW);
+    units.into_iter().for_each(|unit| round.release(unit));
+    let _ = round.close();
+    stop(harness, &mut rights, running);
+    listening.rest(&mut rights);
+    let _released = retire_whole(harness, rights);
 }
 
 /// **A unit whose owner is dropped loses its place alone**: its buffer comes home by itself, so
@@ -2878,6 +2956,53 @@ pub fn a_ring_that_stands_goes_on_as_a_loan_comes_home<'id, H, const G: usize, c
         lent.push(round.lend(lendable(unit)));
         let _ = round.close();
     }
+    drop(lent);
+    stop(harness, &mut rights, running);
+    listening.rest(&mut rights);
+}
+
+/// **A ring that stands for a joined unit goes on as a joined loan comes home**: with each of the `few`
+/// places for such units out, the next one asks for no round, whatever staging places are free, until one
+/// of them is home, and then it has one.
+pub fn a_ring_that_stands_for_a_joined_unit_goes_on_as_a_loan_comes_home<
+    'id,
+    H,
+    const G: usize,
+    const A: usize,
+>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+    long: usize,
+    few: usize,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    let running = run(harness, &mut rights);
+    let listening = listen(harness, &mut rights);
+    let next = u8::try_from(few).expect("the places are few");
+    (0..=next).for_each(|tag| harness.land_long(&tagged(long, tag)));
+    let mut units = taken(harness);
+    let last = units.pop().expect("there is one place at least");
+    let mut round = Round::open(harness.port(), NOW);
+    let mut lent: Vec<_> = units
+        .into_iter()
+        .map(|unit| round.lend(lendable(unit)))
+        .collect();
+    let _ = round.close();
+    assert_eq!(
+        waits_for_receives(harness),
+        Signal::Quiet,
+        "no place is free for it"
+    );
+    drop(lent.pop());
+    assert!(harness.asked() == Asked::ToRun, "who waits is asked to run");
+    assert_eq!(receive_fact(harness), Signal::Raised, "one came home");
+    let units = taken(harness);
+    assert_eq!(units.len(), 1, "the next of the ring");
+    let mut round = Round::open(harness.port(), NOW);
+    units.into_iter().for_each(|unit| round.release(unit));
+    round.release(last);
+    let _ = round.close();
     drop(lent);
     stop(harness, &mut rights, running);
     listening.rest(&mut rights);

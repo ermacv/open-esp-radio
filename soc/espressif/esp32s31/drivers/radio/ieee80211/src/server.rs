@@ -58,6 +58,9 @@ pub trait RingServer<const L: usize, const DOWN: usize, const PLACES: usize> {
     /// Spares or long places went up: whether the port makes another round for what was left in the
     /// ring for want of them, or is told of it.
     fn went_up(&self, serving: &Self::Serving, hart: &Self::Hart) -> Rest;
+    /// Whether the ring may stand for want of a long place: raised where the last service left a unit for it,
+    /// and where whoever serves tells the port nothing of that.
+    fn wants_place(&self, serving: &Self::Serving) -> Signal;
     /// Whether the walk saw what the hardware must not do. Raised, it stands until the stop, and
     /// nothing is served.
     fn needs_stop(&mut self, serving: &mut Self::Serving) -> Signal;
@@ -310,6 +313,11 @@ where
         Rest::Signal
     }
 
+    /// Why a service of the keeper's stopped is its own.
+    fn wants_place(&self, _serving: &KeeperServes<K::Running>) -> Signal {
+        Signal::Raised
+    }
+
     fn needs_stop(&mut self, serving: &mut KeeperServes<K::Running>) -> Signal {
         serving.indicated = serving.indicated.union(self.indication.take());
         match serving.indicated.contains(Indicated::Anomaly) {
@@ -484,6 +492,15 @@ impl<
             | Last::Stopped(Stop::DownFull | Stop::NoSpare | Stop::NoPlace | Stop::Blocked(_)) => {
                 Rest::Round
             }
+        }
+    }
+
+    fn wants_place(&self, serving: &TaskServes<R, L, LONGEST, DOWN, PLACES>) -> Signal {
+        match serving.last {
+            Last::Stopped(Stop::NoPlace) => Signal::Raised,
+            Last::Stopped(Stop::Walked | Stop::DownFull | Stop::NoSpare | Stop::Blocked(_))
+            | Last::Owed
+            | Last::Anomaly(_) => Signal::Quiet,
         }
     }
 

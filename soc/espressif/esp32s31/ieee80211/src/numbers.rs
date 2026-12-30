@@ -37,4 +37,8 @@ const _: () = {
     if CHAIN == 0 || CHAIN > LONGEST {
         panic!("longest-chain of the image's radio is 1 to 64 frames");
     }
+    // One is with the network, and one is kept back.
+    if LONG < 2 {
+        panic!("units-over-buffers of the image's radio is 2 places at the least");
+    }
 };

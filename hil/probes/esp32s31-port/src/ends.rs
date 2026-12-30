@@ -11,7 +11,6 @@ use core::{
 };
 
 use oer_hil_services_wifi_port::{self as service, Settled};
-use oer_portable_memory_dma::arena::Loan;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_bridges_ieee80211_ethernet::RadioEnd as _;
@@ -53,7 +52,7 @@ use oer_protocols_ieee80211_wire::{
 
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::Room as Lendable;
 
-use crate::memory::{BUFFERS, Lent as Home, NetEnd, PLACE, ProbePort, STAGING, TxBuffer, Words};
+use crate::memory::{BUFFERS, NetEnd, ProbePort, STAGING, TxBuffer, Unit, Words};
 use crate::radio::Identity;
 use crate::role::{self, LENT, MSDU, PEERS};
 
@@ -224,7 +223,7 @@ impl NetworkWake for Net {
     }
 }
 
-impl Receives<Loan<Home, PLACE>, PEERS> for Net {
+impl Receives<Unit, PEERS> for Net {
     fn round_begins(&mut self) {
         self.bridge.round_begins();
     }
@@ -233,7 +232,7 @@ impl Receives<Loan<Home, PLACE>, PEERS> for Net {
         self.bridge.room(peer)
     }
 
-    fn lent(&mut self, permit: LendPermit, data: LentData<Loan<Home, PLACE>, PEERS>) {
+    fn lent(&mut self, permit: LendPermit, data: LentData<Unit, PEERS>) {
         self.bridge.lent(permit, data);
         took_a_frame();
     }
