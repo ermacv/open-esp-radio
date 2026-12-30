@@ -293,6 +293,8 @@ impl<
         // What waited for a link that ended has no way now, and is told so by the next turn.
         self.seen = Links::Changed;
         self.marks.read.raise(this);
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::mark(2);
         self.marked.notify();
     }
 
@@ -301,6 +303,8 @@ impl<
         if self.giving == Giving::Goes {
             self.giving = Giving::Closed;
             self.marks.closed.raise(Said::It);
+            #[cfg(target_arch = "riscv32")]
+            oer_portable_machine_riscv::passes::mark(2);
             self.marked.notify();
         }
     }
@@ -353,6 +357,8 @@ impl<
             let this = Peers::one(peer);
             *raised = raised.and(this);
             of.entry(&self.marks.waits).raise(this);
+            #[cfg(target_arch = "riscv32")]
+            oer_portable_machine_riscv::passes::mark(2);
             self.marked.notify();
         }
         Way::Raised(Asked {
