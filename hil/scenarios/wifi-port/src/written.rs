@@ -15,6 +15,15 @@ const CHANNEL: Ghz2_4Channel = match Ghz2_4Channel::new(crate::HOME, ChannelWidt
     Err(_) => panic!("a channel"),
 };
 
+pub(crate) const KEPT: Group = Group::for_role(
+    AP,
+    &["access-point"],
+    &[Case {
+        name: "a-place-for-a-beacon",
+        run: a_place_for_a_beacon,
+    }],
+);
+
 pub(crate) const CASES: Group = Group::for_role(
     AP,
     &["access-point"],
@@ -597,4 +606,224 @@ fn last_buffer(cx: &mut Cx<'_>) -> Result<(), Failure> {
     println!("{all:#?}");
     keep(cx, AP, "written/last-buffer", &all);
     Ok(())
+}
+
+/// What comes behind the filling.
+#[derive(Clone, Copy)]
+enum Behind {
+    Beacons,
+    Deauthentication,
+    Pings,
+    OnePing,
+}
+
+/// The station's radio level stands still, its ring fills, and beacons come beside what is named.
+fn a_place_for_a_beacon(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const SECOND: [u16; 3] = [0x128, 0x144, 0x160];
+    const SEVENTH: [u16; 3] = [0x13c, 0x158, 0x174];
+    const MANAGEMENT: [u32; 3] = [0x3000, 0, 0x0c];
+    let [b, _] = STATIONS;
+    let (ap, own) = linked(cx, Protection::Open)?;
+    let rate = Rate::Ofdm24M;
+    cx.device(AP)?.call(SetRate { rate }, STEP)?;
+    let mut found = Vec::new();
+    for at in [0x80, 0x120].into_iter().chain(SECOND).chain(SEVENTH) {
+        found.push(format!("{at:03x} {:08x}", word(cx, b, at, None)?));
+    }
+    println!("as found: {found:?}");
+    let control = word(cx, b, 0x120, None)?;
+    let mut vendor = [0; 3];
+    for (kept, at) in vendor.iter_mut().zip(SECOND) {
+        *kept = word(cx, b, at, None)?;
+    }
+    let was = word(cx, b, SEVENTH[0], None)?;
+    let mut all = vec![format!("as found {found:?} seventh's place {was:08x}")];
+    let mut at = 0;
+    let mut n = 0_u16;
+    let rows: [(&str, bool, Option<bool>, bool, Behind, u16); 10] = [
+        ("0 control", false, None, false, Behind::Beacons, 10),
+        ("1 esp32 for 0808", true, None, false, Behind::Beacons, 10),
+        (
+            "2 the same",
+            true,
+            None,
+            false,
+            Behind::Deauthentication,
+            10,
+        ),
+        (
+            "2c control",
+            false,
+            None,
+            false,
+            Behind::Deauthentication,
+            5,
+        ),
+        ("3 seventh", false, Some(true), false, Behind::Beacons, 10),
+        (
+            "3a without bits",
+            false,
+            Some(false),
+            false,
+            Behind::Beacons,
+            5,
+        ),
+        (
+            "3b seventh",
+            false,
+            Some(true),
+            false,
+            Behind::Deauthentication,
+            5,
+        ),
+        ("5 pings", true, None, false, Behind::Pings, 10),
+        ("5a one ping", true, None, false, Behind::OnePing, 20),
+        ("4 memory", false, None, true, Behind::Beacons, 10),
+    ];
+    for (name, second, seventh, memory, behind, goes) in rows {
+        let rule = if second { MANAGEMENT } else { vendor };
+        for (at, value) in SECOND.into_iter().zip(rule) {
+            word(cx, b, at, Some(value))?;
+        }
+        let rule = seventh.map_or([0; 3], |_| MANAGEMENT);
+        for (at, value) in SEVENTH.into_iter().zip(rule) {
+            word(cx, b, at, Some(value))?;
+        }
+        let bits = if seventh == Some(true) { 0x81 } else { 0 };
+        word(cx, b, 0x120, Some(control | bits))?;
+        if memory {
+            let map = word(cx, b, 0x80, None)?;
+            word(cx, b, 0x80, Some(map & !0x3fc | 0xf0 << 2))?;
+            let exit = word(cx, b, 0x9830, None)?;
+            word(cx, b, 0x9830, Some(exit & !0x3_0000 | 2 << 16))?;
+            for k in 0..256 {
+                word(cx, b, 0x2000 + 4 * k, Some(0))?;
+            }
+            word(cx, b, 0x2004, Some(0x408f_0010))?;
+            word(cx, b, 0x2008, Some(0x408f_0000))?;
+            word(cx, b, 0x2000, Some(0xc0fc_03f0))?;
+        }
+        let mut stand = Vec::new();
+        for at in [0x80, 0x120].into_iter().chain(SECOND).chain(SEVENTH) {
+            stand.push(format!("{at:03x} {:08x}", word(cx, b, at, None)?));
+        }
+        println!("{name}: {stand:?}");
+        all.push(format!("{name}: {stand:?}"));
+        for go in 0..goes {
+            n += 1;
+            let said = one_go(cx, (b, ap, own), behind, n, &mut at)?;
+            println!("{name} {go}: {said}");
+            all.push(format!("{name} {go}: {said}"));
+        }
+    }
+    keep(cx, b, "written/a-place-for-a-beacon", &all);
+    Ok(())
+}
+
+fn one_go(
+    cx: &mut Cx<'_>,
+    (b, ap, own): (&str, Mac, Mac),
+    behind: Behind,
+    n: u16,
+    at: &mut u32,
+) -> Result<String, Failure> {
+    word(cx, b, 0xc4c, Some(1 << 9))?;
+    let _old = seen(cx, b, at)?;
+    let still = cx.device(b)?.post(Word {
+        at: 0x7ff8,
+        write: Some(500),
+    })?;
+    let began = std::time::Instant::now();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let send = Send {
+        to: 0,
+        first: 0,
+        frames: 120,
+        long: Long::Short,
+        pace: Pace::AtOnce,
+        category: Category::BestEffort,
+    };
+    let filled = match cx.device(AP)?.call(send, STEP)? {
+        oer_hil_services_wifi_port::Sent::Sent(settled) => settled.acknowledged,
+        _ => u16::MAX,
+    };
+    let full = began.elapsed().as_millis();
+    let ping = |k: u16| {
+        let mut frame = header([0x88, 0x02], [own, ap, ap], (0x800 + k) << 4);
+        frame.extend([0, 0, 0xaa, 0xaa, 3, 0, 0, 0, 0x08, 0x00]);
+        frame.extend([
+            0x45, 0, 0, 60, 0, 1, 0, 0, 64, 1, 0, 0, 10, 0, 0, 2, 10, 0, 0, 1, 8, 0,
+        ]);
+        frame.extend([0; 38]);
+        frame
+    };
+    let mut ends = Vec::new();
+    match behind {
+        Behind::Beacons => {}
+        Behind::Deauthentication => {
+            for k in 0..2 {
+                let mut frame = header([0xc0, 0], [own, ap, ap], (0x400 + 2 * n + k) << 4);
+                frame.extend([7, 0]);
+                ends.push(write(cx, AP, false, 1, &frame)?);
+            }
+        }
+        Behind::Pings => {
+            while began.elapsed().as_millis() < 450 {
+                ends.push(write(cx, AP, true, 1, &ping(ends.len() as u16 + 1))?);
+            }
+        }
+        Behind::OnePing => {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            ends.push(write(cx, AP, true, 1, &ping(n))?);
+        }
+    }
+    let ended = began.elapsed().as_millis();
+    cx.device(b)?.wait(still, STEP)?;
+    let mut snap = Vec::new();
+    for k in 0..19 {
+        snap.push(word(cx, b, 0x8200 + k, None)?);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    let count = word(cx, b, 0x8000, None)?;
+    let mut units = Vec::new();
+    for one in *at..count {
+        let slot = (one % 128) as u16 * 2 + 0x8001;
+        let first = word(cx, b, slot, None)?.to_le_bytes();
+        let [_, _, a3, _] = word(cx, b, slot + 1, None)?.to_le_bytes();
+        units.push((first, a3));
+    }
+    *at = count;
+    take(cx, b)?;
+    let beacons: Vec<(usize, u16)> = units
+        .iter()
+        .enumerate()
+        .filter(|(_, (first, a3))| first[0] == 0x80 && *a3 == ap[5])
+        .map(|(k, (first, _))| (k, u16::from_le_bytes([first[2], first[3]])))
+        .collect();
+    let last = units.iter().rposition(|(first, _)| first[0] == 0x88);
+    let kept = beacons
+        .windows(2)
+        .any(|two| Some(two[0].0) > last && two[1].1.wrapping_sub(two[0].1) >= 250);
+    let list: Vec<String> = units
+        .iter()
+        .map(|(first, a3)| match first[0] {
+            0x80 => format!(
+                "beacon {} of {a3:02x}",
+                u16::from_le_bytes([first[2], first[3]])
+            ),
+            kind => format!("{kind:02x}"),
+        })
+        .collect();
+    let delivered = ends.iter().filter(|end| end.contains("Delivered")).count();
+    let first = ends.iter().position(|end| end.contains("Delivered"));
+    Ok(format!(
+        "kept {kept} filled {filled} by {full} ms, ended {ended} ms, written {} delivered {delivered} first {first:?}; \
+         raw {:08x} power {:08x} memory at {} ms {:08x?}; units {}",
+        ends.len(),
+        snap[0],
+        snap[1],
+        snap[2] as i32,
+        &snap[3..],
+        list.join(" "),
+    ))
 }

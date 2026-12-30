@@ -30,12 +30,15 @@ pub static SEEN: [core::sync::atomic::AtomicU32; 257] =
 pub(crate) fn seen(octets: &[u8]) {
     use core::sync::atomic::Ordering::SeqCst;
     let at = |k: usize| octets.get(k).copied().unwrap_or(0);
-    if at(0) == 0x80 {
-        return;
-    }
     let count = SEEN[0].load(SeqCst);
     let slot = (count as usize % 128) * 2 + 1;
-    SEEN[slot].store(u32::from_le_bytes([at(0), at(1), at(22), at(23)]), SeqCst);
+    // Of a beacon its Timestamp in time units in place of its number.
+    let own = if at(0) == 0x80 {
+        ((u32::from_le_bytes([at(24), at(25), at(26), at(27)]) >> 10) as u16).to_le_bytes()
+    } else {
+        [at(22), at(23)]
+    };
+    SEEN[slot].store(u32::from_le_bytes([at(0), at(1), own[0], own[1]]), SeqCst);
     let long = octets.len().min(255) as u8;
     SEEN[slot + 1].store(u32::from_le_bytes([at(9), at(15), at(21), long]), SeqCst);
     SEEN[0].store(count.wrapping_add(1), SeqCst);

@@ -394,7 +394,7 @@ async fn live<'id, 'w>(
                         let until = timer
                             .now()
                             .saturating_add(Duration::from_millis(millis.into()));
-                        while timer.now() < until {}
+                        stands(timer, until);
                         Reply::Host(Answer::WordWas(service::WordWas(millis)))
                     }
                     Ask::Word(asked) => Reply::Host(Answer::WordWas(word(asked))),
@@ -1184,13 +1184,44 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     }
 }
 
+/// What a stand of the level saw: RAW of the MAC's bank, of the power bank, all ORed; the
+/// milliseconds until the control of the beacon's memory changed; its first sixteen words at the end.
+static SNAP: [core::sync::atomic::AtomicU32; 19] =
+    [const { core::sync::atomic::AtomicU32::new(0) }; 19];
+
+/// The level stands still until `until`.
+fn stands(timer: &RadioTimer<'_>, until: Instant) {
+    use core::sync::atomic::Ordering::SeqCst;
+    let read = |at: u16| word(service::Word { at, write: None }).0;
+    let (first, began) = (read(0x2000), timer.now());
+    let (mut mac, mut power, mut changed) = (0, 0, u32::MAX);
+    while timer.now() < until {
+        mac |= read(0xc44);
+        power |= read(0x98b8);
+        if changed == u32::MAX && read(0x2000) != first {
+            changed = timer.now().saturating_duration_since(began).as_micros() as u32 / 1000;
+        }
+    }
+    let words = (0..16_u16).map(|k| read(0x2000 + 4 * k));
+    for (slot, value) in SNAP
+        .iter()
+        .zip([mac, power, changed].into_iter().chain(words))
+    {
+        slot.store(value, SeqCst);
+    }
+}
+
 /// The MAC's word of `asked`, and the store behind its read.
 fn word(asked: service::Word) -> service::WordWas {
-    if let Some(at) = asked.at.checked_sub(0x8000) {
-        let seen = &oer_protocols_ieee80211_core_datapath::SEEN[usize::from(at) % 257];
-        return service::WordWas(seen.load(core::sync::atomic::Ordering::SeqCst));
+    use core::sync::atomic::Ordering::SeqCst;
+    if let Some(slot) = SNAP.get(usize::from(asked.at.wrapping_sub(0x8200))) {
+        return service::WordWas(slot.load(SeqCst));
     }
-    let at = (0x2010_4000_usize + usize::from(asked.at & 0xffc)) as *mut u32;
+    if let 0x8000..0x8101 = asked.at {
+        let seen = &oer_protocols_ieee80211_core_datapath::SEEN[usize::from(asked.at) - 0x8000];
+        return service::WordWas(seen.load(SeqCst));
+    }
+    let at = (0x2010_4000_usize + usize::from(asked.at & 0xfffc)) as *mut u32;
     // SAFETY: a measure branch's: the MAC runs, and nobody else stores to the word asked for.
     unsafe {
         let was = at.read_volatile();
