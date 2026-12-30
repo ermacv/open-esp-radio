@@ -23,13 +23,13 @@ use oer_protocols_network_contracts_ethernet::{
     Priorities, Priority, Reaches, Slot, Taken, Way,
 };
 use oer_protocols_network_core::{
-    Age, BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage,
-    Connections, Group, Interface, Ipv4, KeepAlive, Mtu, NetworkClaim, NoServer, PrefixLength,
-    Remote, Secret, TcpTerms, with_local_network,
+    Age, BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, Group,
+    Interface, Ipv4, KeepAlive, Mtu, NetworkClaim, PrefixLength, Remote, Secret, TcpTerms,
+    with_local_network,
 };
 use oer_protocols_network_runtime::{
-    Birth, Born, Datagrams, Listen, LongestTurn, MemoryPolicy, Opening, Plan, SeatStorage, Seats,
-    Service, Share, Socket, SocketLanes, StopLane, Waiting, born,
+    Birth, Born, Datagrams, Listen, LongestTurn, MemoryPolicy, Opening, Plan, SeatStorage, Service,
+    Share, Socket, SocketLanes, StopLane, Waiting, WithTcp, born,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
@@ -76,25 +76,9 @@ impl Birth<1> for Shares {
     };
 }
 
-type Table<'t, B> = &'t mut Connections<'t, 'static, B, SIZE>;
 type Storage<'t, B> = ConnectionStorage<'t, 'static, B, SIZE, 2, 4, 4, 8, 2, 1>;
 type Lanes<'t, B> = SocketLanes<'t, 'static, B, SIZE, RECEIVED, CREDITS>;
-type Net<'t, B> = Service<
-    't,
-    'static,
-    B,
-    SIZE,
-    1,
-    CREDITS,
-    RECEIVED,
-    4,
-    Wire,
-    (),
-    (),
-    NoServer,
-    Table<'t, B>,
-    Seats<'t, 'static, B, SIZE>,
->;
+type Net<'t, B> = Service<'t, 'static, B, SIZE, 1, CREDITS, RECEIVED, 4, Wire, WithTcp>;
 type Udp<'t, B> = Socket<'t, 'static, B, SIZE, RECEIVED, CREDITS>;
 
 /// What the bridge to a radio says of a buffer of a station's: it reaches everyone, and is for one priority. A port

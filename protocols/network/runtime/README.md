@@ -208,8 +208,8 @@ hold the executor.
 
 ## Streams
 
-`Service::with_streams` gives the service TCP: the seats of the `SeatStorage` it is
-lent, over the table its core was lent. Without it there are none, at no cost.
+A service with TCP is one `WithTcp`: it has the seats of the `SeatStorage` it is lent, over the table
+its core was lent, both or neither. One `NoTcp` is without, at no cost. `Service::with_streams` makes the first.
 
 The service's type does not say how many seats there are, nor how large the table is:
 those are the types of the storages alone. So the networks of one image are of one type,

@@ -5,6 +5,7 @@
 use super::*;
 use oer_portable_time_values::Instant;
 use oer_protocols_network_contracts_ethernet::{NeverHeld, NoPlace, Priorities, Reaches};
+use oer_protocols_network_core::NoTcp;
 use oer_protocols_network_core::{Declined, Payload, SendRefusal, TagState, Undelivered};
 
 use crate::{Interest, LocalEnd, Next, Offer, Produce, Producer, Work};
@@ -329,6 +330,8 @@ fn played<B: Brand>(
         RECEIVED,
         STATIONS,
         Port,
+        NoTcp,
+        (),
         Producer<'_, B, Makes, PLACES>,
     > = Service::with_producer(owner, MemoryPolicy::KEEP, stopping, makes.clone(), &end);
     service.bind_local(MADE, Dscp::default()).unwrap();

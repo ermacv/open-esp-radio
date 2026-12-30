@@ -8,6 +8,7 @@ extern crate std;
 use crate::tests::Room;
 use crate::tests::ported::{NetworkOwner, Service};
 use crate::tests::{AGE, peer_asks};
+use oer_protocols_network_core::NoTcp;
 use oer_protocols_network_wire::ip::IpProtocol;
 use std::boxed::Box;
 use std::cell::RefCell;
@@ -481,7 +482,7 @@ impl FrameSource for LocalPort {
 
 type Channel<'n, B, const C: usize> = Socket<'n, 'n, B, SIZE, RECEIVED, C>;
 type Served<'n, B, const C: usize> =
-    Service<'n, 'n, B, SIZE, 2, C, RECEIVED, 2, LocalPort, Producer<'n, B, Script, C>>;
+    Service<'n, 'n, B, SIZE, 2, C, RECEIVED, 2, LocalPort, NoTcp, (), Producer<'n, B, Script, C>>;
 
 /// A service with a producer on [`LOCAL_PORT`] and a channel socket on
 /// [`CHANNEL_PORT`], and the test's handles.

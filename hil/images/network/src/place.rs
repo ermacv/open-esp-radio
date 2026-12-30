@@ -5,14 +5,14 @@ use core::mem::MaybeUninit;
 use bytemuck::Zeroable;
 use oer::network::Eui48;
 use oer::network::core::{
-    BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, Connections,
-    Group, Interface, KeepAlive, Mtu, NetworkClaim, NoServer, Secret, TcpTerms,
+    BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, Group,
+    Interface, KeepAlive, Mtu, NetworkClaim, Secret, TcpTerms,
 };
 use oer::network::ethernet::{FramePort, FrameSource, NoPlace};
 use oer::network::runtime::{
     Birth, Born, Counters, Counting, Counts, CountsReader, Datagrams, Listen, LongestTurn,
-    MemoryPolicy, Opening, Plan, ReadingClock, SeatStorage, Seats, Server, Service, Share, Sizes,
-    Socket, SocketLanes, StopLane, Waiting, born,
+    MemoryPolicy, Opening, Plan, ReadingClock, SeatStorage, Server, Service, Share, Sizes, Socket,
+    SocketLanes, StopLane, Waiting, WithTcp, born,
 };
 use oer::network::wire::ip::Dscp;
 use oer_portable_time_values::Duration;
@@ -83,7 +83,6 @@ impl Birth<1> for Shares {
     };
 }
 
-type Table<B> = Connections<'static, 'static, B, SIZE>;
 type Storage<B> = ConnectionStorage<
     'static,
     'static,
@@ -108,11 +107,8 @@ pub type Net<B, P, C> = Service<
     RECEIVED,
     NEIGHBORS,
     P,
-    (),
+    WithTcp,
     Counts<'static, C>,
-    NoServer,
-    &'static mut Table<B>,
-    Seats<'static, 'static, B, SIZE>,
 >;
 /// The echo's sockets.
 pub type Udp<B> = Socket<'static, 'static, B, SIZE, RECEIVED, CREDITS>;

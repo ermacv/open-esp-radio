@@ -14,7 +14,7 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_network_contracts_ethernet::{CopyPlace as _, FramePort, FrameSource, Priority};
 use oer_protocols_network_core::{
-    CommandId, CommandState, Connects, CopyPlaces, CoreBrand, Count, Demand, Ends, Evicted,
+    CommandId, CommandState, Connections, CopyPlaces, CoreBrand, Count, Demand, Ends, Evicted,
     Eviction, Flow, Grant, Group, Intake, Interface, LentDatagram, LinkNews, LoansRefused,
     NeighborWrites, NetEvent, NetworkOwner, NoServer, NoTcp, OpenRefused, Outcome, Payload,
     PlaceOfBlocks, Pool, Serves, SocketId, Streams, Tells, Told, Unsent,
@@ -31,7 +31,8 @@ use crate::socket::{
     ServiceSide, SideOf, Socket,
 };
 use crate::streams::{
-    Birth, Datagrams, Kept, Listen, Listens, Plan, Seat, SeatStorage, Seating, Seats, Words, socket,
+    Birth, Datagrams, Kept, Listen, Listens, Plan, Seat, SeatStorage, Seats, Sits as _, Tcp,
+    WithTcp, Words, socket,
 };
 use crate::watch::{ConfigurationWatch, Says, Watch};
 
@@ -330,13 +331,13 @@ enum Delivery<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS
 }
 
 /// What a service is made of, for [`Service::place`].
-pub struct Opening<'a, 'm, B, const SIZE: usize, S, X, L, D, K> {
+pub struct Opening<'a, 'm, B, const SIZE: usize, T: Tcp<'a, 'm, B, SIZE>, D, L, S> {
     /// The right to the brand's core, and its one pool.
     pub brand: CoreBrand<B>,
     pub pool: Pool<'m, B, SIZE>,
     pub interface: Interface<S>,
     /// The table of connections: [`NoTcp`] for none.
-    pub tcp: X,
+    pub tcp: T::Table,
     pub memory: MemoryPolicy,
     pub turn: LongestTurn,
     pub stop: Receiver<'a, (), 1>,
@@ -345,13 +346,13 @@ pub struct Opening<'a, 'm, B, const SIZE: usize, S, X, L, D, K> {
     /// `()` for none.
     pub diagnostics: D,
     /// The service's ends of the TCP seats ([`Seats::open`]): `()` for none.
-    pub seats: K,
+    pub seats: T::Seats,
 }
 
-/// The network's task. `L` is its local producer: `()` for none, at no
-/// cost, or a [`Producer`] ([`Service::with_producer`]). `D` are its
+/// The network's task. `T` is its TCP: [`NoTcp`], at no cost, or [`WithTcp`]. `D` are its
 /// switchable diagnostics: `()` for none, at no cost, or an image's
-/// ([`Service::with_diagnostics`]).
+/// ([`Service::with_diagnostics`]). `L` is its local producer: `()` for none, at no
+/// cost, or a [`Producer`] ([`Service::with_producer`]). `S` is the DHCP server of its interface.
 pub struct Service<
     'a,
     'm,
@@ -362,16 +363,15 @@ pub struct Service<
     const RECEIVED: usize,
     const NEIGHBORS: usize,
     P: FramePort + FrameSource,
-    L: Producers<B, CREDITS> = (),
+    T: Tcp<'a, 'm, B, SIZE> = NoTcp,
     D = (),
+    L: Producers<B, CREDITS> = (),
     S = NoServer,
-    X = NoTcp,
-    K = (),
 > {
-    owner: NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, L::Tag, S, X>,
+    owner: NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, L::Tag, S, T::Table>,
     /// Its TCP seats: `()` for none, at no cost, or [`Seats`]
     /// ([`Service::with_streams`]).
-    seats: K,
+    seats: T::Seats,
     bound: [Option<Bound<'a, 'm, B, SIZE, RECEIVED, CREDITS, P::Held>>; SOCKETS],
     stop: Receiver<'a, (), 1>,
     /// The socket after the last one given a block: all wait in turn when
@@ -400,7 +400,7 @@ impl<
     const NEIGHBORS: usize,
     P: FramePort + FrameSource,
     S: Serves,
-> Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, (), (), S>
+> Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, NoTcp, (), (), S>
 {
     /// Own `owner`, with no local producer. A service keeps its owners, so a cancelled
     /// [`Self::run`] loses none, and [`Self::end`] ends what is open in its place. Dropping
@@ -417,8 +417,8 @@ impl<
 
 impl<
     'a,
-    'm,
-    B,
+    'm: 'a,
+    B: 'a,
     const SIZE: usize,
     const SOCKETS: usize,
     const CREDITS: usize,
@@ -426,35 +426,23 @@ impl<
     const NEIGHBORS: usize,
     P: FramePort + FrameSource,
     S: Serves,
-    X: Connects<'m, B, SIZE>,
->
-    Service<
-        'a,
-        'm,
-        B,
-        SIZE,
-        SOCKETS,
-        CREDITS,
-        RECEIVED,
-        NEIGHBORS,
-        P,
-        (),
-        (),
-        S,
-        X,
-        Seats<'a, 'm, B, SIZE>,
-    >
+> Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, WithTcp, (), (), S>
 {
     /// As [`Self::new`], with the seats of `seats` ([`Seats::open`]), whose
     /// connections lie in `owner`'s table.
-    ///
-    /// The type says nothing of how many there are, so an image's networks
-    /// are of one, and its code there once: with
-    /// [`NoSeats`](crate::NoSeats) over
-    /// [`NoConnections`](oer_protocols_network_core::NoConnections) one is
-    /// without TCP.
     pub fn with_streams<W: Plan<SEATS>, const SEATS: usize>(
-        owner: NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, (), S, X>,
+        owner: NetworkOwner<
+            'm,
+            B,
+            SIZE,
+            SOCKETS,
+            CREDITS,
+            RECEIVED,
+            NEIGHBORS,
+            (),
+            S,
+            &'a mut Connections<'a, 'm, B, SIZE>,
+        >,
         memory: MemoryPolicy,
         stop: Receiver<'a, (), 1>,
         kept: Kept<B, W, SEATS>,
@@ -467,8 +455,8 @@ impl<
 
 impl<
     'a,
-    'm,
-    B,
+    'm: 'a,
+    B: 'a,
     const SIZE: usize,
     const SOCKETS: usize,
     const CREDITS: usize,
@@ -478,24 +466,7 @@ impl<
     L: Producers<B, CREDITS>,
     D: Diagnostics,
     S: Serves,
-    X: Connects<'m, B, SIZE>,
->
-    Service<
-        'a,
-        'm,
-        B,
-        SIZE,
-        SOCKETS,
-        CREDITS,
-        RECEIVED,
-        NEIGHBORS,
-        P,
-        L,
-        D,
-        S,
-        X,
-        Seats<'a, 'm, B, SIZE>,
-    >
+> Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, WithTcp, D, L, S>
 {
     /// Listen on a port for `seats`: they are servers from here on, and the
     /// port is listened on until the last of them is dropped. A connection
@@ -541,8 +512,9 @@ impl<
         RECEIVED,
         NEIGHBORS,
         P,
-        Producer<'a, B, Q, CREDITS>,
+        NoTcp,
         (),
+        Producer<'a, B, Q, CREDITS>,
         S,
     >
 {
@@ -572,11 +544,10 @@ impl<
     const RECEIVED: usize,
     const NEIGHBORS: usize,
     P: FramePort + FrameSource,
-    Q: Produce,
+    T: Tcp<'a, 'm, B, SIZE>,
     D,
+    Q: Produce,
     S: Serves,
-    X: Streams<'m, B, SIZE>,
-    K: Seating<'m, B, SIZE, X>,
 >
     Service<
         'a,
@@ -588,11 +559,10 @@ impl<
         RECEIVED,
         NEIGHBORS,
         P,
-        Producer<'a, B, Q, CREDITS>,
+        T,
         D,
+        Producer<'a, B, Q, CREDITS>,
         S,
-        X,
-        K,
     >
 {
     /// Open the producer's socket on `port`, whose datagrams carry `dscp`. It
@@ -624,18 +594,28 @@ impl<
     const RECEIVED: usize,
     const NEIGHBORS: usize,
     P: FramePort + FrameSource,
+    T: Tcp<'a, 'm, B, SIZE>,
     L: Producers<B, CREDITS>,
     S: Serves,
-    X: Streams<'m, B, SIZE>,
-    K: Seating<'m, B, SIZE, X>,
-> Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, L, (), S, X, K>
+> Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, (), L, S>
 {
     const fn build(
-        owner: NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, L::Tag, S, X>,
+        owner: NetworkOwner<
+            'm,
+            B,
+            SIZE,
+            SOCKETS,
+            CREDITS,
+            RECEIVED,
+            NEIGHBORS,
+            L::Tag,
+            S,
+            T::Table,
+        >,
         memory: MemoryPolicy,
         stop: Receiver<'a, (), 1>,
         local: L,
-        seats: K,
+        seats: T::Seats,
     ) -> Self {
         Self {
             owner,
@@ -660,7 +640,7 @@ impl<
     pub fn with_diagnostics<D: Diagnostics>(
         self,
         diagnostics: D,
-    ) -> Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, L, D, S, X, K> {
+    ) -> Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S> {
         let Self {
             owner,
             seats,
@@ -702,12 +682,11 @@ impl<
     const RECEIVED: usize,
     const NEIGHBORS: usize,
     P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'m, B, SIZE>>,
-    L: Producers<B, CREDITS>,
+    T: Tcp<'a, 'm, B, SIZE>,
     D: Diagnostics,
+    L: Producers<B, CREDITS>,
     S: Serves,
-    X: Streams<'m, B, SIZE>,
-    K: Seating<'m, B, SIZE, X>,
-> Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, L, D, S, X, K>
+> Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S>
 {
     /// The service of `opening`, made in `place`, where it stays: an image's, in
     /// a static, whose task runs it.
@@ -741,7 +720,7 @@ impl<
     #[inline]
     pub fn place<'p>(
         place: &'p mut MaybeUninit<Self>,
-        opening: Opening<'a, 'm, B, SIZE, S, X, L, D, K>,
+        opening: Opening<'a, 'm, B, SIZE, T, D, L, S>,
     ) -> &'p mut Self {
         Self::made(place, opening, NetworkOwner::with_tcp, None)
     }
@@ -752,7 +731,7 @@ impl<
     #[inline]
     pub fn place_with<'p, W: Birth<SEATS>, const SEATS: usize>(
         place: &'p mut MaybeUninit<Self>,
-        mut opening: Opening<'a, 'm, B, SIZE, S, X, L, D, K>,
+        mut opening: Opening<'a, 'm, B, SIZE, T, D, L, S>,
         group: Group<B>,
         lanes: RestingLanes<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
     ) -> (&'p mut Self, Socket<'a, 'm, B, SIZE, RECEIVED, CREDITS>) {
@@ -775,12 +754,12 @@ impl<
     #[inline(always)]
     fn made<'p>(
         place: &'p mut MaybeUninit<Self>,
-        opening: Opening<'a, 'm, B, SIZE, S, X, L, D, K>,
+        opening: Opening<'a, 'm, B, SIZE, T, D, L, S>,
         owner: impl FnOnce(
             CoreBrand<B>,
             Interface<S>,
             Pool<'m, B, SIZE>,
-            X,
+            T::Table,
         ) -> NetworkOwner<
             'm,
             B,
@@ -791,7 +770,7 @@ impl<
             NEIGHBORS,
             L::Tag,
             S,
-            X,
+            T::Table,
         >,
         first: Option<Bound<'a, 'm, B, SIZE, RECEIVED, CREDITS, P::Held>>,
     ) -> &'p mut Self {
@@ -1011,10 +990,10 @@ impl<
     /// or a cancellation, leaves all as a wait left it: `run` may start again, over the same port or
     /// another, or [`Self::end`] ends what is open. Between two runs nobody reads the port.
     /// `events` hears the core's drops and the service's turns ([`ServiceEvent`]).
-    pub async fn run<T: Timer>(
+    pub async fn run<C: Timer>(
         &mut self,
         port: &mut P,
-        clock: &T,
+        clock: &C,
         events: &mut (impl EventSink<NetEvent> + EventSink<ServiceEvent>),
     ) {
         // Whether the last turn left only frames.
@@ -1575,10 +1554,10 @@ impl<
     /// [`Produce::register`](crate::Produce::register)), so what comes between
     /// is missed by neither, and ordinary work is known apart from returns. A
     /// pass with nothing ready waits on, whatever woke it.
-    async fn wait<T: Timer>(
+    async fn wait<C: Timer>(
         &mut self,
         port: &mut P,
-        clock: &T,
+        clock: &C,
         events: &mut impl EventSink<ServiceEvent>,
     ) -> Waited {
         let deadline = [

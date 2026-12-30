@@ -11,6 +11,7 @@ mod waits;
 mod walk;
 
 use super::*;
+use crate::WithTcp;
 use crate::{
     Client, Connection, Kept, Listen, NoListener, NotListening, NotOpened, Over, Plan, Said, Seat,
     SeatStorage, Seats, Server, ServiceGone, Share, Unsendable, Waiting,
@@ -60,22 +61,7 @@ pub type Storage<'n, B, const SEATS: usize> = SeatStorage<'n, 'n, B, SIZE, SEATS
 pub type OneSeat<'n, B> = Seat<'n, 'n, B, SIZE>;
 pub type OneClient<'n, B> = Client<'n, 'n, B, SIZE>;
 pub type OneServer<'n, B> = Server<'n, 'n, B, SIZE>;
-pub type Net<'n, B> = Service<
-    'n,
-    'n,
-    B,
-    SIZE,
-    2,
-    CREDITS,
-    RECEIVED,
-    3,
-    WirePort,
-    (),
-    (),
-    NoServer,
-    &'n mut Table<'n, B>,
-    Seats<'n, 'n, B, SIZE>,
->;
+pub type Net<'n, B> = Service<'n, 'n, B, SIZE, 2, CREDITS, RECEIVED, 3, WirePort, WithTcp>;
 
 pub const OPTIONS: ConnectionOptions = ConnectionOptions {
     dscp: Dscp::new(0).unwrap(),

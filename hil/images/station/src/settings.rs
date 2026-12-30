@@ -1,6 +1,9 @@
 //! The numbers of this application: which channels it scans, how it seeks a network and what it does when it
 //! fails. None is tuned.
 
+#[cfg(target_arch = "riscv32")]
+pub mod start;
+
 use core::num::{NonZeroU8, NonZeroU16};
 
 use oer::station::{

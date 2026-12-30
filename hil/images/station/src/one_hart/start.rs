@@ -11,8 +11,7 @@ use core::pin::Pin;
 use embassy_futures::select::select;
 use oer::esp32s31::aes::{CryptoSource, aes_engine};
 use oer::esp32s31::station::{
-    self, Addresses, Caps, Heard, NetPort, NetworkBrand, On, Random, RfPolicy, Settings,
-    TellsLevel as Level,
+    self, Addresses, Caps, Heard, NetPort, NetworkBrand, Random, TellsLevel as Level,
 };
 use oer::esp32s31::{
     Chip, Entropy, InterruptTable, Interrupts, Last, Root, Runner, StartFault, Time, Waits,
@@ -20,11 +19,8 @@ use oer::esp32s31::{
 };
 use oer::network::Eui48;
 use oer::network::runtime::{ConfigurationWatch, LongestTurn};
-use oer::station::{
-    ArbiterPolicy, Decibels, Engines, Pair, PhyFormat, ScanChannel, ScanChannels, ScanEnds,
-    StaPhyRequest, StationListenInterval, Width,
-};
-use oer::time::{Clock, Duration, Timer};
+use oer::station::{Engines, Pair};
+use oer::time::{Clock, Timer};
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_station::{DatagramsMoved, MoveDatagrams, Request};
 use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
@@ -33,9 +29,10 @@ use oer_portable_memory_placement::{Next, Place, pinned, zeroed::zeroed};
 
 use crate::commands::{AsksStanding, Commands};
 use crate::place::{self, Ends, Made, Places};
+use crate::settings::start::{PHY, SETTINGS};
 use crate::speed::NothingBeside;
 use crate::stands::{Address, NOTHING, Reads, follow};
-use crate::{echo, services, settings};
+use crate::{echo, services};
 
 /// The console's state: only the console's future touches it.
 static WRITER: Place<OfWriter, Writer> = Place::new(Writer::new());
@@ -52,58 +49,6 @@ static SPEED: Place<OfSpeed, Exchange<MoveDatagrams, DatagramsMoved>> = Place::n
 type OfLease = Next<OfSpeed>;
 /// The console's question for the network's address, to the network's users.
 static LEASE: Place<OfLease, Exchange<(), Address>> = Place::new(Exchange::new());
-
-static CHANNELS: [ScanChannel<On>; settings::CHANNELS.len()] =
-    match station::scanned(&settings::DOMAIN, settings::CHANNELS) {
-        Ok(channels) => channels,
-        Err(_) => panic!("the domain or the chip refuses a channel"),
-    };
-
-static WIDE: [On; settings::WIDE.len()] = match station::wide(&settings::DOMAIN, settings::WIDE) {
-    Ok(channels) => channels,
-    Err(_) => panic!("the domain or the chip refuses a wide channel"),
-};
-
-/// The numbers of the radio's composition, none of them tuned.
-static SETTINGS: Settings = Settings {
-    channels: match ScanChannels::new(&CHANNELS) {
-        Some(channels) => channels,
-        None => panic!("there is one"),
-    },
-    wide_channels: &WIDE,
-    first: CHANNELS[0].channel(),
-    power_cap: None,
-    rf: RfPolicy::vendor(Duration::from_secs(1)),
-    failing: &settings::FAILING,
-    station: settings::STATION,
-    arbiter: match ArbiterPolicy::DEFAULT.alone::<Caps>() {
-        Ok(policy) => policy,
-        Err(_) => panic!("the times fit together"),
-    },
-    dwell: Duration::from_millis(120),
-    scan_ends: ScanEnds::BehindTheLast,
-    skipped_absences: 3,
-    access_point_margin: Decibels::new(10),
-    listen_interval: StationListenInterval::DEFAULT,
-    block_ack: &settings::BLOCK_ACK,
-    joins: settings::JOINS,
-};
-
-/// The formats that the station asks for: 40 MHz where the network has them, without HE, which the image's set
-/// has not.
-const PHY: StaPhyRequest<Caps> = match StaPhyRequest::new(
-    PhyFormat::NonHt.set().union(PhyFormat::Ht.set()),
-    Width::Mhz40,
-) {
-    Ok(phy) => phy,
-    Err(_) => panic!("the chip has them"),
-};
-
-const _: () = {
-    if place::COPIES != station::COPIES {
-        panic!("the pool has a block for each place that the radio's level copies into");
-    }
-};
 
 #[cfg(oer_profile)]
 use oer::esp32s31::sampler::{self, Harts, Memory, Opened, SAMPLES, SampleToken};

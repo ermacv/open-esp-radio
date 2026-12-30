@@ -3,6 +3,7 @@
 //! engines, the installations' machines, the bridges and the networks are those of an image; the ports are models,
 //! and the time is virtual.
 
+use oer_protocols_network_core::NoTcp;
 use std::cell::{Cell, RefCell};
 use std::future::{Future, poll_fn};
 use std::mem::MaybeUninit;
@@ -100,6 +101,7 @@ type Net<'n, B, const PEERS: usize, const LANE: usize> = Service<
     4,
     2,
     Port<'n, Away<'n, B, SIZE>, PEERS, LANE>,
+    NoTcp,
     (),
     (),
     Server<'n>,
