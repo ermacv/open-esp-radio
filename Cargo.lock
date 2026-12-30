@@ -4459,6 +4459,7 @@ dependencies = [
  "oer-protocols-network-core",
  "oer-protocols-network-runtime",
  "oer-soc-espressif-esp32s31-composition",
+ "oer-soc-espressif-esp32s31-drivers-radio-clocks",
  "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ieee80211",
