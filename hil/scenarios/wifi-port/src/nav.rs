@@ -46,6 +46,14 @@ const ROWS: [Row; 11] = [
     ("again-ap", OURS, None, true),
 ];
 
+const OWN: [Row; 5] = [
+    ("own-none", None, None, true),
+    ("own-stranger", STRANGE, None, true),
+    ("own-ap", OURS, None, true),
+    ("own-again-stranger", STRANGE, None, true),
+    ("own-again-ap", OURS, None, true),
+];
+
 const WIDE: [Row; 5] = [
     ("40-none", None, None, true),
     ("40-primary", STRANGE, None, true),
@@ -56,9 +64,10 @@ const WIDE: [Row; 5] = [
 
 fn two_navs(cx: &mut Cx<'_>) -> Result<(), Failure> {
     meet(cx, Width::Mhz20)?;
-    rows(cx, "two-navs.pcap", &ROWS)?;
+    rows(cx, "own-frames.pcap", &OWN, STATIONS[0])?;
+    rows(cx, "two-navs.pcap", &ROWS, AP)?;
     meet(cx, Width::Mhz40)?;
-    rows(cx, "two-navs-40.pcap", &WIDE)
+    rows(cx, "two-navs-40.pcap", &WIDE, AP)
 }
 
 /// Every board afresh, on its channel, linked. One that moves behind its link is silent until it hears its access point.
@@ -105,7 +114,8 @@ const fn cycles(cycle: Cycle) -> Probe {
     }
 }
 
-fn rows(cx: &mut Cx<'_>, file: &str, rows: &[Row]) -> Result<(), Failure> {
+/// `sends` sends the Triggers. Those of the station that is asked are its own frames, and wait for either of its NAVs.
+fn rows(cx: &mut Cx<'_>, file: &str, rows: &[Row], sends: &str) -> Result<(), Failure> {
     let [asks, speaks] = STATIONS;
     let listening = ear::the_laptop_listens(cx, file, CHANNEL)?;
     for &(name, reserves, ended_by, sense) in rows {
@@ -131,7 +141,7 @@ fn rows(cx: &mut Cx<'_>, file: &str, rows: &[Row]) -> Result<(), Failure> {
             after_millis: 2,
             times: TIMES,
         };
-        let went = cx.device(AP)?.call(cycles(cycle), STEP)?;
+        let went = cx.device(sends)?.call(cycles(cycle), STEP)?;
         let after = count(cx, None)?;
         let reserved = match reserved {
             Some(posted) => Some(cx.device(speaks)?.wait(posted, STEP)?),
