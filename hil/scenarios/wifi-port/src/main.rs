@@ -3,6 +3,8 @@
 //! found, keys renewed under traffic, and a second start. See the README.
 #![forbid(unsafe_code)]
 
+mod behind_a_beacon;
+
 use std::time::Duration;
 
 use oer_hil_host_harness::{Case, CrashChain, Cx, Failure, Group, Role, Scenario, check};
@@ -29,7 +31,7 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 19] = [
+const CASES: [Case; 20] = [
     Case {
         name: "bring-up",
         run: bring_up,
@@ -85,6 +87,10 @@ const CASES: [Case; 19] = [
     Case {
         name: "move-on-a-busy-channel",
         run: move_on_a_busy_channel,
+    },
+    Case {
+        name: "moves-beside-work",
+        run: moves_beside_work,
     },
     Case {
         name: "lines",
@@ -212,6 +218,7 @@ fn main() -> oer_hil_host_harness::Main {
         &SCENARIO,
         &[
             Group::for_role(AP, &["access-point"], &CASES),
+            behind_a_beacon::CASES,
             Group::for_role(both, &["both"], &BOTH),
         ],
     )
@@ -878,6 +885,7 @@ fn move_on_a_busy_channel(cx: &mut Cx<'_>) -> Result<(), Failure> {
         rounds: BUSY_ROUNDS,
         away: AWAY,
         home: HOME,
+        computes_micros: 0,
     };
     let moved = cx.device(mover)?.call(moves, STEP)?;
     keep(cx, mover, "busy/moved", &moved);
@@ -887,6 +895,7 @@ fn move_on_a_busy_channel(cx: &mut Cx<'_>) -> Result<(), Failure> {
         settled,
         shut_micros,
         taken_back,
+        ..
     } = moved
     else {
         return Err(Failure::Fail(format!("busy: {mover}: {moved:?}")));
@@ -901,6 +910,82 @@ fn move_on_a_busy_channel(cx: &mut Cx<'_>) -> Result<(), Failure> {
         format!("busy: {mover}: {settled:?}, {taken_back:?}, shut within {shut_micros} us"),
     )?;
     all_stop(cx)
+}
+
+/// The stretches that the application computes at, in microseconds, and the rounds of each: two tunings a round.
+const WORKS: [u32; 4] = [0, 1_000, 5_000, 20_000];
+const WORK_ROUNDS: u8 = 100;
+/// The frames of a round, half of them behind the return.
+const WORK_FRAMES: u16 = 4;
+const ROW_FRAMES: u16 = WORK_ROUNDS as u16 * WORK_FRAMES;
+/// The most that a tuning takes by itself, in microseconds, some three times the longest of 400 on a
+/// quiet channel.
+const TUNES_WITHIN: u32 = 1_300;
+/// A row of them, the longest stretch behind every step.
+const ROW: Duration = Duration::from_secs(120);
+
+/// The radio leaves its channel and comes back beside an application that holds its level at a stretch: how
+/// long it is deaf, and whether anybody hears it behind each return.
+fn moves_beside_work(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    relayed(cx, Traffic::Plain)?;
+    let mut wrong = Vec::new();
+    for (row, computes_micros) in (0_u16..).zip(WORKS) {
+        for mover in [AP, STATIONS[0]] {
+            let name = format!("{HOME}/{computes_micros}");
+            let first = row.wrapping_mul(ROW_FRAMES);
+            wrong.extend(row_of_moves(
+                cx,
+                mover,
+                &name,
+                (first, computes_micros),
+                [AWAY, HOME],
+            )?);
+        }
+    }
+    // The tunings to the other channel, each behind which somebody listens.
+    for role in boards() {
+        move_to(cx, role, AWAY, Stay::Home)?;
+    }
+    speaks(cx, const { 4 * ROW_FRAMES }, "work/on-the-other")?;
+    for mover in [AP, STATIONS[0]] {
+        let first = const { 5 * ROW_FRAMES };
+        wrong.extend(row_of_moves(
+            cx,
+            mover,
+            &format!("{AWAY}/0"),
+            (first, 0),
+            [HOME, AWAY],
+        )?);
+    }
+    check(wrong.is_empty(), wrong.join("; "))?;
+    all_stop(cx)
+}
+
+/// `mover` leaves the channel `home` for `away` and comes back, [`WORK_ROUNDS`] times, beside an application that
+/// computes `computes_micros` at a stretch: what was wrong with it.
+fn row_of_moves(
+    cx: &mut Cx<'_>,
+    mover: &str,
+    name: &str,
+    (first, computes_micros): (u16, u32),
+    [away, home]: [u8; 2],
+) -> Result<Option<String>, Failure> {
+    let moves = MoveUnder {
+        to: 0,
+        first,
+        frames: WORK_FRAMES,
+        rounds: WORK_ROUNDS,
+        away,
+        home,
+        computes_micros,
+    };
+    let moved = cx.device(mover)?.call(moves, ROW)?;
+    keep(cx, mover, &format!("work/{name}/moved"), &moved);
+    let MovedUnder::Moved { deaf, unheard, .. } = moved else {
+        return Err(Failure::Fail(format!("{mover}: {name}: {moved:?}")));
+    };
+    let lawful = deaf.most <= TUNES_WITHIN.saturating_add(computes_micros) && unheard == 0;
+    Ok((!lawful).then(|| format!("{mover}: {name}: {deaf:?}, {unheard} rounds unheard")))
 }
 
 /// What a line of the log costs its writer: the radio's task says two at each pass with work while
@@ -1598,6 +1683,8 @@ fn to_the_group(cx: &mut Cx<'_>, from: &str, to: &str, name: &str) -> Result<(),
         SendGroup {
             first: 0,
             frames: GROUP_FRAMES,
+            pace: Pace::AtOnce,
+            beside: None,
         },
         STEP,
     )?;

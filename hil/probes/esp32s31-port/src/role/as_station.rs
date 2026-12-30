@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU8;
 
-use oer_hil_services_wifi_port::{Hears, Key};
+use oer_hil_services_wifi_port::{Hears, Key, PowerMode};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -14,8 +14,8 @@ use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_datapath::{
     engine::{
         Carrying, FlowingData, FrameClass, FrameEnd, FrameGoes, FrameKeys, FrameOrder, FreePeer,
-        GivenFrame, GroupWord, STATION_COMMANDS, StationCommand, StationCommanded as _, StationEnd,
-        StationLink, StationTickets,
+        GivenFrame, GroupWord, STATION_COMMANDS, SaysHow, StationCommand, StationCommanded as _,
+        StationEnd, StationIs, StationLink, StationTickets,
     },
     names::PeerOf,
     plane::BssData,
@@ -228,6 +228,33 @@ pub(crate) fn probed(on: On<'_, '_, '_, '_, '_>) -> (Rest, Option<FrameEnd>) {
         on.ends.words.group = Crossing::Home(room);
     }
     (owed, Some(end))
+}
+
+/// Give the engine the word to the access point that the station is in `mode`: a Null, whose Power
+/// Management says it.
+pub(crate) fn says_mode(on: On<'_, '_, '_, '_, '_>, mode: PowerMode) -> Result<Rest, Refusal> {
+    let how = SaysHow {
+        plan: ManagementTxPlan::new(LegacyRate::Ofdm6M, const { NonZeroU8::new(4).unwrap() }),
+        until: on.now.checked_add(PATIENCE).ok_or(Refusal::StepFailed)?,
+    };
+    let at = match mode {
+        PowerMode::Active => StationIs::Home,
+        PowerMode::PowerSave => StationIs::Away,
+    };
+    let ticket = StationTickets::of([(); STATION_COMMANDS]).is;
+    Ok(on.engine.command(
+        StationCommand::Is(ticket, at, how),
+        &mut on.ends.turn(on.port, on.now),
+    ))
+}
+
+/// What that word came to, once it ended, and what is left to do.
+pub(crate) fn told_mode(on: On<'_, '_, '_, '_, '_>) -> (Rest, Option<FrameEnd>) {
+    let owed = on.engine.follows(&mut on.ends.turn(on.port, on.now));
+    match on.engine.ended(on.port) {
+        Some(StationEnd::Is(_, end)) => (owed, Some(end)),
+        _ => (owed, None),
+    }
 }
 
 /// End the interface, whatever else goes on with the radio.

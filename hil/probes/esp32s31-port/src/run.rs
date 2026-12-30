@@ -12,8 +12,8 @@ use core::{
 use oer_hil_agent::lent;
 use oer_hil_services_wifi_port::{
     self as service, Agreed, BroughtUp, BssStarted, ChannelWatched, GroupHeard, Join, Joined,
-    Level, LinesTaken, Listening, Moved, Probed, Queues, RateSet, Received, Refusal, Reinstalled,
-    Renew, Renewed, Settled, Stay, Stopped, TakenBack,
+    Level, LinesTaken, Listening, Moved, PowerModeSet, Probed, Queues, RateSet, Received, Refusal,
+    Reinstalled, Renew, Renewed, Settled, Stay, Stopped, TakenBack,
 };
 use oer_ip_espressif_wifi_mac_block::{CHANNEL_BUSY_RATE, transmit::TxInstallation};
 use oer_portable_machine_riscv::OnHart;
@@ -349,6 +349,10 @@ async fn live<'id, 'w>(
                         role::listens(radio.on(timer.now()), asked.to),
                         Answer::Listening(Listening::Listens),
                     ),
+                    Ask::SetPowerMode(mode) => match radio.says_mode(mode, timer).await {
+                        Ok(set) => Reply::Host(Answer::PowerModeSet(set)),
+                        Err(refusal) => Reply::Refused(refusal),
+                    },
                     Ask::Move(asked) => {
                         let (moved, left) = radio.moves(run, asked, timer).await;
                         run = left;
@@ -669,6 +673,31 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         }
     }
 
+    /// Tell the station's access point that it is in `mode`: whether it heard.
+    async fn says_mode(
+        &mut self,
+        mode: service::PowerMode,
+        timer: &RadioTimer<'_>,
+    ) -> Result<PowerModeSet, Refusal> {
+        let until = timer.now().checked_add(BOUND).ok_or(Refusal::StepFailed)?;
+        let owed = role::says_mode(self.on(timer.now()), mode)?;
+        self.owed = self.owed.and(owed);
+        loop {
+            let (owed, end) = role::told_mode(self.on(timer.now()));
+            self.owed = self.owed.and(owed);
+            match end {
+                Some(FrameEnd::Delivered) => return Ok(PowerModeSet::Told),
+                Some(FrameEnd::NotAcknowledged | FrameEnd::NotSent(_)) => {
+                    return Ok(PowerModeSet::Untold);
+                }
+                None => {}
+            }
+            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
+                return Ok(PowerModeSet::Untold);
+            }
+        }
+    }
+
     /// Send the Probe Requests of `asked`, each behind the time that the last one's answer has: an
     /// access point answers one at a time.
     async fn probes(&mut self, asked: service::Probe, timer: &RadioTimer<'_>) -> Probed {
@@ -976,18 +1005,28 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         if !matches!(hung, Settling::Settled(_)) {
             return (Reply::Settled(hung), run);
         }
-        let mut shut = 0;
+        let (mut shut, mut there, mut back) = (0, 0, 0);
         for (to, stay) in [(away, Stay::Away), (home, Stay::Back)] {
             let (moved, left) = self.moves(run, service::Move { to, stay }, timer).await;
             run = left;
             match (moved, stay) {
-                (Moved::Moved { shut_micros, .. }, Stay::Away) => shut = shut_micros,
-                (Moved::Moved { .. }, Stay::Home | Stay::Back) => {}
+                (
+                    Moved::Moved {
+                        shut_micros,
+                        tuned_micros,
+                    },
+                    Stay::Away,
+                ) => (shut, there) = (shut_micros, tuned_micros),
+                (Moved::Moved { tuned_micros, .. }, Stay::Home | Stay::Back) => back = tuned_micros,
                 (Moved::Refused(refusal), _) => return (Reply::Refused(refusal), run),
                 (Moved::Hung | Moved::Failed, _) => return (Reply::Hung, run),
             }
         }
-        (Reply::CameBack { shut_micros: shut }, run)
+        let reply = Reply::CameBack {
+            shut_micros: shut,
+            tuned_micros: [there, back],
+        };
+        (reply, run)
     }
 
     /// The chains that the port took back in the run.

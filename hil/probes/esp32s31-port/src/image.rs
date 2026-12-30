@@ -202,6 +202,7 @@ pub(crate) enum Answer {
     Relayed(service::Relayed),
     Probed(service::Probed),
     Listening(service::Listening),
+    PowerModeSet(service::PowerModeSet),
     Agreed(service::Agreed),
     Renewed(service::Renewed),
     Left(service::Left),
@@ -233,6 +234,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Relayed(answer) => frame.write(answer),
             Self::Probed(answer) => frame.write(answer),
             Self::Listening(answer) => frame.write(answer),
+            Self::PowerModeSet(answer) => frame.write(answer),
             Self::Agreed(answer) => frame.write(answer),
             Self::Renewed(answer) => frame.write(answer),
             Self::Left(answer) => frame.write(answer),
@@ -520,6 +522,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     pinned!(behind = async { network::serve(network, ordered, &network_timer).await });
     let ends_timer = own.timer();
     pinned!(ending = async { end(asked, ends_timer, chip.cores).await });
+    let work_timer = own.timer();
+    pinned!(works = async { crate::work::work(work_timer).await });
     let console_timer = own.timer();
     pinned!(
         host = async {
@@ -548,7 +552,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         lines.irq0,
         (
             Root::new(radio),
-            (Root::new(host), (Root::new(ending), Root::new(behind))),
+            (
+                Root::new(host),
+                (Root::new(ending), (Root::new(behind), Root::new(works))),
+            ),
         ),
     )
 }

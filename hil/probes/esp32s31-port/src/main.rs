@@ -28,6 +28,8 @@ mod radio;
 mod role;
 #[cfg(target_arch = "riscv32")]
 mod run;
+#[cfg(target_arch = "riscv32")]
+mod work;
 
 /// The channel of both boards: the stand's.
 #[cfg(target_arch = "riscv32")]

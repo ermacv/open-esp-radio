@@ -8,8 +8,8 @@ use oer_hil_agent::{
 use oer_hil_services_wifi_port::{
     self as service, Agreed, BroughtUp, BssStarted, Category, ChannelWatched, Command, Ending,
     GroupHeard, GroupSent, InterfaceEnded, Joined, Leave, Left, LinesTaken, Listening, Moved,
-    MovedUnder, Next, Pace, Probed, RateSet, Received, Refusal, Reinstalled, Relayed, Relays,
-    Renewed, Sent, Settled, Stopped, Taken,
+    MovedUnder, Next, Pace, PowerModeSet, Probed, RateSet, Received, Refusal, Reinstalled, Relayed,
+    Relays, Renewed, Sent, Settled, Stopped, Taken,
 };
 use oer_portable_memory_hand_over::{AtomicWaker, WakingSpscSender, exchange::LetGo};
 
@@ -120,13 +120,23 @@ impl Owner {
 
     /// Nobody acknowledges a frame to the group, and no rate controller learns of one.
     async fn send_group(&mut self, asked: &service::SendGroup) -> Result<GroupSent, Unanswered> {
-        let frames = (
-            asked.first,
-            asked.frames,
-            Pace::AtOnce,
-            Category::BestEffort,
-        );
+        let frames = (asked.first, asked.frames, asked.pace, Category::BestEffort);
         step!(self.offers(To::Group, frames).await?, GroupSent::Refused);
+        if let Some(beside) = asked.beside {
+            let address = match self.radio(Ask::Begins(To::Peer(beside.to))).await? {
+                Reply::Began(address) => *address,
+                other => return Ok(GroupSent::Refused(other.refusal())),
+            };
+            let offer = Offer {
+                to: To::Peer(beside.to),
+                address,
+                first: 0,
+                frames: u16::MAX,
+                pace: Pace::AtOnce,
+                category: beside.category,
+            };
+            let _done = self.network(Order::Beside(offer)).await?;
+        }
         if !matches!(self.network(Order::Written).await?, Said::Done) {
             return Ok(GroupSent::Hung);
         }
@@ -204,8 +214,18 @@ impl Owner {
 
     /// The radio away and back in each round while half of its frames are to go.
     async fn move_under(&mut self, asked: &service::MoveUnder) -> Result<MovedUnder, Unanswered> {
+        crate::work::computes(asked.computes_micros);
+        let moved = self.moves_in_rounds(asked).await;
+        crate::work::computes(0);
+        moved
+    }
+
+    async fn moves_in_rounds(
+        &mut self,
+        asked: &service::MoveUnder,
+    ) -> Result<MovedUnder, Unanswered> {
         let mut all = Settled::default();
-        let mut longest = 0;
+        let (mut longest, mut deaf, mut unheard) = (0, service::Deaf::NONE, 0_u16);
         for round in 0..u16::from(asked.rounds) {
             let first = asked.first.wrapping_add(round.wrapping_mul(asked.frames));
             let offered = self.offers_at_once(asked.to, first, asked.frames);
@@ -216,7 +236,13 @@ impl Owner {
                 behind: asked.frames / 2,
             };
             match self.radio(ask).await? {
-                Reply::CameBack { shut_micros } => longest = longest.max(*shut_micros),
+                Reply::CameBack {
+                    shut_micros,
+                    tuned_micros: [there, back],
+                } => {
+                    longest = longest.max(*shut_micros);
+                    deaf = deaf.and(*there).and(*back);
+                }
                 Reply::Refused(refusal) => return Ok(MovedUnder::Refused(*refusal)),
                 _ => {
                     let _done = self.network(Order::Withdraw).await?;
@@ -224,13 +250,21 @@ impl Owner {
                 }
             }
             match step!(self.settles(asked.frames).await?, MovedUnder::Refused) {
-                Settling::Settled(settled) => all = sum(&all, &settled),
+                Settling::Settled(settled) => {
+                    // No more than went before it left.
+                    if settled.acknowledged <= asked.frames / 2 {
+                        unheard = unheard.saturating_add(1);
+                    }
+                    all = sum(&all, &settled);
+                }
                 Settling::Hung(_) | Settling::NeedsStop(_) => return Ok(MovedUnder::Hung),
             }
         }
         Ok(MovedUnder::Moved {
             settled: all,
             shut_micros: longest,
+            deaf,
+            unheard,
             taken_back: match self.radio(Ask::Took).await? {
                 Reply::Took(took) => took.taken_back,
                 other => return Ok(MovedUnder::Refused(other.refusal())),
@@ -321,6 +355,9 @@ impl Owner {
             Command::HearGroup(asked) => self.whole(command, Ask::HearGroup(asked.key)).await?,
             Command::Probe(asked) => self.whole(command, Ask::Probe(*asked)).await?,
             Command::Listen(asked) => self.whole(command, Ask::Listen(*asked)).await?,
+            Command::SetPowerMode(asked) => {
+                self.whole(command, Ask::SetPowerMode(asked.mode)).await?
+            }
             Command::Move(asked) => self.whole(command, Ask::Move(*asked)).await?,
             Command::SetRate(asked) => self.whole(command, Ask::SetRate(asked.rate)).await?,
             Command::WatchChannel(asked) => {
@@ -395,6 +432,7 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::BringUp(_) => Answer::BroughtUp(BroughtUp::Refused(refusal)),
         Command::Join(_) => Answer::Joined(Joined::Refused(refusal)),
         Command::Listen(_) => Answer::Listening(Listening::Refused(refusal)),
+        Command::SetPowerMode(_) => Answer::PowerModeSet(PowerModeSet::Refused(refusal)),
         Command::Agree(_) => Answer::Agreed(Agreed::Refused(refusal)),
         Command::Renew(_) => Answer::Renewed(Renewed::Refused(refusal)),
         Command::StartBss(_) => Answer::BssStarted(BssStarted::Refused(refusal)),
