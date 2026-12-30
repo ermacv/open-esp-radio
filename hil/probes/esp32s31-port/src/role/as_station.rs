@@ -28,6 +28,7 @@ use oer_protocols_ieee80211_wire::{
     channel_switch::SupportedOperatingClasses,
     data::DataLinkEnds,
     frame::FrameProtection,
+    he::BssColor,
     management::ProbeRequest,
     phy::LegacyRate,
     rates::{AdvertisedRate, SupportedRate},
@@ -85,7 +86,10 @@ fn link<'r, 'e, 'p, 'id>(
         Traffic::QosOfUnknownQueue => DataLinkEnds::to_he_access_point(own, bssid, qos),
     };
     let link = StationLink {
-        bss: BssData::unknown(),
+        bss: BssData {
+            color: COLOR,
+            ..BssData::unknown()
+        },
         link: NewLink {
             data: new_link(ends),
             first: SequenceNumber::ZERO,
@@ -94,6 +98,12 @@ fn link<'r, 'e, 'p, 'id>(
     };
     Some(free.link(link, Carrying::Carrying, turn))
 }
+
+/// The color of the network of its access point.
+const COLOR: BssColor = match BssColor::new(oer_hil_services_wifi_port::COLOR) {
+    Some(color) => color,
+    None => panic!("a color is one of 0 to 63"),
+};
 
 /// The station receives by the rule `to` from now on, its data open.
 pub(crate) fn listens(on: On<'_, '_, '_, '_, '_>, to: Hears) -> Result<(), Refusal> {

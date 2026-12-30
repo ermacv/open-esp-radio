@@ -40,9 +40,11 @@ oer_portable_values_wire::bitfield! {
     /// SOURCE: radiotap.org, "HE".
     struct He[12] (little) {
         format, with_format: u8 = 0..2;
+        color_known, with_color_known: bool = 2..3;
         mcs_known, with_mcs_known: bool = 5..6;
         bandwidth_known, with_bandwidth_known: bool = 14..15;
         guard_known, with_guard_known: bool = 17..18;
+        color, with_color: u8 = 32..38;
         mcs, with_mcs: u8 = 40..44;
         dcm, with_dcm: bool = 44..45;
         ldpc, with_ldpc: bool = 45..46;
@@ -60,6 +62,8 @@ pub struct Received<'a> {
     pub rate: Option<PhyRate>,
     /// How an HE PPDU was made; none where it is of another format.
     pub he: Option<HePpdu>,
+    /// The BSS color that an HE PPDU carries, where the header tells it.
+    pub color: Option<u8>,
     /// Its level at the listener.
     pub signal: Option<Dbm>,
     /// When it came by the radio's own clock.
@@ -183,6 +187,7 @@ pub fn read(octets: &[u8]) -> Option<Received<'_>> {
     };
     Some(Received {
         rate,
+        color: he.filter(|he| he.color_known()).map(|he| he.color()),
         he: he.map(|he| match he.format() {
             0 => HePpdu::Su,
             1 => HePpdu::ErSu,

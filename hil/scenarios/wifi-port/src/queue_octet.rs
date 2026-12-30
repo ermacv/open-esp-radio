@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use oer_hil_host_air::{Fcs, Records, Refusal, radiotap};
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Need};
-use oer_hil_services_wifi_port::{Agree, Agreed, Join, Key, Protection, RateSet, SetRate, Traffic};
+use oer_hil_services_wifi_port::{
+    Agree, Agreed, Join, Key, Long, Protection, RateSet, SetRate, Traffic,
+};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::{
     channel::{ChannelWidth, Ghz2_4Channel},
@@ -94,7 +96,12 @@ fn goes(cx: &mut Cx<'_>, traffic: Traffic, name: &str) -> Result<Eui48, Failure>
     )?;
     let set = cx.device(station)?.call(SetRate { rate: HT_MCS7 }, STEP)?;
     check(set == RateSet::Set, format!("{name}: {set:?}"))?;
-    aggregated(cx, (station, AP), FRAMES, &format!("{name}/aggregates"))?;
+    aggregated(
+        cx,
+        (station, AP),
+        (FRAMES, Long::Short),
+        &format!("{name}/aggregates"),
+    )?;
     Ok(Eui48::new(own))
 }
 
