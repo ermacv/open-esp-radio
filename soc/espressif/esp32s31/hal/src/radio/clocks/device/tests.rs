@@ -16,14 +16,14 @@ type Parts<'a> = ClockParts<JournalPlaces<'a, FromFacts, Unmarked>>;
 fn published(parts: &mut Parts<'_>) {
     parts.modem_clocks.open_register_bus();
     parts.gating.gate_as_active();
-    parts.modem_syscon_clocks.publish_maps();
+    ModemGates::new(parts.modem_syscon_clocks.opened(&())).publish_maps();
     LowPowerSources::new(parts.modem_lpcon_power.opened(&())).publish_maps();
 }
 
 /// And withdrawn, the register bus last.
 fn withdrawn(parts: &mut Parts<'_>) {
     LowPowerSources::new(parts.modem_lpcon_power.opened(&())).empty_maps();
-    parts.modem_syscon_clocks.empty_maps();
+    ModemGates::new(parts.modem_syscon_clocks.opened(&())).empty_maps();
     parts.gating.gate_as_asleep();
     parts.modem_clocks.close_register_bus();
 }
@@ -70,24 +70,23 @@ fn the_phy_s_module_opens_its_clocks_behind_the_power_state_and_closes_each() {
     held_and_released(
         ModemClockModule::Phy,
         |parts| {
-            parts.modem_syscon_clocks.set(Gates::FrontEndCommon, on);
-            parts.modem_syscon_clocks.set(Gates::FrontEndPrivate, on);
+            ModemGates::new(parts.modem_syscon_clocks.opened(&())).set(Gates::FrontEndCommon, on);
+            ModemGates::new(parts.modem_syscon_clocks.opened(&())).set(Gates::FrontEndPrivate, on);
             parts.modem_clocks.run_from_pll();
             LowPowerGates::new(parts.modem_lpcon_chip_clocks.opened(&())).set_analog_master(on);
-            parts
-                .modem_syscon_clocks
+            ModemGates::new(parts.modem_syscon_clocks.opened(&()))
                 .select_analog_master_source(ClkI2cMstSel160m::I2cMst160m);
-            parts.modem_syscon_clocks.set(Gates::WifiBaseband80x1, on);
+            ModemGates::new(parts.modem_syscon_clocks.opened(&())).set(Gates::WifiBaseband80x1, on);
         },
         |parts| {
-            parts.modem_syscon_clocks.set(Gates::FrontEndCommon, off);
-            parts.modem_syscon_clocks.set(Gates::FrontEndPrivate, off);
+            ModemGates::new(parts.modem_syscon_clocks.opened(&())).set(Gates::FrontEndCommon, off);
+            ModemGates::new(parts.modem_syscon_clocks.opened(&())).set(Gates::FrontEndPrivate, off);
             parts.modem_clocks.run_from_crystal();
-            parts
-                .modem_syscon_clocks
+            ModemGates::new(parts.modem_syscon_clocks.opened(&()))
                 .select_analog_master_source(ClkI2cMstSel160m::Default);
             LowPowerGates::new(parts.modem_lpcon_chip_clocks.opened(&())).set_analog_master(off);
-            parts.modem_syscon_clocks.set(Gates::WifiBaseband80x1, off);
+            ModemGates::new(parts.modem_syscon_clocks.opened(&()))
+                .set(Gates::WifiBaseband80x1, off);
         },
     );
 }
@@ -102,22 +101,22 @@ fn wifi_s_module_opens_the_coexistence_and_pulses_the_baseband_once() {
         |parts| {
             parts.modem_clocks.run_from_pll();
             LowPowerGates::new(parts.modem_lpcon_chip_clocks.opened(&())).set_coexistence(on);
-            parts.modem_syscon_clocks.set(Gates::WifiApb, on);
-            parts.modem_syscon_clocks.set(Gates::WifiBaseband44m, on);
-            parts.modem_syscon_clocks.set(Gates::WifiMac, on);
-            parts
-                .modem_syscon_clocks
-                .open_wifi_baseband(&mut parts.modem_syscon_resets);
-            parts.modem_syscon_clocks.set(Gates::WifiBaseband80x1, on);
+            ModemGates::new(parts.modem_syscon_clocks.opened(&())).set(Gates::WifiApb, on);
+            ModemGates::new(parts.modem_syscon_clocks.opened(&())).set(Gates::WifiBaseband44m, on);
+            ModemGates::new(parts.modem_syscon_clocks.opened(&())).set(Gates::WifiMac, on);
+            ModemGates::new(parts.modem_syscon_clocks.opened(&()))
+                .open_wifi_baseband(&mut ModemResets::new(parts.modem_syscon_resets.opened(&())));
+            ModemGates::new(parts.modem_syscon_clocks.opened(&())).set(Gates::WifiBaseband80x1, on);
         },
         |parts| {
             parts.modem_clocks.run_from_crystal();
             LowPowerGates::new(parts.modem_lpcon_chip_clocks.opened(&())).set_coexistence(off);
-            parts.modem_syscon_clocks.set(Gates::WifiApb, off);
-            parts.modem_syscon_clocks.set(Gates::WifiBaseband44m, off);
-            parts.modem_syscon_clocks.set(Gates::WifiMac, off);
-            parts.modem_syscon_clocks.close_wifi_baseband();
-            parts.modem_syscon_clocks.set(Gates::WifiBaseband80x1, off);
+            ModemGates::new(parts.modem_syscon_clocks.opened(&())).set(Gates::WifiApb, off);
+            ModemGates::new(parts.modem_syscon_clocks.opened(&())).set(Gates::WifiBaseband44m, off);
+            ModemGates::new(parts.modem_syscon_clocks.opened(&())).set(Gates::WifiMac, off);
+            ModemGates::new(parts.modem_syscon_clocks.opened(&())).close_wifi_baseband();
+            ModemGates::new(parts.modem_syscon_clocks.opened(&()))
+                .set(Gates::WifiBaseband80x1, off);
         },
     );
 }

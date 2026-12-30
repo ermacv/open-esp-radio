@@ -260,6 +260,37 @@ pub struct Counts {
 }
 
 impl Counts {
+    /// Those that came behind `before`, an earlier reading of the same installation.
+    #[must_use]
+    pub const fn since(&self, before: &Self) -> Self {
+        Self {
+            no_place_to_wait: self
+                .no_place_to_wait
+                .saturating_sub(before.no_place_to_wait),
+            no_room_at_once: self.no_room_at_once.saturating_sub(before.no_room_at_once),
+            late: self.late.saturating_sub(before.late),
+            fragment: self.fragment.saturating_sub(before.fragment),
+            link_held: self.link_held.saturating_sub(before.link_held),
+            no_link: self.no_link.saturating_sub(before.no_link),
+            foreign: self.foreign.saturating_sub(before.foreign),
+            unverified: self.unverified.saturating_sub(before.unverified),
+            no_key: self.no_key.saturating_sub(before.no_key),
+            earlier_key: self.earlier_key.saturating_sub(before.earlier_key),
+            replayed: self.replayed.saturating_sub(before.replayed),
+            duplicate: self.duplicate.saturating_sub(before.duplicate),
+            own: self.own.saturating_sub(before.own),
+            aggregated_eapol: self
+                .aggregated_eapol
+                .saturating_sub(before.aggregated_eapol),
+            undecapsulable: self.undecapsulable.saturating_sub(before.undecapsulable),
+            amsdu_addresses: self.amsdu_addresses.saturating_sub(before.amsdu_addresses),
+            no_agreement: self.no_agreement.saturating_sub(before.no_agreement),
+            reorder: self.reorder.saturating_sub(before.reorder),
+            joined: self.joined.saturating_sub(before.joined),
+            joined_dropped: self.joined_dropped.saturating_sub(before.joined_dropped),
+        }
+    }
+
     /// Those lost for want of room at the network: the MAC had acknowledged each.
     #[must_use]
     pub fn for_want_of_room(&self) -> u32 {
@@ -282,8 +313,16 @@ pub struct MoveDatagrams {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Way {
-    ToTheHost { address: [u8; 4], port: u16 },
+    ToTheHost {
+        address: [u8; 4],
+        port: u16,
+    },
     FromTheHost,
+    /// The device sends as fast as it can, and counts what the host sends it meanwhile.
+    Both {
+        address: [u8; 4],
+        port: u16,
+    },
 }
 
 /// The answer to [`MoveDatagrams`], behind its time.
@@ -310,6 +349,10 @@ pub struct Moved {
     pub idle_us: Option<u32>,
     /// The same of the console's hart, where the network has one of its own.
     pub beside: Option<Beside>,
+    /// The host's datagrams that came while the device sent, where it was asked for both ways.
+    pub meanwhile: Option<u32>,
+    /// What the radio refused from the host's question to its answer; `None` where no data flowed.
+    pub refused: Option<Counts>,
 }
 
 /// The console's hart, from the host's question to its answer.
@@ -365,6 +408,23 @@ oer_protocols_host_link_device::service! {
 #[cfg(test)]
 mod tests {
     use super::Counts;
+
+    #[test]
+    fn what_was_refused_before_the_datagrams_is_not_told_with_them() {
+        let before = Counts {
+            no_place_to_wait: 5,
+            replayed: 2,
+            ..Counts::default()
+        };
+        let now = Counts {
+            no_place_to_wait: 12,
+            late: 1,
+            ..before
+        };
+        let meanwhile = now.since(&before);
+        assert_eq!((meanwhile.no_place_to_wait, meanwhile.replayed), (7, 0));
+        assert_eq!(meanwhile.for_want_of_room(), 8);
+    }
 
     #[test]
     fn what_was_lost_for_want_of_room_is_told_from_what_was_refused_otherwise() {

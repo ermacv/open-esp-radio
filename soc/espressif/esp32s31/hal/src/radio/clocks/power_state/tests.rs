@@ -14,7 +14,10 @@ fn read<P: crate::radio::places::RadioPlaces>(
     oer_portable_values_bounded::bits::U32<2>,
     [IcgStateMap; 10],
 ) {
-    let syscon = parts.modem_syscon_clocks.maps();
+    let syscon = parts
+        .modem_syscon_clocks
+        .read(&ModemBusHeld(()))
+        .read_clk_conf_power_st();
     let lpcon = parts
         .modem_lpcon_power
         .read(&ModemBusHeld(()))

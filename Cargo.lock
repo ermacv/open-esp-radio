@@ -1982,6 +1982,7 @@ dependencies = [
  "bytemuck",
  "embassy-futures",
  "oer",
+ "oer-build-image-radio",
  "oer-hil-agent",
  "oer-hil-services-profile",
  "oer-hil-services-station",
@@ -1991,6 +1992,14 @@ dependencies = [
  "oer-portable-time-values",
  "oer-protocols-hil-agent",
  "oer-protocols-host-link-wire",
+]
+
+[[package]]
+name = "oer-hil-images-station-small"
+version = "0.1.0"
+dependencies = [
+ "oer",
+ "oer-hil-images-station",
 ]
 
 [[package]]
@@ -2479,6 +2488,14 @@ dependencies = [
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-wire",
  "serde_json",
+]
+
+[[package]]
+name = "oer-hil-scenarios-station-small"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-host-harness",
+ "oer-hil-scenarios-station",
 ]
 
 [[package]]

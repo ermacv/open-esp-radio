@@ -3,9 +3,7 @@
 use oer_portable_machine_mmio::Placement;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{ClockGate, IcgState, IcgStateMap},
-    modem_syscon::{
-        ModemSysconClocks, clk_conf, clk_conf::ClkI2cMstSel160m, clk_conf_power_st, clk_conf1,
-    },
+    modem_syscon::{ModemSysconClocks, clk_conf::ClkI2cMstSel160m},
 };
 
 use crate::{ModemResets, Placed};
@@ -194,20 +192,5 @@ impl<P: Placement> ModemGates<P> {
                 .set_clk_modem_peri_st_map(none)
                 .set_clk_modem_apb_st_map(none);
         });
-    }
-
-    /// `CLK_CONF` as it stands: an observation. No operation here reads it to decide.
-    pub fn conf(&self) -> clk_conf::R {
-        self.0.read_clk_conf()
-    }
-
-    /// `CLK_CONF1` as it stands, as [`conf`](Self::conf).
-    pub fn conf1(&self) -> clk_conf1::R {
-        self.0.read_clk_conf1()
-    }
-
-    /// The maps as they stand, as [`conf`](Self::conf).
-    pub fn maps(&self) -> clk_conf_power_st::R {
-        self.0.read_clk_conf_power_st()
     }
 }
