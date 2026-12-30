@@ -50,7 +50,11 @@ const CASES: [Case; 6] = [
 ];
 
 /// Both ways at once at 40 MHz, judged where the network has a hart of its own.
-const BOTH_WAYS: [Case; 3] = [
+const BOTH_WAYS: [Case; 4] = [
+    Case {
+        name: "ht40-both-ways-65",
+        run: measured::ht40_both_ways_65,
+    },
     Case {
         name: "ht40-both-ways",
         run: measured::ht40_both_ways,
@@ -66,7 +70,11 @@ const BOTH_WAYS: [Case; 3] = [
 ];
 
 /// The same, told: one hart is slower than the air.
-const BOTH_WAYS_TOLD: [Case; 3] = [
+const BOTH_WAYS_TOLD: [Case; 4] = [
+    Case {
+        name: "ht40-both-ways-65",
+        run: measured::ht40_both_ways_65_told,
+    },
     Case {
         name: "ht40-both-ways",
         run: measured::ht40_both_ways_told,

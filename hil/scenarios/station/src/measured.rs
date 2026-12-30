@@ -124,8 +124,19 @@ fn ht40_both_ways_told_of(cx: &mut Cx<'_>) -> Result<Both, Failure> {
     Ok(both)
 }
 
+/// 65 Mbit/s each way, which the air carries nearly: 95 of a hundred echoes are back within 50 ms.
+pub fn ht40_both_ways_65(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (_, echoes) = both_ways_in(cx, Wide::Mhz40, NEARLY_FULL)?;
+    back_within(&echoes, Duration::from_millis(50))
+}
+
+/// The same for an image without a gate.
+pub fn ht40_both_ways_65_told(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    both_ways_in(cx, Wide::Mhz40, NEARLY_FULL).map(drop)
+}
+
 /// More each way than the air carries: neither stands still, none that was acknowledged is lost, and 95 of a hundred
-/// echoes are back within 50 ms.
+/// echoes are back within 150 ms, for they wait in the router's queue too.
 pub fn ht40_both_ways_full(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let (both, echoes) = both_ways_in(cx, Wide::Mhz40, FULL)?;
     check(
@@ -136,11 +147,7 @@ pub fn ht40_both_ways_full(cx: &mut Cx<'_>) -> Result<(), Failure> {
         ),
     )?;
     none_lost(&told_of(both.refused)?)?;
-    let soon = echoes.iter().filter(|us| **us <= 50_000).count();
-    check(
-        soon >= ECHOES / 100 * 95,
-        format!("{soon} of {ECHOES} echoes came back within 50 ms"),
-    )
+    back_within(&echoes, Duration::from_millis(150))
 }
 
 /// The same for an image without a gate.
@@ -148,6 +155,20 @@ pub fn ht40_both_ways_full_told(cx: &mut Cx<'_>) -> Result<(), Failure> {
     both_ways_in(cx, Wide::Mhz40, FULL).map(drop)
 }
 
+/// 95 of a hundred `echoes` took no longer than `most`. One that never came has ended the case before.
+fn back_within(echoes: &[u64], most: Duration) -> Result<(), Failure> {
+    let soon = echoes
+        .iter()
+        .filter(|us| Duration::from_micros(**us) <= most)
+        .count();
+    check(
+        soon >= ECHOES / 100 * 95,
+        format!("{soon} of {ECHOES} echoes came back within {most:?}"),
+    )
+}
+
+/// This host and the device offer 65 Mbit/s each.
+const NEARLY_FULL: (u64, Option<u32>) = (65_000_000, Some(65_000));
 /// This host offers 100 Mbit/s, and the device all that it can.
 const FULL: (u64, Option<u32>) = (100_000_000, None);
 
@@ -622,4 +643,20 @@ fn difference(
 
 fn io(what: &str) -> impl Fn(std::io::Error) -> Failure {
     move |error| Failure::Incomplete(format!("{what}: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn five_of_a_hundred_echoes_may_be_late_and_not_six() {
+        let of = |late: usize| {
+            let mut echoes = vec![50_000; ECHOES - late];
+            echoes.resize(ECHOES, 50_001);
+            back_within(&echoes, Duration::from_millis(50))
+        };
+        assert!(of(5).is_ok());
+        assert!(of(6).is_err());
+    }
 }
