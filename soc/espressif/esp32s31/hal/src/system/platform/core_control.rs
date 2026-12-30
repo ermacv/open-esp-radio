@@ -13,25 +13,11 @@ use oer_soc_espressif_esp32s31_pac::{
     lp_aonclkrst::LpAonClkrstCoreReset,
     lp_system_reg::LpSysCoreControl,
     ownership::{CoreControlPeripherals, Uart0ClockPeripherals},
-    pmu::PmuCpuStall,
+    pmu::{PmuCpuStall, cpu_stall_sw::HpcoreSwStallCode},
 };
 
 #[cfg(test)]
 mod tests;
-
-/// The stall request code that stalls a core.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/hal/esp32s31/include/hal/cpu_utility_ll.h`
-/// (`cpu_utility_ll_stall_cpu`).
-const STALL: u8 = 0x86;
-
-/// The stall request code that lets a core run.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/hal/esp32s31/include/hal/cpu_utility_ll.h`
-/// (`cpu_utility_ll_unstall_cpu`).
-const RUN: u8 = 0xff;
 
 /// SOURCE: ESP-IDF 4d80c1b2 `hp_sys_clkrst_reg.h:1408-1446`: zero integer and fractional codes.
 const UART0_UNDIVIDED: u8 = 0;
@@ -117,17 +103,17 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
 
     /// Request that `core` stall, keeping the other core's request.
     pub fn request_stall(&mut self, core: Hart) {
-        self.set_code(core, STALL);
+        self.set_code(core, HpcoreSwStallCode::Stall);
     }
 
     /// Request that `core` run, keeping the other core's request.
     pub fn request_run(&mut self, core: Hart) {
-        self.set_code(core, RUN);
+        self.set_code(core, HpcoreSwStallCode::Run);
     }
 
-    fn set_code(&mut self, core: Hart, code: u8) {
+    fn set_code(&mut self, core: Hart, code: HpcoreSwStallCode) {
         self.stall.modify_cpu_stall_sw(|request| {
-            request.set_hpcore_sw_stall_code(core.index(), code);
+            request.set_hpcore_sw_stall_code(core.index(), code.into());
         });
     }
 
@@ -135,8 +121,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
     /// hardware's confirmation ([`is_stalled`](Self::is_stalled)).
     pub fn stall_requested(&self, core: Hart) -> bool {
         let request = self.stall.read_cpu_stall_sw();
-        let code = request.hpcore_sw_stall_code(core.index());
-        code == STALL
+        request.hpcore_sw_stall_code_variant(core.index()) == Some(HpcoreSwStallCode::Stall)
     }
 
     /// Whether the hardware reports `core` stalled.

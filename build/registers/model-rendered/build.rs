@@ -309,6 +309,17 @@ fn variants() -> Vec<(&'static str, Vec<Edit>)> {
             )]),
         ),
         (
+            "indexed_values",
+            owned(&[(
+                "types/radio.toml",
+                "name = \"RAD_ENABLE\"\nbits = \"0\"\nclass = \"plain\"",
+                "name = \"RAD_HART%s_ENABLE\"\ndim = { count = 2, stride = 1 }\nbits = \"0\"\nclass = \"plain\"\n\
+         values = [{ name = \"OFF\", value = 0 }, { name = \"ON\", value = 1 }]\n\n\
+         [[registers.fields]]\nname = \"HART%s_STALL\"\ndim = { count = 2, stride = -3 }\nbits = \"15:13\"\nclass = \"plain\"\n\
+         values = [{ name = \"STALL\", value = 6 }, { name = \"RUN\", value = 7 }]",
+            )]),
+        ),
+        (
             "record_word",
             owned(&[(
                 "policy.toml",

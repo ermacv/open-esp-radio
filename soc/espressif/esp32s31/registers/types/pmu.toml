@@ -3937,6 +3937,7 @@ dim = { count = "harts", stride = -8 }
 bits = "31:24"
 class = "plain"
 description = "Stall request code of the selected HP core."
+values = [{ name = "STALL", value = 0x86, description = "The core is asked to stall.", sources = ["ESP_IDF_4D59230D_S31_CORE_CONTROL"] }, { name = "RUN", value = 0xff, description = "The core may run.", sources = ["ESP_IDF_4D59230D_S31_CORE_CONTROL"] }]
 
 [[registers]]
 name = "EXT_WAKEUP_LV"
