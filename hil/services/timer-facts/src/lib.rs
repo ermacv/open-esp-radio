@@ -103,6 +103,10 @@ oer_protocols_host_link_wire::messages! {
     topic Reached = "timer-facts/reached";
     endpoint Concurrent = "timer-facts/concurrent" => Looped;
     topic Looped = "timer-facts/looped";
+    endpoint LevelWait = "timer-facts/level-wait" => LevelWaited;
+    topic LevelWaited = "timer-facts/level-waited";
+    endpoint LevelRestart = "timer-facts/level-restart" => LevelRestarted;
+    topic LevelRestarted = "timer-facts/level-restarted";
     endpoint Words = "timer-facts/words" => WordsRead;
     topic WordsRead = "timer-facts/words-read";
 }
@@ -122,6 +126,8 @@ pub enum Refusal {
     Hart1Silent,
     /// The counter's read did not verify.
     Unverified,
+    /// The level's task did not answer: a restart of it was let go in its middle.
+    LevelSilent,
 }
 
 /// The rate of two counters: `cycles` of the counter `C`, a hart's, between two alarms `ticks` of
@@ -442,6 +448,79 @@ pub enum Looped {
     Refused(Refusal),
 }
 
+/// The most waits one [`LevelWait`] answers.
+pub const LEVEL_WAITS: usize = 8;
+
+/// `count` waits of `micros` each by the timer of a level's task between the handlers and the
+/// executor: what a wait through its alarm's pend takes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct LevelWait {
+    pub micros: u32,
+    pub count: u8,
+    pub withdraw: Withdraw,
+}
+
+/// What each wait does beside its own deadline: the control of the timer's
+/// one deadline.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Withdraw {
+    /// The wait alone.
+    Alone,
+    /// A wait of half the time asked first and kept: two alarms.
+    Kept,
+    /// A wait of half the time asked in one entry and let go in the next,
+    /// before its deadline: one alarm, the deadline asked last.
+    Dropped,
+}
+
+/// One wait of a [`LevelWait`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct WaitSample {
+    /// The wait on the system timer's clock, in microseconds.
+    pub systimer_micros: u32,
+    /// The wait on the hart's cycle counter, in cycles.
+    pub cycles: u32,
+    /// From the alarm's handler to the task's first statement after the
+    /// wait, in cycles; none where the handler did not run in the wait.
+    pub alarm_to_poll_cycles: Option<u32>,
+    /// The alarm's handler's entries over the wait.
+    pub alarms: u32,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum LevelWaited {
+    Waited(heapless::Vec<WaitSample, LEVEL_WAITS>),
+    Refused(Refusal),
+}
+
+/// The level's task ended, retired and started again with what it gave back.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct LevelRestart {
+    pub disabled: DisabledPend,
+}
+
+/// What the owner does while the retired line is disabled.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum DisabledPend {
+    /// Nothing: the start finds the pending byte cleared.
+    Without,
+    /// The control: a pend stored while the line is disabled, which the
+    /// enable then finds.
+    With,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum LevelRestarted {
+    /// The task's polls, each counted over a millisecond.
+    Restarted {
+        /// Behind a pend of the ended task's line, still enabled.
+        late_polls: u32,
+        /// Behind the second start.
+        start_polls: u32,
+    },
+    Refused(Refusal),
+}
+
 /// The enables, read at the end of the run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Words;
@@ -464,6 +543,8 @@ oer_protocols_host_link_device::service! {
         Short(Short) => command short,
         Far(Far) => command far,
         Concurrent(Concurrent) => command concurrent,
+        LevelWait(LevelWait) => command level_wait,
+        LevelRestart(LevelRestart) => command level_restart,
         Words(Words) => command words,
     }
 }

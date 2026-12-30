@@ -9,7 +9,11 @@
 //! for two refuting outcomes, which fail their case: a future target left
 //! without an alarm at its time (d′, e′, f), and in h no alarm while the
 //! counter read after the strobe still had the target ahead.
+//!
+//! `level-wait` and `level-restart` ask a level's task between the handlers and the executor.
 #![forbid(unsafe_code)]
+
+mod level;
 
 use std::time::Duration;
 
@@ -25,7 +29,7 @@ use oer_protocols_host_link_wire::Service as _;
 
 const SCENARIO: Scenario = Scenario::new("timer-facts", "esp32s31-timer-facts", &[Request::KEYS]);
 
-const CASES: [Case; 9] = [
+const CASES: [Case; 11] = [
     Case {
         name: "a-loaded-over-a-standing-target",
         run: loaded_over_a_standing_target,
@@ -57,6 +61,14 @@ const CASES: [Case; 9] = [
     Case {
         name: "h-the-short-timer",
         run: short_timer,
+    },
+    Case {
+        name: "level-wait",
+        run: level::level_wait,
+    },
+    Case {
+        name: "level-restart",
+        run: level::level_restart,
     },
     Case {
         name: "enables-at-the-end",

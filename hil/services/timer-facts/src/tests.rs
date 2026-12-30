@@ -139,8 +139,8 @@ fn a_spread_keeps_its_least_greatest_and_sum() {
 }
 
 #[test]
-fn the_service_has_seven_endpoints_and_their_answers() {
-    assert_eq!(Request::KEYS.len(), 14);
+fn the_service_has_nine_endpoints_and_their_answers() {
+    assert_eq!(Request::KEYS.len(), 18);
 }
 
 #[test]

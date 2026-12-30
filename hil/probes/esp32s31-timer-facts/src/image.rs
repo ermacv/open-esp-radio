@@ -25,6 +25,7 @@ use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
 use oer_portable_time_values::Duration;
 use oer_portable_values_counter::{SignedTicks, Ticks};
 use oer_soc_espressif_esp32s31_composition::console::{Binding, Device};
+use oer_soc_espressif_esp32s31_composition::level_alarm::Timg0LevelAlarm;
 use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
     second,
@@ -36,15 +37,18 @@ use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::{
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
-use oer_soc_espressif_family_interrupt_table::Leaves;
-use oer_soc_espressif_family_platform_executor::{Root, Waits};
+use oer_soc_espressif_family_interrupt_table::{Leaves, TaskPart};
+use oer_soc_espressif_family_platform_executor::{Root, Waits, level};
 
+use crate::level::{AlarmPart, LevelPend};
 use crate::trial::{Cycle, Cycles, Rate, Seen, before, classify, distance, expected};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
-    contexts { app: 1; }
+    contexts { app: 1; level: 2; level_alarm: 3; }
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
+    level: LevelTask = TaskPart => crate::level::Level, line 17, context level, hart 0, Task;
+    level_alarm: LevelAlarm = crate::level::AlarmPart => crate::level::alarmed, with here, line 18, context level_alarm, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = Alarm0<SystimerAlarm0> => Alarm0::enter, line 42, context app, hart 0, Hardware;
     /// Hart 1's own.
@@ -110,6 +114,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let Interrupts {
         alarm,
         console_usb,
+        level: level_task,
+        level_alarm,
         wake,
     } = irq;
     let time = Time::start(chip.system_timer)?;
@@ -128,7 +134,26 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     let (_clocks, shares) = chip.clocks.running();
     let console = CONSOLE.device(hart.router(), chip.console, console_usb, shares.console);
-    let (writer, _rights) = chip.rights.next();
+    let (writer, rights) = chip.rights.next();
+    let (line, resting, bound) =
+        level::bind::<crate::level::Level, _, 0, _>(hart.router(), level_task);
+    let pend = || LevelPend::of_task(&bound, chip.pend_lines.line::<17>());
+    let timg0 = chip.timg0_alarm.take();
+    let alarm = hart.router().bind(
+        level_alarm,
+        AlarmPart {
+            part: timg0.interrupt,
+            pend: pend(),
+        },
+    );
+    let parts = crate::level::Parts {
+        line,
+        resting,
+        alarm: Timg0LevelAlarm::new(timg0.alarm, alarm),
+        told: pend(),
+        clock: time.clock,
+        cycles: chip.cycles,
+    };
     // The run does not end: hart 1 loops for the program's life.
     let _running = hart1.run(Hart1Parts {
         two: time.alarm2,
@@ -147,6 +172,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             bench,
             rate,
             hart1: Hart1::Idle { last: 0 },
+            level: crate::level::Owner::start(rights, parts, hart.on_hart(), own.timer()),
             timer: own.timer(),
         },
     };
@@ -595,12 +621,13 @@ struct Observing;
 
 impl service::Observer for Observing {}
 
-/// The comparators' owner on the boot hart: the bench, the boot's rate and
-/// hart 1's loop.
+/// The comparators' owner on the boot hart: the bench, the boot's rate,
+/// hart 1's loop and the level's task.
 struct Owner<'t> {
     bench: Bench,
     rate: Calibrated,
     hart1: Hart1,
+    level: crate::level::Owner<'t>,
     timer: Timer<'t>,
 }
 
@@ -758,6 +785,14 @@ impl service::Commander for Owner<'_> {
                 Looped::Refused(Refusal::Hart1Silent)
             }
         }
+    }
+
+    async fn level_wait(&mut self, request: service::LevelWait) -> service::LevelWaited {
+        self.level.wait(request).await
+    }
+
+    async fn level_restart(&mut self, request: service::LevelRestart) -> service::LevelRestarted {
+        self.level.restart(request.disabled).await
     }
 
     async fn words(&mut self, _request: service::Words) -> WordsRead {
