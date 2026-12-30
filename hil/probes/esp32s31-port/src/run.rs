@@ -13,7 +13,7 @@ use oer_hil_agent::lent;
 use oer_hil_services_wifi_port::{
     self as service, Agreed, BroughtUp, BssStarted, ChannelWatched, GroupHeard, Join, Joined,
     Level, LinesTaken, Listening, Moved, PowerModeSet, Probed, Queues, RateSet, Received, Refusal,
-    Reinstalled, Renew, Renewed, Settled, Stay, Stopped, TakenBack,
+    Reinstalled, Renew, Renewed, Settled, Stay, Stopped, TakenBack, Width,
 };
 use oer_ip_espressif_wifi_mac_block::{CHANNEL_BUSY_RATE, transmit::TxInstallation};
 use oer_portable_machine_riscv::OnHart;
@@ -31,7 +31,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, TxList};
 use oer_protocols_ieee80211_runtime::data::{self, Came};
-use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
+use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_radio_contracts_installation::branded;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
@@ -198,6 +198,15 @@ type Asked<'w> = lent::Owes<'w, 'static, 'static, Ask, Reply, RadioNotify>;
 /// The radio level's end of the console's questions.
 pub(crate) type Work = lent::Asks<'static, 'static, Ask, Reply, RadioNotify>;
 
+/// The channel `primary`, so wide.
+fn wide(primary: u8, width: Width) -> Option<Ghz2_4Channel> {
+    let width = match width {
+        Width::Mhz20 => ChannelWidth::Mhz20,
+        Width::Mhz40 => ChannelWidth::Mhz40Below,
+    };
+    Ghz2_4Channel::new(primary, width).ok()
+}
+
 /// `channel` as the domain permits it, and as the port runs on it.
 pub(crate) fn channel(channel: Ghz2_4Channel) -> Option<SupportedChannel<Caps>> {
     SupportedChannel::new(radio::permitted(channel)?)
@@ -359,8 +368,10 @@ async fn live<'id, 'w>(
                         Reply::Host(Answer::Moved(moved))
                     }
                     Ask::SetRate(rate) => {
-                        radio.ends.rates.at.set(rate);
-                        Reply::Host(Answer::RateSet(RateSet::Set))
+                        Reply::Host(Answer::RateSet(match radio.ends.rates.goes_at(rate) {
+                            Ok(()) => RateSet::Set,
+                            Err(refusal) => RateSet::Refused(refusal),
+                        }))
                     }
                     Ask::WatchChannel(micros) => {
                         Reply::Host(Answer::ChannelWatched(radio.watches(micros, timer).await))
@@ -478,7 +489,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             return (Moved::Refused(Refusal::NotUp), run);
         };
         let refused = |refusal| Moved::Refused(refusal);
-        let Some(to) = Ghz2_4Channel::mhz20(asked.to).ok().and_then(channel) else {
+        let Some(to) = wide(asked.to, asked.width).and_then(channel) else {
             return (refused(Refusal::Channel), OnAir::Runs(running));
         };
         let leaves = match asked.stay {
@@ -1007,7 +1018,17 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         }
         let (mut shut, mut there, mut back) = (0, 0, 0);
         for (to, stay) in [(away, Stay::Away), (home, Stay::Back)] {
-            let (moved, left) = self.moves(run, service::Move { to, stay }, timer).await;
+            let (moved, left) = self
+                .moves(
+                    run,
+                    service::Move {
+                        to,
+                        width: Width::Mhz20,
+                        stay,
+                    },
+                    timer,
+                )
+                .await;
             run = left;
             match (moved, stay) {
                 (

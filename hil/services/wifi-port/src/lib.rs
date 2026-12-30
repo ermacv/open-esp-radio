@@ -35,20 +35,22 @@ pub const CLIENTS: usize = 4;
 /// peer zero.
 pub const PEERS: usize = CLIENTS + 1;
 
-/// The payload of frame `number`.
-#[must_use]
-pub fn payload(number: u16) -> [u8; PAYLOAD] {
+/// The octets of a full frame's: the most that Ethernet carries.
+pub const FULL: usize = 1_500;
+
+/// The octets of the payload of frame `number`, `length` of them at the most.
+pub fn payload(number: u16, length: usize) -> impl Iterator<Item = u8> {
     let [low, high] = number.to_le_bytes();
-    let mut at = 0_u8;
-    [(); PAYLOAD].map(|()| {
-        let here = at;
-        at = at.wrapping_add(1);
-        match here {
-            0 => low,
-            1 => high,
-            _ => here.wrapping_add(low),
-        }
-    })
+    let pattern = (2..=u8::MAX).chain((0..=u8::MAX).cycle());
+    let pattern = pattern.map(move |at| at.wrapping_add(low));
+    [low, high].into_iter().chain(pattern).take(length)
+}
+
+/// Whether `octets` are a whole payload of frame `number`, a short or a full one.
+#[must_use]
+pub fn is_payload(octets: &[u8], number: u16) -> bool {
+    matches!(octets.len(), PAYLOAD | FULL)
+        && octets.iter().copied().eq(payload(number, octets.len()))
 }
 
 oer_protocols_host_link_wire::messages! {
@@ -486,10 +488,32 @@ pub struct Send {
     pub first: u16,
     /// How many, [`MOST_FRAMES`] at the most.
     pub frames: u16,
+    /// How long each is.
+    pub long: Long,
     /// How they follow each other.
     pub pace: Pace,
     /// Their category.
     pub category: Category,
+}
+
+/// How long the payload of a frame is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Long {
+    /// [`PAYLOAD`] octets.
+    Short,
+    /// [`FULL`] octets.
+    Full,
+}
+
+impl Long {
+    /// The octets of it.
+    #[must_use]
+    pub const fn octets(self) -> usize {
+        match self {
+            Self::Short => PAYLOAD,
+            Self::Full => FULL,
+        }
+    }
 }
 
 /// How the chains of one [`Send`] settled: a frame each, but for those that are counted as
@@ -555,12 +579,24 @@ pub enum Rate {
     /// OFDM at 24 Mb/s: each boot's.
     #[default]
     Ofdm24M,
-    /// HT at MCS 7, 20 MHz, the long guard interval.
-    HtMcs7,
-    /// HT at MCS 0, else the same.
-    HtMcs0,
+    /// HT with the long guard interval.
+    Ht {
+        /// The MCS, 0 to 7.
+        mcs: u8,
+        /// How wide, where the channel is so.
+        width: Width,
+    },
     /// DSSS at 1 Mb/s, the slowest: a frame of [`PAYLOAD`] octets takes 2 ms.
     Dsss1M,
+}
+
+/// How wide a channel or a frame is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Width {
+    /// 20 MHz.
+    Mhz20,
+    /// 40 MHz, of a channel the second half below the first.
+    Mhz40,
 }
 
 /// Send the data frames from now on at `rate`.
@@ -874,8 +910,10 @@ pub enum Stopped {
 /// retune, the gate open there.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Move {
-    /// The channel of the 2.4 GHz band, 20 MHz wide.
+    /// The channel of the 2.4 GHz band.
     pub to: u8,
+    /// How wide it is there.
+    pub width: Width,
     /// For whom.
     pub stay: Stay,
 }
@@ -1100,6 +1138,8 @@ pub enum Refusal {
     Channel,
     /// The data does not let the radio leave so.
     Stays,
+    /// There is no such rate.
+    Rate,
 }
 
 oer_protocols_host_link_device::service! {

@@ -20,7 +20,7 @@ use oer_portable_values_bounded::Set;
 use oer_protocols_bridges_ieee80211_ethernet::{self as bridge, Interface, Lanes, Marks};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AmpduCapabilities, ChainLength, FormatWidths, Ieee80211Capabilities, LowerMacCapabilities,
-    MpduOctets, PhyFormat, RateSupport, Width,
+    MpduOctets, PhyFormat, RateSupport,
 };
 #[cfg(any(feature = "access-point", feature = "both"))]
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
@@ -163,12 +163,11 @@ impl<'e> PortTypes for Types<'e> {
         units_per_interrupt::<RING, { crate::role::WINDOW }>();
 }
 
-/// What the probe takes of the port: HT at 20 MHz and no HE, aggregates of its own buffers.
+/// What the probe takes of the port: HT and no HE, aggregates of its own buffers.
 pub(crate) struct Caps;
 impl Ieee80211Capabilities for Caps {
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         formats: FormatWidths {
-            ht: Width::Mhz20.set(),
             he: Set::EMPTY,
             ..CAPS.formats
         },
