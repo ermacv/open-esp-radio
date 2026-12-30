@@ -5200,6 +5200,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "oer-analysis-elf",
+ "oer-analysis-profile",
  "oer-analysis-riscv-decode",
  "oer-analysis-riscv-execute",
  "oer-build-chip-facts",

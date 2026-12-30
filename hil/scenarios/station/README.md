@@ -37,6 +37,14 @@ says nothing. Read out with it: what was missing, the busy share of the network'
 its own, the router's radio those that it sent), and what the radio refused while the datagrams went. With `--profile=1000` the run names the
 functions that took the hart's time. The device keeps 8 192 ticks until the console takes them, 8 s at that period.
 
+**Where one hart's time goes** is a table that such a run prints behind each case of datagrams or of a stream one way or both,
+where the network has no hart of its own. A frame's cycles without the wait for interrupts stand in it twice: by who had
+the hart (the engine, the driver, the bridge, the network, the program, the executor), at the radio's level, in its
+handlers and below, told by the ticks; and by what they went for: the instructions, at one price for all, the wait for
+code and for data as the cache counted them, and what is left, which is over 5 % where the table does not hold. An
+owner's instructions are its place's, parted by the ticks, so they are marked `~`. In the results
+the same stands as numbers: `hart_by_the_datagram` or `hart_by_the_segment` in the case's measurement, and `hart-by-the-owner`.
+
 Read out and not judged: how long a secret takes, the time from the link to the first lease, the round trips, and what the radio
 refused of what it received, by reason, with what it lost for want of room at the network. A frame that cannot be
 lent (an A-MSDU over several buffers, an MSDU of fragments) is copied into one of the network's four places, and
@@ -51,4 +59,5 @@ incomplete.
 ```console
 cargo hil run station --board <id>
 cargo hil run station --board <id> --features dut=speed --profile=1000
+cargo hil run station --board <id> --features dut=speed --profile=1000 --case ht40-receives
 ```

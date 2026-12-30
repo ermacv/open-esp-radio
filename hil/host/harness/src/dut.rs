@@ -368,6 +368,8 @@ pub(crate) trait Device {
     fn expects_unserved(&mut self, boot: &Boot, hart: usize, line: u8);
     /// End the case's profile, for a case that judges it.
     fn profile(&mut self, boot: &Boot) -> Option<crate::profile::Report>;
+    /// Begin it anew, for a case of which a part is asked.
+    fn profile_from_here(&mut self, boot: &Boot);
 }
 
 impl Device for Dut<'_> {
@@ -395,6 +397,13 @@ impl Device for Dut<'_> {
 
     fn profile(&mut self, boot: &Boot) -> Option<crate::profile::Report> {
         self.end_profile(boot)
+    }
+
+    fn profile_from_here(&mut self, boot: &Boot) {
+        // One that was lost is told by its end: the next begins as if it had not been.
+        if self.end_profile(boot).is_some() {
+            self.begin_profile(boot);
+        }
     }
 
     fn reset(&mut self) -> Result<Boot, String> {

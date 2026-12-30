@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use oer_hil_host_harness::{Cx, Failure, check};
 use oer_hil_services_station::{
     Chains, Counts, DatagramsMoved, LinkStands, MoveDatagrams, MoveStream, Moved, ReadChains,
-    Security, StreamMoved, StreamWay, Way,
+    Security, Spent, StreamMoved, StreamWay, Way,
 };
 use oer_lab_records::router::{RouterChannelWidth, RouterSecurity};
 use oer_lab_records::station_link::{Bitrate, RateFormat, StationLink};
@@ -287,6 +287,7 @@ fn one_way(
 ) -> Result<(), Failure> {
     let joined = Joined::to(cx, Wide::Mhz40)?;
     let chains = own_chains(cx)?;
+    cx.device(DUT)?.profile_from_here();
     let posted = cx.device(DUT)?.post(MoveStream { way })?;
     // The question is there before who connects for it.
     std::thread::sleep(Duration::from_millis(500));
@@ -295,6 +296,8 @@ fn one_way(
     let StreamMoved::Moved(moved) = answer else {
         return Err(Failure::Fail(format!("the stream did not go: {answer:?}")));
     };
+    let segments = octets.div_ceil(SEGMENT);
+    owners(cx, moved.spent, segments)?;
     let behind = Network::link(cx, "stream-ends", joined.own)?;
     let now = own_chains(cx)?;
     cx.measure(
@@ -308,7 +311,7 @@ fn one_way(
             "network_hart_busy_permille": moved.idle_us.map(|idle| busy(moved.us, idle)),
             "console_hart_busy_permille": moved.beside.map(|beside| busy(beside.us, beside.idle_us)),
             "refused": format!("{:?}", moved.refused),
-            "hart_by_the_segment": hart::by_the_frame(moved.spent, octets.div_ceil(SEGMENT)),
+            "hart_by_the_segment": hart::by_the_frame(moved.spent, segments),
         }),
     );
     cx.measure("its-chains", json!(difference(&chains, &now)));
@@ -591,6 +594,7 @@ fn from_the_station(
         .set_read_timeout(Some(Duration::from_secs(2)))
         .map_err(io("a socket"))?;
     socket.recv(&mut text).map_err(io("an echo"))?;
+    cx.device(DUT)?.profile_from_here();
     let posted = cx.device(DUT)?.post(way_to(own, goes))?;
     let (came, octets, span) = while_it_goes(cx, beside, || {
         let (mut came, mut octets) = (0_u64, 0_u64);
@@ -605,6 +609,7 @@ fn from_the_station(
         (came, octets, span)
     })?;
     let moved = moved(cx.device(DUT)?.wait(posted, LASTS.saturating_add(BEHIND))?)?;
+    owners(cx, moved.spent, frames(&moved))?;
     let us = span.map_or(0, |(first, last)| last.duration_since(first).as_micros());
     let told = json!({
         "device": told(&moved),
@@ -696,10 +701,12 @@ fn to_the_station(
     offered: (u64, u16),
     beside: &mut Beside,
 ) -> Result<Taken, Failure> {
+    cx.device(DUT)?.profile_from_here();
     let posted = cx.device(DUT)?.post(moves(Way::FromTheHost))?;
     let whole = LASTS.saturating_add(Duration::from_millis(500));
     let (_, unsent) = while_it_goes(cx, beside, || paced(socket, offered, whole))?;
     let moved = moved(cx.device(DUT)?.wait(posted, BEHIND)?)?;
+    owners(cx, moved.spent, frames(&moved))?;
     Ok(Taken {
         told: json!({
             "device": told(&moved),
@@ -749,6 +756,27 @@ fn moved(answer: DatagramsMoved) -> Result<Moved, Failure> {
     }
 }
 
+/// Those that went and those that came.
+fn frames(moved: &Moved) -> u64 {
+    u64::from(moved.datagrams).saturating_add(moved.meanwhile.unwrap_or(0).into())
+}
+
+/// Tell whose the hart's work of `spent` was, in a run that asks for a profile.
+fn owners(cx: &mut Cx<'_>, spent: Option<Spent>, frames: u64) -> Result<(), Failure> {
+    let profiled = cx.device(DUT)?.profile_if_asked()?;
+    if let Some((profiled, spent)) = profiled.zip(spent) {
+        let owned = profiled.hart0.owned();
+        cx.measure(
+            "hart-by-the-owner",
+            hart::by_the_owner(&owned, &spent, frames),
+        );
+        if let Some(table) = hart::Table::of(&owned, &spent, frames) {
+            println!("{table}");
+        }
+    }
+    Ok(())
+}
+
 fn told(moved: &Moved) -> serde_json::Value {
     json!({
         "datagrams": moved.datagrams,
@@ -758,7 +786,7 @@ fn told(moved: &Moved) -> serde_json::Value {
         "console_hart_busy_permille": moved.beside.map(|beside| busy(beside.us, beside.idle_us)),
         "hart_by_the_datagram": hart::by_the_frame(
             moved.spent,
-            u64::from(moved.datagrams).saturating_add(moved.meanwhile.unwrap_or(0).into()),
+            frames(moved),
         ),
     })
 }
