@@ -211,8 +211,10 @@ struct Reached {
     went_on: usize,
     /// Units of which the rest was refused as they waited.
     ended_late: usize,
-    /// Units of which the rest was refused at the last place.
-    ended_at_last: usize,
+    /// Units that wait in the last place.
+    waits_in_the_last: usize,
+    /// Rounds that ended with every place lent or retained.
+    nobody_frees: usize,
     /// Units that gave their long place, behind others that wait.
     gave_way: usize,
     /// Offers of a unit that does not decapsulate at the last place.
@@ -342,7 +344,8 @@ impl World {
         if self.left.stands > 0 && self.waits.iter().any(last) {
             steps.push(Step::Round(Given::Stands));
         }
-        if self.arrived < self.left.units {
+        // A unit comes out of the ring into a free place.
+        if self.arrived < self.left.units && self.places_taken() < self.staging {
             steps.push(Step::Round(Given::Newcomer));
             let next = u8::try_from(self.arrived).unwrap_or(u8::MAX);
             if matches!(Self::need(next), Need::Data(_, 2..)) {
@@ -500,6 +503,23 @@ impl World {
                 let decision = self.core.offer_aside(unit, line, self.goes(line), self.now);
                 self.carried(unit, decision, Origin::Aside, problems);
             }
+        }
+        let units = self
+            .waits
+            .iter()
+            .filter(|(unit, _)| !self.aside.contains(unit));
+        let expected = match (self.places_taken() < self.staging, units.count()) {
+            (true, _) => Frees::Free,
+            (false, 0) => Frees::Nobody,
+            (false, _) => Frees::Waiting,
+        };
+        let outside = Length::new(self.retained.len()).unwrap();
+        if self.core.frees(outside, self.staging) != expected {
+            problems.push("P18 the core says wrongly what frees a place");
+        }
+        if expected == Frees::Nobody {
+            self.reached.nobody_frees += 1;
+            self.let_go(problems);
         }
         self.closed(problems);
     }
@@ -682,8 +702,10 @@ impl World {
                     problems
                         .push("P6 a unit was lent that the network is not lent, or has a part of");
                 }
-                if let Origin::Place { last: true } = origin {
-                    problems.push("P6 a unit was lent at the last place");
+                if let Origin::Place { last: true } = origin
+                    && self.copy[copies_of(line)] > 0
+                {
+                    problems.push("P6 a unit was lent at the last place that could be copied");
                 }
                 self.lent.insert(unit);
             }
@@ -723,22 +745,9 @@ impl World {
                         self.reached.went_on += usize::from(skip != 0);
                         self.gone.push((unit, Gone::Copied));
                     }
-                    Then::Refused(rest, reason) => {
-                        if rest != left || rest == 0 || reason != RxRefusal::NoPlaceToWait {
-                            problems.push("P16 the rest of a unit was miscounted");
-                        }
-                        if !matches!(origin, Origin::Place { last: true }) {
-                            problems.push("P7 a rest was refused for no place with places free");
-                        }
-                        self.begun.insert(unit, went);
-                        self.lost += rest;
-                        self.reached.ended_at_last += 1;
-                        self.gone.push((unit, Gone::Refused(reason)));
-                    }
                     Then::Waits(on) => {
-                        if left == 0 || matches!(origin, Origin::Place { last: true }) {
-                            problems
-                                .push("P16 a unit waits with nothing left, or at the last place");
+                        if left == 0 {
+                            problems.push("P16 a unit waits with nothing left");
                         }
                         self.begun.insert(unit, went);
                         self.core.goes_on(unit, on);
@@ -766,9 +775,8 @@ impl World {
                     self.reached.ended_late += usize::from(reason == RxRefusal::Late);
                 }
                 match reason {
-                    RxRefusal::NoPlaceToWait if !matches!(origin, Origin::Place { last: true }) => {
-                        problems
-                            .push("P7 a unit was refused for no place to wait with places free");
+                    RxRefusal::NoPlaceToWait => {
+                        problems.push("P7 a unit was refused for a place that nobody asked for");
                     }
                     RxRefusal::Late
                         if !moment.is_some_and(|since| {
@@ -805,9 +813,8 @@ impl World {
                 if head {
                     problems.push("P1 the drain ended on a head it took");
                 }
-                if let Origin::Place { last: true } = origin {
-                    problems.push("P6 a unit waits at the last place");
-                }
+                self.reached.waits_in_the_last +=
+                    usize::from(matches!(origin, Origin::Place { last: true }));
                 self.waits.push((unit, self.now));
             }
         }
@@ -822,8 +829,13 @@ impl World {
 
     /// The properties of a round's close, and of every state.
     fn closed(&self, problems: &mut Problems) {
-        if self.places_taken() >= self.staging {
-            problems.push("P6 a round closed with no place free");
+        let full = self.places_taken() >= self.staging;
+        let waits = self
+            .waits
+            .iter()
+            .any(|(unit, _)| !self.aside.contains(unit));
+        if full && !waits && !self.retained.is_empty() {
+            problems.push("P6 a round closed with no place free, a hole, and nothing that waits");
         }
         if self.waits.iter().any(|(_, since)| {
             self.now
@@ -976,7 +988,8 @@ fn search(staging: usize, loans: u8, left: Bounds, ceiling: usize) -> Found {
             reached.went_on += next.reached.went_on;
             reached.gave_way += next.reached.gave_way;
             reached.ended_late += next.reached.ended_late;
-            reached.ended_at_last += next.reached.ended_at_last;
+            reached.waits_in_the_last += next.reached.waits_in_the_last;
+            reached.nobody_frees += next.reached.nobody_frees;
             reached.unread_at_last += next.reached.unread_at_last;
             let mut path = path.clone();
             path.push(step);
@@ -1008,8 +1021,9 @@ fn run(name: &str, staging: usize, loans: u8, left: Bounds, ceiling: usize) {
             && found.reached.unread_at_last > 0
             && (left.stands == 0 || found.reached.gave_way > 0)
             && found.reached.went_on > 0
+            && found.reached.waits_in_the_last > 0
             && found.reached.ended_late > 0,
-        "the search did not reach a unit that does not decapsulate behind a waiting one and at the last place, or one in parts to its end or to its lateness: {:?}",
+        "the search did not reach a unit that does not decapsulate behind a waiting one and at the last place, one in parts to its end or to its lateness, or one that waits in the last place: {:?}",
         found.reached
     );
 }
@@ -1251,7 +1265,6 @@ fn a_unit_goes_in_parts_as_the_network_has_places() {
                         break;
                     }
                     Then::Waits(on) => core.goes_on(unit, on),
-                    Then::Refused(..) => panic!("places are free"),
                 }
                 assert_eq!(core.waiting(), 1);
                 let behind = (Need::Data((), 1), Link::Carrying((), Room::new(4, 4)));
@@ -1290,21 +1303,22 @@ fn a_copy_spends_the_room_of_each_of_its_frames() {
     assert!(room.copy().is_none());
 }
 
-/// The search reaches the last place: a newcomer that could be lent is
-/// copied there, and with no copy room refused for no place to wait.
+/// In the last place a newcomer that could be lent is copied, and with no copy room it waits there.
 #[test]
-fn the_search_reaches_the_last_place() {
-    for (copy, gone) in [
-        (1, Gone::Copied),
-        (0, Gone::Refused(RxRefusal::NoPlaceToWait)),
-    ] {
+fn a_unit_in_the_last_place_is_copied_or_waits() {
+    for copy in [1, 0] {
         let mut world = at_the_last_place(copy);
         let mut problems = Problems::new();
         world.apply(Step::Round(Given::Newcomer), &mut problems);
         world.check(&mut problems);
         assert_eq!(problems, Problems::new());
-        assert_eq!(world.gone.last(), Some(&(3, gone)));
-        assert_eq!(world.places_taken(), STAGING - 1);
+        if copy == 1 {
+            assert_eq!(world.gone.last(), Some(&(3, Gone::Copied)));
+            assert_eq!(world.places_taken(), STAGING - 1);
+        } else {
+            assert_eq!(world.waits, [(3, world.now)]);
+            assert_eq!(world.places_taken(), STAGING);
+        }
     }
 }
 

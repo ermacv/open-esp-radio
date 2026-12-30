@@ -152,11 +152,13 @@ holds one staging place until the last of them is read and it is dropped. Else
 its MSDUs are copied, each once, into blocks of the network's own that its end here
 already holds (`Receives::copied`), as many as it has room for: how many a unit has is
 never a reason to refuse it. Else the unit waits, taken, with what is left of it, behind
-what already waits, in the order of the moment each began to wait. A
-unit keeps a place (lent or waiting) only while a place stays free beside
-all that are taken, the one the control plane passes through: in the last
-place it is copied, when nothing waits, as far as the network can, and the rest
-refused for no place to wait. A unit in the last of the few places where the port
+what already waits, in the order of the moment each began to wait. **It waits in the last
+place as in any other**, and with every place taken the port's ring stands until the network takes a unit
+or the oldest is late: what finds no place is not acknowledged, and its sender has it yet. So a network that
+is slower than the air costs the CPU nothing for what it cannot take. Beacons and the controller's frames lie
+in the same ring, so they wait with it, for `late` at the most each time. In the last place a unit is copied where
+it can be, and lent only else, for a loan has no time of its own; and where every place is lent or retained, the
+oldest hole gives way. A unit in the last of the few places where the port
 joins those of several buffers is not lent to the network (`UnitHandle::Last`), which could keep it: it
 waits as any other and goes by copies alone, and a hole of its agreement does not hold it
 (`FlowingData::windows_moved`). It waits while nobody asks for that place: where the port says that its ring
@@ -171,8 +173,8 @@ decapsulate is refused for its own reason in the round that offers it,
 before what waits, its place and its link: it never waits. A data frame
 of a held link and protected data without the port's evidence of its
 integrity are refused; the refusals are counted
-by reason (`FlowingData::refusals`): no place to wait and late each have
-their own count. After the data's stop nothing is delivered: what waited
+by reason (`FlowingData::refusals`): late, and no place to wait, which is of a unit that gave its long place, each
+have their own count. After the data's stop nothing is delivered: what waited
 and what the ring stages go back unread, and the rights come home once
 nothing waits; the units the network holds are the installation machine's
 to wait for (`UnitsHome`). The rule is `design/engine-model-rx.py`'s, and

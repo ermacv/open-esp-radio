@@ -77,6 +77,12 @@ pub fn ht40_receives(cx: &mut Cx<'_>) -> Result<(), Failure> {
     receives(cx, Wide::Mhz40)
 }
 
+/// The same for an image without a gate: what its hart does not take is not acknowledged, so the router lowers its
+/// rate, and the last frame says nothing of the link.
+pub fn ht40_receives_told(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    received(cx, Wide::Mhz40).map(drop)
+}
+
 /// Bits a second that every image carries, the least of them too.
 const LIGHT: u64 = 10_000_000;
 
@@ -456,6 +462,13 @@ fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
 }
 
 fn receives(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
+    let rate = received(cx, wide)?;
+    // The guard interval is the router's choice: it sends the long one to other stations too, whatever they receive.
+    fastest(rate.as_ref(), wide)
+}
+
+/// The host's datagrams in a network as `wide`, and the rate of the router's last frame.
+fn received(cx: &mut Cx<'_>, wide: Wide) -> Result<Option<Bitrate>, Failure> {
     let joined = Joined::to(cx, wide)?;
     let taken = to_the_station(
         cx,
@@ -469,8 +482,7 @@ fn receives(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     cx.measure("the-routers-chains", radio(&joined.quiet, &behind));
     cx.measure("rate-to-the-station", json!(behind.tx_bitrate));
     leaves(cx)?;
-    // The guard interval is the router's choice: it sends the long one to other stations too, whatever they receive.
-    fastest(behind.tx_bitrate.as_ref(), wide)
+    Ok(behind.tx_bitrate)
 }
 
 /// The last frame went at MCS 7, as wide as the network.

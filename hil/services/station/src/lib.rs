@@ -233,7 +233,7 @@ pub enum Refused {
 /// The units refused, by reason, those for want of the network by their MSDUs; each count saturates.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Counts {
-    /// The network had no room, and to keep the unit would have taken the last free place.
+    /// The unit waited for the network in the one place of its kind, and the ring stood for that.
     pub no_place_to_wait: u16,
     /// It waited for the network too long.
     pub late: u16,

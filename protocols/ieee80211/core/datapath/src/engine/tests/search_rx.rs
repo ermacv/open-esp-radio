@@ -224,8 +224,6 @@ enum Fact {
     WaitedAndWent,
     /// A unit was refused for its age.
     RefusedLate,
-    /// A unit was refused for want of a place to wait.
-    RefusedForPlace,
     /// Data was refused for the link's hold.
     RefusedByTheHold,
     /// The data stopped while a unit waited.
@@ -742,41 +740,28 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                     self.skipped.push(number);
                 }
             }
-            // A unit refused for no place to wait as a frame came: the first of
-            // those the reorder let go, the newcomer or one it retained before.
-            // The reorder took its number, which passes undelivered (a held
-            // link's data is refused before the reorder and takes none), and a
-            // hole before it gave way.
-            if let Move::Arrives(index) = action
-                && !self.stopped
-                && self.refusals().no_place_to_wait > refused_before.no_place_to_wait
-            {
-                let (kind, number) = self.kinds()[index];
-                let newcomer = matches!(kind, Kind::Data | Kind::Amsdu).then_some(number);
+            self.advance_start(&held_before, waiting_before, delivered_before);
+            // The oldest hole waits no more once the reorder kept a frame in the last place that is not a
+            // ticket's, and where every place is lent or kept behind it. What was behind it waits for the
+            // network from here on, and the hole's numbers pass undelivered.
+            if !self.stopped && self.retained() > 0 {
                 let held = self.held_units();
-                let went = &self.delivered[delivered_before..];
-                let went: Vec<u16> = went
-                    .iter()
-                    .map(|id| self.kinds()[self.arrived[usize::from(*id) - 1]].1)
-                    .collect();
-                let refused = held_before
-                    .iter()
-                    .copied()
-                    .chain(newcomer)
-                    .filter(|n| n.wrapping_sub(self.start) < 0x800)
-                    .filter(|n| !held.contains(n) && !went.contains(n))
-                    .min();
-                if let Some(refused) = refused {
-                    let given_up = (self.start..refused).filter(|n| !held.contains(n));
-                    let given_up: Vec<u16> = given_up.collect();
-                    if !given_up.is_empty() {
-                        self.reached.push(Fact::TheHoleGaveWay);
+                let kept = match action {
+                    Move::Arrives(index) => {
+                        let number = self.kinds()[index].1;
+                        held.contains(&number) && !held_before.contains(&number)
                     }
-                    self.skipped.extend(given_up);
-                    self.skipped.push(refused);
+                    _ => false,
+                };
+                let taken = self.around.port.places_held();
+                let tickets = self.around.told.desk.home();
+                if kept && taken + tickets >= P || taken >= P && self.waiting() == 0 {
+                    let hole = self.start.wrapping_add(self.span());
+                    let behind = held.iter().copied().filter(|n| *n > hole).min();
+                    self.skipped.extend(hole..behind.unwrap_or(hole));
+                    self.reached.push(Fact::TheHoleGaveWay);
                 }
             }
-            self.advance_start(&held_before, waiting_before, delivered_before);
         }
         drop((waited, services));
         self.reach(
@@ -821,7 +806,6 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             refused_before,
             &waits_before,
             link_before,
-            places_before + ring_before,
             may_refuse,
         );
     }
@@ -859,10 +843,6 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                     .any(|id| waits_before.iter().any(|(waited, _)| waited == id)),
             ),
             (Fact::RefusedLate, now.late > before.late),
-            (
-                Fact::RefusedForPlace,
-                now.no_place_to_wait > before.no_place_to_wait,
-            ),
             (
                 Fact::WentInParts,
                 went.iter()
@@ -1009,7 +989,6 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         before: RxRefusals,
         waits_before: &[(u8, u64)],
         link_before: Link,
-        places_before: usize,
         may_refuse: RxRefusals,
     ) {
         let now = self.around.micros;
@@ -1063,10 +1042,15 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 .push("P15 the reorder keeps what a stranger sent");
         }
         let places = P;
-        // P6 (and P10's place): while the data flows a place is free when a
-        // round closes, the one the control plane and the hole's frame pass.
-        if !self.stopped && self.around.port.places_held() >= places {
-            self.problems.push("P6 a round closed with no place free");
+        // P6 (and P10's place): while the data flows a place is free when a round closes, or a unit waits
+        // whose time frees one, for the control plane and for the hole's frame.
+        if !self.stopped
+            && self.around.port.places_held() >= places
+            && self.retained() > 0
+            && waiting == 0
+        {
+            self.problems
+                .push("P6 a round closed with no place free, a hole, and nothing that waits");
         }
         // P4: every management frame and EAPOL that left the ring while the
         // data flows was read in its round (without an agreement EAPOL is
@@ -1112,12 +1096,14 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             self.problems
                 .push("P7 a unit was refused for a hold that was not");
         }
-        // A newcomer is refused for no place only where the places the
-        // step began with, the newcomer and the one that a frame for the controller may take leave
-        // none free.
-        if refused.no_place_to_wait > before.no_place_to_wait && places_before + 2 < places {
+        // A place is asked of nobody but of the joined unit in the last long one.
+        if refused.no_place_to_wait > before.no_place_to_wait
+            && !waits_before
+                .iter()
+                .any(|(id, _)| self.kind(*id) == Some(Kind::Joined))
+        {
             self.problems
-                .push("P7 a unit was refused for no place to wait with places free");
+                .push("P7 a unit was refused for a place that nobody asked for");
         }
         // P16: a joined unit waits for its network alone, behind no hole.
         let run = self.waiting_run();
@@ -1743,7 +1729,6 @@ fn every_order_with_every_place_taken_keeps_its_properties() {
             Fact::WaitedAndWent,
             Fact::RefusedLate,
             Fact::StoppedOverAWait,
-            Fact::RefusedForPlace,
         ],
     );
 }
@@ -1770,7 +1755,6 @@ fn with_every_place_taken_behind_a_hole_keeps_its_properties_as_far_as(reach: Re
             Fact::WaitedAndWent,
             Fact::RefusedLate,
             Fact::StoppedOverAWait,
-            Fact::RefusedForPlace,
             Fact::TheHoleGaveWay,
             Fact::ReleasedByTheGap,
         ],

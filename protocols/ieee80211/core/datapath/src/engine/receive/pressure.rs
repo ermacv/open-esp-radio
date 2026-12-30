@@ -23,12 +23,10 @@
 //! - A unit is copied an MSDU at a time, as many as the network has room for, over as many rounds as
 //!   that takes: at the head of its line it waits with what is left of it ([`Part`]). How many MSDUs it
 //!   has is never a reason to refuse it, and what is refused of it is counted by the MSDU.
-//! - A unit keeps a place (lent or waiting) only while a place stays free
-//!   beside all that are taken, the one the control plane passes through: in
-//!   the last place it is copied, when nothing waits, as far as the network can
-//!   copy it, and what is left is refused for no place to wait. A newcomer from the ring can
-//!   be in it, or, when the reorder keeps the newcomer or lets it go behind
-//!   others, the first unit the reorder lets go.
+//! - **A unit waits in the last place as in any other**, and with every place taken the port's ring
+//!   stands until the network takes one or the oldest is late. What it brings behind them is not
+//!   acknowledged meanwhile, and its sender has it yet. A newcomer in the last place is copied where it can be, and
+//!   lent only else: a loan has no time of its own.
 //! - A unit that the network is not lent ([`Unit::lendable`]) waits and is copied as any other. It is one of
 //!   a kind of which the port has few, so it waits for no client's link: none of the first data is one. And it
 //!   waits only while nobody asks for its place: where the port's ring stands for one, what is left of it is
@@ -62,6 +60,17 @@ pub(super) trait Unit<const N: usize>: Slotted<N> + Sized {
 
     /// Whose place it lies in.
     fn lies(&self) -> Lies;
+}
+
+/// What frees a staging place when the port has none.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Frees {
+    /// Nothing has to: there is one.
+    Free,
+    /// One of those that wait, by its network or by its time.
+    Waiting,
+    /// Nobody in a time of its own: all are lent or retained.
+    Nobody,
 }
 
 /// Whether others may ask for the place of a unit that waits.
@@ -204,8 +213,6 @@ pub(super) struct Part {
 pub(super) enum Then {
     /// Nothing is left: it goes back.
     Back,
-    /// So many MSDUs are left, and it is in the last place: they are refused, and it goes back.
-    Refused(u16, RxRefusal),
     /// It waits with what is left.
     Waits(GoesOn),
 }
@@ -474,6 +481,16 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
         self.first = first;
     }
 
+    /// Where the next place comes from, of the `staging` of the port, `outside` of them the reorder's.
+    pub(super) fn frees(&self, outside: Length<PLACES>, staging: usize) -> Frees {
+        let kept = outside.get().saturating_add(usize::from(self.lent));
+        match self.units.count() {
+            0 if kept >= staging => Frees::Nobody,
+            waiting if kept.saturating_add(waiting) >= staging => Frees::Waiting,
+            _ => Frees::Free,
+        }
+    }
+
     /// The controller was lent a unit.
     pub(super) const fn lends(&mut self) {
         self.lent = self.lent.saturating_add(1);
@@ -724,7 +741,7 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
     /// refused for its reason; a held link's refused; behind
     /// one that waits it waits too (the room has two dimensions: a
     /// later unit could be lent where the waiting one cannot be copied),
-    /// else it is delivered; one in the last free place keeps no place.
+    /// else it is delivered, or waits, in the last free place too.
     pub(super) fn offer<T, W>(
         &mut self,
         unit: U,
@@ -762,9 +779,6 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
         } else {
             unit
         };
-        if place == Place::Last {
-            return Decision::Refused(Kind::Unit(unit), RxRefusal::NoPlaceToWait, count);
-        }
         self.goes_on(unit, waits(0));
         Decision::Kept
     }
@@ -889,10 +903,10 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
         turn
     }
 
-    /// Lend `unit` while the network has `room` to borrow (a unit at the last `place`
-    /// keeps none: not a loan, nor does one of which a part was copied), else copy as far as it has
+    /// Lend `unit` while the network has `room` to borrow (not one of which a part was copied, and at the last
+    /// `place` only what it cannot copy), else copy as far as it has
     /// room to copy: of its MSDUs the network has `gone`, and `left`, one at least, it has not. What is
-    /// left behind the copies `waits`, or is refused in the last place.
+    /// left behind the copies `waits`.
     ///
     /// # Errors
     ///
@@ -905,7 +919,8 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
         (place, waits): (Place, impl FnOnce(u16) -> GoesOn),
         room: &mut Room,
     ) -> Result<Decision<U::Lendable, U, A, T, W>, U> {
-        let unit = if gone == 0 && place == Place::Held {
+        let lends = place == Place::Held || room.copy == 0;
+        let unit = if gone == 0 && lends {
             match unit.lendable() {
                 Ok(unit) => match room.lend() {
                     Some(permit) => {
@@ -926,13 +941,9 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
         if rest != 0 && gone == 0 {
             self.in_parts.begun = self.in_parts.begun.saturating_add(1);
         }
-        let then = match (rest, place) {
-            (0, _) => Then::Back,
-            (_, Place::Held) => Then::Waits(waits(gone.saturating_add(copies.count()))),
-            (_, Place::Last) => {
-                self.loses(rest);
-                Then::Refused(rest, RxRefusal::NoPlaceToWait)
-            }
+        let then = match rest {
+            0 => Then::Back,
+            _ => Then::Waits(waits(gone.saturating_add(copies.count()))),
         };
         let part = Part {
             skip: gone,
@@ -966,7 +977,7 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Place {
     Held,
-    /// The unit is in the last one: it is not to stay there.
+    /// The unit is in the last one: it may wait there, and is not retained in it.
     Last,
 }
 
