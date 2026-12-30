@@ -1,0 +1,22 @@
+# What the facts of the RTC watchdog and the super watchdog cite: the vendor's headers and driver, and the stand's
+# observations of the block on the ESP32-S31.
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_RTC_WDT"
+description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d: components/soc/esp32s31/register/soc/rtc_wdt_reg.h sha256 e97d0038a7eb2a4ee7d333a13a31470d948214a106277951d7df81205e3103df (lines 13-221): CONFIG0 at DR_REG_RTC_WDT_BASE + 0x0 with PAUSE_IN_SLP 9 (reset one), APPCPU_RESET_EN 10, PROCPU_RESET_EN 11, FLASHBOOT_MOD_EN 12 (reset one), SYS_RESET_LENGTH 15:13 and CPU_RESET_LENGTH 18:16 (reset one), STG3 21:19, STG2 24:22, STG1 27:25, STG0 30:28, EN 31; WPROTECT at + 0x18 WKEY (reset zero); SWD_CONFIG at + 0x1c with SWD_RESET_FLAG 0 (RO), SWD_AUTO_FEED_EN 18, SWD_RST_FLAG_CLR 19 (WT), SWD_SIGNAL_WIDTH 29:20 (reset 300), SWD_DISABLE 30, SWD_FEED 31 (WT); SWD_WPROTECT at + 0x20 SWD_WKEY (reset zero). rtc_wdt_struct.h sha256 06fda521583f3f1020afabbdc54c87ae126a3adb25b2fa1eb6896a4816ab9d44 declares CONFIG0 bits 8:0 and SWD_CONFIG bits 17:1 reserved. reg_base.h sets DR_REG_RTC_WDT_BASE 0x20801000. components/esp_hal_wdt/esp32s31/include/hal/rwdt_ll.h sha256 b53c1c805c55ae25cd99689840e98652cfd127e1cf56312163514b00d8cae361 names both keys 0x50D83AA1."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/rtc_wdt_reg.h, sha256 e97d0038a7eb2a4ee7d333a13a31470d948214a106277951d7df81205e3103df: the register header whose definitions, field bit positions, access classes, defaults and descriptions the imported registers and fields take."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_PMU_LL_PAUSE_WDT"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_pmu/esp32s31/include/hal/pmu_ll.h:137-140: pmu_ll_hp_set_pause_watchdog(hw, mode, bool pause_wdt) stores pause_wdt in syscntl.dig_pause_wdt: one pauses the digital watchdogs in that mode."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_RWDT_LL_PAUSE_IN_SLEEP"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_wdt/esp32s31/include/hal/rwdt_ll.h:228-236: rwdt_ll_set_pause_in_sleep_en(hw, bool enable) stores 1 in config0.wdt_pause_in_slp to pause the RTC watchdog while the chip sleeps, 0 to keep it running."
+
+[[sources]]
+id = "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"
+description = "Vendor SVD pinned in artifacts.toml: https://github.com/ermacv/esp-pacs at a1f6cf68e199f4ee469dbc7cff9de5539e81d7da, esp32s31/svd/esp32s31.base.svd, sha256 aab379aadb23b2c1f40e3692291347f6be426d711b2fd4d974259e039d13748c (its licenseText). The import takes register and field names, offsets, address-block sizes, interrupt bindings and the reset of bits no header field states from it; every header disagreement is decided by the header."

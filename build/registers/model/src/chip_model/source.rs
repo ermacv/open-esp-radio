@@ -61,6 +61,9 @@ pub struct Instance {
     pub sources: Vec<String>,
     #[serde(default)]
     pub clocks: Vec<Control>,
+    /// The clocks its unit asks for that no bit of the chip shuts.
+    #[serde(default)]
+    pub ungated: Vec<Ungated>,
     #[serde(default)]
     pub resets: Vec<Control>,
     #[serde(default)]
@@ -88,6 +91,14 @@ pub struct Control {
     /// reset puts them at their reset values, and a power has them in what it feeds.
     #[serde(default)]
     pub registers: Option<RegistersBehind>,
+}
+
+/// A clock of an instance that no bit shuts, so that no owner has a gate to open before the block runs. A mux may select it.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Ungated {
+    pub role: String,
+    pub sources: Vec<String>,
 }
 
 /// The registers of an instance that a shut gate or a power that is off keeps from the CPU, so that a store

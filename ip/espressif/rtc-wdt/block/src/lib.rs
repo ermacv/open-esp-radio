@@ -1,9 +1,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! The low-power watchdog block, `LP_WDT`: the RTC watchdog (RWDT) over the
-//! PAC's `LpWdt` part and the super watchdog (SWD) over its `LpWdtSwd`
-//! part.
+//! Espressif's RTC watchdog (RWDT), over the unit's division [`registers::Watchdog`],
+//! and the super watchdog (SWD), over [`registers::SuperWatchdog`].
 //!
 //! Each has a write-protect word; the hardware drops a store to the
 //! watchdog's other words while the word holds anything but the key. Every
@@ -27,12 +26,16 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_machine_mmio::{At, Placement};
-pub use oer_soc_espressif_esp32s31_pac::rtc_wdt::dictionaries::StageAction;
-use oer_soc_espressif_esp32s31_pac::{
-    instances,
-    rtc_wdt::{LpWdt, LpWdtSwd, swd_wprotect::SwdWkey, wprotect::WdtWkey},
-};
+use oer_portable_machine_mmio::Placement;
+
+use registers::{swd_wprotect::SwdWkey, wprotect::WdtWkey};
+
+/// The unit's registers and divisions, rendered from its facts (`build.rs`).
+pub mod registers {
+    include!(concat!(env!("OUT_DIR"), "/registers.rs"));
+}
+
+pub use registers::dictionaries::StageAction;
 
 #[cfg(test)]
 mod tests;
@@ -114,8 +117,8 @@ pub struct Stage1 {
 /// The RTC watchdog as found: armed or not, as the earlier stage or its
 /// own [`ArmedRtcWatchdog::disarm`] left it.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct RtcWatchdog<P: Placement = At<instances::LpWdt>> {
-    words: LpWdt<P>,
+pub struct RtcWatchdog<P: Placement> {
+    words: registers::Watchdog<P>,
 }
 
 /// The armed RTC watchdog: its stages follow the last feed. Whoever owns it
@@ -126,13 +129,13 @@ pub struct RtcWatchdog<P: Placement = At<instances::LpWdt>> {
 /// [`disarm`](Self::disarm), which its owner calls where the watchdog's
 /// work ends.
 #[must_use = "the armed RTC watchdog resets the chip unless it is fed"]
-pub struct ArmedRtcWatchdog<P: Placement = At<instances::LpWdt>> {
-    words: LpWdt<P>,
+pub struct ArmedRtcWatchdog<P: Placement> {
+    words: registers::Watchdog<P>,
 }
 
 impl<P: Placement> RtcWatchdog<P> {
     /// The device over its part, untouched.
-    pub const fn new(words: LpWdt<P>) -> Self {
+    pub const fn new(words: registers::Watchdog<P>) -> Self {
         Self { words }
     }
 
@@ -214,13 +217,13 @@ impl<P: Placement> ArmedRtcWatchdog<P> {
 
 /// The super watchdog.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct SuperWatchdog<P: Placement = At<instances::LpWdt>> {
-    words: LpWdtSwd<P>,
+pub struct SuperWatchdog<P: Placement> {
+    words: registers::SuperWatchdog<P>,
 }
 
 impl<P: Placement> SuperWatchdog<P> {
     /// The device over its part, untouched.
-    pub const fn new(words: LpWdtSwd<P>) -> Self {
+    pub const fn new(words: registers::SuperWatchdog<P>) -> Self {
         Self { words }
     }
 

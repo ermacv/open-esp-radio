@@ -1,6 +1,6 @@
-# Imported by `cargo registers import` from the pinned vendor SVD and
-# ESP-IDF headers (registers/import.toml), with the curated refinements
-# merged into it; this file, not the import, is the source of truth.
+# The registers of the RTC watchdog and the super watchdog: imported from the pinned vendor SVD and
+# ESP-IDF headers, with the curated refinements merged in. This file is the
+# source of truth; what it cites is in sources.toml.
 
 [type]
 name = "RTC_WDT"
@@ -410,3 +410,10 @@ name = "CLK_EN"
 bits = "31"
 class = "plain"
 description = "need_des"
+
+[[dictionaries]]
+name = "WATCHDOG_PAUSE"
+description = "A watchdog in a power mode or in sleep: running, or paused."
+width = 1
+values = [{ name = "RUNNING", value = 0x0, description = "The watchdog runs.", sources = ["ESP_IDF_4D80C1B2_S31_PMU_LL_PAUSE_WDT", "ESP_IDF_4D80C1B2_S31_RWDT_LL_PAUSE_IN_SLEEP"] }, { name = "PAUSED", value = 0x1, description = "The watchdog is paused.", sources = ["ESP_IDF_4D80C1B2_S31_PMU_LL_PAUSE_WDT", "ESP_IDF_4D80C1B2_S31_RWDT_LL_PAUSE_IN_SLEEP"] }]
+sources = ["ESP_IDF_4D80C1B2_S31_PMU_LL_PAUSE_WDT", "ESP_IDF_4D80C1B2_S31_RWDT_LL_PAUSE_IN_SLEEP"]

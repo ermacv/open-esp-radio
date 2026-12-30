@@ -12,13 +12,14 @@ use crate::peripherals::system_timer::{SystimerClock, system_timer};
 use crate::peripherals::timer_group::{ShutAlarm, ShutAlarm0, ShutAlarm1};
 use crate::system::boot::{Clocks, EarlyConsole};
 use crate::system::cores::{self, Cores};
+use oer_ip_espressif_rtc_wdt_block::{ArmedRtcWatchdog, RtcWatchdog, SuperWatchdog};
 use oer_portable_machine_mmio::Shut;
 use oer_portable_memory_placement::Right;
 use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Found,
 };
-use oer_soc_espressif_esp32s31_ip_lp_wdt_block::{ArmedRtcWatchdog, RtcWatchdog, SuperWatchdog};
+use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::WatchdogPlaced;
 use oer_soc_espressif_esp32s31_pac::ownership::DebugPeripherals;
 use oer_soc_espressif_family_boot::adoption::Port;
 use oer_soc_espressif_family_contracts_platform::HartLine;
@@ -47,8 +48,8 @@ pub struct WatchdogParts {
     pub main1: MainWatchdog1,
     pub group0: TimerGroup0Clock,
     pub group1: TimerGroup1Found,
-    pub rtc: RtcWatchdog,
-    pub super_watchdog: SuperWatchdog,
+    pub rtc: RtcWatchdog<WatchdogPlaced>,
+    pub super_watchdog: SuperWatchdog<WatchdogPlaced>,
 }
 
 /// The watchdogs as the runtime's arming leaves them: both main watchdogs
@@ -56,8 +57,8 @@ pub struct WatchdogParts {
 pub struct Watchdogs {
     pub main0: MainWatchdog0,
     pub main1: MainWatchdog1,
-    pub rtc: ArmedRtcWatchdog,
-    pub super_watchdog: SuperWatchdog,
+    pub rtc: ArmedRtcWatchdog<WatchdogPlaced>,
+    pub super_watchdog: SuperWatchdog<WatchdogPlaced>,
 }
 
 /// What the arming gives: the watchdogs, and the timer groups' clock words, each group shut behind its watchdog's stop.

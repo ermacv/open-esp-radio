@@ -52,7 +52,6 @@ types = [
     "types/pvt.toml",
     "types/rfpll.toml",
     "types/rtc-timer.toml",
-    "types/rtc-wdt.toml",
     "types/sar-master.toml",
     "types/sar-slave.toml",
     "types/saradc.toml",
@@ -69,6 +68,7 @@ units = [
     "ip/espressif/ecc",
     "ip/espressif/fe",
     "ip/espressif/modem-pwr",
+    "ip/espressif/rtc-wdt",
     "ip/espressif/sha",
     "ip/espressif/spi-mem-c",
     "ip/espressif/spi-mem-s",
@@ -721,6 +721,10 @@ type = "RTC_WDT"
 base = 0x20801000
 extent = { size = 0x400 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L98", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
+# The word of the watchdog in the keeper of the LP clocks has its reset alone.
+ungated = [
+  { role = "slow", sources = ["ESP_IDF_4D59230D_S31_LP_CLKRST_STRUCT_H_L136"] },
+]
 resets = [
   { role = "block", field = "LP_AON_CLKRST.LP_AONCLKRST_WDT.LP_AONCLKRST_LP_WDT_RST_EN", sources = ["ESP_IDF_4D59230D_S31_LP_CLKRST_STRUCT_H_L136"] },
 ]

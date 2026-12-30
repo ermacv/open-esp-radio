@@ -219,12 +219,12 @@ registers = ["TIMERGRP1_CTRL0"]
 [[partitions.parts]]
 name = "LpWdt"
 instance = "LP_WDT"
-registers = ["CONFIG0", "CONFIG1", "CONFIG2", "FEED", "WPROTECT"]
+division = "Watchdog"
 
 [[partitions.parts]]
 name = "LpWdtSwd"
 instance = "LP_WDT"
-registers = ["SWD_CONFIG", "SWD_WPROTECT"]
+division = "SuperWatchdog"
 
 [[partitions]]
 name = "TimerGroup0Peripherals"
@@ -1307,11 +1307,6 @@ reason = "No owner yet: no driver reaches these words."
 [[unclaimed]]
 instance = "RTC_TIMER"
 registers = ["TAR1_LOW", "TAR1_HIGH", "MAIN_BUF1_LOW", "MAIN_BUF1_HIGH", "MAIN_OVERFLOW", "INT_ST", "INT_ENA", "LP_INT_RAW", "LP_INT_ST", "LP_INT_ENA", "LP_INT_CLR", "DATE"]
-reason = "No owner yet: no driver reaches these words."
-
-[[unclaimed]]
-instance = "LP_WDT"
-registers = ["CONFIG3", "CONFIG4", "INT_RAW", "INT_ST", "INT_ENA", "INT_CLR", "PAUSE_EN", "DATE"]
 reason = "No owner yet: no driver reaches these words."
 
 [[unclaimed]]
