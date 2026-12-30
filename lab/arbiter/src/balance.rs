@@ -31,8 +31,9 @@ pub const CAP: Duration = Duration::from_secs(3600);
 pub const ACTIVE_WINDOW: Duration = Duration::from_secs(24 * 3600);
 /// Divisible work runs at least this long before it yields to a waiter.
 pub const MIN_SLICE: Duration = Duration::from_secs(10 * 60);
-/// No lease runs longer than this; its holder is then terminated.
-pub const HARD_LIMIT: Duration = Duration::from_secs(3600);
+/// No lease runs longer than this; its holder is then terminated. The longest scenario, `station-by-night`, holds its
+/// board for an hour and a half: a clock of 32 bits of microseconds comes round in 72 minutes.
+pub const HARD_LIMIT: Duration = Duration::from_secs(2 * 3600);
 
 /// One owner's standing.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
