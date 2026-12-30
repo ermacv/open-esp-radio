@@ -18,10 +18,20 @@ const CHANNEL: Ghz2_4Channel = match Ghz2_4Channel::new(crate::HOME, ChannelWidt
 pub(crate) const KEPT: Group = Group::for_role(
     AP,
     &["access-point"],
-    &[Case {
-        name: "a-place-for-a-beacon",
-        run: a_place_for_a_beacon,
-    }],
+    &[
+        Case {
+            name: "a-place-for-a-beacon",
+            run: a_place_for_a_beacon,
+        },
+        Case {
+            name: "fewer-rules",
+            run: fewer_rules,
+        },
+        Case {
+            name: "rules-behind-a-cipher",
+            run: rules_behind_a_cipher,
+        },
+    ],
 );
 
 pub(crate) const CASES: Group = Group::for_role(
@@ -615,6 +625,102 @@ enum Behind {
     Deauthentication,
     Pings,
     OnePing,
+    /// A frame of a kind, in the clear or under the key, twice.
+    Kind(&'static str, bool),
+}
+
+const KINDS: [&str; 6] = ["arp", "0808", "eapol", "dhcp-67-68", "dhcp-68-67", "icmp"];
+
+/// The body of a frame of `kind`.
+fn body_of(kind: &str) -> Vec<u8> {
+    let of = |a: u8, b: u8| {
+        let mut body = vec![0xaa, 0xaa, 3, 0, 0, 0, a, b];
+        body.extend([0; 60]);
+        body
+    };
+    let ip = |protocol: u8, from: u16, to: u16| {
+        let mut body = vec![0xaa, 0xaa, 3, 0, 0, 0, 0x08, 0x00];
+        body.extend([
+            0x45, 0, 0, 60, 0, 1, 0, 0, 64, protocol, 0, 0, 10, 0, 0, 2, 10, 0, 0, 1,
+        ]);
+        body.extend(from.to_be_bytes());
+        body.extend(to.to_be_bytes());
+        body.extend([0; 36]);
+        body
+    };
+    match kind {
+        "arp" => of(8, 6),
+        "0808" => of(8, 8),
+        "eapol" => of(0x88, 0x8e),
+        "dhcp-67-68" => ip(17, 67, 68),
+        "dhcp-68-67" => ip(17, 68, 67),
+        "icmp" => ip(1, 0x0800, 0),
+        _ => ip(17, 5000, 5000),
+    }
+}
+
+/// Which rules keep the buffer as some of them are on: rule k by the bits 6 - k and 13 - k.
+fn fewer_rules(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [b, _] = STATIONS;
+    let (ap, own) = linked(cx, Protection::Open)?;
+    let rate = Rate::Ofdm24M;
+    cx.device(AP)?.call(SetRate { rate }, STEP)?;
+    let control = word(cx, b, 0x120, None)?;
+    let (mut all, mut at, mut n) = (Vec::new(), 0, 0);
+    let sets: [&[u16]; 10] = [
+        &[0, 1, 2, 3, 4, 5],
+        &[0, 1],
+        &[0, 2],
+        &[0, 3],
+        &[0, 4],
+        &[0, 5],
+        &[0, 2, 3],
+        &[0, 2, 3, 5],
+        &[0, 1, 2, 3, 4],
+        &[1, 2, 3, 4, 5],
+    ];
+    for set in sets {
+        let bits = set
+            .iter()
+            .fold(0, |all, k| all | 1 << (6 - k) | 1 << (13 - k));
+        word(cx, b, 0x120, Some(control & !0x3f7e | bits))?;
+        for kind in KINDS {
+            n += 1;
+            let said = one_go(cx, (b, ap, own), Behind::Kind(kind, false), n, &mut at)?;
+            let line = format!("{set:?} {kind:<10} {said}");
+            println!("{line}");
+            all.push(line);
+        }
+    }
+    keep(cx, b, "written/fewer-rules", &all);
+    Ok(())
+}
+
+/// The same rules for frames under a pairwise key, whose body begins behind the header of the cipher.
+fn rules_behind_a_cipher(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [b, _] = STATIONS;
+    let (ap, own) = linked(cx, Protection::Sealed(Key::First))?;
+    let rate = Rate::Ofdm24M;
+    cx.device(AP)?.call(SetRate { rate }, STEP)?;
+    let (mut all, mut at, mut n) = (Vec::new(), 0, 0);
+    let first = word(cx, b, 0x124, None)?;
+    let mut rows: Vec<(u32, &'static str, bool)> = Vec::new();
+    for kind in KINDS.into_iter().chain(["udp"]) {
+        rows.extend([(first, kind, true); 3]);
+    }
+    rows.extend([(first, "eapol", false); 3]);
+    // The first rule's offset eight octets on, where the type lies behind the cipher's header.
+    rows.extend([(first + 8, "arp", true); 3]);
+    for (place, kind, sealed) in rows {
+        word(cx, b, 0x124, Some(place))?;
+        n += 1;
+        let said = one_go(cx, (b, ap, own), Behind::Kind(kind, sealed), n, &mut at)?;
+        let line = format!("place {place:08x} {kind:<10} sealed {sealed} {said}");
+        println!("{line}");
+        all.push(line);
+    }
+    keep(cx, b, "written/rules-behind-a-cipher", &all);
+    Ok(())
 }
 
 /// The station's radio level stands still, its ring fills, and beacons come beside what is named.
@@ -760,6 +866,23 @@ fn one_go(
     let mut ends = Vec::new();
     match behind {
         Behind::Beacons => {}
+        Behind::Kind(kind, sealed) => {
+            for k in 0..2 {
+                let (flags, number) = if sealed {
+                    (0x42, 0)
+                } else {
+                    (0x02, 0x200 + 2 * n + k)
+                };
+                let mut frame = header([0x88, flags], [own, ap, ap], number << 4);
+                frame.extend([0, 0]);
+                if sealed {
+                    frame.extend([0; 8]);
+                }
+                frame.extend(body_of(kind));
+                let attempts = if sealed { 0x81 } else { 1 };
+                ends.push(write(cx, AP, true, attempts, &frame)?);
+            }
+        }
         Behind::Deauthentication => {
             for k in 0..2 {
                 let mut frame = header([0xc0, 0], [own, ap, ap], (0x400 + 2 * n + k) << 4);

@@ -281,10 +281,15 @@ fn written(
         } else {
             FrameClass::Management
         },
-        sealed: FrameProtection::Unprotected,
+        // The highest bit: the frame goes under the pairwise key.
+        sealed: if asked.attempts & 0x80 == 0 {
+            FrameProtection::Unprotected
+        } else {
+            FrameProtection::Protected
+        },
         plan: ManagementTxPlan::new(
             LegacyRate::Ofdm24M,
-            NonZeroU8::new(asked.attempts).unwrap_or(NonZeroU8::MIN),
+            NonZeroU8::new(asked.attempts & 0x7f).unwrap_or(NonZeroU8::MIN),
         ),
         until: now.checked_add(ASKS).ok_or(Refusal::StepFailed)?,
         goes: FrameGoes::Home,
