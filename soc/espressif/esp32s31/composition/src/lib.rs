@@ -40,6 +40,8 @@
 #[cfg(all(target_arch = "riscv32", oer_cpu_load))]
 pub mod account;
 pub mod addresses;
+#[cfg(target_arch = "riscv32")]
+pub mod ahead;
 /// The brownout detector, which a program has on from its start: its switch off and on again.
 pub mod brownout {
     pub use oer_soc_espressif_esp32s31_drivers_brownout::{

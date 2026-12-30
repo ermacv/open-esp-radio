@@ -142,6 +142,28 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
         code == STALL
     }
 
+    /// MEASURE (770/9): the raw timeouts and the limit of the instruction buses.
+    pub(crate) fn timeouts(&self) -> [u32; 2] {
+        // 1, 2, 4, 8: the instruction buses 0 and 1, the data buses 0 and 1. The limit, and 1 << 16 where it is on.
+        let raw = self.status.read_hp_core_timeout_int_raw();
+        let limit = self.status.read_hp_core_ibus_timeout_conf();
+        [
+            u32::from(raw.hp_core0_ibus_timeout_int_raw())
+                | u32::from(raw.hp_core1_ibus_timeout_int_raw()) << 1
+                | u32::from(raw.hp_core0_dbus_timeout_int_raw()) << 2
+                | u32::from(raw.hp_core1_dbus_timeout_int_raw()) << 3,
+            u32::from(limit.hp_core_ibus_timeout_thres())
+                | u32::from(limit.hp_core_ibus_timeout_protect_en()) << 16,
+        ]
+    }
+
+    /// MEASURE (770/9): the raw timeouts cleared.
+    pub(crate) fn clear_timeouts(&mut self) {
+        self.status.trigger_hp_core_timeout_int_clr(|w| {
+            w.hp_core0_ibus_timeout_int_clr();
+        });
+    }
+
     /// Whether the hardware reports `core` stalled.
     pub fn is_stalled(&self, core: Hart) -> bool {
         let status = self.status.read_hp_cpu_corestalled_st();
