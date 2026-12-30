@@ -44,39 +44,24 @@ unsafe extern "C" {
 }
 
 const LINES: usize = 4096;
-/// A way of the cache, in lines.
-const WAY: usize = 256;
 #[repr(C, align(64))]
 struct Line([AtomicU32; 16]);
 static CODE: [Line; LINES] = [const { Line([const { AtomicU32::new(0) }; 16]) }; LINES];
 const CALLS: usize = 1024;
 static LIST: [AtomicU32; CALLS] = [const { AtomicU32::new(0) }; CALLS];
 
-const RETURNS: u32 = 0x0000_8067;
-/// The same of two octets, and nothing of two behind it.
-const RETURNS_2: u32 = 0x0001_8082;
-/// `addi a0, a0, 0`.
-const STAYS: u32 = 0x0005_0513;
+/// `c.jr ra`, `c.nop`, `cm.push {ra}, -16`, `cm.popret {ra}, 16`, and the two of
+/// `{ra, s0}`, `{ra, s0-s1}` and, of 32, `{ra, s0-s3}`.
+const RETURNS: u16 = 0x8082;
+const NOTHING: u16 = 0x0001;
+const PUSHES: [u16; 4] = [0xb842, 0xb852, 0xb862, 0xb882];
+const POPS: [u16; 4] = [0xbe42, 0xbe52, 0xbe62, 0xbe82];
+/// Where a line is entered, in halves of a word: behind a return that lies at its beginning.
+const ENTRY: usize = 4;
 
-/// `addi a0, zero, n`.
-const fn gives(n: u32) -> u32 {
-    n << 20 | 0x513
-}
-
-/// `beq` (0) or `bne` (1) of `zero, zero`, `to` words on.
-const fn branches(bne: u32, to: i32) -> u32 {
-    let by = (to * 4) as u32;
-    (by >> 12 & 1) << 31
-        | (by >> 5 & 0x3f) << 25
-        | bne << 12
-        | (by >> 1 & 0xf) << 8
-        | (by >> 11 & 1) << 7
-        | 0x63
-}
-
-/// `jal zero`, `to` words on.
-const fn jumps(to: i32) -> u32 {
-    let by = (to * 4) as u32;
+/// `jal zero`, `by` octets on.
+const fn jumps(by: i32) -> u32 {
+    let by = by as u32;
     (by >> 20 & 1) << 31
         | (by >> 1 & 0x3ff) << 21
         | (by >> 11 & 1) << 20
@@ -84,26 +69,51 @@ const fn jumps(to: i32) -> u32 {
         | 0x6f
 }
 
-/// The word `at` of a line that `n` is asked of, by the kind of its code, which leaves the line at `w`. Kinds 2 and 3 are
-/// entered at word 2 and end at word 1.
-fn word(kind: u8, w: usize, n: u32, at: usize) -> u32 {
-    let back = 1 - w as i32;
-    match (kind, at) {
-        (2 | 3, 0) => 0,
-        (2 | 3, 1) => RETURNS,
-        (2 | 3, 2) | (_, 0) => gives(n),
-        (0, _) if at == w => RETURNS,
-        (1, _) if at == w => RETURNS_2,
-        (2, _) if at == w => jumps(back),
-        (3, _) if at == w => branches(0, back),
-        // Not taken: to the line behind, or to the one before.
-        (4, _) if at == w => branches(1, 16 - w as i32),
-        (5, _) if at == w => branches(1, -16 - w as i32),
-        (4 | 5, _) if at == w + 1 => RETURNS,
-        (6.., 1) => RETURNS,
-        // Behind the end nobody comes.
-        _ => STAYS,
+/// `c.j`, `by` octets on.
+const fn jumps_short(by: i32) -> u16 {
+    let b = by as u32;
+    (0xa001
+        | (b >> 11 & 1) << 12
+        | (b >> 4 & 1) << 11
+        | (b >> 8 & 3) << 9
+        | (b >> 10 & 1) << 8
+        | (b >> 6 & 1) << 7
+        | (b >> 7 & 1) << 6
+        | (b >> 1 & 7) << 3
+        | (b >> 5 & 1) << 2) as u16
+}
+
+/// A line that gives `n`, left by `kind` at the half `h`.
+fn line(kind: u8, h: usize, n: u32) -> [u16; 32] {
+    let mut line = [NOTHING; 32];
+    line[0] = RETURNS;
+    let gives = n << 20 | 0x513;
+    line[ENTRY] = gives as u16;
+    line[ENTRY + 1] = (gives >> 16) as u16;
+    if let 1..=4 = kind {
+        line[ENTRY + 2] = PUSHES[usize::from(kind) - 1];
     }
+    let here = h as i32 * 2;
+    let long = match kind {
+        // `jalr zero, -8(t1)`: the walk calls by `t1`.
+        6 => Some(0xff83_0067),
+        7 => Some(jumps(-here)),
+        _ => None,
+    };
+    match long {
+        Some(word) => {
+            line[h] = word as u16;
+            line[h + 1] = (word >> 16) as u16;
+        }
+        None => {
+            line[h] = match kind {
+                0 => RETURNS,
+                5 => jumps_short(-here),
+                _ => POPS[usize::from(kind) - 1],
+            }
+        }
+    }
+    line
 }
 
 fn run<W: Work>(cache: &mut L1Cache, work: W) {
@@ -130,58 +140,44 @@ fn cold(cache: &mut L1Cache) {
     }
 }
 
-/// `asked`: the kind in 7:4 and the word at which the line is left in 3:0. 6: three lines of a set in turn, 7: the first of
-/// them between the others too, 8: two lines a way apart and a third 64 octets by 2 to the word on.
+/// `asked`: the kind in 7:5 and the half at which the line is left in 4:0.
 pub(crate) fn window(counters: &mut CacheCounters, cache: &mut L1Cache, asked: u8) -> Window {
-    let (kind, w) = (asked >> 4, usize::from(asked & 15));
-    for (line, words) in CODE.iter().enumerate() {
-        // A line between two that are called is entered by nobody, and returns at once.
-        let called = kind >= 6 || line % 2 == 0;
-        for (at, to) in words.0.iter().enumerate() {
-            let is = if called {
-                word(kind, w, line as u32 * 7 & 0x7ff, at)
-            } else {
-                RETURNS
-            };
-            to.store(is, Relaxed);
+    let (kind, h) = (asked >> 5, usize::from(asked & 31));
+    let gives = |at: usize| at as u32 * 7 & 0x7ff;
+    for (at, words) in CODE.iter().enumerate() {
+        // A line between two that are called is entered by nobody.
+        let of = line(
+            if at % 2 == 0 { kind } else { 0 },
+            if at % 2 == 0 { h } else { 8 },
+            gives(at),
+        );
+        for (to, halves) in words.0.iter().zip(of.as_chunks::<2>().0) {
+            to.store(u32::from(halves[0]) | u32::from(halves[1]) << 16, Relaxed);
         }
     }
-    let mut calls = 0;
     let mut expected = 0_u32;
-    let mut call = |line: usize| {
-        let entry = if matches!(kind, 2 | 3) { 8 } else { 0 };
-        if let Some(to) = LIST.get(calls) {
-            to.store(CODE[line].0.as_ptr().addr() as u32 + entry, Relaxed);
-            calls += 1;
-            expected += line as u32 * 7 & 0x7ff;
-        }
-    };
-    match kind {
-        6 => (0..128).for_each(|set| [0, WAY, 2 * WAY].iter().for_each(|way| call(set + way))),
-        7 => {
-            (0..128).for_each(|set| [0, WAY, 0, 2 * WAY].iter().for_each(|way| call(set + way)));
-        }
-        8 => {
-            let third = 1 << w;
-            let second = if third == WAY { 3 * WAY } else { WAY };
-            [0, second, third].iter().for_each(|line| call(*line));
-        }
-        // The lines of even number, 1 024 of 2 048, 74 on each time; one line is before the first.
-        _ => (0..CALLS).for_each(|n| call(2 + n * 74 % 2048)),
+    // 512 of the lines of even number, each twice: as it is brought, and as it is there.
+    for (n, to) in LIST.iter().enumerate() {
+        let at = 2 + n / 2 * 74 % 2048;
+        to.store(
+            CODE[at].0.as_ptr().addr() as u32 + ENTRY as u32 * 2,
+            Relaxed,
+        );
+        expected += gives(at);
     }
-    let rounds = if kind == 8 { 256 } else { 16 };
+    let rounds = 16;
     let mut numbers = [0_u32; 10];
     interrupt_free(|| {
         cold(cache);
         counters.start(Bus::Ibus0.set().union(Bus::Dbus0.set()));
         let begun = cycle32();
         // SAFETY: each address of the list is the entry of a whole function in the code above, which changes a0 alone.
-        let sum = unsafe { list_walk(LIST.as_ptr().cast(), calls as u32, rounds) };
+        let sum = unsafe { list_walk(LIST.as_ptr().cast(), CALLS as u32, rounds) };
         let cycles = cycle32().since(begun).count();
         let seen = counters.snapshot();
         numbers = [
             seen.ibus0.lines_filled,
-            calls as u32,
+            CALLS as u32,
             rounds,
             seen.ibus0.waited.count(),
             cycles,
