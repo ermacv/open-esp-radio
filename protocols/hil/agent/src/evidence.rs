@@ -3,17 +3,20 @@
 use core::marker::PhantomData;
 use core::task::{Context, Poll};
 
-use oer_protocols_hil_protocol::{GetBootStatus, GetCrashStack, GetStackDepths, GetUnservedLines};
+use oer_protocols_hil_protocol::{
+    GetBootStatus, GetCrashStack, GetStackDepths, GetTime, GetUnservedLines,
+};
 use oer_protocols_host_link_device::serve::{Frame, Place, Serve, Served, Written};
 use oer_protocols_host_link_wire::{Credit, Request};
 
 oer_protocols_host_link_device::service! {
     /// What a boot observed about itself and about the one before it, how deep its stacks went, which
-    /// interrupts nobody serves, and what an exception left on its stack.
+    /// interrupts nobody serves, its time, and what an exception left on its stack.
     pub enum Evidence (observer = Boot, commands = NoCommand) {
         GetBootStatus(GetBootStatus) => observe boot_status,
         GetStackDepths(GetStackDepths) => observe stack_depths,
         GetUnservedLines(GetUnservedLines) => observe unserved_lines,
+        GetTime(GetTime) => observe time,
         GetCrashStack(GetCrashStack) => observe crash_stack,
     }
 }

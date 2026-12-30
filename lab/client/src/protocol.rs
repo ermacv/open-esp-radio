@@ -31,7 +31,7 @@ use oer_lab_records::journal::{BoardEventKind, ImageIdentity};
 use oer_lab_records::laptop::LaptopOperation;
 use oer_lab_records::phone::PhoneOperation;
 use oer_lab_records::readiness::Readiness;
-use oer_lab_records::router::RouterOperation;
+use oer_lab_records::router::{CaptureWidth, RouterOperation};
 use oer_lab_records::waiting::Waiting;
 use serde::{Deserialize, Serialize};
 
@@ -39,7 +39,7 @@ use serde::{Deserialize, Serialize};
 /// operation. A change of the service's state schema changes it too, and one of what an
 /// operation's request means or its result holds, the manifest of a flashed bundle among it: a service of another tree that is busy goes on
 /// serving every client of its protocol.
-pub const PROTOCOL: u32 = 26;
+pub const PROTOCOL: u32 = 27;
 /// The token a command runs under: its client joins the lease the token
 /// belongs to, for no more than the token allows, instead of queueing.
 pub const LEASE_ENV: &str = "OER_LAB_LEASE";
@@ -309,6 +309,19 @@ pub enum Operation {
     Router { request: RouterOperation },
     /// An operation on the laptop's Wi-Fi radio; the lease must hold the laptop.
     Laptop { request: LaptopOperation },
+    /// The observer listens as the router does ([`RouterOperation::MonitorCapture`]) and beside a serving router; the
+    /// lease must hold it. It hears no HE frame. Output and result: the router's.
+    ///
+    /// It shows that a frame was sent, and never that none was: of the frames of 40 MHz that were acknowledged it heard
+    /// 95 of a hundred of the router's and 86 of the station's, where the laptop heard 97 and more than 99; and 95 of a
+    /// hundred RTS of the router's, by the router's own count.
+    ///
+    /// SOURCE: the stand, 2026-12-30, run `station-1798652893141890978`.
+    Observe {
+        channel: u8,
+        width: CaptureWidth,
+        octets: u16,
+    },
     /// An operation on the lab's phone; the lease must hold the phone.
     Phone { request: PhoneOperation },
     /// Probe the equipment the stand reaches over SSH (the lab router, the

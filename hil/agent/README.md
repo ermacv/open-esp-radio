@@ -4,8 +4,8 @@ The HIL agent: what every image under a hardware test serves over the host link
 besides the handlers of its services, a probe and a test image on `oer` alike. A probe
 differs from a scenario only in what it is allowed to use; the work between the device and
 the host is done through this agent. It stands over the chip's composition, so an image
-hands it what it has: its console, its boot's identity and how the last start ended
-(`Last`).
+hands it what it has: its console, its boot's identity, how the last start ended
+(`Last`) and its clock.
 
 ```rust
 let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
@@ -13,7 +13,7 @@ pinned!(host = async {
     oer_hil_agent::serve::<Request, _, _>(
         &mut console,
         boot,
-        &last,
+        (&last, &timer),
         IMAGE,
         Mount { writer, observer: &mut (), commander: &mut commander },
     )

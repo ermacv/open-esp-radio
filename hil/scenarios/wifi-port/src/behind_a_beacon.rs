@@ -6,8 +6,8 @@ use std::time::Duration;
 use oer_hil_host_air::{Fcs, Records, Refusal, radiotap};
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Need};
 use oer_hil_services_wifi_port::{
-    Beside, Category, GroupSent, Join, Pace, PowerMode, PowerModeSet, Protection, SendGroup,
-    SetPowerMode, Traffic,
+    Beside, Category, GroupSent, Join, Pace, PowerMode, PowerModeSet, Protection, Reserves,
+    SendGroup, SetPowerMode, Traffic,
 };
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::{
@@ -129,6 +129,7 @@ fn group_behind_a_beacon(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 peer,
                 protection: Protection::Open,
                 traffic: Traffic::Qos,
+                reserves: Reserves::Nothing,
             };
             join(cx, role, link)?;
         }

@@ -344,7 +344,7 @@ fn users<C: Clock, I: Idles>(
             oer_hil_agent::serve::<Requests, _, _>(
                 console.stream(),
                 boot,
-                last,
+                (last, timer),
                 services::IMAGE,
                 Mount {
                     writer,

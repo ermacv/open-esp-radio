@@ -46,7 +46,8 @@ const POLL: Duration = Duration::from_millis(100);
 
 /// Print the router's time since the epoch, seconds and nanoseconds: its `date` knows whole
 /// seconds alone.
-const TIME: &str = "ucode -e 'let now = clock(); print(now[0], \" \", now[1], \"\\n\")'\n";
+pub(crate) const TIME: &str =
+    "ucode -e 'let now = clock(); print(now[0], \" \", now[1], \"\\n\")'\n";
 
 /// The router the stand file names, and its AP.
 struct Fixture {
@@ -107,6 +108,7 @@ pub(crate) fn run(
         RouterOperation::ApplyStationProfile {
             ssid,
             passphrase,
+            password_identifier,
             channel,
             format,
             security,
@@ -128,6 +130,7 @@ pub(crate) fn run(
                 &router::Station {
                     ssid,
                     passphrase,
+                    password_identifier: password_identifier.as_deref(),
                     security: *security,
                     coexistence: *coexistence,
                 },
@@ -194,6 +197,10 @@ pub(crate) fn run(
         }
         RouterOperation::StopAccessPoint => {
             router::stop(&mut router.ssh, &router.radio, &router.interface)?;
+            Ok(serde_json::Value::Null)
+        }
+        RouterOperation::VanishAccessPoint => {
+            router::vanish(&mut router.ssh, &router.interface)?;
             Ok(serde_json::Value::Null)
         }
         RouterOperation::StartAccessPoint => {

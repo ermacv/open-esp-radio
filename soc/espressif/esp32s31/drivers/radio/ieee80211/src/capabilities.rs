@@ -82,6 +82,8 @@ pub const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         // SOURCE(esp32s31): HW_WIFIMAC_SHORT_GUARD_AT_20_MHZ_20261118,
         // HW_WIFIMAC_SHORT_GUARD_AT_40_MHZ_20261229.
         ht_short_guard: Width::Mhz20.set().union(Width::Mhz40.set()),
+        // Received and sent.
+        // SOURCE(esp32s31): HW_WIFIMAC_HE_SU_AT_EVERY_MCS_20261230, HW_WIFIMAC_HE_SU_TO_ITS_BOUNDS_20261230.
         he_max_mcs: HeMcs::new(9),
         he_dcm: Support::Unsupported,
         he_ldpc: Support::Unsupported,

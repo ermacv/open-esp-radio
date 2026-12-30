@@ -370,7 +370,10 @@ impl Owner {
             Command::Reinstall(_) => self.whole(command, Ask::Reinstall).await?,
             Command::Join(join) => self.whole(command, Ask::Join(*join)).await?,
             Command::Renew(renew) => self.whole(command, Ask::Renew(*renew)).await?,
-            Command::Agree(asked) => self.whole(command, Ask::Agree(asked.at)).await?,
+            Command::Agree(asked) => {
+                self.whole(command, Ask::Agree(asked.at, asked.category))
+                    .await?
+            }
             Command::StartBss(asked) => self.whole(command, Ask::StartBss(*asked)).await?,
             Command::HearGroup(asked) => self.whole(command, Ask::HearGroup(asked.key)).await?,
             Command::Probe(asked) => self.whole(command, Ask::Probe(*asked)).await?,

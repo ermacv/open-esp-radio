@@ -26,8 +26,11 @@ pub const LAPTOP: &str = "laptop";
 /// The resource name of the lab's phone.
 pub const PHONE: &str = "phone";
 
-/// The stateful resources that `stand` names: every board, and its router, its phone and its
-/// laptop's radio where it has them.
+/// The resource name of the radio that observes the air and never sends.
+pub const OBSERVER: &str = "air-observer";
+
+/// The stateful resources that `stand` names: every board, and its router, its phone, its
+/// laptop's radio and its observer where it has them.
 pub fn resources(stand: &oer_lab_model::Stand) -> Vec<String> {
     stand
         .boards
@@ -42,6 +45,7 @@ pub fn resources(stand: &oer_lab_model::Stand) -> Vec<String> {
                 .and_then(|station| station.interface.as_ref())
                 .map(|_| LAPTOP.to_owned()),
         )
+        .chain(stand.air_observer.as_ref().map(|_| OBSERVER.to_owned()))
         .collect()
 }
 

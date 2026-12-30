@@ -28,8 +28,10 @@ mod discover;
 mod init;
 mod install;
 mod laptop;
+
 mod local_fixtures;
 mod membership;
+mod observer;
 mod phone;
 mod router;
 mod run_dir;
@@ -78,6 +80,8 @@ enum StandCommand {
     Router(router::RouterCli),
     /// The Wi-Fi radio of the lab's laptop, this host.
     Laptop(laptop::LaptopCli),
+    /// The radio that observes the air.
+    Observer(observer::ObserverCli),
     /// The lab's phone: a person's, on USB while it is used.
     Phone(phone::PhoneCli),
     #[command(flatten)]
@@ -160,6 +164,7 @@ fn run(parent: oer_os_process::Parent) -> Result<ExitCode> {
         Some(StandCommand::Laptop(cli)) => {
             laptop::laptop(parent, &ctx.root, options.owner(parent, &ctx)?, cli)
         }
+        Some(StandCommand::Observer(cli)) => observer::observer(options.owner(parent, &ctx)?, cli),
         Some(StandCommand::Phone(cli)) => {
             phone::phone(parent, &ctx.root, options.owner(parent, &ctx)?, cli)
         }

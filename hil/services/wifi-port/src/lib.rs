@@ -23,6 +23,9 @@ pub const ETHERTYPE: [u8; 2] = [0x88, 0xb5];
 pub const GROUP_KEY_ID: u8 = 1;
 /// The name of an access point's network.
 pub const SSID: &[u8] = b"oer-wifi-port";
+/// The color of the network of an access point, as its stations of a build with HE know it: their HE PPDUs carry it. An
+/// access point's carry zero.
+pub const COLOR: u8 = 37;
 /// The time units from one beacon of it to the next.
 pub const BEACON_UNITS: u16 = 100;
 /// The same in microseconds.
@@ -157,6 +160,18 @@ pub struct Join {
     pub protection: Protection,
     /// Whether they name a priority.
     pub traffic: Traffic,
+    /// What a station knows its network to ask of its HE PPDUs. An access point's link has none of it.
+    pub reserves: Reserves,
+}
+
+/// What goes before an HE PPDU of a station.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Reserves {
+    /// Nothing that the network asks for.
+    #[default]
+    Nothing,
+    /// An RTS before every one: the network's TXOP Duration RTS Threshold is its least (IEEE Std 802.11-2024, 26.2.1).
+    ByRts,
 }
 
 /// Whether the data of a link has the QoS Control field.
@@ -320,12 +335,14 @@ pub enum Probed {
 }
 
 /// Begin an agreement on blocks of frames with peer `at`, whose link has QoS: the board asks for it
-/// by an ADDBA Request, and its frames of best effort go in aggregates once the peer has granted it.
-/// An access point's BSS has to run.
+/// by an ADDBA Request, and its frames of the category go in aggregates once the peer has granted it.
+/// An access point's BSS has to run. A board grants one agreement a link.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Agree {
     /// The peer's number.
     pub at: u8,
+    /// Whose frames.
+    pub category: Category,
 }
 
 /// What became of an [`Agree`].
@@ -594,6 +611,24 @@ pub enum Rate {
     },
     /// DSSS at 1 Mb/s, the slowest: a frame of [`PAYLOAD`] octets takes 2 ms.
     Dsss1M,
+    /// HE SU, 20 MHz wide, one stream by BCC. Refused by a build without HE.
+    He {
+        /// The HE-MCS, 0 to 9.
+        mcs: u8,
+        /// Its guard interval, with the HE-LTF that goes with it.
+        guard: HeGuard,
+    },
+}
+
+/// The guard intervals of HE that a station of ours takes, each with its HE-LTF.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum HeGuard {
+    /// 2x HE-LTF, 0.8 us.
+    Ltf2xNs800,
+    /// 2x HE-LTF, 1.6 us.
+    Ltf2xNs1600,
+    /// 4x HE-LTF, 3.2 us.
+    Ltf4xNs3200,
 }
 
 /// How wide a channel or a frame is.

@@ -245,7 +245,7 @@ async fn serve(host: &mut Host<'_>) {
     oer_hil_agent::serve::<Requests, _, _>(
         console.stream(),
         host.boot,
-        &host.last,
+        (&host.last, &host.timer),
         IMAGE,
         oer_hil_agent::Mount {
             writer: host.writer,

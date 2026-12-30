@@ -33,6 +33,7 @@ const SAID: usize = 64;
 pub struct Client {
     ssid: String,
     passphrase: String,
+    password_identifier: Option<String>,
     channel: Ghz2_4Channel,
     security: StationSecurity,
     address: StationAddress,
@@ -52,6 +53,7 @@ impl Client {
         let StationProfile {
             ssid,
             passphrase,
+            password_identifier,
             channel,
             security,
             address,
@@ -63,6 +65,18 @@ impl Client {
             || !passphrase.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
         {
             return Err("the passphrase must be 8 to 63 printable ASCII bytes".to_owned());
+        }
+        if let Some(identifier) = password_identifier {
+            let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"._-".contains(&byte);
+            if !(1..=32).contains(&identifier.len()) || !identifier.bytes().all(plain) {
+                return Err(
+                    "a password's identifier is 1 to 32 letters, digits, `.`, `_` and `-`"
+                        .to_owned(),
+                );
+            }
+            if *security == StationSecurity::Wpa2 {
+                return Err("a password has an identifier in SAE alone".to_owned());
+            }
         }
         let channel = match Ghz2_4Channel::mhz20(*channel) {
             Ok(on) if on.primary() <= 13 => on,
@@ -84,6 +98,7 @@ impl Client {
         Ok(Self {
             ssid: ssid.clone(),
             passphrase: passphrase.clone(),
+            password_identifier: password_identifier.clone(),
             channel,
             security: *security,
             address: *address,
@@ -103,16 +118,27 @@ impl Client {
             .collect::<String>();
         let megahertz = self.channel.center_frequency().mhz();
         let passphrase = &self.passphrase;
+        // 2: also where the driver does not say that it knows of it, for the program alone reads the elements.
+        //
+        // SOURCE: `wpa_supplicant` 2.12, `wpa_supplicant.conf`, `rsn_overriding`: 0 is its default.
+        let overriding = match self.security {
+            StationSecurity::Wpa3Overriding => "rsn_overriding=2\n",
+            StationSecurity::Wpa2 | StationSecurity::Wpa3 => "",
+        };
         let joins = match self.security {
             StationSecurity::Wpa2 => {
                 format!("key_mgmt=WPA-PSK WPA-PSK-SHA256\npsk=\"{passphrase}\"\nieee80211w=1")
             }
-            StationSecurity::Wpa3 => {
-                format!("key_mgmt=SAE\nsae_password=\"{passphrase}\"\nieee80211w=2")
+            StationSecurity::Wpa3 | StationSecurity::Wpa3Overriding => {
+                let identifier = match &self.password_identifier {
+                    Some(identifier) => format!("sae_password_id=\"{identifier}\"\n"),
+                    None => String::new(),
+                };
+                format!("key_mgmt=SAE\nsae_password=\"{passphrase}\"\n{identifier}ieee80211w=2")
             }
         };
         format!(
-            "sae_pwe=2\nnetwork={{\nssid={ssid}\nscan_ssid=1\nscan_freq={megahertz}\nfreq_list={megahertz}\n\
+            "{overriding}sae_pwe=2\nnetwork={{\nssid={ssid}\nscan_ssid=1\nscan_freq={megahertz}\nfreq_list={megahertz}\n\
              proto=RSN\npairwise=CCMP\ngroup=CCMP\n{joins}\n}}\n"
         )
     }

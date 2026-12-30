@@ -3011,3 +3011,13 @@ description = "SOURCE: s31-a rev v0.0, scenario station-he, image hil-station-he
 id = "HW_S31_QOS_OCTET_OUT_OF_THE_AAD_AS_IT_OPENS_20261230"
 kind = "unattested-hil-observation"
 description = "SOURCE: s31-a and s31-b, rev v0.0, scenario wifi-port, case the-queues-octet, channel 13 at 20 MHz, CCMP-128, 2026-12-30. The MAC that opens a sealed frame leaves the second octet of its QoS Control, and bit 4 of the first, out of the AAD: s31-a, an access point, took whole 400 of 400 frames of s31-b with bit 4 set and 0xff there, 200 alone at 24 Mb/s and 200 in 29 aggregates at HT MCS 7, and refused none; with zeroes there, from new boots, the same 400. The stand's router heard each 400 frames with the field asked for, 0x10ff and 0x0000. IEEE Std 802.11-2024, 12.5.2.3.3. Run wifi-port-1798665784014542694."
+
+[[sources]]
+id = "HW_WIFIMAC_HE_SU_AT_EVERY_MCS_20261230"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a, an access point, and s31-b, its station, rev v0.0, some 30 cm apart, scenario wifi-port, cases every-he-rate and he-aggregates, channel 13 at 20 MHz, 2026-12-30. The MAC sends and receives HE SU PPDUs of one stream by BCC at every HE-MCS from 0 to 9 with 2x HE-LTF and 0.8 us, and at 4 and 9 with 2x HE-LTF and 1.6 us and 4x HE-LTF and 3.2 us: of 200 full frames alone each way, sealed by CCMP-128, of one attempt, 198 to 200 were acknowledged in each of 28 rows, and each came whole. In aggregates of up to seven frames at HE-MCS 0 and 9, open, sealed and under a second key, 3600 of 3600 were acknowledged and whole; at HE-MCS 0 no more than three full frames went in one PPDU. The laptop's radio heard each at the rate asked for, the station's with the BSS color 37 that it was given and the access point's with zero. Runs wifi-port-1798667353593479923 and wifi-port-1798667735691392763, the same in both but for the single frames lost, 1 and 4 of 5600."
+
+[[sources]]
+id = "HW_WIFIMAC_HE_SU_TO_ITS_BOUNDS_20261230"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a, an access point, and s31-b, its station, rev v0.0, scenario wifi-port, cases he-behind-an-rts and he-to-the-bound over the build long-aggregates, channel 13 at 20 MHz, 2026-12-30. The MAC sends and receives HE SU A-MPDUs of 59 frames of 200 octets at HE-MCS 3, whole and answered by one BlockAck; of 23 such at HE-MCS 0, some 5290 us; of seven full frames at HE-MCS 3 in video and of three in voice: 200 of 200 acknowledged and whole each way in each of the eight rows. Asked for an RTS before each, it sent one: the laptop's radio heard 217 of the station for its 200 single frames and 15 aggregates at HE-MCS 3, and none of the access point, which was asked for none and sent as many. Run wifi-port-1798669194569999105."

@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU8;
 
-use oer_hil_services_wifi_port::{Hears, Key, PowerMode, Traffic};
+use oer_hil_services_wifi_port::{Hears, Key, PowerMode, Reserves, Traffic};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -21,6 +21,7 @@ use oer_protocols_ieee80211_core_datapath::{
     plane::BssData,
     plane::NewLink,
 };
+use oer_protocols_ieee80211_core_upper_mac::protection::{BssProtection, TxopRtsThreshold};
 use oer_protocols_ieee80211_wire::{
     address::{Bssid, OwnAddress},
     ccmp::{CcmpPacketNumber, GroupKeyId},
@@ -28,6 +29,7 @@ use oer_protocols_ieee80211_wire::{
     channel_switch::SupportedOperatingClasses,
     data::DataLinkEnds,
     frame::FrameProtection,
+    he::{BssColor, HeTxopDurationRtsThreshold},
     management::ProbeRequest,
     phy::LegacyRate,
     rates::{AdvertisedRate, SupportedRate},
@@ -76,16 +78,30 @@ fn rule(peer: IndividualAddress) -> Option<StationReceive<Caps>> {
 fn link<'r, 'e, 'p, 'id>(
     free: FreePeer<'_, Engine<'r, 'e, 'p, 'id>, Part<'r, 'e, 'p, 'id>>,
     (own, peer): (IndividualAddress, IndividualAddress),
-    traffic: Traffic,
+    join: &Join,
     turn: &mut Lent<'_, 'e, 'p, 'id>,
 ) -> Option<oer_protocols_ieee80211_core_datapath::engine::Rest> {
-    let (own, bssid, qos) = (OwnAddress::new(own), Bssid::new(peer)?, super::qos(traffic));
-    let ends = match traffic {
+    let (own, bssid, qos) = (
+        OwnAddress::new(own),
+        Bssid::new(peer)?,
+        super::qos(join.traffic),
+    );
+    let ends = match join.traffic {
         Traffic::Plain | Traffic::Qos => DataLinkEnds::to_access_point(own, bssid, qos),
         Traffic::QosOfUnknownQueue => DataLinkEnds::to_he_access_point(own, bssid, qos),
     };
     let link = StationLink {
-        bss: BssData::unknown(),
+        bss: BssData {
+            color: COLOR,
+            protection: BssProtection {
+                he_txop_rts_threshold: match join.reserves {
+                    Reserves::Nothing => TxopRtsThreshold::Off,
+                    Reserves::ByRts => TxopRtsThreshold::At(LEAST),
+                },
+                ..BssProtection::UNPROTECTED
+            },
+            ..BssData::unknown()
+        },
         link: NewLink {
             data: new_link(ends),
             first: SequenceNumber::ZERO,
@@ -94,6 +110,18 @@ fn link<'r, 'e, 'p, 'id>(
     };
     Some(free.link(link, Carrying::Carrying, turn))
 }
+
+/// The least TXOP Duration RTS Threshold of a network: 32 us, less than any PPDU lasts.
+const LEAST: HeTxopDurationRtsThreshold = match HeTxopDurationRtsThreshold::new(1) {
+    Some(least) => least,
+    None => panic!("a threshold is one of 1 to 1022"),
+};
+
+/// The color of the network of its access point.
+const COLOR: BssColor = match BssColor::new(oer_hil_services_wifi_port::COLOR) {
+    Some(color) => color,
+    None => panic!("a color is one of 0 to 63"),
+};
 
 /// The station receives by the rule `to` from now on, its data open.
 pub(crate) fn listens(on: On<'_, '_, '_, '_, '_>, to: Hears) -> Result<(), Refusal> {
@@ -212,9 +240,9 @@ pub(crate) fn asks(
     on: On<'_, '_, '_, '_, '_>,
     _at: u8,
     (own, peer): ([u8; 6], [u8; 6]),
-    first: SequenceNumber,
+    asked: (WmmUserPriority, SequenceNumber),
 ) -> Result<Rest, Refusal> {
-    let frame = super::addba(on.port, (own, peer, peer), first, on.now)?;
+    let frame = super::addba(on.port, (own, peer, peer), asked, on.now)?;
     let ticket = StationTickets::of([(); STATION_COMMANDS]).frame;
     Ok(on.engine.command(
         StationCommand::Frame(ticket, frame),

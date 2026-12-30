@@ -5,6 +5,8 @@
 
 mod behind_a_beacon;
 mod ear;
+mod he;
+mod he_bounds;
 mod queue_octet;
 mod rates;
 
@@ -17,9 +19,9 @@ use oer_hil_services_wifi_port::{
     HearGroup, Hears, Interface, InterfaceEnded, Join, Joined, Key, Leave, Left, Lines, LinesTaken,
     Listen, Listening, Long, Move, MoveUnder, Moved, MovedUnder, Pace, Probe, Probed, Protection,
     Queues, Rate, RateSet, Received, Refusal, Reinstall, Reinstalled, Relay, Relayed, Relays,
-    Renew, Renewed, Request, Send, SendGroup, Sent, SetRate, Settled, StartBss, Started, Stay,
-    Stop, Stopped, StoppedBy, TRAPS_IN, Take, Taken, TakenBack, Traffic, WatchChannel, Way as Ends,
-    Width, Window,
+    Renew, Renewed, Request, Reserves, Send, SendGroup, Sent, SetRate, Settled, StartBss, Started,
+    Stay, Stop, Stopped, StoppedBy, TRAPS_IN, Take, Taken, TakenBack, Traffic, WatchChannel,
+    Way as Ends, Width, Window,
 };
 use oer_protocols_hil_protocol::{self as evidence, BootEvidence, GetBootStatus};
 use oer_protocols_host_link_wire::{Level, Service as _, base::SetLevels};
@@ -249,6 +251,8 @@ fn main() -> oer_hil_host_harness::Main {
             behind_a_beacon::CASES,
             rates::CASES,
             queue_octet::CASES,
+            he::CASES,
+            he_bounds::CASES,
             Group::built(&[(AP, &["access-point"]), ("b", &["both"])], &BOTH),
         ],
     )
@@ -337,6 +341,7 @@ fn meet_as(cx: &mut Cx<'_>, ap: Protection, stations: Protection) -> Result<Addr
                 peer,
                 protection: ap,
                 traffic: Traffic::Plain,
+                reserves: Reserves::Nothing,
             },
         )?;
         join(
@@ -347,6 +352,7 @@ fn meet_as(cx: &mut Cx<'_>, ap: Protection, stations: Protection) -> Result<Addr
                 peer: access_point,
                 protection: stations,
                 traffic: Traffic::Plain,
+                reserves: Reserves::Nothing,
             },
         )?;
     }
@@ -481,6 +487,7 @@ fn link_up(cx: &mut Cx<'_>, traffic: Traffic) -> Result<(), Failure> {
                 peer,
                 protection,
                 traffic,
+                reserves: Reserves::Nothing,
             },
         )?;
         let peer = access_point;
@@ -492,6 +499,7 @@ fn link_up(cx: &mut Cx<'_>, traffic: Traffic) -> Result<(), Failure> {
                 peer,
                 protection,
                 traffic,
+                reserves: Reserves::Nothing,
             },
         )?;
     }
@@ -1182,11 +1190,18 @@ fn aggregates(cx: &mut Cx<'_>) -> Result<(), Failure> {
             peer,
             protection: Protection::Sealed(Key::First),
             traffic: Traffic::Qos,
+            reserves: Reserves::Nothing,
         };
         join(cx, role, link)?;
     }
     for role in [station, AP] {
-        let agreed = cx.device(role)?.call(Agree { at: 0 }, STEP)?;
+        let agreed = cx.device(role)?.call(
+            Agree {
+                at: 0,
+                category: Category::BestEffort,
+            },
+            STEP,
+        )?;
         check(
             matches!(agreed, Agreed::Agreed { window } if window > 1),
             format!("aggregates: {role} asked: {agreed:?}"),
@@ -1202,7 +1217,13 @@ fn aggregates(cx: &mut Cx<'_>) -> Result<(), Failure> {
             }
         }
         for (from, to) in [(station, AP), (AP, station)] {
-            aggregated(cx, (from, to), first, &format!("aggregates-{name}"))?;
+            let long = Long::Short;
+            aggregated(
+                cx,
+                (from, to),
+                (first, long, Category::BestEffort),
+                &format!("aggregates-{name}"),
+            )?;
         }
     }
     Ok(())
@@ -1213,17 +1234,17 @@ fn aggregates(cx: &mut Cx<'_>) -> Result<(), Failure> {
 fn aggregated(
     cx: &mut Cx<'_>,
     (from, to): (&str, &str),
-    first: u16,
+    (first, long, category): (u16, Long, Category),
     name: &str,
-) -> Result<(), Failure> {
+) -> Result<Settled, Failure> {
     take(cx, to)?;
     let send = Send {
         to: 0,
         first,
         frames: FRAMES,
-        long: Long::Short,
+        long,
         pace: Pace::AtOnce,
-        category: Category::BestEffort,
+        category,
     };
     let sent = cx.device(from)?.call(send, STEP)?;
     let received = take(cx, to)?;
@@ -1244,7 +1265,8 @@ fn aggregated(
             && (received.earlier_key, received.refused) == (0, 0)
             && !received.needs_stop,
         format!("{name}: {from} sent {settled:?}, {to} received {received:?}"),
-    )
+    )?;
+    Ok(settled)
 }
 
 /// `from`'s sealed link to an open board ends with a chain on the air: nothing of the sealed frames
@@ -1300,6 +1322,7 @@ fn open_behind_sealed(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 peer: addresses.ap,
                 protection: Protection::Open,
                 traffic: Traffic::Plain,
+                reserves: Reserves::Nothing,
             },
         )?;
     }
@@ -1319,6 +1342,7 @@ fn open_behind_sealed(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 peer,
                 protection: Protection::Open,
                 traffic: Traffic::Plain,
+                reserves: Reserves::Nothing,
             },
         )?;
     }
@@ -1342,6 +1366,7 @@ fn link(
                 peer,
                 protection,
                 traffic: Traffic::Plain,
+                reserves: Reserves::Nothing,
             },
         )?;
     }
@@ -1642,10 +1667,17 @@ fn beacons_under_load(cx: &mut Cx<'_>) -> Result<(), Failure> {
             peer,
             protection: Protection::Open,
             traffic: Traffic::Qos,
+            reserves: Reserves::Nothing,
         };
         join(cx, role, link)?;
     }
-    let agreed = cx.device(AP)?.call(Agree { at: 0 }, STEP)?;
+    let agreed = cx.device(AP)?.call(
+        Agree {
+            at: 0,
+            category: Category::BestEffort,
+        },
+        STEP,
+    )?;
     check(
         matches!(agreed, Agreed::Agreed { window } if window > 1),
         format!("beacons-under-load: {AP} asked: {agreed:?}"),
@@ -1856,6 +1888,7 @@ fn one_interface_ends(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 peer,
                 protection: Protection::Sealed(key),
                 traffic: Traffic::Plain,
+                reserves: Reserves::Nothing,
             },
         )
     };
@@ -1870,6 +1903,7 @@ fn one_interface_ends(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 peer: address,
                 protection: Protection::Sealed(Key::First),
                 traffic: Traffic::Plain,
+                reserves: Reserves::Nothing,
             },
         )?;
     }
@@ -2157,6 +2191,7 @@ fn meet_again(cx: &mut Cx<'_>, stations: &[[u8; 6]]) -> Result<(), Failure> {
                 peer,
                 protection: Protection::Open,
                 traffic: Traffic::Plain,
+                reserves: Reserves::Nothing,
             },
         )?;
     }

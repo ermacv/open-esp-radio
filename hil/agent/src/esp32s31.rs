@@ -7,11 +7,13 @@ pub use oer_soc_espressif_esp32s31_composition::host_link::{
     Image, Mount, SaysWell, boot_identity,
 };
 
+use oer_portable_time_contracts_clock::{Clock, counted_at};
 use oer_protocols_hil_agent::evidence::{Beside, Boot, Observers};
 use oer_protocols_hil_protocol::{
-    BootEvidence, CrashStack, End, ExceptionFault, FoundAddress, GetBootStatus, GetCrashStack,
-    GetStackDepths, GetUnservedLines, HartStacks, LockupException, PlatformPanic, RefusedStep,
-    ResetReason, StackDepths, Stood, TrapObservation, TrapState, UnservedLines,
+    BootEvidence, CrashStack, DeviceTime, End, ExceptionFault, FoundAddress, GetBootStatus,
+    GetCrashStack, GetStackDepths, GetTime, GetUnservedLines, HartStacks, LockupException,
+    PlatformPanic, RefusedStep, ResetReason, StackDepths, Stood, TrapObservation, TrapState,
+    UnservedLines,
 };
 use oer_protocols_host_link_device::{
     lanes::LogLanes,
@@ -27,11 +29,11 @@ use oer_soc_espressif_esp32s31_composition::{
 use oer_soc_espressif_family_platform_runtime::{crash_stack, stacks};
 
 /// Serve the host over `console` (the chip's, or a probe's own of its type) until the chip
-/// resets, as [`host_link::serve`] does, and besides it how the `last` start ended.
+/// resets, as [`host_link::serve`] does, and besides it how the `last` start ended and the time of the image's `clock`.
 pub async fn serve<R, O, D>(
     console: &mut Console<'_>,
     boot: u64,
-    last: &Last,
+    (last, clock): (&Last, &impl Clock),
     image: Image,
     mount: Mount<'_, O, D, impl LogLanes>,
 ) -> !
@@ -52,7 +54,7 @@ where
         Mount {
             writer,
             observer: &mut Observers {
-                boot: Observed { last },
+                boot: Observed { last, clock },
                 own: observer,
             },
             commander,
@@ -63,11 +65,12 @@ where
 }
 
 /// What this boot observed, as the image read it.
-struct Observed<'a> {
+struct Observed<'a, C> {
     last: &'a Last,
+    clock: &'a C,
 }
 
-impl Boot for Observed<'_> {
+impl<C: Clock> Boot for Observed<'_, C> {
     fn boot_status(&mut self, GetBootStatus: GetBootStatus) -> BootEvidence {
         let cause = self.last.cause();
         BootEvidence {
@@ -93,6 +96,13 @@ impl Boot for Observed<'_> {
     fn unserved_lines(&mut self, GetUnservedLines: GetUnservedLines) -> UnservedLines {
         UnservedLines {
             harts: platform::unserved_lines(),
+        }
+    }
+
+    fn time(&mut self, GetTime: GetTime) -> DeviceTime {
+        let counted = counted_at(self.clock.now());
+        DeviceTime {
+            micros: counted.map(|counted| counted.as_micros()),
         }
     }
 
