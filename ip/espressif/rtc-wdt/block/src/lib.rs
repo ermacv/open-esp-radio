@@ -30,7 +30,11 @@ use oer_portable_machine_mmio::Placement;
 
 use registers::{swd_wprotect::SwdWkey, wprotect::WdtWkey};
 
-/// The unit's registers and divisions, rendered from its facts (`build.rs`).
+/// The registers and the divisions, rendered from the unit's facts.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "generated, for good: the value form of a one-bit field (`assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument"
+)]
 pub mod registers {
     include!(concat!(env!("OUT_DIR"), "/registers.rs"));
 }
@@ -144,7 +148,7 @@ impl<P: Placement> RtcWatchdog<P> {
     /// The holds are in place before the feed and the enable comes last.
     /// Without a `second` stage, stage 1 is off, whatever it was.
     ///
-    /// SOURCE: ESP-IDF 4d80c1b2 `bootloader_init.c:92-98`
+    /// SOURCE(esp32s31): ESP-IDF 4d80c1b2 `bootloader_init.c:92-98`
     /// (`wdt_hal_config_stage(WDT_STAGE0, …)`, then `wdt_hal_enable`, which
     /// feeds and sets `WDT_EN`, `wdt_hal_iram.c`).
     pub fn arm(mut self, first: Stage0, second: Option<Stage1>) -> ArmedRtcWatchdog<P> {

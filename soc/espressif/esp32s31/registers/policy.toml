@@ -193,7 +193,7 @@ registers = ["LP_AONCLKRST_HPCORE%s_RESET_CAUSE"]
 [[partitions]]
 name = "WatchdogPeripherals"
 member = "watchdog"
-description = "The watchdogs' blocks, split into their devices: each timer group's main watchdog (ip/espressif/timg), the RTC and super watchdogs (ip/lp-wdt), and each group's clock/reset word (ip/hp-sys-clkrst) for the clock keeper. A group reset restores flash boot protection (WDT_FLASHBOOT_MOD_EN resets to one), so group zero's word has no reset, and group one runs from its reset once, by type, before its main watchdog's stop: no reset can follow the stop."
+description = "The watchdogs' blocks, split into their devices: each timer group's main watchdog (ip/espressif/timg), the RTC and super watchdogs (ip/espressif/rtc-wdt), and each group's clock/reset word (ip/hp-sys-clkrst) for the clock keeper. A group reset restores flash boot protection (WDT_FLASHBOOT_MOD_EN resets to one), so group zero's word has no reset, and group one runs from its reset once, by type, before its main watchdog's stop: no reset can follow the stop."
 
 [[partitions.parts]]
 name = "Timg0Wdt"

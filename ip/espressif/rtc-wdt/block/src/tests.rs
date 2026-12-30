@@ -4,7 +4,7 @@
 
 use std::vec::Vec;
 
-use oer_ip_espressif_testing_words::rtc_wdt::WORDS as FACTS;
+use oer_ip_espressif_testing_words::RTC_WDT as FACTS;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{
     Answers, BlockFacts, BlockWords, JournalLog, Probe, Read, Region, Unmarked, Write, offset,
