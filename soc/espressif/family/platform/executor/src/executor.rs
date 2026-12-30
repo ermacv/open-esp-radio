@@ -1,12 +1,9 @@
 use crate::SoftwareInterrupt;
 use core::{marker::PhantomData, task::Context};
 use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, HartLine};
-use oer_soc_espressif_family_interrupt_table::signal::SignalList;
 
-use oer_soc_espressif_family_interrupt_table::ExecutionContext;
 use oer_soc_espressif_family_interrupt_table::{
     Entry, InterruptSource, Leaves, Line, LineByte, SourceNumber,
-    signal::{ContextToken, ForeignTask, IrqSignal, SignalExecutor},
 };
 use oer_soc_espressif_family_platform_runtime::Hart;
 use portable_atomic::{AtomicU8, Ordering};
@@ -18,7 +15,7 @@ use crate::chip::{
 };
 use crate::context::Running;
 use crate::own::{Next, Serve, WaitsBy};
-use crate::task::{Current, Ready, TaskId, TaskIndex};
+use crate::task::{Ready, TaskIndex};
 
 use oer_soc_espressif_family_contracts_platform::HARTS;
 
@@ -52,31 +49,10 @@ oer_soc_espressif_family_platform_runtime::placed_static! {
     static RUNNING: [Running; HARTS] = [const { Running::new() }; HARTS], in critical_data "executor";
 }
 
-oer_soc_espressif_family_platform_runtime::placed_static! {
-    /// The task each executor polls now; only that executor's context reads
-    /// it, to name a polling task for its signals. Executors of different
-    /// harts write neighbouring entries.
-    static CURRENT: [Current; SOFTWARE_INTERRUPT_COUNT] =
-        [const { Current::new() }; SOFTWARE_INTERRUPT_COUNT], in critical_data "executor";
-}
-
 /// The executor whose context the caller runs in: none outside
 /// every executor and in a hardware interrupt that preempts one.
 pub(crate) fn running<B: Binding>() -> Option<SoftwareInterrupt> {
     crate::chip::current_hart::<B>()
-        .at(&RUNNING)
-        .at(interrupt_level())
-}
-
-/// [`running`] for the execution contexts, which name no binding: an
-/// architectural ID that names no hart runs no executor's context.
-///
-/// This is where a round asks whose context it is in; [`as_running`] asks nothing, for no other hart comes to
-/// it. The runtime's entry (`_runtime_start`) stops every hart but the boot hart before it touches data or a stack, a
-/// secondary's root compares `mhartid` with its own number and records another's, and an executor runs with
-/// the runtime's `Hart<SWI>`, which is made behind those two alone and never leaves its hart.
-fn running_context() -> Option<SoftwareInterrupt> {
-    crate::chip::checked_hart()?
         .at(&RUNNING)
         .at(interrupt_level())
 }
@@ -93,6 +69,11 @@ pub(crate) fn ready(executor: SoftwareInterrupt) -> &'static Ready {
 
 /// Run `poll` as executor `SWI`'s context, on its hart, at the caller's interrupt level,
 /// and restore the preempted one.
+///
+/// It asks nobody's hart, for no other hart comes to
+/// a round. The runtime's entry (`_runtime_start`) stops every hart but the boot hart before it touches data or a stack, a
+/// secondary's root compares `mhartid` with its own number and records another's, and an executor runs with
+/// the runtime's `Hart<SWI>`, which is made behind those two alone and never leaves its hart.
 fn as_running<B: Binding, R, const SWI: u8>(poll: impl FnOnce() -> R) -> R {
     let swi = const { SoftwareInterrupt::constant::<SWI>() };
     let hart = crate::chip::hart_of::<SWI>();
@@ -233,7 +214,6 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
     /// hart's entry fails at compile time.
     pub fn run<R, W, P, D>(self, hart: &Hart<SWI>, wake: Line<W>, mut waits: D, mut roots: R) -> !
     where
-        Self: SignalExecutor,
         R: crate::task::Roots,
         W: Entry<Part = Wake<B, SWI, P>, Byte: LineByte<SWI>>,
         D: WaitsBy<B, SWI>,
@@ -257,7 +237,6 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
     /// ([`OwnLine::executor`]).
     pub fn run_to_end<R, D>(&mut self, hart: &Hart<SWI>, mut waits: D, mut roots: R) -> D::Rest
     where
-        Self: SignalExecutor,
         R: crate::task::Roots,
         D: WaitsBy<B, SWI>,
     {
@@ -321,17 +300,16 @@ fn ready_roots<R: crate::task::Roots, const SWI: u8>() {
     }
 }
 
-/// One round of executor `SWI`: the deadlines that have come, its raised signals, each ready
+/// One round of executor `SWI`: the deadlines that have come, each ready
 /// task once, then its alarm.
 fn round<B, R, S, const SWI: u8>(served: &mut S, roots: &mut R) -> Next
 where
     B: Binding,
     R: crate::task::Roots,
     S: Serve<B>,
-    Executor<B, SWI>: SignalExecutor,
 {
     // ORDERING: Release: the flag only keeps `wait_for_work` from
-    // sleeping; the round reads the ready marks and the signals
+    // sleeping; the round reads the ready marks
     // themselves. A pend on this hart is an interrupt, in sequence
     // with this code. A pend from another hart publishes its mark,
     // then the flag, then raises this executor's line behind `fence
@@ -345,67 +323,15 @@ where
     swi.at(&WORK_PENDING.0).store(0, Ordering::Release);
     as_running::<B, _, SWI>(|| {
         served.dispatch();
-        // Raised signals wake their tasks before the round; a signal
-        // raised meanwhile marks the work flag again.
-        oer_soc_espressif_family_interrupt_table::signal::service::<Executor<B, SWI>>();
-        let _ = crate::task::poll_round::<B, R>(swi, swi.at(&READY), swi.at(&CURRENT), roots);
+        let _ = crate::task::poll_round::<B, R>(swi, swi.at(&READY), roots);
         // The tasks wrote their deadlines while they were polled, and nobody sleeps before
         // this: one load serves them all.
         served.settle()
     })
 }
 
-/// The memory context of the thread-mode executor on software interrupt
-/// `SWI`, whatever its binding.
-pub struct ThreadContext<const SWI: u8>(());
-
-/// Whether the caller runs in the thread-mode executor `SWI`'s context: its
-/// run loop on its core, at thread level, not an interrupt preempting it.
-fn thread_context<const SWI: u8>() -> bool {
-    running_context() == Some(const { SoftwareInterrupt::constant::<SWI>() })
-}
-
-#[expect(unsafe_code, reason = "the executor's signal context contract")]
-// SAFETY: thread_context is true only in this executor's run loop on
-// its hart. running_context() excludes preempting handlers, other
-// executors and other harts. One owned software line starts this one
-// non-concurrent polling context; no scheduling assumption supplies its
-// memory exclusion.
-unsafe impl<const SWI: u8> ExecutionContext for ThreadContext<SWI> {
-    type Sharing = ();
-    fn running() -> bool {
-        thread_context::<SWI>()
-    }
-}
-
 macro_rules! impl_executor_constructors {
     ($number:literal, $line:ident, $right:ident, $install:ident) => {
-        impl<B: Binding> SignalExecutor for Executor<B, $number> {
-            type Task = TaskId;
-            type Context = ThreadContext<$number>;
-            const SOURCE: SourceNumber =
-                software_interrupt_source::<PortOf<B>>(SoftwareInterrupt::constant::<$number>());
-            fn pend<M: oer_portable_values_bounded::Member>(_: &'static IrqSignal<Self, M>) {
-                pend::<B>(const { SoftwareInterrupt::constant::<$number>() });
-            }
-            fn list() -> &'static SignalList<TaskId, Self::Context> {
-                static LIST: SignalList<TaskId, ThreadContext<$number>> = SignalList::new();
-                &LIST
-            }
-            fn current(
-                cx: &Context<'_>,
-                _: &ContextToken<Self::Context>,
-            ) -> Result<TaskId, ForeignTask> {
-                crate::task::signal_current::<B>(
-                    &CURRENT[$number],
-                    const { SoftwareInterrupt::constant::<$number>() },
-                    cx,
-                )
-            }
-            fn wake(task: TaskId, _: &ContextToken<Self::Context>) {
-                crate::task::signal_wake(task);
-            }
-        }
         impl<B: Binding> OwnLine<B, $number> {
             /// Install the line's typed block from the reset root.
             pub fn new(

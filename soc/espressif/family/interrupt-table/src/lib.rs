@@ -87,13 +87,7 @@
 //! ```
 #![no_std]
 
-mod context_cell;
-mod execution_context;
 mod link;
-pub use context_cell::{ContextCell, ContextProof};
-#[cfg(any(test, feature = "test-support"))]
-pub use execution_context::HostContext;
-pub use execution_context::{Entered, ExecutionContext, Never};
 pub use link::{__FakeClockSlot, LinkSlot, NamePart, SlotKind, SlotName};
 mod here;
 pub use here::{Here, Unserved};
@@ -109,8 +103,6 @@ pub use task::{
 mod router;
 pub use router::{Controller, Holds, LineBytes, Router, Rows, WithPend};
 
-pub mod signal;
-
 pub use oer_portable_machine_mmio::{InterruptSource, InterruptSources, SourceNumber};
 use oer_portable_memory_placement::{Next, Program, Right};
 
@@ -120,7 +112,7 @@ use oer_portable_memory_placement::{Next, Program, Right};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum Class {
-    /// Captures, acknowledges, latches and raises signals: strict code from
+    /// Captures, acknowledges, latches and tells who waits: strict code from
     /// SRAM or ROM with its data in SRAM, no task poll and no waker call.
     Hardware = 0,
     /// A level's one task: an entry whose part has no source, on a software

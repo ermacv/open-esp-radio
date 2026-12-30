@@ -24,10 +24,10 @@ EccCurve::new(accelerator, supply, waits, counter)   on; its destructor: off
 - **The accelerator holds the right to its handler** (`Ecc<P, L: Right>`), the
   composition's `EccRight` over the line the image's table gave: one without it
   makes no engine. The line is open as long as a calculation that raises runs.
-- **What it waits with** is `Waits`, one port of its executor: the time, the
-  word of the interrupt's handler, and the turn it gives the executor's other
+- **What it waits with** is `Waits`, one port of its executor: the
+  word of the interrupt's handler or the limit's end, and the turn it gives the executor's other
   tasks after each turn of a procedure. The composition's `EccWaits` is
-  the form for an executor, on an `IrqSignal`. A level between the handlers
+  the form for an executor, on a `WakingLatch`. A level between the handlers
   and the application would need its own; none has this engine.
 - **The limit** of a calculation that raises the interrupt is 10 million steps
   of the block's clock, 42 ms from 240 MHz and 250 ms from 40 MHz, and that of a multiplication

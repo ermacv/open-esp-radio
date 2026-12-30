@@ -111,11 +111,19 @@ pub struct LatchTake<'a, S> {
 impl<S: LatchSet> LatchRaise<'_, S> {
     /// Add `set` to what the latch holds. What the raiser wrote before it is
     /// seen by the reader whose take holds it (`Release`).
-    #[expect(clippy::disallowed_methods, reason = "the latch keeps the set's word")]
+    #[inline(always)]
     pub fn raise(&self, set: S) {
+        self.add(set);
+    }
+
+    /// As [`Self::raise`]; whether something of `set` did not stand there before.
+    #[expect(clippy::disallowed_methods, reason = "the latch keeps the set's word")]
+    #[inline(always)]
+    pub(crate) fn add(&self, set: S) -> bool {
+        let set = set.word();
         // ORDERING: Release: what the raiser wrote before the raise is seen by
         // the reader whose `Acquire` take holds these bits.
-        self.latch.word.fetch_or(set.word(), Ordering::Release);
+        set & !self.latch.word.fetch_or(set, Ordering::Release) != 0
     }
 }
 
@@ -127,6 +135,13 @@ impl<S: LatchSet> LatchTake<'_, S> {
         // ORDERING: Acquire: pairs with each raise's `Release`, so what a
         // raiser wrote before the bits it raised is seen after the take.
         S::of_word(self.latch.word.swap(0, Ordering::Acquire))
+    }
+
+    /// As [`Self::take`]; none where nothing was raised.
+    #[expect(clippy::disallowed_methods, reason = "the latch keeps the set's word")]
+    pub(crate) fn take_some(&mut self) -> Option<S> {
+        let taken = self.take();
+        (taken.word() != 0).then_some(taken)
     }
 }
 

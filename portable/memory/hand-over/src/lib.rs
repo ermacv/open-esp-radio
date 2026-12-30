@@ -29,6 +29,7 @@ mod lossy;
 pub mod one_context;
 mod queue;
 mod waking;
+mod waking_latch;
 mod word;
 
 #[cfg(all(test, feature = "loom"))]
@@ -49,4 +50,5 @@ pub use waking::{
     BurstPermit, BurstToAsker, NotifyCell, QueueNotify, WakingSpscQueue, WakingSpscReceiver,
     WakingSpscSendPermit, WakingSpscSender,
 };
+pub use waking_latch::{WakingLatch, WakingRaise, WakingTake};
 pub use word::Word;

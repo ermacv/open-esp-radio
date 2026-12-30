@@ -8,14 +8,14 @@ use oer_hil_services_profile::sampler::{
 };
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::sampler::{
-    self as chip, BATCH, Opened, OwnLine, Period, Signal, Stands,
+    self as chip, BATCH, Hears, Opened, OwnLine, Period, Stands,
 };
 use oer_soc_espressif_family_interrupt_table::{Entry, LineByte};
 
 /// The chip's sampler, whose handler is entry `I`'s, with room for `N` ticks.
 pub struct Sampler<'l, I: Entry<Byte: LineByte<0>>, const N: usize> {
     sampler: chip::Sampler<'static, OwnLine<'l, I>, N>,
-    signal: &'static Signal,
+    hears: Hears,
 }
 
 const _: () = {
@@ -30,9 +30,9 @@ pub type Serving<'l, I, const N: usize> = Served<Sampler<'l, I, N>>;
 /// The service over a sampler the image opened (`sampler::Rest::on`): an
 /// observing value of the image's console.
 pub fn served<I: Entry<Byte: LineByte<0>>, const N: usize>(
-    (sampler, signal): Opened<'_, I, N>,
+    (sampler, hears): Opened<'_, I, N>,
 ) -> Serving<'_, I, N> {
-    Served::new(Sampler { sampler, signal })
+    Served::new(Sampler { sampler, hears })
 }
 
 impl<I: Entry<Byte: LineByte<0>>, const N: usize> Service for Sampler<'_, I, N> {
@@ -80,7 +80,7 @@ impl<I: Entry<Byte: LineByte<0>>, const N: usize> Service for Sampler<'_, I, N> 
 
     fn poll_ticks(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         while !self.sampler.is_due() {
-            if self.signal.poll_take(cx).is_pending() {
+            if self.hears.poll_taken(cx).is_pending() {
                 return Poll::Pending;
             }
         }

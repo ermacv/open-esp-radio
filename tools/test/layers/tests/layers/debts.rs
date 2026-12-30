@@ -429,9 +429,6 @@ pub(crate) const BY_DROP: &str =
 /// An `Option` that is a datum: a diagnostic, or what a run tells the host.
 pub(crate) const RECORD: &str = "correct: a record of what was seen, absent until it is; assigned, never taken, and no transition reads it";
 
-/// The host tests' own scaffold behind `test-support`: no image has it.
-const BY_TESTS: &str = "correct: a host test's value for its thread's life, behind `test-support`";
-
 /// S1: what is handed out once and asked for at run time, in the chip's code and
 /// the probes' (`try_take`, `try_init`, `try_uninit`, a `take()` answered by a
 /// refusal, a cell filled once), by file with their count. The list only
@@ -522,11 +519,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "764/4",
     ),
     (
-        "soc/espressif/family/interrupt-table/src/context_cell.rs::_borrow",
-        1,
-        "correct: a guard held to the end of its scope: it clears the borrow flag",
-    ),
-    (
         "portable/machine/riscv/src/instructions.rs::_restore",
         1,
         "correct: a guard held to the end of its scope: it restores the interrupt enable",
@@ -564,18 +556,11 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
 ///
 /// It knows words. A quarantine by meaning has none of them and stands here
 /// nowhere: a spent `LaunchPermit`.
-const KEPT_OUT: &[(&str, usize, &str)] = &[
-    (
-        "portable/memory/placement/src/occupied.rs",
-        1,
-        "correct: the handle's one word, spent by the vacating that gives its value and its place to the caller; nothing is kept",
-    ),
-    (
-        "soc/espressif/family/interrupt-table/src/signal.rs",
-        7,
-        BY_TESTS,
-    ),
-];
+const KEPT_OUT: &[(&str, usize, &str)] = &[(
+    "portable/memory/placement/src/occupied.rs",
+    1,
+    "correct: the handle's one word, spent by the vacating that gives its value and its place to the caller; nothing is kept",
+)];
 /// S7: compatibility layers (`#[serde(default)]`, `#[serde(alias)]`,
 /// `#[deprecated]`, a renamed re-export `pub use … as …`), by file with
 /// their count. The list only shrinks.

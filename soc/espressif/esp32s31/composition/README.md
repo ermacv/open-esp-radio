@@ -112,8 +112,9 @@ program's life.
 - What a run opened or drove and did not close is the program's, as on hart 0: the end
   resets nothing.
 
-`console::Binding` mounts the family USB driver on image-selected interrupt and
-executor entries, and gives the console as a device (`Device`). `Device::on` compares the
+`console::device` mounts the family USB driver on the image's interrupt entry (`console::Part`, `console::interrupt`)
+and gives the console as a device (`Device`). The place of what the handler tells the stream is the composition's, by a
+right that the chip's root gives with the early writer (`ConsoleAtStart`). `Device::on` compares the
 block with what is wanted, sets it up where it differs, enables its events and opens its
 line; the guard it gives (`On`) lends the byte stream, `Console`, and its end closes the
 line, masks the events, takes the device off USB and closes its clocks. A set-up waits 10 ms
@@ -157,9 +158,9 @@ is found at the next tick; and the samples, `N` of 16 octets each, are taken by 
 (`Sampler::sample`). A sample that finds its queue full is left out, and the
 session's `Account` counts it as missed: it falls into the busiest
 stretches, so a reader with many missed gives no shares. A tick that finds a
-stop sends none and ends the session. The handler wakes the task by a
-signal of the image's (`sampler::signal`) as the 30th sample waits (`BATCH`) and at a session's end, and at no
-other tick; the signal is hart 0's executor's, so the task runs there. How the sampler stands is
+stop sends none and ends the session. The handler tells the task by
+the latch in the sampler's memory (`Hears`) as the 30th sample waits (`BATCH`) and at a session's end, and at no
+other tick. How the sampler stands is
 the sampler's to say (`Sampler::stands`): idle, which can be started, running, which can be
 stopped, or ended, once, with the account. A stop names its session: one that comes
 after its session ran out by itself waits for a tick of the next and stops

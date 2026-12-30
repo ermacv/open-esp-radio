@@ -108,6 +108,7 @@ pub struct Root {
     clock_counter: Right<rights::ClockCounter>,
     hart1_mail: Right<rights::Hart1Mail>,
     hart1_work: Right<rights::Hart1Work>,
+    console_events: Right<rights::ConsoleEvents>,
     /// The program's rights to its own places.
     rights: ProgramRights,
 }
@@ -123,12 +124,13 @@ mod software_interrupts;
 pub use software_interrupts::SoftwareInterrupts;
 pub(crate) mod rights;
 pub use adoption::{
-    Armed, FlashParts, Gate, HandedOver, Hardware, Hart1Parts, PlatformParts, RuntimePort,
-    RuntimeResources, SystemTimerParts, WatchdogParts, Watchdogs,
+    Armed, ConsoleAtStart, FlashParts, Gate, HandedOver, Hardware, Hart1Parts, PlatformParts,
+    RuntimePort, RuntimeResources, SystemTimerParts, WatchdogParts, Watchdogs,
 };
 use oer_soc_espressif_family_contracts_platform::HartLine;
 pub use rights::{
-    ClockCounter, Cpu0Line, Cpu1Line, Hart1Mail, Hart1Work, ProgramRight, ProgramRights,
+    ClockCounter, ConsoleEvents, Cpu0Line, Cpu1Line, Hart1Mail, Hart1Work, ProgramRight,
+    ProgramRights,
 };
 
 impl Root {
@@ -149,6 +151,7 @@ impl Root {
             clock_counter,
             hart1_mail,
             hart1_work,
+            console_events,
             program,
         } = rights::Told::of(rights);
         Self {
@@ -165,6 +168,7 @@ impl Root {
             clock_counter,
             hart1_mail,
             hart1_work,
+            console_events,
             rights: program,
         }
     }
@@ -515,6 +519,7 @@ impl Root {
                     iomux_mspi_psram_pins,
                 )),
                 rights: self.rights,
+                console_events: self.console_events,
                 table: self.table,
                 // Running since the bootstrap set it up (`drivers/brownout`).
                 brownout: oer_soc_espressif_esp32s31_ip_lp_ana_block::BrownoutOn::handed_over(

@@ -10,15 +10,13 @@ use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_contracts_settle::SettleCounter as _;
 use oer_portable_time_values::Duration;
 use oer_portable_values_counter::Ticks;
-use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_composition::crypto::{EccEngine, EccStop, RawStatus};
 use oer_soc_espressif_esp32s31_composition::start::Timer;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
-use oer_soc_espressif_family_platform_executor::Executor;
 
-use crate::image::EccDone;
+use crate::image::{EccDone, Told};
 
-type Engine<'h, 't> = EccEngine<'h, EccDone, 0, Executor<Esp32s31, 0>, Timer<'t>>;
+type Engine<'h, 't> = EccEngine<'h, EccDone, 0, Told, Timer<'t>>;
 
 /// What an operation is timed and limited by.
 #[derive(Clone, Copy)]

@@ -11,10 +11,7 @@ use oer_portable_time_contracts_settle::SettleCounter as _;
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::{Reading, Ticks};
-use oer_soc_espressif_esp32s31_composition::Esp32s31;
-use oer_soc_espressif_esp32s31_composition::crypto::{
-    EccFact, EccRight, EccWaits, ecc_interrupt, sha_engine,
-};
+use oer_soc_espressif_esp32s31_composition::crypto::{EccHears, EccRight, EccWaits, sha_engine};
 use oer_soc_espressif_esp32s31_composition::start::Timer;
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::{
     Accelerator, AesPlacement, AesPolled, AesSupply, KeyWords, State, Supplied as _, Supply as _,
@@ -23,36 +20,20 @@ use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{
     CryptoClocks, CryptoClocksPlacement, EccClock, EccLine,
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{
-    Calculation, Clocked, Done, Ecc, EccMemories, EccPlacement, EccSupply, EccSurroundings, Memory,
+    Calculation, Clocked, Ecc, EccMemories, EccPlacement, EccSupply, EccSurroundings, Memory,
     ModBase, SecurityMode, Supplied as _, Supply as _, VerificationResult, WorkMode,
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::sha::ShaPolled;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
-use oer_soc_espressif_family_interrupt_table::signal::{FromHandler, IrqSignal};
-use oer_soc_espressif_family_platform_executor::Executor;
 
 use crate::clocks::{self, source};
-use crate::image::{EccDone, WakeToken};
+use crate::image::{EccDone, Told};
 use crate::operate::Pace;
-
-oer_soc_espressif_family_platform_runtime::placed_static! {
-    /// The end of a calculation, from the accelerator's handler to the task
-    /// that awaits it.
-    static ENDED: IrqSignal<Executor<Esp32s31, 0>, EccFact> = IrqSignal::new::<FromHandler<EccDone>, WakeToken>(), in critical_data "ecc_facts";
-}
-
-/// The accelerator's handler: it clears the status and tells the end.
-pub(crate) fn interrupt(
-    done: &mut Done<EccPlacement>,
-) -> oer_soc_espressif_family_interrupt_table::Leaves {
-    ecc_interrupt(done, &ENDED);
-    oer_soc_espressif_family_interrupt_table::Leaves::Over
-}
 
 /// How long an AES block is polled for.
 const LONGEST_BLOCK: Duration = Duration::from_micros(100);
 
-/// The accelerator with the right to [`interrupt`], which has its part.
+/// The accelerator with the right to its handler, which has its part.
 pub(crate) type Served = Ecc<EccPlacement, EccRight<EccDone, 0>>;
 
 /// Both accelerators, their clocks and the time.
@@ -72,6 +53,7 @@ pub(crate) struct Bench<'t> {
 struct Curve {
     ecc: Served,
     memories: EccMemories,
+    hears: EccHears<Told>,
     cycles: CycleCounter,
     per_micro: Ticks<HartCycles>,
 }
@@ -87,6 +69,7 @@ struct Fuses {
 pub(crate) struct Crypto {
     pub(crate) ecc: Served,
     pub(crate) memories: EccMemories,
+    pub(crate) hears: EccHears<Told>,
     pub(crate) surroundings: EccSurroundings,
     pub(crate) aes: AesPolled,
     pub(crate) sha: ShaPolled,
@@ -225,6 +208,7 @@ impl<'t> Bench<'t> {
         let Crypto {
             ecc,
             memories,
+            hears,
             surroundings,
             ..
         } = crypto;
@@ -234,6 +218,7 @@ impl<'t> Bench<'t> {
             curve: Curve {
                 ecc,
                 memories,
+                hears,
                 cycles,
                 per_micro,
             },
@@ -312,7 +297,7 @@ impl<'t> Bench<'t> {
             &mut oer_soc_espressif_esp32s31_composition::crypto::EccEngine::new(
                 &mut curve.ecc,
                 EccSupply::new(on.lend().ecc, &mut curve.memories),
-                EccWaits::new(&ENDED, self.timer),
+                EccWaits::new(&mut curve.hears, self.timer),
                 curve.cycles,
             ),
             Pace {

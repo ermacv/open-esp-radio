@@ -91,13 +91,6 @@ fn invalid_hart<B: Binding>() -> ! {
     }
 }
 
-/// The hart running the caller, when the architectural ID names one: the
-/// lookup of the execution contexts, which name no binding.
-#[inline(always)]
-pub(crate) fn checked_hart() -> Option<Hart> {
-    running_hart().ok()
-}
-
 /// The interrupt level the caller runs at: the CLIC's `mintstatus.mil`,
 /// which the hart raises on a trap's entry to the taken interrupt's level
 /// and restores on its return; 0 in thread mode. The core takes interrupts

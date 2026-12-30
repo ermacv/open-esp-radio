@@ -10,8 +10,8 @@ use oer_portable_machine_riscv::{HartCycles, OnHart};
 use oer_portable_memory_placement::{Next, Place, pinned};
 use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
 use oer_portable_values_counter::Ticks;
-use oer_soc_espressif_esp32s31_composition::console::{Binding, Device};
-use oer_soc_espressif_esp32s31_composition::sampler::{self, Harts, Memory, SamplerPart};
+use oer_soc_espressif_esp32s31_composition::console::{self, Device};
+use oer_soc_espressif_esp32s31_composition::sampler::{Harts, Memory, SamplerPart};
 use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
     second,
@@ -22,8 +22,6 @@ use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_soc_espressif_esp32s31_hal::peripherals::timer_group::{
     AlarmInterrupt, AlarmParts, Group0,
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
-use oer_soc_espressif_family_interrupt_table::Leaves;
 use oer_soc_espressif_family_platform_executor::{Root, Waits};
 
 use crate::spins::{self, Spins};
@@ -32,21 +30,11 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     contexts { app: 1; spins: 2; profile: 5; }
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
-    console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
+    console_usb: ConsoleUsb = console::Part => console::interrupt, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = Alarm0<SystimerAlarm0> => Alarm0::enter, line 42, context app, hart 0, Hardware;
     spin: SpinToken = AlarmInterrupt<Group0> => crate::spins::interrupt, line 43, context spins, hart 0, Hardware;
     sample: SampleToken = SamplePart => SamplerPart::enter, line 44, context profile, hart 0, Hardware;
     wake1: Wake1Token = Wake1 => Wake1::enter, line 40, context app, hart 1, Rest;
-}
-
-oer_soc_espressif_family_platform_runtime::placed_static! {
-    /// The console, whose interrupt raises its endpoint's signal.
-    static CONSOLE: Binding = Binding::new::<ConsoleUsb, WakeToken>(), in critical_data "console_usb";
-}
-
-/// The console's handler.
-fn on_usb(part: &mut ConsoleInterrupt) -> Leaves {
-    CONSOLE.interrupt(part)
 }
 
 /// The samples that wait for the host: 85 ms at one in 250 us.
@@ -54,7 +42,6 @@ const SAMPLES: usize = 341;
 
 oer_soc_espressif_family_platform_runtime::placed_static! {
     static SAMPLER: Place<Next<start::First>, Memory<SAMPLES>> = Place::new(Memory::new()), in critical_data "sampler";
-    static SAMPLED: sampler::Signal = sampler::signal::<SAMPLES, SampleToken, WakeToken>(), in critical_data "sampler_signal";
 }
 
 /// The part of the sampler's entry.
@@ -104,14 +91,13 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (sampler, ticks) = SAMPLER.take(right).split(
         chip.timg1_alarm.take(),
         Harts::Both(hart1.counter(chip.counters)),
-        &SAMPLED,
     );
     let mut ticks = hart.router().bind(sample, ticks);
     let sampler = sampler.on(&mut ticks, &on_hart);
     // Let go, its run goes on for the program's life.
     let _hart1 = hart1.run(chip.cycles.cycles(MICROSECOND));
     let (_clocks, shares) = chip.clocks.running();
-    let console = CONSOLE.device(hart.router(), chip.console, console_usb, shares.console);
+    let console = console::device(hart.router(), chip.console, console_usb, shares.console);
     let mut host = Host {
         console,
         hart: hart.on_hart(),

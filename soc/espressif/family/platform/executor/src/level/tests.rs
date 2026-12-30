@@ -410,6 +410,35 @@ fn a_waker_kept_past_the_end_enters_nothing_and_the_next_start_forgets_it() {
     });
 }
 
+/// A level's task that waits for what a handler tells is told by its line, as its waker would, and not woken as it
+/// registers: that would have it enter again and again, above the application.
+#[test]
+fn a_handler_s_notify_pends_the_line_of_a_level_s_task() {
+    use oer_portable_memory_hand_over::QueueNotify as _;
+    on_the_line(|line, mut model| {
+        let hart = OnHart::host();
+        KEEP_AT.store(0, Ordering::Relaxed);
+        let mut runs = line.start(0, &hart);
+        model.run();
+        KEEP_AT.store(u8::MAX, Ordering::Relaxed);
+        let kept = KEPT
+            .lock()
+            .unwrap()
+            .take()
+            .expect("the task kept its waker");
+        let notify = crate::HandlerNotify::<crate::task::tests::TestBinding>::new();
+        let before = model.log.lock().unwrap().len();
+        notify.register(&mut Context::from_waker(&kept));
+        assert!(
+            stores(&model, before).is_empty(),
+            "a registration pends nothing"
+        );
+        notify.notify();
+        assert_eq!(stores(&model, before), [TaskWrite::Pend]);
+        assert!(end_of(&mut runs).is_some());
+    });
+}
+
 /// A wake from hart 1 stores the line's pending byte by hart 1's way, once, and the line is entered
 /// as by a wake of its own hart.
 #[test]

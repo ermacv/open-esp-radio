@@ -159,8 +159,8 @@ to it; `/` ends a folder of packages.
 | `portable/memory/waker` | one task's waker in its cell |
 | `portable/memory/dma` | words and buffers shared with the hardware, addresses in its window |
 | `soc/espressif/family/contracts/layout` | the proof of a secondary hart's entry, the statics the boot zeroes or a reset keeps, the word of an image's texts |
-| `soc/espressif/family/interrupt-table` | an entry's part and its witness, an executor's context and the state it alone enters, the names of the vectors and tables |
-| `soc/espressif/family/platform/executor` | a future in its place, a level task's place, a waker's word, which executor's context runs |
+| `soc/espressif/family/interrupt-table` | an entry's part and its witness, the names of the vectors and tables |
+| `soc/espressif/family/platform/executor` | a future in its place, a level task's place, a waker's word |
 | `soc/espressif/family/platform/runtime` | entries, traps, stacks, the statics of the link |
 | `soc/espressif/family/platform/bootstrap` | the reset entry, the loader's descriptor in its section, the first image's checks and its jump |
 | `soc/espressif/esp32s31/pac` | the one claim of the chip's registers |
@@ -335,11 +335,6 @@ call in public (`vector`, `task_vector`, the entry's proof, its one token) is
 - A vector reaches its entry's part and the witness of the call,
   `Here<'_, E>`, which lives as long as the call. The witness proves the hart:
   only that hart's table, made from the facts, names the vector.
-- A `ContextCell` is entered in one execution context, by a proof that is
-  checked again at each access; a nested access finds its flag set and is
-  refused. `ExecutionContext` is the promise of a context's type: while it answers
-  that it runs, nothing else in it does. An executor's signals and timer slots lie
-  in such cells. A host test's context stays on its thread.
 - An exported name is a `LinkSlot`: its `unsafe` owner says that whoever reads the
   symbol expects this kind and this type, and the export checks both. A second
   definition fails the link.
@@ -354,8 +349,6 @@ call in public (`vector`, `task_vector`, the entry's proof, its one token) is
 - A waker's word is a task's (odd) or a level's slot (even), told apart by
   constants the build checks. The binding's one table of functions keeps the
   contract of `RawWaker`: a clone copies the word, a drop does nothing.
-- The thread's and the interrupt's contexts implement `ExecutionContext`: each executor
-  polls on one hart and never within itself.
 
 ### The image: the runtime, the staged layout and the first image
 

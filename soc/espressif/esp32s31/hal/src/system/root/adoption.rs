@@ -1,5 +1,5 @@
 //! Owned adapters of the family adoption driver. Startup order is not HAL policy.
-use super::rights::{ClockCounter, Cpu1Line, Hart1Mail, Hart1Work};
+use super::rights::{ClockCounter, ConsoleEvents, Cpu1Line, Hart1Mail, Hart1Work};
 use super::{
     AddressFuseRegisters, CacheCounters, CoreControlRegisters, EntropyRegisters, Group0, Group1,
     InterruptBlocks, MacInterruptEventRegisters, MainWatchdog0, MainWatchdog1, RadioParts,
@@ -87,6 +87,7 @@ pub struct RuntimeResources {
     pub(super) clocks: Clocks,
     pub(super) psram: super::ProgramMemory,
     pub(super) rights: super::ProgramRights,
+    pub(super) console_events: Right<ConsoleEvents>,
     pub(super) table: Right<TableRight>,
     pub(super) brownout: oer_soc_espressif_esp32s31_ip_lp_ana_block::BrownoutOn,
     pub(super) aes: crate::peripherals::aes::AesParts,
@@ -168,12 +169,19 @@ pub struct Hart1Parts {
     pub work: Right<Hart1Work>,
 }
 
+/// The console as the start hands it on: the early writer, until its device is made of both.
+pub struct ConsoleAtStart {
+    pub early: EarlyConsole,
+    /// The right to the one place of what its handler tells.
+    pub events: Right<ConsoleEvents>,
+}
+
 /// Hardware consumed by tasks or a verifier session after driver adoption.
 pub struct Hardware {
     /// The clock tree, whose shares say who runs from it.
     pub clocks: Clocks,
     /// The console, as the early writer until its device is made of it.
-    pub console: EarlyConsole,
+    pub console: ConsoleAtStart,
     /// The program's rights to its places.
     pub rights: super::ProgramRights,
     /// The owner of the cores: a secondary hart's state, park and start. It stays
@@ -265,6 +273,7 @@ impl Port for RuntimePort {
             clocks,
             psram,
             rights,
+            console_events,
             table,
             brownout,
             aes,
@@ -304,7 +313,10 @@ impl Port for RuntimePort {
             hart1,
             interrupts: InterruptBlocks::new(interrupt_matrix),
             hardware: Hardware {
-                console,
+                console: ConsoleAtStart {
+                    early: console,
+                    events: console_events,
+                },
                 clocks,
                 rights,
                 cores,

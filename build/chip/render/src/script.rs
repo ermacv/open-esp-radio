@@ -1136,6 +1136,18 @@ fn runtime_asserts(chip: &Chip<'_>) -> Result<Vec<Item>> {
             source("the trap entry tells the stacks apart by an unsigned compare"),
         ));
         if hart != vectors.boot_hart {
+            let root = format!("{}{hart}", chip.rows.link.symbols.secondary_fault);
+            items.push(assert(
+                Expr::defined(root).gt(Expr::defined(ANALYSIS_LINK)).choose(
+                    task_bytes
+                        .clone()
+                        .gt(number(0))
+                        .and(isr_bytes.clone().gt(number(0))),
+                    number(1),
+                ),
+                format!("hart {hart} is started by this image, so it needs both stacks"),
+                source("the entry and the root of a hart that is started run on them"),
+            ));
             items.push(assert(
                 task_bytes.eq(number(0)).eq(isr_bytes.eq(number(0))),
                 format!("hart {hart} task and IRQ use must agree"),

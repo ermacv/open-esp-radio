@@ -124,7 +124,8 @@ fn link_guarded(
     for mark in watched {
         object.add_symbol(Symbol {
             name: mark.as_bytes().to_vec(),
-            value: 1,
+            // On the boundary that an exception's entry is asked to lie on.
+            value: 0x80,
             size: 0,
             kind: SymbolKind::Data,
             scope: SymbolScope::Linkage,
@@ -261,6 +262,26 @@ fn checks_hart_one_alignment_only_when_it_exists() {
         "{error}"
     );
     link(1, &[32768 + 16], 0x20000000).unwrap();
+}
+
+/// The root of a hart that is started takes its stacks without a look at them, so an image that has the root has both.
+#[test]
+fn a_hart_that_is_started_without_its_stacks_is_refused() {
+    const ROOT: &str = "_runtime_secondary_fault_h1";
+    let linked = |purpose, interrupt, task| {
+        link_guarded(
+            &[32768, interrupt],
+            &[65536, task],
+            &[4096, 1024],
+            &[0, 0],
+            (purpose, &[ROOT]),
+            0x2000_0000,
+        )
+    };
+    linked(Purpose::Image, 8192, 4096).unwrap();
+    linked(Purpose::Analysis, 0, 0).unwrap();
+    let error = linked(Purpose::Image, 0, 0).unwrap_err();
+    assert!(error.contains("hart 1 is started by this image"), "{error}");
 }
 
 /// The runtime's code writes a trigger for a guard without a look at it, so its link has one that a trigger can watch.

@@ -24,7 +24,7 @@ use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
 use oer_portable_time_values::Duration;
 use oer_portable_values_counter::{SignedTicks, Ticks};
-use oer_soc_espressif_esp32s31_composition::console::{Binding, Device};
+use oer_soc_espressif_esp32s31_composition::console::{self, Device};
 use oer_soc_espressif_esp32s31_composition::level_alarm::Timg0LevelAlarm;
 use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
@@ -35,9 +35,8 @@ use oer_soc_espressif_esp32s31_composition::{
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::{
     Alarm, Enables, SystimerAlarm0, SystimerAlarm1, SystimerAlarm2, SystimerTarget1,
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
-use oer_soc_espressif_family_interrupt_table::{Leaves, TaskPart};
+use oer_soc_espressif_family_interrupt_table::TaskPart;
 use oer_soc_espressif_family_platform_executor::{Root, Waits, level};
 
 use crate::level::{AlarmPart, LevelPend};
@@ -49,20 +48,10 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     level: LevelTask = TaskPart => crate::level::Level, line 17, context level, hart 0, Task;
     level_alarm: LevelAlarm = crate::level::AlarmPart => crate::level::alarmed, with here, line 18, context level_alarm, hart 0, Hardware;
-    console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
+    console_usb: ConsoleUsb = console::Part => console::interrupt, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = Alarm0<SystimerAlarm0> => Alarm0::enter, line 42, context app, hart 0, Hardware;
     /// Hart 1's own.
     wake1: Wake1Token = Wake1 => Wake1::enter, line 40, context app, hart 1, Rest;
-}
-
-oer_soc_espressif_family_platform_runtime::placed_static! {
-    /// The console, whose interrupt raises its endpoint's signal.
-    static CONSOLE: Binding = Binding::new::<ConsoleUsb, WakeToken>(), in critical_data "console_usb";
-}
-
-/// The console's handler.
-fn on_usb(part: &mut ConsoleInterrupt) -> Leaves {
-    CONSOLE.interrupt(part)
 }
 
 oer_soc_espressif_esp32s31_composition::entry!(main);
@@ -133,7 +122,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let rate = bench.calibrate();
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     let (_clocks, shares) = chip.clocks.running();
-    let console = CONSOLE.device(hart.router(), chip.console, console_usb, shares.console);
+    let console = console::device(hart.router(), chip.console, console_usb, shares.console);
     let (writer, rights) = chip.rights.next();
     let (line, bound) = level::bind::<crate::level::Level, _, 0, _>(hart.router(), level_task);
     let pend = || LevelPend::of_task(&bound, chip.pend_lines.line::<17>());

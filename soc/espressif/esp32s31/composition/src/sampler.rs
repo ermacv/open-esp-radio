@@ -553,7 +553,7 @@ impl<'q, W: Way, const N: usize> Sampler<'q, W, N> {
 }
 
 #[cfg(target_arch = "riscv32")]
-pub use chip::{Due, Harts, Memory, Opened, OwnLine, Rest, SamplerPart, Signal, Timer, signal};
+pub use chip::{Due, Harts, Hears, Memory, Opened, OwnLine, Rest, SamplerPart, Timer};
 
 #[cfg(target_arch = "riscv32")]
 mod chip {
@@ -565,6 +565,8 @@ mod chip {
     };
     use crate::{Esp32s31, secondary::Hart1Counter};
     use oer_portable_machine_riscv::OnHart;
+    use oer_portable_memory_hand_over::{WakingLatch, WakingRaise, WakingTake};
+    use oer_portable_values_bounded::Set;
     use oer_soc_espressif_esp32s31_hal::{
         peripherals::timer_group, peripherals::timer_group::AlarmInterrupt,
         peripherals::timer_group::AlarmOn, peripherals::timer_group::AlarmParts,
@@ -572,9 +574,8 @@ mod chip {
     };
     use oer_soc_espressif_family_interrupt_table::{
         Entry, InterruptSource, Leaves, Line, LineByte, Open, SourceNumber,
-        signal::{FromHandler, IrqSignal},
     };
-    use oer_soc_espressif_family_platform_executor::Executor;
+    use oer_soc_espressif_family_platform_executor::HandlerNotify;
 
     // The last tick's target is one the timer holds, so none is clamped.
     const _: () = {
@@ -618,7 +619,7 @@ mod chip {
     }
 
     oer_portable_values_bounded::members! {
-        /// The one fact of the sampler's signal.
+        /// The one fact that the sampler's handler tells.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub enum Due {
             /// Samples wait or a session ended ([`Sampler::is_due`]).
@@ -626,21 +627,11 @@ mod chip {
         }
     }
 
-    /// The signal of the sampler, which its handler raises for a task of hart 0.
-    pub type Signal = IrqSignal<Executor<Esp32s31, 0>, Due>;
+    /// What tells the sampler's task to look.
+    pub type Hears = WakingTake<'static, Set<Due>, HandlerNotify<Esp32s31>>;
 
-    /// The signal, whose raiser is the entry `I`, and the executor's wake entry is `W`.
-    pub const fn signal<const N: usize, I, W>() -> Signal
-    where
-        I: Entry<Part = SamplerPart<N>>,
-        W: Entry,
-        W::Part: InterruptSource,
-    {
-        IrqSignal::new::<FromHandler<I>, W>()
-    }
-
-    /// What [`Rest::on`] gives: the sampler, and the signal that tells its task to look.
-    pub type Opened<'l, I, const N: usize> = (Sampler<'static, OwnLine<'l, I>, N>, &'static Signal);
+    /// What [`Rest::on`] gives: the sampler, and what tells its task to look.
+    pub type Opened<'l, I, const N: usize> = (Sampler<'static, OwnLine<'l, I>, N>, Hears);
 
     /// The harts that a tick looks at.
     pub enum Harts {
@@ -654,7 +645,7 @@ mod chip {
     struct Ticks<const N: usize> {
         handler: Handler<'static, Timer, N>,
         harts: Harts,
-        signal: &'static Signal,
+        tells: WakingRaise<'static, Set<Due>, HandlerNotify<Esp32s31>>,
     }
 
     /// The sampler's memory, for `N` samples of four words: its place lies in the image's
@@ -664,6 +655,7 @@ mod chip {
         /// The timer, off.
         timer: MaybeUninit<timer_group::Alarm<Group1>>,
         ticks: MaybeUninit<Ticks<N>>,
+        due: WakingLatch<Set<Due>, HandlerNotify<Esp32s31>>,
     }
 
     impl<const N: usize> Memory<N> {
@@ -672,32 +664,34 @@ mod chip {
                 queues: Queues::new(),
                 timer: MaybeUninit::uninit(),
                 ticks: MaybeUninit::uninit(),
+                due: WakingLatch::new(),
             }
         }
 
-        /// Switch the timer on, whose ticks look at `harts` and tell the task by `signal`: the
+        /// Switch the timer on, whose ticks look at `harts`: the
         /// sampler at rest, and the part of its handler's entry.
         pub fn split(
             &'static mut self,
             parts: AlarmParts<Group1>,
             harts: Harts,
-            signal: &'static Signal,
         ) -> (Rest<N>, SamplerPart<N>) {
             let Self {
                 queues,
                 timer,
                 ticks,
+                due,
             } = self;
+            let (tells, hears) = due.split();
             let (task, handler) = queues.split(Timer {
                 alarm: timer.write(parts.alarm).on(),
             });
             let ticks = ticks.write(Ticks {
                 handler,
                 harts,
-                signal,
+                tells,
             });
             (
-                Rest { task, signal },
+                Rest { task, hears },
                 SamplerPart {
                     event: parts.interrupt,
                     ticks,
@@ -716,7 +710,7 @@ mod chip {
     #[must_use = "the line of the bound handler makes a sampler of it"]
     pub struct Rest<const N: usize> {
         task: Task<'static, N>,
-        signal: &'static Signal,
+        hears: Hears,
     }
 
     impl<const N: usize> Rest<N> {
@@ -726,7 +720,7 @@ mod chip {
             I: Entry<Part = SamplerPart<N>, Byte: LineByte<0>>,
         {
             // The event that the split laid down enters, finds no session and stands.
-            (self.task.sampler(OwnLine(line.open(hart))), self.signal)
+            (self.task.sampler(OwnLine(line.open(hart))), self.hears)
         }
     }
 
@@ -762,7 +756,7 @@ mod chip {
             let Ticks {
                 handler,
                 harts,
-                signal,
+                tells: due,
             } = &mut *self.ticks;
             let beside = match harts {
                 Harts::Own => None,
@@ -775,7 +769,7 @@ mod chip {
                 beside,
             });
             if tells == Tells::Waits {
-                signal.raise(Due::Waits.set());
+                due.raise(Due::Waits.set());
             }
             leaves
         }

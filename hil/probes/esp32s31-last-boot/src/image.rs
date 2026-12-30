@@ -18,7 +18,7 @@ use oer_portable_memory_placement::{Next, Place, pinned};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _, counted_at};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::brownout::{self, BrownoutDetector, BrownoutOn};
-use oer_soc_espressif_esp32s31_composition::console::{Binding, Device};
+use oer_soc_espressif_esp32s31_composition::console::{self, Device};
 use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
     start::{
@@ -30,7 +30,7 @@ use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
         software_interrupt::{FromCpu2, FromCpu2Irq},
         system_timer::SystimerAlarm0,
-        usb_serial_jtag::{ConsoleInterrupt, Found},
+        usb_serial_jtag::Found,
     },
     system::{cores::Cores, platform::Port},
 };
@@ -43,20 +43,10 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     contexts { app: 1; }
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
-    console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
+    console_usb: ConsoleUsb = console::Part => console::interrupt, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = Alarm0<SystimerAlarm0> => Alarm0::enter, line 42, context app, hart 0, Hardware;
     /// The interrupt whose handler traps.
     trap: TrapLine = FromCpu2Irq => trap_here, line 43, context app, hart 0, Hardware;
-}
-
-oer_soc_espressif_family_platform_runtime::placed_static! {
-    /// The console, whose interrupt raises its endpoint's signal.
-    static CONSOLE: Binding = Binding::new::<ConsoleUsb, WakeToken>(), in critical_data "console_usb";
-}
-
-/// The console's handler.
-fn on_usb(part: &mut ConsoleInterrupt) -> Leaves {
-    CONSOLE.interrupt(part)
 }
 
 /// It traps: nothing else raises its line.
@@ -139,7 +129,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     };
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     let (_clocks, shares) = chip.clocks.running();
-    let mut device = CONSOLE.device(hart.router(), chip.console, console_usb, shares.console);
+    let mut device = console::device(hart.router(), chip.console, console_usb, shares.console);
     let (writer, rights) = chip.rights.next();
     let (asks, rights) = rights.next();
     let (leaves, _rights) = rights.next();

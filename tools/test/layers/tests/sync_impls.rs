@@ -44,11 +44,6 @@ const SHARED: &[(&str, &str, &str)] = &[
     ("portable/memory/placement/src/right.rs", "Send", "Sole"),
     ("portable/memory/waker/src/lib.rs", "Sync", "AtomicWaker"),
     (
-        "soc/espressif/family/interrupt-table/src/context_cell.rs",
-        "Sync",
-        "ContextCell",
-    ),
-    (
         "soc/espressif/family/platform/executor/src/level/place.rs",
         "Sync",
         "LevelPlace",

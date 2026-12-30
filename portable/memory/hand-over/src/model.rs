@@ -17,8 +17,8 @@ use std::boxed::Box;
 use loom::{sync::Arc, sync::atomic::AtomicUsize, thread};
 
 use crate::{
-    AffineSpscQueue, Came, Latch, LatchSet, Lending, Lent, LossyQueue, WakingSpscQueue,
-    WakingSpscSender, Wish,
+    AffineSpscQueue, Came, Latch, LatchSet, Lending, Lent, LossyQueue, QueueNotify, WakingLatch,
+    WakingSpscQueue, WakingSpscSender, Wish,
     exchange::{Answering, Asking, Exchange, LetGo},
 };
 
@@ -256,6 +256,51 @@ fn a_latch_gives_each_raise_once() {
                 assert!(read.load(Relaxed) >= now.ilog2() as usize);
             }
             taken |= now;
+        }
+    });
+}
+
+/// A notify of one word with no order of its own, as a handler's of an executor's task: whether somebody waits, and whether
+/// they were told.
+struct Word {
+    waits: AtomicUsize,
+    told: AtomicUsize,
+}
+
+impl QueueNotify for Word {
+    fn register(&self, _: &mut Context<'_>) {
+        self.waits.store(1, Relaxed);
+    }
+    fn notify(&self) {
+        if self.waits.load(Relaxed) == 1 {
+            self.told.store(1, Relaxed);
+        }
+    }
+}
+
+/// Of a wait and a raise at once, either the wait takes the fact or the raise finds who waits.
+#[test]
+fn a_waking_latch_loses_no_raise() {
+    check(|| {
+        let word = placed(Word {
+            waits: AtomicUsize::new(0),
+            told: AtomicUsize::new(0),
+        });
+        let latch = placed(WakingLatch::<Bits, &Word>::of(&*word));
+        let (raiser, mut taker) = latch.split();
+        let raises = thread::spawn(move || raiser.raise(Bits(1)));
+        let polled = taker.poll_taken(&mut Context::from_waker(Waker::noop()));
+        raises.join().expect("the raise ends");
+        match polled {
+            Poll::Ready(taken) => assert_eq!(taken, Bits(1)),
+            Poll::Pending => {
+                assert_eq!(
+                    word.told.load(Relaxed),
+                    1,
+                    "nobody took it and nobody was told"
+                );
+                assert_eq!(taker.take(), Bits(1));
+            }
         }
     });
 }
