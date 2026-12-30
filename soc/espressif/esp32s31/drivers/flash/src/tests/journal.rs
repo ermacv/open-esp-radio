@@ -13,6 +13,11 @@
 use core::cell::Cell;
 use std::{boxed::Box, vec, vec::Vec};
 
+use oer_ip_espressif_spi1_mem_c_block::{
+    FlashCommandPort,
+    registers::{self as spi1_words, CommandPort as Spi1Words},
+};
+use oer_ip_espressif_spi1_mem_c_model::{CommandPort as PortModel, DATA_WORDS};
 use oer_portable_machine_mmio::{
     Block, Host, Instance,
     hook::{Hook, Hooked},
@@ -32,7 +37,6 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{
     ENTRIES, EntryIndex, FlashController, PAGE_BITS, Page,
 };
-use oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
 use oer_soc_espressif_esp32s31_pac::{
     cache::{CacheBoot, dictionaries::IbusAccess},
     hp_sys_clkrst::{HpSysClkrstFlashClock, flash_ctrl0},
@@ -43,10 +47,6 @@ use oer_soc_espressif_esp32s31_pac::{
         spi_mem_mmu_power_ctrl, spi_mem_rd_status, spi_mem_timing_cali, spi_mem_user,
         spi_mem_user1, spi_mem_user2, spi_smem_axi_addr_ctrl,
     },
-    spi1_mem_c::{self as spi1_words, Spi1Flash},
-};
-use oer_soc_espressif_esp32s31_testing_models::command_port::{
-    CommandPort as PortModel, DATA_WORDS,
 };
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_family_boot::{
@@ -446,7 +446,7 @@ impl Board {
     > {
         Flash::new(
             FlashController::new(self.spi0_view()),
-            FlashCommandPort::new(Spi1Flash::new(Block::hooked_at(&self.log, instances::Spi1))),
+            FlashCommandPort::new(Spi1Words::new(Block::hooked_at(&self.log, instances::Spi1))),
             self.clock(),
         )
     }
@@ -587,7 +587,7 @@ impl Board {
         let spi0 = self.spi0_view();
         let mode = spi0.read_spi_mem_din_mode();
         let num = spi0.read_spi_mem_din_num();
-        let spi1 = Spi1Flash::new(Block::hooked_at(&self.log, instances::Spi1));
+        let spi1 = Spi1Words::new(Block::hooked_at(&self.log, instances::Spi1));
         (
             InputTiming {
                 din_mode: mode.spi_mem_din0_mode(),

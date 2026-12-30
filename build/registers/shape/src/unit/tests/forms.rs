@@ -469,3 +469,36 @@ fn a_record_word_is_a_held_word_with_a_value_and_a_reason() {
         assert!(error.to_string().contains(refused), "{error}");
     }
 }
+
+/// The type whose image words are `kind`'s, with a record word of them.
+fn image_record(kind: &str) -> Result<Unit, Error> {
+    let images = "name = \"IMAGE%s\"\noffset = 0x10\n";
+    let block = TYPE.replace(
+        images,
+        &format!("{images}{kind} = {{ sources = [\"SRC\"] }}\n"),
+    );
+    let record = "\n[[record-words]]\nregister = \"IMAGE%s\"\nreason = \"a record keeps it\"\nsources = [\"SRC\"]\n\n[[snapshots]]\n";
+    load_type(
+        &block,
+        &[
+            (
+                "\n[[sequences]]\nname = \"clear_images\"\nsteps = [{ register = \"IMAGE%s\", first = 0, count = 4, value = 0 }]\nsources = [\"SRC\"]\n",
+                "",
+            ),
+            ("\n[[snapshots]]\n", record),
+        ],
+    )
+}
+
+/// A command port's data words are read whole and a read changes none of them; a FIFO's read takes a value out.
+#[test]
+fn a_data_port_s_word_is_a_record_word_and_a_word_that_a_read_changes_is_none() {
+    let port = image_record("data-port").expect("the unit loads");
+    let rendered = port.render().expect("the unit renders");
+    assert_eq!(rendered.matches("fn record_word(self)").count(), 1);
+    let error = image_record("read-side-effect").expect_err("the record word is refused");
+    assert!(
+        error.to_string().contains("without a side effect"),
+        "{error}"
+    );
+}

@@ -60,8 +60,6 @@ types = [
     "types/soc-etm.toml",
     "types/spi-mem-c.toml",
     "types/spi-mem-s.toml",
-    "types/spi1-mem-c.toml",
-    "types/spi1-mem-s.toml",
     "types/trng.toml",
     "types/txrf.toml",
     "types/uart.toml",
@@ -74,6 +72,8 @@ units = [
     "ip/espressif/fe",
     "ip/espressif/modem-pwr",
     "ip/espressif/sha",
+    "ip/espressif/spi1-mem-c",
+    "ip/espressif/spi1-mem-s",
     "ip/espressif/systimer",
     "ip/espressif/timg",
     "ip/espressif/tsens",
@@ -549,7 +549,7 @@ resets = [
   { role = "apb", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_APB_RST_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L395"], registers = { sources = ["HW_S31_PSRAM_CONTROLLERS_RESET_WORDS_20261230"] } },
 ]
 muxes = [
-  { role = "source", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "MPLL", 2 = "CPLL" }, sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L419", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L420", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L422", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L423", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L425", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L426", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L433"] },
+  { role = "core", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "MPLL", 2 = "CPLL" }, sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L419", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L420", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L422", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L423", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L425", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L426", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L433"] },
 ]
 
 [[instances]]

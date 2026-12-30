@@ -2074,6 +2074,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-hil-agent",
  "oer-hil-services-flash-reset",
+ "oer-ip-espressif-spi1-mem-c-block",
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hot",
@@ -2091,7 +2092,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-spi-mem-c-block",
- "oer-soc-espressif-esp32s31-ip-spi1-mem-c-block",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-interrupt-table",
@@ -2814,6 +2814,52 @@ dependencies = [
  "oer-portable-values-address-space",
  "sha1",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "oer-ip-espressif-spi1-mem-c-block"
+version = "0.1.0"
+dependencies = [
+ "oer-build-registers-shape",
+ "oer-ip-espressif-spi1-mem-c-model",
+ "oer-ip-espressif-testing-words",
+ "oer-ip-jedec-spi-nor-block",
+ "oer-portable-bus-contracts-command-port",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-time-values",
+ "oer-portable-values-address-space",
+ "oer-portable-values-bounded",
+]
+
+[[package]]
+name = "oer-ip-espressif-spi1-mem-c-model"
+version = "0.1.0"
+dependencies = [
+ "oer-ip-espressif-spi1-mem-c-block",
+ "oer-ip-espressif-testing-words",
+ "oer-portable-bus-contracts-command-port",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-time-values",
+ "oer-portable-values-address-space",
+ "oer-portable-values-bounded",
+]
+
+[[package]]
+name = "oer-ip-espressif-spi1-mem-s-block"
+version = "0.1.0"
+dependencies = [
+ "oer-build-registers-shape",
+ "oer-ip-ap-memory-octal-psram-model",
+ "oer-ip-espressif-spi1-mem-c-model",
+ "oer-ip-espressif-testing-words",
+ "oer-portable-bus-contracts-command-port",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-time-values",
+ "oer-portable-values-address-space",
+ "oer-portable-values-bounded",
 ]
 
 [[package]]
@@ -4195,6 +4241,8 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-drivers-flash"
 version = "0.1.0"
 dependencies = [
+ "oer-ip-espressif-spi1-mem-c-block",
+ "oer-ip-espressif-spi1-mem-c-model",
  "oer-ip-jedec-spi-nor-block",
  "oer-portable-bus-contracts-command-port",
  "oer-portable-machine-mmio",
@@ -4207,7 +4255,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-cache-model",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-spi-mem-c-block",
- "oer-soc-espressif-esp32s31-ip-spi1-mem-c-block",
  "oer-soc-espressif-esp32s31-knowledge",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
@@ -4240,6 +4287,8 @@ dependencies = [
  "bytemuck",
  "oer-ip-ap-memory-octal-psram-block",
  "oer-ip-ap-memory-octal-psram-model",
+ "oer-ip-espressif-spi1-mem-c-model",
+ "oer-ip-espressif-spi1-mem-s-block",
  "oer-portable-bus-byte-registers",
  "oer-portable-bus-contracts-command-port",
  "oer-portable-machine-mmio",
@@ -4258,7 +4307,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block",
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-memspi2-block",
- "oer-soc-espressif-esp32s31-ip-memspi3-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
  "oer-soc-espressif-esp32s31-knowledge",
  "oer-soc-espressif-esp32s31-pac",
@@ -4433,6 +4481,8 @@ dependencies = [
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-modem-pwr-block",
  "oer-ip-espressif-sha-block",
+ "oer-ip-espressif-spi1-mem-c-block",
+ "oer-ip-espressif-spi1-mem-s-block",
  "oer-ip-espressif-systimer-block",
  "oer-ip-espressif-timg-block",
  "oer-ip-espressif-tsens-block",
@@ -4463,13 +4513,11 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-lp-periclkrst-block",
  "oer-soc-espressif-esp32s31-ip-lp-wdt-block",
  "oer-soc-espressif-esp32s31-ip-memspi2-block",
- "oer-soc-espressif-esp32s31-ip-memspi3-block",
  "oer-soc-espressif-esp32s31-ip-modem-lpcon-block",
  "oer-soc-espressif-esp32s31-ip-modem-syscon-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
  "oer-soc-espressif-esp32s31-ip-pvt-block",
  "oer-soc-espressif-esp32s31-ip-spi-mem-c-block",
- "oer-soc-espressif-esp32s31-ip-spi1-mem-c-block",
  "oer-soc-espressif-esp32s31-knowledge",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
@@ -4724,21 +4772,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-soc-espressif-esp32s31-ip-memspi3-block"
-version = "0.1.0"
-dependencies = [
- "oer-ip-ap-memory-octal-psram-model",
- "oer-portable-bus-contracts-command-port",
- "oer-portable-machine-mmio",
- "oer-portable-machine-model",
- "oer-portable-time-values",
- "oer-portable-values-address-space",
- "oer-portable-values-bounded",
- "oer-soc-espressif-esp32s31-pac",
- "oer-soc-espressif-esp32s31-testing-models",
-]
-
-[[package]]
 name = "oer-soc-espressif-esp32s31-ip-modem-lpcon-block"
 version = "0.1.0"
 dependencies = [
@@ -4807,20 +4840,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-soc-espressif-esp32s31-ip-spi1-mem-c-block"
-version = "0.1.0"
-dependencies = [
- "oer-ip-jedec-spi-nor-block",
- "oer-portable-bus-contracts-command-port",
- "oer-portable-machine-mmio",
- "oer-portable-machine-model",
- "oer-portable-time-values",
- "oer-portable-values-bounded",
- "oer-soc-espressif-esp32s31-pac",
- "oer-soc-espressif-esp32s31-testing-models",
-]
-
-[[package]]
 name = "oer-soc-espressif-esp32s31-knowledge"
 version = "0.1.0"
 dependencies = [
@@ -4842,6 +4861,8 @@ dependencies = [
  "oer-ip-espressif-fe-block",
  "oer-ip-espressif-modem-pwr-block",
  "oer-ip-espressif-sha-block",
+ "oer-ip-espressif-spi1-mem-c-block",
+ "oer-ip-espressif-spi1-mem-s-block",
  "oer-ip-espressif-systimer-block",
  "oer-ip-espressif-timg-block",
  "oer-ip-espressif-tsens-block",
@@ -4886,6 +4907,9 @@ dependencies = [
  "oer-ip-espressif-fe-block",
  "oer-ip-espressif-fe-model",
  "oer-ip-espressif-modem-pwr-block",
+ "oer-ip-espressif-spi1-mem-c-block",
+ "oer-ip-espressif-spi1-mem-c-model",
+ "oer-ip-espressif-spi1-mem-s-block",
  "oer-ip-espressif-tsens-model",
  "oer-ip-espressif-wifi-bb-block",
  "oer-ip-espressif-wifi-bb-model",

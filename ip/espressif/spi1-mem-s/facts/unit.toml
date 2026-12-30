@@ -1,0 +1,17 @@
+# The words of the command port that its one owner holds, and what it asks of the SoC around
+# it. A chip binds the roles for its instance.
+
+[inputs]
+clocks = ["system", "pll", "core"]
+resets = ["axi", "apb"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_S_REG_H"]
+
+[[divisions]]
+name = "CommandPort"
+registers = ["CMD", "ADDR", "CTRL", "CLOCK", "USER", "USER1", "USER2", "MOSI_DLEN", "MISO_DLEN", "MISC", "CACHE_FCTRL", "W%s", "DDR"]
+description = "A user transaction's phases, its data words and its start, and the port's clock: the PSRAM's driver's."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_S_REG_H"]
+
+[undivided]
+registers = ["CTRL1", "CTRL2", "RD_STATUS", "TX_CRC", "FLASH_WAITI_CTRL", "FLASH_SUS_CTRL", "FLASH_SUS_CMD", "SUS_STATUS", "FLASH_WAITI_CTRL1", "INT_ENA", "INT_CLR", "INT_RAW", "INT_ST", "TIMING_CALI", "CLOCK_GATE", "DATE"]
+reason = "No owner yet: no driver reaches these words."

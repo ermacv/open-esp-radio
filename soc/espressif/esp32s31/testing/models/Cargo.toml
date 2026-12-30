@@ -12,6 +12,9 @@ description = "ESP32-S31 device models for the register journal that more than o
 oer-ip-espressif-fe-block = { path = "../../../../../ip/espressif/fe/block" }
 oer-ip-espressif-fe-model = { path = "../../../../../ip/espressif/fe/model" }
 oer-ip-espressif-modem-pwr-block = { path = "../../../../../ip/espressif/modem-pwr/block" }
+oer-ip-espressif-spi1-mem-c-block = { path = "../../../../../ip/espressif/spi1-mem-c/block" }
+oer-ip-espressif-spi1-mem-c-model = { path = "../../../../../ip/espressif/spi1-mem-c/model" }
+oer-ip-espressif-spi1-mem-s-block = { path = "../../../../../ip/espressif/spi1-mem-s/block" }
 oer-ip-espressif-tsens-model = { path = "../../../../../ip/espressif/tsens/model" }
 oer-ip-espressif-wifi-bb-block = { path = "../../../../../ip/espressif/wifi-bb/block" }
 oer-ip-espressif-wifi-mac-block = { path = "../../../../../ip/espressif/wifi-mac/block" }

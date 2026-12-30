@@ -1520,8 +1520,8 @@ pub struct CommandPortAttach {
 
 /// One of a memory controller's two chip selects.
 ///
-/// SOURCE: soc/espressif/esp32s31/registers/types/spi1-mem-s.toml (`MISC`'s
-/// `CS0_DIS`, `CS1_DIS`) and spi1-mem-c.toml (`SPI_MEM_CS0_DIS`,
+/// SOURCE: ip/espressif/spi1-mem-s/facts/type.toml (`MISC`'s
+/// `CS0_DIS`, `CS1_DIS`) and that of `spi1-mem-c` (`SPI_MEM_CS0_DIS`,
 /// `SPI_MEM_CS1_DIS`): the command ports' two chip-select lines.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(try_from = "u8", into = "u8")]

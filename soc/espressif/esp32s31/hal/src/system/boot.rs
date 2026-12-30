@@ -40,7 +40,9 @@ pub use soc::Soc;
 pub struct PsramParts {
     pub clock: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::PsramControllerClock,
     pub controller: oer_soc_espressif_esp32s31_ip_memspi2_block::PsramController,
-    pub port: oer_soc_espressif_esp32s31_ip_memspi3_block::PsramCommandPort,
+    pub port: oer_ip_espressif_spi1_mem_s_block::PsramCommandPort<
+        oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::PsramPortPlaced,
+    >,
     pub pads: oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads,
     pub mmu: oer_soc_espressif_esp32s31_ip_memspi2_block::PsramMmu,
 }
@@ -52,7 +54,9 @@ pub struct PsramParts {
 pub struct FlashParts {
     pub clock: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::FlashControllerClock,
     pub controller: oer_soc_espressif_esp32s31_ip_spi_mem_c_block::FlashController,
-    pub port: oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::FlashCommandPort,
+    pub port: oer_ip_espressif_spi1_mem_c_block::FlashCommandPort<
+        oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::FlashPortPlaced,
+    >,
 }
 
 use oer_portable_time_values::Duration;

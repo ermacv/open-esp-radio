@@ -3,13 +3,20 @@
 
 extern crate std;
 
+use oer_ip_espressif_spi1_mem_c_block::registers::SIZE;
+use oer_ip_espressif_testing_words::SPI1_MEM_C as FACTS;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{Answers, JournalLog, RunDuration};
-use oer_soc_espressif_esp32s31_pac::{instances, spi1_mem_s::Memspi3Psram};
 use std::{cell::RefCell, vec::Vec};
 
 use super::*;
-use crate::regions;
+/// The tests' instance of the block.
+struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = SIZE;
+}
+const REGION: Region = Region::of::<Unit>();
 
 /// The port, a device that answers every start with `input`, and the starts seen.
 struct Fixture {
@@ -20,7 +27,7 @@ struct Fixture {
 
 impl Answers for Fixture {
     fn facts(&self, region: Region) -> Option<&'static oer_portable_machine_model::BlockFacts> {
-        crate::facts::of(region)
+        (region == REGION).then_some(&FACTS)
     }
 
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
@@ -47,11 +54,11 @@ fn over(port: CommandPort, input: Option<[u32; DATA_WORDS]>) -> Log {
 
 /// The flash's port, a transaction ending as `ends` says.
 fn journal(ends: HostIdle, input: Option<[u32; DATA_WORDS]>) -> Log {
-    over(CommandPort::new(regions::spi1::REGION, ends), input)
+    over(CommandPort::new(REGION, ends), input)
 }
 
-fn words(log: &Log) -> Spi1Flash<Hooked<'_, Log, instances::Spi1>> {
-    Spi1Flash::new(Block::hooked_at(log, instances::Spi1))
+fn words(log: &Log) -> Words<Hooked<'_, Log, Unit>> {
+    Words::new(Block::hooked_at(log, Unit))
 }
 
 fn started(log: &Log) -> Vec<Started> {
@@ -116,57 +123,13 @@ fn a_start_takes_its_phases_from_the_words_and_its_answer_comes_with_its_end() {
     assert_eq!(data(), answer());
 }
 
-/// The PSRAM's block, read by its own view: the same port.
-#[test]
-fn the_psram_s_block_has_the_same_port() {
-    let log = over(
-        CommandPort::new(
-            regions::memspi3::REGION,
-            HostIdle::AfterEachCommand(micros(1)),
-        ),
-        Some(answer()),
-    );
-    let mut words = Memspi3Psram::new(Block::hooked_at(&log, instances::Memspi3));
-    words.modify_user2(|w| {
-        w.set_usr_command_value(0x4040);
-    });
-    words.modify_addr(|w| {
-        w.set_usr_addr_value(8);
-    });
-    words.modify_user(|w| {
-        w.set_usr_dummy();
-    });
-    words.modify_user1(|w| {
-        w.set_usr_dummy_cyclelen(U32::constant::<15>());
-    });
-    assert!(words.start_cmd_usr().is_ok());
-    assert_eq!(
-        started(&log),
-        [Started {
-            opcode: 0x4040,
-            address: 8,
-            output: [0; DATA_WORDS],
-            dummy: Dummy::constant::<16>(),
-            input: None,
-        }]
-    );
-    assert!(words.cmd_usr_busy());
-    pass(&log, 1);
-    assert!(!words.cmd_usr_busy());
-    assert_eq!(
-        words.read_w(Index::constant::<15>()).buf(),
-        0x0f0f_0f0f,
-        "the device's answer"
-    );
-}
-
 /// A phase that an earlier stage left on is the transaction's, though the code never wrote its word.
 #[test]
 fn a_start_takes_what_an_earlier_stage_left_in_the_words() {
     let log = journal(HostIdle::AtFirstRead, None);
-    log.lend(instances::Spi1, |block| {
+    log.lend(Unit, |block| {
         let mut image = block.image();
-        let mut words = Spi1Flash::host(&mut image).unwrap();
+        let mut words = Words::host(&mut image).unwrap();
         words.modify_user(|w| {
             w.set_usr_dummy();
         });
@@ -212,8 +175,12 @@ fn a_transaction_that_never_ends_runs_until_the_reset() {
     pass(&log, 1_000_000);
     assert!(words.read_cmd().usr(), "it runs");
     log.answers().port.reset();
-    log.lend(instances::Spi1, |block| {
-        block.replace(&crate::facts::at_reset(regions::spi1::REGION));
+    log.lend(Unit, |block| {
+        let reset: Vec<u32> = REGION
+            .words()
+            .map(|offset| FACTS.at_reset(offset))
+            .collect();
+        block.replace(&reset);
     });
     assert!(!words.read_cmd().usr(), "the reset ended it");
     assert_eq!(
@@ -245,7 +212,7 @@ fn a_command_of_another_stands_over_its_own_time() {
             lasts: micros(1),
         },
     ];
-    let port = CommandPort::beside(regions::spi1::REGION, HostIdle::AtFirstRead, OTHERS);
+    let port = CommandPort::beside(REGION, HostIdle::AtFirstRead, OTHERS);
     let log = over(port, None);
     let mut words = words(&log);
     let mut seen = Vec::new();
@@ -279,7 +246,7 @@ fn a_command_of_another_may_begin_as_ours_is_set_up() {
         begins: Begins::WithTheSetUp,
         lasts: micros(1),
     }];
-    let port = CommandPort::beside(regions::spi1::REGION, HostIdle::AtFirstRead, SLIPS_IN);
+    let port = CommandPort::beside(REGION, HostIdle::AtFirstRead, SLIPS_IN);
     let log = over(port, None);
     let mut words = words(&log);
     assert!(!words.read_cmd().flash_pe(), "idle at the look");

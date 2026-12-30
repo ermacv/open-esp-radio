@@ -10,6 +10,8 @@ use std::vec::Vec;
 
 use oer_ip_ap_memory_octal_psram_block::registers::mr2;
 use oer_ip_ap_memory_octal_psram_model::Command;
+use oer_ip_espressif_spi1_mem_c_model::{Begins, Foreign};
+use oer_ip_espressif_spi1_mem_s_block::{PsramCommandPort, registers::CommandPort};
 use oer_portable_bus_contracts_command_port::Dummy;
 use oer_portable_machine_mmio::{Block, Shut, hook::Hooked};
 use oer_portable_machine_model::host_idle::HostIdle;
@@ -34,7 +36,6 @@ use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::MemoryPllDivider;
 use oer_soc_espressif_esp32s31_ip_memspi2_block::{
     ENTRIES, Entry as MmuEntry, EntryIndex, PAGE_BITS, PsramController, PsramMmu,
 };
-use oer_soc_espressif_esp32s31_ip_memspi3_block::PsramCommandPort;
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, PsramSupplyLevel};
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::Address,
@@ -48,9 +49,7 @@ use oer_soc_espressif_esp32s31_pac::{
     lp_aonclkrst::{LpAonClkrstMemoryPll, mspi_div},
     pmu::{PmuActiveCkPower, PmuBootClock},
     spi_mem_s::{Memspi2Psram, Memspi2PsramMmu},
-    spi1_mem_s::Memspi3Psram,
 };
-use oer_soc_espressif_esp32s31_testing_models::command_port::{Begins, Foreign};
 use oer_soc_espressif_esp32s31_testing_models::pll::{MEMORY_PLL_CALIBRATED, Pll, PllCalibration};
 use oer_soc_espressif_esp32s31_testing_models::{
     psram::Psram as Model, psram::Transaction, regions,
@@ -432,7 +431,7 @@ fn run(log: &Log, profile: PsramProfile) -> Run {
     let mut controller =
         PsramController::new(Memspi2Psram::new(Block::hooked_at(log, instances::Memspi2)));
     let mut port =
-        PsramCommandPort::new(Memspi3Psram::new(Block::hooked_at(log, instances::Memspi3)));
+        PsramCommandPort::new(CommandPort::new(Block::hooked_at(log, instances::Memspi3)));
     let mut pads = PsramPads::new(IomuxMspiPsramPins::new(Block::hooked_at(
         log,
         instances::IomuxMspiPin,
@@ -595,7 +594,7 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
         &log,
         Place::at(
             regions::memspi3::REGION,
-            offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET),
+            offset!(oer_ip_espressif_spi1_mem_s_block::registers::cmd::OFFSET),
         ),
     );
     let input_reads = log
@@ -607,7 +606,7 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
                 && access.place()
                     == Place::at(
                         regions::memspi3::REGION,
-                        offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::w::OFFSET),
+                        offset!(oer_ip_espressif_spi1_mem_s_block::registers::w::OFFSET),
                     )
         })
         .count();
@@ -709,7 +708,7 @@ fn the_controller_is_powered_clocked_and_configured_before_its_mode_registers() 
         spi2.read_cache_fctrl().axi_req_en(),
         "the cache's access is on"
     );
-    let spi3 = Memspi3Psram::new(Block::hooked_at(&log, instances::Memspi3));
+    let spi3 = CommandPort::new(Block::hooked_at(&log, instances::Memspi3));
     let clock = spi3.read_clock();
     assert_eq!(
         (clock.clkcnt_n(), clock.clkcnt_h(), clock.clkcnt_l()),
@@ -724,7 +723,7 @@ fn the_controller_is_powered_clocked_and_configured_before_its_mode_registers() 
         &log,
         Place::at(
             regions::memspi3::REGION,
-            offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET),
+            offset!(oer_ip_espressif_spi1_mem_s_block::registers::cmd::OFFSET),
         ),
     )[0]
     .0;
@@ -747,7 +746,7 @@ fn the_controller_is_powered_clocked_and_configured_before_its_mode_registers() 
         &log,
         Place::at(
             regions::memspi3::REGION,
-            offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET),
+            offset!(oer_ip_espressif_spi1_mem_s_block::registers::cmd::OFFSET),
         ),
     )
     .last()
@@ -900,7 +899,7 @@ fn the_memory_pll_is_powered_after_the_supply_s_settle_and_calibrated_before_the
     .unwrap();
     let command = written(Place::at(
         regions::memspi3::REGION,
-        offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET),
+        offset!(oer_ip_espressif_spi1_mem_s_block::registers::cmd::OFFSET),
     ));
     assert!(stopped < function_clock && function_clock < command[0]);
     let opened = *when(Place::at(
@@ -1173,7 +1172,7 @@ fn the_psram_s_clock_is_the_500_mhz_memory_pll_halved() {
     );
     assert_eq!(
         crate::sequence::PORT_CLOCK,
-        oer_soc_espressif_esp32s31_ip_memspi3_block::ClockDivider::Divided { n: 1, h: 0 }
+        oer_ip_espressif_spi1_mem_s_block::ClockDivider::Divided { n: 1, h: 0 }
     );
 }
 
@@ -1240,14 +1239,14 @@ fn a_transaction_s_wait_covers_the_longest_transaction_at_the_port_s_clock() {
 }
 
 /// The bits of the port's command word that a command of ours sets, and one of another's.
-const OURS: u32 = oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::USR_MASK;
-const ANOTHER_S: u32 = oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::FLASH_PE_MASK;
+const OURS: u32 = oer_ip_espressif_spi1_mem_s_block::registers::cmd::USR_MASK;
+const ANOTHER_S: u32 = oer_ip_espressif_spi1_mem_s_block::registers::cmd::FLASH_PE_MASK;
 
 /// How often `log`'s run read the port's command word.
 fn looks_at_the_port(log: &JournalLog<Model>) -> usize {
     let command = Place::at(
         regions::memspi3::REGION,
-        offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET),
+        offset!(oer_ip_espressif_spi1_mem_s_block::registers::cmd::OFFSET),
     );
     log.accesses()
         .iter()
@@ -1273,10 +1272,8 @@ fn a_transaction_s_polls_ask_each_refused_step_again_and_set_it_up_once() {
     ];
     let ends = HostIdle::AfterEachCommand(Duration::from_micros(1));
     let log = JournalLog::new(Model::beside(REGISTERS, ends, BEFORE));
-    let mut port = PsramCommandPort::new(Memspi3Psram::new(Block::hooked_at(
-        &log,
-        instances::Memspi3,
-    )));
+    let mut port =
+        PsramCommandPort::new(CommandPort::new(Block::hooked_at(&log, instances::Memspi3)));
     let clock = log.read_time();
     let deadline = BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(
         &clock,
@@ -1302,7 +1299,7 @@ fn a_transaction_s_polls_ask_each_refused_step_again_and_set_it_up_once() {
                 && access.place()
                     == Place::at(
                         regions::memspi3::REGION,
-                        offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::user2::OFFSET),
+                        offset!(oer_ip_espressif_spi1_mem_s_block::registers::user2::OFFSET),
                     )
         })
         .count();
@@ -1322,10 +1319,8 @@ fn the_idle_and_the_end_are_each_polled_from_their_own_start() {
     }];
     let ends = HostIdle::AfterEachCommand(Duration::from_micros(3));
     let log = JournalLog::new(Model::beside(REGISTERS, ends, BEFORE));
-    let mut port = PsramCommandPort::new(Memspi3Psram::new(Block::hooked_at(
-        &log,
-        instances::Memspi3,
-    )));
+    let mut port =
+        PsramCommandPort::new(CommandPort::new(Block::hooked_at(&log, instances::Memspi3)));
     let clock = log.read_time();
     let deadline = BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(
         &clock,
@@ -1412,7 +1407,7 @@ fn a_start_reads_at_the_middle_of_the_window_it_found() {
             &log,
             Place::at(
                 regions::memspi3::REGION,
-                offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET),
+                offset!(oer_ip_espressif_spi1_mem_s_block::registers::cmd::OFFSET),
             ),
         )
         .last()

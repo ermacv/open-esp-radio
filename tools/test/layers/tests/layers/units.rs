@@ -400,10 +400,10 @@ fn a_model_is_the_model_component_of_its_unit_s_directory() {
     assert_eq!(role("ip/another/unit/model"), Some(Role::UnitModel));
     assert_eq!(role("ip/another/testing/words"), Some(Role::UnitModel));
     assert_eq!(
-        role("soc/espressif/esp32s31/ip/memspi3/block"),
+        role("soc/espressif/esp32s31/ip/memspi2/block"),
         Some(Role::ChipBlock)
     );
-    assert_eq!(role("soc/espressif/esp32s31/ip/memspi3"), None);
+    assert_eq!(role("soc/espressif/esp32s31/ip/memspi2"), None);
     assert_eq!(
         role("soc/espressif/esp32s31/testing/models"),
         Some(Role::ChipModels)

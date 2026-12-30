@@ -1,7 +1,7 @@
 # ESP32-S31 PSRAM driver
 
 The board's octal PSRAM, brought up cold once by the bootstrap over the
-PSRAM's IP blocks (`esp32s31/ip/memspi2`'s controller and MMU, `esp32s31/ip/memspi3`'s command
+PSRAM's IP blocks (`esp32s31/ip/memspi2`'s controller and MMU, `ip/espressif/spi1-mem-s`'s command
 port, `esp32s31/ip/iomux-mspi-pin`'s pads) and the clock tree's (`esp32s31/ip/hp-sys-clkrst`,
 `esp32s31/ip/pmu`, `esp32s31/ip/hp-alive-sys`), mapped into its MMU window from its first page
 and lent as one `&'static mut [u8]`.

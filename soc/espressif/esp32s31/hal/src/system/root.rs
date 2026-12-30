@@ -43,7 +43,7 @@ use oer_soc_espressif_esp32s31_pac::{
         BootPeripherals, CoreVoltagePeripherals, InterruptMatrixPeripherals, Partitions,
         SocPeripherals, WatchdogPeripherals,
     },
-    pmu, spi_mem_s, spi1_mem_s,
+    pmu, spi_mem_s,
 };
 
 use crate::{
@@ -318,9 +318,7 @@ impl Root {
                 controller: oer_soc_espressif_esp32s31_ip_spi_mem_c_block::FlashController::new(
                     spi0_flash,
                 ),
-                port: oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::FlashCommandPort::new(
-                    spi1_flash,
-                ),
+                port: oer_ip_espressif_spi1_mem_c_block::FlashCommandPort::new(spi1_flash),
             },
             frequency_counter: slow_clock_calibration.timg0_calibration,
             calibration_clock:
@@ -634,13 +632,15 @@ const fn psram_parts(
     clock: hp_sys_clkrst::HpSysClkrstPsramClock,
     controller: spi_mem_s::Memspi2Psram,
     mmu: spi_mem_s::Memspi2PsramMmu,
-    port: spi1_mem_s::Memspi3Psram,
+    port: oer_ip_espressif_spi1_mem_s_block::registers::CommandPort<
+        oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::PsramPortPlaced,
+    >,
     pads: iomux_mspi_pin::IomuxMspiPsramPins,
 ) -> PsramParts {
     PsramParts {
         clock: PsramControllerClock::new(clock),
         controller: oer_soc_espressif_esp32s31_ip_memspi2_block::PsramController::new(controller),
-        port: oer_soc_espressif_esp32s31_ip_memspi3_block::PsramCommandPort::new(port),
+        port: oer_ip_espressif_spi1_mem_s_block::PsramCommandPort::new(port),
         pads: oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads::new(pads),
         mmu: oer_soc_espressif_esp32s31_ip_memspi2_block::PsramMmu::new(mmu),
     }

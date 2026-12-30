@@ -1,0 +1,24 @@
+[package]
+name = "oer-ip-espressif-spi1-mem-c-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The host model of Espressif's command port to a memory: a user transaction that it starts, its time, what the device behind it answers, and the commands of another's"
+
+[dependencies]
+oer-ip-espressif-spi1-mem-c-block = { path = "../block" }
+oer-portable-bus-contracts-command-port = { path = "../../../../portable/bus/contracts/command-port" }
+oer-portable-machine-model = { path = "../../../../portable/machine/model" }
+oer-portable-time-values = { path = "../../../../portable/time/values" }
+oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+
+[dev-dependencies]
+oer-ip-espressif-testing-words = { path = "../../testing/words" }
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
+
+[lints]
+workspace = true

@@ -1,8 +1,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! The PSRAM's command port, `MEMSPI3` (the vendor's `PSRAM_MSPI1`): the
-//! device [`PsramCommandPort`] over the PAC's `Memspi3Psram` part, its
+//! Espressif's command port to the PSRAM (the vendor's `PSRAM_MSPI1`): the
+//! device [`PsramCommandPort`] over the unit's one division, its
 //! bus clock and its user transactions, each a
 //! [`Transaction`](oer_portable_bus_contracts_command_port::Transaction) the device
 //! behind it builds, to the chip select its composition gives beside it
@@ -51,16 +51,22 @@ extern crate std;
 use oer_portable_bus_contracts_command_port::{
     AddressPhase, ChipSelectLine, Data, Dummy, INPUT_WORDS, OUTPUT_WORDS, OctalDdr, Transaction,
 };
-use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::{Index, bits::U32};
-use oer_soc_espressif_esp32s31_pac::{
-    dictionaries::{DdrCommandEdge, MspiClockDivision},
-    instances,
-    spi1_mem_s::{Memspi3Psram, dictionaries::ChipSelect},
+
+use registers::{
+    CommandPort,
+    dictionaries::{ChipSelect, DdrCommandEdge, MspiClockDivision},
 };
 
-/// The command port's place in the chip: its instance's base.
-pub type Placed = At<instances::Memspi3>;
+/// The registers and the divisions, rendered from the unit's facts.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "generated, for good: the value form of a one-bit field (`assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument"
+)]
+pub mod registers {
+    include!(concat!(env!("OUT_DIR"), "/registers.rs"));
+}
 
 #[cfg(test)]
 mod tests;
@@ -111,13 +117,13 @@ const FIRST_WORD: Index<16> = Index::constant::<0>();
 
 /// The PSRAM's command port.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct PsramCommandPort<P: Placement = Placed> {
-    words: Memspi3Psram<P>,
+pub struct PsramCommandPort<P: Placement> {
+    words: CommandPort<P>,
 }
 
 impl<P: Placement> PsramCommandPort<P> {
     /// The device over its part, untouched.
-    pub const fn new(words: Memspi3Psram<P>) -> Self {
+    pub const fn new(words: CommandPort<P>) -> Self {
         Self { words }
     }
 

@@ -19,8 +19,34 @@ use oer_ip_ap_memory_octal_psram_model::{Command, Die, REGISTERS};
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, BlockFacts, BlockWords, Read, Region, Write};
 
-use crate::command_port::{CommandPort, Foreign};
+use oer_ip_espressif_spi1_mem_c_block::registers as flash;
+use oer_ip_espressif_spi1_mem_c_model::{CommandPort, Foreign};
+use oer_ip_espressif_spi1_mem_s_block::registers as psram;
+
 use crate::regions::memspi3::REGION as MEMSPI3;
+
+/// The model of a command port reads the words of the flash's by its unit's view. Those of the PSRAM's lie alike, so it
+/// stands for both.
+const _: () = {
+    macro_rules! alike {
+        ($($word:ident: $($name:ident)+;)+) => {
+            $($(
+                if flash::$word::$name as u64 != psram::$word::$name as u64 {
+                    panic!("the two command ports differ in a word that the model reads");
+                }
+            )+)+
+        };
+    }
+    alike! {
+        cmd: OFFSET BUSY USR_MASK;
+        addr: OFFSET USR_ADDR_VALUE_MASK;
+        user: OFFSET USR_DUMMY_MASK USR_MISO_MASK;
+        user1: OFFSET USR_DUMMY_CYCLELEN_MASK;
+        user2: OFFSET USR_COMMAND_VALUE_MASK;
+        miso_dlen: OFFSET USR_MISO_DBITLEN_MASK;
+        w: OFFSET;
+    }
+};
 
 /// One transaction the port started.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

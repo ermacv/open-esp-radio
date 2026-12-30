@@ -6,9 +6,10 @@
 
 use std::{vec, vec::Vec};
 
+use oer_ip_espressif_spi1_mem_c_block::registers::CommandPort as Spi1;
 use oer_portable_machine_model::JournalLog;
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_pac::{instances, spi1_mem_c::Spi1Flash as Spi1};
+use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_family_boot::{
     BootFailure, WaitFailure,

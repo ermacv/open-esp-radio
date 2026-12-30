@@ -3,28 +3,104 @@
 //! what the PSRAM's registers hold after it, and each refusal giving back
 //! what it was lent.
 
-use oer_soc_espressif_esp32s31_pac::instances;
-use std::vec::Vec;
+use std::{cell::RefCell, vec::Vec};
 
-use oer_ip_ap_memory_octal_psram_model::Command;
+use oer_ip_ap_memory_octal_psram_model::{Command, Die};
+use oer_ip_espressif_spi1_mem_c_model::{Begins, CommandPort as PortModel, Foreign};
+use oer_ip_espressif_testing_words::SPI1_MEM_S as FACTS;
 use oer_portable_bus_contracts_command_port::Opcode;
 use oer_portable_machine_mmio::Block;
 use oer_portable_machine_model::{
-    Answers, Direction, JournalLog, RunDuration, host_idle::HostIdle,
+    Answers, BlockFacts, BlockWords, Direction, JournalLog, Read, Region, RunDuration, Write,
+    host_idle::HostIdle,
 };
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_pac::{
-    dictionaries::{DdrCommandEdge, MspiClockDivision},
-    spi1_mem_s::{Memspi3Psram, dictionaries::ChipSelect},
-};
-use oer_soc_espressif_esp32s31_testing_models::command_port::{Begins, Foreign};
-use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
-use oer_soc_espressif_esp32s31_testing_models::{
-    psram::Psram as Model, psram::Transaction as Started,
-};
 
 use super::*;
-use oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd;
+use crate::registers::{SIZE, cmd};
+
+/// The tests' instance of the block.
+struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = SIZE;
+}
+const REGION: Region = Region::of::<Unit>();
+
+/// The words with no device behind them.
+struct FromFacts;
+
+impl Answers for FromFacts {
+    fn read(&self, _: &mut BlockWords<'_>, _: &Read) {}
+    fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
+    fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
+        (region == REGION).then_some(&FACTS)
+    }
+}
+
+/// A transaction as the die took it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Started {
+    command: Option<Command>,
+    address: u32,
+    output: u32,
+    dummy: Dummy,
+}
+
+/// The port with the die behind it.
+struct Model {
+    port: PortModel,
+    die: Die,
+    transactions: RefCell<Vec<Started>>,
+}
+
+impl Model {
+    fn new(registers: [u8; 10], ends: HostIdle) -> Self {
+        Self::beside(registers, ends, &[])
+    }
+
+    fn beside(registers: [u8; 10], ends: HostIdle, foreign: &'static [Foreign]) -> Self {
+        Self {
+            port: PortModel::beside(REGION, ends, foreign),
+            die: Die::new(registers),
+            transactions: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn registers(&self) -> [u8; 10] {
+        self.die.registers()
+    }
+
+    fn transactions(&self) -> Vec<Started> {
+        self.transactions.borrow().clone()
+    }
+}
+
+impl Answers for Model {
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        self.port.read(block, read);
+    }
+
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        let Some(started) = self.port.written(block, write) else {
+            return;
+        };
+        self.transactions.borrow_mut().push(Started {
+            command: Command::of(started.opcode),
+            address: started.address,
+            output: started.output[0],
+            dummy: started.dummy,
+        });
+        let answer = self
+            .die
+            .transact(started.opcode, started.address, &started.output);
+        self.port.load(answer);
+    }
+
+    fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
+        (region == REGION).then_some(&FACTS)
+    }
+}
 
 fn journal<A: Answers>(answers: A) -> JournalLog<A> {
     JournalLog::new(answers)
@@ -32,15 +108,14 @@ fn journal<A: Answers>(answers: A) -> JournalLog<A> {
 
 fn port<A: Answers>(
     log: &JournalLog<A>,
-) -> PsramCommandPort<oer_portable_machine_mmio::hook::Hooked<'_, JournalLog<A>, instances::Memspi3>>
-{
-    PsramCommandPort::new(Memspi3Psram::new(Block::hooked_at(log, instances::Memspi3)))
+) -> PsramCommandPort<oer_portable_machine_mmio::hook::Hooked<'_, JournalLog<A>, Unit>> {
+    PsramCommandPort::new(CommandPort::new(Block::hooked_at(log, Unit)))
 }
 
 fn view<A: Answers>(
     log: &JournalLog<A>,
-) -> Memspi3Psram<oer_portable_machine_mmio::hook::Hooked<'_, JournalLog<A>, instances::Memspi3>> {
-    Memspi3Psram::new(Block::hooked_at(log, instances::Memspi3))
+) -> CommandPort<oer_portable_machine_mmio::hook::Hooked<'_, JournalLog<A>, Unit>> {
+    CommandPort::new(Block::hooked_at(log, Unit))
 }
 
 /// Run one transaction to its end over the port of `log`: the views in order, each
@@ -343,4 +418,62 @@ fn a_block_goes_out_whole_and_its_length_leaves_with_it() {
         .expect("idle")
         .configure(&read(0), ChipSelectLine::One);
     assert_eq!(words.read_mosi_dlen().usr_mosi_dbitlen().get(), 0);
+}
+
+/// The model of the flash's port reads this block's words by the other's view: the two are one port.
+#[test]
+fn the_flash_s_model_takes_a_transaction_from_this_block_s_words() {
+    struct Fixed(
+        PortModel,
+        RefCell<Vec<oer_ip_espressif_spi1_mem_c_model::Started>>,
+    );
+    impl Answers for Fixed {
+        fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+            self.0.read(block, read);
+        }
+        fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+            if let Some(started) = self.0.written(block, write) {
+                self.1.borrow_mut().push(started);
+                self.0.load(Some(core::array::from_fn(|index| {
+                    0x0101_0101 * index as u32
+                })));
+            }
+        }
+        fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
+            (region == REGION).then_some(&FACTS)
+        }
+    }
+    let ends = HostIdle::AfterEachCommand(Duration::from_micros(1));
+    let log = JournalLog::new(Fixed(
+        PortModel::new(REGION, ends),
+        RefCell::new(Vec::new()),
+    ));
+    let mut words = CommandPort::new(Block::hooked_at(&log, Unit));
+    words.modify_user2(|w| {
+        w.set_usr_command_value(0x4040);
+    });
+    words.modify_addr(|w| {
+        w.set_usr_addr_value(8);
+    });
+    words.modify_user(|w| {
+        w.set_usr_dummy();
+    });
+    words.modify_user1(|w| {
+        w.set_usr_dummy_cyclelen(U32::constant::<15>());
+    });
+    assert!(words.start_cmd_usr().is_ok());
+    assert_eq!(
+        *log.answers().1.borrow(),
+        [oer_ip_espressif_spi1_mem_c_model::Started {
+            opcode: 0x4040,
+            address: 8,
+            output: [0; 16],
+            dummy: Dummy::constant::<16>(),
+            input: None,
+        }]
+    );
+    assert!(words.cmd_usr_busy());
+    log.time().advance(RunDuration::from_micros(1));
+    assert!(!words.cmd_usr_busy());
+    assert_eq!(words.read_w(Index::constant::<15>()).buf(), 0x0f0f_0f0f);
 }
