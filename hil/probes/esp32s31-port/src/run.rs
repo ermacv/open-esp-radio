@@ -379,6 +379,14 @@ async fn live<'id, 'w>(
                     Ask::Write(asked) => {
                         Reply::Host(Answer::Wrote(radio.writes(&asked, timer).await))
                     }
+                    Ask::Word(service::Word {
+                        at: 0x7ffc,
+                        write: Some(attempts),
+                    }) => {
+                        let attempts = NonZeroU8::new(attempts as u8).unwrap_or(NonZeroU8::MIN);
+                        radio.ends.rates.attempts.set(attempts);
+                        Reply::Host(Answer::WordWas(service::WordWas(attempts.get().into())))
+                    }
                     Ask::Word(asked) => Reply::Host(Answer::WordWas(word(asked))),
                     Ask::Refusals => {
                         Reply::Host(Answer::Refusals(match role::refusals(radio.engine) {

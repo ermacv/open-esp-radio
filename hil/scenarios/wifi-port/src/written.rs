@@ -3,7 +3,8 @@
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Need};
 use oer_hil_services_wifi_port::{
-    AskRefusals, Join, Key, PAYLOAD, Protection, Put, Refusals, Traffic, Word, Write, payload,
+    Agree, AskRefusals, Category, Join, Key, Long, Move, PAYLOAD, Pace, Protection, Put, Rate,
+    Refusals, Send, SetRate, Stay, Traffic, Width, Word, Write, payload,
 };
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 
@@ -19,6 +20,14 @@ pub(crate) const CASES: Group = Group::for_role(
     &["access-point"],
     &[
         Case {
+            name: "rts-unanswered",
+            run: rts_unanswered,
+        },
+        Case {
+            name: "clock-and-halves",
+            run: clock_and_halves,
+        },
+        Case {
             name: "written-frames",
             run: written_frames,
         },
@@ -29,7 +38,7 @@ pub(crate) const CASES: Group = Group::for_role(
     ],
 )
 .leasing(&NEEDS);
-const NEEDS: [Need; 2] = ear::needs(CHANNEL);
+const NEEDS: [Need; 2] = ear::needs(WIDE);
 
 type Mac = [u8; 6];
 const FOREIGN: Mac = [0x32, 0x11, 0x22, 0x33, 0x44, 0x55];
@@ -325,6 +334,128 @@ fn words_beside_keys(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let bitmap = format!("{:08x}", word(cx, role, 0x814, None)?);
         println!("{role} KEY_VALID_BITMAP {bitmap}");
         keep(cx, role, "written/key-valid-bitmap", &bitmap);
+    }
+    Ok(())
+}
+
+const WIDE: Ghz2_4Channel = match Ghz2_4Channel::new(crate::HOME, ChannelWidth::Mhz40Below) {
+    Ok(channel) => channel,
+    Err(_) => panic!("a channel"),
+};
+const LOWER: Ghz2_4Channel = match Ghz2_4Channel::new(crate::AWAY, ChannelWidth::Mhz20) {
+    Ok(channel) => channel,
+    Err(_) => panic!("a channel"),
+};
+
+fn moved(cx: &mut Cx<'_>, role: &str, to: u8, width: Width, stay: Stay) -> Result<(), Failure> {
+    let moved = cx.device(role)?.call(Move { to, width, stay }, STEP)?;
+    println!("{role} to {to} {width:?} {stay:?}: {moved:?}");
+    Ok(())
+}
+
+fn full(cx: &mut Cx<'_>, from: &str, frames: u16, name: &str) -> Result<(), Failure> {
+    let send = Send {
+        to: 0,
+        first: 0,
+        frames,
+        long: Long::Full,
+        pace: Pace::AtOnce,
+        category: Category::BestEffort,
+    };
+    let sent = cx.device(from)?.call(send, STEP)?;
+    keep(cx, from, &format!("written/{name}"), &format!("{sent:?}"));
+    Ok(())
+}
+
+/// Frames that go behind an RTS, to an access point that is there and to one that left the channel.
+fn rts_unanswered(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [b, _] = STATIONS;
+    let _ = linked(cx, Protection::Open)?;
+    let rate = Rate::Ht {
+        mcs: 7,
+        width: Width::Mhz20,
+    };
+    cx.device(b)?.call(SetRate { rate }, STEP)?;
+    let listening = ear::listens(cx, "rts.pcap", CHANNEL)?;
+    let mut banks = Vec::new();
+    let mut bank = |cx: &mut Cx<'_>, name: &str, n: u16| -> Result<(), Failure> {
+        for turn in 0..n {
+            for role in [AP, b] {
+                word(cx, role, 0xc30, Some(0))?;
+            }
+            full(cx, b, 1, &format!("{name}/{turn}"))?;
+            banks.push(format!(
+                "{name}: ap {:08x} b {:08x}",
+                word(cx, AP, 0xc30, None)?,
+                word(cx, b, 0xc30, None)?
+            ));
+        }
+        Ok(())
+    };
+    bank(cx, "answered", 5)?;
+    word(cx, b, 0x7ffc, Some(4))?;
+    moved(cx, AP, crate::AWAY, Width::Mhz20, Stay::Away)?;
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    bank(cx, "unanswered-4", 5)?;
+    full(cx, b, 20, "unanswered-4-of-20")?;
+    moved(cx, AP, crate::HOME, Width::Mhz20, Stay::Back)?;
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let agreed = cx.device(b)?.call(Agree { at: 0 }, STEP)?;
+    println!("{agreed:?}");
+    full(cx, b, 20, "aggregates-there")?;
+    moved(cx, AP, crate::AWAY, Width::Mhz20, Stay::Away)?;
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    full(cx, b, 20, "aggregates-unanswered")?;
+    moved(cx, AP, crate::HOME, Width::Mhz20, Stay::Back)?;
+    println!("{banks:#?}");
+    keep(cx, AP, "written/second-bank-rts", &banks);
+    let _unused = ear::heard(listening)?;
+    Ok(())
+}
+
+/// The access point's TSF through moves, the first bank's RAW with nothing of ours, and the lower half of
+/// a channel of 40 MHz.
+fn clock_and_halves(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [b, _] = STATIONS;
+    let _ = linked(cx, Protection::Open)?;
+    let listening = ear::listens(cx, "clock.pcap", CHANNEL)?;
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    for _ in 0..5 {
+        moved(cx, AP, crate::AWAY, Width::Mhz20, Stay::Away)?;
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        moved(cx, AP, crate::HOME, Width::Mhz20, Stay::Back)?;
+        std::thread::sleep(std::time::Duration::from_millis(700));
+    }
+    let _unused = ear::heard(listening)?;
+    let mut ticks = Vec::new();
+    let began = std::time::Instant::now();
+    let enabled = word(cx, b, 0xc40, None)?;
+    word(cx, b, 0xc4c, Some(!enabled))?;
+    for _ in 0..40 {
+        let raw = word(cx, b, 0xc44, None)?;
+        word(cx, b, 0xc4c, Some(raw & !enabled))?;
+        ticks.push(format!(
+            "{} ms {:08x}",
+            began.elapsed().as_millis(),
+            raw & !enabled
+        ));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    println!("enabled {enabled:08x} {ticks:#?}");
+    keep(cx, b, "written/first-bank", &ticks);
+    for role in [AP, b] {
+        moved(cx, role, crate::HOME, Width::Mhz40, Stay::Home)?;
+    }
+    for (name, on) in [("lower", LOWER), ("wide", WIDE)] {
+        let listening = ear::listens(cx, &format!("half-{name}.pcap"), on)?;
+        for (k, width) in [Width::Mhz40, Width::Mhz20].into_iter().enumerate() {
+            for from in [AP, b] {
+                let rate = Rate::Ht { mcs: 3, width };
+                cx.device(from)?.call(SetRate { rate }, STEP)?;
+                full(cx, from, 100, &format!("half-{name}/{k}"))?;
+            }
+        }
+        let _unused = ear::heard(listening)?;
     }
     Ok(())
 }

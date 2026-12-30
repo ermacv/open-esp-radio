@@ -125,7 +125,7 @@ const RECEIVE: ReceivePolicy = ReceivePolicy {
 fn policy(steady: &'static Steady) -> InterfacePolicy<Caps, &'static Steady> {
     InterfacePolicy {
         bss: BssData::unknown(),
-        rts: RtsThreshold::Off,
+        rts: RtsThreshold::At(PsduOctets::new(1_000)),
         agreements: BankShare::new(1),
         rates: steady,
     }
