@@ -459,7 +459,10 @@ impl Joined {
 fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     let joined = Joined::to(cx, wide)?;
     let chains = own_chains(cx)?;
+    let before = own_passes(cx)?;
     let (sent, _) = from_the_station(cx, &joined.socket, Goes::One, &mut Beside::Nobody)?;
+    let after = own_passes(cx)?;
+    cx.measure("passes", json!([before, after]));
     let behind = Network::link(cx, "sent-ends", joined.own)?;
     let now = own_chains(cx)?;
     cx.measure("sent", sent);
