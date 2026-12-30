@@ -1,0 +1,20 @@
+[package]
+name = "oer-hil-scenarios-station-he-by-turns"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The HIL scenario of what our Wi-Fi station and the vendor's receive on one board by turns: told, not judged"
+
+[dependencies]
+oer-hil-host-harness = { path = "../../host/harness" }
+oer-hil-scenarios-station = { path = "../station" }
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+# `cargo hil` lists and runs it.
+hil-scenario = true

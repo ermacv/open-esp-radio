@@ -56,12 +56,14 @@ pub fn main() -> Main {
 /// second each HE-MCS's distance below the first (IEEE Std 802.11-2024, 9.4.2.13, 9.4.2.247.4, 9.4.2.263).
 const WITH_HE: Asked = Asked {
     he_mcs: Some([0xfd, 0xff, 0xfd, 0xff]),
+    he_stbc: Some(false),
     power: Some([0xf5, 0x11]),
     ul_mu_power: Some([0, 0, 0, 0, 0, 0, 0, 1, 2, 0, 0]),
 };
 /// One without.
 const WITHOUT_HE: Asked = Asked {
     he_mcs: None,
+    he_stbc: None,
     power: None,
     ul_mu_power: None,
 };
@@ -153,7 +155,7 @@ fn joined_by(
     )?;
     let address = leased?;
 
-    let joined = Joined::at(cx, network, address, 20)?;
+    let joined = Joined::at(cx, "", address, 20)?;
     traffic::answers(cx, "pings", joined.address)?;
     let echoed = traffic::datagrams(joined.address)?;
     cx.measure("datagrams", json!(echoed));

@@ -2426,6 +2426,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-scenarios-station-he-by-turns"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-host-harness",
+ "oer-hil-scenarios-station",
+]
+
+[[package]]
 name = "oer-hil-scenarios-station-he-held"
 version = "0.1.0"
 dependencies = [

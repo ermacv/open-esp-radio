@@ -518,7 +518,10 @@ fn a_joining_tells_what_its_request_and_its_response_say_of_he() {
         let heard = joining(&file.octets, Eui48::new(SENDER)).unwrap();
         (heard.request, heard.response)
     };
-    let capabilities = [&[255, 22, 35][..], &[0; 17], &[0xfd, 0xff, 0xfe, 0xff]].concat();
+    // Its MAC's six octets, and eleven of its PHY, whose bit 19 is the reception of STBC.
+    let phy = [0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0];
+    let maps = [0xfd, 0xff, 0xfe, 0xff];
+    let capabilities = [&[255, 22, 35][..], &[0; 6], &phy, &maps].concat();
     let powers = [
         33, 2, 0xf5, 20, 255, 12, 60, 0, 0, 0, 1, 1, 2, 2, 4, 5, 0, 0,
     ];
@@ -526,6 +529,7 @@ fn a_joining_tells_what_its_request_and_its_response_say_of_he() {
 
     let whole = Request {
         he_mcs: Some([0xfd, 0xff, 0xfe, 0xff]),
+        he_stbc: Some(true),
         power: Some([0xf5, 20]),
         ul_mu_power: Some([0, 0, 0, 1, 1, 2, 2, 4, 5, 0, 0]),
     };

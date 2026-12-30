@@ -1,0 +1,280 @@
+//! The vendor's receiver beside ours: the same board in the same place and the same network of the router, by turns, each
+//! turn one image and one join, over the same rows ([`crate::held`]).
+
+use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::time::Duration;
+
+use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Guest, Main, Report, Scenario, check};
+use oer_hil_services_station::{Request, Security};
+use oer_lab_records::router::{HeBasicSet, HeGuard, RouterSecurity};
+use oer_protocols_host_link_wire::Service as _;
+use oer_protocols_ieee802_wire::Eui48;
+use serde_json::{Value, json};
+
+use crate::he::demanding;
+use crate::held::{self, OWN, Receives, Row, at, below};
+use crate::measured::{FLOOD, Joined, LASTS, OCTETS, RouterBeside, io, mbit, paced_with};
+use crate::network::{CHANNEL, Listens, NEEDS, Network};
+use crate::station::{DUT, joins, leases, names, stands};
+use crate::{LINK, leaves};
+
+/// The vendor's receiver of the laboratory (`lab/peers/esp32s31-wifi-udp-rx`), and the protocol that it speaks.
+const VENDORS: &str = "wifi-udp-rx-fast-peer";
+const PROTOCOL: u32 = 4;
+
+const CASES: [Case; 2] = [
+    Case {
+        name: "by-turns",
+        within: Duration::from_secs(1_800),
+        run: by_turns,
+    },
+    Case {
+        name: "the-vendors-with-stbc",
+        within: Duration::from_secs(600),
+        run: with_stbc,
+    },
+];
+
+pub fn main() -> Main {
+    let scenario = Scenario::new("station-he-by-turns", "hil-station-he", &[Request::KEYS])
+        .using_air_exclusively()
+        .visited_by(VENDORS);
+    oer_hil_host_harness::main(
+        &scenario,
+        &[Group::built(&[("dut", &["speed"])], &CASES).leasing(&NEEDS)],
+    )
+}
+
+/// Ours and the vendor's, twice, where the vendor's says of itself what ours says.
+fn by_turns(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let nine = at(9, HeGuard::Ns800);
+    let rows = [OWN, nine, below(OWN, 9), below(nine, 9)];
+    let network = Network::of(cx, RouterSecurity::Wpa3, demanding(HeBasicSet::To7))?;
+    for turn in 1..=2 {
+        ours(cx, &format!("ours-{turn}-"), &network, &rows)?;
+        the_vendors(cx, &format!("vendors-{turn}-"), &network, ("he20", &rows))?;
+    }
+    Ok(())
+}
+
+/// The vendor's as it is left to itself but for its HE-MCSs: it says that it receives STBC.
+fn with_stbc(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let network = Network::of(cx, RouterSecurity::Wpa3, demanding(HeBasicSet::To7))?;
+    let rows = [OWN, below(OWN, 9)];
+    the_vendors(cx, "vendors-", &network, ("he20-stbc", &rows))
+}
+
+fn ours(cx: &mut Cx<'_>, turn: &str, network: &Network, rows: &[Row]) -> Result<(), Failure> {
+    names(cx, network, Security::Wpa3, network.passphrase())?;
+    let ear = Listens::to_a_joining(cx, &format!("{turn}air.pcap"))?;
+    joins(cx, LINK)?;
+    let own = Eui48::new(stands(cx)?.own);
+    let heard = ear.ends(own)?;
+    cx.measure(format!("{turn}said"), json!(heard.request));
+    let address = leases(cx, LINK)?;
+    let joined = Joined::at(cx, turn, address, 20)?;
+    let before = stands(cx)?;
+    held::go(&mut held::Device { cx, joined }, turn, rows)?;
+    let now = stands(cx)?;
+    leaves(cx)?;
+    check(
+        now.interrupted == before.interrupted,
+        format!("the link fell: {now:?}"),
+    )
+}
+
+/// How long the vendor's may take to answer, and to join.
+const ANSWERS: Duration = Duration::from_secs(5);
+const JOINS: Duration = Duration::from_secs(40);
+
+fn the_vendors(
+    cx: &mut Cx<'_>,
+    turn: &str,
+    network: &Network,
+    (format, rows): (&str, &[Row]),
+) -> Result<(), Failure> {
+    let mut guest = cx.guest(DUT, PROTOCOL)?;
+    let own = address(&guest.ask("SYNC", ANSWERS)?)?;
+    let ear = Listens::to_a_joining(guest.case(), &format!("{turn}air.pcap"))?;
+    let (name, passphrase) = (network.name(), network.passphrase());
+    let joined = guest.ask(
+        &format!("JOIN {CHANNEL} {format} {name} {passphrase}"),
+        JOINS,
+    )?;
+    let heard = ear.ends(own)?;
+    guest
+        .case()
+        .measure(format!("{turn}said"), json!(heard.request));
+    let at: Ipv4Addr = one(&joined, "JOINED")?
+        .parsed("ip")
+        .ok_or_else(|| lacks("JOINED"))?;
+    guest
+        .case()
+        .measure(format!("{turn}joined"), fields(one(&joined, "JOINED")?));
+    let joined = Joined::of(guest.case(), turn, own, at, 20)?;
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(io("a socket"))?;
+    socket
+        .connect(SocketAddrV4::new(joined.address, PORT))
+        .map_err(io("a socket"))?;
+    let mut vendors = Vendors {
+        guest,
+        own,
+        socket,
+        run: 0,
+    };
+    held::go(&mut vendors, turn, rows)?;
+    vendors.guest.ends()
+}
+
+/// Where the vendor's listens, and what its window has before it and behind it, in milliseconds: the datagrams of this
+/// host go through all of it.
+const PORT: u16 = 5_001;
+const BEFORE: Duration = Duration::from_millis(300);
+const BEHIND: Duration = Duration::from_millis(700);
+
+/// The vendor's receiver, which has joined.
+struct Vendors<'c, 'a> {
+    guest: Guest<'c, 'a>,
+    own: Eui48,
+    socket: UdpSocket,
+    /// The number of its last row, which its datagrams have.
+    run: u32,
+}
+
+impl<'a> Receives<'a> for Vendors<'_, 'a> {
+    fn station(&self) -> Eui48 {
+        self.own
+    }
+
+    fn case(&mut self) -> &mut Cx<'a> {
+        self.guest.case()
+    }
+
+    fn takes(&mut self, row: &str) -> Result<Value, Failure> {
+        let router = RouterBeside::begins(self.guest.case(), self.own, row)?;
+        self.run = self.run.saturating_add(1);
+        let run = self.run;
+        let [before, window, behind] = [BEFORE, LASTS, BEHIND].map(|span| span.as_millis());
+        self.guest.ask(
+            &format!("RX {run} {PORT} {before} {window} {behind}"),
+            ANSWERS,
+        )?;
+        // Its window has begun and ends while they go.
+        let whole = LASTS.saturating_add(BEFORE.saturating_mul(2));
+        let (went, unsent) = paced_with(&self.socket, (FLOOD, OCTETS), whole, |number, text| {
+            if let Some(front) = text.first_chunk_mut() {
+                *front = header(run, number);
+            }
+        });
+        let reports = self.guest.ask(&format!("REPORT {run}"), ANSWERS)?;
+        let received = one(&reports, "RX")?;
+        let count = |key: &str| received.parsed::<u64>(key).ok_or_else(|| lacks("RX"));
+        let link = one(&reports, "LINK")?;
+        check(
+            link.field("state") == Some("up") && link.field("disconnects") == Some("0"),
+            format!("the vendor's link: {:?}", link.fields),
+        )?;
+        let reported: Vec<Value> = reports.iter().map(fields).collect();
+        let told = json!({
+            "mbit_per_s": mbit(count("window_bytes")?, count("window_us")?.into()),
+            "went": went,
+            "unsent": unsent,
+            "lost": count("lost")?,
+            "reports": reported,
+        });
+        router.ends(self.guest.case(), count("datagrams")?, told)
+    }
+}
+
+/// The octets by which a datagram of `run` with this `number` begins: `OERL`, no flag, the run, the number, and no time.
+fn header(run: u32, number: u32) -> [u8; 28] {
+    let mut header = [0; 28];
+    let fields: [(usize, &[u8]); 3] = [
+        (0, b"OERL"),
+        (8, &run.to_be_bytes()),
+        (12, &u64::from(number).to_be_bytes()),
+    ];
+    for (from, octets) in fields {
+        for (to, octet) in header.iter_mut().skip(from).zip(octets) {
+            *to = *octet;
+        }
+    }
+    header
+}
+
+/// The report `name` of `reports`.
+fn one<'r>(reports: &'r [Report], name: &str) -> Result<&'r Report, Failure> {
+    let mut named = reports.iter().filter(|report| report.name == name);
+    named.next().ok_or_else(|| lacks(name))
+}
+
+fn lacks(name: &str) -> Failure {
+    let why = format!("the vendor's receiver told no {name}, or not all of it");
+    Failure::NotJudged(Cause::Evidence, why)
+}
+
+/// The station address of the report `ADDR`.
+fn address(reports: &[Report]) -> Result<Eui48, Failure> {
+    let text = one(reports, "ADDR")?.positional(0);
+    let octets: Option<Vec<u8>> = text
+        .unwrap_or_default()
+        .split(':')
+        .map(|octet| u8::from_str_radix(octet, 16).ok())
+        .collect();
+    octets
+        .and_then(|octets| octets.try_into().ok())
+        .map(Eui48::new)
+        .ok_or_else(|| lacks("ADDR"))
+}
+
+/// `report` as an object: its numbers as numbers, and its name.
+fn fields(report: &Report) -> Value {
+    let told = report.fields.iter().filter_map(|field| {
+        let (key, value) = field.split_once('=')?;
+        let value = value
+            .parse::<i64>()
+            .map_or_else(|_| json!(value), |number| json!(number));
+        Some((key.to_owned(), value))
+    });
+    let named = [("report".to_owned(), json!(report.name))];
+    Value::Object(named.into_iter().chain(told).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn report(name: &str, fields: &[&str]) -> Report {
+        Report {
+            name: name.to_owned(),
+            fields: fields.iter().map(|field| (*field).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_datagram_begins_with_its_run_and_its_number() {
+        let mut expected = *b"OERL\0\0\0\0\0\0\x01\x02\0\0\0\0\0\x01\x02\x03\0\0\0\0\0\0\0\0";
+        assert_eq!(header(0x0102, 0x01_0203), expected);
+        expected[19] = 4;
+        assert_eq!(header(0x0102, 0x01_0204), expected);
+    }
+
+    #[test]
+    fn an_address_is_whole_or_is_told_as_missing() {
+        let of = |text: &str| address(&[report("ADDR", &[text])]).ok();
+        let whole = Eui48::new([0x02, 0, 0, 0, 0xab, 0x01]);
+        assert_eq!(of("02:00:00:00:ab:01"), Some(whole));
+        assert_eq!(of("02:00:00:00:ab"), None);
+        assert_eq!(of("02:00:00:00:ab:xx"), None);
+        assert!(address(&[]).is_err());
+    }
+
+    #[test]
+    fn a_report_is_told_with_its_numbers_as_numbers() {
+        let told = fields(&report("LINK", &["state=up", "rssi=-31", "noise"]));
+        assert_eq!(
+            told,
+            json!({ "report": "LINK", "state": "up", "rssi": -31 })
+        );
+    }
+}

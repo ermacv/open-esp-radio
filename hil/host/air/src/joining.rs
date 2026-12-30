@@ -3,6 +3,7 @@
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::element::{ElementId, ElementIdExtension, Elements};
 use oer_protocols_ieee80211_wire::frame::{AddressFields, FrameType, ManagementSubtype};
+use oer_protocols_ieee80211_wire::he::HePhyCapabilities;
 
 use crate::pcap::{Records, Refusal};
 use crate::radiotap::{self, Fcs};
@@ -52,6 +53,8 @@ pub struct Request {
     /// The HE-MCS maps of HE Capabilities at 80 MHz and less: what it receives, and what it sends
     /// (IEEE Std 802.11-2024, 9.4.2.247.4).
     pub he_mcs: Option<[u8; 4]>,
+    /// Whether HE Capabilities say that the station receives STBC at 80 MHz and less (9.4.2.247.3).
+    pub he_stbc: Option<bool>,
     /// Power Capability: the least and the most, in dBm (9.4.2.13).
     pub power: Option<[u8; 2]>,
     /// UL MU Power Capabilities: how far the power at HE-MCS 1 to 11 lies below that at HE-MCS 0, in dB (9.4.2.263).
@@ -67,9 +70,10 @@ pub struct Response {
     pub basic_he: Option<u16>,
 }
 
-/// The octets of HE Capabilities before its maps, and of HE Operation before its basic set, the identifier's
+/// The octets of HE Capabilities before its PHY's field and before its maps, and of HE Operation before its basic set, the identifier's
 /// extension first.
-const BEFORE_THE_MAPS: usize = 1 + 6 + 11;
+const BEFORE_THE_PHY: usize = 1 + 6;
+const BEFORE_THE_MAPS: usize = BEFORE_THE_PHY + 11;
 const BEFORE_THE_BASIC_SET: usize = 1 + 3 + 1;
 
 fn request(elements: &[u8]) -> Request {
@@ -82,6 +86,9 @@ fn request(elements: &[u8]) -> Request {
         match ElementIdExtension::read(element.bytes) {
             Some(ElementIdExtension::HE_CAPABILITIES) => {
                 said.he_mcs = behind(BEFORE_THE_MAPS).first_chunk().copied();
+                said.he_stbc = behind(BEFORE_THE_PHY)
+                    .first_chunk()
+                    .map(|phy| HePhyCapabilities::from_bytes(*phy).stbc_receive_under_80_mhz());
             }
             Some(ElementIdExtension::UL_MU_POWER_CAPABILITIES) => {
                 said.ul_mu_power = behind(1).first_chunk().copied();

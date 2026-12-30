@@ -191,6 +191,29 @@ pub fn bundle<H: crate::exclusion::Hold>(
     )
 }
 
+/// The image bundle of the catalog image `image` of the tree at `root`, built against its pinned ESP-IDF where its build
+/// is not current, in its project's output; none if the catalog has no such image.
+///
+/// # Errors
+/// An image that is held, with its reason; a build that fails.
+pub fn bundle_of(
+    parent: oer_os_process::Parent,
+    root: &Path,
+    image: &str,
+) -> Result<Option<oer_build_image_bundle::ImageBundle>> {
+    let entries = entries(&oer_os_files::Host, root)?;
+    let Some(entry) = entries.iter().find(|entry| entry.image == image) else {
+        return Ok(None);
+    };
+    if let Some(reason) = &entry.hold {
+        return Err(format!("`{image}` is held: {reason}").into());
+    }
+    let build = build(parent, root, image)?;
+    let output = idf::output(root, &entry.project(root)).join("bundle");
+    let lease = crate::exclusion::lease(&output)?;
+    bundle(&oer_os_files::Host, lease, root, entry, &build).map(Some)
+}
+
 /// The file of a peer chip's facts, below the repository root.
 pub fn peer_file(chip: &str) -> String {
     format!("soc/espressif/{chip}/facts/peer.toml")

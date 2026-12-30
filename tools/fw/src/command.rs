@@ -536,7 +536,10 @@ pub fn flash_image(
     }
     // An ESP-IDF build may take minutes: before the board is held.
     // It has no record of checks: ours are not made of it.
-    let (bundle, report) = match (crate::idf::bundle(parent, root, image_name)?, broken) {
+    let (bundle, report) = match (
+        oer_build_image_build::esp_idf::catalog::bundle_of(parent, root, image_name)?,
+        broken,
+    ) {
         (Some(bundle), WhenBroken::Refused) => (bundle, None),
         (Some(_), WhenBroken::Named) => {
             return Err(format!(

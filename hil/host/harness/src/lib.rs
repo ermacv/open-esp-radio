@@ -42,6 +42,7 @@ mod examine;
 #[cfg(test)]
 mod fakes;
 mod finish;
+mod guest;
 mod keys;
 mod operate;
 mod profile;
@@ -54,9 +55,11 @@ mod unserved;
 pub use build::{Build, Group, Need};
 pub use examine::CrashChain;
 pub use finish::Cleanup;
+pub use guest::Guest;
 pub use oer_analysis_profile::{Owned, Permille, Table, names};
 pub use oer_build_image_bundle::BuildChoice;
 pub use oer_lab_access::laboratory::Operation;
+pub use oer_lab_access::peer_line::Report;
 pub use operate::{Operated, Operating};
 pub use profile::Profiled;
 pub use run::{Cause, Ended, Outcome, Verdict};
@@ -113,6 +116,8 @@ pub struct Scenario {
     /// The period of its profile, where its cases judge it:
     /// it has one whether the run asks for it or not.
     profile: Option<Duration>,
+    /// The image of the ESP-IDF catalog that a case may have on the board for a while.
+    pub(crate) guest: Option<&'static str>,
 }
 
 impl Scenario {
@@ -129,6 +134,7 @@ impl Scenario {
             devices: Devices::One(Role::new("dut", image, services)),
             air: None,
             profile: None,
+            guest: None,
         }
     }
 
@@ -140,6 +146,7 @@ impl Scenario {
             devices: Devices::Roles(roles),
             air: None,
             profile: None,
+            guest: None,
         }
     }
 
@@ -148,6 +155,15 @@ impl Scenario {
     pub const fn profiled(self, period: Duration) -> Self {
         Self {
             profile: Some(period),
+            ..self
+        }
+    }
+
+    /// The scenario, whose cases may have `image` of the ESP-IDF catalog on the board of a device for a while
+    /// ([`Cx::guest`]). It is built with the scenario's own images, before a board is held.
+    pub const fn visited_by(self, image: &'static str) -> Self {
+        Self {
+            guest: Some(image),
             ..self
         }
     }
@@ -223,6 +239,23 @@ impl CaseTime {
     pub(crate) fn left(&self, limit: Duration) -> Duration {
         let left = self.ends.saturating_duration_since(self.clock.now());
         limit.min(Duration::from_micros(left.as_micros()))
+    }
+
+    /// The moment `limit` from now, or the case's end where that comes first, for something new that is asked.
+    ///
+    /// # Errors
+    /// The case's time is over.
+    pub(crate) fn until(
+        &self,
+        limit: Duration,
+    ) -> Result<oer_portable_time_values::Instant, Failure> {
+        let left = self.allows(limit)?;
+        Ok(self.clock.now().saturating_add(oer_os_clock::span(left)))
+    }
+
+    /// What is left until `ends`.
+    pub(crate) fn rest(&self, ends: oer_portable_time_values::Instant) -> Duration {
+        Duration::from_micros(ends.saturating_duration_since(self.clock.now()).as_micros())
     }
 
     /// `limit`, or what is left where that is less, for something new that is asked of a device.
@@ -431,6 +464,18 @@ impl<'a> Cx<'a> {
     /// [`DeviceCx::reset`] on the device.
     pub fn reset(&mut self) -> Result<&Boot, Failure> {
         self.only_mut()?.reset()
+    }
+
+    /// Have the scenario's guest ([`Scenario::visited_by`]) on the board of `role`'s device, once it speaks `protocol`. The
+    /// device is another boot of its own image as the guest goes, by its end or by any way out of the case.
+    ///
+    /// # Errors
+    /// The case is not judged: the guest was not written or said nothing. The board has its own image again.
+    pub fn guest(&mut self, role: &str, protocol: u32) -> Result<Guest<'_, 'a>, Failure> {
+        let device = self.device(role)?;
+        let role = device.role;
+        let wire = device.guest()?;
+        Guest::ready(self, role, wire, protocol)
     }
 
     /// [`DeviceCx::power_cycle`] on the device.
@@ -702,6 +747,25 @@ impl<'a> DeviceCx<'a> {
         self.boot = boot;
         self.unconfirmed = None;
         Ok(&self.boot)
+    }
+
+    /// The scenario's guest on this device's board: its console.
+    fn guest(&mut self) -> Result<Box<dyn guest::Wire>, Failure> {
+        self.ask_stacks();
+        match self.dut.guest() {
+            Ok(wire) => Ok(wire),
+            Err(why) => {
+                self.own_again()?;
+                Err(Failure::NotJudged(Cause::Stand, why))
+            }
+        }
+    }
+
+    /// The new boot of the built image, which is written again.
+    fn own_again(&mut self) -> Result<(), Failure> {
+        self.boot = self.dut.own_again().map_err(by_the_link)?;
+        self.unconfirmed = None;
+        Ok(())
     }
 
     /// Cycle the power of the board's hub port and continue on the new boot of the

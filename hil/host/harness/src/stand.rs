@@ -293,24 +293,34 @@ impl Session {
             let texts = texts(&bundle, &run, role.name);
             bundles.push((bundle, built, image_crc32, elfs, texts, broken, bounds));
         }
+        let guest = scenario
+            .guest
+            .map(|image| guest(parent, &root, image))
+            .transpose()?
+            .map(Rc::new);
         let held = Rc::new(way.session(&boards, &beside)?);
         let mut devices = Vec::with_capacity(boards.len());
         for ((held, role), (bundle, built, image_crc32, elfs, texts, broken, bounds)) in
             held.boards().iter().zip(scenario.roles()).zip(bundles)
         {
-            let stand_board = StandBoard(held.clone());
-            stand_board.write(role.image, &bundle)?;
+            let (layout_seed, chip) = (bundle.layout_seed, bundle.chip.clone());
+            let stand_board = StandBoard {
+                held: held.clone(),
+                own: (role.image, bundle),
+                guest: guest.clone(),
+            };
+            stand_board.write(&stand_board.own)?;
             let link = stand_board.link(Start::Resets)?;
             devices.push(SessionDevice {
                 link: Some(link),
                 image_crc32,
                 built,
-                layout_seed: bundle.layout_seed,
+                layout_seed,
                 board: stand_board,
                 board_id: held.name().to_owned(),
                 images: images(&elfs),
                 texts,
-                chip: bundle.chip.clone(),
+                chip,
                 elfs,
                 broken,
                 bounds,
@@ -375,14 +385,30 @@ impl Session {
     }
 }
 
-/// A board that the session holds.
-pub(crate) struct StandBoard(Held);
+/// An image as its bundle, and its name.
+type Image = (&'static str, ImageBundle);
+
+/// The bundle of the ESP-IDF catalog's `image`, built where its build is not current.
+fn guest(parent: oer_os_process::Parent, root: &Path, image: &'static str) -> Result<Image> {
+    eprintln!("hil: building {image}");
+    let bundle = oer_build_image_build::esp_idf::catalog::bundle_of(parent, root, image)?
+        .ok_or_else(|| format!("the ESP-IDF catalog has no image `{image}`"))?;
+    Ok((image, bundle))
+}
+
+/// A board that the session holds, and what goes on it.
+pub(crate) struct StandBoard {
+    held: Held,
+    /// The scenario's image of its role.
+    own: Image,
+    guest: Option<Rc<Image>>,
+}
 
 impl StandBoard {
-    /// Write `bundle` unless the board runs it.
-    fn write(&self, image: &str, bundle: &ImageBundle) -> Result<()> {
+    /// Write the image unless the board runs it.
+    fn write(&self, (image, bundle): &Image) -> Result<()> {
         eprintln!("hil: writing {image} unless the board runs it");
-        if !self.0.carry(image, bundle)? {
+        if !self.held.carry(image, bundle)? {
             eprintln!("hil: the board runs {image} already");
         }
         Ok(())
@@ -390,7 +416,7 @@ impl StandBoard {
 
     /// A link on the board's console, opened as `start` says.
     fn link(&self, start: Start) -> std::result::Result<Link, String> {
-        let line = oer_lab_access::console::line(self.0.console(start)?)
+        let line = oer_lab_access::console::line(self.held.console(start)?)
             .map_err(|error| error.to_string())?;
         Link::start(
             Box::new(line),
@@ -400,7 +426,7 @@ impl StandBoard {
     }
 
     fn reset_by(&self, reset: Reset) -> std::result::Result<(), String> {
-        self.0
+        self.held
             .reset(reset)
             .map(drop)
             .map_err(|error| error.to_string())
@@ -409,7 +435,7 @@ impl StandBoard {
 
 impl finish::Board for StandBoard {
     fn examine(&self) -> std::result::Result<serde_json::Value, String> {
-        self.0.examine().map_err(|error| error.to_string())
+        self.held.examine().map_err(|error| error.to_string())
     }
 
     fn reset(&self) -> std::result::Result<(), String> {
@@ -422,6 +448,21 @@ impl finish::Board for StandBoard {
 
     fn connect(&self) -> std::result::Result<Link, String> {
         self.link(Start::Joins)
+    }
+
+    fn takes_its_guest(&self) -> std::result::Result<Box<dyn crate::guest::Wire>, String> {
+        let guest = self
+            .guest
+            .as_deref()
+            .ok_or("the scenario has no guest (Scenario::visited_by)")?;
+        self.write(guest).map_err(|error| error.to_string())?;
+        // Its first line says that it is ready, so it starts with somebody at the console.
+        let console = self.held.console(Start::Resets)?;
+        Ok(Box::new(console))
+    }
+
+    fn takes_its_own(&self) -> std::result::Result<(), String> {
+        self.write(&self.own).map_err(|error| error.to_string())
     }
 }
 

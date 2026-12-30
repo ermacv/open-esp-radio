@@ -23,8 +23,8 @@ use crate::traffic::{self, ECHO, ECHOES};
 use crate::{LINK, leaves, none_lost};
 
 /// The text of a datagram that fills an Ethernet's packet.
-const OCTETS: u16 = 1_472;
-const LASTS: Duration = Duration::from_secs(10);
+pub const OCTETS: u16 = 1_472;
+pub const LASTS: Duration = Duration::from_secs(10);
 /// How long the device's answer may take behind its ten seconds.
 const BEHIND: Duration = Duration::from_secs(10);
 /// How long the channel is looked at before anything goes.
@@ -412,8 +412,6 @@ pub struct Joined {
     pub address: Ipv4Addr,
     socket: UdpSocket,
     quiet: StationLink,
-    /// The network ends with the case.
-    _network: Network,
 }
 
 impl Joined {
@@ -422,21 +420,27 @@ impl Joined {
         names(cx, &network, Security::Wpa3, network.passphrase())?;
         joins(cx, LINK)?;
         let address = leases(cx, LINK)?;
-        Self::at(cx, network, address, wide.mhz())
+        Self::at(cx, "", address, wide.mhz())
     }
 
-    /// The station that is in `network` with `address`, `mhz` wide.
-    pub fn at(
+    /// The device, joined with `address`, `mhz` wide. `turn` begins the names of what is asked of the router.
+    pub fn at(cx: &mut Cx<'_>, turn: &str, address: Ipv4Addr, mhz: u32) -> Result<Self, Failure> {
+        let own = Eui48::new(stands(cx)?.own);
+        Self::of(cx, turn, own, address, mhz)
+    }
+
+    /// The station `own`, whoever that is.
+    pub fn of(
         cx: &mut Cx<'_>,
-        network: Network,
+        turn: &str,
+        own: Eui48,
         address: Ipv4Addr,
         mhz: u32,
     ) -> Result<Self, Failure> {
-        let own = Eui48::new(stands(cx)?.own);
-        let before = Network::link(cx, "quiet-begins", own)?;
+        let before = Network::link(cx, &format!("{turn}quiet-begins"), own)?;
         std::thread::sleep(QUIET);
-        let quiet = Network::link(cx, "quiet-ends", own)?;
-        cx.measure("channel-before", channel(&before, &quiet));
+        let quiet = Network::link(cx, &format!("{turn}quiet-ends"), own)?;
+        cx.measure(format!("{turn}channel-before"), channel(&before, &quiet));
         check(
             quiet.width_mhz == Some(mhz),
             format!("the router's channel has {:?} MHz", quiet.width_mhz),
@@ -448,7 +452,6 @@ impl Joined {
             address,
             socket,
             quiet,
-            _network: network,
         })
     }
 }
@@ -486,28 +489,64 @@ pub struct Went {
 /// Datagrams to the device for ten seconds, more than any rate of 20 MHz and one stream carries, and all that the router
 /// tells of them. `row` names it among the case's others.
 pub fn flooded(cx: &mut Cx<'_>, joined: &Joined, row: &str) -> Result<serde_json::Value, Failure> {
-    let before = Network::link(cx, &format!("{row}-begins"), joined.own)?;
-    let offered = (FLOOD, OCTETS);
-    let taken = to_the_station(cx, &joined.socket, offered, &mut Beside::Nobody)?;
-    let behind = Network::link(cx, &format!("{row}-ends"), joined.own)?;
-    let again = behind.tx_retries.saturating_sub(before.tx_retries);
-    let came = taken.of.saturating_sub(taken.missing);
-    Ok(json!({
+    let router = RouterBeside::begins(cx, joined.own, row)?;
+    let taken = to_the_station(cx, &joined.socket, (FLOOD, OCTETS), &mut Beside::Nobody)?;
+    let told = json!({
         "mbit_per_s": speed(&taken.told),
-        "came": came,
-        "sent_again": again,
-        "sent_again_permille": again.saturating_mul(1_000).checked_div(came),
-        "the_router_hears_dbm": behind.signal_avg_dbm,
-        "last_rate": behind.tx_bitrate.as_ref().map(|rate| &rate.text),
-        "the_router": radio(&before, &behind),
-        "channel": channel(&before, &behind),
         "hart_busy_permille": taken.told.pointer("/device/network_hart_busy_permille"),
         "refused": taken.refused.map(|refused| format!("{refused:?}")),
-    }))
+    });
+    router.ends(cx, taken.of.saturating_sub(taken.missing), told)
+}
+
+/// What the router does of the datagrams to a station while a row of them goes.
+pub struct RouterBeside {
+    station: Eui48,
+    row: String,
+    before: StationLink,
+}
+
+impl RouterBeside {
+    pub fn begins(cx: &mut Cx<'_>, station: Eui48, row: &str) -> Result<Self, Failure> {
+        Ok(Self {
+            station,
+            row: row.to_owned(),
+            before: Network::link(cx, &format!("{row}-begins"), station)?,
+        })
+    }
+
+    /// The row is over, in which `came` datagrams came: what the station `told` of it, and the router beside.
+    pub fn ends(
+        self,
+        cx: &mut Cx<'_>,
+        came: u64,
+        mut told: serde_json::Value,
+    ) -> Result<serde_json::Value, Failure> {
+        let Self {
+            station,
+            row,
+            before,
+        } = self;
+        let behind = Network::link(cx, &format!("{row}-ends"), station)?;
+        let again = behind.tx_retries.saturating_sub(before.tx_retries);
+        let router = json!({
+            "came": came,
+            "sent_again": again,
+            "sent_again_permille": again.saturating_mul(1_000).checked_div(came),
+            "the_router_hears_dbm": behind.signal_avg_dbm,
+            "last_rate": behind.tx_bitrate.as_ref().map(|rate| &rate.text),
+            "the_router": radio(&before, &behind),
+            "channel": channel(&before, &behind),
+        });
+        if let (Some(told), serde_json::Value::Object(router)) = (told.as_object_mut(), router) {
+            told.extend(router);
+        }
+        Ok(told)
+    }
 }
 
 /// In bits a second. HE-MCS 9 is 114.7 million of frames.
-const FLOOD: u64 = 120_000_000;
+pub const FLOOD: u64 = 120_000_000;
 
 /// The megabits a second of what was `told` of a way, none where nothing came.
 fn speed(told: &serde_json::Value) -> f64 {
@@ -713,7 +752,21 @@ fn from_the_station(
 }
 
 /// Send `offered` bits a second in texts of `octets` for `whole`, numbered: how many went, and how many of them this host refused.
-fn paced(socket: &UdpSocket, (offered, octets): (u64, u16), whole: Duration) -> (u32, u32) {
+fn paced(socket: &UdpSocket, offered: (u64, u16), whole: Duration) -> (u32, u32) {
+    paced_with(socket, offered, whole, |number, text| {
+        if let Some(front) = text.first_chunk_mut::<4>() {
+            *front = number.to_be_bytes();
+        }
+    })
+}
+
+/// The same, whose texts begin as `begins` writes them by their numbers.
+pub fn paced_with(
+    socket: &UdpSocket,
+    (offered, octets): (u64, u16),
+    whole: Duration,
+    begins: impl Fn(u32, &mut [u8]),
+) -> (u32, u32) {
     let begun = Instant::now();
     let bits = u64::from(octets).saturating_mul(8);
     let mut text = vec![0; octets.into()];
@@ -729,9 +782,7 @@ fn paced(socket: &UdpSocket, (offered, octets): (u64, u16), whole: Duration) -> 
             .checked_div(bits)
             .unwrap_or(0);
         while u64::from(number) < due {
-            if let Some(front) = text.first_chunk_mut::<4>() {
-                *front = number.to_be_bytes();
-            }
+            begins(number, &mut text);
             // One that this host refuses is missing at the device, and no fault of the case.
             if socket.send(&text).is_err() {
                 unsent = unsent.saturating_add(1);
@@ -894,7 +945,7 @@ fn busy(us: u32, idle_us: u32) -> Option<u64> {
 }
 
 /// Megabits of a payload a second, to a tenth.
-fn mbit(octets: u64, us: u128) -> Option<f64> {
+pub fn mbit(octets: u64, us: u128) -> Option<f64> {
     let tenths = u128::from(octets).saturating_mul(80).checked_div(us)?;
     u32::try_from(tenths)
         .ok()
@@ -993,7 +1044,7 @@ fn difference(
         .collect()
 }
 
-fn io(what: &str) -> impl Fn(std::io::Error) -> Failure {
+pub fn io(what: &str) -> impl Fn(std::io::Error) -> Failure {
     move |error| Failure::NotJudged(Cause::Stand, format!("{what}: {error}"))
 }
 
