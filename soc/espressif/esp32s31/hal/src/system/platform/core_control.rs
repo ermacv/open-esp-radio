@@ -6,9 +6,8 @@
 
 use super::{Hart, SecondaryHart};
 use oer_portable_machine_mmio::{At, Fence, Placement};
-use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
-    hp_sys_clkrst::{HpSysClkrstCore, HpSysClkrstUart0},
+    hp_sys_clkrst::{HpSysClkrstCore, HpSysClkrstUart0, uart0_ctrl0::RegUart0ClkSrcSel},
     hp_system::HpSysCoreStallStatus,
     instances,
     lp_aonclkrst::LpAonClkrstCoreReset,
@@ -34,8 +33,6 @@ const STALL: u8 = 0x86;
 /// (`cpu_utility_ll_unstall_cpu`).
 const RUN: u8 = 0xff;
 
-/// SOURCE: ESP-IDF 4d80c1b2 `uart_ll.h` (`uart_ll_set_sclk`): XTAL undivided.
-const UART0_XTAL: U32<2> = U32::constant::<0>();
 /// SOURCE: ESP-IDF 4d80c1b2 `hp_sys_clkrst_reg.h:1408-1446`: zero integer and fractional codes.
 const UART0_UNDIVIDED: u8 = 0;
 
@@ -257,11 +254,11 @@ impl<P: Placement> Uart0ClockRegisters<P> {
     /// `components/soc/esp32s31/register/soc/hp_sys_clkrst_reg.h:1408-1446`
     /// (UART0 source, gate and divider fields) and
     /// `components/esp_hal_uart/esp32s31/include/hal/uart_ll.h`
-    /// (`uart_ll_set_sclk`: XTAL selector zero).
+    /// (`uart_ll_set_sclk`: XTAL).
     pub fn restore_uart0_clock(&mut self) {
         self.0.modify_uart0_ctrl0(|clock| {
             clock
-                .set_reg_uart0_clk_src_sel(UART0_XTAL)
+                .set_reg_uart0_clk_src_sel(RegUart0ClkSrcSel::Xtal.into())
                 .set_reg_uart0_sclk_div_num(UART0_UNDIVIDED)
                 .set_reg_uart0_sclk_div_numerator(UART0_UNDIVIDED)
                 .set_reg_uart0_sclk_div_denominator(UART0_UNDIVIDED)

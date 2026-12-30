@@ -21,7 +21,7 @@ impl<P: PhyPlaces> PhyRegisters<P> {
     ///   `mac_txrx_init` writes; the Bluetooth baseband's bit 31 is cleared
     ///   by the pulse already and is not written.
     /// - The read of the PHY's AGC word that `hal_he_init`'s prefix makes
-    ///   and discards, before its stores.
+    ///   before its stores and whose value nothing takes.
     /// - Wi-Fi's minimum transmit power (`hal_set_tx_min_pwr(-11)`) and bit
     ///   17 of the same word, which `hal_he_init` writes.
     /// - `I2C_TX_RATE_CONTROL` is not written: the vendor's station runs
@@ -60,8 +60,9 @@ pub(crate) fn write_back_wifi_mac_foreign_words<
     init.modify_radio_init_control(|w| {
         w.set_bits_0_11_opaque(U32::constant::<0x0f0>());
     });
-    // The complete `hal_he_init` prefix reads this word and discards it; the
-    // read is kept because an MMIO read may synchronize hardware state.
+    // REDUNDANT: a read whose value nothing takes. `hal_init_bf`, which `hal_he_init` calls, loads
+    // the whole word last and returns (BLOB_LIBPP_HAL_HE_INIT_PREFIX). Whether the MAC runs as well
+    // behind its reset without the read no run has shown, so it stays.
     let _ = agc.read_agc_init_high_control().bits_24_31_opaque();
     channel.modify_channel_tx_offset_control(|w| {
         w.set_minimum_power_low(MINIMUM_TX_POWER_LOW)

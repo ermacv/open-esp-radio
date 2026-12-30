@@ -358,10 +358,22 @@ impl PhyTxDcMode {
     /// `phy_bt_index_to_bb`.
     const fn gains(self) -> &'static [u16] {
         match self {
-            Self::Wifi => &TX_GAINS,
-            Self::Bluetooth => &crate::calibration::bluetooth::BLUETOOTH_GAIN_BASEBAND,
+            Self::Wifi => each_has_a_row(&TX_GAINS),
+            Self::Bluetooth => {
+                each_has_a_row(&crate::calibration::bluetooth::BLUETOOTH_GAIN_BASEBAND)
+            }
         }
     }
+}
+
+/// `gains`, of which a table has a row for each: a longer list does not compile.
+const fn each_has_a_row<const GAINS: usize>(gains: &'static [u16; GAINS]) -> &'static [u16] {
+    const {
+        if GAINS > PHY_TX_DC_GAIN_COUNT as usize {
+            panic!("a mode searches no more gains than a table has rows");
+        }
+    }
+    gains
 }
 
 /// Which way a DC code moves after its comparator's reading: down when
@@ -619,9 +631,7 @@ pub fn tx_dc<
                 |exiting| {
                     let (registers, record) = exiting.parts();
                     place.dco = [TransmitDcPoints::MIDDLE; PHY_TX_DC_GAIN_COUNT as usize];
-                    let mut gain = Some(GainPosition::FIRST);
-                    for &baseband in mode.gains() {
-                        let Some(this) = gain else { break };
+                    for (this, &baseband) in GainPosition::every().zip(mode.gains()) {
                         for command in [
                             ForceTest::new(
                                 PbusPoint::new(Selector::Bb, PbusPath::Second),
@@ -691,7 +701,6 @@ pub fn tx_dc<
                                 })
                             },
                         )?;
-                        gain = this.next();
                     }
                     Ok::<_, crate::fault::PhyFault>(())
                 },

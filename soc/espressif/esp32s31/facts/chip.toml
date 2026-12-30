@@ -244,6 +244,21 @@ ranges = [
     { name = "psram", region = "psram" },
 ]
 
+# Where a hart keeps the instructions of the accesses that the bus refused: registers of its
+# implementer's own, by their numbers. A hart goes on behind a load or a store, so `mepc` is of a
+# later instruction. `status` is `mexstatus`, whose bit `bus-error` tells the bus's refusal from
+# one of the memory attributes; `loads` are `ldpc1` and `ldpc0`, `stores` `stpc2` to `stpc0`, the
+# first refused first. Each holds an instruction's address with bit `held` up, or zero.
+# SOURCE: HW_S31_REFUSED_ACCESS_20261227 (what they hold), HW_S31_CORE_REGISTERS_20261227 (the
+# numbers are decoded on both harts); ESP-IDF b30ad8ba, `components/riscv/include/riscv/csr.h`
+# (the names).
+[refused-access]
+status = 0x7e1
+bus-error = 8
+held = 0
+loads = [0xbe1, 0xbe0]
+stores = [0xbf2, 0xbf1, 0xbf0]
+
 # Why the core last reset, which the host reads through JTAG after a power
 # cycle: the board lost power only if it reads a power-on reset. The field
 # and its values are the chip root's (soc/espressif/esp32s31/registers/chip.toml),
