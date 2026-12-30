@@ -24,6 +24,10 @@ pub(crate) const CASES: Group = Group::for_role(
             run: second_channel,
         },
         Case {
+            name: "line-pairs",
+            run: line_pairs,
+        },
+        Case {
             name: "answer-bits",
             run: answer_bits,
         },
@@ -605,6 +609,30 @@ fn second_channel(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let _unused = ear::heard(listening)?;
         keep(cx, AP, &format!("written/{name}"), &all);
     }
+    Ok(())
+}
+
+/// The pairs of `+0xc5c` in the sender: the upper bit alone, the lower alone, and both.
+fn line_pairs(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [b, _] = STATIONS;
+    wide_pair(cx)?;
+    let listening = ear::listens(cx, "line-pairs.pcap", WIDE)?;
+    let mut all = Vec::new();
+    bits_row(cx, "nothing", &[], &mut all)?;
+    for low in [14, 16, 18, 20, 22, 24, 26, 28] {
+        for value in [2_u32, 1, 3] {
+            let puts = [(b, 0xc5c, 3 << low, value << low)];
+            bits_row(
+                cx,
+                &format!("c5c {}:{low} = {value}", low + 1),
+                &puts,
+                &mut all,
+            )?;
+            bits_row(cx, "nothing", &[], &mut all)?;
+        }
+    }
+    let _unused = ear::heard(listening)?;
+    keep(cx, AP, "written/line-pairs", &all);
     Ok(())
 }
 
