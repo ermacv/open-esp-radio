@@ -599,6 +599,31 @@ pub fn aligned_words_mut(bytes: &mut [u8]) -> (&mut [u8], &mut [u32], &mut [u8])
     bytemuck::pod_align_to_mut(bytes)
 }
 
+/// `words` by steps of `STEP`, and those that are left. A step has its length in its type, so a loop over the steps asks for
+/// it once, and a loop over the steps of two slices once for both.
+#[must_use]
+pub fn word_steps<const STEP: usize>(words: &[u32]) -> (&[[u32; STEP]], &[u32]) {
+    const {
+        if STEP == 0 {
+            panic!("a step has a word");
+        }
+    }
+    let (_, steps, rest) = bytemuck::pod_align_to(words);
+    (steps, rest)
+}
+
+/// [`word_steps`] of words to write.
+#[must_use]
+pub fn word_steps_mut<const STEP: usize>(words: &mut [u32]) -> (&mut [[u32; STEP]], &mut [u32]) {
+    const {
+        if STEP == 0 {
+            panic!("a step has a word");
+        }
+    }
+    let (_, steps, rest) = bytemuck::pod_align_to_mut(words);
+    (steps, rest)
+}
+
 /// The four octets a word of [`aligned_words`] was loaded from, in their
 /// order there.
 #[must_use]

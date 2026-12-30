@@ -158,25 +158,24 @@ impl Checksum {
     }
 
     /// [`Self::words`], each word also stored to the word of `destination`
-    /// at its place.
+    /// at its place: eight a step, by one length for both sides, and one sum.
     fn store_words(&mut self, words: &[u32], destination: &mut [u32]) {
-        let (mut first, mut second, mut third, mut fourth) = (0, 0, 0, 0);
-        let mut rest = words;
-        let mut out = destination;
-        while let Some(([a, b, c, d], next)) = rest.split_first_chunk::<4>() {
-            let Some((into, after)) = core::mem::take(&mut out).split_first_chunk_mut::<4>() else {
-                break;
-            };
-            *into = [*a, *b, *c, *d];
-            first = add_carrying(first, *a);
-            second = add_carrying(second, *b);
-            third = add_carrying(third, *c);
-            fourth = add_carrying(fourth, *d);
-            rest = next;
-            out = after;
+        let (steps, rest) = oer_portable_values_wire::word_steps::<8>(words);
+        let (into, into_rest) = oer_portable_values_wire::word_steps_mut::<8>(destination);
+        let mut sum = 0;
+        for (step, into) in steps.iter().zip(into) {
+            let [a, b, c, d, e, f, g, h] = *step;
+            *into = [a, b, c, d, e, f, g, h];
+            sum = add_carrying(sum, a);
+            sum = add_carrying(sum, b);
+            sum = add_carrying(sum, c);
+            sum = add_carrying(sum, d);
+            sum = add_carrying(sum, e);
+            sum = add_carrying(sum, f);
+            sum = add_carrying(sum, g);
+            sum = add_carrying(sum, h);
         }
-        let mut sum = add_carrying(add_carrying(first, second), add_carrying(third, fourth));
-        for (word, into) in rest.iter().zip(out) {
+        for (word, into) in rest.iter().zip(into_rest) {
             *into = *word;
             sum = add_carrying(sum, *word);
         }

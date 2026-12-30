@@ -556,3 +556,25 @@ fn a_field_is_its_bits_wherever_it_lies() {
         12..16 12..44 15..79 16..80 23..24 31..63 40..80 79..80
     }
 }
+
+/// Every word lies in a step or behind the last, in its order, and a step written is the words written.
+#[test]
+fn words_by_steps_are_the_words() {
+    let words: Vec<u32> = (0..40).map(|at| at * 0x0101_0101).collect();
+    for length in 0..=words.len() {
+        let part = &words[..length];
+        let (steps, rest) = crate::word_steps::<8>(part);
+        assert_eq!((steps.len(), rest.len()), (length / 8, length % 8));
+        let all: Vec<u32> = steps.iter().flatten().chain(rest).copied().collect();
+        assert_eq!(all, part);
+        let mut written = std::vec![0; length];
+        let (into, behind) = crate::word_steps_mut::<8>(&mut written);
+        for (step, from) in into.iter_mut().zip(steps) {
+            *step = *from;
+        }
+        for (word, from) in behind.iter_mut().zip(rest) {
+            *word = *from;
+        }
+        assert_eq!(written, part);
+    }
+}
