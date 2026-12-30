@@ -39,7 +39,8 @@ use crate::loans::{Lender, LoansRefused, NotLent};
 use crate::neighbor::{Holds, Learned, Look, NeighborWrites, Neighbors};
 use crate::payload::Payload;
 use crate::places::{
-    Declared, Place, Places, Protection, Run, Sending, ToldEnd, Vacant, Waits, Whose,
+    Command, Declared, Places, Protection, Running, Sending, Swept, ToldEnd, Vacant, Verdict,
+    Waits, Whose,
 };
 use crate::serial::{Serial, Serials};
 use crate::tcp::connection::{Cut, Works};
@@ -1096,7 +1097,7 @@ fn end_waiting<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: u
     pool: &mut Pool<'m, B, SIZE>,
 ) {
     for socket in sockets {
-        socket.places.end_through(Some(address), outcome, pool);
+        socket.places.end_through(address, outcome, pool);
     }
 }
 
@@ -1422,7 +1423,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy>
     /// Run what `run` makes in the place that was found free.
     fn start(
         self,
-        run: impl FnOnce(Option<Ipv4Address>) -> Run<'m, B, SIZE, CREDITS, T>,
+        run: impl FnOnce(Option<Ipv4Address>) -> Command<'m, B, SIZE, CREDITS, T>,
     ) -> WorkId {
         let Self {
             places,
@@ -1988,7 +1989,7 @@ impl<
         let waits = self.waits(now);
         match self.admit(now, socket, remote, length) {
             Ok(admitted) => Ok(admitted.start(|hop| {
-                Run::Sending(Sending {
+                Command::Sending(Sending {
                     remote,
                     block,
                     waits,
@@ -2020,7 +2021,7 @@ impl<
         let waits = self.waits(now);
         let admitted = self.admit(now, socket, remote, length)?;
         Ok(admitted.start(|hop| {
-            Run::Declared(Declared {
+            Command::Declared(Declared {
                 remote,
                 length,
                 waits,
@@ -2150,12 +2151,17 @@ impl<
     pub fn withdraw_declared(
         &mut self,
         socket: &SocketId<B>,
-        state: impl FnMut(&T) -> TagState,
+        mut state: impl FnMut(&T) -> TagState,
     ) -> usize {
         let Some(open) = self.socket_mut(socket.index, socket.serial) else {
             return 0;
         };
-        let (ended, protection) = open.places.withdraw_declared(state);
+        let Swept { ended, protection } = open.places.each(|command| match command {
+            Command::Declared(declared) if state(&declared.tag) == TagState::Stale => {
+                Verdict::Ends(Outcome::Declined)
+            }
+            Command::Declared(_) | Command::Sending(_) => Verdict::Stays,
+        });
         if protection == Protection::Ended {
             self.neighbors_moved();
         }
@@ -2209,18 +2215,18 @@ impl<
         Index::<SOCKETS>::every()
             .zip(self.sockets.iter())
             .flat_map(move |(index, socket)| {
-                socket.places.running().filter_map(move |(place, entry)| {
-                    match (entry.run(), entry.serial()) {
-                        (Some(Run::Sending(sending)), Some(serial)) => Some(Queued {
-                            socket: index.erased(),
-                            group: sending.block.group(),
-                            since: sending.waits.since,
-                            place: place.erased(),
-                            serial,
-                            brand,
-                        }),
-                        _ => None,
-                    }
+                socket.places.running().filter_map(move |(place, running)| {
+                    let Command::Sending(sending) = &running.command else {
+                        return None;
+                    };
+                    Some(Queued {
+                        socket: index.erased(),
+                        group: sending.block.group(),
+                        since: sending.waits.since,
+                        place: place.erased(),
+                        serial: running.serial,
+                        brand,
+                    })
                 })
             })
     }
@@ -2234,13 +2240,14 @@ impl<
         pool: &mut Pool<'m, B, SIZE>,
     ) -> Evicted {
         let places = &mut queued.socket.within().slot(&mut self.sockets).places;
-        let Some((place, _)) = places
-            .of(queued.place, queued.serial)
-            .filter(|(_, place)| matches!(place.run(), Some(Run::Sending(_))))
-        else {
-            return Evicted::NotQueued;
+        let (at, serial) = (queued.place, queued.serial);
+        let stored = |(_, running): (_, &Running<'_, _, SIZE, CREDITS, _>)| {
+            matches!(running.command, Command::Sending(_))
         };
-        if places.end(place, Outcome::Evicted(eviction), pool) == Protection::Ended {
+        if !places.of(at, serial).is_some_and(stored) {
+            return Evicted::NotQueued;
+        }
+        if places.end(at, serial, Outcome::Evicted(eviction), pool) == Some(Protection::Ended) {
             self.neighbors_moved();
         }
         self.forget_unneeded();
@@ -3125,39 +3132,28 @@ impl<
         };
         let mut ended = Protection::NoneHeld;
         for socket in &mut self.sockets {
-            let mut next = socket.places.first_running();
-            // The chain holds each place once: its length is a bound the loop has of its own.
-            for _ in 0..CREDITS {
-                let Some(number) = next else { break };
-                let (place, behind) = socket.places.running_at(number);
-                next = behind;
-                let Some(run) = place.run() else { continue };
-                let Some(waits) = run.waits().copied() else {
-                    continue;
-                };
+            let swept = socket.places.each(|command| {
+                let waits = command.waits();
                 if waits.until() > now {
-                    if waits.patience == age {
-                        // Every work behind it was accepted later.
-                        break;
-                    }
-                    continue;
+                    // Every work behind one that waits for nobody was accepted later.
+                    return if waits.patience == age {
+                        Verdict::Last
+                    } else {
+                        Verdict::Stays
+                    };
                 }
-                let patient = Waits {
-                    patience: patience(run.hop()),
-                    ..waits
-                };
-                if patient.until() > now {
-                    socket.places.be_patient(number, patient.patience);
-                    continue;
+                let patience = patience(command.hop());
+                if (Waits { patience, ..waits }).until() > now {
+                    command.be_patient(patience);
+                    return Verdict::Stays;
                 }
-                let held = if matches!(run, Run::Declared(_)) {
-                    socket.places.end_declared(number, Outcome::Expired)
-                } else {
-                    socket.places.end(number, Outcome::Expired, pool)
-                };
-                if held == Protection::Ended {
-                    ended = held;
-                }
+                Verdict::Ends(Outcome::Expired)
+            });
+            if swept.ended != 0 {
+                pool.take_home();
+            }
+            if swept.protection == Protection::Ended {
+                ended = Protection::Ended;
             }
         }
         self.echoes.expire(
@@ -3182,10 +3178,8 @@ impl<
         let age = self.station.age.get();
         let works = self.sockets.iter().filter_map(|socket| {
             let mut first = None;
-            for (_, place) in socket.places.running() {
-                let Some(waits) = place.run().and_then(Run::waits) else {
-                    continue;
-                };
+            for (_, running) in socket.places.running() {
+                let waits = running.command.waits();
                 let until = waits.until();
                 first = Some(first.map_or(until, |first: Instant| first.min(until)));
                 if waits.patience == age {
@@ -3360,10 +3354,13 @@ impl<
                 let socket = Index::<SOCKETS>::new(flow).ok();
                 let of_the_socket = socket.into_iter().flat_map(move |index| {
                     let socket = index.entry(&self.sockets);
-                    socket.places.running().filter_map(move |(number, place)| {
-                        counted(count, Count::walked);
-                        self.datagram_demand(now, index, socket, number, place)
-                    })
+                    socket
+                        .places
+                        .running()
+                        .filter_map(move |(number, running)| {
+                            counted(count, Count::walked);
+                            self.datagram_demand(now, index, socket, number, running)
+                        })
                 });
                 text.into_iter().chain(of_the_socket)
             });
@@ -3403,14 +3400,10 @@ impl<
         index: Index<SOCKETS>,
         socket: &Socket<'m, B, SIZE, CREDITS, RECEIVED, T>,
         number: Index<CREDITS>,
-        place: &Place<'m, B, SIZE, CREDITS, T>,
+        running: &Running<'m, B, SIZE, CREDITS, T>,
     ) -> Option<Demand<B>> {
-        let (remote, hop) = match place.run()? {
-            Run::Sending(sending) => (sending.remote, sending.hop),
-            Run::Declared(declared) => (declared.remote, declared.hop),
-            Run::Ended { .. } => return None,
-        };
-        let serial = place.serial()?;
+        let Running { serial, command } = running;
+        let (remote, hop) = (command.remote(), command.hop());
         let found = match (hop, socket.opened.prepared()) {
             (None, _) => None,
             // What its socket prepared still holds: no look at the table.
@@ -3431,7 +3424,7 @@ impl<
             work: Work::Datagram {
                 socket: index.erased(),
                 place: number.erased(),
-                serial,
+                serial: *serial,
                 found: found.map(|(holds, _)| holds),
             },
             brand: self.brand,
@@ -3447,8 +3440,8 @@ impl<
     ) -> Option<Demand<B>> {
         let index: Index<SOCKETS> = socket.index.within();
         let of = index.entry(&self.sockets);
-        let (number, place) = of.places.of(work.place, work.serial)?;
-        self.datagram_demand(now, index, of, number, place)
+        let (number, running) = of.places.of(work.place, work.serial)?;
+        self.datagram_demand(now, index, of, number, running)
     }
 
     /// The writes of its neighbors until now.
@@ -3831,21 +3824,14 @@ impl<
         let open = socket.within().entry(&self.sockets);
         // A socket being closed has no port: its running work sends nothing.
         open.opened.port()?;
-        let (_, entry) = open.places.of(place, serial)?;
-        let (remote, hop, length, data) = match entry.run()? {
-            Run::Sending(sending) => (
-                sending.remote,
-                sending.hop,
+        let (_, Running { command, .. }) = open.places.of(place, serial)?;
+        let (remote, hop) = (command.remote(), command.hop());
+        let (length, data) = match command {
+            Command::Sending(sending) => (
                 DatagramSize::of(sending.block.length()),
                 Data::Stored(sending.block.octets()),
             ),
-            Run::Declared(declared) => (
-                declared.remote,
-                declared.hop,
-                declared.length,
-                Data::Produced(declared.tag),
-            ),
-            Run::Ended { .. } => return None,
+            Command::Declared(declared) => (declared.length, Data::Produced(declared.tag)),
         };
         let own;
         let template = match open.opened.prepared() {
@@ -4038,9 +4024,7 @@ impl<
         let index = socket.within::<SOCKETS>();
         self.cursor = index.get().wrapping_add(1);
         let places = &mut index.slot(&mut self.sockets).places;
-        let running = places.of(place, serial).map(|(number, _)| number);
-        let ended = running.map(|number| places.end(number, outcome, pool));
-        if ended == Some(Protection::Ended) {
+        if places.end(place, serial, outcome, pool) == Some(Protection::Ended) {
             self.neighbors_moved();
         }
         self.forget_unneeded();
@@ -4094,15 +4078,11 @@ impl<
                 self.cursor = index.get().wrapping_add(1);
                 self.identification = self.identification.wrapping_add(1);
                 let places = &mut index.slot(&mut self.sockets).places;
-                let running = places.of(place, serial).map(|(number, _)| number);
-                let (protection, whose) = match running {
-                    Some(number) => places.accepted(number, pool),
-                    None => (Protection::NoneHeld, None),
-                };
+                let (protection, whose) = places.accepted(place, serial, pool)?;
                 if protection == Protection::Ended {
                     self.neighbors_moved();
                 }
-                return whose.map(|whose| Went {
+                return Some(Went {
                     work: WorkId { serial, place },
                     flow: Flow::socket(socket),
                     whose,
@@ -4657,14 +4637,13 @@ impl<
                         continue;
                     };
                     let socket = index.entry(&core.sockets);
-                    let Some(number) = at.or_else(|| socket.places.first_running()) else {
+                    let Some((number, running, next)) = socket.places.running_at(at) else {
                         self.at = DemandAt::Datagrams {
                             offset: offset.saturating_add(1),
                             at: None,
                         };
                         continue;
                     };
-                    let (place, next) = socket.places.running_at(number);
                     self.at = match next {
                         Some(next) => DemandAt::Datagrams {
                             offset,
@@ -4677,7 +4656,7 @@ impl<
                     };
                     counted(self.count, Count::walked);
                     if let Some(demand) =
-                        core.datagram_demand(self.now, index, socket, number, place)
+                        core.datagram_demand(self.now, index, socket, number, running)
                     {
                         *into = Some(Grant(demand));
                         return;
