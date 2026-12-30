@@ -291,19 +291,83 @@ pub enum Goes {
     ByWideRts,
 }
 
-/// MEASURE: a frame without its FCS, with so many zeroes behind the octets, this long after the end of the one before.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Raw {
-    pub octets: heapless::Vec<u8, 72>,
-    pub zeroes: u16,
-    pub goes: Goes,
-    pub after_micros: u32,
+/// MEASURE: a frame of a [`Cycle`], which the board builds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Raw {
+    /// A Null, `wide` as a duplicate, whose RTS goes from `from` to `to`: 1 000 octets at 1 Mb/s are 8 ms.
+    Reserves {
+        from: [u8; 6],
+        to: [u8; 6],
+        wide: bool,
+    },
+    CfEnd {
+        of: [u8; 6],
+    },
+    /// A Basic Trigger of `ap` for the identifier (IEEE Std 802.11ax-2021, 9.3.1.22), as tasks/750 had it.
+    Trigger {
+        ap: [u8; 6],
+        to: [u8; 6],
+        aid: u16,
+        sense: bool,
+        after_millis: u8,
+    },
+}
+
+impl Raw {
+    pub fn octets(&self) -> heapless::Vec<u8, 72> {
+        let mut octets = heapless::Vec::new();
+        let mut put = |more: &[u8]| {
+            let _fits = octets.extend_from_slice(more);
+        };
+        match self {
+            Self::Reserves { from, to, .. } => {
+                put(&[0x48, 0, 0, 0]);
+                put(to);
+                put(from);
+                put(to);
+                put(&[0, 0]);
+            }
+            Self::CfEnd { of } => {
+                put(&[0xe4, 0, 0, 0]);
+                put(&[0xff; 6]);
+                put(of);
+            }
+            Self::Trigger {
+                ap, to, aid, sense, ..
+            } => {
+                let common = 244_u64 << 4
+                    | u64::from(*sense) << 17
+                    | 1 << 20
+                    | 20 << 28
+                    | 1 << 36
+                    | 0x1ff << 54;
+                let [a, b, c, d, e, ..] = (u64::from(*aid) | 61 << 13 | 60 << 32).to_le_bytes();
+                put(&[0x24, 0, 0, 0]);
+                put(to);
+                put(ap);
+                put(&common.to_le_bytes());
+                put(&[a, b, c, d, e, 1 << 2]);
+                put(&[0xff; 16]);
+            }
+        }
+        octets
+    }
+
+    /// The zeroes behind the octets, how it goes, and how long after the end of the one before.
+    pub const fn goes(&self) -> (u16, Goes, u32) {
+        match self {
+            Self::Reserves { wide: true, .. } => (1_476, Goes::ByWideRts, 12_000),
+            Self::Reserves { wide: false, .. } => (976, Goes::ByRts, 12_000),
+            Self::CfEnd { .. } => (0, Goes::Alone, 0),
+            Self::Trigger { after_millis, .. } => (0, Goes::Alone, *after_millis as u32 * 1_000),
+        }
+    }
 }
 
 /// MEASURE: send the frames in their order, so many times.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Cycle {
-    pub frames: heapless::Vec<Raw, 3>,
+    pub frames: [Option<Raw>; 3],
     pub times: u16,
 }
 

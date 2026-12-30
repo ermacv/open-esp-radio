@@ -377,7 +377,7 @@ impl Owner {
             Command::StartBss(asked) => self.whole(command, Ask::StartBss(*asked)).await?,
             Command::HearGroup(asked) => self.whole(command, Ask::HearGroup(asked.key)).await?,
             Command::Probe(asked) => self.whole(command, Ask::Probe(*asked)).await?,
-            Command::Cycle(asked) => self.whole(command, Ask::Cycle(asked.clone())).await?,
+            Command::Cycle(asked) => self.whole(command, Ask::Cycle(*asked)).await?,
             Command::Triggers(asked) => self.whole(command, Ask::Triggers(asked.install)).await?,
             Command::Listen(asked) => self.whole(command, Ask::Listen(*asked)).await?,
             Command::SetPowerMode(asked) => {

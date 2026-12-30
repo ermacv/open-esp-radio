@@ -765,11 +765,12 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     async fn cycles(&mut self, asked: &service::Cycle, timer: &RadioTimer<'_>) -> service::Cycled {
         let mut went = 0_u16;
         for _ in 0..asked.times {
-            for frame in &asked.frames {
-                if frame.after_micros > 0 {
+            for frame in asked.frames.iter().flatten() {
+                let (_, _, after_micros) = frame.goes();
+                if after_micros > 0 {
                     let until = timer
                         .now()
-                        .saturating_add(Duration::from_micros(frame.after_micros.into()));
+                        .saturating_add(Duration::from_micros(after_micros.into()));
                     while timer.now() < until {
                         if let Passed::NeedsStop = self.pass(timer, timer.wait_until(until)).await {
                             return service::Cycled::Hung(went);

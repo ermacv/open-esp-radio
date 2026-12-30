@@ -246,7 +246,9 @@ pub(crate) fn raw(
         let rule = StationReceive::OtherBssManagement;
         off.set(&rule, InterfaceProtection::Open, on.port);
     }
-    let (rate, reserves) = match asked.goes {
+    let (zeroes, goes, _) = asked.goes();
+    let written = asked.octets();
+    let (rate, reserves) = match goes {
         Goes::Alone => (LegacyRate::Ofdm6M, 0),
         Goes::ByRts => (LegacyRate::Dsss1M, 1),
         Goes::ByWideRts => (LegacyRate::Ofdm6M, 2),
@@ -260,9 +262,9 @@ pub(crate) fn raw(
     };
     let block = on.port.lend_block().map_err(|_| Refusal::StepFailed)?;
     let encoded = GivenFrame::encode(block, order, |octets| {
-        let length = asked.octets.len().checked_add(asked.zeroes.into())?;
+        let length = written.len().checked_add(zeroes.into())?;
         let frame = octets.get_mut(..length)?;
-        let every = asked.octets.iter().copied().chain(core::iter::repeat(0));
+        let every = written.iter().copied().chain(core::iter::repeat(0));
         for (place, octet) in frame.iter_mut().zip(every) {
             *place = octet;
         }
