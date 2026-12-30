@@ -7,6 +7,7 @@
 //! longest-chain = 32           # frames of an A-MPDU that is sent; 1, each alone
 //! gathers = "beside-the-air"   # the next chain, or "behind-the-air"
 //! ring = 32                    # descriptors of the receive ring
+//! units-over-buffers = 4       # places of a received unit over several buffers
 //! ```
 //!
 //! This is the one description of their form. The image pipeline (`build/image/build`) reads them from the
@@ -37,6 +38,8 @@ pub struct Numbers {
     gathers: Gathers,
     /// The descriptors of the receive ring.
     ring: u16,
+    /// The places where a received unit over several buffers is joined.
+    units_over_buffers: u16,
 }
 
 impl Numbers {
@@ -48,7 +51,7 @@ impl Numbers {
             )),
             Some(NONE) => Err(
                 "the image has a radio and names no numbers of it: [package.metadata.open-radio.radio] of its \
-                 manifest says receive-window, longest-chain, gathers and ring"
+                 manifest says receive-window, longest-chain, gathers, ring and units-over-buffers"
                     .to_owned(),
             ),
             Some(text) => toml::from_str(text).map_err(|error| format!("{VARIABLE}: {error}")),
@@ -76,7 +79,7 @@ pub fn handed(numbers: Option<Numbers>) -> Result<String, toml::ser::Error> {
     numbers.map_or_else(|| Ok(NONE.to_owned()), |numbers| toml::to_string(&numbers))
 }
 
-/// The constants of the numbers that `variable` carries: `WINDOW`, `CHAIN` and `RING`, and the type
+/// The constants of the numbers that `variable` carries: `WINDOW`, `CHAIN`, `RING` and `LONG`, and the type
 /// `Gathers`, which is `BesideTheAir` or `BehindTheAir` of the code that includes them.
 ///
 /// # Errors
@@ -97,8 +100,10 @@ pub fn rendered(variable: Option<&str>) -> Result<String, String> {
          /// When the next chain is gathered.\n\
          pub type Gathers = {gathers};\n\
          /// The descriptors of the receive ring.\n\
-         pub const RING: usize = {};\n",
-        numbers.receive_window, numbers.longest_chain, numbers.ring
+         pub const RING: usize = {};\n\
+         /// The places where a received unit over several buffers is joined.\n\
+         pub const LONG: usize = {};\n",
+        numbers.receive_window, numbers.longest_chain, numbers.ring, numbers.units_over_buffers
     ))
 }
 
@@ -116,8 +121,7 @@ pub fn longest_chain(variable: Option<&str>) -> Result<u16, String> {
 mod tests {
     use super::*;
 
-    const TABLE: &str =
-        "receive-window = 5\nlongest-chain = 7\ngathers = \"behind-the-air\"\nring = 9\n";
+    const TABLE: &str = "receive-window = 5\nlongest-chain = 7\ngathers = \"behind-the-air\"\nring = 9\nunits-over-buffers = 3\n";
 
     #[test]
     fn what_a_manifest_says_is_what_the_code_gets() {
@@ -128,6 +132,7 @@ mod tests {
             "CHAIN: usize = 7;",
             "type Gathers = BehindTheAir;",
             "RING: usize = 9;",
+            "LONG: usize = 3;",
         ] {
             assert!(constants.contains(constant), "{constant} in {constants}");
         }

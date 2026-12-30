@@ -228,13 +228,11 @@ pub enum Refused {
     Unserved,
 }
 
-/// The units refused, by reason; each count saturates.
+/// The units refused, by reason, those for want of the network by their MSDUs; each count saturates.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Counts {
     /// The network had no room, and to keep the unit would have taken the last free place.
     pub no_place_to_wait: u16,
-    /// It cannot be lent, and there was no room for its copy at once.
-    pub no_room_at_once: u16,
     /// It waited for the network too long.
     pub late: u16,
     /// A fragment, or an MSDU of fragments, that came to nothing.
@@ -253,10 +251,14 @@ pub struct Counts {
     pub amsdu_addresses: u16,
     pub no_agreement: u16,
     pub reorder: u16,
-    /// Not refused, but counted beside them: the units that the port joined of several buffers, and how
-    /// many of them brought nothing.
-    pub joined: u16,
-    pub joined_dropped: u16,
+    /// Not refused, but counted beside them: the units that the port joined of two buffers and of three, and
+    /// those of either that were lent.
+    pub joined_two: u16,
+    pub joined_three: u16,
+    pub joined_lent: u16,
+    /// The units of which the network got a part before the rest, and their MSDUs that it did not get.
+    pub in_parts: u16,
+    pub in_parts_lost: u16,
 }
 
 impl Counts {
@@ -267,7 +269,6 @@ impl Counts {
             no_place_to_wait: self
                 .no_place_to_wait
                 .saturating_sub(before.no_place_to_wait),
-            no_room_at_once: self.no_room_at_once.saturating_sub(before.no_room_at_once),
             late: self.late.saturating_sub(before.late),
             fragment: self.fragment.saturating_sub(before.fragment),
             link_held: self.link_held.saturating_sub(before.link_held),
@@ -286,15 +287,18 @@ impl Counts {
             amsdu_addresses: self.amsdu_addresses.saturating_sub(before.amsdu_addresses),
             no_agreement: self.no_agreement.saturating_sub(before.no_agreement),
             reorder: self.reorder.saturating_sub(before.reorder),
-            joined: self.joined.saturating_sub(before.joined),
-            joined_dropped: self.joined_dropped.saturating_sub(before.joined_dropped),
+            joined_two: self.joined_two.saturating_sub(before.joined_two),
+            joined_three: self.joined_three.saturating_sub(before.joined_three),
+            joined_lent: self.joined_lent.saturating_sub(before.joined_lent),
+            in_parts: self.in_parts.saturating_sub(before.in_parts),
+            in_parts_lost: self.in_parts_lost.saturating_sub(before.in_parts_lost),
         }
     }
 
     /// Those lost for want of room at the network: the MAC had acknowledged each.
     #[must_use]
     pub fn for_want_of_room(&self) -> u32 {
-        [self.no_place_to_wait, self.no_room_at_once, self.late]
+        [self.no_place_to_wait, self.late]
             .into_iter()
             .fold(0, |all, lost| u32::from(lost).saturating_add(all))
     }
@@ -430,12 +434,11 @@ mod tests {
     fn what_was_lost_for_want_of_room_is_told_from_what_was_refused_otherwise() {
         let counts = Counts {
             no_place_to_wait: 1,
-            no_room_at_once: 20,
             late: 300,
             foreign: 4_000,
             fragment: 5,
             ..Counts::default()
         };
-        assert_eq!(counts.for_want_of_room(), 321);
+        assert_eq!(counts.for_want_of_room(), 301);
     }
 }

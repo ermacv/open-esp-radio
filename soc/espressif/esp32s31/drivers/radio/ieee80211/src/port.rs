@@ -23,7 +23,7 @@ pub struct Receive<
     server: V,
     /// The port's ends; the units down are its reader's to take and give
     /// back while the port runs.
-    pub ends: PortEnds<<V::Ring as KeeperRing>::Spares, L, DOWN>,
+    pub ends: PortEnds<<V::Ring as KeeperRing>::Spares, L, DOWN, PLACES>,
 }
 
 impl<V: RingServer<L, DOWN, PLACES>, const L: usize, const DOWN: usize, const PLACES: usize>
@@ -32,7 +32,10 @@ where
     <V::Ring as KeeperRing>::Spares: 'static,
 {
     /// The receive side over the ring's server and the port's ends.
-    pub const fn new(server: V, ends: PortEnds<<V::Ring as KeeperRing>::Spares, L, DOWN>) -> Self {
+    pub const fn new(
+        server: V,
+        ends: PortEnds<<V::Ring as KeeperRing>::Spares, L, DOWN, PLACES>,
+    ) -> Self {
         Self { server, ends }
     }
 
@@ -63,6 +66,11 @@ where
     /// Before the port takes units down ([`RingServer::serve`]).
     pub fn serve(&self, serving: &mut V::Serving) {
         self.server.serve(serving);
+    }
+
+    /// Whether the ring stands for want of a long place ([`RingServer::wants_place`]).
+    pub fn wants_place(&self, serving: &V::Serving) -> Signal {
+        self.server.wants_place(serving)
     }
 
     /// Spares or places went up ([`RingServer::went_up`]).

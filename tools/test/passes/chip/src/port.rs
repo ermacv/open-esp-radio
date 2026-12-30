@@ -9,7 +9,7 @@ use oer_ip_espressif_wifi_mac_block::RxUnitsPerInterrupt;
 use oer_ip_espressif_wifi_mac_block::receive::{RxDescriptors, RxRing, RxRingParts, RxTable};
 use oer_ip_espressif_wifi_mac_block::transmit::{TxRoom, TxTable, longest_mpdu};
 use oer_portable_machine_mmio::ChipPlaces;
-use oer_portable_memory_dma::arena::{Arena, Brand, HandleSet, Home, Loan};
+use oer_portable_memory_dma::arena::{Arena, Brand, HandleSet, Home};
 use oer_portable_memory_dma::placed::Placed;
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_placement::{
@@ -30,7 +30,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     link::PortLink,
     powers::PowerTargets,
     server::TaskServer,
-    staged::Staging,
+    staged::{LentUnit, Staging},
     transmit::{CONTENDER_QUEUES, TX_QUEUES, TxAir, TxLaid},
     units_per_interrupt,
     wifi::{Port, PortParts, PortTypes, ReceiveSide, RxSide, TxSide},
@@ -101,7 +101,7 @@ pub(crate) type Parts = PortParts<Types, RxParts>;
 /// The port that is counted.
 pub(crate) type ChipPort<'p, 'id> = Port<'p, 'id, Types, TxParts<'p>, RxParts>;
 /// What the port lends of a received unit, and for a frame.
-pub(crate) type PortLent = Loan<Lent, PLACE>;
+pub(crate) type PortLent = LentUnit<Lent, PLACE, LONG_OCTETS>;
 pub(crate) type PortRoom = Room<TxBuffer, BUFFERS>;
 
 /// What the port is made over.

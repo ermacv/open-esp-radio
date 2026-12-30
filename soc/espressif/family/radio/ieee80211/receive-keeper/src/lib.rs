@@ -112,7 +112,7 @@ pub enum Down<'p, B, const L: usize> {
 /// let mut ends = Ends::<'_, '_, Nowhere, 1_500, 1_600, 4, 2> {
 ///     down: down.split().0,
 ///     spares: &Nowhere,
-///     places: places.of(store.each_mut()),
+///     places: places.of(store.each_mut()).0,
 /// };
 /// // A place of 1 500 bytes for units of 1 600: refused.
 /// let mut model = Model::<4>::published();
@@ -132,7 +132,7 @@ pub struct Ends<
     pub down: AffineSpscSender<'q, Down<'p, S::Buffer, L>, DOWN>,
     /// Where the spares rest.
     pub spares: &'q S,
-    /// The long places, each lent with a joined unit and home by itself.
+    /// The long places, each lent with a joined unit and its ways home.
     pub places: Lender<'p, &'p mut [u8; L], PLACES>,
 }
 

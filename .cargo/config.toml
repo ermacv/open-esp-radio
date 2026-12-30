@@ -56,4 +56,5 @@ receive-window = 16
 longest-chain = 32
 gathers = "beside-the-air"
 ring = 32
+units-over-buffers = 4
 """

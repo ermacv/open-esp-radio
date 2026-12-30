@@ -219,16 +219,16 @@ const fn either(one: Signal, other: Signal) -> Signal {
     }
 }
 
-/// Who asks the level of its engine `E` and of the sink of its events `V`: what they counted, which stays
-/// theirs.
-pub trait Reads<E, V> {
+/// Who asks the level of its port `P`, its engine `E` and the sink of its events `V`: what they counted,
+/// which stays theirs.
+pub trait Reads<P, E, V> {
     /// Behind a pass: a question that lies there is answered, and else `cx` is woken by one.
-    fn read(&mut self, engine: &mut E, events: &mut V, cx: &mut Context<'_>);
+    fn read(&mut self, port: &P, engine: &mut E, events: &mut V, cx: &mut Context<'_>);
 }
 
 /// Nobody.
-impl<E, V> Reads<E, V> for () {
-    fn read(&mut self, _: &mut E, _: &mut V, _: &mut Context<'_>) {}
+impl<P, E, V> Reads<P, E, V> for () {
+    fn read(&mut self, _: &P, _: &mut E, _: &mut V, _: &mut Context<'_>) {}
 }
 
 /// What a level lends each of its passes: the port, and those about the engine but for the controller.
@@ -289,7 +289,7 @@ where
     N: Network<P::Room, P::Lent, PEERS, MSDU> + NetworkWake,
     V: EventSink<DataEvent>,
     D: BackoffSource,
-    A: Reads<Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>, V>,
+    A: Reads<P, Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>, V>,
 {
     let Around {
         port,
@@ -315,7 +315,7 @@ where
                 now,
             };
             let passed = pass(level, station, engine, between, came, &mut turn, cx);
-            reads.read(engine, events, cx);
+            reads.read(port, engine, events, cx);
             Poll::Ready(passed)
         })
         .await;

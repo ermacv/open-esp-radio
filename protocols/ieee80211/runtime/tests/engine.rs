@@ -705,7 +705,7 @@ fn room_that_nobody_waits_for_wakes_once() {
     });
 }
 
-/// Two MSDUs in one frame where there is room for one: the frame waits behind an answer that
+/// Two MSDUs in one frame where there is room for one: the second waits behind an answer that
 /// was not "none", and the room that is made then raises for it.
 #[test]
 fn room_that_was_too_small_wakes_as_it_grows() {
@@ -713,7 +713,7 @@ fn room_that_was_too_small_wakes_as_it_grows() {
         radio.net.copy_room = 1;
         port.land(&amsdu_of_two(1), RxMeta::unavailable(channel()));
         let _ = radio.pass(port, Rest::Event);
-        assert_eq!((radio.net.received, port.places_held()), (0, 1), "it waits");
+        assert_eq!((radio.net.received, port.places_held()), (1, 1), "it waits");
         let clock = VirtualClock::<4>::starting_at(radio.now);
         assert!(!ready(radio, port, Rest::Event, &clock));
         radio.net.makes_room();
