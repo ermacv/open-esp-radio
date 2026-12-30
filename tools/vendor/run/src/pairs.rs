@@ -90,6 +90,7 @@ pub mod station_rule_end;
 pub mod synthesizer_ready;
 pub mod systimer_target;
 pub mod tone_sar;
+pub mod trigger_answers;
 pub mod trigger_queue;
 pub mod tsens;
 pub mod tsens_init;
@@ -1369,6 +1370,18 @@ pub enum Paired {
     HeCoHosted,
     /// `hal_he_set_multi_bssid`, the set of BSSIDs that the station's network is in, against ours.
     BssidSet,
+    /// `hal_he_clr_tid_bitmap`.
+    TidClear,
+    /// `hal_he_set_tid_bitmap`.
+    TidSet,
+    /// `hal_mac_set_tb_max_pwr`.
+    RuPower,
+    /// `hal_he_disable_obss_narrow_bw_ru`.
+    NarrowRu,
+    /// `dbg_tb_ignore_cca_enable`.
+    TbCare,
+    /// `hal_he_set_ul_mu`.
+    UlMu,
     /// `mac_tx_set_tb`, by which a queue's chain may answer a Trigger, against ours.
     TriggerQueue,
     /// `mac_rxbuf_init`, the walker's configuration and the ring's head, against our publication.
@@ -1381,7 +1394,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 70] = [
+    pub const ALL: [Self; 76] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::OpenI2cXpdResetReleased,
@@ -1448,6 +1461,12 @@ impl Paired {
         Self::RateHighest,
         Self::HeCoHosted,
         Self::BssidSet,
+        Self::TidClear,
+        Self::TidSet,
+        Self::RuPower,
+        Self::NarrowRu,
+        Self::TbCare,
+        Self::UlMu,
         Self::TriggerQueue,
         Self::RingPublished,
         Self::SecondBankAdded,
@@ -1523,6 +1542,12 @@ impl Paired {
             Self::RateHighest => rate_highest::PAIR.name,
             Self::HeCoHosted => he_co_hosted::PAIR.name,
             Self::BssidSet => bssid_set::PAIR.name,
+            Self::TidClear => trigger_answers::TID_CLEAR.name,
+            Self::TidSet => trigger_answers::TID_SET.name,
+            Self::RuPower => trigger_answers::RU_POWER.name,
+            Self::NarrowRu => trigger_answers::NARROW_RU.name,
+            Self::TbCare => trigger_answers::TB_CARE.name,
+            Self::UlMu => trigger_answers::UL_MU.name,
             Self::TriggerQueue => trigger_queue::PAIR.name,
             Self::RingPublished => ring_published::PAIR.name,
             Self::SecondBankAdded => second_bank::ADDED.name,
@@ -1599,6 +1624,12 @@ impl Paired {
             Self::RateHighest => rate_highest::PAIR.vendor,
             Self::HeCoHosted => he_co_hosted::PAIR.vendor,
             Self::BssidSet => bssid_set::PAIR.vendor,
+            Self::TidClear => trigger_answers::TID_CLEAR.vendor,
+            Self::TidSet => trigger_answers::TID_SET.vendor,
+            Self::RuPower => trigger_answers::RU_POWER.vendor,
+            Self::NarrowRu => trigger_answers::NARROW_RU.vendor,
+            Self::TbCare => trigger_answers::TB_CARE.vendor,
+            Self::UlMu => trigger_answers::UL_MU.vendor,
             Self::TriggerQueue => trigger_queue::PAIR.vendor,
             Self::RingPublished => ring_published::PAIR.vendor,
             Self::SecondBankAdded => second_bank::ADDED.vendor,
@@ -1677,6 +1708,12 @@ impl Paired {
             Self::RateHighest => rate_highest::PAIR.standing(),
             Self::HeCoHosted => he_co_hosted::PAIR.standing(),
             Self::BssidSet => bssid_set::PAIR.standing(),
+            Self::TidClear => trigger_answers::TID_CLEAR.standing(),
+            Self::TidSet => trigger_answers::TID_SET.standing(),
+            Self::RuPower => trigger_answers::RU_POWER.standing(),
+            Self::NarrowRu => trigger_answers::NARROW_RU.standing(),
+            Self::TbCare => trigger_answers::TB_CARE.standing(),
+            Self::UlMu => trigger_answers::UL_MU.standing(),
             Self::TriggerQueue => trigger_queue::PAIR.standing(),
             Self::RingPublished => ring_published::PAIR.standing(),
             Self::SecondBankAdded => second_bank::ADDED.standing(),
@@ -1753,6 +1790,12 @@ impl Paired {
             Self::RateHighest => rate_highest::PAIR.differences.len(),
             Self::HeCoHosted => he_co_hosted::PAIR.differences.len(),
             Self::BssidSet => bssid_set::PAIR.differences.len(),
+            Self::TidClear => trigger_answers::TID_CLEAR.differences.len(),
+            Self::TidSet => trigger_answers::TID_SET.differences.len(),
+            Self::RuPower => trigger_answers::RU_POWER.differences.len(),
+            Self::NarrowRu => trigger_answers::NARROW_RU.differences.len(),
+            Self::TbCare => trigger_answers::TB_CARE.differences.len(),
+            Self::UlMu => trigger_answers::UL_MU.differences.len(),
             Self::TriggerQueue => trigger_queue::PAIR.differences.len(),
             Self::RingPublished => ring_published::PAIR.differences.len(),
             Self::SecondBankAdded => second_bank::ADDED.differences.len(),
@@ -1829,6 +1872,12 @@ impl Paired {
             Self::RateHighest => rate_highest::PAIR.starts,
             Self::HeCoHosted => he_co_hosted::PAIR.starts,
             Self::BssidSet => bssid_set::PAIR.starts,
+            Self::TidClear => trigger_answers::TID_CLEAR.starts,
+            Self::TidSet => trigger_answers::TID_SET.starts,
+            Self::RuPower => trigger_answers::RU_POWER.starts,
+            Self::NarrowRu => trigger_answers::NARROW_RU.starts,
+            Self::TbCare => trigger_answers::TB_CARE.starts,
+            Self::UlMu => trigger_answers::UL_MU.starts,
             Self::TriggerQueue => trigger_queue::PAIR.starts,
             Self::RingPublished => ring_published::PAIR.starts,
             Self::SecondBankAdded => second_bank::ADDED.starts,
@@ -1905,6 +1954,12 @@ impl Paired {
             Self::RateHighest => rate_highest::PAIR.start,
             Self::HeCoHosted => he_co_hosted::PAIR.start,
             Self::BssidSet => bssid_set::PAIR.start,
+            Self::TidClear => trigger_answers::TID_CLEAR.start,
+            Self::TidSet => trigger_answers::TID_SET.start,
+            Self::RuPower => trigger_answers::RU_POWER.start,
+            Self::NarrowRu => trigger_answers::NARROW_RU.start,
+            Self::TbCare => trigger_answers::TB_CARE.start,
+            Self::UlMu => trigger_answers::UL_MU.start,
             Self::TriggerQueue => trigger_queue::PAIR.start,
             Self::RingPublished => ring_published::PAIR.start,
             Self::SecondBankAdded => second_bank::ADDED.start,
@@ -2160,6 +2215,32 @@ impl Paired {
             Self::TriggerQueue => report(&trigger_queue::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
+            Self::UlMu => report(&trigger_answers::UL_MU, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::TbCare => report(&trigger_answers::TB_CARE, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::NarrowRu => report(
+                &trigger_answers::NARROW_RU,
+                image,
+                functions,
+                hold,
+                |case| format!("{case:?}"),
+            ),
+            Self::RuPower => report(&trigger_answers::RU_POWER, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::TidSet => report(&trigger_answers::TID_SET, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::TidClear => report(
+                &trigger_answers::TID_CLEAR,
+                image,
+                functions,
+                hold,
+                |case| format!("{case:?}"),
+            ),
             Self::BssidSet => report(&bssid_set::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
