@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod beside;
+mod by_night;
 mod hart;
 mod he;
 mod measured;
@@ -23,6 +24,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
 pub use crate::beside::main as beside_others;
+pub use crate::by_night::main as by_night;
 pub use crate::he::main as he;
 use crate::network::Network;
 use crate::station::{ANSWER, DUT, joins, leases, leases_in, names, stands};
