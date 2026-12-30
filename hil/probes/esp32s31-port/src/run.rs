@@ -418,6 +418,9 @@ async fn waker() -> Waker {
     poll_fn(|cx| Poll::Ready(cx.waker().clone())).await
 }
 
+/// MEASURE: 1, the network asked again; then what the radio found.
+pub(crate) static STALL: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
 impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     /// A start of the port to its end, the pump's passes in between.
     async fn comes_up(
@@ -581,6 +584,27 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         match came {
             None => Passed::Command,
             Some(came) => {
+                // MEASURE: what a pass finds that the network asked for a second time.
+                if STALL.load(core::sync::atomic::Ordering::Relaxed) == 1 {
+                    let bit = |is: bool, at: u32| u32::from(is) << at;
+                    let out = role::numbered(0).map_or(0, |peer| {
+                        self.port
+                            .queue(QueueId::new(peer, PRIORITY).list())
+                            .out
+                            .get()
+                    });
+                    let deadline = self.engine.deadline();
+                    let bits = 0x100
+                        | bit(came.port.tx.is_raised(), 0)
+                        | bit(came.port.rx.is_raised(), 1)
+                        | bit(came.network.sends.is_raised(), 2)
+                        | bit(came.network.receives.is_raised(), 3)
+                        | bit(deadline.is_some(), 4)
+                        | bit(deadline.is_some_and(|at| at <= timer.now()), 5)
+                        | bit(out != 0, 6)
+                        | bit(self.owed != Owed::Event, 7);
+                    STALL.store(bits, core::sync::atomic::Ordering::Relaxed);
+                }
                 self.turn(came, timer);
                 Passed::Turned
             }

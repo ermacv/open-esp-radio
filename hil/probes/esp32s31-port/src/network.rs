@@ -492,7 +492,10 @@ impl Network {
                     came.stall |= 1;
                 } else {
                     came.stall |= if came.stall & 2 == 0 { 2 } else { 4 };
+                    crate::run::STALL.store(1, core::sync::atomic::Ordering::Relaxed);
                     side.port.tells_again();
+                    let found = crate::run::STALL.load(core::sync::atomic::Ordering::Relaxed);
+                    came.stall |= u16::try_from(found).unwrap_or(0) << 4;
                     if side.port.register(cx).is_ready() {
                         came.stall |= 8;
                     }
