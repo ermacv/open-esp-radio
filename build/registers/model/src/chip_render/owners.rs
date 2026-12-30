@@ -21,7 +21,7 @@ use oer_build_registers_shape::{
 
 use super::{controls, irreducible};
 use crate::{
-    chip_model::{ChipModel, Location},
+    chip_model::{ChipModel, Control, Location},
     chip_policy::{ChipPolicy, Claim, Holder, Part, PartId},
 };
 
@@ -406,18 +406,32 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
     })
 }
 
-/// Say of each part with a word behind its instance's gate or its memories' power by which roles of its
+/// Say of each part with a word behind its instance's gate, its memories' power or a condition by which roles of its
 /// unit it is shut. A division with an interrupt's output is its handler's and stays open: the handler runs while the
 /// line is open, and the line is open while the block's owner holds the proof.
 fn shut_behind_gates(model: &ChipModel, owners: &mut [Owner<'_>]) {
     for instance in model.instances() {
-        let clocks = instance.clocks.iter().map(|row| (CLOCKS, row));
-        let powers = instance.powers.iter().map(|row| (POWERS, row));
-        for (kind, row) in clocks.chain(powers) {
-            let Some(behind) = &row.registers else {
-                continue;
-            };
-            let from = Offset::new(behind.from);
+        let kept = |kind, rows: &'_ [Control]| -> Vec<_> {
+            rows.iter()
+                .filter_map(|row| Some((row, row.registers.as_ref()?)))
+                .map(|(row, behind)| {
+                    let words = Offset::new(behind.from)..=Offset::new(u32::MAX);
+                    (kind, row.role.clone(), words, behind.sources.clone())
+                })
+                .collect()
+        };
+        let conditions = instance.conditions.iter().map(|row| {
+            let last = row
+                .before
+                .map_or(u32::MAX, |before| before.saturating_sub(1));
+            let words = Offset::new(0)..=Offset::new(last);
+            (CONDITIONS, row.role.clone(), words, row.sources.clone())
+        });
+        for (kind, role, words, sources) in kept(CLOCKS, &instance.clocks)
+            .into_iter()
+            .chain(kept(POWERS, &instance.powers))
+            .chain(conditions)
+        {
             for owner in owners.iter_mut().filter(|owner| {
                 owner.part.instance == instance.name
                     && owner.part.interrupt.is_empty()
@@ -426,12 +440,12 @@ fn shut_behind_gates(model: &ChipModel, owners: &mut [Owner<'_>]) {
                         .owned
                         .iter()
                         .chain(owner.words.triggers.keys())
-                        .any(|offset| *offset >= from)
+                        .any(|offset| words.contains(offset))
             }) {
                 owner.shut.push(Gate {
                     kind,
-                    role: row.role.clone(),
-                    sources: behind.sources.clone(),
+                    role: role.clone(),
+                    sources: sources.clone(),
                 });
             }
         }
@@ -441,6 +455,7 @@ fn shut_behind_gates(model: &ChipModel, owners: &mut [Owner<'_>]) {
 /// The modules of the roles that a part is shut by.
 const CLOCKS: &str = "clocks";
 const POWERS: &str = "powers";
+const CONDITIONS: &str = "conditions";
 
 /// The type of the role of `gate`, which `owner` stands behind: its unit's, or beside the type of a chip's own block,
 /// whose module `module` gives.
@@ -487,6 +502,12 @@ pub(super) fn render_type_owners(
             "power",
             "/// The powers that keep the block's memories, a type each: the switch's owner says of which\n\
              /// value it is the proof that one is on (`oer_portable_machine_mmio::StandsOn`).\n",
+        ),
+        (
+            CONDITIONS,
+            "condition",
+            "/// What the block's registers stand on that no one bit switches, a type each: whoever sets it up says of\n\
+             /// which value it is the proof that it is there (`oer_portable_machine_mmio::StandsOn`).\n",
         ),
     ] {
         let gates = ownership

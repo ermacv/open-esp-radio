@@ -36,16 +36,16 @@ use oer_portable_machine_mmio::ChipPlaces;
 /// fn updated(clocked: &mut Clocked<'_>) {
 ///     let mut calibrating = clocked.calibrating();
 ///     let mut hardware = calibrating.hardware();
-///     let (mut receiver, agc) = baseband_receiver_agc(&mut hardware);
-///     receiver.update(agc);
+///     let (mut receiver, mut agc) = baseband_receiver_agc(&mut hardware);
+///     receiver.update(&mut agc);
 /// }
 /// ```
 ///
 /// ```compile_fail,E0277
 /// use oer_soc_espressif_esp32s31_hal::radio::phy::{Clocked, baseband_receiver_agc};
 /// fn updated(clocked: &mut Clocked<'_>) {
-///     let (mut receiver, agc) = baseband_receiver_agc(&mut clocked.hardware());
-///     receiver.update(agc);
+///     let (mut receiver, mut agc) = baseband_receiver_agc(&mut clocked.hardware());
+///     receiver.update(&mut agc);
 /// }
 /// ```
 pub struct PhyHardware<

@@ -2,7 +2,7 @@
 //! No register logic or additional claim lives in these compositions.
 #![forbid(unsafe_code)]
 use oer_ip_espressif_fe_block::registers as fe;
-use oer_ip_espressif_wifi_bb_block::registers as wifi_bb;
+use oer_ip_espressif_wifi_bb_block::registers::{self as wifi_bb, conditions::Published};
 use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
 use oer_portable_machine_mmio::Shut;
 use oer_soc_espressif_esp32s31_pac::{
@@ -14,21 +14,22 @@ use crate::radio::places::RadioPlaces;
 use oer_portable_machine_mmio::{ChipPlaces, Places};
 
 /// The physical parts of the PHY. What stands behind a gate is shut: the front
-/// end's parts open by the PHY's module ([`WithPhy`](crate::radio::clocks::WithPhy)), the PHY's words in the MAC's block by
+/// end's parts and the baseband's before its receive block open by the PHY's module ([`WithPhy`](crate::radio::clocks::WithPhy)), the PHY's words in the MAC's block by
 /// Wi-Fi's bus ([`WifiBusHeld`](crate::radio::clocks::WifiBusHeld)).
 pub(crate) struct RadioPhyParts<P: RadioPlaces = ChipPlaces> {
     pub(crate) phy_agc_oracle_fe: Shut<fe::Agc<P::FrontEnd>, fe::clocks::Bus>,
-    pub(crate) phy_agc_oracle_wifi_bb: wifi_bb::Agc<P::WifiBb>,
+    pub(crate) phy_agc_oracle_wifi_bb: Shut<wifi_bb::Agc<P::WifiBb>, Published>,
     pub(crate) phy_agc_oracle_wifi_bb_brx:
         Shut<wifi_bb::ReceiverAgc<P::WifiBb>, wifi_bb::clocks::Bus>,
     pub(crate) phy_baseband_config_oracle_fe: Shut<fe::Baseband<P::FrontEnd>, fe::clocks::Bus>,
-    pub(crate) phy_baseband_config_oracle_wifi_bb: wifi_bb::Configuration<P::WifiBb>,
+    pub(crate) phy_baseband_config_oracle_wifi_bb:
+        Shut<wifi_bb::Configuration<P::WifiBb>, Published>,
     pub(crate) phy_baseband_config_oracle_wifi_mac:
         Shut<wifi_mac::I2cTxRate<P::WifiMac>, wifi_mac::clocks::Bus>,
     pub(crate) phy_clock_oracle_fe: Shut<fe::Clocks<P::FrontEnd>, fe::clocks::Bus>,
-    pub(crate) phy_clock_oracle_wifi_bb: wifi_bb::Clock<P::WifiBb>,
+    pub(crate) phy_clock_oracle_wifi_bb: Shut<wifi_bb::Clock<P::WifiBb>, Published>,
     pub(crate) phy_frequency_channel_oracle_fe: Shut<fe::Frequency<P::FrontEnd>, fe::clocks::Bus>,
-    pub(crate) phy_frequency_channel_oracle_wifi_bb: wifi_bb::Channel<P::WifiBb>,
+    pub(crate) phy_frequency_channel_oracle_wifi_bb: Shut<wifi_bb::Channel<P::WifiBb>, Published>,
     pub(crate) phy_frequency_channel_oracle_wifi_mac:
         Shut<wifi_mac::ChannelOffset<P::WifiMac>, wifi_mac::clocks::Bus>,
     /// What the PMU gives the radio.
@@ -142,5 +143,5 @@ pub fn analog_master<A: crate::radio::owner::SharedPhyAccess + ?Sized>(
     '_,
     <A::Placement as Places>::At<instances::I2cAnaMst>,
 > {
-    crate::radio::owner::analog_bus_mut(registers).master()
+    crate::radio::owner::analog_bus_mut(registers).into_master()
 }

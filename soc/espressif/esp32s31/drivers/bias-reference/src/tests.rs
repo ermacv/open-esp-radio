@@ -2,7 +2,7 @@
 //! device whose calibrations come to the codes a test gives.
 
 use core::cell::{Cell, RefCell};
-use oer_portable_machine_mmio::Block;
+use oer_portable_machine_mmio::{Block, Shut};
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Entry, JournalLog, RunInstant, Unmarked};
 use oer_portable_time_values::Duration;
@@ -123,14 +123,17 @@ fn over<T>(
     let answered = {
         let log = &log;
         let mut bus = AnalogBus::new(
-            I2cAnaMst::new(Block::hooked_at(log, instances::I2cAnaMst)),
+            Shut::new(I2cAnaMst::new(Block::hooked_at(log, instances::I2cAnaMst))),
             PhyI2cCommandRam::new(Block::hooked_at(log, instances::I2cAnaMstMem)),
         );
         let clock = log.read_time();
         let clock: &dyn Clock<Boot> = &clock;
         let budget = BootBudget::below(Duration::from_millis(100), Duration::from_secs(9))
             .expect("below the watchdog");
-        steps(bus.master(), &BootDeadline::start(clock, budget))
+        steps(
+            bus.opened(&()).master(),
+            &BootDeadline::start(clock, budget),
+        )
     };
     let commands = bus_view(&log.entries())
         .into_iter()

@@ -11,7 +11,7 @@ use std::vec::Vec;
 use oer_ip_ap_memory_octal_psram_block::registers::mr2;
 use oer_ip_ap_memory_octal_psram_model::Command;
 use oer_portable_bus_contracts_command_port::Dummy;
-use oer_portable_machine_mmio::{Block, hook::Hooked};
+use oer_portable_machine_mmio::{Block, Shut, hook::Hooked};
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{
     Access, Answers, BlockWords, Direction, Entry, JournalLog, Place, Probe, Read, Region,
@@ -427,7 +427,7 @@ fn run(log: &Log, profile: PsramProfile) -> Run {
         instances::LpAonClkrst,
     )));
     let mut bus = AnalogBus::new(
-        I2cAnaMst::new(Block::hooked_at(log, instances::I2cAnaMst)),
+        Shut::new(I2cAnaMst::new(Block::hooked_at(log, instances::I2cAnaMst))),
         PhyI2cCommandRam::new(Block::hooked_at(log, instances::I2cAnaMstMem)),
     );
     let mut power = BootPower::new(PmuBootClock::new(Block::hooked_at(log, instances::Pmu)));
@@ -452,7 +452,7 @@ fn run(log: &Log, profile: PsramProfile) -> Run {
             power: &mut power,
             gates: &mut gates,
             divider: &mut divider,
-            analog: bus.master(),
+            analog: bus.opened(&()).master(),
             active: &mut active,
             controller: &mut controller,
             port: &mut port,

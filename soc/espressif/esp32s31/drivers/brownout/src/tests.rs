@@ -3,7 +3,7 @@
 //! the threshold's byte, each wait's own bound, a threshold that does not
 //! end before the event is armed, and the boot's deadline.
 
-use oer_portable_machine_mmio::Block;
+use oer_portable_machine_mmio::{Block, Shut};
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{
     Access, Direction, Entry, JournalLog, RunDuration, RunInstant, Unmarked,
@@ -75,7 +75,7 @@ fn run_profile(
             instances::LpAnaPeri,
         )));
         let mut bus = AnalogBus::new(
-            I2cAnaMst::new(Block::hooked_at(log, instances::I2cAnaMst)),
+            Shut::new(I2cAnaMst::new(Block::hooked_at(log, instances::I2cAnaMst))),
             PhyI2cCommandRam::new(Block::hooked_at(log, instances::I2cAnaMstMem)),
         );
         let clock = log.read_time();
@@ -83,7 +83,7 @@ fn run_profile(
             BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, budget());
         log.time()
             .advance(RunDuration::from_micros(spent.as_micros()));
-        apply(&mut detector, bus.master(), profile, &deadline)
+        apply(&mut detector, bus.opened(&()).master(), profile, &deadline)
     };
     (log, outcome)
 }

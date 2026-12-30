@@ -68,6 +68,9 @@ pub struct Instance {
     /// The power of its memories: a bit of another instance that takes it off as one.
     #[serde(default)]
     pub powers: Vec<Control>,
+    /// What its registers stand on that no one bit switches.
+    #[serde(default)]
+    pub conditions: Vec<Condition>,
     /// Each hart reaches its own copy of the instance's words at the same
     /// address.
     #[serde(default)]
@@ -96,6 +99,18 @@ pub struct RegistersBehind {
     /// Of a clock and of a power: the byte offset from which on they lie behind it, where that is not the whole instance.
     #[serde(default)]
     pub from: u32,
+    pub sources: Vec<String>,
+}
+
+/// What a board showed the registers of an instance to stand on, where no source says one bit of it: a name for the proof
+/// that it is there, and nothing that a write switches.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Condition {
+    pub role: String,
+    /// The byte offset before which its registers lie, where that is not the whole instance.
+    #[serde(default)]
+    pub before: Option<u32>,
     pub sources: Vec<String>,
 }
 

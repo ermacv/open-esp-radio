@@ -20,8 +20,8 @@ pub(crate) mod sealed {
         fn clocked(&mut self) -> (&mut RadioPhyRegisters<Self::Placement>, &WithPhy);
         /// The same, to be read.
         fn clocked_to_read(&self) -> (&RadioPhyRegisters<Self::Placement>, &WithPhy);
-        /// The analog bus the PHY is lent with its registers.
-        fn bus_mut(&mut self) -> &mut crate::radio::places::RadioAnalogBus<Self::Placement>;
+        /// The analog bus the PHY is lent with its registers, its master's clock on.
+        fn bus_mut(&mut self) -> crate::radio::places::OpenAnalogBus<'_, Self::Placement>;
     }
 
     pub trait SharedPhyContext {}
@@ -50,8 +50,14 @@ pub(crate) mod sealed {
     }
 
     pub trait CalibrationAccess: SharedPhyAccess {
-        /// The shared PHY registers with the proof of the calibration module's clocks.
-        fn clocked_mut(&mut self) -> (&mut RadioPhyRegisters<Self::Placement>, &WithCalibration);
+        /// The shared PHY registers with the proofs of the PHY module's clocks and of the calibration module's.
+        fn clocked_mut(
+            &mut self,
+        ) -> (
+            &mut RadioPhyRegisters<Self::Placement>,
+            &WithPhy,
+            &WithCalibration,
+        );
     }
 }
 
@@ -90,13 +96,13 @@ impl<P: RadioPlaces, C: sealed::HasWifiBus> sealed::WifiBusAccess for SensedHard
 impl<P: RadioPlaces, C: sealed::HasWifiBus> WifiBusAccess for SensedHardware<'_, P, C> {}
 
 impl<P: RadioPlaces> sealed::CalibrationAccess for PhyHardware<'_, P, WithCalibration> {
-    fn clocked_mut(&mut self) -> (&mut RadioPhyRegisters<P>, &WithCalibration) {
-        (self.registers, self.clocks.proof())
+    fn clocked_mut(&mut self) -> (&mut RadioPhyRegisters<P>, &WithPhy, &WithCalibration) {
+        (self.registers, self.phy.proof(), self.clocks.proof())
     }
 }
 impl<P: RadioPlaces> CalibrationAccess for PhyHardware<'_, P, WithCalibration> {}
 impl<P: RadioPlaces> sealed::CalibrationAccess for SensedHardware<'_, P, WithCalibration> {
-    fn clocked_mut(&mut self) -> (&mut RadioPhyRegisters<P>, &WithCalibration) {
+    fn clocked_mut(&mut self) -> (&mut RadioPhyRegisters<P>, &WithPhy, &WithCalibration) {
         sealed::CalibrationAccess::clocked_mut(&mut self.hardware)
     }
 }
@@ -117,8 +123,8 @@ impl<P: RadioPlaces, C> sealed::SharedPhyAccess for PhyHardware<'_, P, C> {
         (self.registers, self.phy.proof())
     }
 
-    fn bus_mut(&mut self) -> &mut crate::radio::places::RadioAnalogBus<P> {
-        self.bus
+    fn bus_mut(&mut self) -> crate::radio::places::OpenAnalogBus<'_, P> {
+        self.bus.opened(self.phy.proof())
     }
 }
 
@@ -169,7 +175,7 @@ impl<P: RadioPlaces, C> sealed::SharedPhyAccess for SensedHardware<'_, P, C> {
         sealed::SharedPhyAccess::clocked_to_read(&self.hardware)
     }
 
-    fn bus_mut(&mut self) -> &mut crate::radio::places::RadioAnalogBus<P> {
+    fn bus_mut(&mut self) -> crate::radio::places::OpenAnalogBus<'_, P> {
         sealed::SharedPhyAccess::bus_mut(&mut self.hardware)
     }
 }
@@ -217,7 +223,7 @@ impl<P: RadioPlaces, C> SensorAccess for SensedHardware<'_, P, C> {
         wait: W,
     ) -> Result<u8, oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Fault<W::Exhausted>> {
         oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::read_field(
-            self.hardware.bus.master(),
+            analog_bus_mut(&mut self.hardware).into_master(),
             crate::peripherals::temperature_sensor::DAC,
             wait,
         )
@@ -230,7 +236,7 @@ impl<P: RadioPlaces, C> SensorAccess for SensedHardware<'_, P, C> {
     ) -> Result<(), oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Fault<W::Exhausted>> {
         self.sensor.range_is_written();
         oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::write_field(
-            self.hardware.bus.master(),
+            analog_bus_mut(&mut self.hardware).into_master(),
             crate::peripherals::temperature_sensor::placed(range),
             wait,
         )
@@ -264,7 +270,7 @@ pub(crate) fn clocked_blocks_mut<A: SharedPhyAccess + ?Sized>(
 /// The analog bus the access is lent.
 pub(crate) fn analog_bus_mut<A: SharedPhyAccess + ?Sized>(
     access: &mut A,
-) -> &mut crate::radio::places::RadioAnalogBus<PlacementOf<A>> {
+) -> crate::radio::places::OpenAnalogBus<'_, PlacementOf<A>> {
     sealed::SharedPhyAccess::bus_mut(access)
 }
 

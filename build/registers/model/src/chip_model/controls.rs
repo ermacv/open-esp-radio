@@ -169,6 +169,7 @@ pub(super) fn expand(
     let mut mux_inputs = BTreeMap::new();
     for instance in &root.instances {
         check_registers_behind(context, instance)?;
+        check_conditions(context, instance)?;
         let mut roles = BTreeSet::new();
         let controls = instance
             .clocks
@@ -211,12 +212,7 @@ pub(super) fn expand(
             }));
         for (kind, role, identity, sources, inputs) in controls {
             let entity = format!("{}.{kind:?}.{role}", instance.name);
-            if role.split('-').any(|part| {
-                part.is_empty()
-                    || !part
-                        .bytes()
-                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-            }) {
+            if !is_role(role) {
                 return Err(refused(
                     context,
                     &entity,
@@ -521,6 +517,13 @@ fn preflight(
     };
     let mut count = 0usize;
     for instance in &root.instances {
+        for condition in &instance.conditions {
+            let text = (instance.name.len() as u64)
+                .saturating_add(condition.role.len() as u64)
+                .saturating_add(strings(&condition.sources));
+            let records = 1u64.saturating_add(condition.sources.len() as u64);
+            budget.include(context, &instance.name, 1, records, text)?;
+        }
         let mut link = |role: &str,
                         field: &str,
                         sources: &[String],
@@ -701,6 +704,38 @@ fn check_registers_behind(context: Context<'_>, instance: &super::Instance) -> R
         )?;
     }
     Ok(())
+}
+
+/// Each condition of `instance` is a role of its own, cited, and has registers up to a word inside the window.
+fn check_conditions(context: Context<'_>, instance: &super::Instance) -> Result<(), Error> {
+    let mut roles = BTreeSet::new();
+    for condition in &instance.conditions {
+        let entity = format!("{}.condition.{}", instance.name, condition.role);
+        let fail = |reason: &str| refused(context, &entity, ErrorKind::Control(reason.to_owned()));
+        if !is_role(&condition.role) {
+            return Err(fail("role must be lowercase-kebab"));
+        }
+        if !roles.insert(&condition.role) {
+            return Err(fail("each condition occurs once per instance"));
+        }
+        if condition.before.is_some_and(|before| {
+            before == 0 || !before.is_multiple_of(4) || u64::from(before) >= instance.extent.size
+        }) {
+            return Err(fail("`before` is a word inside the instance"));
+        }
+        context.sources(&entity, &condition.sources)?;
+    }
+    Ok(())
+}
+
+/// Whether `role` is segments of lowercase letters and digits, a hyphen between two.
+fn is_role(role: &str) -> bool {
+    role.split('-').all(|part| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    })
 }
 
 fn check_clock_sources<'a>(

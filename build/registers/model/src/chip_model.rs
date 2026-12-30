@@ -42,8 +42,8 @@ use error::refused;
 pub use error::{Error, ErrorKind};
 pub use source::{
     AddressView, AnalogInstance, AnalogSpace, ClockSource, CommandPortInstance, CommandPortSpace,
-    Control, Extent, GateGroup, Instance, Interrupt, InterruptSources, LayoutPlacement, Mux,
-    RamRegion, RamRegionRow, RegionOrigin, RootFile, SharedControl, UnboundInterrupt,
+    Condition, Control, Extent, GateGroup, Instance, Interrupt, InterruptSources, LayoutPlacement,
+    Mux, RamRegion, RamRegionRow, RegionOrigin, RootFile, SharedControl, UnboundInterrupt,
 };
 
 /// Where an expanded register is.
@@ -530,20 +530,28 @@ fn check_units(
             return Err(fail("a unit's instance is not hart-local".to_owned()));
         }
         let inputs = placed.unit.inputs();
+        let roles = |links: &'_ [Control]| {
+            links
+                .iter()
+                .map(|link| link.role.clone())
+                .collect::<Vec<_>>()
+        };
+        let conditions = instance.conditions.iter().map(|row| row.role.clone());
         for (what, asked, links) in [
-            ("clock", &inputs.clocks, &instance.clocks),
-            ("reset", &inputs.resets, &instance.resets),
-            ("power", &inputs.powers, &instance.powers),
+            ("clock", &inputs.clocks, roles(&instance.clocks)),
+            ("reset", &inputs.resets, roles(&instance.resets)),
+            ("power", &inputs.powers, roles(&instance.powers)),
+            ("condition", &inputs.conditions, conditions.collect()),
         ] {
             let mut bound = BTreeSet::new();
-            for link in links {
-                if !asked.contains(&link.role) {
+            for role in &links {
+                if !asked.contains(role) {
                     return Err(fail(format!(
-                        "binds the {what} {}, which {} does not ask for",
-                        link.role, instance.block_type
+                        "binds the {what} {role}, which {} does not ask for",
+                        instance.block_type
                     )));
                 }
-                bound.insert(link.role.as_str());
+                bound.insert(role.as_str());
             }
             if let Some(unbound) = asked.iter().find(|role| !bound.contains(role.as_str())) {
                 return Err(fail(format!(

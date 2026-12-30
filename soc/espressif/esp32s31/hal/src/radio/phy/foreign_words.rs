@@ -40,7 +40,7 @@ impl<P: RadioPlaces> PhyPartition<P> {
         write_back_wifi_mac_foreign_words(
             &mut parts.phy_frequency_channel_oracle_wifi_mac.opened(wifi),
             &mut self.radio_init.opened(wifi),
-            &parts.phy_agc_oracle_wifi_bb,
+            parts.phy_agc_oracle_wifi_bb.read(wifi),
             width,
         );
     }

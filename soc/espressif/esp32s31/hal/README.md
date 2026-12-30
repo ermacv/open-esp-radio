@@ -343,7 +343,8 @@ bus, `AnalogBus` (the master `I2C_ANA_MST` and the PHY's command memory),
 a device beside the radio's partitions; the reunion takes them all
 and cannot refuse. The clocks are the set of the held modules, eight octets, and pass by value. A PHY's registration
 is lent the bus for its whole life, because the PHY's take-down writes over
-it: the module holds it and lends it inside `PhyHardware`.
+it: the module holds it and lends it inside `PhyHardware`. The master is shut behind `CLK_I2C_MST_EN`, and the bus opens
+(`OpenBus`) by what shows that clock on: `WithPhy`, or in the bootstrap the guard that switched it on.
 None of them carries a state of an upper layer: the PHY's state has its
 own owner. The PHY's place is made from its module: `PhyModule::over`
 borrows the clocks, the PHY's partition and the bus, with no write; whoever holds that partition by `&mut` is
@@ -372,12 +373,12 @@ value that opens them (`radio::places` says of which blocks):
 | Proof | Made by | Opens |
 |---|---|---|
 | `ModemBusHeld` | the accounting's first hold of anything, which opens the modem's register bus; its last release takes it | the clocks' low-power side (`MODEM_LPCON`), and the gates and resets of `MODEM_SYSCON` |
-| `WithPhy` | the loan of the PHY's module | the front end, the tick in `MODEM_LPCON` and the baseband's word of `MODEM_SYSCON` |
+| `WithPhy` | the loan of the PHY's module | the front end, the analog bus's master, the baseband before its receive block, the tick in `MODEM_LPCON` and the baseband's word of `MODEM_SYSCON` |
 | `WithCalibration` | the calibration guard's loan | the baseband's receive block |
 | `WithCoexistence` | the loan of a pass's guard (`Protecting`) | the PHY's timer of the arbiter |
-| `WifiBusHeld` | the calibration guard's loan, and Wi-Fi's level (`WifiOn::over_and_bus`) | the words in the MAC's block that Wi-Fi shares with the PHY, and the MAC's reset line in `MODEM_SYSCON` |
+| `WifiBusHeld` | the calibration guard's loan, and Wi-Fi's level (`WifiOn::over_and_bus`) | the words in the MAC's block that Wi-Fi shares with the PHY, the baseband's word that their write-back reads, and the MAC's reset line in `MODEM_SYSCON` |
 | `WifiHeld` | the clocks as Wi-Fi's level comes up (`RadioClocks::switch_wifi_on`), which keeps it to its end | the MAC, by value for the length of its states |
-| `WithMac`, the port's | a MAC with its clocks on | Wi-Fi's words of `MODEM_PWR`, the receiver of the low rates |
+| `WithMac`, the port's | a MAC with its clocks on | Wi-Fi's words of `MODEM_PWR`, the receiver of the low rates, the noise floor |
 
 A device of the PHY's is lent by value for as long as the loan is borrowed (`radio::phy::pbus` and those beside it). The
 MAC goes through its states by value: that it is at rest before its clocks go is held by its level, whose body has to

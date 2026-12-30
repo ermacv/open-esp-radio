@@ -262,6 +262,12 @@ clocks = [
   { role = "f80x1", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIBB_80X1_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L477"] },
   { role = "f160x1", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIBB_160X1_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L483"] },
 ]
+# The words before the receive block's answer with every gate that a registration opens and not without the modem's power
+# state, the maps and the PMU's code that any module's first hold publishes: no source says which of them, so no field is
+# named. Whether the receive block wants it beside its clock no run asked.
+conditions = [
+  { role = "published", before = 0x1000, sources = ["HW_S31_WIFI_BB_HANGS_WITH_NOTHING_REGISTERED_20261229"] },
+]
 # The line leaves the registers: 46 words of 47 that were read held a registration's values over its pulse, and
 # the 47th differs between any two runs, the vendor's too. The words nobody read, and what the line does reset, no source
 # says, so it has no `registers`.
@@ -397,7 +403,7 @@ base = 0x2010f800
 extent = { size = 0x40 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_REG_BASE_H_L24"]
 clocks = [
-  { role = "master", field = "MODEM_LPCON.CLK_CONF.CLK_I2C_MST_EN", sources = ["ESP_IDF_4D59230D_S31_REGI2C_CTRL_LL_H_L28"] },
+  { role = "master", field = "MODEM_LPCON.CLK_CONF.CLK_I2C_MST_EN", sources = ["ESP_IDF_4D59230D_S31_REGI2C_CTRL_LL_H_L28"], registers = { sources = ["HW_S31_ANALOG_MASTER_LOSES_A_STORE_BEHIND_ITS_GATE_20261229", "HW_S31_ANALOG_MASTER_WITHOUT_ITS_FORCE_20261230"] } },
 ]
 resets = [
   { role = "master", field = "MODEM_LPCON.RST_CONF.RST_I2C_MST", sources = ["ESP_IDF_4D59230D_S31_REGI2C_CTRL_LL_H_L48"], registers = { sources = ["HW_S31_MODEM_LPCON_RST_CONF_20261229", "HW_S31_FRONT_END_LINES_BEFORE_A_REGISTRATION_20261229"] } },

@@ -117,7 +117,7 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
     {
         let mut bus = AnalogBus::new(
             oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(
-                I2cAnaMst::host(&mut master).expect("memory holds the block"),
+                Shut::new(I2cAnaMst::host(&mut master).expect("memory holds the block")),
                 PhyI2cCommandRam::host(&mut command_memory).expect("memory holds the block"),
             ),
             AnalogMasterClock::new(
@@ -127,7 +127,7 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
         );
         let mut on = bus.on();
         assert_eq!(
-            on._clock.fields(),
+            on.clock.fields(),
             (ClockGate::Enabled, ClkI2cMstSel160m::I2cMst160m)
         );
         assert_eq!(
