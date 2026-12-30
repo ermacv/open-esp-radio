@@ -17,7 +17,7 @@ enum Start {
 
 /// The vendor's steps at `start` of a chip whose eFuse has `code`, line by line.
 fn vendor(reference: &Rc<Reference>, start: Start, code: Option<u8>) -> Vec<Command> {
-    over(reference, HostIdle::AtFirstRead, |mut master, deadline| {
+    let (commands, ()) = over(reference, HostIdle::AtFirstRead, |mut master, deadline| {
         let bus = deadline.bounded(WAITS.bus);
         if start == Start::Other {
             return;
@@ -36,9 +36,19 @@ fn vendor(reference: &Rc<Reference>, start: Start, code: Option<u8>) -> Vec<Comm
         set(bit!(IR_RESETB, 1));
         let mut flag =
             |field| read_field(master.renew(), field, bus).expect("the bus answers") == 1;
-        while !flag(routed!(O_DONE_FLAG)) || !flag(routed!(BG_O_DONE_FLAG)) {}
-    })
-    .0
+        while !flag(routed!(O_DONE_FLAG)) || !flag(routed!(BG_O_DONE_FLAG)) {
+            // His timer's 10 ms, asked behind each look.
+            assert!(!deadline.remaining().is_zero(), "the flags stand in time");
+        }
+    });
+    once(commands)
+}
+
+/// `commands`, a look that found what the one before it found left out: how often a side looks at a flag
+/// is its own pace.
+fn once(mut commands: Vec<Command>) -> Vec<Command> {
+    commands.dedup();
+    commands
 }
 
 fn ours(reference: &Rc<Reference>, code: Option<u8>) -> Vec<Command> {
@@ -46,7 +56,7 @@ fn ours(reference: &Rc<Reference>, code: Option<u8>) -> Vec<Command> {
         take(master, code.map(BiasCode::new), WAITS, deadline)
     });
     answered.expect("the reference is set");
-    commands
+    once(commands)
 }
 
 /// The one step that is ours alone: the code read.
@@ -64,7 +74,7 @@ fn looks(reference: &Rc<Reference>) -> Vec<Command> {
 /// 2026-12-25).
 #[test]
 fn the_makers_code_is_the_vendor_s_steps_at_every_start() {
-    let fresh = || Rc::new(Reference::new(82, &[], Some(0)));
+    let fresh = || Rc::new(Reference::new(82, &[], QUICK));
     let power_on = vendor(&fresh(), Start::PowerOn, Some(79));
     assert!(vendor(&fresh(), Start::Other, Some(79)).is_empty());
     assert_eq!(ours(&fresh(), Some(79)), power_on);
@@ -77,7 +87,7 @@ fn the_makers_code_is_the_vendor_s_steps_at_every_start() {
 /// power-ons needed none.
 #[test]
 fn a_good_calibration_is_looked_at_and_not_made_anew() {
-    let good = || Rc::new(Reference::new(87, &[86], Some(5)));
+    let good = || Rc::new(Reference::new(87, &[86], SLOW));
     assert!(!vendor(&good(), Start::PowerOn, None).is_empty());
     assert_eq!(ours(&good(), None), looks(&good()));
 }
@@ -88,7 +98,7 @@ fn a_good_calibration_is_looked_at_and_not_made_anew() {
 /// SOURCE: HW_S31_BIAS_REFERENCE_20261225: the flags stand at a failed one too.
 #[test]
 fn a_failed_one_is_the_vendor_s_calibration_between_two_looks() {
-    let failed = || Rc::new(Reference::new(129, &[87], Some(5)));
+    let failed = || Rc::new(Reference::new(129, &[87], SLOW));
     let reference = failed();
     let mut expected = looks(&reference);
     expected.extend(vendor(&reference, Start::PowerOn, None));

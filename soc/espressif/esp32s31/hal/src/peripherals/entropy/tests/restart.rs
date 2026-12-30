@@ -6,8 +6,11 @@ use std::cell::Cell;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::{Block, Shut, hook::Hooked};
-use oer_portable_machine_model::{Access, Answers, BlockWords, Direction, JournalLog, Read, Write};
-use oer_portable_time_model::VirtualCounter;
+use oer_portable_machine_model::{
+    Access, Answers, BlockWords, Direction, JournalLog, Read, RunInstant, Write,
+    host_idle::HostIdle,
+};
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
     lp_peri_clkrst::{LpPericlkrstRngInit, rng_ctrl},
@@ -23,24 +26,30 @@ use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
 
 const WORD: u32 = 0x0403_0201;
 
+/// The longest that the startup test of 1 024 samples took on a board.
+///
+/// SOURCE: HW_S31_TRNG_STARTUP_TEST_LENGTH_20261227 (32 to 37 us).
+const STARTUP_TEST: Duration = Duration::from_micros(37);
+
 /// A generator whose flag stands until its reset, whatever is written to it.
 struct Chip {
     flag: Cell<bool>,
     /// How many of the next starts fail their startup test.
     bad_starts: Cell<u32>,
-    /// At which look behind such a start the flag rises.
-    rises_at: u32,
-    looks: Cell<Option<u32>>,
+    /// How long behind such a start the flag rises.
+    rises: Duration,
+    /// When the last such start was made; none before one and behind a reset.
+    failing: Cell<Option<RunInstant>>,
     starts: Cell<u32>,
 }
 
 impl Chip {
-    fn new(flag: bool, bad_starts: u32, rises_at: u32) -> Self {
+    fn new(flag: bool, bad_starts: u32, rises: Duration) -> Self {
         Self {
             flag: Cell::new(flag),
             bad_starts: Cell::new(bad_starts),
-            rises_at,
-            looks: Cell::new(None),
+            rises,
+            failing: Cell::new(None),
             starts: Cell::new(0),
         }
     }
@@ -61,7 +70,7 @@ impl Answers for Chip {
             && write.value & rng_ctrl::LP_RNG_RST_EN_MASK != 0
         {
             self.flag.set(false);
-            self.looks.set(None);
+            self.failing.set(None);
         }
         if write.region == regions::trng::REGION
             && at == debug_conf::OFFSET
@@ -70,7 +79,7 @@ impl Answers for Chip {
             self.starts.set(self.starts.get() + 1);
             if let Some(left) = self.bad_starts.get().checked_sub(1) {
                 self.bad_starts.set(left);
-                self.looks.set(Some(0));
+                self.failing.set(Some(write.now));
             }
         }
     }
@@ -81,11 +90,10 @@ impl Answers for Chip {
         }
         match usize::try_from(read.offset.get()).expect("an offset fits") {
             int_raw::OFFSET => {
-                if let Some(looks) = self.looks.get() {
-                    self.looks.set(Some(looks + 1));
-                    if looks >= self.rises_at {
-                        self.flag.set(true);
-                    }
+                if let Some(at) = self.failing.get()
+                    && HostIdle::AfterEachCommand(self.rises).idle(read.now, Some(at))
+                {
+                    self.flag.set(true);
                 }
                 block.set(read.offset, u32::from(self.flag.get()));
             }
@@ -97,18 +105,12 @@ impl Answers for Chip {
 
 type Log = JournalLog<Chip>;
 
-type Owner<'a, 'c> = Entropy<
-    &'c VirtualCounter,
-    Hooked<'a, Log, instances::Trng>,
-    Hooked<'a, Log, instances::LpPericlkrst>,
->;
+type Owner<'a> =
+    Entropy<&'a Log, Hooked<'a, Log, instances::Trng>, Hooked<'a, Log, instances::LpPericlkrst>>;
 
 /// `body` over a generator's owner, the journal of its registers and its counter: the generator as the bootstrap
 /// left it, its bus clock open.
-fn over<T>(
-    chip: Chip,
-    body: impl for<'a> FnOnce(&'a Log, &VirtualCounter, Owner<'a, '_>) -> T,
-) -> T {
+fn over<T>(chip: Chip, body: impl for<'a> FnOnce(&'a Log, Owner<'a>) -> T) -> T {
     found(chip, ClockGate::Enabled, Gate::Open, body)
 }
 
@@ -117,7 +119,7 @@ fn found<T>(
     chip: Chip,
     clock: ClockGate,
     gate: Gate,
-    body: impl for<'a> FnOnce(&'a Log, &VirtualCounter, Owner<'a, '_>) -> T,
+    body: impl for<'a> FnOnce(&'a Log, Owner<'a>) -> T,
 ) -> T {
     let log = JournalLog::new(chip);
     let word = || LpPericlkrstRngInit::new(Block::hooked_at(&log, instances::LpPericlkrst));
@@ -126,7 +128,6 @@ fn found<T>(
     });
     let before = log.entries().len();
     let (init, output) = trng::trng_divide(Block::hooked_at(&log, instances::Trng));
-    let counter = VirtualCounter::new(0, 1);
     let (registers, told) =
         EntropyRegisters::taken(Shut::new(output), Generator::new(Shut::new(init), word()));
     assert_eq!(told, gate);
@@ -135,7 +136,7 @@ fn found<T>(
         before + 1,
         "one read of the clock's word"
     );
-    body(&log, &counter, Entropy::new(registers, &counter))
+    body(&log, Entropy::new(registers, &log))
 }
 
 /// A generator whose bus clock the bootstrap left shut is a stopped one: no word of it is reached, and the first
@@ -143,10 +144,10 @@ fn found<T>(
 #[test]
 fn a_generator_found_with_its_clock_shut_is_stopped_and_the_first_draw_starts_it() {
     found(
-        Chip::new(false, 0, 0),
+        Chip::new(false, 0, Duration::ZERO),
         ClockGate::Disabled,
         Gate::Shut,
-        |log, _, mut entropy| {
+        |log, mut entropy| {
             let before = log.entries().len();
             assert_eq!(entropy.status(), EntropyStatus::Unclocked);
             assert_eq!(log.entries().len(), before);
@@ -155,6 +156,11 @@ fn a_generator_found_with_its_clock_shut_is_stopped_and_the_first_draw_starts_it
             assert!(entropy.status().is_healthy());
         },
     );
+}
+
+/// The run's microseconds since `from`.
+fn passed(log: &Log, from: RunInstant) -> u64 {
+    log.time().now().saturating_duration_since(from).as_micros()
 }
 
 fn starts(log: &Log) -> u32 {
@@ -171,7 +177,7 @@ fn stores(log: &Log) -> Vec<Access> {
 
 #[test]
 fn a_failed_test_costs_one_draw_and_the_next_one_starts_the_generator_again() {
-    over(Chip::new(true, 0, 0), |log, _, mut entropy| {
+    over(Chip::new(true, 0, Duration::ZERO), |log, mut entropy| {
         assert_eq!(entropy.random(), Err(EntropyError::HealthTest));
         assert_eq!(starts(log), 0, "the refused draw starts nothing");
         assert!(!entropy.status().is_healthy());
@@ -186,11 +192,11 @@ fn a_failed_test_costs_one_draw_and_the_next_one_starts_the_generator_again() {
 /// The refused draw leaves the generator stopped: its last stores are the family's stop.
 #[test]
 fn a_refused_draw_stops_the_generator() {
-    over(Chip::new(true, 0, 0), |log, _, mut entropy| {
+    over(Chip::new(true, 0, Duration::ZERO), |log, mut entropy| {
         assert_eq!(entropy.random(), Err(EntropyError::HealthTest));
         let refused = stores(log);
         // The stop alone, of a generator that runs.
-        over(Chip::new(false, 0, 0), |log, _, mut entropy| {
+        over(Chip::new(false, 0, Duration::ZERO), |log, mut entropy| {
             entropy::stop(&mut entropy.generator, RngOpen(()));
             assert_eq!(refused, stores(log), "the stop, whole, and nothing else");
         });
@@ -200,7 +206,7 @@ fn a_refused_draw_stops_the_generator() {
 /// The draw's start is the bootstrap's: the same stores in the same order.
 #[test]
 fn the_next_draw_starts_by_the_bootstrap_s_set_up() {
-    over(Chip::new(true, 0, 0), |log, _, mut entropy| {
+    over(Chip::new(true, 0, Duration::ZERO), |log, mut entropy| {
         assert_eq!(entropy.random(), Err(EntropyError::HealthTest));
         let before = stores(log).len();
         assert_eq!(entropy.random(), Ok(WORD));
@@ -216,12 +222,12 @@ fn the_next_draw_starts_by_the_bootstrap_s_set_up() {
 /// one, and the generator is stopped for the draw behind it.
 #[test]
 fn a_startup_test_that_fails_refuses_its_draw_and_the_next_starts_anew() {
-    for rises_at in [0, 30] {
-        over(Chip::new(true, 2, rises_at), |log, counter, mut entropy| {
+    for rises in [Duration::ZERO, STARTUP_TEST] {
+        over(Chip::new(true, 2, rises), |log, mut entropy| {
             for draw in 0..3 {
-                let from = counter.now();
+                let from = log.time().now();
                 assert_eq!(entropy.random(), Err(EntropyError::HealthTest), "{draw}");
-                let took = counter.now().since(from).count();
+                let took = passed(log, from);
                 assert!(took < 80, "the flag ends the wait: {took} us");
                 assert_eq!(starts(log), draw);
             }
@@ -234,10 +240,7 @@ fn a_startup_test_that_fails_refuses_its_draw_and_the_next_starts_anew() {
 /// A failure that rises behind the looks is lost to nobody: the word read then is refused.
 #[test]
 fn a_test_longer_than_the_looks_is_seen_by_the_read_behind_them() {
-    // More looks than 80 of the counter's steps can hold.
-    let mut late = Chip::new(true, 0, 0);
-    late.rises_at = u32::MAX;
-    over(late, |log, _, mut entropy| {
+    over(Chip::new(true, 0, Duration::ZERO), |log, mut entropy| {
         assert_eq!(entropy.random(), Err(EntropyError::HealthTest));
         assert_eq!(entropy.random(), Ok(WORD));
         log.answers().flag.set(true);
@@ -248,22 +251,22 @@ fn a_test_longer_than_the_looks_is_seen_by_the_read_behind_them() {
 /// The draw behind a refusal waits out our 80 us, and the one behind it the gap alone.
 #[test]
 fn only_the_draw_that_starts_the_generator_waits_for_its_test() {
-    over(Chip::new(true, 0, 0), |_, counter, mut entropy| {
+    over(Chip::new(true, 0, Duration::ZERO), |log, mut entropy| {
         assert_eq!(entropy.random(), Err(EntropyError::HealthTest));
-        let from = counter.now();
+        let from = log.time().now();
         assert_eq!(entropy.random(), Ok(WORD));
-        let first = counter.now().since(from).count();
+        let first = passed(log, from);
         assert!((80..100).contains(&first), "{first} us");
-        let from = counter.now();
+        let from = log.time().now();
         assert_eq!(entropy.random(), Ok(WORD));
-        assert!(counter.now().since(from).count() < 10);
+        assert!(passed(log, from) < 10);
     });
 }
 
 /// A failure in the middle of a buffer leaves none of it.
 #[test]
 fn a_buffer_filled_from_a_failing_generator_is_zero_and_the_next_is_whole() {
-    over(Chip::new(false, 0, 0), |log, _, mut entropy| {
+    over(Chip::new(false, 0, Duration::ZERO), |log, mut entropy| {
         let mut bytes = [0xff; 7];
         assert_eq!(entropy.fill(&mut bytes), Ok(()));
         assert_eq!(bytes, [1, 2, 3, 4, 1, 2, 3]);
@@ -278,7 +281,7 @@ fn a_buffer_filled_from_a_failing_generator_is_zero_and_the_next_is_whole() {
 /// The cutoffs a new start writes are the profile's, over whatever stood there.
 #[test]
 fn a_start_writes_the_profile_s_cutoffs_over_what_stood() {
-    over(Chip::new(true, 0, 0), |_, _, mut entropy| {
+    over(Chip::new(true, 0, Duration::ZERO), |_, mut entropy| {
         entropy
             .generator
             .words

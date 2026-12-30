@@ -34,6 +34,13 @@ const WAITS: Waits = Waits {
     calibration: wait("bias-calibration", Duration::from_millis(10)),
 };
 
+/// How long a calibration took from the reset let go to both flags, over ninety of them on one board: the
+/// quickest and the slowest.
+///
+/// SOURCE: HW_S31_BIAS_REFERENCE_20261225.
+const QUICK: HostIdle = HostIdle::AfterEachCommand(Duration::from_micros(950));
+const SLOW: HostIdle = HostIdle::AfterEachCommand(Duration::from_micros(1_600));
+
 /// The reference as the bus meets it.
 #[derive(Debug)]
 struct Reference {
@@ -43,19 +50,20 @@ struct Reference {
     code: Cell<u8>,
     /// What each calibration anew comes to, in order.
     next: RefCell<VecDeque<u8>>,
-    /// The reads of the flags before they stand; none where they never do.
-    slow: Option<u8>,
-    polls: Cell<u8>,
+    /// How a calibration made anew ends; the power-on's has.
+    ends: HostIdle,
+    /// When the last one was let go; none before the first.
+    began: Cell<Option<RunInstant>>,
 }
 
 impl Reference {
-    fn new(code: u8, next: &[u8], slow: Option<u8>) -> Self {
+    fn new(code: u8, next: &[u8], ends: HostIdle) -> Self {
         Self {
             bytes: AnalogAsWritten::new(0),
             code: Cell::new(code),
             next: RefCell::new(next.iter().copied().collect()),
-            slow,
-            polls: Cell::new(u8::MAX),
+            ends,
+            began: Cell::new(None),
         }
     }
 }
@@ -71,7 +79,7 @@ impl AnalogSpace for Behind {
         if address == IR_RESETB.address() {
             let before = self.0.bytes.byte(address).unwrap_or(RUNNING);
             if IR_RESETB.extract(before) == 0 && IR_RESETB.extract(byte) == 1 {
-                self.0.polls.set(0);
+                self.0.began.set(Some(now));
                 let code = self.0.next.borrow_mut().pop_front();
                 self.0
                     .code
@@ -81,16 +89,15 @@ impl AnalogSpace for Behind {
         self.0.bytes.written(address, byte, now);
     }
 
-    fn answer(&self, address: Address, _: RunInstant) -> u8 {
+    fn answer(&self, address: Address, now: RunInstant) -> u8 {
         if address == CODE.address() {
             self.0.code.get()
         } else if address == O_DONE_FLAG.address() {
             // The bandgap's flag stands meanwhile, as it did on s31-a.
-            let polls = self.0.polls.get().saturating_add(1);
-            self.0.polls.set(polls);
-            match self.0.slow {
-                Some(slow) if polls > slow => 0x49,
-                _ => 0x48,
+            if self.0.ends.idle(now, self.0.began.get()) {
+                0x49
+            } else {
+                0x48
             }
         } else if address == IR_RESETB.address() {
             self.0.bytes.byte(address).unwrap_or(RUNNING)
@@ -151,7 +158,7 @@ fn own(code: u8, calibrations: usize) -> Result<Taken, BiasFailure> {
 
 #[test]
 fn the_makers_code_is_forced_and_the_byte_s_other_bits_stay() {
-    let reference = Rc::new(Reference::new(82, &[], Some(0)));
+    let reference = Rc::new(Reference::new(82, &[], QUICK));
     assert_eq!(
         taken(&reference, Some(79)),
         Ok(Taken::Maker(BiasCode::new(79)))
@@ -165,7 +172,7 @@ fn the_makers_code_is_forced_and_the_byte_s_other_bits_stay() {
 #[test]
 fn a_good_calibration_is_left_alone() {
     for code in [0, 84, 89, 125, 131, 255] {
-        let reference = Rc::new(Reference::new(code, &[], Some(0)));
+        let reference = Rc::new(Reference::new(code, &[], QUICK));
         assert_eq!(taken(&reference, None), own(code, 0));
         assert!(reference.bytes.written_bytes().is_empty(), "{code}");
     }
@@ -174,18 +181,18 @@ fn a_good_calibration_is_left_alone() {
 #[test]
 fn a_failed_calibration_is_made_anew_until_it_is_good() {
     for code in 126..=130 {
-        let reference = Rc::new(Reference::new(code, &[87], Some(40)));
+        let reference = Rc::new(Reference::new(code, &[87], SLOW));
         assert_eq!(taken(&reference, None), own(87, 1));
         // The calibration runs on, the byte's other bits as they were.
         assert_eq!(reference.bytes.byte(IR_RESETB.address()), Some(RUNNING));
     }
-    let reference = Rc::new(Reference::new(128, &[129, 127, 86], Some(3)));
+    let reference = Rc::new(Reference::new(128, &[129, 127, 86], SLOW));
     assert_eq!(taken(&reference, None), own(86, 3));
 }
 
 #[test]
 fn a_reference_that_stays_at_the_search_s_beginning_ends_the_start() {
-    let reference = Rc::new(Reference::new(127, &[128, 129, 130, 87], Some(3)));
+    let reference = Rc::new(Reference::new(127, &[128, 129, 130, 87], SLOW));
     assert_eq!(
         taken(&reference, None),
         Err(BiasFailure::Stuck(BiasCode::new(130)))
@@ -195,7 +202,7 @@ fn a_reference_that_stays_at_the_search_s_beginning_ends_the_start() {
 
 #[test]
 fn a_calibration_that_does_not_end_is_a_wait_by_its_name() {
-    let reference = Rc::new(Reference::new(128, &[87], None));
+    let reference = Rc::new(Reference::new(128, &[87], HostIdle::NeverAfterCommand));
     assert_eq!(
         taken(&reference, None),
         Err(BiasFailure::Calibration(WaitFailure::TimedOut(
@@ -208,7 +215,7 @@ fn a_calibration_that_does_not_end_is_a_wait_by_its_name() {
 
 #[test]
 fn a_bus_that_does_not_answer_is_the_bus_s_fault() {
-    let reference = Rc::new(Reference::new(87, &[], Some(0)));
+    let reference = Rc::new(Reference::new(87, &[], QUICK));
     let (_, answered) = over(&reference, HostIdle::Never, |master, deadline| {
         take(master, None, WAITS, deadline)
     });

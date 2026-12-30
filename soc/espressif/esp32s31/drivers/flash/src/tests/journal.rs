@@ -19,7 +19,7 @@ use oer_portable_machine_mmio::{
 };
 use oer_portable_machine_model::{
     Access as Entry, Answers, BlockWords, Direction, JournalLog, Place, Probe, Read, ReadTime,
-    Region, Width, Write, host_idle::HostIdle, offset,
+    Region, RunInstant, Width, Write, host_idle::HostIdle, offset,
 };
 use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::Offset;
@@ -95,14 +95,41 @@ fn closes(word: u32) -> bool {
 }
 
 /// How SPI0's transfers end once its interface is closed; while it is
-/// open one always runs.
+/// open one always runs. No source says how long the last one takes, so
+/// the length is made up.
 #[derive(Clone, Copy)]
 enum Transfers {
-    /// The idle flag reads set from the read after so many busy ones.
-    EndAfterReads(u32),
-    /// They end after two busy reads until the interface was closed this
-    /// many times, and never end after the close that follows.
+    /// [`LAST_TRANSFER`] behind the close.
+    End,
+    /// The same until the interface was closed this many times, and never
+    /// after the close that follows.
     NeverAfterCloses(u32),
+}
+
+/// The last transfer behind a close: longer than a look at the flag.
+const LAST_TRANSFER: Duration = Duration::from_micros(3);
+
+/// SPI0's transfers as its interface leaves them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Interface {
+    /// Open: one always runs.
+    Open,
+    /// Closed at this instant, the last transfer ending behind it.
+    Closed(RunInstant),
+    /// Closed over one that never ends.
+    Stuck,
+    /// Behind the controller's reset, which leaves it closed and at rest.
+    AtRest,
+}
+
+impl Interface {
+    fn is_at_rest(self, now: RunInstant) -> bool {
+        match self {
+            Self::Open | Self::Stuck => false,
+            Self::Closed(at) => HostIdle::AfterEachCommand(LAST_TRANSFER).idle(now, Some(at)),
+            Self::AtRest => true,
+        }
+    }
 }
 
 /// They never end.
@@ -113,9 +140,7 @@ const NEVER: Transfers = Transfers::NeverAfterCloses(0);
 struct Stand {
     /// How SPI0's transfers end.
     transfers: Cell<Transfers>,
-    /// The idle flag's busy reads left, `None` while the interface is
-    /// open.
-    draining: Cell<Option<u32>>,
+    interface: Cell<Interface>,
     port: PortModel,
     /// The resets pulsed so far.
     pulses: Cell<u32>,
@@ -135,8 +160,8 @@ struct Stand {
 impl Stand {
     fn new() -> Self {
         Self {
-            transfers: Cell::new(Transfers::EndAfterReads(2)),
-            draining: Cell::new(None),
+            transfers: Cell::new(Transfers::End),
+            interface: Cell::new(Interface::Open),
             port: PortModel::new(SPI1, HostIdle::AfterEachCommand(Duration::from_micros(1))),
             pulses: Cell::new(0),
             closes: Cell::new(0),
@@ -202,8 +227,11 @@ impl Answers for Stand {
         assert_eq!(command, None, "the flash's driver syncs no cache");
         if Self::needs_rest(write) {
             assert_eq!(
-                (self.caches.fetch(Core::Zero), self.draining.get()),
-                (Fetch::Suspended, Some(0)),
+                (
+                    self.caches.fetch(Core::Zero),
+                    self.interface.get().is_at_rest(write.now)
+                ),
+                (Fetch::Suspended, true),
                 "written only with fetch suspended, the interface closed and no transfer running: \
                  {write:?}"
             );
@@ -212,21 +240,22 @@ impl Answers for Stand {
             self.applied.set(self.applied.get() + 1);
         }
         if write.region == SPI0 && write.offset == offset!(spi_mem_cache_fctrl::OFFSET) {
-            let before = self.draining.get();
-            let now = match (before, self.transfers.get()) {
-                _ if !closes(write.word) => None,
-                // Closed already: no transfer began since.
-                (Some(left), _) => Some(left),
-                (None, Transfers::EndAfterReads(reads)) => Some(reads),
-                (None, Transfers::NeverAfterCloses(closes)) if self.closes.get() >= closes => {
-                    Some(u32::MAX)
+            let closed = |transfers| match transfers {
+                Transfers::NeverAfterCloses(closes) if self.closes.get() >= closes => {
+                    Interface::Stuck
                 }
-                (None, Transfers::NeverAfterCloses(_)) => Some(2),
+                Transfers::End | Transfers::NeverAfterCloses(_) => Interface::Closed(write.now),
             };
-            if before.is_none() && now.is_some() {
-                self.closes.set(self.closes.get() + 1);
-            }
-            self.draining.set(now);
+            self.interface.set(match self.interface.get() {
+                _ if !closes(write.word) => Interface::Open,
+                Interface::Open => {
+                    let now = closed(self.transfers.get());
+                    self.closes.set(self.closes.get() + 1);
+                    now
+                }
+                // Closed already: no transfer began since.
+                shut => shut,
+            });
         }
         if let Some(started) = self.port.written(block, write) {
             let mut transactions = self.transactions.take();
@@ -242,7 +271,7 @@ impl Answers for Stand {
         if region == SPI1 {
             self.port.reset();
         } else {
-            self.draining.set(Some(0));
+            self.interface.set(Interface::AtRest);
             self.pulses.set(self.pulses.get() + 1);
         }
     }
@@ -252,13 +281,9 @@ impl Answers for Stand {
         self.caches.read(block, read);
         if read.region == SPI0 && read.offset == offset!(spi_smem_axi_addr_ctrl::OFFSET) {
             let idle = 1_u32 << spi_smem_axi_addr_ctrl::SPI_ALL_AXI_TRANS_AFIFO_EMPTY_START;
-            let word = match self.draining.get() {
-                Some(0) => idle,
-                Some(u32::MAX) | None => 0,
-                Some(left) => {
-                    self.draining.set(Some(left - 1));
-                    0
-                }
+            let word = match self.interface.get().is_at_rest(read.now) {
+                true => idle,
+                false => 0,
             };
             block.set(read.offset, word);
         }
@@ -776,14 +801,22 @@ fn the_reset_waits_for_the_controller_at_rest_and_the_open_is_last(board: &Board
                 .spi_all_axi_trans_afifo_empty()
         })
     };
-    let [busy, still_busy, at_rest, pulse] = &steps[close + 1..close + 5] else {
-        panic!("four steps")
-    };
-    assert_eq!(
-        [busy, still_busy, at_rest].map(idle),
-        [Some(false), Some(false), Some(true)],
-        "two busy reads, the idle one, then the pulse"
+    let (looks, writes) = steps[close + 1..].split_at(
+        steps[close + 1..]
+            .iter()
+            .position(|step| step.direction == Direction::Write)
+            .expect("the pulse"),
     );
+    let looks: Vec<_> = looks.iter().map(idle).collect();
+    let [busy @ .., at_rest] = &looks[..] else {
+        panic!("a look at the flag before the pulse")
+    };
+    assert!(
+        !busy.is_empty() && busy.iter().all(|look| *look == Some(false)),
+        "the last transfer still ran: {looks:?}"
+    );
+    assert_eq!(*at_rest, Some(true), "then the pulse, at once");
+    let pulse = &writes[0];
     assert_eq!(pulse.direction, Direction::Write);
     let resets = pulse.by(|at| {
         let word = HpSysClkrstFlashClock::<Hooked<'_, Probe, instances::HpSysClkrst>>::new(
@@ -798,7 +831,7 @@ fn the_reset_waits_for_the_controller_at_rest_and_the_open_is_last(board: &Board
         "the pulse's first write"
     );
     assert!(
-        !steps[close + 5..].iter().any(|step| step.place() == flag),
+        !writes[1..].iter().any(|step| step.place() == flag),
         "no wait after the pulse"
     );
     let opens: Vec<usize> = steps
@@ -840,11 +873,7 @@ fn a_controller_that_never_comes_to_rest_is_not_reset_and_its_interface_is_open_
     assert_eq!(board.clock().read(), LOADER_CLOCK);
     assert_eq!((board.shuts(from), board.fetch()), (1, Fetch::Open));
     // Once its transfers end, the same take sets it up.
-    board
-        .log
-        .answers()
-        .transfers
-        .set(Transfers::EndAfterReads(2));
+    board.log.answers().transfers.set(Transfers::End);
     assert_eq!(
         board.take().map(|start| start.controllers),
         Ok(Words::Differs)
