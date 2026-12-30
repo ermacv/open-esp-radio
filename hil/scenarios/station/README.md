@@ -12,7 +12,14 @@ router.
 | `traffic` | An address; 9 of 10 pings of the router and 9 of 10 datagrams of this host come back; 64 KiB go over TCP and come back whole. No frame that the MAC acknowledged was lost for want of room |
 | `again` | A disconnect and a connect give the same link, and the same behind the radio's end and its second start, with the same address |
 | `five-minutes` | The router renews its group key every 30 s, which a station has to answer to keep its link. Ten datagrams a second go to the device and come back: the link never falls, no more than 30 of 3 000 are missing, and at the end the radio is down within 5 s, which it is once every buffer is home |
+| `restart-pmf-required` | The device is reset while its link stands, in a network of WPA2 that asks for protected management frames. The access point puts its new joining off while it asks the old one, which the ear heard, and then takes it: one Connect is enough |
 | `protected-beacons` | The laptop serves a network of WPA3 that protects its beacons and renews their key every 30 s, and pings the device 100 times, once a second: 95 come back, the link never falls, and at the end the beacons verify by the network's key. The network has its name in Message 3, and the router hears that the station's request asks for it. Read out: how often that changed, for the laptop signs with a key that it gave nobody until its first renewal |
+| `echoes-legacy` | An access point without HT, by WPA2: 100 lone datagrams of 56 octets, one each 20 ms, all come back, 95 of them within 20 ms, and the last frame went by a rate without an MCS each way |
+| `echoes` | The same datagrams in a network of 40 MHz |
+| `absent` | A network that is not on the air is not found, three times, and the device says so; then it is on the air, and is joined |
+| `gone-for-good` | The access point says farewell and is gone: the station looks for it as often as its policy says and gives up; then it is there again, and is joined |
+| `restarts` | The radio ends with its link up and starts again, three times in one boot, at 40 MHz by WPA2: the same link, and datagrams each time |
+| `cold-starts` | Ten boots from no power, each with three joinings at 40 MHz by WPA3, and datagrams in each |
 
 | `network-stands` | This host sends more than the link carries, and the device's program computes for a second at a stretch, ten times, so its network takes nothing meanwhile: the link never falls. Between two it takes what comes for a second. Read out: what came, and what the radio refused |
 | `ht20-light` | This host sends 10 Mbit/s for as long, which every image carries, the one with the least memory too. No frame that the MAC acknowledged is lost for want of room |

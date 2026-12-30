@@ -4,6 +4,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::element::{ElementId, ElementIdExtension, Elements};
 use oer_protocols_ieee80211_wire::frame::{AddressFields, FrameType, ManagementSubtype};
 use oer_protocols_ieee80211_wire::he::HePhyCapabilities;
+use oer_protocols_ieee80211_wire::status::StatusCode;
 
 use crate::pcap::{Records, Refusal};
 use crate::radiotap::{self, Fcs};
@@ -44,6 +45,9 @@ pub struct Joining {
     /// Its last Association Request, and the last response to it.
     pub request: Option<Request>,
     pub response: Option<Response>,
+    /// Its Association Responses that put it off: refused for now, with a time to come again
+    /// (IEEE Std 802.11-2024, 11.3.5.3).
+    pub put_off: usize,
 }
 
 /// What an Association Request says of HE and of the station's powers, each as its octets lie on the air, and none where
@@ -60,6 +64,9 @@ pub struct Request {
     /// UL MU Power Capabilities: how far the power at HE-MCS 1 to 11 lies below that at HE-MCS 0, in dB (9.4.2.263).
     pub ul_mu_power: Option<[u8; 11]>,
 }
+
+/// The status of a response that names a time to come again.
+const PUT_OFF: u16 = StatusCode::REFUSED_TEMPORARILY.value();
 
 /// What the response says.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize)]
@@ -163,6 +170,9 @@ pub fn joining(octets: &[u8], station: Eui48) -> Result<Joining, Refusal> {
                         status: u16::from_le_bytes(*status),
                         basic_he: basic_he(behind(ASSOCIATION_RESPONSE)),
                     });
+                if heard.response.is_some_and(|said| said.status == PUT_OFF) {
+                    heard.put_off = heard.put_off.saturating_add(1);
+                }
             }
             FrameType::Data
                 if !control.protected()
