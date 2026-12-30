@@ -46,10 +46,9 @@
 //! waits, taken, behind what already waits, in the order of the moment each
 //! began to wait, an interface's in a line of their own:
 //!
-//! - a unit keeps a place (lent or waiting) only while a place stays free
-//!   beside all that are taken, the place the control plane passes through;
-//!   in the last place it is copied, when nothing waits, as far as the network can
-//!   copy it, and the rest is refused ([`RxRefusal::NoPlaceToWait`]);
+//! - a unit waits in the last place as in any other. The ring then stands, with whatever is in it, until
+//!   the network takes one or the oldest is late: what does not find a place is not acknowledged, and its
+//!   sender has it yet;
 //! - a unit is copied an MSDU at a time, over as many rounds as the network needs: how many it has
 //!   is never a reason to refuse it;
 //! - a unit that lies in the last of the port's few long places is not lent to the network: it waits
@@ -112,7 +111,8 @@ use oer_protocols_ieee80211_wire::block_ack::frame::{
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::qos::Tid;
 use pressure::{
-    Decision, Kind, Lies, Link, Need, Part, Place, Places, Pressure, Slotted, Stands, Then, Unit,
+    Decision, Frees, Kind, Lies, Link, Need, Part, Place, Places, Pressure, Slotted, Stands, Then,
+    Unit,
 };
 
 /// What the network takes of received frames now: units it borrows in
@@ -188,9 +188,7 @@ pub enum RxRefusal {
     /// A unit that the reorder held as its peer's link ended. One of a peer that has no link comes
     /// to no delivery: what brings one there keeps it from happening.
     NoLink,
-    /// The network had no room for it and keeping it would have taken the
-    /// last free place, or the ring stood for the long place that it was in: the MAC acknowledged it, so it is
-    /// lost to the peer.
+    /// The ring stood for the long place that it waited in: the MAC acknowledged it, so it is lost to the peer.
     NoPlaceToWait,
     /// It waited for the network the composition's `late` from the moment
     /// it began to wait.
@@ -724,6 +722,17 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             parts.tick(&mut section);
         }
         parts.ready(self, &mut section);
+        // Every place is lent or retained: none of them has a time of its own, so the oldest hole
+        // waits no more, and what was behind it waits for the network or goes.
+        if self
+            .delivery
+            .pressure
+            .frees(Length::clamped(parts.retained().get()), P::STAGING)
+            == Frees::Nobody
+        {
+            parts.hole_gives_way(now);
+            parts.ready(self, &mut section);
+        }
         // Behind all that the network had room for: a unit that waits in the last long place gives it to the
         // one that the ring stands for, and with it whatever is behind that, of every interface.
         if section.round.stands().is_raised() {
@@ -1258,10 +1267,6 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Delivery<'r, 'id, H, STAGING> {
                 copy(section, &handle, (msdus, skip, copies), peer);
                 match then {
                     Then::Back => section.round.release(handle),
-                    Then::Refused(msdus, reason) => {
-                        section.round.release(handle);
-                        self.refusals.count_each(reason, msdus);
-                    }
                     Then::Waits(on) => {
                         self.pressure.goes_on(handle, on);
                         // What it was given took its mark away, and what is left waits for the next

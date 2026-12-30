@@ -377,42 +377,66 @@ fn above_the_lend_limit_a_unit_is_copied_then_waits_from_its_own_moment() {
     });
 }
 
-/// A newcomer that would take the last free place keeps none: it is
-/// refused for no place to wait, and the place stays for the control
-/// plane, which a later round reads through.
+/// Every place may hold data that waits, the last one too: nothing is refused for that, what comes behind stays in
+/// the ring, and one unit that the network takes brings all of it on, in its order.
 #[test]
-fn a_newcomer_at_the_last_free_place_is_refused_and_the_place_stays_free() {
+fn a_unit_waits_in_the_last_place_and_the_ring_stands_until_the_network_takes_one() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.told.unread();
         around.net.lend_limit = 1;
         around.net.copy_room = 0;
-        // Eight places: 1 lent, 2 to 7 wait, 8 would take the last.
+        // Eight places: 1 is lent and 2 to 8 wait. 9 and 10 have none.
+        for tag in 1..=10 {
+            around.port.land(&data(u16::from(tag), IPV4, tag), meta());
+            let _ = engine.received(&mut around.turn());
+        }
+        assert_eq!(around.net.received, [Got::Lent(Index::constant::<0>())]);
+        assert_eq!(around.port.places_held(), 8);
+        assert_eq!(around.port.ring_len(), 2);
+        assert_eq!(refusals(&mut *engine), RxRefusals::default());
+        // The network takes copies of the seven, and has room for the two behind them.
+        around.net.copy_room = 9;
+        while engine.returned(&mut around.turn()) == Rest::Round || around.port.ring_len() != 0 {}
+        assert_eq!(around.net.received.len(), 10);
+        for (tag, got) in (2..=10).zip(&around.net.received[1..]) {
+            assert_eq!(*got, Got::Copied(ethernet(IPV4, tag)));
+        }
+        assert_eq!(refusals(&mut *engine), RxRefusals::default());
+        assert_eq!(around.port.places_held(), 1, "1, lent");
+    });
+}
+
+/// A network that takes nothing at all holds the ring for `late`: then those that waited are refused, and a
+/// beacon behind them is read.
+#[test]
+fn a_beacon_behind_full_places_is_read_once_the_oldest_is_late() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        around.net.lend_limit = 1;
+        around.net.copy_room = 0;
         for tag in 1..=8 {
             around.port.land(&data(u16::from(tag), IPV4, tag), meta());
         }
+        around.port.land(&beacon(9), meta());
         let _ = engine.received(&mut around.turn());
-        assert_eq!(around.net.received, [Got::Lent(Index::constant::<0>())]);
-        assert_eq!(around.port.places_held(), 7, "1 lent and six waiting");
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.told.frames, []);
+        assert_eq!(around.port.ring_len(), 1);
+        around.pass(LATE.as_micros());
+        let _ = engine.due(&mut around.turn());
+        // Their places are free from that round's end on.
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.told.frames, [(Some(0), beacon(9))]);
         assert_eq!(
             refusals(&mut *engine),
             RxRefusals {
-                no_place_to_wait: 1,
+                late: 7,
                 ..RxRefusals::default()
             }
         );
-        // The free place takes a beacon, read at once.
-        around.told.desk = desk();
-        around.port.land(&beacon(9), meta());
-        let _ = engine.received(&mut around.turn());
-        assert_eq!(around.told.frames, [(Some(0), beacon(9))]);
-        // Room to copy: what waits goes first, in its order, and frees its
-        // places.
-        around.net.copy_room = 6;
-        let _ = engine.received(&mut around.turn());
-        assert_eq!(around.net.received.len(), 7);
-        assert_eq!(around.port.places_held(), 1, "1, lent");
     });
 }
 
@@ -1122,27 +1146,19 @@ fn a_frame_in_the_last_place_makes_the_hole_give_way() {
     });
 }
 
-/// The same with a network that takes nothing: the first of what was let go
-/// is refused for no place to wait, the rest waits in its places, and one
-/// place is free.
+/// The same with a network that takes nothing: all that was let go waits, in every place, and nothing is refused.
 #[test]
-fn a_hole_that_gives_way_to_a_full_network_costs_one_frame() {
+fn a_hole_that_gives_way_to_a_full_network_costs_no_frame() {
     on_last_place(|engine, mut around| {
         around.net.lend_limit = 1;
         around.net.copy_room = 0;
         around.port.land(&qos_data(108, 108), meta());
         let _ = engine.received(&mut around.turn());
-        assert_eq!(
-            refusals(engine),
-            RxRefusals {
-                no_place_to_wait: 1,
-                ..RxRefusals::default()
-            }
-        );
-        assert_eq!(around.port.places_held(), 7, "100 lent; 103 to 108 wait");
+        assert_eq!(refusals(engine), RxRefusals::default());
+        assert_eq!(around.port.places_held(), 8, "100 lent; 102 to 108 wait");
         around.net.lent.clear();
         let _ = engine.returned(&mut around.turn());
-        assert_eq!(lent_tag(&around), 103);
+        assert_eq!(lent_tag(&around), 102);
     });
 }
 
@@ -1325,11 +1341,10 @@ fn on_last_place(
 
 /// P10 of the model: the frame that closes the hole
 /// arrives at the last free place with a full network. It closes the hole
-/// in the reorder and is itself refused for no place to wait; what it lets
-/// go waits in the places it holds, and goes in order at the network's
-/// return.
+/// in the reorder and waits there; what it lets go waits behind it in the
+/// places it holds, and all go in order at the network's return.
 #[test]
-fn the_holes_frame_at_the_last_place_moves_the_window_and_is_refused() {
+fn the_holes_frame_at_the_last_place_moves_the_window_and_waits() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
@@ -1349,19 +1364,12 @@ fn the_holes_frame_at_the_last_place_moves_the_window_and_is_refused() {
         }
         around.port.land(&qos_data(101, 101), meta());
         let _ = engine.received(&mut around.turn());
-        assert_eq!(
-            refusals(&mut *engine),
-            RxRefusals {
-                no_place_to_wait: 1,
-                ..RxRefusals::default()
-            },
-            "101 at the last place"
-        );
-        assert_eq!(around.port.places_held(), 7, "100 lent; 102 to 107 wait");
-        // The return: 102 goes, 101 does not come again.
+        assert_eq!(refusals(&mut *engine), RxRefusals::default());
+        assert_eq!(around.port.places_held(), 8, "100 lent; 101 to 107 wait");
+        // The return: 101 goes first.
         around.net.lent.clear();
         let _ = engine.returned(&mut around.turn());
-        assert_eq!(lent_tag(&around), 102);
+        assert_eq!(lent_tag(&around), 101);
     });
 }
 
