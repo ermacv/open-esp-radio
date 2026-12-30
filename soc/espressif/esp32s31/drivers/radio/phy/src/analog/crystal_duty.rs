@@ -183,7 +183,7 @@ pub fn crystal_duty<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
+    registers: &mut impl crate::registers::access::SharedPhyContext,
     parameter: XtalDutyCalibrationParameters,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
@@ -213,7 +213,7 @@ pub fn crystal_duty<
 /// take-down.
 fn pass<K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
+    registers: &mut impl crate::registers::access::SharedPhyContext,
     frequency: crate::analog::rfpll::SynthesizerFrequency,
     parameter: XtalDutyCalibrationParameters,
     record: &mut crate::record::PhyRecord,
@@ -271,7 +271,7 @@ fn search<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
+    registers: &mut impl crate::registers::access::SharedPhyContext,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<XtalDutySearchOutcome, PhyFault> {
@@ -300,7 +300,7 @@ fn candidate_power<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
+    registers: &mut impl crate::registers::access::SharedPhyContext,
     candidate: CrystalDuty,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
@@ -351,7 +351,7 @@ fn candidate_power<
 pub(crate) struct Prepared<
     'a,
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
+    R: crate::registers::access::SharedPhyContext,
 > {
     counter: &'a K,
     registers: &'a mut R,
@@ -362,7 +362,7 @@ pub(crate) struct Prepared<
 impl<
     'a,
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
+    R: crate::registers::access::SharedPhyContext,
 > Prepared<'a, K, R>
 {
     pub(crate) fn new(
@@ -387,7 +387,7 @@ impl<
 
 impl<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
+    R: crate::registers::access::SharedPhyContext,
 > crate::scope::Level for Prepared<'_, K, R>
 {
     /// The tone, the clocks and the debug mode, which cannot fail; then
@@ -401,10 +401,8 @@ impl<
             crate::hardware::ToneSelector::Calibration,
             crate::tx::calibration::ToneAttenuation::ZERO,
         );
-        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
-            .set_rx_clock_pair(PhyClockPair::Enabled);
-        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
-            .set_tx_clock_pair(PhyClockPair::Enabled);
+        crate::registers::pbus(self.registers).set_rx_clock_pair(PhyClockPair::Enabled);
+        crate::registers::pbus(self.registers).set_tx_clock_pair(PhyClockPair::Enabled);
         crate::analog::pbus::debug_mode(self.registers);
         for command in PREPARE_FORCES {
             crate::analog::pbus::force(
@@ -426,10 +424,8 @@ impl<
             crate::hardware::ToneSelector::Calibration,
             crate::tx::calibration::ToneAttenuation::from_quarters(0x28),
         );
-        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
-            .set_rx_clock_pair(PhyClockPair::Disabled);
-        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
-            .set_tx_clock_pair(PhyClockPair::Disabled);
+        crate::registers::pbus(self.registers).set_rx_clock_pair(PhyClockPair::Disabled);
+        crate::registers::pbus(self.registers).set_tx_clock_pair(PhyClockPair::Disabled);
         let mut first = Ok(());
         for command in crate::analog::pbus::RX_OFF {
             if let Err(fault) = crate::analog::pbus::force(

@@ -93,12 +93,11 @@ fn vendor_search<A: Answers>(
             return false;
         }
         settle(counter, Duration::from_micros(2));
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-            .trigger_tx_dc_measurement();
+        crate::registers::front_end_baseband(hardware).trigger_tx_dc_measurement();
         let ready = oer_portable_time_contracts_settle::settle(
             runs::poll(counter, Duration::from_micros(20)),
             || {
-                oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+                crate::registers::front_end_baseband(hardware)
                     .tx_dc_measurement_is_ready()
                     .then_some(())
             },
@@ -107,15 +106,14 @@ fn vendor_search<A: Answers>(
             counter.ran_out();
             return false;
         }
-        let _comparators = oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-            .sample_tx_dc_comparators();
+        let _comparators =
+            crate::registers::front_end_baseband(hardware).sample_tx_dc_comparators();
     }
     let [i, q] = codes.found;
     if !forced(counter, hardware, &[(DcoB, First, q), (DcoA, First, i)]) {
         return false;
     }
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-        .clear_tx_dc_measurement();
+    crate::registers::front_end_baseband(hardware).clear_tx_dc_measurement();
     true
 }
 
@@ -144,8 +142,8 @@ fn vendor_tx_dc<A: Answers>(
         PhyTxDcMode::Wifi => &[0, 128, 256, 32, 160],
         PhyTxDcMode::Bluetooth => {
             if entered {
-                let first = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
-                    .read_result(crate::analog::pbus::BB_FIRST);
+                let first =
+                    crate::registers::pbus(hardware).read_result(crate::analog::pbus::BB_FIRST);
                 entered = forced(
                     counter,
                     hardware,
@@ -175,25 +173,21 @@ fn vendor_tx_dc<A: Answers>(
             ) {
                 break;
             }
-            oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
-                .set_tx_clock_pair(PhyClockPair::Enabled);
-            oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-                .configure_power_control_tone(
-                    crate::journal_runs::selector(600),
-                    crate::journal_runs::attenuation(120),
-                );
+            crate::registers::pbus(hardware).set_tx_clock_pair(PhyClockPair::Enabled);
+            crate::registers::front_end_baseband(hardware).configure_power_control_tone(
+                crate::journal_runs::selector(600),
+                crate::journal_runs::attenuation(120),
+            );
             let searched = vendor_search(counter, hardware, codes);
             // ROM `phy_start_tx_tone_step(0, 600, 0x78, 0, 0, 0)`: the
             // selectors and paths, 5 µs, then the stop control, the TX gain
             // compensation and the DAC scale.
-            oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-                .disarm_power_control_tone(
-                    crate::journal_runs::selector(600),
-                    crate::journal_runs::attenuation(120),
-                );
+            crate::registers::front_end_baseband(hardware).disarm_power_control_tone(
+                crate::journal_runs::selector(600),
+                crate::journal_runs::attenuation(120),
+            );
             settle(counter, Duration::from_micros(5));
-            oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-                .release_power_control_tone();
+            crate::registers::front_end_baseband(hardware).release_power_control_tone();
             if !searched {
                 break;
             }

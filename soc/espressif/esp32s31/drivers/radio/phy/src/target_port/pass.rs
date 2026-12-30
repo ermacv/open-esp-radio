@@ -13,12 +13,10 @@
 //! after that child's own take-downs; the children after it do not run.
 
 use super::{PhyGrantProtectPort, PhyObserver};
+use crate::registers::access::{SharedPhyAccess, SharedPhyContext, WifiBusAccess};
 use crate::{
     state::PhyState,
     tracking::{decision::Decided, parameters::PhyParamTrackingOutcome},
-};
-use oer_soc_espressif_esp32s31_hal::radio::owner::{
-    SharedPhyAccess, SharedPhyContext, WifiBusAccess,
 };
 
 /// The pass's measurement: the sensor read once, the value written
@@ -37,7 +35,7 @@ pub fn measure<T, R, O>(
 ) -> Result<crate::tracking::decision::Measured, super::PhyFault>
 where
     T: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess + SharedPhyAccess,
+    R: crate::registers::SensorAccess + SharedPhyAccess,
     O: PhyObserver,
 {
     let temperature = crate::analog::temperature::temperature(
@@ -84,10 +82,7 @@ where
     T: oer_portable_time_contracts_clock::Clock
         + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess
-        + SharedPhyAccess
-        + SharedPhyContext
-        + WifiBusAccess,
+    R: crate::registers::SensorAccess + SharedPhyAccess + SharedPhyContext + WifiBusAccess,
     G: PhyGrantProtectPort,
     O: PhyObserver,
 {

@@ -38,34 +38,32 @@ fn image<const N: usize>() -> Image<N> {
 
 /// The entries of [`image`] from the memory's entry `first`, by the HAL's operation.
 fn vendor_bank(
-    hardware: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
+    hardware: &mut impl crate::registers::access::SharedPhyAccess,
     first: u8,
     entries: u8,
 ) {
     use oer_ip_espressif_fe_block::pbus_memory::PhyGainMemoryEntry;
     assert_eq!(
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
+        crate::registers::front_end_clocks(hardware)
             .table_base_index()
             .byte(),
         0
     );
     for entry in 0..entries {
         let (_, gain, seed) = GAINS[usize::from(entry % 3)];
-        oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(hardware).write_gain_entry(
-            PhyGainMemoryEntry::transmit(
-                oer_ip_espressif_fe_block::pbus_memory::TableMemoryIndex::new(first + entry),
-                oer_ip_espressif_fe_block::pbus_memory::TransmitGain {
-                    radio: U8::new(entry).expect("six bits"),
-                    baseband: U16::new(gain).expect("nine bits"),
-                    digital: 0x40 + entry,
-                },
-                seed.map(|code| {
-                    oer_ip_espressif_fe_block::pbus_memory::DcCode::new(code).expect("nine bits")
-                }),
-                // Its word is 0x0123.
-                oer_ip_espressif_fe_block::iq_correction::IqCorrection::new(2, 35),
-            ),
-        );
+        crate::registers::pbus_memory(hardware).write_gain_entry(PhyGainMemoryEntry::transmit(
+            oer_ip_espressif_fe_block::pbus_memory::TableMemoryIndex::new(first + entry),
+            oer_ip_espressif_fe_block::pbus_memory::TransmitGain {
+                radio: U8::new(entry).expect("six bits"),
+                baseband: U16::new(gain).expect("nine bits"),
+                digital: 0x40 + entry,
+            },
+            seed.map(|code| {
+                oer_ip_espressif_fe_block::pbus_memory::DcCode::new(code).expect("nine bits")
+            }),
+            // Its word is 0x0123.
+            oer_ip_espressif_fe_block::iq_correction::IqCorrection::new(2, 35),
+        ));
     }
 }
 
@@ -111,31 +109,24 @@ fn the_bluetooth_bank_is_sixteen_entries_behind_the_wifi_bank() {
 
 /// ROM `phy_reg_init`'s children in its order, over its two parameters.
 fn vendor_register_init(
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::CalibrationAccess,
+    registers: &mut impl crate::registers::access::CalibrationAccess,
     parameter_121: GainIndex,
     parameter_120: GainIndex,
 ) {
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-        .enable_iq_corrections();
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers)
-        .initialize_limits(parameter_121);
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_agc(registers)
-        .set_gain_parameters(parameter_121, parameter_120);
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers).initialize_forced_gain();
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers)
-        .initialize_saturation_gain();
+    crate::registers::front_end_baseband(registers).enable_iq_corrections();
+    crate::registers::baseband_agc(registers).initialize_limits(parameter_121);
+    crate::registers::front_end_agc(registers).set_gain_parameters(parameter_121, parameter_120);
+    crate::registers::baseband_agc(registers).initialize_forced_gain();
+    crate::registers::baseband_agc(registers).initialize_saturation_gain();
     crate::hardware::initialize_phy_baseband(registers);
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_configuration(registers)
-        .configure_watchdog();
+    crate::registers::baseband_configuration(registers).configure_watchdog();
     crate::hardware::configure_phy_tx_pa_on(registers);
     crate::hardware::configure_phy_11b_optimization(registers);
     crate::hardware::configure_phy_power_detector_background(registers);
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_configuration(registers)
-        .configure_noise_floor_auto();
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers).configure_antenna();
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
-        .configure_bt_filter();
-    oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(registers).enable_mac_side();
+    crate::registers::baseband_configuration(registers).configure_noise_floor_auto();
+    crate::registers::baseband_agc(registers).configure_antenna();
+    crate::registers::front_end_frequency(registers).configure_bt_filter();
+    crate::registers::modem_baseband(registers).enable_mac_side();
 }
 
 /// SOURCE: complete rev0 ROM `phy_reg_init` at 0x2f82_3ef8.
@@ -180,7 +171,7 @@ fn the_rx_table_is_seventy_nine_entries_the_register_init_and_the_agc() {
         },
         |_, hardware| {
             for entry in 0..79 {
-                oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(hardware).write_gain_entry(
+                crate::registers::pbus_memory(hardware).write_gain_entry(
                     oer_ip_espressif_fe_block::pbus_memory::PhyGainMemoryEntry::receive_table(
                         oer_ip_espressif_fe_block::pbus_memory::TableMemoryIndex::new(entry),
                         crate::analog::pbus::RX_PATH,
@@ -193,7 +184,7 @@ fn the_rx_table_is_seventy_nine_entries_the_register_init_and_the_agc() {
                 GainIndex::constant::<79>(),
             );
             crate::hardware::configure_phy_bb_agc_register_update(hardware);
-            oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware).enable();
+            crate::registers::baseband_agc(hardware).enable();
         },
     );
 }
@@ -202,18 +193,16 @@ fn the_rx_table_is_seventy_nine_entries_the_register_init_and_the_agc() {
 fn the_pa_on_configuration_writes_its_six_edges_by_turns() {
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION (`phy_tx_paon_set`): the baseband's halves hold
     // their own tests in its block.
-    use oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband;
+    use crate::registers::front_end_baseband;
     same_over_fills(
         devices,
         |hardware| super::configure_phy_tx_pa_on(hardware),
         |hardware| {
-            oer_soc_espressif_esp32s31_hal::radio::phy::baseband_configuration(hardware)
-                .configure_tx_pa_on_control();
+            crate::registers::baseband_configuration(hardware).configure_tx_pa_on_control();
             front_end_baseband(hardware).modify_tx_pa_control_0(|w| {
                 w.set_bits_8_15_opaque(0x78);
             });
-            oer_soc_espressif_esp32s31_hal::radio::phy::baseband_configuration(hardware)
-                .configure_tx_pa_on_table();
+            crate::registers::baseband_configuration(hardware).configure_tx_pa_on_table();
             front_end_baseband(hardware).modify_tx_pa_control_1(|w| {
                 w.set_bits_16_31_opaque(0xa0e);
             });
@@ -227,12 +216,12 @@ fn the_pa_on_configuration_writes_its_six_edges_by_turns() {
 #[test]
 fn the_i2c_transmit_rate_writes_the_mac_s_fields_then_the_gain_compensation() {
     // SOURCE: BLOB_LIBPHY_CALIBRATION_20260907.
-    use oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband;
+    use crate::registers::front_end_baseband;
     same_over_fills(
         devices,
         |hardware| super::configure_phy_i2c_tx_rate(hardware),
         |hardware| {
-            oer_soc_espressif_esp32s31_hal::radio::phy::mac_i2c_tx_rate(hardware).configure();
+            crate::registers::mac_i2c_tx_rate(hardware).configure();
             let mut fe = front_end_baseband(hardware);
             fe.modify_tx_gain_compensation(|w| {
                 w.set_bits_0_7_opaque(0x0);
@@ -255,25 +244,23 @@ fn the_bss_bandwidth_is_the_mac_s_offset_the_modem_s_state_and_the_front_end_s_f
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL: the primary channel's offset is 2 for bandwidth code
     // 2, 1 for 3 and 0 otherwise; the modem's 40 MHz state clears its adjacent bit 3 either way; the
     // filter's selection is 0 for code 0 and 1 for any other.
+    use crate::registers::{front_end_frequency, mac_channel_offset, modem_baseband};
     use oer_portable_values_bounded::bits::U32;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{
-        front_end_frequency, mac_channel_offset, modem_baseband,
-    };
     for (width, offset, state, selection) in [
         (
-            oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz20,
+            oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth::Mhz20,
             U32::constant::<0>(),
             BssCbw40Digital::Disabled,
             U32::constant::<0>(),
         ),
         (
-            oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryAbove,
+            oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth::Mhz40SecondaryAbove,
             U32::constant::<2>(),
             BssCbw40Digital::Enabled,
             U32::constant::<1>(),
         ),
         (
-            oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryBelow,
+            oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth::Mhz40SecondaryBelow,
             U32::constant::<1>(),
             BssCbw40Digital::Enabled,
             U32::constant::<1>(),
@@ -305,9 +292,9 @@ fn the_bss_bandwidth_is_the_mac_s_offset_the_modem_s_state_and_the_front_end_s_f
 #[test]
 fn the_clocks_open_and_close_with_two_words_of_the_front_end_then_the_baseband_s() {
     // SOURCE: ROM_REV0_PHY_OPEN_FE_BB_CLK, BLOB_LIBPHY_PHY_CLOSE_FE_BB_CLK.
+    use crate::registers::front_end_clocks;
     use oer_ip_espressif_fe_block::registers::word_0800_opaque::Bits0_1Opaque;
     use oer_portable_values_bounded::bits::U32;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks;
     same_over_fills(
         devices,
         |hardware| super::open_phy_front_end_clocks(hardware),
@@ -320,7 +307,7 @@ fn the_clocks_open_and_close_with_two_words_of_the_front_end_then_the_baseband_s
             fe.modify_word_0800_opaque(|w| {
                 w.set_bits_0_1_opaque(Bits0_1Opaque::Open);
             });
-            oer_soc_espressif_esp32s31_hal::radio::phy::baseband_clock(hardware).open();
+            crate::registers::baseband_clock(hardware).open();
         },
     );
     same_over_fills(
@@ -335,7 +322,7 @@ fn the_clocks_open_and_close_with_two_words_of_the_front_end_then_the_baseband_s
             fe.modify_word_0800_opaque(|w| {
                 w.set_bits_0_1_opaque(Bits0_1Opaque::Closed);
             });
-            oer_soc_espressif_esp32s31_hal::radio::phy::baseband_clock(hardware).close();
+            crate::registers::baseband_clock(hardware).close();
         },
     );
 }
@@ -344,7 +331,7 @@ fn the_clocks_open_and_close_with_two_words_of_the_front_end_then_the_baseband_s
 fn the_power_detector_s_three_operations_end_with_the_circuit_s_mode_and_the_background_bit() {
     // SOURCE: ROM_REV0_PHY_POWER_DETECTOR: the front end's writes hold their own tests in its
     // block.
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{front_end_baseband, power_detector};
+    use crate::registers::{front_end_baseband, power_detector};
     same_over_fills(
         devices,
         |hardware| {
@@ -370,7 +357,7 @@ fn the_power_detector_s_three_operations_end_with_the_circuit_s_mode_and_the_bac
 fn the_front_end_initialization_writes_pbus_s_bit_its_prefix_the_table_base_0xa0_and_its_suffix() {
     // SOURCE: ROM_REV0_PHY_FE_REG_INIT (`phy_fe_reg_init`): the suffix's twelve edges hold their
     // own test in the block.
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{front_end_baseband, front_end_clocks, pbus};
+    use crate::registers::{front_end_baseband, front_end_clocks, pbus};
     same_over_fills(
         devices,
         |hardware| super::configure_phy_front_end_registers(hardware),
@@ -399,8 +386,8 @@ fn the_front_end_initialization_writes_pbus_s_bit_its_prefix_the_table_base_0xa0
 #[test]
 fn the_root_correction_s_end_raises_the_high_modes_lowers_the_receive_low_and_the_status() {
     // SOURCE: BLOB_LIBPHY_PHY_RX_CAL.
+    use crate::registers::{front_end_baseband, pbus};
     use oer_ip_espressif_fe_block::registers::status_clock_force::Bit15Opaque;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{front_end_baseband, pbus};
     same_over_fills(
         devices,
         |hardware| super::end_phy_rxiq_root_correction(hardware),
@@ -426,19 +413,19 @@ fn the_root_correction_s_end_raises_the_high_modes_lowers_the_receive_low_and_th
 fn the_channel_bandwidth_writes_the_mac_s_offset_then_the_baseband_s_fields() {
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_bb_cbw_chan_cfg`): the offset is 1 for code 3 and 0
     // for the others; the baseband's three fields hold their own test in its block.
+    use crate::registers::{baseband_channel, mac_channel_offset};
     use oer_portable_values_bounded::bits::U32;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{baseband_channel, mac_channel_offset};
     for (width, offset) in [
         (
-            oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz20,
+            oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth::Mhz20,
             U32::constant::<0>(),
         ),
         (
-            oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryAbove,
+            oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth::Mhz40SecondaryAbove,
             U32::constant::<0>(),
         ),
         (
-            oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryBelow,
+            oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth::Mhz40SecondaryBelow,
             U32::constant::<1>(),
         ),
     ] {
@@ -459,10 +446,8 @@ fn the_channel_bandwidth_writes_the_mac_s_offset_then_the_baseband_s_fields() {
 fn the_baseband_initialization_puts_the_receiver_s_frequency_and_the_agc_mode_between_its_parts() {
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION (`phy_bb_reg_init`): the prefix, the NRX frequency's
     // image, the middle, the AGC's update mode, the tail. Each part holds its own test in its block.
+    use crate::registers::{baseband_channel, baseband_configuration, modem_baseband};
     use oer_portable_values_bounded::bits::U32;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{
-        baseband_channel, baseband_configuration, modem_baseband,
-    };
     same_over_fills(
         devices,
         |hardware| super::initialize_phy_baseband(hardware),
@@ -484,7 +469,7 @@ fn the_baseband_initialization_puts_the_receiver_s_frequency_and_the_agc_mode_be
 #[test]
 fn the_agc_update_ends_with_the_modem_s_register_updates_enabled() {
     // SOURCE: ROM_REV0_PHY_AGC: the modem's update follows the baseband's fourteen.
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{baseband_receiver_agc, modem_baseband};
+    use crate::registers::{baseband_receiver_agc, modem_baseband};
     same_over_fills(
         devices,
         |hardware| super::configure_phy_bb_agc_register_update(hardware),
@@ -505,7 +490,7 @@ fn the_transmit_capacitance_is_command_slot_one_to_txrf_register_2() {
             super::publish_phy_tx_cap(hardware, crate::analog::i2c::TxCapacitorByte::read(0x9c))
         },
         |hardware| {
-            oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware).write_command_slot(
+            crate::registers::analog_bus(hardware).write_command_slot(
                 oer_portable_values_bounded::Index::constant::<1>(),
                 oer_soc_espressif_esp32s31_hal::analog_i2c::Address::new(0x6b, 2),
                 0x9c,

@@ -4,17 +4,18 @@
 //! leaves, read from the analog model; the fault at each command, the DAC
 //! outside the table and the bound, read from the models and the record.
 
+use crate::registers::SensedHardware;
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware;
 use std::vec::Vec;
 
+use crate::hooked::with_sensed_hardware;
+use crate::registers::partition::analog_master;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_tsens_model::SensorOutput;
 use oer_ip_espressif_tsens_model::TemperatureSensor;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{JournalLog, compare_runs_by};
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
@@ -24,7 +25,6 @@ use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::bus_view;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 use super::temperature;
 use crate::PhyTemperatureOutcome;
@@ -152,9 +152,7 @@ fn vendor(counter: &RunCounter<'_, Devices>, hardware: &mut Hardware<'_, '_>, st
             }
             Step::ReadCode => {
                 counter.label("phy_tsens_temp_read_local: the code's read");
-                oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess::temperature_code(
-                    hardware,
-                );
+                crate::registers::SensorAccess::temperature_code(hardware);
                 true
             }
         };

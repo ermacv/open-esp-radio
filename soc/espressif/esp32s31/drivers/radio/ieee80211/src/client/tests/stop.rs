@@ -15,9 +15,9 @@ use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use crate::client::{OpenMac, WifiOn};
 use crate::over_journal::{MacParts, with_mac, with_mac_parts};
+use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 use oer_portable_machine_model::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::radio::clocks::WifiBusHeld;
-use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 
 type Model = MacActivityModel<MacInterruptBank<FromFacts>>;
 type Log = JournalLog<Model, Unmarked>;

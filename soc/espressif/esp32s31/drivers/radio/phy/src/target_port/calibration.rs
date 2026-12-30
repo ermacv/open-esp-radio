@@ -19,7 +19,7 @@ pub struct TxDcPwdetFields<'r, R> {
     registers: &'r mut R,
 }
 
-impl<'r, R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext> TxDcPwdetFields<'r, R> {
+impl<'r, R: crate::registers::access::SharedPhyContext> TxDcPwdetFields<'r, R> {
     /// The level over the PHY's `registers`, not yet set up: [`within`]
     /// sets it up and takes it down.
     pub const fn new(registers: &'r mut R) -> Self {
@@ -32,23 +32,20 @@ impl<'r, R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext> TxDc
     }
 }
 
-impl<R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext> Level
-    for TxDcPwdetFields<'_, R>
-{
+impl<R: crate::registers::access::SharedPhyContext> Level for TxDcPwdetFields<'_, R> {
     /// Plain writes: neither edge meets a fault; the procedure's own is the
     /// scope's answer.
     type SetUpFault = crate::fault::PhyFault;
     type TakeDownFault = core::convert::Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(self.registers)
+        crate::registers::front_end_baseband(self.registers)
             .apply_txdc_power_detector_calibration();
         Ok(())
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(self.registers)
-            .restore_txdc_power_detector();
+        crate::registers::front_end_baseband(self.registers).restore_txdc_power_detector();
         Ok(())
     }
 }
@@ -61,7 +58,7 @@ pub(crate) fn tx_dc_pwdet<
     W: crate::tx::sar::Watch,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
+    registers: &mut impl crate::registers::access::SharedPhyContext,
     dc: &mut crate::tx::dc_offset::TxDc,
     mode: crate::tx::dc_power_detector::PhyTxDcPwdetMode,
     watch: &mut W,
@@ -111,10 +108,7 @@ impl<O: PhyObserver> crate::tx::sar::Watch for Conversions<'_, '_, O> {
 /// record keeps its site.
 pub(crate) fn tx_chain<K>(
     counter: &K,
-    registers: &mut (
-             impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext
-             + oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess
-         ),
+    registers: &mut (impl crate::registers::access::SharedPhyContext + crate::registers::SensorAccess),
     results: &mut crate::tx::chain::TxResults,
     record: &mut crate::record::PhyRecord,
 ) -> Result<crate::tx::chain::TxChainDone, crate::fault::PhyFault>

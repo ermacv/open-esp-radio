@@ -28,7 +28,7 @@ const CHIP: &str = "ChipPlaces";
 const CHIP_ALONE: &[(&str, &str, &str)] = &[(
     "soc/espressif/esp32s31/drivers/radio/phy/src/target_port/owner.rs",
     "PhyPlace::place",
-    "asks the module of the owner's three parts; the place is made by `over`",
+    "asks the module of the owner's two parts; the place is made by `over`",
 )];
 
 /// The types of a crate that take the places as a parameter which is the chip's where it is left out:

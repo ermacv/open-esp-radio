@@ -14,6 +14,7 @@ use oer_portable_machine_model::JournalLog;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::{Address, Image as Space};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::hooked::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     fault::PhyFault,
     pbus_clear,
@@ -23,7 +24,6 @@ use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::radio::stand;
-use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 use crate::{
     ours::Counting,

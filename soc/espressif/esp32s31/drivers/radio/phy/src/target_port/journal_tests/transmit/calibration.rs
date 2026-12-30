@@ -26,11 +26,10 @@ fn ran_out(site: WaitSite, (selector, path, value): (Selector, PbusPath, u16)) -
 /// The vendor's power control tone (`phy_start_tx_tone_step`'s original
 /// leaf) at `step` with the selector 0x80.
 fn vendor_tone_at<A: Answers>(hardware: &mut Journalled<'_, '_, A>, step: u8) {
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-        .configure_power_control_tone(
-            crate::journal_runs::selector(0x80),
-            crate::journal_runs::attenuation(step),
-        );
+    crate::registers::front_end_baseband(hardware).configure_power_control_tone(
+        crate::journal_runs::selector(0x80),
+        crate::journal_runs::attenuation(step),
+    );
 }
 
 mod environment {
@@ -295,8 +294,7 @@ fn vendor_search<A: Answers>(
             return false;
         }
     }
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-        .stop_power_detector_tone();
+    crate::registers::front_end_baseband(hardware).stop_power_detector_tone();
     true
 }
 

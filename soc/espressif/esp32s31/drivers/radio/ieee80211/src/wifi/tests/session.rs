@@ -16,6 +16,7 @@ use crate::client::WifiOn;
 use crate::over_journal::ClocksAndPhy;
 use crate::over_journal::{MacParts, with_mac_parts};
 use crate::registers::WifiRxDmaRegisters;
+use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 use oer_ip_espressif_wifi_mac_model::Receiver;
 use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, IDLE_BEHIND_A_STOP};
 use oer_ip_espressif_wifi_mac_model::interrupts::MacInterruptBank;
@@ -28,7 +29,6 @@ use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::{Reading, Ticks};
 use oer_protocols_radio_regulatory::QuarterDbm;
 use oer_soc_espressif_esp32s31_hal::layouts::WifiRxDmaDescriptorControl;
-use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_testing_models::air::Air;
 
 use super::asks::{Asks, Events};

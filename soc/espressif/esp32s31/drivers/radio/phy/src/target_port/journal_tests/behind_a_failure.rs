@@ -10,6 +10,7 @@ use oer_ip_espressif_fe_model::readiness::Readiness;
 use std::collections::{BTreeMap, BTreeSet};
 use std::vec::Vec;
 
+use crate::hooked::with_phy_module;
 use oer_ip_espressif_fe_block::registers as fe;
 use oer_ip_espressif_fe_model::{
     estimator::{Accumulators, Activity, Estimator, EstimatorScript, Signal},
@@ -36,7 +37,6 @@ use oer_soc_espressif_esp32s31_ip_modem_syscon_model::{
 use oer_soc_espressif_esp32s31_testing_models::{
     facts, phy::devices::pbus_of, regions, words::POWER_DETECTOR_MODE,
 };
-use oer_soc_espressif_esp32s31_testing_radio::with_phy_module;
 
 use super::{Devices, ready_at_once, run};
 use crate::record::WaitSite;

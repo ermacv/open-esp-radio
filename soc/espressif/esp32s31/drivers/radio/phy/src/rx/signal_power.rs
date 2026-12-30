@@ -49,16 +49,14 @@ pub(crate) fn signal_power<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
+    registers: &mut impl crate::registers::access::SharedPhyAccess,
     window: BinaryWindow,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<SignalPower, crate::fault::PhyFault> {
     use crate::calibration::estimator::{disable, start_estimate};
-    oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
-        .set_tx_clock_pair(PhyClockPair::Enabled);
-    oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
-        .set_rx_clock_pair(PhyClockPair::Enabled);
+    crate::registers::pbus(registers).set_tx_clock_pair(PhyClockPair::Enabled);
+    crate::registers::pbus(registers).set_rx_clock_pair(PhyClockPair::Enabled);
     disable::<K>(counter, registers);
     if start_estimate::<K>(counter, registers, window.window()).ready == crate::wait::Seen::NotReady
     {
@@ -66,7 +64,6 @@ pub(crate) fn signal_power<
         record.exhausted(site, crate::record::Transaction::EstimatorReady);
         return Err(crate::fault::PhyFault);
     }
-    let words =
-        oer_soc_espressif_esp32s31_hal::radio::phy::estimator(registers).read_signal_power();
+    let words = crate::registers::estimator(registers).read_signal_power();
     Ok(power(window, words))
 }

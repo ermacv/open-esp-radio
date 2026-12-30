@@ -105,7 +105,7 @@ fn force_dco<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
+    registers: &mut impl crate::registers::access::SharedPhyAccess,
     points: TransmitDcPoints,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
@@ -155,7 +155,7 @@ pub fn tx_dc_pwdet_search<
     W: crate::tx::sar::Watch,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
+    registers: &mut impl crate::registers::access::SharedPhyAccess,
     request: PhyTxDcPwdetSearchRequest,
     watch: &mut W,
     record: &mut crate::record::PhyRecord,
@@ -216,15 +216,14 @@ struct PwdetPath<'a, K: ?Sized, R> {
 
 impl<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
+    R: crate::registers::access::SharedPhyContext,
 > crate::scope::Level for PwdetPath<'_, K, R>
 {
     type SetUpFault = crate::fault::PhyFault;
     type TakeDownFault = crate::fault::PhyFault;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
-            .set_tx_clock_pair(PhyClockPair::Enabled);
+        crate::registers::pbus(self.registers).set_tx_clock_pair(PhyClockPair::Enabled);
         crate::hardware::configure_phy_power_detector_enabled(self.registers);
         crate::analog::pbus::debug_mode(self.registers);
         Ok(())
@@ -249,8 +248,7 @@ impl<
             crate::tx::calibration::ToneAttenuation::MOST,
         );
         crate::analog::pbus::work_mode::<K>(self.counter, self.registers);
-        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
-            .set_tx_clock_pair(PhyClockPair::Disabled);
+        crate::registers::pbus(self.registers).set_tx_clock_pair(PhyClockPair::Disabled);
         first
     }
 }
@@ -282,7 +280,7 @@ pub(crate) fn tx_dc_pwdet<
     W: crate::tx::sar::Watch,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
+    registers: &mut impl crate::registers::access::SharedPhyContext,
     dc: &mut crate::tx::dc_offset::TxDc,
     mode: PhyTxDcPwdetMode,
     watch: &mut W,
@@ -312,8 +310,8 @@ pub(crate) fn tx_dc_pwdet<
                 force(counter, registers, command, record, site)?;
             }
             if let PhyTxDcPwdetMode::Bluetooth = mode {
-                let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
-                    .read_result(crate::analog::pbus::BB_FIRST);
+                let value =
+                    crate::registers::pbus(registers).read_result(crate::analog::pbus::BB_FIRST);
                 for command in [
                     ForceTest::new(
                         PbusPoint::new(Selector::Bb, PbusPath::First),
@@ -330,8 +328,7 @@ pub(crate) fn tx_dc_pwdet<
                     force(counter, registers, command, record, site)?;
                 }
             }
-            oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-                .configure_txdc_power_detector_sar();
+            crate::registers::front_end_baseband(registers).configure_txdc_power_detector_sar();
             let mut next = Some(Row::FIRST);
             while let Some(row) = next {
                 next = row.next();

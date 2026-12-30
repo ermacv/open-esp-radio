@@ -2,11 +2,9 @@
 //! in BBTOP, which a registration's analog configuration writes, forced for the calibration and written
 //! back.
 
+use crate::registers::access::SharedPhyAccess;
 use oer_portable_time_contracts_settle::SettleCounter;
-use oer_soc_espressif_esp32s31_hal::{
-    analog_i2c::{self, bbtop},
-    radio::owner::SharedPhyAccess,
-};
+use oer_soc_espressif_esp32s31_hal::{analog_i2c, analog_i2c::bbtop};
 
 use crate::{
     analog::i2c::{Byte, FieldValue, FilterCode, RoutedField, write_byte, write_field},

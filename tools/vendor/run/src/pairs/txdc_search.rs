@@ -9,6 +9,7 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Direction, JournalLog, offset};
 use oer_portable_values_address_space::{Address, Image};
 use oer_portable_values_bounded::Index;
+use oer_soc_espressif_esp32s31_drivers_radio_phy::hooked::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     PhyTxDcPwdetSearchRequest, TransmitDcPoints, Unwatched,
     record::{PhyRecord, WaitSite},
@@ -16,7 +17,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
 };
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 use super::{Devices, End, Pair, Start, Step, Structures, found_at};
 use crate::registration::Detector;

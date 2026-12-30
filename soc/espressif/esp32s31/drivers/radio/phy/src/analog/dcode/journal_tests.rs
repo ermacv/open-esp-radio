@@ -3,6 +3,8 @@
 //! channel's switch, reset and reads, the codes read, the channel whose
 //! frequency is not ready, the fault at each command, and the bounds.
 
+use crate::hooked::with_sensed_hardware;
+use crate::registers::SensedHardware;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_fe_model::readiness::Readiness;
@@ -10,13 +12,11 @@ use oer_portable_machine_model::JournalLog;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 use super::{ChannelDcodes, dcode, reset_ckgen};
 use crate::{
@@ -115,6 +115,7 @@ const OBSERVATION: Duration = Duration::from_micros(20);
 /// D-codes read.
 fn vendor_dcode(counter: &RunCounter<'_, Devices>, hardware: &mut JournalHardware<'_, '_>) {
     use crate::journal_runs::{poll, settle};
+    use crate::registers::partition::analog_master;
     use analog_i2c::rfpll::{
         dcode_0_source_select::{DCODE_0_SOURCE_SELECT, Dcode0SourceSelect},
         dcode_1_source_select::{DCODE_1_SOURCE_SELECT, Dcode1SourceSelect},
@@ -122,7 +123,6 @@ fn vendor_dcode(counter: &RunCounter<'_, Devices>, hardware: &mut JournalHardwar
         internal_dcode_0::INTERNAL_DCODE_0,
         internal_dcode_1::INTERNAL_DCODE_1,
     };
-    use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
     for (label, index, mhz) in [
@@ -132,18 +132,15 @@ fn vendor_dcode(counter: &RunCounter<'_, Devices>, hardware: &mut JournalHardwar
         ("channel 14", 84, 2_484),
     ] {
         counter.label(label);
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+        crate::registers::front_end_frequency(hardware)
             .start_channel_switch(oer_portable_values_bounded::Index::from_byte(index));
         settle(counter, Duration::from_micros(1));
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
-            .clear_channel_switch();
+        crate::registers::front_end_frequency(hardware).clear_channel_switch();
         settle(counter, Duration::from_micros(10));
-        let _ready = oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
-            .frequency_ready();
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_channel(hardware)
-            .configure_receiver_frequency(
-                oer_ip_espressif_wifi_bb_block::channel::ReceiverMhz::new(mhz),
-            );
+        let _ready = crate::registers::front_end_frequency(hardware).frequency_ready();
+        crate::registers::baseband_channel(hardware).configure_receiver_frequency(
+            oer_ip_espressif_wifi_bb_block::channel::ReceiverMhz::new(mhz),
+        );
         let reset = routed_field(DCODE_CKGEN_RESET).expect("a host serves the block");
         for value in [
             routed_field(DCODE_0_SOURCE_SELECT)

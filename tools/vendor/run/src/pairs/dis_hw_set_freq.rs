@@ -10,9 +10,9 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::offset;
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::disable_hardware_frequency;
+use oer_soc_espressif_esp32s31_drivers_radio_phy::hooked::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 use super::left_out::{Gone, left_out};
 use super::{Devices, Pair, Start, Step};

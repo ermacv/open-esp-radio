@@ -10,10 +10,11 @@
 //! [`Range::BEHIND_POWER_ON`]'s
 //! (HW_S31_TSENS_RANGE_BEHIND_POWER_ON_20261225).
 
+use crate::registers::SensorAccess;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_soc_espressif_esp32s31_hal::{
-    peripherals::temperature_sensor::{Code, Range, Temperature},
-    radio::owner::SensorAccess,
+    peripherals::temperature_sensor::Code, peripherals::temperature_sensor::Range,
+    peripherals::temperature_sensor::Temperature,
 };
 
 use super::{PhyTemperatureOutcome, temperature_from_code};

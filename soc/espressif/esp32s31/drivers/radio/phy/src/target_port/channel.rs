@@ -33,7 +33,7 @@
 use core::convert::Infallible;
 
 use super::bbpll::BbpllCalibration;
-use oer_soc_espressif_esp32s31_hal::radio::owner::{SharedPhyAccess, WifiBusAccess};
+use crate::registers::access::{SharedPhyAccess, WifiBusAccess};
 
 use super::PhyObserver;
 use crate::{
@@ -61,13 +61,13 @@ impl<R: SharedPhyAccess> Level for AgcOff<'_, R> {
     type TakeDownFault = Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(self.registers).disable();
+        crate::registers::baseband_agc(self.registers).disable();
         Ok(())
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(self.registers).clear_dc_memory();
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(self.registers).enable();
+        crate::registers::baseband_agc(self.registers).clear_dc_memory();
+        crate::registers::baseband_agc(self.registers).enable();
         Ok(())
     }
 }
@@ -92,7 +92,7 @@ pub fn channel<K, R, O>(
 ) -> Result<(), crate::fault::PhyFault>
 where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess + WifiBusAccess,
+    R: crate::registers::SensorAccess + WifiBusAccess,
     O: PhyObserver,
 {
     within(
@@ -144,7 +144,7 @@ fn tune<K, R, O>(
 ) -> Result<(), crate::fault::PhyFault>
 where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess + WifiBusAccess,
+    R: crate::registers::SensorAccess + WifiBusAccess,
     O: PhyObserver,
 {
     let temperature = crate::analog::temperature::temperature(
@@ -167,7 +167,7 @@ where
         width,
     } = request;
     crate::hardware::configure_phy_bss_bandwidth(registers, width);
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers).configure_rx_compensation();
+    crate::registers::baseband_agc(registers).configure_rx_compensation();
     let capacitance = state
         .tx_results()
         .capacitance()
@@ -185,10 +185,11 @@ where
     // The pinned root accepts off-grid MHz inputs: the frequency's own NRX
     // took the input's MHz, this one the canonical frequency of the
     // truncated channel.
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_channel(registers)
-        .configure_receiver_frequency(oer_ip_espressif_wifi_bb_block::channel::ReceiverMhz::new(
+    crate::registers::baseband_channel(registers).configure_receiver_frequency(
+        oer_ip_espressif_wifi_bb_block::channel::ReceiverMhz::new(
             crate::channel::ChannelNumber::of(tuned).centre().mhz(),
-        ));
+        ),
+    );
     publish_wifi_gain::<_, _>(counter, registers, state, tuned, depth);
     let captured = crate::analog::i2c::read_byte(
         counter,
@@ -205,7 +206,7 @@ where
     if matches!(state.channel_14_mic(), crate::Channel14Mic::On) {
         channel_14_branch::<_, _>(counter, registers, state, tuned, depth);
     }
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers).configure_rx_compensation();
+    crate::registers::baseband_agc(registers).configure_rx_compensation();
     Ok(())
 }
 
@@ -268,12 +269,13 @@ fn channel_14_branch<K, R>(
     R: SharedPhyAccess,
 {
     use oer_ip_espressif_wifi_bb_block::configuration::Channel14Field;
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_configuration(registers)
-        .configure_channel_14_field(if tuned == crate::channel::CHANNEL_14 {
+    crate::registers::baseband_configuration(registers).configure_channel_14_field(
+        if tuned == crate::channel::CHANNEL_14 {
             Channel14Field::Channel14
         } else {
             Channel14Field::OtherChannel
-        });
+        },
+    );
     // REDUNDANT: the TX gain's second publication, `phy_set_most_tpw`'s tail
     // call `phy_wifi_set_tx_gain_new(phy_param[0x11c], 0)`. It writes the image
     // the switch's own publication wrote (`phy_chip_set_chan_misc_new` calls

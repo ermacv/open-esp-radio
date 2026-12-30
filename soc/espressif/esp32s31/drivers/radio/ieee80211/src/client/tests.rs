@@ -3,17 +3,18 @@
 
 use super::{LendsRadio, WifiOff, WifiOn};
 use crate::over_journal::running;
-use crate::over_journal::{ClocksAndPhy, clocks_and_phy, with_phy_module};
+use crate::over_journal::{ClocksAndPhy, clocks_and_phy};
 use crate::over_journal::{MacParts, wifi_off, with_mac_parts};
 use core::future::Future as _;
 use core::task::{Context, Poll, Waker};
+use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 use oer_ip_espressif_wifi_mac_block::Mac;
 use oer_ip_espressif_wifi_mac_block::{receive::WalkerEdge, registers::resets};
 use oer_portable_machine_mmio::ResetLine;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::{Access, Direction, JournalLog, Unmarked, compare_runs, offset};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::{hooked::with_phy_module, registers::PhyModule};
 use oer_soc_espressif_esp32s31_hal::radio::clocks::{RadioClocks, WifiBusHeld};
-use oer_soc_espressif_esp32s31_hal::radio::phy::{PhyChannelWidth, PhyModule};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::radio::{
     AtTheMac, RegModemClkEn, Reset, mac_reset_line, modem_bus_gate,
@@ -214,7 +215,7 @@ fn a_start_with_rf_closed_writes_into_an_open_bus() {
     let log = Log::new(FromFacts);
     let log = &log;
     let mut wifi = wifi_off(log);
-    with_phy_module(log, |mut module| {
+    with_phy_module(log, |mut module, _sensor| {
         // The PHY's registration holds its module over the first start.
         let _registered = module.clocked();
         for _ in 0..2 {

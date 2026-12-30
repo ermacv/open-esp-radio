@@ -6,10 +6,3 @@
 
 /// What the MAC's cold start takes of the modem's power block.
 pub use oer_ip_espressif_modem_pwr_block::SlowClockPeriod;
-
-/// The generated names the HAL's public functions and fields take, under
-/// the HAL's own names where the PAC's are generic.
-pub use oer_soc_espressif_esp32s31_pac::i2c_ana_mst::ana_conf0::BbpllCalMode as PhyBbpllCalibration;
-
-/// The Wi-Fi baseband's enable, which the PHY reads beside its bus's modes.
-pub use oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::WifiEnable as PhyWifiEnable;

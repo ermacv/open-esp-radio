@@ -390,6 +390,7 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         Role::ChipRadio => matches!(
             to,
             Role::Hal
+                | Role::HardwareDriver
                 | Role::ChipAdapter
                 | Role::Pac
                 | Role::ChipBlock

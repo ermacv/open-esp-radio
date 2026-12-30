@@ -3,15 +3,16 @@
 //! [`RadioHardware::reunite`] takes them all back and cannot refuse.
 
 use oer_portable_machine_mmio::ChipPlaces;
+/// The PHY's registers as the PAC gives them out, which its loan borrows whole.
+pub use oer_soc_espressif_esp32s31_pac::ownership::RadioPhyPeripherals;
 use oer_soc_espressif_esp32s31_pac::ownership::{
     AnalogBusPeripherals, CoexistencePeripherals, MacLocalTimePeripherals, RadioClockPeripherals,
-    RadioPhyPeripherals, SharedRadioPeripherals, TemperatureSensorPeripherals,
-    WifiInterruptPeripherals, WifiMacPeripherals, WifiRxDmaPeripherals,
+    SharedRadioPeripherals, TemperatureSensorPeripherals, WifiInterruptPeripherals,
+    WifiMacPeripherals, WifiRxDmaPeripherals,
 };
 
 use super::{
     clocks::{ClockParts, ClockWords, RadioClocks, Reference},
-    phy::PhyPartition,
     places::{RadioAnalogBus, RadioPlaces},
 };
 
@@ -48,7 +49,6 @@ pub struct RadioHardware<P: RadioPlaces = ChipPlaces> {
     clocks: ClockParts<P>,
     phy: PhyPartition<P>,
     wifi: WifiPartition<P>,
-    analog: RadioAnalogBus<P>,
     sensor: crate::peripherals::temperature_sensor::ShutSensor<P::Sensor>,
     sensor_supply: crate::peripherals::temperature_sensor::SensorSupply<P>,
 }
@@ -85,7 +85,15 @@ impl<P: RadioPlaces> RadioHardware<P> {
             crate::peripherals::temperature_sensor::parts(temperature_sensor);
         Self {
             clocks: ClockParts::new(radio_clocks),
-            phy: PhyPartition::new(radio_phy, coexistence, shared_radio),
+            phy: PhyPartition {
+                registers: radio_phy,
+                analog_bus: oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(
+                    analog_bus.i2c_ana_mst,
+                    analog_bus.phy_i2c_command_ram,
+                ),
+                coexistence,
+                shared_radio,
+            },
             wifi: WifiPartition {
                 mac: wifi_mac,
                 rx_dma: wifi_rx_dma,
@@ -93,14 +101,22 @@ impl<P: RadioPlaces> RadioHardware<P> {
                 local_time: mac_local_time,
                 dma,
             },
-            analog: oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(
-                analog_bus.i2c_ana_mst,
-                analog_bus.phy_i2c_command_ram,
-            ),
             sensor,
             sensor_supply,
         }
     }
+}
+
+/// The PHY's partitions as the PAC gives them out, with the analog bus. The PHY's driver makes its registers of them,
+/// once, and gives them back whole.
+#[must_use = "dropping a radio partition permanently loses its register authority"]
+pub struct PhyPartition<P: RadioPlaces = ChipPlaces> {
+    pub registers: RadioPhyPeripherals<P>,
+    pub analog_bus: RadioAnalogBus<P>,
+    /// The timer of the PHY's request to the arbiter.
+    pub coexistence: CoexistencePeripherals<P>,
+    /// The word of the MAC's block that the start of any radio writes.
+    pub shared_radio: SharedRadioPeripherals<P>,
 }
 
 /// The Wi-Fi MAC's partitions as the PAC gives them out, and the memory that its receive walker is held to. The
@@ -121,8 +137,6 @@ pub struct RadioPartitions<P: RadioPlaces = ChipPlaces> {
     pub clocks: RadioClocks<P>,
     pub phy: PhyPartition<P>,
     pub wifi: WifiPartition<P>,
-    /// The analog bus: a PHY's registration is lent it for its life.
-    pub analog: RadioAnalogBus<P>,
     /// The temperature sensor: its owner powers it by the unit's driver and lends the
     /// powered sensor to what reads it.
     pub sensor: crate::peripherals::temperature_sensor::ShutSensor<P::Sensor>,
@@ -140,7 +154,6 @@ impl<P: RadioPlaces> RadioHardware<P> {
             clocks,
             phy,
             wifi,
-            analog,
             sensor,
             sensor_supply,
         } = self;
@@ -148,7 +161,6 @@ impl<P: RadioPlaces> RadioHardware<P> {
             clocks: RadioClocks::of(clocks, reference),
             phy,
             wifi,
-            analog,
             sensor,
             sensor_supply,
         }
@@ -164,7 +176,6 @@ impl<P: RadioPlaces> RadioHardware<P> {
             clocks,
             phy,
             wifi,
-            analog,
             sensor,
             sensor_supply,
         } = partitions;
@@ -173,7 +184,6 @@ impl<P: RadioPlaces> RadioHardware<P> {
             clocks,
             phy,
             wifi,
-            analog,
             sensor,
             sensor_supply,
         };

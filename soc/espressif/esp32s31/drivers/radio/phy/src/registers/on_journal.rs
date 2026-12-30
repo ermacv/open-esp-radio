@@ -5,11 +5,12 @@
 use oer_portable_machine_model::{Answers, JournalLog, Unmarked, compare_runs};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
-use crate::radio::over_journal::with_hardware;
-use crate::radio::{clocks::WithCalibration, phy::PhyHardware};
+use crate::hooked::with_hardware;
+use crate::registers::PhyHardware;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
+use oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 

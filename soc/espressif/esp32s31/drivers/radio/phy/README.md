@@ -56,7 +56,7 @@ replay.
 | [PHY state](src/state.rs) | Configuration, calibration results and temperature references | Values do not grant register access |
 | [The one owner](src/owner.rs) and its [target operations](src/target_port/owner.rs) | The state's place, the registered handle, the proofs of RF open and closed, and when a tracking pass is due | The registered state has its own type; RF open and closed are proofs the operations take and give |
 | [Tracking](src/tracking.rs) and [waits](src/wait.rs) | The tracking pass's measure, decide and execute; the PHY's waits on the caller's timer | No independent RF arbitration |
-| [Target port](src/target_port.rs) and [HAL PHY](../../../hal/src/radio/phy.rs) | Driver sequences over owned HAL register atoms | Hardware access is borrowed from the admitted owner |
+| [Target port](src/target_port.rs) and [registers](src/registers.rs) | Driver sequences over the PHY's own registers and the atoms of their blocks | Hardware access is borrowed from the admitted owner |
 | [Hardware coex control](../../../../family/radio/coex/README.md) | Recovered timer requests, PTI, clock conversion and withdrawal accounting | Programmed timer identity is not an RF grant |
 
 ```mermaid
@@ -122,11 +122,43 @@ of hardware frequency control, BBPLL, force-TX/RX and baseband mode. Every
 started failure leaves RF out.
 
 
+### The registers and their loan
+
+The chip's root gives the PHY's partition as the PAC has it (`PhyPartition`), and `PhyRegisters` is made of it once: the
+registers of the PHY's operations, the analog bus, which its take-down writes over too, the timer of its request to the
+arbiter and the word that it writes back in the MAC's block. Its partition is not reached through it, so whoever holds
+it by `&mut` is the one who may use the PHY, by the operations of `registers` alone. `into_partition` gives it back for the
+root's reunion. `PhyModule::over` borrows it and the radio's clocks, with no write.
+
+`PhyModule::clocked` switches `PERIPH_PHY_MODULE`'s clocks on where they are off and lends the view `Clocked`; a view let go
+leaves them held, and `Clocked::release` alone switches them off (RF's close and the take-down). The clocks' guard is the
+HAL's ([`hal`](../../../hal/README.md)), and a loan keeps its proofs beside the registers. The view lends for one operation:
+
+- `hardware`, the registers and the bus (`PhyHardware`);
+- `calibrating`, a level: the calibration module's clocks held, and released at its end whatever the outcome. Its loan says
+  so in its type (`WithCalibration`, `registers::access::CalibrationAccess`): what reaches the baseband's receive block, which
+  answers no load without those clocks, takes no other;
+- `protecting`, a level: the arbiter's clock held, its loan (`PhyLoan`) with the grant-protect request;
+- `sensed`, the registers with the powered temperature sensor's `Reader` beside them (`SensedHardware`). `SensorAccess` has
+  the sensor's code, one read of its control word, and its DAC field read and written over the bus, a `Range` written as a
+  field. A write tells the reader, from which the sensor's driver counts the range's wait.
+
+A device of the PHY's is lent by value for as long as the loan is borrowed (`registers::pbus` and those beside it). At rest,
+while no guard holds the PHY's place, a diagnostic reads the front end's settings through `PhyModule::read_front_end`, which
+holds the clocks for the reading and lends nothing that writes. No loan leaves a request programmed, and none leaves a field
+to write back: a calibration that changes a field that the registration set writes the registration's value back at its own
+end (the front end's `restore_txdc_power_detector` writes its `POWER_DETECTOR_REGISTRATION_TABLE` and `_CALIBRATION`; the
+Bluetooth TX-power control's `Restore` writes the byte that the registration's analog configuration wrote), and the RX-DCO
+control field is cleared and left at the value that a stand run found it to hold (`ReceiveDcOffset::clear_control`,
+`ReceiveDcOffset::leave_control`).
+
+Under `test-support`, `hooked` puts the same values together over a journal, for this package's tests and for those above it.
+
 ### The one owner
 
 The PHY is a guard (the rule *A level is a guard*). Its parts rest in one
-place in the owner's frame, `PhyPlace`: the HAL's `PhyModule` (the
-radio's clocks, the PHY's own registers, `PhyPartition`, and the analog bus, each borrowed), the
+place in the owner's frame, `PhyPlace`: the `PhyModule` (the
+radio's clocks and `PhyRegisters`, each borrowed), the
 PHY's state, the timer and RF's state. `PhyPlace::place` makes it where it lives: the
 PHY's take, which writes no register: the grant-protect request is a guard
 that lives inside a tracking pass alone, so none is programmed at the take.
@@ -230,7 +262,7 @@ tracking pass is measured, decided by the application's policy on the
 measurement, and executed by `track` (`src/tracking/README.md`).
 
 `MODEM_SYSCON.WIFI_BB_CFG` is the PHY's word, as at the vendor, where every
-writer of it is a `phy_*` function (`hal::radio::phy::modem_baseband` lends it). The
+writer of it is a `phy_*` function (`registers::modem_baseband` lends it). The
 PHY's open sets `WIFI_ENABLE` inside the registration and the wake and again
 at their end, and the close clears it at its start and again inside
 `phy_xpd_rf_new`: the second writes are ESP-IDF's adapter's, marked
@@ -240,7 +272,7 @@ The take-down, the guard's destructor, has no wait but the bounded settles
 of its analog writes and no refusal. In the reverse of the set-up's order
 it holds `PHY` (so the registers are clocked), makes each edge of `phy_close_rf`, writes the
 PHY's own fields that hold power, an enable or a reset to their named off
-values (`hal::radio::phy::own_fields`: `WIFI_BB_CFG.WIFI_ENABLE` and the MAC's baseband interface,
+values (`registers::own_fields`: `WIFI_BB_CFG.WIFI_ENABLE` and the MAC's baseband interface,
 the baseband's analog-I2C power `HP_ACTIVE_HP_CK_POWER.HP_ACTIVE_XPD_BB_I2C`;
 `RF_PWC.XPD_RF_CIRCUIT` is the close's), leaves configuration (the AGC
 update mode, the 40 MHz state, the tick's target) to the next take, and
@@ -418,7 +450,7 @@ is a plain function, `phy_tsens_temp_read` whole: the sensor's DAC read,
 the code sampled, the temperature
 computed in its range and the range's DAC written when the temperature lies
 outside it. It runs over the atoms of the powered sensor its owner lends to
-the operation (`hal::radio::owner::SensorAccess`: the code, the DAC
+the operation (`registers::SensorAccess`: the code, the DAC
 field's read and write over the bus) and needs no RF open: the
 registration, the close, the channel's selection and a tracking pass each
 take `Settled` (`ip/espressif/tsens/driver`), the sensor behind its wait and held

@@ -15,11 +15,11 @@
 //! failure takes down the levels it is inside of, and none it did not
 //! reach.
 
+use crate::{registers::access::CalibrationAccess, registers::prelude};
 use oer_ip_espressif_fe_block::registers::frequency_control::HardwareFrequencyDisable as PhyFrequencyControl;
-use oer_soc_espressif_esp32s31_hal::{
-    analog_i2c::Host, radio::owner::CalibrationAccess, radio::phy::prelude,
-    types::PhyBbpllCalibration, types::PhyWifiEnable,
-};
+use oer_soc_espressif_esp32s31_hal::analog_i2c::Host;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::BbpllCalMode;
+use oer_soc_espressif_esp32s31_ip_modem_syscon_block::WifiEnable;
 
 use super::{PhyObserver, Timer};
 use crate::{
@@ -70,14 +70,13 @@ where
     type TakeDownFault = core::convert::Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(self.registers)
-            .set_wifi(PhyWifiEnable::Disabled);
+        crate::registers::modem_baseband(self.registers).set_wifi(WifiEnable::Disabled);
         force_txrx::<_>(self.timer, self.registers, ForceTxRx::Hold);
         Ok(())
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(self.registers)
+        crate::registers::front_end_frequency(self.registers)
             .set_hardware_control(PhyFrequencyControl::Hardware);
         force_txrx::<_>(self.timer, self.registers, ForceTxRx::Release);
         Ok(())
@@ -100,8 +99,7 @@ impl<R: CalibrationAccess> Level for BbpllCalibrationEnd<'_, R> {
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(self.registers)
-            .set_bbpll_calibration(PhyBbpllCalibration::Disabled);
+        crate::registers::analog_bus(self.registers).set_bbpll_calibration(BbpllCalMode::Disabled);
         Ok(())
     }
 }
@@ -116,14 +114,12 @@ impl<R: CalibrationAccess> Level for CalibrationClock<'_, R> {
     type TakeDownFault = core::convert::Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(self.registers)
-            .enable_calibration_clock();
+        crate::registers::front_end_clocks(self.registers).enable_calibration_clock();
         Ok(())
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(self.registers)
-            .disable_calibration_clock();
+        crate::registers::front_end_clocks(self.registers).disable_calibration_clock();
         Ok(())
     }
 }
@@ -146,20 +142,18 @@ where
     T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
     R: CalibrationAccess,
 {
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers).reset_module();
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
+    crate::registers::front_end_frequency(registers).reset_module();
+    crate::registers::front_end_frequency(registers)
         .set_hardware_control(PhyFrequencyControl::Software);
     crate::wait::settle::<_>(timer, crate::wait::SETTLE_TWO_MICROS);
     for host in [Host::Host0, Host::Host1] {
-        if oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers).is_busy(host) {
+        if crate::registers::analog_bus(registers).is_busy(host) {
             record.master_found_busy(WaitSite::RegistrationMasterReset, host);
-            oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers)
-                .pulse_master_reset(host);
+            crate::registers::analog_bus(registers).pulse_master_reset(host);
             let Ok(sampled) = MASTER_RESET.run_held(
                 |hold| crate::wait::settle::<_>(timer, hold),
                 || {
-                    let idle = !oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers)
-                        .is_busy(host);
+                    let idle = !crate::registers::analog_bus(registers).is_busy(host);
                     Ok::<_, core::convert::Infallible>(idle.then_some(()))
                 },
             );
@@ -208,7 +202,7 @@ pub(super) async fn registration<T, R, O>(
 ) -> Result<(), PhyFault>
 where
     T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess + CalibrationAccess,
+    R: crate::registers::SensorAccess + CalibrationAccess,
     O: PhyObserver,
 {
     let held = ForceHeld::<T, R> { timer, registers };
@@ -251,7 +245,7 @@ where
         // The final read's value: nothing reads it, as nothing reads the
         // vendor's. One poll, an observation settle (20 µs at most).
         oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::read_byte(
-            oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master(held.registers),
+            crate::registers::partition::analog_master(held.registers),
             FINAL_BYTE,
             crate::wait::poll::observed(timer, crate::wait::Polled::BusCommand),
         )

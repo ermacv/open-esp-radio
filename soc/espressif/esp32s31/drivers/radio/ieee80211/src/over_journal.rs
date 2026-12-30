@@ -1,13 +1,14 @@
 //! The port's radio over a journal of register accesses, for the tests of this crate: `testing/radio` lends the same
 //! to those above it, and is built over another copy of this one.
 
+use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 use oer_ip_espressif_wifi_mac_block::{AtReset, Mac, Open, receive::Limits};
 use oer_portable_machine_mmio::hook::{Hook, HookedPlaces};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::registers::PhyRegisters;
 use oer_soc_espressif_esp32s31_hal::radio::{
     clocks::{RadioClocks, WifiBusHeld},
     hooked::{parts, reference},
-    partitions::{RadioHardware, RadioPartitions, RadioParts},
-    phy::{PhyChannelWidth, PhyModule, PhyPartition},
+    partitions::{RadioHardware, RadioPartitions},
     places::RadioPlaces,
 };
 
@@ -20,24 +21,10 @@ use crate::{
 /// The DMA memory of the image that a journal's run stands for.
 pub(crate) const DMA_MEMORY: core::ops::Range<usize> = 0x2f00_5100..0x2f01_f300;
 
-/// The PHY's module, given to `run`: of a radio that is split over `log`, its modem clocks free.
-pub(crate) fn with_phy_module<'l, H: Hook, R>(
-    log: &'l H,
-    run: impl FnOnce(PhyModule<'_, HookedPlaces<'l, H>>) -> R,
-) -> R {
-    let RadioPartitions {
-        mut clocks,
-        mut phy,
-        mut analog,
-        ..
-    } = RadioHardware::compose(parts(log), 0..0).split(reference(log));
-    run(PhyModule::over(&mut clocks, &mut phy, &mut analog))
-}
-
 /// The radio's clocks with nothing held and the PHY's words, for a test of Wi-Fi's level without a PHY.
 pub(crate) struct ClocksAndPhy<P: RadioPlaces> {
     pub(crate) clocks: RadioClocks<P>,
-    pub(crate) phy: PhyPartition<P>,
+    pub(crate) phy: PhyRegisters<P>,
 }
 
 impl<P: MacPlaces> LendsRadio for ClocksAndPhy<P> {
@@ -52,16 +39,11 @@ impl<P: MacPlaces> LendsRadio for ClocksAndPhy<P> {
 
 /// Both over `log`.
 pub(crate) fn clocks_and_phy<H: Hook>(log: &H) -> ClocksAndPhy<HookedPlaces<'_, H>> {
-    let RadioParts {
-        radio_clocks,
-        radio_phy,
-        coexistence,
-        shared_radio,
-        ..
-    } = parts(log);
+    let RadioPartitions { clocks, phy, .. } =
+        RadioHardware::compose(parts(log), 0..0).split(reference(log));
     ClocksAndPhy {
-        clocks: RadioClocks::new(radio_clocks, reference(log)),
-        phy: PhyPartition::new(radio_phy, coexistence, shared_radio),
+        clocks,
+        phy: PhyRegisters::new(phy),
     }
 }
 

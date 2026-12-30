@@ -25,14 +25,15 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, EntryIndex, JournalLog, Region, RunInstant, offset};
 use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::{Address as ImageAddress, Image as Space, Offset};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::hooked::with_hardware_and_sensor;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PhyConfig, PhyState, fault::PhyFault, register_state,
 };
-use oer_soc_espressif_esp32s31_hal::analog_i2c;
-use oer_soc_espressif_esp32s31_hal::{
-    radio::clocks::WithCalibration,
-    radio::owner::{CalibrationAccess, SensedHardware},
+use oer_soc_espressif_esp32s31_drivers_radio_phy::{
+    registers::SensedHardware, registers::access::CalibrationAccess,
 };
+use oer_soc_espressif_esp32s31_hal::analog_i2c;
+use oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogSpace;
@@ -42,7 +43,6 @@ use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::radio::stand;
-use oer_soc_espressif_esp32s31_testing_radio::with_hardware_and_sensor;
 
 use crate::ours::{Counting, to_end};
 use crate::within::Within;
@@ -540,7 +540,7 @@ pub fn journal(world: World, start: Start) -> JournalLog<Devices, Mark> {
 /// Our registration, `register_state`, over `hardware`, `state` made
 /// fresh, its waits on `counter`: the channel it tuned.
 pub async fn ours<
-    R: CalibrationAccess + oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess,
+    R: CalibrationAccess + oer_soc_espressif_esp32s31_drivers_radio_phy::registers::SensorAccess,
     A: oer_portable_machine_model::Answers,
 >(
     counter: &Counting<'_, A>,

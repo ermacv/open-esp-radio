@@ -12,6 +12,7 @@ use oer_analysis_riscv_execute::{Memory, Reg};
 use oer_portable_machine_model::JournalLog;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_values_address_space::{Address, Image as Space};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::registers::SensedHardware;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     Channel14Mic, ChannelRequest, ForceTxRxDepth, NoopPhyObserver, PhyConfig, PhyGrantProtectPort,
     PhyState, PhyTxDcMode, TxDc, calibration, channel, dcode, execute_rf_close_with_hal,
@@ -24,7 +25,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     tx_dc, tx_power,
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift;
-use oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware;
 
 use crate::{
     ours::{Counting, to_end},
@@ -144,7 +144,7 @@ const FOURTEEN: ChannelRequest = ChannelRequest {
         Some(frequency) => frequency,
         None => panic!("2 484 MHz is a frequency of the table"),
     },
-    width: oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz20,
+    width: oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth::Mhz20,
 };
 
 const ABOVE: ChannelRequest = ChannelRequest {
@@ -152,7 +152,7 @@ const ABOVE: ChannelRequest = ChannelRequest {
         Some(frequency) => frequency,
         None => panic!("2 447 MHz is a frequency of the table"),
     },
-    width: oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryAbove,
+    width: oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth::Mhz40SecondaryAbove,
 };
 
 const BELOW: ChannelRequest = ChannelRequest {
@@ -160,7 +160,7 @@ const BELOW: ChannelRequest = ChannelRequest {
         Some(frequency) => frequency,
         None => panic!("2 452 MHz is a frequency of the table"),
     },
-    width: oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryBelow,
+    width: oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth::Mhz40SecondaryBelow,
 };
 
 /// Each request as the vendor's `phy_chip_set_chan` takes it: raw

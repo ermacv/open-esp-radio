@@ -7,14 +7,15 @@ use oer_ip_espressif_fe_model::power_detector::{SEEN_READY_BEHIND_A_TRIGGER, Sar
 use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_portable_machine_model::{JournalLog, JournalPlaces, RunDuration, offset};
 use oer_portable_time_values::Duration;
+use oer_soc_espressif_esp32s31_drivers_radio_phy::hooked::with_sensed_hardware;
+use oer_soc_espressif_esp32s31_drivers_radio_phy::registers::SensedHardware;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     PhyTxCalibrationParameters, TransmitDcPoints, Unwatched, pwdet,
     record::{PhyRecord, WaitSite},
     start_conversion,
 };
-use oer_soc_espressif_esp32s31_hal::radio::{clocks::WithCalibration, owner::SensedHardware};
+use oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration;
 use oer_soc_espressif_esp32s31_testing_models::regions::fe;
-use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 use super::{Devices, Pair, Start, Step, with_pace};
 

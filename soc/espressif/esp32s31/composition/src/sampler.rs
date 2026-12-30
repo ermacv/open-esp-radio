@@ -565,8 +565,10 @@ mod chip {
     };
     use crate::{Esp32s31, secondary::Hart1Counter};
     use oer_portable_machine_riscv::OnHart;
-    use oer_soc_espressif_esp32s31_hal::peripherals::timer_group::{
-        self, AlarmInterrupt, AlarmOn, AlarmParts, Group1,
+    use oer_soc_espressif_esp32s31_hal::{
+        peripherals::timer_group, peripherals::timer_group::AlarmInterrupt,
+        peripherals::timer_group::AlarmOn, peripherals::timer_group::AlarmParts,
+        peripherals::timer_group::Group1,
     };
     use oer_soc_espressif_family_interrupt_table::{
         Entry, InterruptSource, Leaves, Line, LineByte, Open, SourceNumber,

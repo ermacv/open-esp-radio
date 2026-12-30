@@ -10,8 +10,7 @@
 //!   clocks, and sleep;
 //! - [`peripherals`]: the ordinary blocks;
 //! - [`radio`]: the radio's partitions and their root ([`radio::partitions`]), its clocks, which the PHY
-//!   and each protocol share ([`radio::clocks`]), and what an operation of the PHY is lent
-//!   ([`radio::owner`]);
+//!   and each protocol share ([`radio::clocks`]);
 //! - [`system`]: the root ([`system::root`]), which claims the chip once and splits the PAC's
 //!   partitions among all of these, the bootstrap's owners, the harts and the platform's port.
 //!

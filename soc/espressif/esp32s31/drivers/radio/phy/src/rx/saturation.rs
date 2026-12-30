@@ -46,7 +46,7 @@ const SATURATION_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
 struct DebugMode<
     'a,
     K: oer_portable_time_contracts_settle::SettleCounter + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
+    R: crate::registers::access::SharedPhyContext,
 > {
     counter: &'a K,
     registers: &'a mut R,
@@ -54,7 +54,7 @@ struct DebugMode<
 
 impl<
     K: oer_portable_time_contracts_settle::SettleCounter + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
+    R: crate::registers::access::SharedPhyContext,
 > crate::scope::Level for DebugMode<'_, K, R>
 {
     type SetUpFault = crate::fault::PhyFault;
@@ -91,7 +91,7 @@ pub(crate) fn rx_saturation<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
+    registers: &mut impl crate::registers::access::SharedPhyContext,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<PhyRxSaturation, crate::fault::PhyFault> {
@@ -106,9 +106,7 @@ pub(crate) fn rx_saturation<
         crate::wait::short_settle(counter, SATURATION_SETTLE);
         let mut saturated_samples = 0_u8;
         for _ in 0..PHY_RX_SATURATION_SAMPLE_COUNT {
-            if oer_soc_espressif_esp32s31_hal::radio::phy::estimator(level.registers)
-                .sample_activity()
-            {
+            if crate::registers::estimator(level.registers).sample_activity() {
                 saturated_samples = saturated_samples.wrapping_add(1);
             }
         }

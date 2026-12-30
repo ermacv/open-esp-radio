@@ -13,23 +13,20 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::init::{
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTxTargetPowerProfile;
+use oer_soc_espressif_esp32s31_drivers_radio_phy::registers::PhyRegisters;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     SensorPlacement, SensorSupply, ShutSensor,
 };
 use oer_soc_espressif_esp32s31_hal::radio::clocks::{RadioClocks, Reference};
 use oer_soc_espressif_esp32s31_hal::radio::partitions::{RadioHardware, RadioPartitions};
-use oer_soc_espressif_esp32s31_hal::radio::phy::PhyPartition;
 use oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_soc_espressif_esp32s31_platform_board as board;
 
 /// What the session owns, everything off.
 pub struct SessionParts {
     /// The words by which the modem is clocked, for the PHY and for Wi-Fi.
     pub clocks: RadioClocks,
-    pub phy: PhyPartition,
-    /// The analog bus, lent to a registration for its life.
-    pub bus: AnalogBus,
+    pub phy: PhyRegisters,
     pub sensor: ShutSensor<SensorPlacement>,
     /// What the sensor stands on.
     pub sensor_supply: SensorSupply,
@@ -44,7 +41,6 @@ pub fn split(radio: RadioHardware, reference: Reference) -> (SessionParts, WifiR
         clocks,
         phy,
         wifi,
-        analog: bus,
         sensor,
         sensor_supply,
     } = radio.split(reference);
@@ -52,8 +48,7 @@ pub fn split(radio: RadioHardware, reference: Reference) -> (SessionParts, WifiR
     (
         SessionParts {
             clocks,
-            phy,
-            bus,
+            phy: PhyRegisters::new(phy),
             sensor,
             sensor_supply,
             wifi,

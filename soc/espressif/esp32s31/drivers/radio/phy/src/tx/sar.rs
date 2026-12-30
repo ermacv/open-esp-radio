@@ -79,21 +79,20 @@ const fn polled(site: WaitSite) -> Polled {
 /// [`PhyFault`]: the poll never saw ready; the record keeps `site`.
 pub fn start_conversion<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
+    registers: &mut impl crate::registers::access::SharedPhyAccess,
     watch: &mut W,
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<(), PhyFault> {
     crate::hardware::arm_phy_power_detector_tone(registers);
     crate::wait::short_settle(counter, crate::wait::SETTLE_ONE_MICRO);
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-        .trigger_power_detector_sar();
+    crate::registers::front_end_baseband(registers).trigger_power_detector_sar();
     crate::wait::short_settle(counter, crate::wait::SETTLE_TWO_MICROS);
     // The poll begins here: the settle before it is its hold, not its
     // bound.
     let started = (K::COUNTS || W::WATCHES).then(|| counter.sample());
     let Ok(sampled) = READY_POLL.run(counter, || {
-        let ready = oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        let ready = crate::registers::front_end_baseband(registers)
             .power_detector_ready()
             .then_some(());
         Ok::<_, core::convert::Infallible>(ready)
@@ -130,7 +129,7 @@ pub fn start_conversion<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
 /// the record keeps `site`.
 pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
+    registers: &mut impl crate::registers::access::SharedPhyAccess,
     arm: ToneArm,
     watch: &mut W,
     record: &mut PhyRecord,
@@ -140,10 +139,7 @@ pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
     if arm == ToneArm::Cleared {
         crate::hardware::clear_phy_power_detector_tone_arm(registers);
     }
-    Ok(
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-            .power_detector_sar_sample(),
-    )
+    Ok(crate::registers::front_end_baseband(registers).power_detector_sar_sample())
 }
 
 /// `samples` conversions ([`convert`]) and their average,
@@ -155,7 +151,7 @@ pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
 /// conversions after it do not run and the record keeps `site`.
 pub(crate) fn tone_sar<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
+    registers: &mut impl crate::registers::access::SharedPhyAccess,
     samples: core::num::NonZeroU8,
     arm: ToneArm,
     record: &mut PhyRecord,

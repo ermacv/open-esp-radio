@@ -8,8 +8,8 @@
 //! `phy_set_channel_rfpll_freq_new` (the table form: rev0 ROM
 //! `phy_set_chan_freq_sw_start`, `phy_wait_freq_set_busy`, `phy_nrx_freq_set`).
 
+use crate::registers::access::SharedPhyAccess;
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
-use oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess;
 
 use analog_i2c::rfpll::capacitor_search_status::CapacitorSearchStatus;
 
@@ -464,7 +464,7 @@ pub fn await_frequency<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     site: WaitSite,
 ) -> Result<(), PhyFault> {
     let Ok(sampled) = FREQUENCY_READY.tallied(counter, Polled::FrequencyReady, || {
-        let ready = oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
+        let ready = crate::registers::front_end_frequency(registers)
             .frequency_ready()
             .then_some(());
         Ok::<_, core::convert::Infallible>(ready)
@@ -489,11 +489,9 @@ pub fn switch_synthesizer<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<(), PhyFault> {
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
-        .start_channel_switch(frequency.index());
+    crate::registers::front_end_frequency(registers).start_channel_switch(frequency.index());
     crate::wait::short_settle(counter, SETTLE_ONE_MICRO);
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
-        .clear_channel_switch();
+    crate::registers::front_end_frequency(registers).clear_channel_switch();
     crate::wait::short_settle(counter, SWITCH_SETTLE);
     await_frequency::<K>(counter, registers, record, site)
 }
@@ -515,9 +513,8 @@ pub(crate) fn set_table_frequency<K: SettleCounter + crate::wait::WaitTally + ?S
     site: WaitSite,
 ) -> Result<(), PhyFault> {
     switch_synthesizer::<K>(counter, registers, frequency, record, site)?;
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_channel(registers)
-        .configure_receiver_frequency(oer_ip_espressif_wifi_bb_block::channel::ReceiverMhz::new(
-            frequency.mhz(),
-        ));
+    crate::registers::baseband_channel(registers).configure_receiver_frequency(
+        oer_ip_espressif_wifi_bb_block::channel::ReceiverMhz::new(frequency.mhz()),
+    );
     Ok(())
 }

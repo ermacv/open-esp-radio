@@ -1,23 +1,20 @@
 //! What the chip gives its temperature sensor (`ip/espressif/tsens`): what it stands on, as the
-//! unit's [`Supply`], and the byte of its range on the analog bus.
+//! unit's [`Supply`].
 //!
 //! The sensor is a device beside the analog bus, above the PHY. Its clock and reset are
 //! `LP_PERICLKRST.TSENS_CTRL`, and it stands on another device, the analog side
 //! ([`SarSide`], `PMU.ANA_PERI_PWR_CTRL`), whose SAR block holds the sensor's
 //! range. The split hands both to the composition with the sensor. It is switched on and off, and
 //! its waits are held, by the unit's driver (`ip/espressif/tsens/driver`). The reading's procedure
-//! (rev0 ROM `phy_tsens_temp_read`) is the PHY's, over
-//! [`SensorAccess`](crate::radio::owner::SensorAccess).
+//! (rev0 ROM `phy_tsens_temp_read`) is the PHY's, and so is the byte of the
+//! sensor's range on the analog bus (`drivers/radio/phy`).
 //!
 //! SOURCE: pinned IDF S31 `regi2c_ctrl_ll.h` (the power and reset edges), rev0 ROM
 //! `phy_tsens_temp_read` (the reading).
 #![forbid(unsafe_code)]
 
-use oer_portable_bus_byte_registers::{ByteField, FieldValue};
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{self as analog_bus, Request};
 use oer_soc_espressif_esp32s31_ip_lp_periclkrst_block::SensorClock;
 use oer_soc_espressif_esp32s31_ip_pmu_block::SarSide;
-use oer_soc_espressif_esp32s31_pac::analog_i2c;
 
 use oer_ip_espressif_tsens_block::registers::clocks;
 use oer_portable_machine_mmio::{At, ChipPlaces, Places, StandsOn};
@@ -145,35 +142,5 @@ impl<P: SensorPlaces> Drop for SensorOn<'_, P> {
     }
 }
 
-/// The sensor's DAC field on its routed byte.
-pub(crate) const DAC: ByteField<Request> = match analog_bus::routed_field(
-    analog_i2c::saradc::i2c_saradc_tsens_dac::I2C_SARADC_TSENS_DAC,
-) {
-    Some(field) => field,
-    None => panic!("a host serves the field's block"),
-};
-
-/// `range`'s number in its field: the field alone is written, so that the two bits above it stay
-/// as the power-on left them (HW_S31_TSENS_BITS_ABOVE_THE_RANGE_20261225).
-pub(crate) const fn placed(range: Range) -> FieldValue<Request> {
-    macro_rules! fits {
-        ($range:expr) => {
-            match DAC.place($range.dac()) {
-                Some(placed) => placed,
-                None => panic!("a range's number fits its field"),
-            }
-        };
-    }
-    const TO_125: FieldValue<Request> = fits!(Range::To125);
-    const TO_100: FieldValue<Request> = fits!(Range::To100);
-    const TO_80: FieldValue<Request> = fits!(Range::To80);
-    const TO_50: FieldValue<Request> = fits!(Range::To50);
-    const TO_20: FieldValue<Request> = fits!(Range::To20);
-    match range {
-        Range::To125 => TO_125,
-        Range::To100 => TO_100,
-        Range::To80 => TO_80,
-        Range::To50 => TO_50,
-        Range::To20 => TO_20,
-    }
-}
+#[cfg(test)]
+mod tests;

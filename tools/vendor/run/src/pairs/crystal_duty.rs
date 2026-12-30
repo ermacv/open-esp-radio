@@ -6,6 +6,7 @@ use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::{JournalLog, RunInstant, host_idle::HostIdle};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::hooked::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     FIRST_PASS, crystal_duty,
     record::{PhyRecord, WaitSite},
@@ -16,7 +17,6 @@ use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
 };
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 use super::left_out::{Gone, left_out, read_of};
 use super::{Devices, Pair, Start, Step};

@@ -90,7 +90,7 @@ fn vendor_power(
             0,
         )?;
         let path = PbusPoint::new(Selector::Bb, PbusPath::First);
-        let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers).read_result(path);
+        let value = crate::registers::pbus(registers).read_result(path);
         force(registers, record, path, value.with_bit_1())?;
         force(
             registers,
@@ -506,7 +506,7 @@ fn the_level_sets_the_fields_and_writes_them_back() {
             },
             |log| {
                 let _vendor = on(log, |timer, registers, record| {
-                    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+                    crate::registers::front_end_baseband(registers)
                         .apply_txdc_power_detector_calibration();
                     let mut place =
                         crate::tx::dc_offset::TxDc::with_power_detector_rows(TX_DC_PWDET);
@@ -519,8 +519,7 @@ fn the_level_sets_the_fields_and_writes_them_back() {
                         record,
                         WaitSite::TxDcPowerDetector,
                     );
-                    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-                        .restore_txdc_power_detector();
+                    crate::registers::front_end_baseband(registers).restore_txdc_power_detector();
                 });
             },
         );

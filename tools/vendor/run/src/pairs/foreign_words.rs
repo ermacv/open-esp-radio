@@ -12,9 +12,9 @@ use oer_ip_espressif_wifi_mac_block::registers::{channel_tx_offset_control, radi
 use oer_portable_machine_model::offset;
 
 use oer_analysis_journal_run::planes::Mark;
+use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 use oer_portable_machine_model::{Direction, Entry, JournalLog, RawAccess, Region};
 use oer_portable_values_address_space::Offset;
-use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_esp32s31_testing_radio::{wifi_off, with_mac_parts};
 

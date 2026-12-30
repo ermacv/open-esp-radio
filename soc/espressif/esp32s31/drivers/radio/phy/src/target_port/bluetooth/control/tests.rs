@@ -2,6 +2,7 @@ use std::vec::Vec;
 
 use super::Control::{self, ConfigureCalibration, Restore};
 use super::{HIGH, LOW, SITE, control};
+use crate::hooked::with_sensed_hardware;
 use crate::{
     analog::i2c::{FilterCode, analog_i2c::Address},
     fault::PhyFault,
@@ -16,7 +17,6 @@ use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 type Devices = PhyDevices<FromFacts>;
 

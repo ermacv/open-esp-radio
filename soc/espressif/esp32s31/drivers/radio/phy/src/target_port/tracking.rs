@@ -35,12 +35,10 @@
 use super::bbpll::BbpllCalibration;
 use core::convert::Infallible;
 
+use crate::registers::access::{SharedPhyAccess, SharedPhyContext, WifiBusAccess};
 use oer_ip_espressif_fe_block::registers::{
     frequency_parameter_1_status::BasebandMode,
     table_memory_index_source::ForceDigitalGainEnable as PhyForcedDigitalGain,
-};
-use oer_soc_espressif_esp32s31_hal::radio::owner::{
-    SharedPhyAccess, SharedPhyContext, WifiBusAccess,
 };
 
 use super::{ObserverSlot, PhyGrantProtectPort, PhyObserver};
@@ -68,8 +66,7 @@ impl<R: SharedPhyContext> Level for Compensated<'_, R> {
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(self.registers)
-            .restore_tx_gain_compensation();
+        crate::registers::front_end_baseband(self.registers).restore_tx_gain_compensation();
         Ok(())
     }
 }
@@ -110,14 +107,13 @@ impl<R: SharedPhyContext> Level for BasebandOff<'_, R> {
     type TakeDownFault = Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(self.registers)
-            .set_wifi(oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Disabled);
+        crate::registers::modem_baseband(self.registers)
+            .set_wifi(oer_soc_espressif_esp32s31_ip_modem_syscon_block::WifiEnable::Disabled);
         Ok(())
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(self.registers)
-            .enable_mac_side();
+        crate::registers::modem_baseband(self.registers).enable_mac_side();
         Ok(())
     }
 }
@@ -131,11 +127,9 @@ where
     K: oer_portable_time_contracts_settle::SettleCounter + ?Sized,
     R: SharedPhyAccess,
 {
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
-        .set_baseband_mode(BasebandMode::Calibration);
+    crate::registers::front_end_frequency(registers).set_baseband_mode(BasebandMode::Calibration);
     crate::wait::short_settle(counter, crate::wait::SETTLE_TWO_MICROS);
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
-        .observe_software_frequency_boundary();
+    crate::registers::front_end_frequency(registers).observe_software_frequency_boundary();
 }
 
 /// The hardware frequency control off ([`disable_hardware_frequency`]), idle again at its
@@ -159,8 +153,7 @@ where
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(self.registers)
-            .set_baseband_mode(BasebandMode::Idle);
+        crate::registers::front_end_frequency(self.registers).set_baseband_mode(BasebandMode::Idle);
         Ok(())
     }
 }
@@ -175,20 +168,18 @@ impl<R: SharedPhyContext> Level for DigitalGain<'_, R> {
     type TakeDownFault = Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(self.registers)
-            .configure_forced_digital_gain(
-                PhyForcedDigitalGain::Enabled,
-                oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120),
-            );
+        crate::registers::front_end_clocks(self.registers).configure_forced_digital_gain(
+            PhyForcedDigitalGain::Enabled,
+            oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120),
+        );
         Ok(())
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(self.registers)
-            .configure_forced_digital_gain(
-                PhyForcedDigitalGain::Disabled,
-                oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120),
-            );
+        crate::registers::front_end_clocks(self.registers).configure_forced_digital_gain(
+            PhyForcedDigitalGain::Disabled,
+            oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120),
+        );
         Ok(())
     }
 }
@@ -197,7 +188,7 @@ impl<R: SharedPhyContext> Level for DigitalGain<'_, R> {
 /// at its take-down.
 struct BandwidthZero<'r, R> {
     registers: &'r mut R,
-    width: oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth,
+    width: oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth,
 }
 
 impl<R: WifiBusAccess> Level for BandwidthZero<'_, R> {
@@ -207,7 +198,7 @@ impl<R: WifiBusAccess> Level for BandwidthZero<'_, R> {
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         crate::hardware::configure_phy_channel_bandwidth(
             self.registers,
-            oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz20,
+            oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth::Mhz20,
         );
         Ok(())
     }
@@ -358,12 +349,11 @@ fn publish_wifi_gain<R: SharedPhyContext>(
     gain_base: crate::tx::gain::GainBase,
 ) {
     let mut generator = state.tracking_gain_generator(frequency, gain_base);
-    let base =
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(registers).table_base_index();
+    let base = crate::registers::front_end_clocks(registers).table_base_index();
     for entry in oer_portable_values_bounded::Index::<32>::every() {
         let gain = crate::channel::next_wifi_tx_gain(&mut generator);
         let (seed, config) = state.tracking_gain_seed(gain.baseband);
-        oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(registers).write_gain_entry(
+        crate::registers::pbus_memory(registers).write_gain_entry(
             crate::hardware::tx_gain_memory_entry(base.after(entry.widen()), gain, seed, config),
         );
     }
@@ -396,9 +386,7 @@ pub fn calibration<K, R, G, O>(
 ) -> Result<CalibrationProgress, crate::fault::PhyFault>
 where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess
-        + SharedPhyContext
-        + WifiBusAccess,
+    R: crate::registers::SensorAccess + SharedPhyContext + WifiBusAccess,
     G: PhyGrantProtectPort,
     O: PhyObserver,
 {
@@ -443,9 +431,7 @@ fn common<K, R, G, O>(
 ) -> Result<crate::tracking::parameters::CommonProgress, crate::fault::PhyFault>
 where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess
-        + SharedPhyContext
-        + WifiBusAccess,
+    R: crate::registers::SensorAccess + SharedPhyContext + WifiBusAccess,
     G: PhyGrantProtectPort,
     O: PhyObserver,
 {

@@ -7,8 +7,8 @@
 //!
 //! This crate turns a cold radio owner into a registered calibration epoch,
 //! tracks it, and closes RF while the registration stays. It deliberately has no dependency on
-//! `esp-wifi-sys`, vendor archives, or a radio/Wi-Fi ROM ABI. PAC ownership and
-//! semantic register access come from the HAL; protocol roles and executors
+//! `esp-wifi-sys`, vendor archives, or a radio/Wi-Fi ROM ABI. The PAC's partition comes
+//! from the HAL, and [`registers`] is made of it; protocol roles and executors
 //! live above this layer.
 //!
 //! Start with [`PhyConfig`] and the registration state machine. The PHY has
@@ -103,6 +103,9 @@ macro_rules! routed_field {
     };
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod hooked;
+pub mod registers;
 mod target_port;
 pub mod wait;
 
@@ -131,7 +134,7 @@ mod journal_runs;
 // The procedures a reader outside the crate runs against the vendor's own
 // (`tools/vendor/run`), each opened by the comparison that runs
 // it. Each takes `&mut impl SharedPhyContext`, which only the holder of the
-// PHY's state right (or the HAL's journal in a test) is lent.
+// PHY's state right (or `hooked` in a test) is lent.
 pub use analog::crystal_duty::{FIRST_PASS, crystal_duty};
 pub use analog::dcode::dcode;
 pub use analog::frequency::{PhyChannelFrequencyInitRequest, channel_frequency_init};

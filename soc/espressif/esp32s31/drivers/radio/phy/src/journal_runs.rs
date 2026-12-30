@@ -4,12 +4,12 @@
 //! each side asks of the run's time. The vendor's steps that several leaves share are written
 //! here once.
 
+use crate::hooked::with_sensed_hardware;
 use oer_portable_machine_model::{Answers, JournalLog, Unmarked, compare_runs};
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_contracts_settle::{Ask, SettleCounter, SettleLimit};
 use oer_portable_time_values::Duration;
 use oer_portable_time_values::Instant;
-use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 use crate::record::PhyRecord;
 use crate::wait::{Polled, Seen, WaitTally, Waited};
@@ -151,12 +151,11 @@ pub(crate) fn selected_channel<A: Answers>(log: &JournalLog<A>) -> Option<u8> {
 }
 
 /// The chip's blocks over the models `A`.
-pub(crate) type Journalled<'h, 'a, A> =
-    oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware<
-        'h,
-        oer_portable_machine_model::JournalPlaces<'a, A, Unmarked>,
-        oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
-    >;
+pub(crate) type Journalled<'h, 'a, A> = crate::registers::SensedHardware<
+    'h,
+    oer_portable_machine_model::JournalPlaces<'a, A, Unmarked>,
+    oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
+>;
 
 /// `run` over the chip's blocks on `log`, TSENS acquired as the leaves run
 /// under it, on the run's counter: its result and the record it left.
@@ -251,14 +250,12 @@ pub(crate) fn work_mode<A: Answers>(
     hardware: &mut Journalled<'_, '_, A>,
 ) {
     if crate::analog::pbus::leave_debug_mode(hardware)
-        == oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Enabled
+        == oer_soc_espressif_esp32s31_ip_modem_syscon_block::WifiEnable::Enabled
     {
         settle(counter, Duration::from_micros(1));
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
-            .configure_pbus_work_mode_pulse();
+        crate::registers::baseband_agc(hardware).configure_pbus_work_mode_pulse();
         settle(counter, Duration::from_micros(2));
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
-            .clear_pbus_work_mode_pulse();
+        crate::registers::baseband_agc(hardware).clear_pbus_work_mode_pulse();
     }
 }
 
@@ -301,7 +298,7 @@ pub(crate) fn vendor_force_txrx_off<K, R>(
     call: PairCall,
 ) where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
+    R: crate::registers::access::SharedPhyAccess,
 {
     use crate::analog::pbus::{ForceTxRx, force_txrx};
     *count = match call {

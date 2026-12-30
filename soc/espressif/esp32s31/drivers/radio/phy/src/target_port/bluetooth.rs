@@ -11,7 +11,7 @@
 //! the machine's it replaces, block for block against the vendor
 //! (`cargo vendor-run registration`).
 
-use oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext;
+use crate::registers::access::SharedPhyContext;
 
 use super::Timer;
 use crate::{
@@ -234,8 +234,7 @@ where
             PbusPoint::new(Selector::Bb, PbusPath::Second),
             0,
         ))?;
-        let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
-            .read_result(FORCED_PATH);
+        let value = crate::registers::pbus(self.registers).read_result(FORCED_PATH);
         self.force(ForceTest::new(FORCED_PATH, value.with_bit_1()))?;
         self.force(ForceTest::new(
             PbusPoint::new(Selector::RftxA, PbusPath::Second),

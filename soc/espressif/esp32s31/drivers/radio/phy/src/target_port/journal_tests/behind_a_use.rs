@@ -7,16 +7,16 @@
 use std::collections::BTreeMap;
 use std::vec::Vec;
 
+use crate::hooked::with_phy_module;
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
+use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 use oer_ip_espressif_wifi_mac_model::words::{CHANNEL, PRIMARY_PLACE};
 use oer_portable_machine_mmio::hook::Hook as _;
 use oer_portable_machine_model::{Direction, JournalLog, RunInstant};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::{Address, saradc, txrf};
-use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{AnalogSpace, ReadWrite, command_of};
 use oer_soc_espressif_esp32s31_testing_models::{facts::FromFacts, radio::open_wifi_bus, regions};
-use oer_soc_espressif_esp32s31_testing_radio::with_phy_module;
 
 use super::behind_a_failure::{
     Chip, Late, Place, Registration, Turned, Walk, begins_from_one_state, behind, front_end,
