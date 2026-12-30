@@ -382,6 +382,16 @@ fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
 
 fn receives(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     let joined = Joined::to(cx, wide)?;
+    // MEASURE: a hundred echoes of the router's, each alone.
+    let mut lone = Vec::new();
+    for ten in 0..10 {
+        lone.extend(traffic::pings(
+            cx,
+            &format!("ht40-receives-lone-{ten}"),
+            joined.address,
+        )?);
+    }
+    cx.measure("lone-echoes", json!(lone));
     let taken = to_the_station(
         cx,
         &joined.socket,
