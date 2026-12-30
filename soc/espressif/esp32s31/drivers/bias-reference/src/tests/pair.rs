@@ -45,9 +45,9 @@ fn vendor(reference: &Rc<Reference>, start: Start, code: Option<u8>) -> Vec<Comm
 }
 
 /// `commands`, a look that found what the one before it found left out: how often a side looks at a flag
-/// is its own pace.
+/// is its own pace. A write made twice stands.
 fn once(mut commands: Vec<Command>) -> Vec<Command> {
-    commands.dedup();
+    commands.dedup_by(|look, before| look.direction == ReadWrite::Read && look == before);
     commands
 }
 

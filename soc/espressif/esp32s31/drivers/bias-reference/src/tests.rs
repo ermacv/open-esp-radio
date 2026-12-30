@@ -8,7 +8,7 @@ use oer_portable_machine_model::{Entry, JournalLog, RunInstant, Unmarked};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
-    AnalogAsWritten, AnalogSpace, Command, HostScript, OnTheBus, bus_view,
+    AnalogAsWritten, AnalogSpace, Command, HostScript, OnTheBus, ReadWrite, bus_view,
 };
 use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_pac::{
