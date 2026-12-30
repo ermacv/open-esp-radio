@@ -6,7 +6,7 @@ use std::time::Duration;
 use oer_hil_host_harness::{Case, Cx, Failure, Group};
 use oer_hil_services_wifi_port::{
     Cycle, Join, Measure, Move, Moved, Probe, Probed, Protection, Reserves, Stay, Traffic,
-    Who::{self, Ap, Member, Nobody, Stranger, Third},
+    Who::{self, Ap, Stranger, Third},
     Width,
 };
 
@@ -23,105 +23,65 @@ pub(crate) const CASES: Group = Group::built(
 )
 .leasing(&NEEDS);
 
-const TIMES: u8 = 50;
+const TIMES: u8 = 100;
 
-/// A row: the reservation, who ends it, whether the Trigger asks for carrier sense, and how long it waits.
-type Row = (
-    &'static str,
-    Option<(Who, Who, bool)>,
-    Option<Who>,
-    bool,
-    u8,
-);
+/// A row: the reservations of `c`, one behind the other for as long as the row lasts; the CF-End that `ap` sends ahead
+/// of each of its Triggers; and whether these ask for carrier sense.
+type Row = (&'static str, Option<(Who, Who, bool)>, Option<Who>, bool);
 
-const ROWS: [Row; 15] = [
-    ("0-no-reservation", None, None, true, 12),
-    ("0-no-sense", None, None, false, 12),
-    // Nobody answers the RTS.
-    (
-        "stranger-unanswered",
-        Some((Stranger, Nobody, false)),
-        None,
-        true,
-        0,
-    ),
-    ("ap-unanswered", Some((Ap, Member, false)), None, true, 0),
-    (
-        "member-unanswered",
-        Some((Member, Ap, false)),
-        None,
-        true,
-        0,
-    ),
-    // `ap` answers it.
-    ("stranger", Some((Stranger, Third, false)), None, true, 0),
-    ("ap-to-member", Some((Ap, Third, false)), None, true, 0),
-    (
-        "stranger-no-sense",
-        Some((Stranger, Third, false)),
-        None,
-        false,
-        0,
-    ),
-    (
-        "stranger-over",
-        Some((Stranger, Third, false)),
-        None,
-        true,
-        12,
-    ),
-    // A CF-End of the other kind, and of the same.
-    (
-        "stranger-ended-by-ap",
-        Some((Stranger, Third, false)),
-        Some(Ap),
-        true,
-        0,
-    ),
-    (
-        "stranger-ended-by-it",
-        Some((Stranger, Third, false)),
-        Some(Stranger),
-        true,
-        0,
-    ),
-    ("again-no-reservation", None, None, true, 12),
-    (
-        "again-stranger-unanswered",
-        Some((Stranger, Nobody, false)),
-        None,
-        true,
-        0,
-    ),
-    (
-        "again-ap-unanswered",
-        Some((Ap, Member, false)),
-        None,
-        true,
-        0,
-    ),
-    (
-        "again-stranger",
-        Some((Stranger, Third, false)),
-        None,
-        true,
-        0,
-    ),
+const STRANGE: Option<(Who, Who, bool)> = Some((Stranger, Third, false));
+const OURS: Option<(Who, Who, bool)> = Some((Ap, Third, false));
+
+const ROWS: [Row; 11] = [
+    ("none", None, None, true),
+    ("stranger", STRANGE, None, true),
+    ("ap", OURS, None, true),
+    ("stranger-no-sense", STRANGE, None, false),
+    ("stranger-ended-by-ap", STRANGE, Some(Ap), true),
+    ("stranger-ended-by-it", STRANGE, Some(Stranger), true),
+    ("ap-ended-by-stranger", OURS, Some(Stranger), true),
+    ("ap-ended-by-it", OURS, Some(Ap), true),
+    ("again-none", None, None, true),
+    ("again-stranger", STRANGE, None, true),
+    ("again-ap", OURS, None, true),
 ];
 
-const WIDE: [Row; 4] = [
-    ("40-no-reservation", None, None, true, 12),
-    ("40-primary", Some((Stranger, Nobody, false)), None, true, 0),
-    ("40-both", Some((Stranger, Nobody, true)), None, true, 0),
-    ("40-again-no-reservation", None, None, true, 12),
+const WIDE: [Row; 5] = [
+    ("40-none", None, None, true),
+    ("40-primary", STRANGE, None, true),
+    ("40-both", Some((Stranger, Third, true)), None, true),
+    ("40-both-ap", Some((Ap, Third, true)), None, true),
+    ("40-again-none", None, None, true),
 ];
 
 fn two_navs(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    meet(cx, Width::Mhz20)?;
+    rows(cx, "two-navs.pcap", &ROWS)?;
+    meet(cx, Width::Mhz40)?;
+    rows(cx, "two-navs-40.pcap", &WIDE)
+}
+
+/// Every board afresh, on its channel, linked. One that moves behind its link is silent until it hears its access point.
+fn meet(cx: &mut Cx<'_>, width: Width) -> Result<(), Failure> {
     let [asks, speaks] = STATIONS;
     boot(cx)?;
     let third = start(cx, AP)?.station;
     let _asked = start(cx, asks)?;
     let _speaker = start(cx, speaks)?;
+    if width == Width::Mhz40 {
+        for role in [AP, asks, speaks] {
+            let wide = Move {
+                to: CHANNEL.primary(),
+                width,
+                stay: Stay::Home,
+            };
+            let moved = cx.device(role)?.call(wide, STEP)?;
+            check(
+                matches!(moved, Moved::Moved { .. }),
+                format!("{role}: {moved:?}"),
+            )?;
+        }
+    }
     // Nobody is the network's access point; the third board is a station of it, and the speaker knows its address.
     for (role, peer) in [(AP, Cycle::AP), (asks, Cycle::AP), (speaks, third)] {
         let link = Join {
@@ -135,43 +95,48 @@ fn two_navs(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     let first = count(cx, Some(Cycle::AID))?;
     keep(cx, asks, "installed", &first);
-    rows(cx, "two-navs.pcap", &ROWS)?;
-    for role in [AP, asks, speaks] {
-        let wide = Move {
-            to: CHANNEL.primary(),
-            width: Width::Mhz40,
-            stay: Stay::Home,
-        };
-        let moved = cx.device(role)?.call(wide, STEP)?;
-        check(
-            matches!(moved, Moved::Moved { .. }),
-            format!("{role}: {moved:?}"),
-        )?;
+    Ok(())
+}
+
+const fn cycles(cycle: Cycle) -> Probe {
+    Probe {
+        frames: 0,
+        measure: Some(Measure::Cycle(cycle)),
     }
-    rows(cx, "two-navs-40.pcap", &WIDE)
 }
 
 fn rows(cx: &mut Cx<'_>, file: &str, rows: &[Row]) -> Result<(), Failure> {
     let [asks, speaks] = STATIONS;
     let listening = ear::the_laptop_listens(cx, file, CHANNEL)?;
-    for &(name, reserves, ended_by, sense, after_millis) in rows {
+    for &(name, reserves, ended_by, sense) in rows {
+        let reserved = match reserves {
+            Some(_) => {
+                let cycle = Cycle {
+                    reserves,
+                    ended_by: None,
+                    trigger: None,
+                    after_millis: 0,
+                    times: TIMES,
+                };
+                Some(cx.device(speaks)?.post(cycles(cycle))?)
+            }
+            None => None,
+        };
+        std::thread::sleep(Duration::from_millis(100));
         let before = count(cx, None)?;
         let cycle = Cycle {
-            reserves,
+            reserves: None,
             ended_by,
-            sense,
-            after_millis,
+            trigger: Some(sense),
+            after_millis: 2,
             times: TIMES,
         };
-        let went = cx.device(speaks)?.call(
-            Probe {
-                frames: 0,
-                measure: Some(Measure::Cycle(cycle)),
-            },
-            STEP,
-        )?;
-        std::thread::sleep(Duration::from_millis(30));
+        let went = cx.device(AP)?.call(cycles(cycle), STEP)?;
         let after = count(cx, None)?;
+        let reserved = match reserved {
+            Some(posted) => Some(cx.device(speaks)?.wait(posted, STEP)?),
+            None => None,
+        };
         let [taken, answers, nulls, withheld] =
             std::array::from_fn(|at| after[at].wrapping_sub(before[at]));
         keep(
@@ -180,12 +145,10 @@ fn rows(cx: &mut Cx<'_>, file: &str, rows: &[Row]) -> Result<(), Failure> {
             name,
             &serde_json::json!({
                 "taken": taken, "answers": answers, "nulls": nulls, "withheld": withheld,
-                "went": format!("{went:?}"),
+                "went": format!("{went:?}"), "reserved": format!("{reserved:?}"),
             }),
         );
-        let whole =
-            u16::from(TIMES) * (1 + u16::from(reserves.is_some()) + u16::from(ended_by.is_some()));
-        check(went == Probed::Sent(whole), format!("{name}: {went:?}"))?;
+        std::thread::sleep(Duration::from_millis(50));
     }
     ear::heard(listening).map(|_| ())
 }

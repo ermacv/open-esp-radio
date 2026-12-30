@@ -296,6 +296,7 @@ pub enum Raw {
         from: [u8; 6],
         to: [u8; 6],
         wide: bool,
+        after_millis: u8,
     },
     CfEnd {
         of: [u8; 6],
@@ -353,8 +354,16 @@ impl Raw {
     /// The zeroes behind the octets, how it goes, and how long after the end of the one before.
     pub const fn goes(&self) -> (u16, Goes, u32) {
         match self {
-            Self::Reserves { wide: true, .. } => (1_476, Goes::ByWideRts, 12_000),
-            Self::Reserves { wide: false, .. } => (976, Goes::ByRts, 12_000),
+            Self::Reserves {
+                wide: true,
+                after_millis,
+                ..
+            } => (1_476, Goes::ByWideRts, *after_millis as u32 * 1_000),
+            Self::Reserves {
+                wide: false,
+                after_millis,
+                ..
+            } => (976, Goes::ByRts, *after_millis as u32 * 1_000),
             Self::CfEnd { .. } => (0, Goes::Alone, 0),
             Self::Trigger { after_millis, .. } => (0, Goes::Alone, *after_millis as u32 * 1_000),
         }
@@ -378,7 +387,8 @@ pub struct Cycle {
     /// From whom to whom, and whether as a duplicate of 40 MHz.
     pub reserves: Option<(Who, Who, bool)>,
     pub ended_by: Option<Who>,
-    pub sense: bool,
+    /// The Trigger, where there is one: whether it asks for carrier sense.
+    pub trigger: Option<bool>,
     pub after_millis: u8,
     pub times: u8,
 }
@@ -407,6 +417,7 @@ impl Cycle {
                     from: Self::address(from, third),
                     to: Self::address(to, third),
                     wide,
+                    after_millis: self.after_millis,
                 }),
                 None => None,
             },
@@ -416,13 +427,16 @@ impl Cycle {
                 }),
                 None => None,
             },
-            _ => Some(Raw::Trigger {
-                ap: Self::AP,
-                to: [0xff; 6],
-                aid: Self::AID,
-                sense: self.sense,
-                after_millis: self.after_millis,
-            }),
+            _ => match self.trigger {
+                Some(sense) => Some(Raw::Trigger {
+                    ap: Self::AP,
+                    to: [0xff; 6],
+                    aid: Self::AID,
+                    sense,
+                    after_millis: self.after_millis,
+                }),
+                None => None,
+            },
         }
     }
 }
