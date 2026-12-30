@@ -18,7 +18,8 @@ const FLOW_BLOCKS: usize = FLOW_CREDITS + RESERVE_AHEAD;
 const FLOW_CREDITS: usize = LONGEST + 8;
 
 type FlowSocket<'n, B> = Socket<'n, 'n, B, SIZE, RECEIVED, FLOW_CREDITS>;
-type FlowService<'n, B> = Service<'n, B, SIZE, 1, FLOW_CREDITS, RECEIVED, 2, WirePort>;
+type FlowService<'n, B, H = OnThisHart> =
+    Service<'n, B, SIZE, 1, FLOW_CREDITS, RECEIVED, 2, WireOf<H>>;
 
 fn flow<'n, B: Brand + 'n>(
     right: NetworkClaim<B>,
@@ -52,20 +53,20 @@ fn blocks_ahead<'n, B: Brand + 'n, R: Future>(
     blocks
 }
 
-fn flow_at<'n, B: Brand + 'n>(
+fn flow_at<'n, B: Brand + 'n, H: Brings + 'n>(
     right: NetworkClaim<B>,
     dscp: u8,
     longest: crate::LongestTurn,
 ) -> (
-    FlowService<'n, B>,
+    FlowService<'n, B, H>,
     FlowSocket<'n, B>,
-    WirePort,
+    WireOf<H>,
     Sender<'n, (), 1>,
 ) {
     let memory = Box::leak(Box::new(BlockStorage::<SIZE, FLOW_BLOCKS>::uninit()));
     let (pool, brand) = claim(right, memory);
     let pool = pool.plain();
-    let wire = WirePort::default();
+    let wire = WireOf::<H>::default();
     wire.0.borrow_mut().switches.on(WireSwitch::Answers);
     let interface = Interface::new(
         Eui48::new(LOCAL),
@@ -758,9 +759,13 @@ enum Lie {
 /// One pass of a service whose turn is as long as `longest`, with as many datagrams to send as the longest has and
 /// with the frames `waiting` at its port: what it wrote, and how many it took in. The datagrams lie in the socket's lane,
 /// or in the core, for the port had no buffer when they were sent.
-fn one_pass(longest: crate::LongestTurn, lie: Lie, waiting: Vec<Vec<u8>>) -> (Vec<Vec<u8>>, usize) {
+fn one_pass<H: Brings + 'static>(
+    longest: crate::LongestTurn,
+    lie: Lie,
+    waiting: Vec<Vec<u8>>,
+) -> (Vec<Vec<u8>>, usize) {
     with_local_network(|right| {
-        let (mut service, mut socket, wire, _stop) = flow_at(right, 0, longest);
+        let (mut service, mut socket, wire, _stop) = flow_at::<_, H>(right, 0, longest);
         let clock: &VirtualClock = Box::leak(Box::new(VirtualClock::new()));
         let mut events = ();
         let mut run = pin!(service.run(clock, &mut events));
@@ -795,21 +800,26 @@ fn one_pass(longest: crate::LongestTurn, lie: Lie, waiting: Vec<Vec<u8>>) -> (Ve
     })
 }
 
-/// The image says how long a turn is, and a long one takes in as much for what it sends as short ones do. One of a
-/// network on its own hart takes eight as it begins, and behind each eight that it sends sixteen, where so many wait.
+/// The image says how long a turn is, and a long one takes in as much for what it sends as short ones do. Where the
+/// frames come while the network writes, a look that found eight is followed by one more, behind each eight that it sends.
 #[test]
-fn a_turn_is_as_long_and_takes_in_as_much_as_the_image_says() {
-    for (longest, frames, taken) in [
-        (crate::LongestTurn::SHORT, 8, 8),
-        (crate::LongestTurn::CHAIN, 32, 32),
-        (crate::LongestTurn::CHAIN_ON_ITS_OWN_HART, 32, 8 + 3 * 16),
-    ] {
+fn a_turn_is_as_long_as_the_image_says_and_takes_in_by_who_brings_the_frames() {
+    let checks = |frames, taken, pass: fn(crate::LongestTurn, Lie, _) -> _, longest| {
         for lie in [Lie::InTheLane, Lie::InTheCore] {
             let waiting = std::vec![udp_frame(5000, &[7; 64]); 2 * LONGEST];
-            let (sent, took) = one_pass(longest, lie, waiting);
+            let (sent, took): (Vec<Vec<u8>>, usize) = pass(longest, lie, waiting);
             assert_eq!((sent.len(), took), (frames, taken), "{longest:?}, {lie:?}");
         }
-    }
+    };
+    checks(8, 8, one_pass::<OnThisHart>, crate::LongestTurn::SHORT);
+    checks(32, 32, one_pass::<OnThisHart>, crate::LongestTurn::CHAIN);
+    checks(8, 8, one_pass::<OnAnother>, crate::LongestTurn::SHORT);
+    checks(
+        32,
+        8 + 3 * 16,
+        one_pass::<OnAnother>,
+        crate::LongestTurn::CHAIN,
+    );
 }
 
 /// What a frame asks that came in the middle of a turn goes before the rest of the stream.
@@ -817,7 +827,7 @@ fn a_turn_is_as_long_and_takes_in_as_much_as_the_image_says() {
 fn an_answer_to_what_a_long_turn_took_in_goes_before_its_next_datagram() {
     let mut waiting = std::vec![udp_frame(5000, &[7; 64]); 8];
     waiting.push(peer_asks());
-    let (sent, took) = one_pass(crate::LongestTurn::CHAIN, Lie::InTheLane, waiting);
+    let (sent, took) = one_pass::<OnThisHart>(crate::LongestTurn::CHAIN, Lie::InTheLane, waiting);
     assert_eq!(took, 9);
     let answers = sent
         .iter()

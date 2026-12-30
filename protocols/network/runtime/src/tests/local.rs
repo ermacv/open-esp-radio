@@ -433,6 +433,8 @@ impl PortWakes for LocalPort {
 }
 
 impl FrameSource for LocalPort {
+    const BRINGER: oer_protocols_network_contracts_ethernet::Bringer =
+        oer_protocols_network_contracts_ethernet::Bringer::TakesTheHart;
     type Held = oer_protocols_network_contracts_ethernet::NeverHeld;
     type CopyPlace = oer_protocols_network_contracts_ethernet::NoPlace;
 

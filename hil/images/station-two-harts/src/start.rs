@@ -21,7 +21,7 @@ use oer::esp32s31::{
 };
 use oer::network::Eui48;
 use oer::network::core::NetworkClaim;
-use oer::network::runtime::{ConfigurationWatch, LongestTurn};
+use oer::network::runtime::ConfigurationWatch;
 use oer::station::{Engines, Pair};
 use oer::time::{Clock, Timer};
 use oer_hil_agent::{Mount, Writer};
@@ -375,12 +375,7 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) {
         mut lease,
         alarm,
     } = parts;
-    let Made { mut service, ends } = place::network(
-        network,
-        NETWORK.take(memory),
-        own,
-        LongestTurn::CHAIN_ON_ITS_OWN_HART,
-    );
+    let Made { mut service, ends } = place::network(network, NETWORK.take(memory), own);
     let Ends { mut udp, mut tcp } = ends;
     let address = service.watch(ADDRESS.take(address));
     let waits = Waits::new();

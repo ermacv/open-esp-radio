@@ -155,7 +155,6 @@ pub fn network<B: Brand, P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'st
     right: NetworkClaim<B>,
     places: &'static mut Places<B, P>,
     (own, seed): (Eui48, u64),
-    turn: LongestTurn,
 ) -> Made<B, P> {
     let table = ConnectionStorage::place(&mut places.table);
     let secret = Secret::new([seed, !seed]);
@@ -178,7 +177,7 @@ pub fn network<B: Brand, P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'st
             interface,
             tcp,
             memory: MemoryPolicy::KEEP,
-            turn,
+            turn: LongestTurn::CHAIN,
             stop,
             producer: (),
             diagnostics: (),

@@ -3,8 +3,8 @@
 use core::task::{Context, Poll};
 
 use oer::network::ethernet::{
-    Answer, Asked, CopyReason, EthernetFrameView, FramePort, FrameSource, Holding, Keep, Lent,
-    LinkSnapshot, LinkState, More, NeverHeld, NoPlace, PortWakes, Priority, Slot, Taken, Way,
+    Answer, Asked, Bringer, CopyReason, EthernetFrameView, FramePort, FrameSource, Holding, Keep,
+    Lent, LinkSnapshot, LinkState, More, NeverHeld, NoPlace, PortWakes, Priority, Slot, Taken, Way,
 };
 use oer::network::wire::ip::Dscp;
 use oer::network::{EthernetHeader, Eui48};
@@ -86,6 +86,7 @@ impl<W: QueueNotify, P: QueueNotify> PortWakes for HostPort<W, P> {
 }
 
 impl<W: QueueNotify, P: QueueNotify> FrameSource for HostPort<W, P> {
+    const BRINGER: Bringer = Bringer::TakesTheHart;
     type Held = NeverHeld;
     type CopyPlace = NoPlace;
 

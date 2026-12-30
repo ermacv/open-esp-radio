@@ -58,8 +58,8 @@ use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_network_contracts_ethernet::{
-    Answer, Asked, EthernetFrameView, FramePort, FrameSource, Holding, Keep, Lent, LinkSnapshot,
-    PortWakes, Priority, Slot, Taken, Way as Raises,
+    Answer, Asked, Bringer, EthernetFrameView, FramePort, FrameSource, Holding, Keep, Lent,
+    LinkSnapshot, PortWakes, Priority, Slot, Taken, Way as Raises,
 };
 use oer_protocols_network_core::{
     Age, Arrival, Away, BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionOptions,
@@ -293,6 +293,7 @@ impl<P: PortWakes, L: FnMut()> PortWakes for Cut<'_, P, L> {
 }
 
 impl<P: FrameSource, L: FnMut()> FrameSource for Cut<'_, P, L> {
+    const BRINGER: Bringer = P::BRINGER;
     type Held = P::Held;
     type CopyPlace = P::CopyPlace;
     fn take_places(&mut self, places: impl FnMut() -> Option<P::CopyPlace>) {
