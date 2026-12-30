@@ -30,6 +30,11 @@ pub use oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::BssCbw40Digit
 /// The states of the baseband and of the MAC's side of it that [`BasebandConfig::set_wifi`] and
 /// [`BasebandConfig::set_mac_side`] take.
 pub use oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::{Bit28Opaque, WifiEnable};
+/// What the block's words stand on, the states of a gate and the sources of the analog master that [`ModemGates`] takes.
+pub use oer_soc_espressif_esp32s31_pac::{
+    dictionaries::ClockGate,
+    modem_syscon::{clk_conf::ClkI2cMstSel160m, clocks},
+};
 pub use resets::{ModemResets, WifiMacLine, wifi_mac_line};
 
 use oer_portable_machine_mmio::At;

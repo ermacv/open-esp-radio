@@ -1,12 +1,13 @@
 //! The powered temperature sensor beside the PHY's registers, and the byte of its range on the analog bus.
 #![forbid(unsafe_code)]
 
+use crate::places::PhyPlaces;
 use oer_portable_bus_byte_registers::{ByteField, FieldValue};
 use oer_portable_machine_mmio::ChipPlaces;
+use oer_soc_espressif_esp32s31_drivers_radio_clocks::WithoutCalibration;
 use oer_soc_espressif_esp32s31_hal::{
-    analog_i2c,
-    peripherals::temperature_sensor::{Code, Range, Reader},
-    radio::{clocks::WithoutCalibration, places::RadioPlaces},
+    analog_i2c, peripherals::temperature_sensor::Code, peripherals::temperature_sensor::Range,
+    peripherals::temperature_sensor::Reader,
 };
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{self as analog_bus, Request};
 
@@ -14,12 +15,12 @@ use super::{PhyHardware, access};
 
 /// The PHY's registers lent with the powered temperature sensor beside
 /// them: what an operation that reads the sensor is lent.
-pub struct SensedHardware<'a, P: RadioPlaces = ChipPlaces, C = WithoutCalibration> {
+pub struct SensedHardware<'a, P: PhyPlaces = ChipPlaces, C = WithoutCalibration> {
     pub(crate) hardware: PhyHardware<'a, P, C>,
     pub(crate) sensor: Reader<'a, P::Sensor>,
 }
 
-impl<'a, P: RadioPlaces, C> SensedHardware<'a, P, C> {
+impl<'a, P: PhyPlaces, C> SensedHardware<'a, P, C> {
     /// The registers alone.
     pub fn hardware_mut(&mut self) -> &mut PhyHardware<'a, P, C> {
         &mut self.hardware
@@ -60,7 +61,7 @@ pub trait SensorAccess: access::SharedPhyAccess {
     ) -> Result<(), analog_bus::Fault<W::Exhausted>>;
 }
 
-impl<P: RadioPlaces, C> SensorAccess for SensedHardware<'_, P, C> {
+impl<P: PhyPlaces, C> SensorAccess for SensedHardware<'_, P, C> {
     fn temperature_code(&self) -> Code {
         self.sensor.code()
     }

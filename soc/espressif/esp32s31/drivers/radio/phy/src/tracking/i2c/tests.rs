@@ -102,7 +102,7 @@ fn journalled(
         &mut SensedHardware<
             '_,
             JournalPlaces<'_, Devices, oer_portable_machine_model::Unmarked>,
-            oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
+            oer_soc_espressif_esp32s31_drivers_radio_clocks::WithCalibration,
         >,
     ),
 ) {

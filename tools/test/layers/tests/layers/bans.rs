@@ -310,7 +310,7 @@ const RECORD_WORD_CALLERS: &[&str] = &[
     "soc/espressif/esp32s31/ip/pmu/block/src/active.rs",
     // The 160 MHz reference's word, for the pair's cold snapshot.
     "soc/espressif/esp32s31/ip/hp-sys-clkrst/block/src/shares.rs",
-    "soc/espressif/esp32s31/hal/src/radio/clocks/observed.rs",
+    "soc/espressif/esp32s31/drivers/radio/clocks/src/observed.rs",
     // The RF PLL's parameter word for the radio probe's readings.
     "ip/espressif/fe/block/src/frequency.rs",
     // The sensor's SAR power word for the pair's snapshots.

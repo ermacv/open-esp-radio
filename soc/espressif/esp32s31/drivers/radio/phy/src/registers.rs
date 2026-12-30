@@ -1,11 +1,11 @@
 //! The PHY's registers and what an operation of the PHY is lent of them.
 
+use crate::places::PhyPlaces;
 use oer_ip_espressif_fe_block::registers as fe;
 use oer_ip_espressif_wifi_bb_block::registers as wifi_bb;
 use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
 use oer_portable_machine_mmio::On;
 use oer_portable_machine_mmio::RegisterOwner as _;
-use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::BasebandConfig;
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, Radio, RadioSupply};
 
@@ -40,15 +40,15 @@ pub(crate) mod on_journal;
 
 /// Owned physical register sets for PHY operations.
 pub mod partition;
-pub use partition::PhyRegisters;
+pub use partition::{PhyPartition, PhyRegisters};
 
 /// The placement of the front end of the PHY that `R` lends.
 type FrontEnd<R> =
-    <<R as crate::registers::access::sealed::SharedPhyAccess>::Placement as RadioPlaces>::FrontEnd;
+    <<R as crate::registers::access::sealed::SharedPhyAccess>::Placement as PhyPlaces>::FrontEnd;
 
 /// The placement of the Wi-Fi baseband of the PHY that `R` lends.
 type Baseband<R> =
-    <<R as crate::registers::access::sealed::SharedPhyAccess>::Placement as RadioPlaces>::WifiBb;
+    <<R as crate::registers::access::sealed::SharedPhyAccess>::Placement as oer_soc_espressif_esp32s31_drivers_radio_clocks::places::ClockPlaces>::WifiBb;
 
 /// The baseband's automatic gain control and its words of the receive block, lent by `R`.
 type LentAgc<'h, R> = wifi_bb::Agc<On<'h, Baseband<R>>>;
@@ -56,11 +56,11 @@ type LentReceiverAgc<'h, R> = wifi_bb::ReceiverAgc<On<'h, Baseband<R>>>;
 
 /// The placement of the words of the Wi-Fi MAC's aperture that the PHY that `R` lends has.
 type MacWords<R> =
-    <<R as crate::registers::access::sealed::SharedPhyAccess>::Placement as RadioPlaces>::WifiMac;
+    <<R as crate::registers::access::sealed::SharedPhyAccess>::Placement as oer_soc_espressif_esp32s31_drivers_radio_clocks::places::ClockPlaces>::WifiMac;
 
 /// The placement of the modem's system words of the PHY that `R` lends.
 type Modem<R> =
-    <<R as crate::registers::access::sealed::SharedPhyAccess>::Placement as RadioPlaces>::ModemSystem;
+    <<R as crate::registers::access::sealed::SharedPhyAccess>::Placement as oer_soc_espressif_esp32s31_drivers_radio_clocks::places::ClockPlaces>::ModemSystem;
 
 /// The parallel bus to the RF circuits, lent.
 pub fn pbus<R: SharedPhyAccess + ?Sized>(registers: &mut R) -> fe::Pbus<On<'_, FrontEnd<R>>> {
@@ -110,7 +110,7 @@ pub fn front_end_baseband<R: SharedPhyAccess + ?Sized>(
 }
 
 /// What a diagnostic reads of the front end's settings: shared, so it writes none of them.
-pub struct FrontEndRead<'h, P: RadioPlaces> {
+pub struct FrontEndRead<'h, P: PhyPlaces> {
     /// The tones, the correction of I and Q and the power detector.
     pub baseband: &'h fe::Baseband<P::FrontEnd>,
     /// The digital correction of the receiver's DC offset.
@@ -157,7 +157,7 @@ pub fn front_end_data<R: SharedPhyAccess + ?Sized>(
 /// The bus to the analog registers with the memory of its commands, lent.
 pub fn analog_bus<R: SharedPhyAccess + ?Sized>(
     registers: &mut R,
-) -> oer_soc_espressif_esp32s31_hal::radio::places::OpenAnalogBus<
+) -> crate::places::OpenAnalogBus<
     '_,
     <R as crate::registers::access::sealed::SharedPhyAccess>::Placement,
 > {
@@ -238,7 +238,12 @@ pub fn mac_i2c_tx_rate<R: WifiBusAccess + ?Sized>(
 /// bus.
 pub fn radio_supply<R: SharedPhyAccess + ?Sized>(
     registers: &mut R,
-) -> RadioSupply<On<'_, <R::Placement as RadioPlaces>::Pmu>> {
+) -> RadioSupply<
+    On<
+        '_,
+        <R::Placement as oer_soc_espressif_esp32s31_drivers_radio_clocks::places::ClockPlaces>::Pmu,
+    >,
+> {
     RadioSupply::new(
         crate::registers::access::phy_blocks_mut(registers)
             .pmu_radio
@@ -249,7 +254,13 @@ pub fn radio_supply<R: SharedPhyAccess + ?Sized>(
 /// The active state's clock power, lent: the front end's and its baseband's are the PHY's.
 pub fn active_power<R: SharedPhyAccess + ?Sized>(
     registers: &mut R,
-) -> ActivePower<Radio, On<'_, <R::Placement as RadioPlaces>::Pmu>> {
+) -> ActivePower<
+    Radio,
+    On<
+        '_,
+        <R::Placement as oer_soc_espressif_esp32s31_drivers_radio_clocks::places::ClockPlaces>::Pmu,
+    >,
+> {
     ActivePower::new(
         crate::registers::access::phy_blocks_mut(registers)
             .pmu_active_ck_power

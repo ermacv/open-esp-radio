@@ -6,12 +6,11 @@ use core::marker::PhantomData;
 use oer_ip_espressif_fe_block::registers::clocks as front_end;
 use oer_ip_espressif_wifi_bb_block::registers::{clocks as baseband, conditions::Published};
 use oer_ip_espressif_wifi_mac_block::registers::clocks as mac;
+use oer_portable_machine_mmio::Places;
 use oer_portable_machine_mmio::StandsOn;
-use oer_soc_espressif_esp32s31_pac::{
-    i2c_ana_mst::clocks as analog_master, modem_lpcon::clocks as low_power,
-};
-
-use crate::radio::places::RadioPlaces;
+use oer_soc_espressif_esp32s31_hal::instances;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::clocks as analog_master;
+use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::clocks as low_power;
 
 mod sealed {
     /// A proof of this module's, which it alone makes.
@@ -24,7 +23,7 @@ mod sealed {
 /// a reference would be a word of the loan. Only a guard of the clocks gives one.
 ///
 /// ```compile_fail,E0451
-/// use oer_soc_espressif_esp32s31_hal::radio::clocks::{Held, WithPhy};
+/// use oer_soc_espressif_esp32s31_drivers_radio_clocks::{Held, WithPhy};
 /// let _made: Held<'_, WithPhy> = Held { by: core::marker::PhantomData };
 /// ```
 pub struct Held<'c, T> {
@@ -69,7 +68,7 @@ impl WithoutCalibration {
 /// power state that any hold publishes.
 ///
 /// ```compile_fail,E0423
-/// use oer_soc_espressif_esp32s31_hal::radio::clocks::WithPhy;
+/// use oer_soc_espressif_esp32s31_drivers_radio_clocks::WithPhy;
 /// let _made = WithPhy(());
 /// ```
 pub struct WithPhy(());
@@ -86,20 +85,20 @@ impl sealed::Proof for WithPhy {
 /// place and the rate of the analog bus. A store without it is lost.
 ///
 /// ```compile_fail,E0423
-/// use oer_soc_espressif_esp32s31_hal::radio::clocks::WifiBusHeld;
+/// use oer_soc_espressif_esp32s31_drivers_radio_clocks::WifiBusHeld;
 /// let _made = WifiBusHeld(());
 /// ```
 pub struct WifiBusHeld(());
 
 impl WifiBusHeld {
     /// What `shows` says: on the chip that is one of these, over a test's memories any value.
-    pub const fn shown<P: RadioPlaces>(_shows: &impl ShowsWifiBus<P>) -> &Self {
+    pub const fn shown<P: Places>(_shows: &impl ShowsWifiBus<P>) -> &Self {
         const SHOWN: WifiBusHeld = WifiBusHeld(());
         &SHOWN
     }
 
     /// [`Self::shown`], for a loan of registers.
-    pub const fn held<'c, P: RadioPlaces>(_shows: &'c impl ShowsWifiBus<P>) -> Held<'c, Self> {
+    pub const fn held<'c, P: Places>(_shows: &'c impl ShowsWifiBus<P>) -> Held<'c, Self> {
         Held::by_its_guard()
     }
 
@@ -143,27 +142,27 @@ impl sealed::Proof for WithCoexistence {
 
 /// A value that shows Wi-Fi's register bus open at the places `P`: on the chip [`WifiBusHeld`], over a test's memories
 /// any.
-pub trait ShowsWifiBus<P: RadioPlaces> {}
-impl<P: RadioPlaces, C> ShowsWifiBus<P> for C where P::WifiMac: StandsOn<mac::Bus, C> {}
+pub trait ShowsWifiBus<P: Places> {}
+impl<P: Places, C> ShowsWifiBus<P> for C where P::At<instances::WifiMac>: StandsOn<mac::Bus, C> {}
 
 /// The proofs of the PHY's module and of its calibration's, of a value that shows by itself every clock that the two
 /// stand for. On the chip no value does, so there a guard alone gives them; over a test's memories any value does.
 ///
 /// ```compile_fail,E0277
 /// use oer_portable_machine_mmio::ChipPlaces;
-/// use oer_soc_espressif_esp32s31_hal::radio::clocks::{WithPhy, every_clock_of_the_phy};
+/// use oer_soc_espressif_esp32s31_drivers_radio_clocks::{WithPhy, every_clock_of_the_phy};
 /// fn made(phy: &WithPhy) {
 ///     let _ = every_clock_of_the_phy::<ChipPlaces, _>(phy);
 /// }
 /// ```
-pub const fn every_clock_of_the_phy<P: RadioPlaces, C>(
+pub const fn every_clock_of_the_phy<P: Places, C>(
     _shows: &C,
 ) -> (Held<'_, WithPhy>, Held<'_, WithCalibration>)
 where
-    P::FrontEnd: StandsOn<front_end::Bus, C>,
-    P::LowPower: StandsOn<low_power::Bus, C>,
-    P::WifiBb: StandsOn<baseband::Bus, C> + StandsOn<Published, C>,
-    P::AnalogMaster: StandsOn<analog_master::Master, C>,
+    P::At<instances::Fe>: StandsOn<front_end::Bus, C>,
+    P::At<instances::ModemLpcon>: StandsOn<low_power::Bus, C>,
+    P::At<instances::WifiBb>: StandsOn<baseband::Bus, C> + StandsOn<Published, C>,
+    P::At<instances::I2cAnaMst>: StandsOn<analog_master::Master, C>,
     C: ShowsWifiBus<P>,
 {
     (Held::by_its_guard(), Held::by_its_guard())

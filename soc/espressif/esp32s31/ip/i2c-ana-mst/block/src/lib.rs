@@ -37,9 +37,11 @@ use oer_portable_values_bounded::bits::U32;
 pub use oer_soc_espressif_esp32s31_pac::analog_i2c::Request;
 /// What [`OpenBus::set_bbpll_calibration`] selects.
 pub use oer_soc_espressif_esp32s31_pac::i2c_ana_mst::ana_conf0::BbpllCalMode;
+/// What the master stands on.
+pub use oer_soc_espressif_esp32s31_pac::i2c_ana_mst::clocks;
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::{Address, Field, Host, Profile, Route},
-    i2c_ana_mst::{I2cAnaMst, clocks, dictionaries::ReadWrite},
+    i2c_ana_mst::{I2cAnaMst, dictionaries::ReadWrite},
     i2c_ana_mst_mem::{PhyI2cCommandRam, command_memory},
     instances,
 };
@@ -85,6 +87,11 @@ impl<P: Placement, R: Placement> AnalogBus<P, R> {
             master,
             command_memory,
         }
+    }
+
+    /// Its two parts again. No MMIO.
+    pub fn into_parts(self) -> (Shut<I2cAnaMst<P>, clocks::Master>, PhyI2cCommandRam<R>) {
+        (self.master, self.command_memory)
     }
 
     /// The bus, as long as `clock`, which shows its master's clock on, is borrowed. Behind the shut gate a store is lost

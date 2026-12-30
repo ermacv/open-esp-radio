@@ -13,18 +13,19 @@ use oer_portable_memory_dma::arena::{Brand, HandleSet};
 use oer_portable_memory_placement::{Occupied, Uncached};
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiRxDmaDescriptorControl};
-use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 
 use crate::{ServedRing, Service};
 
 /// The walker of the MAC `M` started on its published ring.
-pub type Enabled<M> = WalkerEnabled<<M as RadioPlaces>::WifiMac>;
+pub type Enabled<M> = WalkerEnabled<
+    <M as oer_soc_espressif_esp32s31_drivers_radio_clocks::places::ClockPlaces>::WifiMac,
+>;
 
 /// A ring that its port publishes at each start and releases at each stop, and that rests in the
 /// port in between ([`Self::Rest`]): its table, its walker's registers and every buffer's handle.
 pub trait PublishedRing:
-    ServedRing<Enabled = Enabled<Self::Mac>, Edge = WalkerEdge<<Self::Mac as RadioPlaces>::WifiMac>>
+    ServedRing<Enabled = Enabled<Self::Mac>, Edge = WalkerEdge<<Self::Mac as oer_soc_espressif_esp32s31_drivers_radio_clocks::places::ClockPlaces>::WifiMac>>
     + Sized
 {
     /// Where the registers of the walker's MAC lie.

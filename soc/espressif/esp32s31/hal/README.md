@@ -39,16 +39,13 @@ pending bytes, its window (`CLIC_OTHER`), by which a level's task of hart 0 is w
 `system_timer`, `temperature_sensor`, `timer_group` and `usb_serial_jtag`. `system`
 is above every other module and joins them: the reset root (`root`), the harts (`cores`), the platform port (`platform`), the memory map's
 windows and the statics of the DMA window (`memory`; the `dma_static!` macro is
-exported at the crate root) and the bootstrap's owners with the console's early writer (`boot`). `places` says where each
-block lies. `power` holds the
-modem clock accounting (`clock`) and the PMU sleep (`sleep`). `radio` holds the radio's root and its split (`partitions`), the radio's clocks
-(`clocks`) and where its blocks lie (`places`). The root drops the PAC's owners of their
-blocks at its claim, as it drops the PMU wake observer, and the shared radio
-drops the Bluetooth and IEEE 802.15.4 baseband words; the domain keeps no
-BTBB membership and no Bluetooth low-power timer clock.
+exported at the crate root) and the bootstrap's owners with the console's early writer (`boot`). `instances` are the names by which a driver says where
+its blocks lie. `power` holds the
+PMU sleep (`sleep`). No module is the radio's: its clocks and its registers are its drivers' (`drivers/radio`), and the root
+hands its partitions out as they are (`system::radio_parts`). The root drops the PAC's owners of their
+blocks at its claim, as it drops the PMU wake observer, and the Bluetooth and IEEE 802.15.4 baseband words with them.
 
-The modules use each other in one direction: `types`, `places` and `power`, then `peripherals`,
-then `radio`, then `system`.
+The modules use each other in one direction: `types` and `power`, then `peripherals`, then `system`.
 
 Production files that wait, poll or run on deadlines are a per-file list
 with exact marker counts in `oer-tools-test-layers`
@@ -57,22 +54,6 @@ with exact marker counts in `oer-tools-test-layers`
 `peripherals/entropy.rs`. The list only shrinks; no
 new file joins it. The scan does not find driver code without such a marker.
 
-No owner of common power exists. Wi-Fi's power-up, written only while its
-module's clocks are held, is its own two things:
-the clock gate of its power's block (`CLK_WIFIPWR_EN`) and its low-power clock (at its reset values after its
-power-down). The baseband is reset at its clock's first hold and the MAC by
-`WifiOn::first_reset`, each before its first use. Every
-field the radio's modules share is written only by the modem clock
-accounting, at its first hold and its last release: the modem's register bus
-clock, the active ICG code and the ICG maps are its edge of "any holder"; the
-analog-I2C master's source select goes with that master's gate; every gate of
-`CLK_CONF1` and `MODEM_CONF` is its device's. A gate's last release
-writes its known value at rest. The 160 MHz reference that the PLL's source comes from is not
-the radio's: the bootstrap opens its gate, with the PLL (`hold_baseband_pll`), and nobody closes it.
-The radio runs by its share of it (`Share<Reference160, Radio>`), which `RadioHardware::split` takes
-and the reunion gives back.
-Wi-Fi's low-power clock is the 32 kHz crystal where the RTC's slow clock runs from it, and the slow
-oscillator otherwise.
 The analog bus's whole
 transactions, the retained wake's parallel pairs among them, are the
 analog bus's IP block (`oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block`): each byte is routed at compile time, a byte of a
@@ -331,41 +312,10 @@ local timer0 pending. These stand facts do not qualify TBTT, beacon or opaque
 lanes, nor simultaneous set/clear priority.
 SOURCE: `HW8_S31_WIFI_TSF_MASK_20261026`.
 
-`RadioHardware::split` gives each part to its owner (`RadioPartitions`): the radio's clocks
-(`RadioClocks`), the PHY's partition (`PhyPartition`, the analog bus with it), Wi-Fi's (`WifiPartition`) and the sensor; the
-reunion takes them all and cannot refuse. The clocks are the set of the held modules, eight octets, and pass by value. A
-partition is what the PAC gives, in one struct: its driver makes its registers of it, once
-([the PHY's](../drivers/radio/phy/README.md) `PhyRegisters`, [Wi-Fi's](../drivers/radio/ieee80211/README.md) `WifiOff`), and
-the operations are the driver's. None of them carries a state of an upper layer.
-
-Whether a module's modem clocks are held is the clocks' accounting's to know. Each hold of the PHY's is the clocks' own
-guard (`RadioClocks::hold_phy`, and of it `calibrating` and `protecting`), and each proof that a loan keeps
-beside the registers is that guard's to give (`Held`), so nothing outside the clocks says that one runs. A proof is made
-outside the guards by `every_clock_of_the_phy` alone, which asks for one value that shows every clock: no value on the chip
-does, and over a journal any.
-
-The registers of a block whose gate the facts name are given out shut (`mmio`'s `Shut`), and each owner of a gate has a
-value that opens them (`radio::places` says of which blocks):
-
-| Proof | Made by | Opens |
-|---|---|---|
-| `ModemBusHeld` | the accounting's first hold of anything, which opens the modem's register bus; its last release takes it | the clocks' low-power side (`MODEM_LPCON`), and the gates and resets of `MODEM_SYSCON` |
-| `WithPhy` | the loan of the PHY's module | the front end, the analog bus's master, the baseband before its receive block, the tick in `MODEM_LPCON` and the baseband's word of `MODEM_SYSCON` |
-| `WithCalibration` | the calibration guard's loan | the baseband's receive block |
-| `WithCoexistence` | the loan of a pass's guard (`Protecting`) | the PHY's timer of the arbiter |
-| `WifiBusHeld` | the calibration guard's loan, and Wi-Fi's level (`WifiOn::over_and_bus`) | the words in the MAC's block that Wi-Fi shares with the PHY, the baseband's word that their write-back reads, and the MAC's reset line in `MODEM_SYSCON` |
-| `WifiHeld` | the clocks as Wi-Fi's level comes up (`RadioClocks::switch_wifi_on`), which keeps it to its end | the MAC, by value for the length of its states |
-| `WithMac`, the port's | a MAC with its clocks on | Wi-Fi's words of `MODEM_PWR`, the receiver of the low rates, the noise floor |
-
-The analog bus's master is shut behind `CLK_I2C_MST_EN`, and the bus opens (`OpenBus`) by what shows that clock on:
-`WithPhy`, or in the bootstrap the guard that switched it on. The
-MAC goes through its states by value: that it is at rest before its clocks go is held by its level, whose body has to
-give it back, and a body that is let go drops it before the level's guard ends.
-
-The clocks and the partitions take the place of their blocks (`Places`, the chip's by default), and each is put together
-by one constructor whatever the place is. On the chip its parts are the PAC's one claim. Over a journal they
-are what the PAC gives under its `test-support` (`radio::hooked`), of which the drivers' own makers make their values
-(the PHY's `hooked`, and [`testing/radio`](../testing/radio/src/lib.rs) for Wi-Fi).
+The radio's partitions are handed out as the PAC gives them, in one struct, `system::radio_parts::RadioParts`, with the DMA
+memory of the program that the MAC's receive walker is held to. The HAL has no operation on any of them. The
+[session](../drivers/radio/session/README.md) puts them together into what each driver owns (`parts::split`) and gives them
+back whole (`parts::reunite`). Under `test-support`, `radio_parts::hooked` gives the same over a journal.
 
 ## The ECC accelerator
 

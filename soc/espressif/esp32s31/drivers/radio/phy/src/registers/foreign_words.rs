@@ -1,12 +1,12 @@
 //! The PHY's words inside the MAC's block, which the reset of that block clears.
 #![forbid(unsafe_code)]
 use super::partition::PhyRegisters;
+use crate::places::PhyPlaces;
 use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_hal::radio::clocks::WifiBusHeld;
-use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
+use oer_soc_espressif_esp32s31_drivers_radio_clocks::WifiBusHeld;
 
-impl<P: RadioPlaces> PhyRegisters<P> {
+impl<P: PhyPlaces> PhyRegisters<P> {
     /// Write back, Wi-Fi's register bus open as `wifi` shows, after an `RST_WIFIMAC` pulse, what the block's other
     /// owners keep in it, and Wi-Fi's constants of those same words, so that
     /// each word has one writing context: the radio system's.
@@ -33,14 +33,10 @@ impl<P: RadioPlaces> PhyRegisters<P> {
     /// `libpp.a[hal_mac.o]::mac_txrx_init` (the constants). The pair is
     /// `foreign-words` (`tools/vendor/run`).
     pub fn write_back_in_the_mac(&mut self, width: PhyChannelWidth, wifi: &WifiBusHeld) {
-        let partition = &mut self.partition;
-        let parts = &mut partition.registers;
+        let parts = &mut self.registers;
         write_back_wifi_mac_foreign_words(
             &mut parts.phy_frequency_channel_oracle_wifi_mac.opened(wifi),
-            &mut partition
-                .shared_radio
-                .shared_radio_init_control
-                .opened(wifi),
+            &mut self.shared_radio.shared_radio_init_control.opened(wifi),
             parts.phy_agc_oracle_wifi_bb.read(wifi),
             width,
         );

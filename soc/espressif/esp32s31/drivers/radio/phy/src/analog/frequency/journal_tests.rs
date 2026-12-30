@@ -82,7 +82,7 @@ fn idle(unwritten: u32) -> Devices<AnalogAsWritten> {
 type Hardware<'h, 'a, S> = SensedHardware<
     'h,
     JournalPlaces<'a, Devices<S>, Unmarked>,
-    oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
+    oer_soc_espressif_esp32s31_drivers_radio_clocks::WithCalibration,
 >;
 
 fn on_journal<S: AnalogSpace, R>(
@@ -741,7 +741,7 @@ fn the_initialization_ends_done_or_at_the_command_that_ran_out() {
 type JournalHardware<'h, 'a, S = Snapshot> = SensedHardware<
     'h,
     JournalPlaces<'a, Devices<S>, oer_portable_machine_model::Unmarked>,
-    oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
+    oer_soc_espressif_esp32s31_drivers_radio_clocks::WithCalibration,
 >;
 
 /// The bus's observation wait of a command, as an expectation writes it:

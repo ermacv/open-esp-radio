@@ -13,8 +13,8 @@ use oer_ip_espressif_wifi_mac_block::{receive::WalkerEdge, registers::resets};
 use oer_portable_machine_mmio::ResetLine;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::{Access, Direction, JournalLog, Unmarked, compare_runs, offset};
+use oer_soc_espressif_esp32s31_drivers_radio_clocks::{RadioClocks, WifiBusHeld};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{hooked::with_phy_module, registers::PhyModule};
-use oer_soc_espressif_esp32s31_hal::radio::clocks::{RadioClocks, WifiBusHeld};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::radio::{
     AtTheMac, RegModemClkEn, Reset, mac_reset_line, modem_bus_gate,

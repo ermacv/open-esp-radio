@@ -1,4 +1,4 @@
-use oer_soc_espressif_esp32s31_hal::radio::hooked::{ModemClockModule, holds};
+use oer_soc_espressif_esp32s31_drivers_radio_clocks::{hooked::ModemClockModule, hooked::holds};
 
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 

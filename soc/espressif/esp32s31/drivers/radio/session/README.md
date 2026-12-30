@@ -9,6 +9,8 @@ depends on the other. What Wi-Fi's level stands on is its type, `OnPhy`: the clo
 PHY's guard, which holds its own beside them, and the PHY's words in the MAC's block, which the reset of
 that block has written back in one operation with its pulse.
 
+- **The composition** is `parts`: `split` makes of the root's partitions (`RadioParts`) the clocks, the PHY's registers, Wi-Fi's
+  partition and the sensor, and `reunite` gives them back whole. `RadioPlaces` is the sum of the places of the PHY and of Wi-Fi.
 - **Its life** (`session`) never ends. The PHY is registered when the port asks
   for its MAC. Between two runs RF closes after the policy's idle time, the
   registration stays, and the sensor is off while RF is closed. The PHY goes down

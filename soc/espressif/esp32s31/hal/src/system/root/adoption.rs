@@ -2,7 +2,7 @@
 use super::rights::{ClockCounter, Cpu1Line, Hart1Mail, Hart1Work};
 use super::{
     AddressFuseRegisters, CacheCounters, CoreControlRegisters, EntropyRegisters, Group0, Group1,
-    InterruptBlocks, MacInterruptEventRegisters, MainWatchdog0, MainWatchdog1, RadioHardware,
+    InterruptBlocks, MacInterruptEventRegisters, MainWatchdog0, MainWatchdog1, RadioParts,
     ResetCauseRegisters, SoftwareInterrupts, SystemTimer, Uart0ClockRegisters,
 };
 use crate::peripherals::entropy::Generator;
@@ -114,7 +114,7 @@ pub struct RuntimeResources {
     pub(super) reset_cause: ResetCauseRegisters,
     pub(super) hart1: Hart1Parts,
     pub(super) mac_events: MacInterruptEventRegisters,
-    pub(super) radio: RadioHardware,
+    pub(super) radio: RadioParts,
     pub(super) flash: FlashParts,
     pub(super) cache: L1Cache,
 }
@@ -218,7 +218,7 @@ pub struct Hardware {
     pub core_voltage: super::CoreVoltageParts,
     pub reset_cause: ResetCauseRegisters,
     pub mac_events: MacInterruptEventRegisters,
-    pub radio: RadioHardware,
+    pub radio: RadioParts,
     /// The settle counter at the harts' rate ([`Clocks::HARTS`]): a copy for each driver
     /// that settles.
     pub cycles: crate::system::cycles::CycleCounter,

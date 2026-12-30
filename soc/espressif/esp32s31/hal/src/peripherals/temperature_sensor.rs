@@ -63,6 +63,18 @@ pub fn parts<P: SensorPlaces>(
     )
 }
 
+/// The partition again of what [`parts`] made of it, both at rest: a guard borrows what it switched on. No MMIO.
+pub fn whole<P: SensorPlaces>(
+    sensor: ShutSensor<P::Sensor>,
+    supply: SensorSupply<P>,
+) -> oer_soc_espressif_esp32s31_pac::ownership::TemperatureSensorPeripherals<P> {
+    oer_soc_espressif_esp32s31_pac::ownership::TemperatureSensorPeripherals {
+        temperature_control: sensor,
+        lp_periclkrst: supply.clock.into_part(),
+        pmu_sar_i2c: supply.side.into_part(),
+    }
+}
+
 impl<P: SensorPlaces> SensorSupply<P> {
     /// Over its two devices.
     pub(crate) const fn new(

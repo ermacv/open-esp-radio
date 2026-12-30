@@ -15,7 +15,7 @@ use oer_portable_machine_model::{
 use oer_portable_time_contracts_settle::{Ask, Settle, SettleCounter, SettleLimit, Unsettled};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration;
+use oer_soc_espressif_esp32s31_drivers_radio_clocks::WithCalibration;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::WifiEnable;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;

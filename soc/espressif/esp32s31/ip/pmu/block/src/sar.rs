@@ -23,6 +23,11 @@ impl<P: Placement> SarSide<P> {
         Self { word }
     }
 
+    /// Its part again.
+    pub fn into_part(self) -> PmuSarI2c<P> {
+        self.word
+    }
+
     /// Its reset held, `settle` ([`SAR_I2C_RESET_SETTLE`]), its power, its reset released. Its
     /// bytes have their reset's values behind it (HW_S31_TSENS_RANGE_BEHIND_POWER_ON_20261225).
     pub fn power_on(&mut self, settle: impl FnOnce()) {

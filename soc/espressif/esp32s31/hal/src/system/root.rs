@@ -4,7 +4,7 @@
 //! ([`Root::into_runtime`]). Each image has its own root; stage two adopts
 //! the platform the bootstrap initialized without repeating cold boot.
 //!
-//! The radio's partitions stay together in [`RadioHardware`]; what the radio does not use is in
+//! The radio's partitions stay together in [`RadioParts`]; what the radio does not use is in
 //! none of them.
 //!
 //! Only one root exists per image, since its entry begins the program's rights once:
@@ -56,7 +56,6 @@ use crate::{
         timer_group::{self, Group0, Group1},
         usb_serial_jtag as usb,
     },
-    radio::partitions::{RadioHardware, RadioParts},
     system::boot::{
         AnalogBus, BootClockTree, Clocks, EarlyConsole, FlashParts as BootFlashParts, PsramParts,
         Soc,
@@ -65,6 +64,7 @@ use crate::{
         InterruptBlocks,
         core_control::{CoreControlRegisters, Uart0ClockRegisters},
     },
+    system::radio_parts::RadioParts,
 };
 
 /// Timer group zero's main watchdog, which guards a boot from the flash.
@@ -589,21 +589,19 @@ impl Root {
                     command_port: spi1_flash,
                 },
                 cache: L1Cache::new(cache_boot),
-                radio: RadioHardware::compose(
-                    RadioParts {
-                        wifi_mac,
-                        wifi_rx_dma,
-                        wifi_interrupts,
-                        mac_local_time,
-                        radio_clocks,
-                        radio_phy,
-                        coexistence,
-                        shared_radio,
-                        analog_bus,
-                        temperature_sensor,
-                    },
+                radio: RadioParts {
+                    wifi_mac,
+                    wifi_rx_dma,
+                    wifi_interrupts,
+                    mac_local_time,
+                    radio_clocks,
+                    radio_phy,
+                    coexistence,
+                    shared_radio,
+                    analog_bus,
+                    temperature_sensor,
                     dma,
-                ),
+                },
             },
         }
     }

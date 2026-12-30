@@ -218,7 +218,7 @@ pub(crate) fn role(path: &str) -> Option<Role> {
         ["soc", _, _, "hal"] => Role::Hal,
         // The radio's drivers stand on the HAL until its blocks have
         // devices; what serves a protocol's port is an adapter.
-        ["soc", _, _, "drivers", "radio", "phy"] => Role::HardwareDriver,
+        ["soc", _, _, "drivers", "radio", "clocks" | "phy"] => Role::HardwareDriver,
         ["soc", _, _, "drivers", "radio", ..] => Role::ChipAdapter,
         ["soc", _, _, "drivers", _] => Role::IpDriver,
         ["soc", _, _, "composition"] => Role::Composition,

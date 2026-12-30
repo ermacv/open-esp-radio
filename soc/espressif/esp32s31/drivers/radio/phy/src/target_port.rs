@@ -58,13 +58,9 @@ const GRANT_PROTECT: oer_ip_espressif_coex_block::grant_protect::Priority =
 
 /// The coexistence's arbiter, as the pass's guard lends it: the block's timer five, its clock held
 /// ([`Protecting`](crate::registers::Protecting)).
-pub(crate) struct Arbiter<'c, P: oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces>(
-    pub(crate) LentGrant<'c, P>,
-);
+pub(crate) struct Arbiter<'c, P: crate::places::PhyPlaces>(pub(crate) LentGrant<'c, P>);
 
-impl<'c, P: oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces> PhyGrantProtectPort
-    for Arbiter<'c, P>
-{
+impl<'c, P: crate::places::PhyPlaces> PhyGrantProtectPort for Arbiter<'c, P> {
     type Protected<'a>
         = LentRequest<'a, 'c, P>
     where

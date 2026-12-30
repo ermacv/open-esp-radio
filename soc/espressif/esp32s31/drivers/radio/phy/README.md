@@ -124,15 +124,15 @@ started failure leaves RF out.
 
 ### The registers and their loan
 
-The chip's root gives the PHY's partition as the PAC has it (`PhyPartition`), and `PhyRegisters` is made of it once: the
+Of the partitions that the chip's root gives, the PHY's are `PhyPartition`, and `PhyRegisters` is made of it once: the
 registers of the PHY's operations, the analog bus, which its take-down writes over too, the timer of its request to the
 arbiter and the word that it writes back in the MAC's block. Its partition is not reached through it, so whoever holds
 it by `&mut` is the one who may use the PHY, by the operations of `registers` alone. `into_partition` gives it back for the
 root's reunion. `PhyModule::over` borrows it and the radio's clocks, with no write.
 
 `PhyModule::clocked` switches `PERIPH_PHY_MODULE`'s clocks on where they are off and lends the view `Clocked`; a view let go
-leaves them held, and `Clocked::release` alone switches them off (RF's close and the take-down). The clocks' guard is the
-HAL's ([`hal`](../../../hal/README.md)), and a loan keeps its proofs beside the registers. The view lends for one operation:
+leaves them held, and `Clocked::release` alone switches them off (RF's close and the take-down). The guard is the
+clocks' ([`clocks`](../clocks/README.md)), and a loan keeps its proofs beside the registers. The view lends for one operation:
 
 - `hardware`, the registers and the bus (`PhyHardware`);
 - `calibrating`, a level: the calibration module's clocks held, and released at its end whatever the outcome. Its loan says

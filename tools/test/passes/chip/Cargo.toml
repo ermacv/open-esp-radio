@@ -58,6 +58,8 @@ oer-portable-values-counter = { path = "../../../../portable/values/counter" }
 oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../../../../soc/espressif/esp32s31/drivers/watchdog" }
 oer-ip-espressif-wifi-bb-block = { path = "../../../../ip/espressif/wifi-bb/block" }
 oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../../../../soc/espressif/esp32s31/drivers/radio/phy" }
+oer-soc-espressif-esp32s31-drivers-radio-clocks = { path = "../../../../soc/espressif/esp32s31/drivers/radio/clocks" }
+oer-soc-espressif-esp32s31-drivers-radio-session = { path = "../../../../soc/espressif/esp32s31/drivers/radio/session" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-family-drivers-usb-serial-jtag = { path = "../../../../soc/espressif/family/drivers/usb-serial-jtag" }
 oer-soc-espressif-family-platform-runtime = { path = "../../../../soc/espressif/family/platform/runtime" }

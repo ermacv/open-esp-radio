@@ -18,7 +18,7 @@ use super::ClockParts;
 /// value, the accounting keeps it, and the withdrawal takes it.
 ///
 /// ```compile_fail,E0423
-/// use oer_soc_espressif_esp32s31_hal::radio::clocks::ModemBusHeld;
+/// use oer_soc_espressif_esp32s31_drivers_radio_clocks::ModemBusHeld;
 /// let _made = ModemBusHeld(());
 /// ```
 pub struct ModemBusHeld(());
@@ -30,7 +30,7 @@ impl ModemBusHeld {
     }
 }
 
-impl<P: crate::radio::places::RadioPlaces> ClockParts<P> {
+impl<P: crate::places::ClockPlaces> ClockParts<P> {
     /// The first hold of anything: the bus clock, the active ICG code and
     /// both maps.
     ///
@@ -39,11 +39,11 @@ impl<P: crate::radio::places::RadioPlaces> ClockParts<P> {
     /// updates); `modem_clock.c:42-45` with `modem_clock_domain_icg_config`
     /// (the maps). The vendor sets each once and never undoes it.
     pub(crate) fn publish(&mut self) -> ModemBusHeld {
-        self.modem_clocks.open_register_bus();
+        self.modem_clocks().open_register_bus();
         let bus = ModemBusHeld(());
-        self.gating.gate_as_active();
-        ModemGates::new(self.modem_syscon_clocks.opened(&bus)).publish_maps();
-        LowPowerSources::new(self.modem_lpcon_power.opened(&bus)).publish_maps();
+        self.gating().gate_as_active();
+        ModemGates::new(self.words.modem_syscon_clocks.opened(&bus)).publish_maps();
+        LowPowerSources::new(self.words.modem_lpcon_power.opened(&bus)).publish_maps();
         bus
     }
 
@@ -56,11 +56,11 @@ impl<P: crate::radio::places::RadioPlaces> ClockParts<P> {
     /// HW_S31_RADIO_POWER_ON_WORDS_20261128 (the power-on code and maps
     /// read the same; the bus clock the vendor's bootloader opens).
     pub(crate) fn withdraw(&mut self, bus: ModemBusHeld) {
-        LowPowerSources::new(self.modem_lpcon_power.opened(&bus)).empty_maps();
-        ModemGates::new(self.modem_syscon_clocks.opened(&bus)).empty_maps();
-        self.gating.gate_as_asleep();
+        LowPowerSources::new(self.words.modem_lpcon_power.opened(&bus)).empty_maps();
+        ModemGates::new(self.words.modem_syscon_clocks.opened(&bus)).empty_maps();
+        self.gating().gate_as_asleep();
         let ModemBusHeld(()) = bus;
-        self.modem_clocks.close_register_bus();
+        self.modem_clocks().close_register_bus();
     }
 }
 

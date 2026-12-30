@@ -9,6 +9,7 @@ use oer_ip_espressif_fe_model::frequency::{FrequencySynthesizer, READY_BEHIND_A_
 use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_portable_machine_model::{JournalLog, JournalPlaces, RunDuration, offset};
 use oer_portable_time_values::Duration;
+use oer_soc_espressif_esp32s31_drivers_radio_clocks::WithCalibration;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::hooked::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::registers::SensedHardware;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
@@ -17,7 +18,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     record::{PhyRecord, WaitSite},
     switch_synthesizer,
 };
-use oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration;
 use oer_soc_espressif_esp32s31_testing_models::regions::fe;
 
 use super::{Devices, Pair, Start, Step, with_pace};

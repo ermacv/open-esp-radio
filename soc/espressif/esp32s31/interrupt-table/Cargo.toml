@@ -22,6 +22,7 @@ network = ["dep:oer-protocols-network-runtime"]
 ## station's places and its start.
 station = [
     "dep:oer-soc-espressif-esp32s31-ieee80211",
+    "dep:oer-soc-espressif-esp32s31-drivers-radio-clocks",
     "dep:oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
     "dep:oer-soc-espressif-family-contracts-layout",
     "dep:oer-ip-espressif-wifi-mac-block",
@@ -43,6 +44,7 @@ oer-protocols-ieee802-wire = { path = "../../../../protocols/ieee802/wire", opti
 oer-protocols-network-core = { path = "../../../../protocols/network/core", optional = true }
 oer-protocols-network-runtime = { path = "../../../../protocols/network/runtime", optional = true }
 oer-soc-espressif-esp32s31-composition = { path = "../composition" }
+oer-soc-espressif-esp32s31-drivers-radio-clocks = { path = "../drivers/radio/clocks", optional = true }
 oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../drivers/radio/ieee80211", optional = true }
 oer-soc-espressif-esp32s31-hal = { path = "../hal" }
 oer-soc-espressif-esp32s31-ieee80211 = { path = "../ieee80211", optional = true }

@@ -4,10 +4,10 @@
 
 use core::marker::PhantomData;
 
-use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::RegModemClkEn;
 
 use super::ClockParts;
-use crate::radio::places::RadioPlaces;
+use crate::places::ClockPlaces;
 
 /// The words that a start finds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -24,18 +24,24 @@ pub struct ClockWords {
 /// SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, ESP_IDF_4D59230D_S31_MODEM_PLL_GATE.
 pub struct ModemBusOpen<'a>(PhantomData<&'a ()>);
 
-impl<P: RadioPlaces> ClockParts<P> {
+impl<P: ClockPlaces> ClockParts<P> {
     /// The words as they stand.
     pub(crate) fn observe(&self) -> ClockWords {
-        let conf = self.modem_clocks.source();
-        let is_open = self.modem_clocks.register_bus().reg_modem_clk_en() == RegModemClkEn::Enabled
+        let conf = self.words.hp_sys_clkrst_radio.read_modem_conf();
+        let is_open = self
+            .words
+            .hp_sys_clkrst_radio
+            .read_modem_ctrl0()
+            .reg_modem_clk_en()
+            == RegModemClkEn::Enabled
             && conf.modem_apb_clk_en()
             && !conf.modem_rst_en();
         let bus = is_open.then_some(ModemBusOpen(PhantomData));
         ClockWords {
             modem_conf: conf.record_word(),
             modem_gates: bus.map(|bus| {
-                self.modem_syscon_clocks
+                self.words
+                    .modem_syscon_clocks
                     .read(&bus)
                     .read_clk_conf1()
                     .record_word()

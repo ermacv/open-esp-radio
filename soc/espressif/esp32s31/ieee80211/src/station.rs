@@ -46,6 +46,7 @@ use oer_protocols_ieee80211_wire::rates::SupportedRate;
 use oer_protocols_ieee80211_wire::station::AssociationCapabilities;
 use oer_protocols_radio_regulatory::Mbm;
 use oer_soc_espressif_esp32s31_composition::start::SystemClock;
+use oer_soc_espressif_esp32s31_drivers_radio_clocks::Reference;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{Link, SessionLink};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::CONTENDER_QUEUES;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::RxSide;
@@ -55,9 +56,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{NoopPhyObserver, PhyPlace};
 use oer_soc_espressif_esp32s31_drivers_radio_session::{self as session, Release};
 pub use oer_soc_espressif_esp32s31_drivers_radio_session::{OnBusy, RfPolicy, Thresholds};
 pub use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift;
-use oer_soc_espressif_esp32s31_hal::radio::clocks::Reference;
-use oer_soc_espressif_esp32s31_hal::radio::partitions::RadioHardware;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_hal::system::radio_parts::RadioParts;
 use oer_soc_espressif_family_radio_ieee80211_policy::station::association;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::Book;
 
@@ -168,7 +168,7 @@ pub fn lanes(rights: Rights<OfImage>) -> (Rights<OfPlaces>, LaneRights) {
 
 /// What the start has of the chip for the radio.
 pub struct Found {
-    pub radio: RadioHardware,
+    pub radio: RadioParts,
     /// The radio's share of the clock tree.
     pub reference: Reference,
     /// What the MAC's handler latches.
