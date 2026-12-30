@@ -164,6 +164,8 @@ pub struct PlacesHome<'s> {
 /// home of. It stays where it is built.
 pub struct Staging<H: Home, const L: usize, const STAGING: usize> {
     stages: [Stage<H::Brand, L>; STAGING],
+    /// Those of them that hold something: each unit that comes asks for the first that does not.
+    taken: PlaceSet,
     returned: Returned,
     joined: JoinedUnits,
 }
@@ -193,6 +195,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
                     holds: Holds::Nothing,
                 }
             }; STAGING],
+            taken: PlaceSet::EMPTY,
             returned: Returned {
                 state: 0,
                 he_sig_b: 0,
@@ -293,14 +296,14 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
         ends: &mut PortEnds<HandleSet<H::Brand>, L, DOWN, PLACES>,
     ) -> (usize, Up) {
         let mut freed = 0_usize;
-        let mut lent = self
-            .stages
-            .iter_mut()
-            .filter(|stage| matches!(stage.holds, Holds::Lent(Lies::Buffer)));
+        let mut lent = Index::<STAGING>::every()
+            .zip(&mut self.stages)
+            .filter(|(_, stage)| matches!(stage.holds, Holds::Lent(Lies::Buffer)));
         while let Some(buffer) = H::SET.pick() {
             ends.spares.put(buffer);
-            if let Some(stage) = lent.next() {
+            if let Some((at, stage)) = lent.next() {
                 stage.holds = Holds::Nothing;
+                self.taken = self.taken.without(at.widen());
                 freed = freed.saturating_add(1);
             }
         }
@@ -317,14 +320,14 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
         ends: &mut PortEnds<HandleSet<H::Brand>, L, DOWN, PLACES>,
     ) -> usize {
         let mut freed = 0_usize;
-        let mut lent = self
-            .stages
-            .iter_mut()
-            .filter(|stage| matches!(stage.holds, Holds::Lent(Lies::Long)));
+        let mut lent = Index::<STAGING>::every()
+            .zip(&mut self.stages)
+            .filter(|(_, stage)| matches!(stage.holds, Holds::Lent(Lies::Long)));
         while let Some(place) = ends.long.take() {
             place.give_back();
-            if let Some(stage) = lent.next() {
+            if let Some((at, stage)) = lent.next() {
                 stage.holds = Holds::Nothing;
+                self.taken = self.taken.without(at.widen());
                 freed = freed.saturating_add(1);
             }
         }
@@ -405,6 +408,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
             match taken {
                 Ok(taken) => {
                     *holds = taken;
+                    self.taken = self.taken.with(at.widen());
                     staged.push(at.widen());
                 }
                 Err(why) => {
@@ -515,6 +519,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
             if !back.has(at.widen()) {
                 continue;
             }
+            self.taken = self.taken.without(at.widen());
             match core::mem::replace(&mut stage.holds, Holds::Nothing) {
                 Holds::Buffer(buffer) => ends.spares.put(buffer),
                 Holds::Joined(place) => place.give_back(),
@@ -547,13 +552,17 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
         &mut self,
         ends: &PortEnds<HandleSet<H::Brand>, L, DOWN, PLACES>,
     ) {
-        for stage in &mut self.stages {
+        for (at, stage) in Index::<STAGING>::every().zip(&mut self.stages) {
             match core::mem::replace(&mut stage.holds, Holds::Nothing) {
                 Holds::Buffer(buffer) => ends.spares.put(buffer),
                 Holds::Joined(place) => place.give_back(),
-                Holds::Lent(lies) => stage.holds = Holds::Lent(lies),
+                Holds::Lent(lies) => {
+                    stage.holds = Holds::Lent(lies);
+                    continue;
+                }
                 Holds::Nothing | Holds::Taken(_) | Holds::TakenLast => {}
             }
+            self.taken = self.taken.without(at.widen());
         }
     }
 
@@ -565,10 +574,17 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
 
     /// The first free place.
     fn free(&self) -> Option<Index<STAGING>> {
-        Index::every()
-            .zip(&self.stages)
-            .find(|(_, stage)| matches!(stage.holds, Holds::Nothing))
-            .map(|(at, _)| at)
+        let free = self
+            .taken
+            .first_out()
+            .and_then(|at| Index::new(at.get()).ok());
+        #[cfg(test)]
+        {
+            let mut places = Index::<STAGING>::every().zip(&self.stages);
+            let first = places.find(|(_, stage)| matches!(stage.holds, Holds::Nothing));
+            assert_eq!(free, first.map(|(at, _)| at));
+        }
+        free
     }
 }
 
