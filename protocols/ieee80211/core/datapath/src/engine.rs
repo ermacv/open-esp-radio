@@ -122,6 +122,7 @@ use crate::heard::{Heard, Stranger, Units};
 use crate::names;
 pub use crate::names::{Client, Member, PeerOf, Whose};
 use crate::network::{Holds, Partial, Said};
+use crate::numbers::{Hold, LinkNumbers};
 use crate::own::{Commanding, Fate, own_blocks};
 pub use crate::plane::NewLink;
 use crate::plane::{
@@ -617,28 +618,6 @@ impl Carriage {
     }
 }
 
-/// Whether a TID's intake is held for a number the controller names.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Hold {
-    Nothing,
-    /// The TID was named: its number is named once the port's places hold
-    /// nothing of it, so nothing of it is below the number.
-    Draining(WmmUserPriority),
-    /// Its number is named: it waits for the agreement's start on it, or
-    /// for the controller's release.
-    Named(WmmUserPriority, SequenceNumber),
-}
-
-impl Hold {
-    /// The TID whose intake waits.
-    const fn tid(self) -> Option<WmmUserPriority> {
-        match self {
-            Self::Nothing => None,
-            Self::Draining(tid) | Self::Named(tid, _) => Some(tid),
-        }
-    }
-}
-
 /// When a client was last heard ([`ClientReading`]); before its first frame, when its
 /// link was made.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -653,7 +632,6 @@ pub struct LastHeard {
 /// What the engine keeps of a linked peer beside its link.
 struct Kept<Pace> {
     carriage: Carriage,
-    hold: Hold,
     /// The last frame accepted from the peer in each of its sequence
     /// spaces: a link's, so a new link remembers nothing of the last.
     accepted: RxDuplicateFilter,
@@ -671,6 +649,14 @@ struct Kept<Pace> {
 }
 
 impl<Pace> Kept<Pace> {
+    /// The peer's sleep, by which its data goes; `None` where nothing of it goes: its link is held, a write
+    /// of its key, which `key` says of, waits for the air, or the radio's `air` is elsewhere.
+    fn passes(&self, air: radio::Air, key: KeyIs) -> Option<Sleep> {
+        let goes =
+            air == radio::Air::Here && self.carriage == Carriage::Carrying && key != KeyIs::Writing;
+        goes.then_some(self.sleep)
+    }
+
     /// The poll of a peer that sleeps is `next`; of one that listens nothing changes.
     const fn poll_is(&mut self, next: Retrieval) {
         if let Sleep::Asleep { poll, .. } = &mut self.sleep {
@@ -718,16 +704,22 @@ impl<Pace> Kept<Pace> {
         }
     }
 
-    /// The ADDBA Request of `tid` came to `fate`, while of the peer's data what `goes` says goes. One
+    /// The ADDBA Request of `tid` came to `fate`, while the peer's data goes by `sleep` ([`Self::passes`]). One
     /// that did not end before its peer fell asleep or its link rests waits again, and its TID's data
     /// goes until it may go itself, with another number.
-    fn ask_ended(&mut self, tid: WmmUserPriority, fate: Fate, goes: Goes) {
+    fn ask_ended(
+        &mut self,
+        numbers: &mut LinkNumbers,
+        tid: WmmUserPriority,
+        fate: Fate,
+        sleep: Option<Sleep>,
+    ) {
         let cut = matches!(fate, Fate::Unsent | Fate::CutShort);
         self.query = match self.query {
             Query::Written(question, how)
-                if cut && goes != Goes::All && self.hold.tid() == Some(tid) =>
+                if cut && sleep != Some(Sleep::Awake) && numbers.hold().tid() == Some(tid) =>
             {
-                self.hold = Hold::Nothing;
+                numbers.unhold();
                 Query::Waits(question, how)
             }
             _ => Query::Ended(fate),
@@ -2418,7 +2410,6 @@ where
         // the Espressif one, once an association: it is a part of a variant that is not there before.
         let kept = Kept {
             carriage: Carriage::new(carrying, turn.now),
-            hold: Hold::Nothing,
             accepted: RxDuplicateFilter::new(),
             heard: turn.now,
             verified: turn.now,
@@ -2519,16 +2510,10 @@ where
     ///
     /// The link has no sequence space per TID; nothing changed.
     fn name_tid(&mut self, peer: PeerOf<I, COUNT>, tid: WmmUserPriority) -> Result<(), NoSpace> {
-        match self.part_mut().plane.linked_mut(peer) {
-            Some(linked)
-                if linked.link.ends.peer_qos()
-                    == oer_protocols_ieee80211_wire::data::PeerQos::Qos =>
-            {
-                linked.kept.hold = Hold::Draining(tid);
-                Ok(())
-            }
-            _ => Err(NoSpace),
-        }
+        let linked = self.part_mut().plane.linked_mut(peer);
+        let tids = linked.and_then(|linked| linked.numbers.tids_mut());
+        tids.ok_or(NoSpace)?.hold = Hold::Draining(tid);
+        Ok(())
     }
 
     /// The hold of `peer`'s named TID ends: its intake goes on.
@@ -2537,26 +2522,10 @@ where
         peer: PeerOf<I, COUNT>,
         turn: &mut Turn<'_, P, X>,
     ) -> Rest {
-        if let Some(kept) = self.kept_mut(peer) {
-            kept.hold = Hold::Nothing;
+        if let Some(linked) = self.part_mut().plane.linked_mut(peer) {
+            linked.numbers.unhold();
         }
         self.0.intake(turn)
-    }
-
-    /// What is kept of the linked `peer`. Its callers are the views of a linked peer
-    /// (`LinkedPeer`, `DrainingTid`, `NamedTid`), made only on flowing data with that peer
-    /// linked, and holding the engine by `&mut`: neither the data nor the peer
-    /// changes while one lives, so the data is not asked again.
-    ///
-    /// The `Option` stays: the peers are a sum the plane holds, and the view
-    /// reaches one through the whole engine, whose methods (the receive
-    /// round, the intake) take it by `&mut self`. Narrowing it in the type
-    /// needs the view to hold the linked peer beside the rest of the engine,
-    /// a split the methods do not admit. A free peer here is a contract
-    /// between this module's views and the table, not a refusal: its callers
-    /// do nothing.
-    fn kept_mut(&mut self, peer: PeerOf<I, COUNT>) -> Option<&mut Kept<Pace>> {
-        Some(&mut self.part_mut().plane.linked_mut(peer)?.kept)
     }
 }
 
@@ -3050,8 +3019,10 @@ where
     pub fn naming(&mut self) -> NamePlace<'_, engine!(), part!()> {
         let hold = self
             .engine
-            .kept_mut(self.peer)
-            .map_or(Hold::Nothing, |kept| kept.hold);
+            .part()
+            .plane
+            .linked(self.peer)
+            .map_or(Hold::Nothing, |linked| linked.numbers.hold());
         let (engine, peer) = (self.engine.lent(), self.peer);
         match hold {
             Hold::Nothing => NamePlace::Unnamed(UnnamedTids { engine, peer }),
@@ -3069,8 +3040,10 @@ where
     #[cfg(test)]
     pub(crate) fn is_held(&mut self) -> bool {
         self.engine
-            .kept_mut(self.peer)
-            .is_some_and(|kept| kept.carriage.is() == Carrying::Held)
+            .part()
+            .plane
+            .linked(self.peer)
+            .is_some_and(|linked| linked.kept.carriage.is() == Carrying::Held)
     }
 }
 
@@ -4317,7 +4290,7 @@ impl<Pace> Kept<Pace> {
     /// What is kept of a peer, named.
     fn key(&self) -> std::string::String {
         std::format!(
-            "{:?} {:?} {:?} {:?} {:?}",
+            "{:?} {:?} {:?} {:?}",
             (self.query, self.watch),
             // When it was heard last, verified or not, no section reads, and no search holds two peers, whose
             // order would tell; nor has one two that sleep.
@@ -4336,7 +4309,6 @@ impl<Pace> Kept<Pace> {
                 ),
                 self.carriage.is_silent(),
             ),
-            self.hold,
             // A filter that accepted nothing is as any other.
             (self.accepted != RxDuplicateFilter::new()).then_some(self.accepted)
         )
