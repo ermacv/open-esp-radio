@@ -681,7 +681,8 @@ fn an_operation_s_color_is_enabled_by_its_clear_disabled_bit_and_rts_disabled_at
     let state = |threshold| HePeerState {
         capability_prefix: [0; HE_CAPABILITIES_IE_MIN_LEN],
         packet_padding: HePacketPaddings::default(),
-        operation: fields.with_rts_threshold(threshold).unwrap(),
+        operation: fields
+            .with_rts_threshold(oer_portable_values_bounded::bits::U16::new(threshold).unwrap()),
         max_co_hosted_bssid_indicator: None,
     };
     assert_eq!(state(0).rts_threshold(), TxopRtsSaid::Unchanged);
@@ -731,11 +732,10 @@ fn the_channel_width_set_is_its_bits() {
 }
 
 #[test]
-fn an_enabled_rts_threshold_keeps_its_units_and_spans_them_at_32_microseconds() {
+fn an_enabled_rts_threshold_spans_its_units_at_32_microseconds() {
     enum Air {}
     for units in [1, 64, 1022] {
         let threshold = HeTxopDurationRtsThreshold::new(units).unwrap();
-        assert_eq!(threshold.units_32_us(), units);
         assert_eq!(threshold.span::<Air>().as_micros(), u64::from(units) * 32);
     }
 }

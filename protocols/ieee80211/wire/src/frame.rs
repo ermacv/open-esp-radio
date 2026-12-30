@@ -552,14 +552,6 @@ impl QosAckPolicy {
 }
 
 impl QosControl {
-    /// The QoS Control field of a QoS data frame, its EOSP and A-MSDU
-    /// Present bits clear: a caller sets them with their fields' setters.
-    pub const fn new(tid: crate::qos::Tid, ack_policy: QosAckPolicy, high: u8) -> Self {
-        Self::from_bytes([0, high])
-            .with_tid(tid)
-            .with_ack_policy(ack_policy.field())
-    }
-
     /// Whether its receiver answers it with a BlockAck alone, when it is asked for one: the frame is
     /// of a block ack agreement.
     ///
@@ -942,7 +934,7 @@ oer_portable_values_wire::bitfield! {
         pub eosp, with_eosp: bool = 4..5;
         pub ack_policy, with_ack_policy: (u8) = 5..7;
         pub amsdu, with_amsdu: bool = 7..8;
-        pub upper, with_upper: {u8} = 8..16;
+        upper, with_upper: {u8} = 8..16;
     }
 }
 /// What a station says in the second octet of its QoS Control field to its access point.

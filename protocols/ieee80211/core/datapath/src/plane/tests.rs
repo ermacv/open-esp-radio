@@ -2173,7 +2173,9 @@ fn he_link(threshold: Option<u16>) -> DataLink<ModelCaps> {
         bss: BssData {
             protection: BssProtection {
                 he_txop_rts_threshold: threshold.map_or(TxopRtsThreshold::Off, |field| {
-                    TxopRtsThreshold::Off.after(TxopRtsSaid::from_field(field))
+                    TxopRtsThreshold::Off.after(TxopRtsSaid::from_field(
+                        oer_portable_values_bounded::bits::U16::new(field).unwrap(),
+                    ))
                 }),
                 basic_rates: BasicRates::from_rate_elements(&[0x8c, 0x12, 0x98, 0x24], &[]),
                 ..BssProtection::UNPROTECTED
