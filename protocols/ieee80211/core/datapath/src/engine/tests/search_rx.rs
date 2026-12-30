@@ -302,7 +302,7 @@ struct World<'w, 'id, const P: usize, const W: usize> {
 impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
     fn new(
         run: Running<'id, StationModel, P>,
-        slot: &'w mut MaybeUninit<RoomOf<StationEngineOn<'w, 'id, 2, P, W>>>,
+        slot: &'w mut Ground<RoomOf<StationEngineOn<'w, 'id, 2, P, W>>>,
         bounds: Bounds,
         agreement: Agreement,
     ) -> Self {
@@ -421,6 +421,20 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             Agreement::CrowdedTid0 => &CROWDED_AGREED,
             Agreement::JoinedTid0 => &JOINED,
         }
+    }
+
+    /// The numbers of the data that lies in the ring.
+    fn ring_numbers(&self) -> Vec<u16> {
+        let read = self
+            .arrived
+            .len()
+            .saturating_sub(self.around.port.ring_len());
+        self.arrived[read..]
+            .iter()
+            .map(|index| self.kinds()[*index])
+            .filter(|(kind, _)| matches!(kind, Kind::Data | Kind::Amsdu | Kind::Joined))
+            .map(|(_, number)| number)
+            .collect()
     }
 
     /// The numbers of the units the engine holds in a place and has not
@@ -617,6 +631,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         let waited = self.waiting_run();
         let services = self.around.port.counts().services;
         let ring_before = self.around.port.ring_len();
+        let read_before = self.arrived.len() - ring_before;
         let places_before = self.around.port.places_held();
         let rest = match action {
             Move::Arrives(index) => {
@@ -652,12 +667,18 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             }
             Move::Gap => {
                 self.left.gaps -= 1;
-                // The gap gives the hole up: the reorder lets the first
-                // retained run go.
+                // The gap gives the hole up: the reorder lets the first retained run go. What waited for the network
+                // is late by then, so a ring that drained is read first, and the hole's frame that lies there still
+                // fills it: where a place is free, for those of the late ones come home as the round closes.
+                let read = match places_before < P {
+                    true => self.ring_numbers(),
+                    false => Vec::new(),
+                };
                 let waiting = u16::try_from(self.waiting()).unwrap_or(u16::MAX);
                 if let Some(first) = self
                     .held_units()
                     .into_iter()
+                    .chain(read)
                     .filter(|n| n.wrapping_sub(self.start) >= waiting)
                     .min()
                 {
@@ -723,26 +744,36 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 .push("a frame of the window was refused with nothing held or lent");
         }
         if self.agreement.agreed() {
-            // The window begins behind a joined unit in its own round, whatever became of it: the
-            // numbers before it that nobody has pass undelivered.
-            if let Move::Arrives(index) = action
-                && !self.stopped
-                && let (Kind::Joined, number) = self.kinds()[index]
-            {
-                let holes: Vec<u16> = (self.start..number)
-                    .filter(|n| !held_before.contains(n) && !self.skipped.contains(n))
-                    .collect();
+            // The window begins behind a joined unit in the round that takes it out of the ring, whatever became of
+            // it: the numbers before it that nobody has pass undelivered.
+            let read = self.arrived.len() - self.around.port.ring_len();
+            let taken: Vec<(Kind, u16)> = self.arrived[read_before..read]
+                .iter()
+                .map(|index| self.kinds()[*index])
+                .collect();
+            let mut has = held_before.clone();
+            let mut moves = 0;
+            for (kind, number) in taken {
+                if kind == Kind::Joined && !self.stopped {
+                    let holes: Vec<u16> = (self.start..number)
+                        .filter(|n| !has.contains(n) && !self.skipped.contains(n))
+                        .collect();
+                    moves += u16::from(!holes.is_empty());
+                    if number >= self.start {
+                        self.skipped.extend(holes);
+                        self.skipped.push(number);
+                    }
+                }
+                has.push(number);
+            }
+            if action != Move::Stop && self.agreement == Agreement::JoinedTid0 {
                 let moved = self.windows_moved() - moved_before;
-                if moved != u16::from(!holes.is_empty()) {
+                if moved != moves {
                     self.problems
                         .push("P16 a window moved for a joined unit without a hole, or did not");
                 }
                 if moved != 0 {
                     self.reached.push(Fact::TheWindowMovedForOne);
-                }
-                if number >= self.start {
-                    self.skipped.extend(holes);
-                    self.skipped.push(number);
                 }
             }
             self.advance_start(&held_before, waiting_before, delivered_before);
@@ -1392,7 +1423,7 @@ fn replay<const P: usize, const W: usize>(
     agreement: Agreement,
 ) -> Visit {
     crate::model::running_on::<StationModel, P, _>(|run| {
-        let mut slot = MaybeUninit::uninit();
+        let mut slot = Ground::new();
         let mut world = World::<P, W>::new(run, &mut slot, bounds, agreement);
         for (index, action) in path.iter().enumerate() {
             if index + 1 == path.len() {
@@ -1431,7 +1462,7 @@ pub(super) fn search<const P: usize, const W: usize>(
         reached: Vec::new(),
         problems: Vec::new(),
     };
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = super::search_both::Seen::default();
     let mut ahead = std::collections::VecDeque::from([Vec::new()]);
     while let Some(path) = ahead.pop_front() {
         let visit = replay::<P, W>(&path, bounds, agreement);
@@ -1447,7 +1478,7 @@ pub(super) fn search<const P: usize, const W: usize>(
                 found.problems.push((problem, std::format!("{path:?}")));
             }
         }
-        if !seen.insert(visit.key) {
+        if !seen.insert(&visit.key) {
             continue;
         }
         found.nodes += 1;
@@ -1510,6 +1541,9 @@ const SMALL_WINDOW: usize = 3;
 /// searched by its core (`receive::pressure`); these are the round's.
 const SMALL_CEILING: usize = 45_000;
 const SMALL_AGREED_CEILING: usize = 80_000;
+/// Of joined units, 50 723 states and a tenth. They were 15 094 until such a unit is lent and goes to the network in
+/// parts, for which the search has one more room that the network makes (`frees`).
+const JOINED_CEILING: usize = 56_000;
 
 /// The small port at its ordinary bounds, without an agreement.
 fn of_the_receive_sections_keeps_its_properties_as_far_as(reach: Reach) {
@@ -1804,7 +1838,7 @@ fn with_joined_units_keeps_its_properties_as_far_as(reach: Reach) {
         },
         Agreement::JoinedTid0,
         reach,
-        SMALL_CEILING,
+        JOINED_CEILING,
         &[
             Fact::LentCameBack,
             Fact::WaitedAndWent,
@@ -1828,4 +1862,25 @@ fn every_order_with_joined_units_keeps_its_properties() {
 #[ignore = "the full run"]
 fn every_order_with_joined_units_whole() {
     with_joined_units_keeps_its_properties_as_far_as(Reach::Whole);
+}
+
+/// A hole's frame lies in the ring while that drains. Once it is read the hole is filled, and the frame waits for the
+/// network from there on, with the one behind it: both go late together, neither before its time.
+#[test]
+fn a_holes_frame_that_lay_in_the_ring_waits_its_own_time() {
+    let mut path = [0, 1, 3, 4, 2].map(Move::Arrives).to_vec();
+    path.extend([Move::Gap, Move::Late]);
+    let bounds = Bounds {
+        units: 5,
+        lies: 0,
+        returns: 1,
+        stops: 1,
+        frees: 1,
+        gaps: 1,
+        holds: 0,
+        loans: 1,
+    };
+    let visit = replay::<SMALL_PLACES, SMALL_WINDOW>(&path, bounds, Agreement::CrowdedTid0);
+    assert!(visit.problems.is_empty(), "{:?}", visit.problems);
+    assert!(visit.reached.contains(&Fact::RefusedLate));
 }

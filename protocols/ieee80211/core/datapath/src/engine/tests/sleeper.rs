@@ -10,7 +10,7 @@ const UP0: WmmUserPriority = WmmUserPriority::UP0;
 
 fn on_both(act: impl for<'e, 'id> FnOnce(&'e mut BothEngine<'e, 'id>, Around<'id, Layout>)) {
     running::<Layout, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<BothEngine<'_, '_>>>::new();
         let (engine, around, ..) = both(run, &mut slot);
         act(engine, around);
     });
@@ -211,7 +211,7 @@ fn a_peer_that_answers_no_rts_does_not_keep_the_others_out() {
 #[test]
 fn a_run_begins_with_the_least_contention_window() {
     running::<Layout, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<BothEngine<'_, '_>>>::new();
         let (engine, mut around, mut right) = both(run, &mut slot);
         super::lists::transmissions(engine, 8);
         offer(engine, &mut around, CLIENT_A, 100..101);

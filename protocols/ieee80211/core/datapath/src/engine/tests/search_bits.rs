@@ -289,7 +289,7 @@ impl World<'_, '_> {
 
 fn replay((old, losses): (&'static [u16], u8), path: &[Move]) -> Visit<Move, Fact> {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::uninit();
+        let mut slot = Ground::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         let mut first = 0;
         linked(&mut *engine, |peer| {
@@ -372,7 +372,7 @@ fn search_every_order_of_a_recipient_that_says_more_at_the_wide_bounds() {
 fn a_blockack_that_says_too_much_is_told() {
     let told = |old: &'static [u16], path: &[Move]| {
         running::<StationModel, _>(|run| {
-            let mut slot = MaybeUninit::uninit();
+            let mut slot = Ground::new();
             let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
             linked(&mut *engine, |peer| {
                 agree(peer, WmmUserPriority::UP0, WINDOW, &mut around);

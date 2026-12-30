@@ -131,7 +131,7 @@ fn pair(station: [u8; 6], access_point: [u8; 6]) -> BothAddresses {
 /// Both flowing, the gate open, the access point and both clients linked.
 pub(super) fn both<'e, 'id, const LENT: usize, const P: usize, const W: usize>(
     run: Running<'id, Layout, P>,
-    slot: &'e mut MaybeUninit<RoomOf<BothEngine<'e, 'id, LENT, P, W>>>,
+    slot: &'e mut Ground<RoomOf<BothEngine<'e, 'id, LENT, P, W>>>,
 ) -> Bench<'e, 'id, LENT, P, W> {
     let bss = BssData {
         edca: lives(HOUR),
@@ -150,7 +150,7 @@ type Bench<'e, 'id, const LENT: usize, const P: usize, const W: usize> = (
 /// The same, our access point's BSS `bss`.
 fn both_of<'e, 'id, const LENT: usize, const P: usize, const W: usize>(
     run: Running<'id, Layout, P>,
-    slot: &'e mut MaybeUninit<RoomOf<BothEngine<'e, 'id, LENT, P, W>>>,
+    slot: &'e mut Ground<RoomOf<BothEngine<'e, 'id, LENT, P, W>>>,
     bss: BssData<ModelCaps>,
 ) -> Bench<'e, 'id, LENT, P, W> {
     let Running {
@@ -162,8 +162,9 @@ fn both_of<'e, 'id, const LENT: usize, const P: usize, const W: usize>(
     } = run;
     let mut around = Around::new(port, live, Net::new());
     let own = (addresses(), interface(BssData::unknown()), interface(bss));
+    let (room, contexts) = slot.parts();
     let engine = held(BothEngine::place(
-        slot,
+        room,
         (
             OneShare,
             Lending {
@@ -175,7 +176,7 @@ fn both_of<'e, 'id, const LENT: usize, const P: usize, const W: usize>(
         own,
         rights,
         gate,
-        contexts(),
+        contexts,
     ));
     start_data(engine, &mut around);
     start_station(engine, &mut around);
@@ -228,7 +229,7 @@ pub(super) fn start_access_point<'id, const LENT: usize, const P: usize, const W
 /// Run `act` over both interfaces.
 fn on_both(act: impl for<'e, 'id> FnOnce(&'e mut BothEngine<'e, 'id>, Around<'id, Layout>)) {
     running::<Layout, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<BothEngine<'_, '_>>>::new();
         let (engine, around, _) = both(run, &mut slot);
         act(engine, around);
     });
@@ -874,7 +875,7 @@ fn a_block_ack_request_is_its_receivers() {
 #[test]
 fn each_interface_contends_and_settles_by_its_own_set() {
     running::<Layout, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<BothEngine<'_, '_>>>::new();
         let own_set = BssData {
             edca: crate::plane::tests::best_effort_set(5, 5, 10),
             ..BssData::unknown()
@@ -898,7 +899,7 @@ fn each_interface_contends_and_settles_by_its_own_set() {
     // interface's set: the access point's is a millisecond, the station's an hour.
     for (to, id, stays) in [(ACCESS_POINT_ADDRESS, 1, true), (CLIENT_A, 101, false)] {
         running::<Layout, _>(|run| {
-            let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
+            let mut slot = Ground::<RoomOf<BothEngine<'_, '_>>>::new();
             let brief = BssData {
                 edca: lives(Duration::from_millis(1)),
                 ..BssData::unknown()
@@ -917,7 +918,7 @@ fn each_interface_contends_and_settles_by_its_own_set() {
 #[test]
 fn an_interfaces_peers_share_its_own_banks() {
     running::<Layout, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<BothEngine<'_, '_>>>::new();
         let Running {
             port,
             data: rights,
@@ -937,8 +938,9 @@ fn an_interfaces_peers_share_its_own_banks() {
                 rates: (),
             },
         );
+        let (room, contexts) = slot.parts();
         let engine = held(BothEngine::place(
-            &mut slot,
+            room,
             (
                 OneShare,
                 Lending {
@@ -950,7 +952,7 @@ fn an_interfaces_peers_share_its_own_banks() {
             own,
             rights,
             gate,
-            contexts(),
+            contexts,
         ));
         start_data(engine, &mut around);
         start_station(engine, &mut around);
@@ -976,7 +978,7 @@ fn an_interfaces_peers_share_its_own_banks() {
 fn the_ports_facts_are_taken_while_no_data_flows() {
     use oer_protocols_ieee80211_contracts_lower_mac::PortWake;
     running::<Layout, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<BothEngine<'_, '_>>>::new();
         let Running {
             port,
             data: rights,
@@ -987,8 +989,9 @@ fn the_ports_facts_are_taken_while_no_data_flows() {
         let mut around = Around::new(port, live, Net::new());
         let bss = BssData::unknown();
         let own = (addresses(), interface(bss), interface(bss));
+        let (room, contexts) = slot.parts();
         let engine = held(BothEngine::place(
-            &mut slot,
+            room,
             (
                 OneShare,
                 Lending {
@@ -1000,7 +1003,7 @@ fn the_ports_facts_are_taken_while_no_data_flows() {
             own,
             rights,
             gate,
-            contexts(),
+            contexts,
         ));
         start_data(engine, &mut around);
         start_station(engine, &mut around);
@@ -1043,7 +1046,7 @@ fn an_interface_alone_hears_what_is_its_own() {
     overheard[0] = 0x50;
     overheard[4..10].copy_from_slice(&CLIENT_B);
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         around.port.land(&beacon(1), meta());
         around.port.land(&overheard, meta());
@@ -1052,7 +1055,7 @@ fn an_interface_alone_hears_what_is_its_own() {
         assert_eq!(engine.rx_refusals().foreign, 2);
     });
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.port.land(&overheard, meta());
         let _ = engine.received(&mut around.turn());
@@ -1067,7 +1070,7 @@ fn both_rest_at_the_radios_stop_and_flow_again() {
     const NEW_STATION: [u8; 6] = [2, 0, 0, 0, 0, 0x31];
     const NEW_OWN: [u8; 6] = [2, 0, 0, 0, 0, 0x39];
     running::<Layout, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<BothEngine<'_, '_>>>::new();
         let (engine, mut around, mut right) = both(run, &mut slot);
         offer(engine, &mut around, CLIENT_A, 1..3);
         offer(engine, &mut around, ACCESS_POINT_ADDRESS, 3..4);

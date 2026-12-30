@@ -46,7 +46,7 @@ pub(super) fn link<'id>(
 /// effort is.
 pub(super) fn on_group(act: impl for<'e, 'id> FnOnce(&'e mut Two<'e, 'id>, Beside<'id>)) {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<Two<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<Two<'_, '_>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 16);
         around.port.set_air(VOICE, Air::Hold);
         super::lists::transmissions(engine, 8);
@@ -533,7 +533,7 @@ fn a_frame_to_one_device_does_not_go_to_the_group() {
 #[test]
 fn the_groups_link_ends_with_the_data() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<Two<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<Two<'_, '_>>>::new();
         let (engine, mut around, mut right) = access_point_with_radio(run, &mut slot, 16);
         link(engine, &mut around, CCMP);
         install(engine, &mut around, 1);

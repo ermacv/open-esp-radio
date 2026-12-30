@@ -28,7 +28,7 @@ macro_rules! linked {
 
 fn on_clients(act: impl for<'e, 'id> FnOnce(&'e mut Two<'e, 'id>, Beside<'id>)) {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<Two<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<Two<'_, '_>>>::new();
         let (engine, around) = access_point(run, &mut slot, 8);
         super::lists::transmissions(engine, 8);
         act(engine, around);

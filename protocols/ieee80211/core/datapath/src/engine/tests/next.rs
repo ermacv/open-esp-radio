@@ -29,7 +29,7 @@ fn went(around: &Around<'_, StationModel>) -> Vec<Vec<u32>> {
 /// at the network.
 fn on_ready(test: impl for<'e, 'id> FnOnce(&'e mut Engine<'e, 'id>, Around<'id, StationModel>)) {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<Engine<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<Engine<'_, '_>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         linked(&mut *engine, |peer| agree(peer, UP0, 2, &mut around));
         around.port.set_air(VOICE, Air::Hold);

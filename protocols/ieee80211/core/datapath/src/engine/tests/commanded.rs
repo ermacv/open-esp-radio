@@ -422,7 +422,7 @@ fn a_stop_ends_a_frame() {
 #[test]
 fn protected_management_goes_in_one_row_whoever_wrote_it() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<Station<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<Station<'_, '_>>>::new();
         let (engine, mut around) = protecting(run, &mut slot);
         let _ = install_key(&mut *engine, &mut around, 1);
         let block = around.port.lend_block().unwrap();
@@ -909,7 +909,7 @@ fn an_end_without_a_block_is_told_as_one_comes_back() {
 fn eapol_goes_on_a_held_link_and_no_data_with_it() {
     let eapol = order(FrameClass::Eapol(UP6, PeerQos::Qos), OPEN);
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<Station<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<Station<'_, '_>>>::new();
         let (engine, mut around) = protecting_over_qos(run, &mut slot);
         linked(&mut *engine, |peer| {
             let _ = peer.hold(&mut around.turn());
@@ -1153,7 +1153,7 @@ fn a_command_of_a_stopped_station_says_so() {
 #[test]
 fn a_stop_ends_behind_everything_and_leaves_the_interface_empty() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<Station<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<Station<'_, '_>>>::new();
         let (engine, mut around) = protecting_over_qos(run, &mut slot);
         around.net.offer(1, UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
@@ -1280,7 +1280,7 @@ fn eapol_goes_over_the_link_that_it_was_written_for() {
 fn keys_go_before_a_frame_and_a_release_follows_its_delivery() {
     for delivered in [true, false] {
         running::<StationModel, _>(|run| {
-            let mut slot = MaybeUninit::<RoomOf<Station<'_, '_>>>::uninit();
+            let mut slot = Ground::<RoomOf<Station<'_, '_>>>::new();
             let (engine, mut around) = protecting_over_qos(run, &mut slot);
             linked(&mut *engine, |peer| {
                 let _ = peer.hold(&mut around.turn());
@@ -1328,7 +1328,7 @@ fn a_frame_under_the_key_says_that_message_4_came() {
     };
     for resent in [false, true] {
         running::<StationModel, _>(|run| {
-            let mut slot = MaybeUninit::<RoomOf<Station<'_, '_>>>::uninit();
+            let mut slot = Ground::<RoomOf<Station<'_, '_>>>::new();
             let (engine, mut around) = protecting_over_qos(run, &mut slot);
             linked(&mut *engine, |peer| {
                 let _ = peer.hold(&mut around.turn());
@@ -1368,7 +1368,7 @@ fn a_frame_under_the_key_says_that_message_4_came() {
         });
     }
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<Station<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<Station<'_, '_>>>::new();
         let (engine, mut around) = protecting_over_qos(run, &mut slot);
         linked(&mut *engine, |peer| {
             let _ = peer.hold(&mut around.turn());
@@ -1399,7 +1399,7 @@ fn a_release_that_waits_ends_with_what_opens_the_link() {
     use super::receive::{ciphered, qos_data, verified};
     for by in ["open", "a frame", "a message", "its end", "a stop"] {
         running::<StationModel, _>(|run| {
-            let mut slot = MaybeUninit::<RoomOf<Station<'_, '_>>>::uninit();
+            let mut slot = Ground::<RoomOf<Station<'_, '_>>>::new();
             let (engine, mut around) = protecting_over_qos(run, &mut slot);
             let waits = || StationCommand::Release(tickets().release, LetGo::AsShown);
             let message = |engine: &mut _, around: &mut _, brings: bool| {
@@ -1463,7 +1463,7 @@ fn a_release_that_waits_ends_with_what_opens_the_link() {
 #[test]
 fn eapol_goes_behind_the_data_of_a_peer_without_qos() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<Station<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<Station<'_, '_>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         link_without_qos(engine, &mut around);
         let _ = install_key(&mut *engine, &mut around, 1);
@@ -1513,7 +1513,7 @@ pub(super) fn link_without_qos<'id>(engine: &mut Station<'_, 'id>, around: &mut 
 fn keys_that_follow_a_frame_come_with_its_delivery_alone() {
     for delivered in [true, false] {
         running::<StationModel, _>(|run| {
-            let mut slot = MaybeUninit::<RoomOf<Station<'_, '_>>>::uninit();
+            let mut slot = Ground::<RoomOf<Station<'_, '_>>>::new();
             let (engine, mut around) = protecting_over_qos(run, &mut slot);
             let before = around.port.pairwise_installed();
             given(engine, &mut around, order(EAPOL, SEALED), |frame| {
@@ -1541,7 +1541,7 @@ fn keys_that_follow_a_frame_come_with_its_delivery_alone() {
 #[test]
 fn a_farewell_ends_its_link_behind_it() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<Station<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<Station<'_, '_>>>::new();
         let (engine, mut around) = protecting_over_qos(run, &mut slot);
         let farewell = order(FrameClass::Management, SEALED);
         given(engine, &mut around, farewell, |frame| {
@@ -1608,7 +1608,7 @@ fn a_station_says_that_it_leaves_and_that_it_is_back() {
 #[test]
 fn a_farewell_that_does_not_go_ends_its_link_too() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<Station<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<Station<'_, '_>>>::new();
         let (engine, mut around) = protecting_over_qos(run, &mut slot);
         around.net.offer(1, UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());

@@ -51,7 +51,7 @@ pub(super) enum End {
 /// The access point with both clients linked, open and carrying, voice held on the air.
 pub(super) fn on_clients(act: impl for<'e, 'id> FnOnce(&'e mut Two<'e, 'id>, Beside<'id>)) {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<Two<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<Two<'_, '_>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 8);
         around.port.set_air(VOICE, Air::Hold);
         act(engine, around);
@@ -603,7 +603,7 @@ fn a_link_behind_the_stop_is_not_made() {
 fn an_engine_of_both_takes_each_controllers_commands() {
     use super::both::{BothEngine, Layout, both};
     running::<Layout, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<BothEngine<'_, '_>>>::new();
         let (engine, mut around, ..) = both(run, &mut slot);
         let release = StationCommand::Release(super::commanded::tickets().release, LetGo::Now);
         let _ = engine.command(release, &mut around.turn());

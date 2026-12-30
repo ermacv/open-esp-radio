@@ -51,7 +51,7 @@ fn on_protected_clients(
     act: impl for<'e, 'id> FnOnce(&'e mut ApEngine<'e, 'id, 2, 3, 8>, Around<'id, AccessPointModel<2>>),
 ) {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 8);
         for (peer, client) in [(0, CLIENT_A), (1, CLIENT_B)] {
             let _ = linked!(engine, peer).unlink(&mut around.turn());
