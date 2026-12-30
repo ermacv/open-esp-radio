@@ -38,7 +38,10 @@ pub const PAIR: Pair<Ran> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fills: &[u32::MAX],
+    starts: super::Starts::Its {
+        fills: &[ANSWERED, u32::MAX],
+        why: "zeros but for the handshake's answer, without which the vendor waits for ever, and ones",
+    },
     models: super::as_written,
     run_ours,
     answered: &[],
@@ -49,16 +52,7 @@ pub const PAIR: Pair<Ran> = Pair {
         "the second bank is closed and cleared",
         "the key table is erased",
     ],
-    expected: super::Expected::Call(expected::<{ u32::MAX }>),
-};
-
-/// The same stop of a MAC whose words are zeros but for the handshake's answer: what the vendor's steps set shows here,
-/// as what they clear shows in [`PAIR`].
-pub const OVER_ZEROS: Pair<Ran> = Pair {
-    name: "mac-stop-over-zeros",
-    fills: &[ANSWERED],
-    expected: super::Expected::Call(expected::<ANSWERED>),
-    ..PAIR
+    expected: super::Expected::from_the_start(expected),
 };
 
 /// The handshake's answer.
@@ -155,15 +149,15 @@ pub(super) const GONE: [Gone; 9] = {
 ///
 /// Any other word of the vendor's stays in the expectation, and the pair parts
 /// on it.
-fn expected<const FILL: u32>(vendor: &[Step]) -> Vec<Step> {
+fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
     let mask = access((words::INTERRUPT_ENABLE, Direction::Write, 0));
     left_out(vendor, &GONE)
         .into_iter()
         .flat_map(|step| {
             if step == mask {
-                let read = access((words::INTERRUPT_ENABLE, Direction::Read, FILL));
+                let read = access((words::INTERRUPT_ENABLE, Direction::Read, fill));
                 let mut closes = vec![read, mask];
-                closes.extend(closed_behind_the_mask(FILL).map(access));
+                closes.extend(closed_behind_the_mask(fill).map(access));
                 closes
             } else {
                 vec![step]

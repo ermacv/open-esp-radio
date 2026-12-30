@@ -66,7 +66,7 @@ pub const PAIR: Pair<Quiet> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fills: &super::ZEROS_AND_ONES,
+    starts: super::Starts::ZerosAndOnes,
     models,
     run_ours,
     // No target wake time runs: ours has none.
@@ -82,7 +82,12 @@ pub const PAIR: Pair<Quiet> = Pair {
 /// The models: the MAC busy as `case` says, every other word as written.
 fn models(case: Quiet) -> Devices {
     let activity = match case {
-        Quiet::AtOnce => Activity::AsWritten,
+        // Busy for no time: the word's own bits would say otherwise from ones.
+        Quiet::AtOnce => Activity::Busy(MacActivityModel::new(
+            regions::wifi_mac::REGION,
+            BusyFor::Time(oer_portable_machine_model::RunDuration::from_micros(0)),
+            FromFacts,
+        )),
         Quiet::BusyBy(bit) => Activity::Busy(MacActivityModel::busy_by(
             regions::wifi_mac::REGION,
             BusyFor::Time(BUSY),

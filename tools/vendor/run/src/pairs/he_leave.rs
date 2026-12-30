@@ -21,8 +21,10 @@ pub struct Leave;
 
 const CASES: [Leave; 1] = [Leave];
 
-/// What every word holds as the pair begins.
+/// What every word holds as the pair begins: every bit that a leave clears.
 const FILL: u32 = !control::MULTI_BSSID_ENABLE_MASK;
+/// And zeros, but for what the MAC's start sets for good.
+const ENABLES: u32 = control::BSS_COLOR_ENABLE_MASK | control::PARTIAL_BSS_COLOR_ENABLE_MASK;
 
 /// The pair.
 pub const PAIR: Pair<Leave> = Pair {
@@ -39,8 +41,10 @@ pub const PAIR: Pair<Leave> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    // Every bit that a leave clears is set, and the MAC has one BSSID.
-    fills: &[FILL],
+    starts: super::Starts::Its {
+        fills: &[FILL, ENABLES],
+        why: "the color's two enables stand, as the MAC's start leaves them, and the MAC has one BSSID",
+    },
     models: super::as_written,
     run_ours,
     answered: &[],
@@ -49,7 +53,7 @@ pub const PAIR: Pair<Leave> = Pair {
         "both color enables are set, as the start leaves them",
         "the identifier and all that an association wrote are as the start leaves them",
     ],
-    expected: super::Expected::Call(expected),
+    expected: super::Expected::from_the_start(expected),
 };
 
 fn run_ours<'c>(
@@ -173,7 +177,7 @@ fn behind() -> Vec<(Offset, u32, u32)> {
 ///    item comes from our decision. SOURCE: `HW_WIFIMAC_TRIGGER_ANSWERS_BROADCAST_20261224`,
 ///    where the MAC with these values answered nothing and the next association was answered as before;
 ///    the architect's word, 2026-12-24.
-fn expected(vendor: &[Step]) -> Vec<Step> {
+fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
     let Some(Step::Access(of_the_mac)) = vendor.first() else {
         return Vec::new();
     };
@@ -191,7 +195,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
             .iter()
             .rev()
             .find(|access| access.offset == offset)
-            .map_or(FILL, |access| access.value);
+            .map_or(fill, |access| access.value);
         access(accesses, Direction::Read, offset, held);
         held
     };
@@ -210,7 +214,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     );
     // The vendor's stores, each with the enables that ours leaves set.
     let enables = control::BSS_COLOR_ENABLE_MASK | control::PARTIAL_BSS_COLOR_ENABLE_MASK;
-    let mut before = FILL;
+    let mut before = fill;
     for step in vendor {
         if let Step::Access(store) = step
             && store.direction == Direction::Write

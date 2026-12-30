@@ -138,3 +138,14 @@ fn a_pair_s_row_is_read_back_and_shown_in_the_pairs_table() {
     // Without a pair, no pairs' table.
     assert!(!markdown(&[row("channel", judged(0, 0, 0, 0, 0))], None).contains("| pair |"));
 }
+
+/// A pair that does not begin from zeros and ones is told with its reason; without one there is no table.
+#[test]
+fn a_start_of_a_pair_s_own_is_told_with_its_reason() {
+    assert_eq!(own_starts(core::iter::empty()), "");
+    let told = own_starts([("mac-interrupt", "the causes would stand")].into_iter());
+    assert!(
+        told.ends_with("| mac-interrupt | the causes would stand |\n"),
+        "{told}"
+    );
+}

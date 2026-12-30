@@ -24,8 +24,8 @@ use oer_ip_espressif_fe_model::transmit_dc_offset::{
 };
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
 use oer_portable_machine_model::JournalPlaces;
-use oer_portable_machine_model::{Answers, EntryIndex, JournalLog, Region, RunInstant};
-use oer_portable_values_address_space::{Address as ImageAddress, Image as Space};
+use oer_portable_machine_model::{Answers, EntryIndex, JournalLog, Region, RunInstant, offset};
+use oer_portable_values_address_space::{Address as ImageAddress, Image as Space, Offset};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PhyConfig, PhyState, fault::PhyFault, register_state,
 };
@@ -504,12 +504,79 @@ pub fn state_as_written<A: Answers>(log: &JournalLog<PhyDevices<A>, Mark>) -> St
 /// once on the journal, and nothing yields.
 pub const POLLS: u32 = 1_000;
 
+/// What every word that no model answers holds as a comparison begins.
+///
+/// A bit that one side clears and the other keeps shows from ones alone, and one that it sets from zeros alone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, clap::ValueEnum)]
+pub enum Start {
+    Zeros,
+    Ones,
+}
+
+impl Start {
+    /// Both, for the daily table.
+    pub const EVERY: [Self; 2] = [Self::Zeros, Self::Ones];
+
+    /// Its name in the table.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Zeros => "zeros",
+            Self::Ones => "ones",
+        }
+    }
+
+    /// The word.
+    pub const fn fill(self) -> u32 {
+        match self {
+            Self::Zeros => 0,
+            Self::Ones => u32::MAX,
+        }
+    }
+}
+
+/// The fields that a registration finds at zero, whatever the rest of the words hold.
+///
+/// - The measurement of the TX DC, the estimator's and the two transmit clocks: a failed registration of ours alone
+///   leaves one on, and ours writes them, where the vendor keeps what he finds. What each does from ones is the
+///   pair `open-i2c-xpd`'s (item 5 there).
+/// - The RX DC offset's control: zero at every point where a stand run read it, and ours writes zero where the vendor
+///   writes back what he read. SOURCE: HW_S31_RX_DCO_CONTROL_ZERO_20261203. From ones it is the pairs' `dco-*`.
+fn found_at_zero() -> [(Offset, u32); 4] {
+    use oer_ip_espressif_fe_block::registers::{
+        estimator_control as estimator, status_clock_force as force,
+        tx_dc_measurement_control_status as tx_dc,
+    };
+    [
+        (
+            offset!(tx_dc::OFFSET),
+            tx_dc::MEASUREMENT_ENABLE_MASK | tx_dc::MEASUREMENT_START_MASK,
+        ),
+        (
+            offset!(estimator::OFFSET),
+            estimator::MEASUREMENT_START_MASK | estimator::ESTIMATOR_ENABLE_MASK,
+        ),
+        (offset!(force::OFFSET), force::TX_CLOCK_ENABLE_PAIR_MASK),
+        (
+            crate::pairs::dco_control::CONTROL,
+            crate::pairs::dco_control::FIELD,
+        ),
+    ]
+}
+
 /// The journal of one side: the models, the PHY's blocks and the eFuse
-/// block.
-pub fn journal(world: World) -> JournalLog<Devices, Mark> {
+/// block, from `start`.
+pub fn journal(world: World, start: Start) -> JournalLog<Devices, Mark> {
     let log = JournalLog::marked(devices(world));
-    stand(&log, 0);
-    log.block(EFUSE, 0);
+    stand(&log, start.fill());
+    log.block(EFUSE, start.fill());
+    log.lend(
+        oer_soc_espressif_esp32s31_testing_models::regions::fe::Instance,
+        |words| {
+            for (offset, bits) in found_at_zero() {
+                words.put(offset, bits, 0);
+            }
+        },
+    );
     log
 }
 
@@ -628,14 +695,14 @@ pub fn extents(image: &Image, names: &[&str]) -> Vec<(ImageAddress<Space>, Image
 
 /// Both sides: ours, then `register_chipv7_phy` at `entry` of `image`,
 /// each call to `hold` taken as `ets_delay_us`, the measurements as
-/// `world` says.
+/// `world` says, from `start`.
 pub fn compare(
     image: &Image,
     entry: ImageAddress<Space>,
     hold: Option<ImageAddress<Space>>,
-    world: World,
+    (world, start): (World, Start),
 ) -> Compared {
-    let ours_log = journal(world);
+    let ours_log = journal(world, start);
     // The sensor's owner powers it before the registration, as the image's
     // composition does before `register`: its power-on lies before the
     // compared part of our record, its switch-off after it.
@@ -664,10 +731,10 @@ pub fn compare(
             },
         )
     };
-    let vendor_log = journal(world);
+    let vendor_log = journal(world, start);
     let vendor_start = state(&vendor_log);
     let parents = extents(image, &PARENTS);
-    let standing = crate::pairs::standing(image);
+    let standing = crate::pairs::standing(image, start.fill());
     let paired: Vec<_> = standing.iter().map(|(at, _)| *at).collect();
     let vendor = run::run(
         image,

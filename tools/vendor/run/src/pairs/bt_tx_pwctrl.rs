@@ -46,7 +46,7 @@ pub const PAIR: Pair<Cold> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fills: &super::ZEROS_AND_ONES,
+    starts: super::Starts::ZerosAndOnes,
     models,
     run_ours,
     answered: &BODY,
@@ -55,8 +55,8 @@ pub const PAIR: Pair<Cold> = Pair {
         "the exit writes the registration's byte in place of the read ones",
     ],
     expected: super::Expected::Start {
-        pair: |vendor| expected(REGISTRATION, vendor),
-        in_run: |vendor| expected(found(vendor), vendor),
+        pair: |_, vendor| expected(REGISTRATION, vendor),
+        in_run: |_, vendor| expected(found(vendor), vendor),
     },
 };
 

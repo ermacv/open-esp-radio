@@ -41,7 +41,7 @@ pub const PAIR: Pair<Busy> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fills: &super::ZEROS_AND_ONES,
+    starts: super::Starts::ZerosAndOnes,
     models: |Busy(reads)| {
         let mut devices = super::as_written(());
         devices.fe.frequency =

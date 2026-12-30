@@ -169,7 +169,7 @@ fn expected(part: &[(usize, Viewed)], bus: &Bus, calls: &[Extent]) -> Vec<Step> 
                 .filter(|other| call.encloses(other))
                 .copied()
                 .collect();
-            out.extend((call.pair.expected)(&expected(made, bus, &inside)));
+            out.extend(call.pair.expected.of(&expected(made, bus, &inside)));
         }
         rest = behind;
     }
@@ -198,7 +198,7 @@ fn own_of(
         .filter_map(|(_, viewed)| bus.step(viewed).map(|step| (viewed.at, step)))
         .collect();
     let steps: Vec<Step> = made.iter().map(|(_, step)| *step).collect();
-    let expected = (call.pair.expected)(&steps);
+    let expected = call.pair.expected.of(&steps);
     let [Step::Own, rest @ ..] = expected.as_slice() else {
         return None;
     };
@@ -288,7 +288,7 @@ impl Standing {
         let expected: Vec<Step> = calls
             .iter()
             .zip(&vendor)
-            .flat_map(|(call, steps)| (call.pair.expected)(steps))
+            .flat_map(|(call, steps)| call.pair.expected.of(steps))
             .collect();
         Some(Stood {
             ours: before.len(),
@@ -410,7 +410,7 @@ pub fn reordered(
     let moved: Vec<Step> = calls.iter().flat_map(|call| within(call)).collect();
     let expected: Vec<Step> = calls
         .iter()
-        .flat_map(|call| (call.pair.expected)(&within(call)))
+        .flat_map(|call| call.pair.expected.of(&within(call)))
         .collect();
     let others: Vec<Step> = steps
         .iter()

@@ -142,7 +142,7 @@ const BASE: Pair<Detail> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: Answers::Compared,
     cases: &[],
-    fills: &super::ZEROS_AND_ONES,
+    starts: super::Starts::ZerosAndOnes,
     models: super::as_written,
     run_ours,
     answered: &[

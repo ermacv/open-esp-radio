@@ -42,7 +42,10 @@ pub const PAIR: Pair<Cold> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &[Cold],
-    fills: &[u32::MAX],
+    starts: super::Starts::Its {
+        fills: &[u32::MAX],
+        why: "our buffers are claimed once in a process, so there is one run",
+    },
     models: super::as_written,
     run_ours,
     answered: &[],

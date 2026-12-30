@@ -682,9 +682,9 @@ pub fn compare(
     entry: Address<Space>,
     family: Family,
     hold: Option<Address<Space>>,
-    world: registration::World,
+    (world, start): (registration::World, registration::Start),
 ) -> Compared {
-    let ours_log = registration::journal(world);
+    let ours_log = registration::journal(world, start);
     let mut part = Part::default();
     // Where ours begins what it makes before its compared part.
     let mut ahead = 0;
@@ -737,9 +737,9 @@ pub fn compare(
             First::Ended(ended) => ended,
         }
     };
-    let vendor_log = registration::journal(world);
+    let vendor_log = registration::journal(world, start);
     let parents = registration::extents(image, family.parent().as_slice());
-    let standing = crate::pairs::standing(image);
+    let standing = crate::pairs::standing(image, start.fill());
     let paired: Vec<_> = standing.iter().map(|(at, _)| *at).collect();
     let mut vendor_start = State::default();
     let (first, second) = run::run_after(

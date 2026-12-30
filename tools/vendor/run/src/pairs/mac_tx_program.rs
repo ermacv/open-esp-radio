@@ -188,7 +188,10 @@ pub const PAIR: Pair<Case> = Pair {
     stack: unwritten,
     answers: super::Answers::Left,
     cases: &CASES,
-    fills: &[FILL],
+    starts: super::Starts::Its {
+        fills: &[FILL],
+        why: "the vendor reads the BSS color and its enable back, and there they are the program's: ones but for the color",
+    },
     models: super::as_written,
     run_ours,
     answered: &[],
@@ -205,6 +208,7 @@ pub const PAIR: Pair<Case> = Pair {
 pub const BEACON: Pair<Case> = Pair {
     name: "beacon-queue",
     cases: &[Case::Beacon],
+    starts: super::Starts::ZerosAndOnes,
     differences: &["a beacon goes on queue four, not on voice's"],
     expected: super::Expected::Case(expected_of),
     ..PAIR
@@ -747,7 +751,10 @@ const QUEUE_ONE: u32 = he_buffer_status_control::VALID_1_MASK;
 pub const TRIGGER: Pair<Case> = Pair {
     name: "mac-tx-program-trigger",
     cases: &[Case::HeWithoutControl { tid: 0 }],
-    fills: &[FILL & !(TIMER_ENABLE | QUEUE_ONE)],
+    starts: super::Starts::Its {
+        fills: &[FILL & !(TIMER_ENABLE | QUEUE_ONE)],
+        why: "as `mac-tx-program`, with the bits clear that the vendor arms a Trigger by",
+    },
     ..PAIR
 };
 

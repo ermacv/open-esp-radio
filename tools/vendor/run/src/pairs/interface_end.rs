@@ -66,7 +66,7 @@ pub const PAIR: Pair<Ends> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &[Ends],
-    fills: &[key_end::ONES],
+    starts: super::Starts::ZerosAndOnes,
     models: super::as_written,
     run_ours,
     answered: &[],
@@ -75,7 +75,7 @@ pub const PAIR: Pair<Ends> = Pair {
         "the BSSID's words are zeros behind its closed match",
         "a key's end is the pair `key-end`'s",
     ],
-    expected: super::Expected::Case(|_, vendor| expected(vendor)),
+    expected: super::Expected::CaseFrom(|_, fill, vendor| expected(fill, vendor)),
 };
 
 fn run_ours<'c>(
@@ -127,7 +127,7 @@ fn run_ours<'c>(
 /// 3. **A key's end is ours of the pair `key-end`** ([`key_end::PAIR`]): the MAC's local time behind it,
 ///    and behind the last key the interface's cipher word, which `wifi_softap_stop` writes before the
 ///    keys (`hal_crypto_disable`), with the same value.
-fn expected(vendor: &[Step]) -> Vec<Step> {
+fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
     let of_the_key = |step: &Step| {
         matches!(step, Step::Access(access)
             if access.region == regions::wifi_mac::REGION
@@ -136,7 +136,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     let (key, rule): (Vec<Step>, Vec<Step>) = vendor.iter().copied().partition(of_the_key);
     let mut ours = rule;
     ours.extend(without_bssid(&ours, VifRole::AccessPoint));
-    ours.extend(key_end::expected(&key, CIPHER));
+    ours.extend(key_end::expected(fill, &key, CIPHER));
     ours
 }
 
@@ -203,10 +203,10 @@ mod tests {
         let entry = write(words::KEY_TABLE, 1);
         let valid = write(VALIDITY, 2);
         let rule = write(words::RX_CONTROL, 3);
-        let ours = expected(&[valid, entry, rule]);
+        let ours = expected(0, &[valid, entry, rule]);
         assert_eq!(ours[..3], [rule, valid, entry]);
         assert_eq!(ours.len(), 5, "the time's read and the cipher's store");
         // Without a key's call every step is the rule's.
-        assert_eq!(expected(&[rule])[0], rule);
+        assert_eq!(expected(0, &[rule])[0], rule);
     }
 }

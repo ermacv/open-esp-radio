@@ -44,9 +44,6 @@ const PEER: [u8; 6] = [2, 0, 0, 0, 0, 9];
 /// Where the vendor's peer address lies.
 const PEER_AT: Address<Space> = Address::new(0xfff8_0000);
 
-/// What every word holds as the pair begins.
-const FILL: u32 = 0x0000_0202;
-
 /// The pair.
 pub const PAIR: Pair<Entry> = Pair {
     name: "rx-agreement-added",
@@ -79,7 +76,7 @@ pub const PAIR: Pair<Entry> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &ENTRIES,
-    fills: &[FILL],
+    starts: super::Starts::ZerosAndOnes,
     models: super::as_written,
     run_ours,
     answered: &[],
@@ -88,7 +85,7 @@ pub const PAIR: Pair<Entry> = Pair {
         "nothing is read back for a log",
         "the MAC counts the TID, behind the entry",
     ],
-    expected: super::Expected::Call(expected),
+    expected: super::Expected::from_the_start(expected),
 };
 
 fn run_ours<'c>(
@@ -129,9 +126,9 @@ fn run_ours<'c>(
 ///    on `pin:esp32s31/libnet80211` and `libpp`; the owner's word, 2026-12-27.
 ///
 /// SOURCE: Blobray `function-records` of `hal_agreement_add_rx_ba` on `pin:esp32s31/libpp`.
-fn expected(vendor: &[Step]) -> Vec<Step> {
-    let mut expected = stores_behind_reads(vendor, FILL);
-    expected.extend(counts(FILL, status::TRIGGER_BASED_TID_5_ENABLED_MASK, 0));
+fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
+    let mut expected = stores_behind_reads(vendor, fill);
+    expected.extend(counts(fill, status::TRIGGER_BASED_TID_5_ENABLED_MASK, 0));
     expected
 }
 

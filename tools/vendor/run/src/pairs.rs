@@ -790,9 +790,36 @@ fn state(octets: &mut [Option<u8>], written: &[(usize, &[u8])]) {
     }
 }
 
-/// The starts of a pair that says nothing of the words it finds: a bit that one side clears and the other keeps shows
-/// from ones alone, and one that it sets from zeros alone.
-pub(crate) const ZEROS_AND_ONES: [u32; 2] = [0, u32::MAX];
+/// What every word that no model answers holds as a run of a pair begins; the pair is run from each.
+#[derive(Clone, Copy, Debug)]
+pub enum Starts {
+    /// Zeros and ones: a bit that one side clears and the other keeps shows from ones alone, and one that it sets
+    /// from zeros alone.
+    ZerosAndOnes,
+    /// The pair's own, and why the two would not do; the table says it.
+    Its {
+        fills: &'static [u32],
+        why: &'static str,
+    },
+}
+
+impl Starts {
+    /// The words.
+    pub const fn fills(self) -> &'static [u32] {
+        match self {
+            Self::ZerosAndOnes => &[0, u32::MAX],
+            Self::Its { fills, .. } => fills,
+        }
+    }
+
+    /// Why the pair has its own; none where it has not.
+    pub const fn why(self) -> Option<&'static str> {
+        match self {
+            Self::ZerosAndOnes => None,
+            Self::Its { why, .. } => Some(why),
+        }
+    }
+}
 
 /// What a pair states of octets that the vendor's function reads and whose value changes nothing that is compared:
 /// neither zero nor a value that anybody would write. An octet that decides something is stated as what it is.
@@ -860,12 +887,24 @@ pub enum Expected<C> {
     /// From the pair's case as well, which a whole run does not name: there
     /// a call of the function is compared as any other.
     Case(fn(C, &[Step]) -> Vec<Step>),
-    /// From a value the pair's start states and a whole run's own steps
-    /// hold: the pair's, and that of one call in a whole run.
+    /// As [`Self::Case`], from what every word held as the run began as well.
+    CaseFrom(fn(C, u32, &[Step]) -> Vec<Step>),
+    /// From what the words held as well, which the start says: the pair's, and that of one call in a whole
+    /// run. Each is given what every word held as its run began.
     Start {
-        pair: fn(&[Step]) -> Vec<Step>,
-        in_run: fn(&[Step]) -> Vec<Step>,
+        pair: fn(u32, &[Step]) -> Vec<Step>,
+        in_run: fn(u32, &[Step]) -> Vec<Step>,
     },
+}
+
+impl<C> Expected<C> {
+    /// From what every word held as the run began, alike in the pair and in a whole run.
+    const fn from_the_start(expected: fn(u32, &[Step]) -> Vec<Step>) -> Self {
+        Self::Start {
+            pair: expected,
+            in_run: expected,
+        }
+    }
 }
 
 /// Whether the steps of a [`First`] are among those that a pair compares.
@@ -918,9 +957,8 @@ pub struct Pair<C: Copy + 'static> {
     /// Whether what the function answers is compared, after its other steps.
     pub answers: Answers,
     pub cases: &'static [C],
-    /// What every word that no model answers holds as a run begins; the pair is run from each. A start that is not
-    /// one of [`ZEROS_AND_ONES`] is there for a reason, which the pair says.
-    pub fills: &'static [u32],
+    /// What its runs begin from.
+    pub starts: Starts,
     /// The models a case runs over, made fresh for each side.
     pub models: fn(C) -> Devices,
     /// Our side: our procedure for a case called over the blocks of the
@@ -1004,17 +1042,16 @@ fn answers(
 impl<C: Copy> Pair<C> {
     /// The pair as it stands in a whole run, where its expectation does.
     const fn standing(&self) -> Option<Standing> {
-        match self.expected {
-            Expected::Call(expected)
-            | Expected::Start {
-                in_run: expected, ..
-            } => Some(Standing {
-                name: self.name,
-                expected,
-                before: None,
-            }),
-            Expected::Case(_) => None,
-        }
+        let expected = match self.expected {
+            Expected::Call(expected) => InRun::Call(expected),
+            Expected::Start { in_run, .. } => InRun::Start(in_run, 0),
+            Expected::Case(_) | Expected::CaseFrom(_) => return None,
+        };
+        Some(Standing {
+            name: self.name,
+            expected,
+            before: None,
+        })
     }
 
     /// The pair as it stands in a whole run, where one of its calls has its counterpart of ours
@@ -1153,8 +1190,10 @@ impl<C: Copy> Pair<C> {
             vendor.extend(ran.answer.map(Step::Answer));
         }
         let expected = match self.expected {
-            Expected::Call(expected) | Expected::Start { pair: expected, .. } => expected(&vendor),
+            Expected::Call(expected) => expected(&vendor),
+            Expected::Start { pair, .. } => pair(fill, &vendor),
             Expected::Case(expected) => expected(case, &vendor),
+            Expected::CaseFrom(expected) => expected(case, fill, &vendor),
         };
         Ok(Ran {
             ours_end,
@@ -1250,7 +1289,6 @@ pub enum Paired {
     /// `hal_init`, the MAC's cold start in one call, against our preparation.
     MacStart,
     /// The same, from the other bits.
-    MacStartFromTheOtherBits,
     /// `hal_init_tx_pwr`, the powers of the channel the MAC was moved to, against ours, which its
     /// release follows.
     MovePowers,
@@ -1258,7 +1296,6 @@ pub enum Paired {
     /// block, against what our stop writes of them.
     MacStop,
     /// The same, of a MAC whose words are zeros.
-    MacStopOverZeros,
     /// `hal_mac_tx_set_ppdu`, a queue's words of one PPDU, against the unit's
     /// program in each format.
     MacTxProgram,
@@ -1321,7 +1358,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 69] = [
+    pub const ALL: [Self; 67] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::OpenI2cXpdResetReleased,
@@ -1361,10 +1398,8 @@ impl Paired {
         Self::TxError,
         Self::RtsError,
         Self::MacStart,
-        Self::MacStartFromTheOtherBits,
         Self::MovePowers,
         Self::MacStop,
-        Self::MacStopOverZeros,
         Self::MacTxProgram,
         Self::MacTxProgramTrigger,
         Self::BeaconQueue,
@@ -1435,10 +1470,8 @@ impl Paired {
             Self::TxError => tx_errors::TX_ERROR.name,
             Self::RtsError => tx_errors::RTS_ERROR.name,
             Self::MacStart => mac_start::PAIR.name,
-            Self::MacStartFromTheOtherBits => mac_start::OTHER_BITS.name,
             Self::MovePowers => move_powers::PAIR.name,
             Self::MacStop => mac_stop::PAIR.name,
-            Self::MacStopOverZeros => mac_stop::OVER_ZEROS.name,
             Self::MacTxProgram => mac_tx_program::PAIR.name,
             Self::MacTxProgramTrigger => mac_tx_program::TRIGGER.name,
             Self::BeaconQueue => mac_tx_program::BEACON.name,
@@ -1510,10 +1543,8 @@ impl Paired {
             Self::TxError => tx_errors::TX_ERROR.vendor,
             Self::RtsError => tx_errors::RTS_ERROR.vendor,
             Self::MacStart => mac_start::PAIR.vendor,
-            Self::MacStartFromTheOtherBits => mac_start::OTHER_BITS.vendor,
             Self::MovePowers => move_powers::PAIR.vendor,
             Self::MacStop => mac_stop::PAIR.vendor,
-            Self::MacStopOverZeros => mac_stop::OVER_ZEROS.vendor,
             Self::MacTxProgram => mac_tx_program::PAIR.vendor,
             Self::MacTxProgramTrigger => mac_tx_program::TRIGGER.vendor,
             Self::BeaconQueue => mac_tx_program::BEACON.vendor,
@@ -1587,10 +1618,8 @@ impl Paired {
             Self::TxError => tx_errors::TX_ERROR.standing(),
             Self::RtsError => tx_errors::RTS_ERROR.standing(),
             Self::MacStart => mac_start::PAIR.standing(),
-            Self::MacStartFromTheOtherBits => mac_start::OTHER_BITS.standing(),
             Self::MovePowers => move_powers::PAIR.standing(),
             Self::MacStop => mac_stop::PAIR.standing(),
-            Self::MacStopOverZeros => mac_stop::OVER_ZEROS.standing(),
             Self::MacTxProgram => mac_tx_program::PAIR.standing(),
             Self::MacTxProgramTrigger => mac_tx_program::TRIGGER.standing(),
             Self::BeaconQueue => mac_tx_program::BEACON.standing(),
@@ -1662,10 +1691,8 @@ impl Paired {
             Self::TxError => tx_errors::TX_ERROR.differences.len(),
             Self::RtsError => tx_errors::RTS_ERROR.differences.len(),
             Self::MacStart => mac_start::PAIR.differences.len(),
-            Self::MacStartFromTheOtherBits => mac_start::OTHER_BITS.differences.len(),
             Self::MovePowers => move_powers::PAIR.differences.len(),
             Self::MacStop => mac_stop::PAIR.differences.len(),
-            Self::MacStopOverZeros => mac_stop::OVER_ZEROS.differences.len(),
             Self::MacTxProgram => mac_tx_program::PAIR.differences.len(),
             Self::MacTxProgramTrigger => mac_tx_program::TRIGGER.differences.len(),
             Self::BeaconQueue => mac_tx_program::BEACON.differences.len(),
@@ -1692,6 +1719,79 @@ impl Paired {
             Self::RingPublished => ring_published::PAIR.differences.len(),
             Self::SecondBankAdded => second_bank::ADDED.differences.len(),
             Self::SecondBankEnded => second_bank::ENDED.differences.len(),
+        }
+    }
+
+    /// What its runs begin from.
+    pub const fn starts(self) -> Starts {
+        match self {
+            Self::TsensTempRead => tsens::PAIR.starts,
+            Self::OpenI2cXpd => open_i2c::PAIR.starts,
+            Self::OpenI2cXpdResetReleased => open_i2c::RESET_RELEASED.starts,
+            Self::DisHwSetFreq => dis_hw_set_freq::PAIR.starts,
+            Self::XpdRf => xpd_rf::PAIR.starts,
+            Self::SynthesizerReady => synthesizer_ready::PAIR.starts,
+            Self::SynthesizerSwitch => synthesizer_ready::SWITCH.starts,
+            Self::ToneSar => tone_sar::PAIR.starts,
+            Self::PwdetCodeCal => tone_sar::REFERENCE.starts,
+            Self::IqEstEnable => iq_est_enable::PAIR.starts,
+            Self::FrequencyTable => frequency_table::PAIR.starts,
+            Self::DcoWhole => dco_control::WHOLE.starts,
+            Self::PbusMemory => pbus_memory::PAIR.starts,
+            Self::TxIq => tx_iq::PAIR.starts,
+            Self::MacAddress => mac_address::PAIR.starts,
+            Self::TsensReadInit => tsens_init::PAIR.starts,
+            Self::TsensPower => tsens_init::POWER.starts,
+            Self::TxdcPwdet => txdc_pwdet::PAIR.starts,
+            Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.starts,
+            Self::TxdcSearch => txdc_search::PAIR.starts,
+            Self::CrystalDuty => crystal_duty::PAIR.starts,
+            Self::DcoXtalDuty => dco_control::XTAL_DUTY.starts,
+            Self::DcoRxGainTable => dco_control::RX_GAIN_TABLE.starts,
+            Self::RxGainHeard => rx_gain_heard::PAIR.starts,
+            Self::DcoOneStep => dco_control::ONE_STEP.starts,
+            Self::AmpduDelimiters => ampdu_delimiters::PAIR.starts,
+            Self::HeAmpduLength => he_ampdu_length::PAIR.starts,
+            Self::HeLeave => he_leave::PAIR.starts,
+            Self::HePacketPadding => he_packet_padding::PAIR.starts,
+            Self::HeRtsThreshold => he_rts_threshold::PAIR.starts,
+            Self::MacQuiet => mac_quiet::PAIR.starts,
+            Self::ChainStarted => chain_started::PAIR.starts,
+            Self::ChainTakenBack => chain_taken_back::WAITS.starts,
+            Self::ChainOnAir => chain_taken_back::ON_AIR.starts,
+            Self::SingleEnded => tx_ended::SINGLE.starts,
+            Self::AggregateEnded => tx_ended::ENDED_AGGREGATE.starts,
+            Self::TxError => tx_errors::TX_ERROR.starts,
+            Self::RtsError => tx_errors::RTS_ERROR.starts,
+            Self::MacStart => mac_start::PAIR.starts,
+            Self::MovePowers => move_powers::PAIR.starts,
+            Self::MacStop => mac_stop::PAIR.starts,
+            Self::MacTxProgram => mac_tx_program::PAIR.starts,
+            Self::MacTxProgramTrigger => mac_tx_program::TRIGGER.starts,
+            Self::BeaconQueue => mac_tx_program::BEACON.starts,
+            Self::RxAgreementAdded => rx_agreement_added::PAIR.starts,
+            Self::RxAgreementEnded => rx_agreement_ended::PAIR.starts,
+            Self::RxAgreementMoved => rx_agreement_moved::PAIR.starts,
+            Self::KeyInstalled => key_installed::PAIR.starts,
+            Self::MacInterrupt => mac_interrupt::PAIR.starts,
+            Self::KeyEnd => key_end::PAIR.starts,
+            Self::InterfaceEnd => interface_end::PAIR.starts,
+            Self::ScanRule => scan_rule::PAIR.starts,
+            Self::ForeignWords => foreign_words::PAIR.starts,
+            Self::StationRuleEnd => station_rule_end::PAIR.starts,
+            Self::InterfaceEdca => interface_edca::PAIR.starts,
+            Self::TxPriorities => coexistence::QUEUE.starts,
+            Self::BeaconPriorities => coexistence::BEACON.starts,
+            Self::BeaconTime => coexistence::TIME.starts,
+            Self::BeaconPrioritiesCleared => coexistence::CLEARED.starts,
+            Self::SystimerTarget => systimer_target::PAIR.starts,
+            Self::RateEvaluated => rate_evaluated::PAIR.starts,
+            Self::RateGood => rate_good::PAIR.starts,
+            Self::RateHighest => rate_highest::PAIR.starts,
+            Self::HeCoHosted => he_co_hosted::PAIR.starts,
+            Self::RingPublished => ring_published::PAIR.starts,
+            Self::SecondBankAdded => second_bank::ADDED.starts,
+            Self::SecondBankEnded => second_bank::ENDED.starts,
         }
     }
 
@@ -1737,10 +1837,8 @@ impl Paired {
             Self::TxError => tx_errors::TX_ERROR.start,
             Self::RtsError => tx_errors::RTS_ERROR.start,
             Self::MacStart => mac_start::PAIR.start,
-            Self::MacStartFromTheOtherBits => mac_start::OTHER_BITS.start,
             Self::MovePowers => move_powers::PAIR.start,
             Self::MacStop => mac_stop::PAIR.start,
-            Self::MacStopOverZeros => mac_stop::OVER_ZEROS.start,
             Self::MacTxProgram => mac_tx_program::PAIR.start,
             Self::MacTxProgramTrigger => mac_tx_program::TRIGGER.start,
             Self::BeaconQueue => mac_tx_program::BEACON.start,
@@ -1922,22 +2020,12 @@ impl Paired {
             Self::MacStart => report(&mac_start::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
-            Self::MacStartFromTheOtherBits => {
-                report(&mac_start::OTHER_BITS, image, functions, hold, |case| {
-                    format!("{case:?}")
-                })
-            }
             Self::MovePowers => report(&move_powers::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
             Self::MacStop => report(&mac_stop::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
-            Self::MacStopOverZeros => {
-                report(&mac_stop::OVER_ZEROS, image, functions, hold, |case| {
-                    format!("{case:?}")
-                })
-            }
             Self::MacTxProgram => report(&mac_tx_program::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
@@ -2056,13 +2144,13 @@ fn report<C: Copy>(
         pair.differences.len(),
         pair.differences.join("; ")
     );
-    let runs = pair.cases.len().saturating_mul(pair.fills.len());
+    let runs = pair.cases.len().saturating_mul(pair.starts.fills().len());
     let mut parted = 0_usize;
     let mut weak = std::collections::BTreeSet::new();
     let starts = pair
         .cases
         .iter()
-        .flat_map(|case| pair.fills.iter().map(move |fill| (case, *fill)));
+        .flat_map(|case| pair.starts.fills().iter().map(move |fill| (case, *fill)));
     for (case, fill) in starts {
         let mut ran = pair.run(image, functions, hold, (*case, fill))?;
         weak.append(&mut ran.weak);
@@ -2106,12 +2194,39 @@ fn report<C: Copy>(
     Ok((out, parted, runs))
 }
 
+/// What a pair expects of one call in a whole run.
+#[derive(Clone, Copy, Debug)]
+pub enum InRun {
+    /// From the call's steps alone.
+    Call(fn(&[Step]) -> Vec<Step>),
+    /// From what every word held as the run began as well.
+    Start(fn(u32, &[Step]) -> Vec<Step>, u32),
+}
+
+impl InRun {
+    /// Of ours, where the vendor made `steps`.
+    pub fn of(&self, steps: &[Step]) -> Vec<Step> {
+        match *self {
+            Self::Call(expected) => expected(steps),
+            Self::Start(expected, fill) => expected(fill, steps),
+        }
+    }
+
+    /// In a run whose words began as `fill`.
+    const fn begun(self, fill: u32) -> Self {
+        match self {
+            Self::Call(_) => self,
+            Self::Start(expected, _) => Self::Start(expected, fill),
+        }
+    }
+}
+
 /// A pair as it stands in a whole run: its name, and what it expects of
 /// ours at each call of its function, from the vendor's steps there.
 #[derive(Clone, Copy, Debug)]
 pub struct Standing {
     pub name: &'static str,
-    pub expected: fn(&[Step]) -> Vec<Step>,
+    pub expected: InRun,
     /// The run in which ours makes the operation before the compared part; none for a pair whose
     /// operation stands in ours where it stands in the vendor's.
     pub before: Option<&'static Before>,
@@ -2129,13 +2244,23 @@ pub struct Before {
     pub place: &'static str,
 }
 
-/// The pairs that stand in a whole run over `image`, each by the first
+/// The pairs that stand in a whole run over `image`, whose words began as `fill`, each by the first
 /// address of its vendor's function: the calls the run marks
 /// ([`run::Calls::paired`]).
-pub fn standing(image: &Image) -> Vec<(Address<Space>, Standing)> {
+pub fn standing(image: &Image, fill: u32) -> Vec<(Address<Space>, Standing)> {
     Paired::ALL
         .iter()
         .filter_map(|pair| image.function(pair.vendor()).zip(pair.standing()))
+        .map(|(at, standing)| {
+            let expected = standing.expected.begun(fill);
+            (
+                at,
+                Standing {
+                    expected,
+                    ..standing
+                },
+            )
+        })
         .collect()
 }
 

@@ -31,9 +31,6 @@ pub struct Last;
 const CASES: [Last; 1] = [Last];
 const KEY: ChainKey = ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST));
 
-/// What each word holds before: every entry valid, and the bits above them, which both sides keep.
-pub(super) const ONES: u32 = u32::MAX;
-
 /// The pair.
 pub const PAIR: Pair<Last> = Pair {
     name: "key-end",
@@ -48,7 +45,7 @@ pub const PAIR: Pair<Last> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fills: &[ONES],
+    starts: super::Starts::ZerosAndOnes,
     models: super::as_written,
     run_ours,
     answered: &[],
@@ -56,7 +53,9 @@ pub const PAIR: Pair<Last> = Pair {
         "the MAC's local time is read behind the entry",
         "the interface's cipher word is the cold start's again",
     ],
-    expected: super::Expected::Call(|vendor| expected(vendor, words::STATION_CIPHER)),
+    expected: super::Expected::from_the_start(|fill, vendor| {
+        expected(fill, vendor, words::STATION_CIPHER)
+    }),
 };
 
 fn run_ours<'c>(
@@ -113,7 +112,7 @@ fn run_ours<'c>(
 ///    stores are the entry's words and the validity alone.
 ///
 /// `cipher` is the interface's cipher word.
-pub(super) fn expected(vendor: &[Step], cipher: Offset) -> Vec<Step> {
+pub(super) fn expected(fill: u32, vendor: &[Step], cipher: Offset) -> Vec<Step> {
     vendor
         .iter()
         .copied()
@@ -122,7 +121,7 @@ pub(super) fn expected(vendor: &[Step], cipher: Offset) -> Vec<Step> {
             offset: MAC_LOCAL_TIME,
             width: Width::Word,
             direction: Direction::Read,
-            value: ONES,
+            value: fill,
         })])
         .chain([Step::Access(RawAccess {
             region: regions::wifi_mac::REGION,

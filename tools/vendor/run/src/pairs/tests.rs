@@ -83,7 +83,7 @@ fn time_is_the_same_by_what_it_asks_and_other_steps_exactly() {
 /// A pair that expects the vendor's own steps.
 const SAME: Standing = Standing {
     name: "same",
-    expected: <[Step]>::to_vec,
+    expected: InRun::Call(<[Step]>::to_vec),
     before: None,
 };
 

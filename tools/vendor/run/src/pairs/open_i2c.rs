@@ -55,7 +55,7 @@ pub const PAIR: Pair<OpenI2c> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fills: &super::ZEROS_AND_ONES,
+    starts: super::Starts::ZerosAndOnes,
     models,
     run_ours,
     answered: &[],
@@ -67,8 +67,8 @@ pub const PAIR: Pair<OpenI2c> = Pair {
         "a registration's fields that a failed one can leave on or out are written behind it",
     ],
     expected: super::Expected::Start {
-        pair: |vendor| expected(PAIR_FOUND, vendor),
-        in_run: |vendor| expected(RUN_FOUND, vendor),
+        pair: |fill, vendor| expected(PAIR_FOUND, fill, vendor),
+        in_run: |fill, vendor| expected(RUN_FOUND, fill, vendor),
     },
 };
 
@@ -77,21 +77,13 @@ pub const PAIR: Pair<OpenI2c> = Pair {
 pub const RESET_RELEASED: Pair<OpenI2c> = Pair {
     name: "open-i2c-xpd-reset-released",
     cases: &[OpenI2c::PowerOnly],
-    fills: &[words::SAR_RESET_RELEASED],
+    starts: super::Starts::Its {
+        fills: &[words::SAR_RESET_RELEASED],
+        why: "the SAR's reset is released and its power off, which neither zeros nor ones have",
+    },
     // By the case, so that a whole run holds a call by the one pair.
     expected: super::Expected::Case(|_, vendor| {
-        let mut expected = expected(PAIR_FOUND, vendor);
-        for step in &mut expected {
-            if let Step::Access(access) = step
-                && (access.region, access.offset)
-                    == (words::BB_I2C_TIE.region, words::BB_I2C_TIE.offset)
-            {
-                // The hardware's word reads zero; what the vendor reads and writes back of this start's bit is the
-                // start's own.
-                access.value &= !words::SAR_RESET_RELEASED;
-            }
-        }
-        expected
+        expected(PAIR_FOUND, words::SAR_RESET_RELEASED, vendor)
     }),
     ..PAIR
 };
@@ -243,7 +235,7 @@ pub(super) const SDM: Address = analog_i2c::sdm::update_enable::ADDRESS;
 ///    leaves one. SOURCE: HW_S31_TX_IQ_LOOPBACK_LEFT_ON_20261229 of the loopback; the others
 ///    are a reading of our code, of which each wait was made to run out on the journal. The owner's word, 2026-12-29. The
 ///    call with the delay is the registration's; behind it come [`written_behind`]'s steps.
-fn expected(found: Found, vendor: &[Step]) -> Vec<Step> {
+fn expected(found: Found, fill: u32, vendor: &[Step]) -> Vec<Step> {
     let first_hold = vendor
         .iter()
         .position(|step| matches!(step, Step::Time(_)))
@@ -252,7 +244,7 @@ fn expected(found: Found, vendor: &[Step]) -> Vec<Step> {
         .into_iter()
         .chain(match vendor.get(first_hold) {
             Some(Step::Time(Time::Hold(held))) if *held == REGISTRATIONS_DELAY => {
-                written_behind(found, vendor)
+                written_behind(found, fill, vendor)
             }
             _ => Vec::new(),
         })
@@ -286,32 +278,49 @@ const REGISTRATIONS_DELAY: RunDuration = RunDuration::from_micros(100);
 /// What stands in the places that are read before they are written, as no step of the call shows it.
 #[derive(Clone, Copy)]
 struct Found {
-    /// The front end's status, clock and force word.
-    force: u32,
+    /// How the fields stood that ours writes.
+    known: Known,
+    /// The two forces of the front end's status, clock and force word; none where nobody has forced.
+    force: Option<u32>,
     /// Every byte of the analog registers that is read.
     analog: u8,
 }
 
-/// The pair's own: the words zero, the analog registers at the models' fill.
+/// How the fields stand that a registration of ours writes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Known {
+    /// As every other bit began.
+    AsBegun,
+    /// At zero, as a whole run begins ([`crate::registration::journal`]).
+    Zero,
+}
+
+/// The pair's own: the words as they began, the analog registers at the models' fill.
 const PAIR_FOUND: Found = Found {
-    force: 0,
+    known: Known::AsBegun,
+    force: None,
     analog: oer_soc_espressif_esp32s31_drivers_radio_phy::PHY_I2C_SDM_STABLE_VALUE,
 };
 
 /// A whole run's: the force that the registration holds since its first writes (`phy_force_txrx_off_new(1)`),
 /// the analog registers not written yet.
 const RUN_FOUND: Found = Found {
-    force: 0xa00,
+    known: Known::Zero,
+    force: Some(0xa00),
     analog: 0,
 };
 
 /// The steps of ours that write the registration's known values, from what is `found` and the bus as
 /// the call's last transaction leaves it.
-fn written_behind(found: Found, vendor: &[Step]) -> Vec<Step> {
+fn written_behind(found: Found, fill: u32, vendor: &[Step]) -> Vec<Step> {
     use analog_i2c::{bbtop, saradc, txrf, ulp_bod};
     use fe::tx_dc_measurement_control_status as tx_dc;
     use fe::{estimator_control as estimator, status_clock_force as force};
 
+    // What the devices answer: no measurement, and the front end at rest.
+    let answered = tx_dc::MEASUREMENT_READY_MASK
+        | tx_dc::Q_COMPARATOR_HIGH_MASK
+        | tx_dc::I_COMPARATOR_HIGH_MASK;
     let mut steps = Vec::new();
     let mut modify = |offset: usize, word: u32, clear: u32| {
         let left = word & !clear;
@@ -328,11 +337,29 @@ fn written_behind(found: Found, vendor: &[Step]) -> Vec<Step> {
         }
         left
     };
-    let word = modify(tx_dc::OFFSET, 0, tx_dc::MEASUREMENT_ENABLE_MASK);
+    let stands = |written: u32| match found.known {
+        Known::AsBegun => fill,
+        Known::Zero => fill & !written,
+    };
+    let word = modify(
+        tx_dc::OFFSET,
+        stands(tx_dc::MEASUREMENT_ENABLE_MASK | tx_dc::MEASUREMENT_START_MASK) & !answered,
+        tx_dc::MEASUREMENT_ENABLE_MASK,
+    );
     modify(tx_dc::OFFSET, word, tx_dc::MEASUREMENT_START_MASK);
-    let word = modify(estimator::OFFSET, 0, estimator::MEASUREMENT_START_MASK);
+    let word = modify(
+        estimator::OFFSET,
+        stands(estimator::MEASUREMENT_START_MASK | estimator::ESTIMATOR_ENABLE_MASK),
+        estimator::MEASUREMENT_START_MASK,
+    );
     modify(estimator::OFFSET, word, estimator::ESTIMATOR_ENABLE_MASK);
-    modify(force::OFFSET, found.force, force::TX_CLOCK_ENABLE_PAIR_MASK);
+    let forces = force::TX_FORCE_MASK | force::RX_FORCE_MASK;
+    let force = stands(force::TX_CLOCK_ENABLE_PAIR_MASK) & !force::BUSY_MASK;
+    modify(
+        force::OFFSET,
+        found.force.map_or(force, |held| force & !forces | held),
+        force::TX_CLOCK_ENABLE_PAIR_MASK,
+    );
     // The vendor's `phy_iq_est_disable` holds 1 us between its two writes.
     steps.insert(6, Step::Time(Time::Hold(RunDuration::from_micros(1))));
 

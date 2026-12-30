@@ -44,7 +44,7 @@ pub const PAIR: Pair<Ends> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &[Ends],
-    fills: &[u32::MAX],
+    starts: super::Starts::ZerosAndOnes,
     models: super::as_written,
     run_ours,
     answered: &[],

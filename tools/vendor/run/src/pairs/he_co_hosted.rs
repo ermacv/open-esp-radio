@@ -4,7 +4,6 @@
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
-use oer_ip_espressif_wifi_mac_block::registers::multi_bssid_control as control;
 use oer_ip_espressif_wifi_mac_block::with_open;
 use oer_portable_machine_model::{Direction, JournalLog};
 use oer_portable_values_bounded::Index;
@@ -52,7 +51,7 @@ pub const PAIR: Pair<Hosted> = Pair {
     answers: super::Answers::Left,
     cases: &CASES,
     // The MAC has one BSSID: with several neither side writes.
-    fills: &[!control::MULTI_BSSID_ENABLE_MASK],
+    starts: super::Starts::ZerosAndOnes,
     models: super::as_written,
     run_ours,
     answered: &[],

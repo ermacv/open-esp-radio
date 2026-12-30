@@ -63,7 +63,7 @@ pub const PAIR: Pair<Stands> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fills: &super::ZEROS_AND_ONES,
+    starts: super::Starts::ZerosAndOnes,
     models,
     run_ours,
     answered: &[],
@@ -139,7 +139,7 @@ pub(super) const INITIAL: [Gone; 4] = read_of(xtal_duty_initial::ADDRESS, 1 << 8
 ///
 /// SOURCE: HW_S31_CRYSTAL_DUTY_POWERS_20261229; the owner's word, 2026-12-29.
 fn expected(vendor: &[Step]) -> Vec<Step> {
-    let vendor = super::dco_control::expected(vendor);
+    let vendor = super::dco_control::behind_the_first(super::dco_control::expected(vendor));
     let stands = vendor.iter().find_map(|step| match step {
         Step::Command(command)
             if command.direction == ReadWrite::Read

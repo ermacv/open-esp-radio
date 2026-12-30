@@ -94,7 +94,10 @@ pub const PAIR: Pair<Cold> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fills: &[FILL],
+    starts: super::Starts::Its {
+        fills: &[FILL, OTHERS],
+        why: "each bit both ways, but the handshake's answer, without which the vendor waits for ever",
+    },
     models: super::as_written,
     run_ours,
     answered: &[],
@@ -113,17 +116,11 @@ pub const PAIR: Pair<Cold> = Pair {
         "the wait for the ready edge has a bound",
         "the MAC tells of eight units of a PPDU by one interrupt, where the vendor stores one",
     ],
-    expected: super::Expected::Call(|vendor| expected(FILL, vendor)),
+    expected: super::Expected::from_the_start(expected),
 };
 
-/// The same start from the other bits, but for the handshake's answer: what a step of the vendor's that ours leaves out
-/// writes where the bit stands so already in [`PAIR`] shows here.
-pub const OTHER_BITS: Pair<Cold> = Pair {
-    name: "mac-start-from-the-other-bits",
-    fills: &[OTHERS],
-    expected: super::Expected::Call(|vendor| expected(OTHERS, vendor)),
-    ..PAIR
-};
+/// The complement, but for the handshake's answer: what a step of the vendor's that ours leaves out writes where the bit
+/// stands so already from the one shows from the other.
 const OTHERS: u32 = !FILL | 1;
 
 /// The system's table, its members' code, sixteen octets each, the memory its

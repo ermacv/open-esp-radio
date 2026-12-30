@@ -205,7 +205,7 @@ pub const PAIR: Pair<Case> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: Answers::Compared,
     cases: &CASES,
-    fills: &super::ZEROS_AND_ONES,
+    starts: super::Starts::ZerosAndOnes,
     models,
     run_ours,
     answered: &[

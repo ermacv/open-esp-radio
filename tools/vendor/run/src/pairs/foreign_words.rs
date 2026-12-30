@@ -57,7 +57,7 @@ pub const PAIR: Pair<PhyChannelWidth> = Pair {
         PhyChannelWidth::Mhz40SecondaryAbove,
         PhyChannelWidth::Mhz40SecondaryBelow,
     ],
-    fills: super::mac_start::PAIR.fills,
+    starts: super::mac_start::PAIR.starts,
     models: super::as_written,
     run_ours,
     answered: &[],

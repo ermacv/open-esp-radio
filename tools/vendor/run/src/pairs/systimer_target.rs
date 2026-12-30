@@ -40,7 +40,7 @@ pub const PAIR: Pair<At> = Pair {
     cases: &[At(0x1234_5678), At(0x000a_bcde_1234_5678)],
     // The comparator enabled, as our start leaves it, and every other bit set: what a store
     // must keep shows.
-    fills: &[FILL],
+    starts: super::Starts::ZerosAndOnes,
     models: super::as_written,
     run_ours,
     answered: &[],
@@ -48,10 +48,8 @@ pub const PAIR: Pair<At> = Pair {
         "the comparator is not switched off around its load",
         "the target's words are read, and their bits without a field kept",
     ],
-    expected: super::Expected::Case(expected),
+    expected: super::Expected::CaseFrom(expected),
 };
-
-const FILL: u32 = u32::MAX;
 
 /// The vendor's context (`systimer_hal_context_t`): the block, then the two functions that
 /// make steps of a time and a time of steps. They are ESP-IDF's to give, and here each gives
@@ -116,7 +114,7 @@ const HIGH_BITS: u32 = target_hi::HI_MASK;
 /// 2. **the target's words are read, and their bits without a field kept.** The vendor stores
 ///    each whole, zeros above the high word's field. Ours keeps what it has no name for, as
 ///    every word of the register model that no policy names whole.
-fn expected(_: At, vendor: &[Step]) -> Vec<Step> {
+fn expected(_: At, fill: u32, vendor: &[Step]) -> Vec<Step> {
     vendor
         .iter()
         .flat_map(|step| {
@@ -132,11 +130,11 @@ fn expected(_: At, vendor: &[Step]) -> Vec<Step> {
             };
             let read = Step::Access(RawAccess {
                 direction: Direction::Read,
-                value: FILL,
+                value: fill,
                 ..access
             });
             let written = Step::Access(RawAccess {
-                value: access.value | (FILL & !bits),
+                value: access.value | (fill & !bits),
                 ..access
             });
             vec![read, written]

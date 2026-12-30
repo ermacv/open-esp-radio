@@ -48,7 +48,7 @@ const PAIRS: [(Address<Image>, pairs::Standing); 2] = [
         FUNCTION,
         pairs::Standing {
             name: "without-nine",
-            expected: without_nine,
+            expected: pairs::InRun::Call(without_nine),
             before: None,
         },
     ),
@@ -56,7 +56,7 @@ const PAIRS: [(Address<Image>, pairs::Standing); 2] = [
         OTHER,
         pairs::Standing {
             name: "other",
-            expected: without_nine,
+            expected: pairs::InRun::Call(without_nine),
             before: None,
         },
     ),
@@ -150,7 +150,7 @@ fn a_pair_s_call_inside_another_s_is_held_by_its_own_expectation() {
             INNER,
             pairs::Standing {
                 name: "own",
-                expected: own_but_the_last,
+                expected: pairs::InRun::Call(own_but_the_last),
                 before: None,
             },
         ),
@@ -342,7 +342,7 @@ fn the_vendor_s_end_is_that_of_the_steps_in_our_order() {
     // A pair that expects nothing of ours there.
     let mut nothing = extents.clone();
     for call in &mut nothing {
-        call.pair.expected = |_| Vec::new();
+        call.pair.expected = pairs::InRun::Call(|_| Vec::new());
     }
     assert_eq!(ends(9, &alone, &nothing), stood);
 }
