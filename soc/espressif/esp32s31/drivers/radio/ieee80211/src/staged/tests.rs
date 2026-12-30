@@ -332,22 +332,22 @@ fn what_the_port_cannot_give_goes_back_at_once_and_is_counted_by_its_reason() {
     drop(ring);
     let resting = bench.ends.spares.resting();
     let good = header(32, 0, 0);
-    let mut optional = good;
-    // One of the header's octets is the first of the channel information's length.
+    let mut he_sig_b = good;
+    // The highest bit of one of the header's octets says that HE-SIG-B is there.
     let at = (0..HEADER - 8)
         .find(|&at| {
             let mut header = good;
-            header[at] = 1;
-            received::frame(&header, FrameBytes::new(32)) == Err(Unvouched::Optional)
+            header[at] = 0x80;
+            received::frame(&header, FrameBytes::new(32)) == Err(Unvouched::HeSigB)
         })
         .unwrap();
-    optional[at] = 1;
+    he_sig_b[at] = 0x80;
     let mut unread = data(OURS, FROM_DS, 5, 8);
     // Protocol version 1, which no reader has.
     unread[0] |= 1;
     let expected = |returned: &mut Returned, row: usize| match row {
         0 => returned.state = 1,
-        1 => returned.optional = 1,
+        1 => returned.he_sig_b = 1,
         2 | 3 => returned.length += 1,
         4 => returned.unread = 1,
         _ => returned.unasked = 1,
@@ -355,7 +355,7 @@ fn what_the_port_cannot_give_goes_back_at_once_and_is_counted_by_its_reason() {
     let mut returned = Returned::default();
     for (row, (frame, header)) in [
         (data(OURS, FROM_DS, 1, 8), header(32, 0, 0xe4)),
-        (data(OURS, FROM_DS, 2, 8), optional),
+        (data(OURS, FROM_DS, 2, 8), he_sig_b),
         (data(OURS, FROM_DS, 3, 8), header(40, 0, 0)),
         // A MIC cut from a frame that says it had none.
         (data(OURS, FROM_DS, 4, 8), header(32, 8, 0)),

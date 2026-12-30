@@ -2544,6 +2544,18 @@ code = "3f05fbc008398e223f6589c77fd214fa9baa13e3773119da1a5983c83baa0e14"
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_he.o"
+symbol = "ieee80211_he_attach"
+code = "3ebf814af11bb791ae39861433170f174c10a327b4e4b8a291000edbf15254e9"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_he.o"
+symbol = "ieee80211_he_deattach"
+code = "b33589ac057cebdcf5ffbc77fa1e1677413a798ed8f755ef2d8c38595b963d8d"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_he.o"
 symbol = "ieee80211_parse_hecap"
 code = "74f62518a3009aa493c57ebaad8cbffaca8321e4024669ecfea4827804600966"
 
@@ -4800,6 +4812,12 @@ code = "af6ab77af7ea6c12280002ffbcb33f63b4e94bb829dca1dd8fa5e2265cb64288"
 [[function]]
 artifact = "libpp"
 member = "hal_mac_ctl.o"
+symbol = "hal_mac_color_get_collide_bitmap"
+code = "6dee6c65db402d4bfd7adc32b2184654afc6a97a9bc08ab810d851865d52abe9"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac_ctl.o"
 symbol = "hal_mac_get_tb_max_pwr"
 code = "c508b9b857d45e703a15ec8a4094b1f488d4267f73b6ab5b6200a0c22d0b1976"
 
@@ -6512,6 +6530,12 @@ artifact = "libpp"
 member = "trc.o"
 symbol = "trc_set_bf_report_rate"
 code = "d553a697bc3647209b03a133425af8893b0680f34c0c57dbb64b7160687899ea"
+
+[[function]]
+artifact = "libpp"
+member = "wdev.o"
+symbol = "get_sublen_offset"
+code = "a1a9cf50f699fe831562226c5deb78160a0a6036c750b3f38857f3b4c4981db2"
 
 [[function]]
 artifact = "libpp"

@@ -216,8 +216,12 @@ completeness = "complete"
 sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_RX_DEBUG_COUNTERS", "BLOB_LIBNET80211_IEEE80211_PARSE_HEOPR", "PROMOTED_HE20_PEER"]
 provenance = "observed"
 
-[review.entity."RX_FIELD_CONTROL.BITMAP_CONTROL_HIGH"]
-sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_RX_DEBUG_COUNTERS", "BLOB_LIBNET80211_IEEE80211_PARSE_HEOPR", "PROMOTED_HE20_PEER"]
+[review.entity."RX_FIELD_CONTROL.STATION_COLOR_COLLISION"]
+sources = ["BLOB_LIBNET80211_COLOR_COLLISION_20261230", "BLOB_LIBPP_HAL_RX_DEBUG_COUNTERS"]
+provenance = "observed"
+
+[review.entity."RX_FIELD_CONTROL.ACCESS_POINT_COLOR_COLLISION"]
+sources = ["BLOB_LIBNET80211_COLOR_COLLISION_20261230", "BLOB_LIBPP_HAL_RX_DEBUG_COUNTERS"]
 provenance = "observed"
 
 [review.entity."RX_FIELD_CONTROL.TIMEOUT_SECONDS"]
@@ -227,11 +231,6 @@ provenance = "observed"
 [review.entity."RX_FIELD_CONTROL.COLLISION_THRESHOLD"]
 sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_RX_DEBUG_COUNTERS", "BLOB_LIBNET80211_IEEE80211_PARSE_HEOPR", "PROMOTED_HE20_PEER"]
 provenance = "observed"
-
-[review.entity."RX_FIELD_CONTROL.BIT_2_OPAQUE"]
-sources = ["S31_MMIO_USE_20104048", "S31_MMIO_DECLARED_20104048"]
-accuracy = "exact"
-completeness = "partial"
 
 [review.entity."RX_FIELD_CONTROL.BITS_13_31_OPAQUE"]
 sources = ["S31_MMIO_USE_20104048", "S31_MMIO_DECLARED_20104048"]
@@ -735,7 +734,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."DUMP_COMPLETE_HESIGB.ENABLE"]
-sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX"]
+sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_RX_FRAME_PLACE_20261230"]
 provenance = "observed"
 
 [review.entity."DUMP_COMPLETE_HESIGB.BITS_1_31_OPAQUE"]
@@ -1219,7 +1218,7 @@ provenance = "observed"
 sources = ["BLOB_LIBPP_HAL_HE_TB_DIAGNOSTICS"]
 provenance = "observed"
 
-[review.entity."WORD_03A8_OPAQUE"]
+[review.entity."TB_NOT_SENT"]
 sources = ["S31_MMIO_USE_201043A8", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224"]
 accuracy = "exact"
 completeness = "partial"
@@ -2078,6 +2077,27 @@ provenance = "observed"
 [review.entity."TRS.CONTAINS_TRS"]
 sources = ["BLOB_LIBPP_HAL_HE_TRIGGER_RX_DIAGNOSTICS"]
 provenance = "observed"
+
+[review.entity."AX_PSDU_TIME"]
+sources = ["BLOB_LIBPP_AX_PSDU_DIAGNOSTICS_20261230"]
+provenance = "observed"
+
+[review.entity."AX_PSDU_TIME.TB_TX_TIME"]
+sources = ["BLOB_LIBPP_AX_PSDU_DIAGNOSTICS_20261230"]
+provenance = "observed"
+
+[review.entity."AX_PSDU_LENGTH"]
+sources = ["BLOB_LIBPP_AX_PSDU_DIAGNOSTICS_20261230"]
+provenance = "observed"
+
+[review.entity."AX_PSDU_LENGTH.LENGTH_BITS"]
+sources = ["BLOB_LIBPP_AX_PSDU_DIAGNOSTICS_20261230"]
+provenance = "observed"
+
+[review.entity."AX_PSDU_TIME.BITS_0_15_OPAQUE"]
+sources = ["BLOB_LIBPP_AX_PSDU_DIAGNOSTICS_20261230"]
+accuracy = "exact"
+completeness = "partial"
 
 [review.entity."PACKET_COUNTS"]
 sources = ["BLOB_LIBPP_HAL_HE_TRIGGER_RX_DIAGNOSTICS"]
@@ -6064,13 +6084,13 @@ provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
 
-[review.entity."WORD_03A8_OPAQUE.TB_CCA_CANCEL_COUNT"]
+[review.entity."TB_NOT_SENT.TB_CCA_CANCEL_COUNT"]
 sources = ["BLOB_LIBPP_HARDWARE_STATISTICS_20261228", "S31_MMIO_USE_201043A8", "S31_MMIO_DECLARED_201043A8"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
 
-[review.entity."WORD_03A8_OPAQUE.TB_SIFS_ABORT_COUNT"]
+[review.entity."TB_NOT_SENT.TB_SIFS_ABORT_COUNT"]
 sources = ["BLOB_LIBPP_HARDWARE_STATISTICS_20261228", "S31_MMIO_USE_201043A8", "S31_MMIO_DECLARED_201043A8"]
 provenance = "observed"
 accuracy = "exact"
@@ -6583,10 +6603,16 @@ class = "plain"
 description = "COLOR_BITMAP_CLR in complete dbg_read_color_collision. HE Operation programming sets this bit to clear the accumulated BSS-color collision bitmap."
 
 [[registers.fields]]
-name = "BITMAP_CONTROL_HIGH"
+name = "STATION_COLOR_COLLISION"
 bits = "1"
 class = "plain"
-description = "High bit of the two-bit BITMAP diagnostic printed by complete dbg_read_color_collision. No independent write-side meaning is currently claimed."
+description = "Project-assigned name. The color of interface zero, the station's, collides with another network's. The vendor's diagnostic prints this bit and the next as one number, BITMAP."
+
+[[registers.fields]]
+name = "ACCESS_POINT_COLOR_COLLISION"
+bits = "2"
+class = "plain"
+description = "The same of interface one, the access point's."
 
 [[registers.fields]]
 name = "TIMEOUT_SECONDS"
@@ -6598,12 +6624,6 @@ write-range = { min = 0x0, max = 0x3f }
 name = "COLLISION_THRESHOLD"
 bits = "12:9"
 class = "plain"
-
-[[registers.fields]]
-name = "BIT_2_OPAQUE"
-bits = "2"
-class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
 
 [[registers.fields]]
 name = "BITS_13_31_OPAQUE"
@@ -6831,7 +6851,7 @@ name = "CSI_APPEND_ENABLE"
 values = [{ name = "ENABLED", value = 1 }]
 bits = "23"
 class = "plain"
-description = "hal_mac_set_csi sets or clears bit 23 of the RX/CSI control word."
+description = "Whether the MAC writes the channel's estimate into the buffer, behind HE-SIG-B and before the receive header's tail. hal_mac_set_csi alone changes it; without it the vendor does not read the header's length of the estimate to find the frame (BLOB_LIBPP_RX_FRAME_PLACE_20261230)."
 
 [[registers.fields]]
 name = "BIT_16_OPAQUE"
@@ -7262,7 +7282,7 @@ description = "Project-assigned name. Admit this control-frame class to the hard
 [[registers]]
 name = "DUMP_COMPLETE_HESIGB"
 offset = 0x10c
-description = "Complete disable leaf clears bit zero."
+description = "Whether the MAC writes the whole HE-SIG-B of an HE MU PPDU into the buffer, between the receive header's prefix and its tail, and says so by HE_SIG_B.PRESENT of the prefix. The vendor clears it at the MAC's start; its station sets it by a byte of its configuration, for statistics."
 
 [[registers.fields]]
 name = "ENABLE"
@@ -8234,7 +8254,7 @@ class = "read-only"
 name = "TX_BF_REPORT_COUNT"
 bits = "31:16"
 class = "read-only"
-description = "tx_bfrpt of ESP-IDF."
+description = "tx_bfrpt of ESP-IDF: the beamforming reports sent."
 
 [[registers]]
 name = "TB_TRANSMISSION"
@@ -8252,21 +8272,21 @@ bits = "31:16"
 class = "read-only"
 
 [[registers]]
-name = "WORD_03A8_OPAQUE"
+name = "TB_NOT_SENT"
 offset = 0x3a8
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established. The hardware counts in it: in the low half each MU-BAR for this station whose traffic identifier is not among those that HE_BUFFER_STATUS_CONTROL enables, and the high half rose by one where a Trigger with carrier sense went without its answer."
+description = "Project-assigned name. The answers in a trigger-based PPDU that the MAC did not send, by its reason."
 
 [[registers.fields]]
 name = "TB_CCA_CANCEL_COUNT"
 bits = "31:16"
 class = "read-only"
-description = "tb_cca_cancel of ESP-IDF."
+description = "tb_cca_cancel of ESP-IDF. It rose by one where a Trigger that asks for carrier sense went without its answer (HW_WIFIMAC_TRIGGER_ANSWERS_20261224)."
 
 [[registers.fields]]
 name = "TB_SIFS_ABORT_COUNT"
 bits = "15:0"
 class = "read-only"
-description = "tb_sifs_abort of ESP-IDF."
+description = "tb_sifs_abort of ESP-IDF. It counts each MU-BAR for this station whose traffic identifier is not among those that HE_BUFFER_STATUS_CONTROL enables (HW_WIFIMAC_TRIGGER_ANSWERS_20261224)."
 
 [[registers]]
 name = "DIAG4"
@@ -9525,6 +9545,33 @@ class = "read-only"
 name = "RX_AMPDU_AUTO_ACK_VALID"
 bits = "27"
 class = "read-only"
+
+[[registers]]
+name = "AX_PSDU_TIME"
+offset = 0x548
+description = "WDEVAXPSDUDIAG2."
+
+[[registers.fields]]
+name = "TB_TX_TIME"
+bits = "31:16"
+class = "read-only"
+description = "tb_txtime of the vendor's diagnostic: the time of a trigger-based PPDU. Its unit is not established."
+
+[[registers.fields]]
+name = "BITS_0_15_OPAQUE"
+bits = "15:0"
+class = "read-only"
+
+[[registers]]
+name = "AX_PSDU_LENGTH"
+offset = 0x558
+description = "WDEVAXPSDUDIAG6."
+
+[[registers.fields]]
+name = "LENGTH_BITS"
+bits = "31:0"
+class = "read-only"
+description = "The length of a PSDU in bits."
 
 [[registers]]
 name = "INTERFACE_CONTROL%s"

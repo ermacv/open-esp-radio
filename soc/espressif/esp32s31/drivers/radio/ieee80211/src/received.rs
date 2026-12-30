@@ -23,7 +23,16 @@ use oer_soc_espressif_esp32s31_hal::layouts::{
 
 use crate::transmit::program::of_legacy;
 
-/// The octets of a receive header without optional ones: the prefix, then the tail.
+/// The octets of a receive header, the prefix and then the tail: where each frame begins.
+///
+/// The MAC writes two more things between the prefix and the tail, each by a switch of its own, and
+/// both are off: HE-SIG-B by bit 0 of `0x2010_410c` (`DUMP_COMPLETE_HESIGB`), which the MAC's start
+/// clears, and the channel's estimate by bit 23 of `0x2010_4098` (`CSI_APPEND_ENABLE`), which nothing
+/// sets. The prefix has a length of the estimate, which says nothing while its switch is off. Who
+/// turns either on makes the frame's place be read from the header.
+///
+/// SOURCE(esp32s31): complete `libpp[wdev.o]::get_sublen_offset`
+/// (`BLOB_LIBPP_RX_FRAME_PLACE_20261230`).
 pub const HEADER: usize = FRAME_AT;
 /// The octets of a long place that holds the longest unit an HT station has to receive, an A-MSDU of
 /// 3 839 octets, with its header: three buffers of 1 664.
@@ -44,9 +53,8 @@ const MIC: usize = 8;
 pub enum Unvouched {
     /// The MAC ended its reception with a state that is not success.
     State(u8),
-    /// Octets of the channel's estimate or of HE-SIG-B lie between the prefix and the tail.
-    /// Nothing of ours asks for them, and no run showed where the frame lies then.
-    Optional,
+    /// HE-SIG-B lies between the prefix and the tail, which nothing of ours asks for.
+    HeSigB,
     /// Its lengths do not agree with each other or with what the ring gave.
     Length,
 }
@@ -133,9 +141,9 @@ pub fn frame(header: &[u8; HEADER], written: FrameBytes) -> Result<Frame<'_>, Un
         return Err(Unvouched::Length);
     };
     let (prefix, tail) = (WifiRxControlPrefix::new(head), WifiRxControlTail::new(tail));
-    // Before the tail is read: with optional octets it lies elsewhere.
-    if prefix.channel_estimate().length() != 0 || prefix.he_sig_b().present() {
-        return Err(Unvouched::Optional);
+    // Before the tail is read: with HE-SIG-B it lies elsewhere.
+    if prefix.he_sig_b().present() {
+        return Err(Unvouched::HeSigB);
     }
     for state in [prefix.rxend_state().value(), tail.rx_state().value()] {
         if state != 0 {

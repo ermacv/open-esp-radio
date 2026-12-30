@@ -617,6 +617,17 @@ fn a_link_s_reports_go_at_the_profile_of_its_metric() {
         report(&he_link(), 13),
         Some(SoundingReport::DcmExtendedRange)
     );
+    // Of a network whose access point disables the extended range, a peer with 6 Mb/s and one without it.
+    let mut disables = HE_OPERATION;
+    disables[5] = 1;
+    let with = he_link_of(he_peer_by([0xfd, 0xff], &disables));
+    assert_eq!(report(&with, 13), Some(SoundingReport::Ofdm6M));
+    let without = RatePeer {
+        legacy_rates: NegotiatedLegacyRates::from_rate_elements(&[2, 4, 11, 22, 24, 48], &[])
+            .unwrap(),
+        ..with
+    };
+    assert_eq!(report(&without, 13), Some(SoundingReport::LowestIndex));
     // Nobody sounds a link without HE.
     let without = ht_peer_at_20_mhz(HtGuardInterval::Short);
     assert_eq!(report(&without, 14), None);
@@ -824,12 +835,17 @@ fn he_peer() -> HePeer {
 /// The same peer with `map` as its Rx and its Tx HE-MCS Map (IEEE Std 802.11-2024,
 /// 9.4.2.247.4).
 fn he_peer_of(map: [u8; 2]) -> HePeer {
+    he_peer_by(map, &HE_OPERATION)
+}
+
+/// The same in a network of `operation`.
+fn he_peer_by(map: [u8; 2], operation: &[u8]) -> HePeer {
     use oer_protocols_ieee80211_wire::he::{parse_he_capabilities, parse_he_peer_state};
     let capability = [
         255, 22, 35, 0x03, 0x18, 0x9c, 0xca, 0x10, 0x80, 0x00, 0x30, 0x8a, 0x1b, 0x0d, 0xc0, 0x1f,
         0x00, 0x02, 0x82, 0x01, map[0], map[1], map[0], map[1],
     ];
-    let state = parse_he_peer_state(&capability, &HE_OPERATION).unwrap();
+    let state = parse_he_peer_state(&capability, operation).unwrap();
     HePeer {
         capabilities: parse_he_capabilities(&capability).unwrap(),
         state,

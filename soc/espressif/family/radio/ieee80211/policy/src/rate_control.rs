@@ -891,11 +891,20 @@ pub enum StaRateControlPhy {
 /// `dcm rx constellation`. Complete
 /// `libpp[if_hwctrl.o]::ic_set_trc` stores those values at vendor
 /// record offsets `0x8f` and `0x90`, where `libpp[trc.o]::trc_set_bf_report_rate` tests
-/// them for nonzero.
+/// them for nonzero. He does not ask for the last one.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HeLowMetricReportFeatures {
     pub dcm_receive: DcmReceive,
     pub extended_range_single_user_permitted: bool,
+    pub ofdm_6m: Ofdm6M,
+}
+
+/// Whether OFDM at 6 Mb/s is among the peer's rates.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Ofdm6M {
+    #[default]
+    Supported,
+    Unsupported,
 }
 
 /// Whether the peer receives DCM (its HE capabilities' DCM Max
@@ -1511,6 +1520,10 @@ pub(crate) fn select_phy_mode(input: PhyModeSelectionInput) -> PhyModeSelection 
 /// SOURCE(esp32s31): complete `libpp[trc.o]::trc_set_bf_report_rate`, as
 /// `rcLowerSched`, `rcUpSched` and `rcUpdatePhyMode` call it with the signed
 /// metric.
+///
+/// It takes OFDM at 6 Mb/s for each bad link that has not both features. Ours takes it for a peer that
+/// has the rate, and the lowest index for another: a station shall not send at a rate that its receiver
+/// does not support (IEEE Std 802.11-2024, 10.6.5.8).
 pub const fn sounding_report(snr: Snr, features: HeLowMetricReportFeatures) -> SoundingReport {
     // Record offsets 0x8f and 0x90: the DCM receive and the ER SU
     // permission.
@@ -1521,7 +1534,10 @@ pub const fn sounding_report(snr: Snr, features: HeLowMetricReportFeatures) -> S
     {
         SoundingReport::DcmExtendedRange
     } else {
-        SoundingReport::Ofdm6M
+        match features.ofdm_6m {
+            Ofdm6M::Supported => SoundingReport::Ofdm6M,
+            Ofdm6M::Unsupported => SoundingReport::LowestIndex,
+        }
     }
 }
 
@@ -1774,6 +1790,11 @@ impl<K: Ieee80211Capabilities + 'static> RateControl for EspressifRateControl<K>
                 },
                 extended_range_single_user_permitted: he
                     .is_some_and(|he| he.state.extended_range_single_user_permitted()),
+                ofdm_6m: if peer.legacy_rates.contains(LegacyRate::Ofdm6M) {
+                    Ofdm6M::Supported
+                } else {
+                    Ofdm6M::Unsupported
+                },
             },
         });
         Self {

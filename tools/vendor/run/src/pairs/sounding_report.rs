@@ -13,7 +13,7 @@ use oer_portable_values_address_space::{Address, Image as Space};
 use oer_protocols_ieee80211_wire::power::{Dbm, Snr};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::he::report_rate;
 use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::{
-    DcmReceive, HeLowMetricReportFeatures, sounding_report,
+    DcmReceive, HeLowMetricReportFeatures, Ofdm6M, sounding_report,
 };
 
 use super::{Devices, Made, Pair, Start, Step, Structures};
@@ -28,6 +28,8 @@ pub struct Case {
     /// What the peer takes: DCM, and HE in the extended range.
     dcm: DcmReceive,
     extended_range: bool,
+    /// Whether it has OFDM at 6 Mb/s, for which the vendor does not ask.
+    ofdm_6m: Ofdm6M,
 }
 
 impl Case {
@@ -37,6 +39,7 @@ impl Case {
             floor: Dbm::new(floor),
             dcm: DcmReceive::Supported,
             extended_range: true,
+            ofdm_6m: Ofdm6M::Supported,
         }
     }
 
@@ -53,11 +56,12 @@ impl Case {
         HeLowMetricReportFeatures {
             dcm_receive: self.dcm,
             extended_range_single_user_permitted: self.extended_range,
+            ofdm_6m: self.ofdm_6m,
         }
     }
 }
 
-const CASES: [Case; 11] = [
+const CASES: [Case; 14] = [
     // Both sides of the threshold by a floor of zero, where the two metrics are one.
     Case::of(14, 0),
     Case::of(13, 0),
@@ -84,6 +88,21 @@ const CASES: [Case; 11] = [
     Case {
         extended_range: false,
         ..Case::of(60, -95)
+    },
+    // A peer without 6 Mb/s: on a bad link without DCM, with both features, and on a good one.
+    Case {
+        dcm: DcmReceive::Unsupported,
+        ofdm_6m: Ofdm6M::Unsupported,
+        ..Case::of(13, 0)
+    },
+    Case {
+        ofdm_6m: Ofdm6M::Unsupported,
+        ..Case::of(13, 0)
+    },
+    Case {
+        dcm: DcmReceive::Unsupported,
+        ofdm_6m: Ofdm6M::Unsupported,
+        ..Case::of(14, 0)
     },
 ];
 
@@ -118,6 +137,7 @@ pub const PAIR: Pair<Case> = Pair {
     answered: &[],
     differences: &[
         "the metric is the ratio of the peer's answers, the noise floor not taken from it",
+        "a peer without OFDM at 6 Mb/s gets the lowest index in its place",
     ],
     expected: super::Expected::CaseFrom(expected),
 };
@@ -146,6 +166,11 @@ fn run_ours<'c>(
     Ok(Made::accesses(log))
 }
 
+/// Index zero of mode one, and the ordinary answers.
+const LOWEST: (u32, u32) = (0x20, 0x80);
+/// The MAC's code of OFDM at 6 Mb/s, and the same.
+const OFDM_6M: (u32, u32) = (0x0b, 0x80);
+
 /// One modulation's octet of the report's rate and one of an answer's in the extended range, as the
 /// vendor has them for `metric`: three choices.
 ///
@@ -154,11 +179,10 @@ fn run_ours<'c>(
 const fn octets(metric: i8, case: Case) -> (u32, u32) {
     match (metric > 13, case.dcm, case.extended_range) {
         // Index zero of mode one.
-        (true, ..) => (0x20, 0x80),
+        (true, ..) => LOWEST,
         // Index zero of mode two, with DCM, in the extended range.
         (false, DcmReceive::Supported, true) => (0x40 | 0x80 | 0x100, 0xa0),
-        // The MAC's code of OFDM at 6 Mb/s.
-        (false, ..) => (0x0b, 0x80),
+        (false, ..) => OFDM_6M,
     }
 }
 
@@ -172,11 +196,17 @@ const fn octets(metric: i8, case: Case) -> (u32, u32) {
 ///    The ratio by itself is what `rcUpdatePhyMode` gives the same function at the association.
 ///    SOURCE: Blobray `function-records` of `rcUpdateTxDone`, `rcUpSched`, `rcLowerSched` and
 ///    `rcUpdatePhyMode` on `pin:esp32s31/libpp`.
+/// 2. **A peer without OFDM at 6 Mb/s gets the lowest index in its place**: the vendor chooses the rate
+///    without asking for it. SOURCE: IEEE Std 802.11-2024, 10.6.5.8, by which a station does not transmit
+///    at a rate that its receiver does not support.
 fn expected(case: Case, fill: u32, vendor: &[Step]) -> Vec<Step> {
-    if (case.metric() > 13) == (case.snr.db() > 13) {
+    let (report, answer) = match (octets(case.snr.db(), case), case.ofdm_6m) {
+        (OFDM_6M, Ofdm6M::Unsupported) => LOWEST,
+        (his, _) => his,
+    };
+    if (report, answer) == octets(case.metric(), case) {
         return vendor.to_vec();
     }
-    let (report, answer) = octets(case.snr.db(), case);
     // The vendor's stores: 16-QAM, QPSK and BPSK, nine bits each, and the four answers.
     let mut stores = [18, 9, 0]
         .map(|place| (0x1ff_u32, report, place))
