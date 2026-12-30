@@ -8,8 +8,8 @@ use oer::station::{
 use oer::time::Clock;
 use oer_hil_services_station::{
     Beside, ChainCounts, Chains, Commander, Connect, Connected, Counts, DatagramsMoved, Disconnect,
-    Disconnected, EndRadio, MoveDatagrams, Moved, NameNetwork, Named, RadioEnded, ReadChains,
-    ReadRefused, Refused, Security,
+    Disconnected, EndRadio, LostFrames, MoveDatagrams, Moved, NameNetwork, Named, RadioEnded,
+    ReadChains, ReadRefused, Refused, Security,
 };
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_hand_over::exchange::Asking;
@@ -211,6 +211,14 @@ const fn chains(sent: &station::Chains) -> ChainCounts {
         dropped: sent.dropped,
         lengths: sent.lengths,
         alone: sent.alone,
+        lost: LostFrames {
+            indeterminate: sent.lost.indeterminate,
+            expired: sent.lost.expired,
+            retry_limit: sent.lost.retry_limit,
+            left_behind: sent.lost.left_behind,
+            held_too_long: sent.lost.held_too_long,
+        },
+        not_taken: sent.not_taken,
     }
 }
 

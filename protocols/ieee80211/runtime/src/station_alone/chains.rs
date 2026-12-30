@@ -4,7 +4,7 @@
 use oer_portable_records_contracts_events::EventSink;
 use oer_protocols_ieee80211_contracts_lower_mac::JoinedUnits;
 use oer_protocols_ieee80211_core_datapath::engine::{RxRefusals, UnitsInParts};
-use oer_protocols_ieee80211_core_datapath::events::DataEvent;
+use oer_protocols_ieee80211_core_datapath::events::{DataEvent, DataLoss};
 
 /// A sink of the engine's events, and what it answers when the application asks. The level makes one for each
 /// installation, as it does the engine whose refusals stand beside it.
@@ -46,20 +46,37 @@ pub struct Counted<H: Hears> {
 pub const FRAMES_A_BIN: u8 = 4;
 pub const BINS: usize = 8;
 
-/// The chains that the station sent, since the installation began. Each count saturates.
+/// The frames of the network's that were lost before they were delivered, each once and by why
+/// ([`DataLoss`]): those of a chain that settled, those that went alone, and those that waited and never went.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Lost {
+    pub indeterminate: u32,
+    pub expired: u32,
+    pub retry_limit: u32,
+    pub left_behind: u32,
+    pub held_too_long: u32,
+}
+
+/// The chains that the station sent, and what the network gave that did not go, since the installation began. Each
+/// count saturates.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Chains {
     /// Those that a BlockAck answered, whatever it acknowledged, and those that nothing did.
     pub answered: u32,
     pub unanswered: u32,
-    /// What became of the frames of them: acknowledged, back in the queue, dropped.
+    /// What became of the frames of them: acknowledged, back in the queue, dropped. Each that was dropped is among
+    /// [`Self::lost`] too.
     pub acknowledged: u32,
     pub retried: u32,
     pub dropped: u32,
     /// The chains by their length: 1 to 4 frames, 5 to 8, and so on to 32 and above.
     pub lengths: [u32; BINS],
-    /// The frames that went alone.
+    /// The frames that went alone, however that ended.
     pub alone: u32,
+    /// Those that the engine gave up.
+    pub lost: Lost,
+    /// Those that it did not take of the network at all.
+    pub not_taken: u32,
 }
 
 impl EventSink<DataEvent> for Chains {
@@ -83,9 +100,18 @@ impl EventSink<DataEvent> for Chains {
                 }
             }
             DataEvent::AloneSettled { .. } => add(&mut self.alone, 1),
-            DataEvent::DataLost(_)
-            | DataEvent::MsduRefused(_)
-            | DataEvent::BlockAckStartsAhead { .. }
+            DataEvent::DataLost(why) => add(
+                match why {
+                    DataLoss::Indeterminate => &mut self.lost.indeterminate,
+                    DataLoss::Expired => &mut self.lost.expired,
+                    DataLoss::RetryLimit => &mut self.lost.retry_limit,
+                    DataLoss::LeftBehind => &mut self.lost.left_behind,
+                    DataLoss::HeldTooLong => &mut self.lost.held_too_long,
+                },
+                1,
+            ),
+            DataEvent::MsduRefused(_) => add(&mut self.not_taken, 1),
+            DataEvent::BlockAckStartsAhead { .. }
             | DataEvent::BlockAckOverstated { .. }
             | DataEvent::NextChain(_) => {}
         }
@@ -102,6 +128,14 @@ impl Hears for Chains {
         dropped: 0,
         lengths: [0; BINS],
         alone: 0,
+        lost: Lost {
+            indeterminate: 0,
+            expired: 0,
+            retry_limit: 0,
+            left_behind: 0,
+            held_too_long: 0,
+        },
+        not_taken: 0,
     };
     fn word(&self) -> Self {
         *self
@@ -119,6 +153,7 @@ fn add(count: &mut u32, more: u8) {
 mod tests {
     use super::*;
     use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, AloneEnd};
+    use oer_protocols_ieee80211_core_datapath::plane::IntakeRefusal;
     use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
     fn chain(members: u8, answered: bool) -> DataEvent {
@@ -145,6 +180,45 @@ mod tests {
         assert_eq!(word.lengths, [2, 1, 0, 0, 0, 0, 0, 2]);
         assert_eq!((word.answered, word.unanswered, word.alone), (4, 1, 1));
         assert_eq!((word.acknowledged, word.retried, word.dropped), (42, 64, 0));
+    }
+
+    /// A frame that the engine gives up is lost once, by its reason, whichever way it ended: in a chain, whose
+    /// settlement drops it too, alone, or as it waited. One that it never took is refused.
+    #[test]
+    fn each_frame_that_did_not_go_is_counted_once_and_by_its_reason() {
+        let mut heard = Chains::NEW;
+        for why in [DataLoss::RetryLimit, DataLoss::Expired] {
+            heard.event(DataEvent::DataLost(why));
+        }
+        heard.event(DataEvent::AggregateSettled(AggregateSettled {
+            members: 2,
+            dropped: 2,
+            ..AggregateSettled::default()
+        }));
+        heard.event(DataEvent::DataLost(DataLoss::RetryLimit));
+        heard.event(DataEvent::AloneSettled {
+            tid: WmmUserPriority::default(),
+            end: AloneEnd::Unanswered,
+        });
+        heard.event(DataEvent::DataLost(DataLoss::Expired));
+        for why in [
+            DataLoss::Indeterminate,
+            DataLoss::LeftBehind,
+            DataLoss::HeldTooLong,
+        ] {
+            heard.event(DataEvent::DataLost(why));
+        }
+        heard.event(DataEvent::MsduRefused(IntakeRefusal::NoKey));
+        let word = Chains::chains(heard.word()).unwrap();
+        let expected = Lost {
+            indeterminate: 1,
+            expired: 2,
+            retry_limit: 2,
+            left_behind: 1,
+            held_too_long: 1,
+        };
+        assert_eq!((word.lost, word.not_taken), (expected, 1));
+        assert_eq!((word.dropped, word.alone), (2, 1));
     }
 
     /// Who hears nothing answers nothing, and takes no octet.
