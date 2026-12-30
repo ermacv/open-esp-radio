@@ -332,7 +332,7 @@ fn journal_heard(
         ),
         synced: RefCell::new(Vec::new()),
         pads: core::cell::Cell::new(Pads::of(
-            std::vec![PADS_BEFORE; regions::iomux_mspi_pin::REGION.bytes() / 4],
+            std::vec![PADS_BEFORE; regions::iomux_mspi_pin::REGION.words().count()],
         )),
         heard,
         changed: core::cell::Cell::new(false),

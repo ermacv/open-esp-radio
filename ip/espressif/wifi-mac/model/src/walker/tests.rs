@@ -50,7 +50,7 @@ impl Reached for List {
 }
 
 fn region() -> Region {
-    let block = oer_ip_espressif_wifi_mac_block::registers::SIZE;
+    let block = offset!(oer_ip_espressif_wifi_mac_block::registers::SIZE);
     Region::new("WIFI_MAC", Address::new(0x1000), block).expect("the block's region")
 }
 

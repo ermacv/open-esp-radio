@@ -16,7 +16,7 @@ extern crate std;
 
 /// The block's region.
 const REGION: Region = match Address::<Image>::of_usize(instances::spi1::BASE) {
-    Some(base) => match Region::new("spi1", base, instances::spi1::SIZE) {
+    Some(base) => match Region::new("spi1", base, offset!(instances::spi1::SIZE)) {
         Some(region) => region,
         None => panic!("an instance ends inside the 32-bit space"),
     },

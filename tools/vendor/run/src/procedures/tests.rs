@@ -3,11 +3,11 @@ use oer_portable_machine_model::{Asked, RunDuration, Width};
 
 /// The region of `bytes` bytes from `base`, named `name`: a test's region
 /// ends inside the 32-bit space.
-const fn region(name: &'static str, base: u32, bytes: usize) -> Region {
+const fn region(name: &'static str, base: u32, bytes: u32) -> Region {
     match Region::new(
         name,
         oer_portable_values_address_space::Address::new(base),
-        bytes,
+        oer_portable_values_address_space::Offset::new(bytes),
     ) {
         Some(region) => region,
         None => panic!("a test's region ends inside the 32-bit space"),

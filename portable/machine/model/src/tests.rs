@@ -15,8 +15,12 @@ impl Registers for Pair {
 
 /// The region of `bytes` bytes from `base`, named `name`: the tests'
 /// regions all end inside the 32-bit space.
-const fn region(name: &'static str, base: u32, bytes: usize) -> Region {
-    match Region::new(name, Address::new(base), bytes) {
+const fn region(name: &'static str, base: u32, bytes: u32) -> Region {
+    match Region::new(
+        name,
+        Address::new(base),
+        oer_portable_values_address_space::Offset::new(bytes),
+    ) {
         Some(region) => region,
         None => panic!("a test's region ends inside the 32-bit space"),
     }
@@ -458,7 +462,7 @@ fn two_regions_of_the_same_addresses_are_one() {
     assert_eq!(log.word(other, at(0)), Some(7));
     assert_eq!(
         (one.name(), one.base(), one.bytes()),
-        ("one", Address::new(0x6000_0000), 8)
+        ("one", Address::new(0x6000_0000), at(8))
     );
 }
 
@@ -968,9 +972,8 @@ fn what_stood_before_is_no_entry_and_no_model_is_told_of_it() {
 #[test]
 fn a_region_ends_inside_the_32_bit_space() {
     let base = Address::new(0xffff_fff0);
-    assert!(Region::new("last", base, 0xf).is_some());
-    assert_eq!(Region::new("past", base, 0x10), None);
-    assert_eq!(Region::new("wide", Address::new(0), 0x1_0000_0000), None);
+    assert!(Region::new("last", base, at(0xf)).is_some());
+    assert_eq!(Region::new("past", base, at(0x10)), None);
 }
 
 #[test]

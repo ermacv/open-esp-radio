@@ -43,11 +43,11 @@ const LEFT: U16<11> = U16::constant::<4>();
 /// The vendor's descriptor: its low twenty bits are those of ours.
 const DESCRIPTOR: Address<Space> = Address::new(0xffe0_0000 | host_base::<DmaWindow>() & 0xf_ffff);
 
-/// The word at `offset` of the queue's instance, of 56 octets each.
-const fn instance(offset: u32, value: u32) -> Datum {
+/// The word at `at` of the queue's instance, of 56 octets each.
+const fn instance(at: Within, value: u32) -> Datum {
     Datum {
         object: "our_instances",
-        offset: Within::octets(offset).of_element(QUEUE as u32, 56),
+        offset: at.of_element(QUEUE as u32, 56),
         value,
     }
 }
@@ -55,37 +55,37 @@ const fn instance(offset: u32, value: u32) -> Datum {
 /// The queue's number and its AIFSN, two; the exponent of its window, one; no list of a granted TXOP.
 /// The limits of a frame's life. The program's own data.
 const INSTANCE: [Datum; 5] = [
-    instance(4, QUEUE as u32 | 2 << 8),
-    instance(8, 1),
-    instance(28, 0xff << 8),
-    limit(0),
-    limit(8),
+    instance(Within::octets(4), QUEUE as u32 | 2 << 8),
+    instance(Within::octets(8), 1),
+    instance(Within::octets(28), 0xff << 8),
+    limit(Within::octets(0)),
+    limit(Within::octets(8)),
 ];
 
 /// The firmware's limit of a frame's life, an aggregate's and another's.
-const fn limit(offset: u32) -> Datum {
+const fn limit(at: Within) -> Datum {
     Datum {
         object: "lmacConfMib",
-        offset: Within::octets(offset),
+        offset: at,
         value: LIMIT,
     }
 }
 
-/// The word at `offset` of the lane `lane` of the firmware's own table, of 52 octets each: his installer
+/// The word at `at` of the lane `lane` of the firmware's own table, of 52 octets each: his installer
 /// points `pTxRx` at it, and the frame's flags name the lane.
-const fn lane(lane: u32, offset: u32, value: u32) -> Datum {
+const fn lane(lane: u32, at: Within, value: u32) -> Datum {
     Datum {
         object: "TxRxCxt",
-        offset: Within::octets(offset).of_element(lane, 52),
+        offset: at.of_element(lane, 52),
         value,
     }
 }
 
 /// Two lanes of an aggregate's length: the first has no end of a frame, the second one at each width.
 const LANES: [Datum; 3] = [
-    lane(0, 68, program::AGGREGATE_OCTETS),
-    lane(1, 64, 1 | 1 << 8),
-    lane(1, 68, program::AGGREGATE_OCTETS),
+    lane(0, Within::octets(68), program::AGGREGATE_OCTETS),
+    lane(1, Within::octets(64), 1 | 1 << 8),
+    lane(1, Within::octets(68), program::AGGREGATE_OCTETS),
 ];
 
 const DATA: &[Datum] = &{

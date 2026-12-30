@@ -13,7 +13,10 @@ fn of(case: Case) -> Vec<Step> {
 const fn at(units: u16, mcs: u8, padding: Padding) -> Case {
     Case {
         units,
-        mcs,
+        mcs: match HeMcs::new(mcs) {
+            Some(mcs) => mcs,
+            None => panic!("an HE-MCS"),
+        },
         guard: Guard::Ns800,
         padding,
     }

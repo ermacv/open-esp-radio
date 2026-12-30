@@ -59,10 +59,10 @@ const FLAGS: Address<Space> = Address::new(0xfff8_2000);
 const AGGREGATE: u32 = 1 << 19;
 
 /// The word at `offset` of [`QUEUE`]'s structure, of 56 octets each.
-const fn instance(offset: u32, value: u32) -> Datum {
+const fn instance(at: Within, value: u32) -> Datum {
     Datum {
         object: "our_instances",
-        offset: Within::octets(offset).of_element(QUEUE as u32, 56),
+        offset: at.of_element(QUEUE as u32, 56),
         value,
     }
 }
@@ -104,9 +104,9 @@ const BASE: Pair<Ended> = Pair {
     pointers: &OPERATING_SYSTEM,
     // The frame, the queue's number, and that the queue's chain is with the MAC.
     data: &[
-        instance(0, FRAME.get()),
-        instance(4, QUEUE as u32),
-        instance(16, 1 << 16),
+        instance(Within::octets(0), FRAME.get()),
+        instance(Within::octets(4), QUEUE as u32),
+        instance(Within::octets(16), 1 << 16),
     ],
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,

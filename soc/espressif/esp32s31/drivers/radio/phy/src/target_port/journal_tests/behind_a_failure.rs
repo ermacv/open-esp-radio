@@ -175,7 +175,7 @@ impl Chip {
         if !turned.keys().any(|place| place.region() == region) {
             return;
         }
-        for offset in (0..region.bytes()).step_by(4).filter_map(Offset::of_usize) {
+        for offset in region.words() {
             let bits = turned.remove(&WordPlace::at(region, offset));
             if let Some(bits) = bits.filter(|_| written != Some(offset)) {
                 let word = block.word(offset);

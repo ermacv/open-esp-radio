@@ -18,12 +18,18 @@ use super::{Answers, Devices, Made, Pair, Start, Step};
 /// halves of a megabit, as the vendor is asked.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Case {
-    mcs: u8,
+    mcs: HeMcs,
     half_megabits: u32,
 }
 
 const fn case(mcs: u8, half_megabits: u32) -> Case {
-    Case { mcs, half_megabits }
+    Case {
+        mcs: match HeMcs::new(mcs) {
+            Some(mcs) => mcs,
+            None => panic!("the table's rates are HE-MCS"),
+        },
+        half_megabits,
+    }
 }
 
 /// Every rate that the vendor's table has.
@@ -67,12 +73,13 @@ fn run_ours<'c>(
     _: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
 ) -> Result<Made, String> {
-    let mcs = HeMcs::new(case.mcs).ok_or("the table's rates are HE-MCS")?;
     let link = StaRateControlAssociation::new(StaRateControlAssociationInput {
         phy: StaRateControlPhy::He,
         link_metric: LinkMetric::new(Dbm::new(0), Dbm::new(0)),
         p2p: Peering::Infrastructure,
-        peer_highest_rate: Some(StaRateControlPeerHighestRate::he20_one_spatial_stream(mcs)),
+        peer_highest_rate: Some(StaRateControlPeerHighestRate::he20_one_spatial_stream(
+            case.mcs,
+        )),
         long_range_rates: LongRangeRates::Absent,
         he_low_metric_report: HeLowMetricReportFeatures::default(),
     });
@@ -94,7 +101,7 @@ fn expected(case: Case, vendor: &[Step]) -> Vec<Step> {
     vendor
         .iter()
         .map(|step| match step {
-            Step::Answer(record) if case.mcs == 7 => Step::Answer(record.saturating_add(1)),
+            Step::Answer(record) if case.mcs.index() == 7 => Step::Answer(record.saturating_add(1)),
             step => *step,
         })
         .collect()

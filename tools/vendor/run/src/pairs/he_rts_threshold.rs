@@ -44,7 +44,8 @@ use oer_portable_time_values::Duration;
 use oer_protocols_ieee80211_contracts_lower_mac::TxResponse;
 use oer_protocols_ieee80211_core_datapath::cost::longest_below;
 use oer_protocols_ieee80211_wire::phy::{
-    Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, LegacyRate, PhyRate, PpduBandwidth, SpatialStreams,
+    Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, LegacyRate, Nanoseconds, PhyRate, PpduBandwidth,
+    SpatialStreams,
 };
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
@@ -59,7 +60,7 @@ pub const FILLS: &str = "ic_set_he_rts_threshold_bytes_tab";
 pub struct Case {
     /// The threshold in units of 32 us.
     pub units: u16,
-    pub mcs: u8,
+    pub mcs: HeMcs,
     pub guard: Guard,
     pub padding: Padding,
 }
@@ -90,13 +91,17 @@ impl Guard {
         }
     }
 
-    /// The preamble past its first 20 us, and a symbol, in nanoseconds.
-    const fn ns(self) -> (u32, u32) {
-        match self {
+    /// The preamble past its first 20 us, and a symbol.
+    const fn times(self) -> (Nanoseconds, Nanoseconds) {
+        let (preamble, symbol) = match self {
             Self::Ns800 => (23_200, 13_600),
             Self::Ns1600 => (24_000, 14_400),
             Self::Ns3200 => (32_000, 16_000),
-        }
+        };
+        (
+            Nanoseconds::from_nanos(preamble),
+            Nanoseconds::from_nanos(symbol),
+        )
     }
 }
 
@@ -117,12 +122,12 @@ impl Padding {
         }
     }
 
-    const fn ns(self) -> u32 {
-        match self {
+    const fn time(self) -> Nanoseconds {
+        Nanoseconds::from_nanos(match self {
             Self::None => 0,
             Self::Us8 => 8_000,
             Self::Us16 => 16_000,
-        }
+        })
     }
 }
 
@@ -156,7 +161,10 @@ const fn case(at: u8) -> Case {
             7 => 128,
             _ => 1022,
         },
-        mcs,
+        mcs: match HeMcs::new(mcs) {
+            Some(mcs) => mcs,
+            None => panic!("ten of the twelve"),
+        },
         guard: match threshold % 3 {
             0 => Guard::Ns800,
             1 => Guard::Ns1600,
@@ -191,7 +199,7 @@ pub const PAIR: Pair<Case> = Pair {
         vec![
             (Reg::A0, 1),
             (Reg::A1, case.guard.code()),
-            (Reg::A2, u32::from(case.mcs)),
+            (Reg::A2, u32::from(case.mcs.index())),
             (Reg::A3, 0),
         ]
     },
@@ -271,11 +279,11 @@ fn narrowed(registers: &Registers) -> Option<Registers> {
 
 /// The answer's rate in a network whose basic rates are 6, 12 and 24 Mb/s, as the engine has it by
 /// `ProtectionPolicy::select`; the vendor's times of the BlockAck are of the same rates.
-const fn answered(mcs: u8) -> (LegacyRate, u32) {
-    match mcs {
-        0 => (LegacyRate::Ofdm6M, 68),
-        1 | 2 => (LegacyRate::Ofdm12M, 44),
-        _ => (LegacyRate::Ofdm24M, 32),
+const fn answered(mcs: HeMcs) -> (LegacyRate, Nanoseconds) {
+    match mcs.index() {
+        0 => (LegacyRate::Ofdm6M, Nanoseconds::from_nanos(68_000)),
+        1 | 2 => (LegacyRate::Ofdm12M, Nanoseconds::from_nanos(44_000)),
+        _ => (LegacyRate::Ofdm24M, Nanoseconds::from_nanos(32_000)),
     }
 }
 
@@ -286,19 +294,16 @@ fn run_ours<'c>(
     _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
 ) -> Result<Made, String> {
-    let rate = HeMcs::new(case.mcs)
-        .and_then(|mcs| {
-            HeRate::new(
-                mcs,
-                SpatialStreams::ONE,
-                PpduBandwidth::Mhz20,
-                case.guard.wire(),
-                FecCoding::Bcc,
-                Dcm::NotUsed,
-            )
-        })
-        .map(PhyRate::He)
-        .ok_or("no such rate")?;
+    let rate = HeRate::new(
+        case.mcs,
+        SpatialStreams::ONE,
+        PpduBandwidth::Mhz20,
+        case.guard.wire(),
+        FecCoding::Bcc,
+        Dcm::NotUsed,
+    )
+    .map(PhyRate::He)
+    .ok_or("no such rate")?;
     let answer = (TxResponse::BlockAck, answered(case.mcs).0);
     let threshold = Duration::from_micros(u64::from(case.units).saturating_mul(32));
     let longest = longest_below(rate, answer, threshold);
@@ -332,16 +337,16 @@ fn octets(bits: u32, symbols: u32) -> Option<u32> {
 /// An entry that his own arithmetic does not give is expected as it is, and the pair parts on it.
 fn expected(case: Case, vendor: &[Step]) -> Vec<Step> {
     let ours = |entry: u32| -> Option<u32> {
-        let bits = *DATA_BITS.get(usize::from(case.mcs))?;
-        let (preamble, symbol) = case.guard.ns();
+        let bits = *DATA_BITS.get(usize::from(case.mcs.index()))?;
+        let (preamble, symbol) = case.guard.times();
         let (_, answer) = answered(case.mcs);
-        let threshold = u32::from(case.units).checked_mul(32_000)?;
+        let threshold = u64::from(case.units).checked_mul(32_000)?;
         let around = [
             20_000,
-            preamble,
+            preamble.get(),
             16_000,
-            case.padding.ns(),
-            answer.checked_mul(1_000)?,
+            case.padding.time().get(),
+            answer.get(),
         ];
         let left = around
             .iter()
@@ -350,7 +355,8 @@ fn expected(case: Case, vendor: &[Step]) -> Vec<Step> {
         let kept = match left {
             None => 0,
             Some(left) => {
-                let carried = bits.checked_mul(left.checked_div(symbol)?)?;
+                let symbols = u32::try_from(left.checked_div(symbol.get())?).ok()?;
+                let carried = bits.checked_mul(symbols)?;
                 let result = carried.cast_signed().checked_sub(22)?;
                 (result >> 3).cast_unsigned() & 0xffff
             }
@@ -358,11 +364,12 @@ fn expected(case: Case, vendor: &[Step]) -> Vec<Step> {
         if kept != entry {
             return None;
         }
-        let more = 16_000_u32
-            .checked_sub(case.padding.ns())?
+        let more = 16_000_u64
+            .checked_sub(case.padding.time().get())?
             .checked_add(6_000 + 1_000)?;
         let symbols = left
-            .and_then(|left| left.checked_sub(more)?.checked_div(symbol))
+            .and_then(|left| left.checked_sub(more)?.checked_div(symbol.get()))
+            .and_then(|symbols| u32::try_from(symbols).ok())
             .unwrap_or(0);
         Some(octets(bits, symbols).unwrap_or(0))
     };

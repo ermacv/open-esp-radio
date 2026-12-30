@@ -8,7 +8,7 @@ use super::*;
 
 const REGION: Region =
     match oer_portable_values_address_space::Address::of_usize(instances::cache::BASE) {
-        Some(base) => match Region::new("cache", base, instances::cache::SIZE) {
+        Some(base) => match Region::new("cache", base, offset!(instances::cache::SIZE)) {
             Some(region) => region,
             None => panic!("the block ends inside the 32-bit space"),
         },
