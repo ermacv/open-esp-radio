@@ -338,6 +338,10 @@ impl<P: Placement> Mac<P> {
     pub fn delete_extra_softap_rx_block_ack_entry(&mut self, hardware_index: MacRxAgreementIndex) {
         let words = &mut self.words;
         select_extra_softap_entry(words, extra_softap_index(hardware_index));
+        // REDUNDANT: the latch, a read of the selected entry's control word under it and the
+        // latch's release. The value's bits 15:12 feed the vendor's wifi_log alone (complete
+        // `hal_agreement_del_extra_softap_rx_ba`, the source above, 0x2c to 0x5e). Whether the entry
+        // goes as well without them no run has shown, so they stay.
         set_extra_softap_latch(words, ExtraSoftapReadbackLatch::Latched);
         let _ = words.read_extra_softap_rx_block_ack_control();
         set_extra_softap_latch(words, ExtraSoftapReadbackLatch::Released);

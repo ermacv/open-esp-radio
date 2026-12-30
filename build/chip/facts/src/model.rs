@@ -118,6 +118,46 @@ pub struct PmaCsrs {
     pub disabled: u32,
 }
 
+/// The `[refused-access]` table: the registers of the implementer's own in which a hart keeps the
+/// instructions of the accesses that the bus refused.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct RefusedAccess {
+    /// The register that says what refused the last access.
+    pub status: u16,
+    /// Its bit of the bus.
+    pub bus_error: u8,
+    /// The bit of a load's or a store's register that is up while it holds an instruction.
+    pub held: u8,
+    /// The loads' registers, the first refused first.
+    pub loads: Vec<u16>,
+    /// The stores', in the same order.
+    pub stores: Vec<u16>,
+}
+
+impl RefusedAccess {
+    /// Each bit is one of a word's, and each number another register's.
+    pub(crate) fn check(&self) -> Result<()> {
+        if u32::from(self.bus_error.max(self.held)) >= u32::BITS {
+            return Err("`[refused-access]` names a bit that a word has not".into());
+        }
+        let mut numbers: Vec<u16> = self.registers().collect();
+        numbers.sort_unstable();
+        let named = numbers.len();
+        numbers.dedup();
+        if numbers.len() != named {
+            return Err("`[refused-access]` names a register twice".into());
+        }
+        Ok(())
+    }
+
+    /// Every register of the table.
+    pub fn registers(&self) -> impl Iterator<Item = u16> + '_ {
+        let of_a_kind = self.loads.iter().chain(&self.stores);
+        core::iter::once(self.status).chain(of_a_kind.copied())
+    }
+}
+
 /// The access a PMA range grants.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]

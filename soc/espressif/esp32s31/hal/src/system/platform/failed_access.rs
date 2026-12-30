@@ -10,22 +10,13 @@
 //!
 //! The registers are read in the fatal path, without a wait, a memory access or a panic.
 
-/// The core's registers, by their numbers. SOURCE: HW_S31_CORE_REGISTERS_20261227; their names are
-/// ESP-IDF b30ad8ba's, `components/riscv/include/riscv/csr.h`.
-#[cfg(target_arch = "riscv32")]
-mod number {
-    pub(super) const MEXSTATUS: u16 = 0x7e1;
-    pub(super) const LDPC0: u16 = 0xbe0;
-    pub(super) const LDPC1: u16 = 0xbe1;
-    pub(super) const STPC0: u16 = 0xbf0;
-    pub(super) const STPC1: u16 = 0xbf1;
-    pub(super) const STPC2: u16 = 0xbf2;
+/// The core's registers and their bits, of the chip facts' `[refused-access]`.
+mod registers {
+    include!(concat!(env!("OUT_DIR"), "/refused.rs"));
 }
 
-/// `mexstatus`: the bus refused the access.
-const BUS_ERROR: u32 = 1 << 8;
-/// `ldpc`, `stpc`: the register holds an instruction's address, whose own lowest bit is zero.
-const HOLDS: u32 = 1;
+use registers::{BUS_ERROR, HELD, LOADS, STORES};
+
 /// The exception's code in `mcause`: under a CLIC its upper bits are the interrupted state's.
 const CODE: u32 = 0xfff;
 const LOAD_ACCESS_FAULT: u32 = 5;
@@ -36,8 +27,8 @@ const STORE_ACCESS_FAULT: u32 = 7;
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Refused {
     pub(super) mexstatus: u32,
-    pub(super) loads: [u32; 2],
-    pub(super) stores: [u32; 3],
+    pub(super) loads: [u32; LOADS.len()],
+    pub(super) stores: [u32; STORES.len()],
 }
 
 impl Refused {
@@ -46,15 +37,15 @@ impl Refused {
     pub(super) fn read() -> Self {
         use oer_portable_machine_riscv::read_custom;
         Self {
-            mexstatus: super::word(read_custom::<{ number::MEXSTATUS }>()),
+            mexstatus: super::word(read_custom::<{ registers::STATUS }>()),
             loads: [
-                super::word(read_custom::<{ number::LDPC1 }>()),
-                super::word(read_custom::<{ number::LDPC0 }>()),
+                super::word(read_custom::<{ LOADS[0] }>()),
+                super::word(read_custom::<{ LOADS[1] }>()),
             ],
             stores: [
-                super::word(read_custom::<{ number::STPC2 }>()),
-                super::word(read_custom::<{ number::STPC1 }>()),
-                super::word(read_custom::<{ number::STPC0 }>()),
+                super::word(read_custom::<{ STORES[0] }>()),
+                super::word(read_custom::<{ STORES[1] }>()),
+                super::word(read_custom::<{ STORES[2] }>()),
             ],
         }
     }
@@ -64,8 +55,8 @@ impl Refused {
     pub(super) const fn read() -> Self {
         Self {
             mexstatus: 0,
-            loads: [0; 2],
-            stores: [0; 3],
+            loads: [0; LOADS.len()],
+            stores: [0; STORES.len()],
         }
     }
 
@@ -83,8 +74,8 @@ impl Refused {
         };
         of_the_kind
             .iter()
-            .find(|held| **held & HOLDS != 0)
-            .map(|held| held & !HOLDS)
+            .find(|held| **held & HELD != 0)
+            .map(|held| held & !HELD)
     }
 }
 

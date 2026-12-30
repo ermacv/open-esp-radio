@@ -186,6 +186,9 @@ pub struct Facts {
     pub pma_chain: Option<PmaChain>,
     /// The staged boot's host contract; a chip with images names it.
     pub staged: Option<StagedBoot>,
+    /// Where a hart keeps the instructions of the accesses that the bus refused; `None` for a chip
+    /// of which it is not known.
+    pub refused_access: Option<RefusedAccess>,
     /// Where the host reads why the chip last reset; `None` for a chip whose
     /// stand cannot prove a power loss.
     pub reset_cause: Option<ResetCause>,
@@ -271,6 +274,7 @@ struct Stated {
     staged: Option<StagedBoot>,
     sections: Option<Vec<sections::Section>>,
     link: Option<sections::Link>,
+    refused_access: Option<RefusedAccess>,
     reset_cause: Option<ResetCause>,
     observed_functions: Vec<String>,
     part: Option<Part>,
@@ -536,6 +540,7 @@ impl Facts {
                     return Err("`[staged]` needs the family's `[[sections]]`".into());
                 }
             },
+            refused_access: stated.refused_access,
             reset_cause: stated.reset_cause,
             observed_functions: stated.observed_functions,
             part,
@@ -632,6 +637,9 @@ impl Facts {
         }
         if let Some(core) = &self.lp_core {
             core.check(self.memory.as_ref())?;
+        }
+        if let Some(refused) = &self.refused_access {
+            refused.check()?;
         }
         if self.pma.is_some() != self.pma_chain.is_some() {
             return Err(
@@ -914,6 +922,36 @@ pub(crate) mod tests {
         without_csrs.remove("pma");
         let error = Facts::from_table("esp32s31", "chip.toml", without_csrs).unwrap_err();
         assert!(error.to_string().contains("`[pma-chain]`"), "{error}");
+    }
+
+    #[test]
+    fn the_registers_of_a_refused_access_are_each_another_and_their_bits_a_word_s() {
+        let mut table = load(&mut tracked::Tracked, "esp32s31").unwrap().table;
+        for registry in REGISTRY {
+            table.remove(*registry);
+        }
+        let with = |key: &str, value: toml::Value| {
+            let mut table = table.clone();
+            let refused = table["refused-access"].as_table_mut().unwrap();
+            refused.insert(key.into(), value);
+            Facts::from_table("esp32s31", "chip.toml", table)
+        };
+        let number = |number: i64| toml::Value::Integer(number);
+        for (key, value, said) in [
+            ("bus-error", number(32), "a bit that a word has not"),
+            ("held", number(32), "a bit that a word has not"),
+            ("status", number(0xbe1), "a register twice"),
+            (
+                "stores",
+                toml::Value::Array(vec![number(0xbe0)]),
+                "a register twice",
+            ),
+        ] {
+            let error = with(key, value).unwrap_err();
+            assert!(error.to_string().contains(said), "{key}: {error}");
+        }
+        let facts = with("bus-error", number(31)).unwrap();
+        assert_eq!(facts.refused_access.unwrap().bus_error, 31);
     }
 
     #[test]

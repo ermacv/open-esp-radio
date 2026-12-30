@@ -58,6 +58,8 @@ it.
   `_runtime_isr_unserved` where it has none, and the interrupt table's
   `LINES`, from the chip's harts and CLIC lines; `Vectors::used_by` narrows
   the entries, the tables and the secondaries to the harts an image runs.
+- `refused`: the constants of the registers in which a hart keeps the instructions of the accesses
+  that the bus refused (`[refused-access]`), which the chip's HAL reads as it ends.
 - `stacks`: from the same geometry, the runtime's marker tables and exact vector coverage
   (the image checks' reviews, rendered in memory); handwritten ABI reviews live in
   `soc/espressif/family/contracts/layout/stack-coverage-reviews.toml`. Every name of a hart's

@@ -40,6 +40,9 @@ pub mod registers {
 mod tests;
 
 /// The bytes of one full-speed bulk packet: the size of the IN FIFO.
+///
+/// SOURCE(esp32s31): ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_USB_SERIAL_JTAG_REG_H, `EP1`: "user
+/// can write data (up to 64 bytes) into UART Tx FIFO".
 pub const PACKET: usize = 64;
 
 oer_portable_values_bounded::members! {

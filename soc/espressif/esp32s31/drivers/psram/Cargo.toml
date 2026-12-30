@@ -8,6 +8,7 @@ repository.workspace = true
 description = "ESP32-S31 octal PSRAM: its cold bring-up over its IP blocks, its mapping and the one loan of its bytes"
 
 [dependencies]
+oer-ip-ap-memory-octal-psram-block = { path = "../../../../../ip/ap-memory/octal-psram/block" }
 oer-portable-bus-byte-registers = { path = "../../../../../portable/bus/byte-registers" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["must_cast"] }
 oer-soc-espressif-esp32s31-knowledge = { path = "../../knowledge" }
@@ -28,11 +29,7 @@ oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../../../portable/values/counter" }
 
-[target.'cfg(target_arch = "riscv32")'.dependencies]
-oer-ip-ap-memory-octal-psram-block = { path = "../../../../../ip/ap-memory/octal-psram/block" }
-
 [dev-dependencies]
-oer-ip-ap-memory-octal-psram-block = { path = "../../../../../ip/ap-memory/octal-psram/block" }
 oer-soc-espressif-esp32s31-ip-cache-model = { path = "../../ip/cache/model" }
 oer-ip-ap-memory-octal-psram-model = { path = "../../../../../ip/ap-memory/octal-psram/model" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
