@@ -5,12 +5,12 @@ use std::io::Read as _;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
-use oer_hil_host_air::{Joining, Levels, Sent, joining, levels, sent_by};
+use oer_hil_host_air::{Joining, Levels, Rates, Sent, Way, joining, levels, sent_by};
 use oer_hil_host_harness::{Cause, Cx, Failure, Need, Operating, Operation};
 use oer_lab_records::{
     claims::spectrum::{self, Emits},
     laptop::{LaptopBeacons, LaptopCoexistence, LaptopName, LaptopNetwork, LaptopOperation},
-    readiness::{LAPTOP, ROUTER},
+    readiness::{LAPTOP, OBSERVER, ROUTER},
     router::{
         CAPTURE_OCTETS, CaptureWidth, HeldRate, RouterChannelWidth, RouterCoexistence,
         RouterFormat, RouterOperation, RouterSecurity, RouterStation,
@@ -49,6 +49,12 @@ pub const WIDE_NEEDS: [Need; 2] = [
         emits: Emits::Normal,
     },
 ];
+
+/// The same with the observer, for the cases that judge by which rate a way went.
+pub const HEARD_NEEDS: [Need; 3] = {
+    let [router, air] = WIDE_NEEDS;
+    [router, air, Need::Exclusive(OBSERVER)]
+};
 
 /// What is kept of each frame that is heard: radiotap and an Association Request, whole.
 const WHOLE_REQUEST: u16 = 512;
@@ -291,6 +297,29 @@ impl Listens {
         )?;
         listening.ready(READY)?;
         Ok(Self(listening))
+    }
+
+    /// The observer beside the serving router, keeping the headers of each frame alone, in the file `name`.
+    pub fn by_the_observer(
+        cx: &mut Cx<'_>,
+        name: &str,
+        width: CaptureWidth,
+    ) -> Result<Self, Failure> {
+        let listening = cx.operate(
+            name,
+            Operation::Observe {
+                channel: CHANNEL,
+                width,
+                octets: CAPTURE_OCTETS,
+            },
+        )?;
+        listening.ready(READY)?;
+        Ok(Self(listening))
+    }
+
+    /// It ends: the rates of the frames of `way`.
+    pub fn ends_with_rates(self, way: Way) -> Result<Rates, Failure> {
+        Rates::of(&self.octets()?, way).map_err(cut)
     }
 
     /// It ends: at what level and by which rates it heard the data frames to `station`, and at what level the frames of
