@@ -410,7 +410,7 @@ fn told_of(refused: Option<Counts>) -> Result<Counts, Failure> {
 pub struct Joined {
     pub own: Eui48,
     pub address: Ipv4Addr,
-    socket: UdpSocket,
+    pub socket: UdpSocket,
     quiet: StationLink,
 }
 
@@ -752,7 +752,7 @@ fn from_the_station(
 }
 
 /// Send `offered` bits a second in texts of `octets` for `whole`, numbered: how many went, and how many of them this host refused.
-fn paced(socket: &UdpSocket, offered: (u64, u16), whole: Duration) -> (u32, u32) {
+pub fn paced(socket: &UdpSocket, offered: (u64, u16), whole: Duration) -> (u32, u32) {
     paced_with(socket, offered, whole, |number, text| {
         if let Some(front) = text.first_chunk_mut::<4>() {
             *front = number.to_be_bytes();
@@ -885,7 +885,7 @@ fn way_to(own: SocketAddrV4, goes: Goes) -> MoveDatagrams {
     }
 }
 
-fn moves(way: Way) -> MoveDatagrams {
+pub fn moves(way: Way) -> MoveDatagrams {
     MoveDatagrams {
         way,
         octets: OCTETS,
@@ -894,7 +894,7 @@ fn moves(way: Way) -> MoveDatagrams {
     }
 }
 
-fn moved(answer: DatagramsMoved) -> Result<Moved, Failure> {
+pub fn moved(answer: DatagramsMoved) -> Result<Moved, Failure> {
     match answer {
         DatagramsMoved::Moved(moved) => Ok(moved),
         other => Err(Failure::Fail(format!(
@@ -924,7 +924,7 @@ fn owners(cx: &mut Cx<'_>, spent: Option<Spent>, frames: u64) -> Result<(), Fail
     Ok(())
 }
 
-fn told(moved: &Moved) -> serde_json::Value {
+pub fn told(moved: &Moved) -> serde_json::Value {
     json!({
         "datagrams": moved.datagrams,
         "octets": moved.octets,
@@ -953,7 +953,7 @@ pub fn mbit(octets: u64, us: u128) -> Option<f64> {
 }
 
 /// How busy the router's channel was between two of its answers: in milliseconds, and of a thousand of them.
-fn channel(from: &StationLink, to: &StationLink) -> serde_json::Value {
+pub fn channel(from: &StationLink, to: &StationLink) -> serde_json::Value {
     let between = |of: fn(&oer_lab_records::station_link::Survey) -> Option<u64>| {
         let (from, to) = (from.survey.as_ref()?, to.survey.as_ref()?);
         of(to)?.checked_sub(of(from)?)

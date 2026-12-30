@@ -280,6 +280,11 @@ Two operations hold something of the running access point until they are stopped
 Neither lies in the configuration. The end of a lease gives back what a cut operation did not: the interface's next start
 has every rate, and the radio, which would keep a limit without an interface, is told to have its own power.
 
+`CountSharedPpdus` counts meanwhile ([`station/shared.rs`](src/station/shared.rs)): the HE PPDUs that the radio sent, and
+those that a Trigger of its had stations send, all of them, and of these the ones of several users by spatial streams
+(MU-MIMO) and by resource units (OFDMA). The radio's driver counts while it is told to, which the operation's end and the
+lease's take back. A Trigger that no station answered is in no count.
+
 ## The station profile
 
 `router::Profile::station` uses the isolated station network above and sets only the

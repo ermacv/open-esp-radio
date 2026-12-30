@@ -8,7 +8,7 @@ use oer_protocols_ieee80211_wire::frame::{AddressFields, FrameType};
 use oer_protocols_ieee80211_wire::phy::PhyRate;
 
 use crate::pcap::{Records, Refusal};
-use crate::radiotap::{self, Fcs};
+use crate::radiotap::{self, Fcs, HePpdu};
 
 /// The data frames, a frame that was sent again among them each time.
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize)]
@@ -20,6 +20,8 @@ pub struct Levels {
     pub strongest_dbm: Option<i8>,
     /// How many went by each rate, by its name; those whose rate the listener does not tell are left out.
     pub rates: BTreeMap<String, u64>,
+    /// How many of them came in an HE MU PPDU.
+    pub in_he_mu: u64,
 }
 
 /// The data frames to `receiver` in the capture `octets`.
@@ -43,6 +45,9 @@ pub fn levels(octets: &[u8], receiver: Eui48) -> Result<Levels, Refusal> {
         }
         heard.frames = heard.frames.saturating_add(1);
         signals.extend(received.signal);
+        if received.he == Some(HePpdu::Mu) {
+            heard.in_he_mu = heard.in_he_mu.saturating_add(1);
+        }
         if let Some(rate) = received.rate {
             let count = heard.rates.entry(name(rate)).or_default();
             *count = count.saturating_add(1);

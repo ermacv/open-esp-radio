@@ -549,6 +549,33 @@ fn a_joining_tells_what_its_request_and_its_response_say_of_he() {
     assert_eq!(of(&[request(&cut)]).0, Some(Request::default()));
 }
 
+/// The format of an HE PPDU is the first two bits of the field, whose rate need not be told.
+#[test]
+fn an_he_ppdu_says_its_format_and_another_says_none() {
+    let of = |format: u8| {
+        let mut octets = vec![0, 0, 20, 0];
+        octets.extend((1_u32 << 23).to_le_bytes());
+        octets.push(format);
+        octets.extend([0; 11]);
+        octets.extend(between([0x08, 2], RECEIVER, SENDER, &[0; 8]));
+        radiotap::read(&octets).unwrap().he
+    };
+    assert_eq!(
+        [0, 1, 2, 3].map(of),
+        [
+            radiotap::HePpdu::Su,
+            radiotap::HePpdu::ErSu,
+            radiotap::HePpdu::Mu,
+            radiotap::HePpdu::Tb
+        ]
+        .map(Some)
+    );
+    let mut legacy = vec![0, 0, 9, 0];
+    legacy.extend(0b100_u32.to_le_bytes());
+    legacy.push(12);
+    assert_eq!(radiotap::read(&legacy).unwrap().he, None);
+}
+
 /// The level and the rates are of the data frames to the one receiver: another's, and what is no data, are not counted.
 #[test]
 fn the_levels_are_of_the_data_to_one_receiver() {

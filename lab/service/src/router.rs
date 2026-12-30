@@ -30,7 +30,7 @@ use oer_lab_router::{
     station::{
         self,
         airtime::{self, AccessCategory, Limit},
-        held, stream,
+        held, shared, stream,
     },
     station_wpa2,
 };
@@ -334,6 +334,11 @@ pub(crate) fn run(
                 || held::free_power(&mut back, radio, interface, before),
             )
         }
+        RouterOperation::CountSharedPpdus => {
+            let before = shared::begins(&mut router.ssh, &router.radio)?;
+            told_to_stop(io);
+            json(shared::ends(&mut router.ssh, &router.radio, before)?)
+        }
         RouterOperation::AirtimeLimits { mac: station } => {
             let station = station.as_deref().map(mac).transpose()?;
             json(airtime::read(
@@ -502,7 +507,7 @@ fn wait(io: &OperationIo) {
 const AP_DOWN: Duration = Duration::from_secs(20);
 
 /// Park the router: its end state after a lease is the stand's AP section
-/// disabled, no client of ours with its rules, no `hostapd_options` line of ours on its radio, no limit of its power, the rest of its configuration kept, and no wireless interface
+/// disabled, no client of ours with its rules, no `hostapd_options` line of ours on its radio, no limit of its power and no count of ours in its driver, the rest of its configuration kept, and no wireless interface
 /// on its radio's PHY, so it does not radiate between leases: one netifd
 /// does not own, as a monitor a run added, is removed. A run's profile
 /// enables the section again. Its radio's airtime limits return to
@@ -536,6 +541,8 @@ fn quiet(router: &mut Fixture) -> Result<()> {
         .run(&router::park_script(&router.radio, &router.ap_section)?)?;
     // A limit of its power that was cut: the radio keeps it without an interface.
     held::own_power(&mut router.ssh, &router.radio)?;
+    // A count that was cut: the driver counts on without an interface.
+    shared::stops(&mut router.ssh, &router.radio)?;
     let radio = quote(&router.radio)?;
     // The radio's PHY index, then every interface: `iw dev` lists nothing
     // for a PHY without interfaces, so only the script's exit, which `run`

@@ -609,11 +609,12 @@ impl Drivers for StandDrivers {
                     request,
                     oer_lab_records::router::RouterOperation::HoldRate { .. }
                         | oer_lab_records::router::RouterOperation::LimitPower { .. }
+                        | oer_lab_records::router::RouterOperation::CountSharedPpdus
                 ) && !covers(claims, &[Claim::exclusive(ROUTER)])
                 {
                     return Err(
-                        "holding what the router sends by needs a lease that holds the router \
-                         exclusively"
+                        "holding what the router sends by, or counting it, needs a lease that holds \
+                         the router exclusively"
                             .to_owned(),
                     );
                 }

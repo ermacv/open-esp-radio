@@ -26,13 +26,24 @@ pub fn names(
     security: Security,
     password: &str,
 ) -> Result<u32, Failure> {
+    names_to(cx, DUT, network, security, password)
+}
+
+/// The same of the station on the board of `role`.
+pub fn names_to(
+    cx: &mut Cx<'_>,
+    role: &str,
+    network: &Network,
+    security: Security,
+    password: &str,
+) -> Result<u32, Failure> {
     let long = |_| Failure::Defect("a name or a password is too long".to_owned());
     let asked = NameNetwork {
         name: heapless::Vec::from_slice(network.name().as_bytes()).map_err(long)?,
         password: heapless::Vec::from_slice(password.as_bytes()).map_err(long)?,
         security,
     };
-    match cx.device(DUT)?.call(asked, ANSWER)? {
+    match cx.device(role)?.call(asked, ANSWER)? {
         Named::Taken { secret_us } => Ok(secret_us),
         other => Err(Failure::Fail(format!(
             "the network was not taken: {other:?}"
@@ -42,7 +53,12 @@ pub fn names(
 
 /// Connect, within `limit`.
 pub fn joins(cx: &mut Cx<'_>, limit: Duration) -> Result<Linked, Failure> {
-    match cx.device(DUT)?.call(Connect, limit)? {
+    joins_at(cx, DUT, limit)
+}
+
+/// The same of the station on the board of `role`.
+pub fn joins_at(cx: &mut Cx<'_>, role: &str, limit: Duration) -> Result<Linked, Failure> {
+    match cx.device(role)?.call(Connect, limit)? {
         Connected::Linked(linked) => Ok(linked),
         other => Err(Failure::Fail(format!(
             "the station did not join: {other:?}"
@@ -51,7 +67,11 @@ pub fn joins(cx: &mut Cx<'_>, limit: Duration) -> Result<Linked, Failure> {
 }
 
 pub fn stands(cx: &mut Cx<'_>) -> Result<Stands, Failure> {
-    cx.device(DUT)?.call(Read, ANSWER)
+    stands_at(cx, DUT)
+}
+
+pub fn stands_at(cx: &mut Cx<'_>, role: &str) -> Result<Stands, Failure> {
+    cx.device(role)?.call(Read, ANSWER)
 }
 
 /// The router, in the network that it serves to stations.
@@ -62,12 +82,26 @@ pub fn leases(cx: &mut Cx<'_>, limit: Duration) -> Result<Ipv4Addr, Failure> {
     leases_in(cx, limit, ROUTER)
 }
 
+/// The same of the station on the board of `role`.
+pub fn leases_at(cx: &mut Cx<'_>, role: &str, limit: Duration) -> Result<Ipv4Addr, Failure> {
+    leases_of(cx, role, limit, ROUTER)
+}
+
 /// The address that it leased of `server`, in whose network of 254 it lies. One of a network before is given up as this
 /// server grants its own.
 pub fn leases_in(cx: &mut Cx<'_>, limit: Duration, server: Ipv4Addr) -> Result<Ipv4Addr, Failure> {
+    leases_of(cx, DUT, limit, server)
+}
+
+fn leases_of(
+    cx: &mut Cx<'_>,
+    role: &str,
+    limit: Duration,
+    server: Ipv4Addr,
+) -> Result<Ipv4Addr, Failure> {
     let begun = Instant::now();
     loop {
-        let now = stands(cx)?;
+        let now = stands_at(cx, role)?;
         if let Some(address) = now.address
             && address
                 .iter()
@@ -79,7 +113,11 @@ pub fn leases_in(cx: &mut Cx<'_>, limit: Duration, server: Ipv4Addr) -> Result<I
             // time says anything.
             let took = now.leased_us.checked_sub(now.linked_us);
             cx.measure(
-                "link-to-a-lease",
+                if role == DUT {
+                    "link-to-a-lease".to_owned()
+                } else {
+                    format!("{role}-link-to-a-lease")
+                },
                 took.map_or(json!("kept"), |us| json!({ "us": us })),
             );
             return Ok(address.into());
