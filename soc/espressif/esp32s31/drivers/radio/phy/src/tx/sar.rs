@@ -35,7 +35,7 @@ const _: () = {
 
 /// Which poll reads a conversion's readiness.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ReadyPoll {
+pub enum ReadyPoll {
     /// A tone conversion's: [`READY_POLL`],
     /// tallied as [`Polled::ToneSarReady`].
     Tone,
@@ -70,29 +70,25 @@ impl Watch for Unwatched {
     fn conversion(&mut self, _readiness: Readiness) {}
 }
 
-/// One conversion, whole: the tone armed, 1 µs, the SAR triggered, 2 µs,
-/// then `poll` until ready; when ready the arm as `arm` says and the
-/// result read. `watch` is told the poll: its time from the second
+/// A conversion up to its ready: the tone armed, 1 µs, the SAR triggered, 2 µs,
+/// then `poll` until ready. `watch` is told the poll: its time from the second
 /// settle's end, its reads, and whether it saw ready.
 ///
 /// SOURCE: rev0 ROM `phy_pwdet_tone_start`: tone arm, minimum 1 µs, SAR
-/// trigger, minimum 2 µs, ready observation, optional clear, result read.
-/// HW17_S31_SAR_HOLD_20261027 qualifies retained ready/result through 100
-/// µs, so a read later than readiness loses nothing.
+/// trigger, minimum 2 µs, ready observation. Its observation has no end and holds nothing
+/// (the pair `tone-sar`).
 ///
 /// # Errors
 ///
-/// [`PhyFault`]: the poll never saw ready; no result is read and
-/// the record keeps `site`.
-pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
+/// [`PhyFault`]: the poll never saw ready; the record keeps `site`.
+pub fn start_conversion<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
     poll: ReadyPoll,
-    arm: ToneArm,
     watch: &mut W,
     record: &mut PhyRecord,
     site: WaitSite,
-) -> Result<SarCode, PhyFault> {
+) -> Result<(), PhyFault> {
     crate::hardware::arm_phy_power_detector_tone(registers);
     crate::wait::short_settle(counter, crate::wait::SETTLE_ONE_MICRO);
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
@@ -139,6 +135,29 @@ pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
         record.exhausted(site, Transaction::SarReady);
         return Err(PhyFault);
     }
+    Ok(())
+}
+
+/// One conversion, whole: [`start_conversion`]; when ready the arm as `arm` says and the
+/// result read.
+///
+/// HW17_S31_SAR_HOLD_20261027 qualifies retained ready/result through 100
+/// µs, so a read later than readiness loses nothing.
+///
+/// # Errors
+///
+/// [`PhyFault`]: the poll never saw ready; no result is read and
+/// the record keeps `site`.
+pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
+    counter: &K,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
+    poll: ReadyPoll,
+    arm: ToneArm,
+    watch: &mut W,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<SarCode, PhyFault> {
+    start_conversion::<K, W>(counter, registers, poll, watch, record, site)?;
     if arm == ToneArm::Cleared {
         crate::hardware::clear_phy_power_detector_tone_arm(registers);
     }

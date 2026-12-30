@@ -91,11 +91,14 @@ pub enum Called {
 /// same address and the same registers as at its previous arrival, but for
 /// its own destination, and with no store (to the bus or to a segment) and
 /// no call (a jump that links) between the two. Only the device's answer
-/// can end such a loop; a counted loop moves its counter, and its loads are
-/// `Changed`. The first arrival at a load is `Changed`.
+/// can end such a loop. One reached again so, but with other registers or at
+/// another address, is `Moved`: a counted loop, which moves its counter, and
+/// the second turn of any loop whose first left a register otherwise than it
+/// found it. Every other load is `Changed`, the first arrival among them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Repeat {
     Changed,
+    Moved,
     Unchanged,
 }
 

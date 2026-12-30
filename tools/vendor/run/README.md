@@ -67,7 +67,7 @@ exactly is what they ask of it.
   nothing (`Repeat::Unchanged`), of the word the last read recorded, is a
   sample of a wait: it moves the time one microsecond before it reads, the
   models answer it, and the journal does not record it. The samples are
-  counted, and their count is one entry. `ets_delay_us(n)` moves the time
+  counted, their count is one entry, and the last of them is recorded behind it. `ets_delay_us(n)` moves the time
   n. Other code takes no time.
 
 ## The two planes
@@ -150,8 +150,9 @@ names of its stated differences, and its expectation.
   library-linked image, the library's `phy_get_romfunc_addr` run first (it
   writes the library's bus leaves into the ROM's function table,
   `rom_phyFuns`), and the ROM's PHY state pointer `phy_param_rom` on a
-  zeroed block of the pair's. Each pair says, with its `SOURCE:`, which
-  fields of that block its function reads, and that it writes them first.
+  block of the pair's that holds nothing yet. Each pair says, with its `SOURCE:`, which
+  fields of that block its function reads, and that it writes them first: one that
+  it reads and has not written stops the run there.
 - **The steps** of each side: the journal's view with each write of a host's
   control word read as its command of the analog bus (`bus_view`), the
   busy polls of that word left out, every other access, and the time asked
@@ -164,7 +165,10 @@ names of its stated differences, and its expectation.
   memory the hardware reads and not over registers, the pair gives the
   vendor's side its structures at the pair's addresses and reads, after the
   return, the octets it compares; ours gives the same octets of its own.
-  They follow the side's other steps.
+  They follow the side's other steps. A structure holds what the pair states of it, and
+  the vendor's run stops at an octet that nobody stated. One that the function reads and that decides
+  nothing is stated as `unused`, a pattern that nobody writes; one that decides something, zero
+  too, as what it is.
 - **The pointers** (`Pair::pointers`): a pointer of the vendor's data the
   function reads through, by its symbol, and what the vendor's own start
   leaves it at: an object of the image, by its symbol, or a structure the
@@ -229,10 +233,15 @@ another.
 | Pair | Vendor | Ours | Stated differences |
 | --- | --- | --- | --- |
 | `tsens-temp-read` | the ROM's `phy_tsens_temp_read` | `observe_temperature_with_hal` | a DAC outside the table ends the read with a fault, where the vendor reads past its table; that of a tracking pass stands before the pass and not at its end |
-| `open-i2c-xpd` | the library's `phy_open_i2c_xpd_new` | `open_i2c_xpd` and `known_values` behind it, `open_i2c_power` | the I2C tie's release writes nothing and its set reads nothing; the SAR I2C's power is the sensor's; the SDM poll counts its samples; a registration writes the eight fields that a failed one can leave on or out |
+| `open-i2c-xpd` | the library's `phy_open_i2c_xpd_new` | `open_i2c_xpd` and `known_values` behind it, `open_i2c_power` | the I2C tie's release writes nothing and its set reads nothing; the SAR I2C's power is the sensor's; the SDM poll counts its samples and holds 20 µs behind each; a registration writes the eight fields that a failed one can leave on or out |
 | `open-i2c-xpd-reset-released` | the same, the power alone | the same | the same, from a SAR whose reset is released: that the vendor holds it shows here |
 | `dis-hw-set-freq` | the library's `phy_dis_hw_set_freq_new` | `disable_hardware_frequency` | the MAC's microsecond counter is not read |
 | `xpd-rf` | the library's `phy_xpd_rf_new`, which its close makes | `power_off_rf` | the word of the immediate clock ties is not read before its store |
+| `iq-est-enable` | the ROM's `phy_iq_est_enable` | `start_estimate` | a microsecond is held behind each sample that is not ready |
+| `synthesizer-ready` | the ROM's `phy_wait_freq_set_busy` | `await_frequency` | the wait has an end, and a microsecond is held between its samples |
+| `synthesizer-switch` | the ROM's `phy_set_chan_freq_sw_start` | `switch_synthesizer` | the same, in its own wait |
+| `tone-sar` | the ROM's `phy_pwdet_tone_start` | `start_conversion` | the same, of the power detector's converter |
+| `pwdet-code-cal` | the ROM's `phy_pwdet_code_cal` | `pwdet` | its conversions' wait has an end in time and holds nothing between its samples |
 | `frequency-table` | the library's `phy_set_chan_freq_hw_init(2, 4)`, which its registration makes | `channel_frequency_init` | the parameters of the frequency's memory are not read back from their registers, 95 reads: ours has them as constants |
 | `pbus-memory` | the ROM's `phy_set_pbus_mem` | `pbus_memory` | the six words of the groups' bounds are not read back to be kept for a wake: ours has them as a constant |
 | `tx-iq` | the ROM's `phy_rfcal_txiq` in its two forms | `tx_iq_calibration` | the tone's word is not read ahead of the measurement; the end takes back the arm, the mode and the polarity, where the vendor stores the word that it read |
@@ -392,13 +401,20 @@ only where the tool could not run.
 
 ## The worlds
 
-What the devices measure is the comparison's `--world`, the same for both sides.
+What the devices measure, and how long they take, is the comparison's `--world`, the same for both sides.
 
 | World | The measurements |
 | --- | --- |
 | `still` | each reads zero: every search ends at its range's edge or at once |
 | `moving`, the default | the power detector reads a parabola over the forced DCO codes, its least at 261 and 253, within a spacing of the search's start; the estimator's offset is what the codes do not cancel, the first paths' 248 and 263 with the second paths at 256, of either sign, and the halves of its signal have two signs; the TX DC's comparators turn at the codes 262 and 251 |
 | `far` | as `moving`, the detector's least at 276 and 239, beyond a spacing: the two sides part there by the decision that the pair `txdc-search` states, so it is no row of the daily table |
+
+In `still` every device is ready at its first read. In the others each is busy first: PBUS and a host of the
+analog bus behind each command, the supply's settling and the charge pump's lock behind the last command that
+wrote, the synthesizer behind a switch, the detector, the estimator and the TX DC's comparators behind a start. How
+long is counted in reads of the status, for the two sides' clocks move otherwise; the numbers are
+made up (`World::takes`). A wait's samples are not compared, but that it is a wait, of which word, what it holds
+between its samples and how it ended.
 
 A measurement answers by the codes that were forced, and not by how often it was read: a pair may leave out
 a read of the vendor's, and a value that moves with the reads would part the sides behind it. The curve's floor
@@ -409,7 +425,7 @@ and bend are a board's (`HW_S31_TX_DC_DENSE_SCAN_20261212`), every other number 
 | Comparison | Vendor | Ours | Models |
 | --- | --- | --- | --- |
 | `pbus-clear` | `phy_pbus_clear_reg`, complete rev0 ROM | `oer_soc_espressif_esp32s31_drivers_radio_phy::pbus_clear` | `PhyDevices`, both basebands, PBUS idle at its first read and 5 µs after each command |
-| `registration` | `register_chipv7_phy`, the pinned `libphy.a` over the ROM | `register_state` | `PhyDevices`, the Wi-Fi baseband enabled, PBUS and the analog master idle at their first read, the analog devices settled, the frequency synthesizer ready at its first read, the eFuse block reading zero; the measurements as `--world` says |
+| `registration` | `register_chipv7_phy`, the pinned `libphy.a` over the ROM | `register_state` | `PhyDevices`, the Wi-Fi baseband enabled, the eFuse block reading zero; the measurements, and how long each device takes, as `--world` says |
 | `dcode` | the ROM's `phy_dcode_cal_init`, no argument, after the registration: on the ROM alone it reads the ROM's PHY state pointer, zero before a registration | `dcode`, after `register_state` | as `registration` |
 | `close` | `phy_close_rf`, after the registration: its temperature read first | `observe_temperature_with_hal` then `execute_rf_close_with_hal`, as our owner's `close` runs them, after `register_state` | as `registration` |
 | `wake` | `phy_wakeup_init`, after the registration and `phy_close_rf` | `execute_rf_wake_with_hal`, after `register_state` and our close | as `registration` |
@@ -417,17 +433,14 @@ and bend are a board's (`HW_S31_TX_DC_DENSE_SCAN_20261212`), every other number 
 | `pass` | `phy_param_track_tot(1, 0)`, after the registration | `pass`, decided by the vendor's thresholds (RFPLL 15, TX power 10, calibration 30) on our measurement made before the compared part, which the pair `tsens-temp-read` holds there | as `registration` |
 | `pass-forced` | `phy_track_temp_debug(2, 0)`, then `phy_param_track_tot(1, 0)`, after the registration: the calibration's threshold zero, both its branches due | `pass`, decided as `pass` with the calibration's two branches told to run | as `registration` |
 | `tx-dc` | `phy_txdc_cal_init(&phy_param + 0xa8, 0xf, 0, 0)`, after the registration | `tx_dc`, Wi-Fi's graph, a place before its calibration | as `registration` |
-| `track-rfpll`, `track-wifi-i2c`, `track-tx-power`, `track-calibration` | `phy_rfpll_cap_track_new`, `phy_tx_i2c_track`, `phy_wifi_track_tx_power_new`, `phy_cal_param_track`, each with the arguments `phy_param_track_tot` gives it, after the registration | `rfpll`, `tracking::i2c::track`, `tx_power`, `calibration`, each decided by the vendor's thresholds at the state's temperature | as `registration` |
+| `track-wifi-i2c`, `track-tx-power` | `phy_tx_i2c_track`, `phy_wifi_track_tx_power_new`, each with the arguments `phy_param_track_tot` gives it, after the registration | `tracking::i2c::track`, `tx_power`, the second decided by the vendor's threshold at the state's temperature | as `registration` |
 | `track-rfpll-forced` | `phy_track_temp_debug(1, 0)`, then `phy_rfpll_cap_track_new` with `phy_param_track_tot`'s argument, after the registration: the RFPLL's threshold zero, the correction due | `rfpll`, told to run | as `registration` |
 | `track-calibration-forced` | `phy_track_temp_debug(2, 0)`, then `phy_cal_param_track` with `phy_param_track_tot`'s arguments, after the registration: the calibration's threshold zero, both its branches due | `calibration`, both branches told to run | as `registration` |
 
-`track-rfpll` and `track-calibration` make no access on either side: each
-child returns at its entry when the temperature has moved less than its
-threshold since its last correction (`phy_rfpll_cap_track_new`: under 15
-from `phy_param + 0x130`; `phy_cal_param_track`: under 30 from
-`phy_param + 0x190`; Blobray `function-records`). Right after the
-registration the move is zero, so these two compare the entry's
-condition alone. Their `-forced` rows set the threshold to zero, as
+The RFPLL's and the calibration's children are compared with their thresholds at zero alone. Behind a
+registration the temperature has not moved, and each returns at its entry (`phy_rfpll_cap_track_new`: under 15 from
+`phy_param + 0x130`; `phy_cal_param_track`: under 30 from `phy_param + 0x190`; Blobray `function-records`), so
+neither side would make an access. `pass` compares that both let them be. The threshold is set as
 `pass-forced` does for the pass, and compare the branch.
 
 A second entry (`close` and the rows after it) runs in the machine the
@@ -468,13 +481,13 @@ by its record entry, the vendor's in their functions.
 `registration` gives `init_data` (ESP-IDF's default table), a zeroed
 `cal_data` and `cal_mode` `PHY_RF_CAL_FULL`. Three of its waits have no
 bound the models can end, and the models answer each as the hardware
-reads once ready:
+reads once ready, at once or behind the reads that the world says:
 
 | Wait | The vendor's end | The answer | It rests on |
 | --- | --- | --- | --- |
 | The analog supply's SDM sample (`phy_wait_i2c_sdm_stable`) | the sample reads `0x5b`, or the MAC's microsecond counter moves 9 999 µs, which no model moves | the sample reads `PHY_I2C_SDM_STABLE_VALUE` | the PHY crate's constant (rev0 ROM's comparison) |
 | The RFPLL charge pump's lock (`phy_rfpll_chgp_cal`) | the lock status reads set, or 100 reads 20 µs apart, then a print | the status reads locked, its other bits as written | the PHY crate's `rfpll_charge_pump` (rev0 ROM) and the register model's field |
-| The frequency synthesizer's software start (`phy_set_chan_freq_sw_start`) | the frequency-ready field reads ready, no bound | ready at the first read after each start | the HAL's `FrequencySynthesizer` (`FrequencyReadiness::After(0)`) |
+| The frequency synthesizer's software start (`phy_set_chan_freq_sw_start`) | the frequency-ready field reads ready, no bound | ready behind each start | the front end's model `FrequencySynthesizer` (`FrequencyReadiness::After`) |
 
 `phy_get_mac_addr` reads the station's MAC address from the eFuse block,
 a per-chip value: the run reads zero, a block never programmed, and

@@ -60,14 +60,23 @@ fn time(time: &Time, samples: u32) -> String {
         Time::Hold(asked) => format!("hold {} µs", asked.as_micros()),
         Time::Spun(length) => format!("clock read for {} µs", length.as_micros()),
         Time::Timer(asked) => format!("timer {} µs", asked.as_micros()),
-        Time::Wait { word, bound, ended } => format!(
-            "wait {}+{:#05x}, bound {}, {}, {samples} samples",
+        Time::Wait {
+            word,
+            bound,
+            pace,
+            ended,
+        } => format!(
+            "wait {}+{:#05x}, bound {}, {}{}, {samples} samples",
             word.region.name(),
             word.offset,
             bound.map_or_else(
                 || "none".to_owned(),
                 |asked| format!("{} µs", asked.as_micros())
             ),
+            pace.map_or_else(String::new, |held| format!(
+                "{} µs between its samples, ",
+                held.as_micros()
+            )),
             match ended {
                 Ended::Ready => "ready",
                 Ended::RanOut => "ran out",

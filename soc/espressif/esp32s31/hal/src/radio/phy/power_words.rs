@@ -89,17 +89,17 @@ pub enum BasebandClosed {
 }
 
 impl<P: RadioPlaces> ClockParts<P> {
-    /// The Wi-Fi baseband open behind the open modem register bus `_bus`:
+    /// The Wi-Fi baseband open behind the open modem register bus `bus`:
     /// its proof, or what keeps it closed. Reads `CLK_CONF1` and
     /// `MODEM_RST_CONF`; writes nothing.
     pub(crate) fn observe_baseband<'a>(
         &'a self,
-        _bus: &ModemBusOpen<'a>,
+        bus: &ModemBusOpen<'a>,
     ) -> Result<BasebandOpen<'a>, BasebandClosed> {
         use oer_soc_espressif_esp32s31_pac::dictionaries::{ClockGate, Reset};
-        let syscon = &self.modem_syscon_clocks;
-        let gates = syscon.conf1();
-        let reset = self.modem_syscon_resets.lines().rst_wifibb();
+        let gates = self.modem_syscon_clocks.read(bus).read_clk_conf1();
+        let reset = self.modem_syscon_resets.read(bus).read_modem_rst_conf();
+        let reset = reset.rst_wifibb();
         let gated = [
             gates.clk_wifibb_22m_en(),
             gates.clk_wifibb_40m_en(),
@@ -152,12 +152,15 @@ pub(crate) fn observe_power<'c, P: RadioPlaces>(
     let bus = if open {
         let proof = ModemBusOpen(PhantomData);
         let low_power = parts.modem_lpcon_power.read(&proof);
+        let gates = parts.modem_syscon_clocks.read(&proof);
+        let resets = parts.modem_syscon_resets.read(&proof);
+        let baseband = phy.modem_syscon_radio.read(&proof);
         let words = ModemWords {
-            syscon_clk_conf: parts.modem_syscon_clocks.conf().record_word(),
-            syscon_clk_conf1: parts.modem_syscon_clocks.conf1().record_word(),
-            syscon_clk_conf_power_st: parts.modem_syscon_clocks.maps().record_word(),
-            syscon_modem_rst_conf: parts.modem_syscon_resets.lines().record_word(),
-            syscon_wifi_bb_cfg: phy.modem_syscon_radio.read().record_word(),
+            syscon_clk_conf: gates.read_clk_conf().record_word(),
+            syscon_clk_conf1: gates.read_clk_conf1().record_word(),
+            syscon_clk_conf_power_st: gates.read_clk_conf_power_st().record_word(),
+            syscon_modem_rst_conf: resets.read_modem_rst_conf().record_word(),
+            syscon_wifi_bb_cfg: baseband.read_wifi_bb_cfg().record_word(),
             lpcon_clk_conf: parts
                 .modem_lpcon_chip_clocks
                 .read(&proof)

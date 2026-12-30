@@ -4,7 +4,7 @@
 use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::modem_syscon::{
-    ModemSysconRadio, wifi_bb_cfg,
+    ModemSysconRadio,
     wifi_bb_cfg::{Bit28Opaque, BssCbw40Digital, WifiEnable},
 };
 
@@ -81,10 +81,5 @@ impl<P: Placement> BasebandConfig<P> {
         self.set_mac_side(Bit28Opaque::Enabled);
         self.set_wifi(WifiEnable::Disabled);
         self.set_wifi(WifiEnable::Enabled);
-    }
-
-    /// The settings as they stand. The PHY's PBUS force asks the enable, as the vendor does.
-    pub fn read(&self) -> wifi_bb_cfg::R {
-        self.0.read_wifi_bb_cfg()
     }
 }

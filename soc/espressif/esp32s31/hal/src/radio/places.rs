@@ -17,7 +17,9 @@ use oer_ip_espressif_wifi_mac_block::{
 use oer_portable_machine_mmio::{
     At, ChipPlaces, Places, Reaches, ResetBy, StandsByStates, StandsOn,
 };
-use oer_soc_espressif_esp32s31_pac::{instances, modem_lpcon::clocks as low_power};
+use oer_soc_espressif_esp32s31_pac::{
+    instances, modem_lpcon::clocks as low_power, modem_syscon::clocks as modem_system,
+};
 
 use crate::{
     layouts::DmaWindow,
@@ -43,6 +45,7 @@ pub trait RadioPlaces:
     + Places<At<instances::ModemPwr> = Self::ModemPwr>
     + Places<At<instances::Fe> = Self::FrontEnd>
     + Places<At<instances::ModemLpcon> = Self::LowPower>
+    + Places<At<instances::ModemSyscon> = Self::ModemSystem>
 {
     /// The placement of the baseband's parts. The clock of its receive block is that of Wi-Fi's
     /// register bus: it runs while the PHY's calibration module holds it, and while a MAC is clocked.
@@ -52,7 +55,7 @@ pub trait RadioPlaces:
     /// says so. A MAC with its clocks on is the proof for what stands beside it, and Wi-Fi's bus held for the PHY's two
     /// words and the coexistence's one in the block.
     type WifiMac: Reaches<DmaWindow>
-        + for<'l> ResetBy<resets::Mac, MacResetLine<'l, Self::At<instances::ModemSyscon>>>
+        + for<'l> ResetBy<resets::Mac, MacResetLine<'l, Self::ModemSystem>>
         + for<'c> StandsOn<clocks::Mac, WifiPowered<'c, Self>>
         + for<'c> StandsByStates<clocks::Bus, WifiPowered<'c, Self>>
         + StandsByStates<clocks::Bus, Mac<Self::WifiMac>>
@@ -65,6 +68,12 @@ pub trait RadioPlaces:
     type LowPower: StandsOn<low_power::Bus, ModemBusHeld>
         + StandsOn<low_power::Bus, WithPhy>
         + for<'c> StandsOn<low_power::Bus, ModemBusOpen<'c>>;
+    /// The placement of the modem's gates, resets and baseband settings, which answer behind the same bus: any module's
+    /// hold opens it, the PHY's and Wi-Fi's among them.
+    type ModemSystem: StandsOn<modem_system::Bus, ModemBusHeld>
+        + StandsOn<modem_system::Bus, WithPhy>
+        + StandsOn<modem_system::Bus, WifiBusHeld>
+        + for<'c> StandsOn<modem_system::Bus, ModemBusOpen<'c>>;
     /// The placement of the coexistence's block, whose clock runs while its module is held.
     type Coex: StandsOn<coex::Function, WithCoexistence>;
 }
@@ -93,6 +102,10 @@ where
     P::At<instances::ModemLpcon>: StandsOn<low_power::Bus, ModemBusHeld>
         + StandsOn<low_power::Bus, WithPhy>
         + for<'c> StandsOn<low_power::Bus, ModemBusOpen<'c>>,
+    P::At<instances::ModemSyscon>: StandsOn<modem_system::Bus, ModemBusHeld>
+        + StandsOn<modem_system::Bus, WithPhy>
+        + StandsOn<modem_system::Bus, WifiBusHeld>
+        + for<'c> StandsOn<modem_system::Bus, ModemBusOpen<'c>>,
     P::At<instances::Coex>: StandsOn<coex::Function, WithCoexistence>,
 {
     type WifiBb = P::At<instances::WifiBb>;
@@ -100,6 +113,7 @@ where
     type ModemPwr = P::At<instances::ModemPwr>;
     type FrontEnd = P::At<instances::Fe>;
     type LowPower = P::At<instances::ModemLpcon>;
+    type ModemSystem = P::At<instances::ModemSyscon>;
     type Coex = P::At<instances::Coex>;
 }
 
@@ -130,3 +144,8 @@ impl StandsOn<low_power::Bus, WithPhy> for At<instances::ModemLpcon> {}
 impl StandsOn<low_power::Bus, ModemBusHeld> for At<instances::ModemLpcon> {}
 /// A diagnostic read the bus's gates open.
 impl StandsOn<low_power::Bus, ModemBusOpen<'_>> for At<instances::ModemLpcon> {}
+/// The modem's system words lie behind the same bus, by the same proofs; and Wi-Fi's held module has it open too.
+impl StandsOn<modem_system::Bus, ModemBusHeld> for At<instances::ModemSyscon> {}
+impl StandsOn<modem_system::Bus, WithPhy> for At<instances::ModemSyscon> {}
+impl StandsOn<modem_system::Bus, WifiBusHeld> for At<instances::ModemSyscon> {}
+impl StandsOn<modem_system::Bus, ModemBusOpen<'_>> for At<instances::ModemSyscon> {}

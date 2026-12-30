@@ -185,7 +185,7 @@ const OPEN: Baseband = Baseband {
 /// accesses to `WIFI_BB` and its writes from the observation on.
 fn observed(baseband: Baseband) -> (Result<(), BasebandClosed>, usize, usize) {
     use oer_portable_machine_mmio::Block;
-    use oer_soc_espressif_esp32s31_ip_modem_syscon_block::Gates;
+    use oer_soc_espressif_esp32s31_ip_modem_syscon_block::{Gates, ModemGates, ModemResets};
     use oer_soc_espressif_esp32s31_pac::modem_syscon::{ModemSysconClocks, ModemSysconResets};
     let log = JournalLog::new(FromFacts);
     log.begins_at_the_reset();
@@ -200,15 +200,14 @@ fn observed(baseband: Baseband) -> (Result<(), BasebandClosed>, usize, usize) {
     .modify_modem_conf(|w| {
         w.set_modem_apb_clk_en();
     });
-    parts
-        .modem_syscon_clocks
-        .open_wifi_baseband(&mut parts.modem_syscon_resets);
+    let mut opened = ModemGates::new(parts.modem_syscon_clocks.opened(&()));
+    opened.open_wifi_baseband(&mut ModemResets::new(parts.modem_syscon_resets.opened(&())));
     for gates in [
         Gates::WifiBaseband44m,
         Gates::WifiBaseband80x1,
         Gates::WifiApb,
     ] {
-        parts.modem_syscon_clocks.set(gates, ClockGate::Enabled);
+        opened.set(gates, ClockGate::Enabled);
     }
     // What no operation makes: one gate closed alone, and the reset held.
     let mut clocks = ModemSysconClocks::new(Block::hooked_at(&log, instances::ModemSyscon));

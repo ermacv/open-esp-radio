@@ -62,8 +62,10 @@ A load also says whether it repeats one that changed nothing (`Repeat`): its
 instruction is reached with the same address and registers as at its
 previous arrival, but for its own destination, with no store (to the bus or
 to a segment) and no call (a jump that links) between. Only the device's
-answer can end such a loop; a counted loop moves its counter, and its loads
-are `Changed`. The machine decides this itself, since the bus does not see
+answer can end such a loop. One reached so but with other registers or at
+another address is `Moved`: a counted loop, which moves its counter, and the
+second turn of a loop whose first left a register otherwise than it found it.
+Every other load is `Changed`. The machine decides this itself, since the bus does not see
 stores to segments.
 The bus answers with the value, with "not mine" (the run stops as
 `Unmapped`) or with a refusal of the width (`BusRefused`). An access that

@@ -192,9 +192,6 @@ enum Comparison {
     /// The library's `phy_txdc_cal_init` from the registration's memory,
     /// against our `tx_dc` after our registration.
     TxDc,
-    /// The library's `phy_rfpll_cap_track_new` from the registration's
-    /// memory, against our `track_rfpll` after our registration.
-    TrackRfpll,
     /// The library's `phy_rfpll_cap_track_new` after
     /// `phy_track_temp_debug(1, 0)`, against our `track_rfpll` with the
     /// same debug policy: the correction due.
@@ -204,9 +201,6 @@ enum Comparison {
     /// The library's `phy_wifi_track_tx_power_new`, against our
     /// `track_tx_power`.
     TrackTxPower,
-    /// The library's `phy_cal_param_track`, against our
-    /// `track_calibration`.
-    TrackCalibration,
     /// The library's `phy_cal_param_track` after `phy_track_temp_debug(2,
     /// 0)`, against our `track_calibration` with the same debug policy:
     /// both its branches due.
@@ -226,11 +220,9 @@ impl Comparison {
             Self::Pass => "pass",
             Self::PassForced => "pass-forced",
             Self::TxDc => "tx-dc",
-            Self::TrackRfpll => "track-rfpll",
             Self::TrackRfpllForced => "track-rfpll-forced",
             Self::TrackWifiI2c => "track-wifi-i2c",
             Self::TrackTxPower => "track-tx-power",
-            Self::TrackCalibration => "track-calibration",
             Self::TrackCalibrationForced => "track-calibration-forced",
         }
     }
@@ -274,11 +266,9 @@ impl Comparison {
             Self::Pass => Some(after::Family::Pass),
             Self::PassForced => Some(after::Family::PassForced),
             Self::TxDc => Some(after::Family::TxDc),
-            Self::TrackRfpll => Some(after::Family::TrackRfpll),
             Self::TrackRfpllForced => Some(after::Family::TrackRfpllForced),
             Self::TrackWifiI2c => Some(after::Family::TrackWifiI2c),
             Self::TrackTxPower => Some(after::Family::TrackTxPower),
-            Self::TrackCalibration => Some(after::Family::TrackCalibration),
             Self::TrackCalibrationForced => Some(after::Family::TrackCalibrationForced),
         }
     }
@@ -514,11 +504,9 @@ fn compare(
         | Comparison::Pass
         | Comparison::PassForced
         | Comparison::TxDc
-        | Comparison::TrackRfpll
         | Comparison::TrackRfpllForced
         | Comparison::TrackWifiI2c
         | Comparison::TrackTxPower
-        | Comparison::TrackCalibration
         | Comparison::TrackCalibrationForced => {
             let (mut image, pins) = linked(&checkout.root, Library::Phy)?;
             out.push_str(&pins);

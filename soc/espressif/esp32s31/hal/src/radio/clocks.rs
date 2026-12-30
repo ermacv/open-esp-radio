@@ -27,12 +27,13 @@ use oer_portable_machine_mmio::{ChipPlaces, Shut};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{self as tree, ModemClocks as ModemSource};
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{RtcSlowClock, SlowSource};
 use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::{LowPowerGates, LowPowerSources, WifiSource};
-use oer_soc_espressif_esp32s31_ip_modem_syscon_block::{ModemGates, ModemResets, WifiMacLine};
+use oer_soc_espressif_esp32s31_ip_modem_syscon_block::{WifiMacLine, wifi_mac_line};
 use oer_soc_espressif_esp32s31_ip_pmu_block::ModemGating;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::ClockGate,
     instances,
     modem_lpcon::{self, clocks::Bus},
+    modem_syscon,
     ownership::RadioClockPeripherals,
 };
 
@@ -55,9 +56,11 @@ pub(crate) struct ClockParts<P: RadioPlaces = ChipPlaces> {
     pub(crate) modem_clocks: ModemSource<P::At<instances::HpSysClkrst>>,
     /// The code by which the PMU gates it.
     pub(crate) gating: ModemGating<P::At<instances::Pmu>>,
-    pub(crate) modem_syscon_clocks: ModemGates<P::At<instances::ModemSyscon>>,
+    pub(crate) modem_syscon_clocks:
+        Shut<modem_syscon::ModemSysconClocks<P::ModemSystem>, modem_syscon::clocks::Bus>,
     /// The resets of the modem's blocks, which it lends.
-    pub(crate) modem_syscon_resets: ModemResets<P::At<instances::ModemSyscon>>,
+    pub(crate) modem_syscon_resets:
+        Shut<modem_syscon::ModemSysconResets<P::ModemSystem>, modem_syscon::clocks::Bus>,
     /// The gates of the modem's low-power side.
     pub(crate) modem_lpcon_chip_clocks: Shut<modem_lpcon::ModemLpconChipClocks<P::LowPower>, Bus>,
     pub(crate) modem_lpcon_power: Shut<modem_lpcon::ModemLpconPower<P::LowPower>, Bus>,
@@ -84,8 +87,8 @@ impl<P: RadioPlaces> ClockParts<P> {
         Self {
             modem_clocks: ModemSource::new(hp_sys_clkrst_radio),
             gating: ModemGating::new(pmu_modem_gating),
-            modem_syscon_clocks: ModemGates::new(modem_syscon_clocks),
-            modem_syscon_resets: ModemResets::new(modem_syscon_resets),
+            modem_syscon_clocks,
+            modem_syscon_resets,
             modem_lpcon_chip_clocks,
             modem_lpcon_power,
             bluetooth_lp_timer_clock,
@@ -170,9 +173,13 @@ impl<P: RadioPlaces> RadioClocks<P> {
 
     /// The reset line of the MAC's block, lent for its pulse. It clears words of the PHY's in that block, so Wi-Fi's
     /// level alone asks for it, in the operation that has them written back
-    /// ([`LendsRadio::write_back`](crate::radio::ieee80211::client::LendsRadio::write_back)).
-    pub(in crate::radio) fn mac_reset(&mut self) -> WifiMacLine<'_, P::At<instances::ModemSyscon>> {
-        self.parts.modem_syscon_resets.wifi_mac()
+    /// ([`LendsRadio::write_back`](crate::radio::ieee80211::client::LendsRadio::write_back)). `wifi` shows its module
+    /// held, and with it the modem's register bus open.
+    pub(in crate::radio) fn mac_reset<'c>(
+        &'c mut self,
+        wifi: &'c WifiBusHeld,
+    ) -> WifiMacLine<'c, P::ModemSystem> {
+        wifi_mac_line(self.parts.modem_syscon_resets.lent(wifi))
     }
 
     /// The parts, as the root keeps them. Nothing is held: each hold is a guard's, which borrows this.

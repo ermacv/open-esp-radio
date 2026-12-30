@@ -2363,6 +2363,7 @@ fn repeats(
 }
 
 const C: Repeat = Repeat::Changed;
+const V: Repeat = Repeat::Moved;
 const U: Repeat = Repeat::Unchanged;
 
 /// `lw a0, 0(a1)`: the device's status word.
@@ -2390,7 +2391,7 @@ fn a_wait_loop_s_reads_are_unchanged_from_their_second_arrival() {
 }
 
 #[test]
-fn a_counted_loop_s_reads_are_changed() {
+fn a_counted_loop_s_reads_are_moved() {
     // 1: lw a0, 0(a1); addi a2, a2, -1; bne a2, zero, 1b: eight reads to
     // average, the counter moves between them.
     let counted = [
@@ -2407,7 +2408,10 @@ fn a_counted_loop_s_reads_are_changed() {
         }),
         RET,
     ];
-    assert_eq!(repeats(&counted, &[(A2, 8)], &[], 5), [C; 8]);
+    assert_eq!(
+        repeats(&counted, &[(A2, 8)], &[], 5),
+        [C, V, V, V, V, V, V, V]
+    );
 }
 
 #[test]
@@ -2463,7 +2467,7 @@ fn a_store_or_a_call_between_two_reads_makes_the_second_changed() {
 }
 
 #[test]
-fn a_read_whose_address_moves_is_changed() {
+fn a_read_whose_address_moves_is_moved() {
     // 1: lw a1, 0(a1); bne a1, a2, 1b: the destination is the base, so the
     // registers but the destination agree; the address does not.
     let chase = [
@@ -2486,7 +2490,7 @@ fn a_read_whose_address_moves_is_changed() {
             &[DEVICE + 4, DEVICE + 8],
             DEVICE + 12
         ),
-        [C, C, C]
+        [C, V, V]
     );
     // The same read of one address stays a repeat.
     assert_eq!(
@@ -2522,7 +2526,7 @@ fn two_reads_of_one_loop_are_compared_each_with_its_own_last_arrival() {
     // wrote; the last other read differs in a0, which went from 1 to 0.
     assert_eq!(
         repeats(&two, &[], &[1, 7, 1, 7, 1, 7], 0),
-        [C, C, C, U, U, U, U, C]
+        [C, C, V, U, U, U, U, V]
     );
 }
 

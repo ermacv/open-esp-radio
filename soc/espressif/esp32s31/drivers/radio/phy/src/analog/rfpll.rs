@@ -18,9 +18,9 @@ use crate::analog::i2c::analog_i2c;
 use oer_soc_espressif_esp32s31_hal::layouts::PhyRfpllSdmCode;
 
 mod procedure;
-pub use procedure::TableFrequency;
 #[cfg(test)]
 pub(crate) use procedure::{FREQUENCY_READY, LOCK_POLL};
+pub use procedure::{TableFrequency, await_frequency, switch_synthesizer};
 pub(crate) use procedure::{
     read_calibrated_cap, set_frequency, set_table_frequency, table_frequency, track_cap,
 };

@@ -61,8 +61,7 @@ use crate::radio::ieee80211::registers::{
 use crate::radio::partitions::WifiPartition;
 use crate::radio::phy::{PhyChannelWidth, ShowsWifiBus};
 use crate::radio::places::RadioPlaces;
-use oer_portable_machine_mmio::{ChipPlaces, Places};
-use oer_soc_espressif_esp32s31_pac::instances;
+use oer_portable_machine_mmio::ChipPlaces;
 
 /// What Wi-Fi's level stands on: the radio's clocks, which others hold beside it, and whoever has words in the MAC's
 /// block. The session implements it over the PHY's guard: it alone knows both sides.
@@ -242,11 +241,9 @@ impl<R: LendsRadio> WifiOn<'_, R> {
     fn pulse<T>(
         &mut self,
         width: PhyChannelWidth,
-        pulse: impl for<'l> FnOnce(
-            &MacResetLine<'l, <R::Placement as Places>::At<instances::ModemSyscon>>,
-        ) -> T,
+        pulse: impl for<'l> FnOnce(&MacResetLine<'l, <R::Placement as RadioPlaces>::ModemSystem>) -> T,
     ) -> T {
-        let mac = pulse(&self.over.clocks().mac_reset());
+        let mac = pulse(&self.over.clocks().mac_reset(&self.bus));
         // Nothing of it before the pulse, which would clear it.
         self.over.write_back(width, &self.bus);
         mac

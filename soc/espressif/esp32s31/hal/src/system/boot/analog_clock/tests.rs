@@ -1,6 +1,6 @@
 //! The analog bus master's clock: on opens the gate and selects the 160 MHz
 //! source; its end writes the two known values and keeps every other bit.
-use super::{AnalogMasterClock, ModemGates, Shut};
+use super::{AnalogMasterClock, Shut};
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::ClockGate, instances, modem_lpcon::ModemLpconChipClocks,
     modem_syscon::ModemSysconClocks, modem_syscon::clk_conf::ClkI2cMstSel160m,
@@ -34,7 +34,7 @@ fn on_opens_the_gate_and_selects_the_source_and_its_end_writes_both_back() {
     {
         let mut clock = AnalogMasterClock::new(
             Shut::new(ModemLpconChipClocks::host(&mut lpcon).expect("memory holds the word")),
-            ModemGates::new(ModemSysconClocks::host(&mut syscon).expect("memory holds the word")),
+            Shut::new(ModemSysconClocks::host(&mut syscon).expect("memory holds the word")),
         );
         let on = clock.on();
         assert_eq!(
@@ -56,7 +56,7 @@ fn the_end_writes_the_known_values_whatever_it_found() {
     {
         let mut clock = AnalogMasterClock::new(
             Shut::new(ModemLpconChipClocks::host(&mut lpcon).expect("memory holds the word")),
-            ModemGates::new(ModemSysconClocks::host(&mut syscon).expect("memory holds the word")),
+            Shut::new(ModemSysconClocks::host(&mut syscon).expect("memory holds the word")),
         );
         let _on = clock.on();
     }
@@ -122,9 +122,7 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
             ),
             AnalogMasterClock::new(
                 Shut::new(ModemLpconChipClocks::host(&mut lpcon).expect("memory holds the word")),
-                ModemGates::new(
-                    ModemSysconClocks::host(&mut syscon).expect("memory holds the word"),
-                ),
+                Shut::new(ModemSysconClocks::host(&mut syscon).expect("memory holds the word")),
             ),
         );
         let mut on = bus.on();

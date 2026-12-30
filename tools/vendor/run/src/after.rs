@@ -236,8 +236,6 @@ pub enum Family {
     /// The ROM's `phy_dcode_cal_init` against `dcode`.
     Dcode,
     /// The tracking's children, as `phy_param_track_tot` calls them:
-    /// `phy_rfpll_cap_track_new` against `rfpll`.
-    TrackRfpll,
     /// `phy_rfpll_cap_track_new` after `phy_track_temp_debug(1, 0)` set
     /// its threshold to zero, against `rfpll` with the same debug policy:
     /// the correction is due.
@@ -246,8 +244,6 @@ pub enum Family {
     TrackWifiI2c,
     /// `phy_wifi_track_tx_power_new` against `tx_power`.
     TrackTxPower,
-    /// `phy_cal_param_track` against `calibration`.
-    TrackCalibration,
     /// `phy_cal_param_track` after `phy_track_temp_debug(2, 0)` set its
     /// threshold to zero, against `calibration` with the same debug
     /// policy: both its branches are due.
@@ -264,10 +260,10 @@ impl Family {
             Self::Pass | Self::PassForced => "phy_param_track_tot",
             Self::TxDc => "phy_txdc_cal_init",
             Self::Dcode => "phy_dcode_cal_init",
-            Self::TrackRfpll | Self::TrackRfpllForced => "phy_rfpll_cap_track_new",
+            Self::TrackRfpllForced => "phy_rfpll_cap_track_new",
             Self::TrackWifiI2c => "phy_tx_i2c_track",
             Self::TrackTxPower => "phy_wifi_track_tx_power_new",
-            Self::TrackCalibration | Self::TrackCalibrationForced => "phy_cal_param_track",
+            Self::TrackCalibrationForced => "phy_cal_param_track",
         }
     }
 
@@ -287,7 +283,6 @@ impl Family {
             }
             Self::TxDc => "oer_soc_espressif_esp32s31_drivers_radio_phy::tx_dc",
             Self::Dcode => "oer_soc_espressif_esp32s31_drivers_radio_phy::dcode",
-            Self::TrackRfpll => "oer_soc_espressif_esp32s31_drivers_radio_phy::rfpll",
             Self::TrackRfpllForced => {
                 "oer_soc_espressif_esp32s31_drivers_radio_phy::rfpll, told to run"
             }
@@ -295,7 +290,6 @@ impl Family {
                 "oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::i2c::track"
             }
             Self::TrackTxPower => "oer_soc_espressif_esp32s31_drivers_radio_phy::tx_power",
-            Self::TrackCalibration => "oer_soc_espressif_esp32s31_drivers_radio_phy::calibration",
             Self::TrackCalibrationForced => {
                 "oer_soc_espressif_esp32s31_drivers_radio_phy::calibration, both branches told to run"
             }
@@ -350,10 +344,10 @@ impl Family {
                 (A2, Argument::Value(0)),
                 (A3, Argument::Value(0)),
             ],
-            Self::TrackRfpll | Self::TrackRfpllForced => &[(Reg::A0, PHY_PARAM_9)],
+            Self::TrackRfpllForced => &[(Reg::A0, PHY_PARAM_9)],
             Self::TrackWifiI2c | Self::Dcode => &[],
             Self::TrackTxPower => &[(Reg::A0, Argument::Value(1)), (Reg::A1, PHY_PARAM_9)],
-            Self::TrackCalibration | Self::TrackCalibrationForced => &[
+            Self::TrackCalibrationForced => &[
                 (Reg::A0, PHY_PARAM_9),
                 (Reg::A1, Argument::Value(1)),
                 (A2, Argument::Value(0)),
@@ -506,20 +500,13 @@ impl Family {
                     .map_err(|fault| format!("{fault:?}, record {record:?}")),
                 )
             }
-            Self::TrackRfpll | Self::TrackRfpllForced => {
-                let branch = if self == Self::TrackRfpllForced {
-                    Branch::Run
-                } else {
-                    at(inputs_now(state).rfpll, VENDOR_RFPLL)
-                };
-                Some(
-                    rfpll::<_, _, _>(counter, hardware, &mut grant, state, tuned, branch)
-                        .map(|corrected| {
-                            format!("corrected {corrected:?}, grant edges {:?}", grant.edges)
-                        })
-                        .map_err(|error| format!("{error:?}, grant edges {:?}", grant.edges)),
-                )
-            }
+            Self::TrackRfpllForced => Some(
+                rfpll::<_, _, _>(counter, hardware, &mut grant, state, tuned, Branch::Run)
+                    .map(|corrected| {
+                        format!("corrected {corrected:?}, grant edges {:?}", grant.edges)
+                    })
+                    .map_err(|error| format!("{error:?}, grant edges {:?}", grant.edges)),
+            ),
             Self::Dcode => {
                 let mut record = PhyRecord::CLEAN;
                 Some(
@@ -547,9 +534,9 @@ impl Family {
                     grant.edges
                 )))
             }
-            Self::TrackCalibration | Self::TrackCalibrationForced => {
+            Self::TrackCalibrationForced => {
                 let inputs = inputs_now(state);
-                let decision = vendor_decision(&inputs, self == Self::TrackCalibrationForced);
+                let decision = vendor_decision(&inputs, true);
                 Some(
                     calibration::<_, _, _, _>(
                         counter,

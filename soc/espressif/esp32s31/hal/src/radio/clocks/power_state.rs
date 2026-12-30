@@ -10,6 +10,7 @@
 //! before the radio exists, and the radio closes it at rest.
 
 use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerSources;
+use oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemGates;
 
 use super::ClockParts;
 
@@ -39,9 +40,9 @@ impl<P: crate::radio::places::RadioPlaces> ClockParts<P> {
     /// (the maps). The vendor sets each once and never undoes it.
     pub(crate) fn publish(&mut self) -> ModemBusHeld {
         self.modem_clocks.open_register_bus();
-        self.gating.gate_as_active();
-        self.modem_syscon_clocks.publish_maps();
         let bus = ModemBusHeld(());
+        self.gating.gate_as_active();
+        ModemGates::new(self.modem_syscon_clocks.opened(&bus)).publish_maps();
         LowPowerSources::new(self.modem_lpcon_power.opened(&bus)).publish_maps();
         bus
     }
@@ -56,9 +57,9 @@ impl<P: crate::radio::places::RadioPlaces> ClockParts<P> {
     /// read the same; the bus clock the vendor's bootloader opens).
     pub(crate) fn withdraw(&mut self, bus: ModemBusHeld) {
         LowPowerSources::new(self.modem_lpcon_power.opened(&bus)).empty_maps();
-        let ModemBusHeld(()) = bus;
-        self.modem_syscon_clocks.empty_maps();
+        ModemGates::new(self.modem_syscon_clocks.opened(&bus)).empty_maps();
         self.gating.gate_as_asleep();
+        let ModemBusHeld(()) = bus;
         self.modem_clocks.close_register_bus();
     }
 }
