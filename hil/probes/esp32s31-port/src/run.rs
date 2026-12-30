@@ -381,6 +381,18 @@ async fn live<'id, 'w>(
                             Err(refusal) => RateSet::Refused(refusal),
                         }))
                     }
+                    // MEASURE: 2 in the pair of `CCA_CONTROL` from bit `micros`, by which a chain has no end.
+                    Ask::WatchChannel(low @ (14 | 16)) => {
+                        let at = 0x2010_4c5c_usize as *mut u32;
+                        // SAFETY: a measure's: the MAC runs, and nobody else stores to the word meanwhile.
+                        unsafe {
+                            let was = at.read_volatile();
+                            at.write_volatile((was & !(3 << low)) | (2 << low));
+                        }
+                        Reply::Host(Answer::ChannelWatched(ChannelWatched::Watched(
+                            [service::Window::default(); service::WINDOWS],
+                        )))
+                    }
                     Ask::WatchChannel(micros) => {
                         Reply::Host(Answer::ChannelWatched(radio.watches(micros, timer).await))
                     }

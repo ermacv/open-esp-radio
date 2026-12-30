@@ -34,7 +34,7 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 20] = [
+const CASES: [Case; 21] = [
     Case {
         name: "bring-up",
         run: bring_up,
@@ -108,6 +108,10 @@ const CASES: [Case; 20] = [
         run: a_trap_in_the_radio_s_level,
     },
     // The last two: they end the runs of all three.
+    Case {
+        name: "line-pairs",
+        run: line_pairs,
+    },
     Case {
         name: "second-start",
         run: second_start,
@@ -2198,3 +2202,52 @@ fn second_installation(cx: &mut Cx<'_>) -> Result<(), Failure> {
 
 #[cfg(test)]
 mod tests;
+
+/// MEASURE (tasks/757): 2 in 15:14 and in 17:16 of `CCA_CONTROL` of a station that runs: its chain has no end.
+fn line_pairs(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [b, _] = STATIONS;
+    afresh(cx, Protection::Open)?;
+    for low in [14_u32, 16] {
+        every_way(cx, 0, &format!("before-{low}"))?;
+        let written = cx.device(b)?.call(WatchChannel { micros: low }, STEP)?;
+        keep(
+            cx,
+            b,
+            &format!("line-pairs/{low}/written"),
+            &matches!(written, ChannelWatched::Watched(_)),
+        );
+        let send = Send {
+            to: 0,
+            first: 0,
+            frames: 20,
+            long: Long::Short,
+            pace: Pace::AtOnce,
+            category: Category::BestEffort,
+        };
+        let sent = cx.device(b)?.call(send, STEP)?;
+        keep(cx, b, &format!("line-pairs/{low}/sent"), &sent);
+        let again = cx.device(b)?.call(send, STEP)?;
+        keep(cx, b, &format!("line-pairs/{low}/again"), &again);
+        let stopped = cx.device(b)?.call(Stop {}, STEP)?;
+        keep(cx, b, &format!("line-pairs/{low}/stopped"), &stopped);
+        println!("line-pairs {low}: {sent:?}; again {again:?}; {stopped:?}");
+        check(
+            matches!(sent, Sent::NeedsStop(_))
+                && matches!(
+                    stopped,
+                    Stopped::Stopped {
+                        home: true,
+                        by: StoppedBy::Port,
+                        ..
+                    }
+                ),
+            format!("{low}: {sent:?}, {stopped:?}"),
+        )?;
+        for role in [AP, STATIONS[1]] {
+            cx.device(role)?.call(Stop {}, STEP)?;
+        }
+        meet(cx, Protection::Open)?;
+        every_way(cx, 0, &format!("behind-{low}"))?;
+    }
+    all_stop(cx)
+}
