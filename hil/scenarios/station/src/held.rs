@@ -160,16 +160,25 @@ impl<'a> Receives<'a> for Device<'_, 'a> {
     }
 }
 
-/// The rows forth and back, each measured under its number. `turn` begins the names of all of them.
-pub fn go<'a>(to: &mut impl Receives<'a>, turn: &str, rows: &[Row]) -> Result<(), Failure> {
+/// The rows forth and back, each measured under its number, and what was told of each in that order. `turn` begins the
+/// names of all of them.
+pub fn go<'a>(
+    to: &mut impl Receives<'a>,
+    turn: &str,
+    rows: &[Row],
+) -> Result<Vec<serde_json::Value>, Failure> {
+    let mut all = Vec::new();
     for (number, row) in rows.iter().chain(rows.iter().rev()).enumerate() {
         let told = held_to(to, turn, number, *row)?;
-        to.case().measure(format!("{turn}row-{number}"), told);
+        to.case()
+            .measure(format!("{turn}row-{number}"), told.clone());
+        all.push(told);
     }
-    Ok(())
+    Ok(all)
 }
 
-fn held_to<'a>(
+/// One row, held as `row` says and told under `number`.
+pub fn held_to<'a>(
     to: &mut impl Receives<'a>,
     turn: &str,
     number: usize,

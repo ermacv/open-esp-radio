@@ -2408,6 +2408,7 @@ dependencies = [
  "oer-hil-services-station",
  "oer-hil-services-wifi-port",
  "oer-lab-records",
+ "oer-portable-values-power",
  "oer-protocols-host-link-wire",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-wire",

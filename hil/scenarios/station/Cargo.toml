@@ -15,6 +15,7 @@ oer-hil-host-harness = { path = "../../host/harness" }
 oer-hil-services-station = { path = "../../services/station" }
 oer-hil-services-wifi-port = { path = "../../services/wifi-port" }
 oer-lab-records = { path = "../../../lab/records" }
+oer-portable-values-power = { path = "../../../portable/values/power" }
 oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
 oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }
 oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
