@@ -122,7 +122,7 @@ fn the_level_is_clocks_then_power_and_back() {
                     .power_interrupts
                     .opened(&())
                     .mask_all_power_interrupts();
-                pulse(&below.clocks.mac_reset());
+                pulse(&below.clocks.mac_reset(&WifiBusHeld::by_a_module()));
                 below
                     .phy
                     .write_back_in_the_mac(WIDTH, &WifiBusHeld::by_a_module());

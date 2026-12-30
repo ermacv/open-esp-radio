@@ -15,7 +15,6 @@ pub(crate) mod sealed {
     pub trait SharedPhyAccess {
         /// Where the registers live: the chip's blocks, or a test's memory.
         type Placement: crate::radio::places::RadioPlaces;
-        fn pac(&self) -> &RadioPhyRegisters<Self::Placement>;
         fn pac_mut(&mut self) -> &mut RadioPhyRegisters<Self::Placement>;
         /// The registers with the proof of the PHY module's clocks.
         fn clocked(&mut self) -> (&mut RadioPhyRegisters<Self::Placement>, &WithPhy);
@@ -111,10 +110,6 @@ impl<P: RadioPlaces> CalibrationAccess for SensedHardware<'_, P, WithCalibration
 impl<P: RadioPlaces, C> sealed::SharedPhyAccess for PhyHardware<'_, P, C> {
     type Placement = P;
 
-    fn pac(&self) -> &RadioPhyRegisters<P> {
-        self.registers
-    }
-
     fn pac_mut(&mut self) -> &mut RadioPhyRegisters<P> {
         self.registers
     }
@@ -166,10 +161,6 @@ impl<'a, P: RadioPlaces, C> SensedHardware<'a, P, C> {
 
 impl<P: RadioPlaces, C> sealed::SharedPhyAccess for SensedHardware<'_, P, C> {
     type Placement = P;
-
-    fn pac(&self) -> &RadioPhyRegisters<P> {
-        sealed::SharedPhyAccess::pac(&self.hardware)
-    }
 
     fn pac_mut(&mut self) -> &mut RadioPhyRegisters<P> {
         sealed::SharedPhyAccess::pac_mut(&mut self.hardware)
@@ -254,23 +245,10 @@ impl<P: RadioPlaces, C> SensorAccess for SensedHardware<'_, P, C> {
 /// The placement of the registers an access holds.
 type PlacementOf<A> = <A as sealed::SharedPhyAccess>::Placement;
 
-pub(crate) fn phy_pac<A: SharedPhyAccess + ?Sized>(
-    access: &A,
-) -> &RadioPhyRegisters<PlacementOf<A>> {
-    sealed::SharedPhyAccess::pac(access)
-}
-
 pub(crate) fn phy_pac_mut<A: SharedPhyAccess + ?Sized>(
     access: &mut A,
 ) -> &mut RadioPhyRegisters<PlacementOf<A>> {
     sealed::SharedPhyAccess::pac_mut(access)
-}
-
-/// The generated blocks of the radio-PHY partition the access holds.
-pub(crate) fn phy_blocks<A: SharedPhyAccess + ?Sized>(
-    access: &A,
-) -> &RadioPhyParts<PlacementOf<A>> {
-    &phy_pac(access).peripherals
 }
 
 /// The generated blocks of the radio-PHY partition the access holds.

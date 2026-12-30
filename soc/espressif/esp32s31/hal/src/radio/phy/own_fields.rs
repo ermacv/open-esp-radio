@@ -13,9 +13,11 @@
 
 #![forbid(unsafe_code)]
 
+use oer_soc_espressif_esp32s31_ip_modem_syscon_block::BasebandConfig;
 use oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::{Bit28Opaque, WifiEnable};
 
-use crate::radio::owner::{SharedPhyAccess, phy_blocks_mut};
+use crate::radio::clocks::WithPhy;
+use crate::radio::owner::{SharedPhyAccess, clocked_blocks_mut};
 use crate::radio::phy::registers::RadioPhyParts;
 use crate::radio::places::RadioPlaces;
 
@@ -25,14 +27,14 @@ use crate::radio::places::RadioPlaces;
 /// analog-I2C power off (`PMU.HP_ACTIVE_HP_CK_POWER.HP_ACTIVE_XPD_BB_I2C`). The take-down's
 /// writes after the close's edges, while the modem's bus is clocked.
 pub fn switch_off(registers: &mut impl SharedPhyAccess) {
-    switch_off_parts(phy_blocks_mut(registers));
+    let (blocks, phy) = clocked_blocks_mut(registers);
+    switch_off_parts(blocks, phy);
 }
 
-fn switch_off_parts<P: RadioPlaces>(blocks: &mut RadioPhyParts<P>) {
-    blocks.modem_syscon_radio.set_wifi(WifiEnable::Disabled);
-    blocks
-        .modem_syscon_radio
-        .set_mac_side(Bit28Opaque::Disabled);
+fn switch_off_parts<P: RadioPlaces>(blocks: &mut RadioPhyParts<P>, phy: &WithPhy) {
+    let mut baseband = BasebandConfig::new(blocks.modem_syscon_radio.opened(phy));
+    baseband.set_wifi(WifiEnable::Disabled);
+    baseband.set_mac_side(Bit28Opaque::Disabled);
     blocks.active_power.disable_frontend_baseband_i2c_power();
 }
 
