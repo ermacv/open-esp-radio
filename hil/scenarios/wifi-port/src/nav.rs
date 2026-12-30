@@ -10,10 +10,10 @@ use oer_hil_services_wifi_port::{
 };
 
 use crate::he::{CHANNEL, NEEDS};
-use crate::{AP, STATIONS, STEP, boot, check, ear, join, keep, start, start_bss};
+use crate::{AP, STATIONS, STEP, boot, check, ear, join, keep, start};
 
 pub(crate) const CASES: Group = Group::built(
-    &[(AP, &["both", "he"]), ("b", &["he"]), ("c", &["he"])],
+    &[(AP, &["he"]), ("b", &["he"]), ("c", &["he"])],
     &[Case {
         name: "two-navs",
         within: Duration::from_secs(420),
@@ -44,10 +44,8 @@ fn two_navs(cx: &mut Cx<'_>) -> Result<(), Failure> {
         traffic: Traffic::Qos,
         reserves: Reserves::Nothing,
     };
-    // `ap` has both addresses on, so that its MAC answers an RTS to either.
-    join(cx, AP, link(0, NOBODY))?;
-    start_bss(cx, AP, Protection::Open)?;
-    join(cx, AP, link(1, own))?;
+    // `ap` is a station of the network too, whose MAC answers an RTS to it. Nobody is the network's access point.
+    join(cx, AP, link(0, p))?;
     join(cx, asked, link(0, p))?;
     let first = count(cx, Some(AID))?;
     keep(cx, asked, "installed", &first);
@@ -76,7 +74,7 @@ fn two_navs(cx: &mut Cx<'_>) -> Result<(), Failure> {
         ("own-ap-unanswered", behind(by(p, MEMBER), None)),
         // `ap` answers it.
         ("stranger", behind(by(STRANGER, y), None)),
-        ("member-to-ap", behind(by(MEMBER, p), None)),
+        ("member-to-ap-unanswered", behind(by(MEMBER, p), None)),
         ("ap-to-member", behind(by(p, y), None)),
         (
             "stranger-no-sense",
