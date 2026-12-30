@@ -75,3 +75,19 @@ fn an_advertised_rate_goes_with_its_mark() {
         }
     }
 }
+
+/// Both elements are read; a rate, basic or not, asks nothing, nor does a value that is not marked; a value
+/// that nobody knows is one of those that are asked.
+#[test]
+fn what_is_basic_and_no_rate_is_asked_of_the_members() {
+    let asked = |supported: &[u8], extended: &[u8]| {
+        super::membership_selectors(supported, extended)
+            .map(super::MembershipSelector::number)
+            .collect::<std::vec::Vec<_>>()
+    };
+    assert_eq!(asked(&[0x82, 0x84, 0x0c, 0x6c], &[0x7f, 0x7a]), []);
+    assert_eq!(
+        asked(&[0x82, 0xff], &[0xfb, 0xb0, 0xfa, 0xd5]),
+        [127, 123, 122, 85]
+    );
+}

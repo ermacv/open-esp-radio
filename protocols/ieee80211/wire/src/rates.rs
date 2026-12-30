@@ -165,5 +165,41 @@ pub fn of_rate_elements(
         .fold(Set::EMPTY, |set, rate| set.union(rate.set()))
 }
 
+/// What a BSS asks of each of its members, by a value of its rate elements that is marked basic and
+/// names no rate.
+///
+/// SOURCE: IEEE Std 802.11-2024, 9.4.2.3, Table 9-131.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MembershipSelector(u8);
+
+impl MembershipSelector {
+    /// The mandatory features of the HT PHY.
+    pub const HT: Self = Self(127);
+    /// The same of the HE PHY.
+    pub const HE: Self = Self(122);
+    /// SAE by hash to element alone, where SAE is used.
+    pub const SAE_HASH_TO_ELEMENT: Self = Self(123);
+
+    /// Its number, without the basic mark.
+    pub const fn number(self) -> u8 {
+        self.0
+    }
+}
+
+/// What a BSS of these Supported Rates and Extended Supported Rates element bodies asks of its members:
+/// each value that is marked basic and is no rate, one that nobody knows among them
+/// (IEEE Std 802.11-2024, 11.1.4.6).
+pub fn membership_selectors<'a>(
+    supported: &'a [u8],
+    extended: &'a [u8],
+) -> impl Iterator<Item = MembershipSelector> + 'a {
+    supported
+        .iter()
+        .chain(extended)
+        .map(|&octet| RateField::from_bytes([octet]))
+        .filter(|field| field.basic() && SupportedRate::of_units(field.rate()).is_none())
+        .map(|field| MembershipSelector(field.rate()))
+}
+
 #[cfg(test)]
 mod tests;

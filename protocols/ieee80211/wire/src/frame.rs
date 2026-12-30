@@ -945,6 +945,29 @@ oer_portable_values_wire::bitfield! {
         pub upper, with_upper: {u8} = 8..16;
     }
 }
+/// What a station says in the second octet of its QoS Control field to its access point.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum QueueSaid {
+    /// That it asks for no TXOP: bit 4 is down and the octet is zero. It says nothing of the queue.
+    /// SOURCE: IEEE Std 802.11-2024, 9.2.4.5.7 (TXOP Duration Requested subfield).
+    NoTxopAsked,
+    /// That the size of its queue is unknown, to an HE access point: bit 4 is up, the scaling factor is 3
+    /// and the unscaled value 63.
+    /// SOURCE: IEEE Std 802.11-2024, 9.2.4.5.6, Table 9-14.
+    Unknown,
+}
+
+impl QosControl {
+    /// The field of a station's frame that says `queue` too.
+    pub const fn saying(self, queue: QueueSaid) -> Self {
+        match queue {
+            QueueSaid::NoTxopAsked => self,
+            // Bit 4 is the EOSP of an access point's frames, and of a station's says which the octet is.
+            QueueSaid::Unknown => self.with_eosp(true).with_upper(0xff),
+        }
+    }
+}
+
 oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2024, 9.2.4.6 (HT Control field).
     pub struct HtControl[4] (little) {

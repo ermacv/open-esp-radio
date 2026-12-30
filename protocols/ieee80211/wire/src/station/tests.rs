@@ -907,8 +907,7 @@ const NOTHING: crate::ht::HtLocalCapabilities = crate::ht::HtLocalCapabilities::
 );
 
 /// Every request says that its station follows an extended channel switch and which operating classes
-/// it has: a non-HT one, an HT one before its WMM element, and an HE one in its own element, whose other
-/// bits stay.
+/// it has: a non-HT one, and an HT and an HE one before the WMM element, the last of the standard's order.
 #[test]
 fn every_association_request_says_that_it_follows_an_extended_switch() {
     use crate::power::Dbm;
@@ -925,12 +924,9 @@ fn every_association_request_says_that_it_follows_an_extended_switch() {
     let mut he = [0; 24];
     he[..3].copy_from_slice(&[255, 22, 35]);
     let wmm = [221, 7, 0, 0x50, 0xf2, 2, 0, 1, 0];
-    let mut says = [0; 14];
-    says[..5].copy_from_slice(&[127, 12, 0x80, 0, 0x08]);
-    let mut elements = AssociationCapabilities {
+    let elements = AssociationCapabilities {
         ht: NOTHING,
         he,
-        he_extended: Some(says),
         wmm,
     };
     let with_he = AssociationPhyElements::He {
@@ -976,10 +972,8 @@ fn every_association_request_says_that_it_follows_an_extended_switch() {
     assert_eq!(ids(&ht), [0, 1, 59, 45, 127, 221]);
     assert_eq!(ht[4].1, [0x04]);
     let he = carried(with_he, &elements);
-    assert_eq!(ids(&he), [0, 1, 33, 59, 45, 255, 255, 221, 127]);
-    assert_eq!(he[8].1, [0x84, 0, 0x08, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    elements.he_extended = None;
-    assert_eq!(carried(with_he, &elements)[8].1, [0x04]);
+    assert_eq!(ids(&he), [0, 1, 33, 59, 45, 255, 255, 127, 221]);
+    assert_eq!(he[7].1, [0x04]);
 }
 
 /// An Open, non-HT Association Request: its header, Capability Information
@@ -999,7 +993,6 @@ fn an_association_request_writes_its_fixed_fields_and_its_length() {
     let capabilities = AssociationCapabilities {
         ht: NOTHING,
         he: [0; 24],
-        he_extended: None,
         wmm: [0; 9],
     };
     let mut output = [0xa5_u8; 128];
@@ -1060,7 +1053,6 @@ fn the_longest_association_request_has_its_capacity() {
     let elements = AssociationCapabilities {
         ht: NOTHING,
         he: [0; 24],
-        he_extended: Some([0; 14]),
         wmm: [0; 9],
     };
     let request = AssociationRequest {

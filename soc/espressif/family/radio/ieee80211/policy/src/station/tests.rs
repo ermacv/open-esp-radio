@@ -22,6 +22,17 @@ impl Ieee80211Capabilities for OfdmAlone {
     };
 }
 
+/// The model's port without HE's dual carrier modulation, of which the set names no constellation.
+struct WithoutDcm;
+
+impl Ieee80211Capabilities for WithoutDcm {
+    const CAPS: LowerMacCapabilities = {
+        let mut caps = ModelCaps::CAPS;
+        caps.rates.he_dcm = Support::Unsupported;
+        caps
+    };
+}
+
 /// It says its own zero to who asks nothing, and the access point's 4 us to one that asks for them.
 #[test]
 fn a_station_says_the_spacing_that_its_access_point_asks_for() {
@@ -59,4 +70,26 @@ fn a_station_announces_no_more_than_it_has_buffers_for() {
     assert_eq!(octets(ht_capabilities::<ModelCaps, 41, 4_928>()), 2);
     assert_eq!(octets(ht_capabilities::<ModelCaps, 42, 4_928>()), 3);
     assert_eq!(octets(ht_capabilities::<ModelCaps, 56, 4_928>()), 3);
+}
+
+/// Octet by octet what a station of one stream with HE-MCS 0 to 9 says, and a port without HE says no
+/// stream.
+#[test]
+fn a_station_says_of_he_what_its_port_does_and_what_each_station_owes() {
+    use oer_protocols_ieee80211_wire::he::{HeMcsNssSupport, parse_he_capabilities};
+    const HE: AssociationCapabilities = association::<WithoutDcm, 56, 4_928>();
+    let ldpc = u8::from(WithoutDcm::CAPS.rates.he_ldpc.is_supported()) << 5;
+    assert_eq!(
+        HE.he,
+        [
+            255, 22, 35, // HE Capabilities
+            0, 0x08, 0, 0, 0, 0, // 16 us behind a Trigger
+            0, ldpc, 0, 0, 0x0d, 0, 0, 0, 0, 0x80, 0, // a beamformee of four streams, 16 us
+            0xfd, 0xff, 0xfd, 0xff, // one stream, HE-MCS 0 to 9
+        ]
+    );
+    const NONE: AssociationCapabilities = association::<OfdmAlone, 56, 4_928>();
+    let none = parse_he_capabilities(&NONE.he).unwrap();
+    assert_eq!(none.receive_nss1(), HeMcsNssSupport::NotSupported);
+    assert_eq!(none.transmit_nss1(), HeMcsNssSupport::NotSupported);
 }

@@ -375,39 +375,21 @@ pub(crate) const EXTENDED_CHANNEL_SWITCHING: [u8; 3] = [
         .to_bytes()[0],
 ];
 
-/// The first octet of a station's Extended Capabilities whose request has the HT Capabilities element `ht`,
+/// The Extended Capabilities element of a station whose request has the HT Capabilities element `ht`,
 /// where it has one: that it follows an extended channel switch, and that it takes and sends 20/40 BSS
 /// Coexistence Management frames where it is able of 40 MHz (IEEE Std 802.11-2024, 11.16).
-const fn station_capabilities(
-    others: ExtendedCapabilities,
+pub(crate) const fn station_extended_capabilities(
     ht: Option<&[u8; HT_CAPABILITY_IE_LEN]>,
-) -> ExtendedCapabilities {
+) -> [u8; 3] {
     let wide = match ht {
         Some(&[_, _, first, second, ..]) => HtCapabilityInfo::from_bytes([first, second]).width40(),
         None => false,
     };
-    others
+    let [first] = ExtendedCapabilities::from_bytes([0])
         .with_extended_channel_switching(true)
         .with_coexistence_management(wide)
-}
-
-/// The Extended Capabilities element of a station that says nothing else in it.
-pub(crate) const fn station_extended_capabilities(
-    ht: Option<&[u8; HT_CAPABILITY_IE_LEN]>,
-) -> [u8; 3] {
-    let [first] = station_capabilities(ExtendedCapabilities::from_bytes([0]), ht).to_bytes();
+        .to_bytes();
     [ElementId::EXTENDED_CAPABILITIES.value(), 1, first]
-}
-
-/// `element`, an Extended Capabilities element, which says the same too.
-pub(crate) fn with_station_capabilities<const N: usize>(
-    mut element: [u8; N],
-    ht: Option<&[u8; HT_CAPABILITY_IE_LEN]>,
-) -> [u8; N] {
-    if let Some(first) = element.get_mut(2) {
-        [*first] = station_capabilities(ExtendedCapabilities::from_bytes([*first]), ht).to_bytes();
-    }
-    element
 }
 
 /// The global operating classes that [`Channel`]s are of: four of 2.4 GHz, and three of each of the

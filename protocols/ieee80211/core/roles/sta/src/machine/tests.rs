@@ -237,7 +237,6 @@ static CAPABILITIES: AssociationCapabilities = AssociationCapabilities {
         oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([0]),
     ),
     he: [0; 24],
-    he_extended: None,
     wmm: [0; 9],
 };
 

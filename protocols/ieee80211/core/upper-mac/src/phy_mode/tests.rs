@@ -19,7 +19,6 @@ const SELECTED_RSN_IE_LEN: usize = 22;
 const TEST_ASSOCIATION_CAPABILITIES: AssociationCapabilities = AssociationCapabilities {
     ht: LOCAL_HT,
     he: [0; 24],
-    he_extended: None,
     wmm: [0; 9],
 };
 

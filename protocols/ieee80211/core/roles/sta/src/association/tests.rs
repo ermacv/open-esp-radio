@@ -171,6 +171,102 @@ mod associated_peer {
         assert!(!offers(&without));
     }
 
+    /// The set of a BSS decides whether the station is an HE one in it, and not how much its access point
+    /// can: with 0 to 7 alone, both of it and asked, the station joins with HE; where the BSS asks for more
+    /// than the port has, HE-MCS 10 and 11 or a second stream, it joins as an HT one. The response is
+    /// asked the same.
+    #[test]
+    fn the_basic_he_set_decides_whether_a_network_is_joined_with_he() {
+        use super::super::{StaPhyRequest, negotiate};
+        use oer_protocols_ieee80211_contracts_lower_mac::Width;
+        let formats = PhyFormat::He.set().union(PhyFormat::Ht.set());
+        let request = StaPhyRequest::<TwoBands>::new(formats, Width::Mhz20).unwrap();
+        let NegotiatedPhy::He {
+            power_capability,
+            he_ul_mu_power,
+            ..
+        } = he_mode()
+        else {
+            panic!("the join is an HE one")
+        };
+        let power = super::super::StaHePower {
+            power_capability,
+            ul_mu_power: he_ul_mu_power,
+        };
+        for (maps, basic, he) in [
+            ([0xfd, 0xff, 0xfd, 0xff], [0xfc, 0xff], true),
+            ([0xfd, 0xff, 0xfd, 0xff], [0xfd, 0xff], true),
+            ([0xfc, 0xff, 0xfc, 0xff], [0xfc, 0xff], true),
+            ([0xfa, 0xff, 0xfa, 0xff], [0xfe, 0xff], false),
+            ([0xfa, 0xff, 0xfa, 0xff], [0xf0, 0xff], false),
+            ([0xff, 0xff, 0xfd, 0xff], [0xfc, 0xff], false),
+            ([0xfd, 0xff, 0xff, 0xff], [0xfc, 0xff], false),
+        ] {
+            let mut capability = HE20_MCS9_CAPABILITY;
+            capability[20..].copy_from_slice(&maps);
+            let mut operation = HE20_OPERATION;
+            operation[7..].copy_from_slice(&basic);
+            let mut access_point = he_access_point();
+            access_point.set_he_capability_ie(&capability).unwrap();
+            access_point.set_he_operation_ie(&operation).unwrap();
+            let (_, phy) =
+                negotiate(&request, Some(power), &access_point, &[], channel_6()).unwrap();
+            let expected = if he {
+                PhyMode::HE
+            } else {
+                PhyMode::ht(Width::Mhz20)
+            };
+            assert_eq!(phy.mode(), expected, "{maps:x?} {basic:x?}");
+            let mut response = response(0);
+            response.he = oer_protocols_ieee80211_wire::station::ResponseHeElements::new(
+                &capability,
+                &operation,
+            )
+            .unwrap();
+            let derived = StaAssociatedPeer::derive(
+                &he_access_point(),
+                ErpProtection::NONE,
+                &response,
+                (ANY, he_mode()),
+                channel_6(),
+            );
+            let derived = derived.map(|peer| peer.format.mode());
+            let refused = Err(StaAssociatedPeerError::HeUnsupported);
+            assert_eq!(derived, if he { Ok(PhyMode::HE) } else { refused });
+        }
+    }
+
+    /// What a network asks of its members is held against the format that the join would have: HT is met
+    /// by HE too, hash to element by each, and what nobody knows by none, by its number.
+    #[test]
+    fn a_network_is_joined_only_with_what_it_asks_of_its_members() {
+        use super::super::{NotNegotiated, StaPhyRequest, negotiate};
+        use oer_portable_values_bounded::Set;
+        use oer_protocols_ieee80211_contracts_lower_mac::Width;
+        let [non_ht, ht] = [PhyFormat::NonHt.set(), PhyFormat::Ht.set()];
+        // It has no power elements of HE, so none of its joins is an HE one.
+        let joins = |formats: Set<PhyFormat>, asked: u8| {
+            let mut access_point = he_access_point();
+            access_point
+                .set_extended_supported_rates(&[0x80 | asked])
+                .unwrap();
+            let request = StaPhyRequest::<TwoBands>::new(formats, Width::Mhz20).unwrap();
+            match negotiate(&request, None, &access_point, &[], channel_6()) {
+                Ok((_, phy)) => Ok(phy.mode()),
+                Err(NotNegotiated::NotAMember(asked)) => Err(asked.number()),
+                Err(other) => panic!("{other:?}"),
+            }
+        };
+        let ht20 = PhyMode::ht(Width::Mhz20);
+        assert_eq!(joins(non_ht, 127), Err(127));
+        assert_eq!(joins(ht, 127), Ok(ht20));
+        assert_eq!(joins(non_ht.union(ht), 122), Err(122));
+        assert_eq!(joins(non_ht, 123), Ok(PhyMode::NON_HT));
+        assert_eq!(joins(ht, 123), Ok(ht20));
+        assert_eq!(joins(ht, 126), Err(126));
+        assert_eq!(joins(ht, 85), Err(85));
+    }
+
     /// A response that lacks one HE element, or both, does not take the station as an HE one.
     #[test]
     fn an_he_association_needs_both_elements_of_the_response() {
@@ -463,12 +559,23 @@ mod associated_peer {
         }
     }
 
-    /// A reserved nominal packet padding refuses an HE association; an HT
-    /// association with the same access point reads no padding.
+    /// A reserved nominal packet padding costs no association: the access point gets the longest. An HT
+    /// association with it reads none.
     #[test]
-    fn a_reserved_packet_padding_refuses_he_and_is_not_read_without_it() {
-        assert!(reserved_padding_peer(he_mode()).is_err());
-        assert!(reserved_padding_peer(ht_mode()).is_ok());
+    fn a_reserved_packet_padding_is_the_longest() {
+        use oer_protocols_ieee80211_wire::he::{HePacketPadding, HePacketPaddings};
+        let peer = reserved_padding_peer(he_mode()).unwrap();
+        assert_eq!(
+            peer.format.he().unwrap().state.packet_padding,
+            HePacketPaddings::all(HePacketPadding::Us16)
+        );
+        assert!(
+            reserved_padding_peer(ht_mode())
+                .unwrap()
+                .format
+                .he()
+                .is_none()
+        );
     }
 
     #[test]

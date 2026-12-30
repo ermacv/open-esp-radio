@@ -6,7 +6,9 @@ use super::{
 };
 use crate::address::{Bssid, OwnAddress};
 use crate::ccmp::{CCMP_HEADER_LEN, CcmpHeader};
-use crate::frame::{DataDirection, FrameControlFields, MacHeader, QosAckPolicy, QosControl};
+use crate::frame::{
+    DataDirection, FrameControlFields, MacHeader, QosAckPolicy, QosControl, QueueSaid,
+};
 use crate::qos::WmmUserPriority;
 use crate::security::LinkProtection;
 use crate::sequence::SequenceNumber;
@@ -76,13 +78,22 @@ pub struct DataLinkEnds {
     header: [u8; IEEE80211_QOS_DATA_HEADER_LEN],
     end: LinkEnd,
     qos: PeerQos,
+    queue: QueueSaid,
 }
 
 impl DataLinkEnds {
     /// What a station sends its access point: the association of `source`
     /// with `bssid`, QoS data when the access point negotiated QoS.
     pub const fn to_access_point(source: OwnAddress, bssid: Bssid, peer_qos: PeerQos) -> Self {
-        Self::of(LinkEnd::Station, [bssid.get(), source.get()], peer_qos)
+        let ends = [bssid.get(), source.get()];
+        Self::of(LinkEnd::Station, ends, peer_qos, QueueSaid::NoTxopAsked)
+    }
+
+    /// The same to an HE access point, which each frame with QoS tells that the size of the queue is
+    /// unknown: it was written before it went, and what is behind it by then nobody knew.
+    pub const fn to_he_access_point(source: OwnAddress, bssid: Bssid, peer_qos: PeerQos) -> Self {
+        let ends = [bssid.get(), source.get()];
+        Self::of(LinkEnd::Station, ends, peer_qos, QueueSaid::Unknown)
     }
 
     /// What the access point of `bssid` sends its `client`, QoS data when the
@@ -92,7 +103,8 @@ impl DataLinkEnds {
         bssid: IndividualAddress,
         peer_qos: PeerQos,
     ) -> Self {
-        Self::of(LinkEnd::AccessPoint, [client.get(), bssid.get()], peer_qos)
+        let ends = [client.get(), bssid.get()];
+        Self::of(LinkEnd::AccessPoint, ends, peer_qos, QueueSaid::NoTxopAsked)
     }
 
     /// What the access point of `bssid` sends its group: without QoS, as a receiver may have
@@ -106,15 +118,27 @@ impl DataLinkEnds {
     /// The owner's word, 2026-12-26.
     pub const fn to_group(bssid: IndividualAddress) -> Self {
         let ends = [Eui48::BROADCAST, bssid.get()];
-        Self::of(LinkEnd::Group, ends, PeerQos::NonQos)
+        Self::of(
+            LinkEnd::Group,
+            ends,
+            PeerQos::NonQos,
+            QueueSaid::NoTxopAsked,
+        )
     }
 
-    const fn of(end: LinkEnd, [receiver, transmitter]: [Eui48; 2], qos: PeerQos) -> Self {
+    const fn of(
+        end: LinkEnd,
+        [receiver, transmitter]: [Eui48; 2],
+        qos: PeerQos,
+        queue: QueueSaid,
+    ) -> Self {
         let direction = match end {
             LinkEnd::Station => DataDirection::ToDs,
             LinkEnd::AccessPoint | LinkEnd::Group => DataDirection::FromDs,
         };
-        let acked = QosControl::from_bytes([0; 2]).with_ack_policy(QosAckPolicy::Normal.field());
+        let acked = QosControl::from_bytes([0; 2])
+            .with_ack_policy(QosAckPolicy::Normal.field())
+            .saying(queue);
         let of_qos = match qos {
             PeerQos::Qos => Some(acked),
             PeerQos::NonQos => None,
@@ -128,6 +152,7 @@ impl DataLinkEnds {
             ),
             end,
             qos,
+            queue,
         }
     }
 
@@ -157,6 +182,11 @@ impl DataLinkEnds {
     /// Whether the peer negotiated QoS: QoS Data with a TID.
     pub const fn peer_qos(&self) -> PeerQos {
         self.qos
+    }
+
+    /// What this end says of its queue in each frame with QoS.
+    pub const fn queue(&self) -> QueueSaid {
+        self.queue
     }
 
     /// The peer the data goes to. Of a group's the broadcast address, though each MPDU has its MSDU's
@@ -371,6 +401,36 @@ mod tests {
             assert_eq!(frame[4..10], group.octets());
             assert_eq!(frame[10..16], BSSID);
             assert_eq!(frame[16..22], LOCAL);
+        }
+    }
+
+    /// A frame to an HE access point differs from one to another by its QoS Control alone, which says
+    /// that the size of the queue is unknown and keeps the TID and the acknowledgment; without QoS by
+    /// nothing.
+    #[test]
+    fn a_frame_to_an_he_access_point_says_an_unknown_queue() {
+        let fields = DataHeaderFields {
+            msdu: msdu(Eui48::new([2, 0, 0, 0, 0, 3]), EtherType::IPV4),
+            sequence_number: SequenceNumber::ZERO,
+            priority: WmmUserPriority::UP5,
+        };
+        for (qos, protection) in MODES {
+            let [mut other, he] = [
+                DataLinkEnds::to_access_point(source(), bssid(), qos),
+                DataLinkEnds::to_he_access_point(source(), bssid(), qos),
+            ]
+            .map(|ends| {
+                let template = ends.under(protection);
+                let mut front = [0; DataHeaderTemplate::MAX_PREFIX_LEN];
+                template.write_before(fields, [0; 8], &mut front);
+                let from = front.len() - template.prefix_len().get();
+                front[from..].to_vec()
+            });
+            if qos == PeerQos::Qos {
+                assert_eq!(other[24..26], [5, 0]);
+                other[24..26].copy_from_slice(&[0x15, 0xff]);
+            }
+            assert_eq!(he, other, "{qos:?} {protection:?}");
         }
     }
 

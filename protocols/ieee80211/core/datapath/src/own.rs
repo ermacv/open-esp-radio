@@ -419,6 +419,7 @@ impl<X> Linked<X> {
                     sequence_number: sequence,
                     power_management: *power,
                     qos: ends.peer_qos(),
+                    queue: ends.queue(),
                 }
                 .to_bytes();
                 (sequence, write(block.octets(), &[length.prefix(&null)]))

@@ -166,8 +166,9 @@ is made, in a const item where it is a constant. An empty set, or HE at a
 width the chip does not offer, does not build (`tests/ui/phy_request.rs`).
 The format is decided once, when the candidate is chosen from the scan
 (`association::negotiate`): the highest format the request admits and the
-access point offers, HE first (HE-MCS 0..9 both ways on one stream and an
-HE Operation that parses), then HT (HT Capabilities that parse, with a
+access point offers, HE first (one stream of HE both ways, and an HE Operation that
+parses and whose Basic HE-MCS And NSS Set has nothing that the port has not: IEEE Std
+802.11-2024, 26.17.1), then HT (HT Capabilities that parse, with a
 one-stream MCS), then non-HT; and only then the width, 40 MHz where the request's
 ceiling, HT's widths and the access point's secondary channel allow it. A network whose Basic
 HT-MCS Set names an MCS that the port does not send has no HT or HE station in this one, which joins it
@@ -175,7 +176,10 @@ as a non-HT one or not at all (IEEE Std 802.11-2024, 6.5.4.2.4). In a 40 MHz net
 does not allow DSSS and CCK there, the link's rates are OFDM's alone (11.15.8). An
 access point offering no admitted format is no candidate: if no access
 point of the network offers one, the join ends with `NoAdmittedFormat`
-before any frame. One that offers HE where the request admits it and has no
+before any frame. What a network asks of its members (the BSS membership selectors of its
+rate elements) is held against the format so chosen: HT is met by HT and HE, HE by HE,
+SAE by hash to element by every join of ours, and any other by none; the join then ends
+with `NotAMember`, which names the number. One that offers HE where the request admits it and has no
 such HT Capabilities is no candidate either, in no other format (IEEE Std
 802.11-2024, 4.3.16: in the 2.4 GHz band an HE STA is also an HT STA), and
 where no other is left the join ends with `HeWithoutHtCapabilities`. The decision (`NegotiatedPhy`) goes with the join to the
@@ -187,7 +191,7 @@ are the scanned primary's because HE is offered at 20 MHz only. An HE associatio
 its HE facts (capabilities, peer state, BSS color) from the Association
 Response's HE Capabilities and HE Operation, which must parse and still admit
 HE20; the scan's elements chose the request only. A response that lacks,
-repeats or malforms an HE element, or no longer admits HE20, makes no link:
+repeats or malforms an HE element, or asks more of its members than the port has, makes no link:
 the station leaves with `HeNotGranted` and never keeps an HT link in its
 place; so does a response whose AID or HE parameters lie outside the port's
 `HeAssociation`. The HT elements of a link are the response's too, and the scan's chose the request only. A
