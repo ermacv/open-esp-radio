@@ -105,6 +105,11 @@ pub struct Counted {
 
 /// The radio's end of an interface's [`Lanes`](crate::Lanes): it stays with the task that has the
 /// engine. Nothing here waits, and nothing refuses.
+///
+/// **The network is told once of all that a pass put down**: where the task asks what the network has
+/// ([`RadioEnd::poll_sends`]), which is the first thing it does behind a pass. On another hart it would else be
+/// interrupted a frame. A change of a link is told of at once, with all that was put down before it: no pass may
+/// stand behind the last one, and each link ends in it.
 pub struct Radio<
     'p,
     B,
@@ -217,6 +222,7 @@ impl<
         if self.copying == Copying::Goes {
             self.copying = Copying::Ended;
             self.send(Down::Gone);
+            self.lane.flush();
         }
         self.marked.register(cx);
         self.look();
@@ -264,6 +270,7 @@ impl<
                 *peer.index().slot(&mut self.links) = Told::Behind(station);
             }
         }
+        self.lane.flush();
     }
 
     /// Take the places that came. There are `COPIES` of them in all.
@@ -286,9 +293,9 @@ impl<
         self.send(Down::Link { peer, to: station });
     }
 
-    /// The lane has a cell for whatever is sent: see [`crate::lanes`].
+    /// The lane has a cell for whatever is sent: see [`crate::lanes`]. The network is not told of it yet.
     fn send(&self, down: Down<B, PEERS, MSDU>) {
-        let _sent = self.lane.try_send(down);
+        let _sent = self.lane.try_send_held(down);
     }
 }
 
@@ -460,6 +467,8 @@ impl<
         let answered = self.answers.poll_ready(cx);
         self.marked.register(cx);
         self.look();
+        // Behind the look, which may have sent a change of a link.
+        self.lane.flush();
         let goes = |waits: &Peers| waits.each().any(|peer| self.is_read(peer));
         if self.waits.iter().any(goes) {
             Poll::Ready(())
