@@ -30,7 +30,6 @@ workspace = true
 [dev-dependencies]
 oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../contracts/lower-mac", features = ["test-support"] }
-oer-portable-values-power = { path = "../../../../portable/values/power" }
 oer-protocols-ieee80211-wire = { path = "../../wire", features = ["test-support"] }
 oer-portable-time-model = { path = "../../../../portable/time/model" }
 oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }
