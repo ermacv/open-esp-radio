@@ -287,8 +287,11 @@ fn beside(cx: &mut Cx<'_>) -> Result<(), Failure> {
     join(cx, DUT, 1, client.0, Protection::Open)?;
     join(cx, CLIENT, 0, own.1, Protection::Open)?;
     let mut next = Next::default();
-    for every in [0, 15_000] {
+    let mut bad = Vec::new();
+    for every in [0, 0, 15_000, 15_000, 0] {
         reads(cx, every)?;
+        let began = std::time::Instant::now();
+        let mut calls = Vec::new();
         let before = take(cx)?.units;
         let posted = cx.device(CLIENT)?.post(port::Send {
             to: 0,
@@ -299,15 +302,18 @@ fn beside(cx: &mut Cx<'_>) -> Result<(), Failure> {
         })?;
         let mut acknowledged = 0;
         for call in 0..6 {
-            acknowledged += send(cx, &mut next, false, (10, 360), (6, call * 60))?.0;
+            let sent = send(cx, &mut next, false, (10, 360), (6, call * 60))?;
+            acknowledged += sent.0;
+            calls.push((sent.1, began.elapsed().as_millis()));
         }
         let sent = cx.device(CLIENT)?.wait(posted, STEP)?;
+        let client_ms = began.elapsed().as_millis();
         std::thread::sleep(Duration::from_millis(150));
         let received = take(cx)?;
         let now = received.units;
         let lost = now.late - before.late + now.no_place - before.no_place;
         let row = format!(
-            "read {every}: units acknowledged {acknowledged}, came {:?}, lost {lost}, in parts {}, gave way {}; the client sent {sent:?}, came {:?}",
+            "read {every}: calls (retried, by ms) {calls:?}, client done by {client_ms} ms: units acknowledged {acknowledged}, came {:?}, lost {lost}, in parts {}, gave way {}; the client sent {sent:?}, came {:?}",
             received.from[0],
             now.in_parts - before.in_parts,
             now.gave_way - before.gave_way,
@@ -319,13 +325,13 @@ fn beside(cx: &mut Cx<'_>) -> Result<(), Failure> {
             serde_json::Value::String(row.clone()),
         );
         let whole = matches!(&sent, port::Sent::Sent(settled) if settled.unanswered <= 2 && received.from[1].whole >= 198 && received.from[1].whole >= settled.acknowledged);
-        check(
-            whole
-                && received.from[1].behind == 0
-                && received.from[1].mismatched == 0
-                && received.from[0].whole + lost == 360,
-            row,
-        )?;
+        if !(whole
+            && received.from[1].behind == 0
+            && received.from[1].mismatched == 0
+            && received.from[0].whole + lost == 360)
+        {
+            bad.push(row);
+        }
     }
-    Ok(())
+    check(bad.is_empty(), format!("{bad:#?}"))
 }
