@@ -205,6 +205,19 @@ enum Took {
     Full,
 }
 
+impl Took {
+    /// What a second look found, behind a full first one.
+    const fn max_of(self, first: Self) -> Self {
+        match self {
+            Self::Nothing => {
+                let _ = first;
+                Self::All
+            }
+            Self::All | Self::Full => self,
+        }
+    }
+}
+
 impl MemoryPolicy {
     pub const KEEP: Self = Self { evict_after: None };
 }
@@ -1601,6 +1614,9 @@ impl<
             if waits && frames >= looks_at {
                 looks_at = looks_at.saturating_add(TURN_FRAMES);
                 *took = self.take_in(port, now, events, tally);
+                if *took == Took::Full {
+                    *took = self.take_in(port, now, events, tally).max_of(*took);
+                }
                 if *took != Took::Nothing {
                     next = self.raise(port, now, heard, tally);
                     waits = next.is_some();
