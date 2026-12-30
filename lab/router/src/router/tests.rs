@@ -1,3 +1,5 @@
+use oer_lab_records::router::HeBasicSet;
+
 use super::*;
 
 const SSID: &str = "Made Up 'Lab' Net";
@@ -369,6 +371,14 @@ const PLAIN: Station<'static> = Station {
     coexistence: RouterCoexistence::Ignored,
 };
 
+/// An HE network with `hostapd`'s own demand.
+const fn he(width: RouterChannelWidth) -> RouterFormat {
+    RouterFormat::He {
+        width,
+        basic: HeBasicSet::To7,
+    }
+}
+
 fn station_wpa2_on(channel: StationChannel) -> Profile {
     Profile::station("radio9", "lab_ap", INTERFACE, channel, &PLAIN).unwrap()
 }
@@ -541,9 +551,7 @@ fn station_wpa2_refuses_incorrect_committed_security_width_and_rekey() {
 
 #[test]
 fn an_he20_station_profile_turns_he_on_and_verifies_it() {
-    let profile = station_wpa2_on(
-        StationChannel::new(6, RouterFormat::He(RouterChannelWidth::Mhz20)).unwrap(),
-    );
+    let profile = station_wpa2_on(StationChannel::new(6, he(RouterChannelWidth::Mhz20)).unwrap());
     let script = profile.apply_script().unwrap();
     assert!(
         script.contains("'wireless.radio9.htmode=HE20'"),
@@ -586,7 +594,7 @@ fn an_he20_ap_is_20_mhz_wide() {
     let ht20 = parse_iw_info(&iw(6, "20 MHz", SSID), SSID).unwrap();
     assert_eq!(
         ht20.mismatch(
-            StationChannel::new(6, RouterFormat::He(RouterChannelWidth::Mhz20)).unwrap(),
+            StationChannel::new(6, he(RouterChannelWidth::Mhz20)).unwrap(),
             false
         ),
         None
@@ -594,7 +602,7 @@ fn an_he20_ap_is_20_mhz_wide() {
     let wide = parse_iw_info(&iw40(13, 2462), SSID).unwrap();
     assert!(
         wide.mismatch(
-            StationChannel::new(13, RouterFormat::He(RouterChannelWidth::Mhz20)).unwrap(),
+            StationChannel::new(13, he(RouterChannelWidth::Mhz20)).unwrap(),
             false
         )
         .is_some()
@@ -1310,6 +1318,39 @@ fn a_network_that_heeds_others_reads_reports_and_asks_for_scans() {
     }
 }
 
+/// The set that an HE network demands is written, and the running network is held against it: one of another set, and
+/// one whose line is not there, are not the profile's.
+#[test]
+fn an_he_network_demands_the_set_of_its_profile() {
+    use HeBasicSet::{To7, To9, To11};
+    let of = |basic| {
+        let width = RouterChannelWidth::Mhz20;
+        let format = RouterFormat::He { width, basic };
+        station_wpa2_on(StationChannel::new(6, format).unwrap())
+    };
+    let he = running("ieee80211ax=1\n");
+    for (basic, number) in [(To7, 65532), (To9, 65533), (To11, 65534)] {
+        let line = format!("he_basic_mcs_nss_set={number}");
+        let script = of(basic).apply_script().unwrap();
+        assert!(
+            script.contains(&format!("hostapd_options={line}'")),
+            "{line}"
+        );
+        let says = format!("{he}{line}\n");
+        for other in [To7, To9, To11] {
+            let held = runs(&mut answering(Ok(says.clone())), &of(other));
+            assert_eq!(held.is_ok(), other == basic, "{basic:?} {other:?}");
+        }
+        assert!(runs(&mut answering(Ok(he.clone())), &of(basic)).is_err());
+    }
+    assert!(
+        !station_wpa2_profile()
+            .apply_script()
+            .unwrap()
+            .contains("he_basic")
+    );
+}
+
 /// What is not one of the lines we ask for is refused, and in no error.
 #[test]
 fn what_the_router_runs_is_told_without_its_credentials() {
@@ -1348,7 +1389,7 @@ fn a_mode_is_admitted_by_the_stand_file_and_the_radio_before_anything_is_set() {
     assert_eq!(admits(RouterFormat::NonHt, "nobody"), Ok(()));
     let refused = |format| admits(format, "nobody").unwrap_err();
     assert!(refused(RouterFormat::Ht(RouterChannelWidth::Mhz40Above)).contains("`ht40`"));
-    assert!(refused(RouterFormat::He(RouterChannelWidth::Mhz40Above)).contains("offer HE40"));
+    assert!(refused(he(RouterChannelWidth::Mhz40Above)).contains("offer HE40"));
     // A line that a cut run of ours left is no reason to refuse the next one.
     assert_eq!(admits(ht20, "us"), Ok(()));
     assert!(admits(ht20, "another").unwrap_err().contains("not ours"));

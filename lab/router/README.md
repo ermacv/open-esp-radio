@@ -219,7 +219,7 @@ wireless radio/BSS. These are the complete settings it owns:
 | `firewall.oer_station_ping` | Accept IPv4 echo requests from station only to `10.231.0.1` |
 | `firewall.oer_station_out`, `firewall.oer_station_in` | Reject all forwarding out of and into station, placed first among configured rules |
 | `firewall.oer_station_host_out`, `firewall.oer_station_host_in` | Only when the run names a host (`forward_host`): accept IPv4 UDP, TCP and ICMP from station to that host and back, placed before the rejections |
-| Selected radio | Stand channel in the run's mode (`htmode`, `ieee80211ax`), `ht_coex`, `noscan` and one line of `hostapd_options`, beacon interval 100 TU, enabled |
+| Selected radio | Stand channel in the run's mode (`htmode`, `ieee80211ax`), `ht_coex`, `noscan`, a line of `hostapd_options` for each setting that OpenWrt has not, beacon interval 100 TU, enabled |
 | Selected BSS | Generated SSID, enabled, visible, the run's security with CCMP, station network, client isolation enabled |
 
 There are no forwarding sections, NAT, LAN/WAN bridge ports or external DNS
@@ -290,6 +290,8 @@ selected radio and BSS, by `RouterOperation::ApplyStationProfile`:
 - **Others on its channels** (`RouterCoexistence`): `Ignored` is `ht_coex=0` and `noscan=1`, for figures of throughput.
   `Heeded` is `ht_coex=1`, `noscan=0`, without which this `hostapd` reads no report, and the seconds between two
   scans, for which OpenWrt has no setting: they go into `hostapd_options` as `obss_interval=N`.
+- **What an HE network demands of each station** (`HeBasicSet`): HE-MCS 0 to 7, 0 to 9 or 0 to 11 of one stream. OpenWrt
+  has no setting for it: `he_basic_mcs_nss_set=N` goes into `hostapd_options` too.
 - `wpa_group_rekey=30` for the run's GTK-change gate.
 
 Before anything is set, `router::admit` refuses a mode that the stand file's `phys` (`legacy`, `ht20`, `ht40`, `he20`,

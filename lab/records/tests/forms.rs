@@ -18,9 +18,9 @@ use oer_lab_records::{
     preempt::Preemption,
     readiness::{Emission, Readiness},
     router::{
-        CaptureWidth, EchoCount, ManagementProtection, PersonalTransition, RouterAccessCategory,
-        RouterChannelWidth, RouterCoexistence, RouterFormat, RouterOperation, RouterSecurity,
-        RsnOverriding,
+        CaptureWidth, EchoCount, HeBasicSet, ManagementProtection, PersonalTransition,
+        RouterAccessCategory, RouterChannelWidth, RouterCoexistence, RouterFormat, RouterOperation,
+        RouterSecurity, RsnOverriding,
     },
     standing::Standing,
     station_link::{
@@ -485,8 +485,11 @@ fn a_router_operation_is_tagged_by_its_name() {
             r#"{"ht":"mhz20"}"#,
         ),
         (
-            RouterFormat::He(RouterChannelWidth::Mhz40Above),
-            r#"{"he":"mhz40-above"}"#,
+            RouterFormat::He {
+                width: RouterChannelWidth::Mhz40Above,
+                basic: HeBasicSet::To9,
+            },
+            r#"{"he":{"width":"mhz40-above","basic":"to9"}}"#,
         ),
     ] {
         form(&format, json);

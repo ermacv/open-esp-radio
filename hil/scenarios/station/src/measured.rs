@@ -407,9 +407,9 @@ fn told_of(refused: Option<Counts>) -> Result<Counts, Failure> {
 }
 
 /// A station with an address in a network, and how the router's link to it stood behind a quiet time.
-struct Joined {
-    own: Eui48,
-    address: Ipv4Addr,
+pub struct Joined {
+    pub own: Eui48,
+    pub address: Ipv4Addr,
     socket: UdpSocket,
     quiet: StationLink,
     /// The network ends with the case.
@@ -422,13 +422,23 @@ impl Joined {
         names(cx, &network, Security::Wpa3, network.passphrase())?;
         joins(cx, LINK)?;
         let address = leases(cx, LINK)?;
+        Self::at(cx, network, address, wide.mhz())
+    }
+
+    /// The station that is in `network` with `address`, `mhz` wide.
+    pub fn at(
+        cx: &mut Cx<'_>,
+        network: Network,
+        address: Ipv4Addr,
+        mhz: u32,
+    ) -> Result<Self, Failure> {
         let own = Eui48::new(stands(cx)?.own);
         let before = Network::link(cx, "quiet-begins", own)?;
         std::thread::sleep(QUIET);
         let quiet = Network::link(cx, "quiet-ends", own)?;
         cx.measure("channel-before", channel(&before, &quiet));
         check(
-            quiet.width_mhz == Some(wide.mhz()),
+            quiet.width_mhz == Some(mhz),
             format!("the router's channel has {:?} MHz", quiet.width_mhz),
         )?;
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(io("a socket"))?;
@@ -462,6 +472,58 @@ fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
         rate.is_some_and(|rate| rate.short_gi),
         "the station sends the long guard interval",
     )
+}
+
+/// Of so many datagrams of a way, those that did not come; and the rate of its last frame.
+pub struct Went {
+    pub datagrams: u64,
+    pub missing: u64,
+    /// Megabits a second of texts.
+    pub mbit_per_s: f64,
+    pub rate: Option<Bitrate>,
+}
+
+/// The megabits a second of what was `told` of a way, none where nothing came.
+fn speed(told: &serde_json::Value) -> f64 {
+    told.get("mbit_per_s")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(0.0)
+}
+
+/// Datagrams each way for ten seconds, one way after the other: the device's, and then this host's, both as fast as
+/// 20 MHz carry them.
+pub fn one_after_the_other(cx: &mut Cx<'_>, joined: &Joined) -> Result<[Went; 2], Failure> {
+    let chains = own_chains(cx)?;
+    let (told, moved) = from_the_station(cx, &joined.socket, Goes::One, &mut Beside::Nobody)?;
+    let between = Network::link(cx, "sent-ends", joined.own)?;
+    let now = own_chains(cx)?;
+    let missing = told.get("missing").and_then(serde_json::Value::as_u64);
+    let sent = Went {
+        datagrams: moved.datagrams.into(),
+        missing: missing
+            .ok_or_else(|| Failure::Incomplete("what did not come was not told".to_owned()))?,
+        mbit_per_s: speed(&told),
+        rate: between.rx_bitrate.clone(),
+    };
+    cx.measure("sent", told);
+    cx.measure("its-chains", json!(difference(&chains, &now)));
+    cx.measure("channel-as-it-sent", channel(&joined.quiet, &between));
+    cx.measure("the-router-as-it-sent", radio(&joined.quiet, &between));
+    let offered = (Wide::Mhz20.offered(), OCTETS);
+    let taken = to_the_station(cx, &joined.socket, offered, &mut Beside::Nobody)?;
+    let behind = Network::link(cx, "received-ends", joined.own)?;
+    let mbit_per_s = speed(&taken.told);
+    cx.measure("received", taken.told);
+    cx.measure("channel-as-it-received", channel(&between, &behind));
+    cx.measure("the-router-as-it-received", radio(&between, &behind));
+    let received = Went {
+        datagrams: taken.of,
+        missing: taken.missing,
+        mbit_per_s,
+        rate: behind.tx_bitrate,
+    };
+    cx.measure("rates", json!([&sent.rate, &received.rate]));
+    Ok([sent, received])
 }
 
 fn receives(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
@@ -541,10 +603,7 @@ fn both_ways(
     let missing = went.saturating_sub(moved.meanwhile.unwrap_or(0));
     let came = u64::from(moved.meanwhile.unwrap_or(0)).saturating_mul(OCTETS.into());
     let to_it = mbit(came, NINE.as_micros()).unwrap_or(0.0);
-    let from_it = told
-        .get("mbit_per_s")
-        .and_then(serde_json::Value::as_f64)
-        .unwrap_or(0.0);
+    let from_it = speed(&told);
     let missing_from_it = told
         .get("missing")
         .and_then(serde_json::Value::as_u64)
@@ -708,6 +767,8 @@ fn to_the_station(
     let moved = moved(cx.device(DUT)?.wait(posted, BEHIND)?)?;
     owners(cx, moved.spent, frames(&moved))?;
     Ok(Taken {
+        of: moved.next.into(),
+        missing: moved.next.saturating_sub(moved.datagrams).into(),
         told: json!({
             "device": told(&moved),
             "offered_mbit_per_s": offered.0 / 1_000_000,
@@ -723,6 +784,9 @@ fn to_the_station(
 /// What the device took of the host's datagrams.
 struct Taken {
     told: serde_json::Value,
+    /// The number behind the last that came, and of those before it the ones that did not.
+    of: u64,
+    missing: u64,
     /// What its radio refused meanwhile.
     refused: Option<Counts>,
 }
@@ -858,7 +922,7 @@ fn in_no_count(missing: u64, chains: &BTreeMap<&str, u32>) -> u64 {
 }
 
 /// The chains that the device sent since its radio began.
-fn own_chains(cx: &mut Cx<'_>) -> Result<Vec<(&'static str, u32)>, Failure> {
+pub fn own_chains(cx: &mut Cx<'_>) -> Result<Vec<(&'static str, u32)>, Failure> {
     let Chains::Counted(counts) = cx.device(DUT)?.call(ReadChains, ANSWER)? else {
         return Err(Failure::Fail("the image counts no chains".to_owned()));
     };

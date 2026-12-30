@@ -12,7 +12,7 @@ use oer_lab_records::{
     readiness::{LAPTOP, ROUTER},
     router::{
         CaptureWidth, RouterChannelWidth, RouterCoexistence, RouterFormat, RouterOperation,
-        RouterSecurity,
+        RouterSecurity, RouterStation,
     },
     station_link::StationLink,
 };
@@ -76,6 +76,15 @@ impl Network {
         security: RouterSecurity,
         width: RouterChannelWidth,
     ) -> Result<Self, Failure> {
+        Self::of(cx, security, RouterFormat::Ht(width))
+    }
+
+    /// The same of `format`.
+    pub fn of(
+        cx: &mut Cx<'_>,
+        security: RouterSecurity,
+        format: RouterFormat,
+    ) -> Result<Self, Failure> {
         let network = Self::drawn()?;
         cx.operate(
             "network",
@@ -84,7 +93,7 @@ impl Network {
                     ssid: network.name.clone(),
                     passphrase: network.passphrase.clone(),
                     channel: CHANNEL,
-                    format: RouterFormat::Ht(width),
+                    format,
                     security,
                     coexistence: RouterCoexistence::Ignored,
                     forward_host: Some(this_host()?),
@@ -97,10 +106,7 @@ impl Network {
 
     /// What the router says of the link of `station`.
     pub fn link(cx: &mut Cx<'_>, name: &str, station: Eui48) -> Result<StationLink, Failure> {
-        let mac = station
-            .octets()
-            .map(|octet| format!("{octet:02x}"))
-            .join(":");
+        let mac = text(station);
         let given = cx
             .operate(
                 name,
@@ -111,6 +117,21 @@ impl Network {
             .finished(READY)?;
         serde_json::from_value(given.result)
             .map_err(|error| Failure::Incomplete(format!("the router's word of a link: {error}")))
+    }
+
+    /// What the router's radio and its program know of `station`.
+    pub fn station(cx: &mut Cx<'_>, station: Eui48) -> Result<RouterStation, Failure> {
+        let given = cx
+            .operate(
+                "the-routers-station",
+                Operation::Router {
+                    request: RouterOperation::Station { mac: text(station) },
+                },
+            )?
+            .finished(READY)?;
+        serde_json::from_value(given.result).map_err(|error| {
+            Failure::Incomplete(format!("the router's word of a station: {error}"))
+        })
     }
 
     /// Every how many seconds the router renews its group key.
@@ -223,6 +244,14 @@ impl Listens {
         joining(&octets, station)
             .map_err(|error| Failure::Incomplete(format!("the capture: {error}")))
     }
+}
+
+/// An address as the router's tools write it.
+fn text(station: Eui48) -> String {
+    station
+        .octets()
+        .map(|octet| format!("{octet:02x}"))
+        .join(":")
 }
 
 /// `octets` of the host's random source, as hexadecimal digits.

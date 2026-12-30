@@ -6,7 +6,8 @@ use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_wire::phy::{LegacyRate, PhyRate};
 
 use crate::{
-    Count, End, Listened, Rate, Refusal, Row, Station, Touch, Ways, joining, judge, radiotap,
+    Count, End, Listened, Rate, Refusal, Request, Response, Row, Station, Touch, Ways, joining,
+    judge, radiotap,
 };
 
 const SENDER: [u8; 6] = [2, 0, 0, 0, 0, 1];
@@ -474,4 +475,50 @@ fn a_request_tells_its_extended_capabilities() {
     assert_eq!(asks(&[one, three.clone()]), Some([0x22, 0, 0x20]));
     assert_eq!(asks(&[request(SENDER, &[])]), None);
     assert_eq!(asks(&[request(STRANGER, &three[31..])]), None);
+}
+
+/// What a request says of HE is read of its own elements, and what a response says is the access point's: one to
+/// another station is none. An element that is cut short says nothing.
+#[test]
+fn a_joining_tells_what_its_request_and_its_response_say_of_he() {
+    let request = |elements: &[u8]| {
+        let body = [&[0x11, 0, 1, 0][..], elements].concat();
+        between([0, 0], SENDER, RECEIVER, &body)
+    };
+    let response = |to, status: u8, elements: &[u8]| {
+        let body = [&[0x11, 0, status, 0, 1, 0xc0][..], elements].concat();
+        between([0x10, 0], RECEIVER, to, &body)
+    };
+    let of = |frames: &[Vec<u8>]| {
+        let file = frames
+            .iter()
+            .fold(File::new(), |file, frame| file.heard(Ppdu::Alone, frame, 0));
+        let heard = joining(&file.octets, Eui48::new(SENDER)).unwrap();
+        (heard.request, heard.response)
+    };
+    let capabilities = [&[255, 22, 35][..], &[0; 17], &[0xfd, 0xff, 0xfe, 0xff]].concat();
+    let powers = [
+        33, 2, 0xf5, 20, 255, 12, 60, 0, 0, 0, 1, 1, 2, 2, 4, 5, 0, 0,
+    ];
+    let operation = [255, 7, 36, 0, 0, 0, 1, 0xfd, 0xff];
+
+    let whole = Request {
+        he_mcs: Some([0xfd, 0xff, 0xfe, 0xff]),
+        power: Some([0xf5, 20]),
+        ul_mu_power: Some([0, 0, 0, 1, 1, 2, 2, 4, 5, 0, 0]),
+    };
+    let granted = |status, basic_he| Some(Response { status, basic_he });
+    let asks = request(&[&capabilities[..], &powers].concat());
+    assert_eq!(
+        of(&[asks.clone(), response(SENDER, 0, &operation)]),
+        (Some(whole), granted(0, Some(0xfffd)))
+    );
+    // Another station's, and a second request without HE.
+    assert_eq!(
+        of(&[asks, response(STRANGER, 0, &operation), request(&[])]),
+        (Some(Request::default()), None)
+    );
+    assert_eq!(of(&[response(SENDER, 17, &[])]), (None, granted(17, None)));
+    let cut = [255, 3, 35, 0, 0, 33, 1, 0xf5];
+    assert_eq!(of(&[request(&cut)]).0, Some(Request::default()));
 }

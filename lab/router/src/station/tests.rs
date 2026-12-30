@@ -2,11 +2,25 @@ use super::*;
 
 #[test]
 fn station_requires_the_target_and_all_association_flags() {
-    assert!(parse_station("1 1 1 1\n").unwrap().joined());
+    assert!(parse_station("1 1 1 1\ntrue\nfalse\n").unwrap().joined());
     assert!(!parse_station("1 1 0 1\n").unwrap().joined());
-    assert_eq!(parse_station("0 0 0 0\n").unwrap(), Station::default());
+    assert_eq!(
+        parse_station("0 0 0 0\n").unwrap(),
+        RouterStation::default()
+    );
     for text in ["2 1 1 1", "0 1 0 0", "1 1 1", "1 1 1 1 garbage", ""] {
         assert!(parse_station(text).is_err(), "{text}");
+    }
+}
+
+/// What an associated station is to the router's program is told, or the answer is none: silence is not "no HE".
+#[test]
+fn a_station_s_formats_are_the_programs_word() {
+    let formats = |text| parse_station(text).map(|station| (station.ht, station.he));
+    assert_eq!(formats("1 1 1 1\ntrue\ntrue\n"), Ok((true, true)));
+    assert_eq!(formats("1 1 1 1\ntrue\nfalse\n"), Ok((true, false)));
+    for text in ["1 1 1 1\n", "1 1 1 1\ntrue\n", "1 1 1 1\ntrue\nmaybe\n"] {
+        assert!(formats(text).is_err(), "{text}");
     }
 }
 

@@ -4,7 +4,10 @@
 
 use std::{net::Ipv4Addr, time::Duration};
 
-use oer_lab_records::{router::EchoCount, spans};
+use oer_lab_records::{
+    router::{EchoCount, RouterStation},
+    spans,
+};
 use oer_lab_station::ping::{self, Ping};
 use serde::{Deserialize, Serialize};
 
@@ -19,25 +22,6 @@ pub mod airtime;
 pub mod link;
 pub mod network;
 pub mod stream;
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Station {
-    pub present: bool,
-    pub authenticated: bool,
-    pub associated: bool,
-    pub authorized: bool,
-}
-
-impl Station {
-    pub fn joined(self) -> bool {
-        self.present && self.authenticated && self.associated && self.authorized
-    }
-
-    pub fn valid(self) -> bool {
-        self.present || !(self.authenticated || self.associated || self.authorized)
-    }
-}
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -79,8 +63,11 @@ fn mac_text(mac: Mac) -> String {
     mac.octets().map(|b| format!("{b:02x}")).join(":")
 }
 
-/// Read only the selected target's station state, never another peer's MAC.
-pub fn station(remote: &mut dyn Remote, interface: &str, target: Mac) -> Result<Station> {
+/// Read only the selected target's station state, never another peer's MAC. Whether it is a station of HT and of
+/// HE is the word of the router's program, which has it from the elements of the request that it took.
+///
+/// SOURCE: OpenWrt 25.12.5, `package/network/services/hostapd/src/src/ap/ubus.c`, `hostapd_bss_get_clients`.
+pub fn station(remote: &mut dyn Remote, interface: &str, target: Mac) -> Result<RouterStation> {
     let script = format!(
         "set -e\ninfo=$(iw dev {} station dump)\nprintf '%s\\n' \"$info\" | \
          awk -v target={} '\n\
@@ -88,29 +75,50 @@ pub fn station(remote: &mut dyn Remote, interface: &str, target: Mac) -> Result<
          selected && $1 == \"authorized:\" {{ authorized=($2==\"yes\") }}\n\
          selected && $1 == \"authenticated:\" {{ authenticated=($2==\"yes\") }}\n\
          selected && $1 == \"associated:\" {{ associated=($2==\"yes\") }}\n\
-         END {{ printf \"%d %d %d %d\\n\", found, authenticated, associated, authorized }}'",
+         END {{ printf \"%d %d %d %d\\n\", found, authenticated, associated, authorized }}'\n\
+         ubus call {} get_clients | jsonfilter -e {} -e {} || true",
         quote(interface)?,
-        quote(&mac_text(target))?
+        quote(&mac_text(target))?,
+        quote(&format!("hostapd.{interface}"))?,
+        quote(&format!("@.clients[\"{}\"].ht", mac_text(target)))?,
+        quote(&format!("@.clients[\"{}\"].he", mac_text(target)))?,
     );
     parse_station(&remote.run(&script)?)
 }
 
-pub fn parse_station(text: &str) -> Result<Station> {
+pub fn parse_station(text: &str) -> Result<RouterStation> {
     let values = text.split_whitespace().collect::<Vec<_>>();
-    let [present, authenticated, associated, authorized] = values.as_slice() else {
+    let [present, authenticated, associated, authorized, formats @ ..] = values.as_slice() else {
         return Err("invalid router station observation".to_owned());
     };
     let flag = |s: &str| match s {
-        "0" => Ok(false),
-        "1" => Ok(true),
+        "0" | "false" => Ok(false),
+        "1" | "true" => Ok(true),
         _ => Err("invalid router station flag".to_owned()),
     };
-    let state = Station {
+    let (ht, he) = match formats {
+        // The program has no such station.
+        [] => (false, false),
+        [ht, he] => (flag(ht)?, flag(he)?),
+        _ => {
+            return Err(
+                "the router's program tells a station's formats in no known form".to_owned(),
+            );
+        }
+    };
+    let state = RouterStation {
         present: flag(present)?,
         authenticated: flag(authenticated)?,
         associated: flag(associated)?,
         authorized: flag(authorized)?,
+        ht,
+        he,
     };
+    if state.associated && formats.is_empty() {
+        return Err(
+            "the router's program does not tell the formats of an associated station".to_owned(),
+        );
+    }
     if !state.present && (state.authenticated || state.associated || state.authorized) {
         return Err("absent router station has association flags".to_owned());
     }
