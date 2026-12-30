@@ -78,7 +78,7 @@ mod moves;
 mod next;
 mod one_stops;
 mod rates;
-mod receive;
+pub(super) mod receive;
 mod renewal;
 mod search;
 mod search_beacons;
