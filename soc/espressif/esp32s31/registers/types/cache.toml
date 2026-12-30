@@ -5168,8 +5168,8 @@ description = "Bytes of the L1 data cache, which the harts share."
 [[geometry]]
 name = "L1_ICACHE_WAYS"
 value = 2
-sources = ["S31_CACHE_WAY_GEOMETRY", "ESP32_S31_DATASHEET_V06_CACHE"]
-description = "Ways of the L1 instruction cache; no ESP32-S31 register selects another associativity."
+sources = ["S31_CACHE_WAY_GEOMETRY", "ESP32_S31_DATASHEET_V06_CACHE", "HW_S31_CODE_CACHE_FILLS_20261230"]
+description = "Ways of the L1 instruction cache; no ESP32-S31 register selects another associativity. On the stand the line of a set that came first goes, whatever ran since."
 
 [[geometry]]
 name = "L1_DCACHE_WAYS"

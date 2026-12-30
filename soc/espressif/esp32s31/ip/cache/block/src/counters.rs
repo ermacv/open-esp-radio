@@ -19,6 +19,11 @@
 //! lines filled, its *miss* the cycles waited, some 132 a line, and its
 //! *conflict* read 0. What its *hit* counts no run has asked.
 //!
+//! **Which lines it fills** (SOURCE: HW_S31_CODE_CACHE_FILLS_20261230): of a set the line that came first
+//! goes, so code that runs often is not kept by that. And the line behind the one that runs is filled too where the
+//! hart leaves by its last octets, 4 of them for a return, 8 for a jump and 16 for a jump by a register, unless it
+//! learned the jump or the return.
+//!
 //! Bus 1 of either kind is read as bus 0 is: no run has asked it.
 //!
 //! Each count is 32 bits wide. Overflow of any count of a bus sets that
