@@ -409,6 +409,7 @@ fn linked(root: &std::path::Path, library: Library) -> Result<(Image, String), S
                 pairs::he_leave::PAIR.vendor,
                 pairs::he_co_hosted::PAIR.vendor,
                 pairs::bssid_set::PAIR.vendor,
+                pairs::trigger_queue::PAIR.vendor,
                 pairs::ring_published::PAIR.vendor,
                 pairs::second_bank::ADDED.vendor,
                 pairs::second_bank::ENDED.vendor,
