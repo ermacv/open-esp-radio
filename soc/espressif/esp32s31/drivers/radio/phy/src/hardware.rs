@@ -416,7 +416,11 @@ pub(crate) fn configure_phy_front_end_registers(registers: &mut impl SharedPhyAc
 /// and `phy_wakeup_init` run the ROM's function; `libphy.a` has a shorter one
 /// of that name, without the DAC scale, which no firmware of ESP-IDF links.
 pub(crate) fn configure_phy_front_end_update(registers: &mut impl SharedPhyAccess) {
-    crate::registers::front_end_baseband(registers).update_front_end();
+    if crate::measure::get(crate::measure::ASK_NO_SCALE) != 0 {
+        crate::registers::front_end_baseband(registers).update_front_end_without_scale();
+    } else {
+        crate::registers::front_end_baseband(registers).update_front_end();
+    }
 }
 
 /// Arm one PWDET tone sample before its one-microsecond minimum settle.

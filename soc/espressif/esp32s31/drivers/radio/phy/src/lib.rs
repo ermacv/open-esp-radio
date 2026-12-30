@@ -105,6 +105,7 @@ macro_rules! routed_field {
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod hooked;
+pub mod measure;
 pub mod places;
 pub mod registers;
 mod target_port;

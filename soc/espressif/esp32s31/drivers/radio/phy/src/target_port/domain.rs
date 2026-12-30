@@ -22,14 +22,13 @@ where
     R: crate::registers::SensorAccess + CalibrationAccess,
     O: PhyObserver,
 {
-    registration::<_, _, _>(
-        timer,
-        registers,
-        &mut observer,
-        state,
-        crate::channel::REGISTRATION_CHANNEL,
-    )
-    .await?;
+    let mut channel = crate::channel::REGISTRATION_CHANNEL;
+    match crate::measure::get(crate::measure::ASK_CHANNEL) {
+        1 => channel.frequency = crate::analog::rfpll::table_frequency!(1),
+        13 => channel.frequency = crate::analog::rfpll::table_frequency!(13),
+        _ => {}
+    }
+    registration::<_, _, _>(timer, registers, &mut observer, state, channel).await?;
     // The registration's channel step tuned this channel.
-    Ok(crate::channel::REGISTRATION_CHANNEL)
+    Ok(channel)
 }

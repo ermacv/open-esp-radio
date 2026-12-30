@@ -400,7 +400,17 @@ where
     let measured =
         open.measure_temperature(with.sensor.settled(with.timer).await, &mut observer)?;
     let inputs = open.state().tracking_inputs(&measured, with.timer.now());
-    let decided = measured.decide(with.policy.decide(&inputs));
+    let mut decision = with.policy.decide(&inputs);
+    // Measure branch: every pass calibrates while it is asked.
+    if oer_soc_espressif_esp32s31_drivers_radio_phy::measure::get(
+        oer_soc_espressif_esp32s31_drivers_radio_phy::measure::ASK_CALIBRATES,
+    ) != 0
+    {
+        use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking as phy;
+        decision.common = phy::Common::Run(phy::Busy::GoOn);
+        decision.transmit = phy::Branch::Run;
+    }
+    let decided = measured.decide(decision);
     let (_open, outcome) = open.track(
         with.sensor.settled(with.timer).await,
         observer,
@@ -566,6 +576,11 @@ where
                     if let Rf::Open(open) = phy.rf()
                         && open.close(powered.settled(timer).await).is_err()
                     {
+                        break None;
+                    }
+                    if oer_soc_espressif_esp32s31_drivers_radio_phy::measure::take(
+                        oer_soc_espressif_esp32s31_drivers_radio_phy::measure::ASK_ANEW,
+                    ) {
                         break None;
                     }
                     // The sensor is off as long as RF is closed.

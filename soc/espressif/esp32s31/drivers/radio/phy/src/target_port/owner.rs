@@ -365,6 +365,7 @@ where
     // The calibration module held for the registration; released when
     // the guard goes, whatever its outcome.
     let mut calibrating = clocked.calibrating();
+    let begun = crate::measure::begins(*timer);
     let result = register_state::<_, O>(
         *timer,
         &mut calibrating.sensed(sensor.reader()),
@@ -374,6 +375,12 @@ where
     .await;
     drop(calibrating);
     let channel = result?;
+    crate::measure::ends(*timer, crate::measure::REGISTRATION, begun);
+    crate::measure::results(&state.calibration_snapshot(channel));
+    crate::measure::set(
+        crate::measure::REGISTRATIONS,
+        crate::measure::get(crate::measure::REGISTRATIONS) + 1,
+    );
     // REDUNDANT: `WIFI_ENABLE` written 1 at the open's end, as ESP-IDF's
     // adapter does after `esp_phy_enable` (`esp_phy_enable_wrapper`:
     // `phy_wifi_enable_set(1)`). The open has set it already: `phy_bb_init`
@@ -425,6 +432,7 @@ where
         {
             let mut clocked = place.module.clocked();
             let mut hardware = clocked.hardware();
+            let begun = crate::measure::begins(place.timer);
             super::channel::channel::<_, _, _>(
                 place.timer,
                 &mut SensedHardware::new(hardware.beside_wifi(wifi), sensor.reader()),
@@ -433,6 +441,7 @@ where
                 crate::analog::pbus::ForceTxRxDepth::Outermost,
                 request,
             )?;
+            crate::measure::ends(place.timer, crate::measure::CHANNEL, begun);
         }
         place.rf = RfState::Open(request);
         Ok(Self {
@@ -510,7 +519,13 @@ where
             let (registers, grant) = loan.hardware_and_grant();
             let mut grant = super::Arbiter::<P>(grant);
             let mut registers = SensedHardware::new(registers.beside_wifi(wifi), sensor.reader());
-            super::pass::pass::<_, _, _, _>(
+            let calibrates = {
+                let due = decided.calibration();
+                !matches!(due.common, crate::tracking::decision::Common::Keep)
+                    || !matches!(due.transmit, crate::tracking::decision::Branch::Keep)
+            };
+            let begun = crate::measure::begins(timer);
+            let outcome = super::pass::pass::<_, _, _, _>(
                 timer,
                 &mut registers,
                 &mut grant,
@@ -518,7 +533,17 @@ where
                 state,
                 channel,
                 decided,
-            )?
+            )?;
+            crate::measure::ends(
+                timer,
+                if calibrates {
+                    crate::measure::PASS_CALIBRATES
+                } else {
+                    crate::measure::PASS
+                },
+                begun,
+            );
+            outcome
         };
         state.mark_tracked(oer_portable_time_contracts_clock::Clock::now(timer));
         place.rf = RfState::Open(channel);
@@ -573,11 +598,13 @@ where
             radio_lifecycle::observe_temperature_with_hal(timer, &mut registers, state)?;
             // The override's release of the sensor after `phy_close_rf`
             // is the sensor's owner's, after this close.
+            let begun = crate::measure::begins(timer);
             radio_lifecycle::execute_rf_close_with_hal::<_>(
                 timer,
                 &mut registers,
                 state.record_mut(),
             )?;
+            crate::measure::ends(timer, crate::measure::CLOSE, begun);
         }
         clocked.release();
         place.rf = RfState::Closed(channel);
@@ -615,12 +642,14 @@ where
             } = &mut *place;
             let mut clocked = module.clocked();
             let mut calibrating = clocked.calibrating();
+            let begun = crate::measure::begins(*timer);
             let woken = radio_lifecycle::execute_rf_wake_with_hal(
                 *timer,
                 &mut calibrating.hardware(),
                 state,
                 channel,
             );
+            crate::measure::ends(*timer, crate::measure::WAKE, begun);
             drop(calibrating);
             woken?;
             // REDUNDANT: `WIFI_ENABLE` written 1 at the open's end, as

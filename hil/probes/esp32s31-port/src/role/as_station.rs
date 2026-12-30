@@ -217,6 +217,19 @@ pub(crate) fn asks(
     ))
 }
 
+/// Give the engine the frame of `asked`.
+pub(crate) fn writes(
+    on: On<'_, '_, '_, '_, '_>,
+    asked: &oer_hil_services_wifi_port::Write,
+) -> Result<Rest, Refusal> {
+    let frame = super::written(on.port, asked, on.now)?;
+    let ticket = StationTickets::of([(); STATION_COMMANDS]).frame;
+    Ok(on.engine.command(
+        StationCommand::Frame(ticket, frame),
+        &mut on.ends.turn(on.port, on.now),
+    ))
+}
+
 /// What the Probe Request or the ADDBA Request came to, once it ended, and what is left to do.
 pub(crate) fn probed(on: On<'_, '_, '_, '_, '_>) -> (Rest, Option<FrameEnd>) {
     let owed = on.engine.follows(&mut on.ends.turn(on.port, on.now));

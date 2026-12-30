@@ -6,6 +6,7 @@
 mod behind_a_beacon;
 mod ear;
 mod rates;
+mod written;
 
 use std::time::Duration;
 
@@ -223,6 +224,8 @@ fn main() -> oer_hil_host_harness::Main {
             Group::for_role(AP, &["access-point"], &CASES),
             behind_a_beacon::CASES,
             rates::CASES,
+            written::KEPT,
+            written::CASES,
             Group::for_role(both, &["both"], &BOTH),
         ],
     )

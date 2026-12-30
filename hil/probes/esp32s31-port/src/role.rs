@@ -125,7 +125,7 @@ const RECEIVE: ReceivePolicy = ReceivePolicy {
 fn policy(steady: &'static Steady) -> InterfacePolicy<Caps, &'static Steady> {
     InterfacePolicy {
         bss: BssData::unknown(),
-        rts: RtsThreshold::Off,
+        rts: RtsThreshold::At(PsduOctets::new(1_000)),
         agreements: BankShare::new(1),
         rates: steady,
     }
@@ -264,6 +264,49 @@ const fn qos(asked: Traffic) -> PeerQos {
 
 /// How long an ADDBA Request may wait for the air.
 const ASKS: Duration = Duration::from_millis(100);
+
+/// The frame that is written next.
+pub(crate) static NEXT: [core::sync::atomic::AtomicU8; 480] =
+    [const { core::sync::atomic::AtomicU8::new(0) }; 480];
+
+/// The frame of `asked`.
+fn written(
+    port: &mut ProbePort<'_, '_, '_>,
+    asked: &oer_hil_services_wifi_port::Write,
+    now: Instant,
+) -> Result<GivenFrame<Block>, Refusal> {
+    let order = FrameOrder {
+        class: if asked.as_data {
+            FrameClass::Eapol(PRIORITY, PeerQos::Qos)
+        } else {
+            FrameClass::Management
+        },
+        // The highest bit: the frame goes under the pairwise key.
+        sealed: if asked.attempts & 0x80 == 0 {
+            FrameProtection::Unprotected
+        } else {
+            FrameProtection::Protected
+        },
+        plan: ManagementTxPlan::new(
+            LegacyRate::Ofdm24M,
+            NonZeroU8::new(asked.attempts & 0x7f).unwrap_or(NonZeroU8::MIN),
+        ),
+        until: now.checked_add(ASKS).ok_or(Refusal::StepFailed)?,
+        goes: FrameGoes::Home,
+    };
+    let block = port.lend_block().map_err(|_| Refusal::StepFailed)?;
+    GivenFrame::encode(block, order, |octets| {
+        let frame = octets.get_mut(..asked.length.into())?;
+        for (place, octet) in frame.iter_mut().zip(&NEXT) {
+            *place = octet.load(core::sync::atomic::Ordering::SeqCst);
+        }
+        Some(frame)
+    })
+    .map_err(|block| {
+        port.block_unused(block);
+        Refusal::StepFailed
+    })
+}
 
 /// The ADDBA Request of `own` to `peer` in the network `bssid`: an agreement of [`WINDOW`] frames of
 /// best effort, whose first one is `first`.

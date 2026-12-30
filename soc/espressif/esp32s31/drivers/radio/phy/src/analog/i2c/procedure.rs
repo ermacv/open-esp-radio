@@ -110,11 +110,22 @@ pub fn open_i2c_power<K: SettleCounter + WaitTally + ?Sized>(
     // The vendor reads the power word before it writes the tie set, after
     // the RF circuits' power; ours writes the trigger without reading: a
     // stated difference of the pair `cargo vendor-run pair open-i2c-xpd`.
+    let begun = crate::measure::begins(counter);
+    let bound = crate::measure::take(crate::measure::ASK_BOUND);
+    let mut reads = 0;
     super::configure_open_i2c_power(registers);
     let sampled = SDM_POLL.tallied(counter, Polled::SdmStable, || {
         let read = read_byte(counter, registers, SDM_SAMPLE, record, site)?;
-        Ok::<_, PhyFault>((read == PHY_I2C_SDM_STABLE_VALUE).then_some(()))
+        reads += 1;
+        Ok::<_, PhyFault>((read == PHY_I2C_SDM_STABLE_VALUE && !bound).then_some(()))
     })?;
+    let kind = if bound {
+        crate::measure::set(crate::measure::BOUND_READS, reads);
+        crate::measure::SUPPLY_BOUND
+    } else {
+        crate::measure::SUPPLY
+    };
+    crate::measure::ends(counter, kind, begun);
     let stability = match sampled.seen() {
         crate::wait::Seen::Ready => SdmStability::Stable,
         crate::wait::Seen::NotReady => SdmStability::NotSeen,

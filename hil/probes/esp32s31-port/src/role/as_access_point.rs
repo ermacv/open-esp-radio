@@ -223,6 +223,20 @@ pub(crate) fn asks(
     ))
 }
 
+/// Give the engine the frame of `asked`.
+pub(crate) fn writes(
+    on: On<'_, '_, '_, '_, '_>,
+    asked: &oer_hil_services_wifi_port::Write,
+) -> Result<Rest, Refusal> {
+    let to = FrameTo::Client(named(asked.at)?);
+    let frame = super::written(on.port, asked, on.now)?;
+    let [ticket, ..] = BssTickets::of([(); BSS_COMMANDS]).frames;
+    Ok(on.engine.bss(
+        BssCommand::Frame(ticket, to, frame),
+        &mut on.ends.turn(on.port, on.now),
+    ))
+}
+
 /// What the ADDBA Request came to, once it ended, and what is left to do.
 pub(crate) fn asked(on: On<'_, '_, '_, '_, '_>) -> (Rest, Option<FrameEnd>) {
     let owed = on.engine.clients_follow(&mut on.ends.turn(on.port, on.now));

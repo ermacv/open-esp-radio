@@ -120,6 +120,23 @@ impl<P: Placement> Baseband<P> {
         });
     }
 
+    /// Measure branch.
+    pub fn update_front_end_without_scale(&mut self) {
+        // SOURCE(esp32s31): ROM_REV0_PHY_FE_REG_UPDATE, S31_ESP_PACS_SVD.
+        self.modify_word_0c08_opaque(|w| {
+            w.set_bit_25_opaque();
+        });
+        // SOURCE(esp32s31): ROM_REV0_PHY_FE_REG_UPDATE, S31_ESP_PACS_SVD.
+        self.modify_word_0c08_opaque(|w| {
+            w.set_bit_26_opaque();
+        });
+        // SOURCE(esp32s31): ROM_REV0_PHY_FE_REG_UPDATE, S31_ESP_PACS_SVD.
+        self.modify_adc_rate_and_front_end_control(|w| {
+            w.set_bit_0_opaque(Bit0Opaque::High)
+                .set_bit_1_opaque(Bit1Opaque::High);
+        });
+    }
+
     /// The complete ROM `phy_fe_reg_update`, which the vendor's firmware runs in
     /// place of libphy's function of that name: three fresh-read RMW edges, then
     /// `phy_dac_scale_set(1)`, whose two edges the library's has not.

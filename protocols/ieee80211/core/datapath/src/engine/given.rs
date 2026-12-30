@@ -316,6 +316,12 @@ pub(super) struct Goes {
 /// Write the numbers of the MPDU `mpdu`, whose MAC header is `header` octets: its Sequence Number,
 /// and behind the header the CCMP header of what was `drawn` for it.
 fn number(mpdu: &mut [u8], header: usize, sequence: SequenceNumber, drawn: Option<Drawn>) {
+    // Measure branch: a control frame has no such field, and a number that is written stays.
+    if mpdu.first().is_some_and(|first| first & 0x0c == 0x04)
+        || mpdu.get(22..24).is_some_and(|own| own != [0, 0])
+    {
+        return;
+    }
     if let Some(field) = mpdu
         .get_mut(SEQUENCE_CONTROL..)
         .and_then(|rest| rest.first_chunk_mut::<2>())
