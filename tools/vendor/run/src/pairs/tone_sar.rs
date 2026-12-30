@@ -1,12 +1,12 @@
 //! The pairs of the wait for the power detector's converter: the ROM's `phy_pwdet_tone_start`, one conversion,
-//! against [`start_conversion`]; and the ROM's `phy_pwdet_code_cal`, whose eight ours waits for otherwise, against [`pwdet`].
+//! against [`start_conversion`]; and the ROM's `phy_pwdet_code_cal`, whose eight wait as that one does, against [`pwdet`].
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_ip_espressif_fe_block::registers::power_detector_sar_control_status;
 use oer_ip_espressif_fe_model::power_detector::{Conversion, Sar, SarScript};
 use oer_portable_machine_model::{JournalLog, JournalPlaces, RunDuration, offset};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
-    PhyTxCalibrationParameters, ReadyPoll, TransmitDcPoints, Unwatched, pwdet,
+    PhyTxCalibrationParameters, TransmitDcPoints, Unwatched, pwdet,
     record::{PhyRecord, WaitSite},
     start_conversion,
 };
@@ -40,14 +40,7 @@ pub const PAIR: Pair<Busy> = Pair {
     models,
     run_ours: |_, counter, log| {
         made(log, |hardware, record, site| {
-            start_conversion::<_, _>(
-                counter,
-                hardware,
-                ReadyPoll::Tone,
-                &mut Unwatched,
-                record,
-                site,
-            )
+            start_conversion::<_, _>(counter, hardware, &mut Unwatched, record, site)
         })
     },
     answered: &[],
@@ -71,9 +64,8 @@ pub const REFERENCE: Pair<Busy> = Pair {
         })
     },
     differences: &[
-        "the wait of each conversion has an end in time, and holds nothing between its samples",
+        "the wait of each conversion has an end, and a microsecond is held between its samples",
     ],
-    expected: super::Expected::Call(expected_of_reference),
     ..PAIR
 };
 
@@ -103,18 +95,9 @@ fn made<'c>(
     .map(|()| super::Made::accesses(log))
 }
 
-/// `vendor` with `pace` between the samples of the converter's ready bit.
-fn paced(vendor: &[Step], pace: Option<RunDuration>) -> Vec<Step> {
-    with_pace(
-        vendor,
-        fe::REGION,
-        offset!(power_detector_sar_control_status::OFFSET),
-        pace,
-    )
-}
-
-/// How ours differs from the vendor's `phy_pwdet_tone_start`, computed from the vendor's steps: the vendor's,
-/// but **the wait has an end, and a microsecond is held between its samples** (`READY_POLL`, 40 samples).
+/// How ours differs from the vendor's `phy_pwdet_tone_start`, and `phy_pwdet_code_cal` whose conversions are that
+/// function's, computed from the vendor's steps: the vendor's, but **the wait has an end, and a
+/// microsecond is held between its samples** (`READY_POLL`, 40 samples).
 ///
 /// The vendor reads the ready bit again at once, for ever; a converter that never ends would hold the PHY's task
 /// with it. The end is counted in samples, and the hold gives the count a length, 39 µs, twice the longest
@@ -123,15 +106,10 @@ fn paced(vendor: &[Step], pace: Option<RunDuration>) -> Vec<Step> {
 ///
 /// SOURCE: rev0 ROM `phy_pwdet_tone_start`; `CLAUDE.md`, "Execution" (a poll has a named count and period).
 fn expected(vendor: &[Step]) -> Vec<Step> {
-    paced(vendor, Some(RunDuration::from_micros(1)))
-}
-
-/// How ours differs from the vendor's `phy_pwdet_code_cal`, computed from the vendor's steps: the vendor's, but
-/// **the wait of each conversion has an end in time**, the observation settle's 20 µs, and reads again at once as
-/// the vendor's does (`ReadyPoll::Reference`). So what [`expected`] says of a conversion elsewhere is not so in
-/// this function's.
-///
-/// SOURCE: as [`expected`].
-fn expected_of_reference(vendor: &[Step]) -> Vec<Step> {
-    paced(vendor, None)
+    with_pace(
+        vendor,
+        fe::REGION,
+        offset!(power_detector_sar_control_status::OFFSET),
+        RunDuration::from_micros(1),
+    )
 }

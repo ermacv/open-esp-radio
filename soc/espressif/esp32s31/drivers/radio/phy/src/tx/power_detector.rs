@@ -7,12 +7,8 @@
 //! through the global `phy_param` pointer.
 //!
 //! No completion interrupt for the recovered three-bit SAR-ready field is
-//! evidenced in the ROM symbol graph or public S31 material. Rust therefore
-//! preserves that hardware poll. Each [`PhyPwdetReadyBinding`] consumes
-//! exactly one issued identity and performs one volatile read; an outer async
-//! executor decides when to issue another sample and owns the finite
-//! deadline. The ROM spin loop and synchronous microsecond delays are not
-//! copied.
+//! evidenced in the ROM symbol graph or public S31 material, so the field is
+//! polled, by the converter's one wait ([`crate::tx::sar::READY_POLL`]).
 
 use oer_ip_espressif_fe_block::power_detector::{DetectorReference, SarCode};
 
@@ -94,7 +90,7 @@ impl ReferenceCodes {
 
 /// The SAR's reference control before each reference measurement and
 /// after the last: rev0 ROM `phy_pwdet_ref_code`'s three stores.
-pub(super) const REFERENCE_CONTROLS: [DetectorReference; 3] = [
+const REFERENCE_CONTROLS: [DetectorReference; 3] = [
     DetectorReference::new(0),
     DetectorReference::new(0x5555),
     DetectorReference::new(0xaaaa),
@@ -107,12 +103,55 @@ const SAMPLES_PER_REFERENCE: core::num::NonZeroU8 =
         None => panic!("a reference takes conversions"),
     };
 
+/// `phy_pwdet_ref_code`, whole: the reference tone, then for each of the two codes its control written and the average
+/// of four conversions; then the last control.
+///
+/// Every conversion waits by [`READY_POLL`](crate::tx::sar::READY_POLL), the one wait of the converter.
+///
+/// SOURCE: rev0 ROM `phy_pwdet_ref_code`: `+0x1c` calls the original `phy_start_tx_tone_step(1, 0x80, 0x50, 0, 0, 0)`,
+/// `+0x26` and `+0x52` store what `phy_get_tone_sar_dout_(4)` returns as it is.
+///
+/// # Errors
+///
+/// [`PhyFault`]: a conversion's poll never saw ready, the record keeping `site`; the tone and the control are left
+/// for the caller's levels.
+pub(super) fn reference_codes<
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<ReferenceCodes, crate::fault::PhyFault> {
+    let [first, second, last] = REFERENCE_CONTROLS;
+    crate::hardware::configure_phy_power_control_tone(
+        registers,
+        crate::hardware::ToneSelector::Calibration,
+        crate::tx::calibration::ToneAttenuation::from_quarters(0x50),
+    );
+    let mut codes = [SarCode::new(0); 2];
+    for (code, control) in codes.iter_mut().zip([first, second]) {
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+            .set_power_detector_reference(control);
+        *code = crate::tx::sar::tone_sar::<K>(
+            counter,
+            registers,
+            SAMPLES_PER_REFERENCE,
+            crate::tx::calibration::TONE_ARM,
+            record,
+            site,
+        )?;
+    }
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .set_power_detector_reference(last);
+    Ok(ReferenceCodes::of(codes))
+}
+
 /// `phy_pwdet_code_cal`, whole: nothing when the parameters say it is
 /// calibrated; otherwise PBUS in its debug mode with the entry's force
 /// tests ([`crate::tx::calibration::PbusDebug`]), inside it the
-/// calibration path ([`crate::tx::calibration::CalibrationPath`]), the
-/// tone, and for each of the two reference codes its control and the
-/// average of four conversions; then the last control.
+/// calibration path ([`crate::tx::calibration::CalibrationPath`]) and the
+/// reference codes ([`reference_codes`]).
 ///
 /// SOURCE: rev0 ROM `phy_pwdet_code_cal` at `0x2f82_b432` and
 /// `phy_pwdet_ref_code`.
@@ -142,34 +181,7 @@ pub fn pwdet<
                 CalibrationPath::new(counter, registers, record, site),
                 |path| {
                     let (registers, record) = path.parts();
-                    // Rev0 ROM `phy_pwdet_ref_code+0x1c` calls the original
-                    // `phy_start_tx_tone_step(1, 0x80, 0x50, 0, 0, 0)`.
-                    crate::hardware::configure_phy_power_control_tone(
-                        registers,
-                        crate::hardware::ToneSelector::Calibration,
-                        crate::tx::calibration::ToneAttenuation::from_quarters(0x50),
-                    );
-                    let [first, second, last] = REFERENCE_CONTROLS;
-                    let mut codes = [SarCode::new(0); 2];
-                    for (code, control) in codes.iter_mut().zip([first, second]) {
-                        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-                            .set_power_detector_reference(control);
-                        // Complete rev0 ROM `phy_pwdet_ref_code+0x26` and
-                        // `+0x52` store the raw `phy_get_tone_sar_dout_(4)`
-                        // return value directly.
-                        *code = crate::tx::sar::tone_sar::<K>(
-                            counter,
-                            registers,
-                            SAMPLES_PER_REFERENCE,
-                            crate::tx::sar::ReadyPoll::Reference,
-                            crate::tx::calibration::TONE_ARM,
-                            record,
-                            site,
-                        )?;
-                    }
-                    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-                        .set_power_detector_reference(last);
-                    Ok(ReferenceCodes::of(codes))
+                    reference_codes::<K>(counter, registers, record, site)
                 },
             )
         },

@@ -654,7 +654,6 @@ pub(crate) fn power_attenuation<
             counter,
             registers,
             TWO_SAMPLES,
-            crate::tx::sar::ReadyPoll::Tone,
             crate::tx::sar::ToneArm::Kept,
             record,
             site,
@@ -747,13 +746,7 @@ pub(crate) fn tx_cap_search<
                 crate::record::WaitSite::TxCapField,
             )?;
             let sample = crate::tx::sar::tone_sar::<K>(
-                counter,
-                registers,
-                ONE_SAMPLE,
-                crate::tx::sar::ReadyPoll::Tone,
-                TONE_ARM,
-                record,
-                site,
+                counter, registers, ONE_SAMPLE, TONE_ARM, record, site,
             )?;
             if sample > best_sample {
                 best_sample = sample;

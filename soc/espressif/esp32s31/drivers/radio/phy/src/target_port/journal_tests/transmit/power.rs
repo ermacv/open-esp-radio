@@ -318,12 +318,7 @@ mod tx_power {
                         return;
                     }
                     if code == 1 {
-                        if !vendor_reference_codes(
-                            counter,
-                            hardware,
-                            crate::tx::sar::ReadyPoll::Tone,
-                            clear,
-                        ) {
+                        if !vendor_reference_codes(counter, hardware, clear) {
                             return;
                         }
                         // `phy_tx_pwctrl_init_cal_new`: the channel and its

@@ -103,18 +103,15 @@ type Journalled<'h, 'a, A = Devices> = runs::Journalled<'h, 'a, A>;
 
 /// The vendor's SAR conversion (`phy_pwdet_tone_start`): the tone's first
 /// path armed, 1 µs, the SAR's trigger, 2 µs, then its ready status polled;
-/// ready, the arm cleared when `cleared` and the sample read. A tone's poll
-/// reads up to forty times, 1 µs between, a reference's for one
-/// observation settle of 20 µs: the counts and the holds are ours
-/// (`READY_POLL`, the observation settle). None: never
-/// ready.
+/// ready, the arm cleared when `cleared` and the sample read. The poll
+/// reads up to forty times, 1 µs between: the count and the holds are ours
+/// (`READY_POLL`). None: never ready.
 ///
 /// SOURCE: ROM_REV0_PHY_POWER_DETECTOR (`phy_pwdet_tone_start`, which
 /// spins on the ready field).
 fn vendor_conversion<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
     hardware: &mut Journalled<'_, '_, A>,
-    poll: crate::tx::sar::ReadyPoll,
     cleared: crate::tx::sar::ToneArm,
 ) -> Option<u16> {
     use oer_ip_espressif_fe_block::registers::tone_path_0_control::ToneEnableOrArm as PhyTone;
@@ -125,32 +122,18 @@ fn vendor_conversion<A: Answers>(
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
         .trigger_power_detector_sar();
     settle(counter, Duration::from_micros(2));
-    let ready = match poll {
-        crate::tx::sar::ReadyPoll::Tone => {
-            let mut ready = false;
-            for read in 1..=40 {
-                if oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-                    .power_detector_ready()
-                {
-                    ready = true;
-                    break;
-                }
-                if read < 40 {
-                    settle(counter, Duration::from_micros(1));
-                }
-            }
-            ready
+    let mut ready = false;
+    for read in 1..=40 {
+        if oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+            .power_detector_ready()
+        {
+            ready = true;
+            break;
         }
-        crate::tx::sar::ReadyPoll::Reference => oer_portable_time_contracts_settle::settle(
-            runs::poll(counter, Duration::from_micros(20)),
-            || {
-                oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-                    .power_detector_ready()
-                    .then_some(())
-            },
-        )
-        .is_ok(),
-    };
+        if read < 40 {
+            settle(counter, Duration::from_micros(1));
+        }
+    }
     if !ready {
         return None;
     }
@@ -166,7 +149,7 @@ fn vendor_conversion<A: Answers>(
 }
 
 /// The vendor's tone average (`phy_get_tone_sar_dout_`): `count`
-/// conversions polled by `poll`, their sum over their count rounded down;
+/// conversions, their sum over their count rounded down;
 /// a conversion never ready ends it.
 ///
 /// SOURCE: ROM_REV0_PHY_POWER_DETECTOR (`phy_get_tone_sar_dout_`).
@@ -174,12 +157,11 @@ fn vendor_average<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
     hardware: &mut Journalled<'_, '_, A>,
     count: u32,
-    poll: crate::tx::sar::ReadyPoll,
     cleared: crate::tx::sar::ToneArm,
 ) -> Option<u16> {
     let mut sum = 0_u32;
     for _ in 0..count {
-        sum += u32::from(vendor_conversion(counter, hardware, poll, cleared)?);
+        sum += u32::from(vendor_conversion(counter, hardware, cleared)?);
     }
     Some(u16::try_from(sum / count).expect("an average of samples"))
 }
@@ -315,14 +297,13 @@ pub(super) fn vendor_byte<A: Answers>(
 
 /// The vendor's reference codes (`phy_pwdet_ref_code`): the power control
 /// tone at 0x50 with the selector 0x80; the controls 0 and 0x5555, each
-/// before an average of four conversions polled by `poll`; then 0xaaaa. A
+/// before an average of four conversions; then 0xaaaa. A
 /// conversion never ready ends it, the tone left: whether it ended.
 ///
 /// SOURCE: rev0 ROM `phy_pwdet_ref_code`.
 fn vendor_reference_codes<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
     hardware: &mut Journalled<'_, '_, A>,
-    poll: crate::tx::sar::ReadyPoll,
     cleared: crate::tx::sar::ToneArm,
 ) -> bool {
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
@@ -333,7 +314,7 @@ fn vendor_reference_codes<A: Answers>(
     for control in [0, 0x5555].map(DetectorReference::new) {
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
             .set_power_detector_reference(control);
-        if vendor_average(counter, hardware, 4, poll, cleared).is_none() {
+        if vendor_average(counter, hardware, 4, cleared).is_none() {
             return false;
         }
     }
@@ -363,15 +344,7 @@ fn vendor_point<A: Answers>(
                 crate::journal_runs::attenuation(step),
             );
         for _ in 0..2 {
-            if vendor_average(
-                counter,
-                hardware,
-                2,
-                crate::tx::sar::ReadyPoll::Tone,
-                cleared,
-            )
-            .is_none()
-            {
+            if vendor_average(counter, hardware, 2, cleared).is_none() {
                 return false;
             }
         }
@@ -413,24 +386,16 @@ fn sample_of(power: i16) -> u16 {
 }
 
 /// A conversion whose SAR is never ready ends after its poll, a fault at the caller's site: a
-/// tone's after forty reads a microsecond apart, a reference's within one observation.
+/// tone's and a reference's alike after forty reads a microsecond apart.
 #[test]
 fn a_conversion_never_ready_ends_after_its_poll() {
-    for (poll, site, longest) in [
-        (crate::tx::sar::ReadyPoll::Tone, WaitSite::TxCap, 1 + 2 + 39),
-        (
-            crate::tx::sar::ReadyPoll::Reference,
-            WaitSite::TxPowerDetector,
-            1 + 2 + 20,
-        ),
-    ] {
+    for site in [WaitSite::TxCap, WaitSite::TxPowerDetector] {
         let log = JournalLog::new(sampled(Conversion::Never, Samples::Constant(0), IDLE));
         let mut record = PhyRecord::CLEAN;
         let result = with_sensed_hardware(&log, |hardware| {
             crate::tx::sar::convert::<_, _>(
                 &log,
                 hardware,
-                poll,
                 crate::tx::sar::ToneArm::Kept,
                 &mut crate::tx::sar::Unwatched,
                 &mut record,
@@ -448,7 +413,7 @@ fn a_conversion_never_ready_ends_after_its_poll() {
             .iter()
             .filter(|entry| matches!(entry, oer_portable_machine_model::Entry::Asked(_)))
             .count() as u64;
-        assert_eq!(log.time().now().as_micros() - asked, longest, "{site:?}");
+        assert_eq!(log.time().now().as_micros() - asked, 1 + 2 + 39, "{site:?}");
     }
 }
 

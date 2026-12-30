@@ -172,7 +172,7 @@ pub use tx::gain::GainAdjustment;
 pub use tx::iq::{PhyTxIqCalibrationRequest, PhyTxIqCalibrationVariant, tx_iq_calibration};
 pub use tx::power::{CurveCorrections, GainCurve, PhyTxTargetPowerProfile};
 pub use tx::power_detector::{ReferenceCodes, pwdet};
-pub use tx::sar::{ReadyPoll, Unwatched, start_conversion};
+pub use tx::sar::{Unwatched, start_conversion};
 pub use {
     analog::{
         crystal_duty::{CrystalDuties, CrystalDuty},

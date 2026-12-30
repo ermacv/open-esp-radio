@@ -16,7 +16,6 @@ use crate::tx::iq::{
     tx_iq_calibration, tx_iq_cover, tx_iq_init, tx_iq_linear_power, tx_iq_loopback,
     tx_iq_mis_power,
 };
-use crate::tx::sar::ReadyPoll;
 use PbusPath::{First, Second};
 use PhyTxIqCalibrationVariant::{Initial, Loopback};
 use Selector::{Bb, Rfrx, RftxA, RftxB};
@@ -103,7 +102,7 @@ fn vendor_linear_power<A: Answers>(
     hardware: &mut Journalled<'_, '_, A>,
     cleared: crate::tx::sar::ToneArm,
 ) -> bool {
-    (0..2).all(|_| vendor_average(counter, hardware, 2, ReadyPoll::Tone, cleared).is_some())
+    (0..2).all(|_| vendor_average(counter, hardware, 2, cleared).is_some())
 }
 
 /// The vendor's mismatch power (`phy_txiq_get_mis_pwr`): the polarity's
@@ -271,14 +270,7 @@ fn vendor_calibration<A: Answers>(
                 );
             // `phy_get_power_atten`: the tone step, then 2 µs.
             settle(counter, Duration::from_micros(2));
-            vendor_average(
-                counter,
-                hardware,
-                2,
-                ReadyPoll::Tone,
-                crate::tx::sar::ToneArm::Kept,
-            )
-            .is_some()
+            vendor_average(counter, hardware, 2, crate::tx::sar::ToneArm::Kept).is_some()
         })
         && vendor_cover(
             counter,

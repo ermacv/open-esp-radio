@@ -105,14 +105,7 @@ fn measured_search<A: Answers>(
             }
             settle(counter, Duration::from_micros(10));
             for _ in 0..2 {
-                if vendor_conversion(
-                    counter,
-                    hardware,
-                    crate::tx::sar::ReadyPoll::Tone,
-                    crate::tx::sar::ToneArm::Kept,
-                )
-                .is_none()
-                {
+                if vendor_conversion(counter, hardware, crate::tx::sar::ToneArm::Kept).is_none() {
                     counter.ran_out();
                     return false;
                 }

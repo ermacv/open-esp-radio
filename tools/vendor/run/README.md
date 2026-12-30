@@ -241,7 +241,7 @@ another.
 | `synthesizer-ready` | the ROM's `phy_wait_freq_set_busy` | `await_frequency` | the wait has an end, and a microsecond is held between its samples |
 | `synthesizer-switch` | the ROM's `phy_set_chan_freq_sw_start` | `switch_synthesizer` | the same, in its own wait |
 | `tone-sar` | the ROM's `phy_pwdet_tone_start` | `start_conversion` | the same, of the power detector's converter |
-| `pwdet-code-cal` | the ROM's `phy_pwdet_code_cal` | `pwdet` | its conversions' wait has an end in time and holds nothing between its samples |
+| `pwdet-code-cal` | the ROM's `phy_pwdet_code_cal` | `pwdet` | the same, of each of its conversions |
 | `frequency-table` | the library's `phy_set_chan_freq_hw_init(2, 4)`, which its registration makes | `channel_frequency_init` | the parameters of the frequency's memory are not read back from their registers, 95 reads: ours has them as constants |
 | `pbus-memory` | the ROM's `phy_set_pbus_mem` | `pbus_memory` | the six words of the groups' bounds are not read back to be kept for a wake: ours has them as a constant |
 | `tx-iq` | the ROM's `phy_rfcal_txiq` in its two forms | `tx_iq_calibration` | the tone's word is not read ahead of the measurement; the end takes back the arm, the mode and the polarity, where the vendor stores the word that it read |

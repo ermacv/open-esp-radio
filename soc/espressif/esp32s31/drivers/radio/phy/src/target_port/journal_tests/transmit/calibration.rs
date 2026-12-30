@@ -153,14 +153,8 @@ mod power_attenuation {
                     vendor_tone_at(hardware, step);
                     settle(counter, Duration::from_micros(2));
                     assert!(
-                        vendor_average(
-                            counter,
-                            hardware,
-                            2,
-                            crate::tx::sar::ReadyPoll::Tone,
-                            crate::tx::sar::ToneArm::Kept
-                        )
-                        .is_some()
+                        vendor_average(counter, hardware, 2, crate::tx::sar::ToneArm::Kept)
+                            .is_some()
                     );
                 }
             },
@@ -257,14 +251,7 @@ mod power_attenuation {
                 vendor_tone_at(hardware, 40);
                 settle(counter, Duration::from_micros(2));
                 assert!(
-                    vendor_average(
-                        counter,
-                        hardware,
-                        2,
-                        crate::tx::sar::ReadyPoll::Tone,
-                        crate::tx::sar::ToneArm::Kept
-                    )
-                    .is_none()
+                    vendor_average(counter, hardware, 2, crate::tx::sar::ToneArm::Kept).is_none()
                 );
             },
         );
@@ -295,8 +282,7 @@ fn vendor_search<A: Answers>(
     for (bank, largest) in [(0, 7), (1, 13)] {
         for value in (0..=largest).rev() {
             if !vendor_field(counter, hardware, capacitance(bank, value))
-                || vendor_conversion(counter, hardware, crate::tx::sar::ReadyPoll::Tone, cleared)
-                    .is_none()
+                || vendor_conversion(counter, hardware, cleared).is_none()
             {
                 return false;
             }
