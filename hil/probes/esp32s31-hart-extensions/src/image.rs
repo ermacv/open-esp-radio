@@ -144,7 +144,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         boot,
         last,
         writer: WRITER.take(writer),
-        observing: Observing,
+        observing: Observing(chip.cache_counters, chip.cache),
         commanding: Ordering { order, end },
     };
     pinned!(host = serve(&mut host));
@@ -244,11 +244,18 @@ static WRITER: Place<start::First, oer_hil_agent::Writer> =
     Place::new(oer_hil_agent::Writer::new());
 
 /// What the console answers at once.
-struct Observing;
+struct Observing(
+    oer_soc_espressif_esp32s31_hal::peripherals::cache::CacheCounters,
+    oer_soc_espressif_esp32s31_drivers_cache::L1Cache,
+);
 
 impl service::Observer for Observing {
     fn buffers(&mut self, _: AskBuffers) -> Buffers {
         crate::cases::buffers()
+    }
+
+    fn window(&mut self, asked: service::AskWindow) -> service::Window {
+        crate::windows::window(&mut self.0, &mut self.1, asked.kind)
     }
 }
 

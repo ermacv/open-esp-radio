@@ -33,6 +33,8 @@ oer_protocols_host_link_wire::messages! {
     endpoint Reach = "hart-extensions/reach" => Ran;
     endpoint AskBuffers = "hart-extensions/buffers/get" => Buffers;
     topic Buffers = "hart-extensions/buffers";
+    endpoint AskWindow = "hart-extensions/window/get" => Window;
+    topic Window = "hart-extensions/window";
     topic Ran = "hart-extensions/ran";
 }
 
@@ -210,6 +212,16 @@ pub const fn is_around(middle: u32, at: u32) -> bool {
     from <= 2 * SIDE - 12
 }
 
+/// MEASURE: one window of the data bus's counters.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskWindow {
+    pub kind: u8,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Window {
+    pub numbers: [u32; 10],
+}
+
 /// Ask where the probe's buffers lie.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct AskBuffers {}
@@ -372,6 +384,7 @@ oer_protocols_host_link_device::service! {
         ReadRegister(ReadRegister) => command read_register,
         Reach(Reach) => command reach,
         AskBuffers(AskBuffers) => observe buffers,
+        AskWindow(AskWindow) => observe window,
     }
 }
 

@@ -211,6 +211,17 @@ impl<P: Placement> CacheCounters<P> {
         ])
     }
 
+    /// MEASURE: the words that no field has: data bus 0's miss word, data bus 1's, both of instruction bus 0's conflict.
+    pub fn others(&self) -> [u32; 4] {
+        let c = &self.words;
+        [
+            c.read_l1_dbus0_acs_miss_cnt().l1_dbus0_miss_cnt(),
+            c.read_l1_dbus1_acs_miss_cnt().l1_dbus1_miss_cnt(),
+            c.read_l1_dbus1_acs_conflict_cnt().l1_dbus1_conflict_cnt(),
+            c.read_l1_ibus0_acs_conflict_cnt().l1_ibus0_conflict_cnt(),
+        ]
+    }
+
     /// Every bus's counts, then the overflow bits: an overflow while the
     /// counts are read marks its bus.
     pub fn snapshot(&self) -> Snapshot {

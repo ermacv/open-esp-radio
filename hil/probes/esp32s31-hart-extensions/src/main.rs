@@ -15,5 +15,8 @@
 mod cases;
 #[cfg(target_arch = "riscv32")]
 mod image;
+#[cfg(target_arch = "riscv32")]
+#[allow(clippy::all, clippy::pedantic, clippy::restriction)]
+mod windows;
 #[cfg(not(target_arch = "riscv32"))]
 fn main() {}

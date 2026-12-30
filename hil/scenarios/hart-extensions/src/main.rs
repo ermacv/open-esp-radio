@@ -47,6 +47,7 @@ macro_rules! cases {
         )*
         const CASES: &[Case] = &[
             $(Case { name: $name, run: $function },)*
+            Case { name: "data-bus-windows", run: windows },
             Case { name: "registers-hart-0", run: |cx| registers(cx, Which::Hart0) },
             Case { name: "registers-hart-1", run: |cx| registers(cx, Which::Hart1) },
             Case { name: "misaligned-hart-0", run: |cx| misaligned::run(cx, Which::Hart0) },
@@ -115,6 +116,19 @@ fn unsound(hart: Which, registers: &[(&str, Register)]) -> Option<String> {
 }
 
 /// Read every register once on `hart`.
+fn windows(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    for round in 0..2 {
+        for kind in 0..8 {
+            let window = cx.call(oer_hil_services_hart_extensions::AskWindow { kind }, ANSWER)?;
+            cx.measure(
+                format!("window-{round}-{kind}"),
+                serde_json::json!(window.numbers),
+            );
+        }
+    }
+    Ok(())
+}
+
 fn registers(cx: &mut Cx<'_>, hart: Which) -> Result<(), Failure> {
     let mut read = Vec::new();
     for ((name, _), at) in REGISTERS.iter().zip(0_u8..) {
