@@ -177,6 +177,14 @@ impl FieldPlan<'_> {
     fn family_first(&self) -> bool {
         self.field.family.as_ref().is_none_or(|f| f.index == 0)
     }
+
+    /// The values whose type its register's module has: no dictionary's, and a family's once, with its
+    /// first lane.
+    fn own_values(&self) -> Option<&Values> {
+        let values = self.values.as_ref().filter(|values| !values.shared);
+        values.filter(|_| self.family_first())
+    }
+
     pub fn method(&self) -> String {
         names::ident(&self.family_stem())
     }
@@ -969,7 +977,7 @@ impl<'m> TypePlan<'m> {
             for field in template.fields.iter().filter(|field| field.family_first()) {
                 let mut names = vec![field.method()];
                 if field.values.as_ref().is_some_and(|values| !values.complete) {
-                    names.push(format!("{}_variant", field.stem));
+                    names.push(format!("{}_variant", field.family_stem()));
                 }
                 if field.setter() {
                     names.push(format!("set_{}", field.family_stem()));
@@ -1078,6 +1086,11 @@ fn field_plan<'m>(
             "its write range lies outside the field",
         ));
     }
+    // The lanes of a family are one field: one name, one type of its values.
+    let indexed_stem = field
+        .family
+        .as_ref()
+        .map(|family| names::snake(names::strip(&family.name, prefix)));
     let values = if field.values.is_empty() {
         None
     } else {
@@ -1089,8 +1102,9 @@ fn field_plan<'m>(
                 .iter()
                 .map(|value| (value.name.as_str(), value.value, &value.description)),
         )?;
+        let own = indexed_stem.as_deref().unwrap_or(&stem);
         Some(Values {
-            name: names::camel(field.dictionary.as_deref().unwrap_or(&stem)),
+            name: names::camel(field.dictionary.as_deref().unwrap_or(own)),
             variants,
             complete,
             shared: field.dictionary.is_some(),
@@ -1145,10 +1159,7 @@ fn field_plan<'m>(
     }
     Ok(FieldPlan {
         field,
-        indexed_stem: field
-            .family
-            .as_ref()
-            .map(|family| names::snake(names::strip(&family.name, prefix))),
+        indexed_stem,
         stem,
         low,
         width,
@@ -1327,13 +1338,16 @@ pub fn render_register_module(output: &mut String, template: &Template<'_>) {
                 field.mask()
             ),
         );
-        if let Some(values) = field.values.as_ref().filter(|values| !values.shared) {
+        if let Some(values) = field.own_values() {
+            let family = field.field.family.as_ref();
+            let name = family.map_or(&field.field.name, |family| &family.name);
             render_values(
                 output,
-                &format!("the `{}` field", field.field.name),
+                &format!("the `{name}` field"),
                 values,
                 field.ones(),
-                Some(field.low),
+                // A family's value has a place in each lane.
+                family.is_none().then_some(field.low),
             );
         }
         if field.setter == Setter::Range
@@ -1856,24 +1870,46 @@ fn render_getter(output: &mut String, field: &FieldPlan<'_>, receiver: &str) {
         return;
     }
     if let Some(family) = &field.field.family {
-        let expression = match bits(field.width) {
+        let lane = format!("{BITS}U32::<{}>::field::<0>(bits)", bits(field.width));
+        let native = match bits(field.width) {
             1 => format!("{BITS}U32::<1>::field::<0>(bits).get() != 0"),
             8 => format!("{BITS}U8::<8>::field_u32::<0>(bits).get()"),
             16 => format!("{BITS}U16::<16>::field_u32::<0>(bits).get()"),
             32 => "bits".into(),
             _ => "oer_portable_values_bounded::bits::U32::field::<0>(bits)".to_string(),
         };
-        line(
-            output,
-            format_args!(
-                "/// Read one indexed field.\n#[inline]\npub const fn {}({receiver}, index: oer_portable_values_bounded::Index<{}>) -> {} {{\nlet shift = {}u32.wrapping_add(index.to_u32().wrapping_mul({}u32));\nlet bits = self.0.wrapping_shr(shift);\n{expression}\n}}",
-                field.method(),
-                family.count,
-                field.native(),
-                field.low.to_u32(),
-                family.stride.cast_unsigned()
-            ),
-        );
+        let mut reader = |doc: &str, name: &str, returns: &str, expression: &str| {
+            line(
+                output,
+                format_args!(
+                    "/// {doc}\n#[inline]\npub const fn {name}({receiver}, index: oer_portable_values_bounded::Index<{}>) -> {returns} {{\nlet shift = {}u32.wrapping_add(index.to_u32().wrapping_mul({}u32));\nlet bits = self.0.wrapping_shr(shift);\n{expression}\n}}",
+                    family.count,
+                    field.low.to_u32(),
+                    family.stride.cast_unsigned()
+                ),
+            );
+        };
+        // As a field alone: by its name where each value has one, else by its number, and by a name
+        // if it has one.
+        let method = field.method();
+        let one = "Read one indexed field.";
+        let named = field.value_type(None);
+        match &field.values {
+            Some(values) if values.complete => {
+                let expression = format!("{named}::from_field({lane}.get())");
+                reader(one, &method, &named, &expression);
+            }
+            Some(_) => {
+                reader(one, &method, &field.native(), &native);
+                reader(
+                    "One indexed field as its declared value, if it is one.",
+                    &format!("{}_variant", field.family_stem()),
+                    &format!("Option<{named}>"),
+                    &format!("{named}::from_bits({lane})"),
+                );
+            }
+            None => reader(one, &method, &field.native(), &native),
+        }
         return;
     }
     match &field.field.description {
@@ -2245,10 +2281,10 @@ fn render_dictionary_enums(
 /// the number or a bounded range) takes a name too: `From` of its enum into
 /// the setter's type, with no truncation, when every name lies in the range.
 fn render_open_from(output: &mut String, field: &FieldPlan<'_>) {
-    let Some(values) = field.values.as_ref().filter(|values| !values.shared) else {
+    let Some(values) = field.own_values() else {
         return;
     };
-    if field.field.family.is_some() || !field.setter() {
+    if !field.setter() {
         return;
     }
     let name = &values.name;

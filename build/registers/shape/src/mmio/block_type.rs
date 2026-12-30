@@ -322,7 +322,6 @@ fn fields(file: &mut TypeFile, path: &Path) -> Result<(), Error> {
             };
             check_name(&field.name, true).map_err(|e| Error::new(path, &field.name, e))?;
             if !matches!(field.class, FieldClass::Plain | FieldClass::ReadOnly)
-                || !field.values.is_empty()
                 || field.pointer.is_some()
                 || field.write_range.is_some()
                 || field.value_range.is_some()
@@ -330,7 +329,7 @@ fn fields(file: &mut TypeFile, path: &Path) -> Result<(), Error> {
                 return Err(Error::new(
                     path,
                     &field.name,
-                    ErrorKind::Dim("field families admit plain or read-only native lanes".into()),
+                    ErrorKind::Dim("a field family has plain or read-only lanes, without an address or a range".into()),
                 ));
             }
             let (low, width) =

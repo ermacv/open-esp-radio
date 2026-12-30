@@ -1524,7 +1524,10 @@ its `%s` name expands from zero, its `bits` select the first lane, and the
 signed stride is in bits. Every lane must fit its register and remain
 disjoint. Readers and writers take one `Index<count>` and preserve every
 other lane and unassigned bit. The bus operation remains a whole-word access.
-Constrained fields, pointers and action fields do not admit field `dim`.
+Its `values` have one type for all lanes, named after the family without `%s`, or
+their dictionary's; its readers and its writer are those of
+[a field alone](#field-accessors), by an index.
+A field with a write range, a pointer or an action does not admit `dim`.
 
 ## Tests
 
