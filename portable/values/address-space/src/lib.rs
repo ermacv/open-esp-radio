@@ -40,8 +40,9 @@ use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 
 /// The linked image's address space: its VMAs. It is the 32-bit address
-/// space the image runs in, its memory-mapped registers included: a
-/// register block's base is a position of this space.
+/// space of the hart that the image runs on, its memory-mapped registers
+/// included: a register block's base is a position of this space, and so is
+/// a word that a debugger reads through that hart.
 #[derive(Clone, Copy, Debug)]
 pub enum Image {}
 

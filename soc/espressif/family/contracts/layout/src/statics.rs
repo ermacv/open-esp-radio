@@ -104,9 +104,9 @@ macro_rules! uncached_static {
 /// claim is in the critical BSS, which every boot zeroes: a fatal path reaches
 /// both without a cache. The record is of any type whose every bit pattern is a
 /// value (`bytemuck::AnyBitPattern`), or the boot's stage word
-/// ([`boot_stage`](crate::boot_stage)) or its count of the starts
-/// ([`starts`](crate::starts)), which the links place at the chip's
-/// fixed addresses, or the words the mask ROM keeps for the bootstrap.
+/// or its count of the starts, which the links place at the chip's
+/// fixed addresses, or the words the mask ROM keeps for the bootstrap: the
+/// last two are `oer-soc-espressif-family-starts`'s, which who writes them names.
 ///
 /// ```
 /// oer_soc_espressif_family_contracts_layout::retained_static! {
@@ -139,12 +139,12 @@ macro_rules! retained_static {
     };
     ($(#[$attribute:meta])* $vis:vis static $name:ident: start words;) => {
         $crate::retained_static! {
-            @cell $(#[$attribute])* $vis static $name: $crate::starts::StartWords, ".retained.start_words", "start_words"
+            @cell $(#[$attribute])* $vis static $name: ::oer_soc_espressif_family_starts::words::StartWords, ".retained.start_words", "start_words"
         }
     };
     ($(#[$attribute:meta])* $vis:vis static $name:ident: rom stood;) => {
         $crate::retained_static! {
-            @cell $(#[$attribute])* $vis static $name: $crate::starts::Stood, ".rom.stood", "rom_stood"
+            @cell $(#[$attribute])* $vis static $name: ::oer_soc_espressif_family_starts::words::Stood, ".rom.stood", "rom_stood"
         }
     };
     (@cell $(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty, $section:tt, $held:tt) => {

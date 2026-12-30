@@ -289,7 +289,7 @@ struct Forms {
 }
 
 /// The octets that both links keep for the bootstrap's words of a start (`start-words.rs`), which
-/// the layout crate compares with the words.
+/// `soc/espressif/family/starts` compares with the words.
 pub fn start_words() -> String {
     format!(
         "/// What the links keep below the boot's stage word.\n\

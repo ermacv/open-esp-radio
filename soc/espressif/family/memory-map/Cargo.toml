@@ -1,0 +1,12 @@
+[package]
+name = "oer-soc-espressif-family-memory-map"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The type of the address map of a staged boot of an Espressif chip"
+
+[lints]
+workspace = true

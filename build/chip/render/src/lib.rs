@@ -197,7 +197,7 @@ fn boot_mode(mode: oer_build_chip_facts::FlashMode) -> &'static str {
 
 fn region(region: Region) -> String {
     format!(
-        "const {{ oer_soc_espressif_family_contracts_layout::Region::new({:#010x}, {:#010x}).expect(\"region end fits u32\") }}",
+        "const {{ oer_soc_espressif_family_memory_map::Region::new({:#010x}, {:#010x}).expect(\"region end fits u32\") }}",
         region.origin(),
         region.length()
     )
@@ -315,8 +315,8 @@ impl StagedLayout {
             image_segment_header_bytes: staged.image_segment_header_bytes,
             retained,
             retained_reserved_tail: kept.retained_reserved_tail,
-            boot_stage_word: second_stage::boot_stage_word(memory, stage)?,
-            start_words: second_stage::start_words(memory, stage)?,
+            boot_stage_word: second_stage::boot_stage_word(memory, stage)?.get(),
+            start_words: second_stage::start_words(memory, stage)?.get(),
             analysis_stack_bytes,
             stacks,
             analysis_isr_stack_bytes,
@@ -369,7 +369,7 @@ impl StagedLayout {
     }
 }
 
-/// The Rust source of a chip's `LAYOUT` (`oer_soc_espressif_family_contracts_layout::Layout`)
+/// The Rust source of a chip's `LAYOUT` (`oer_soc_espressif_family_memory_map::Layout`)
 /// with its compile-time check, from its facts, its second stage and the
 /// stack policy's task- and interrupt-stack placeholders of the analysis-only
 /// link.
@@ -396,7 +396,7 @@ pub fn layout_source(staged: &StagedLayout) -> String {
          // `{id}` (its layers from the ISA to the board) and the chip's stack\n\
          // policy; edit those, not this.\n\n\
          /// The staged-boot layout of `{id}` on {board}.\n\
-         pub const LAYOUT: oer_soc_espressif_family_contracts_layout::Layout = oer_soc_espressif_family_contracts_layout::Layout {{\n\
+         pub const LAYOUT: oer_soc_espressif_family_memory_map::Layout = oer_soc_espressif_family_memory_map::Layout {{\n\
          \x20   sram: {sram},\n\
          \x20   bootstrap_sram: {bootstrap_sram},\n\
          \x20   second_stage_loader_start: {loader:#010x},\n\
@@ -419,7 +419,7 @@ pub fn layout_source(staged: &StagedLayout) -> String {
          /// What the shared linker scripts align to (`[staged]` and\n\
          /// `[interrupts]`, each with its `SOURCE:`): the links and the\n\
          /// bootstrap's check of the flash sweep's own constant read it.\n\
-         pub const LINK: oer_soc_espressif_family_contracts_layout::LinkAlignments = oer_soc_espressif_family_contracts_layout::LinkAlignments {{\n\
+         pub const LINK: oer_soc_espressif_family_memory_map::LinkAlignments = oer_soc_espressif_family_memory_map::LinkAlignments {{\n\
          \x20   entry_loop_step_bytes: {step},\n\
          \x20   image_segment_bytes: {segment},\n\
          \x20   stack_bytes: {stack},\n\
@@ -1115,11 +1115,11 @@ mod tests {
         let tasks = 0x4000;
         let layout = layout(&facts, &s31_stage(), tasks, 0x8000).expect("a staged layout");
         for field in [
-            "sram: const { oer_soc_espressif_family_contracts_layout::Region::new(0x2f000000, 0x00080000).expect(\"region end fits u32\") },",
-            "bootstrap_sram: const { oer_soc_espressif_family_contracts_layout::Region::new(0x2f000000, 0x0007afc0).expect(\"region end fits u32\") },",
+            "sram: const { oer_soc_espressif_family_memory_map::Region::new(0x2f000000, 0x00080000).expect(\"region end fits u32\") },",
+            "bootstrap_sram: const { oer_soc_espressif_family_memory_map::Region::new(0x2f000000, 0x0007afc0).expect(\"region end fits u32\") },",
             "second_stage_loader_start: 0x2f06cfb0,",
-            "psram: const { oer_soc_espressif_family_contracts_layout::Region::new(0x50000000, 0x01000000).expect(\"region end fits u32\") },",
-            "retained: const { oer_soc_espressif_family_contracts_layout::Region::new(0x2e000000, 0x00008000).expect(\"region end fits u32\") },",
+            "psram: const { oer_soc_espressif_family_memory_map::Region::new(0x50000000, 0x01000000).expect(\"region end fits u32\") },",
+            "retained: const { oer_soc_espressif_family_memory_map::Region::new(0x2e000000, 0x00008000).expect(\"region end fits u32\") },",
             "retained_reserved_tail: 24,",
             "boot_stage_word: 0x2e007fe4,",
             "analysis_isr_stack_bytes: 0x8000,",
@@ -1175,12 +1175,12 @@ mod tests {
             .expect("the chip has a secondary hart");
         let tasks = 16;
         let build = tempfile::tempdir().expect("a private compiler fixture");
-        let layout_sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../soc/espressif/family/contracts/layout/src");
+        let family =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../soc/espressif/family");
         let prefix = format!(
-            "mod oer_soc_espressif_family_contracts_layout {{\n#[path = {boot:?}] pub mod boot;\n#[path = {memory:?}] mod memory;\npub use memory::{{Layout, LinkAlignments, Region}};\n}}\n",
-            boot = layout_sources.join("boot.rs"),
-            memory = layout_sources.join("memory.rs"),
+            "mod oer_soc_espressif_family_contracts_layout {{\n#[path = {boot:?}] pub mod boot;\n}}\n#[path = {map:?}] mod oer_soc_espressif_family_memory_map;\n",
+            boot = family.join("contracts/layout/src/boot.rs"),
+            map = family.join("memory-map/src/lib.rs"),
         );
         let compile = |name: &str, generated: String| {
             let source = build.path().join(format!("{name}.rs"));

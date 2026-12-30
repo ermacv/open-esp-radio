@@ -224,6 +224,7 @@ only for code proved neutral.
 | `engine` | Who computes behind a contract: the data plane over the lower MAC's; software or a block over the cipher's |
 | `policy` | In a family's `radio/<protocol>/`: the family's values behind a core's seam, above the port; it names no driver and no HAL item |
 | `contracts/` | What a chip's HAL and the family's platform agree on: the platform's side of a chip and the staged layout |
+| `starts`, `stage-two`, `memory-map` | In a family's root, what separate programs read of a staged boot: the words that a start leaves in retained memory, the header of the stage-two image, the type of a chip's address map |
 | `interrupt-table` | The bindings of an image's interrupts: what the chip's controller, the drivers and the platform agree on, with the router that makes its proofs. A chip's is its one table for the images on `oer`, with what stands on its rows |
 | `platform/` | Startup and execution; a chip's holds what an image needs of the board that carries it |
 | `composition` | How a chip's parts are joined for an image; one crate per chip |
@@ -288,9 +289,6 @@ is `ip/<vendor>/testing/words`, taken as a model is.
 
 - `portable/records` knows who reports: `trace` numbers the domains, the PHY and
   Wi-Fi among them. The numbers go to their owners.
-- `soc/espressif/family/contracts/layout` holds, beside the hand-off's contract,
-  what separate programs read: the header of the stage-two image, the boot's
-  stage word and the address map. These are formats, and leave the contract.
 - Two packages have a role their folder does not say
   ([the table](../tools/test/layers/README.md#roles)), each until its code is what
   the folder says.

@@ -1,4 +1,4 @@
-//! The boot's stage word ([`oer_soc_espressif_family_contracts_layout::boot_stage`])
+//! The boot's stage word ([`oer_soc_espressif_family_starts::stage`])
 //! as the bootstrap reads and writes it.
 //!
 //! Two writers take turns on the one word at the chip's fixed address
@@ -10,7 +10,7 @@
 //! through the board's JTAG.
 //!
 //! Beside it the bootstrap counts the starts
-//! ([`oer_soc_espressif_family_contracts_layout::starts`]): the number it raises and
+//! ([`oer_soc_espressif_family_starts::words`]): the number it raises and
 //! the stage it found are its own words, which the runtime reads, and so are the slow
 //! clock's rate that it measured, where the PSRAM is read, and the step and the reason of a
 //! start that refused.
@@ -19,9 +19,9 @@ use oer_portable_memory_placement::retained::RetainedCell;
 use oer_protocols_host_link_line::text;
 use oer_protocols_host_link_wire::{Before, Table, Text};
 use oer_soc_espressif_family_boot::slow_clock::SlowClockRate;
-use oer_soc_espressif_family_contracts_layout::{
-    boot_stage::BootStage,
-    starts::{self, Start, Stood},
+use oer_soc_espressif_family_starts::{
+    stage::BootStage,
+    words::{self, Start, Stood},
 };
 
 oer_soc_espressif_family_contracts_layout::retained_static! {
@@ -98,7 +98,7 @@ pub fn previous() -> Previous {
 
 /// Why the start before this one refused; none where it did not. It is asked behind
 /// [`count`], by whose number the last one is known.
-pub fn last_refused() -> Option<starts::Refused> {
+pub fn last_refused() -> Option<words::Refused> {
     let held = STARTS.try_lock()?;
     oer_portable_machine_mmio::read_volatile(&*held).last_refused()
 }
@@ -107,12 +107,11 @@ pub fn last_refused() -> Option<starts::Refused> {
 /// `texts`.
 pub fn refuse(texts: Table, step: Text, reason: Text) {
     if let Some(mut held) = STARTS.try_lock() {
-        let words =
-            oer_portable_machine_mmio::read_volatile(&*held).refused_with(starts::Refused {
-                table: texts.0,
-                step: step.number(),
-                reason: reason.number(),
-            });
+        let words = oer_portable_machine_mmio::read_volatile(&*held).refused_with(words::Refused {
+            table: texts.0,
+            step: step.number(),
+            reason: reason.number(),
+        });
         // Volatile: the next start reads the words, nothing here does.
         oer_portable_machine_mmio::write_volatile(&mut *held, words);
     }
@@ -138,7 +137,7 @@ pub fn slow_clock(rate: SlowClockRate) {
     hand_on(&STARTS, rate);
 }
 
-fn hand_on(starts: &RetainedCell<starts::StartWords>, rate: SlowClockRate) {
+fn hand_on(starts: &RetainedCell<words::StartWords>, rate: SlowClockRate) {
     if let Some(mut held) = starts.try_lock() {
         let words = oer_portable_machine_mmio::read_volatile(&*held).measured(rate.rate().get());
         // Volatile: the runtime reads the words, nothing here does.
@@ -148,11 +147,11 @@ fn hand_on(starts: &RetainedCell<starts::StartWords>, rate: SlowClockRate) {
 
 /// Hand on what this start found of the PSRAM's read point: to the runtime, or, where the
 /// start ends on it, to a host that asks the board why it stays dark.
-pub fn psram_read(found: starts::PsramRead) {
+pub fn psram_read(found: words::PsramRead) {
     told(&STARTS, found);
 }
 
-fn told(starts: &RetainedCell<starts::StartWords>, found: starts::PsramRead) {
+fn told(starts: &RetainedCell<words::StartWords>, found: words::PsramRead) {
     if let Some(mut held) = starts.try_lock() {
         let words = oer_portable_machine_mmio::read_volatile(&*held).searched(found);
         // Volatile: the runtime or a host reads the words, nothing here does.
@@ -164,7 +163,7 @@ fn told(starts: &RetainedCell<starts::StartWords>, found: starts::PsramRead) {
 /// sequence of frames goes on from.
 pub fn said(texts: Table, before: Before) {
     if let Some(mut held) = STARTS.try_lock() {
-        let words = oer_portable_machine_mmio::read_volatile(&*held).said(starts::Spoken {
+        let words = oer_portable_machine_mmio::read_volatile(&*held).said(words::Spoken {
             table: texts.0,
             next: before.next,
             lost: u16::try_from(before.lost).unwrap_or(u16::MAX),
@@ -188,8 +187,8 @@ pub fn reached(stage: BootStage) {
 mod tests {
     use oer_protocols_host_link_line::text;
 
-    use super::{Previous, Table, asked, count, last_refused, previous, reached, refuse, starts};
-    use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
+    use super::{Previous, Table, asked, count, last_refused, previous, reached, refuse, words};
+    use oer_soc_espressif_family_starts::stage::BootStage;
 
     #[test]
     fn the_word_keeps_the_last_stage_written_and_names_it() {
@@ -213,12 +212,11 @@ mod tests {
         use oer_portable_values_bounded::bits::U32;
         use oer_portable_values_counter::Hertz;
         use oer_soc_espressif_family_boot::slow_clock::SlowClockRate;
-        use oer_soc_espressif_family_contracts_layout::starts;
+        use oer_soc_espressif_family_starts::words;
         oer_soc_espressif_family_contracts_layout::retained_static! {
-            static KEPT: starts::StartWords;
+            static KEPT: words::StartWords;
         }
-        *KEPT.try_lock().unwrap() =
-            starts::StartWords::NONE.started(Some(BootStage::Psram), [3, 4]);
+        *KEPT.try_lock().unwrap() = words::StartWords::NONE.started(Some(BootStage::Psram), [3, 4]);
         let rate = SlowClockRate::counted(
             Hertz::constant::<40_000_000>(),
             U32::<15>::constant::<1024>(),
@@ -231,7 +229,7 @@ mod tests {
         assert_eq!(words.number(), Some(super::Start::FIRST));
         assert_eq!(words.found(), Some(BootStage::Psram));
         assert_eq!(words.stood(), [3, 4]);
-        let found = starts::PsramRead::Nowhere { sensor: 69 };
+        let found = words::PsramRead::Nowhere { sensor: 69 };
         super::told(&KEPT, found);
         let words = *KEPT.try_lock().unwrap();
         assert_eq!(words.psram_read(), Some(found));
@@ -251,7 +249,7 @@ mod tests {
         assert_eq!(last_refused(), None);
         refuse(Table(7), text!("flash"), text!("flash-busy"));
         count(Previous::Reached(BootStage::Brownout), [0; 2]);
-        let why = starts::Refused {
+        let why = words::Refused {
             table: 7,
             step: text!("flash").number(),
             reason: text!("flash-busy").number(),

@@ -21,6 +21,7 @@ oer-os-process = { path = "../../os/process" }
 serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
+oer-portable-values-address-space = { path = "../../portable/values/address-space" }
 oer-os-files = { path = "../../os/files", features = ["test-support"] }
 oer-os-process = { path = "../../os/process", features = ["test-support"] }
 oer-portable-values-bounded = { path = "../../portable/values/bounded" }

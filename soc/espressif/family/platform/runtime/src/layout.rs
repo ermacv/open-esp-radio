@@ -27,7 +27,7 @@ unsafe extern "C" {
 
 /// The image's identity: the stage-two payload CRC-32 the image packer wrote
 /// into the header and the bootstrap checked before it started the runtime
-/// (`oer_soc_espressif_family_contracts_layout::stage_two`). Two builds of different
+/// (`oer_soc_espressif_family_stage_two`). Two builds of different
 /// payloads differ in it but by chance.
 pub fn payload_crc32() -> u32 {
     // The packer writes the word after the link: never the linked zero.

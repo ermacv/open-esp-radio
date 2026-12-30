@@ -19,8 +19,9 @@ oer-build-pins-artifacts = { path = "../../build/pins/artifacts" }
 oer-build-image-bundle = { path = "../../build/image/bundle" }
 oer-os-files = { path = "../../os/files" }
 oer-os-process = { path = "../../os/process" }
+oer-portable-values-address-space = { path = "../../portable/values/address-space" }
 oer-portable-values-bounded = { path = "../../portable/values/bounded" }
-oer-soc-espressif-family-contracts-layout = { path = "../../soc/espressif/family/contracts/layout" }
+oer-soc-espressif-family-starts = { path = "../../soc/espressif/family/starts" }
 oer-os-serial = { path = "../../os/serial" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

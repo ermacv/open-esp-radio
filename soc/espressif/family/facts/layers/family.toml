@@ -1013,7 +1013,7 @@ stack-swap = [
 ]
 
 # The staged boot's host contract: the stage-two header the image pipeline
-# packs (soc/espressif/family/contracts/layout stage_two.rs). The input sections the
+# packs (soc/espressif/family/stage-two). The input sections the
 # runtime linker script zeroes, which the image linker refuses initialized
 # bytes in, are `[[sections]]`' (`zeroed-inputs`, derived).
 [staged]

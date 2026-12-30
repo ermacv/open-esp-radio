@@ -38,19 +38,6 @@ pub enum BootStage {
     WideResetAsked,
 }
 
-/// Every stage, in order.
-pub const STAGES: [BootStage; 9] = [
-    BootStage::Start,
-    BootStage::Brownout,
-    BootStage::Init,
-    BootStage::FlashTuned,
-    BootStage::Psram,
-    BootStage::DestinationCrc,
-    BootStage::Handoff,
-    BootStage::RuntimeEntered,
-    BootStage::WideResetAsked,
-];
-
 impl BootStage {
     /// The stage's code in the word's lower half. It is the stage's for good and says no order,
     /// so that a start reads the word of an older image right. Five was the flash's own checksum,
@@ -93,20 +80,37 @@ impl BootStage {
     /// that is not one stage's whole [`Self::word`], tag included. Garbage
     /// is never a stage.
     pub const fn read(word: u32) -> Option<Self> {
-        let mut index = 0;
-        while index < STAGES.len() {
-            if STAGES[index].word() == word {
-                return Some(STAGES[index]);
-            }
-            index += 1;
-        }
-        None
+        Some(match word ^ TAG {
+            1 => Self::Start,
+            2 => Self::Brownout,
+            3 => Self::Init,
+            4 => Self::Psram,
+            6 => Self::DestinationCrc,
+            7 => Self::FlashTuned,
+            8 => Self::Handoff,
+            9 => Self::RuntimeEntered,
+            10 => Self::WideResetAsked,
+            _ => return None,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{BootStage, STAGES};
+    use super::BootStage;
+
+    /// Every stage, in order.
+    const STAGES: [BootStage; 9] = [
+        BootStage::Start,
+        BootStage::Brownout,
+        BootStage::Init,
+        BootStage::FlashTuned,
+        BootStage::Psram,
+        BootStage::DestinationCrc,
+        BootStage::Handoff,
+        BootStage::RuntimeEntered,
+        BootStage::WideResetAsked,
+    ];
 
     #[test]
     fn each_stage_reads_back_from_its_word_and_no_two_share_a_word_or_a_name() {

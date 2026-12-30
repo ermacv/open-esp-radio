@@ -1,0 +1,15 @@
+[package]
+name = "oer-soc-espressif-family-stage-two"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The header of the stage-two image that the bootstrap of an Espressif chip loads, and the place of its checksum"
+
+[dev-dependencies]
+oer-portable-values-checksum = { path = "../../../../portable/values/checksum" }
+
+[lints]
+workspace = true

@@ -212,7 +212,7 @@ binding reads. Each word is checked by itself and has one writer:
 
 | Word | Writer | Where |
 | --- | --- | --- |
-| this start's number, and the stage found | the bootstrap, once it holds the core beside the harts | right below the boot's stage word ([`starts`](../../contracts/layout/src/starts.rs)) |
+| this start's number, and the stage found | the bootstrap, once it holds the core beside the harts | right below the boot's stage word ([`words`](../../starts/src/words.rs)) |
 | where each hart stood when it was reset, as the ROM kept it | the bootstrap, as it counts | beside the number |
 | the slow clock's rate, which this start measured | the bootstrap, once it measured it; it clears the last start's as it counts | beside the number |
 | the step at which a start refused in its bootstrap and why, by the numbers of their texts, under that start's number | the bootstrap, as it refuses; the next start keeps it for its program | beside the number |

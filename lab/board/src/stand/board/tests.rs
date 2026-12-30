@@ -93,7 +93,10 @@ fn a_chip_with_a_profile_yields_its_profiled_board() {
     let board = profiled(powered("esp32s31"), "esp32s31");
     assert!(!board.espflash_chip.is_empty());
     // The boot's stage word, below the second stage's retained reserve.
-    assert_eq!(board.words.boot_stage, Some(0x2e00_7fe4));
+    assert_eq!(
+        board.words.boot_stage,
+        Some(oer_portable_values_address_space::Address::new(0x2e00_7fe4))
+    );
     assert!(board.has_power());
     let steps = board
         .rungs()
@@ -304,7 +307,7 @@ fn a_port_that_cannot_be_read_refuses_before_any_power_or_reset() {
 /// A made-up reset-cause field: its values are never read, because the
 /// proof refuses before it reaches the board.
 const RESET_CAUSE: ResetCauseField = ResetCauseField {
-    address: 0x6000_8000,
+    address: oer_portable_values_address_space::Address::new(0x6000_8000),
     bit_offset: oer_portable_values_bounded::Index::constant::<0>(),
     bit_width: oer_portable_values_bounded::Length::constant::<6>(),
     power_on: 1,

@@ -1,0 +1,18 @@
+[package]
+name = "oer-soc-espressif-family-starts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "What a start of an Espressif chip leaves in reset-retained memory: the stage it reached, and the words that count the starts"
+
+[dependencies]
+bytemuck = { version = "1.25.2", default-features = false, features = ["derive"] }
+
+[build-dependencies]
+oer-build-chip-render = { path = "../../../../build/chip/render" }
+
+[lints]
+workspace = true

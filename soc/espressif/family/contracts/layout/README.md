@@ -1,31 +1,19 @@
 # Espressif staged-boot layout
 
 `oer-soc-espressif-family-contracts-layout` is the chip-neutral contract of the staged
-boot: the `Layout` type, in which each chip's layout crate
-(`soc/<vendor>/<soc>/platform/layout`) generates its address map from the chip facts
-(`oer-build-chip-facts`), the stage-two image header with the place of its checksum, the
-input sections the boot zeroes. It is a `no_std` library without hardware
-access, shared by the bootstrap, the stage-two runtime and the chip
-layouts. The links read the same facts through each chip's rendered
+boot: what the bootstrap and the stage-two runtime agree on without knowing each other, the
+input sections among it. It is a `no_std` library without hardware
+access. The links read the same facts through each chip's rendered
 scripts ([`oer-build-chip-render`](../../../../../build/chip/render/README.md)'s
 `script`), whose sections are the family's link rows
 (`[link]` of [`family.toml`](../../facts/layers/family.toml)).
 
-`Region` keeps its geometry private. Its const constructor refuses an
-exclusive end beyond `u32::MAX`; its const `first` and `after` operations
-refuse subregions outside that geometry. These operations return `Option`,
-Each derived region of `Layout` (the bootstrap's Flash text, the runtime's
-PSRAM) is computed once by the facts' tool and rendered as a field; the
-generated map admits each region in a const initializer and validates the
-whole layout in a const item, which compares each derived field with what
-its memory gives. The bootstrap rejects an invalid runtime PSRAM window
-through its header failure path.
+What separate programs read lies beside it: [the words a start leaves](../../starts/README.md),
+[the stage-two image's header](../../stage-two/README.md) and [the address map's type](../../memory-map/README.md).
+The bootstrap rejects an invalid runtime PSRAM window through its header failure path.
 
 | Module | Owns |
 | --- | --- |
-| `memory` | `Region` and `Layout`: SRAM, Flash XIP, PSRAM and retained regions, the second-stage loader bound, the bootstrap PSRAM probe page, the MMU page, the image headers before the bootstrap's text, the handoff SRAM margin, the stage-two PSRAM window, stack sizes and hart count |
-| `stage_two` | The little-endian image `Header`, its magic, ABI version (2) and size, the used-hart word (`harts_of`: one bit per hart with a task stack, which the bootstrap reads as a constant), and the place of the payload's CRC-32 (`CRC_OFFSET`), which `oer-portable-values-checksum`'s `RecordCrc32` computes with that field read as zero |
-| `starts` | The count of the chip's starts, which the bootstrap raises and keeps with the stage it found, right below the boot's stage word, and the runtime reads; beside it the slow clock's rate, which each start measures and hands on, and where each hart stood when it was reset, as the mask ROM kept it; and the step and the reason of a start that refused, for the next one |
 | `handoff` | `SecondaryEntry`, the generated entry a secondary hart's launch writes to its boot word (minted only by the runtime; the boot hart is refused at monomorphization) |
 | `zeroed` | The input sections the runtime's script places in regions the boot zeroes |
 | `statics` | `zeroed_static!` and `retained_static!`: a static in a section that every boot zeroes or that a reset keeps, by a name of a closed set |

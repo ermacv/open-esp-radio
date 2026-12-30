@@ -7,6 +7,7 @@
 //! OpenOCD reaches the same USB device's JTAG interface and resets the CPU
 //! through the debug module, which none of those faults affect. A board is named by its MAC (`adapter serial`).
 
+use oer_portable_values_address_space::{Address, Image};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -150,7 +151,7 @@ impl Openocd {
 
     /// The arguments that halt the chip, print the 32-bit word at `address`
     /// and let it run on, with no reset and no debugger server listening.
-    pub fn word_arguments(&self, chip: &str, mac: &str, address: u32) -> Vec<String> {
+    pub fn word_arguments(&self, chip: &str, mac: &str, address: Address<Image>) -> Vec<String> {
         let mut arguments = vec![
             String::from("-s"),
             self.scripts.display().to_string(),
@@ -170,7 +171,7 @@ impl Openocd {
         &self,
         chip: &str,
         mac: &str,
-        address: u32,
+        address: Address<Image>,
         timeout: Duration,
     ) -> crate::Result<u32> {
         let mut command = oer_os_process::Program::new(&self.program);
@@ -192,7 +193,12 @@ impl Openocd {
     /// registers and each word of `words`, and let every hart run on, with
     /// no reset and no debugger server listening. A hart that cannot be
     /// halted or read is named with OpenOCD's error, not skipped.
-    pub fn examine_arguments(&self, chip: &str, mac: &str, words: &[u32]) -> Vec<String> {
+    pub fn examine_arguments(
+        &self,
+        chip: &str,
+        mac: &str,
+        words: &[Address<Image>],
+    ) -> Vec<String> {
         let registers = EXAMINED.join(" ");
         let mut commands = format!(
             "init; foreach t [target names] {{ targets $t; \
@@ -226,7 +232,7 @@ impl Openocd {
         &self,
         chip: &str,
         mac: &str,
-        words: &[u32],
+        words: &[Address<Image>],
         timeout: Duration,
     ) -> crate::Result<Examination> {
         let mut command = oer_os_process::Program::new(&self.program);
@@ -295,7 +301,7 @@ const UNEXAMINED: &str = "unexamined";
 pub struct Examination {
     pub harts: Vec<HartView>,
     /// Each word asked, with its value when it was read.
-    pub words: Vec<(u32, Option<u32>)>,
+    pub words: Vec<(Address<Image>, Option<u32>)>,
 }
 
 /// One hart as the debugger saw it.
@@ -317,7 +323,7 @@ pub enum HartState {
 }
 
 /// The harts and words of an [`Openocd::examine`] log.
-fn parse_examination(log: &str, words: &[u32]) -> Examination {
+fn parse_examination(log: &str, words: &[Address<Image>]) -> Examination {
     let harts = log
         .lines()
         .filter_map(|line| line.trim_start().strip_prefix(&format!("{HART} ")))
@@ -356,12 +362,13 @@ const WORD: &str = "word";
 
 /// The word of the `word 0x20701030: 00000003` line OpenOCD echoed for
 /// `address`, among the lines of every word asked.
-fn parse_word(log: &str, address: u32) -> Option<u32> {
+fn parse_word(log: &str, address: Address<Image>) -> Option<u32> {
     log.lines()
         .filter_map(|line| line.trim_start().strip_prefix(&format!("{WORD} ")))
         .find_map(|line| {
             let (at, value) = line.split_once(':')?;
-            if u32::from_str_radix(at.trim().strip_prefix("0x")?, 16).ok()? != address {
+            let at = u32::from_str_radix(at.trim().strip_prefix("0x")?, 16).ok()?;
+            if Address::new(at) != address {
                 return None;
             }
             u32::from_str_radix(value.split_whitespace().next()?, 16).ok()
@@ -453,7 +460,8 @@ mod tests {
                    hart esp32s31.cpu1 unexamined Target not examined yet\n\
                    word 0x20701030: 00000003 \n\
                    word 0x50000000: ?\n";
-        let examination = parse_examination(log, &[0x2070_1030, 0x5000_0000]);
+        let examination =
+            parse_examination(log, &[Address::new(0x2070_1030), Address::new(0x5000_0000)]);
         assert_eq!(
             examination.harts,
             [
@@ -474,15 +482,25 @@ mod tests {
         );
         assert_eq!(
             examination.words,
-            [(0x2070_1030, Some(3)), (0x5000_0000, None)]
+            [
+                (Address::new(0x2070_1030), Some(3)),
+                (Address::new(0x5000_0000), None)
+            ]
         );
         // Each word is found at its own line, not only the first word's.
         let two = "word 0x20701030: 00000003 \nword 0x2e007fe4: b0070009 \n";
         assert_eq!(
-            parse_examination(two, &[0x2070_1030, 0x2e00_7fe4]).words,
-            [(0x2070_1030, Some(3)), (0x2e00_7fe4, Some(0xb007_0009))]
+            parse_examination(two, &[Address::new(0x2070_1030), Address::new(0x2e00_7fe4)]).words,
+            [
+                (Address::new(0x2070_1030), Some(3)),
+                (Address::new(0x2e00_7fe4), Some(0xb007_0009))
+            ]
         );
-        let arguments = openocd().examine_arguments("chip-b", "02:00:00:00:25:64", &[0x2070_1030]);
+        let arguments = openocd().examine_arguments(
+            "chip-b",
+            "02:00:00:00:25:64",
+            &[Address::new(0x2070_1030)],
+        );
         assert!(arguments.contains(&String::from("adapter serial 02:00:00:00:25:64")));
         let commands = arguments.last().unwrap();
         // Every hart, every register, the word; no reset; every hart runs on.
@@ -498,13 +516,17 @@ mod tests {
         let log = "Info : [esp32s31.cpu0] Target halted, PC=0x2f81f5a2\n\
                    word 0x20701030: 00000003 \n\
                    Info : shutdown command invoked\n";
-        assert_eq!(parse_word(log, 0x2070_1030), Some(3));
-        assert_eq!(parse_word(log, 0x2070_1034), None);
+        assert_eq!(parse_word(log, Address::new(0x2070_1030)), Some(3));
+        assert_eq!(parse_word(log, Address::new(0x2070_1034)), None);
         assert_eq!(
-            parse_word("Error: Target not examined yet\n", 0x2070_1030),
+            parse_word(
+                "Error: Target not examined yet\n",
+                Address::new(0x2070_1030)
+            ),
             None
         );
-        let arguments = openocd().word_arguments("chip-b", "02:00:00:00:25:64", 0x600b_0410);
+        let arguments =
+            openocd().word_arguments("chip-b", "02:00:00:00:25:64", Address::new(0x600b_0410));
         assert!(arguments.contains(&String::from("adapter serial 02:00:00:00:25:64")));
         let commands = arguments.last().unwrap();
         assert!(commands.contains("mdw 0x600b0410"), "{commands}");

@@ -1,7 +1,7 @@
 //! The number of this start, and how many came in a row without a well one.
 //!
 //! The bootstrap counts the starts
-//! ([`starts`](oer_soc_espressif_family_contracts_layout::starts)): one that ends
+//! ([`starts`](oer_soc_espressif_family_starts::words)): one that ends
 //! before this runtime counts as any other. The runtime reads the number once, as it
 //! enters, and has three words of its own: the last start that was well, the last that did not
 //! fail by its record, and the last that released a secondary hart. A program says when it is
@@ -14,9 +14,9 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use oer_portable_memory_placement::retained::RetainedCell;
 use oer_portable_values_counter::Hertz;
-use oer_soc_espressif_family_contracts_layout::starts::Mark;
-pub use oer_soc_espressif_family_contracts_layout::starts::{Refused, Start, Stood};
-use oer_soc_espressif_family_contracts_layout::{boot_stage::BootStage, starts};
+use oer_soc_espressif_family_starts::words::Mark;
+pub use oer_soc_espressif_family_starts::words::{Refused, Start, Stood};
+use oer_soc_espressif_family_starts::{stage::BootStage, words};
 
 use crate::last::Before;
 
@@ -67,12 +67,12 @@ pub(crate) fn entered() {
     THIS.store(this, Ordering::SeqCst);
 }
 
-fn held() -> starts::StartWords {
+fn held() -> words::StartWords {
     read(&WORDS)
 }
 
-fn read(words: &RetainedCell<starts::StartWords>) -> starts::StartWords {
-    words.try_lock().map_or(starts::StartWords::NONE, |words| {
+fn read(words: &RetainedCell<words::StartWords>) -> words::StartWords {
+    words.try_lock().map_or(words::StartWords::NONE, |words| {
         oer_portable_machine_mmio::read_volatile(&*words)
     })
 }
@@ -83,7 +83,7 @@ pub fn this() -> Option<Start> {
 }
 
 /// What the bootstrap of this start said on the console; none where it left nothing of it.
-pub fn spoken() -> Option<starts::Spoken> {
+pub fn spoken() -> Option<words::Spoken> {
     held().spoken()
 }
 
@@ -93,7 +93,7 @@ pub fn slow_clock() -> Option<Hertz> {
     rate(&WORDS)
 }
 
-fn rate(words: &RetainedCell<starts::StartWords>) -> Option<Hertz> {
+fn rate(words: &RetainedCell<words::StartWords>) -> Option<Hertz> {
     read(words).slow_clock_hertz().and_then(Hertz::new)
 }
 
@@ -315,11 +315,11 @@ mod tests {
     #[test]
     fn the_rate_is_what_the_bootstrap_measured_and_a_zero_is_none() {
         oer_soc_espressif_family_contracts_layout::retained_static! {
-            static KEPT: starts::StartWords;
+            static KEPT: words::StartWords;
         }
         let hold = |words| *KEPT.try_lock().unwrap() = words;
         assert_eq!(rate(&KEPT), None, "memory without a start");
-        let counted = starts::StartWords::NONE.started(None, [0; 2]);
+        let counted = words::StartWords::NONE.started(None, [0; 2]);
         hold(counted);
         assert_eq!(rate(&KEPT), None, "a start that measured none");
         hold(counted.measured(152_286));

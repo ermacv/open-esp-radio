@@ -202,6 +202,8 @@ pub(crate) fn role(path: &str) -> Option<Role> {
         ["soc", _, _, "ip", _, "model"] => Role::BlockModel,
         // What every chip of a vendor's family shares.
         ["soc", _, "family", "registers", _] => Role::Facts,
+        // What separate programs read: the words a start leaves, the staged image's header, the address map's type.
+        ["soc", _, "family", "starts" | "stage-two" | "memory-map"] => Role::Facts,
         ["soc", _, "family", "boot"] | ["soc", _, "family", "drivers", _] => Role::HardwareDriver,
         // A family's values behind a core's seam, above the port, among the
         // radio's drivers under it.

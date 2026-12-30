@@ -10,6 +10,8 @@ description = "Staged-boot address map of ESP32-S31-Function-CoreBoard-1"
 
 [dependencies]
 oer-soc-espressif-family-contracts-layout = { path = "../../../family/contracts/layout" }
+oer-soc-espressif-family-memory-map = { path = "../../../family/memory-map" }
+oer-soc-espressif-family-stage-two = { path = "../../../family/stage-two" }
 
 [build-dependencies]
 oer-build-chip-render = { path = "../../../../../build/chip/render" }

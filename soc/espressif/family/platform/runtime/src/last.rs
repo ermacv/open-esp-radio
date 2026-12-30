@@ -11,8 +11,8 @@ use crate::{
     fault_record::{Class, HartId, Head},
     name,
 };
-use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
-pub use oer_soc_espressif_family_contracts_layout::starts::Refused;
+use oer_soc_espressif_family_starts::stage::BootStage;
+pub use oer_soc_espressif_family_starts::words::Refused;
 
 use crate::{
     diagnostics::REASON,

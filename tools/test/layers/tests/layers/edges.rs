@@ -658,7 +658,7 @@ fn board_may_take(path: &str) -> bool {
         // What a board's program says to its host.
         || path.starts_with("protocols/host-link/")
         // What a boot leaves in the chip's memory for whoever looks at it.
-        || path == "soc/espressif/family/contracts/layout"
+        || path == "soc/espressif/family/starts"
         || (on_the_developers_machine(path)
             && !path.starts_with("lab/")
             && !path.starts_with("hil/host/"))
@@ -703,9 +703,10 @@ fn build_may_take(path: &str) -> bool {
 
 /// The edges from `build/` into a chip's code: a test that holds what the tool
 /// renders against what the chip's code has.
-const BUILD_ON_A_CHIP: [&str; 2] = [
+const BUILD_ON_A_CHIP: [&str; 3] = [
     "build/chip/profile [dev-dependencies]: oer-soc-espressif-esp32s31-platform-layout (soc/espressif/esp32s31/platform/layout)",
     "build/chip/profile [dev-dependencies]: oer-soc-espressif-family-contracts-layout (soc/espressif/family/contracts/layout)",
+    "build/chip/profile [dev-dependencies]: oer-soc-espressif-family-memory-map (soc/espressif/family/memory-map)",
 ];
 
 /// `cargo fw` and the harness of the scenarios work on anybody's board, and know of a laboratory by the way to a board
