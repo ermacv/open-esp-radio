@@ -34,7 +34,7 @@ use crate::station::{ANSWER, DUT, joins, leases, leases_in, names, stands};
 pub use crate::turns::main as he_by_turns;
 pub use crate::two::main as he_two;
 
-const CASES: [Case; 7] = [
+const CASES: [Case; 8] = [
     Case {
         name: "wpa2",
         within: Duration::from_secs(240),
@@ -44,6 +44,11 @@ const CASES: [Case; 7] = [
         name: "wpa3",
         within: Duration::from_secs(240),
         run: wpa3,
+    },
+    Case {
+        name: "a-password-with-an-identifier",
+        within: Duration::from_secs(300),
+        run: identified,
     },
     Case {
         name: "traffic",
@@ -232,8 +237,47 @@ fn wpa2(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// By WPA3, the same.
 fn wpa3(cx: &mut Cx<'_>) -> Result<(), Failure> {
     joined_by(cx, RouterSecurity::Wpa3, Security::Wpa3, |why| {
-        why == Why::Sae
+        // The access point answers a Confirm that does not verify with 15, or not at all (IEEE Std 802.11-2024,
+        // Table 9-80: the challenge's failure).
+        matches!(why, Why::Sae | Why::SaeRefused { status: 15 })
     })
+}
+
+/// The network's password has an identifier. The station that names it joins; one that names another is refused, and told
+/// so.
+fn identified(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (network, own) = Network::identified(cx, RouterSecurity::Wpa3)?;
+    let named = |identifier: &str| {
+        heapless::Vec::from_slice(identifier.as_bytes())
+            .map(Security::Wpa3Named)
+            .map_err(|_| Failure::Defect("an identifier is too long".to_owned()))
+    };
+    names(
+        cx,
+        &network,
+        named(&format!("{own}-another"))?,
+        network.passphrase(),
+    )?;
+    let refused = cx.device(DUT)?.call(Connect, GIVES_UP)?;
+    cx.measure("another-identifier", json!(format!("{refused:?}")));
+    check(
+        refused == Connected::GivenUp(Why::SaeRefused { status: 123 }),
+        format!("another identifier ended so: {refused:?}"),
+    )?;
+    names(cx, &network, named(&own)?, network.passphrase())?;
+    let linked = joins(cx, LINK)?;
+    cx.measure("its-identifier", json!(format!("{linked:?}")));
+    let expected = Protection::Rsn {
+        akm: Akm::Sae,
+        management: Management::Protected,
+    };
+    check(
+        linked.protection == expected,
+        format!("it is protected so: {:?}", linked.protection),
+    )?;
+    let address = leases(cx, LINK)?;
+    traffic::answers(cx, "by-its-identifier", address)?;
+    leaves(cx)
 }
 
 fn joined_by(
@@ -243,7 +287,7 @@ fn joined_by(
     is_wrong: impl Fn(Why) -> bool,
 ) -> Result<(), Failure> {
     let network = Network::served(cx, network)?;
-    names(cx, &network, security, network.another())?;
+    names(cx, &network, security.clone(), network.another())?;
     let wrong = cx.device(DUT)?.call(Connect, GIVES_UP)?;
     cx.measure("wrong-password", json!(format!("{wrong:?}")));
     let Connected::GivenUp(why) = wrong else {
@@ -257,7 +301,7 @@ fn joined_by(
     )?;
 
     let listens = network::Listens::begins(cx)?;
-    let took = names(cx, &network, security, network.passphrase())?;
+    let took = names(cx, &network, security.clone(), network.passphrase())?;
     let linked = joins(cx, LINK)?;
     let since = stands(cx)?;
     let heard = listens.ends(Eui48::new(since.own))?;
@@ -274,7 +318,7 @@ fn joined_by(
         linked.channel == network::CHANNEL,
         "it is on another channel",
     )?;
-    let expected = match (security, linked.protection) {
+    let expected = match (&security, linked.protection) {
         (
             Security::Wpa2,
             Protection::Rsn {
@@ -289,7 +333,7 @@ fn joined_by(
                 management: Management::Protected,
             },
         ) => true,
-        (Security::Wpa2 | Security::Wpa3, _) => false,
+        (Security::Wpa2 | Security::Wpa3 | Security::Wpa3Named(_), _) => false,
     };
     check(
         expected,

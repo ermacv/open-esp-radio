@@ -9,6 +9,7 @@ router.
 | --- | --- |
 | `wpa2` | A wrong password ends as one: a failed handshake, or the access point's farewell with reason 2 or 15. The right one links, by a pre-shared key, with management frames protected. The ear heard an open handshake |
 | `wpa3` | The same by SAE, whose wrong password ends the SAE exchange |
+| `a-password-with-an-identifier` | The network's password has an identifier in SAE. A station that names another is refused with status 123, and its host is told so; one that names it joins by SAE, and 9 of 10 pings come back |
 | `traffic` | An address; 9 of 10 pings of the router and 9 of 10 datagrams of this host come back; 64 KiB go over TCP and come back whole. No frame that the MAC acknowledged was lost for want of room |
 | `again` | A disconnect and a connect give the same link, and the same behind the radio's end and its second start, with the same address |
 | `five-minutes` | The router renews its group key every 30 s, which a station has to answer to keep its link. Ten datagrams a second go to the device and come back: the link never falls, no more than 30 of 3 000 are missing, and at the end the radio is down within 5 s, which it is once every buffer is home |
