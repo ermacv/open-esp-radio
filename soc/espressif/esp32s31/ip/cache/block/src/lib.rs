@@ -120,6 +120,45 @@ impl<P: Placement> L1Cache<P> {
         });
     }
 
+    /// MEASURE (770/16): critical word first and early restart, of the instruction caches and of the data cache.
+    #[inline(always)]
+    pub fn order_of_a_line(&mut self, code: [bool; 2], data: [bool; 2]) {
+        self.words.modify_l1_cache_wrap_around_ctrl(|w| {
+            w.assign_l1_icache0_wrap(code[0])
+                .assign_l1_dcache_wrap(data[0]);
+        });
+        self.words.modify_l1_cache_miss_access_ctrl(|w| {
+            w.assign_l1_icache0_miss_disable_access(code[1])
+                .assign_l1_cache_miss_disable_access(data[1]);
+        });
+    }
+
+    /// MEASURE (770/16): claim `size` octets of whole lines at `address` in the data cache, without their fetch where
+    /// `unread`. Whether it ended within its polls.
+    #[inline(always)]
+    pub fn claim(&mut self, address: u32, size: u32, unread: bool) -> bool {
+        self.words.modify_l1_dcache_preload_addr(|w| {
+            w.set_l1_dcache_preload_addr(address);
+        });
+        self.words.modify_l1_dcache_preload_size(|w| {
+            w.set_l1_dcache_preload_size(U32::field::<0>(size));
+        });
+        self.words.modify_l1_dcache_preload_ctrl(|w| {
+            w.assign_l1_dcache_preload_mode(unread)
+                .set_l1_dcache_preload_ena();
+        });
+        for _ in 0..100_000 {
+            if self
+                .words
+                .read_l1_dcache_preload_ctrl()
+                .l1_dcache_preload_done()
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Whether autoload is on in any of the three caches. It writes nothing.
     pub fn autoload(&self) -> Autoload {
         let core_0 = self

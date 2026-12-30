@@ -1539,7 +1539,7 @@ reserved = { mask = 0xffffff00, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 [[registers.fields]]
 name = "L1_DCACHE_PRELOAD_ENA"
 bits = "0"
-class = "self-clearing"
+class = "plain"
 description = "Configures whether to enable the preloading operation in dcache. Hardware will clear it once the operation has finished.\\\\1: Enable\\\\"
 
 [[registers.fields]]

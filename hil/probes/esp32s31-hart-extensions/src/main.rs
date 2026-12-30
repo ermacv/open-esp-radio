@@ -17,6 +17,10 @@ mod cases;
 mod image;
 #[cfg(target_arch = "riscv32")]
 #[allow(clippy::all, clippy::pedantic, clippy::restriction)]
-mod windows;
+#[expect(
+    unsafe_code,
+    reason = "MEASURE: the probe owns the lines of code that it walks"
+)]
+mod lines;
 #[cfg(not(target_arch = "riscv32"))]
 fn main() {}

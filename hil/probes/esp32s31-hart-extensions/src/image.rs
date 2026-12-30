@@ -255,7 +255,7 @@ impl service::Observer for Observing {
     }
 
     fn window(&mut self, asked: service::AskWindow) -> service::Window {
-        crate::windows::window(&mut self.0, &mut self.1, asked.kind)
+        crate::lines::window(&mut self.0, &mut self.1, asked.kind)
     }
 }
 

@@ -117,11 +117,13 @@ fn unsound(hart: Which, registers: &[(&str, Register)]) -> Option<String> {
 
 /// Read every register once on `hart`.
 fn windows(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    for round in 0..2 {
-        for kind in 0..8 {
+    for arbitration in [0, 64] {
+        for kind in
+            (0..12_u8).flat_map(|kind| [0, 16, 32, 48].map(|bits| arbitration | bits | kind))
+        {
             let window = cx.call(oer_hil_services_hart_extensions::AskWindow { kind }, ANSWER)?;
             cx.measure(
-                format!("window-{round}-{kind}"),
+                format!("line-{}-{}-{}", kind >> 6, kind >> 4 & 3, kind & 15),
                 serde_json::json!(window.numbers),
             );
         }
