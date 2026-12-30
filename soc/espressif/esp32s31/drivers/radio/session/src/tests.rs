@@ -9,7 +9,7 @@ use core::future::{Future, poll_fn};
 use core::pin::{Pin, pin};
 use core::task::{Context, Poll, Waker};
 use oer_ip_espressif_fe_model::readiness::Readiness;
-use oer_soc_espressif_esp32s31_testing_radio::running;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::hooked::running;
 use std::boxed::Box;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,6 +38,9 @@ use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::{
     HaltedMac, MacAtRest, ResetMac, UnresetMac, WifiOff, WifiOn,
 };
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::hooked::{
+    MacParts, wifi_off, with_mac_parts,
+};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{
     Home, Lent, Link, NeedsMac, NoRadio, Reset, SessionAsks, StopNeeded, TuneFailed, Tuned,
 };
@@ -56,7 +59,6 @@ use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::regions;
-use oer_soc_espressif_esp32s31_testing_radio::{MacParts, wifi_off, with_mac_parts};
 
 use super::{
     After, OnBusy, OnPhy, Radio, Release, RfPolicy, Run, Thresholds, Turned, With, phy_channel,

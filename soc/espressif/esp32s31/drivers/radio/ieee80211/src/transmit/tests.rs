@@ -4,14 +4,14 @@
 
 extern crate std;
 
-use crate::over_journal::at_reset;
+use crate::hooked::at_reset;
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::{MacBackoff, with_open};
 use std::boxed::Box;
 use std::vec::Vec;
 
 use crate::client::ResetMac;
-use crate::over_journal::{MacParts, with_mac_parts};
+use crate::hooked::{MacParts, with_mac_parts};
 use oer_ip_espressif_wifi_mac_block::transmit::{TxTable, longest_mpdu};
 use oer_ip_espressif_wifi_mac_model::transmit::{MacTransmitQueues, QueueIs};
 use oer_portable_machine_model::JournalPlaces;

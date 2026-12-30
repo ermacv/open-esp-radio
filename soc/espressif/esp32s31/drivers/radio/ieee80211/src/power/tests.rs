@@ -2,7 +2,7 @@
 
 extern crate std;
 
-use crate::over_journal::{MacParts, with_mac_parts};
+use crate::hooked::{MacParts, with_mac_parts};
 use oer_portable_machine_model::{JournalLog, Unmarked};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use std::vec::Vec;

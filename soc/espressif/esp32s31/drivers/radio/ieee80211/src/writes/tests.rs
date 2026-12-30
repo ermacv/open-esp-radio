@@ -5,7 +5,7 @@ extern crate std;
 use super::*;
 use std::vec::Vec;
 
-use crate::over_journal::with_mac;
+use crate::hooked::with_mac;
 use oer_ip_espressif_wifi_mac_block::registers::dictionaries::TriggerBasedTid;
 use oer_ip_espressif_wifi_mac_block::{MacKeyEntryIndex, MacRxAgreementIndex};
 use oer_portable_machine_model::JournalPlaces;

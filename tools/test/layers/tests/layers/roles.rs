@@ -150,10 +150,6 @@ pub(crate) enum Role {
     /// test support, a product package takes it only as a dev-dependency
     /// ([`test_support_breaches`]).
     ChipModels,
-    /// `soc/<vendor>/<soc>/testing/radio`: the chip's radio over the register journal, put together of the
-    /// own values of the HAL and of the port, and lent to the tests of the drivers above it. It alone of the test's packages stands on the
-    /// HAL; a product package takes it only as a dev-dependency, and the HAL never.
-    ChipRadio,
     Image,
     Tool,
 }
@@ -226,7 +222,6 @@ pub(crate) fn role(path: &str) -> Option<Role> {
         ["soc", _, _, "composition"] => Role::Composition,
         ["soc", _, _, "bootstrap"] => Role::Image,
         ["soc", _, _, "testing", "models"] => Role::ChipModels,
-        ["soc", _, _, "testing", "radio"] => Role::ChipRadio,
         // Either.
         ["soc", _, _, "platform", _] => Role::Platform,
         // A protocol's name in a chip's root: the chip's side of it, joined over the composition.
@@ -385,20 +380,6 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 | Role::UnitModel
                 | Role::Portable
                 | Role::HardwareAccess
-                | Role::TestSupport
-        ),
-        // The chip's radio for a test: the values of the HAL, and of the packages that a part of the radio
-        // left it for, over the PAC's partitions of a journal.
-        Role::ChipRadio => matches!(
-            to,
-            Role::Hal
-                | Role::HardwareDriver
-                | Role::ChipAdapter
-                | Role::Pac
-                | Role::ChipBlock
-                | Role::Unit
-                | Role::HardwareAccess
-                | Role::Portable
                 | Role::TestSupport
         ),
         // A block's model reads the block's words through the PAC's

@@ -5,7 +5,7 @@ extern crate std;
 use super::*;
 use std::vec::Vec;
 
-use crate::over_journal::with_mac;
+use crate::hooked::with_mac;
 use oer_portable_machine_model::JournalLog;
 use oer_protocols_ieee80211_wire::he::{HeOperationFields, HePeerState};
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;

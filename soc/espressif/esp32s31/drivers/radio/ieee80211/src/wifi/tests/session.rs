@@ -1,7 +1,7 @@
 //! The radio's session of these tests, and the registers of its MAC: it answers the port's
 //! questions as they are asked, from the notify itself, unless a case holds one back.
 
-use crate::over_journal::at_reset;
+use crate::hooked::at_reset;
 use core::cell::{Cell, RefCell};
 use core::pin::pin;
 use core::task::{Context, Waker};
@@ -13,8 +13,8 @@ use std::task::Wake;
 use std::vec::Vec;
 
 use crate::client::WifiOn;
-use crate::over_journal::ClocksAndPhy;
-use crate::over_journal::{MacParts, with_mac_parts};
+use crate::hooked::{MacParts, with_mac_parts};
+use crate::over_phy::{ClocksAndPhy, clocks_and_phy};
 use crate::registers::WifiRxDmaRegisters;
 use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 use oer_ip_espressif_wifi_mac_model::Receiver;
@@ -238,9 +238,8 @@ impl Session {
                 reply.give(match self.refuses.take() {
                     true => Err(NoRadio::Tracking),
                     false => {
-                        let MacParts { radio, access, .. } = self.parts();
-                        *self.radio.borrow_mut() = Some(radio);
-                        Ok(at_reset(access))
+                        *self.radio.borrow_mut() = Some(clocks_and_phy(self.log()));
+                        Ok(at_reset(self.parts().access))
                     }
                 });
             }

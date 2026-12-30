@@ -8,7 +8,7 @@
 //! The fences are among the accesses; the journal holds no word of the
 //! descriptors.
 
-use crate::over_journal::at_reset;
+use crate::hooked::at_reset;
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::{MacAddress, RxUnitsPerInterrupt};
 use oer_soc_espressif_esp32s31_testing_models::regions;
@@ -31,8 +31,8 @@ use oer_portable_memory_placement::OfOneTest;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
+use crate::hooked::{MacParts, with_mac_parts};
 use crate::init::{MacColdStartConfig, MacDelayEntropy, Started};
-use crate::over_journal::{MacParts, with_mac_parts};
 use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 
@@ -143,7 +143,7 @@ fn walker_enable<P: Placement>(walker: &mut RxDma<P>, enable: WalkerEnable) {
 }
 
 /// `mac_rxbuf_init`: its four words, the first two the image's DMA memory
-/// ([`DMA_MEMORY`](crate::over_journal::DMA_MEMORY)), a fence, and the whole BASE, a fence behind it.
+/// ([`DMA_MEMORY`](crate::hooked::DMA_MEMORY)), a fence, and the whole BASE, a fence behind it.
 fn walker_published<P: Reaches<DmaWindow>>(walker: &mut RxDma<P>) {
     walker.modify_rx_descriptor_upper_limit(|w| {
         w.set_offset(U32::constant::<0x1_f2ff>());

@@ -2,9 +2,9 @@
 //! out, and a second life as the first.
 
 use super::{LendsRadio, WifiOff, WifiOn};
-use crate::over_journal::running;
-use crate::over_journal::{ClocksAndPhy, clocks_and_phy};
-use crate::over_journal::{MacParts, wifi_off, with_mac_parts};
+use crate::hooked::running;
+use crate::hooked::{MacParts, wifi_off, with_mac_parts};
+use crate::over_phy::{ClocksAndPhy, clocks_and_phy};
 use core::future::Future as _;
 use core::task::{Context, Poll, Waker};
 use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
@@ -110,7 +110,7 @@ fn the_level_is_clocks_then_power_and_back() {
                     .opened(&())
                     .mask_all_power_interrupts();
                 pulse(&below.clocks.mac_reset(held.bus()));
-                below.phy.write_back_in_the_mac(WIDTH, held.bus());
+                below.words.write_back_in_the_mac(WIDTH, held.bus());
                 below.clocks.switch_wifi_off(&held);
             });
         },
@@ -272,11 +272,9 @@ fn a_stop_s_reset_ends_with_the_keys_erased() {
         log,
         |parts: MacParts<'_, JournalLog<FromFacts, Unmarked>>| {
             let MacParts {
-                mut radio,
-                access,
-                mut walker,
-                ..
+                access, mut walker, ..
             } = parts;
+            let mut radio = clocks_and_phy(log);
             let edge = WalkerEdge::of_modelled_ring(&mut walker);
             let halted = running(access).halt(edge, log);
             let from = writes(log).len();

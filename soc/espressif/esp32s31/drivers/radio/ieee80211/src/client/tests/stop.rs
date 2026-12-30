@@ -1,7 +1,8 @@
 //! The MAC's release after a quiet, and its halt, over the journal of register
 //! accesses, the MAC's activity answered by its model.
 
-use crate::over_journal::running;
+use crate::hooked::running;
+use crate::over_phy::clocks_and_phy;
 use oer_ip_espressif_wifi_mac_block::{
     MAC_STOP_HOLD, receive::WalkerEdge, registers::rx_control::WalkerEnable,
 };
@@ -14,7 +15,7 @@ use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use crate::client::{OpenMac, WifiOn};
-use crate::over_journal::{MacParts, with_mac, with_mac_parts};
+use crate::hooked::{MacParts, with_mac, with_mac_parts};
 use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 use oer_portable_machine_model::JournalPlaces;
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::WifiBusHeld;
@@ -80,11 +81,9 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                     let log = &*log;
                     with_mac_parts(log, |parts: MacParts<'_, JournalLog<Model, Unmarked>>| {
                         let MacParts {
-                            mut radio,
-                            access,
-                            mut walker,
-                            ..
+                            access, mut walker, ..
                         } = parts;
+                        let mut radio = clocks_and_phy(log);
                         let edge = WalkerEdge::of_modelled_ring(&mut walker);
                         let before = log.time().now();
                         let halted = running(access).halt(edge, log);
@@ -103,11 +102,9 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                     let log = &*log;
                     with_mac_parts(log, |parts: MacParts<'_, JournalLog<Model, Unmarked>>| {
                         let MacParts {
-                            mut radio,
-                            mut access,
-                            walker,
-                            ..
+                            mut access, walker, ..
                         } = parts;
+                        let mut radio = clocks_and_phy(log);
                         let mut walker = walker.into_modelled();
                         walker.modify_rx_control(|w| {
                             w.set_walker_enable(WalkerEnable::Disabled);
@@ -122,7 +119,7 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                         super::pulse(&radio.clocks.mac_reset(WifiBusHeld::shown::<
                             JournalPlaces<'_, Model, Unmarked>,
                         >(&())));
-                        radio.phy.write_back_in_the_mac(
+                        radio.words.write_back_in_the_mac(
                             width,
                             WifiBusHeld::shown::<JournalPlaces<'_, Model, Unmarked>>(&()),
                         );
