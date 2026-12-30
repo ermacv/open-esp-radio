@@ -69,6 +69,10 @@ oer_protocols_host_link_wire::messages! {
     topic GroupSent = "port/group-sent";
     endpoint Probe = "port/probe" => Probed;
     topic Probed = "port/probed";
+    endpoint Cycle = "port/cycle" => Cycled;
+    topic Cycled = "port/cycled";
+    endpoint Triggers = "port/triggers" => Counted;
+    topic Counted = "port/counted";
     endpoint Listen = "port/listen" => Listening;
     topic Listening = "port/listening";
     endpoint SetPowerMode = "port/set-power-mode" => PowerModeSet;
@@ -274,6 +278,54 @@ pub enum GroupSent {
 pub struct Probe {
     /// How many, [`MOST_FRAMES`] at the most.
     pub frames: u16,
+}
+
+/// MEASURE: how a frame goes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Goes {
+    /// At 6 Mb/s, and nothing answers it.
+    Alone,
+    /// At 1 Mb/s behind an RTS at 6, from its second address to its first.
+    ByRts,
+    /// At HT MCS 0 of 40 MHz behind a duplicate RTS.
+    ByWideRts,
+}
+
+/// MEASURE: a frame without its FCS, with so many zeroes behind the octets, this long after the end of the one before.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Raw {
+    pub octets: heapless::Vec<u8, 72>,
+    pub zeroes: u16,
+    pub goes: Goes,
+    pub after_micros: u32,
+}
+
+/// MEASURE: send the frames in their order, so many times.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Cycle {
+    pub frames: heapless::Vec<Raw, 3>,
+    pub times: u16,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Cycled {
+    /// So many frames ended.
+    Went(u16),
+    Hung(u16),
+    Refused(Refusal),
+}
+
+/// MEASURE: install an HE association of this identifier first, where one is named; and tell the counts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Triggers {
+    pub install: Option<u16>,
+}
+
+/// The Triggers taken, the answers, their QoS Nulls, the answers withheld.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Counted {
+    Counts([u16; 4]),
+    Refused(Refusal),
 }
 
 /// What the station's interface receives from now on.
@@ -1205,6 +1257,8 @@ oer_protocols_host_link_device::service! {
         HearGroup(HearGroup) => command hear_group,
         SendGroup(SendGroup) => command send_group,
         Probe(Probe) => command probe,
+        Cycle(Cycle) => command cycle,
+        Triggers(Triggers) => command triggers,
         Listen(Listen) => command listen,
         SetPowerMode(SetPowerMode) => command set_power_mode,
         Agree(Agree) => command agree,

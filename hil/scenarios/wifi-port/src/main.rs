@@ -7,6 +7,7 @@ mod behind_a_beacon;
 mod ear;
 mod he;
 mod he_bounds;
+mod nav;
 mod queue_octet;
 mod rates;
 
@@ -253,6 +254,7 @@ fn main() -> oer_hil_host_harness::Main {
             queue_octet::CASES,
             he::CASES,
             he_bounds::CASES,
+            nav::CASES,
             Group::built(&[(AP, &["access-point"]), ("b", &["both"])], &BOTH),
         ],
     )

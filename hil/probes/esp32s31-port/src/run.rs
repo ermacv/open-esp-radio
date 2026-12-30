@@ -364,6 +364,10 @@ async fn live<'id, 'w>(
                     Ask::Probe(asked) => {
                         Reply::Host(Answer::Probed(radio.probes(asked, timer).await))
                     }
+                    Ask::Cycle(asked) => {
+                        Reply::Host(Answer::Cycled(radio.cycles(&asked, timer).await))
+                    }
+                    Ask::Triggers(install) => Reply::Host(Answer::Counted(radio.triggers(install))),
                     Ask::Listen(asked) => host(
                         role::listens(radio.on(timer.now()), asked.to),
                         Answer::Listening(Listening::Listens),
@@ -754,6 +758,80 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             if self.pass(timer, timer.wait_until(until)).await.ends() {
                 return Ok(None);
             }
+        }
+    }
+
+    /// MEASURE: the frames of the host's, so many times.
+    async fn cycles(&mut self, asked: &service::Cycle, timer: &RadioTimer<'_>) -> service::Cycled {
+        let mut went = 0_u16;
+        for _ in 0..asked.times {
+            for frame in &asked.frames {
+                if frame.after_micros > 0 {
+                    let until = timer
+                        .now()
+                        .saturating_add(Duration::from_micros(frame.after_micros.into()));
+                    while timer.now() < until {
+                        if let Passed::NeedsStop = self.pass(timer, timer.wait_until(until)).await {
+                            return service::Cycled::Hung(went);
+                        }
+                    }
+                }
+                let Some(bound) = timer.now().checked_add(BOUND) else {
+                    return service::Cycled::Hung(went);
+                };
+                match role::raw(self.on(timer.now()), frame) {
+                    Ok(owed) => self.owed = self.owed.and(owed),
+                    Err(refusal) => return service::Cycled::Refused(refusal),
+                }
+                loop {
+                    let (owed, end) = role::probed(self.on(timer.now()));
+                    self.owed = self.owed.and(owed);
+                    if end.is_some() {
+                        went = went.saturating_add(1);
+                        break;
+                    }
+                    if self.pass(timer, timer.wait_until(bound)).await.ends() {
+                        return service::Cycled::Hung(went);
+                    }
+                }
+            }
+        }
+        service::Cycled::Went(went)
+    }
+
+    /// MEASURE: an HE association of the identifier, and the counts.
+    fn triggers(&mut self, install: Option<u16>) -> service::Counted {
+        use oer_protocols_ieee80211_contracts_lower_mac::ControlCommands as _;
+        use oer_protocols_ieee80211_contracts_lower_mac::{HeAssociation, StationHe, ValueCommand};
+        use oer_protocols_ieee80211_wire::he::{
+            HeOperationFields, HePacketPadding, HePacketPaddings, HePeerState,
+        };
+        if let Some(identifier) = install {
+            let Ok(color) = oer_portable_values_bounded::bits::U8::new(service::COLOR) else {
+                return service::Counted::Refused(Refusal::StepFailed);
+            };
+            let peer = HePeerState {
+                capability_prefix: [0; 24],
+                packet_padding: HePacketPaddings::all(HePacketPadding::Us16),
+                operation: HeOperationFields::from_bytes([0; 6]).with_bss_color(color),
+                max_co_hosted_bssid_indicator: None,
+            };
+            let association = HeAssociation::new(
+                &peer,
+                oer_protocols_ieee80211_wire::management::AidField::from_bytes(
+                    identifier.to_le_bytes(),
+                ),
+                oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::NoRestriction,
+            );
+            let Ok(association) = association else {
+                return service::Counted::Refused(Refusal::StepFailed);
+            };
+            self.port
+                .set_values(ValueCommand::SetHe(StationHe::He(association)));
+        }
+        match self.port.triggers() {
+            Some(counts) => service::Counted::Counts(counts),
+            None => service::Counted::Refused(Refusal::NotUp),
         }
     }
 

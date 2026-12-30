@@ -377,6 +377,8 @@ impl Owner {
             Command::StartBss(asked) => self.whole(command, Ask::StartBss(*asked)).await?,
             Command::HearGroup(asked) => self.whole(command, Ask::HearGroup(asked.key)).await?,
             Command::Probe(asked) => self.whole(command, Ask::Probe(*asked)).await?,
+            Command::Cycle(asked) => self.whole(command, Ask::Cycle(asked.clone())).await?,
+            Command::Triggers(asked) => self.whole(command, Ask::Triggers(asked.install)).await?,
             Command::Listen(asked) => self.whole(command, Ask::Listen(*asked)).await?,
             Command::SetPowerMode(asked) => {
                 self.whole(command, Ask::SetPowerMode(asked.mode)).await?
@@ -462,6 +464,8 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::HearGroup(_) => Answer::GroupHeard(GroupHeard::Refused(refusal)),
         Command::SendGroup(_) => Answer::GroupSent(GroupSent::Refused(refusal)),
         Command::Probe(_) => Answer::Probed(Probed::Refused(refusal)),
+        Command::Cycle(_) => Answer::Cycled(service::Cycled::Refused(refusal)),
+        Command::Triggers(_) => Answer::Counted(service::Counted::Refused(refusal)),
         Command::Leave(_) => Answer::Left(Left::Refused(refusal)),
         Command::EndInterface(_) => Answer::InterfaceEnded(InterfaceEnded::Refused(refusal)),
         Command::Send(_) => Answer::Sent(Sent::Refused(refusal)),
