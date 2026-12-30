@@ -16,6 +16,7 @@ use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
 use oer_portable_machine_model::JournalLog;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_address_space::{Address, Image as Space};
+use oer_portable_values_bounded::bits::U32;
 use oer_protocols_ieee80211_wire::power::Snr;
 use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::{
     Aggregates, Judged, Last, RateControlState, RateScheduleState, Standing, SuccessShare,
@@ -32,109 +33,128 @@ use crate::within;
 
 /// The vendor's clock, which is what every word reads: its microseconds as the next
 /// frame's schedule is picked.
-const NOW: u32 = 0x1000_0000;
+const NOW: Instant = Instant::from_micros(0x1000_0000);
+
+/// The same as the word that he reads.
+const NOW_WORD: u32 = word(NOW);
+
+/// The word of the vendor's clock at `at`, its low 32 bits.
+const fn word(at: Instant) -> u32 {
+    U32::<32>::field_u64::<0>(at.as_micros()).get()
+}
 
 /// A controller of an HE link before its evaluation, and when it is evaluated.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Case {
     /// The record in use, and how it was come to.
-    index: u8,
+    index: RecordIndex,
     standing: Standing,
-    /// The share found before, zero for none.
-    share: u8,
+    /// The share found before.
+    share: Judged,
     /// The ends since, with the transmissions they took.
     ends: u32,
     transmissions: u32,
-    snr: i8,
-    raise_after: u32,
-    /// How long before [`NOW`] each was, in microseconds.
-    evaluated: u32,
-    raised: u32,
-    lowered: u32,
+    snr: Snr,
+    raise_after: Duration,
+    /// How long before [`NOW`] each was.
+    evaluated: Duration,
+    raised: Duration,
+    lowered: Duration,
     /// The aggregates' record and their evaluation.
-    aggregates: Option<(u8, u32)>,
+    aggregates: Option<(RecordIndex, Duration)>,
     /// How long before [`NOW`] the last exchange ended.
-    pause: u32,
+    pause: Duration,
 }
 
 impl Case {
     /// A controller at `index` whose ACKs have `snr`.
-    pub(super) const fn at(index: u8, snr: i8) -> Self {
+    pub(super) const fn at(index: RecordIndex, snr: Snr) -> Self {
         Self { index, snr, ..GOOD }
     }
 }
 
+/// `parts` of the 128.
+const fn share(parts: u8) -> Judged {
+    Judged::Share(SuccessShare::of_parts(parts))
+}
+
 /// A hundred ends, each at its first transmission, on a record of the middle.
 const GOOD: Case = Case {
-    index: 5,
+    index: RecordIndex::constant::<5>(),
     standing: Standing::Settled,
-    share: 120,
+    share: share(120),
     ends: 100,
     transmissions: 100,
-    snr: 26,
-    raise_after: 500_000,
-    evaluated: 200_000,
-    raised: 900_000,
-    lowered: 900_000,
+    snr: Snr::new(26),
+    raise_after: Duration::from_micros(500_000),
+    evaluated: Duration::from_micros(200_000),
+    raised: Duration::from_micros(900_000),
+    lowered: Duration::from_micros(900_000),
     aggregates: None,
-    pause: 0,
+    pause: Duration::from_micros(0),
 };
 /// Half of the transmissions lost, on a record that is tried.
 const BAD: Case = Case {
     standing: Standing::Trial,
-    share: 60,
+    share: share(60),
     transmissions: 200,
-    raised: 200_000,
+    raised: Duration::from_micros(200_000),
     ..GOOD
 };
 
 const CASES: [Case; 21] = [
     GOOD,
     // The fastest already: what was found is forgotten all the same.
-    Case { index: 0, ..GOOD },
+    Case {
+        index: RecordIndex::constant::<0>(),
+        ..GOOD
+    },
     // The wait since the last raise is not over.
     Case {
-        raised: 400_000,
+        raised: Duration::from_micros(400_000),
         ..GOOD
     },
     Case {
-        raised: 400_000,
+        raised: Duration::from_micros(400_000),
         standing: Standing::Trial,
-        raise_after: 2_000_000,
+        raise_after: Duration::from_micros(2_000_000),
         ..GOOD
     },
     // The first of a record, above and below its start value.
-    Case { share: 0, ..GOOD },
     Case {
-        share: 0,
+        share: Judged::Unjudged,
+        ..GOOD
+    },
+    Case {
+        share: Judged::Unjudged,
         transmissions: 190,
         ..GOOD
     },
     // Not due: too few ends, too little time.
     Case { ends: 99, ..GOOD },
     Case {
-        evaluated: 124_999,
+        evaluated: Duration::from_micros(124_999),
         ..GOOD
     },
     Case {
-        evaluated: 125_000,
+        evaluated: Duration::from_micros(125_000),
         ..GOOD
     },
     BAD,
     // Raised a moment ago: it waits longer and stays.
     Case {
-        raised: 125_000,
+        raised: Duration::from_micros(125_000),
         ..BAD
     },
     Case {
-        raised: 125_000,
-        raise_after: 4_000_000,
+        raised: Duration::from_micros(125_000),
+        raise_after: Duration::from_micros(4_000_000),
         ..BAD
     },
     // A good signal gives some of the share back.
     Case {
-        snr: 60,
-        share: 70,
+        snr: Snr::new(60),
+        share: share(70),
         transmissions: 160,
         ..BAD
     },
@@ -146,42 +166,42 @@ const CASES: [Case; 21] = [
     // The aggregates' record: newer, a little behind, and before ours.
     Case {
         ends: 5,
-        aggregates: Some((2, 10_000)),
+        aggregates: Some((RecordIndex::constant::<2>(), Duration::from_micros(10_000))),
         ..GOOD
     },
     Case {
         ends: 5,
-        aggregates: Some((8, 100_000)),
+        aggregates: Some((RecordIndex::constant::<8>(), Duration::from_micros(100_000))),
         ..GOOD
     },
     Case {
         ends: 5,
-        aggregates: Some((8, 300_000)),
+        aggregates: Some((RecordIndex::constant::<8>(), Duration::from_micros(300_000))),
         ..GOOD
     },
     // A pause behind the last end: ours was due as it ended,
     Case {
-        pause: 50_000,
+        pause: Duration::from_micros(50_000),
         ..GOOD
     },
     // and was not, so that the vendor moves a frame earlier.
     Case {
-        evaluated: 1_000_000,
-        raised: 2_000_000,
-        lowered: 2_000_000,
-        pause: 900_000,
+        evaluated: Duration::from_micros(1_000_000),
+        raised: Duration::from_micros(2_000_000),
+        lowered: Duration::from_micros(2_000_000),
+        pause: Duration::from_micros(900_000),
         ..GOOD
     },
     Case {
-        evaluated: 1_000_000,
-        raised: 950_000,
-        pause: 900_000,
+        evaluated: Duration::from_micros(1_000_000),
+        raised: Duration::from_micros(950_000),
+        pause: Duration::from_micros(900_000),
         ..BAD
     },
     // A signal below the noise, and a share short of the record's threshold, 96.
     Case {
-        snr: -1,
-        share: 90,
+        snr: Snr::new(-1),
+        share: share(90),
         transmissions: 142,
         ..BAD
     },
@@ -202,7 +222,7 @@ pub const PAIR: Pair<Case> = Pair {
     answers: super::Answers::Left,
     cases: &CASES,
     starts: super::Starts::Its {
-        fills: &[NOW],
+        fills: &[NOW_WORD],
         why: "every word is the vendor's clock, which the case's times count from",
     },
     models: super::as_written,
@@ -225,7 +245,7 @@ pub(super) const CONTROLLER: Address<Space> = Address::new(0xfff8_0000);
 const RECORDS: Address<Space> = Address::new(0xfff7_0000);
 const PLACE_OF_RATE: Address<Space> = Address::new(0xfff6_0000);
 const RECORD_BYTES: u32 = 12;
-const LAST_RECORD: u8 = 13;
+const LAST_RECORD: RecordIndex = RecordIndex::constant::<13>();
 /// The aggregates' state in which they are evaluated (`+16`).
 const AGGREGATES_RUN: u8 = 2;
 const AGGREGATES_REST: u8 = 4;
@@ -244,19 +264,23 @@ const FIELDS: [(&str, u32, u32); 8] = [
 const INDEX: &str = "the record";
 const STANDING: &str = "its standing";
 
-pub(super) fn record(index: u8) -> Option<RateScheduleRef> {
-    rate_schedule(
-        RateScheduleKind::Dot11Ax,
-        RecordIndex::try_from_byte(index)?,
-    )
+pub(super) fn record(index: RecordIndex) -> Option<RateScheduleRef> {
+    rate_schedule(RateScheduleKind::Dot11Ax, index)
 }
 
-const fn ago(micros: u32) -> u32 {
-    NOW.wrapping_sub(micros)
+/// The vendor's word of what was `length` before [`NOW`].
+fn ago(length: Duration) -> u32 {
+    word(before_now(length))
+}
+
+/// [`NOW`] less `length`, which no case has longer than the clock runs.
+fn before_now(length: Duration) -> Instant {
+    NOW.checked_sub(length).unwrap_or(Instant::EPOCH)
 }
 
 pub(super) fn given(case: Case) -> Vec<Segment> {
     let records: Vec<u8> = (0..16)
+        .filter_map(RecordIndex::try_from_byte)
         .filter_map(|index| {
             let mut octets = *record(index)?.record();
             if index == case.index && case.standing == Standing::Trial {
@@ -267,23 +291,23 @@ pub(super) fn given(case: Case) -> Vec<Segment> {
         })
         .flatten()
         .collect();
-    let place = |index: u8| {
+    let place = |index: RecordIndex| {
         RECORDS
             .get()
-            .wrapping_add(u32::from(index).wrapping_mul(RECORD_BYTES))
+            .wrapping_add(u32::from(index.to_u8()).wrapping_mul(RECORD_BYTES))
     };
     let (taken, state, evaluated) = match case.aggregates {
         Some((index, evaluated)) => (index, AGGREGATES_RUN, ago(evaluated)),
-        None => (0, AGGREGATES_REST, 0),
+        None => (RecordIndex::FIRST, AGGREGATES_REST, 0),
     };
     let mut controller: Vec<(usize, Vec<u8>)> = vec![
-        (1, vec![case.snr.cast_unsigned()]),
+        (1, vec![case.snr.db().cast_unsigned()]),
         // The rank that a record has to be above for the controller to go up from it.
         (4, vec![0]),
-        (5, vec![LAST_RECORD]),
+        (5, vec![LAST_RECORD.to_u8()]),
         (15, super::unused(1).to_vec()),
         (16, vec![state]),
-        (30, vec![case.share]),
+        (30, vec![parts(case.share)]),
     ];
     for (offset, word) in [
         (44, case.transmissions),
@@ -293,7 +317,7 @@ pub(super) fn given(case: Case) -> Vec<Segment> {
         (60, ago(case.evaluated)),
         (64, case.ends),
         (80, evaluated),
-        (96, case.raise_after),
+        (96, case.raise_after.record_micros()),
         (100, place(case.index)),
         (116, RECORDS.get()),
         (120, PLACE_OF_RATE.get()),
@@ -306,7 +330,7 @@ pub(super) fn given(case: Case) -> Vec<Segment> {
         .collect();
     // `addi a0, zero, taken; ret`.
     let place_of_rate = [
-        &(u32::from(taken) << 20 | 0x513).to_le_bytes()[..],
+        &(u32::from(taken.to_u8()) << 20 | 0x513).to_le_bytes()[..],
         &0x8082_u16.to_le_bytes(),
     ]
     .concat();
@@ -317,6 +341,14 @@ pub(super) fn given(case: Case) -> Vec<Segment> {
         Segment::new(PLACE_OF_RATE, Contents::Code(place_of_rate)),
     ]);
     segments
+}
+
+/// The octet of a share, zero for none.
+fn parts(share: Judged) -> u8 {
+    match share {
+        Judged::Unjudged => 0,
+        Judged::Share(share) => share.parts(),
+    }
 }
 
 /// The steps of a controller: its record, how it was come to, and [`FIELDS`].
@@ -336,7 +368,7 @@ fn steps(record: u8, trial: bool, fields: [u32; FIELDS.len()]) -> Vec<Step> {
 }
 
 fn left(memory: &Memory) -> Vec<Step> {
-    let word = |at: Address<Space>, length: u32| {
+    let held = |at: Address<Space>, length: u32| {
         let mut word = [0; 4];
         let octets = within::read(memory, at, length).unwrap_or_default();
         for (to, from) in word.iter_mut().zip(octets) {
@@ -345,13 +377,13 @@ fn left(memory: &Memory) -> Vec<Step> {
         u32::from_le_bytes(word)
     };
     let field = |offset| Address::new(CONTROLLER.get().wrapping_add(offset));
-    let at = word(field(100), 4);
+    let at = held(field(100), 4);
     let record = at.wrapping_sub(RECORDS.get()) / RECORD_BYTES;
-    let adaptive = word(Address::new(at.wrapping_add(11)), 1);
+    let adaptive = held(Address::new(at.wrapping_add(11)), 1);
     steps(
         u8::try_from(record).unwrap_or(u8::MAX),
         adaptive & 1 != 0,
-        FIELDS.map(|(_, offset, length)| word(field(offset), length)),
+        FIELDS.map(|(_, offset, length)| held(field(offset), length)),
     )
 }
 
@@ -361,22 +393,18 @@ fn run_ours<'c>(
     _: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
 ) -> Result<Made, String> {
-    let at = |micros| Instant::from_micros(u64::from(micros));
     let (current, floor) = record(case.index)
         .zip(record(LAST_RECORD))
         .ok_or("the link has the record")?;
     let mut state = RateControlState {
-        judged: match case.share {
-            0 => Judged::Unjudged,
-            share => Judged::Share(SuccessShare::of_parts(share)),
-        },
+        judged: case.share,
         exchanges: case.ends,
         transmissions: case.transmissions,
         completed: case.ends,
-        evaluated: Last::At(at(ago(case.evaluated))),
-        raised: Last::At(at(ago(case.raised))),
-        lowered: Last::At(at(ago(case.lowered))),
-        raise_after: Duration::from_micros(u64::from(case.raise_after)),
+        evaluated: Last::At(before_now(case.evaluated)),
+        raised: Last::At(before_now(case.raised)),
+        lowered: Last::At(before_now(case.lowered)),
+        raise_after: case.raise_after,
         current_schedule: RateScheduleState {
             reference: current,
             retry_limit: schedule_state(current).retry_limit,
@@ -386,13 +414,13 @@ fn run_ours<'c>(
     };
     let aggregates = case.aggregates.and_then(|(index, evaluated)| {
         Some(Aggregates {
-            evaluated: at(ago(evaluated)),
+            evaluated: before_now(evaluated),
             schedule: record(index)?,
         })
     });
-    state.evaluate(at(ago(case.pause)), Some(Snr::new(case.snr)), aggregates);
+    state.evaluate(before_now(case.pause), Some(case.snr), aggregates);
     let micros = |last| match last {
-        Last::At(at) => u32::try_from(at.as_micros()).unwrap_or(0),
+        Last::At(at) => word(at),
         Last::Never => 0,
     };
     Ok(Made {
@@ -402,10 +430,7 @@ fn run_ours<'c>(
             state.current_schedule.reference.index().to_u8(),
             state.current_schedule.standing == Standing::Trial,
             [
-                match state.judged {
-                    Judged::Unjudged => 0,
-                    Judged::Share(share) => u32::from(share.parts()),
-                },
+                parts(state.judged).into(),
                 state.transmissions,
                 state.exchanges,
                 micros(state.lowered),
@@ -436,26 +461,31 @@ fn run_ours<'c>(
 /// The reads of the clock are the vendor's own way to the time that ours is given.
 fn expected(case: Case, vendor: &[Step]) -> Vec<Step> {
     let ended = ago(case.pause);
-    if case.snr < 0 {
+    if case.snr.db() < 0 {
         return steps(
-            case.index.saturating_add(1),
+            case.index.to_u8().saturating_add(1),
             false,
-            [0, 0, 0, NOW, ago(case.raised), NOW, 0, 500_000],
+            [0, 0, 0, NOW_WORD, ago(case.raised), NOW_WORD, 0, 500_000],
         );
     }
-    if ended.wrapping_sub(ago(case.evaluated)) < 125_000 && case.pause != 0 {
+    let due = Duration::from_micros(125_000);
+    let is_early = case
+        .evaluated
+        .checked_sub(case.pause)
+        .is_some_and(|since| since.is_shorter_than(due));
+    if is_early && case.pause != Duration::from_micros(0) {
         return steps(
-            case.index,
+            case.index.to_u8(),
             case.standing == Standing::Trial,
             [
-                u32::from(case.share),
+                parts(case.share).into(),
                 case.transmissions,
                 case.ends,
                 ago(case.lowered),
                 ago(case.raised),
                 ago(case.evaluated),
                 case.ends,
-                case.raise_after,
+                case.raise_after.record_micros(),
             ],
         );
     }
@@ -466,7 +496,7 @@ fn expected(case: Case, vendor: &[Step]) -> Vec<Step> {
         .collect();
     let mut expected = Vec::new();
     for field in left.chunk_by(|one, two| of(one) == of(two)) {
-        let now = NOW.to_le_bytes();
+        let now = NOW_WORD.to_le_bytes();
         let is_now = field.len() == now.len()
             && field.iter().zip(now).all(
                 |(step, octet)| matches!(step, Step::Left { octet: held, .. } if *held == octet),
