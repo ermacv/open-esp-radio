@@ -2448,6 +2448,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-scenarios-station-he-phone"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-host-harness",
+ "oer-hil-scenarios-station",
+]
+
+[[package]]
 name = "oer-hil-scenarios-station-he-two"
 version = "0.1.0"
 dependencies = [

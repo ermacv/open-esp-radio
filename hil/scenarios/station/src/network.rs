@@ -10,6 +10,7 @@ use oer_hil_host_harness::{Cause, Cx, Failure, Need, Operating, Operation};
 use oer_lab_records::{
     claims::spectrum::{self, Emits},
     laptop::{LaptopBeacons, LaptopCoexistence, LaptopName, LaptopNetwork, LaptopOperation},
+    phone::{PhoneJoined, PhoneOperation},
     readiness::{LAPTOP, ROUTER},
     router::{
         CAPTURE_OCTETS, CaptureWidth, HeldRate, RouterChannelWidth, RouterCoexistence,
@@ -57,6 +58,8 @@ const WHOLE_REQUEST: u16 = 512;
 const SERVED: Duration = Duration::from_secs(120);
 const READY: Duration = Duration::from_secs(30);
 const END: Duration = Duration::from_secs(40);
+/// How long the phone may take for what a person does in its settings.
+const TAPS: Duration = Duration::from_secs(120);
 
 /// A network of the router's, its name and its passphrase drawn for the case. Neither is printed or kept.
 pub struct Network {
@@ -186,6 +189,37 @@ impl Network {
         let counts = cx.operate(name, Operation::Router { request })?;
         counts.ready(READY)?;
         Ok(counts)
+    }
+
+    /// The stand's phone joins it, through its settings, and has this address. Its screen has to be unlocked. The
+    /// phone's answer, which the run keeps, says the network's name.
+    pub fn joined_by_the_phone(&self, cx: &mut Cx<'_>) -> Result<Ipv4Addr, Failure> {
+        let request = PhoneOperation::Join {
+            ssid: self.name.clone(),
+            passphrase: Some(self.passphrase.clone()),
+        };
+        let given = cx
+            .operate("phone-joins", Operation::Phone { request })?
+            .finished(TAPS)?;
+        serde_json::from_value::<PhoneJoined>(given.result)
+            .map_err(|error| error.to_string())
+            .and_then(|joined| {
+                joined
+                    .link
+                    .address
+                    .ok_or_else(|| "it has no address".to_owned())
+            })
+            .map_err(|why| Failure::NotJudged(Cause::Stand, format!("the phone's join: {why}")))
+    }
+
+    /// The phone has it no longer, as the lease's end would do.
+    pub fn forgotten_by_the_phone(&self, cx: &mut Cx<'_>) -> Result<(), Failure> {
+        let request = PhoneOperation::Forget {
+            ssid: self.name.clone(),
+        };
+        cx.operate("phone-forgets", Operation::Phone { request })?
+            .finished(TAPS)?;
+        Ok(())
     }
 
     /// Every how many seconds the router renews its group key.

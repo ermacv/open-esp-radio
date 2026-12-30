@@ -32,7 +32,7 @@ pub use crate::held::main as he_held;
 use crate::network::Network;
 use crate::station::{ANSWER, DUT, joins, leases, leases_in, names, stands};
 pub use crate::turns::main as he_by_turns;
-pub use crate::two::main as he_two;
+pub use crate::two::{main as he_two, with_a_phone as he_phone};
 
 const CASES: [Case; 7] = [
     Case {

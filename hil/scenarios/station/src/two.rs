@@ -1,13 +1,16 @@
 //! Two stations of HE in one network of the router's, on two boards: whether the router sends both in one PPDU, whether it
 //! asks them for an uplink by a Trigger, and what each receives then. One join a case; the rows go forth and back, by
-//! which a change of the air shows itself.
+//! which a change of the air shows itself. The second may be a person's phone, a station that is not ours.
 
-use std::net::UdpSocket;
+use std::net::{Ipv4Addr, UdpSocket};
 use std::time::Duration;
 
-use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Main, Role, Scenario, check};
+use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Main, Need, Role, Scenario, check};
 use oer_hil_services_station::{Request, Security, Way};
-use oer_lab_records::router::{HeBasicSet, RouterSecurity, SharedPpdus};
+use oer_lab_records::{
+    readiness::PHONE,
+    router::{HeBasicSet, RouterSecurity, SharedPpdus},
+};
 use oer_protocols_host_link_wire::Service as _;
 use oer_protocols_ieee802_wire::Eui48;
 use serde_json::{Value, json};
@@ -49,6 +52,25 @@ pub fn main() -> Main {
     )
 }
 
+/// The cases with a phone as the second station, and one board.
+const WITH_A_PHONE: [Case; 1] = [Case {
+    name: "the-router-to-a-phone-too",
+    within: Duration::from_secs(480),
+    run: to_a_phone_too,
+}];
+
+const PHONE_NEEDS: [Need; 4] = {
+    let [router, laptop, air] = NEEDS;
+    [router, laptop, air, Need::Exclusive(PHONE)]
+};
+
+pub fn with_a_phone() -> Main {
+    oer_hil_host_harness::main(
+        &Scenario::new("station-he-phone", IMAGE, &[Request::KEYS]).using_air_exclusively(),
+        &[Group::built(&[(DUT, &["speed"])], &WITH_A_PHONE).leasing(&PHONE_NEEDS)],
+    )
+}
+
 /// A station that has joined, on the board of its role.
 struct Station {
     role: &'static str,
@@ -77,6 +99,9 @@ enum Ways {
 /// The stations of a row, the way of its datagrams, and what the router does beside.
 type Row = (&'static [&'static str], Ways, Router);
 
+/// The port of the phone to which this host sends. Nothing on it listens there: what counts is the air.
+const DISCARD: u16 = 9;
+
 fn to_two(cx: &mut Cx<'_>) -> Result<(), Failure> {
     const ROWS: [Row; 4] = [
         (&[DUT], Ways::To, Router::Counts),
@@ -98,16 +123,59 @@ fn from_two(cx: &mut Cx<'_>) -> Result<(), Failure> {
     forth_and_back(cx, &ROWS)
 }
 
+/// The phone is there for the rows alone, in which this host sends to it. It says nothing of what came to it, so the
+/// router's count is what tells of it: that it takes HE, by the row in which it is alone.
+fn to_a_phone_too(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const ROWS: [(&[&str], bool); 6] = [
+        (&[DUT], false),
+        (&[], true),
+        (&[DUT], true),
+        (&[DUT], true),
+        (&[], true),
+        (&[DUT], false),
+    ];
+    let network = Network::of(cx, RouterSecurity::Wpa3, demanding(HeBasicSet::To7))?;
+    let stations = [joins(cx, DUT, &network)?];
+    let address = network.joined_by_the_phone(cx)?;
+    let phone = sends_to(address)?;
+    let before = stands_at(cx, DUT)?.interrupted;
+    for (number, (roles, with_it)) in ROWS.into_iter().enumerate() {
+        let of = (roles, Ways::To, Router::Counts);
+        let told = row(cx, &stations, number, of, with_it.then_some(&phone))?;
+        cx.measure(format!("row-{number}"), told);
+    }
+    network.forgotten_by_the_phone(cx)?;
+    let now = stands_at(cx, DUT)?.interrupted;
+    leaves_at(cx, DUT)?;
+    check(now == before, format!("the link fell: {before}, {now}"))
+}
+
+/// A socket of this host's towards `address`.
+fn sends_to(address: Ipv4Addr) -> Result<UdpSocket, Failure> {
+    let opened = || {
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+        socket.connect((address, DISCARD))?;
+        Ok(socket)
+    };
+    opened().map_err(|error: std::io::Error| {
+        Failure::NotJudged(Cause::Stand, format!("a socket towards the phone: {error}"))
+    })
+}
+
+fn joins(cx: &mut Cx<'_>, role: &'static str, network: &Network) -> Result<Station, Failure> {
+    names_to(cx, role, network, Security::Wpa3, network.passphrase())?;
+    joins_at(cx, role, LINK)?;
+    let address = leases_at(cx, role, LINK)?;
+    let own = Eui48::new(stands_at(cx, role)?.own);
+    let joined = Joined::of(cx, &format!("{role}-"), own, address, 20)?;
+    Ok(Station { role, joined })
+}
+
 fn forth_and_back(cx: &mut Cx<'_>, rows: &[Row]) -> Result<(), Failure> {
     let network = Network::of(cx, RouterSecurity::Wpa3, demanding(HeBasicSet::To7))?;
     let mut stations = Vec::new();
     for role in [DUT, OTHER] {
-        names_to(cx, role, &network, Security::Wpa3, network.passphrase())?;
-        joins_at(cx, role, LINK)?;
-        let address = leases_at(cx, role, LINK)?;
-        let own = Eui48::new(stands_at(cx, role)?.own);
-        let joined = Joined::of(cx, &format!("{role}-"), own, address, 20)?;
-        stations.push(Station { role, joined });
+        stations.push(joins(cx, role, &network)?);
     }
     let fell = |cx: &mut Cx<'_>| -> Result<Vec<u32>, Failure> {
         [DUT, OTHER]
@@ -117,7 +185,7 @@ fn forth_and_back(cx: &mut Cx<'_>, rows: &[Row]) -> Result<(), Failure> {
     };
     let before = fell(cx)?;
     for (number, of) in rows.iter().chain(rows.iter().rev()).enumerate() {
-        let told = row(cx, &stations, number, *of)?;
+        let told = row(cx, &stations, number, *of, None)?;
         cx.measure(format!("row-{number}"), told);
     }
     let now = fell(cx)?;
@@ -127,12 +195,13 @@ fn forth_and_back(cx: &mut Cx<'_>, rows: &[Row]) -> Result<(), Failure> {
     check(now == before, format!("a link fell: {before:?}, {now:?}"))
 }
 
-/// The datagrams of a row go, for its time.
+/// The datagrams of a row go, for its time; to `phone` too, where there is one.
 fn row(
     cx: &mut Cx<'_>,
     stations: &[Station],
     number: usize,
     (roles, ways, router): Row,
+    phone: Option<&UdpSocket>,
 ) -> Result<Value, Failure> {
     let named = |what: &str| format!("row-{number}-{what}");
     let counts = match router {
@@ -169,12 +238,18 @@ fn row(
         };
         posted.push(cx.device(role)?.post(asked)?);
     }
-    let went: Vec<_> = std::thread::scope(|scope| {
+    let (went, to_the_phone) = std::thread::scope(|scope| {
         let senders: Vec<_> = of_row()
             .map(|station| scope.spawn(move || this_host(&station.joined.socket, ways)))
             .collect();
-        senders.into_iter().map(|sender| sender.join()).collect()
+        let to_it =
+            phone.map(|socket| scope.spawn(move || paced(socket, (FLOOD, OCTETS), TO_THEM)));
+        let went: Vec<_> = senders.into_iter().map(|sender| sender.join()).collect();
+        (went, to_it.map(|sender| sender.join()))
     });
+    let to_the_phone = to_the_phone
+        .transpose()
+        .map_err(|_| Failure::Defect("the phone's sender of this host ended".to_owned()))?;
     let mut each = serde_json::Map::new();
     for (((Station { role, joined }, posted), went), before) in
         of_row().zip(posted).zip(went).zip(before)
@@ -227,6 +302,7 @@ fn row(
             Ways::Both => "both ways",
         },
         "stations": each,
+        "phone": to_the_phone.map(|(went, unsent)| json!({"went": went, "unsent": unsent})),
         "the_routers_he_ppdus": shared,
         "the_ear": heard,
     }))
@@ -236,10 +312,7 @@ fn row(
 fn this_host(socket: &UdpSocket, ways: Ways) -> ((u32, u32), (u64, u64, u128)) {
     let sends = |whole| paced(socket, (FLOOD, OCTETS), whole);
     match ways {
-        Ways::To => (
-            sends(LASTS.saturating_add(Duration::from_millis(500))),
-            (0, 0, 0),
-        ),
+        Ways::To => (sends(TO_THEM), (0, 0, 0)),
         Ways::From => ((0, 0), counted(socket)),
         Ways::Both => std::thread::scope(|scope| {
             // The device begins behind the first echo, which its question follows.
@@ -253,6 +326,8 @@ fn this_host(socket: &UdpSocket, ways: Ways) -> ((u32, u32), (u64, u64, u128)) {
     }
 }
 
+/// How long this host sends to them: past the end of the devices' own time.
+const TO_THEM: Duration = LASTS.saturating_add(Duration::from_millis(500));
 /// How long a device may take to answer behind its time, and the router to end its count.
 const BEHIND: Duration = Duration::from_secs(10);
 const END: Duration = Duration::from_secs(40);
