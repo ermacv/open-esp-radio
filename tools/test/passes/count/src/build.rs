@@ -24,16 +24,18 @@ pub(crate) enum Of {
     Chip,
     /// The same with the bridge between the engine and the network.
     Bridge,
+    /// A station whole, on one hart.
+    Station,
 }
 
 impl Of {
     /// All, in the order of the report.
-    pub(crate) const ALL: [Self; 3] = [Self::Model, Self::Chip, Self::Bridge];
+    pub(crate) const ALL: [Self; 4] = [Self::Model, Self::Chip, Self::Bridge, Self::Station];
 
     const fn package(self) -> &'static str {
         match self {
             Self::Model => "oer-tools-test-passes-program",
-            Self::Chip | Self::Bridge => "oer-tools-test-passes-chip",
+            Self::Chip | Self::Bridge | Self::Station => "oer-tools-test-passes-chip",
         }
     }
 
@@ -42,12 +44,13 @@ impl Of {
         match self {
             Self::Model | Self::Chip => self.package(),
             Self::Bridge => "oer-tools-test-passes-bridge",
+            Self::Station => "oer-tools-test-passes-station",
         }
     }
 
     /// Whether it runs over the chip's own port.
     pub(crate) const fn is_over_the_chip(self) -> bool {
-        matches!(self, Self::Chip | Self::Bridge)
+        matches!(self, Self::Chip | Self::Bridge | Self::Station)
     }
 
     /// The file of the package that a checkout has it by.
@@ -55,13 +58,14 @@ impl Of {
         match self {
             Self::Model | Self::Chip => "Cargo.toml",
             Self::Bridge => "src/bridge.rs",
+            Self::Station => "src/station.rs",
         }
     }
 
     const fn folder(self) -> &'static str {
         match self {
             Self::Model => "tools/test/passes/program",
-            Self::Chip | Self::Bridge => "tools/test/passes/chip",
+            Self::Chip | Self::Bridge | Self::Station => "tools/test/passes/chip",
         }
     }
 }

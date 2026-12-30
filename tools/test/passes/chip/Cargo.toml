@@ -20,6 +20,12 @@ path = "src/bridge.rs"
 test = false
 bench = false
 
+[[bin]]
+name = "oer-tools-test-passes-station"
+path = "src/station.rs"
+test = false
+bench = false
+
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 oer-soc-espressif-esp32s31-composition = { path = "../../../../soc/espressif/esp32s31/composition" }
 oer-soc-espressif-family-interrupt-table = { path = "../../../../soc/espressif/family/interrupt-table" }
@@ -33,6 +39,9 @@ oer-protocols-ieee80211-runtime = { path = "../../../../protocols/ieee80211/runt
 oer-protocols-ieee80211-wire = { path = "../../../../protocols/ieee80211/wire" }
 oer-protocols-bridges-ieee80211-ethernet = { path = "../../../../protocols/bridges/ieee80211-ethernet" }
 oer-protocols-network-contracts-ethernet = { path = "../../../../protocols/network/contracts/ethernet" }
+oer-protocols-network-core = { path = "../../../../protocols/network/core" }
+oer-protocols-network-runtime = { path = "../../../../protocols/network/runtime" }
+oer-protocols-network-wire = { path = "../../../../protocols/network/wire" }
 oer-protocols-ieee802-wire = { path = "../../../../protocols/ieee802/wire" }
 oer-portable-memory-dma = { path = "../../../../portable/memory/dma" }
 oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }

@@ -21,6 +21,8 @@ pub(crate) enum Group {
     Driver,
     /// The bridge's between the engine and the network.
     Bridge,
+    /// The network's: its core and its service.
+    Network,
 }
 
 /// The group of the function of `path`; none of what is used by both, whose caller has it.
@@ -29,6 +31,14 @@ pub(crate) fn group(path: &str) -> Option<Group> {
         Some(Group::Driver)
     } else if path.starts_with("oer_protocols_bridges_") {
         Some(Group::Bridge)
+    } else if ["core", "runtime", "wire"].iter().any(|part| {
+        let of = path.strip_prefix("oer_protocols_network_");
+        of.is_some_and(|of| of.starts_with(part))
+    }) {
+        Some(Group::Network)
+    } else if path.starts_with("oer_protocols_network_") {
+        // A contract is of whoever uses it.
+        None
     } else if path.starts_with("oer_protocols_") {
         Some(Group::Engine)
     } else {
@@ -95,11 +105,12 @@ pub(crate) fn path(name: &str) -> String {
 
 /// Who wrote the function of `path`.
 pub(crate) fn writer(path: &str) -> Writer {
-    const AROUND: [&str; 5] = [
+    const AROUND: [&str; 6] = [
         "oer_protocols_ieee80211_testing_model",
         "oer_tools_test_passes_program",
         "oer_tools_test_passes_chip",
         "oer_tools_test_passes_bridge",
+        "oer_tools_test_passes_station",
         "emballoc",
     ];
     let package = path.split("::").next().unwrap_or("");
@@ -145,6 +156,14 @@ mod tests {
             (
                 "oer_protocols_bridges_ieee80211_ethernet::radio::Radio::grant",
                 Some(Group::Bridge),
+            ),
+            (
+                "oer_protocols_network_core::machine::Core::input_view",
+                Some(Group::Network),
+            ),
+            (
+                "oer_protocols_network_contracts_ethernet::slot::Slot::filled",
+                None,
             ),
             ("oer_portable_memory_hand_over::queue::take", None),
             ("core::ptr::read_volatile", None),

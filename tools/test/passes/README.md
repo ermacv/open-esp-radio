@@ -79,15 +79,35 @@ wake is counted and wakes nobody: a wake's own price is the executor's.
 It is a program of its own beside the one above. Two networks in one program are two engines, which the compiler
 makes otherwise than the one that an image has: the cases above cost 1 to 4 % more so.
 
+### A station whole, on one hart
+
+The names of these begin with `station`: a program with a socket, the network's service, both ends of the bridge, the
+engine of a station and the chip's port, with the numbers of the station's image. `station received 4` is some of what
+`port`, `bridge` and `network` count apart, and the wakes and turns between them, which those cases choose and this one
+does not.
+
+| Case | What one is |
+|---|---|
+| received 1, 4, 8 at once | So many datagrams that one interrupt tells of, from their landing until a program read them |
+| received 8 and 8 meanwhile | Eight, and eight more that land as the network takes the first |
+| sent 1, 4, 32 at once | So many datagrams that a program gives at once, until the air has ended each |
+
+**The order is one hart's.** The radio's level lies above the network. Whatever makes it due, the MAC's interrupt or the
+network's end of the bridge, has it run behind that very call of the network's port, in the middle of the network's turn.
+A chain goes as the bridge of a network below the level lets it
+([`BelowTheLevel`](../../../protocols/ieee80211/core/datapath/src/network.rs)). What the hart's entries and the executor
+cost is not in it.
+
 ## What is counted
 
 An instruction is the engine's, or in its cases the network's, if the innermost
 function around it that is no library's is of it or of what it stands on. The model of the port and
 the network of the case are apart: their numbers say nothing of the chip's.
 
-Over the chip's port a second table parts the engine from the driver and from the bridge, whose network's end stands
-apart: it runs on the network's hart. What several use, a queue or a number's type, is of
-whoever called it. Beside them stand the rounds of the level, and the loads and stores of registers: **they are a
+Over the chip's port a second table parts the engine from the driver, from the bridge, whose
+network's end stands apart, for it runs on the network's hart where there are two, and in the
+station's cases from the network. What several use, a queue or a number's type, is of whoever called
+it. Beside them stand the rounds of the level, and the loads and stores of registers: **they are a
 number and no time**, for each waits for a bus.
 
 - **Steps**: everything under the function of that name. One step lies in

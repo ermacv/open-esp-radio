@@ -1,5 +1,4 @@
-//! The cases: the engine of an access point over the chip's port, with a network that the program names. What
-//! the air and the MAC do is said to the evaluator, each by a call of an empty function by its name.
+//! The cases: the engine of an access point over the chip's port, with a network that the program names.
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -37,7 +36,9 @@ use oer_protocols_ieee80211_wire::phy::{
 use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
-use crate::port::{AGREEMENTS, BUFFERS, ChipPort, GROUPS, MPDU, PortLent, PortRoom, STAGING};
+use crate::numbers::{AGREEMENTS, BUFFERS, GROUPS, STAGING, WINDOW};
+use crate::port::{ChipPort, MPDU, PortLent, PortRoom};
+use crate::says::{airs, interrupts, lands, mark, over};
 
 #[allow(dead_code, reason = "each of the two programs has cases of its own")]
 #[path = "../../program/src/cases/around.rs"]
@@ -49,8 +50,6 @@ use around::{
 pub(crate) use around::{OWN, PEERS};
 
 pub(crate) const MSDU: usize = MPDU - DataHeaderTemplate::MAX_PREFIX_LEN;
-/// The other interface's, which nobody has here.
-pub(crate) const STATION: [u8; 6] = [2, 0, 0, 0, 0, 3];
 /// The buffers that are out at once, and a section's: the product's.
 pub(crate) const LENT: usize = 36;
 const LENDING: Lending = Lending {
@@ -67,7 +66,6 @@ const HT: HtRate = {
         None => panic!("HT has 20 MHz"),
     }
 };
-pub(crate) const WINDOW: usize = STAGING - 1;
 /// The frames before the count begins, and those that are counted.
 const WARM: u16 = 40;
 const COUNTED: u16 = 32;
@@ -111,45 +109,6 @@ pub(crate) trait Played:
     fn is_done(&self) -> bool;
 }
 
-/// The evaluator reads the number: 1 a go begins, 2 it ends, 3 a round of the level; over the bridge 4 a wake
-/// of the radio's level and 5 one of the network, 6 the network's own turn begins and 7 it ends.
-#[inline(never)]
-pub(crate) fn mark(of: u32) {
-    core::hint::black_box(of);
-}
-
-/// The case to run. The evaluator answers in its place.
-#[inline(never)]
-pub(crate) fn chosen() -> u32 {
-    core::hint::black_box(0)
-}
-
-/// The case is over. The evaluator ends here.
-#[inline(never)]
-pub(crate) fn over() -> ! {
-    loop {
-        core::hint::spin_loop();
-    }
-}
-
-/// `frame` lands: the evaluator has the MAC write it behind its receive header.
-#[inline(never)]
-fn lands(frame: &[u8]) {
-    core::hint::black_box(frame);
-}
-
-/// The MAC interrupts for what landed or ended: the evaluator enters its handler.
-#[inline(never)]
-fn interrupts() {
-    core::hint::black_box(());
-}
-
-/// The air takes what is published, and it is acknowledged: the evaluator has the MAC end it.
-#[inline(never)]
-fn airs() {
-    core::hint::black_box(());
-}
-
 /// What one frame of a case is.
 #[derive(Clone, Copy, Eq, PartialEq)]
 #[allow(dead_code, reason = "each of the two programs has ways of its own")]
@@ -167,17 +126,6 @@ pub(crate) enum Way {
     Sent,
     /// So many frames of the network's, in one aggregate.
     SentTogether(u16),
-}
-
-/// The case that the evaluator asks for, of `ways`.
-pub(crate) fn asked(ways: &[(Way, u8)]) -> (Way, u8) {
-    let way = usize::try_from(chosen())
-        .ok()
-        .and_then(|at| ways.get(at).copied());
-    let Some(way) = way else {
-        panic!("the evaluator names a case");
-    };
-    way
 }
 
 impl Way {
@@ -440,24 +388,3 @@ pub(crate) fn play<'id, N: Played>(
     }
     over()
 }
-
-/// The cases by the names of functions that nobody calls, each with its way and the clients that are linked;
-/// `$together` frames of each lie between two marks.
-macro_rules! cases {
-    ($($name:ident: $way:expr, $linked:literal, $together:expr;)*) => {
-        $(#[inline(never)]
-        fn $name() {
-            core::hint::black_box(stringify!($name));
-        })*
-
-        const WAYS: [(Way, u8); [$($linked),*].len()] = [$(($way, $linked)),*];
-        // USED-BY: `oer-tools-test-passes-count` reads both tables from the ELF by their names.
-        #[used]
-        static CASES: [fn(); WAYS.len()] = [$($name),*];
-        /// The frames of each case between two marks.
-        // USED-BY: `oer-tools-test-passes-count`, as the table above.
-        #[used]
-        static FRAMES: [u32; WAYS.len()] = [$($together as u32),*];
-    };
-}
-pub(crate) use cases;
