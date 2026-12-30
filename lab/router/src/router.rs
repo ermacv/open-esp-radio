@@ -143,6 +143,7 @@ pub fn show_script() -> String {
 enum Security {
     Unchanged,
     Station {
+        password_identifier: Option<String>,
         joined: RouterSecurity,
         passphrase: Zeroizing<String>,
         coexistence: RouterCoexistence,
@@ -153,6 +154,8 @@ enum Security {
 pub struct Station<'a> {
     pub ssid: &'a str,
     pub passphrase: &'a str,
+    /// The name of the password in SAE, where it has one.
+    pub password_identifier: Option<&'a str>,
     pub security: RouterSecurity,
     pub coexistence: RouterCoexistence,
 }
@@ -204,6 +207,32 @@ const fn words(security: RouterSecurity) -> Words {
 ///
 /// SOURCE: IEEE Std 802.11-2024, 9.4.2.57, "BSS Channel Width Trigger Scan Interval": 10 to 900.
 const SCAN_SECONDS: core::ops::RangeInclusive<u16> = 10..=900;
+
+/// The most octets of a password's identifier here: those that a station of ours and one of the vendor's have.
+const IDENTIFIER_MAX: usize = 32;
+
+/// Whether a network of `security` may have its password under `identifier`.
+///
+/// # Errors
+/// It has no SAE, or one of the two does not go into the program's line, whose parts `|` divides, or into a list that a
+/// shell takes apart by its spaces.
+fn named(identifier: &str, passphrase: &str, security: RouterSecurity) -> Result<()> {
+    if matches!(security, RouterSecurity::Wpa2(_)) {
+        return Err(
+            "a password has an identifier in SAE alone, and the network has none".to_owned(),
+        );
+    }
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"._-".contains(&byte);
+    if !(1..=IDENTIFIER_MAX).contains(&identifier.len()) || !identifier.bytes().all(plain) {
+        return Err(format!(
+            "a password's identifier is 1 to {IDENTIFIER_MAX} letters, digits, `.`, `_` and `-`"
+        ));
+    }
+    if passphrase.contains(['|', ' ']) {
+        return Err("a password with an identifier has no `|` and no space".to_owned());
+    }
+    Ok(())
+}
 
 /// A run's wireless profile; a station profile uses the isolated station network.
 pub struct Profile {
@@ -288,6 +317,7 @@ impl Profile {
         let Station {
             ssid,
             passphrase,
+            password_identifier,
             security,
             coexistence,
         } = *station;
@@ -305,8 +335,12 @@ impl Profile {
         {
             return Err("the passphrase must be 8 to 63 printable ASCII bytes".to_owned());
         }
+        if let Some(identifier) = password_identifier {
+            named(identifier, passphrase, security)?;
+        }
         let mut profile = Self::new(radio, ap_section, interface, channel, ssid)?;
         profile.security = Security::Station {
+            password_identifier: password_identifier.map(str::to_owned),
             joined: security,
             passphrase: Zeroizing::new(passphrase.to_owned()),
             coexistence,
@@ -416,14 +450,12 @@ impl Profile {
                         ))?
                     ));
                 }
-                let lines = quote(&TRANSITION.option(&self.ap_section))?;
-                steps.push(format!("{{ uci -q delete {lines} || true; }}"));
                 if says_over(*joined) {
                     steps.push(format!(
                         "uci add_list {}",
                         quote(&format!(
                             "{}={TRANSITION_DISABLE}={PERSONAL_OVER}",
-                            TRANSITION.option(&self.ap_section)
+                            NETWORK.option(&self.ap_section)
                         ))?
                     ));
                 }
@@ -462,20 +494,38 @@ impl Profile {
             steps.push("wifi reload".to_owned());
         }
         let settings = Zeroizing::new(steps.join(" && "));
-        if let Security::Station { passphrase, .. } = &self.security {
+        if let Security::Station {
+            passphrase,
+            password_identifier,
+            ..
+        } = &self.security
+        {
             let key = Zeroizing::new(quote(passphrase)?);
+            let lines = NETWORK.option(&self.ap_section);
+            let named = Zeroizing::new(match password_identifier {
+                Some(identifier) => format!(
+                    "add_list {lines}={HASH_TO_ELEMENT}={ALONE}\nadd_list {lines}={}\n",
+                    quote(&Zeroizing::new(format!(
+                        "{SAE_PASSWORD}={}|id={identifier}",
+                        passphrase.as_str()
+                    )))?
+                ),
+                None => String::new(),
+            });
             // A heredoc feeds libuci's batch parser directly. Even on the
             // router, no process gets the key in argv. Printable ASCII
             // validation excludes newlines and delimiter injection.
             // UCI's cli.c::uci_batch returns 0 even on a command error;
             // require empty diagnostics as well, without reading back the key.
             Ok(Zeroizing::new(format!(
-                "set +x\n{{\ndiagnostic=$(uci batch 2>&1 <<'OER_STATION_WPA2_KEY'\n\
-                 set wireless.{}.key={}\nOER_STATION_WPA2_KEY\n)\nbatch_status=$?\n\
+                "set +x\n{{\nuci -q delete {}\ndiagnostic=$(uci batch 2>&1 <<'OER_STATION_WPA2_KEY'\n\
+                 set wireless.{}.key={}\n{}OER_STATION_WPA2_KEY\n)\nbatch_status=$?\n\
                  if test \"$batch_status\" -ne 0 || test -n \"$diagnostic\"; then printf '%s\\n' \"$diagnostic\" >&2; exit 1; fi\n\
                  {}\n}} >/dev/null",
+                quote(&lines)?,
                 self.ap_section,
                 key.as_str(),
+                named.as_str(),
                 settings.as_str()
             )))
         } else {
@@ -493,6 +543,14 @@ const HE_BASIC_SET: &str = "he_basic_mcs_nss_set";
 /// personal network's.
 const TRANSITION_DISABLE: &str = "transition_disable";
 const PERSONAL_OVER: &str = "0x01";
+
+/// Its words for a password of SAE, which may have an identifier behind it, and for how a password becomes an element:
+/// by its hash alone, which a password with an identifier asks for (IEEE Std 802.11-2024, 12.4.4.2.3).
+const SAE_PASSWORD: &str = "sae_password";
+const HASH_TO_ELEMENT: &str = "sae_pwe";
+const ALONE: &str = "1";
+/// The name by which [`runs`] asks for the identifier: the password before it stays on the router.
+const PASSWORD_IDENTIFIER: &str = "password_identifier";
 
 /// Whether the network tells its stations that its transition is over.
 const fn says_over(security: RouterSecurity) -> bool {
@@ -514,7 +572,7 @@ struct OwnLines {
     ours: &'static str,
 }
 
-/// Where [`SCAN_INTERVAL`] and [`HE_BASIC_SET`] go, and [`TRANSITION_DISABLE`].
+/// Where [`SCAN_INTERVAL`] and [`HE_BASIC_SET`] go; and [`TRANSITION_DISABLE`], [`HASH_TO_ELEMENT`] and [`SAE_PASSWORD`].
 ///
 /// SOURCE: OpenWrt 25.12.5, `/usr/share/ucode/wifi/ap.uc:541`, read on the router 2026-12-28: each string of
 /// `hostapd_bss_options` goes into the network's section of the program's file, behind all that OpenWrt writes.
@@ -523,10 +581,10 @@ const RADIO: OwnLines = OwnLines {
     alike: "obss_interval=|obss_interval=*[!0-9]*|he_basic_mcs_nss_set=|he_basic_mcs_nss_set=*[!0-9]*",
     ours: "obss_interval=*|he_basic_mcs_nss_set=*",
 };
-const TRANSITION: OwnLines = OwnLines {
+const NETWORK: OwnLines = OwnLines {
     list: "hostapd_bss_options",
     alike: "",
-    ours: "transition_disable=0x01",
+    ours: "transition_disable=0x01|sae_pwe=1|sae_password=*\"|id=\"*",
 };
 
 impl OwnLines {
@@ -589,12 +647,12 @@ pub fn admit(
         .run(&format!(
             "set -e\n{}echo \"$whose\"\n{}echo \"$whose\"\nubus call iwinfo info {} | jsonfilter -e '@.htmodes[*]'\n",
             RADIO.whose(radio)?,
-            TRANSITION.whose(ap_section)?,
+            NETWORK.whose(ap_section)?,
             quote(&format!("{{\"device\":\"{radio}\"}}"))?
         ))
         .map_err(|_| "the router did not say what its radio offers".to_owned())?;
     let mut lines = answer.lines().map(str::trim);
-    for (section, own) in [(radio, &RADIO), (ap_section, &TRANSITION)] {
+    for (section, own) in [(radio, &RADIO), (ap_section, &NETWORK)] {
         match lines.next() {
             Some("nobody" | "us") => {}
             Some("another") => {
@@ -631,8 +689,8 @@ pub fn park_script(radio: &str, ap_section: &str) -> Result<String> {
          uci set {}\nuci commit wireless\nwifi reload\n",
         RADIO.whose(radio)?,
         quote(&RADIO.option(radio))?,
-        TRANSITION.whose(ap_section)?,
-        quote(&TRANSITION.option(ap_section))?,
+        NETWORK.whose(ap_section)?,
+        quote(&NETWORK.option(ap_section))?,
         quote(&format!("wireless.{ap_section}.disabled=1"))?
     ))
 }
@@ -648,13 +706,14 @@ const RADIO_LINES: [&str; 7] = [
     SCAN_INTERVAL,
     HE_BASIC_SET,
 ];
-const NETWORK_LINES: [&str; 6] = [
+const NETWORK_LINES: [&str; 7] = [
     "wpa",
     "wpa_key_mgmt",
     "wpa_pairwise",
     "ieee80211w",
     "rsn_override_key_mgmt",
     TRANSITION_DISABLE,
+    HASH_TO_ELEMENT,
 ];
 
 /// Hold what the router runs against `profile`: OpenWrt makes the program's file of the settings, by
@@ -666,6 +725,7 @@ pub fn runs(remote: &mut dyn Remote, profile: &Profile) -> Result<()> {
     let Security::Station {
         joined,
         coexistence,
+        ref password_identifier,
         ..
     } = profile.security
     else {
@@ -676,7 +736,9 @@ pub fn runs(remote: &mut dyn Remote, profile: &Profile) -> Result<()> {
          case \"$phy\" in phy[0-9]*) ;; *) exit 1;; esac\n\
          awk -F= -v iface={} '\n\
          $1==\"interface\" || $1==\"bss\" {{selected=($2==iface); if(selected) print \"found=1\"}}\n\
-         $1 ~ /^({})$/ {{print}}\nselected && $1 ~ /^({})$/ {{print}}' \
+         $1 ~ /^({})$/ {{print}}\nselected && $1 ~ /^({})$/ {{print}}\n\
+         selected && $1==\"{SAE_PASSWORD}\" && match($0, /[|]id=[^|]*$/) \
+         {{print \"{PASSWORD_IDENTIFIER}=\" substr($0, RSTART+4)}}' \
          \"/var/run/hostapd-$phy.conf\"",
         quote(&format!("{{\"section\":\"{}\"}}", profile.radio))?,
         quote(&profile.interface)?,
@@ -689,7 +751,10 @@ pub fn runs(remote: &mut dyn Remote, profile: &Profile) -> Result<()> {
     let mut lines = Vec::new();
     for line in answer.lines() {
         let known = |name: &str| {
-            name == "found" || RADIO_LINES.contains(&name) || NETWORK_LINES.contains(&name)
+            name == "found"
+                || name == PASSWORD_IDENTIFIER
+                || RADIO_LINES.contains(&name)
+                || NETWORK_LINES.contains(&name)
         };
         match line.split_once('=') {
             Some((name, value)) if known(name) => lines.push((name, value.trim())),
@@ -751,6 +816,17 @@ pub fn runs(remote: &mut dyn Remote, profile: &Profile) -> Result<()> {
     if line(TRANSITION_DISABLE) != over {
         return Err("the router's network differs from the profile in its transition".to_owned());
     }
+    if line(PASSWORD_IDENTIFIER) != password_identifier.as_deref() {
+        return Err(
+            "the router's network differs from the profile in its password's identifier".to_owned(),
+        );
+    }
+    if password_identifier.is_some() && line(HASH_TO_ELEMENT) != Some(ALONE) {
+        return Err(
+            "the router's network has a password with an identifier and not hash to element alone"
+                .to_owned(),
+        );
+    }
     Ok(())
 }
 
@@ -781,7 +857,26 @@ pub fn stop(remote: &mut dyn Remote, radio: &str, interface: &str) -> Result<()>
     Err("the router's access point did not stop".to_owned())
 }
 
-/// Bring it up again, and wait until `interface` is an access point on the channel of the settings.
+/// Take `interface` off the air without a word to its stations, as an access point that lost its power: its frames end,
+/// and its program does not learn it before. [`start`] has it back.
+///
+/// # Errors
+/// The interface is still up.
+pub fn vanish(remote: &mut dyn Remote, interface: &str) -> Result<()> {
+    let name = quote(interface)?;
+    let stands = remote
+        .run(&format!(
+            "ip link set dev {name} down && read -r flags < {} && if test $((flags & 1)) = 0; then echo gone; else echo there; fi",
+            quote(&format!("/sys/class/net/{interface}/flags"))?
+        ))
+        .map_err(step("taking the AP interface down"))?;
+    match stands.trim() {
+        "gone" => Ok(()),
+        _ => Err("the router's access point did not vanish".to_owned()),
+    }
+}
+
+/// Bring it up again, one that vanished among it, and wait until `interface` is an access point on the channel of the settings.
 ///
 /// # Errors
 /// No profile is applied, or it did not come.
@@ -805,7 +900,11 @@ pub fn start(
         .parse::<u8>()
         .map_err(|_| "the applied profile's channel is no number".to_owned())?;
     remote
-        .run(&format!("wifi up {}", quote(radio)?))
+        .run(&format!(
+            "wifi up {} && {{ ip link set dev {} up 2>/dev/null || true; }}",
+            quote(radio)?,
+            quote(interface)?
+        ))
         .map_err(step("bringing the radio up"))?;
     let script = iw_script(interface)?;
     for _ in 0..SETTLE_ATTEMPTS {
