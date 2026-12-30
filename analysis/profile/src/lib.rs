@@ -30,7 +30,7 @@ mod owners;
 mod table;
 
 pub use images::{Images, NamedImage};
-pub use owners::{Owned, Owner};
+pub use owners::Owned;
 pub use table::{Inlined, Missed, Permille, Row, Shares, Table};
 
 use oer_portable_values_address_space::{Address, Image};

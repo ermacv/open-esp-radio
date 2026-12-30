@@ -57,7 +57,7 @@ mod unserved;
 pub use build::{Build, Group, Need};
 pub use examine::CrashChain;
 pub use finish::Cleanup;
-pub use oer_analysis_profile::{Owned, Owner, Permille, Table, names};
+pub use oer_analysis_profile::{Owned, Permille, Table, names};
 pub use oer_build_image_bundle::BuildChoice;
 pub use oer_lab_access::laboratory::Operation;
 pub use operate::{Operated, Operating};

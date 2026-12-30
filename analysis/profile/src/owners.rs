@@ -4,63 +4,50 @@
 use std::collections::BTreeMap;
 
 use crate::Table;
-use crate::names::{Group, group, path};
-
-/// Where the executor waits for an interrupt: no work.
-const WAIT: &str = "oer_soc_espressif_family_platform_executor::executor::wait_for_work";
-
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub enum Owner {
-    /// The hart waited for an interrupt.
-    Wait,
-    Of(Group),
-    /// What several use, and no caller of it is known.
-    Nobody,
-}
+use crate::names::path;
 
 /// The samples of one function of an owner at one level.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct Owned {
+pub struct Owned<O> {
     pub level: Option<u8>,
-    pub owner: Owner,
+    /// None where nobody is known: what several use, without a caller that is somebody's.
+    pub owner: Option<O>,
     /// Its path without generic arguments.
     pub function: String,
     pub samples: u32,
 }
 
 /// Whose a chain of functions is, the outermost first.
-fn owner<'a>(chain: impl DoubleEndedIterator<Item = &'a str>) -> Option<(Owner, String)> {
+fn owner<'a, O>(
+    whose: impl Fn(&str) -> Option<O>,
+    chain: impl DoubleEndedIterator<Item = &'a str>,
+) -> Option<(Option<O>, String)> {
     chain.rev().find_map(|name| {
         let path = path(name);
         // A function of generic arguments has them behind its name.
         let path = path.trim_end_matches("::");
-        let owner = if path == WAIT {
-            Owner::Wait
-        } else {
-            Owner::Of(group(path)?)
-        };
-        Some((owner, path.to_owned()))
+        whose(path).map(|owner| (Some(owner), path.to_owned()))
     })
 }
 
 impl Table {
-    /// Each sample by its owner, the most first. One in a function of nobody's is its caller's as far as the return address
+    /// Each sample by its owner, the most first: `whose` says who has the function of a path without generic arguments. One in a function of nobody's is its caller's as far as the return address
     /// told who that was.
-    pub fn owned(&self) -> Vec<Owned> {
+    pub fn owned<O: Copy + Ord>(&self, whose: impl Fn(&str) -> Option<O>) -> Vec<Owned<O>> {
         let mut counts: BTreeMap<_, u32> = BTreeMap::new();
-        let mut add = |level, (owner, function): (Owner, String), samples: u32| {
+        let mut add = |level, (owner, function): (Option<O>, String), samples: u32| {
             let count = counts.entry((level, owner, function)).or_default();
             *count = count.saturating_add(samples);
         };
         for row in self.rows() {
             let function = row.function.as_deref().unwrap_or("(no known code)");
-            let outermost = owner([function].into_iter());
+            let outermost = owner(&whose, [function].into_iter());
             let mut rest = row.samples;
             for inlined in &row.inlined {
                 let chain = [function]
                     .into_iter()
                     .chain(inlined.chain.iter().map(String::as_str));
-                if let Some(of) = owner(chain) {
+                if let Some(of) = owner(&whose, chain) {
                     add(row.level, of, inlined.samples);
                     rest = rest.saturating_sub(inlined.samples);
                 }
@@ -72,12 +59,12 @@ impl Table {
             // The callers were counted over the whole row, the samples that had an owner among them.
             for (caller, samples) in &row.callers {
                 let samples = rest.min(*samples);
-                if let Some(of) = owner([caller.as_str()].into_iter()) {
+                if let Some(of) = owner(&whose, [caller.as_str()].into_iter()) {
                     add(row.level, of, samples);
                     rest = rest.saturating_sub(samples);
                 }
             }
-            add(row.level, (Owner::Nobody, path(function)), rest);
+            add(row.level, (None, path(function)), rest);
         }
         let mut owned: Vec<_> = counts
             .into_iter()
@@ -101,8 +88,23 @@ mod tests {
     use super::*;
     use crate::{Account, Code, Sample, Site};
 
-    const ENGINE: &str = "<oer_protocols_ieee80211_core_datapath::engine::Engine<X> as T>::intake";
-    const NETWORK: &str = "oer_protocols_network_core::machine::Core::input::<Y>";
+    const ENGINE: &str = "<one::engine::Engine<X> as T>::intake";
+    const NETWORK: &str = "other::machine::Core::input::<Y>";
+
+    #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+    enum Whose {
+        Waits,
+        One,
+        Other,
+    }
+
+    fn whose(path: &str) -> Option<Whose> {
+        match path.split("::").next()? {
+            "one" => Some(Whose::One),
+            "other" => Some(Whose::Other),
+            _ => (path == "third::wait").then_some(Whose::Waits),
+        }
+    }
 
     struct Image0;
 
@@ -119,11 +121,8 @@ mod tests {
                 0x200..0x300 => site(NETWORK, &[]),
                 0x300..0x400 => site("memcpy", &["compiler_builtins::copy"]),
                 0x400..0x500 => site(
-                    "oer_soc_espressif_family_platform_executor::executor::Executor<B, 0>::run",
-                    &[
-                        "oer_soc_espressif_family_platform_executor::executor::wait_for_work::<B>",
-                        "core::arch::wfi",
-                    ],
+                    "third::Executor<B, 0>::run",
+                    &["third::wait::<B>", "core::arch::wfi"],
                 ),
                 _ => None,
             })
@@ -150,7 +149,7 @@ mod tests {
             ticks: 6,
             missed: 0,
         };
-        let mut owned = Table::of(account, &samples, &Image0).unwrap().owned();
+        let mut owned = Table::of(account, &samples, &Image0).unwrap().owned(whose);
         owned.sort();
         let of = |level, owner, function: &str, samples| Owned {
             level: Some(level),
@@ -161,20 +160,10 @@ mod tests {
         assert_eq!(
             owned,
             [
-                of(0, Owner::Wait, WAIT, 1),
-                of(
-                    0,
-                    Owner::Of(Group::Network),
-                    "oer_protocols_network_core::machine::Core::input",
-                    2
-                ),
-                of(0, Owner::Nobody, "memcpy", 1),
-                of(
-                    63,
-                    Owner::Of(Group::Engine),
-                    "oer_protocols_ieee80211_core_datapath::engine::Engine::intake",
-                    2
-                ),
+                of(0, None, "memcpy", 1),
+                of(0, Some(Whose::Waits), "third::wait", 1),
+                of(0, Some(Whose::Other), "other::machine::Core::input", 2),
+                of(63, Some(Whose::One), "one::engine::Engine::intake", 2),
             ]
         );
     }

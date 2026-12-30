@@ -1,49 +1,5 @@
-//! Functions by their names: the path without what a generic was made with, whose work it is, and the end of the path that
-//! a table has room for.
-
-/// Whose work a function is.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub enum Group {
-    /// The data engine's, and its protocol's.
-    Engine,
-    /// The driver's, with the block, the ring's order, the book, the HAL and the interrupt's entry.
-    Driver,
-    /// The bridge's between the engine and the network.
-    Bridge,
-    /// The network's: its core and its service.
-    Network,
-    /// The platform's: the executor with its timer, and the runtime.
-    Platform,
-    /// The program's: a HIL image's and its agent's, and the link's to its host.
-    Program,
-}
-
-/// The group of the function of `path`; none of what is used by several, whose caller has it.
-pub fn group(path: &str) -> Option<Group> {
-    let of = |beginnings: &[&str]| beginnings.iter().any(|of| path.starts_with(of));
-    if of(&["oer_soc_espressif_family_platform_"]) {
-        Some(Group::Platform)
-    } else if of(&["oer_soc_", "oer_ip_"]) {
-        Some(Group::Driver)
-    } else if of(&["oer_protocols_bridges_"]) {
-        Some(Group::Bridge)
-    } else if of(&[
-        "oer_protocols_network_core",
-        "oer_protocols_network_runtime",
-        "oer_protocols_network_wire",
-    ]) {
-        Some(Group::Network)
-    } else if of(&["oer_protocols_network_"]) {
-        // A contract is of whoever uses it.
-        None
-    } else if of(&["oer_hil_", "oer_protocols_hil_", "oer_protocols_host_link_"]) {
-        Some(Group::Program)
-    } else if of(&["oer_protocols_"]) {
-        Some(Group::Engine)
-    } else {
-        None
-    }
-}
+//! Functions by their names: the path without what a generic was made with, and the end of the path that a table has room
+//! for.
 
 /// `text` without its generic arguments.
 fn bare(text: &str) -> String {
@@ -118,52 +74,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn what_several_use_is_of_whoever_called_it() {
-        for (path, of) in [
-            (
-                "oer_soc_espressif_family_radio_ieee80211_transmit_book::Book::take",
-                Some(Group::Driver),
-            ),
-            (
-                "oer_ip_espressif_wifi_mac_block::receive::RxRing::service",
-                Some(Group::Driver),
-            ),
-            (
-                "oer_protocols_ieee80211_core_datapath::engine::Engine::intake",
-                Some(Group::Engine),
-            ),
-            (
-                "oer_protocols_bridges_ieee80211_ethernet::radio::Radio::grant",
-                Some(Group::Bridge),
-            ),
-            (
-                "oer_protocols_network_core::machine::Core::input_view",
-                Some(Group::Network),
-            ),
-            (
-                "oer_protocols_network_contracts_ethernet::slot::Slot::filled",
-                None,
-            ),
-            (
-                "oer_soc_espressif_family_platform_executor::own::Served::settle",
-                Some(Group::Platform),
-            ),
-            (
-                "oer_protocols_host_link_device::link::Link::serve",
-                Some(Group::Program),
-            ),
-            ("oer_portable_memory_hand_over::queue::take", None),
-            ("core::ptr::read_volatile", None),
-        ] {
-            assert_eq!(group(path), of, "{path}");
-        }
-    }
-
-    #[test]
     fn a_name_is_its_types_path_and_function() {
         for (name, expected) in [
             (
-                "oer_a::engine::Engine<oer_protocols_ieee80211_testing_model::Port, 4>::intake",
+                "oer_a::engine::Engine<oer_c::model::Port, 4>::intake",
                 "oer_a::engine::Engine::intake",
             ),
             (
@@ -175,8 +89,8 @@ mod tests {
                 "oer_a::part::Part::look",
             ),
             (
-                "<&mut oer_protocols_ieee80211_testing_model::ModelPort<L> as oer_b::TxPort>::queue",
-                "oer_protocols_ieee80211_testing_model::ModelPort::queue",
+                "<&mut oer_c::model::ModelPort<L> as oer_b::TxPort>::queue",
+                "oer_c::model::ModelPort::queue",
             ),
             (
                 "<core::slice::iter::Iter<oer_a::Line> as core::iter::Iterator>::next",

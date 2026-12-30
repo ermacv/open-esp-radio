@@ -23,7 +23,8 @@ use crate::Result;
 use crate::chip::Chip;
 use crate::copies::{self, Around, Copies, Copy};
 use crate::image::{self, At, Image};
-use oer_analysis_profile::names::{Group, group, path, short};
+use oer_analysis_profile::names::{path, short};
+use oer_build_repository_owners::{Group, group};
 
 use crate::names::{Writer, writer};
 

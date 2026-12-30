@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use oer_build_repository_owners::Owner;
+use oer_hil_host_harness::Owned;
 use oer_hil_host_harness::names::short;
-use oer_hil_host_harness::{Owned, Owner};
 use oer_hil_services_station::{Bus, Spent, Work};
 use serde_json::{Value, json};
 
@@ -49,8 +50,12 @@ const FUNCTIONS: usize = 60;
 
 /// Whose the hart's cycles were that it did not wait for an interrupt: of `frames`, by the ticks of a sampler. A cycle that
 /// waited for code or for data is of the function that waited.
-pub fn by_the_owner(owned: &[Owned], spent: &Spent, frames: u64) -> Value {
-    let works = || owned.iter().filter(|owned| owned.owner != Owner::Wait);
+pub fn by_the_owner(owned: &[Owned<Owner>], spent: &Spent, frames: u64) -> Value {
+    let works = || {
+        owned
+            .iter()
+            .filter(|owned| owned.owner != Some(Owner::Wait))
+    };
     let all: u64 = works().map(|owned| u64::from(owned.samples)).sum();
     let ticks: u64 = owned.iter().map(|owned| u64::from(owned.samples)).sum();
     let busy = u128::from(spent.all.cycles)
@@ -73,8 +78,9 @@ pub fn by_the_owner(owned: &[Owned], spent: &Spent, frames: u64) -> Value {
         .into_iter()
         .map(|((level, owner), samples)| {
             let owner = match owner {
-                Owner::Of(group) => format!("{group:?}"),
-                other => format!("{other:?}"),
+                Some(Owner::Of(group)) => format!("{group:?}"),
+                Some(Owner::Wait) => "wait".to_owned(),
+                None => "nobody".to_owned(),
             };
             json!([level, owner.to_lowercase(), cycles(samples)])
         })
@@ -156,7 +162,7 @@ struct Part {
 
 impl Table {
     /// None without a frame or without a tick of work.
-    pub fn of(owned: &[Owned], spent: &Spent, frames: u64) -> Option<Self> {
+    pub fn of(owned: &[Owned<Owner>], spent: &Spent, frames: u64) -> Option<Self> {
         let part = |whole: u64, of: u64, all: u64| {
             u128::from(whole)
                 .saturating_mul(of.into())
@@ -167,9 +173,9 @@ impl Table {
         let mut places = BTreeMap::<Place, u64>::new();
         for owned in owned {
             let name = match owned.owner {
-                Owner::Wait => continue,
-                Owner::Of(group) => format!("{group:?}").to_lowercase(),
-                Owner::Nobody => "used by several".to_owned(),
+                Some(Owner::Wait) => continue,
+                Some(Owner::Of(group)) => format!("{group:?}").to_lowercase(),
+                None => "used by several".to_owned(),
             };
             let place = Place::of(owned.level.unwrap_or(0));
             for count in [
@@ -333,7 +339,7 @@ const fn below(spent: &Spent) -> Work {
 
 #[cfg(test)]
 mod tests {
-    use oer_hil_host_harness::names::Group;
+    use oer_build_repository_owners::Group;
 
     use super::*;
 
@@ -381,10 +387,10 @@ mod tests {
             samples,
         };
         let samples = [
-            owned(0, Owner::Wait, "x::wait", 10),
-            owned(63, Owner::Of(Group::Engine), "x::intake", 60),
-            owned(63, Owner::Of(Group::Engine), "x::publish", 20),
-            owned(0, Owner::Of(Group::Network), "x::input", 20),
+            owned(0, Some(Owner::Wait), "x::wait", 10),
+            owned(63, Some(Owner::Of(Group::Engine)), "x::intake", 60),
+            owned(63, Some(Owner::Of(Group::Engine)), "x::publish", 20),
+            owned(0, Some(Owner::Of(Group::Network)), "x::input", 20),
         ];
         // 90 us of 100 are work: 28 800 cycles, 2 880 a frame.
         let told = by_the_owner(&samples, &SPENT, 10);
@@ -406,13 +412,13 @@ mod tests {
             samples,
         };
         let samples = [
-            owned(0, Owner::Wait, 10),
-            owned(63, Owner::Of(Group::Engine), 60),
-            owned(63, Owner::Nobody, 20),
+            owned(0, Some(Owner::Wait), 10),
+            owned(63, Some(Owner::Of(Group::Engine)), 60),
+            owned(63, None, 20),
             // A handler of the application's level is below the radio's.
-            owned(31, Owner::Of(Group::Network), 5),
-            owned(0, Owner::Of(Group::Network), 14),
-            owned(127, Owner::Of(Group::Driver), 1),
+            owned(31, Some(Owner::Of(Group::Network)), 5),
+            owned(0, Some(Owner::Of(Group::Network)), 14),
+            owned(127, Some(Owner::Of(Group::Driver)), 1),
         ];
         let table = Table::of(&samples, &SPENT, 10).unwrap();
         let row = |place, name: &str, cycles, instructions| {
@@ -443,7 +449,7 @@ mod tests {
         assert_eq!(Table::of(&[], &SPENT, 10), None);
         let tick = [Owned {
             level: Some(63),
-            owner: Owner::Of(Group::Engine),
+            owner: Some(Owner::Of(Group::Engine)),
             function: String::new(),
             samples: 1,
         }];

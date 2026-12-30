@@ -829,7 +829,7 @@ fn frames(moved: &Moved) -> u64 {
 fn owners(cx: &mut Cx<'_>, spent: Option<Spent>, frames: u64) -> Result<(), Failure> {
     let profiled = cx.device(DUT)?.profile_if_asked()?;
     if let Some((profiled, spent)) = profiled.zip(spent) {
-        let owned = profiled.hart0.owned();
+        let owned = profiled.hart0.owned(oer_build_repository_owners::owner);
         cx.measure(
             "hart-by-the-owner",
             hart::by_the_owner(&owned, &spent, frames),

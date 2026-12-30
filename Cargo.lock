@@ -1831,6 +1831,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-build-repository-owners"
+version = "0.1.0"
+
+[[package]]
 name = "oer-build-repository-toolchain"
 version = "0.1.0"
 dependencies = [
@@ -2392,6 +2396,7 @@ name = "oer-hil-scenarios-station"
 version = "0.1.0"
 dependencies = [
  "heapless",
+ "oer-build-repository-owners",
  "oer-hil-host-air",
  "oer-hil-host-harness",
  "oer-hil-services-station",
@@ -5215,6 +5220,7 @@ dependencies = [
  "oer-build-chip-profile",
  "oer-build-image-build",
  "oer-build-repository-checkout",
+ "oer-build-repository-owners",
  "oer-build-repository-toolchain",
  "oer-ip-espressif-wifi-mac-block",
  "oer-ip-espressif-wifi-mac-model",

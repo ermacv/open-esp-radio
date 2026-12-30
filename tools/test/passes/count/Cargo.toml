@@ -21,6 +21,7 @@ oer-build-chip-facts = { path = "../../../../build/chip/facts" }
 oer-build-chip-profile = { path = "../../../../build/chip/profile" }
 oer-build-image-build = { path = "../../../../build/image/build" }
 oer-build-repository-checkout = { path = "../../../../build/repository/checkout" }
+oer-build-repository-owners = { path = "../../../../build/repository/owners" }
 oer-build-repository-toolchain = { path = "../../../../build/repository/toolchain" }
 oer-os-command-line = { path = "../../../../os/command-line" }
 oer-os-files = { path = "../../../../os/files" }
