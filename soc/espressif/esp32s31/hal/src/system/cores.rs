@@ -149,6 +149,17 @@ impl CoresError {
 pub struct Cores(ThisHart);
 
 impl Cores {
+    /// MEASURE (770/17): they are read.
+    pub fn timeouts(&mut self) -> [u32; 2] {
+        self.operate(|words| words.timeouts())
+            .unwrap_or([u32::MAX; 2])
+    }
+
+    /// MEASURE (770/9): the timeouts of the harts' buses are cleared.
+    pub fn clear_timeouts(&mut self) {
+        let _ = self.operate(|words| words.clear_timeouts());
+    }
+
     fn operate<T>(
         &mut self,
         operation: impl FnOnce(&mut CoreControlRegisters) -> T,
@@ -365,6 +376,8 @@ pub enum StopError {
 /// show that the other hart's bus transactions completed. It stays in its
 /// fatal path, on its hart (not `Send`).
 pub struct StopTheWorld<'a> {
+    /// MEASURE (770/9): `HP_CORE_TIMEOUT_INT_RAW` and `HP_CORE_IBUS_TIMEOUT_CONF`.
+    timeouts: [u32; 2],
     hart: Hart,
     stopped: [Option<Stopped>; HARTS],
     _path: PhantomData<fn(&'a ()) -> &'a ()>,
@@ -372,6 +385,10 @@ pub struct StopTheWorld<'a> {
 }
 
 impl StopTheWorld<'_> {
+    pub(crate) const fn timeouts(&self) -> [u32; 2] {
+        self.timeouts
+    }
+
     /// The hart of the fatal path.
     pub const fn hart(&self) -> Hart {
         self.hart
@@ -397,9 +414,14 @@ pub fn stop_the_world<'a>(fatal: &Fatal<'a>) -> Result<StopTheWorld<'a>, StopErr
         .hart
         .map_err(|Fault::InvalidHart { raw }| StopError::InvalidHart { raw })?;
     let stopped = stop_with(&CORE_CONTROL, hart, STALL_POLLS)?;
+    // MEASURE (770/9).
+    let timeouts = CORE_CONTROL
+        .hold(key(hart), |words| words.timeouts())
+        .map_or([0; 2], |held| held.value);
     Ok(StopTheWorld {
         hart,
         stopped,
+        timeouts,
         _path: PhantomData,
         _hart: PhantomData,
     })

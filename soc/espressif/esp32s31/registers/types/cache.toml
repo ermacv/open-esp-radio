@@ -1596,7 +1596,7 @@ name = "L1_ICACHE0_AUTOLOAD_CTRL"
 offset = 0xe8
 description = "L1 instruction Cache 0 autoload-operation control register"
 reset = { value = 0x2 }
-reserved = { mask = 0xffffc0e0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H"] }
+reserved = { mask = 0xffffc000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H"] }
 
 [[registers.fields]]
 name = "L1_ICACHE0_AUTOLOAD_ENA"
@@ -1621,6 +1621,12 @@ name = "L1_ICACHE0_AUTOLOAD_TRIGGER_MODE"
 bits = "4:3"
 class = "plain"
 description = "Configures the trigger mode of the autoloading operation in icache0.\\\\2: Triggered by cache miss or hit\\\\"
+
+[[registers.fields]]
+name = "L1_ICACHE0_AUTOLOAD_BITS_7_5"
+bits = "7:5"
+class = "plain"
+description = "MEASURE (770/17): without a name of the vendor's."
 
 [[registers.fields]]
 name = "L1_ICACHE0_AUTOLOAD_SCT0_ENA"

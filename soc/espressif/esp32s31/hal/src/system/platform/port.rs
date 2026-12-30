@@ -84,7 +84,7 @@ impl port::Platform for Port {
 
     #[inline(always)]
     fn observe(stop: Result<&Self::Stop<'_>, Self::StopError>) -> Self::Observed {
-        observed::Observed::read(&stop).into()
+        observed::Observed::read(&stop, stop.as_ref().map_or([0; 2], |stop| stop.timeouts())).into()
     }
 
     #[inline(always)]

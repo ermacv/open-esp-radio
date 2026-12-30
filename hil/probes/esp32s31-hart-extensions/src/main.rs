@@ -14,13 +14,13 @@
 )]
 mod cases;
 #[cfg(target_arch = "riscv32")]
-mod image;
-#[cfg(target_arch = "riscv32")]
 #[allow(clippy::all, clippy::pedantic, clippy::restriction)]
 #[expect(
     unsafe_code,
     reason = "MEASURE: the probe owns the lines of code that it walks"
 )]
-mod lines;
+mod depth;
+#[cfg(target_arch = "riscv32")]
+mod image;
 #[cfg(not(target_arch = "riscv32"))]
 fn main() {}

@@ -161,6 +161,32 @@ impl<P: Placement> L1Cache<P> {
         false
     }
 
+    /// MEASURE (770/17): the bits 7:5 of instruction cache 0's autoload word, written and read back.
+    pub fn ahead_bits(&mut self, bits: oer_portable_values_bounded::bits::U32<3>) -> u32 {
+        self.words.modify_l1_icache0_autoload_ctrl(|w| {
+            w.set_l1_icache0_autoload_bits_7_5(bits);
+        });
+        self.words
+            .read_l1_icache0_autoload_ctrl()
+            .l1_icache0_autoload_bits_7_5()
+            .get()
+    }
+
+    /// MEASURE (770/17): instruction cache 0's autoload is off, and what it began has ended.
+    pub fn ahead_off(&mut self) -> bool {
+        self.words.modify_l1_icache0_autoload_ctrl(|w| {
+            w.clear_l1_icache0_autoload_ena();
+        });
+        self.words.modify_l1_icache1_autoload_ctrl(|w| {
+            w.clear_l1_icache1_autoload_ena();
+        });
+        (0..100_000).any(|_| {
+            self.words
+                .read_l1_icache0_autoload_ctrl()
+                .l1_icache0_autoload_done()
+        })
+    }
+
     /// Whether autoload is on in any of the three caches. It writes nothing.
     pub fn autoload(&self) -> Autoload {
         let core_0 = self
@@ -180,6 +206,74 @@ impl<P: Placement> L1Cache<P> {
         } else {
             Autoload::Off
         }
+    }
+
+    /// MEASURE (757/11): both instruction caches load ahead, upwards, over one stretch, in the ROM's order.
+    ///
+    /// SOURCE(esp32s31): `pin:esp32s31/rom::Cache_Config_L1_CORE0_ICache_Autoload` @0x2f8021fa,
+    /// `Cache_Enable_L1_CORE0_ICache_Autoload` @0x2f8022a6, and those of core 1.
+    pub fn load_ahead(
+        &mut self,
+        address: u32,
+        size: u32,
+        trigger: oer_portable_values_bounded::bits::U32<2>,
+    ) {
+        use oer_portable_values_bounded::bits::U32;
+        let w = &mut self.words;
+        w.modify_l1_icache0_autoload_sct0_addr(|w| {
+            w.set_l1_icache0_autoload_sct0_addr(address);
+        });
+        w.modify_l1_icache0_autoload_sct0_size(|w| {
+            w.set_l1_icache0_autoload_sct0_size(U32::field::<0>(size));
+        });
+        w.modify_l1_icache0_autoload_sct1_addr(|w| {
+            w.set_l1_icache0_autoload_sct1_addr(0);
+        });
+        w.modify_l1_icache0_autoload_sct1_size(|w| {
+            w.set_l1_icache0_autoload_sct1_size(U32::ZERO);
+        });
+        w.modify_l1_icache0_autoload_ctrl(|w| {
+            w.clear_l1_icache0_autoload_order();
+        });
+        w.modify_l1_icache0_autoload_ctrl(|w| {
+            w.set_l1_icache0_autoload_trigger_mode(trigger);
+        });
+        w.modify_l1_icache0_autoload_ctrl(|w| {
+            w.set_l1_icache0_autoload_sct0_ena();
+        });
+        w.modify_l1_icache0_autoload_ctrl(|w| {
+            w.clear_l1_icache0_autoload_sct1_ena();
+        });
+        w.modify_l1_icache0_autoload_ctrl(|w| {
+            w.set_l1_icache0_autoload_ena();
+        });
+        w.modify_l1_icache1_autoload_sct0_addr(|w| {
+            w.set_l1_icache1_autoload_sct0_addr(address);
+        });
+        w.modify_l1_icache1_autoload_sct0_size(|w| {
+            w.set_l1_icache1_autoload_sct0_size(U32::field::<0>(size));
+        });
+        w.modify_l1_icache1_autoload_sct1_addr(|w| {
+            w.set_l1_icache1_autoload_sct1_addr(0);
+        });
+        w.modify_l1_icache1_autoload_sct1_size(|w| {
+            w.set_l1_icache1_autoload_sct1_size(U32::ZERO);
+        });
+        w.modify_l1_icache1_autoload_ctrl(|w| {
+            w.clear_l1_icache1_autoload_order();
+        });
+        w.modify_l1_icache1_autoload_ctrl(|w| {
+            w.set_l1_icache1_autoload_trigger_mode(trigger);
+        });
+        w.modify_l1_icache1_autoload_ctrl(|w| {
+            w.set_l1_icache1_autoload_sct0_ena();
+        });
+        w.modify_l1_icache1_autoload_ctrl(|w| {
+            w.clear_l1_icache1_autoload_sct1_ena();
+        });
+        w.modify_l1_icache1_autoload_ctrl(|w| {
+            w.set_l1_icache1_autoload_ena();
+        });
     }
 
     /// Turn autoload off in the three caches. A load it began may still run:

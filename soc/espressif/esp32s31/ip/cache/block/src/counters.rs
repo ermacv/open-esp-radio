@@ -3,19 +3,19 @@
 //!
 //! **A field is named by what it counts.** The cache's register header calls the words
 //! otherwise (`L1_DBUSn_ACS_*_CNT`, ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H).
-//! SOURCE: HW_S31_L1_CACHE_COUNTERS_20261226, windows of a known number of
-//! accesses to PSRAM on data bus 0:
+//! SOURCE: HW_S31_L1_CACHE_COUNTERS_20261226 and HW_S31_DATA_BUS_WAIT_20261230,
+//! windows of a known number of accesses to PSRAM on data bus 0:
 //!
 //! | The header's word | Counts | Here |
 //! |---|---|---|
 //! | *hit* | every access, one that missed too | [`DataBus::accesses`] |
-//! | *miss* | nothing: 0 beside 4 096 lines filled | none |
-//! | *conflict* | the cycles waited, some 129 a line | [`DataBus::waited`] |
+//! | *miss* | the cycles waited, 112 to 129 a line loaded | [`DataBus::waited`] |
+//! | *conflict* | nothing: 0 beside 4 096 lines filled | none |
 //! | *next-level read* | the lines filled, so the misses | [`DataBus::lines_filled`] |
 //! | *next-level write* | the lines written back | [`DataBus::lines_written_back`] |
 //!
-//! An instruction bus's differ (SOURCE: HW_S31_CODE_CACHE_LINE_WAIT_20261227,
-//! instruction bus 0 with its code in PSRAM): its *next-level read* counts the
+//! An instruction bus's count the same (SOURCE: HW_S31_CODE_CACHE_LINE_WAIT_20261227,
+//! instruction bus 0 with its code in PSRAM): its *next-level read* the
 //! lines filled, its *miss* the cycles waited, some 132 a line, and its
 //! *conflict* read 0. What its *hit* counts no run has asked.
 //!
@@ -238,13 +238,13 @@ impl<P: Placement> CacheCounters<P> {
         ];
         let dbus0 = [
             c.read_l1_dbus0_acs_hit_cnt().l1_dbus0_hit_cnt(),
-            c.read_l1_dbus0_acs_conflict_cnt().l1_dbus0_conflict_cnt(),
+            c.read_l1_dbus0_acs_miss_cnt().l1_dbus0_miss_cnt(),
             c.read_l1_dbus0_acs_nxtlvl_rd_cnt().l1_dbus0_nxtlvl_rd_cnt(),
             c.read_l1_dbus0_acs_nxtlvl_wr_cnt().l1_dbus0_nxtlvl_wr_cnt(),
         ];
         let dbus1 = [
             c.read_l1_dbus1_acs_hit_cnt().l1_dbus1_hit_cnt(),
-            c.read_l1_dbus1_acs_conflict_cnt().l1_dbus1_conflict_cnt(),
+            c.read_l1_dbus1_acs_miss_cnt().l1_dbus1_miss_cnt(),
             c.read_l1_dbus1_acs_nxtlvl_rd_cnt().l1_dbus1_nxtlvl_rd_cnt(),
             c.read_l1_dbus1_acs_nxtlvl_wr_cnt().l1_dbus1_nxtlvl_wr_cnt(),
         ];

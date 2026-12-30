@@ -85,11 +85,11 @@ impl Observed {
     /// outside the chip's geometry has no bank to read.
     #[cfg(target_arch = "riscv32")]
     #[inline(always)]
-    pub(super) fn read<Stop, Refused>(stop: &Result<Stop, Refused>) -> Self {
+    pub(super) fn read<Stop, Refused>(stop: &Result<Stop, Refused>, timeouts: [u32; 2]) -> Self {
         Self {
             stop_confirmed: stop.is_ok(),
-            mtvec: super::word(oer_portable_machine_riscv::read_mtvec()),
-            mtvt: super::word(oer_portable_machine_riscv::read_mtvt()),
+            mtvec: timeouts[1],
+            mtvt: timeouts[0],
             pending: Hart::new(super::word(oer_portable_machine_riscv::hart_id()))
                 .map_or([0; SOURCE_WORDS], |hart| {
                     pending(|source| is_pending(hart, source))
@@ -99,7 +99,7 @@ impl Observed {
 
     /// A host has no such registers.
     #[cfg(not(target_arch = "riscv32"))]
-    pub(super) fn read<Stop, Refused>(stop: &Result<Stop, Refused>) -> Self {
+    pub(super) fn read<Stop, Refused>(stop: &Result<Stop, Refused>, _: [u32; 2]) -> Self {
         Self {
             stop_confirmed: stop.is_ok(),
             mtvec: 0,

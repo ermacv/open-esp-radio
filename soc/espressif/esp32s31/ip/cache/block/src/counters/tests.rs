@@ -157,7 +157,7 @@ fn a_snapshot_names_each_count_by_what_the_stand_saw() {
     };
     let data = |bus: u32| DataBus {
         accesses: bus + 1,
-        waited: Ticks::new(bus + 3),
+        waited: Ticks::new(bus + 2),
         lines_filled: bus + 4,
         lines_written_back: bus + 5,
         overflowed: false,
