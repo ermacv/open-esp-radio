@@ -132,7 +132,7 @@ pub struct Radio<
     network: Network,
     copying: Copying,
     counted: Counted,
-    marks: Marked,
+    marks: Marked<'p>,
     marked: &'p N,
     /// What waits by priority, taken from the marks and not yet by the engine: never dropped, but
     /// held while a change of the peer's link is not read.
@@ -175,7 +175,7 @@ impl<
             M,
         >,
         (answers, places): FromNetwork<'p, B, C, PEERS, MSDU, BUFFERS, COPIES, N>,
-        (marks, marked): (Marked, &'p N),
+        (marks, marked): (Marked<'p>, &'p N),
     ) -> &'p mut Self {
         place.write(Self {
             lane,

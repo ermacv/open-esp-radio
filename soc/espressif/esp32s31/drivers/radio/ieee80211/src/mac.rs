@@ -91,7 +91,7 @@ impl<T: Entry, R: Entry, X: Entry, L: PendLine<0>> HandlerPend<R> for Pend<T, R,
 /// is kept), and two pends: `ring` of the task that serves the receive ring, `port` of the
 /// port's. Where the port's task serves the ring itself, both are of its line.
 pub struct MacRaise<S, P> {
-    seen: LatchRaise<MacInterruptSeenSet>,
+    seen: LatchRaise<'static, MacInterruptSeenSet>,
     fatal: AffineSpscSender<'static, u32, 1>,
     ring: S,
     port: P,
@@ -99,7 +99,7 @@ pub struct MacRaise<S, P> {
 
 /// What the MAC handler raised, as its reader takes it.
 pub struct MacSeen {
-    pub(crate) seen: LatchTake<MacInterruptSeenSet>,
+    pub(crate) seen: LatchTake<'static, MacInterruptSeenSet>,
     pub(crate) fatal: AffineSpscReceiver<'static, u32, 1>,
 }
 

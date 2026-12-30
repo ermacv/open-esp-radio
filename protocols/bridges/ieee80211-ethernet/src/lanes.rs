@@ -172,17 +172,17 @@ impl LatchSet for Said {
 }
 
 /// The radio's ends of them.
-pub(crate) struct Marked {
-    pub(crate) waits: [LatchTake<Peers>; PRIORITIES],
-    pub(crate) read: LatchTake<Peers>,
-    pub(crate) closed: LatchTake<Said>,
+pub(crate) struct Marked<'p> {
+    pub(crate) waits: [LatchTake<'p, Peers>; PRIORITIES],
+    pub(crate) read: LatchTake<'p, Peers>,
+    pub(crate) closed: LatchTake<'p, Said>,
 }
 
 /// The network's.
-pub(crate) struct Marking {
-    pub(crate) waits: [LatchRaise<Peers>; PRIORITIES],
-    pub(crate) read: LatchRaise<Peers>,
-    pub(crate) closed: LatchRaise<Said>,
+pub(crate) struct Marking<'p> {
+    pub(crate) waits: [LatchRaise<'p, Peers>; PRIORITIES],
+    pub(crate) read: LatchRaise<'p, Peers>,
+    pub(crate) closed: LatchRaise<'p, Said>,
 }
 
 impl<const PEERS: usize> Marks<PEERS> {
@@ -197,7 +197,7 @@ impl<const PEERS: usize> Marks<PEERS> {
         }
     }
 
-    fn split(&'static mut self) -> (Marked, Marking, &'static mut [Option<Link>; PEERS]) {
+    fn split(&mut self) -> (Marked<'_>, Marking<'_>, &mut [Option<Link>; PEERS]) {
         self.links.fill(None);
         let (raise_waits, waits) = Latch::split_each(&mut self.waits);
         let (raise_read, read) = self.read.split();
@@ -354,7 +354,7 @@ impl<
     /// task is the reference.
     pub fn split<'p>(
         &'p mut self,
-        marks: &'static mut Marks<PEERS>,
+        marks: &'p mut Marks<PEERS>,
         (radio, port): Places<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>,
         interface: Interface,
     ) -> Ends<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H> {

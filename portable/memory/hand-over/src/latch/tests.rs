@@ -16,7 +16,7 @@ impl LatchSet for Facts {
     }
 }
 
-fn latch() -> (LatchRaise<Facts>, LatchTake<Facts>) {
+fn latch() -> (LatchRaise<'static, Facts>, LatchTake<'static, Facts>) {
     Box::leak(Box::new(Latch::new())).split()
 }
 
@@ -45,6 +45,24 @@ fn each_latch_of_a_table_has_its_own_ends() {
     second.raise(Facts(0b010));
     assert_eq!(of_first.take(), Facts(0b001));
     assert_eq!(of_second.take(), Facts(0b010));
+}
+
+/// A second pair of ends begins as the first: what the pair before it raised and nobody took is forgotten.
+#[test]
+fn a_second_split_begins_with_nothing_raised() {
+    let mut one = Latch::new();
+    let mut table = [Latch::new(), Latch::new()];
+    for _ in 0..2 {
+        let (raise, mut take) = one.split();
+        let (raises, mut takes) = Latch::split_each(&mut table);
+        assert_eq!(take.take(), Facts(0));
+        assert!(takes.iter_mut().all(|take| take.take() == Facts(0)));
+        raise.raise(Facts(0b001));
+        assert_eq!(take.take(), Facts(0b001));
+        // Left for nobody.
+        raise.raise(Facts(0b010));
+        raises.iter().for_each(|raise| raise.raise(Facts(0b100)));
+    }
 }
 
 #[test]
