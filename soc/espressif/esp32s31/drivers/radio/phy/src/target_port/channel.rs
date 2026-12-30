@@ -19,8 +19,8 @@
 //! whole analog-bus transaction ([`crate::analog::i2c::write_byte`],
 //! [`crate::analog::i2c::read_byte`]) whose waits are observation
 //! settles. It waits on no timer, so its longest stretch is the whole
-//! channel, 10.2 ms at most: the longest one measured, 160 µs
-//! (HW_S31_PHY_STRETCHES_20261222), and the frequency's ready poll at its
+//! channel, 10.2 ms at most: the longest one measured, 126 µs
+//! (HW_S31_PHY_STRETCHES_20261230), and the frequency's ready poll at its
 //! bound, 9 999 µs of holds. That poll is the channel's longest, and one
 //! that runs out ends the channel, so no second one follows it. The stretch holds off
 //! every task of the level the program runs on and every level below it:

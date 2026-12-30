@@ -113,7 +113,8 @@ impl CodeStep {
 /// the field by the twelfth round. The PBUS's command takes the halfword as it is: its value's nine bits are the
 /// code's low nine, and the two above them join the path's. The search forces the first path (1).
 /// A code of 0x200 to 0x3ff changes the value alone; one below zero or from 0x400 on, whose bit 10
-/// is set, asks for path 3, of which the facts name nothing. So does the vendor's.
+/// is set, forces the second path with the first. So does the vendor's. On a board no search came near:
+/// 253 to 389 in 66 registrations (HW_S31_RX_DCO_CODES_20261230).
 ///
 /// SOURCE(esp32s31): rev0 ROM `phy_pbus_rx_dco_cal` (+0xae..+0xd0 stores and forces the two
 /// halfwords, +0x13e..+0x174 moves them) and `phy_pbus_force_test`, which masks the joined command and not the value.

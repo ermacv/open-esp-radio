@@ -717,3 +717,8 @@ description = "espressif/esp-phy-lib 20f1db053a0e6cb9f1c09d255c43bf42483041d0, e
 [[sources]]
 id = "ROM_REV0_PHY_PBUS_PATHS_20261229"
 description = "esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87 and espressif/esp-phy-lib 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2, bodies read in the disassembly, 2026-12-29. phy_pbus_xpd_tx_on, 0x2f82440e, forces selector 5 on path 1 to its first argument plus 0x1c0. phy_pbus_set_rxgain, 0x2f8242b2, forces selector 1 on path 2 to bits 2 to 0 of its argument shifted by 6 with bits 9 to 4 below them, selector 0 on path 1 to bits 17 to 12 with bit 6 set, and selector 0 on path 2 to phy_param[2]. libphy[phy_tx_cal.o]::phy_bt_tx_pwctrl_init forces selector 5 on path 1 to phy_param[19] plus 0x1c0 and selector 4 on path 2 to phy_param[20] shifted by 3."
+
+[[sources]]
+id = "HW_S31_RX_DCO_CODES_20261230"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a rev v0.0, branch measure/762-3-the-last-session, 2026-12-30, runs wifi-port-1798641890801076253 and wifi-port-1798642424268767201. The codes that phy_pbus_rx_dco_cal's search forces, in 66 registrations of three searches each, on channels 11, 13 and 1, cold, warm and behind ten minutes of 1.1 million frames: from 253 to 389 of the field's 0 to 511, and no search ran out of its rounds. Points forced by hand behind a search in four registrations, I and Q in estimates: a code 64 lower on path 1 moved I by some -345, on path 2 by -44 and with the bit that makes the path 3 by -391, and 64 higher by 350, 46 and 392; the same code with bit 9 set moved it as on path 1. So a path of 3 forces both."

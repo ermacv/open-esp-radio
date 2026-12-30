@@ -34,6 +34,9 @@ pub enum Busy {
     /// Calibrate whatever is heard: the vendor's, which does not listen, and so nor does this.
     GoOn,
     /// Listen for one estimate before the search, 58 us, and keep the codes where a source is heard.
+    ///
+    /// It bounds no pass: a source that sends in bursts may be silent for that estimate, and the calibration then runs
+    /// under it (the same source). Whoever needs a bound has none here.
     Keep,
 }
 
