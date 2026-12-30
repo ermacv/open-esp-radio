@@ -41,6 +41,9 @@ oer-protocols-ieee80211-contracts-security = { path = "../../../../../../protoco
 oer-protocols-radio-regulatory = { path = "../../../../../../protocols/radio/regulatory" }
 oer-protocols-ieee802-wire = { path = "../../../../../../protocols/ieee802/wire" }
 
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-portable-machine-riscv = { path = "../../../../../../portable/machine/riscv" }
+
 [dev-dependencies]
 oer-soc-espressif-esp32s31-drivers-radio-clocks = { path = "../clocks", features = ["test-support"] }
 oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../phy", features = ["test-support"] }

@@ -72,6 +72,8 @@ impl Waiter {
         {
             return;
         }
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::mark(2);
         let waker = self.waker.take();
         // ORDERING: Release: the cell is free before the next registration.
         self.waits.store(NOBODY, Release);

@@ -19,6 +19,9 @@ oer-portable-memory-placement = { path = "../placement" }
 oer-portable-memory-waker = { path = "../waker" }
 zeroize = { version = "1.9.0", default-features = false }
 
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-portable-machine-riscv = { path = "../../machine/riscv" }
+
 [dev-dependencies]
 # A test's own series of rights.
 oer-portable-memory-placement = { path = "../placement", features = ["test-support"] }

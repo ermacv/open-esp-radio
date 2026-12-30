@@ -197,6 +197,8 @@ impl<'a, T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
     /// A full queue returns the original value and all its ownership.
     pub fn try_send(&self, value: T) -> Result<(), AffineSpscTrySendError<T>> {
         self.sender.try_send(value)?;
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::mark(8);
         self.consumer.notify();
         Ok(())
     }
@@ -213,6 +215,8 @@ impl<'a, T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
     /// End a burst: notify the consumer if a held value waits for it.
     pub fn flush(&self) {
         if self.held.take() {
+            #[cfg(target_arch = "riscv32")]
+            oer_portable_machine_riscv::passes::mark(8);
             self.consumer.notify();
         }
     }
@@ -457,6 +461,8 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
     /// End a burst of takes: notify a producer that waits for a cell.
     pub fn tell_room(&self) {
         if self.producer_waits.was_raised() {
+            #[cfg(target_arch = "riscv32")]
+            oer_portable_machine_riscv::passes::mark(4);
             self.producer.notify();
         }
     }
