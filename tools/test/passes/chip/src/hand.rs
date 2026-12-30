@@ -5,8 +5,10 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 
 use crate::cases::around::{CLIENTS, Does, Network, Takes};
-use crate::cases::{Played, Way, asked, cases, play};
-use crate::port::{AGREEMENTS, ChipPort, GROUPS};
+use crate::cases::{Played, Way, play};
+use crate::numbers::{AGREEMENTS, GROUPS};
+use crate::port::ChipPort;
+use crate::says::{asked, cases};
 
 /// The case that the evaluator asks for.
 pub(crate) fn run<'id>(

@@ -45,8 +45,9 @@ use oer_soc_espressif_family_drivers_usb_serial_jtag::early::Speaks;
 use oer_soc_espressif_family_interrupt_table::{Entry, Here, Leaves, Table as _, WithPend};
 use oer_soc_espressif_family_platform_runtime::{Handoff, adoption};
 
-use crate::cases;
+use crate::numbers::{self, WIDTH};
 use crate::port::{Air, Caps, Ceiling, ChipPort, Memory, Nobody, Parts, Sources, Stands, Types};
+use crate::says;
 
 oer_soc_espressif_family_platform_runtime::entry!(entered, Port);
 
@@ -120,6 +121,12 @@ fn armed(parts: WatchdogParts) -> Armed {
     }
 }
 
+const PHY_WIDTH: PhyChannelWidth = match WIDTH {
+    ChannelWidth::Mhz20 => PhyChannelWidth::Mhz20,
+    ChannelWidth::Mhz40Above => PhyChannelWidth::Mhz40SecondaryAbove,
+    ChannelWidth::Mhz40Below => PhyChannelWidth::Mhz40SecondaryBelow,
+};
+
 /// What bounds the powers.
 const LIMITS: PowerLimits = PowerLimits {
     antenna_gain: MilliBel::new(300),
@@ -169,11 +176,11 @@ fn entered(handoff: Handoff<Port>) -> ! {
     let cycles = hardware.cycles;
     let memory = Memory::take(rights, walker, seen, link, cycles);
     let mut up = pin!(wifi.on(&mut below, async |on, mac| {
-        let mac = on.first_reset(mac, PhyChannelWidth::Mhz20);
+        let mac = on.first_reset(mac, PHY_WIDTH);
         runs(memory, session, mac, cycles).await
     }));
     let _never: (_, ()) = at_once(up.as_mut());
-    cases::over()
+    says::over()
 }
 
 /// What Wi-Fi's level stands on in a program without a PHY.
@@ -199,7 +206,7 @@ async fn runs<T>(
     mac: oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::ResetMac,
     cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
 ) -> T {
-    let Ok(channel) = Channel::ghz2_4(1, ChannelWidth::Mhz20) else {
+    let Ok(channel) = Channel::ghz2_4(1, WIDTH) else {
         panic!("channel 1");
     };
     let Ok(permitted) = TEST_DOMAIN.permit(RegulatedChannel::from(channel)) else {
@@ -226,8 +233,8 @@ async fn runs<T>(
                 platform: Sources,
                 mac: MacColdStartConfig {
                     addresses: Addresses {
-                        station: MacAddress::new(cases::STATION),
-                        access_point: MacAddress::new(cases::OWN),
+                        station: MacAddress::new(numbers::STATION),
+                        access_point: MacAddress::new(numbers::ACCESS_POINT),
                     },
                     slow_clock,
                 },

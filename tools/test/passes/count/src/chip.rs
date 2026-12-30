@@ -54,6 +54,26 @@ impl Dma {
         Some(of.fold(0, |word, octet| word << 8 | u32::from(*octet)))
     }
 
+    /// The descriptor whose address has the low bits `low`.
+    fn descriptor_at(&self, low: u32) -> u32 {
+        (self.base & !0xf_ffff) | (low & 0xf_ffff)
+    }
+
+    /// The frames of the chain that begins at `head`: its descriptors up to the one that names no next.
+    fn frames(&self, head: u32) -> u32 {
+        let next = |at: &u32| {
+            let next = self.load(at.checked_add(8)?, 4)?;
+            (next & 0xf_ffff != 0).then(|| self.descriptor_at(next))
+        };
+        let chain = core::iter::successors(Some(self.descriptor_at(head)), next);
+        // No chain is longer than the window of an agreement.
+        chain
+            .take(u64::BITS as usize)
+            .zip(1..)
+            .last()
+            .map_or(0, |(_, count)| count)
+    }
+
     fn store(&self, at: u32, octets: &[u8]) -> Option<()> {
         let within = self.inside(at, octets.len())?;
         self.octets
@@ -263,7 +283,11 @@ impl Chip<'_> {
         let started = mac.started();
         for chain in &started {
             if let Some(start) = self.first_number(chain.head) {
-                let bitmap = u64::from(u32::MAX);
+                // The numbers that went, and no other: an acknowledgement of one that never went has the engine
+                // send what follows alone.
+                let bitmap = u64::MAX
+                    .checked_shr(u64::BITS.saturating_sub(self.dma.frames(chain.head)))
+                    .unwrap_or(0);
                 mac.capture(chain.queue, Captured { start, bitmap });
             }
             mac.take_on_air(chain.queue);
@@ -278,8 +302,9 @@ impl Chip<'_> {
     /// The sequence number of the frame whose descriptor's address has the low bits `head`; none where it is no data
     /// with a number of its TID.
     fn first_number(&self, head: u32) -> Option<u16> {
-        let window = self.dma.base & !0xf_ffff;
-        let buffer = self.dma.load((window | head).checked_add(4)?, 4)?;
+        let buffer = self
+            .dma
+            .load(self.dma.descriptor_at(head).checked_add(4)?, 4)?;
         // QoS Data.
         let first = self.dma.load(buffer.checked_add(MPDU_AT)?, 1)?;
         if first != 0x88 {
@@ -368,6 +393,26 @@ impl Bus for Chip<'_> {
                 Some(self.cycles)
             }
             _ => Some(0),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A chain has the frames up to the descriptor that names no next, whatever lies behind it.
+    #[test]
+    fn a_chain_ends_at_the_descriptor_that_names_no_next() {
+        const BASE: u32 = 0x2f00_1000;
+        let dma = Dma::new(BASE, vec![0; 5 * DESCRIPTOR]);
+        let at = |descriptor: u32| BASE + descriptor * 12;
+        for (descriptor, next) in [(0, at(1)), (1, at(2)), (2, 0), (3, at(4)), (4, 0)] {
+            dma.store(at(descriptor) + 8, &next.to_le_bytes())
+                .expect("the descriptor lies there");
+        }
+        for (head, frames) in [(0, 3), (2, 1), (3, 2)] {
+            assert_eq!(dma.frames(at(head) & 0xf_ffff), frames, "from {head}");
         }
     }
 }

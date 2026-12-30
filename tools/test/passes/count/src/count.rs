@@ -94,6 +94,8 @@ pub(crate) struct Case {
     /// Those of the bridge in the radio's rounds, and all that the network's own turn runs of ours.
     pub(crate) bridge: u64,
     pub(crate) network: u64,
+    /// Those of the network's service, where a case has it over the bridge.
+    pub(crate) service: u64,
     /// The wakes over the bridge: of the radio's level, and of the network.
     pub(crate) wakes: [u64; 2],
     pub(crate) accesses: [u64; 2],
@@ -426,6 +428,7 @@ impl Watch for Counting<'_> {
         let one = |of: &mut Of| of.instructions = of.instructions.saturating_add(1);
         one(&mut self.case.engine);
         let of = match (self.turn, group) {
+            (_, Some(Group::Network)) => Some(&mut self.case.service),
             (Whose::Network, _) => Some(&mut self.case.network),
             (Whose::Radio, Some(Group::Driver)) => Some(&mut self.case.driver),
             (Whose::Radio, Some(Group::Bridge)) => Some(&mut self.case.bridge),
