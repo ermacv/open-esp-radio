@@ -213,6 +213,8 @@ impl<'a, T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
     /// End a burst: notify the consumer if a held value waits for it.
     pub fn flush(&self) {
         if self.held.take() {
+            #[cfg(target_arch = "riscv32")]
+            oer_portable_machine_riscv::passes::mark(4);
             self.consumer.notify();
         }
     }
