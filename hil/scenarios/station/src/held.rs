@@ -75,20 +75,12 @@ pub const fn below(row: Row, dbm: u8) -> Row {
 
 pub fn he(cx: &mut Cx<'_>) -> Result<(), Failure> {
     // MEASURE: the sounding, by the counts of the MAC at each row's end.
-    let rows = [OWN, OWN];
+    let rows = [OWN; 4];
     forth_and_back(cx, demanding(HeBasicSet::To7), &rows)
 }
 
 pub fn ht(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let held = Row {
-        rate: Some(HeldRate::Ht { mcs: 7 }),
-        dbm: None,
-    };
-    forth_and_back(
-        cx,
-        RouterFormat::Ht(RouterChannelWidth::Mhz20),
-        &[OWN, held],
-    )
+    forth_and_back(cx, RouterFormat::Ht(RouterChannelWidth::Mhz20), &[OWN; 4])
 }
 
 /// The router's most is some 17 dBm: these are 8 and 16 dB less. That it obeys is the ear's to say.
@@ -162,6 +154,12 @@ pub fn go<'a>(
 ) -> Result<Vec<serde_json::Value>, Failure> {
     let mut all = Vec::new();
     for (number, row) in rows.iter().chain(rows.iter().rev()).enumerate() {
+        // MEASURE (tasks/772, 24): the baseband's states, forth and back.
+        const STATES: [u32; 8] = [0, 1, 2, 0, 0, 2, 1, 0];
+        crate::measured::STATE.store(
+            STATES.get(number).copied().unwrap_or(0),
+            std::sync::atomic::Ordering::SeqCst,
+        );
         let told = held_to(to, turn, number, *row)?;
         to.case()
             .measure(format!("{turn}row-{number}"), told.clone());

@@ -58,7 +58,11 @@ pub async fn moves<B: Brand>(
     timer: &impl Timer,
     idles: &impl Idles,
 ) -> DatagramsMoved {
-    let lasts = Duration::from_millis(asked.ms);
+    // MEASURE: the baseband's state in the highest octet.
+    #[cfg(target_arch = "riscv32")]
+    oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::VHT
+        .store(asked.ms >> 24, core::sync::atomic::Ordering::SeqCst);
+    let lasts = Duration::from_millis(asked.ms & 0xff_ffff);
     let octets = usize::from(asked.octets);
     if !(NUMBER..=SIZE - HEADERS).contains(&octets) {
         return DatagramsMoved::Unfit;

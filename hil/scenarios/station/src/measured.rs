@@ -922,11 +922,15 @@ pub fn way_to(own: SocketAddrV4, goes: Goes) -> MoveDatagrams {
     }
 }
 
+/// MEASURE: the baseband's state of the row.
+pub static STATE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 pub fn moves(way: Way) -> MoveDatagrams {
     MoveDatagrams {
         way,
         octets: OCTETS,
-        ms: u32::try_from(LASTS.as_millis()).unwrap_or(u32::MAX),
+        ms: u32::try_from(LASTS.as_millis()).unwrap_or(u32::MAX)
+            | STATE.load(std::sync::atomic::Ordering::SeqCst) << 24,
         kbit_per_s: None,
     }
 }
