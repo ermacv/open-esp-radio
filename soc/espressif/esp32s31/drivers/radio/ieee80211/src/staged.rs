@@ -603,6 +603,11 @@ fn read(
         }
         (_, Mic::AsSent) => RxEvidence::HardwareObserved(RxCryptoStatus::Unprotected),
     };
+    if let RxHead::Frame(seen) = &*head
+        && seen.control.protected()
+    {
+        vouched.seen(reception.noise());
+    }
     *meta = vouched
         .meta(reception.channel(), reception.noise())
         .with_crypto(crypto);

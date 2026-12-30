@@ -1,5 +1,4 @@
 #![no_std]
-#![forbid(unsafe_code)]
 
 //! The ESP32-S31 Wi-Fi port's receive side: the HAL's receive ring served by the port's own task,
 //! and the port's start and stop around it.
@@ -49,6 +48,7 @@ pub mod received;
 pub mod registers;
 mod ring;
 pub mod run;
+pub mod seen;
 pub mod server;
 pub mod staged;
 pub mod start;

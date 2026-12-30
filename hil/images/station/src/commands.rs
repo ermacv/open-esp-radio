@@ -243,6 +243,15 @@ impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Commands<'_,
         }
     }
 
+    async fn read_seen(
+        &mut self,
+        asked: oer_hil_services_station::ReadSeen,
+    ) -> oer_hil_services_station::Seen {
+        oer_hil_services_station::Seen {
+            words: oer::esp32s31::station::seen::part(asked.part),
+        }
+    }
+
     async fn read_chains(&mut self, ReadChains: ReadChains) -> Chains {
         match self.counted.ask(()).await {
             Some(counted) => H::chains(counted.heard)

@@ -170,6 +170,10 @@ pub fn frame(header: &[u8; HEADER], written: FrameBytes) -> Result<Frame<'_>, Un
 }
 
 impl Frame<'_> {
+    pub(crate) fn seen(&self, noise: Dbm) {
+        crate::seen::frame(self.prefix, noise.get());
+    }
+
     /// When its PPDU began, by the MAC's own time. An 802.11b frame has no time of its own: this is
     /// the start of the last PPDU of another format, which is earlier.
     ///

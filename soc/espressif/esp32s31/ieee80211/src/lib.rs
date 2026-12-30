@@ -25,5 +25,6 @@ pub use numbers::*;
 pub use oer_protocols_ieee80211_core_datapath::network::{BelowTheLevel, OnItsOwnHart};
 pub use oer_protocols_ieee80211_runtime::secret::Asker;
 pub use oer_protocols_ieee80211_runtime::station_alone::chains::Chains;
+pub use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::seen;
 pub use parts::{Identity, Random, SessionParts, split};
 pub use station::*;

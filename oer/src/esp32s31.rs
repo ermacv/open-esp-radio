@@ -103,6 +103,7 @@ pub mod station {
     pub use oer_soc_espressif_esp32s31_composition::slow_clock_period;
     /// How far the temperature has gone, by which [`Thresholds`] and [`OnBusy`] are said.
     pub use oer_soc_espressif_esp32s31_ieee80211::TemperatureShift;
+    pub use oer_soc_espressif_esp32s31_ieee80211::seen;
     pub use oer_soc_espressif_esp32s31_ieee80211::{
         Asks, COPIES, Caps, FORMATS, Identity, On, OnBusy, Random, RfPolicy, Scan, ScanRefused,
         Scanning, Settings, Thresholds, scanned, wide,

@@ -32,6 +32,18 @@ oer_protocols_host_link_wire::messages! {
     topic StreamMoved = "station/stream-moved";
     endpoint ReadChains = "station/read-chains" => Chains;
     topic Chains = "station/chains";
+    endpoint ReadSeen = "station/read-seen" => Seen;
+    topic Seen = "station/seen";
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ReadSeen {
+    pub part: u8,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Seen {
+    pub words: [u32; 32],
 }
 
 /// The network of the next [`Connect`]. Its secret is made of the password before the answer. The password
@@ -513,6 +525,7 @@ oer_protocols_host_link_device::service! {
         MoveDatagrams(MoveDatagrams) => command move_datagrams,
         MoveStream(MoveStream) => command move_stream,
         ReadChains(ReadChains) => command read_chains,
+        ReadSeen(ReadSeen) => command read_seen,
     }
 }
 

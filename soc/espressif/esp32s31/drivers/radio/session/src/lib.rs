@@ -427,6 +427,33 @@ where
         return Err(PhyFault);
     };
     let open = open.select_channel(sensor, channel, wifi, &mut observer)?;
+    let now = open.calibration_snapshot();
+    let (c, w) = (now.common, now.wifi);
+    let dc = |pair: &oer_soc_espressif_esp32s31_drivers_radio_phy::ReceiveDcPair| {
+        u32::from(pair.i.get()) << 16 | u32::from(pair.q.get())
+    };
+    let iq = |gain: i8, phase: i8| {
+        u32::from(gain.cast_unsigned()) << 8 | u32::from(phase.cast_unsigned())
+    };
+    let [f0, f1, f2, f3, _] = c.filter_dcap.codes();
+    let first = [
+        u32::from(
+            w.rx_saturation == oer_soc_espressif_esp32s31_drivers_radio_phy::RxSaturation::Detected,
+        ),
+        u32::from(c.rc_result.get()),
+        u32::from_be_bytes([f0, f1, f2, f3]),
+        iq(w.rx_iq_coefficient.gain(), w.rx_iq_coefficient.phase()),
+        iq(w.tx_iq_config.gain(), w.tx_iq_config.phase()),
+        iq(w.tx_iq_coefficient.gain(), w.tx_iq_coefficient.phase()),
+        0,
+        0,
+    ];
+    let words = first
+        .into_iter()
+        .chain(w.wifi_index_dc.iter().map(dc))
+        .chain(w.shared_index_dc.iter().map(dc))
+        .chain(w.wifi_fine_dc.iter().map(dc));
+    oer_soc_espressif_esp32s31_drivers_radio_ieee80211::seen::phy(words);
     Ok(open.channel_power_cap())
 }
 

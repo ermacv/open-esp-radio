@@ -76,9 +76,14 @@ pub fn he_less_power(cx: &mut Cx<'_>) -> Result<(), Failure> {
         below(OWN, 9),
         below(seven, 9),
         below(nine, 9),
+        below(OWN, 5),
+        below(seven, 5),
+        below(nine, 5),
         below(OWN, 1),
         below(seven, 1),
         below(nine, 1),
+        below(at(9, HeGuard::Ns1600), 1),
+        below(at(8, HeGuard::Ns800), 1),
     ];
     forth_and_back(cx, demanding(HeBasicSet::To7), &rows)
 }
@@ -117,12 +122,27 @@ fn held_to(
         .map(|dbm| Network::limits(cx, &format!("power-{number}"), dbm))
         .transpose()?;
     let ear = Listens::to_headers(cx, &format!("ear-{number}.pcap"))?;
+    seen(cx, 4)?;
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let before = seen(cx, 4)?;
+    seen(cx, 0)?;
     let mut told = flooded(cx, joined, &format!("row-{number}"))?;
     let heard = ear.ends_with_levels(joined.own)?;
     for operation in [power, rate].into_iter().flatten() {
         operation.end(END)?;
     }
+    let (least, most) = (seen(cx, 1)?, seen(cx, 2)?);
+    let (levels, last) = (seen(cx, 0)?, seen(cx, 3)?);
+    seen(cx, 4)?;
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let behind = seen(cx, 4)?;
+    let phy = [seen(cx, 5)?, seen(cx, 6)?, seen(cx, 7)?];
+    let boards = json!({
+        "least": least, "most": most, "levels": levels, "last": last,
+        "before": before, "behind": behind, "phy": phy,
+    });
     if let Some(told) = told.as_object_mut() {
+        told.insert("the_board".to_owned(), boards);
         told.insert(
             "held".to_owned(),
             json!({ "rate": row.rate, "dbm": row.dbm }),
@@ -130,6 +150,15 @@ fn held_to(
         told.insert("the_ear".to_owned(), json!(heard));
     }
     Ok(told)
+}
+
+fn seen(cx: &mut Cx<'_>, part: u8) -> Result<Vec<u32>, Failure> {
+    let asked = oer_hil_services_station::ReadSeen { part };
+    Ok(cx
+        .device(crate::station::DUT)?
+        .call(asked, crate::station::ANSWER)?
+        .words
+        .to_vec())
 }
 
 /// How long the router may take to give back what it held.

@@ -905,6 +905,44 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
             return;
         };
         let mac = runs.mac.open();
+        crate::seen::counts(|| {
+            let all = mac.mac().receive_statistics();
+            let (p, d) = (all.primary, all.decode_errors);
+            [
+                p.mpdu_count.into(),
+                u32::from(p.cfo_accumulator.cast_unsigned()),
+                p.fcs_error.into(),
+                p.abort.into(),
+                p.abort_fcs_pass.into(),
+                p.he_sig_b_error.into(),
+                p.same_bm_error.into(),
+                p.signal_field.into(),
+                p.end.into(),
+                p.data_success.into(),
+                p.other_unicast.into(),
+                p.buffer_full.into(),
+                p.fifo_overflow.into(),
+                p.last_unmatched_error.into(),
+                p.ack_interrupt.into(),
+                p.rts_interrupt.into(),
+                d.brx_agc.get(),
+                d.brx.get(),
+                d.nrx.get(),
+                d.nrx_abort.get(),
+                d.nrx_agc_exit.get(),
+                d.nrx_baseband_off.get(),
+                d.nrx_fdm_watchdog.get(),
+                d.nrx_restart.get(),
+                d.nrx_service.get(),
+                d.nrx_tx_over.get(),
+                d.nrx_unsupported.get(),
+                d.nrx_power_drop.get(),
+                d.nrx_he_format.get(),
+                d.nrx_ht_sig.get(),
+                d.nrx_he_unsupported.get(),
+                d.nrx_he_sig_a_crc.get(),
+            ]
+        });
         // Before the ring is served: what began before it lies there, or runs yet.
         let began = self.parts.writes.round_begins(|| mac.mac_local_time());
         let heard = Heard {
