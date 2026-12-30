@@ -22,6 +22,7 @@ pub mod airtime;
 pub mod held;
 pub mod link;
 pub mod network;
+pub mod shared;
 pub mod stream;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

@@ -92,11 +92,16 @@ impl File {
     }
 
     /// `frame` at 6 Mb/s, heard at `dbm`.
-    fn at_level(mut self, dbm: i8, frame: &[u8]) -> Self {
+    fn at_level(self, dbm: i8, frame: &[u8]) -> Self {
         let mut kept = vec![0, 0, 11, 0];
         kept.extend(0b10_0110_u32.to_le_bytes());
         kept.extend([0x10, 12, dbm.cast_unsigned()]);
         kept.extend(frame);
+        self.kept(&kept)
+    }
+
+    /// `kept`, a radiotap header and what was kept of the frame behind it.
+    fn kept(mut self, kept: &[u8]) -> Self {
         self.at += Duration::from_millis(1);
         let length = u32::try_from(kept.len()).unwrap();
         for word in [
@@ -547,6 +552,47 @@ fn a_joining_tells_what_its_request_and_its_response_say_of_he() {
     assert_eq!(of(&[response(SENDER, 17, &[])]), (None, granted(17, None)));
     let cut = [255, 3, 35, 0, 0, 33, 1, 0xf5];
     assert_eq!(of(&[request(&cut)]).0, Some(Request::default()));
+}
+
+/// Data to `SENDER` in an HE PPDU of `format`, whose header says nothing else.
+fn in_he(format: u8) -> Vec<u8> {
+    let mut octets = vec![0, 0, 20, 0];
+    octets.extend((1_u32 << 23).to_le_bytes());
+    octets.push(format);
+    octets.extend([0; 11]);
+    octets.extend(between([0x08, 2], RECEIVER, SENDER, &[0; 8]));
+    octets
+}
+
+#[test]
+fn the_data_in_he_mu_is_counted_apart() {
+    let file = File::new()
+        .kept(&in_he(0))
+        .kept(&in_he(2))
+        .kept(&in_he(2))
+        .kept(&in_he(3));
+    let heard = levels(&file.octets, Eui48::new(SENDER)).unwrap();
+    assert_eq!((heard.frames, heard.in_he_mu), (4, 2));
+}
+
+/// The format of an HE PPDU is the first two bits of the field, whose rate need not be told.
+#[test]
+fn an_he_ppdu_says_its_format_and_another_says_none() {
+    let of = |format: u8| radiotap::read(&in_he(format)).unwrap().he;
+    assert_eq!(
+        [0, 1, 2, 3].map(of),
+        [
+            radiotap::HePpdu::Su,
+            radiotap::HePpdu::ErSu,
+            radiotap::HePpdu::Mu,
+            radiotap::HePpdu::Tb
+        ]
+        .map(Some)
+    );
+    let mut legacy = vec![0, 0, 9, 0];
+    legacy.extend(0b100_u32.to_le_bytes());
+    legacy.push(12);
+    assert_eq!(radiotap::read(&legacy).unwrap().he, None);
 }
 
 /// The level and the rates are of the data frames to the one receiver: another's, and what is no data, are not counted.

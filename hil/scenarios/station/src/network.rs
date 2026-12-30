@@ -157,6 +157,14 @@ impl Network {
         Ok(limits)
     }
 
+    /// The router counts its HE PPDUs by who shares them, while the operation runs.
+    pub fn counts_shared(cx: &mut Cx<'_>, name: &str) -> Result<Operating, Failure> {
+        let request = RouterOperation::CountSharedPpdus;
+        let counts = cx.operate(name, Operation::Router { request })?;
+        counts.ready(READY)?;
+        Ok(counts)
+    }
+
     /// Every how many seconds the router renews its group key.
     pub fn renews_its_group_key(&self, cx: &mut Cx<'_>) -> Result<Option<u64>, Failure> {
         let given = cx
@@ -217,6 +225,11 @@ impl Network {
     }
 }
 
+/// A capture that is no whole one.
+fn cut(error: oer_hil_host_air::Refusal) -> Failure {
+    Failure::NotJudged(Cause::Evidence, format!("the capture: {error}"))
+}
+
 /// The laptop, or the router beside the laptop's network, listening on the network's channel.
 pub struct Listens(Operating);
 
@@ -259,8 +272,16 @@ impl Listens {
 
     /// It ends: at what level and by which rates it heard the data frames to `station`.
     pub fn ends_with_levels(self, station: Eui48) -> Result<Levels, Failure> {
-        levels(&self.octets()?, station)
-            .map_err(|error| Failure::NotJudged(Cause::Evidence, format!("the capture: {error}")))
+        levels(&self.octets()?, station).map_err(cut)
+    }
+
+    /// The same of each of `stations`, in their order.
+    pub fn ends_with_levels_of(self, stations: &[Eui48]) -> Result<Vec<Levels>, Failure> {
+        let octets = self.octets()?;
+        stations
+            .iter()
+            .map(|station| levels(&octets, *station).map_err(cut))
+            .collect()
     }
 
     fn octets(self) -> Result<Vec<u8>, Failure> {

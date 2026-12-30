@@ -39,6 +39,7 @@ oer_portable_values_wire::bitfield! {
     /// The six words, data1 first.
     /// SOURCE: radiotap.org, "HE".
     struct He[12] (little) {
+        format, with_format: u8 = 0..2;
         mcs_known, with_mcs_known: bool = 5..6;
         bandwidth_known, with_bandwidth_known: bool = 14..15;
         guard_known, with_guard_known: bool = 17..18;
@@ -57,6 +58,8 @@ oer_portable_values_wire::bitfield! {
 pub struct Received<'a> {
     /// Its rate; none where the header says none that the wire crate has a type for.
     pub rate: Option<PhyRate>,
+    /// How an HE PPDU was made; none where it is of another format.
+    pub he: Option<HePpdu>,
     /// Its level at the listener.
     pub signal: Option<Dbm>,
     /// When it came by the radio's own clock.
@@ -70,6 +73,19 @@ pub struct Received<'a> {
     pub frame: &'a [u8],
     /// The octets of the header.
     pub header: u16,
+}
+
+/// The four formats of an HE PPDU (IEEE Std 802.11-2024, 27.3.4).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HePpdu {
+    /// HE SU.
+    Su,
+    /// HE ER SU.
+    ErSu,
+    /// HE MU: to one user or several.
+    Mu,
+    /// HE TB, which a Trigger asked for.
+    Tb,
 }
 
 /// The FCS of a received frame.
@@ -167,6 +183,12 @@ pub fn read(octets: &[u8]) -> Option<Received<'_>> {
     };
     Some(Received {
         rate,
+        he: he.map(|he| match he.format() {
+            0 => HePpdu::Su,
+            1 => HePpdu::ErSu,
+            2 => HePpdu::Mu,
+            _ => HePpdu::Tb,
+        }),
         signal,
         at: clock.map(Duration::from_micros),
         aggregate,

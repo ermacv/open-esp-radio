@@ -62,6 +62,28 @@ pub enum HeldRate {
     He { mcs: u8, guard: HeGuard },
 }
 
+/// HE PPDUs of one way, by who shares them.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SharedWay {
+    /// Those of one user among them.
+    pub all: u64,
+    /// Of several users by spatial streams, MU-MIMO.
+    pub by_streams: u64,
+    /// Of several users by resource units, OFDMA.
+    pub by_units: u64,
+}
+
+/// What the access point's radio counted of HE PPDUs while it was asked to.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SharedPpdus {
+    /// What it sent.
+    pub sent: SharedWay,
+    /// What stations sent it because a Trigger of its asked them to.
+    pub triggered: SharedWay,
+}
+
 /// What the router knows of a station: its radio's word of the association, and its program's of the formats.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -345,6 +367,9 @@ pub enum RouterOperation {
     /// its own power back. Once the radio says that it is so the client hears `Ready`. Needs the router held exclusively.
     /// Result: null, where the radio has the power that it had before; else the operation fails.
     LimitPower { dbm: u8 },
+    /// Have the AP's radio count its HE PPDUs by who shares them, until the operation stops, which ends the count. Once it
+    /// counts the client hears `Ready`. Needs the router held exclusively. Result: a [`SharedPpdus`] of that time.
+    CountSharedPpdus,
     /// The AP radio's airtime limits and total threshold, and station
     /// `mac`'s own limits and pending airtime when given. Result: the
     /// router's `station::airtime::Airtime`.

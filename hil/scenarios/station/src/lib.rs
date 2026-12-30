@@ -10,6 +10,7 @@ mod network;
 mod station;
 mod traffic;
 mod turns;
+mod two;
 
 use std::time::{Duration, Instant};
 
@@ -30,6 +31,7 @@ pub use crate::held::main as he_held;
 use crate::network::Network;
 use crate::station::{ANSWER, DUT, joins, leases, leases_in, names, stands};
 pub use crate::turns::main as he_by_turns;
+pub use crate::two::main as he_two;
 
 const CASES: [Case; 6] = [
     Case {
@@ -453,7 +455,11 @@ fn in_a_network(cx: &mut Cx<'_>) -> Result<(Network, Linked), Failure> {
 }
 
 fn leaves(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let left = cx.device(DUT)?.call(Disconnect, ANSWER)?;
+    leaves_at(cx, DUT)
+}
+
+fn leaves_at(cx: &mut Cx<'_>, role: &str) -> Result<(), Failure> {
+    let left = cx.device(role)?.call(Disconnect, ANSWER)?;
     check(
         left == Disconnected::Done,
         format!("its disconnect: {left:?}"),

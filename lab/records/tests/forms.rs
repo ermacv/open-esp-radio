@@ -483,6 +483,10 @@ fn a_router_operation_is_tagged_by_its_name() {
             r#"{"router":"limit-power","dbm":5}"#,
         ),
         (
+            RouterOperation::CountSharedPpdus,
+            r#"{"router":"count-shared-ppdus"}"#,
+        ),
+        (
             RouterOperation::AirtimeLimits { mac: Some(mac()) },
             r#"{"router":"airtime-limits","mac":"02:00:00:00:00:01"}"#,
         ),
