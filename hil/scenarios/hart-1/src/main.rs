@@ -11,7 +11,7 @@ use oer_hil_host_harness::{Case, CrashChain, Cx, Failure, Scenario};
 use oer_hil_services_hart_1::{
     Arbitration, COPY_READS, Clock, Clocked, Code, Copied, Copy, CopyEnd, Crash, Cross, Crossed,
     Door, Entered, Form, Hang, Harts, Held, Hold, Kept, LOWER_LEVEL, Level, Lies, Lock, Looks,
-    MOST_AHEAD_MICROS, MOST_KEPT, MOST_READS, Miss, Missed, NESTED_IN, OPENED, Other, PANICS_IN,
+    MOST_APART_MICROS, MOST_KEPT, MOST_READS, Miss, Missed, NESTED_IN, OPENED, Other, PANICS_IN,
     Peer, REST_STALLED_WHEN_RUNG, RUNG_LATER, RUNG_NEVER, RUNG_PASSED, Ran, ReadBy, Request, Ring,
     RingBoth, Rung, RungBoth, Runs, SILENT, Side, Span, Spoil, State, Stop, Stray, Strayed, Text,
     TextLies, TextLines, TextRan, Then, Together, TrapBoth, UPKEEPS, Upkeep, Wait, Waited, WaitsBy,
@@ -98,7 +98,7 @@ const BOTH_STAGES: core::ops::RangeInclusive<Duration> =
 /// stage comes eight seconds after the order at the earliest.
 const AT_ONCE: Duration = Duration::from_secs(5);
 /// By how much nearer or farther the next panic is asked.
-const AHEAD_STEP: u32 = 2;
+const AHEAD_STEP: i32 = 2;
 
 const CASES: &[Case] = &[
     Case {
@@ -1094,12 +1094,13 @@ fn left_beside(told: &BootEvidence) -> Option<Left> {
 }
 
 /// How far ahead the next panic is asked: nearer to where either may come first.
-fn ahead(last: u32, left: Left) -> u32 {
-    if left.recorded == 0 {
+fn ahead(last: i32, left: Left) -> i32 {
+    let next = if left.recorded == 0 {
         last.saturating_sub(AHEAD_STEP)
     } else {
-        last.saturating_add(AHEAD_STEP).min(MOST_AHEAD_MICROS)
-    }
+        last.saturating_add(AHEAD_STEP)
+    };
+    next.clamp(-MOST_APART_MICROS, MOST_APART_MICROS)
 }
 
 /// Why the times do not show that one hart records and resets; none where they do.
@@ -1703,10 +1704,11 @@ mod tests {
             recorded,
             causes: [RESET_THE_CHIP; 2],
         };
-        assert_eq!(ahead(0, left(0)), 0);
+        assert_eq!(ahead(0, left(0)), -AHEAD_STEP);
         assert_eq!(ahead(0, left(1)), AHEAD_STEP);
         assert_eq!(ahead(AHEAD_STEP, left(0)), 0);
-        assert_eq!(ahead(MOST_AHEAD_MICROS, left(1)), MOST_AHEAD_MICROS);
+        assert_eq!(ahead(MOST_APART_MICROS, left(1)), MOST_APART_MICROS);
+        assert_eq!(ahead(-MOST_APART_MICROS, left(0)), -MOST_APART_MICROS);
     }
 
     #[test]

@@ -14,7 +14,7 @@ use core::{
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_hart_1::{
     self as service, Clock, Clocked, Copied, Copy, Crash, Crashing, Cross, Crossed, Entered, Hang,
-    Hanging, Held, Hold, Holding, Kept, Level, Lock, Locking, Looked, Looks, MOST_AHEAD_MICROS,
+    Hanging, Held, Hold, Holding, Kept, Level, Lock, Locking, Looked, Looks, MOST_APART_MICROS,
     Miss, Missed, NOT_HELD, Peer, REST_STALLED, REST_STALLED_WHEN_RUNG, REST_UNTOLD, REST_WENT_ON,
     RUNG_LATER, RUNG_NEVER, RUNG_PASSED, Ran, Request, Ring, RingBoth, Rung, RungBoth, Runs,
     SILENT, STUCK, State, Stop, Stray, Strayed, Text, TextRan, Then, TrapBoth, Trapping, Upkeep,
@@ -895,8 +895,10 @@ impl Bench<'_> {
             Crash::PanicBesideATrap { ahead_micros } => {
                 job.trap(at);
                 self.timer.wait_until(before).await;
-                let ahead = u64::from(ahead_micros.min(MOST_AHEAD_MICROS));
-                harts::panic_at(&self.timer, after(100_000_u64.saturating_sub(ahead)))
+                let ahead = ahead_micros.min(MOST_APART_MICROS);
+                let ahead = i64::from(ahead.max(-MOST_APART_MICROS));
+                let panics = 100_000_u64.saturating_add_signed(ahead.saturating_neg());
+                harts::panic_at(&self.timer, after(panics))
             }
             Crash::TrapBeside { peer, stop } => {
                 if peer == Peer::Computes {
