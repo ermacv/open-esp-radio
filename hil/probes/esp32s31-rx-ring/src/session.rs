@@ -666,6 +666,7 @@ async fn run<'t, N: QueueNotify>(
     let power_micros = between.map_or(0, |between| micros_between(between.went_down, timer.now()));
     let closed = matches!(on.over().0.rf(), Rf::Closed(_));
     kept.observer.range = FirstRange::default();
+    let _before = kept.book.take();
     let began = timer.now();
     let begun = {
         let mut with = With {
@@ -681,6 +682,7 @@ async fn run<'t, N: QueueNotify>(
         Err(mac) => return (mac, After::Ends),
     };
     let begin_micros = micros_between(began, timer.now());
+    let frequency = kept.book.take().polls.frequency_ready;
     if closed {
         power_words_into(
             &mut kept.stored.words.woken,
@@ -694,6 +696,7 @@ async fn run<'t, N: QueueNotify>(
         Some(close_micros) => service::TurnedRf::PowerTurned {
             close_micros,
             begin_micros,
+            frequency,
         },
     });
     // The first pass after a registration's first channel is a point of the

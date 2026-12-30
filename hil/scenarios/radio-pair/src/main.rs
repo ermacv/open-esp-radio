@@ -288,7 +288,7 @@ const BUFFERS: u8 = 32;
 const LONG_TAGS: [u32; 2] = [5, 6];
 
 /// R7's turns of power, each with RF woken: as many as R4's, for a slow drift.
-const POWER_TURNS: u32 = 50;
+const POWER_TURNS: u32 = 100;
 
 /// The readings of `of` that differ from `against`'s at the same item and
 /// index, each with the other's.

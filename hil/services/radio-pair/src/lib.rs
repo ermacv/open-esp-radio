@@ -2246,6 +2246,8 @@ pub enum TurnedRf {
         /// pass, the MAC's first reset, and the port's answer, which enters
         /// above the session.
         begin_micros: u32,
+        /// The polls of the synthesizer's readiness in it.
+        frequency: ReadinessPoll,
     },
 }
 

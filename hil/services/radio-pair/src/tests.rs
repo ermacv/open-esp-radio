@@ -258,6 +258,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         rf: TurnedRf::PowerTurned {
             close_micros: u32::MAX,
             begin_micros: u32::MAX,
+            frequency: Default::default(),
         },
         start_micros: u32::MAX,
         channel_micros: u32::MAX,
