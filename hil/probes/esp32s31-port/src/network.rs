@@ -150,6 +150,7 @@ struct Offers {
     pace: Pace,
     /// The next goes no sooner.
     due: Instant,
+    wrote: Instant,
 }
 
 /// The two peers whose frames go on to each other.
@@ -273,6 +274,7 @@ impl Offers {
             left: offer.frames,
             pace: offer.pace,
             due: now,
+            wrote: now,
         }
     }
 
@@ -285,6 +287,7 @@ impl Offers {
         if !self.goes(now) || !asked.has(Eui48::new(self.to), self.priority) {
             return Answer::Unused;
         }
+        self.wrote = now;
         let payload = service::payload(self.number);
         self.number = self.number.wrapping_add(1);
         self.left = self.left.saturating_sub(1);
@@ -481,25 +484,25 @@ impl Network {
         for (at, side) in sides.iter_mut().enumerate() {
             let own = side.own;
             let late = side.every;
-            // MEASURE: a frame is overdue by 50 ms. A buffer lies in the lane that nobody woke for (1), or none
-            // does (2): then the radio is told again, and what comes of it is seen at the next look.
+            // MEASURE: nothing was written for 200 ms, and a frame is due. 1: a buffer lies in the lane. Else the
+            // turn goes on as ever, and 2 is written behind it if that was enough; 4: it was not, and the
+            // radio is told again.
+            let mut quiet_since = None;
             if let Work::Offers(offers) = work
                 && offers.side == at
-                && offers.left > 0
-                && offers.due.saturating_add(Duration::from_millis(50)) < now
+                && offers.goes(now)
+                && offers.wrote.saturating_add(Duration::from_millis(200)) < now
             {
+                quiet_since = Some(offers.left);
                 if side.port.register(cx).is_ready() {
                     came.stall |= 1;
-                } else {
-                    came.stall |= if came.stall & 2 == 0 { 2 } else { 4 };
-                    if crate::run::STALL.load(core::sync::atomic::Ordering::Relaxed) == 0 {
-                        crate::run::STALL.store(1, core::sync::atomic::Ordering::Relaxed);
-                    }
-                    side.port.tells_again();
-                    if side.port.register(cx).is_ready() {
-                        came.stall |= 8;
-                    }
                 }
+                if came.stall & 8 != 0 {
+                    came.stall |= 4;
+                    crate::run::STALL.store(1, core::sync::atomic::Ordering::Relaxed);
+                    side.port.tells_again();
+                }
+                came.stall |= 8;
             }
             let quiet = late.is_some() && now < side.reads_at;
             loop {
@@ -530,6 +533,11 @@ impl Network {
                     == Lent::One
                 {}
                 side.port.flush();
+                if let (Some(left), Work::Offers(offers)) = (quiet_since, &*work)
+                    && offers.left != left
+                {
+                    came.stall |= 2;
+                }
                 if late.is_some() || side.port.register(cx).is_pending() {
                     break;
                 }
@@ -553,7 +561,7 @@ impl Network {
             let looks = self.sides.iter().any(|side| side.every.is_some());
             let looks = looks.then(|| now.saturating_add(Duration::from_micros(500)));
             let offers = matches!(&self.work, Work::Offers(offers) if offers.left > 0);
-            let looks = looks.or(offers.then(|| now.saturating_add(Duration::from_millis(60))));
+            let looks = looks.or(offers.then(|| now.saturating_add(Duration::from_millis(250))));
             let due = self.work.due(now);
             let next = [due, until, looks].into_iter().flatten().min();
             pinned!(
