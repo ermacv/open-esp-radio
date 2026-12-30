@@ -8,12 +8,13 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     multi_bssid_control::{BssColorEnable, PartialBssColorEnable},
 };
 use oer_ip_espressif_wifi_mac_block::{
-    MacAssociationId, MacHeAssociation, MacHeBssColor, MacHeDefaultPacketExtension,
-    MacHePacketPadding, MacHePacketPaddings, MacHePeerConfig, MacMinimumMpduStartSpacing,
+    MacAssociationId, MacBeamformingReportRate, MacHeAssociation, MacHeBssColor,
+    MacHeDefaultPacketExtension, MacHePacketPadding, MacHePacketPaddings, MacHePeerConfig,
+    MacMinimumMpduStartSpacing,
 };
 use oer_portable_values_bounded::{Index, bits::U32};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BssColorScope, BssColorUse, HeAssociation, HeBssColor, StationHe,
+    BssColorScope, BssColorUse, HeAssociation, HeBssColor, SoundingReport, StationHe,
 };
 use oer_protocols_ieee80211_wire::he::{DefaultPeDuration, HePacketPadding, HePacketPaddings};
 
@@ -29,6 +30,21 @@ pub fn set<M: MacPlaces>(mac: &mut OpenMac<M>, he: StationHe) {
             mac.mac_mut()
                 .install_he_association(associated(&association));
         }
+    }
+}
+
+/// Write how the station's reports of a sounding go.
+pub fn report<M: MacPlaces>(mac: &mut OpenMac<M>, report: SoundingReport) {
+    mac.mac_mut()
+        .set_beamforming_report_rate(report_rate(report));
+}
+
+/// The MAC's rate of `report`.
+pub const fn report_rate(report: SoundingReport) -> MacBeamformingReportRate {
+    match report {
+        SoundingReport::LowestIndex => MacBeamformingReportRate::LowestIndex,
+        SoundingReport::DcmExtendedRange => MacBeamformingReportRate::DcmExtendedRange,
+        SoundingReport::Ofdm6M => MacBeamformingReportRate::Ofdm6M,
     }
 }
 

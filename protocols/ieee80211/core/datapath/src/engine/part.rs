@@ -5,7 +5,9 @@
 //! ([`FlowingData`](super::FlowingData) and what it lends) reaches the part itself.
 
 use oer_portable_time_values::NonZeroDuration;
-use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, Channel, RuleIs};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    AckSnr, BlockAckSnr, Channel, Ieee80211Capabilities as _, RuleIs, SoundingReport, ValueCommand,
+};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{AloneLeft, RateControl};
 
 use super::access_point::{AccessPointLane, AccessPointTickets, BssIs, Looked};
@@ -193,6 +195,15 @@ impl<
     const WINDOW: usize,
 > Part<'r, 'id, P, I, Pace, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
 {
+    /// How our reports of the soundings of `peer` go now, by its controller; none of an access
+    /// point's, which nobody sounds, nor over a set without HE, whose image has nothing of this.
+    pub(super) fn sounding_report(&self, peer: PeerOf<I, COUNT>) -> Option<SoundingReport> {
+        if const { P::Caps::CAPS.formats.he.is_empty() || !matches!(I::ROLE, VifRole::Station) } {
+            return None;
+        }
+        self.plane.linked(peer)?.kept.rates.report()
+    }
+
     /// The part of its interface's `rights`, at rest, at `own`, its tables made in `room`.
     // Of its own, so that the frames of an engine's making do not add up in one.
     #[inline(never)]
@@ -1212,6 +1223,7 @@ macro_rules! of_one_part {
                     part.plane
                         .settled(own.queue(queue.tid()), &ended, now, port, events);
                     part.own_came(ended.given);
+                    let reported = part.sounding_report(own);
                     // Its link may have ended while the chain was on the air.
                     if let Some(linked) = part.plane.linked_mut(own) {
                         if let Some(lesson) = ended.lesson {
@@ -1224,6 +1236,12 @@ macro_rules! of_one_part {
                         if ended.delivered != 0 {
                             linked.kept.answered_by_another();
                         }
+                    }
+                    // What the end taught the controller may have moved it.
+                    if let Some(report) = part.sounding_report(own)
+                        && reported != Some(report)
+                    {
+                        port.set_values(ValueCommand::SetSoundingReport(report));
                     }
                     ended
                 },

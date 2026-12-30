@@ -14,10 +14,10 @@ use super::{
     MacHePacketPaddings, MacHePeerConfig, MacMinimumMpduStartSpacing,
 };
 use crate::mac::tests::{Registers, same, same_answered};
-use crate::mac::{Mac, MacHeBssColor};
+use crate::mac::{Mac, MacBeamformingReportRate, MacHeBssColor};
 use crate::registers::{
-    broadcast_ru_high, broadcast_ru_low, bssid_high,
-    dictionaries::{ErsuAckRate, TriggerBasedTid},
+    bf_report_rate, broadcast_ru_high, broadcast_ru_low, bssid_high,
+    dictionaries::{BfReportSignalMode, ErsuAckRate, TriggerBasedTid},
     ersu_ack_rate, ersu_and_vht_control,
     ersu_and_vht_control::AutoAckAllowErsu,
     he_buffer_status_control, he_default_control, he_packet_padding, he_rts_control,
@@ -299,13 +299,19 @@ fn a_mac_of_several_bssids_keeps_its_co_hosted_fields() {
 /// The four rates of an answer in the extended-range format, each the ordinary one.
 const ORDINARY_ANSWERS: u32 = u32::from_le_bytes([ErsuAckRate::Ordinary as u8; 4]);
 
+/// The rate of a sounding's report at the lowest index of mode one, of each modulation.
+const LOWEST_REPORT: u32 = {
+    let octet = (BfReportSignalMode::Mode1 as u32) << 5;
+    octet << 18 | octet << 9 | octet
+};
+
 /// The words that a station's HE changes, as the MAC's start left them on a board, by their offsets; the
 /// first with a BSSID and its check. The last reads as it was written.
 ///
-/// SOURCE(esp32s31): `HW_WIFIMAC_HE_WORDS_OF_THE_START_20261227`; the answers' four rates and the color
-/// bitmap were not read there: the start writes the first ([`crate::Mac::init_he_suffix`]), and a store
-/// alone changes the second.
-const STARTED: [(Offset, u32); 15] = [
+/// SOURCE(esp32s31): `HW_WIFIMAC_HE_WORDS_OF_THE_START_20261227`; the answers' four rates, the
+/// report's and the color bitmap were not read there: the start writes the first two
+/// ([`crate::Mac::init_he_suffix`], [`crate::Mac::init_he_prefix`]), and a store alone changes the last.
+const STARTED: [(Offset, u32); 16] = [
     (offset!(bssid_high::OFFSET), 0x8000_9c79),
     (offset!(multi_bssid_control::OFFSET), 0x1801_fe00),
     (offset!(broadcast_ru_low::OFFSET), 0x007f_e800),
@@ -332,6 +338,7 @@ const STARTED: [(Offset, u32); 15] = [
         0x0002_0000,
     ),
     (offset!(ersu_ack_rate::OFFSET), ORDINARY_ANSWERS),
+    (offset!(bf_report_rate::OFFSET), LOWEST_REPORT),
     (
         offset!(rx_field_control::OFFSET),
         rx_field_control::COLOR_BITMAP_CLEAR_MASK,
@@ -389,6 +396,7 @@ fn a_removal_leaves_what_the_start_left() {
         connected(&mut mac);
         if let Some(association) = installed {
             mac.install_he_association(association);
+            mac.set_beamforming_report_rate(MacBeamformingReportRate::DcmExtendedRange);
             for tid in Index::every() {
                 mac.set_he_trigger_based_tid(tid, TriggerBasedTid::Enabled);
             }

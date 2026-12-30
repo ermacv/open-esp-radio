@@ -6,7 +6,7 @@ use super::*;
 use crate::plane::DataLink;
 use core::num::NonZeroU8;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    FrameRoom, InterfaceProtection, ManagementTxPlan, StationHe, StationReceive,
+    FrameRoom, InterfaceProtection, ManagementTxPlan, SoundingReport, StationHe, StationReceive,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{Agreed, AgreementAsk, Idleness};
 use oer_protocols_ieee80211_wire::block_ack::frame::{AmsduSupport, BlockAckWindow};
@@ -1036,6 +1036,47 @@ fn a_link_lives_by_its_commands() {
         let _ = engine.command(StationCommand::Unlink(tickets().unlink), &mut around.turn());
         answers(engine, &mut around, BEST_EFFORT, Air::Ack);
         assert_eq!(ends(engine, &mut around).0, [End::Unlinked]);
+    });
+}
+
+/// How a link's reports of a sounding go is written as the link is made, behind the HE state, and
+/// then where an end moved the controller, no more.
+#[test]
+fn a_links_report_is_written_as_its_controller_moves() {
+    on_open(|engine, mut around| {
+        let _ = engine.command(StationCommand::Unlink(tickets().unlink), &mut around.turn());
+        assert_eq!(ends(engine, &mut around).0, [End::Unlinked]);
+        let he = StationCommand::He(tickets().he, StationHe::Off);
+        let _ = engine.command(he, &mut around.turn());
+        assert_eq!(around.port.state().values.report, None);
+        let facts = LinkFacts::Made(data_link());
+        let made = StationCommand::Link(tickets().link, Occupied::fill(leaked(), facts));
+        let _ = engine.command(made, &mut around.turn());
+        assert_eq!(
+            around.port.state().values.report,
+            Some(SoundingReport::LowestIndex)
+        );
+        let _ = engine.command(
+            StationCommand::Release(tickets().release, LetGo::Now),
+            &mut around.turn(),
+        );
+        let written = |around: &Beside<'_>| {
+            let record = around.port.record().iter();
+            record
+                .filter(|programmed| **programmed == Programmed::SoundingReport)
+                .count()
+        };
+        let before = written(&around);
+        for id in 1..=3 {
+            around.net.offer(id, UP0, DESTINATION);
+            let _ = engine.offered(&mut around.turn());
+            answers(engine, &mut around, BEST_EFFORT, Air::Ack);
+            assert_eq!(
+                around.port.state().values.report,
+                Some(SoundingReport::Ofdm6M)
+            );
+            assert_eq!(written(&around), before + 1, "behind frame {id}");
+        }
     });
 }
 

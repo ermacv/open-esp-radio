@@ -76,8 +76,9 @@ impl<P: Placement> Mac<P> {
     /// extended-range format, which goes with it.
     ///
     /// It goes after [`Self::install_he_association`], which writes those
-    /// answers' rates again, the ordinary ones. Nothing calls it: which of the
-    /// three profiles a link has is a policy's answer.
+    /// answers' rates again, the ordinary ones, and before the leave, which
+    /// writes the start's profile. Which of the three a link has is a policy's
+    /// answer.
     ///
     /// SOURCE(esp32s31): complete `libpp[trc.o]::trc_set_bf_report_rate` with
     /// its two leaves, `libpp[hal_mac_ctl.o]::hal_he_set_bf_report_rate`
@@ -85,6 +86,12 @@ impl<P: Placement> Mac<P> {
     /// `libpp[hal_mac_ctl.o]::hal_he_set_ersu_ack_rate` (four, the low octet
     /// first).
     pub fn set_beamforming_report_rate(&mut self, rate: MacBeamformingReportRate) {
+        self.set_report_rate(rate);
+        self.set_extended_range_answer_rate(rate.extended_range_answers());
+    }
+
+    /// The rate of the reports alone.
+    pub(super) fn set_report_rate(&mut self, rate: MacBeamformingReportRate) {
         let Profile {
             rate: index,
             mode,
@@ -110,7 +117,6 @@ impl<P: Placement> Mac<P> {
                 .set_bpsk_dcm(dcm)
                 .set_bpsk_ersu(extended_range);
         });
-        self.set_extended_range_answer_rate(rate.extended_range_answers());
     }
 }
 

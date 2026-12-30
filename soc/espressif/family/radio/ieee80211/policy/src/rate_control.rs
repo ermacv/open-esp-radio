@@ -23,11 +23,12 @@ use crate::retry_ladder::ordinary_retry_rate;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Set;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Band, Ieee80211Capabilities, LinkMetric, RateSupport, RetryPlan, RetryStage, Width,
+    Band, Ieee80211Capabilities, LinkMetric, RateSupport, RetryPlan, RetryStage, SoundingReport,
+    Width,
 };
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
-    BlockAckTally, MpduOutcome, NegotiatedLegacyRates, RateControl, RatePeer, SoundingReport,
+    BlockAckTally, MpduOutcome, NegotiatedLegacyRates, RateControl, RatePeer,
 };
 use oer_protocols_ieee80211_wire::power::Snr;
 use oer_protocols_ieee80211_wire::{
@@ -252,6 +253,14 @@ pub enum ScheduleSelection {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TxPerUpdate {
     pub schedule: ScheduleSelection,
+}
+
+/// Whether an evaluation walked the records, up or down. A walk up from the fastest record is one
+/// too, though the record stays: what was counted is forgotten, and the vendor chooses the report anew.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Walk {
+    Stands,
+    Walked,
 }
 
 /// Result of one Rust-owned A-MPDU BlockAck rate-control observation.
@@ -685,13 +694,13 @@ impl RateControlState {
         now: Instant,
         filtered_ack_snr: Option<Snr>,
         aggregates: Option<Aggregates>,
-    ) {
+    ) -> Walk {
         if self.completed <= Self::EVALUATION_ENDS || !self.evaluated.is_past(Self::EVALUATION, now)
         {
             if let Some(aggregates) = aggregates {
                 self.follow(aggregates);
             }
-            return;
+            return Walk::Stands;
         }
         // `rcUpdateRate+0xd4..+0xfe`: at most 128, since an exchange has a
         // transmission.
@@ -704,7 +713,7 @@ impl RateControlState {
         self.evaluated = Last::At(now);
         self.evaluations = self.evaluations.wrapping_add(1);
         let state = schedule_state(self.current_schedule.reference);
-        match self.judged {
+        let walk = match self.judged {
             Judged::Unjudged => {
                 // `+0x1ba..+0x1e0`.
                 let start = oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(
@@ -719,16 +728,18 @@ impl RateControlState {
                 } else {
                     start
                 }));
+                Walk::Stands
             }
             Judged::Share(before) => {
                 let share = SuccessShare(before.parts().midpoint(share));
                 self.judged = Judged::Share(share);
-                self.judge(now, share, state, filtered_ack_snr);
+                self.judge(now, share, state, filtered_ack_snr)
             }
-        }
+        };
         self.exchanges = 0;
         self.transmissions = 0;
         self.completed = 0;
+        walk
     }
 
     /// Move the record by its `share`.
@@ -738,14 +749,14 @@ impl RateControlState {
         share: SuccessShare,
         state: RateScheduleRecordState,
         filtered_ack_snr: Option<Snr>,
-    ) {
+    ) -> Walk {
         if is_good(state, share, filtered_ack_snr) && self.raised.is_past(self.raise_after, now) {
             self.raise(now);
-            return;
+            return Walk::Walked;
         }
         let trial = self.current_schedule.standing == Standing::Trial;
         if !trial && !self.evaluations.is_multiple_of(4) {
-            return;
+            return Walk::Stands;
         }
         // `+0x140..+0x160`: half of what a good signal gives back.
         let margin = SuccessShare(rssi_margin(state.rate, filtered_ack_snr).parts() >> 1);
@@ -754,7 +765,7 @@ impl RateControlState {
                 self.current_schedule.standing = Standing::Settled;
                 self.raise_after = RAISE_AFTER;
             }
-            return;
+            return Walk::Stands;
         }
         if trial {
             trial_failed(&mut self.raise_after);
@@ -763,7 +774,9 @@ impl RateControlState {
             && self.raised.is_past(Self::LOWER_HOLDOFF, now)
         {
             self.lower(now);
+            return Walk::Walked;
         }
+        Walk::Stands
     }
 
     /// Take the aggregates' record, unless their evaluation lies within an eighth
@@ -1000,12 +1013,21 @@ pub struct StaRateControlAssociationInput {
 pub struct StaRateControlAssociation {
     fallback: RateScheduleRef,
     schedule_count: u8,
-    report: SoundingReport,
+    report: Reports,
     ack_snr: AckSnrFilter,
     runtime: RateControlState,
     /// The A-MPDU walk, which every link has. One that sends no aggregates never
     /// moves it.
     ampdu_runtime: AmpduRateControlState,
+}
+
+/// The reports of a link's soundings.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Reports {
+    /// A link without HE, which nobody sounds.
+    Never,
+    /// How they go now, and what of the peer the choice asks.
+    At(SoundingReport, HeLowMetricReportFeatures),
 }
 
 impl StaRateControlAssociation {
@@ -1017,7 +1039,13 @@ impl StaRateControlAssociation {
             peer_highest_rate: input.peer_highest_rate,
             long_range_rates: input.long_range_rates,
         });
-        let report = sounding_report(input.link_metric, input.he_low_metric_report);
+        let report = match input.phy {
+            StaRateControlPhy::He => Reports::At(
+                sounding_report(input.link_metric.snr(), input.he_low_metric_report),
+                input.he_low_metric_report,
+            ),
+            _ => Reports::Never,
+        };
         Self {
             fallback: selection.fallback,
             schedule_count: selection.schedule_count,
@@ -1048,9 +1076,33 @@ impl StaRateControlAssociation {
         self.ampdu_runtime.current_schedule()
     }
 
-    /// The profile of the peer's sounding reports, chosen by the link's metric.
-    pub const fn report(&self) -> SoundingReport {
-        self.report
+    /// How the reports of the peer's soundings go: chosen by the link's metric, and anew at each move
+    /// of either rate, that of the frames sent alone and the aggregates'. None on a link without HE.
+    pub const fn report(&self) -> Option<SoundingReport> {
+        match self.report {
+            Reports::At(profile, _) => Some(profile),
+            Reports::Never => None,
+        }
+    }
+
+    /// The report's profile by the answers' signal-to-noise ratio as it is now; as it was, where none
+    /// was measured.
+    ///
+    /// Two differences from the vendor. He does it at the moves of the frames sent alone, and none of
+    /// the aggregates' does: a link whose data goes in aggregates would keep the profile of its
+    /// association. And his metric is another: `rcUpSched` and `rcLowerSched` take the noise floor, in dBm, from the filtered ratio and
+    /// narrow the difference to a signed octet. The ratio has a noise of -96 dBm in it already
+    /// (`rcUpdateTxDone`), so his metric is the level plus 96 less the floor: at a floor of -95 dBm a level
+    /// of -63 dBm and above wraps to a bad link, and one below it is a good one. Ours is the ratio alone,
+    /// against the same 13 dB, as he has it at the association.
+    /// SOURCE(esp32s31): complete `libpp[trc.o]::rcUpSched`+0x3c..+0x5e and
+    /// `libpp[trc.o]::rcLowerSched`+0x36..+0x5a, whose callers are `rcTxUpdatePer` and `rcUpdateRate`.
+    fn report_anew(&mut self) {
+        if let (Reports::At(profile, features), Some(snr)) =
+            (&mut self.report, self.ack_snr.filtered())
+        {
+            *profile = sounding_report(snr, *features);
+        }
     }
 
     /// Update the running ACK-SNR estimate with one decoded successful result.
@@ -1080,8 +1132,12 @@ impl StaRateControlAssociation {
             }),
             Last::Never => None,
         };
-        self.runtime
+        let walk = self
+            .runtime
             .evaluate(now, self.ack_snr.filtered(), aggregates);
+        if walk == Walk::Walked || matches!(update.schedule, ScheduleSelection::Selected(_)) {
+            self.report_anew();
+        }
         update
     }
 
@@ -1127,6 +1183,7 @@ impl StaRateControlAssociation {
         ) {
             // Exact scalar side effect of `rcClearCurAMPDUSched`.
             self.runtime.current_schedule.standing = Standing::Settled;
+            self.report_anew();
         }
         decision
     }
@@ -1448,19 +1505,16 @@ pub(crate) fn select_phy_mode(input: PhyModeSelectionInput) -> PhyModeSelection 
     }
 }
 
-/// The report's profile at a link's metric: mode one with code 16, mode two with
+/// The report's profile at a link's signal-to-noise ratio: mode one with code 16, mode two with
 /// code 16, DCM and the extended range, or mode zero with code 11.
 ///
 /// SOURCE(esp32s31): complete `libpp[trc.o]::trc_set_bf_report_rate`, as
 /// `rcLowerSched`, `rcUpSched` and `rcUpdatePhyMode` call it with the signed
 /// metric.
-pub const fn sounding_report(
-    metric: LinkMetric,
-    features: HeLowMetricReportFeatures,
-) -> SoundingReport {
+pub const fn sounding_report(snr: Snr, features: HeLowMetricReportFeatures) -> SoundingReport {
     // Record offsets 0x8f and 0x90: the DCM receive and the ER SU
     // permission.
-    if metric.snr().db() > 13 {
+    if snr.db() > 13 {
         SoundingReport::LowestIndex
     } else if matches!(features.dcm_receive, DcmReceive::Supported)
         && features.extended_range_single_user_permitted
@@ -1775,7 +1829,7 @@ impl<K: Ieee80211Capabilities + 'static> RateControl for EspressifRateControl<K>
             .rate(self.association.current_ampdu_schedule(), width)
     }
 
-    fn report(&self) -> SoundingReport {
+    fn report(&self) -> Option<SoundingReport> {
         self.association.report()
     }
 

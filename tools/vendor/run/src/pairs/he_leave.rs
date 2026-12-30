@@ -4,8 +4,8 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_wifi_mac_block::registers::{
-    broadcast_ru_high, broadcast_ru_low, bssid_high, dictionaries::ErsuAckRate, ersu_ack_rate,
-    ersu_and_vht_control as uplink, he_buffer_status_control as status,
+    bf_report_rate, broadcast_ru_high, broadcast_ru_low, bssid_high, dictionaries::ErsuAckRate,
+    ersu_ack_rate, ersu_and_vht_control as uplink, he_buffer_status_control as status,
     he_default_control as defaults, he_packet_padding as padding, multi_bssid_control as control,
     rx_field_control,
 };
@@ -135,6 +135,15 @@ fn behind() -> Vec<(Offset, u32, u32)> {
         ]
         .map(|mask| (RATES, mask, field(mask, ErsuAckRate::Ordinary as u32))),
     );
+    // `hal_he_set_bf_report_rate(1, 0x10, 0, 0)`, as `hal_he_init` calls it: of 16-QAM, QPSK and BPSK
+    // the index zero of mode one, without DCM and the extended range.
+    changes.extend([18_u32, 9, 0].map(|place| {
+        (
+            offset!(bf_report_rate::OFFSET),
+            0x1ff_u32.wrapping_shl(place),
+            0x20_u32.wrapping_shl(place),
+        )
+    }));
     changes.extend([
         // What `hal_he_bsr_init` set.
         (

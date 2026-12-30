@@ -4,8 +4,8 @@
 //! The vendor's controller is laid as memory, by the offsets its functions use, with
 //! the records of an HE link, whose `adaptive` octet they write. What the vendor does
 //! besides its state is left out by its calls ([`PAIR`]'s `answered`): the noise floor
-//! it reads for the sounding report's rate, and that rate, which ours chooses for
-//! itself.
+//! it reads for the sounding report's rate, and that rate
+//! ([`super::sounding_report`]).
 //!
 //! SOURCE: Blobray `function-records` of `rcUpdateRate`, `rcUpSched`, `rcLowerSched`,
 //! `rcClearCurSched`, `TRC_PER_IS_GOOD` and `rssi_margin` on `pin:esp32s31/libpp`.

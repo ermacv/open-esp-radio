@@ -7,7 +7,7 @@ use oer_portable_values_bounded::{
     bits::{U8, U32},
 };
 
-use super::{Mac, values::MacHeBssColor};
+use super::{Mac, beamforming_report::MacBeamformingReportRate, values::MacHeBssColor};
 use crate::registers::{
     broadcast_ru_high, bssid_high,
     ersu_and_vht_control::AutoAckAllowErsu,
@@ -433,6 +433,9 @@ impl<P: Placement> Mac<P> {
         });
         self.set_co_hosted_bss(None);
         self.set_extended_range_single_user(AutoAckAllowErsu::Allowed);
+        // The reports of a sounding, whose rate followed the link. The answers' rates that go with it
+        // are written right above.
+        self.set_report_rate(MacBeamformingReportRate::LowestIndex);
         self.words.modify_ersu_and_vht_control(|w| {
             w.clear_bsr_enable();
             w.clear_ignore_valid_edca();

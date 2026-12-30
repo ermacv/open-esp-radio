@@ -33,9 +33,10 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     KeyStays, KeyWritten, Layout, LayoutRights, Lendable, LinkCommands, NewGroup, NewPairwise,
     PairwiseSlot, PortBase, PortWake, RadioLayout, RadioPort, ReceivePort, ReceiveRule, Released,
     Rest, RetuneCause, RetuneFailure, RetunePoll, Retuning, Round, RuleIs, RuleNow, RulePlace,
-    Running, RxCryptoStatus, RxEvidence, RxHead, RxMetadata, Signal, StartFailed, StartPoll,
-    Starting, Station, StationHe, StationReceive, StopFrom, StopPoll, StopRight, Stopped, Stopping,
-    SupportedFilter, TransmitGate, TsfIs, TsfNow, TsfPlace, UnitHandle, ValueCommand,
+    Running, RxCryptoStatus, RxEvidence, RxHead, RxMetadata, Signal, SoundingReport, StartFailed,
+    StartPoll, Starting, Station, StationHe, StationReceive, StopFrom, StopPoll, StopRight,
+    Stopped, Stopping, SupportedFilter, TransmitGate, TsfIs, TsfNow, TsfPlace, UnitHandle,
+    ValueCommand,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpKeyId, GroupKeyId};
@@ -710,6 +711,9 @@ fn data_run<'id, H, const G: usize, const A: usize>(
     harness
         .port()
         .set_values(ValueCommand::SetHe(StationHe::Off));
+    harness
+        .port()
+        .set_values(ValueCommand::SetSoundingReport(SoundingReport::Ofdm6M));
     close_gate(harness, &mut rights.gate);
     rights.data = Some(StationRights {
         tsf: (),

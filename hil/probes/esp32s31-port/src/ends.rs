@@ -17,8 +17,8 @@ use oer_protocols_bridges_ieee80211_ethernet::RadioEnd as _;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateOutcome, BackoffDraw, BackoffSource, BlockAckSnr, LinkMetric, PhyRate, RateSupport,
-    Received as Heard, RetryPlan, RetryStage, RxEvidence, RxHead, Signal, SignalMetadata, VifRole,
-    Width,
+    Received as Heard, RetryPlan, RetryStage, RxEvidence, RxHead, Signal, SignalMetadata,
+    SoundingReport, VifRole, Width,
 };
 use oer_protocols_ieee80211_core_datapath::network::BelowTheLevel;
 use oer_protocols_ieee80211_core_datapath::{
@@ -30,7 +30,7 @@ use oer_protocols_ieee80211_core_datapath::{
     queues::QueueSet,
 };
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
-    BlockAckTally, MpduOutcome, RateControl, RatePeer, SoundingReport,
+    BlockAckTally, MpduOutcome, RateControl, RatePeer,
 };
 use oer_protocols_ieee80211_runtime::data::{NetworkReady, NetworkWake};
 use oer_protocols_ieee80211_wire::block_ack::{
@@ -426,8 +426,8 @@ impl RateControl for Steadily {
         }
     }
 
-    fn report(&self) -> SoundingReport {
-        SoundingReport::Ofdm6M
+    fn report(&self) -> Option<SoundingReport> {
+        None
     }
 
     fn alone_ended(&mut self, _: Instant, _: NonZeroU16, _: MpduOutcome, _: Option<Snr>) {}
