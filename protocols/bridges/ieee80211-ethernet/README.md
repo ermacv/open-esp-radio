@@ -24,9 +24,11 @@ One pair of ends is one interface, a station's or an access point's.
 names it: the engine holds a chain that is not whole for the first alone (**On one hart a chain waits for its buffers**, in
 its page). A `Port` of the first is not `Send`, so a composition that hands it to the other hart does not build.
 
-**Each side is told once and not a frame at a time.** The network hears of all that a pass of the radio's put down as the
-radio's task asks behind the pass what the network has (`RadioEnd::poll_sends`); a change of a link is told of at once, with
-all that lies before it, for no pass may stand behind the last one. The radio hears of the places that a turn of the
+**A network below the radio's level is told once a pass and not a frame at a time** (`Stands::TOLD`): it cannot run before
+the pass is over. It hears of all that the pass put down as the radio's task asks behind it what the network has
+(`RadioEnd::poll_sends`); a change of a link is told of at once, with all that lies before it, for no pass may stand behind
+the last one. A network on a hart of its own hears of each frame as it is put down: told behind the pass, its answer to a
+lone datagram came a tenth of a millisecond later. The radio hears of the places that a turn of the
 network's gave as they are given, if it lacked one.
 
 ## Two interfaces of one radio

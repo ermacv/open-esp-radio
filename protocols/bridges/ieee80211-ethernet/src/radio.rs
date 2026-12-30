@@ -12,7 +12,9 @@ use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_datapath::engine::{CopyPermit, LendPermit, Peer, Room};
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
-use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends, Stands};
+use oer_protocols_ieee80211_core_datapath::network::{
+    self, Answer, Grant, Receives, Sends, Stands,
+};
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
 use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
@@ -106,10 +108,10 @@ pub struct Counted {
 /// The radio's end of an interface's [`Lanes`](crate::Lanes): it stays with the task that has the
 /// engine. Nothing here waits, and nothing refuses.
 ///
-/// **The network is told once of all that a pass put down**: where the task asks what the network has
-/// ([`RadioEnd::poll_sends`]), which is the first thing it does behind a pass. On another hart it would else be
-/// interrupted a frame. A change of a link is told of at once, with all that was put down before it: no pass may
-/// stand behind the last one, and each link ends in it.
+/// **A network below the radio's level is told once of all that a pass put down** ([`Stands::TOLD`]): where the task
+/// asks what the network has ([`RadioEnd::poll_sends`]), which is the first thing it does behind a pass. A change of a
+/// link is told of at once, with all that was put down before it: no pass may stand behind the last one, and each link
+/// ends in it. A network on a hart of its own is told of each thing as it is put down.
 pub struct Radio<
     'p,
     B,
@@ -293,9 +295,13 @@ impl<
         self.send(Down::Link { peer, to: station });
     }
 
-    /// The lane has a cell for whatever is sent: see [`crate::lanes`]. The network is not told of it yet.
+    /// The lane has a cell for whatever is sent: see [`crate::lanes`]. The network hears of it as [`Stands::TOLD`] has
+    /// it.
     fn send(&self, down: Down<B, PEERS, MSDU>) {
-        let _sent = self.lane.try_send_held(down);
+        let _sent = match H::TOLD {
+            network::Told::BehindThePass => self.lane.try_send_held(down),
+            network::Told::AtOnce => self.lane.try_send(down),
+        };
     }
 }
 

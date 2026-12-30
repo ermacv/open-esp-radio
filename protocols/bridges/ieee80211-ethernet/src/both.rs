@@ -20,7 +20,8 @@ pub trait RadioEnd<B, L, const PEERS: usize, const MSDU: usize>:
     /// Ready if a network raised something or answered; if not, `cx` hears of it. It stands until
     /// the engine's next intake.
     ///
-    /// Each network is told here of what was put down for it since this was asked last.
+    /// Each network that is told behind a pass ([`Stands::TOLD`](oer_protocols_ieee80211_core_datapath::network::Stands::TOLD))
+    /// is told here of what was put down for it since this was asked last.
     fn poll_sends(&mut self, cx: &mut Context<'_>) -> Poll<()>;
 
     /// Ready if there is room for a received unit again, since the engine asked in vain; if not,

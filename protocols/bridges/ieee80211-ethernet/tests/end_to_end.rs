@@ -7,7 +7,7 @@ use core::mem::MaybeUninit;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
-use oer_protocols_ieee80211_core_datapath::network::OnItsOwnHart;
+use oer_protocols_ieee80211_core_datapath::network::{BelowTheLevel, OnItsOwnHart, Stands};
 use oer_protocols_ieee80211_core_datapath::plane::LinkRates;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
@@ -95,21 +95,9 @@ const UNITS: usize = 2;
 const COPIES: usize = 2;
 const LANE: usize = LENT + 1 + UNITS + COPIES + 1;
 /// The lanes and their ends, of a network that copies into places `C`.
-type Between<C> = Lanes<
-    ModelRoom,
-    ModelLent,
-    C,
-    1,
-    MSDU,
-    LENT,
-    UNITS,
-    COPIES,
-    LANE,
-    AtomicWaker,
-    AtomicWaker,
-    OnItsOwnHart,
->;
-type Radio<'p, C> = bridge::Radio<
+type Between<C, H = OnItsOwnHart> =
+    Lanes<ModelRoom, ModelLent, C, 1, MSDU, LENT, UNITS, COPIES, LANE, AtomicWaker, AtomicWaker, H>;
+type Radio<'p, C, H = OnItsOwnHart> = bridge::Radio<
     'p,
     ModelRoom,
     ModelLent,
@@ -122,9 +110,9 @@ type Radio<'p, C> = bridge::Radio<
     LANE,
     AtomicWaker,
     AtomicWaker,
-    OnItsOwnHart,
+    H,
 >;
-type Port<'p, C> = bridge::Port<
+type Port<'p, C, H = OnItsOwnHart> = bridge::Port<
     'p,
     ModelRoom,
     ModelLent,
@@ -137,7 +125,7 @@ type Port<'p, C> = bridge::Port<
     LANE,
     AtomicWaker,
     AtomicWaker,
-    OnItsOwnHart,
+    H,
 >;
 
 /// A place of a network that is played by hand, by its name.
@@ -176,9 +164,9 @@ fn channel() -> Channel {
 }
 
 /// What wakes the radio's level for its network, as a composition joins the two.
-struct Wakes<'a, 'p, C>(&'a mut Radio<'p, C>);
+struct Wakes<'a, 'p, C, H>(&'a mut Radio<'p, C, H>);
 
-impl<C: CopyPlace> NetworkWake for Wakes<'_, '_, C> {
+impl<C: CopyPlace, H: Stands> NetworkWake for Wakes<'_, '_, C, H> {
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> NetworkReady {
         let signal = |ready: Poll<()>| match ready {
             Poll::Ready(()) => Signal::Raised,
@@ -242,7 +230,8 @@ impl Woken {
 }
 
 /// What a section is lent here.
-type Section<'t, 'p, 'id, C> = Turn<'t, Model<'id>, (Radio<'p, C>, (), Controller, NoDraw)>;
+type Section<'t, 'p, 'id, C, H = OnItsOwnHart> =
+    Turn<'t, Model<'id>, (Radio<'p, C, H>, (), Controller, NoDraw)>;
 
 /// What a section is lent, of `$radio` over `$port`.
 macro_rules! turn {
@@ -408,7 +397,10 @@ fn datagram(data: &[u8]) -> Vec<u8> {
 /// `$act` over a station's engine whose data flows, over the model of a radio with an open gate and
 /// no link yet, and the two ends of its network's lanes.
 macro_rules! on_radio {
-    (|$engine:ident, $radio:ident, $port:ident, $model:ident| $act:block) => {{
+    (|$engine:ident, $radio:ident, $port:ident, $model:ident| $act:block) => {
+        on_radio!(OnItsOwnHart, |$engine, $radio, $port, $model| $act)
+    };
+    ($stands:ty, |$engine:ident, $radio:ident, $port:ident, $model:ident| $act:block) => {{
         let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
             .permit(RegulatedChannel::from(channel()))
             .unwrap();
@@ -453,7 +445,7 @@ macro_rules! on_radio {
                     install.gate,
                     &mut fragments,
                 );
-                let mut lanes: Between<_> = Lanes::new(
+                let mut lanes: Between<_, $stands> = Lanes::new(
                     AtomicWaker::new(),
                     AtomicWaker::new(),
                     AtomicWaker::new(),
@@ -778,7 +770,7 @@ fn a_network_that_stopped_gives_the_buffers_back() {
 }
 
 /// The next turn of a network's that is played by hand, as its port registers it.
-fn look(port: &mut Port<'_, Place>) -> Poll<()> {
+fn look<H: Stands>(port: &mut Port<'_, Place, H>) -> Poll<()> {
     port.register(&mut Context::from_waker(Waker::noop()))
 }
 
@@ -794,8 +786,8 @@ fn write(_: Asked, slot: &mut Slot<'_>) -> FrameAnswer {
 }
 
 /// The first octet of the next frame and how it is held; the reader keeps it if it can.
-fn take(
-    port: &mut Port<'_, Place>,
+fn take<H: Stands>(
+    port: &mut Port<'_, Place, H>,
 ) -> Option<(u8, Holding, Taken<bridge::Kept<ModelLent, 1>, Place>)> {
     let mut seen = None;
     let taken = port.take_frame(|frame, holding| {
@@ -940,11 +932,11 @@ fn a_lane_that_was_read_wakes_a_radio_whose_units_wait() {
     });
 }
 
-/// A network that sleeps is told once of all that a pass put down, as the radio's task asks it behind the
+/// A network below the radio's level that sleeps is told once of all that a pass put down, as the radio's task asks it behind the
 /// pass; and a second question tells it of nothing, though it waits.
 #[test]
 fn a_pass_tells_the_network_once_and_behind_its_end() {
-    on_radio!(|engine, radio, port, model| {
+    on_radio!(BelowTheLevel, |engine, radio, port, model| {
         let mut cx = Context::from_waker(Waker::noop());
         links!(engine, radio, model);
         assert!(look(port).is_ready(), "the link's news");
@@ -969,11 +961,33 @@ fn a_pass_tells_the_network_once_and_behind_its_end() {
     });
 }
 
+/// A network on a hart of its own is told within the pass, for it can begin at once.
+#[test]
+fn a_network_on_its_own_hart_is_told_before_the_pass_is_over() {
+    on_radio!(OnItsOwnHart, |engine, radio, port, model| {
+        let mut cx = Context::from_waker(Waker::noop());
+        links!(engine, radio, model);
+        assert!(look(port).is_ready(), "the link's news");
+        pass!(engine, radio, model, &mut cx);
+        let (woken, waker) = Woken::new();
+        assert!(port.register(&mut Context::from_waker(&waker)).is_pending());
+        woken.take();
+        model.land(
+            &from_the_air(1, 0x0806, &[vec![1; 40]]),
+            RxMeta::unavailable(channel()),
+        );
+        let came = Came::poll(&mut model, &mut Wakes(&mut *radio), &mut cx, NOW);
+        let _ = data::turn(&mut engine, Rest::Event, came, &mut turn!(radio, model));
+        assert!(woken.take(), "the pass goes on");
+        assert_eq!(take(port).unwrap().0, 1);
+    });
+}
+
 /// What the last pass before a stop put down is told of, though the radio's task asks the network nothing
 /// behind it: the link ends in that pass.
 #[test]
 fn a_link_s_end_tells_of_what_was_put_down_before_it() {
-    on_radio!(|engine, radio, port, model| {
+    on_radio!(BelowTheLevel, |engine, radio, port, model| {
         let mut cx = Context::from_waker(Waker::noop());
         links!(engine, radio, model);
         assert!(look(port).is_ready(), "the link's news");

@@ -97,6 +97,8 @@ pub trait Receives<L, const PEERS: usize> {
 pub trait Stands: sealed::Stands + 'static {
     /// What a chain that is not whole does on a free air while the network holds buffers of its queue.
     const PARTIAL: Partial;
+    /// When a sleeping network is told of what the radio's level puts down for it.
+    const TOLD: Told;
 }
 
 /// What a chain of best effort or background that is not whole does on a free air while the network holds buffers of
@@ -107,6 +109,15 @@ pub enum Partial {
     Waits,
     /// It goes.
     Goes,
+}
+
+/// When a network that sleeps is told of what a pass of the radio's level puts down for it ([`Stands::TOLD`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Told {
+    /// Once, of all of it, behind the pass.
+    BehindThePass,
+    /// Of each thing as it is put down.
+    AtOnce,
 }
 
 /// The network runs on the hart of the radio's level, which preempts it. A chain's end that falls into its
@@ -127,10 +138,14 @@ pub struct OnItsOwnHart(());
 
 impl Stands for BelowTheLevel {
     const PARTIAL: Partial = Partial::Waits;
+    /// It cannot run before the pass is over, whenever it is told.
+    const TOLD: Told = Told::BehindThePass;
 }
 
 impl Stands for OnItsOwnHart {
     const PARTIAL: Partial = Partial::Goes;
+    /// It begins while the pass goes on.
+    const TOLD: Told = Told::AtOnce;
 }
 
 mod sealed {
