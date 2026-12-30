@@ -12,6 +12,7 @@ description = "The HIL scenario of a Wi-Fi station: it joins the stand's router 
 oer-hil-host-air = { path = "../../host/air" }
 oer-hil-host-harness = { path = "../../host/harness" }
 oer-hil-services-station = { path = "../../services/station" }
+oer-hil-services-wifi-port = { path = "../../services/wifi-port" }
 oer-lab-records = { path = "../../../lab/records" }
 oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
 oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }

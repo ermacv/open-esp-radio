@@ -12,6 +12,8 @@ use oer_hil_services_station::{
 
 use crate::network::Network;
 
+/// The station's board, beside which a scenario may have others.
+pub const DUT: &str = "dut";
 /// An answer that waits for no frame of the air, or for a few.
 pub const ANSWER: Duration = Duration::from_secs(10);
 /// How often the station is read while an address is awaited.
@@ -30,7 +32,7 @@ pub fn names(
         password: heapless::Vec::from_slice(password.as_bytes()).map_err(long)?,
         security,
     };
-    match cx.call(asked, ANSWER)? {
+    match cx.device(DUT)?.call(asked, ANSWER)? {
         Named::Taken { secret_us } => Ok(secret_us),
         other => Err(Failure::Fail(format!(
             "the network was not taken: {other:?}"
@@ -40,7 +42,7 @@ pub fn names(
 
 /// Connect, within `limit`.
 pub fn joins(cx: &mut Cx<'_>, limit: Duration) -> Result<Linked, Failure> {
-    match cx.call(Connect, limit)? {
+    match cx.device(DUT)?.call(Connect, limit)? {
         Connected::Linked(linked) => Ok(linked),
         other => Err(Failure::Fail(format!(
             "the station did not join: {other:?}"
@@ -49,7 +51,7 @@ pub fn joins(cx: &mut Cx<'_>, limit: Duration) -> Result<Linked, Failure> {
 }
 
 pub fn stands(cx: &mut Cx<'_>) -> Result<Stands, Failure> {
-    cx.call(Read, ANSWER)
+    cx.device(DUT)?.call(Read, ANSWER)
 }
 
 /// The router, in the network that it serves to stations.

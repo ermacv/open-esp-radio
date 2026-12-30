@@ -14,8 +14,9 @@ use oer_lab_records::station_link::{Bitrate, RateFormat, StationLink};
 use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
+use crate::beside::{Beside, Ear, while_it_goes};
 use crate::network::Network;
-use crate::station::{ANSWER, joins, leases, names, stands};
+use crate::station::{ANSWER, DUT, joins, leases, names, stands};
 use crate::traffic::{self, ECHO, ECHOES};
 use crate::{LINK, leaves, none_lost};
 
@@ -80,7 +81,7 @@ const LIGHT: u64 = 10_000_000;
 /// Below what the image carries no frame that the MAC acknowledged is lost, whatever its memory is.
 pub fn ht20_light(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let joined = Joined::to(cx, Wide::Mhz20)?;
-    let taken = to_the_station(cx, &joined.socket, (LIGHT, OCTETS))?;
+    let taken = to_the_station(cx, &joined.socket, (LIGHT, OCTETS), &mut Beside::Nobody)?;
     let behind = Network::link(cx, "received-ends", joined.own)?;
     cx.measure("received", taken.told);
     cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
@@ -181,7 +182,7 @@ fn both_ways_in(
     let joined = Joined::to(cx, wide)?;
     let echoes = traffic::Echoes::begin(joined.address)?;
     let chains = own_chains(cx)?;
-    let both = both_ways(cx, &joined.socket, offered, device)?;
+    let both = both_ways(cx, &joined.socket, (offered, device), &mut Beside::Nobody)?;
     let now = own_chains(cx)?;
     let echoes = echoes.ended()?;
     let behind = Network::link(cx, "both-end", joined.own)?;
@@ -223,7 +224,7 @@ fn ht40_stream_told_of(cx: &mut Cx<'_>) -> Result<f64, Failure> {
     let stream = std::thread::spawn(move || traffic::paced_stream(address, 30_000_000, NINE));
     let chains = own_chains(cx)?;
     // Beside a few datagrams, whose count has the harts' time and what the radio refused.
-    let beside = to_the_station(cx, &joined.socket, (1_000_000, OCTETS))?;
+    let beside = to_the_station(cx, &joined.socket, (1_000_000, OCTETS), &mut Beside::Nobody)?;
     let (there, back) = stream
         .join()
         .map_err(|_| Failure::Incomplete("the stream of this host ended".to_owned()))??;
@@ -247,11 +248,73 @@ fn ht40_stream_told_of(cx: &mut Cx<'_>) -> Result<f64, Failure> {
 pub fn ht40_short(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let joined = Joined::to(cx, Wide::Mhz40)?;
     // 98 000 a second.
-    let taken = to_the_station(cx, &joined.socket, (50_000_000, 64))?;
+    let taken = to_the_station(cx, &joined.socket, (50_000_000, 64), &mut Beside::Nobody)?;
     let behind = Network::link(cx, "received-ends", joined.own)?;
     cx.measure("received", taken.told);
     cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
     cx.measure("the-routers-chains", radio(&joined.quiet, &behind));
+    leaves(cx)
+}
+
+/// The three ways of a case beside others.
+#[derive(Clone, Copy)]
+pub enum Ways {
+    Sends,
+    Receives,
+    Both,
+}
+
+/// The station at 40 MHz goes `ways` for ten seconds beside a pair that `begins`, with lone echoes, and an ear that hears
+/// how often the router answered it. Everything is told, and nothing judged but that the frames went.
+pub fn beside_a_pair(
+    cx: &mut Cx<'_>,
+    ways: Ways,
+    begins: impl FnOnce(&mut Cx<'_>) -> Result<Beside, Failure>,
+) -> Result<(), Failure> {
+    let joined = Joined::to(cx, Wide::Mhz40)?;
+    let mut beside = begins(cx)?;
+    // What the pair takes of the channel by itself.
+    let alone = Network::link(cx, "pair-begins", joined.own)?;
+    while_it_goes(cx, &mut beside, || std::thread::sleep(QUIET))?;
+    let quiet = Network::link(cx, "pair-alone", joined.own)?;
+    cx.measure("channel-of-the-pair", channel(&alone, &quiet));
+    cx.measure("the-pair-alone", beside.told());
+    let ear = Ear::begins(cx)?;
+    let echoes = traffic::Echoes::begin(joined.address)?;
+    let chains = own_chains(cx)?;
+    match ways {
+        Ways::Sends => {
+            let (sent, moved) = from_the_station(cx, &joined.socket, Goes::One, &mut beside)?;
+            cx.measure("sent", sent);
+            cx.measure("refused", json!(format!("{:?}", moved.refused)));
+        }
+        Ways::Receives => {
+            let offered = (Wide::Mhz40.offered(), OCTETS);
+            let taken = to_the_station(cx, &joined.socket, offered, &mut beside)?;
+            cx.measure("received", taken.told);
+        }
+        Ways::Both => {
+            let both = both_ways(cx, &joined.socket, FULL, &mut beside)?;
+            cx.measure("both-ways", both.told);
+            cx.measure("refused", json!(format!("{:?}", both.refused)));
+        }
+    }
+    let now = own_chains(cx)?;
+    let echoes = echoes.ended();
+    let behind = Network::link(cx, "case-ends", joined.own)?;
+    let answers = ear.ends(joined.own)?;
+    cx.measure("the-pair-meanwhile", beside.told());
+    cx.measure("its-chains", json!(difference(&chains, &now)));
+    cx.measure("answers-that-the-ear-heard", json!(answers));
+    match echoes {
+        Ok(echoes) => cx.measure("echoes", spread(&echoes)),
+        // One that took more than the connection's patience is told, for the rest of the case stands.
+        Err(late) => cx.measure("echoes", json!(format!("{late:?}"))),
+    }
+    cx.measure("channel-meanwhile", channel(&quiet, &behind));
+    cx.measure("the-routers-chains", radio(&quiet, &behind));
+    cx.measure("rate-from-the-station", json!(behind.rx_bitrate));
+    cx.measure("rate-to-the-station", json!(behind.tx_bitrate));
     leaves(cx)
 }
 
@@ -299,7 +362,7 @@ impl Joined {
 fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     let joined = Joined::to(cx, wide)?;
     let chains = own_chains(cx)?;
-    let (sent, _) = from_the_station(cx, &joined.socket, Goes::One)?;
+    let (sent, _) = from_the_station(cx, &joined.socket, Goes::One, &mut Beside::Nobody)?;
     let behind = Network::link(cx, "sent-ends", joined.own)?;
     let now = own_chains(cx)?;
     cx.measure("sent", sent);
@@ -319,7 +382,12 @@ fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
 
 fn receives(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     let joined = Joined::to(cx, wide)?;
-    let taken = to_the_station(cx, &joined.socket, (wide.offered(), OCTETS))?;
+    let taken = to_the_station(
+        cx,
+        &joined.socket,
+        (wide.offered(), OCTETS),
+        &mut Beside::Nobody,
+    )?;
     let behind = Network::link(cx, "received-ends", joined.own)?;
     cx.measure("received", taken.told);
     cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
@@ -364,8 +432,8 @@ struct Both {
 fn both_ways(
     cx: &mut Cx<'_>,
     socket: &UdpSocket,
-    offered: u64,
-    device: Option<u32>,
+    (offered, device): (u64, Option<u32>),
+    beside: &mut Beside,
 ) -> Result<Both, Failure> {
     let back = socket.try_clone().map_err(io("a socket"))?;
     let sender = std::thread::spawn(move || {
@@ -373,7 +441,7 @@ fn both_ways(
         std::thread::sleep(Duration::from_millis(500));
         paced(&back, (offered, OCTETS), NINE)
     });
-    let (told, moved) = from_the_station(cx, socket, Goes::Both(device))?;
+    let (told, moved) = from_the_station(cx, socket, Goes::Both(device), beside)?;
     let (sent, unsent) = sender
         .join()
         .map_err(|_| Failure::Incomplete("the sender of this host ended".to_owned()))?;
@@ -414,6 +482,7 @@ fn from_the_station(
     cx: &mut Cx<'_>,
     socket: &UdpSocket,
     goes: Goes,
+    beside: &mut Beside,
 ) -> Result<(serde_json::Value, Moved), Failure> {
     let own = match socket.local_addr().map_err(io("a socket"))? {
         std::net::SocketAddr::V4(own) => own,
@@ -429,15 +498,18 @@ fn from_the_station(
         .map_err(io("a socket"))?;
     socket.recv(&mut text).map_err(io("an echo"))?;
     let posted = cx.device(DUT)?.post(way_to(own, goes))?;
-    let (mut came, mut octets) = (0_u64, 0_u64);
-    let mut span: Option<(Instant, Instant)> = None;
-    // It ends as nothing comes for the time of the socket.
-    while let Ok(length) = socket.recv(&mut text) {
-        let now = Instant::now();
-        came = came.saturating_add(1);
-        octets = octets.saturating_add(u64::try_from(length).unwrap_or(0));
-        span = Some((span.map_or(now, |(first, _)| first), now));
-    }
+    let (came, octets, span) = while_it_goes(cx, beside, || {
+        let (mut came, mut octets) = (0_u64, 0_u64);
+        let mut span: Option<(Instant, Instant)> = None;
+        // It ends as nothing comes for the time of the socket.
+        while let Ok(length) = socket.recv(&mut text) {
+            let now = Instant::now();
+            came = came.saturating_add(1);
+            octets = octets.saturating_add(u64::try_from(length).unwrap_or(0));
+            span = Some((span.map_or(now, |(first, _)| first), now));
+        }
+        (came, octets, span)
+    })?;
     let moved = moved(cx.device(DUT)?.wait(posted, LASTS.saturating_add(BEHIND))?)?;
     let us = span.map_or(0, |(first, last)| last.duration_since(first).as_micros());
     let told = json!({
@@ -486,13 +558,11 @@ fn to_the_station(
     cx: &mut Cx<'_>,
     socket: &UdpSocket,
     offered: (u64, u16),
+    beside: &mut Beside,
 ) -> Result<Taken, Failure> {
     let posted = cx.device(DUT)?.post(moves(Way::FromTheHost))?;
-    let (_, unsent) = paced(
-        socket,
-        offered,
-        LASTS.saturating_add(Duration::from_millis(500)),
-    );
+    let whole = LASTS.saturating_add(Duration::from_millis(500));
+    let (_, unsent) = while_it_goes(cx, beside, || paced(socket, offered, whole))?;
     let moved = moved(cx.device(DUT)?.wait(posted, BEHIND)?)?;
     Ok(Taken {
         told: json!({
@@ -513,9 +583,6 @@ struct Taken {
     /// What its radio refused meanwhile.
     refused: Option<Counts>,
 }
-
-/// The one device of this scenario.
-const DUT: &str = "dut";
 
 fn way_to(own: SocketAddrV4, goes: Goes) -> MoveDatagrams {
     let (address, port) = (own.ip().octets(), own.port());
@@ -609,7 +676,7 @@ fn radio(from: &StationLink, to: &StationLink) -> serde_json::Value {
 
 /// The chains that the device sent since its radio began.
 fn own_chains(cx: &mut Cx<'_>) -> Result<Vec<(&'static str, u32)>, Failure> {
-    let Chains::Counted(counts) = cx.call(ReadChains, ANSWER)? else {
+    let Chains::Counted(counts) = cx.device(DUT)?.call(ReadChains, ANSWER)? else {
         return Err(Failure::Fail("the image counts no chains".to_owned()));
     };
     let [a, b, c, d, e, f, g, h] = counts.lengths;
