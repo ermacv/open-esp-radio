@@ -161,7 +161,7 @@ pub struct PlacesHome<'s> {
 }
 
 /// MEASURE: the units that one round takes beside a chain on the air.
-pub(crate) const BESIDE_A_CHAIN: usize = 4;
+pub(crate) const BESIDE_A_CHAIN: usize = 2;
 /// MEASURE: those of the round that begins.
 pub(crate) static MOST: core::sync::atomic::AtomicUsize =
     core::sync::atomic::AtomicUsize::new(usize::MAX);
