@@ -34,7 +34,7 @@ use oer_portable_machine_model::{
     Region, RunInstant, Width, Write, host_idle::HostIdle, offset,
 };
 use oer_portable_time_values::Duration;
-use oer_portable_values_address_space::Offset;
+use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_portable_values_bounded::{Index, bits::U32};
 use oer_soc_espressif_esp32s31_ip_cache_block::{CORE_0, L1Cache, Suspended};
 use oer_soc_espressif_esp32s31_ip_cache_model::{Caches, Core, Fetch};
@@ -49,7 +49,7 @@ use oer_soc_espressif_esp32s31_pac::{
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_family_boot::{
     BootFailure, FlashFailure, WaitFailure,
-    flash::{FlashStart, FlashTiming, Words},
+    flash::{Candidate, Candidates, FlashStart, FlashTiming, Words},
     mmu::{FlashImage, MmuFailure},
     wait::{BootDeadline, BootWait},
 };
@@ -646,8 +646,20 @@ fn a_take_after_the_vendor_s_loader_keeps_the_controllers_and_writes_the_keeper_
     assert_eq!(board.shuts(from), 0, "a take that keeps suspends nothing");
 }
 
+/// One byte of the window, `distance` bytes behind its base: where it lies and
+/// where it ends.
+fn span(distance: u32) -> (Address<Image>, Address<Image>) {
+    let start = WINDOW
+        .virtual_base()
+        .checked_add(Offset::new(distance))
+        .expect("the window's address");
+    (start, Address::new(start.get() + 1))
+}
+
 /// The image whose page 7 shows at the window's entry 3.
-const IMAGE: FlashImage = FlashImage { offset: 0x4_0000 };
+const IMAGE: FlashImage = FlashImage {
+    start: Address::new(0x4_0000),
+};
 
 #[test]
 fn a_take_that_finds_either_controller_otherwise_resets_both_and_sets_both_up() {
@@ -688,13 +700,13 @@ fn a_take_that_finds_either_controller_otherwise_resets_both_and_sets_both_up() 
         let board = Board::after_the_loader(START_CLOCK);
         leave(&board);
         // An entry of the flash MMU, which the reset keeps.
-        let start = WINDOW.virtual_base() + 0x3_0000;
+        let (start, end) = span(0x3_0000);
         assert_eq!(
             board
                 .flash()
-                .map_image(IMAGE, start, start + 1)
+                .map_image(IMAGE, start, end)
                 .map(|mapped| mapped.range().len),
-            Ok(0x1_0000),
+            Ok(WINDOW.page_bytes()),
             "the entry is free"
         );
         let from = board.entries();
@@ -888,7 +900,7 @@ fn read_words(board: &Board, address: u32, words: usize) -> Result<Vec<u32>, Boo
             read(
                 &mut flash.port,
                 FLASH,
-                address,
+                Address::new(address),
                 &mut destination,
                 wait("flash-command"),
                 deadline,
@@ -912,8 +924,8 @@ fn a_read_sends_the_boot_s_read_once_per_sixty_four_bytes() {
     );
     // Up to the flash's last word.
     assert_eq!(
-        read_words(&board, FLASH.capacity - 4, 1),
-        Ok(vec![flash_word(FLASH.capacity / 4 - 1)])
+        read_words(&board, FLASH.capacity.get() - 4, 1),
+        Ok(vec![flash_word(FLASH.capacity.get() / 4 - 1)])
     );
 }
 
@@ -923,7 +935,7 @@ fn a_read_outside_the_flash_or_misaligned_touches_no_word() {
     let from = board.entries();
     for (address, failure) in [
         (2, FlashFailure::Misaligned),
-        (FLASH.capacity - 4, FlashFailure::OutsideFlash),
+        (FLASH.capacity.get() - 4, FlashFailure::OutsideFlash),
         (u32::MAX - 3, FlashFailure::OutsideFlash),
     ] {
         assert_eq!(
@@ -967,7 +979,7 @@ const TIMINGS: [InputTiming; 12] = [
 
 /// A region's pages, zeroed.
 fn region() -> Box<[TuningPage; PAGES]> {
-    vec![[0; TUNING_PAGE_BYTES as usize / 4]; PAGES]
+    vec![[0; TUNING_PAGE_BYTES.get() as usize / 4]; PAGES]
         .into_boxed_slice()
         .try_into()
         .expect("the region's pages")
@@ -977,7 +989,7 @@ fn region() -> Box<[TuningPage; PAGES]> {
 /// of its own, so a candidate that `cache_good` does not name reads its
 /// page corrupted by its last word.
 fn mapped(cache_good: u16) -> Box<[TuningPage; PAGES]> {
-    let words = usize::try_from(TUNING_PAGE_BYTES / 4).expect("a page's words");
+    let words = usize::try_from(TUNING_PAGE_BYTES.get() / 4).expect("a page's words");
     let mut pages = region();
     for (page, first) in pages.iter_mut().zip((REGION_ADDRESS / 4..).step_by(words)) {
         for (word, index) in page.iter_mut().zip(first..) {
@@ -992,6 +1004,12 @@ fn mapped(cache_good: u16) -> Box<[TuningPage; PAGES]> {
     pages
 }
 
+/// The set of these candidates.
+fn candidates(of: core::ops::RangeInclusive<usize>) -> Candidates {
+    of.map(|at| Candidate::new(at).expect("a candidate"))
+        .fold(Candidates::NONE, Candidates::with)
+}
+
 /// A sweep on `board` over the pages as the cache reads them.
 fn sweep_on(board: &Board, mapped: &[TuningPage; PAGES]) -> Result<FlashTiming, BootFailure> {
     board.log.answers().applied.set(0);
@@ -1003,7 +1021,7 @@ fn sweep_on(board: &Board, mapped: &[TuningPage; PAGES]) -> Result<FlashTiming, 
         flash.tune(
             &suspend(&mut cache),
             TuningRegion {
-                flash_address: REGION_ADDRESS,
+                flash_address: Address::new(REGION_ADDRESS),
                 mapped,
                 reference: &mut reference,
             },
@@ -1083,9 +1101,9 @@ fn the_sweep_applies_the_middle_of_the_candidates_that_pass_both_reads() {
     assert_eq!(
         sweep_on(&board, &mapped(0b11_1111_0000)), // 4..=9
         Ok(FlashTiming {
-            index: 6,
-            direct_mask: 0b1_1111_1000,
-            cache_mask: 0b1_1111_0000,
+            chosen: Candidate::constant::<6>(),
+            direct: candidates(3..=8),
+            cached: candidates(4..=8),
         })
     );
     // Twelve direct candidates, six of them cached, the chosen one.
@@ -1104,7 +1122,7 @@ fn the_sweep_applies_the_middle_of_the_candidates_that_pass_both_reads() {
     let prefix = [(0, read), (64, read)];
     let mut expected = prefix.to_vec();
     expected.extend(
-        (REGION_ADDRESS..REGION_ADDRESS + 16 * TUNING_PAGE_BYTES)
+        (REGION_ADDRESS..REGION_ADDRESS + 16 * TUNING_PAGE_BYTES.get())
             .step_by(64)
             .map(|address| (address, read)),
     );
@@ -1253,41 +1271,44 @@ fn a_sweep_whose_controllers_stop_coming_to_rest_opens_the_interface_and_fails_b
 #[test]
 fn a_span_s_entry_maps_its_page_and_one_past_the_table_or_the_page_field_is_refused() {
     let board = Board::after_the_loader(START_CLOCK);
-    let base = WINDOW.virtual_base();
-    let page = WINDOW.page_bytes();
+    let page = WINDOW.page_bytes().get();
     let from = board.entries();
     let entries = u32::try_from(ENTRIES).expect("the table's entries");
-    for (image, start, failure) in [
-        (IMAGE, base + entries * page, MmuFailure::OutsideWindow),
+    for (image, distance, failure) in [
+        (IMAGE, entries * page, MmuFailure::OutsideWindow),
         (
             FlashImage {
-                offset: page << PAGE_BITS,
+                start: Address::new(page << PAGE_BITS),
             },
-            base,
+            0,
             MmuFailure::PhysicalRange,
         ),
     ] {
+        let (start, end) = span(distance);
         assert_eq!(
-            board.flash().map_image(image, start, start + 1),
+            board.flash().map_image(image, start, end),
             Err(BootFailure::Mmu(failure))
         );
     }
     assert_eq!(board.entries(), from, "no word read or written");
 
     // An invalid entry's word names page 0: it is written all the same.
-    let zero = FlashImage { offset: 0 };
-    assert!(board.flash().map_image(zero, base, base + 1).is_ok());
+    let zero = FlashImage {
+        start: Address::new(0),
+    };
+    let (start, end) = span(0);
+    assert!(board.flash().map_image(zero, start, end).is_ok());
     assert!(board.spi0_view().read_mmu_item_content().valid());
     // The one content word of the journal's memory answers for every
     // entry: another page finds it occupied.
-    let start = base + 0x3_0000;
+    let (start, end) = span(0x3_0000);
     assert_eq!(
-        board.flash().map_image(IMAGE, start, start + 1),
+        board.flash().map_image(IMAGE, start, end),
         Err(BootFailure::Mmu(MmuFailure::Occupied))
     );
 
     let board = Board::after_the_loader(START_CLOCK);
-    assert!(board.flash().map_image(IMAGE, start, start + 1).is_ok());
+    assert!(board.flash().map_image(IMAGE, start, end).is_ok());
     let view = board.spi0_view();
     let content = view.read_mmu_item_content();
     assert!(content.valid() && !content.sensitive());

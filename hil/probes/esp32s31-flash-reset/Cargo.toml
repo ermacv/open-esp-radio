@@ -25,6 +25,7 @@ oer-soc-espressif-esp32s31-ip-cache-block = { path = "../../../soc/espressif/esp
 oer-soc-espressif-esp32s31-drivers-cache = { path = "../../../soc/espressif/esp32s31/drivers/cache" }
 oer-soc-espressif-esp32s31-drivers-flash = { path = "../../../soc/espressif/esp32s31/drivers/flash" }
 oer-soc-espressif-family-boot = { path = "../../../soc/espressif/family/boot" }
+oer-portable-values-address-space = { path = "../../../portable/values/address-space" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../../portable/time/values" }

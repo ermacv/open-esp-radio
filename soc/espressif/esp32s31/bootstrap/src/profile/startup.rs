@@ -2,6 +2,7 @@
 use oer_ip_espressif_systimer_access_order::LatchStuck;
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
 use oer_portable_memory_placement::{Program, Rights};
+use oer_portable_values_address_space::{Address, Image};
 use oer_protocols_host_link_line::text;
 use oer_protocols_host_link_wire::Text;
 use oer_soc_espressif_esp32s31_drivers_automatic_voltage as automatic_voltage;
@@ -239,8 +240,8 @@ impl BootProfile for S31 {
     fn map_image(
         flash: &mut Self::Flash,
         image: oer_soc_espressif_family_boot::mmu::FlashImage,
-        start: u32,
-        end: u32,
+        start: Address<Image>,
+        end: Address<Image>,
     ) -> Result<
         oer_soc_espressif_family_boot::mmu::MappedImage,
         oer_soc_espressif_family_boot::BootFailure,

@@ -10,6 +10,7 @@
 extern crate std;
 
 use oer_portable_bus_contracts_command_port::{CommandPort, Dummy, Input, OctalDdr};
+use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::Index;
 
 include!(concat!(env!("OUT_DIR"), "/device.rs"));
@@ -64,15 +65,15 @@ pub fn write_pair<P: CommandPort<Mode = OctalDdr>>(
 ///
 /// SOURCE: ESP-IDF 4d80c1b2
 /// `components/esp_psram/device/esp_psram_impl_ap_oct.c:471-475`.
-pub const fn density_bytes(density: registers::mr2::Density) -> u32 {
+pub const fn density_bytes(density: registers::mr2::Density) -> Offset {
     const MIB: u32 = 1024 * 1024;
-    match density {
+    Offset::new(match density {
         registers::mr2::Density::Mib4 => 4 * MIB,
         registers::mr2::Density::Mib8 => 8 * MIB,
         registers::mr2::Density::Mib16 => 16 * MIB,
         registers::mr2::Density::Mib32 => 32 * MIB,
         registers::mr2::Density::Mib64 => 64 * MIB,
-    }
+    })
 }
 
 /// The density MR2's code names, if the type names one.

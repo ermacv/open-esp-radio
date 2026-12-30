@@ -14,10 +14,12 @@ use oer_portable_bus_contracts_command_port::{INPUT_WORDS, SpiMode, Transaction}
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::Deadlines;
+use oer_portable_values_address_space::{Address, Offset};
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_knowledge::devices::FLASH_CHIP_SELECT;
 use oer_soc_espressif_family_boot::{
     BootFailure, FlashFailure, WaitFailure,
+    mmu::Flash,
     wait::{BootDeadline, BootWait},
 };
 
@@ -27,11 +29,16 @@ use crate::{BOOT_READ, BootRead};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FlashGeometry {
     /// The flash's bytes.
-    pub capacity: u32,
+    pub capacity: Offset,
 }
 
 /// The boot's read of `last_bit + 1` bits from `address`.
-fn transaction(address: u32, last_bit: Index<{ INPUT_WORDS * 32 }>) -> Transaction<SpiMode> {
+fn transaction(
+    address: Address<Flash>,
+    last_bit: Index<{ INPUT_WORDS * 32 }>,
+) -> Transaction<SpiMode> {
+    // The command's address phase carries it.
+    let address = address.get();
     match BOOT_READ {
         BootRead::QuadIo => commands::quad_io_read(address, last_bit),
         BootRead::QuadOutput => commands::quad_output_read(address, last_bit),
@@ -52,7 +59,7 @@ fn transaction(address: u32, last_bit: Index<{ INPUT_WORDS * 32 }>) -> Transacti
 pub fn read<Q, C, D>(
     port: &mut FlashCommandPort<Q>,
     flash: FlashGeometry,
-    address: u32,
+    address: Address<Flash>,
     destination: &mut [u32],
     wait: BootWait,
     deadline: &BootDeadline<'_, C, D>,
@@ -62,14 +69,14 @@ where
     C: Clock<D> + ?Sized,
     D: Deadlines,
 {
-    if !address.is_multiple_of(4) {
+    if !address.get().is_multiple_of(Offset::WORD.get()) {
         return Err(FlashFailure::Misaligned.into());
     }
     u32::try_from(destination.len())
         .ok()
-        .and_then(|words| words.checked_mul(4))
+        .and_then(|words| Offset::WORD.checked_mul(words))
         .and_then(|bytes| address.checked_add(bytes))
-        .filter(|end| *end <= flash.capacity)
+        .filter(|end| end.checked_sub(Address::new(0)) <= Some(flash.capacity))
         .ok_or(FlashFailure::OutsideFlash)?;
     let mut chunk_address = address;
     let mut words = destination.iter_mut();
@@ -86,7 +93,7 @@ where
             *word = ended.word(index);
         }
         // At most the read's end, admitted above.
-        chunk_address = chunk_address.wrapping_add(chunk_bytes);
+        chunk_address = Address::new(chunk_address.get().wrapping_add(chunk_bytes));
     }
     Ok(())
 }

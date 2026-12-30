@@ -62,6 +62,7 @@ use oer_ip_espressif_spi1_mem_s_block::PsramCommandPort;
 use oer_portable_bus_byte_registers::FieldValue;
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_values::CounterRate;
+use oer_portable_values_address_space::{Address, Image};
 use oer_portable_values_bounded::{Index, Length, bits::U32};
 use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_ip_cache_block::{Lines, LinesRefused};
@@ -90,7 +91,7 @@ mod tests;
 
 /// The PSRAM MMU window's first virtual address: `[memory] psram-window`'s
 /// origin, the chip facts' rendered value.
-pub(crate) const WINDOW_BASE: u32 = memory::PSRAM_WINDOW.start;
+pub(crate) const WINDOW_BASE: Address<Image> = Address::new(memory::PSRAM_WINDOW.start);
 
 /// The PSRAM window's bytes, `[memory] psram-window`'s length: the most a profile's size can be.
 pub const WINDOW_BYTES: usize = const {
@@ -211,7 +212,7 @@ impl PsramProfile {
         memory_pll_analog: MemoryPllAnalog,
         search: read_point::ReadSearch,
     ) -> Result<Self, LinesRefused> {
-        match Lines::cover(WINDOW_BASE, size.to_u32()) {
+        match Lines::cover(WINDOW_BASE.get(), size.to_u32()) {
             Ok(_) => Ok(Self {
                 size,
                 memory_pll_analog,

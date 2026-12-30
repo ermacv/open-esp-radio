@@ -29,9 +29,19 @@ use core::num::NonZeroU32;
 use oer_protocols_host_link_line::text;
 use oer_protocols_host_link_wire::Text;
 
+use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_portable_values_bounded::{Index, bits::U32};
 
 use crate::BootFailure;
+
+/// The flash's own addresses: its bytes from its first one, as its commands
+/// and a page of its MMU name them, and not where a window shows them.
+#[derive(Clone, Copy, Debug)]
+pub enum Flash {}
+
+/// The PSRAM's own addresses, as [`Flash`]'s.
+#[derive(Clone, Copy, Debug)]
+pub enum Psram {}
 
 /// What an entry of a table holds, its page field `PAGE_BITS` wide.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,6 +57,9 @@ pub enum Entry<const PAGE_BITS: u32> {
 /// One MMU table of `ENTRIES` entries, each with a page field `PAGE_BITS`
 /// wide: its index selector, its content word and its window.
 pub trait MmuRegisters<const ENTRIES: usize, const PAGE_BITS: u32> {
+    /// The memory whose pages the table's entries name: [`Flash`] or
+    /// [`Psram`].
+    type Memory;
     /// The window the table serves, from its entry 0.
     const WINDOW: MmuWindow<ENTRIES, PAGE_BITS>;
     /// Select `index` and read its entry.
@@ -59,7 +72,7 @@ pub trait MmuRegisters<const ENTRIES: usize, const PAGE_BITS: u32> {
 /// naming a physical page of `PAGE_BITS` bits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MmuWindow<const ENTRIES: usize, const PAGE_BITS: u32> {
-    virtual_base: u32,
+    virtual_base: Address<Image>,
     page_bytes: NonZeroU32,
 }
 
@@ -68,15 +81,18 @@ impl<const ENTRIES: usize, const PAGE_BITS: u32> MmuWindow<ENTRIES, PAGE_BITS> {
     /// bytes; or `None` for a page that is no power of two, a base inside
     /// a page, a table without an entry, or a window that ends past 32
     /// bits.
-    pub const fn new(virtual_base: u32, page_bytes: u32) -> Option<Self> {
-        if !page_bytes.is_power_of_two() || !virtual_base.is_multiple_of(page_bytes) || ENTRIES == 0
+    pub const fn new(virtual_base: Address<Image>, page_bytes: Offset) -> Option<Self> {
+        let page_bytes = page_bytes.get();
+        if !page_bytes.is_power_of_two()
+            || !virtual_base.get().is_multiple_of(page_bytes)
+            || ENTRIES == 0
         {
             return None;
         }
         let Some(bytes) = (page_bytes as u64).checked_mul(ENTRIES as u64) else {
             return None;
         };
-        match (virtual_base as u64).checked_add(bytes) {
+        match (virtual_base.get() as u64).checked_add(bytes) {
             Some(end) if end <= 1 << u32::BITS => {}
             _ => return None,
         }
@@ -90,27 +106,27 @@ impl<const ENTRIES: usize, const PAGE_BITS: u32> MmuWindow<ENTRIES, PAGE_BITS> {
     }
 
     /// The window's first virtual address, page aligned.
-    pub const fn virtual_base(self) -> u32 {
+    pub const fn virtual_base(self) -> Address<Image> {
         self.virtual_base
     }
 
     /// The page, a power of two.
-    pub const fn page_bytes(self) -> u32 {
-        self.page_bytes.get()
+    pub const fn page_bytes(self) -> Offset {
+        Offset::new(self.page_bytes.get())
     }
 
     /// The entry of `address` and its offset in the page, or `None` outside
     /// the window.
-    pub fn locate(self, address: u32) -> Option<(Index<ENTRIES>, u32)> {
-        let offset = address.checked_sub(self.virtual_base)?;
+    pub fn locate(self, address: Address<Image>) -> Option<(Index<ENTRIES>, Offset)> {
+        let offset = address.checked_sub(self.virtual_base)?.get();
         let index = Index::new((offset / self.page_bytes) as usize).ok()?;
-        Some((index, offset % self.page_bytes))
+        Some((index, Offset::new(offset % self.page_bytes)))
     }
 
     /// The physical page that holds `address`, or `None` past the pages an
     /// entry names.
-    fn page(self, address: u32) -> Option<U32<PAGE_BITS>> {
-        U32::new(address / self.page_bytes).ok()
+    fn page<Memory>(self, address: Address<Memory>) -> Option<U32<PAGE_BITS>> {
+        U32::new(address.get() / self.page_bytes).ok()
     }
 }
 
@@ -149,8 +165,8 @@ impl MmuFailure {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[must_use = "a mapped range is used through its virtual address"]
 pub struct MappedRange {
-    pub virtual_start: u32,
-    pub len: u32,
+    pub virtual_start: Address<Image>,
+    pub len: Offset,
 }
 
 /// Map `len` bytes from `physical` at `virtual_start` of the table's
@@ -158,23 +174,29 @@ pub struct MappedRange {
 /// each back.
 pub fn map<R, const ENTRIES: usize, const PAGE_BITS: u32>(
     registers: &mut R,
-    virtual_start: u32,
-    physical: u32,
-    len: u32,
+    virtual_start: Address<Image>,
+    physical: Address<R::Memory>,
+    len: Offset,
 ) -> Result<MappedRange, BootFailure>
 where
     R: MmuRegisters<ENTRIES, PAGE_BITS>,
 {
     let window = R::WINDOW;
     let page_bytes = window.page_bytes;
-    let last_offset = len.checked_sub(1).ok_or(MmuFailure::Misaligned)?;
-    if !len.is_multiple_of(page_bytes.get()) || !physical.is_multiple_of(page_bytes.get()) {
+    let last_offset = len
+        .get()
+        .checked_sub(1)
+        .map(Offset::new)
+        .ok_or(MmuFailure::Misaligned)?;
+    if !len.get().is_multiple_of(page_bytes.get())
+        || !physical.get().is_multiple_of(page_bytes.get())
+    {
         return Err(MmuFailure::Misaligned.into());
     }
     let (first, offset) = window
         .locate(virtual_start)
         .ok_or(MmuFailure::OutsideWindow)?;
-    if offset != 0 {
+    if offset.get() != 0 {
         return Err(MmuFailure::Misaligned.into());
     }
     let (last, _) = virtual_start
@@ -210,14 +232,14 @@ where
 }
 
 /// The flash image an XIP window shows linearly: its virtual base shows
-/// flash at `offset`, and every address of the window `offset` bytes plus
-/// its distance from the base. The image pipeline places each mapped
-/// segment of the image at its window offset, so that one offset maps them
+/// flash at `start`, and every address of the window `start` plus its
+/// distance from the base. The image pipeline places each mapped
+/// segment of the image at its window offset, so that one start maps them
 /// all.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FlashImage {
-    /// The flash offset the window's virtual base shows, page aligned.
-    pub offset: u32,
+    /// The flash address the window's virtual base shows, page aligned.
+    pub start: Address<Flash>,
 }
 
 impl FlashImage {
@@ -225,12 +247,12 @@ impl FlashImage {
     pub(crate) fn physical<const ENTRIES: usize, const PAGE_BITS: u32>(
         self,
         window: MmuWindow<ENTRIES, PAGE_BITS>,
-        address: u32,
-    ) -> Result<u32, MmuFailure> {
+        address: Address<Image>,
+    ) -> Result<Address<Flash>, MmuFailure> {
         window.locate(address).ok_or(MmuFailure::OutsideWindow)?;
         address
             .checked_sub(window.virtual_base)
-            .and_then(|distance| self.offset.checked_add(distance))
+            .and_then(|distance| self.start.checked_add(distance))
             .ok_or(MmuFailure::PhysicalRange)
     }
 
@@ -241,19 +263,22 @@ impl FlashImage {
     pub fn map<R, const ENTRIES: usize, const PAGE_BITS: u32>(
         self,
         registers: &mut R,
-        start: u32,
-        end: u32,
+        start: Address<Image>,
+        end: Address<Image>,
     ) -> Result<MappedImage, BootFailure>
     where
-        R: MmuRegisters<ENTRIES, PAGE_BITS>,
+        R: MmuRegisters<ENTRIES, PAGE_BITS, Memory = Flash>,
     {
         // A power of two's mask.
-        let mask = R::WINDOW.page_bytes().wrapping_sub(1);
-        let first = start & !mask;
-        let last = end.checked_add(mask).ok_or(MmuFailure::OutsideWindow)? & !mask;
+        let mask = R::WINDOW.page_bytes().get().wrapping_sub(1);
+        let first = Address::new(start.get() & !mask);
+        let last = end
+            .checked_add(Offset::new(mask))
+            .ok_or(MmuFailure::OutsideWindow)?;
+        let last = Address::new(last.get() & !mask);
         let len = last
             .checked_sub(first)
-            .filter(|len| *len != 0)
+            .filter(|len| len.get() != 0)
             .ok_or(MmuFailure::Misaligned)?;
         let physical_start = self.physical(R::WINDOW, first)?;
         let range = map(registers, first, physical_start, len)?;
@@ -273,7 +298,7 @@ impl FlashImage {
 pub struct MappedImage {
     range: MappedRange,
     /// The flash address the span's first page shows.
-    physical_start: u32,
+    physical_start: Address<Flash>,
 }
 
 impl MappedImage {
@@ -284,7 +309,11 @@ impl MappedImage {
 
     /// The region of `bytes` bytes at `virtual_start`, with the flash
     /// address it shows: refused when it does not lie inside the span.
-    pub fn region(&self, virtual_start: u32, bytes: u32) -> Result<ImageRegion, MmuFailure> {
+    pub fn region(
+        &self,
+        virtual_start: Address<Image>,
+        bytes: Offset,
+    ) -> Result<ImageRegion, MmuFailure> {
         let distance = virtual_start
             .checked_sub(self.range.virtual_start)
             .ok_or(MmuFailure::Unmapped)?;
@@ -309,7 +338,7 @@ impl MappedImage {
 /// it shows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ImageRegion {
-    pub virtual_start: u32,
-    pub physical_start: u32,
-    pub bytes: u32,
+    pub virtual_start: Address<Image>,
+    pub physical_start: Address<Flash>,
+    pub bytes: Offset,
 }

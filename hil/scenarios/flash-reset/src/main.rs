@@ -30,6 +30,9 @@ use oer_hil_services_flash_reset::{
 };
 use oer_protocols_host_link_wire::{Service as _, Whole};
 
+use oer_portable_values_address_space::Offset;
+use oer_portable_values_bounded::{Index, bits::U32};
+
 mod facts;
 
 use facts::{Compared, Facts};
@@ -41,25 +44,31 @@ const SCENARIO: Scenario = Scenario::new("flash-reset", "esp32s31-flash-reset", 
 const ANSWER: Duration = Duration::from_secs(5);
 
 /// The flash MMU's entries (`oer_soc_espressif_esp32s31_drivers_flash::WINDOW`).
-const ENTRIES: u16 = 1024;
+const ENTRIES: usize = 1024;
+
+/// An entry of the flash MMU.
+type Entry = Index<ENTRIES>;
 
 /// `MMU_ITEM_CONTENT.VALID` (`ip/espressif/spi-mem-c/facts/type.toml`, bit 12) and `PADDR` (bits
 /// 10:0).
 const VALID: u32 = 1 << 12;
-const PAGE: u32 = 0x7ff;
+const PAGE_BITS: u32 = 11;
+
+/// A page of the flash, as an entry names it.
+type Page = U32<PAGE_BITS>;
 
 /// The window read before the pulse, at the page's start, and after it, at
 /// a line of the same page the cache was not given.
-const BEFORE_OFFSET: u32 = 0;
-const AFTER_OFFSET: u32 = 0x8000;
+const BEFORE_OFFSET: Offset = Offset::new(0);
+const AFTER_OFFSET: Offset = Offset::new(0x8000);
 
 /// The MMU's page (`mmu-page-bytes` of `soc/espressif/family/facts/layers/family.toml`).
-const PAGE_BYTES: u32 = 0x1_0000;
+const PAGE_BYTES: Offset = Offset::new(0x1_0000);
 
 const _: () = {
-    if AFTER_OFFSET == BEFORE_OFFSET
-        || !AFTER_OFFSET.is_multiple_of(4)
-        || AFTER_OFFSET >= PAGE_BYTES
+    if AFTER_OFFSET.get() == BEFORE_OFFSET.get()
+        || !AFTER_OFFSET.get().is_multiple_of(4)
+        || AFTER_OFFSET.get() >= PAGE_BYTES.get()
     {
         panic!("the read after the reset is a word of the page the read before did not touch");
     }
@@ -318,7 +327,7 @@ fn compared(facts: &Facts, words: &Words, records: &Records) -> Compared {
 /// the entry to read through before the reset, and the one after the take.
 /// The cache keeps a line by its address in the window, so the word read
 /// through one entry is not in the cache for the other.
-fn two_entries_of_one_page(valid: &[(u16, u32)]) -> Option<(u16, u16)> {
+fn two_entries_of_one_page(valid: &[(Entry, Page)]) -> Option<(Entry, Entry)> {
     valid.iter().enumerate().find_map(|(index, (first, page))| {
         valid
             .get(index.saturating_add(1)..)?
@@ -342,11 +351,11 @@ fn start(start: Start) -> serde_json::Value {
 
 /// The valid entries of the MMU as `(entry, physical page)`, and the count
 /// of the others.
-fn valid_entries(entries: &[u32]) -> (Vec<(u16, u32)>, usize) {
-    let valid = (0..)
+fn valid_entries(entries: &[u32]) -> (Vec<(Entry, Page)>, usize) {
+    let valid = Entry::every()
         .zip(entries)
         .filter(|(_, content)| *content & VALID != 0)
-        .map(|(index, content)| (index, content & PAGE))
+        .map(|(index, content)| (index, Page::field::<0>(*content)))
         .collect::<Vec<_>>();
     let invalid = entries.len().saturating_sub(valid.len());
     (valid, invalid)
@@ -358,7 +367,7 @@ fn mmu(entries: &[u32]) -> serde_json::Value {
     serde_json::json!({
         "valid": valid
             .iter()
-            .map(|(entry, page)| serde_json::json!({"entry": entry, "page": page}))
+            .map(|(entry, page)| serde_json::json!({"entry": entry.get(), "page": page.get()}))
             .collect::<Vec<_>>(),
         "invalid": invalid,
     })
@@ -367,9 +376,9 @@ fn mmu(entries: &[u32]) -> serde_json::Value {
 /// Every entry of the MMU, chunk by chunk.
 fn read_mmu(cx: &mut Cx<'_>, step: Step) -> Result<Vec<u32>, Failure> {
     let chunk = u16::try_from(MMU_CHUNK).map_err(|_| Failure::Defect("chunk".into()))?;
-    let mut entries = Vec::with_capacity(usize::from(ENTRIES));
-    let mut first = 0;
-    while first < ENTRIES {
+    let mut entries = Vec::with_capacity(ENTRIES);
+    let mut first = 0_u16;
+    while usize::from(first) < ENTRIES {
         match ask(cx, step, ReadMmu { first })? {
             MmuEntries::Read { entries: read, .. } => entries.extend_from_slice(&read),
             MmuEntries::OutOfWindow => {
@@ -413,8 +422,8 @@ fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
         cx,
         Step::FlashBefore,
         ReadFlash {
-            entry,
-            offset: BEFORE_OFFSET,
+            entry: entry.to_u16(),
+            offset: BEFORE_OFFSET.get(),
         },
     )?;
     cx.measure("before.flash", flash(read));
@@ -459,7 +468,7 @@ fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
     );
     let entries = read_mmu(cx, Step::MmuAfter)?;
     cx.measure("after.mmu", mmu(&entries));
-    faults(cx, entry, page.saturating_add(AFTER_OFFSET))?;
+    faults(cx, entry, page.saturating_add(AFTER_OFFSET.get()))?;
     if compared.differ.is_empty() {
         Ok(())
     } else {
@@ -475,12 +484,12 @@ fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// fails.
 ///
 /// SOURCE: HW_S31_FLASH_RESET_WORDS_20261221.
-fn faults(cx: &mut Cx<'_>, entry: u16, address: u32) -> Result<(), Failure> {
+fn faults(cx: &mut Cx<'_>, entry: Entry, address: u32) -> Result<(), Failure> {
     // What an earlier boot told of its own end is not this one's.
     let heard = cx.heard()?.len();
     let request = ReadFlash {
-        entry,
-        offset: AFTER_OFFSET,
+        entry: entry.to_u16(),
+        offset: AFTER_OFFSET.get(),
     };
     let (verdict, ended) = match cx.device("dut")?.request(request, ANSWER) {
         Ok(read) => {
@@ -510,6 +519,11 @@ fn faults(cx: &mut Cx<'_>, entry: u16, address: u32) -> Result<(), Failure> {
     };
     cx.measure("verdict", serde_json::json!(verdict));
     ended.map_err(|reason| Failure::Fail(format!("{verdict}: {reason}")))
+}
+
+/// `page` as the request carries it.
+fn sent(page: Page) -> Result<u16, Failure> {
+    u16::try_from(page.get()).map_err(|_| Failure::Defect("a page past the request's".into()))
 }
 
 /// The word a flash read answered, or the case's failure.
@@ -545,8 +559,8 @@ fn take_after_reset(cx: &mut Cx<'_>) -> Result<(), Failure> {
         cx,
         Step::FlashBefore,
         ReadFlash {
-            entry: before_entry,
-            offset: AFTER_OFFSET,
+            entry: before_entry.to_u16(),
+            offset: AFTER_OFFSET.get(),
         },
     )?;
     cx.measure("before.flash", flash(read));
@@ -596,8 +610,8 @@ fn take_after_reset(cx: &mut Cx<'_>) -> Result<(), Failure> {
         cx,
         Step::FlashTaken,
         ReadFlash {
-            entry: after_entry,
-            offset: AFTER_OFFSET,
+            entry: after_entry.to_u16(),
+            offset: AFTER_OFFSET.get(),
         },
     )?;
     cx.measure("after.flash", flash(read));
@@ -616,15 +630,19 @@ fn take_after_reset(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// The two pages of the shut reads and where in them, in the MMU's pages:
 /// the application's first page, which the loader maps, and the flash's
 /// first page, which no entry maps, at the loader's image (0x2000 on) in it.
-const FIRST_PAGE: u16 = 1;
-const SECOND_PAGE: u16 = 0;
+const FIRST_PAGE: Page = Page::constant::<1>();
+const SECOND_PAGE: Page = Page::constant::<0>();
 
 /// The shut reads of one session: the name each one's verdicts carry, the
 /// opening asked and the place in the pages. The second reads another flash
 /// page, which no load of the boot has read.
-const SHUT_READS: [(&str, Opening, u32); 2] = [
-    ("read-back", Opening::ReadBack, 0x3000),
-    ("read-back-and-settle", Opening::ReadBackAndSettle, 0x3400),
+const SHUT_READS: [(&str, Opening, Offset); 2] = [
+    ("read-back", Opening::ReadBack, Offset::new(0x3000)),
+    (
+        "read-back-and-settle",
+        Opening::ReadBackAndSettle,
+        Offset::new(0x3400),
+    ),
 ];
 
 /// A line of the data cache, in words.
@@ -798,9 +816,9 @@ fn load_with_the_bus_shut(cx: &mut Cx<'_>) -> Result<(), Failure> {
             ReadShut {
                 run,
                 opening,
-                first: FIRST_PAGE,
-                second: SECOND_PAGE,
-                offset,
+                first: sent(FIRST_PAGE)?,
+                second: sent(SECOND_PAGE)?,
+                offset: offset.get(),
             },
         )?;
         cx.measure(

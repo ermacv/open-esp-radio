@@ -42,14 +42,16 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_ip_espressif_spi_mem_c_block::{self as spi0, FlashController, FlashMmuPage, SetUp};
+use oer_ip_espressif_spi_mem_c_block::{
+    self as spi0, ChipSelectAround, FlashController, FlashMmuPage, SetUp,
+};
 use oer_ip_espressif_spi1_mem_c_block::{self as spi1, FlashCommandPort};
 use oer_ip_jedec_spi_nor_block::mapped;
 use oer_portable_bus_contracts_command_port::{MappedAccess, SpiMode};
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::{Deadlines, Duration};
-use oer_portable_values_bounded::{Index, bits::U32};
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_cache_block::{CORE_0, Suspended};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block as clkrst;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
@@ -116,7 +118,7 @@ const PAGE: FlashMmuPage = match MMU_PAGE_BYTES {
 
 /// The cache-side controller's set-up: the boot's read, the facts' MMU
 /// page, and the chip-select times the vendor runs the flash with at its final rate,
-/// both phases on, each one clock long (a time of 0).
+/// both phases on, each one clock long (a field of 0).
 ///
 /// SOURCE: ESP-IDF 9a97f6c5
 /// `components/bootloader_support/bootloader_flash/src/bootloader_flash_config_esp32s31.c:40-45`
@@ -131,8 +133,7 @@ const PAGE: FlashMmuPage = match MMU_PAGE_BYTES {
 /// leaves setup 1 and hold 2, which the take does not keep.
 const SET_UP: SetUp = SetUp {
     access: CACHE_ACCESS,
-    chip_select_setup: Index::constant::<0>(),
-    chip_select_hold: Index::constant::<0>(),
+    chip_select: ChipSelectAround::constant::<1, 1>(),
     page: PAGE,
 };
 

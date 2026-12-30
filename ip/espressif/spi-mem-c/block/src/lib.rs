@@ -75,15 +75,44 @@ pub struct FlashController<P: Placement> {
 pub struct SetUp {
     /// The cache's read of the flash, as the flash's device states it.
     pub access: MappedAccess<SpiMode>,
-    /// The chip select's setup before a read's first edge, in the
-    /// controller's clock cycles less one.
-    pub chip_select_setup: Index<32>,
-    /// The chip select's hold after a read's last edge, in the
-    /// controller's clock cycles less one.
-    pub chip_select_hold: Index<32>,
+    /// The chip select's times around a read.
+    pub chip_select: ChipSelectAround,
     /// The bytes one entry of the flash MMU maps. The controller's reset
     /// keeps the entries and not this: they would map 256 KiB each.
     pub page: FlashMmuPage,
+}
+
+/// The chip select's setup before a read's first edge and its hold after the
+/// last, in the controller's clock cycles, each held less one. The third time
+/// of a chip select, the delay before the next read, is not the set-up's: the
+/// controller keeps its own.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChipSelectAround {
+    setup: Index<32>,
+    hold: Index<32>,
+}
+
+impl ChipSelectAround {
+    /// `SETUP` and `HOLD` cycles: each 1 to 32, else it refuses to build.
+    ///
+    /// ```compile_fail,E0080
+    /// let _ = oer_ip_espressif_spi_mem_c_block::ChipSelectAround::constant::<0, 1>();
+    /// ```
+    ///
+    /// ```compile_fail,E0080
+    /// let _ = oer_ip_espressif_spi_mem_c_block::ChipSelectAround::constant::<1, 33>();
+    /// ```
+    pub const fn constant<const SETUP: usize, const HOLD: usize>() -> Self {
+        const {
+            match (
+                Index::new(SETUP.wrapping_sub(1)),
+                Index::new(HOLD.wrapping_sub(1)),
+            ) {
+                (Ok(setup), Ok(hold)) => Self { setup, hold },
+                _ => panic!("a chip select's time is 1 to 32 cycles"),
+            }
+        }
+    }
 }
 
 /// What a compare of a controller's words with its set-up found.
@@ -182,8 +211,8 @@ impl<P: Placement> FlashController<P> {
             && clock.spi_mem_clkcnt_l() == 0;
         let chip_select = user.spi_mem_cs_setup()
             && user.spi_mem_cs_hold()
-            && times.spi_mem_cs_setup_time().get() == set_up.chip_select_setup.to_u32()
-            && times.spi_mem_cs_hold_time().get() == set_up.chip_select_hold.to_u32();
+            && times.spi_mem_cs_setup_time().get() == set_up.chip_select.setup.to_u32()
+            && times.spi_mem_cs_hold_time().get() == set_up.chip_select.hold.to_u32();
         let cache = interface.spi_mem_axi_req_en()
             && interface.spi_mem_cache_flash_usr_cmd()
             && !interface.spi_close_axi_inf_en()
@@ -411,8 +440,8 @@ impl<P: Placement> Drained<'_, P> {
         });
         self.clock_undivided();
         self.controller().words.modify_spi_mem_ctrl2(|w| {
-            w.set_spi_mem_cs_setup_time(U32::from(set_up.chip_select_setup))
-                .set_spi_mem_cs_hold_time(U32::from(set_up.chip_select_hold));
+            w.set_spi_mem_cs_setup_time(U32::from(set_up.chip_select.setup))
+                .set_spi_mem_cs_hold_time(U32::from(set_up.chip_select.hold));
         });
         let page = set_up.page;
         self.controller().words.modify_spi_mem_mmu_power_ctrl(|w| {

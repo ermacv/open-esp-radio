@@ -18,6 +18,7 @@ use oer_portable_bus_contracts_command_port::{
 };
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
+use oer_portable_values_address_space::{Address, Offset};
 use oer_portable_values_bounded::{Index, bits::U32};
 use oer_soc_espressif_esp32s31_ip_cache_block::{Discarded, Line, SyncEngine};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
@@ -27,7 +28,7 @@ use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::write_field;
 use oer_soc_espressif_esp32s31_ip_pmu_block::CurrentLimit;
 use oer_soc_espressif_esp32s31_knowledge::{devices::PSRAM_CHIP_SELECT, memory};
 use oer_soc_espressif_family_boot::{
-    mmu::{self, MappedRange, MmuRegisters, MmuWindow},
+    mmu::{self, MappedRange, MmuRegisters, MmuWindow, Psram},
     wait::{Boot, BootDeadline, BootWait, WaitFailure},
 };
 
@@ -178,7 +179,7 @@ const REFERENCE_DIVIDERS: ReferenceDividers = ReferenceDividers {
 /// (`SOC_MMU_PAGE_SIZE`, `SOC_MMU_PSRAM_VALID_VAL_MASK` 0x3ff,
 /// `SOC_MMU_ENTRY_NUM`, `SOC_MMU_PSRAM_VADDR_BASE`).
 pub(crate) const WINDOW: MmuWindow<{ controller::ENTRIES }, { controller::PAGE_BITS }> = const {
-    match MmuWindow::new(WINDOW_BASE, memory::MMU_PAGE_BYTES) {
+    match MmuWindow::new(WINDOW_BASE, Offset::new(memory::MMU_PAGE_BYTES)) {
         Some(window) => window,
         None => panic!("the PSRAM MMU's pages fill its window"),
     }
@@ -188,6 +189,7 @@ pub(crate) const WINDOW: MmuWindow<{ controller::ENTRIES }, { controller::PAGE_B
 pub(crate) struct Mmu<'a, P: Placement>(pub(crate) &'a mut PsramMmu<P>);
 
 impl<P: Placement> MmuRegisters<{ controller::ENTRIES }, { controller::PAGE_BITS }> for Mmu<'_, P> {
+    type Memory = Psram;
     const WINDOW: MmuWindow<{ controller::ENTRIES }, { controller::PAGE_BITS }> = WINDOW;
 
     fn read_entry(&mut self, index: EntryIndex) -> mmu::Entry<{ controller::PAGE_BITS }> {
@@ -244,7 +246,10 @@ pub fn bring_up<K: Clock<Boot> + ?Sized>(
         // the memory to the cache's engine, and nobody reads it before its
         // lines are dropped. The mapping lives through the hand-over.
         unsafe {
-            core::slice::from_raw_parts_mut(range.virtual_start as *mut Line, whole_lines(range))
+            core::slice::from_raw_parts_mut(
+                range.virtual_start.get() as *mut Line,
+                whole_lines(range),
+            )
         }
     })?;
     Ok((bytemuck::must_cast_slice_mut(memory), taken))
@@ -256,7 +261,7 @@ pub(crate) fn whole_lines(range: MappedRange) -> usize {
         Some(bytes) => bytes,
         None => panic!("a line has bytes"),
     };
-    range.len as usize / LINE
+    range.len.get() as usize / LINE
 }
 
 /// What [`start`] ends with: the PSRAM's memory and the point it is read at, or the failure with the
@@ -294,8 +299,8 @@ where
         let range = mmu::map(
             &mut Mmu(&mut mmu),
             WINDOW.virtual_base(),
-            0,
-            profile.size().to_u32(),
+            Address::new(0),
+            Offset::new(profile.size().to_u32()),
         )
         .map_err(PsramStartFailure::Mapping)?;
         let memory = drop_lines(cache, lend(range), waits.cache_sync, deadline)?;
@@ -343,7 +348,7 @@ const fn size_of_die(density: mr2::Density) -> Size {
     macro_rules! size {
         ($density:ident) => {
             const {
-                match Size::new(density_bytes(mr2::Density::$density) as usize) {
+                match Size::new(density_bytes(mr2::Density::$density).get() as usize) {
                     Ok(size) => size,
                     Err(_) => panic!("a die's bytes fit the window"),
                 }

@@ -5,6 +5,7 @@ use crate::line::BootLog;
 use oer_ip_espressif_systimer_access_order::LatchStuck;
 use oer_portable_memory_placement::{Program, Rights};
 use oer_portable_time_contracts_clock::Clock;
+use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_protocols_host_link_wire::Text;
 use oer_soc_espressif_family_boot::{
     BootFailure,
@@ -170,8 +171,8 @@ pub trait BootProfile: Sized {
     fn map_image(
         flash: &mut Self::Flash,
         image: mmu::FlashImage,
-        start: u32,
-        end: u32,
+        start: Address<Image>,
+        end: Address<Image>,
     ) -> Result<mmu::MappedImage, BootFailure>;
     /// Move the flash to its tuned clock and timing with the chip's flash
     /// driver, the fetch suspended through `caches` for the whole sweep.
@@ -351,12 +352,18 @@ pub const fn pma_outcome(
     }
 }
 
+/// Where `place` lies in the image: a hart's address has 32 bits.
+#[cfg(target_arch = "riscv32")]
+fn window_address<T>(place: *const T) -> Address<Image> {
+    Address::new(place.addr() as u32)
+}
+
 /// What the flash's timing sweep compares.
 pub struct Tuning<Pages: 'static> {
     /// The flash's bytes.
-    pub capacity: u32,
+    pub capacity: Offset,
     /// The flash address of the pages.
-    pub flash_address: u32,
+    pub flash_address: Address<mmu::Flash>,
     /// The pages in the flash's window, mapped.
     pub mapped: &'static Pages,
 }
@@ -370,10 +377,10 @@ pub struct Resources<'a, Pages: 'static> {
     pub layout: &'a Layout,
     pub payload: &'a [u8],
     pub tuning_reference: &'static Pages,
-    /// The flash offset the XIP window's virtual base shows: the image's
+    /// The flash address the XIP window's virtual base shows: the image's
     /// place in flash, which the image pipeline places linearly.
-    pub flash_image: u32,
-    pub flash_capacity: u32,
+    pub flash_image: Address<mmu::Flash>,
+    pub flash_capacity: Offset,
     /// What the entry's PMA program left: the chain, or the write that did
     /// not read back.
     pub pma: Result<(), oer_soc_espressif_family_boot::PmaReadback>,
@@ -541,11 +548,9 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     // The analog bus's last use, the PSRAM's, is over.
     B::rest_radio_power(&mut radio_power, &mut active);
     let flash_image = mmu::FlashImage {
-        offset: resources.flash_image,
+        start: resources.flash_image,
     };
-    let span_end = core::ptr::from_ref(resources.tuning_reference)
-        .wrapping_add(1)
-        .addr() as u32;
+    let span_end = window_address(core::ptr::from_ref(resources.tuning_reference).wrapping_add(1));
     // The span stays mapped through the hand-off, as the vendor's loader
     // leaves its own entries for the same pages.
     let mapped_image = checked(
@@ -554,7 +559,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         B::map_image(
             &mut flash,
             flash_image,
-            resources.payload.as_ptr().addr() as u32,
+            window_address(resources.payload.as_ptr()),
             span_end,
         ),
     );
@@ -572,8 +577,8 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         text!("flash-tuning"),
         mapped_image
             .region(
-                core::ptr::from_ref(resources.tuning_reference).addr() as u32,
-                core::mem::size_of_val(resources.tuning_reference) as u32,
+                window_address(core::ptr::from_ref(resources.tuning_reference)),
+                Offset::new(core::mem::size_of_val(resources.tuning_reference) as u32),
             )
             .map_err(Into::into),
     );
@@ -603,8 +608,8 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
                 crate::reached(console, BootStage::Psram, Line::Psram);
                 // The copy reads the payload only inside the mapped span.
                 if let Err(failure) = mapped_image.region(
-                    resources.payload.as_ptr().addr() as u32,
-                    resources.payload.len() as u32,
+                    window_address(resources.payload.as_ptr()),
+                    Offset::new(resources.payload.len() as u32),
                 ) {
                     crate::fail_boot(console, text!("staging"), failure.into());
                 }

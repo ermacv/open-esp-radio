@@ -3,10 +3,11 @@
 
 use oer_ip_espressif_spi_mem_c_block::{ENTRIES, EntryIndex, FlashController, PAGE_BITS, Page};
 use oer_portable_machine_mmio::Placement;
+use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_soc_espressif_esp32s31_knowledge::memory::{self, MMU_PAGE_BYTES};
 use oer_soc_espressif_family_boot::{
     BootFailure,
-    mmu::{Entry, FlashImage, MappedImage, MmuRegisters, MmuWindow},
+    mmu::{Entry, Flash as FlashMemory, FlashImage, MappedImage, MmuRegisters, MmuWindow},
 };
 
 use crate::Flash;
@@ -19,7 +20,10 @@ use crate::Flash;
 /// (`SOC_MMU_PAGE_SIZE`, `SOC_MMU_FLASH_VALID_VAL_MASK` 0x7ff,
 /// `SOC_MMU_ENTRY_NUM`, `SOC_MMU_FLASH_VADDR_BASE`).
 pub const WINDOW: MmuWindow<ENTRIES, PAGE_BITS> = const {
-    match MmuWindow::new(memory::FLASH_XIP.start, MMU_PAGE_BYTES) {
+    match MmuWindow::new(
+        Address::new(memory::FLASH_XIP.start),
+        Offset::new(MMU_PAGE_BYTES),
+    ) {
         Some(window) => window,
         None => panic!("the flash MMU's pages fill its window"),
     }
@@ -30,6 +34,7 @@ pub const WINDOW: MmuWindow<ENTRIES, PAGE_BITS> = const {
 struct Mmu<'a, P: Placement>(&'a mut FlashController<P>);
 
 impl<P: Placement> MmuRegisters<ENTRIES, PAGE_BITS> for Mmu<'_, P> {
+    type Memory = FlashMemory;
     const WINDOW: MmuWindow<ENTRIES, PAGE_BITS> = WINDOW;
 
     fn read_entry(&mut self, index: EntryIndex) -> Entry<PAGE_BITS> {
@@ -54,8 +59,8 @@ impl<P: Placement, Q: Placement, K: Placement> Flash<P, Q, K> {
     pub fn map_image(
         &mut self,
         image: FlashImage,
-        start: u32,
-        end: u32,
+        start: Address<Image>,
+        end: Address<Image>,
     ) -> Result<MappedImage, BootFailure> {
         image.map(&mut Mmu(&mut self.controller), start, end)
     }

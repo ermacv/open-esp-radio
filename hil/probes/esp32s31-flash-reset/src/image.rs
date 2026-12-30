@@ -7,6 +7,7 @@ use oer_hil_services_flash_reset::{
     self as service, FlashRead, MmuEntries, PageRead, Pulsed, RecordRead, Request, ShutRead,
     ShutRecordRead, Taken, WordsRead,
 };
+use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_composition::console::{self, Device};
 
 use oer_ip_espressif_spi_mem_c_block::EntryIndex;
@@ -202,7 +203,8 @@ impl service::Commander for Owner {
         let Controllers::AtRest(flash) = &mut self.flash else {
             return MmuEntries::Driven;
         };
-        match crate::words::mmu(flash, request.first) {
+        let first = EntryIndex::new(usize::from(request.first)).ok();
+        match first.and_then(|first| crate::words::mmu(flash, first)) {
             Some(entries) => MmuEntries::Read {
                 first: request.first,
                 entries,
@@ -213,15 +215,16 @@ impl service::Commander for Owner {
 
     async fn read_flash(&mut self, request: service::ReadFlash) -> FlashRead {
         let entry = EntryIndex::new(usize::from(request.entry));
+        let offset = Offset::new(request.offset);
         let (Ok(entry), true) = (
             entry,
-            request.offset < WINDOW.page_bytes() && request.offset.is_multiple_of(4),
+            offset < WINDOW.page_bytes() && request.offset.is_multiple_of(4),
         ) else {
             return FlashRead::OutOfWindow;
         };
-        let address = crate::window::address(entry, request.offset);
+        let address = crate::window::address(entry, offset);
         FlashRead::Read {
-            address,
+            address: address.get(),
             value: crate::window::read(address),
         }
     }
