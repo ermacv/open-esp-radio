@@ -8,7 +8,8 @@
 //! [`AggregateWent`](crate::AggregateWent)).
 
 use oer_portable_time_values::Duration;
-use oer_protocols_ieee80211_wire::{phy::PhyRate, power::Snr, sequence::SequenceNumber};
+use oer_portable_values_power::Snr;
+use oer_protocols_ieee80211_wire::{phy::PhyRate, sequence::SequenceNumber};
 
 /// The response that a transmission solicits, which the hardware waits for. A single's variant
 /// says it ([`Single::response`]).

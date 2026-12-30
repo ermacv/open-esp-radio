@@ -51,13 +51,13 @@ fn own_ht(peer: bool) -> Vec<u8> {
 fn power() -> StaHePower {
     StaHePower {
         power_capability: StaPowerCapability::new(
-            oer_protocols_ieee80211_wire::power::Dbm::new(-11),
-            oer_protocols_ieee80211_wire::power::Dbm::new(20),
+            oer_portable_values_power::Dbm::new(-11),
+            oer_portable_values_power::Dbm::new(20),
         )
         .unwrap(),
-        ul_mu_power: HeUlMuPowerCapability::from_rate_power_indices([
-            20, 20, 20, 20, 19, 19, 18, 18, 16, 15,
-        ])
+        ul_mu_power: HeUlMuPowerCapability::new(
+            [20, 20, 20, 20, 19, 19, 18, 18, 16, 15].map(oer_portable_values_power::Dbm::new),
+        )
         .unwrap(),
     }
 }
@@ -1176,11 +1176,14 @@ fn an_he_request_carries_the_power_of_its_channel() {
         world.station.config.association = &ELEMENTS;
         let lower = StaHePower {
             power_capability: StaPowerCapability::new(
-                oer_protocols_ieee80211_wire::power::Dbm::new(-11),
-                oer_protocols_ieee80211_wire::power::Dbm::new(12),
+                oer_portable_values_power::Dbm::new(-11),
+                oer_portable_values_power::Dbm::new(12),
             )
             .unwrap(),
-            ul_mu_power: HeUlMuPowerCapability::from_rate_power_indices([12; 10]).unwrap(),
+            ul_mu_power: HeUlMuPowerCapability::new(
+                [12; 10].map(oer_portable_values_power::Dbm::new),
+            )
+            .unwrap(),
         };
         world.station.config.channels =
             scans([scanned(channel(1)), ScanChannel::with_he(channel(6), lower)]);

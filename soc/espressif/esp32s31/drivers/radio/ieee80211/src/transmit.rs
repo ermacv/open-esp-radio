@@ -48,8 +48,8 @@ use oer_ip_espressif_wifi_mac_block::{
     MacTxCompletionStatus, MacTxDescriptorCount, MacTxDetail, MacTxEnd, MacTxKey, MacTxPtiCount,
     MacTxQueueIndex, MacTxQueueSettings, MacTxTimeout, Pti, TxMic, TxPsdu,
 };
+use oer_portable_values_power::Snr;
 use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, Protection, SnrSample};
-use oer_protocols_ieee80211_wire::power::Snr;
 
 use crate::client::ResetMac;
 use crate::places::MacPlaces;

@@ -2,6 +2,7 @@
 //! from its scan record before any frame: the format once, then the width.
 
 use oer_portable_values_bounded::Set;
+use oer_portable_values_power::Dbm;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Channel, Ieee80211Capabilities, InstanceChannel, PhyFormat, Width,
 };
@@ -20,6 +21,7 @@ use oer_protocols_ieee80211_wire::phy::{
     HtGuardInterval, HtRate, LegacyRate, PhyRate, PpduBandwidth,
 };
 use oer_protocols_ieee80211_wire::rates::{MembershipSelector, membership_selectors};
+use oer_protocols_ieee80211_wire::station::{HeUlMuPowerCapability, StaPowerCapability};
 use oer_protocols_ieee80211_wire::station_beacon::HtOperationSaid;
 use oer_protocols_ieee80211_wire::status::StatusCode;
 
@@ -92,8 +94,39 @@ pub enum NotNegotiated {
 /// ([`crate::machine::ScanChannel`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaHePower {
-    pub power_capability: oer_protocols_ieee80211_wire::station::StaPowerCapability,
-    pub ul_mu_power: oer_protocols_ieee80211_wire::station::HeUlMuPowerCapability,
+    pub power_capability: StaPowerCapability,
+    pub ul_mu_power: HeUlMuPowerCapability,
+}
+
+/// Why the powers of a channel have no elements.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HePowerError {
+    /// The most that is sent at is less than the least that the radio sends at.
+    BelowTheLeast,
+    /// An HE-MCS has more power than HE-MCS 0.
+    AboveMcs0,
+}
+
+impl StaHePower {
+    /// Of `least`, the least that the radio sends at, and the most of each HE-MCS from 0 to 9 on the
+    /// channel.
+    ///
+    /// # Errors
+    ///
+    /// [`HePowerError`].
+    pub const fn new(least: Dbm, powers: [Dbm; 10]) -> Result<Self, HePowerError> {
+        let [first, ..] = powers;
+        let Ok(power_capability) = StaPowerCapability::new(least, first) else {
+            return Err(HePowerError::BelowTheLeast);
+        };
+        let Ok(ul_mu_power) = HeUlMuPowerCapability::new(powers) else {
+            return Err(HePowerError::AboveMcs0);
+        };
+        Ok(Self {
+            power_capability,
+            ul_mu_power,
+        })
+    }
 }
 
 /// What a station asks an access point for: the formats it admits and the

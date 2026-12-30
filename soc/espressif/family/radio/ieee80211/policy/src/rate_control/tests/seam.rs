@@ -5,6 +5,8 @@ extern crate std;
 
 use std::vec::Vec;
 
+use oer_portable_values_power::Dbm;
+use oer_portable_values_power::Snr;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AckSnr, AggregateEnd, AggregateOutcome, AmpduCapabilities, Band, BlockAckReport, BlockAckSnr,
     FormatWidths, HeAssociation, Ieee80211Capabilities, IndeterminateCause, LinkMetric,
@@ -15,7 +17,6 @@ use oer_protocols_ieee80211_core_upper_mac::phy_mode::{HePeer, PeerFormat};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
     AloneLeft, MpduOutcome, NegotiatedLegacyRates, RateControl, RatePeer,
 };
-use oer_protocols_ieee80211_wire::power::Snr;
 use oer_protocols_ieee80211_wire::{
     channel::{Channel, ChannelWidth},
     ht::ht_peer_capabilities,
@@ -23,7 +24,6 @@ use oer_protocols_ieee80211_wire::{
         FecCoding, HeGiLtf, HeMcs, HtGuardInterval, HtMcs, HtRate, PhyRate, PpduBandwidth,
         SpatialStreams,
     },
-    power::Dbm,
 };
 
 use super::{NonZeroU16, at, tally};

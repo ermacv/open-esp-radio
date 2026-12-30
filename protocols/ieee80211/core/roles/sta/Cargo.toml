@@ -20,6 +20,7 @@ oer-protocols-ieee80211-core-security-cipher = { path = "../../security/cipher" 
 heapless = "0.9.3"
 oer-protocols-ieee80211-core-arbiter = { path = "../../arbiter" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../contracts/lower-mac" }
+oer-portable-values-power = { path = "../../../../../portable/values/power" }
 oer-protocols-ieee80211-wire = { path = "../../../wire" }
 oer-protocols-ieee802-wire = { path = "../../../../ieee802/wire" }
 oer-protocols-ieee80211-contracts-security = { path = "../../../contracts/security" }

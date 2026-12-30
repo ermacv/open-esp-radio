@@ -102,7 +102,7 @@ pub(crate) const TARGETS: PhyTxTargetPowerProfile = PhyTxTargetPowerProfile::PRO
 
 /// What besides the domain bounds the powers: the board's antenna, the most that the PHY tunes to and
 /// the application's cap.
-pub(crate) fn power_limits(cap: Option<Mbm>) -> PowerLimits {
+pub(crate) const fn power_limits(cap: Option<Mbm>) -> PowerLimits {
     board::wifi_power_limits(TARGETS.highest().mbm(), cap)
 }
 

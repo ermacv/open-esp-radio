@@ -4,7 +4,7 @@
 use oer_portable_machine_model::{Read, offset};
 use oer_portable_values_bounded::{Index, bits::U32};
 
-use super::{MINIMUM_TX_POWER_DBM, MINIMUM_TX_POWER_HIGH, MINIMUM_TX_POWER_LOW};
+use super::{MINIMUM_TX_POWER, MINIMUM_TX_POWER_HIGH, MINIMUM_TX_POWER_LOW};
 use std::boxed::Box;
 
 use crate::mac::tests::{Registers, same, same_answered, stores, whole};
@@ -287,7 +287,7 @@ fn the_extended_range_allowed_takes_its_rates_again_and_refused_none() {
 /// Six bits of minus eleven: 0b11_0101.
 #[test]
 fn the_least_power_is_its_six_bits() {
-    assert_eq!(MINIMUM_TX_POWER_DBM, -11);
+    assert_eq!(MINIMUM_TX_POWER.get(), -11);
     assert_eq!(MINIMUM_TX_POWER_LOW.get(), 0b0101);
     assert_eq!(MINIMUM_TX_POWER_HIGH.get(), 0b11);
 }

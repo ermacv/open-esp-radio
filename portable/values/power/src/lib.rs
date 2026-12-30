@@ -1,8 +1,10 @@
-//! Powers on the decibel scale the standard writes them in.
+//! Powers on the decibel scale: one in whole dBm ([`Dbm`]), how far one lies from another
+//! ([`Decibels`]), and a signal over the noise ([`Snr`]).
 
-/// A power in dBm: decibels over one milliwatt, as a signed octet holds it
-/// (IEEE Std 802.11-2024, 9.4.2.14, the Power Capability element's
-/// Minimum and Maximum Transmit Power Capability).
+#![no_std]
+#![forbid(unsafe_code)]
+
+/// A power in dBm: decibels over one milliwatt, as a signed octet holds it.
 ///
 /// A ratio between two powers is a dB value, not a power, and is no `Dbm`.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

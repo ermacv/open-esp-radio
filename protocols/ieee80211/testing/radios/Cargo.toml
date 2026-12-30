@@ -32,6 +32,7 @@ oer-protocols-ieee80211-core-security-rsn = { path = "../../core/security/rsn", 
 oer-protocols-ieee80211-core-upper-mac = { path = "../../core/upper-mac", features = ["test-support"] }
 oer-protocols-ieee80211-runtime = { path = "../../runtime" }
 oer-protocols-ieee80211-testing-model = { path = "../model" }
+oer-portable-values-power = { path = "../../../../portable/values/power" }
 oer-protocols-ieee80211-wire = { path = "../../wire" }
 oer-protocols-radio-contracts-installation = { path = "../../../radio/contracts/installation" }
 oer-protocols-radio-regulatory = { path = "../../../radio/regulatory", features = ["test-support"] }

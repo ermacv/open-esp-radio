@@ -1,11 +1,11 @@
 use super::NegotiatedPhy;
 use crate::seq;
+use oer_portable_values_power::Dbm;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::Width;
 use oer_protocols_ieee80211_wire::{
     channel::Band,
     ht::{HtAmpduParameters, HtCapabilityInfo, HtLocalCapabilities},
-    power::Dbm,
     scan::ScanRecord,
     security::{AssociationAkm, Spp},
     station::*,
@@ -49,7 +49,7 @@ fn a_request_says_its_width_and_what_both_take_of_an_ampdu() {
     let he = |peer| NegotiatedPhy::He {
         peer,
         power_capability: StaPowerCapability::new(Dbm::new(-11), Dbm::new(20)).unwrap(),
-        he_ul_mu_power: HeUlMuPowerCapability::from_rate_power_indices([0; 10]).unwrap(),
+        he_ul_mu_power: HeUlMuPowerCapability::new([0; 10].map(Dbm::new)).unwrap(),
     };
     let ht = |width| move |peer| NegotiatedPhy::Ht { width, peer };
     let said = |phy: NegotiatedPhy| match phy.elements(&TEST_ASSOCIATION_CAPABILITIES, Band::Ghz2_4)

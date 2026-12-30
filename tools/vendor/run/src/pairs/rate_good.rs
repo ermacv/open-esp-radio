@@ -5,7 +5,7 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
 use oer_portable_machine_model::JournalLog;
-use oer_protocols_ieee80211_wire::power::Snr;
+use oer_portable_values_power::Snr;
 use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::{SuccessShare, is_good};
 use oer_soc_espressif_family_radio_ieee80211_policy::rate_record::RecordIndex;
 use oer_soc_espressif_family_radio_ieee80211_policy::rate_schedule::schedule_state;

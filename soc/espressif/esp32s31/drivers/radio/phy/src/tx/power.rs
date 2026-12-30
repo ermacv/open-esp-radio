@@ -107,13 +107,29 @@ impl PhyTxTargetPowerProfile {
 
     /// The largest calibrated target power over every rate: the most the PHY tunes any
     /// transmission to.
-    pub fn highest(&self) -> QuarterDbm {
-        // The targets are eighteen: the fold's start is below or equal to
-        // every one of them, so the result is the largest target.
-        self.target
-            .iter()
-            .copied()
-            .fold(QuarterDbm::new(i8::MIN), QuarterDbm::max)
+    pub const fn highest(&self) -> QuarterDbm {
+        let [mut highest, others @ ..] = self.target;
+        let mut rest = others.as_slice();
+        while let [target, behind @ ..] = rest {
+            if target.get() > highest.get() {
+                highest = *target;
+            }
+            rest = behind;
+        }
+        highest
+    }
+
+    /// The most power at each HE-MCS from 0 to 9, under the calibrated maximum and `ceiling` as
+    /// [`Self::pair`] has them. It is the target itself: what `pair` gives is an index of the gain table.
+    pub const fn he(&self, ceiling: QuarterDbm) -> [QuarterDbm; 10] {
+        let maximum = self.maximum.at_most(ceiling);
+        let mut powers = [maximum; 10];
+        let (mut places, mut rest) = (powers.as_mut_slice(), HE_TARGETS.as_slice());
+        while let ([place, later @ ..], [slots, behind @ ..]) = (places, rest) {
+            *place = self.at(slots.primary).at_most(maximum);
+            (places, rest) = (later, behind);
+        }
+        powers
     }
 
     /// The profile whose calibrated maximum is at most `maximum`.
@@ -294,6 +310,12 @@ const ENTRY_TARGETS: [TargetSlots; TX_POWER_ENTRY_COUNT] = {
         rest = later;
     }
     table
+};
+
+/// Those of HE-MCS 0 to 9, the table's last ([`TxPowerEntry::of_mcs`]).
+const HE_TARGETS: [TargetSlots; 10] = match ENTRY_TARGETS.last_chunk() {
+    Some(slots) => *slots,
+    None => panic!("the power table has 26 entries"),
 };
 
 const TX_CAP_ADDRESS: Address = analog_i2c::txrf::tx_stage_capacitors::ADDRESS;

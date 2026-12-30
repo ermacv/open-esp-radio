@@ -5,6 +5,7 @@ use super::clients_commanded::tickets;
 use super::sleep::{Beside, Two, says as powers};
 use super::*;
 use oer_portable_values_bounded::bits::U8;
+use oer_portable_values_power::Dbm;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPointReceive, ReceiveRule as Receives, SupportedFilter,
 };
@@ -20,7 +21,6 @@ use oer_protocols_ieee80211_wire::extensions::wmm::{
 };
 use oer_protocols_ieee80211_wire::ht::{HtAmpduParameters, HtCapabilityInfo, HtLocalCapabilities};
 use oer_protocols_ieee80211_wire::management::CapabilityInformation;
-use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::protection::ApBssProtection;
 use oer_protocols_ieee80211_wire::security::BssSecurityElements;
 use oer_protocols_ieee80211_wire::ssid::Ssid;

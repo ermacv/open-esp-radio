@@ -7,12 +7,12 @@ use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
+use oer_portable_values_power::Dbm;
 use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
 use oer_protocols_ieee80211_core_datapath::plane::{ClientLink, LinkRates};
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
 use oer_protocols_ieee80211_testing_model::engines::{Unstopped, software};
-use oer_protocols_ieee80211_wire::power::Dbm;
 
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_portable_memory_hand_over::{Circulating, Circulation, Ends, Scope, generation};

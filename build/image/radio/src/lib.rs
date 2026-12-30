@@ -8,6 +8,7 @@
 //! gathers = "beside-the-air"   # the next chain, or "behind-the-air"
 //! ring = 32                    # descriptors of the receive ring
 //! units-over-buffers = 4       # places of a received unit over several buffers
+//! highest-format = "ht"        # what the radio is at the most: "ht", or "he"
 //! ```
 //!
 //! This is the one description of their form. The image pipeline (`build/image/build`) reads them from the
@@ -40,6 +41,8 @@ pub struct Numbers {
     ring: u16,
     /// The places where a received unit over several buffers is joined.
     units_over_buffers: u16,
+    /// What the radio is at the most.
+    highest_format: HighestFormat,
 }
 
 impl Numbers {
@@ -51,7 +54,7 @@ impl Numbers {
             )),
             Some(NONE) => Err(
                 "the image has a radio and names no numbers of it: [package.metadata.open-radio.radio] of its \
-                 manifest says receive-window, longest-chain, gathers, ring and units-over-buffers"
+                 manifest says receive-window, longest-chain, gathers, ring, units-over-buffers and highest-format"
                     .to_owned(),
             ),
             Some(text) => toml::from_str(text).map_err(|error| format!("{VARIABLE}: {error}")),
@@ -69,6 +72,16 @@ enum Gathers {
     BehindTheAir,
 }
 
+/// The highest format of the radio, whose code is in the image with those below it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum HighestFormat {
+    /// IEEE 802.11n.
+    Ht,
+    /// IEEE 802.11ax.
+    He,
+}
+
 /// The value of [`VARIABLE`] for an image that declares `numbers`. One that declares none has a value too, by
 /// which a recipe that needs them refuses: so nothing of the environment stands in for them.
 ///
@@ -79,8 +92,9 @@ pub fn handed(numbers: Option<Numbers>) -> Result<String, toml::ser::Error> {
     numbers.map_or_else(|| Ok(NONE.to_owned()), |numbers| toml::to_string(&numbers))
 }
 
-/// The constants of the numbers that `variable` carries: `WINDOW`, `CHAIN`, `RING` and `LONG`, and the type
-/// `Gathers`, which is `BesideTheAir` or `BehindTheAir` of the code that includes them.
+/// The constants of the numbers that `variable` carries: `WINDOW`, `CHAIN`, `RING` and `LONG`, and two types:
+/// `Gathers`, which is `BesideTheAir` or `BehindTheAir` of the code that includes them, and `Highest`, its
+/// `HighestHt` or `HighestHe`.
 ///
 /// # Errors
 ///
@@ -92,6 +106,10 @@ pub fn rendered(variable: Option<&str>) -> Result<String, String> {
         Gathers::BesideTheAir => "BesideTheAir",
         Gathers::BehindTheAir => "BehindTheAir",
     };
+    let highest = match numbers.highest_format {
+        HighestFormat::Ht => "HighestHt",
+        HighestFormat::He => "HighestHe",
+    };
     Ok(format!(
         "/// The most frames of an A-MPDU that is received, the window of its agreement; one, each frame alone.\n\
          pub const WINDOW: usize = {};\n\
@@ -102,7 +120,9 @@ pub fn rendered(variable: Option<&str>) -> Result<String, String> {
          /// The descriptors of the receive ring.\n\
          pub const RING: usize = {};\n\
          /// The places where a received unit over several buffers is joined.\n\
-         pub const LONG: usize = {};\n",
+         pub const LONG: usize = {};\n\
+         /// What the radio is at the most.\n\
+         pub type Highest = {highest};\n",
         numbers.receive_window, numbers.longest_chain, numbers.ring, numbers.units_over_buffers
     ))
 }
@@ -121,7 +141,7 @@ pub fn longest_chain(variable: Option<&str>) -> Result<u16, String> {
 mod tests {
     use super::*;
 
-    const TABLE: &str = "receive-window = 5\nlongest-chain = 7\ngathers = \"behind-the-air\"\nring = 9\nunits-over-buffers = 3\n";
+    const TABLE: &str = "receive-window = 5\nlongest-chain = 7\ngathers = \"behind-the-air\"\nring = 9\nunits-over-buffers = 3\nhighest-format = \"he\"\n";
 
     #[test]
     fn what_a_manifest_says_is_what_the_code_gets() {
@@ -133,6 +153,7 @@ mod tests {
             "type Gathers = BehindTheAir;",
             "RING: usize = 9;",
             "LONG: usize = 3;",
+            "type Highest = HighestHe;",
         ] {
             assert!(constants.contains(constant), "{constant} in {constants}");
         }

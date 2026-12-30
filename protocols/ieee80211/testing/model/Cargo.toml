@@ -16,6 +16,7 @@ oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-protocols-ieee802-wire = { path = "../../../ieee802/wire" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../contracts/lower-mac" }
 oer-protocols-ieee80211-contracts-security = { path = "../../contracts/security" }
+oer-portable-values-power = { path = "../../../../portable/values/power" }
 oer-protocols-ieee80211-wire = { path = "../../wire" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 

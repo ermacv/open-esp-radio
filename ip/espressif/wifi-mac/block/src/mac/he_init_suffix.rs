@@ -3,6 +3,7 @@
 
 use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::{Index, bits::U32};
+use oer_portable_values_power::Dbm;
 
 use super::{Mac, values::MacTxQueueIndex};
 use crate::registers::{
@@ -12,22 +13,22 @@ use crate::registers::{
     protection::SoftwareCts,
 };
 
-/// The MAC's minimum transmit power, in dBm, which the HE init programs and
+/// The MAC's minimum transmit power, which the HE init programs and
 /// an HE station's Power Capability element advertises.
 ///
 /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac_tx.o]::hal_set_tx_min_pwr`,
 /// called with -11 by `libpp.a[hal_mac_ctl.o]::hal_he_init`; complete
 /// `libnet80211.a[ieee80211_he.o]::ieee80211_add_power_cap` writes the
 /// result of `hal_get_tx_min_pwr` as the element's minimum.
-const MINIMUM_TX_POWER_DBM: i8 = -11;
+pub const MINIMUM_TX_POWER: Dbm = Dbm::new(-11);
 /// The minimum transmit power, -11 dBm, as the word of the channel's offset holds it: the
 /// signed six-bit number's low four bits and its high two. The chip's owner of
 /// that word writes them.
 pub const MINIMUM_TX_POWER_LOW: U32<4> =
-    U32::field::<0>(MINIMUM_TX_POWER_DBM.cast_unsigned() as u32);
+    U32::field::<0>(MINIMUM_TX_POWER.get().cast_unsigned() as u32);
 /// The high two bits.
 pub const MINIMUM_TX_POWER_HIGH: U32<2> =
-    U32::field::<4>(MINIMUM_TX_POWER_DBM.cast_unsigned() as u32);
+    U32::field::<4>(MINIMUM_TX_POWER.get().cast_unsigned() as u32);
 
 impl<P: Placement> Mac<P> {
     /// Clear software CTS requests during cold initialization, retaining RTS.

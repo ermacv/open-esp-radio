@@ -40,7 +40,7 @@ pub use he_association::{
     MacHePacketPadding, MacHePacketPaddings, MacHePeerConfig, MacMaxCoHostedBssidIndicator,
     MacMinimumMpduStartSpacing,
 };
-pub use he_init_suffix::{MINIMUM_TX_POWER_HIGH, MINIMUM_TX_POWER_LOW};
+pub use he_init_suffix::{MINIMUM_TX_POWER, MINIMUM_TX_POWER_HIGH, MINIMUM_TX_POWER_LOW};
 pub use interface_address::interface_index;
 pub use keys::{MacCcmpKeyIdentity, MacCryptoInterface, MacInterfaceCipher};
 pub use last_rx_buffer::{LastBufferRule, LastBufferRules};

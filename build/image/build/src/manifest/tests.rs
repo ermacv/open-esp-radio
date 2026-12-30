@@ -38,7 +38,7 @@ fn a_key_that_nobody_knows_is_refused_with_the_keys_that_there_are() {
 #[test]
 fn a_key_that_nobody_knows_is_refused_at_every_depth() {
     let radio = json!({
-        "receive-window": 4, "longest-chain": 6, "gathers": "beside-the-air", "ring": 8, "units-over-buffers": 2,
+        "receive-window": 4, "longest-chain": 6, "gathers": "beside-the-air", "ring": 8, "units-over-buffers": 2, "highest-format": "ht",
         "reciever-window": 4,
     });
     let review = json!([{ "symbols": ["s"], "source": "f", "reason": "r", "why": "w" }]);

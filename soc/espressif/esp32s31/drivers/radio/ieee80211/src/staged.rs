@@ -21,12 +21,12 @@ use oer_ip_espressif_wifi_mac_receive_order::FrameBytes;
 use oer_portable_memory_dma::arena::{Arena, Beyond, Brand, Handle, HandleSet, Home};
 use oer_portable_values_bounded::{Index, Length};
 use oer_portable_values_counter::Reading;
+use oer_portable_values_power::Dbm;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     JoinedUnits, PLACES as PLACES_OF_ROUND, PlaceSet, Rest, RxCryptoStatus, RxEvidence, RxHead,
     RxHeader, Signal, Staged, StagedPlaces, Taken,
 };
 use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
-use oer_protocols_ieee80211_wire::power::Dbm;
 
 mod unit;
 

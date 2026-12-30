@@ -6,8 +6,9 @@
 //! call ([`oer_portable_records_contracts_events`]). It keeps no count of them.
 
 use crate::machine::BeaconRefusal;
+use oer_portable_values_power::Dbm;
 use oer_protocols_ieee80211_core_datapath::engine::FrameEnd;
-use oer_protocols_ieee80211_wire::{channel::Channel, power::Dbm};
+use oer_protocols_ieee80211_wire::channel::Channel;
 
 /// One decision of the station core.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

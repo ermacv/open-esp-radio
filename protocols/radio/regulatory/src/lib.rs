@@ -18,6 +18,7 @@
 //! ```
 
 use oer_portable_values_bounded::Set;
+use oer_portable_values_power::Dbm;
 
 /// The domains of `facts/domains.toml`, rendered by the crate's recipe.
 pub mod generated {
@@ -404,13 +405,13 @@ impl Mbm {
         }))
     }
 
-    /// In whole dBm, rounded down and saturated: the octet of an element that states a power.
-    pub const fn dbm(self) -> i8 {
-        octet(if self.0 < 0 {
+    /// In whole dBm, rounded down and saturated: what an element states of a power.
+    pub const fn dbm(self) -> Dbm {
+        Dbm::new(octet(if self.0 < 0 {
             !(!self.0 / 100)
         } else {
             self.0 / 100
-        })
+        }))
     }
 }
 
@@ -449,6 +450,17 @@ impl QuarterDbm {
     /// The quarters of a dBm.
     pub const fn get(self) -> i8 {
         self.0
+    }
+
+    /// The lesser of the two.
+    #[must_use]
+    pub const fn at_most(self, limit: Self) -> Self {
+        if limit.0 < self.0 { limit } else { self }
+    }
+
+    /// In whole dBm, rounded down.
+    pub const fn dbm(self) -> Dbm {
+        Dbm::new(self.0 >> 2)
     }
 
     /// In mBm.

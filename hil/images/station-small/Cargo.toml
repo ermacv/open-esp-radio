@@ -32,6 +32,7 @@ longest-chain = 4
 gathers = "beside-the-air"
 ring = 8
 units-over-buffers = 2
+highest-format = "ht"
 
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each a

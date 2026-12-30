@@ -18,6 +18,8 @@ use core::num::NonZeroU16;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, NonZeroDuration};
 use oer_portable_values_bounded::Length;
+use oer_portable_values_power::Dbm;
+use oer_portable_values_power::Snr;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ChainLength, EdcaParameterSet, FrameSet, PairwiseAt, Protection, RetryStage, SoundingReport,
@@ -50,8 +52,6 @@ use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, DataLinkEnds, PeerQ
 use oer_protocols_ieee80211_wire::phy::{
     HtGuardInterval, HtMcs, HtRate, LegacyRate, PhyRate, PpduBandwidth,
 };
-use oer_protocols_ieee80211_wire::power::Dbm;
-use oer_protocols_ieee80211_wire::power::Snr;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;

@@ -208,10 +208,10 @@ fn ceiling_is_the_least_of_domain_less_antenna_chip_and_owner_cap() {
 #[test]
 fn ceiling_rounds_down_to_the_unit() {
     assert_eq!(Mbm::new(1799).quarter_dbm().get(), 71);
-    assert_eq!(Mbm::new(1799).dbm(), 17);
+    assert_eq!(Mbm::new(1799).dbm(), Dbm::new(17));
     assert_eq!(Mbm::new(-1).quarter_dbm().get(), -1);
     assert_eq!(Mbm::new(100_000).quarter_dbm().get(), i8::MAX);
-    assert_eq!(Mbm::new(-100_000).dbm(), i8::MIN);
+    assert_eq!(Mbm::new(-100_000).dbm(), Dbm::new(i8::MIN));
 }
 
 #[test]
@@ -342,6 +342,15 @@ fn power_rounding_matches_euclidean_division_at_boundaries() {
     {
         let expected = |unit| mbm.div_euclid(unit).clamp(i8::MIN.into(), i8::MAX.into()) as i8;
         assert_eq!(Mbm::new(mbm).quarter_dbm().get(), expected(25), "{mbm}");
-        assert_eq!(Mbm::new(mbm).dbm(), expected(100), "{mbm}");
+        assert_eq!(Mbm::new(mbm).dbm().get(), expected(100), "{mbm}");
+    }
+}
+
+#[test]
+fn a_quarter_is_rounded_down_to_whole_dbm_and_the_lesser_of_two_is_taken() {
+    for quarters in i8::MIN..=i8::MAX {
+        let power = QuarterDbm::new(quarters);
+        assert_eq!(power.dbm().get(), quarters.div_euclid(4));
+        assert_eq!(power.at_most(QuarterDbm::new(50)).get(), quarters.min(50));
     }
 }

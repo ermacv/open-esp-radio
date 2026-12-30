@@ -22,6 +22,7 @@ use crate::rate_schedule::{schedule_attempts, schedule_state};
 use crate::retry_ladder::ordinary_retry_rate;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Set;
+use oer_portable_values_power::Snr;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Band, Ieee80211Capabilities, LinkMetric, RateSupport, RetryPlan, RetryStage, SoundingReport,
     Width,
@@ -30,7 +31,6 @@ use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
     BlockAckTally, MpduOutcome, NegotiatedLegacyRates, RateControl, RatePeer,
 };
-use oer_protocols_ieee80211_wire::power::Snr;
 use oer_protocols_ieee80211_wire::{
     channel::ChannelWidth,
     he::{HeDcmConstellation, HeMcsNssSupport},

@@ -10,7 +10,7 @@ use oer_portable_values_bounded::Length;
 use crate::channel::{Band, Channel, ChannelWidth};
 use crate::channel_switch::{OperatingClass, operating_class_of};
 use crate::element::ElementId;
-use crate::power::Dbm;
+use oer_portable_values_power::Dbm;
 
 /// The Country String's third octet of a station that names global operating classes, those of
 /// Table E-4 (IEEE Std 802.11-2024, Annex C, `dot11CountryString`).

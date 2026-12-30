@@ -8,13 +8,13 @@ use oer_ip_espressif_wifi_mac_block::{CCMP_MIC_BYTES, FCS_BYTES, MacLegacyRate};
 use oer_ip_espressif_wifi_mac_receive_order::FrameBytes;
 use oer_portable_values_bounded::{Length, bits::U32};
 use oer_portable_values_counter::Reading;
+use oer_portable_values_power::Dbm;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Aggregation, LinkMetric, RxCryptoStatus, RxEvidence, RxMeta, RxMetadata, SignalMetadata,
 };
 use oer_protocols_ieee80211_wire::{
     channel::Channel,
     phy::PhyRate,
-    power::Dbm,
     signal::{HeSuSigA1, HeSuSigA2, HtSig},
 };
 use oer_soc_espressif_esp32s31_hal::layouts::{

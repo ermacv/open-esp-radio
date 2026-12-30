@@ -112,8 +112,8 @@ type ApRoom<'r> = AccessPointRoom<'r, Types, ModelCaps, CLIENTS, EXCHANGES>;
 enum Types {}
 /// The signal of every frame over the noise floor.
 const METRIC: LinkMetric = LinkMetric::new(
-    oer_protocols_ieee80211_wire::power::Dbm::new(-40),
-    oer_protocols_ieee80211_wire::power::Dbm::new(-95),
+    oer_portable_values_power::Dbm::new(-40),
+    oer_portable_values_power::Dbm::new(-95),
 );
 
 impl AccessPointTypes for Types {

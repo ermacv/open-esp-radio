@@ -51,7 +51,7 @@ network's Ethernet contract its two codecs.
 | `HilAgent` | `protocols/hil/agent` | host link, HIL protocol, portable |
 | `HilChipAgent` | `hil/agent`, a chip's HIL agent | the composition, the platform and its contracts, host link, HIL agent and protocol, portable, the instructions; the profile service |
 | `HilBinding` | `hil/services/*` | host link, HIL protocol and agent, observation contracts, shared vocabulary, wire, port, runtime, portable without the contracts a wait stands behind (`portable/time/contracts/*`, `portable/bus/contracts/*`) |
-| `HilImage` | `hil/images/*` | `oer` (each depends on it), the chip's HIL agent, HIL bindings, host link, agent and protocol, portable, Embassy adapters; `<image>-two-harts` the library of `<image>`, whose other start it is |
+| `HilImage` | `hil/images/*` | `oer` (each depends on it), the chip's HIL agent, HIL bindings, host link, agent and protocol, portable, Embassy adapters; `<image>-two-harts`, `<image>-small` and `<image>-he` the library of `<image>`, whose other forms they are |
 | `Image` | `hil/probes/*`, `examples/*`, a chip's `bootstrap` | its own rules |
 | `TestSupport` | a `model` of `portable/` | portable, hardware access, the tests' time |
 | `Tool` | the computer's roots, `hil/host/*`, `hil/scenarios/*` | its own rules |

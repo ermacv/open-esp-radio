@@ -9,6 +9,7 @@ use crate::network::Grant;
 use core::num::{NonZeroU8, NonZeroU16};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Index;
+use oer_portable_values_power::Dbm;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::InterfaceProtection;
 use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
@@ -34,7 +35,6 @@ use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpHeader, CcmpKeyId};
 use oer_protocols_ieee80211_wire::data::{IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN};
 use oer_protocols_ieee80211_wire::he::BssColor;
-use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::protection::{ErpProtection, HtProtectionMode};
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_ieee80211_wire::{

@@ -143,17 +143,34 @@ mod associated_peer {
         assert_eq!(ht.format.he(), None);
     }
 
+    /// The two elements of a channel's powers, and no power of a cap below what the radio sends at.
+    #[test]
+    fn the_powers_of_a_channel_make_both_elements() {
+        use super::super::{HePowerError, StaHePower};
+        use oer_portable_values_power::Dbm;
+        let of = |powers: [i8; 10]| StaHePower::new(Dbm::new(-11), powers.map(Dbm::new));
+        let power = of([20, 20, 20, 20, 19, 19, 18, 18, 16, 15]).unwrap();
+        assert_eq!(power.power_capability.minimum(), Dbm::new(-11));
+        assert_eq!(power.power_capability.maximum(), Dbm::new(20));
+        assert_eq!(power.ul_mu_power.below_mcs_0(), [0, 0, 0, 1, 1, 2, 2, 4, 5]);
+        assert_eq!(of([-11; 10]).unwrap().ul_mu_power.below_mcs_0(), [0; 9]);
+        assert_eq!(of([-12; 10]), Err(HePowerError::BelowTheLeast));
+        let mut rising = [10; 10];
+        rising[9] = 11;
+        assert_eq!(of(rising), Err(HePowerError::AboveMcs0));
+    }
+
     /// HE is offered by both of its elements, each of which parses; without that the network is joined as
     /// an HT one.
     #[test]
     fn he_needs_both_of_its_elements() {
         use super::super::{StaHePower, StaPhyRequest, negotiate};
+        use oer_portable_values_power::Dbm;
         use oer_protocols_ieee80211_contracts_lower_mac::Width;
-        use oer_protocols_ieee80211_wire::power::Dbm;
         use oer_protocols_ieee80211_wire::station::{HeUlMuPowerCapability, StaPowerCapability};
         let power = StaHePower {
             power_capability: StaPowerCapability::new(Dbm::new(-6), Dbm::new(20)).unwrap(),
-            ul_mu_power: HeUlMuPowerCapability::from_rate_power_indices([20; 10]).unwrap(),
+            ul_mu_power: HeUlMuPowerCapability::new([20; 10].map(Dbm::new)).unwrap(),
         };
         let formats = PhyFormat::He.set().union(PhyFormat::Ht.set());
         let request = StaPhyRequest::<TwoBands>::new(formats, Width::Mhz20).unwrap();
@@ -541,14 +558,12 @@ mod associated_peer {
 
     /// What a join decided with [`he_access_point`].
     fn he_mode() -> NegotiatedPhy {
-        use oer_protocols_ieee80211_wire::{
-            power::Dbm,
-            station::{HeUlMuPowerCapability, StaPowerCapability},
-        };
+        use oer_portable_values_power::Dbm;
+        use oer_protocols_ieee80211_wire::station::{HeUlMuPowerCapability, StaPowerCapability};
         NegotiatedPhy::He {
             peer: he_access_point().ht_peer_capabilities().unwrap(),
             power_capability: StaPowerCapability::new(Dbm::new(0), Dbm::new(20)).unwrap(),
-            he_ul_mu_power: HeUlMuPowerCapability::from_rate_power_indices([20; 10]).unwrap(),
+            he_ul_mu_power: HeUlMuPowerCapability::new([20; 10].map(Dbm::new)).unwrap(),
         }
     }
 

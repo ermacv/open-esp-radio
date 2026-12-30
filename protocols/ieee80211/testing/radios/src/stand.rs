@@ -19,6 +19,7 @@ use oer_portable_memory_hand_over::{Circulation, Ends, Scope, generation};
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_portable_values_bounded::Set;
+use oer_portable_values_power::{Dbm, Decibels};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::Signal;
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -67,7 +68,6 @@ use oer_protocols_ieee80211_testing_model::{InterfaceState, MODEL_PLACES, ModelC
 use oer_protocols_ieee80211_wire::address::OwnAddress;
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::ht::{HtAmpduParameters, HtCapabilityInfo, HtLocalCapabilities};
-use oer_protocols_ieee80211_wire::power::{Dbm, Decibels};
 use oer_protocols_ieee80211_wire::rates::SupportedRate;
 use oer_protocols_ieee80211_wire::security::LinkSecurity;
 use oer_protocols_ieee80211_wire::station::{
@@ -1149,7 +1149,7 @@ pub fn configuration<C: InstanceChannel>(
             channel,
             StaHePower {
                 power_capability: StaPowerCapability::new(Dbm::new(-11), Dbm::new(20)).unwrap(),
-                ul_mu_power: HeUlMuPowerCapability::from_rate_power_indices([10; 10]).unwrap(),
+                ul_mu_power: HeUlMuPowerCapability::new([10; 10].map(Dbm::new)).unwrap(),
             },
         )
     });

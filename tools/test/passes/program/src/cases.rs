@@ -11,6 +11,7 @@ use core::task::{Context, Waker};
 
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_portable_values_bounded::Index;
+use oer_portable_values_power::Dbm;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AccessPointReceive, Channel, ChannelWidth, GateNow, InterfaceProtection,
     LinkMetric, PhyRate, PortPools, RadioPort, ReceiveRule as Rule, RegulatedChannel, RxMeta,
@@ -43,7 +44,6 @@ use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::phy::{
     HtGuardInterval, HtMcs, HtRate, LegacyRate, PpduBandwidth,
 };
-use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 

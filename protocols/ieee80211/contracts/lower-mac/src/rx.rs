@@ -86,19 +86,19 @@ impl RxMetadata for RxMeta {
 /// narrowed to a signed byte as the vendor's `ic_set_trc` does: what a rate
 /// controller starts from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct LinkMetric(oer_protocols_ieee80211_wire::power::Snr);
+pub struct LinkMetric(oer_portable_values_power::Snr);
 
 impl LinkMetric {
     /// The metric of a frame received at `rssi` over `noise_floor`.
     pub const fn new(
-        rssi: oer_protocols_ieee80211_wire::power::Dbm,
-        noise_floor: oer_protocols_ieee80211_wire::power::Dbm,
+        rssi: oer_portable_values_power::Dbm,
+        noise_floor: oer_portable_values_power::Dbm,
     ) -> Self {
         Self(rssi.over(noise_floor))
     }
 
     /// The ratio.
-    pub const fn snr(self) -> oer_protocols_ieee80211_wire::power::Snr {
+    pub const fn snr(self) -> oer_portable_values_power::Snr {
         self.0
     }
 }
@@ -140,11 +140,11 @@ pub struct RxMeta {
     /// The received PPDU's decoded PHY rate, with its provenance.
     pub rate: RxEvidence<PhyRate>,
     /// The received signal level in dBm, with its provenance.
-    pub rssi_dbm: RxEvidence<oer_protocols_ieee80211_wire::power::Dbm>,
+    pub rssi_dbm: RxEvidence<oer_portable_values_power::Dbm>,
     /// The receiver's noise floor when the frame arrived: a per-frame
     /// measurement, or the PHY's running estimate read at reception,
     /// observed either way.
-    pub noise_floor_dbm: RxEvidence<oer_protocols_ieee80211_wire::power::Dbm>,
+    pub noise_floor_dbm: RxEvidence<oer_portable_values_power::Dbm>,
     /// Reception time in the port's radio clock, with the generation of
     /// the clock relation it was taken in.
     pub timestamp: RxEvidence<Ieee80211Stamp>,

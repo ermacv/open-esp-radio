@@ -3,6 +3,7 @@ use crate::channel_switch::OperatingClassSaid;
 use crate::security::{AssociationAkm, AssociationSecurity, Pmkid, RsnAssociation, SaePwe, Spp};
 use crate::sequence::seq;
 use crate::station_beacon::HtOperationSaid;
+use oer_portable_values_power::Dbm;
 use oer_protocols_ieee802_wire::{EtherType, IndividualAddress};
 
 const LOCAL: [u8; 6] = [0x02, 0, 0, 0x12, 0x34, 0x56];
@@ -304,11 +305,16 @@ fn disconnect_parser_checks_receiver_bss_geometry_and_protection() {
 }
 
 #[test]
-fn he_ul_mu_power_rejects_a_rate_above_the_reference() {
+fn no_he_mcs_has_more_power_than_the_first() {
     assert_eq!(
-        HeUlMuPowerCapability::from_rate_power_indices([20, 20, 20, 19, 19, 21, 18, 16, 15, 20,]),
-        Err(HeUlMuPowerCapabilityError::HigherPowerThanRate16 { rate: 21 })
+        HeUlMuPowerCapability::new([20, 20, 20, 19, 19, 21, 18, 16, 15, 20,].map(Dbm::new)),
+        Err(PowerAboveMcs0)
     );
+    // The two powers that are furthest apart.
+    let mut powers = [Dbm::new(i8::MAX); 10];
+    powers[9] = Dbm::new(i8::MIN);
+    let below = HeUlMuPowerCapability::new(powers).unwrap().below_mcs_0();
+    assert_eq!(below, [0, 0, 0, 0, 0, 0, 0, 0, 255]);
 }
 
 #[test]
@@ -910,7 +916,7 @@ const NOTHING: crate::ht::HtLocalCapabilities = crate::ht::HtLocalCapabilities::
 /// it has: a non-HT one, and an HT and an HE one before the WMM element, the last of the standard's order.
 #[test]
 fn every_association_request_says_that_it_follows_an_extended_switch() {
-    use crate::power::Dbm;
+    use oer_portable_values_power::Dbm;
     let mut record = crate::scan::ScanRecord::new(
         crate::address::Bssid::new(
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
@@ -933,7 +939,7 @@ fn every_association_request_says_that_it_follows_an_extended_switch() {
         ht_capability: ht,
         he_capability: &he,
         power_capability: StaPowerCapability::new(Dbm::new(0), Dbm::new(20)).unwrap(),
-        he_ul_mu_power: HeUlMuPowerCapability::from_rate_power_indices([0; 10]).unwrap(),
+        he_ul_mu_power: HeUlMuPowerCapability::new([0; 10].map(Dbm::new)).unwrap(),
     };
     let carried = |phy, elements: &AssociationCapabilities| {
         let mut output = [0; ASSOCIATION_REQUEST_CAPACITY];
@@ -1026,7 +1032,7 @@ fn an_association_request_writes_its_fixed_fields_and_its_length() {
 /// one octet less has no room for it.
 #[test]
 fn the_longest_association_request_has_its_capacity() {
-    use crate::power::Dbm;
+    use oer_portable_values_power::Dbm;
     let mut record = crate::scan::ScanRecord::new(
         crate::address::Bssid::new(
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
@@ -1066,7 +1072,7 @@ fn the_longest_association_request_has_its_capacity() {
             ht_capability: [0; 28],
             he_capability: &elements.he,
             power_capability: StaPowerCapability::new(Dbm::new(0), Dbm::new(20)).unwrap(),
-            he_ul_mu_power: HeUlMuPowerCapability::from_rate_power_indices([0; 10]).unwrap(),
+            he_ul_mu_power: HeUlMuPowerCapability::new([0; 10].map(Dbm::new)).unwrap(),
         },
         operates: of_every_class(),
         security: &security,

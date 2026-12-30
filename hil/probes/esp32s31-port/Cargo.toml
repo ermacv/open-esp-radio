@@ -42,6 +42,7 @@ oer-protocols-ieee80211-core-upper-mac = { path = "../../../protocols/ieee80211/
 oer-protocols-ieee80211-runtime = { path = "../../../protocols/ieee80211/runtime" }
 oer-portable-records-contracts-events = { path = "../../../portable/records/contracts/events" }
 oer-protocols-ieee80211-contracts-security = { path = "../../../protocols/ieee80211/contracts/security" }
+oer-portable-values-power = { path = "../../../portable/values/power" }
 oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
 oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }
 oer-protocols-radio-contracts-installation = { path = "../../../protocols/radio/contracts/installation" }

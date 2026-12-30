@@ -31,6 +31,7 @@ oer-protocols-ieee80211-core-datapath = { path = "../../../protocols/ieee80211/c
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../protocols/ieee80211/contracts/lower-mac" }
 oer-protocols-ieee80211-contracts-security = { path = "../../../protocols/ieee80211/contracts/security" }
 oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }
+oer-portable-values-power = { path = "../../../portable/values/power" }
 oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
 oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../../../soc/espressif/esp32s31/drivers/radio/phy", features = ["test-support"] }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../soc/espressif/esp32s31/testing/models" }

@@ -53,6 +53,7 @@ use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, Length};
 use oer_portable_values_counter::Reading;
+use oer_portable_values_power::Dbm;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Agreement, AgreementSlot, Behind, ChainKey, ControlCommands, Facts, FrontLength, GatePort,
@@ -65,7 +66,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     TxQueue, TxQueuePlace, TxTypes, ValueCommand, data::Sealed,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, channel::Channel, power::Dbm};
+use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, channel::Channel};
 use oer_protocols_radio_regulatory::PowerLimits;
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{

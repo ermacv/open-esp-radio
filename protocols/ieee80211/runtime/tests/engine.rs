@@ -6,11 +6,11 @@ use core::cell::Cell;
 use core::mem::MaybeUninit;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
+use oer_portable_values_power::Dbm;
 use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
 use oer_protocols_ieee80211_core_datapath::plane::LinkRates;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
-use oer_protocols_ieee80211_wire::power::Dbm;
 use std::collections::VecDeque;
 
 use oer_portable_memory_hand_over::{Circulating, Circulation, Ends, Scope, generation};

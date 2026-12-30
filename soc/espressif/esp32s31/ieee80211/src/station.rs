@@ -16,17 +16,15 @@ use oer_portable_memory_placement::{Ground, Occupied, Rights, Uncached as Lies, 
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::{Index, Set};
+use oer_portable_values_power::Decibels;
 use oer_protocols_bridges_ieee80211_ethernet::{Interface, Lanes as BridgeLanes};
-use oer_protocols_ieee80211_contracts_lower_mac::InstanceChannel as _;
 use oer_protocols_ieee80211_core_arbiter::CheckedArbiterPolicy;
 use oer_protocols_ieee80211_core_controller::failing::RadioPolicy;
 use oer_protocols_ieee80211_core_controller::station::StationPolicy;
 use oer_protocols_ieee80211_core_datapath::engine::StationTickets;
 use oer_protocols_ieee80211_core_datapath::heard::{Shares, UnitDesk};
 use oer_protocols_ieee80211_core_installation::keeper::RadioTickets;
-use oer_protocols_ieee80211_core_roles_sta::machine::{
-    GroupCapacity, ScanChannels, ScanEnds, StaConfig,
-};
+use oer_protocols_ieee80211_core_roles_sta::machine::{GroupCapacity, ScanEnds, StaConfig};
 use oer_protocols_ieee80211_core_roles_sta::policy::StaPolicy;
 use oer_protocols_ieee80211_core_roles_sta::request::StationListenInterval;
 use oer_protocols_ieee80211_core_security_rsn::RoundsATurn;
@@ -41,10 +39,8 @@ use oer_protocols_ieee80211_runtime::station_alone::application::{
 use oer_protocols_ieee80211_runtime::station_alone::level::Up;
 use oer_protocols_ieee80211_runtime::{curve, radio, station};
 use oer_protocols_ieee80211_wire::address::OwnAddress;
-use oer_protocols_ieee80211_wire::power::Decibels;
 use oer_protocols_ieee80211_wire::rates::SupportedRate;
 use oer_protocols_ieee80211_wire::station::AssociationCapabilities;
-use oer_protocols_radio_regulatory::Mbm;
 use oer_soc_espressif_esp32s31_composition::start::SystemClock;
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::Reference;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{Link, SessionLink};
@@ -61,6 +57,7 @@ use oer_soc_espressif_esp32s31_hal::system::radio_parts::RadioParts;
 use oer_soc_espressif_family_radio_ieee80211_policy::station::association;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::Book;
 
+use crate::channels::Scanning;
 use crate::level::{Counts, Lanes, Start};
 use crate::memory::{
     ARBITER, BUFFERS, Between, Bridge, CONTROLLER, Caps, CountedAsks, Dma, GROUPS, HEARD,
@@ -77,14 +74,12 @@ pub const ASSOCIATION: AssociationCapabilities =
 
 /// The application's numbers of the radio and of the station.
 pub struct Settings {
-    /// The channels that the scan visits, of the network's domain, and the 40 MHz channels that a join of
-    /// that width may tune.
-    pub channels: ScanChannels<On>,
+    /// The channels that the scan visits, of the network's domain, with the most that is sent at beside what the
+    /// domain, the board and the PHY allow; and the 40 MHz channels that a join of that width may tune.
+    pub scan: Scanning,
     pub wide_channels: &'static [On],
     /// What the port is made for before its first run is asked: any channel of the domain.
     pub first: On,
-    /// The most that is sent at, beside what the domain, the board and the PHY allow.
-    pub power_cap: Option<Mbm>,
     /// When the PHY is tracked and what a pass does, and how long RF stays open for nobody.
     pub rf: RfPolicy,
     pub failing: &'static RadioPolicy,
@@ -106,7 +101,7 @@ impl Settings {
     fn config(&self, identity: &Identity) -> StaConfig<On> {
         StaConfig {
             address: OwnAddress::new(identity.addresses.station),
-            channels: self.channels,
+            channels: self.scan.channels,
             wide_channels: self.wide_channels,
             dwell: self.dwell,
             scan_ends: self.scan_ends,
@@ -360,7 +355,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
             counts: Counts(counts),
             notify: notify(),
             identity,
-            cap: settings.power_cap,
+            cap: settings.scan.cap,
             first: settings.first.supported(),
             cycles,
             clock,

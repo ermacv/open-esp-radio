@@ -1,0 +1,14 @@
+[package]
+name = "oer-portable-values-power"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "A power in whole dBm, how far one lies from another, and a signal over the noise"
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

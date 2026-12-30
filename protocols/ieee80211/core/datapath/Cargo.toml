@@ -15,6 +15,7 @@ oer-protocols-ieee80211-contracts-lower-mac = { path = "../../contracts/lower-ma
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
 oer-protocols-ieee80211-core-upper-mac = { path = "../upper-mac" }
 oer-protocols-ieee80211-contracts-security = { path = "../../contracts/security" }
+oer-portable-values-power = { path = "../../../../portable/values/power" }
 oer-protocols-ieee80211-wire = { path = "../../wire" }
 oer-protocols-ieee802-wire = { path = "../../../ieee802/wire" }
 

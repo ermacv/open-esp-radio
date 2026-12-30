@@ -231,3 +231,29 @@ fn the_channel_s_cap_bounds_every_target_under_the_maximum() {
         0x20 >> 2
     );
 }
+
+/// The powers of HE-MCS 0 to 9 are those that the vendor's station said of itself, in whole dBm; under a
+/// ceiling none is above it, and each is the power whose index the frames of that HE-MCS go by.
+#[test]
+fn the_powers_of_he_are_the_targets_of_its_frames() {
+    let profile = PhyTxTargetPowerProfile::PRODUCTION;
+    let whole = |ceiling| {
+        profile
+            .he(QuarterDbm::new(ceiling))
+            .map(|power| power.dbm().get())
+    };
+    // SOURCE: complete `libnet80211[ieee80211_he.o]::ieee80211_add_ulmu_pwrcap`, by the differences in a
+    // captured request of the vendor's station: 0, 0, 0, 1, 1, 2, 2, 4 and 5.
+    assert_eq!(whole(i8::MAX), [20, 20, 20, 20, 19, 19, 18, 18, 16, 15]);
+    assert_eq!(whole(70), [17, 17, 17, 17, 17, 17, 17, 17, 16, 15]);
+    for ceiling in [i8::MAX, 70, 41, -44] {
+        let ceiling = QuarterDbm::new(ceiling);
+        let frames = Index::<10>::array().map(|mcs| {
+            profile
+                .pair(TxPowerEntry::of_mcs(mcs), ceiling)
+                .primary
+                .get()
+        });
+        assert_eq!(profile.he(ceiling).map(|power| power.dbm().get()), frames);
+    }
+}
