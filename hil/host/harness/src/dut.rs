@@ -72,6 +72,8 @@ pub(crate) struct Dut<'a> {
     profile: Option<crate::profile::Profile<'a>>,
     /// The bounds of the image's stacks; none: they are not asked for.
     bounds: Option<crate::stacks::Bounds>,
+    /// What its clock said last.
+    clocks: crate::clocks::Clocks,
     /// The interrupts without a handler that are accounted for on its boot.
     unserved: crate::unserved::Accounted,
     /// What the case's stacks came to so far.
@@ -107,8 +109,16 @@ impl<'a> Dut<'a> {
             records: Vec::new(),
             profile: None,
             bounds: None,
+            clocks: crate::clocks::Clocks::default(),
             unserved: crate::unserved::Accounted::default(),
             judged: crate::stacks::Judged::default(),
+        }
+    }
+
+    /// Ask it for its time on `boot`, beside this computer's `clock`, where it is asked for its stacks too.
+    pub(crate) fn ask_clock(&mut self, boot: &Boot, clock: &dyn oer_os_clock::WaitClock) {
+        if let (Some(_), Some(link)) = (&self.bounds, &self.link) {
+            self.judged.clocks(self.clocks.ask(link, boot, clock));
         }
     }
 
@@ -386,8 +396,9 @@ pub(crate) trait Device {
     fn built(&self) -> &oer_build_image_bundle::BuildChoice;
     /// The functions and the instructions of its image's ELF files.
     fn functions(&self) -> &[oer_board_host_link::Functions];
-    /// Ask how deep the stacks went on `boot`, and which interrupts nobody serves, before it is left.
-    fn ask_stacks(&mut self, boot: &Boot);
+    /// Ask for the time of `boot` beside `clock`, how deep the stacks went, and which interrupts nobody serves, before
+    /// it is left.
+    fn ask_at_the_end(&mut self, boot: &Boot, clock: &dyn oer_os_clock::WaitClock);
     /// The case raises `line` of `hart` on `boot`, which nobody serves.
     fn expects_unserved(&mut self, boot: &Boot, hart: usize, line: u8);
     /// End the case's profile, for a case that judges it.
@@ -413,7 +424,8 @@ impl Device for Dut<'_> {
         self.images
     }
 
-    fn ask_stacks(&mut self, boot: &Boot) {
+    fn ask_at_the_end(&mut self, boot: &Boot, clock: &dyn oer_os_clock::WaitClock) {
+        self.ask_clock(boot, clock);
         if let (Some(bounds), Some(link)) = (&self.bounds, &self.link) {
             self.judged.ask(bounds, &mut self.unserved, link, boot);
         }
