@@ -76,6 +76,7 @@ use oer_protocols_ieee80211_wire::management::AidField;
 use oer_protocols_ieee80211_wire::management::ReasonCodeField;
 use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
+use oer_protocols_ieee80211_wire::status::StatusCode;
 
 use crate::events::{ConnectStep, ScanOutcome, StaEvent};
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
@@ -4230,10 +4231,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         leave_unkeyed(reason)
     }
 
-    fn begin_authentication(
-        &mut self,
-        join: &mut Join<T, C>,
-    ) -> Result<JoinStep<T::RxMeta, C>, StaDisconnectReason> {
+    /// The join's authentication, which is made in the join's place: a cached key's by the Open System, else an SAE
+    /// exchange.
+    fn begin_authentication(&mut self, join: &mut Join<T, C>) -> Change<C> {
         let bssid = join.access_point.bssid;
         let profile = self.profile;
         let sae = match join.rsn.security() {
@@ -4265,31 +4265,43 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         (SaePwe::HuntingAndPecking, None) => StaSaeMethod::HuntingAndPecking,
                         // The policy of such a profile takes no such access point.
                         (SaePwe::HuntingAndPecking, Some(_)) => {
-                            return Err(StaDisconnectReason::AuthenticationFailed);
+                            return leave_unkeyed(StaDisconnectReason::AuthenticationFailed);
                         }
                     };
-                    return Ok(JoinStep::Sae(StaSaeAuthentication::new(
+                    join.step = JoinStep::Sae(StaSaeAuthentication::new(
                         self.config.address,
                         bssid,
                         credential,
                         method,
-                    )));
+                    ));
+                    return Change::Keep;
                 };
-                join.rsn = join
-                    .rsn
-                    .with_pmkid(cached.pmkid())
-                    .ok_or(StaDisconnectReason::AuthenticationFailed)?;
+                let Some(rsn) = join.rsn.with_pmkid(cached.pmkid()) else {
+                    return leave_unkeyed(StaDisconnectReason::AuthenticationFailed);
+                };
+                join.rsn = rsn;
                 AssociationKey::Protected(cached.pmk().duplicate())
             }
             // The profile's own policy chose this access point, and it takes none without SAE.
             (StaSecurity::Wpa3 { .. }, None) => {
-                return Err(StaDisconnectReason::AuthenticationFailed);
+                return leave_unkeyed(StaDisconnectReason::AuthenticationFailed);
             }
         };
-        Ok(JoinStep::Authenticate(
+        join.step = JoinStep::Authenticate(
             StaOpenAuthentication::new(self.config.policy.authentications),
             key,
-        ))
+        );
+        Change::Keep
+    }
+
+    /// The access point does not go on by the cached key that the join named: the key is forgotten, and the join goes on
+    /// at the same access point with a whole SAE exchange, whose association names none (IEEE Std 802.11-2024,
+    /// 12.6.8.3: the refusal "allows the non-AP STA to fall back to full SAE authentication"). `None` where the join named
+    /// none, so a refusal behind that exchange ends the join.
+    fn exchanges_anew(&mut self, join: &mut Join<T, C>) -> Option<Change<C>> {
+        join.rsn = join.rsn.without_pmkid()?;
+        self.pmksa.remove(join.access_point.bssid);
+        Some(self.begin_authentication(join))
     }
 
     fn sae_event(&mut self, join: &mut Join<T, C>, event: StaSaeEvent, now: Instant) -> Change<C> {
@@ -4331,7 +4343,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
 
     /// The join behind what its Open System authentication came to.
     fn authentication_event(
-        &self,
+        &mut self,
         join: &mut Join<T, C>,
         event: StaAuthenticationEvent,
         now: Instant,
@@ -4345,11 +4357,18 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 let key = key.duplicate();
                 self.associates(join, key, now)
             }
-            StaAuthenticationEvent::Failed(
-                StaAuthenticationFailure::Timeout
-                | StaAuthenticationFailure::PeerDisconnect(_)
-                | StaAuthenticationFailure::Rejected { .. },
-            ) => leave_unkeyed(StaDisconnectReason::AuthenticationFailed),
+            StaAuthenticationEvent::Failed(failure) => {
+                let unkeyed = || leave_unkeyed(StaDisconnectReason::AuthenticationFailed);
+                match failure {
+                    // An access point that takes no Open System authentication takes no cached key, for one goes by it.
+                    StaAuthenticationFailure::Rejected {
+                        status_code: StatusCode::UNSUPPORTED_AUTH_ALGORITHM,
+                    } => self.exchanges_anew(join).unwrap_or_else(unkeyed),
+                    StaAuthenticationFailure::Timeout
+                    | StaAuthenticationFailure::PeerDisconnect(_)
+                    | StaAuthenticationFailure::Rejected { .. } => unkeyed(),
+                }
+            }
         }
     }
 
@@ -4360,15 +4379,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 let event = authentication.on_deadline(now);
                 self.sae_event(join, event, now)
             }
-            (JoinStep::AwaitConfigured, Done::Configured) => {
-                match self.begin_authentication(join) {
-                    Ok(step) => {
-                        join.step = step;
-                        Change::Keep
-                    }
-                    Err(reason) => leave_unkeyed(reason),
-                }
-            }
+            (JoinStep::AwaitConfigured, Done::Configured) => self.begin_authentication(join),
             (
                 JoinStep::Authenticate(authentication, _),
                 Done::Frame {
@@ -4551,7 +4562,17 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         ) {
                             StaAssociationEvent::Going => Change::Keep,
                             StaAssociationEvent::Failed { failure } => {
-                                leave_unkeyed(association_failure(failure))
+                                let anew = match failure {
+                                    StaAssociationFailure::Rejected {
+                                        status_code: StatusCode::INVALID_PMKID,
+                                    } => self.exchanges_anew(join),
+                                    StaAssociationFailure::Timeout
+                                    | StaAssociationFailure::PeerDisconnect(_)
+                                    | StaAssociationFailure::Rejected { .. }
+                                    | StaAssociationFailure::ComebackRefused { .. }
+                                    | StaAssociationFailure::SecurityModeMismatch => None,
+                                };
+                                anew.unwrap_or_else(|| leave_unkeyed(association_failure(failure)))
                             }
                             StaAssociationEvent::Associated { response } => {
                                 let key = key.duplicate();

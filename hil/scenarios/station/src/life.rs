@@ -17,7 +17,7 @@ use crate::network::{Listens, Network};
 use crate::station::{ANSWER, DUT, joins, leases, names, stands};
 use crate::{GIVES_UP, LINK, ends, leaves, traffic};
 
-pub const CASES: [Case; 6] = [
+pub const CASES: [Case; 7] = [
     Case {
         name: "echoes-legacy",
         within: Duration::from_secs(240),
@@ -39,6 +39,11 @@ pub const CASES: [Case; 6] = [
         run: gone_for_good,
     },
     Case {
+        name: "lost-and-found",
+        within: Duration::from_secs(360),
+        run: lost_and_found,
+    },
+    Case {
         name: "restarts",
         within: Duration::from_secs(360),
         run: restarts,
@@ -55,6 +60,10 @@ const MOST: usize = 95;
 const SOON: Duration = Duration::from_millis(20);
 /// How often a network that is not there is asked for.
 const ABSENT: usize = 3;
+/// How often an access point is lost and found again.
+const LOSSES: usize = 3;
+/// How long the station may take to say that it lost one: its policy's silence and probes, 8.5 s, and some.
+const NOTICES: Duration = Duration::from_secs(15);
 /// How often the radio starts again in one boot.
 const RESTARTS: usize = 3;
 const COLD_STARTS: usize = 10;
@@ -199,9 +208,71 @@ fn gone_for_good(cx: &mut Cx<'_>) -> Result<(), Failure> {
     is_there_again(cx, &network)
 }
 
+/// The access point's frames end without a word, as with its power. The station says so by itself, and joins it by itself
+/// once it is there again, three times.
+fn lost_and_found(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let network = Network::served(cx, RouterSecurity::Wpa3)?;
+    names(cx, &network, Security::Wpa3, network.passphrase())?;
+    joins(cx, LINK)?;
+    leases(cx, LINK)?;
+    for time in 0..LOSSES {
+        let before = stands(cx)?;
+        network.vanishes(cx, &format!("router-vanishes-{time}"))?;
+        let begun = Instant::now();
+        let lost = until(cx, NOTICES, |link| !matches!(link, LinkStands::Linked(_)))?;
+        let noticed = begun.elapsed();
+        check(
+            lost == LinkStands::Interrupted(Why::Lost),
+            format!("an access point that vanished ended the link so: {lost:?}"),
+        )?;
+        network.comes_back(cx, &format!("router-on-{time}"))?;
+        let back = begun.elapsed();
+        let found = until(cx, LINK, |link| {
+            matches!(link, LinkStands::Linked(_) | LinkStands::GivenUp(_))
+        })?;
+        cx.measure(
+            "lost-and-found",
+            json!({
+                "time": time,
+                "noticed_ms": noticed.as_millis(),
+                "on_the_air_again_ms": back.as_millis(),
+                "linked_again_ms": begun.elapsed().as_millis(),
+                "came_to": format!("{found:?}"),
+            }),
+        );
+        check(
+            matches!(found, LinkStands::Linked(_)),
+            format!("the station did not come back: {found:?}"),
+        )?;
+        check(
+            stands(cx)?.interrupted == before.interrupted.saturating_add(1),
+            "the link was lost once",
+        )?;
+        let address = leases(cx, LINK)?;
+        datagrams(cx, "found-again", address)?;
+    }
+    leaves(cx)
+}
+
+/// Where the link stands once `is_it` says so of it, within `limit`; where it stands behind that, if it never does.
+fn until(
+    cx: &mut Cx<'_>,
+    limit: Duration,
+    is_it: impl Fn(LinkStands) -> bool,
+) -> Result<LinkStands, Failure> {
+    let begun = Instant::now();
+    loop {
+        let link = stands(cx)?.link;
+        if is_it(link) || begun.elapsed() > limit {
+            return Ok(link);
+        }
+        std::thread::sleep(LOOK);
+    }
+}
+
 /// The network is on the air again, and one Connect joins it.
 fn is_there_again(cx: &mut Cx<'_>, network: &Network) -> Result<(), Failure> {
-    network.comes_back(cx)?;
+    network.comes_back(cx, "router-on")?;
     joins(cx, LINK)?;
     let address = leases(cx, LINK)?;
     datagrams(cx, "there-again", address)?;

@@ -145,7 +145,11 @@ uses Open System authentication, names the cached PMKID in its association
 request and proves the cached PMK in the handshake. A PSK association uses
 neither that PMK nor that PMKID. A cached PMKSA is forgotten with a failed authentication,
 association or handshake, and with the access point's farewell by reason 2, 6, 7, 15, 49, 50 or 51
-(`StaDisconnectReason::forgets_the_key`), so the next Connect makes another. Host wire peers validate SAE-only, transition,
+(`StaDisconnectReason::forgets_the_key`), so the next Connect makes another. **An access point that forgot the key**, as
+one that started anew has, refuses the association that names it with status 53. The station forgets it too and goes on in
+the same join, at the same access point and without a search, with a whole SAE exchange, whose association names no key
+(IEEE Std 802.11-2024, 12.6.8.3); so does it where the Open System authentication before such an association is refused as
+an algorithm that the access point does not have, status 13. A refusal behind that exchange, and any other, ends the join. Host wire peers validate SAE-only, transition,
 PSK-only and cached connections, including the transmitted M2 MIC. They are
 not ESP32-S31 hardware evidence.
 

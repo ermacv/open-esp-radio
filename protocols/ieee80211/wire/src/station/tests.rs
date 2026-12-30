@@ -727,6 +727,9 @@ fn a_resumed_sae_selection_lists_its_pmkid_before_the_rsnxe_once() {
     assert_eq!(&bytes[22..24], &[1, 0]);
     assert_eq!(&bytes[24..40], &[0x5a; 16]);
     assert_eq!(&bytes[40..], &[244, 3, 0x22, 0x40, 0x20]);
+    // It is taken away again, and nothing is left of it.
+    assert_eq!(resumed.without_pmkid(), Some(selected));
+    assert_eq!(selected.without_pmkid(), None);
     // A second PMKID and a non-SAE selection are refused.
     assert_eq!(resumed.with_pmkid(Pmkid::from_octets([0xa5; 16])), None);
     assert_eq!(
@@ -768,6 +771,7 @@ fn a_selection_names_the_group_management_cipher_behind_its_pmkids() {
     };
     let named = selected(crate::security::ManagementProtection::Required);
     let resumed = named.with_pmkid(Pmkid::from_octets([0x5a; 16])).unwrap();
+    assert_eq!(resumed.without_pmkid(), Some(named));
     for (selected, pmkids) in [(named, &[][..]), (resumed, &[0x5a; 16])] {
         let bytes = selected.as_bytes();
         let element = &bytes[..usize::from(bytes[1]) + 2];
