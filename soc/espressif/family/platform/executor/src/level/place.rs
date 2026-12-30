@@ -3,40 +3,33 @@
     reason = "a level task's place is a static that its line's entry and its owner enter at disjoint times"
 )]
 //! A level task's place, in its static, and the operations on it: the
-//! bind, which gives the owner's handle once with the proof of rest; a
-//! start, which takes that proof; the entry's one operation, which makes,
-//! polls and drops the future and sends the output; the end, which takes the
-//! proof of the start and gives the output with its own; and the return to
-//! rest, which takes that proof and gives the proof of rest again. The
-//! owner's handle stays in its owner's place: every transition takes it by
-//! `&mut`, and the order is kept by the three zero-sized proofs.
+//! bind, which gives the owner's handle once; a start; the entry's one operation, which makes,
+//! polls and drops the future and sends the output; the end, which gives the output; and the
+//! emptying, which lets go whatever is there.
 //!
 //! Who may call each operation is its contract:
 //!
 //! - [`LevelPlace::bind`] (`unsafe`): once an image, before any other use of
 //!   the place. Its caller's token proves it.
-//! - [`LevelOwner::start`] (safe): it takes [`Resting`], which exists
-//!   only while the task's line is disabled, so no entry runs while it
-//!   writes.
+//! - [`LevelOwner::empties`] and [`LevelOwner::start`] (`unsafe`): the task's line is disabled now, by
+//!   its holder's store before the call, and no entry of it is in the middle: the
+//!   holder runs below the entry on its hart. So no entry runs while they write.
 //! - [`LevelPlace::enter`] (`unsafe`): only the line's entry, which runs only
-//!   while the line is enabled, when the owner's handle is running and does
+//!   while the line is enabled, when the owner's handle does
 //!   not touch the stage; its one call is proved by the vector's witness.
-//! - [`LevelOwner::try_ended`] (safe): the end's hand-over is the owner's end of
+//! - [`LevelOwner::poll_ended`] (safe): the end's hand-over is the owner's end of
 //!   a queue the entry sends on.
-//! - [`LevelOwner::rest`] (`unsafe`): the line is disabled now, by its
-//!   holder's store before the call, so no entry runs while it writes.
 //! - [`level_pend_at`] (`unsafe`): `data` is a bound place's
 //!   [`wake_data`](LevelPlace::wake_data), the word of a level waker.
 
 use core::cell::{Cell, UnsafeCell};
-use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
 use super::LevelHost;
 use crate::task::Wakes;
-use crate::turn::{Slot, turn};
+use crate::turn::{Slot, let_go, turn};
 use oer_portable_memory_hand_over::{WakingSpscQueue, WakingSpscReceiver, WakingSpscSender};
 
 /// The most of a start or of an output that crosses a level: two machine words.
@@ -86,8 +79,10 @@ type PendOf<H> = <<H as LevelHost>::Binding as Wakes>::LevelPend;
 // sender is the entry's alone; the end
 // split once by the bind, its receiver the owner's.
 // The start and the output cross between the entry and the owner (`Send`, by
-// `LevelHost`), the pend is shared (`Sync`, by `TaskLinePend`); the future is
-// made, polled and dropped by the entry alone.
+// `LevelHost`), the pend is shared (`Sync`, by `TaskLinePend`). The future is
+// made and polled by the entry alone, and dropped by it or, unfinished, by the owner's handle on the
+// entry's hart in the context that the entry interrupts (`LevelLine` leaves neither): one thread of
+// execution has it all its life.
 unsafe impl<H: LevelHost> Sync for LevelPlace<H> {}
 
 impl<H: LevelHost> Default for LevelPlace<H> {
@@ -101,32 +96,6 @@ impl<H: LevelHost> Default for LevelPlace<H> {
 pub struct LevelOwner<H: LevelHost> {
     place: &'static LevelPlace<H>,
     end: WakingSpscReceiver<'static, H::Output, 1>,
-}
-
-/// What a bind gives: the owner's handle and the proof of its rest.
-type Bound<H> = (LevelOwner<H>, Resting<H>);
-
-/// The proof that level task `H`'s place is at rest: its stage empty, its
-/// line disabled and its pending byte cleared. Made by the bind and by a
-/// retirement; a start takes it. Zero-sized; neither `Copy` nor `Clone`.
-#[must_use = "a task is started only with the proof of its rest"]
-pub struct Resting<H> {
-    _host: PhantomData<fn() -> H>,
-}
-
-/// The proof that level task `H` was started and that its end was not taken: made by a start, spent by
-/// the end's take. Let go, it leaves the task to run, and nobody retires it: a program whose task runs
-/// for its whole life does so. Zero-sized; neither `Copy` nor `Clone`.
-pub struct Running<H> {
-    _host: PhantomData<fn() -> H>,
-}
-
-/// The proof that level task `H`'s future returned and its output was
-/// taken: made only by [`LevelLine::try_ended`](super::LevelLine::try_ended).
-/// Zero-sized; neither `Copy` nor `Clone`.
-#[must_use = "a task returns to rest only with the proof of its end"]
-pub struct Ended<H> {
-    _host: PhantomData<fn() -> H>,
 }
 
 impl<H: LevelHost> LevelPlace<H> {
@@ -152,12 +121,12 @@ impl<H: LevelHost> LevelPlace<H> {
     }
 
     /// Bind the place: the end's hand-over split, its sender and the line's pend into their
-    /// slot; the owner's handle, and the proof of its rest.
+    /// slot; the owner's handle.
     ///
     /// # Safety
     ///
     /// Called once an image, before any other operation on the place.
-    pub(super) unsafe fn bind(&'static self, pend: PendOf<H>) -> Bound<H> {
+    pub(super) unsafe fn bind(&'static self, pend: PendOf<H>) -> LevelOwner<H> {
         // SAFETY: the caller's contract: no other access to the place exists
         // or has existed, so this is the only reference to the bound line's slot.
         let bound = unsafe { &mut *self.bound.get() };
@@ -165,10 +134,7 @@ impl<H: LevelHost> LevelPlace<H> {
         let channel = unsafe { &mut *self.end.get() };
         let (sender, end) = channel.split();
         bound.write(BoundLine { pend, sender });
-        (
-            LevelOwner { place: self, end },
-            Resting { _host: PhantomData },
-        )
+        LevelOwner { place: self, end }
     }
 
     /// The word of a level waker of this place: the bound line's address,
@@ -208,9 +174,8 @@ impl<H: LevelHost> LevelPlace<H> {
             turn(&self.future, slot, make, poll, |output| {
                 self.stage.set(Stage::Ended);
                 // The end's sender is the entry's alone. Its place is free: one
-                // output a start, and the next start needs the proof of rest,
-                // which the return to rest gives only for the proof of the
-                // end, made only with the output received.
+                // output a start, and a start empties the place first, the
+                // hand-over with it.
                 if let Some(permit) = sender.try_reserve() {
                     permit.send(output);
                 }
@@ -220,43 +185,44 @@ impl<H: LevelHost> LevelPlace<H> {
 }
 
 impl<H: LevelHost> LevelOwner<H> {
-    /// Write `start` into the place, taking the proof of its rest: no entry runs while the
-    /// owner writes, for the line is disabled as long as the proof exists. The
-    /// task's line is enabled by its holder after this.
-    pub fn start(&mut self, _resting: Resting<H>, start: H::Start) -> Running<H> {
-        self.place.stage.set(Stage::Started(start));
-        Running { _host: PhantomData }
-    }
-
-    /// Whether the end of the running task is there; if not, `cx` hears of it. It takes nothing.
-    pub fn poll_arrived(&self, _running: &Running<H>, cx: &mut Context<'_>) -> Poll<()> {
-        self.end.poll_ready(cx)
-    }
-
-    /// The task's end: if its future returned, its output and the proof.
-    ///
-    /// # Errors
-    ///
-    /// It runs still.
-    pub fn try_ended(&mut self, running: Running<H>) -> Result<(Ended<H>, H::Output), Running<H>> {
-        match self.end.try_receive() {
-            Some(output) => Ok((Ended { _host: PhantomData }, output)),
-            None => Err(running),
-        }
-    }
-
-    /// The ended task's place empty again, taking the proof of its end: the
-    /// proof of its rest.
+    /// Leave the place empty: a start that no entry took, a future that did not finish, an output that nobody took are
+    /// let go where they lie.
     ///
     /// # Safety
     ///
-    /// The task's line is disabled now, by its holder's store before the
-    /// call.
-    pub unsafe fn rest(&mut self, _ended: Ended<H>) -> Resting<H> {
-        // No entry runs (the caller's contract); the proof says the entry left
-        // the stage `Ended`.
-        self.place.stage.set(Stage::Empty);
-        Resting { _host: PhantomData }
+    /// The task's line is disabled now, by its holder's store before the call, and the caller runs on the task's hart in
+    /// a context that the entry interrupts: no entry runs, and none is in the middle.
+    pub unsafe fn empties(&mut self) {
+        match self.place.stage.replace(Stage::Empty) {
+            Stage::Started(start) => drop(start),
+            // SAFETY: at `Running` the storage holds the future that an entry made and left waiting, and the
+            // stage says `Empty` from the line above on, so nothing polls it again. No entry runs (the caller's
+            // contract), so this is the only access.
+            Stage::Running => unsafe { let_go(&self.place.future) },
+            Stage::Empty | Stage::Ended => {}
+        }
+        while self.end.try_receive().is_some() {}
+    }
+
+    /// Write `start` into the place, which is empty. The task's line is enabled by its holder after this.
+    ///
+    /// # Safety
+    ///
+    /// As [`Self::empties`], which was called before it with no entry since.
+    pub unsafe fn start(&mut self, start: H::Start) {
+        self.place.stage.set(Stage::Started(start));
+    }
+
+    /// The output of the task whose future returned; until then `cx` hears of it. It is given once a start.
+    pub fn poll_ended(&mut self, cx: &mut Context<'_>) -> Poll<H::Output> {
+        loop {
+            if let Some(output) = self.end.try_receive() {
+                return Poll::Ready(output);
+            }
+            if self.end.poll_ready(cx).is_pending() {
+                return Poll::Pending;
+            }
+        }
     }
 }
 

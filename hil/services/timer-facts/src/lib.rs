@@ -493,19 +493,18 @@ pub enum LevelWaited {
     Refused(Refusal),
 }
 
-/// The level's task ended, retired and started again with what it gave back.
+/// The level's task ended, stopped and started again with what it gave back.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct LevelRestart {
     pub disabled: DisabledPend,
 }
 
-/// What the owner does while the retired line is disabled.
+/// What the owner does while the task's line is disabled.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum DisabledPend {
-    /// Nothing: the start finds the pending byte cleared.
+    /// Nothing.
     Without,
-    /// The control: a pend stored while the line is disabled, which the
-    /// enable then finds.
+    /// It stores a pend, which the start clears before it opens the line.
     With,
 }
 

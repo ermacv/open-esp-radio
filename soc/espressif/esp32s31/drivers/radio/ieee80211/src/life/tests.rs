@@ -13,8 +13,8 @@ struct Bench {
     needs: Needs,
     mac: MacSeen,
     session: StopNeeded,
-    handler: LatchRaise<MacInterruptSeenSet>,
-    asks: LatchRaise<Asks>,
+    handler: LatchRaise<'static, MacInterruptSeenSet>,
+    asks: LatchRaise<'static, Asks>,
 }
 
 fn bench() -> Bench {

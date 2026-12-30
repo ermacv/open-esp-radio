@@ -16,7 +16,7 @@ const CONTROL_MICROS: u32 = 10_000;
 const CONTROL_REQUESTS: usize = 2;
 /// The waits after each restart: one request.
 const BEHIND_A_RESTART_MICROS: u32 = 100;
-/// The restarts before the control.
+/// The restarts of each kind.
 const RESTARTS: usize = 10;
 
 /// `requests` full requests for waits of `micros`, recorded as `name`.
@@ -79,15 +79,11 @@ pub(crate) fn level_wait(cx: &mut Cx<'_>) -> Result<(), Failure> {
     check(refuted.is_empty(), refuted.join("; "))
 }
 
-/// The late pend polls nothing, and the start polls once, or twice where a pend stood as the line was opened.
+/// The late pend polls nothing, and the start polls once, whether a pend was stored while the line was closed or not.
 pub(crate) fn restarted(answer: LevelRestarted, disabled: DisabledPend) -> Result<(), String> {
-    let polls = match disabled {
-        DisabledPend::Without => 1,
-        DisabledPend::With => 2,
-    };
     let expected = LevelRestarted::Restarted {
         late_polls: 0,
-        start_polls: polls,
+        start_polls: 1,
     };
     if answer == expected {
         Ok(())
@@ -98,7 +94,9 @@ pub(crate) fn restarted(answer: LevelRestarted, disabled: DisabledPend) -> Resul
 
 pub(crate) fn level_restart(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut refuted = Vec::new();
-    let rounds = std::iter::repeat_n(DisabledPend::Without, RESTARTS).chain([DisabledPend::With]);
+    let rounds = [DisabledPend::Without, DisabledPend::With]
+        .into_iter()
+        .flat_map(|disabled| std::iter::repeat_n(disabled, RESTARTS));
     for (round, disabled) in rounds.enumerate() {
         let answer = cx.call(LevelRestart { disabled }, ANSWER)?;
         cx.measure(
@@ -138,15 +136,15 @@ mod tests {
     }
 
     #[test]
-    fn a_restart_polls_once_its_control_twice_and_a_late_pend_never() {
+    fn a_restart_polls_once_and_a_late_pend_never() {
         let polled = |late_polls, start_polls| LevelRestarted::Restarted {
             late_polls,
             start_polls,
         };
-        assert!(restarted(polled(0, 1), DisabledPend::Without).is_ok());
-        assert!(restarted(polled(0, 2), DisabledPend::With).is_ok());
-        assert!(restarted(polled(0, 2), DisabledPend::Without).is_err());
-        assert!(restarted(polled(0, 1), DisabledPend::With).is_err());
-        assert!(restarted(polled(1, 1), DisabledPend::Without).is_err());
+        for disabled in [DisabledPend::Without, DisabledPend::With] {
+            assert!(restarted(polled(0, 1), disabled).is_ok());
+            assert!(restarted(polled(0, 2), disabled).is_err());
+            assert!(restarted(polled(1, 1), disabled).is_err());
+        }
     }
 }

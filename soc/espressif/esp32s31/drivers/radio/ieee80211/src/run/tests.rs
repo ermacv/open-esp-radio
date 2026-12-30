@@ -339,7 +339,7 @@ struct Hart<'l> {
 }
 
 /// What the handler raises: the latch alone.
-struct Hears(LatchRaise<MacInterruptSeenSet>);
+struct Hears(LatchRaise<'static, MacInterruptSeenSet>);
 
 impl HandlerRaise for Hears {
     fn raise(&mut self, seen: MacInterruptSeenSet) {

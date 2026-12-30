@@ -37,8 +37,22 @@ impl<M: oer_portable_values_bounded::Member> LatchSet for oer_portable_values_bo
     }
 }
 
-/// A latch of sets `S`, in its static. [`Latch::split`] gives its two ends
-/// once.
+/// A latch of sets `S`, in its place. [`Latch::split`] gives its two ends for as long as it lends the place: a next
+/// pair waits for both of them.
+///
+/// ```compile_fail,E0499
+/// use oer_portable_memory_hand_over::{Latch, LatchSet};
+/// #[derive(Clone, Copy)]
+/// struct Facts(u32);
+/// impl LatchSet for Facts {
+///     fn word(self) -> u32 { self.0 }
+///     fn of_word(word: u32) -> Self { Self(word) }
+/// }
+/// let mut latch = Latch::<Facts>::new();
+/// let (kept, _) = latch.split();
+/// let (second, _) = latch.split();
+/// kept.raise(Facts(1));
+/// ```
 pub struct Latch<S> {
     word: AtomicU32,
     set: PhantomData<fn() -> S>,
@@ -59,17 +73,24 @@ impl<S> Latch<S> {
         }
     }
 
-    /// The raiser's end and the reader's: the static's one split.
-    pub fn split(&'static mut self) -> (LatchRaise<S>, LatchTake<S>) {
-        let latch: &'static Self = self;
+    /// The raiser's end and the reader's, nothing raised: what an earlier pair of ends left is forgotten here.
+    pub fn split(&mut self) -> (LatchRaise<'_, S>, LatchTake<'_, S>) {
+        self.forgets();
+        let latch = &*self;
         (LatchRaise { latch }, LatchTake { latch })
     }
 
-    /// The raiser's ends of a table of latches, and the reader's.
+    fn forgets(&mut self) {
+        // ORDERING: Relaxed: no end exists yet, and what carries one to another context orders the two.
+        self.word.store(0, Ordering::Relaxed);
+    }
+
+    /// The raiser's ends of a table of latches, and the reader's, each as [`Self::split`] gives it.
     pub fn split_each<const N: usize>(
-        latches: &'static mut [Self; N],
-    ) -> ([LatchRaise<S>; N], [LatchTake<S>; N]) {
-        let latches: &'static [Self; N] = latches;
+        latches: &mut [Self; N],
+    ) -> ([LatchRaise<'_, S>; N], [LatchTake<'_, S>; N]) {
+        latches.iter_mut().for_each(Self::forgets);
+        let latches = &*latches;
         (
             latches.each_ref().map(|latch| LatchRaise { latch }),
             latches.each_ref().map(|latch| LatchTake { latch }),
@@ -78,16 +99,16 @@ impl<S> Latch<S> {
 }
 
 /// The raiser's end of a latch. Neither `Copy` nor `Clone`: one raiser.
-pub struct LatchRaise<S: 'static> {
-    latch: &'static Latch<S>,
+pub struct LatchRaise<'a, S> {
+    latch: &'a Latch<S>,
 }
 
 /// The reader's end of a latch. Neither `Copy` nor `Clone`: one reader.
-pub struct LatchTake<S: 'static> {
-    latch: &'static Latch<S>,
+pub struct LatchTake<'a, S> {
+    latch: &'a Latch<S>,
 }
 
-impl<S: LatchSet> LatchRaise<S> {
+impl<S: LatchSet> LatchRaise<'_, S> {
     /// Add `set` to what the latch holds. What the raiser wrote before it is
     /// seen by the reader whose take holds it (`Release`).
     #[expect(clippy::disallowed_methods, reason = "the latch keeps the set's word")]
@@ -98,7 +119,7 @@ impl<S: LatchSet> LatchRaise<S> {
     }
 }
 
-impl<S: LatchSet> LatchTake<S> {
+impl<S: LatchSet> LatchTake<'_, S> {
     /// Everything raised since the last take, the latch empty again. What a
     /// raiser wrote before its raise is seen after the take (`Acquire`).
     #[expect(clippy::disallowed_methods, reason = "the latch keeps the set's word")]

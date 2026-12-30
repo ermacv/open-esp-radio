@@ -9,8 +9,9 @@
 //!   first step, and each cache's arbitration is written ([`ARBITRATION`],
 //!   [`INSTRUCTION_ARBITRATION`]), whatever the loader left. Autoload off is the
 //!   known state of the three caches, compared once; one that is on is turned off in all three.
-//!   **It stays off while a program runs**: with the instruction caches loading ahead over code in the
-//!   PSRAM a hart soon ends in an instruction access fault (HW_S31_ICACHE_AUTOLOAD_FAULTS_20261229).
+//!   **It stays off while a program runs**: over code in the PSRAM an instruction cache that loads ahead under
+//!   [`INSTRUCTION_ARBITRATION`] ends its hart in an instruction access fault, and under the other arbitration
+//!   it makes the program slower (HW_S31_ICACHE_AUTOLOAD_ARBITRATION_20261230).
 //!   Neither the ROM's suspension nor what runs under it meets a cache that
 //!   loads ahead by itself, so a suspension saves and restarts nothing.
 //! - **The suspension** ([`suspend`]): a core's instruction fetch stopped
@@ -129,9 +130,12 @@ pub const SYNC: BootWait = wait!("cache-sync", Duration::from_millis(50));
 pub const ARBITRATION: CacheArbitration = CacheArbitration::Random;
 
 /// How each instruction cache picks, in every image: at random, as the vendor's
-/// loader sets it. Each serves one hart, so the data cache's fault is not theirs.
+/// loader sets it. Each serves one hart, and so nobody but its own autoload can keep that hart's fetch
+/// waiting: with it on, a fetch waits past its bus's limit and faults. **So this value stands only with
+/// the autoload off**, as [`take`] leaves it.
 ///
 /// SOURCE(esp32s31): ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION,
+/// HW_S31_ICACHE_AUTOLOAD_ARBITRATION_20261230 and HW_S31_ICACHE_AUTOLOAD_FAULTS_20261229 (one hart and two),
 /// HW_S31_WORDS_AT_BOOT_20261224 (what the loader leaves, and the ROM not).
 pub const INSTRUCTION_ARBITRATION: CacheArbitration = CacheArbitration::Random;
 

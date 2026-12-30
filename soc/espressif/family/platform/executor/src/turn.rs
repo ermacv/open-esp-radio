@@ -74,7 +74,7 @@ fn make_in_place<S, F>(storage: &mut MaybeUninit<F>, start: S, make: impl FnOnce
     storage.write(make(start));
 }
 
-/// The finished future dropped in its storage. Never inlined: a large
+/// A future dropped in its storage. Never inlined: a large
 /// future's state-dependent drop stays out of the turn's frame.
 ///
 /// # Safety
@@ -84,6 +84,20 @@ fn make_in_place<S, F>(storage: &mut MaybeUninit<F>, start: S, make: impl FnOnce
 unsafe fn drop_in_place<F>(storage: &mut MaybeUninit<F>) {
     // SAFETY: the caller's contract.
     unsafe { storage.assume_init_drop() };
+}
+
+/// Let go of a future that lives in a static place and did not finish: dropped there, with what it holds.
+///
+/// # Safety
+///
+/// `future` holds the future an earlier [`turn`] made and left [`Turned::Live`], and nothing polls or reads it after
+/// this. The caller has the only access to it until this returns, on the hart and in no other context than one that
+/// the turns interrupt.
+pub(crate) unsafe fn let_go<F>(future: &'static UnsafeCell<MaybeUninit<F>>) {
+    // SAFETY: the caller's contract: the only access to the storage.
+    let storage = unsafe { &mut *future.get() };
+    // SAFETY: the caller's contract: it holds the future, which nobody has after this.
+    unsafe { drop_in_place(storage) };
 }
 
 #[cfg(test)]
