@@ -176,12 +176,14 @@ clocks = [
   { role = "adc", field = "MODEM_SYSCON.CLK_CONF1.CLK_FE_ADC_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L562"] },
   { role = "sar", field = "MODEM_SYSCON.CLK_CONF.PWDET_SAR_CLOCK_ENA", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L37"] },
 ]
+# RST_FE alone puts the registers at their reset; each of the other four alone changes none of the 84 words that
+# were read.
 resets = [
   { role = "block", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_FE", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L297"], registers = { sources = ["HW_S31_FRONT_END_RESET_20261229"] } },
-  { role = "detector", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_FE_PWDET_ADC", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_STRUCT_H_L102"] },
-  { role = "dac", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_FE_DAC", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_STRUCT_H_L103"] },
-  { role = "adc", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_FE_ADC", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_STRUCT_H_L104"] },
-  { role = "ahb", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_FE_AHB", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_STRUCT_H_L105"] },
+  { role = "detector", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_FE_PWDET_ADC", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_STRUCT_H_L102", "HW_S31_FRONT_END_RESET_20261229"] },
+  { role = "dac", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_FE_DAC", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_STRUCT_H_L103", "HW_S31_FRONT_END_RESET_20261229"] },
+  { role = "adc", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_FE_ADC", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_STRUCT_H_L104", "HW_S31_FRONT_END_RESET_20261229"] },
+  { role = "ahb", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_FE_AHB", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_STRUCT_H_L105", "HW_S31_FRONT_END_RESET_20261229"] },
 ]
 
 [[instances]]
@@ -260,8 +262,11 @@ clocks = [
   { role = "f80x1", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIBB_80X1_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L477"] },
   { role = "f160x1", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIBB_160X1_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L483"] },
 ]
+# The line leaves the registers: 46 words of 47 that were read held a registration's values over its pulse, and
+# the 47th differs between any two runs, the vendor's too. The words nobody read, and what the line does reset, no source
+# says, so it has no `registers`.
 resets = [
-  { role = "block", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_WIFIBB", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L283"] },
+  { role = "block", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_WIFIBB", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L283", "HW_S31_BASEBAND_RESET_AFTER_REGISTRATION_20261218"] },
 ]
 
 [[instances]]
@@ -510,6 +515,8 @@ clocks = [
   { role = "pll", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_PLL_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L376"] },
   { role = "core", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_CORE_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L470"] },
 ]
+# What the pair does to the registers no source says: the vendor's function is "Reset PSRAM module clock", and no
+# board was read behind it. So neither has `registers`.
 resets = [
   { role = "axi", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_AXI_RST_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L394"] },
   { role = "apb", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_APB_RST_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L395"] },
@@ -529,6 +536,8 @@ clocks = [
   { role = "pll", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_PLL_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L376"] },
   { role = "core", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_CORE_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L470"] },
 ]
+# What the pair does to the registers no source says: the vendor's function is "Reset PSRAM module clock", and no
+# board was read behind it. So neither has `registers`.
 resets = [
   { role = "axi", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_AXI_RST_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L394"] },
   { role = "apb", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_APB_RST_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L395"] },
