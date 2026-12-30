@@ -24,6 +24,12 @@ const EACH: u32 = 4;
 /// A hart's time in its wait for an interrupt since its start; `None` where the image keeps no account.
 pub trait Idles {
     fn idle(&self) -> Option<Duration>;
+    /// MEASURE.
+    fn begin(&self) {}
+    /// MEASURE.
+    fn counted(&self) -> Option<[u64; 10]> {
+        None
+    }
 }
 
 impl<F: Fn() -> Option<Duration>> Idles for F {
@@ -97,6 +103,7 @@ struct Window<'a, I> {
 
 impl<'a, I: Idles> Window<'a, I> {
     fn from(begun: Instant, idles: &'a I) -> Self {
+        idles.begin();
         Self {
             begun,
             idle: idles.idle(),
@@ -118,6 +125,7 @@ impl<'a, I: Idles> Window<'a, I> {
             beside: None,
             meanwhile: None,
             refused: None,
+            counted: self.idles.counted(),
         })
     }
 }

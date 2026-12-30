@@ -363,6 +363,9 @@ pub struct Moved {
     pub meanwhile: Option<u32>,
     /// What the radio refused from the host's question to its answer; `None` where no data flowed.
     pub refused: Option<Counts>,
+    /// MEASURE: of the network's hart: cycles, instructions; instruction bus 0: hits, waited, lines; data bus 0: accesses,
+    /// waited, lines, lines back; whether a count of either ran over.
+    pub counted: Option<[u64; 10]>,
 }
 
 /// The console's hart, from the host's question to its answer.

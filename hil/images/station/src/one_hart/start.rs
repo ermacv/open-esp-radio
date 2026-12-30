@@ -30,9 +30,10 @@ use oer_portable_memory_placement::{Next, Place, pinned, zeroed::zeroed};
 use crate::commands::{AsksStanding, Commands};
 use crate::place::{self, Ends, Made, Places};
 use crate::settings::start::{PHY, SETTINGS};
-use crate::speed::NothingBeside;
+use crate::speed::{Idles, NothingBeside};
 use crate::stands::{Address, NOTHING, Reads, follow};
 use crate::{echo, services};
+use oer_soc_espressif_esp32s31_ip_cache_block::counters::{Bus, CacheCounters};
 
 /// The console's state: only the console's future touches it.
 static WRITER: Place<OfWriter, Writer> = Place::new(Writer::new());
@@ -217,12 +218,56 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
                 PHY,
                 (time.clock, NothingBeside),
             ),
+            cache: chip.cache_counters,
         },
     ) {}
 }
 
+/// MEASURE: what the hart counts of a window.
+struct Counts<I> {
+    idles: I,
+    cache: core::cell::RefCell<CacheCounters>,
+    from: core::cell::Cell<[u64; 2]>,
+}
+
+fn own_counts() -> [u64; 2] {
+    [
+        oer_portable_machine_riscv::cycle64().count(),
+        oer_portable_machine_riscv::instret64(),
+    ]
+}
+
+impl<I: Fn() -> Option<oer::time::Duration>> Idles for Counts<I> {
+    fn idle(&self) -> Option<oer::time::Duration> {
+        (self.idles)()
+    }
+    fn begin(&self) {
+        self.cache
+            .borrow_mut()
+            .start(Bus::Ibus0.set().union(Bus::Dbus0.set()));
+        self.from.set(own_counts());
+    }
+    fn counted(&self) -> Option<[u64; 10]> {
+        let ([cycles, instructions], [c0, i0]) = (own_counts(), self.from.get());
+        let s = self.cache.borrow().snapshot();
+        Some([
+            cycles.wrapping_sub(c0),
+            instructions.wrapping_sub(i0),
+            s.ibus0.hits.into(),
+            u64::from(s.ibus0.waited.count()),
+            s.ibus0.lines_filled.into(),
+            s.dbus0.accesses.into(),
+            u64::from(s.dbus0.waited.count()),
+            s.dbus0.lines_filled.into(),
+            s.dbus0.lines_written_back.into(),
+            u64::from(s.ibus0.overflowed) * 2 + u64::from(s.dbus0.overflowed),
+        ])
+    }
+}
+
 /// What the users of the radio have.
 struct Beside<'a, C> {
+    cache: CacheCounters,
     runner: Runner<'a>,
     /// The station's address.
     own: Eui48,
@@ -290,10 +335,15 @@ fn users<C: Clock>(
         lease: (ask_lease, mut leased),
         sampler,
         station: (commands, standing),
+        cache,
     } = beside;
     let Ends { mut udp, mut tcp } = ends;
     let on_hart = runner.hart.on_hart();
-    let idles = || idle_of(&on_hart).map(|account| account.idle);
+    let idles = Counts {
+        idles: || idle_of(&on_hart).map(|account| account.idle),
+        cache: core::cell::RefCell::new(cache),
+        from: core::cell::Cell::new([0; 2]),
+    };
     let address = service.watch(address);
     let stands = Latest::new(NOTHING);
     let reads = Reads {
