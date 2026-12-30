@@ -31,10 +31,8 @@ pub struct Last;
 const CASES: [Last; 1] = [Last];
 const KEY: ChainKey = ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST));
 
-/// What each word holds before: in the validity word, all 25 entries valid, its bits above them
-/// zero, as they are after the MAC's reset.
-pub(super) const EVERY_ENTRY: u32 =
-    !oer_ip_espressif_wifi_mac_block::registers::key_valid_bitmap::RESERVED_HIGH_MASK;
+/// What each word holds before: every entry valid, and the bits above them, which both sides keep.
+pub(super) const ONES: u32 = u32::MAX;
 
 /// The pair.
 pub const PAIR: Pair<Last> = Pair {
@@ -50,7 +48,7 @@ pub const PAIR: Pair<Last> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fill: EVERY_ENTRY,
+    fill: ONES,
     models: super::as_written,
     run_ours,
     answered: &[],
@@ -124,7 +122,7 @@ pub(super) fn expected(vendor: &[Step], cipher: Offset) -> Vec<Step> {
             offset: MAC_LOCAL_TIME,
             width: Width::Word,
             direction: Direction::Read,
-            value: EVERY_ENTRY,
+            value: ONES,
         })])
         .chain([Step::Access(RawAccess {
             region: regions::wifi_mac::REGION,

@@ -30,16 +30,6 @@ impl<P: Placement> BasebandConfig<P> {
         Self(part)
     }
 
-    /// Clear the enable and the unnamed bit beside it, as a registration begins.
-    ///
-    /// SOURCE: S31_MODEM_SYSCON_STRUCT, S31_ESP_PACS_SVD.
-    pub fn clear_cold_start(&mut self) {
-        self.0.modify_wifi_bb_cfg(|w| {
-            w.clear_bit_0_opaque();
-            w.set_wifi_enable(WifiEnable::Disabled);
-        });
-    }
-
     /// Switch the baseband on or off.
     ///
     /// SOURCE: S31_MODEM_SYSCON_STRUCT, S31_ESP_PACS_SVD.
