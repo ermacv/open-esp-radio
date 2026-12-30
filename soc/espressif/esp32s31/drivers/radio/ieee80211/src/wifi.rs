@@ -756,7 +756,11 @@ impl<M: MacPlaces> Reception for Heard<'_, M> {
         self.writes.asks(head)
     }
     fn verified(&self, header: &RxHeader, began: Reading<MacTime>) -> RxCryptoStatus {
-        oer_portable_machine_riscv::probe::aged(self.mac.mac_local_time().since(began).count());
+        let age = self.mac.mac_local_time().since(began).count();
+        let aged = crate::AGED.shared();
+        if age > aged.load(core::sync::atomic::Ordering::Relaxed) {
+            aged.store(age, core::sync::atomic::Ordering::Relaxed);
+        }
         self.writes
             .verified((header, began), || self.mac.mac_local_time())
     }
@@ -933,6 +937,11 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
     const RING: RingUnits = W::UNITS;
 
     fn round_open(&mut self, _: &Sealed, _: Instant) -> usize {
+        oer_portable_machine_riscv::probe::aged(
+            crate::AGED
+                .shared()
+                .swap(0, core::sync::atomic::Ordering::Relaxed),
+        );
         oer_portable_machine_riscv::probe::look(
             crate::TOLD
                 .shared()

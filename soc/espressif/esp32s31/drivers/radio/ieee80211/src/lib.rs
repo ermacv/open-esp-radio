@@ -131,6 +131,8 @@ pub const fn units_per_interrupt<const RING: usize, const WINDOW: usize>() -> Rx
 oer_soc_espressif_family_contracts_layout::uncached_static! {
     /// MEASURE: when the MAC told of a unit that nobody looked at yet.
     pub(crate) static TOLD: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0), shared, in "measure_told";
+    /// MEASURE: how old the oldest unit was.
+    pub(crate) static AGED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0), shared, in "measure_aged";
 }
 
 #[cfg(test)]
