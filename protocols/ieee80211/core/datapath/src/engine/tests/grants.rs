@@ -10,6 +10,11 @@ use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
 const UP0: WmmUserPriority = WmmUserPriority::UP0;
 const UP3: WmmUserPriority = WmmUserPriority::UP3;
 
+std::thread_local! {
+    /// The walks of this test's engine over all of the port's buffers.
+    pub(in crate::engine) static BOOK_WALKS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
 type Engine<'r, 'id> = StationEngine<'r, 'id, 4>;
 
 /// A station whose network answers when the test says so.
@@ -419,5 +424,24 @@ fn a_queue_being_written_for_has_its_categorys_next_publication() {
         let _ = answered(engine, &mut around);
         assert_eq!(out(&around), 1, "1 went, and 2 is granted beside it");
         assert!(around.net.held[0].priorities().has(UP3));
+    });
+}
+
+/// The port's buffers are gone over for a buffer that somebody waits for, once a look, and for nobody
+/// else: not as an answer is laid behind which nothing waits, nor at a chain's end.
+#[test]
+fn the_buffers_that_are_out_are_counted_only_where_somebody_waits() {
+    let walks = || BOOK_WALKS.with(core::cell::Cell::get);
+    on_later(|engine, mut around| {
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(walks(), 0, "nobody asked");
+        around.net.offer(1, UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(out(&around), 1);
+        assert_eq!(walks(), 1, "one look, and none behind the grant");
+        let _ = answered(engine, &mut around);
+        ends(engine, &mut around, Air::Ack);
+        assert!(laid(&around).is_empty(), "it went");
+        assert_eq!(walks(), 1, "nothing more waits");
     });
 }
