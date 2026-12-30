@@ -7,7 +7,7 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     bf_report_rate, broadcast_ru_high, broadcast_ru_low, bssid_high, dictionaries::ErsuAckRate,
     ersu_ack_rate, ersu_and_vht_control as uplink, he_buffer_status_control as status,
     he_default_control as defaults, he_packet_padding as padding, multi_bssid_control as control,
-    rx_field_control,
+    multi_bssid_high, rx_field_control,
 };
 use oer_ip_espressif_wifi_mac_block::with_open;
 use oer_portable_machine_model::{Direction, JournalLog, RawAccess, offset};
@@ -22,7 +22,7 @@ pub struct Leave;
 const CASES: [Leave; 1] = [Leave];
 
 /// What every word holds as the pair begins: every bit that a leave clears.
-const FILL: u32 = !control::MULTI_BSSID_ENABLE_MASK;
+const FILL: u32 = u32::MAX;
 /// And zeros, but for what the MAC's start sets for good.
 const ENABLES: u32 = control::BSS_COLOR_ENABLE_MASK | control::PARTIAL_BSS_COLOR_ENABLE_MASK;
 
@@ -43,7 +43,7 @@ pub const PAIR: Pair<Leave> = Pair {
     cases: &CASES,
     starts: super::Starts::Its {
         fills: &[FILL, ENABLES],
-        why: "the color's two enables stand, as the MAC's start leaves them, and the MAC has one BSSID",
+        why: "the color's two enables stand, as the MAC's start leaves them",
     },
     models: super::as_written,
     run_ours,
@@ -52,6 +52,7 @@ pub const PAIR: Pair<Leave> = Pair {
         "the match of the BSSID and the bitmap of the colors go in the same operation",
         "both color enables are set, as the start leaves them",
         "the identifier and all that an association wrote are as the start leaves them",
+        "the MAC is told of no set of BSSIDs any more",
     ],
     expected: super::Expected::from_the_start(expected),
 };
@@ -120,7 +121,16 @@ fn behind() -> Vec<(Offset, u32, u32)> {
             defaults::DEFAULT_PE_DURATION_MASK,
             0,
         ),
-        // `hal_he_set_co_hosted_bss(0, 0)`, behind its read of the word.
+        // `hal_he_clr_multi_bssid`, without the mask, which the next has too, and the queues' bits, which
+        // stand cleared.
+        (CONTROL, control::MULTI_BSSID_ENABLE_MASK, 0),
+        (CONTROL, control::BSSID_BYTE_5_MASK, 0),
+        (
+            offset!(multi_bssid_high::OFFSET),
+            multi_bssid_high::BSSID_INDEX_MASK,
+            0,
+        ),
+        // `hal_he_set_co_hosted_bss(0, 0)`.
         (CONTROL, control::CO_HOSTED_ENABLE_MASK, 0),
         (CONTROL, 0, control::MULTI_BSSID_MASK_MASK),
         // `hal_he_set_ersu(0)`, as `hal_he_init` calls it.
@@ -186,6 +196,12 @@ fn behind() -> Vec<(Offset, u32, u32)> {
 ///    item comes from our decision. SOURCE: `HW_WIFIMAC_TRIGGER_ANSWERS_BROADCAST_20261224`,
 ///    where the MAC with these values answered nothing and the next association was answered as before;
 ///    the architect's word, 2026-12-24.
+/// 4. **The MAC is told of no set of BSSIDs any more**: the set's bit, the octet and the index are the
+///    start's, and the mask with item 3. The vendor ends a set as the next network is outside one, by
+///    `hal_he_clr_multi_bssid`, and leaves bit 17 of `+0x080` as the set had it. Ours never sets that
+///    bit ([`super::bssid_set`]), so it is as the start left it without a write. SOURCE: Blobray
+///    `function-records` of `hal_he_clr_multi_bssid` on `pin:esp32s31/libpp` and of `sta_update_mbssid`
+///    on `pin:esp32s31/libnet80211`; the architect's word, 2026-12-30.
 fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
     let Some(Step::Access(of_the_mac)) = vendor.first() else {
         return Vec::new();
@@ -235,9 +251,6 @@ fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
         }
     }
     for item in behind() {
-        if item.0 == CONTROL && item.1 == control::CO_HOSTED_ENABLE_MASK {
-            read(&mut accesses, CONTROL);
-        }
         change(&mut accesses, item);
     }
     accesses.into_iter().map(Step::Access).collect()

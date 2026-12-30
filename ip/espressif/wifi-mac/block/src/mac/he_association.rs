@@ -126,18 +126,66 @@ pub struct MacHePeerConfig {
     pub bss_color: MacHeBssColor,
     pub bss_color_enabled: BssColorEnable,
     pub partial_bss_color: PartialBssColorEnable,
-    /// The HE Operation's Max Co-Hosted BSSID Indicator of a co-hosted BSS;
-    /// `None` when it announces none.
-    pub max_co_hosted_bssid_indicator: Option<MacMaxCoHostedBssidIndicator>,
     pub extended_range_single_user: AutoAckAllowErsu,
 }
 
-/// One interface-zero HE20 association: the peer's parsed state, the
-/// station's association identifier and the access point's minimum MPDU
+/// A set of BSSIDs with one beacon for all, and the place in it of the network that the station joins
+/// (IEEE Std 802.11-2024, 11.1.3.8).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MacBssidSet {
+    /// The bits in which the members' last octets differ.
+    differ: u8,
+    /// The network's index in the set: zero is the one that sends the beacon.
+    index: u8,
+    /// The last octet of the BSSID that sends the beacon.
+    transmitted: u8,
+}
+
+impl MacBssidSet {
+    /// The set of `2^n` BSSIDs, `n` the Max BSSID Indicator, 1 to 8, which is `indicator` and one, whose
+    /// beacon comes from a BSSID that ends in `transmitted`; the station's network is number `index`.
+    /// `None` where the set has no such number.
+    ///
+    /// ```
+    /// use oer_ip_espressif_wifi_mac_block::MacBssidSet;
+    /// use oer_portable_values_bounded::Index;
+    /// let four = Index::constant::<1>();
+    /// assert!(MacBssidSet::new(four, 3, 0x50).is_some());
+    /// assert!(MacBssidSet::new(four, 4, 0x50).is_none());
+    /// ```
+    pub const fn new(indicator: Index<8>, index: u8, transmitted: u8) -> Option<Self> {
+        // The indicator and one is eight at the most.
+        let members = 2_u32.wrapping_shl(indicator.to_u32());
+        let [differ, ..] = members.wrapping_sub(1).to_le_bytes();
+        if index > differ {
+            return None;
+        }
+        Some(Self {
+            differ,
+            index,
+            transmitted,
+        })
+    }
+}
+
+/// How the network of an association stands to others of its access point. An access point is of a set
+/// with one beacon or of a co-hosted set, never of both (IEEE Std 802.11-2024, 11.1.3.8.1).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MacHeNetwork {
+    /// Its beacon is its own: the HE Operation's Max Co-Hosted BSSID Indicator, `None` when it announces
+    /// no co-hosted set.
+    Outside(Option<MacMaxCoHostedBssidIndicator>),
+    /// It is in the set that [`Mac::join_bssid_set`] told the MAC of.
+    Within(MacBssidSet),
+}
+
+/// One interface-zero HE20 association: the peer's parsed state, its network's place among its access
+/// point's, the station's association identifier and the access point's minimum MPDU
 /// start spacing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHeAssociation {
     pub peer: MacHePeerConfig,
+    pub network: MacHeNetwork,
     pub association_id: MacAssociationId,
     pub minimum_mpdu_start_spacing: MacMinimumMpduStartSpacing,
 }
@@ -212,17 +260,14 @@ impl<P: Placement> Mac<P> {
     /// `0x2010_4020`) is set; else, co-hosted, set CO_HOSTED_ENABLE (bit 18)
     /// and replace MULTI_BSSID_MASK (bits 16:9) by `(-1 << indicator) & 0xff`
     /// (`sll` takes the shift modulo 32); not co-hosted, clear bit 18 and
-    /// set every mask bit. Two fresh-read RMWs either way, as the cold
-    /// init's `hal_he_set_co_hosted_bss(0, 0)` keeps its guard read. The
-    /// vendor then reads the word once more for its log, and ours does not (the pair `he-co-hosted`).
+    /// set every mask bit. Two fresh-read RMWs either way. Ours does not ask the word whether there is a
+    /// set, for its caller knows ([`MacHeNetwork`]), and does not read it once more for a log (the pair
+    /// `he-co-hosted`).
     pub fn set_co_hosted_bss(
         &mut self,
         max_co_hosted_bssid_indicator: Option<MacMaxCoHostedBssidIndicator>,
     ) {
         let words = &mut self.words;
-        if words.read_multi_bssid_control().multi_bssid_enable() {
-            return;
-        }
         match max_co_hosted_bssid_indicator {
             Some(indicator) => {
                 // The indicator is below nine.
@@ -243,6 +288,46 @@ impl<P: Placement> Mac<P> {
                 });
             }
         }
+    }
+
+    /// Tell the MAC of the set that the station's network is in, so that it takes the beacon of the
+    /// BSSID that sends it. Before the association, where the vendor has it, and
+    /// [`Self::clear_he_association`] ends it. A network outside a set has no such call.
+    ///
+    /// Bit 17 of `0x2010_4080` (`ABORT_FRAMES_FROM_TRANS_BSSID`) is not written: the word is the receive
+    /// walker's, with its doorbell, and has one writer, the ring's server. The vendor sets the bit for an
+    /// index that is not zero, clears it for zero and leaves it as it is at the set's end. Nothing of
+    /// ours sets it, so it stands as the start left it; what it does to the beacon is not established.
+    ///
+    /// SOURCE(esp32s31): complete `libpp[hal_mac_ctl.o]::hal_he_set_multi_bssid`, as
+    /// `libnet80211[ieee80211_mbssid.o]::sta_update_mbssid` calls it; the pair `bssid-set`.
+    pub fn join_bssid_set(&mut self, set: MacBssidSet) {
+        let words = &mut self.words;
+        for physical in Index::<8>::every().rev() {
+            words.modify_queue_control(physical, |w| {
+                w.clear_qos_null_to_translated_bss();
+            });
+        }
+        for queue in Index::<3>::every().rev() {
+            words.modify_qos_null_translation_control(queue, |w| {
+                w.clear_qos_null_ra_to_translated_bss();
+            });
+        }
+        words.modify_multi_bssid_control(|w| {
+            w.clear_co_hosted_enable();
+        });
+        words.modify_multi_bssid_control(|w| {
+            w.set_multi_bssid_enable();
+        });
+        words.modify_multi_bssid_control(|w| {
+            w.set_bssid_byte_5(set.transmitted);
+        });
+        words.modify_multi_bssid_control(|w| {
+            w.set_multi_bssid_mask(!set.differ);
+        });
+        words.modify_multi_bssid_high(|w| {
+            w.set_bssid_index(set.index);
+        });
     }
 
     /// The packet padding of each constellation. The vendor has one number for all five, and ours
@@ -313,9 +398,8 @@ impl<P: Placement> Mac<P> {
     /// advertises a threshold, and the vendor's threshold table
     /// (`ic_set_he_rts_threshold_bytes_tab`) is not ported.
     ///
-    /// The first identifier of the broadcast units is zero, that of an access
-    /// point outside a set of several BSSIDs: this station never enables
-    /// Multiple BSSID (`ic_set_sta` passes the node's place in the set).
+    /// The first identifier of the broadcast units is the network's index in its set, zero outside one, as
+    /// `ic_set_sta` passes the node's place in the set.
     ///
     /// SOURCE(esp32s31): `BLOB_LIBPP_HE_ASSOCIATION_RUN_20261228`, the nine calls run against this.
     ///
@@ -325,6 +409,7 @@ impl<P: Placement> Mac<P> {
     pub fn install_he_association(&mut self, association: MacHeAssociation) {
         let MacHeAssociation {
             peer,
+            network,
             association_id,
             minimum_mpdu_start_spacing,
         } = association;
@@ -339,7 +424,9 @@ impl<P: Placement> Mac<P> {
         self.words.modify_he_default_control(|w| {
             w.set_default_pe_duration(peer.default_packet_extension.field());
         });
-        self.set_co_hosted_bss(peer.max_co_hosted_bssid_indicator);
+        if let MacHeNetwork::Outside(indicator) = network {
+            self.set_co_hosted_bss(indicator);
+        }
         // SOURCE(esp32s31): complete pinned `libpp.a[hal_mac_ctl.o]::hal_he_disable_rts_threshold`
         // (size `0x32`): bit 17 of each ordinary queue's HE RTS word, queue
         // 0 first; `ieee80211_parse_heopr` calls it (+0x2ae) for a threshold
@@ -348,14 +435,15 @@ impl<P: Placement> Mac<P> {
         self.disable_he_rts_threshold();
         self.set_extended_range_single_user(peer.extended_range_single_user);
 
-        self.set_spacing_and_identifier(minimum_mpdu_start_spacing, association_id);
+        self.set_spacing_and_identifier(minimum_mpdu_start_spacing, association_id, network);
         self.set_he_packet_padding(peer.packet_padding);
         self.init_buffer_status_report();
     }
 
     /// The access point's spacing and the station's identifier, which is also
-    /// the one whose resource units the station takes, then the units of
-    /// identifier zero, those of every station of a single BSS.
+    /// the one whose resource units the station takes, then the units of every station of its network,
+    /// whose identifier is the network's index in its set, and those of every station of the set, 2047;
+    /// outside a set both are zero (IEEE Std 802.11-2024, 26.5.1.2).
     ///
     /// SOURCE(esp32s31): complete pinned
     /// `libpp.a[hal_mac_ctl.o]::hal_he_set_mmss_and_aid`, size `0x82`,
@@ -363,11 +451,13 @@ impl<P: Placement> Mac<P> {
     /// `0x2010_4038`, a read of `0x2010_4020` and the tail call
     /// `hal_he_set_bcast_ru(index, second, 0)`, where `index` is the node's
     /// place in a set of several BSSIDs, zero outside one, and `second` is
-    /// every bit while the MAC has several and zero while it has one.
+    /// every bit while the MAC has several and zero while it has one. Ours has both by the value of
+    /// `network` and does not read the word.
     fn set_spacing_and_identifier(
         &mut self,
         spacing: MacMinimumMpduStartSpacing,
         identifier: MacAssociationId,
+        network: MacHeNetwork,
     ) {
         let words = &mut self.words;
         words.modify_bssid_high(Index::constant::<0>(), |w| {
@@ -379,12 +469,14 @@ impl<P: Placement> Mac<P> {
         words.modify_broadcast_ru_low(|w| {
             w.set_association_id(identifier.0);
         });
-        let second = if words.read_multi_bssid_control().multi_bssid_enable() {
-            U32::constant::<{ broadcast_ru_high::LOW_VALUE_MAX }>()
-        } else {
-            U32::ZERO
+        let (first, second) = match network {
+            MacHeNetwork::Outside(_) => (U32::ZERO, U32::ZERO),
+            MacHeNetwork::Within(MacBssidSet { index, .. }) => (
+                U32::field::<0>(index.into()),
+                U32::constant::<{ broadcast_ru_high::LOW_VALUE_MAX }>(),
+            ),
         };
-        self.set_broadcast_resource_units(U32::ZERO, second);
+        self.set_broadcast_resource_units(first, second);
     }
 
     /// Remove the interface-zero HE association, or the BSS joined for one: each word that
@@ -430,6 +522,16 @@ impl<P: Placement> Mac<P> {
         self.set_he_packet_padding(MacHePacketPaddings::all(MacHePacketPadding::None));
         self.words.modify_he_default_control(|w| {
             w.set_default_pe_duration(MacHeDefaultPacketExtension::None.field());
+        });
+        // The set of BSSIDs, and the mask that it shares with the co-hosted one.
+        self.words.modify_multi_bssid_control(|w| {
+            w.clear_multi_bssid_enable();
+        });
+        self.words.modify_multi_bssid_control(|w| {
+            w.set_bssid_byte_5(0);
+        });
+        self.words.modify_multi_bssid_high(|w| {
+            w.set_bssid_index(0);
         });
         self.set_co_hosted_bss(None);
         self.set_extended_range_single_user(AutoAckAllowErsu::Allowed);
