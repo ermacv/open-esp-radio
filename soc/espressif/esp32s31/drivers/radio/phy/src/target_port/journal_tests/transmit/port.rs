@@ -537,7 +537,9 @@ fn the_level_sets_the_fields_and_writes_them_back() {
                     ))
                 );
             }
-            Readiness::AtFirstRead | Readiness::After(_) => assert!(result.is_ok(), "{result:?}"),
+            Readiness::AtFirstRead | Readiness::After(_) | Readiness::BusyReads(_) => {
+                assert!(result.is_ok(), "{result:?}")
+            }
         }
     }
 }
