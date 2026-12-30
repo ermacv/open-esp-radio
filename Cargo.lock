@@ -1879,6 +1879,7 @@ dependencies = [
 name = "oer-hil-host-air"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-values-power",
  "oer-portable-values-wire",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-wire",
@@ -2418,6 +2419,14 @@ dependencies = [
 
 [[package]]
 name = "oer-hil-scenarios-station-he"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-host-harness",
+ "oer-hil-scenarios-station",
+]
+
+[[package]]
+name = "oer-hil-scenarios-station-he-held"
 version = "0.1.0"
 dependencies = [
  "oer-hil-host-harness",

@@ -93,7 +93,7 @@ fn ht(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )
 }
 
-const fn demanding(basic: HeBasicSet) -> RouterFormat {
+pub const fn demanding(basic: HeBasicSet) -> RouterFormat {
     RouterFormat::He {
         width: RouterChannelWidth::Mhz20,
         basic,

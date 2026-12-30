@@ -4,6 +4,7 @@
 mod beside;
 mod hart;
 mod he;
+mod held;
 mod measured;
 mod network;
 mod station;
@@ -24,6 +25,7 @@ use serde_json::json;
 
 pub use crate::beside::main as beside_others;
 pub use crate::he::main as he;
+pub use crate::held::main as he_held;
 use crate::network::Network;
 use crate::station::{ANSWER, DUT, joins, leases, leases_in, names, stands};
 

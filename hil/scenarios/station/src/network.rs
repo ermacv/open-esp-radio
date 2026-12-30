@@ -4,15 +4,15 @@ use std::io::Read as _;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
-use oer_hil_host_air::{Joining, joining};
+use oer_hil_host_air::{Joining, Levels, joining, levels};
 use oer_hil_host_harness::{Cause, Cx, Failure, Need, Operating, Operation};
 use oer_lab_records::{
     claims::spectrum::{self, Emits},
     laptop::{LaptopBeacons, LaptopCoexistence, LaptopName, LaptopNetwork, LaptopOperation},
     readiness::{LAPTOP, ROUTER},
     router::{
-        CaptureWidth, RouterChannelWidth, RouterCoexistence, RouterFormat, RouterOperation,
-        RouterSecurity, RouterStation,
+        CAPTURE_OCTETS, CaptureWidth, HeldRate, RouterChannelWidth, RouterCoexistence,
+        RouterFormat, RouterOperation, RouterSecurity, RouterStation,
     },
     station_link::StationLink,
 };
@@ -141,6 +141,22 @@ impl Network {
         })
     }
 
+    /// The router sends the stations of `rate`'s format by it alone, while the operation runs.
+    pub fn holds(cx: &mut Cx<'_>, name: &str, rate: HeldRate) -> Result<Operating, Failure> {
+        let request = RouterOperation::HoldRate { rate };
+        let holds = cx.operate(name, Operation::Router { request })?;
+        holds.ready(READY)?;
+        Ok(holds)
+    }
+
+    /// The router's radio sends nothing above `dbm`, while the operation runs.
+    pub fn limits(cx: &mut Cx<'_>, name: &str, dbm: u8) -> Result<Operating, Failure> {
+        let request = RouterOperation::LimitPower { dbm };
+        let limits = cx.operate(name, Operation::Router { request })?;
+        limits.ready(READY)?;
+        Ok(limits)
+    }
+
     /// Every how many seconds the router renews its group key.
     pub fn renews_its_group_key(&self, cx: &mut Cx<'_>) -> Result<Option<u64>, Failure> {
         let given = cx
@@ -220,6 +236,35 @@ impl Listens {
         Ok(Self(listening))
     }
 
+    /// The laptop, keeping the headers of each frame alone, in the file `name`.
+    pub fn to_headers(cx: &mut Cx<'_>, name: &str) -> Result<Self, Failure> {
+        let listening = cx.operate(
+            name,
+            Operation::Laptop {
+                request: LaptopOperation::Listen {
+                    channel: CHANNEL,
+                    width: CaptureWidth::Ht20,
+                    octets: CAPTURE_OCTETS,
+                },
+            },
+        )?;
+        listening.ready(READY)?;
+        Ok(Self(listening))
+    }
+
+    /// It ends: at what level and by which rates it heard the data frames to `station`.
+    pub fn ends_with_levels(self, station: Eui48) -> Result<Levels, Failure> {
+        levels(&self.octets()?, station)
+            .map_err(|error| Failure::NotJudged(Cause::Evidence, format!("the capture: {error}")))
+    }
+
+    fn octets(self) -> Result<Vec<u8>, Failure> {
+        let given = self.0.end(END)?;
+        std::fs::read(&given.file).map_err(|error| {
+            Failure::NotJudged(Cause::Stand, format!("{}: {error}", given.file.display()))
+        })
+    }
+
     /// The router, whose own network is off the air from here on, for its radio listens where it has none.
     pub fn by_the_router(cx: &mut Cx<'_>) -> Result<Self, Failure> {
         cx.operate(
@@ -245,11 +290,7 @@ impl Listens {
 
     /// It ends: what it heard of the joinings of `station`.
     pub fn ends(self, station: Eui48) -> Result<Joining, Failure> {
-        let given = self.0.end(END)?;
-        let octets = std::fs::read(&given.file).map_err(|error| {
-            Failure::NotJudged(Cause::Stand, format!("{}: {error}", given.file.display()))
-        })?;
-        joining(&octets, station)
+        joining(&self.octets()?, station)
             .map_err(|error| Failure::NotJudged(Cause::Evidence, format!("the capture: {error}")))
     }
 }

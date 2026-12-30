@@ -6,7 +6,8 @@
 //! debugfs file) and the radio's own queue (the phy's `aqm` file), both
 //! verbatim and typed ([`queue`]), and the radio's own counters
 //! (mac80211's `statistics` debugfs files, and mt76's BlockAck misses and its A-MPDUs by their length, each an
-//! `ampdu <from>-<to>`, when the router has them). Directions are the AP's: `tx` is what the AP sent
+//! `ampdu <from>-<to>`, the PPDUs that it steered and the HE reports of a sounding that it took, when the router has
+//! them). Directions are the AP's: `tx` is what the AP sent
 //! the station. Each read carries the router's boot clock just before it.
 //!
 //! The router (`oer-lab-router`, `station::link`) runs the commands

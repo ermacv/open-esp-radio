@@ -24,6 +24,8 @@ not judged: how fast each way was, at which MCS, and how busy the channel.
 that the size of the queue is unknown: all ones. A MAC that did not mask that octet for the CCMP (IEEE Std 802.11-2024,
 12.5.2.3.3) would link and get no lease, its frames acknowledged. What the router and the device counted by then is read out.
 
+What the station receives where the router is held to one rate or to less power is [`station-he-held`](../station-he-held/README.md)'s.
+
 Not here: an access point that has HE-MCS 0 to 7 alone, for `hostapd` takes its own maps from the driver; and the powers
 as `hostapd` read them, for it tells them to nobody.
 
