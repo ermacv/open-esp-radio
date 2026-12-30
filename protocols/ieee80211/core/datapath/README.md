@@ -142,7 +142,7 @@ port's staging place from the ring's service to its return; the engine
 reads it there and routes it: a management frame and EAPOL to the
 controller, on loan with a ticket (`Told::heard`; **What a controller hears**, below); a data
 frame of a linked peer to the network; anything else back to the ring at
-the round's close. The ring is read in every round: a management frame,
+the round's close. The ring is read in every round while places are free: a management frame,
 EAPOL and a BlockAckReq pass at once, whatever waits for the network. A
 data unit for the network is read whole once, and nothing is written into it.
 It is lent to the network while that has room to borrow (`Receives::room`,
@@ -153,10 +153,13 @@ its MSDUs are copied, each once, into blocks of the network's own that its end h
 already holds (`Receives::copied`), as many as it has room for: how many a unit has is
 never a reason to refuse it. Else the unit waits, taken, with what is left of it, behind
 what already waits, in the order of the moment each began to wait. **It waits in the last
-place as in any other**, and with every place taken the port's ring stands until the network takes a unit
-or the oldest is late: what finds no place is not acknowledged, and its sender has it yet. So a network that
-is slower than the air costs the CPU nothing for what it cannot take. Beacons and the controller's frames lie
-in the same ring, so they wait with it, for `late` at the most each time. In the last place a unit is copied where
+place as in any other**, and from there on no round reads the ring until nobody waits for a network
+(`Engine::reading`): what waits is handed on as there is room or ends as late, and one round then takes all that lies
+in the ring. While places are free the ring is read in every round, whoever waits. What the MAC finds no buffer for
+is not acknowledged, and its sender has it yet, so frames that the network cannot take cost no round each. While the ring
+is left, the port's receive fact is no work for a pump. A client's first data, which waits for its link, neither begins
+that nor holds it. Beacons and the controller's frames lie in the same ring and wait with it, for `late` at the most a
+time that the places fill. In the last place a unit is copied where
 it can be, and lent only else, for a loan has no time of its own; and where every place is lent or retained, the
 oldest hole gives way. A unit in the last of the few places where the port
 joins those of several buffers is not lent to the network (`UnitHandle::Last`), which could keep it: it
@@ -638,10 +641,11 @@ A data unit under an agreement goes through the reorder, which retains it
 behind a hole. A BlockAckReq of the peer moves the window; the gap's timer
 (`ReceivePolicy::gap`) gives a hole up at `due`. It is judged behind the units that the
 round was given: a hole's frame among them fills it, and one that lies deeper in the ring, behind
-more units than one service stages, comes late. So a busy ring holds no hole open. **A unit retained in the last
-place makes the oldest hole of all peers' agreements give way**: that window
-moves past it, what waited behind it goes in its order, and the first of it is
-the unit in the last place. So one peer's losses never stop another's data,
+more units than one service stages, comes late. So a busy ring holds no hole open. **Where every place is lent or
+retained the oldest hole of all peers' agreements gives way**, for none of them comes free by itself: that window
+moves past it, and what waited behind it goes in its order. While a unit waits for its network no hole gives way for a
+place, since that unit frees one: a ring that was left has holes, whose frames their sender repeats.
+So one peer's losses never stop another's data,
 and a hole costs no more than its own missing frame while the network can
 copy. A unit that cannot be lent is retained behind no hole: the window waits for the numbers
 before it no more and begins at it, counted (`FlowingData::windows_moved`), so what was

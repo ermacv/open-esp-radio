@@ -57,7 +57,8 @@ macro_rules! passes {
                 let waker = Waker::from(Arc::clone(&self.woken));
                 let cx = &mut Context::from_waker(&waker);
                 let came = radio::Came {
-                    data: Came::poll(self.port, &mut self.network, cx, self.now),
+                    data: Came::poll(self.port, &mut self.network, cx, self.now)
+                        .worked_on(self.engine.reading()),
                     network_stopped: self.network.stopped(),
                 };
                 let mut turn = Turn::<Port<'_>, (W, (), Up<'_, '_, PEERS>, Nobody)> {

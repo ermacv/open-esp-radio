@@ -46,8 +46,8 @@
 //! waits, taken, behind what already waits, in the order of the moment each
 //! began to wait, an interface's in a line of their own:
 //!
-//! - a unit waits in the last place as in any other. The ring then stands, with whatever is in it, until
-//!   the network takes one or the oldest is late: what does not find a place is not acknowledged, and its
+//! - a unit waits in the last place as in any other. From there on no round reads the ring ([`Reading::Drains`])
+//!   until nobody waits for a network: what the ring has no buffer for is not acknowledged, and its
 //!   sender has it yet;
 //! - a unit is copied an MSDU at a time, over as many rounds as the network needs: how many it has
 //!   is never a reason to refuse it;
@@ -86,7 +86,7 @@ use oer_protocols_ieee80211_wire::data::{
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
-use super::part::{LastPlace, Parts};
+use super::part::Parts;
 use super::senders::{Checks, Hears, HeldData, KeyName, Opens, RxPeer, Sender, Senders};
 use super::{Agreements, Carrying, Data, EnginePort, FrameOf, NamedBss, Peer, Readers, Rest, Told};
 use crate::heard::{Class, Heard, Stranger, Units};
@@ -111,8 +111,7 @@ use oer_protocols_ieee80211_wire::block_ack::frame::{
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::qos::Tid;
 use pressure::{
-    Decision, Frees, Kind, Lies, Link, Need, Part, Place, Places, Pressure, Slotted, Stands, Then,
-    Unit,
+    Decision, Frees, Kind, Lies, Link, Need, Part, Places, Pressure, Slotted, Stands, Then, Unit,
 };
 
 /// What the network takes of received frames now: units it borrows in
@@ -153,6 +152,19 @@ impl Room {
         self.copy = self.copy.saturating_sub(copies);
         (copies != 0).then_some(Copies(copies))
     }
+}
+
+/// Whether the rounds read the ring.
+///
+/// It is left when a unit that waits for a network takes the last place, and read again when none waits. Between
+/// the two both ways look alike, and it stays what it was: read a unit at a time as places come free, the ring
+/// would cost a round a unit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Reading {
+    /// A round takes as many units as there are places.
+    Reads,
+    /// The ring is left: what waits goes first, as its network has room or its time is over.
+    Drains,
 }
 
 /// A permit to lend one unit: the network's room, spent.
@@ -617,6 +629,11 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             .collect()
     }
 
+    /// Whether the next round reads the ring.
+    pub(super) fn reading(&self) -> Reading {
+        self.delivery.pressure.reading()
+    }
+
     /// The refusals counted so far.
     pub(super) const fn refusals(&self) -> RxRefusals {
         self.delivery.refusals
@@ -697,16 +714,15 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         self.waits_go(&mut section, parts);
         // Then what the reorder released, in its order.
         parts.ready(self, &mut section);
-        // The ring is read in every round, whatever waits.
+        self.delivery.pressure.drained();
         let mut staged: usize = 0;
-        while let Some(unit) = section.round.staged() {
+        while self.delivery.pressure.reading() == Reading::Reads
+            && let Some(unit) = section.round.staged()
+        {
             staged = staged.saturating_add(1);
             // It comes taken, and is released unless it is kept.
             match data {
-                Data::Flowing => match parts.staged(self, &mut section, unit) {
-                    LastPlace::Taken => parts.hole_gives_way(now),
-                    LastPlace::Free => {}
-                },
+                Data::Flowing => parts.staged(self, &mut section, unit),
                 // Nothing is anyone's while the data does not flow.
                 Data::Stopped | Data::Rested => self.foreign(&mut section, unit),
             }
@@ -724,14 +740,16 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         parts.ready(self, &mut section);
         // Every place is lent or retained: none of them has a time of its own, so the oldest hole
         // waits no more, and what was behind it waits for the network or goes.
-        if self
-            .delivery
-            .pressure
-            .frees(Length::clamped(parts.retained().get()), P::STAGING)
-            == Frees::Nobody
-        {
+        let frees = |receive: &Self, parts: &S| {
+            let retained = Length::clamped(parts.retained().get());
+            receive.delivery.pressure.frees(retained, P::STAGING)
+        };
+        if frees(self, parts) == Frees::Nobody {
             parts.hole_gives_way(now);
             parts.ready(self, &mut section);
+        }
+        if frees(self, parts) == Frees::Waiting {
+            self.delivery.pressure.ran_out();
         }
         // Behind all that the network had room for: a unit that waits in the last long place gives it to the
         // one that the ring stands for, and with it whatever is behind that, of every interface.
@@ -845,8 +863,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         links: Links<'_, '_, 'id, I, Pace, K, H, COUNT, GROUPS, BANKS, STAGING, WINDOW>,
         others: Length<STAGING>,
         (handle, readers): (UnitHandle<'id, H>, Readers),
-    ) -> LastPlace
-    where
+    ) where
         P: DataPlanePort<'id, Caps = K, Held = H>,
         N: Receives<P::Lent, PEERS>,
         C: Told<'id, P::Lent, P::Meta, PEERS>,
@@ -893,7 +910,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
                     FrameOf::Peer(peer.peer::<PEERS>())
                 });
                 self.delivery.up(section, (of, class), I::ROLE, handle);
-                return LastPlace::Free;
+                return;
             }
             Route::Refuse(reason) | Route::Repeats(_, reason) => {
                 self.delivery.refusals.count(reason);
@@ -943,14 +960,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
                     RxDisposition::Deliver(handle) => {
                         self.next_in_order(section, &mut senders, handle, outside);
                     }
-                    RxDisposition::Retained => {
-                        let places = section.places(outside);
-                        return match self.delivery.pressure.place(places) {
-                            Place::Held => LastPlace::Free,
-                            Place::Last => LastPlace::Taken,
-                        };
-                    }
-                    RxDisposition::Released => {}
+                    RxDisposition::Retained | RxDisposition::Released => {}
                     RxDisposition::PastHoles => {
                         let moved = &mut self.delivery.windows_moved;
                         *moved = moved.saturating_add(1);
@@ -960,11 +970,10 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
                         self.delivery.refusals.count(RxRefusal::Reorder);
                     }
                 }
-                return LastPlace::Free;
+                return;
             }
         }
         section.round.release(handle);
-        LastPlace::Free
     }
 
     /// The data of the interface of `links` stops, its links ended: what its agreements

@@ -354,15 +354,6 @@ pub enum Data {
     Rested,
 }
 
-/// Whether a received unit is kept in the port's last free place.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LastPlace {
-    /// It is: a hole gives way.
-    Taken,
-    /// A place is free yet.
-    Free,
-}
-
 /// A part, as a view of it is typed: how it names its peers.
 pub trait Interface {
     type Peer: Copy;
@@ -712,7 +703,7 @@ pub trait Parts<
         receive: &mut Receive<'_, 'id, P::Held, STAGING>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
         handle: UnitHandle<'id, P::Held>,
-    ) -> LastPlace;
+    );
 
     /// Deliver what the reorder released ([`Receive::ready`]).
     fn ready<N: Receives<P::Lent, PEERS>, C: Told<'id, P::Lent, P::Meta, PEERS>>(
@@ -1664,14 +1655,13 @@ where
         receive: &mut Receive<'_, 'id, P::Held, STAGING>,
         section: &mut Section<'_, '_, 'id, P, N, C, 1>,
         handle: UnitHandle<'id, P::Held>,
-    ) -> LastPlace {
+    ) {
         let own = self.own();
         let part = &mut self.0;
         match own.whose(&section.view(&handle)) {
             Some(readers) => receive.staged(section, part.links(), Length::ZERO, (handle, readers)),
             None => {
                 receive.foreign(section, handle);
-                LastPlace::Free
             }
         }
     }
@@ -1862,20 +1852,19 @@ where
         receive: &mut Receive<'_, 'id, P::Held, STAGING>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
         handle: UnitHandle<'id, P::Held>,
-    ) -> LastPlace {
+    ) {
         let own = self.own();
         let part = &mut self.0;
         match own.whose(&section.view(&handle)) {
             Some(readers) if part.radio.air != Air::Away => {
                 if self.2.looked_for(&section.view(&handle), part.own) == Looked::ForANetwork {
                     section.read(handle);
-                    return LastPlace::Free;
+                    return;
                 }
                 receive.staged(section, part.links(), Length::ZERO, (handle, readers))
             }
             Some(_) | None => {
                 receive.foreign(section, handle);
-                LastPlace::Free
             }
         }
     }
@@ -2161,7 +2150,7 @@ where
         receive: &mut Receive<'_, 'id, P::Held, STAGING>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
         handle: UnitHandle<'id, P::Held>,
-    ) -> LastPlace {
+    ) {
         let own = self.own();
         let (station, access_point, _, _, lane) = self;
         match own.whose(&section.view(&handle)) {
@@ -2177,7 +2166,7 @@ where
                 let view = section.view(&handle);
                 if lane.looked_for(&view, access_point.own) == Looked::ForANetwork {
                     section.read(handle);
-                    return LastPlace::Free;
+                    return;
                 }
                 let others = station.agreements.retained();
                 let readers = Readers::One(VifRole::AccessPoint);
@@ -2185,7 +2174,6 @@ where
             }
             Some(_) | None => {
                 receive.foreign(section, handle);
-                LastPlace::Free
             }
         }
     }

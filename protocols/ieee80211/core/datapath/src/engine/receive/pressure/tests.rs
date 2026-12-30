@@ -241,8 +241,8 @@ enum Given {
     Nothing,
     /// The next unit from the ring, offered as a newcomer.
     Newcomer,
-    /// The next unit from the ring, retained by the reorder; in the last
-    /// place, what waited before it is let go, and it behind them.
+    /// The next unit from the ring, retained by the reorder. Where that leaves no place that comes free by
+    /// itself, all that it retains is let go in its order.
     Retained,
     /// The next unit from the ring, the frame that closes the hole: let go,
     /// and every retained one behind it.
@@ -481,15 +481,7 @@ impl World {
             Given::Retained => {
                 let unit = self.arrive();
                 self.left.retains -= 1;
-                let places = Places {
-                    outside: Length::new(self.retained.len()).unwrap(),
-                    staging: self.staging,
-                };
-                let place = self.core.place(places);
                 self.retained.push(unit);
-                if place == Place::Last {
-                    self.let_go(problems);
-                }
             }
             Given::Closes => {
                 let unit = self.arrive();

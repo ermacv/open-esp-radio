@@ -335,6 +335,9 @@ pub enum Way {
         address: [u8; 4],
         port: u16,
     },
+    /// None goes: the program computes for so long and leaves its hart to nobody of its level, so its network
+    /// takes nothing of what comes.
+    Computes,
 }
 
 /// The answer to [`MoveDatagrams`], behind its time.

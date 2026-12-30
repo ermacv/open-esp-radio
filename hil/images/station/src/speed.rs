@@ -90,6 +90,12 @@ pub async fn moves<B: Brand>(
             .await
         }
         Way::FromTheHost => takes(udp, lasts, timer, idles).await,
+        Way::Computes => {
+            let window = Window::from(timer.now(), idles);
+            // It reads the clock and goes on, as a program that computes: nobody of its level runs.
+            while timer.now().saturating_duration_since(window.begun) < lasts {}
+            window.ends(timer.now(), (0, 0, 0))
+        }
     }
 }
 

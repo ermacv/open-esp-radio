@@ -408,6 +408,67 @@ fn a_unit_waits_in_the_last_place_and_the_ring_stands_until_the_network_takes_on
     });
 }
 
+/// The places ran out: one that comes free brings nothing out of the ring while another unit waits, so that no round
+/// is made for each place. Once nobody waits one round takes all that lies there.
+#[test]
+fn a_ring_that_was_left_is_read_again_when_nobody_waits() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        around.told.unread();
+        around.net.lend_limit = 1;
+        around.net.copy_room = 0;
+        for tag in 1..=8 {
+            around.port.land(&data(u16::from(tag), IPV4, tag), meta());
+        }
+        assert_eq!(engine.reading(), Reading::Reads);
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(engine.reading(), Reading::Drains);
+        for tag in 9..=12 {
+            around.port.land(&data(u16::from(tag), IPV4, tag), meta());
+        }
+        // The network takes one at a time.
+        for waiting in (1..7).rev() {
+            around.net.copy_room = 1;
+            let _ = engine.returned(&mut around.turn());
+            assert_eq!(around.port.places_held(), 1 + waiting);
+            assert_eq!(around.port.ring_len(), 4);
+            assert_eq!(engine.reading(), Reading::Drains);
+        }
+        around.net.copy_room = 1;
+        let _ = engine.returned(&mut around.turn());
+        assert_eq!(engine.reading(), Reading::Reads);
+        assert_eq!(around.port.ring_len(), 0);
+        assert_eq!(
+            around.port.places_held(),
+            5,
+            "1, lent, and the four behind it"
+        );
+        assert_eq!(refusals(&mut *engine), RxRefusals::default());
+    });
+}
+
+/// While places are free one that waits stops nobody: the ring is read in every round, and a beacon in it is heard.
+#[test]
+fn one_that_waits_leaves_the_ring_to_be_read() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        around.net.lend_limit = 0;
+        around.net.copy_room = 0;
+        around.port.land(&data(1, IPV4, 1), meta());
+        let _ = engine.received(&mut around.turn());
+        for number in 2..12 {
+            around.told.desk = desk();
+            around.port.land(&beacon(number), meta());
+            let _ = engine.received(&mut around.turn());
+            assert_eq!(engine.reading(), Reading::Reads);
+            assert_eq!(around.told.frames.last(), Some(&(Some(0), beacon(number))));
+        }
+        assert_eq!(around.net.received, []);
+    });
+}
+
 /// A network that takes nothing at all holds the ring for `late`: then those that waited are refused, and a
 /// beacon behind them is read.
 #[test]
