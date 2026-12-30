@@ -23,7 +23,7 @@ use oer_ip_espressif_wifi_mac_block::{
 };
 use oer_ip_espressif_wifi_mac_model::edge::MacReadyEdge;
 use oer_portable_machine_mmio::{Fence, Placement, Reaches};
-use oer_portable_machine_model::{JournalLog, Unmarked, compare_runs};
+use oer_portable_machine_model::{JournalLog, Unmarked, compare_runs, host_idle::HostIdle};
 use oer_portable_memory_dma::DmaRef;
 use oer_portable_memory_dma::arena::{Arena, ArenaPlace, Brand, Handle};
 use oer_portable_memory_dma::placed::SharedPlaced;
@@ -271,7 +271,7 @@ brand!(over_ones, "start_over_ones");
 
 #[test]
 fn the_start_makes_each_operation_once_in_its_order() {
-    let answers = || MacReadyEdge::new(regions::wifi_mac::REGION, FromFacts);
+    let answers = || MacReadyEdge::new(regions::wifi_mac::REGION, HostIdle::AtFirstRead, FromFacts);
     let from_zeros = compare_runs(
         answers,
         |log| over(log, 0, product::<over_zeros::Rx>),

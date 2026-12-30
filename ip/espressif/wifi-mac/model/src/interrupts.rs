@@ -6,6 +6,9 @@
 //! raised cause shows in `STATUS` with its enable. `HW_WIFIMAC_INTERRUPT_CLEAR_AT_ONCE_20261225`: a
 //! cleared cause is down at the first read behind the clear.
 //!
+//! The MAC's reset leaves nothing raised (`HW_WIFIMAC_WORDS_ABOUT_A_START_20261223`) and nothing enabled
+//! (`HW_WIFIMAC_RESET_THEN_KEYS_ERASED_20261223`).
+//!
 //! What a PPDU for us raises as its units come ([`Ppdu`]) is the bank's to say, by the number that
 //! `RX_CSI_CONTROL` has (`HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228`). What raises any other cause is
 //! the test's lever. The model does not have the bits that take no store, nor
@@ -100,6 +103,13 @@ impl<A> MacInterruptBank<A> {
         raised & enabled != 0
     }
 
+    /// The PPDUs from here on count by the number in `word`, `RX_CSI_CONTROL`.
+    fn counts(&self, word: u32) {
+        let units = word & rx_csi_control::RX_UNITS_PER_INTERRUPT_MASK;
+        self.units
+            .set(units >> rx_csi_control::RX_UNITS_PER_INTERRUPT_MASK.trailing_zeros());
+    }
+
     fn words(&self) -> (u32, u32) {
         match self.bank.get() {
             Bank::AsWritten => (0, 0),
@@ -174,14 +184,19 @@ impl<A: Answers> Answers for MacInterruptBank<A> {
     }
 
     fn reset(&self, region: Region, block: &mut BlockWords<'_>) {
+        if region == self.region {
+            if self.bank.get() != Bank::AsWritten {
+                self.stands(0, 0);
+            }
+            self.behind.set(0);
+            self.counts(block.word(offset!(rx_csi_control::OFFSET)));
+        }
         self.rest.reset(region, block);
     }
 
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         if write.region == self.region && write.offset == offset!(rx_csi_control::OFFSET) {
-            let units = write.word & rx_csi_control::RX_UNITS_PER_INTERRUPT_MASK;
-            self.units
-                .set(units >> rx_csi_control::RX_UNITS_PER_INTERRUPT_MASK.trailing_zeros());
+            self.counts(write.word);
         }
         if write.region == self.region
             && let Bank::Stands { raised, enabled } = self.bank.get()

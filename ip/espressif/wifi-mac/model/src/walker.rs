@@ -10,7 +10,10 @@
 //!   as many the frame is not stored (`HW_RX_UNFIT_FRAME_LEAVES_LIST_20261129`), nor an addressed one
 //!   where the last of them has a zero link (`HW_RX_ADDRESSED_TAIL_REFUSED_20261127`);
 //! - standing with `NEXT` zero, it goes on at `LAST`'s link when the doorbell is rung, which it takes
-//!   at once.
+//!   at once;
+//! - the MAC's reset leaves its enable set over a cursor of zeros, and it stores nothing until it is
+//!   disabled and enabled anew (`HW_WIFIMAC_RESET_SETS_WALKER_ENABLE_20261116`,
+//!   `HW_WIFIMAC_RESET_RING_MEMORY_UNTOUCHED_20261223`).
 //!
 //! A frame is written into the buffer that the descriptor names, by [`Device`]: into one that the ring
 //! took back it is refused, and [`MacReceiveWalker::refused`] tells it.
@@ -122,9 +125,8 @@ pub struct MacReceiveWalker<R, A> {
     /// The block's region in the journal.
     region: Region,
     memory: R,
-    /// `RX_CONTROL.WALKER_ENABLE` as it was written last.
-    enabled: Cell<bool>,
-    base: Cell<u32>,
+    /// Whether it was enabled since the last reset: the enable that a reset leaves set starts nothing.
+    runs: Cell<bool>,
     /// The descriptor that it completed last, and where it goes on; zero is none.
     last: Cell<u32>,
     next: Cell<u32>,
@@ -141,8 +143,7 @@ impl<R: Reached, A> MacReceiveWalker<R, A> {
         Self {
             region,
             memory,
-            enabled: Cell::new(false),
-            base: Cell::new(0),
+            runs: Cell::new(false),
             last: Cell::new(0),
             next: Cell::new(0),
             looks: Cell::new(0),
@@ -173,7 +174,7 @@ impl<R: Reached, A> MacReceiveWalker<R, A> {
     }
 
     fn completes(&self, unit: &[u8], air: Air, length: usize) -> Fate {
-        if !self.enabled.get() {
+        if !self.runs.get() {
             return Fate::Lost;
         }
         let mut run = Vec::new();
@@ -248,19 +249,25 @@ impl<R: Reached, A: Answers> Answers for MacReceiveWalker<R, A> {
     }
 
     fn reset(&self, region: Region, block: &mut BlockWords<'_>) {
+        if region == self.region {
+            self.runs.set(false);
+            self.last.set(0);
+            self.next.set(0);
+        }
         self.rest.reset(region, block);
     }
 
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
-        if self.is(write.region, write.offset, BASE) {
-            self.base.set(write.word);
-        }
         if self.is(write.region, write.offset, CONTROL) {
-            let enabled = write.word & rx_control::WALKER_ENABLE_MASK != 0;
-            if enabled && !self.enabled.replace(enabled) {
-                self.next.set(self.base.get());
+            let enabled = |word: u32| word & rx_control::WALKER_ENABLE_MASK != 0;
+            if !enabled(write.word) {
+                self.runs.set(false);
+            } else if !enabled(write.before) {
+                self.runs.set(true);
+                self.next.set(block.word(BASE));
+            } else {
+                // It goes on as it did.
             }
-            self.enabled.set(enabled);
             // The doorbell is taken at once: the word keeps none.
             block.put(write.offset, rx_control::APPEND_DESCRIPTOR_RELOAD_MASK, 0);
             let rung = write.value & rx_control::APPEND_DESCRIPTOR_RELOAD_MASK != 0;

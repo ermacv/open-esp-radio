@@ -28,6 +28,8 @@
 //!   (`HW_WIFIMAC_TX_TIE_OF_TWO_QUEUES_20261225`).
 //! - The channel's busy time grows by what the test has another station send
 //!   ([`MacTransmitQueues::another_sends`]); the board's own frames, which the MAC counts too, are not in it.
+//! - The MAC's reset leaves every queue idle with nothing raised
+//!   (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`).
 //! - A queue the test sticks ([`MacTransmitQueues::stick`]) reads ENABLE and
 //!   VALID set whatever is written.
 
@@ -37,7 +39,7 @@ use oer_ip_espressif_wifi_mac_block::{MacKeyEntryIndex, MacTxQueueIndex};
 use std::{vec, vec::Vec};
 
 use oer_ip_espressif_wifi_mac_block::registers::{
-    MacWords, alternate, aux_c, complete_clear, complete_state, config, control_n, plcp1, primary,
+    MacWords, alternate, aux_c, complete_clear, complete_state, control_n, primary,
     primary_busy_micros, queue_state, queue_state_clear, tx_block_ack_bitmap_high_q0,
     tx_block_ack_bitmap_high_q1, tx_block_ack_bitmap_high_q2, tx_block_ack_bitmap_high_q3,
     tx_block_ack_bitmap_high_q4, tx_block_ack_bitmap_low_q0, tx_block_ack_bitmap_low_q1,
@@ -175,10 +177,6 @@ struct Queue {
     disables: Cell<usize>,
     /// The status and detail of the last end, in their fields' places.
     result: Cell<u32>,
-    /// `CONFIG` as it was last written.
-    config: Cell<u32>,
-    /// `PLCP1` as it was last written.
-    plcp1: Cell<u32>,
     /// The BlockAck of the next end, then that of the last.
     next: Cell<Option<Captured>>,
     captured: Cell<Option<Captured>>,
@@ -294,7 +292,9 @@ impl<A> MacTransmitQueues<A> {
         self.queue(queue).timeout.set(true);
     }
 
-    /// The MAC's reset: no queue has a chain and none has an end raised.
+    /// The MAC's reset, which the journal tells of; for a run whose MAC is stopped without its registers,
+    /// the test does. No queue has a chain and none has an end raised. What the last end's words read then
+    /// no record says: nothing of ours reads them before the next.
     pub fn reset(&self) {
         for queue in &self.queues {
             queue.is.set(QueueIs::Idle);
@@ -302,11 +302,13 @@ impl<A> MacTransmitQueues<A> {
             queue.timeout.set(false);
             queue.collision.set(false);
             queue.next.set(None);
+            queue.captured.set(None);
+            queue.result.set(0);
         }
     }
 
-    /// The queues told of `write`, a write of `WIFI_MAC`.
-    fn written(&self, write: &Write) {
+    /// The queues told of `write`, a write of `WIFI_MAC` that stands in `block`.
+    fn written(&self, block: &BlockWords<'_>, write: &Write) {
         let word = write.offset.get() / 4;
         if word == offset!(complete_clear::OFFSET).get() / 4 {
             for (queue, mask) in each_queue(COMPLETE_CLEAR_MASKS) {
@@ -333,14 +335,6 @@ impl<A> MacTransmitQueues<A> {
             }
             return;
         }
-        if let Some(queue) = queue_at(write.offset.get(), config::OFFSET, config::STRIDE) {
-            self.queue(queue).config.set(write.word);
-            return;
-        }
-        if let Some(queue) = queue_at(write.offset.get(), plcp1::OFFSET, plcp1::STRIDE) {
-            self.queue(queue).plcp1.set(write.word);
-            return;
-        }
         let Some(queue) = control_queue(write.offset.get()) else {
             return;
         };
@@ -356,12 +350,9 @@ impl<A> MacTransmitQueues<A> {
             (QueueIs::Idle, true, true) => {
                 held.publications
                     .set(held.publications.get().saturating_add(1));
-                self.started.borrow_mut().extend(publication(
-                    queue,
-                    write.word,
-                    held.config.get(),
-                    held.plcp1.get(),
-                ));
+                self.started
+                    .borrow_mut()
+                    .extend(publication(queue, block.image()));
                 QueueIs::Published
             }
             // Invalidated before the air took it: the hardware sends nothing.
@@ -492,12 +483,15 @@ impl<A: Answers> Answers for MacTransmitQueues<A> {
     }
 
     fn reset(&self, region: Region, block: &mut BlockWords<'_>) {
+        if region == self.region {
+            Self::reset(self);
+        }
         self.rest.reset(region, block);
     }
 
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         if write.region == self.region {
-            Self::written(self, write);
+            Self::written(self, block, write);
         }
         // The model under it has words of the same block.
         self.rest.written(block, write);
@@ -619,13 +613,9 @@ fn result_queue(at: u32) -> Option<MacTxQueueIndex> {
     queue_at(at, primary::OFFSET, primary::STRIDE)
 }
 
-/// What `queue`'s publication by the control word `control` started, `config` its
-/// other word and `plcp1` its vector's: each read through the unit's division over a copy of the block.
-fn publication(queue: MacTxQueueIndex, control: u32, config: u32, plcp1: u32) -> Option<Started> {
-    let mut words = vec![0; WIFI_MAC_WORDS];
-    *words.get_mut(control_word(queue))? = control;
-    *words.get_mut(word_of(config::OFFSET, config::STRIDE, queue))? = config;
-    *words.get_mut(word_of(plcp1::OFFSET, plcp1::STRIDE, queue))? = plcp1;
+/// What `queue`'s publication started, by the `words` of the block that hold it: each read through the
+/// unit's division.
+fn publication(queue: MacTxQueueIndex, mut words: Vec<u32>) -> Option<Started> {
     let key = MacWords::host(&mut words)
         .ok()?
         .read_plcp1(queue.bank())

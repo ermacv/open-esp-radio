@@ -13,12 +13,12 @@ use oer_ip_espressif_wifi_mac_block::receive::FRAME_AT;
 use oer_ip_espressif_wifi_mac_block::registers::layouts::WifiRxDmaDescriptorControl as Control;
 use oer_ip_espressif_wifi_mac_block::registers::status;
 use oer_ip_espressif_wifi_mac_model::Mac;
-use oer_ip_espressif_wifi_mac_model::activity::BusyFor;
+use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, IDLE_BEHIND_A_STOP};
 use oer_ip_espressif_wifi_mac_model::transmit::{Captured, Unrecorded};
 use oer_ip_espressif_wifi_mac_model::walker::Reached;
 use oer_ip_espressif_wifi_mac_model::{Air, Fate};
 use oer_portable_machine_mmio::LayoutWord as _;
-use oer_portable_machine_model::{JournalLog, RunDuration, Width as Journal};
+use oer_portable_machine_model::{JournalLog, Width as Journal};
 use oer_portable_memory_dma::arena::Refused;
 use oer_portable_values_bounded::bits::{U16, U32};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
@@ -154,7 +154,7 @@ pub(crate) struct Chip<'a> {
 impl<'a> Chip<'a> {
     pub(crate) fn new(image: &Image, chosen: (u32, u32), seen: &'a Seen) -> Self {
         let dma = Rc::new(image.dma());
-        let busy = BusyFor::Time(RunDuration::from_micros(3));
+        let busy = BusyFor::Time(IDLE_BEHIND_A_STOP);
         let log = Log::new(Mac::at_reset(
             regions::wifi_mac::REGION,
             dma.clone(),

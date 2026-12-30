@@ -17,11 +17,11 @@ use crate::over_journal::ClocksAndPhy;
 use crate::over_journal::{MacParts, with_mac_parts};
 use crate::registers::WifiRxDmaRegisters;
 use oer_ip_espressif_wifi_mac_model::Receiver;
-use oer_ip_espressif_wifi_mac_model::activity::BusyFor;
+use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, IDLE_BEHIND_A_STOP};
 use oer_ip_espressif_wifi_mac_model::interrupts::MacInterruptBank;
 use oer_ip_espressif_wifi_mac_model::walker::Reached;
 use oer_portable_machine_model::JournalPlaces;
-use oer_portable_machine_model::{JournalLog, RunDuration, Unmarked};
+use oer_portable_machine_model::{JournalLog, Unmarked, host_idle::HostIdle};
 use oer_portable_memory_dma::arena::Refused;
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 use oer_portable_values_bounded::bits::U32;
@@ -195,7 +195,7 @@ impl Session {
     /// Whether the MAC's ready edge comes from now on.
     pub(super) fn edge(&self, comes: bool) {
         self.ready.set(comes);
-        self.log().answers().ready().stands(comes);
+        self.log().answers().ready().comes(edge(comes));
     }
 
     /// The MAC does not go idle before its reset.
@@ -284,7 +284,7 @@ impl Session {
                 }));
                 if !self.keeps.get() {
                     let log = registers(Rc::clone(&self.memory));
-                    log.answers().ready().stands(self.ready.get());
+                    log.answers().ready().comes(edge(self.ready.get()));
                     self.log.set(log);
                 }
                 reply.give(());
@@ -293,6 +293,14 @@ impl Session {
                 return;
             }
         }
+    }
+}
+
+/// The MAC's ready edge at the first look, or never.
+const fn edge(comes: bool) -> HostIdle {
+    match comes {
+        true => HostIdle::AtFirstRead,
+        false => HostIdle::NeverAfterCommand,
     }
 }
 
@@ -317,7 +325,7 @@ impl Reached for Nowhere {
 
 /// A MAC's registers at its reset.
 fn registers(memory: Rc<dyn Reached>) -> &'static Log {
-    let busy = BusyFor::Time(RunDuration::from_micros(3));
+    let busy = BusyFor::Time(IDLE_BEHIND_A_STOP);
     let log = Log::new(Model::at_reset(
         regions::wifi_mac::REGION,
         memory,
