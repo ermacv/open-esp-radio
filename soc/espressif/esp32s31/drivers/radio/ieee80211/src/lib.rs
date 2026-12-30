@@ -151,6 +151,8 @@ oer_portable_values_bounded::members! {
     pub enum Indicated {
         /// The walk saw what the hardware must not do.
         Anomaly,
+        /// A service left a unit over several buffers for want of a long place: the ring stands until one goes up.
+        NoPlace,
     }
 }
 
@@ -348,7 +350,7 @@ where
             break KeeperOutcome::Stopped;
         }
         record.entries = record.entries.saturating_add(1);
-        if let Err(anomaly) = entry(&mut ring, &mut ends, &mut record, &raise) {
+        if let Err(anomaly) = entry(&mut ring, &mut ends, &mut record, (&raise, &indication)) {
             indication.raise(Indicated::Anomaly.set());
             // The port is raised once, for the unit and the anomaly both.
             raise.raise();
@@ -382,7 +384,7 @@ where
 }
 
 /// One entry's service: the ring served and counted, the port raised for
-/// what went down; the walk's anomaly given back.
+/// what went down, and told of a ring that stands for a long place; the walk's anomaly given back.
 #[oer_portable_memory_hot::uncached]
 fn entry<
     R: KeeperRing,
@@ -395,10 +397,13 @@ fn entry<
     ring: &mut R,
     ends: &mut Ends<'static, 'static, R::Spares, L, LONGEST, DOWN, PLACES>,
     record: &mut KeeperRecord,
-    raise: &U,
+    (raise, indication): (&U, &LatchRaise<Indication>),
 ) -> Result<(), Anomaly<R::Control>> {
-    let (_, sent) = server::service(ring, ends, record)?;
-    if sent == server::Sent::Units {
+    let (stop, sent) = server::service(ring, ends, record)?;
+    if stop == Stop::NoPlace {
+        indication.raise(Indicated::NoPlace.set());
+    }
+    if sent == server::Sent::Units || stop == Stop::NoPlace {
         raise.raise();
     }
     Ok(())

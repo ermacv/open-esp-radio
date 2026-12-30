@@ -30,7 +30,10 @@
 //!   be in it, or, when the reorder keeps the newcomer or lets it go behind
 //!   others, the first unit the reorder lets go.
 //! - A unit that the network is not lent ([`Unit::lendable`]) waits and is copied as any other. It is one of
-//!   a kind of which the port has few, so it waits for no client's link: none of the first data is one.
+//!   a kind of which the port has few, so it waits for no client's link: none of the first data is one. And it
+//!   waits only while nobody asks for its place: where the port's ring stands for one, what is left of it is
+//!   refused ([`Pressure::gives_way`]), for everything that is received waits behind that ring, whoever's
+//!   it is.
 //! - A unit that does not decapsulate is refused for its reason when it is
 //!   offered: it never waits and keeps no place past the round.
 //! - A unit that waited `late` from its own moment is refused at the head,
@@ -56,6 +59,18 @@ pub(super) trait Unit<const N: usize>: Slotted<N> + Sized {
     ///
     /// It, as it was: the network gets copies of it alone.
     fn lendable(self) -> Result<Self::Lendable, Self>;
+
+    /// Whose place it lies in.
+    fn lies(&self) -> Lies;
+}
+
+/// Whether others may ask for the place of a unit that waits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Lies {
+    /// Nobody does: there are more.
+    InItsOwn,
+    /// The next of its kind does: it is the last.
+    InTheLast,
 }
 
 /// What a unit needs of the network, read by the round from its bytes.
@@ -444,7 +459,11 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
             late,
             first: Duration::ZERO,
             lent: 0,
-            in_parts: UnitsInParts { begun: 0, lost: 0 },
+            in_parts: UnitsInParts {
+                begun: 0,
+                lost: 0,
+                gave_way: 0,
+            },
         }
     }
 
@@ -748,6 +767,26 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
         }
         self.goes_on(unit, waits(0));
         Decision::Kept
+    }
+
+    /// The port's ring stands for the place of a unit of `line` that lies in the last of its kind: it is out of
+    /// the line, wherever it was there, with the MSDUs that are left of it, `count` in all. [`Decision::Kept`]:
+    /// the line has none.
+    pub(super) fn gives_way<T, W>(
+        &mut self,
+        line: VifRole,
+        count: impl FnOnce(&U) -> u16,
+    ) -> Decision<U::Lendable, U, A, T, W> {
+        let last = |waiting: &Waiting<U>| waiting.handle.lies() == Lies::InTheLast;
+        let Some(waiting) = self.units.pop_where(Line::of(line), last) else {
+            return Decision::Kept;
+        };
+        let left = count(&waiting.handle).saturating_sub(waiting.gone);
+        if waiting.gone != 0 {
+            self.loses(left);
+        }
+        self.in_parts.gave_way = self.in_parts.gave_way.saturating_add(left);
+        Decision::Refused(Kind::Unit(waiting.handle), RxRefusal::NoPlaceToWait, left)
     }
 
     /// `unit` waits with what is left of it, where it was before a part of it was copied.

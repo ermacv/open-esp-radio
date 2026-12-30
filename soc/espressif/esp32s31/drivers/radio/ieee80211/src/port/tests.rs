@@ -61,6 +61,8 @@ impl Spares for Pool {
 struct Units {
     pending: Rc<RefCell<u32>>,
     anomaly: Rc<RefCell<bool>>,
+    /// The long places that it lacks: a service with one left stops for it.
+    lacks: Rc<RefCell<u32>>,
     log: Log,
 }
 
@@ -97,6 +99,9 @@ impl KeeperRing for Units {
         }
         let mut rebound = 0;
         let stop = loop {
+            if *self.lacks.borrow() != 0 {
+                break Stop::NoPlace;
+            }
             if *self.pending.borrow() == 0 {
                 break Stop::Walked;
             }
@@ -165,10 +170,11 @@ struct Awake;
 struct Ended;
 
 /// A line of the tests: its keeper is the real one, polled at its start
-/// and at each pend.
+/// and at each pend, and by whoever stands in for the MAC's interrupt.
+#[derive(Clone)]
 struct Line {
-    keeper: RefCell<Option<Pin<Box<Keeper>>>>,
-    output: RefCell<Option<Occupied<'static, End>>>,
+    keeper: Rc<RefCell<Option<Pin<Box<Keeper>>>>>,
+    output: Rc<RefCell<Option<Occupied<'static, End>>>>,
     log: Log,
 }
 
@@ -230,6 +236,8 @@ struct Fixture {
     pending: Rc<RefCell<u32>>,
     anomaly: Rc<RefCell<bool>>,
     raises: Raises,
+    lacks: Rc<RefCell<u32>>,
+    line: Line,
 }
 
 /// The port and its keeper at rest, its four spares at rest.
@@ -244,16 +252,13 @@ fn fixture() -> Fixture {
     let (places, long) = places.of([Box::leak(Box::new([0; L]))]);
     spares.0.borrow_mut().extend(100..104);
     let raises = Raises::default();
+    let line = Line {
+        keeper: Rc::default(),
+        output: Rc::default(),
+        log: log.clone(),
+    };
     let port = Receive::new(
-        LevelServer::new(
-            Line {
-                keeper: RefCell::new(None),
-                output: RefCell::new(None),
-                log: log.clone(),
-            },
-            order,
-            indications,
-        ),
+        LevelServer::new(line.clone(), order, indications),
         PortEnds {
             down: down_rx,
             spares,
@@ -283,6 +288,8 @@ fn fixture() -> Fixture {
         log,
         pending: Rc::default(),
         anomaly: Rc::default(),
+        lacks: Rc::default(),
+        line,
         raises,
     }
 }
@@ -291,6 +298,7 @@ fn ring(fixture: &Fixture) -> Units {
     Units {
         pending: fixture.pending.clone(),
         anomaly: fixture.anomaly.clone(),
+        lacks: fixture.lacks.clone(),
         log: fixture.log.clone(),
     }
 }
@@ -327,10 +335,10 @@ fn a_start_gives_units_a_stop_ends_in_its_pend_s_entry_and_a_second_start_runs_a
     let mut fixture = fixture();
     *fixture.pending.borrow_mut() = 3;
     let units = ring(&fixture);
-    let running = fixture.port.start(fixture.at, units, Enabled, &());
+    let mut running = fixture.port.start(fixture.at, units, Enabled, &());
     assert_eq!(*fixture.raises.0.borrow(), 1, "the units' raise");
     assert_eq!(give_back(&fixture.port), 3);
-    assert_eq!(fixture.port.went_up(&running, &()), Rest::Signal);
+    assert_eq!(fixture.port.went_up(&mut running, &()), Rest::Signal);
     fixture.log.borrow_mut().clear();
     let stopped = finish(
         fixture.port.stopped(running, &()),
@@ -352,6 +360,55 @@ fn a_start_gives_units_a_stop_ends_in_its_pend_s_entry_and_a_second_start_runs_a
         2,
         "the second run gives its units"
     );
+}
+
+/// The port hears that the ring stands for a long place, as long as it does: not before, not behind a place
+/// that went up and was enough, and again where it was not.
+#[test]
+fn a_ring_that_stands_for_a_long_place_says_so_and_no_longer() {
+    let mut fixture = fixture();
+    let units = ring(&fixture);
+    let mut running = fixture.port.start(fixture.at, units, Enabled, &());
+    assert_eq!(fixture.port.wants_place(&mut running), Signal::Quiet);
+    *fixture.lacks.borrow_mut() = 2;
+    let raises = *fixture.raises.0.borrow();
+    fixture.line.enter();
+    assert_eq!(*fixture.raises.0.borrow(), raises + 1, "the port is raised");
+    for left in [1, 0] {
+        for _ in 0..2 {
+            assert_eq!(
+                fixture.port.wants_place(&mut running),
+                Signal::Raised,
+                "it stands until a place goes up"
+            );
+        }
+        assert_eq!(fixture.port.needs_stop(&mut running), Signal::Quiet);
+        *fixture.lacks.borrow_mut() = left;
+        assert_eq!(fixture.port.went_up(&mut running, &()), Rest::Signal);
+    }
+    assert_eq!(fixture.port.wants_place(&mut running), Signal::Quiet);
+}
+
+/// The keeper serves between the place that goes up and the port's word of it, takes that place, and lacks
+/// another: the port forgets what it said there and pends it, and at that entry the keeper says it anew. Where
+/// it lacks none, what it said before is forgotten for good.
+#[test]
+fn a_keeper_that_served_before_the_word_of_a_place_says_again_that_it_stands() {
+    for (lacks_then, stands) in [(1, Signal::Raised), (0, Signal::Quiet)] {
+        let mut fixture = fixture();
+        let units = ring(&fixture);
+        let mut running = fixture.port.start(fixture.at, units, Enabled, &());
+        *fixture.lacks.borrow_mut() = 2;
+        fixture.line.enter();
+        // The place is up; an interrupt of the MAC's comes before the port's next step.
+        *fixture.lacks.borrow_mut() = 1;
+        fixture.line.enter();
+        *fixture.lacks.borrow_mut() = lacks_then;
+        fixture.log.borrow_mut().clear();
+        fixture.port.went_up(&mut running, &());
+        assert_eq!(*fixture.log.borrow(), [Event::Pended, Event::Served]);
+        assert_eq!(fixture.port.wants_place(&mut running), stands);
+    }
 }
 
 #[test]
@@ -425,10 +482,10 @@ fn a_blocked_spare_leaves_the_unit_until_the_reader_gives_a_spare_back() {
     let mut fixture = fixture();
     *fixture.pending.borrow_mut() = 6;
     let units = ring(&fixture);
-    let running = fixture.port.start(fixture.at, units, Enabled, &());
+    let mut running = fixture.port.start(fixture.at, units, Enabled, &());
     assert_eq!(*fixture.pending.borrow(), 2, "four spares, four units");
     assert_eq!(give_back(&fixture.port), 4);
-    assert_eq!(fixture.port.went_up(&running, &()), Rest::Signal);
+    assert_eq!(fixture.port.went_up(&mut running, &()), Rest::Signal);
     assert_eq!(
         *fixture.pending.borrow(),
         0,
@@ -470,6 +527,7 @@ fn the_ports_task_serves_its_ring_between_a_start_and_a_stop() {
     let mut ring = Units {
         pending: fixture.pending.clone(),
         anomaly: fixture.anomaly.clone(),
+        lacks: fixture.lacks.clone(),
         log: fixture.log.clone(),
     };
     for _ in 0..2 {
@@ -478,10 +536,10 @@ fn the_ports_task_serves_its_ring_between_a_start_and_a_stop() {
         let mut running = port.start(at, ring, Enabled, &());
         port.serve(&mut running);
         assert_eq!(give_back(&port), 4, "a unit for each spare");
-        assert_eq!(port.went_up(&running, &()), Rest::Round, "two are left");
+        assert_eq!(port.went_up(&mut running, &()), Rest::Round, "two are left");
         port.serve(&mut running);
         assert_eq!(give_back(&port), 2);
-        assert_eq!(port.went_up(&running, &()), Rest::Signal, "none is");
+        assert_eq!(port.went_up(&mut running, &()), Rest::Signal, "none is");
         assert_eq!(port.needs_stop(&mut running), Signal::Quiet);
         let stopped = finish(port.stopped(running, &()), "it waits for nobody");
         assert_eq!(
@@ -511,6 +569,7 @@ fn the_ports_task_serves_nothing_after_an_anomaly() {
     let ring = Units {
         pending: fixture.pending.clone(),
         anomaly: fixture.anomaly.clone(),
+        lacks: fixture.lacks.clone(),
         log: fixture.log.clone(),
     };
     let mut running = port.start(at, ring, Enabled, &());
@@ -522,7 +581,7 @@ fn the_ports_task_serves_nothing_after_an_anomaly() {
         port.serve(&mut running);
         assert_eq!(give_back(&port), 0);
         assert_eq!(port.needs_stop(&mut running), Signal::Raised);
-        assert_eq!(port.went_up(&running, &()), Rest::Signal);
+        assert_eq!(port.went_up(&mut running, &()), Rest::Signal);
     }
     let stopped = finish(port.stopped(running, &()), "it waits for nobody");
     assert_eq!(

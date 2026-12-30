@@ -1189,7 +1189,11 @@ fn the_last_joined_unit_waits_for_no_hole_and_goes_in_parts() {
         assert_eq!(refusals(&mut *engine), late);
         assert_eq!(engine.deadline(), None, "nothing waits");
         assert_eq!(around.port.places_held(), 3, "100, 102 and 105, lent");
-        let parts = UnitsInParts { begun: 1, lost: 0 };
+        let parts = UnitsInParts {
+            begun: 1,
+            lost: 0,
+            gave_way: 0,
+        };
         assert_eq!(station_flowing(&mut *engine).units_in_parts(), parts);
     });
 }
@@ -1219,9 +1223,66 @@ fn the_rest_of_a_unit_that_is_late_is_counted_by_the_msdu() {
                 ..RxRefusals::default()
             }
         );
-        let parts = UnitsInParts { begun: 1, lost: 3 };
+        let parts = UnitsInParts {
+            begun: 1,
+            lost: 3,
+            gave_way: 0,
+        };
         assert_eq!(station_flowing(&mut *engine).units_in_parts(), parts);
         assert_eq!(around.port.places_held(), 1, "the one that is lent");
+    });
+}
+
+/// While the last long place is nobody else's the unit in it waits. As the ring stands for that place the rest of
+/// it goes back, behind all that the network had room for, and what lies behind in the ring comes: the next
+/// joined unit, and the frames of everybody. What waits before it in its line stays.
+#[test]
+fn the_last_long_place_is_given_to_the_next_that_asks_for_it() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        // One long place is with the network, which has no more to lend to and nothing to copy into.
+        around.net.lend_limit = 1;
+        around.net.copy_room = 0;
+        around.port.land_joined(&amsdu_numbered(1, &[1, 2]), meta());
+        around.port.land(&qos_data(2, 3), meta());
+        around
+            .port
+            .land_joined(&amsdu_numbered(3, &[31, 32, 33, 34]), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.port.places_held(), 3, "one is lent, and two wait");
+        assert_eq!(refusals(&mut *engine), RxRefusals::default());
+        // Room for the one before it and for a part of it; then another joined unit comes.
+        around.net.copy_room = 2;
+        let _ = engine.returned(&mut around.turn());
+        assert_eq!(tags(&around), [2, 3, 31]);
+        let _ = engine.returned(&mut around.turn());
+        assert_eq!(refusals(&mut *engine), RxRefusals::default(), "nobody asks");
+        around
+            .port
+            .land_joined(&amsdu_numbered(4, &[41, 42]), meta());
+        around.port.land(&qos_data(5, 51), meta());
+        around.net.copy_room = 1;
+        let mut rest = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [2, 3, 31, 32]);
+        let refused = RxRefusals {
+            no_place_to_wait: 2,
+            ..RxRefusals::default()
+        };
+        assert_eq!(refusals(&mut *engine), refused);
+        let parts = UnitsInParts {
+            begun: 1,
+            lost: 2,
+            gave_way: 2,
+        };
+        assert_eq!(station_flowing(&mut *engine).units_in_parts(), parts);
+        around.net.copy_room = 3;
+        for _ in 0..3 {
+            rest = engine.received(&mut around.turn());
+        }
+        assert_eq!(tags(&around), [2, 3, 31, 32, 41, 42, 51]);
+        assert_eq!(refusals(&mut *engine), refused);
+        assert_eq!(rest, Rest::Event);
     });
 }
 

@@ -1658,6 +1658,10 @@ fails! { life:
         "the last is not lent",
         |model, rights| suite::the_last_joined_unit_is_not_for_the_network(
             model, rights, 200, MODEL_JOINED);
+    a_ring_that_stands_fails_when_no_round_says_so: StandsUnsaid,
+        "a round says so",
+        |model, rights| suite::a_ring_that_stands_for_a_joined_unit_goes_on_as_a_loan_comes_home(
+            model, rights, 200, MODEL_JOINED);
     a_buffer_being_written_fails_when_it_is_forgotten: LentForgotten,
         "a buffer lent keeps the memory out",
         |model, rights| suite::a_buffer_being_written_keeps_the_memory_out(model, rights);
