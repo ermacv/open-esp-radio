@@ -20,6 +20,14 @@ pub(crate) const CASES: Group = Group::for_role(
     &["access-point"],
     &[
         Case {
+            name: "last-buffer",
+            run: last_buffer,
+        },
+        Case {
+            name: "halves",
+            run: halves,
+        },
+        Case {
             name: "rts-unanswered",
             run: rts_unanswered,
         },
@@ -443,6 +451,28 @@ fn clock_and_halves(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     println!("enabled {enabled:08x} {ticks:#?}");
     keep(cx, b, "written/first-bank", &ticks);
+    Ok(())
+}
+
+/// The lower half of a channel of 40 MHz. No BSS runs: with one the access point stays where it is.
+fn halves(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [b, _] = STATIONS;
+    boot(cx)?;
+    let ap = start(cx, AP)?.access_point;
+    let own = start(cx, b)?.station;
+    for (role, peer) in [(AP, own), (b, ap)] {
+        let protection = Protection::Open;
+        join(
+            cx,
+            role,
+            Join {
+                at: 0,
+                peer,
+                protection,
+                traffic: Traffic::Qos,
+            },
+        )?;
+    }
     for role in [AP, b] {
         moved(cx, role, crate::HOME, Width::Mhz40, Stay::Home)?;
     }
@@ -457,5 +487,114 @@ fn clock_and_halves(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
         let _unused = ear::heard(listening)?;
     }
+    Ok(())
+}
+
+/// The radio's level of the access point stands still, its ring fills, and one frame of a kind comes.
+fn last_buffer(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [b, _] = STATIONS;
+    let (ap, own) = linked(cx, Protection::Open)?;
+    cx.device(b)?.call(
+        SetRate {
+            rate: Rate::Ofdm24M,
+        },
+        STEP,
+    )?;
+    let ip = |protocol: u8, from: u16, to: u16| {
+        let mut body = vec![0xaa, 0xaa, 3, 0, 0, 0, 0x08, 0x00];
+        body.extend([
+            0x45, 0, 0, 60, 0, 1, 0, 0, 64, protocol, 0, 0, 10, 0, 0, 2, 10, 0, 0, 1,
+        ]);
+        body.extend(from.to_be_bytes());
+        body.extend(to.to_be_bytes());
+        body.extend([0; 36]);
+        body
+    };
+    let of = |kind: [u8; 2]| {
+        let mut body = vec![0xaa, 0xaa, 3, 0, 0, 0, kind[0], kind[1]];
+        body.extend([0; 60]);
+        body
+    };
+    let kinds = [
+        ("88b5", of([0x88, 0xb5])),
+        ("arp", of([8, 6])),
+        ("0808", of([8, 8])),
+        ("eapol", of([0x88, 0x8e])),
+        ("dhcp-67-68", ip(17, 67, 68)),
+        ("dhcp-68-67", ip(17, 68, 67)),
+        ("icmp", ip(1, 0x0800, 0)),
+        ("udp", ip(17, 5000, 5000)),
+    ];
+    let mut rows = Vec::new();
+    for (name, _) in &kinds {
+        rows.push(("all".to_owned(), 0x3f7e, 0x0002_3006, *name));
+        rows.push(("none".to_owned(), 0, 0x0002_3006, *name));
+    }
+    for name in ["arp", "icmp"] {
+        for k in 0..6 {
+            rows.push((
+                format!("bit {k}"),
+                1 << (k + 1) | 1 << (8 + k),
+                0x0002_3006,
+                name,
+            ));
+        }
+    }
+    for interfaces in [0, 1, 2, 4] {
+        rows.push((
+            format!("interfaces {interfaces}"),
+            0x3f7e,
+            0x0002_0006 | interfaces << 12,
+            "arp",
+        ));
+    }
+    let (control, place) = (word(cx, AP, 0x120, None)?, word(cx, AP, 0x124, None)?);
+    println!("control {control:08x} place {place:08x}");
+    let mut all = Vec::new();
+    let mut at = 0;
+    for (n, (rules, bits, rule, kind)) in rows.into_iter().enumerate() {
+        word(cx, AP, 0x120, Some(control & !0x3f7e | bits))?;
+        word(cx, AP, 0x124, Some(rule))?;
+        word(cx, AP, 0xc4c, Some(1 << 9))?;
+        let _old = seen(cx, AP, &mut at)?;
+        let still = cx.device(AP)?.post(Word {
+            at: 0x7ff8,
+            write: Some(500),
+        })?;
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let send = Send {
+            to: 0,
+            first: 0,
+            frames: 120,
+            long: Long::Short,
+            pace: Pace::AtOnce,
+            category: Category::BestEffort,
+        };
+        let filled = match cx.device(b)?.call(send, STEP)? {
+            oer_hil_services_wifi_port::Sent::Sent(settled) => settled.acknowledged,
+            _ => u16::MAX,
+        };
+        let mut frame = header([0x88, 0x01], [ap, own, ap], (0x800 + n as u16) << 4);
+        frame.extend([0, 0]);
+        frame.extend(
+            &kinds
+                .iter()
+                .find(|of| of.0 == kind)
+                .map(|of| of.1.clone())
+                .unwrap_or_default(),
+        );
+        let first = write(cx, b, true, 1, &frame)?;
+        frame[22..24].copy_from_slice(&((0x900 + n as u16) << 4).to_le_bytes());
+        let second = write(cx, b, true, 1, &frame)?;
+        cx.device(AP)?.wait(still, STEP)?;
+        let raw = word(cx, AP, 0xc44, None)?;
+        all.push(format!(
+            "{rules:<14} {kind:<10} filled {filled:3} {first} {second} raw {raw:08x}"
+        ));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        take(cx, AP)?;
+    }
+    println!("{all:#?}");
+    keep(cx, AP, "written/last-buffer", &all);
     Ok(())
 }
