@@ -50,14 +50,22 @@ const CASES: [Case; 6] = [
 ];
 
 /// Both ways at once at 40 MHz, judged where the network has a hart of its own.
-const BOTH_WAYS: [Case; 2] = [
+const BOTH_WAYS: [Case; 4] = [
+    Case {
+        name: "ht40-both-ways-65",
+        run: measured::ht40_both_ways_65,
+    },
+    Case {
+        name: "ht40-both-ways",
+        run: measured::ht40_both_ways,
+    },
     Case {
         name: "ht40-both-ways-full",
         run: measured::ht40_both_ways_full,
     },
     Case {
-        name: "ht40-both-ways-65",
-        run: measured::ht40_both_ways_65,
+        name: "ht40-stream-both-ways",
+        run: measured::ht40_stream_both_ways,
     },
 ];
 
