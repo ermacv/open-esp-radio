@@ -445,6 +445,8 @@ fn a_value_handed_in_goes_home_by_its_taker() {
     check(|| {
         let lending = placed(Lending::<usize, 1>::new());
         let (mut lender, mut handed_in) = lending.of([1]);
+        // Its words are used first by this thread.
+        assert!(handed_in.take().is_none());
         let out = lender.lend().expect("at home");
         let other = thread::spawn(move || {
             let mut lent = out;

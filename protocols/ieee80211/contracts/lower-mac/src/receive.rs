@@ -146,8 +146,8 @@ pub enum Taken<H> {
 /// A taken unit that can be lent to the network: its place, and the owner of its octets.
 ///
 /// Its head and its evidence stay in the port's table, its octets are read through the owner. One
-/// that is dropped brings its memory home by itself, then or at the radio's stop, and nobody learns
-/// whose place that was: the place stays taken until the stop, which frees it.
+/// that is dropped brings its memory home by itself, and nobody learns
+/// whose place that was: the place stays taken until the radio's stop, which frees it.
 #[must_use = "a taken unit is released or lent: dropped, it leaves its place taken until the stop"]
 #[derive(Debug)]
 pub struct Lendable<'id, H> {
@@ -305,9 +305,9 @@ pub trait ReceivePort<'id>: PortBase<'id> {
     type Meta: RxMetadata;
     /// The owner of a taken unit's octets, which the port alone makes, as the unit is taken.
     ///
-    /// Dropped, a buffer comes home by itself, wherever that is: a round's opening takes
-    /// every buffer that came home. It says nothing of the unit's place, which is given back by a
-    /// round's close, or freed by the radio's stop, with octets that lie in the port's own memory.
+    /// Dropped, it brings their memory home by itself, wherever that is: a round's opening takes
+    /// all that came home. It says nothing of the unit's place, which is given back by a
+    /// round's close, or freed by the radio's stop.
     /// Whoever keeps it for the installation's time may: it borrows nothing shorter.
     type Held: 'id;
     /// A unit lent out of its round, in place: its octets are the MPDU's, from its header to the end
@@ -343,7 +343,7 @@ pub trait ReceivePort<'id>: PortBase<'id> {
     /// Lend the unit of `held`, taken from `place`, in place.
     fn round_lend(&mut self, seal: &Sealed, place: Index<PLACES>, held: Self::Held) -> Self::Lent;
     /// Close the round: the places of `back` are free, and what lies in one goes back to the ring.
-    /// The buffer of one that was taken came home before.
+    /// The memory of one that was taken came home before.
     fn round_close(&mut self, seal: &Sealed, back: PlaceSet) -> Rest;
 }
 

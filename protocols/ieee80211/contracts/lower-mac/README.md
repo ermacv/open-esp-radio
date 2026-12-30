@@ -353,8 +353,7 @@ staging, as a frame the air damaged.
 
 **The owner of a taken unit's octets goes with the unit.** The port makes it as the unit is taken
 (`ReceivePort::Held`), and from then on its table has of that place the head and the evidence
-alone, and the octets of a unit that lies in the port's own memory and in no buffer of the ring:
-that they are there still is the owner's word and no type's.
+alone.
 
 **A unit over several buffers is joined in one of the port's few places for it, and the last of
 those is not for the network.** The port says of each unit, as it is taken, whom it may be lent to
