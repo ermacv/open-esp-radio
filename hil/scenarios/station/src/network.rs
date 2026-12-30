@@ -5,7 +5,7 @@ use std::io::Read as _;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
-use oer_hil_host_air::{Joining, Levels, Rates, Sent, Way, joining, levels, sent_by};
+use oer_hil_host_air::{Joining, Levels, Overlap, Rates, Sent, Way, joining, levels, sent_by};
 use oer_hil_host_harness::{Cause, Cx, Failure, Need, Operating, Operation};
 use oer_lab_records::{
     claims::spectrum::{self, Emits},
@@ -13,8 +13,8 @@ use oer_lab_records::{
     phone::{PhoneJoined, PhoneOperation},
     readiness::{LAPTOP, OBSERVER, ROUTER},
     router::{
-        CAPTURE_OCTETS, CaptureWidth, HeldRate, RouterChannelWidth, RouterCoexistence,
-        RouterFormat, RouterOperation, RouterSecurity, RouterStation,
+        CAPTURE_OCTETS, CaptureWidth, HeldRate, ManagementProtection, RouterChannelWidth,
+        RouterCoexistence, RouterFormat, RouterOperation, RouterSecurity, RouterStation,
     },
     station_link::StationLink,
 };
@@ -23,6 +23,8 @@ use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 
 /// The router's channel, 20 MHz wide.
 pub const CHANNEL: u8 = 13;
+/// The second channel of [`WIDE_ON`], by its number: a network there is inside of the air that is claimed.
+pub const SECONDARY: u8 = 9;
 const ON: Ghz2_4Channel = match Ghz2_4Channel::new(CHANNEL, ChannelWidth::Mhz20) {
     Ok(channel) => channel,
     Err(_) => panic!("channel 13 is one of 2.4 GHz"),
@@ -57,6 +59,12 @@ pub const HEARD_NEEDS: [Need; 3] = {
     [router, air, Need::Exclusive(OBSERVER)]
 };
 
+/// The same with the laptop, whose network the observer hears.
+pub const OVERLAP_NEEDS: [Need; 4] = {
+    let [router, air, observer] = HEARD_NEEDS;
+    [router, air, observer, Need::Exclusive(LAPTOP)]
+};
+
 /// What is kept of each frame that is heard: radiotap and an Association Request, whole.
 const WHOLE_REQUEST: u16 = 512;
 
@@ -87,6 +95,27 @@ impl Network {
         width: RouterChannelWidth,
     ) -> Result<Self, Failure> {
         Self::of(cx, security, RouterFormat::Ht(width))
+    }
+
+    /// The router is a neighbour without HT on the secondary channel of ours: it beacons, answers a Probe Request, and
+    /// nobody joins it. [`Self::neighbour_ends`] has it on its own channel again.
+    pub fn neighbour(cx: &mut Cx<'_>) -> Result<Self, Failure> {
+        let network = Self::drawn()?;
+        let of_it = (
+            RouterSecurity::Wpa2(ManagementProtection::Offered),
+            RouterFormat::NonHt,
+        );
+        network.applied_on(cx, "neighbour", SECONDARY, of_it, None)?;
+        Ok(network)
+    }
+
+    /// The router's settings name [`CHANNEL`] again: they stay as they are behind a lease, whose end ends its radio alone.
+    pub fn neighbour_ends(self, cx: &mut Cx<'_>) -> Result<(), Failure> {
+        self.joined_by(
+            cx,
+            "neighbour-ends",
+            RouterSecurity::Wpa2(ManagementProtection::Offered),
+        )
     }
 
     /// The same of `format`.
@@ -135,6 +164,17 @@ impl Network {
         (security, format): (RouterSecurity, RouterFormat),
         password_identifier: Option<String>,
     ) -> Result<(), Failure> {
+        self.applied_on(cx, name, CHANNEL, (security, format), password_identifier)
+    }
+
+    fn applied_on(
+        &self,
+        cx: &mut Cx<'_>,
+        name: &str,
+        channel: u8,
+        (security, format): (RouterSecurity, RouterFormat),
+        password_identifier: Option<String>,
+    ) -> Result<(), Failure> {
         cx.operate(
             name,
             Operation::Router {
@@ -142,7 +182,7 @@ impl Network {
                     ssid: self.name.clone(),
                     passphrase: self.passphrase.clone(),
                     password_identifier,
-                    channel: CHANNEL,
+                    channel,
                     format,
                     security,
                     coexistence: RouterCoexistence::Ignored,
@@ -305,6 +345,35 @@ impl Network {
         Ok((network, serves))
     }
 
+    /// One of the laptop's by WPA2, 40 MHz wide, which does with others on its channels as `coexistence` says. It begins
+    /// at 40 MHz whoever is there, but where it is to look itself.
+    pub fn of_the_laptop_among_others(
+        cx: &mut Cx<'_>,
+        name: &str,
+        coexistence: LaptopCoexistence,
+    ) -> Result<(Self, Operating), Failure> {
+        let network = Self::drawn()?;
+        let serves = cx.operate(
+            name,
+            Operation::Laptop {
+                request: LaptopOperation::Serve {
+                    ssid: network.name.clone(),
+                    passphrase: network.passphrase.clone(),
+                    channel: CHANNEL,
+                    network: LaptopNetwork::Ht {
+                        width: RouterChannelWidth::Mhz40Below,
+                        security: RouterSecurity::Wpa2(ManagementProtection::Offered),
+                        coexistence,
+                        beacons: LaptopBeacons::Open,
+                        name: LaptopName::Unsaid,
+                    },
+                },
+            },
+        )?;
+        serves.ready(SERVED)?;
+        Ok((network, serves))
+    }
+
     fn drawn() -> Result<Self, Failure> {
         Ok(Self {
             name: format!("oer-station-{}", random(4)?),
@@ -388,6 +457,11 @@ impl Listens {
         )?;
         listening.ready(READY)?;
         Ok(Self(listening))
+    }
+
+    /// It ends: what `station` did for the networks that overlap its own.
+    pub fn ends_with_overlap(self, station: Eui48) -> Result<Overlap, Failure> {
+        Overlap::of(&self.octets()?, station).map_err(cut)
     }
 
     /// It ends: the rates of the frames of `way`.
