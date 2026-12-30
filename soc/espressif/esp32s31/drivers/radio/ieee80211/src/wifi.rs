@@ -373,7 +373,7 @@ impl<
     type Resting = V::Resting;
     type Serving = V::Serving;
     type Stops = V::Stops;
-    type Held = HeldUnit<H>;
+    type Held = HeldUnit<H, L>;
     type Lent = LentUnit<H, BYTES, L>;
     const STAGING: usize = STAGING;
     const UNITS: RingUnits = {
@@ -513,7 +513,7 @@ impl<
         }
     }
 
-    fn take(&mut self, place: Index<PLACES>) -> Option<Taken<HeldUnit<H>>> {
+    fn take(&mut self, place: Index<PLACES>) -> Option<Taken<HeldUnit<H, L>>> {
         self.staging.take::<BYTES, LONG>(&self.arena, place)
     }
 
@@ -521,17 +521,17 @@ impl<
         self.staging.unit(place)
     }
 
-    fn held<'s>(&'s self, place: Index<PLACES>, held: &'s HeldUnit<H>) -> &'s [u8] {
+    fn held<'s>(&'s self, place: Index<PLACES>, held: &'s HeldUnit<H, L>) -> &'s [u8] {
         self.staging.held(&self.arena, place, held)
     }
 
-    fn lend(&mut self, place: Index<PLACES>, held: HeldUnit<H>) -> LentUnit<H, BYTES, L> {
+    fn lend(&mut self, place: Index<PLACES>, held: HeldUnit<H, L>) -> LentUnit<H, BYTES, L> {
         self.staging.lend(&self.arena, place, held)
     }
 
     #[oer_portable_memory_hot::uncached]
     fn close(&mut self, served: Option<&V::Serving>, back: PlaceSet, hart: &V::Hart) -> Rest {
-        let (rest, up) = self.staging.close(&self.receive.ends, back);
+        let (rest, up) = self.staging.close(&mut self.receive.ends, back);
         let left = match (served, up) {
             (Some(served), Up::Something) => self.receive.went_up(served, hart),
             (None, _) | (_, Up::Nothing) => Rest::Signal,

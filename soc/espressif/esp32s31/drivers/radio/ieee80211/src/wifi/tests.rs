@@ -339,7 +339,7 @@ impl<H: Dma> ReceiveSide for Lingering<H> {
     type Resting = At<H>;
     type Serving = <Side<H> as ReceiveSide>::Serving;
     type Stops = Lingers<H>;
-    type Held = HeldUnit<H>;
+    type Held = HeldUnit<H, LONG>;
     type Lent = LentUnit<H, PLACE, LONG>;
     const STAGING: usize = STAGING;
     const UNITS: RingUnits = <Side<H> as ReceiveSide>::UNITS;
@@ -414,16 +414,16 @@ impl<H: Dma> ReceiveSide for Lingering<H> {
     ) -> Emptied {
         self.side.service(served, reception, hart, staged)
     }
-    fn take(&mut self, place: Index<PLACES>) -> Option<Taken<HeldUnit<H>>> {
+    fn take(&mut self, place: Index<PLACES>) -> Option<Taken<HeldUnit<H, LONG>>> {
         self.side.take(place)
     }
     fn unit(&self, place: Index<PLACES>) -> &Staged<UnitMeta> {
         self.side.unit(place)
     }
-    fn held<'s>(&'s self, place: Index<PLACES>, held: &'s HeldUnit<H>) -> &'s [u8] {
+    fn held<'s>(&'s self, place: Index<PLACES>, held: &'s HeldUnit<H, LONG>) -> &'s [u8] {
         self.side.held(place, held)
     }
-    fn lend(&mut self, place: Index<PLACES>, held: HeldUnit<H>) -> LentUnit<H, PLACE, LONG> {
+    fn lend(&mut self, place: Index<PLACES>, held: HeldUnit<H, LONG>) -> LentUnit<H, PLACE, LONG> {
         self.side.lend(place, held)
     }
     fn close(&mut self, served: Option<&Self::Serving>, back: PlaceSet, hart: &()) -> Rest {

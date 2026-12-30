@@ -371,8 +371,9 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
         //   earlier pair of ends left is received by the split. That receive
         //   happened before this write, by the other place's own hand-over.
         // - A lent value's way home (`lending.rs`): its cells are two queues of
-        //   depth one, which one value enters, by the filling under the
-        //   exclusive borrow. The value outside them with its ways was made by
+        //   depth one, which the one reference to the value enters, by the
+        //   filling under an exclusive borrow that ends with the cells: they
+        //   are filled once. The value outside them with its ways was made by
         //   the receive of that value from one of the two, and is the only one
         //   there is until this write takes it: so both are empty, and each
         //   earlier value of the cell written here was received before that
