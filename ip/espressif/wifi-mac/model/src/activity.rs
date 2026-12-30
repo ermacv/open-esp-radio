@@ -3,8 +3,8 @@
 //! request until a time the test gives, over `rest`, the answers of every
 //! other word.
 //!
-//! The model is made up for the tests: how long the MAC stays busy is the
-//! test's lever. It does not come from a run.
+//! How long the MAC stays busy is the test's to say; [`IDLE_BEHIND_A_STOP`] is
+//! what a board took at the most. Its reset ends the request and the activity.
 
 use core::cell::Cell;
 
@@ -13,6 +13,12 @@ use oer_portable_machine_model::{
     Answers, BlockFacts, BlockWords, Read, Region, RunDuration, RunInstant, Write, offset,
 };
 use oer_portable_values_address_space::Offset;
+
+/// The longest that a MAC with a frame on the air took to go idle behind its stop request, rounded up:
+/// 4.3 us over 1 000 stops, where 2.2 was the usual.
+///
+/// SOURCE: HW_WIFIMAC_STOP_CUTS_TX_20261118.
+pub const IDLE_BEHIND_A_STOP: RunDuration = RunDuration::from_micros(5);
 
 /// How long the MAC stays busy after its stop request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -90,6 +96,9 @@ impl<A: Answers> Answers for MacActivityModel<A> {
     }
 
     fn reset(&self, region: Region, block: &mut BlockWords<'_>) {
+        if region == self.region {
+            self.requested.set(None);
+        }
         self.rest.reset(region, block);
     }
 

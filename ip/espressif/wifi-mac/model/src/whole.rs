@@ -1,7 +1,7 @@
 //! The MAC whole: each of its devices over the next, and below them all the models of what is no
 //! device of its own.
 
-use oer_portable_machine_model::{Answers, Region};
+use oer_portable_machine_model::{Answers, Region, host_idle::HostIdle};
 
 use crate::activity::{BusyFor, MacActivityModel};
 use crate::edge::MacReadyEdge;
@@ -27,7 +27,11 @@ impl<R: Reached, A: Answers> Mac<R, A> {
         unrecorded: Unrecorded,
         rest: A,
     ) -> Self {
-        let edge = MacReadyEdge::new(region, MacInterruptBank::at_reset(region, rest));
+        let edge = MacReadyEdge::new(
+            region,
+            HostIdle::AtFirstRead,
+            MacInterruptBank::at_reset(region, rest),
+        );
         let walker = MacReceiveWalker::new(region, memory, edge);
         Self::new(
             region,
@@ -56,3 +60,6 @@ impl<R: Reached, A: Answers> Mac<R, A> {
         &self.ready().rest
     }
 }
+
+#[cfg(test)]
+mod tests;
