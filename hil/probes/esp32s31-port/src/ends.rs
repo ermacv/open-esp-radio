@@ -602,7 +602,7 @@ impl Controller {
         };
         let length = u16::try_from(frame.bytes.len()).unwrap_or(u16::MAX);
         if length > self.longest_heard.0 {
-            let body = frame.bytes.iter().skip(24);
+            let body = frame.bytes.iter().skip(32);
             let sum = body.fold(0_u32, |sum, octet| sum.wrapping_add(u32::from(*octet)));
             self.longest_heard = (length, sum);
         }

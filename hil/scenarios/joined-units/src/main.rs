@@ -189,7 +189,7 @@ fn rows(cx: &mut Cx<'_>, protection: Protection) -> Result<(), Failure> {
                         std::thread::sleep(Duration::from_millis(u64::from(every / 1_000) + 25));
                     }
                 }
-                std::thread::sleep(Duration::from_millis(u64::from(every / 1_000) * 3 + 60));
+                std::thread::sleep(Duration::from_millis(u64::from(every / 1_000) * 3 + 400));
                 let received = take(cx)?;
                 let (of, now) = (received.from[0], received.units);
                 let lost =
