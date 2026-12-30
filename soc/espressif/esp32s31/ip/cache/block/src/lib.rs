@@ -9,8 +9,11 @@
 //! - **The data cache's arbitration** ([`L1Cache::arbitrate`]): how it picks
 //!   among the buses that wait for it.
 //! - **Autoload** ([`L1Cache::autoload`], [`L1Cache::stop_autoload`]): the
-//!   loads each of the three caches makes ahead of its core's. A program that runs from the PSRAM with the
-//!   instruction caches' on faults (HW_S31_ICACHE_AUTOLOAD_FAULTS_20261229), so there is no call for it.
+//!   loads each of the three caches makes ahead of its core's. An instruction cache that picks at random
+//!   ([`CacheArbitration::Random`]) and loads ahead over a program's code in the PSRAM keeps a fetch waiting past
+//!   the limit of its bus, and the hart faults; with the bus held until a fetch ends
+//!   ([`CacheArbitration::HoldUntilFetched`]) it does not, and the program is slower than without it
+//!   (HW_S31_ICACHE_AUTOLOAD_ARBITRATION_20261230). So there is no call for it.
 //! - **A core's instruction fetch suspended**
 //!   ([`InstructionCache::shut`]): the core's instruction bus shut, by a
 //!   guard whose end opens it. Its states follow the ROM's suspension, each poll
