@@ -1,0 +1,72 @@
+# What the facts of the cache's controller of the flash cite: the vendor's headers and driver, and the
+# stand's observations of the block on the ESP32-S31.
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_CACHE_ESP32S31_INCLUDE_HAL_MMU_LL_H_L319"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_cache/esp32s31/include/hal/mmu_ll.h:319 (file sha256 a642ef42252a57142a0f66a079e9c986f83c16c0e51b103dbd373cc4052a6c93): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_EXT_MEM_DEFS_H_L57"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/include/soc/ext_mem_defs.h:57 (file sha256 4985fd8699d6cacfa6d82ede88b0a999077dc21fb1f72ac59e7857e3b89aca18): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_EXT_MEM_DEFS_H_L65"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/include/soc/ext_mem_defs.h:65 (file sha256 4985fd8699d6cacfa6d82ede88b0a999077dc21fb1f72ac59e7857e3b89aca18): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_EXT_MEM_DEFS_H_L75"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/include/soc/ext_mem_defs.h:75 (file sha256 4985fd8699d6cacfa6d82ede88b0a999077dc21fb1f72ac59e7857e3b89aca18): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_C_REG_H"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/spi_mem_c_reg.h, sha256 487bec7c5418e90b18ba538c2ae45e68049b128481569a60fc51a1be2059dd3b: the register header whose definitions, field bit positions, access classes, defaults and descriptions the imported registers and fields take."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_C_REG_H_L6317"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/spi_mem_c_reg.h:6317 (file sha256 487bec7c5418e90b18ba538c2ae45e68049b128481569a60fc51a1be2059dd3b): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_FLASH_MMU_PAGE_SIZE"
+description = "SOURCE: ESP-IDF 4d80c1b2 components/esp_hal_cache/esp32s31/include/hal/mmu_ll.h:126-174: mmu_ll_get_page_size and mmu_ll_set_page_size give the flash MMU's SPI_MMU_PAGE_SIZE as 0 for 256 KiB, 1 for 128 KiB, 2 for 64 KiB and 3 for 32 KiB, and the PSRAM MMU's as 0 for 64 KiB, 1 for 32 KiB, 2 for 16 KiB and 3 for 8 KiB. The rev0 ROM's Cache_FLASH_MMU_Init writes 2 (store 0x2f802ffc)."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_MSPI_CLK_EQU_SYSCLK"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/soc/esp32s31/register/soc/spi_mem_s_reg.h:385-388 (SPI_MEM_S_CLK_EQU_SYSCLK: 1, one-division mode, the bus clock equals the MSPI module clock), 1070-1074 (SPI_MEM_S_SCLK_EQU_SYSCLK: 1, spi_mem_clk equals the system clock; 0, it is divided from it) and spi_mem_c_reg.h:397-400 (SPI_MEM_C_CLK_EQU_SYSCLK, as the first)."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_PSRAM_BUS_CLOCK"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:488-500: psram_ctrlr_ll_set_bus_clock writes SPI_MEM_S_SCLK_EQU_SYSCLK (MSPI2) or SPI1_MEM_S_CLK_EQU_SYSCLK (MSPI3) alone for a divider of one and the divider's counts otherwise: one is the undivided clock."
+
+[[sources]]
+id = "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"
+description = "Vendor SVD pinned in artifacts.toml: https://github.com/ermacv/esp-pacs at a1f6cf68e199f4ee469dbc7cff9de5539e81d7da, esp32s31/svd/esp32s31.base.svd, sha256 aab379aadb23b2c1f40e3692291347f6be426d711b2fd4d974259e039d13748c (its licenseText). The import takes register and field names, offsets, address-block sizes, interrupt bindings and the reset of bits no header field states from it; every header disagreement is decided by the header."
+
+[[sources]]
+id = "HW_S31_FLASH_RESET_WORDS_20261221"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c rev0, hil-esp32s31-flash-reset at 5ab0f4661, lease 2917, 2026-12-21. The words before the flash controller's reset (AXI and APB asserted together, then released), as the vendor's loader leaves them, and after it. SPI0: CTRL 0x00ac200c, 0x802c200c; USER 0x200000c0, 0; USER1 0x6c000041, 0x5c000047; USER2 0x700000bb, 0x70000000; RD_STATUS 0, 0; CLOCK 0x80000000, 0x00030103; DIN_MODE 0x02492492, 0; DIN_NUM 0x00015555, 0; CTRL2's chip-select times 0 and 0, 1 and 1, its other fields kept; TIMING_CALI's calibration and extra dummy cleared, its clock kept. SPI1: CTRL 0x00ac200c, 0x002ca00c; CLOCK 0x80000000, 0x00030103; USER 0xf0000000, 0x80000000; USER1 0x6c000001, 0x5c000007; USER2 0x700000bb, 0x70000000; TIMING_CALI 0x0000000a, 0. The flash MMU keeps its five valid entries. The words read inside the masked stretch equal those after it. A read through the window after the reset, with no set-up, takes a load access fault (mcause 0x38000005, mtval the address read). Results SHA-256 c2caecb618e2ac8dfa34a0f387dc9dd25e12b153f222a445d4fbc839994ee739. Not shown: which of the two resets does it."
+
+[[sources]]
+id = "HW_S31_WORDS_AT_BOOT_20261224"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c (queue #3261) and s31-b (queue #3262) rev0, tasks/744, one start each under OpenOCD after a power cycle, 2026-12-24, nothing written by the script. Every register that declares a reset value, 1 642 words where its block's gates were open, was read at three stops: the debugger's reset, the entry of the vendor's loader (0x2f06a2ba, the loader a988b242ec2b) and the entry of the image. At the image's entry the boards read alike but for counters. The ROM leaves CACHE.L1_ICACHE_CTRL, CACHE.L1_DCACHE_CTRL and HP_SYS_CLKRST.CACHE_CTRL0 at their reset; the loader leaves 0x200, 0x200 and 0x156db (the four FORCE_ON bits 1, 4, 7 and 10 set). Values that refute the headers' defaults, alike at every stop: the start addresses of protection regions 1 to 3 of the flash and of the RAM, in SPI0 and in MEMSPI2, read 0x00ffffff, 0x01ffffff and 0x02ffffff; every word of the caches' second level, LEVEL_SPLIT0, LEVEL_SPLIT1 and L1_CACHE_DEBUG_BUS read 0. Every word of LP_TSENS read 0, its constant RND_ECO_HIGH among them, while LP_PERICLKRST.TSENS_CTRL stood at its reset. The watchdogs' words are the debugger's. Logs SHA-256 6f4c8b33978e92e5ec147f9b97a2354422ed2ffe3af487766cb7308de90a86cc, 457404bccd2b0baf3a25c6d864472e4fc48c3b9aa947a9c5ebda93d8869ed801."
+
+[[sources]]
+id = "ROM_REV0_SPI_INIT_CACHE_FCTRL"
+description = "SOURCE: Blobray, the complete ESP32-S31 rev0 ROM ELF sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, SPI_init at 0x2f80eb0e: on SPI0's CACHE_FCTRL (0x2050003c) it sets bit 31 (store 0x2f80eb22) and polls bit 31 of 0x20500178 until it is set, resets the controller, and at its end sets bit 0 (store 0x2f80ec24), clears bit 31 (store 0x2f80ec2c), calls spi_cache_mode_switch, which writes the cache's read, and sets bit 2 (store 0x2f80ec38)."
+
+[[sources]]
+id = "ROM_REV0_SPI_INIT_WORDS_24_28"
+description = "SOURCE: Blobray, the complete ESP32-S31 rev0 ROM ELF sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, SPI_init at 0x2f80eb0e: with SPI0's base 0x20500000 it read-modifies the word at +0x28 (store 0x2f80ec06) and then the word at +0x24 (store 0x2f80ec12), each to 255 in bits 9:0 with bits 31:10 as read. The body names neither word and shows no reset value; the vendor's SPI0 header (spi_mem_c_reg.h) declares no register at either offset."
+
+[[sources]]
+id = "S31_FLASH_RESET_PROBE_WORDS"
+description = "tasks/711, Q-C3: the flash reset probe (hil/probes/esp32s31-flash-reset) reads the flash controllers' words and the flash MMU's entries before and after the flash controller's reset (HP_SYS_CLKRST FLASH_CTRL0 AXI and APB) to learn what the reset clears; the vendor never resets the flash controller after the ROM (ESP-IDF 4d80c1b2: no writer of REG_FLASH_AXI_RST_EN or REG_FLASH_APB_RST_EN in the tree), so the words' state after it is known only from a stand run."
+
+[[sources]]
+id = "S31_FLASH_RESET_RUN_WORDS_24_28"
+description = "Stand run of the probe hil/probes/esp32s31-flash-reset at bbcf7e193 on s31-c, 2026-12-21 (tasks/711, Q-E1; results sha256 1680ca1aae8fe3f06acb2d64d7f2820bbd2244830a8f2325907c815f8f01d9e8): SPI0's words at +0x24 and +0x28 read 0 before the flash controller's reset, on a board whose ROM had run SPI_init, and 0 after it."
+
+[[sources]]
+id = "S31_MMU_TABLE_GEOMETRY"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/include/soc/ext_mem_defs.h:85 (SOC_MMU_ENTRY_NUM): the flash and PSRAM MMU tables each contain 1024 entries. The page size is selected by the boot profile; physical-page widths are in MMU_ITEM_CONTENT.PADDR."

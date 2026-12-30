@@ -33,11 +33,11 @@
 //! loads of the flash window with its instruction bus shut, equal to those
 //! with it open).
 
+use oer_ip_espressif_spi_mem_c_block::InputTiming;
 use oer_portable_machine_mmio::{Placement, read_volatile};
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::Deadlines;
 use oer_portable_values_bounded::Index;
-use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::InputTiming;
 use oer_soc_espressif_family_boot::{
     BootFailure, FlashFailure,
     flash::FlashTiming,

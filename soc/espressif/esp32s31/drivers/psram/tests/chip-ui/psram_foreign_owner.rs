@@ -1,7 +1,8 @@
 #![no_std]
 use oer_soc_espressif_esp32s31_drivers_psram::{PsramDevices, PsramProfile, PsramWaits, bring_up};
 use oer_soc_espressif_esp32s31_ip_cache_block::SyncEngine;
-use oer_soc_espressif_esp32s31_ip_memspi2_block::PsramMmu;
+use oer_ip_espressif_spi_mem_s_block::PsramMmu;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::PsramControllerPlaced;
 use oer_soc_espressif_family_boot::wait::BootDeadline;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_machine_mmio::Placement;
@@ -10,7 +11,7 @@ pub fn loan<K: Clock<oer_soc_espressif_family_boot::wait::Boot> + ?Sized, M: Pla
     devices: PsramDevices<'_>,
     again: PsramDevices<'_>,
     foreign: PsramMmu<M>,
-    own: PsramMmu,
+    own: PsramMmu<PsramControllerPlaced>,
     cache: SyncEngine<'_>,
     engine: SyncEngine<'_>,
     profile: PsramProfile,

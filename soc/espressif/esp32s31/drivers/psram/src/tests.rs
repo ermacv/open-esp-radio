@@ -10,6 +10,12 @@ use std::vec::Vec;
 
 use oer_ip_ap_memory_octal_psram_block::registers::mr2;
 use oer_ip_ap_memory_octal_psram_model::Command;
+use oer_ip_espressif_spi_mem_s_block::registers::{
+    Controller, Mmu as Entries, dictionaries::MspiClockDivision,
+};
+use oer_ip_espressif_spi_mem_s_block::{
+    ENTRIES, Entry as MmuEntry, EntryIndex, PAGE_BITS, PsramController, PsramMmu,
+};
 use oer_ip_espressif_spi1_mem_c_model::{Begins, Foreign};
 use oer_ip_espressif_spi1_mem_s_block::{PsramCommandPort, registers::CommandPort};
 use oer_portable_bus_contracts_command_port::Dummy;
@@ -33,14 +39,11 @@ use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
 };
 use oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::MemoryPllDivider;
-use oer_soc_espressif_esp32s31_ip_memspi2_block::{
-    ENTRIES, Entry as MmuEntry, EntryIndex, PAGE_BITS, PsramController, PsramMmu,
-};
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, PsramSupplyLevel};
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::Address,
     cache::{CacheBoot, sync_ctrl},
-    dictionaries::{ClockGate, L1CacheMap, MspiClockDivision, Reset},
+    dictionaries::{ClockGate, L1CacheMap, Reset},
     hp_alive_sys::HpAliveSysPllClock,
     hp_sys_clkrst::{HpSysClkrstBootClock, HpSysClkrstPsramClock, ana_pll_ctrl0},
     i2c_ana_mst::{I2cAnaMst, dictionaries::ReadWrite},
@@ -48,7 +51,6 @@ use oer_soc_espressif_esp32s31_pac::{
     iomux_mspi_pin::{IomuxMspiPsramPins, psram_dqs_0_pin0::RegPsramDqs0Phase},
     lp_aonclkrst::{LpAonClkrstMemoryPll, mspi_div},
     pmu::{PmuActiveCkPower, PmuBootClock},
-    spi_mem_s::{Memspi2Psram, Memspi2PsramMmu},
 };
 use oer_soc_espressif_esp32s31_testing_models::pll::{MEMORY_PLL_CALIBRATED, Pll, PllCalibration};
 use oer_soc_espressif_esp32s31_testing_models::{
@@ -159,7 +161,7 @@ const CALIBRATIONS: oer_portable_values_address_space::Offset = offset!(ana_pll_
 
 /// The PSRAM MMU's content word.
 const CONTENT: oer_portable_values_address_space::Offset =
-    offset!(oer_soc_espressif_esp32s31_pac::spi_mem_s::mmu_item_content::OFFSET);
+    offset!(oer_ip_espressif_spi_mem_s_block::registers::mmu_item_content::OFFSET);
 
 /// The models, and the journal time of every write.
 struct Timed {
@@ -354,10 +356,7 @@ fn journal_heard(registers: [u8; 10], ends: HostIdle, stuck: Stuck, heard: Vec<u
 }
 
 fn mmu<'a>(log: &'a Log) -> PsramMmu<Hooked<'a, Log, instances::Memspi2>> {
-    PsramMmu::new(Memspi2PsramMmu::new(Block::hooked_at(
-        log,
-        instances::Memspi2,
-    )))
+    PsramMmu::new(Entries::new(Block::hooked_at(log, instances::Memspi2)))
 }
 
 /// What one bring-up answered.
@@ -429,7 +428,7 @@ fn run(log: &Log, profile: PsramProfile) -> Run {
         instances::HpAliveSys,
     )));
     let mut controller =
-        PsramController::new(Memspi2Psram::new(Block::hooked_at(log, instances::Memspi2)));
+        PsramController::new(Controller::new(Block::hooked_at(log, instances::Memspi2)));
     let mut port =
         PsramCommandPort::new(CommandPort::new(Block::hooked_at(log, instances::Memspi3)));
     let mut pads = PsramPads::new(IomuxMspiPsramPins::new(Block::hooked_at(
@@ -523,7 +522,7 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
     assert_eq!(
         run.mapped,
         Some(MappedRange {
-            virtual_start: oer_soc_espressif_esp32s31_ip_memspi2_block::WINDOW_BASE,
+            virtual_start: crate::WINDOW_BASE,
             len: 16 * MIB,
         })
     );
@@ -622,13 +621,13 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
         &log,
         Place::at(
             regions::memspi2::REGION,
-            offset!(oer_soc_espressif_esp32s31_pac::spi_mem_s::mmu_item_index::OFFSET),
+            offset!(oer_ip_espressif_spi_mem_s_block::registers::mmu_item_index::OFFSET),
         ),
     )
     .into_iter()
     .map(|(_, selected)| {
         let index = selected.by(|at| {
-            Memspi2PsramMmu::<Hooked<'_, Probe, instances::Memspi2>>::new(Block::hooked(at))
+            Entries::<Hooked<'_, Probe, instances::Memspi2>>::new(Block::hooked(at))
                 .read_mmu_item_index()
                 .mmu_item_index()
         });
@@ -695,7 +694,7 @@ fn the_controller_is_powered_clocked_and_configured_before_its_mode_registers() 
     let alive = HpAliveSysPllClock::new(Block::hooked_at(&log, instances::HpAliveSys));
     assert!(alive.read_hp_clk_ctrl().hp_mpll_500m_clk_en());
 
-    let spi2 = Memspi2Psram::new(Block::hooked_at(&log, instances::Memspi2));
+    let spi2 = Controller::new(Block::hooked_at(&log, instances::Memspi2));
     let clock = spi2.read_sram_clk();
     assert_eq!(clock.sclk_equ_sysclk(), MspiClockDivision::Divided);
     assert_eq!(
@@ -731,7 +730,7 @@ fn the_controller_is_powered_clocked_and_configured_before_its_mode_registers() 
         &log,
         Place::at(
             regions::memspi2::REGION,
-            offset!(oer_soc_espressif_esp32s31_pac::spi_mem_s::smem_ac::OFFSET),
+            offset!(oer_ip_espressif_spi_mem_s_block::registers::smem_ac::OFFSET),
         ),
     );
     assert!(chip_select.last().unwrap().0 < first_start);
@@ -739,7 +738,7 @@ fn the_controller_is_powered_clocked_and_configured_before_its_mode_registers() 
         &log,
         Place::at(
             regions::memspi2::REGION,
-            offset!(oer_soc_espressif_esp32s31_pac::spi_mem_s::cache_fctrl::OFFSET),
+            offset!(oer_ip_espressif_spi_mem_s_block::registers::cache_fctrl::OFFSET),
         ),
     );
     let last_start = writes_at(
@@ -1005,7 +1004,7 @@ fn a_density_the_model_does_not_name_maps_nothing_and_keeps_the_owner() {
         );
         assert!(run.owner_returned, "the failure gives the owner back");
         assert!(synced(&log).is_empty());
-        let spi2 = Memspi2Psram::new(Block::hooked_at(&log, instances::Memspi2));
+        let spi2 = Controller::new(Block::hooked_at(&log, instances::Memspi2));
         assert!(!spi2.read_cache_fctrl().axi_req_en(), "no cache access");
         assert_eq!(
             writes_at(&log, Place::at(regions::memspi2::REGION, CONTENT)).len(),
@@ -1101,7 +1100,7 @@ fn a_page_that_does_not_read_back_keeps_the_owner_and_drops_no_line() {
 fn a_valid_entry_without_the_psram_s_flag_stops_the_mapping_unwritten() {
     let log = journal(REGISTERS, HostIdle::AtFirstRead);
     // Valid, naming page 0, which the mapping's first entry is to name.
-    Memspi2PsramMmu::new(Block::hooked_at(&log, instances::Memspi2)).modify_mmu_item_content(|w| {
+    Entries::new(Block::hooked_at(&log, instances::Memspi2)).modify_mmu_item_content(|w| {
         w.set_valid();
     });
     let left = log.accesses().len();
@@ -1168,7 +1167,7 @@ fn the_profile_s_supply_is_the_ldo_codes_that_give_exactly_1800_mv() {
 fn the_psram_s_clock_is_the_500_mhz_memory_pll_halved() {
     assert_eq!(
         crate::sequence::CONTROLLER_CLOCK,
-        oer_soc_espressif_esp32s31_ip_memspi2_block::ClockDivider::Divided { n: 1, h: 0 }
+        oer_ip_espressif_spi_mem_s_block::ClockDivider::Divided { n: 1, h: 0 }
     );
     assert_eq!(
         crate::sequence::PORT_CLOCK,
@@ -1417,7 +1416,7 @@ fn a_start_reads_at_the_middle_of_the_window_it_found() {
             &log,
             Place::at(
                 regions::memspi2::REGION,
-                offset!(oer_soc_espressif_esp32s31_pac::spi_mem_s::cache_fctrl::OFFSET),
+                offset!(oer_ip_espressif_spi_mem_s_block::registers::cache_fctrl::OFFSET),
             ),
         );
         assert!(!access.is_empty() && access.iter().all(|(at, _)| *at > last));

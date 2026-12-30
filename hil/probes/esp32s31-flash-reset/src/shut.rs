@@ -17,6 +17,7 @@ use oer_hil_services_flash_reset::{
     Bus, Differs, FlashPage, HALF_WORDS, LoadCycles, Opening, Read, ReadShut, ShutFailure,
     ShutRead, ShutRecord, ShutRecordRead, ShutStep,
 };
+use oer_ip_espressif_spi_mem_c_block::{EntryIndex, FlashController, Page};
 use oer_ip_espressif_spi1_mem_c_block::FlashCommandPort;
 use oer_portable_machine_mmio::{read_volatile, write_volatile};
 use oer_portable_memory_placement::retained::RetainedGuard;
@@ -27,13 +28,16 @@ use oer_soc_espressif_esp32s31_drivers_flash::{self as flash, FlashGeometry, WIN
 use oer_soc_espressif_esp32s31_hal::system::boot::COMMAND_WAIT;
 use oer_soc_espressif_esp32s31_hal::system::root::FlashParts;
 use oer_soc_espressif_esp32s31_ip_cache_block::{FlashLines, IbusAccess};
-use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{EntryIndex, FlashController, Page};
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{FlashControllerPlaced, FlashPortPlaced};
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline};
 
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_values_counter::Ticks;
 
 use crate::words::{Cycles, MICROSECOND, SinceBegun, suspend};
+
+/// The chip's own controller by which the cache reads the flash.
+type CacheSide = FlashController<FlashControllerPlaced>;
 
 /// A flash page's bytes.
 const PAGE_BYTES: u32 = 256;
@@ -236,14 +240,14 @@ pub const fn page(record: &Record, read: Read) -> FlashPage {
 /// The controllers' blocks the reads go through, made of the parts by the
 /// first request and kept for the next one.
 pub struct Blocks {
-    controller: FlashController,
-    port: FlashCommandPort<oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::FlashPortPlaced>,
+    controller: CacheSide,
+    port: FlashCommandPort<FlashPortPlaced>,
 }
 
 impl Blocks {
     pub fn new(parts: FlashParts) -> Self {
         Self {
-            controller: FlashController::new(parts.cache_side),
+            controller: CacheSide::new(parts.cache_side),
             port: FlashCommandPort::new(parts.command_port),
         }
     }
@@ -390,13 +394,13 @@ fn drop_lines(
 }
 
 /// `entry` mapping `page`, read back.
-fn map(controller: &mut FlashController, entry: EntryIndex, page: Page) -> Option<()> {
+fn map(controller: &mut CacheSide, entry: EntryIndex, page: Page) -> Option<()> {
     controller.write_entry(entry, page);
     (controller.read_entry(entry) == Some(page)).then_some(())
 }
 
 /// The MMU's first entry that maps nothing.
-fn free_entry(controller: &mut FlashController) -> Option<EntryIndex> {
+fn free_entry(controller: &mut CacheSide) -> Option<EntryIndex> {
     core::iter::successors(Some(EntryIndex::constant::<0>()), |entry| entry.next())
         .find(|entry| controller.read_entry(*entry).is_none())
 }

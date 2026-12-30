@@ -1,0 +1,168 @@
+# What the facts of the cache's controller of the PSRAM cite: the vendor's headers and driver, and the
+# stand's observations of the block on the ESP32-S31.
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_CACHE_ESP32S31_INCLUDE_HAL_MMU_LL_H_L325"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_cache/esp32s31/include/hal/mmu_ll.h:325 (file sha256 a642ef42252a57142a0f66a079e9c986f83c16c0e51b103dbd373cc4052a6c93): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L107"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:107 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L120"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:120 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L134"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:134 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L135"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:135 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L149"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:149 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L150"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:150 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L179"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:179 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L244"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:244 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L245"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:245 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L246"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:246 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L247"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:247 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L248"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:248 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L261"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:261 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L262"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:262 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L289"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:289 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L491"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:491 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L493"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:493 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L494"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:494 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L74"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:74 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L75"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:75 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L76"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:76 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L91"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:91 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L92"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:92 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_PSRAM_CTRLR_LL_H_L93"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:93 (file sha256 dc6f039c9cda3249b1743ff7bd3837bc909e2a1f3b7f827f0dcf90c0dc8a19a7): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_EXT_MEM_DEFS_H_L59"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/include/soc/ext_mem_defs.h:59 (file sha256 4985fd8699d6cacfa6d82ede88b0a999077dc21fb1f72ac59e7857e3b89aca18): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_EXT_MEM_DEFS_H_L63"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/include/soc/ext_mem_defs.h:63 (file sha256 4985fd8699d6cacfa6d82ede88b0a999077dc21fb1f72ac59e7857e3b89aca18): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_EXT_MEM_DEFS_H_L66"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/include/soc/ext_mem_defs.h:66 (file sha256 4985fd8699d6cacfa6d82ede88b0a999077dc21fb1f72ac59e7857e3b89aca18): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_EXT_MEM_DEFS_H_L76"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/include/soc/ext_mem_defs.h:76 (file sha256 4985fd8699d6cacfa6d82ede88b0a999077dc21fb1f72ac59e7857e3b89aca18): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_S_REG_H"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/spi_mem_s_reg.h, sha256 6b765749fffaa65463dbdf3ab1b2aa5c5579a3bf7a6a3274276bfbea06efe3c5: the register header whose definitions, field bit positions, access classes, defaults and descriptions the imported registers and fields take."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_S_REG_H_L4192"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/spi_mem_s_reg.h:4192 (file sha256 6b765749fffaa65463dbdf3ab1b2aa5c5579a3bf7a6a3274276bfbea06efe3c5): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_S_REG_H_L568"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/spi_mem_s_reg.h:568 (file sha256 6b765749fffaa65463dbdf3ab1b2aa5c5579a3bf7a6a3274276bfbea06efe3c5): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_S_REG_H_L708"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/spi_mem_s_reg.h:708 (file sha256 6b765749fffaa65463dbdf3ab1b2aa5c5579a3bf7a6a3274276bfbea06efe3c5): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_S_STRUCT_H_L753"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/spi_mem_s_struct.h:753 (file sha256 45fc15db411c71bdcd56a8bff90bc7ee46893c971dacfa2cf78b1d871c1dee9e): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_MSPI_CLK_EQU_SYSCLK"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/soc/esp32s31/register/soc/spi_mem_s_reg.h:385-388 (SPI_MEM_S_CLK_EQU_SYSCLK: 1, one-division mode, the bus clock equals the MSPI module clock), 1070-1074 (SPI_MEM_S_SCLK_EQU_SYSCLK: 1, spi_mem_clk equals the system clock; 0, it is divided from it) and spi_mem_c_reg.h:397-400 (SPI_MEM_C_CLK_EQU_SYSCLK, as the first)."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_MSPI_DDR_CMD_DIS"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/soc/esp32s31/register/soc/spi1_mem_s_reg.h:1429-1431 (SPI1_MEM_S_FMEM_DDR_CMD_DIS) and spi_mem_s_reg.h:1573-1575 (SPI_FMEM_S_DDR_CMD_DIS), 1698-1700 (SPI_SMEM_S_DDR_CMD_DIS): the bit disables dual edge in the command phase in DDR mode."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_PSRAM_BUS_CLOCK"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:488-500: psram_ctrlr_ll_set_bus_clock writes SPI_MEM_S_SCLK_EQU_SYSCLK (MSPI2) or SPI1_MEM_S_CLK_EQU_SYSCLK (MSPI3) alone for a divider of one and the divider's counts otherwise: one is the undivided clock."
+
+[[sources]]
+id = "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"
+description = "Vendor SVD pinned in artifacts.toml: https://github.com/ermacv/esp-pacs at a1f6cf68e199f4ee469dbc7cff9de5539e81d7da, esp32s31/svd/esp32s31.base.svd, sha256 aab379aadb23b2c1f40e3692291347f6be426d711b2fd4d974259e039d13748c (its licenseText). The import takes register and field names, offsets, address-block sizes, interrupt bindings and the reset of bits no header field states from it; every header disagreement is decided by the header."
+
+[[sources]]
+id = "HW_S31_PSRAM_CONTROLLERS_RESET_WORDS_20261230"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-b and s31-c, 2026-12-30, the debugger at the program's first instruction, the PSRAM set up and read by the cache; 118 words, alike on both. HP_SYS_CLKRST.PSRAM_CTRL0's AXI and APB resets asserted together, then released. MEMSPI2 back at the reset: CTRL1, CACHE_FCTRL, CACHE_SCTRL, SRAM_CMD, SRAM_DRD_CMD, SRAM_DWR_CMD, SRAM_CLK, INT_RAW, SMEM_DDR, TIMING_CALI, SMEM_TIMING_CALI, SMEM_AC, MMU_ITEM_INDEX. MEMSPI3: CTRL, CLOCK, USER, USER1, USER2, MISO_DLEN, MISC, CACHE_FCTRL, INT_RAW, DDR. No word that stood off its reset before kept its value. The PSRAM's MMU keeps its entries, six read. The bounds of both permission tables, FMEM_PMS and SMEM_PMS, stood at the values they have at every other reading, so of them nothing is told; the other words stood at their reset before and behind. Not shown: which of the two resets does it."
+
+[[sources]]
+id = "HW_S31_WORDS_AT_BOOT_20261224"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c (queue #3261) and s31-b (queue #3262) rev0, tasks/744, one start each under OpenOCD after a power cycle, 2026-12-24, nothing written by the script. Every register that declares a reset value, 1 642 words where its block's gates were open, was read at three stops: the debugger's reset, the entry of the vendor's loader (0x2f06a2ba, the loader a988b242ec2b) and the entry of the image. At the image's entry the boards read alike but for counters. The ROM leaves CACHE.L1_ICACHE_CTRL, CACHE.L1_DCACHE_CTRL and HP_SYS_CLKRST.CACHE_CTRL0 at their reset; the loader leaves 0x200, 0x200 and 0x156db (the four FORCE_ON bits 1, 4, 7 and 10 set). Values that refute the headers' defaults, alike at every stop: the start addresses of protection regions 1 to 3 of the flash and of the RAM, in SPI0 and in MEMSPI2, read 0x00ffffff, 0x01ffffff and 0x02ffffff; every word of the caches' second level, LEVEL_SPLIT0, LEVEL_SPLIT1 and L1_CACHE_DEBUG_BUS read 0. Every word of LP_TSENS read 0, its constant RND_ECO_HIGH among them, while LP_PERICLKRST.TSENS_CTRL stood at its reset. The watchdogs' words are the debugger's. Logs SHA-256 6f4c8b33978e92e5ec147f9b97a2354422ed2ffe3af487766cb7308de90a86cc, 457404bccd2b0baf3a25c6d864472e4fc48c3b9aa947a9c5ebda93d8869ed801."
+
+[[sources]]
+id = "S31_MMU_TABLE_GEOMETRY"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/include/soc/ext_mem_defs.h:85 (SOC_MMU_ENTRY_NUM): the flash and PSRAM MMU tables each contain 1024 entries. The page size is selected by the boot profile; physical-page widths are in MMU_ITEM_CONTENT.PADDR."

@@ -1,8 +1,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! The flash's cache-side controller, `SPI0` (the vendor's `SPI_MEM_C`):
-//! the device [`FlashController`] over the PAC's `Spi0Flash` part.
+//! Espressif's controller by which the cache reads the flash (the vendor's `SPI_MEM_C`):
+//! the device [`FlashController`] over the unit's one division.
 //!
 //! - **Its set-up** ([`SetUp`]): the read the cache reaches the flash by,
 //!   as the flash's device states it (a [`MappedAccess`] of [`SpiMode`]),
@@ -45,26 +45,29 @@
 extern crate std;
 
 use oer_portable_bus_contracts_command_port::{Dummy, MappedAccess, SpiMode};
-use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::{Index, bits::U32};
-use oer_soc_espressif_esp32s31_pac::{
-    dictionaries::MspiClockDivision,
-    instances,
-    spi_mem_c::{MMU_ENTRIES, Spi0Flash, mmu_item_content},
-};
+
+use registers::{Controller, MMU_ENTRIES, dictionaries::MspiClockDivision, mmu_item_content};
+
+/// The registers and the divisions, rendered from the unit's facts.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "generated, for good: the value form of a one-bit field (`assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument"
+)]
+pub mod registers {
+    include!(concat!(env!("OUT_DIR"), "/registers.rs"));
+}
 
 #[cfg(test)]
 mod tests;
 
-pub use oer_soc_espressif_esp32s31_pac::spi_mem_c::dictionaries::FlashMmuPage;
-
-/// The controller's place in the chip: its instance's base.
-pub type Placed = At<instances::Spi0>;
+pub use registers::dictionaries::FlashMmuPage;
 
 /// The flash's cache-side controller.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct FlashController<P: Placement = Placed> {
-    words: Spi0Flash<P>,
+pub struct FlashController<P: Placement> {
+    words: Controller<P>,
 }
 
 /// The controller's set-up: how the cache reads the flash behind it.
@@ -137,7 +140,7 @@ fn dummy(access: &MappedAccess<SpiMode>) -> (bool, U32<6>) {
 
 impl<P: Placement> FlashController<P> {
     /// The device over its part, untouched.
-    pub const fn new(words: Spi0Flash<P>) -> Self {
+    pub const fn new(words: Controller<P>) -> Self {
         Self { words }
     }
 
@@ -340,8 +343,8 @@ impl<'a, P: Placement> Closed<'a, P> {
 /// may not meet is written through it alone; its end opens the interface.
 ///
 /// ```compile_fail,E0599
-/// # use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::FlashController;
-/// fn latch(controller: &mut FlashController) {
+/// # use oer_ip_espressif_spi_mem_c_block::FlashController;
+/// fn latch<P: oer_portable_machine_mmio::Placement>(controller: &mut FlashController<P>) {
 ///     controller.latch_timing(); // a controller that may run a transfer
 /// }
 /// ```
@@ -508,6 +511,6 @@ pub type Page = U32<PAGE_BITS>;
 impl<'a> FlashController<oer_portable_machine_mmio::Host<'a>> {
     /// The controller over host memory from the instance's base.
     pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
-        Ok(Self::new(Spi0Flash::host(words)?))
+        Ok(Self::new(Controller::host(words)?))
     }
 }

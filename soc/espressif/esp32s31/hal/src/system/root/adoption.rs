@@ -125,7 +125,9 @@ pub struct RuntimeResources {
 /// reset. The runtime writes none of them; a probe reads them and pulses the reset.
 pub struct FlashParts {
     pub clock: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::FlashControllerClock,
-    pub cache_side: oer_soc_espressif_esp32s31_pac::spi_mem_c::Spi0Flash,
+    pub cache_side: oer_ip_espressif_spi_mem_c_block::registers::Controller<
+        oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::FlashControllerPlaced,
+    >,
     pub command_port: oer_ip_espressif_spi1_mem_c_block::registers::CommandPort<
         oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::FlashPortPlaced,
     >,

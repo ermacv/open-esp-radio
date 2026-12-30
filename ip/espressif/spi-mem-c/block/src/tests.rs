@@ -3,17 +3,25 @@
 
 use std::{vec, vec::Vec};
 
-use oer_ip_jedec_spi_nor_block::mapped;
-use oer_soc_espressif_esp32s31_pac::spi_mem_c::{
+use crate::registers::{
     spi_mem_cache_fctrl, spi_mem_clock, spi_mem_ctrl, spi_mem_ctrl2, spi_mem_din_mode,
     spi_mem_din_num, spi_mem_mmu_power_ctrl, spi_mem_rd_status, spi_mem_timing_cali, spi_mem_user,
     spi_mem_user1, spi_mem_user2, spi_smem_axi_addr_ctrl,
 };
+use oer_ip_jedec_spi_nor_block::mapped;
 
 use super::*;
+use crate::registers::SIZE;
+
+/// The tests' instance of the block.
+struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = SIZE;
+}
 
 fn memory() -> Vec<u32> {
-    vec![0; instances::spi0::SIZE / 4]
+    vec![0; SIZE / 4]
 }
 
 /// The S31's set-up: the DIO read, both chip-select times 0, 64-KiB pages.
@@ -26,9 +34,10 @@ const DIO: SetUp = SetUp {
 
 /// The words the controller's reset gives.
 fn reset() -> Vec<u32> {
-    oer_soc_espressif_esp32s31_testing_models::facts::at_reset(
-        oer_soc_espressif_esp32s31_testing_models::regions::spi0::REGION,
-    )
+    oer_portable_machine_model::Region::of::<Unit>()
+        .words()
+        .map(|offset| oer_ip_espressif_testing_words::SPI_MEM_C.at_reset(offset))
+        .collect()
 }
 
 fn compare(words: &mut [u32], set_up: &SetUp) -> Words {
@@ -60,7 +69,7 @@ fn set_up(words: &mut [u32], set_up: &SetUp) {
 
 /// Whether the interface to the cache reads closed.
 fn closed(words: &mut [u32]) -> bool {
-    Spi0Flash::host(words)
+    Controller::host(words)
         .expect("host memory holds it")
         .read_spi_mem_cache_fctrl()
         .spi_close_axi_inf_en()
@@ -99,7 +108,7 @@ fn the_set_up_after_the_reset_gives_the_words_the_vendor_s_loader_leaves() {
 
 #[test]
 fn each_field_of_the_set_up_alone_read_otherwise_makes_the_compare_differ() {
-    type View<'a> = Spi0Flash<oer_portable_machine_mmio::Host<'a>>;
+    type View<'a> = Controller<oer_portable_machine_mmio::Host<'a>>;
     type Change = (&'static str, fn(&mut View<'_>));
     let changes: [Change; 26] = [
         ("the interface closed", |view| {
@@ -236,7 +245,7 @@ fn each_field_of_the_set_up_alone_read_otherwise_makes_the_compare_differ() {
     for (name, change) in changes {
         let mut words = reset();
         set_up(&mut words, &DIO);
-        change(&mut Spi0Flash::host(&mut words).expect("host memory holds it"));
+        change(&mut Controller::host(&mut words).expect("host memory holds it"));
         assert_eq!(compare(&mut words, &DIO), Words::Differs, "{name}");
     }
     // The divider's other two counts, and the continuous-mode bits the
@@ -389,7 +398,7 @@ fn each_read_of_the_flash_sets_its_line_bit_alone_its_command_and_its_lengths() 
     ] {
         // Every line bit set before: the set-up leaves the mode's alone.
         let mut words = memory();
-        Spi0Flash::host(&mut words)
+        Controller::host(&mut words)
             .expect("host memory holds it")
             .modify_spi_mem_ctrl(|w| {
                 w.set_spi_mem_fread_qio()
@@ -400,7 +409,7 @@ fn each_read_of_the_flash_sets_its_line_bit_alone_its_command_and_its_lengths() 
         let wanted = SetUp { access, ..DIO };
         set_up(&mut words, &wanted);
         assert_eq!(compare(&mut words, &wanted), Words::Equal, "{opcode:#x}");
-        let view = Spi0Flash::host(&mut words).expect("host memory holds it");
+        let view = Controller::host(&mut words).expect("host memory holds it");
         let ctrl = view.read_spi_mem_ctrl();
         assert_eq!(
             (
@@ -443,7 +452,7 @@ fn the_set_up_writes_its_own_chip_select_times_each_to_its_place() {
         ..DIO
     };
     set_up(&mut words, &wanted);
-    let view = Spi0Flash::host(&mut words).expect("host memory holds it");
+    let view = Controller::host(&mut words).expect("host memory holds it");
     let times = view.read_spi_mem_ctrl2();
     assert_eq!(
         (
@@ -460,7 +469,7 @@ fn the_set_up_writes_its_own_chip_select_times_each_to_its_place() {
 fn the_sweep_s_clock_is_undivided_and_its_dummy_input_is_on_the_controller_s_clock() {
     let mut words = reset();
     // The reset leaves the bit set already: a clear one shows the write.
-    Spi0Flash::host(&mut words)
+    Controller::host(&mut words)
         .expect("host memory holds it")
         .modify_spi_mem_ctrl(|w| {
             w.clear_spi_mem_fdummy_rin();
@@ -469,7 +478,7 @@ fn the_sweep_s_clock_is_undivided_and_its_dummy_input_is_on_the_controller_s_clo
         controller.select_tuning_clock();
         controller.select_dummy_input();
     });
-    let view = Spi0Flash::host(&mut words).expect("host memory holds it");
+    let view = Controller::host(&mut words).expect("host memory holds it");
     let clock = view.read_spi_mem_clock();
     assert_eq!(clock.spi_mem_clk_equ_sysclk(), MspiClockDivision::Undivided);
     assert_eq!(
@@ -496,7 +505,7 @@ fn a_timing_delays_every_input_and_the_cache_s_dummy_changes_only_when_it_is_giv
         controller.set_timing(None);
     });
     {
-        let view = Spi0Flash::host(&mut words).expect("host memory holds it");
+        let view = Controller::host(&mut words).expect("host memory holds it");
         let mode = view.read_spi_mem_din_mode();
         let num = view.read_spi_mem_din_num();
         for (input, mode, num) in [
@@ -521,7 +530,7 @@ fn a_timing_delays_every_input_and_the_cache_s_dummy_changes_only_when_it_is_giv
         at_rest(&mut words, |controller| {
             controller.set_timing(Some(extra_dummy));
         });
-        let cali = Spi0Flash::host(&mut words)
+        let cali = Controller::host(&mut words)
             .expect("host memory holds it")
             .read_spi_mem_timing_cali();
         assert!(cali.spi_mem_timing_clk_ena());
@@ -543,14 +552,14 @@ fn an_entry_maps_its_flash_page_plain_and_an_invalid_one_is_never_a_page() {
     controller.write_entry(index, Page::constant::<7>());
     drop(controller);
     {
-        let view = Spi0Flash::host(&mut words).expect("host memory holds it");
+        let view = Controller::host(&mut words).expect("host memory holds it");
         let content = view.read_mmu_item_content();
         assert!(content.valid() && !content.sensitive());
         assert_eq!(content.paddr().get(), 7);
         assert_eq!(view.read_spi_mem_mmu_item_index().spi_mmu_item_index(), 3);
     }
     // The page field alone maps nothing.
-    Spi0Flash::host(&mut words)
+    Controller::host(&mut words)
         .expect("host memory holds it")
         .modify_mmu_item_content(|w| {
             w.clear_valid();
@@ -609,7 +618,7 @@ fn a_set_up_over_a_tuning_s_timing_leaves_none_of_it() {
         controller.set_timing(Some(U32::constant::<2>()));
     });
     set_up(&mut words, &DIO);
-    let view = Spi0Flash::host(&mut words).expect("host memory holds it");
+    let view = Controller::host(&mut words).expect("host memory holds it");
     let timing = view.read_spi_mem_timing_cali();
     assert!(!timing.spi_mem_timing_cali());
     assert_eq!(timing.spi_mem_extra_dummy_cyclelen().get(), 0);

@@ -1,30 +1,31 @@
 //! The controller's atoms over the journal: each field read back through
-//! the PAC's view of the same words, the words' other bits as found.
+//! the unit's view of the same words, the words' other bits as found.
 
+use oer_ip_espressif_testing_words::SPI_MEM_S as FACTS;
 use oer_portable_bus_contracts_command_port::{MappedCommand, MappedWrite, Opcode};
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::JournalLog;
-use oer_soc_espressif_esp32s31_pac::instances;
-use oer_soc_espressif_esp32s31_pac::{
-    dictionaries::MspiClockDivision,
-    spi_mem_s::{Memspi2Psram, Memspi2PsramMmu},
-};
-use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
+use oer_portable_machine_model::{JournalLog, OneBlock};
 
 use super::*;
+use crate::registers::SIZE;
 
-type Log = JournalLog<FromFacts>;
+/// The tests' instance of the block.
+struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = SIZE;
+}
+
+type Log = JournalLog<OneBlock>;
 
 fn journal(fill: u32) -> Log {
-    let log = JournalLog::new(FromFacts);
+    let log = JournalLog::new(OneBlock(&FACTS));
     log.fill(fill);
     log
 }
 
-fn words(
-    log: &Log,
-) -> Memspi2Psram<oer_portable_machine_mmio::hook::Hooked<'_, Log, instances::Memspi2>> {
-    Memspi2Psram::new(Block::hooked_at(log, instances::Memspi2))
+fn words(log: &Log) -> Controller<oer_portable_machine_mmio::hook::Hooked<'_, Log, Unit>> {
+    Controller::new(Block::hooked_at(log, Unit))
 }
 
 #[test]
@@ -204,10 +205,8 @@ fn the_cache_reaches_the_psram_by_octal_ddr_commands_once_axi_is_allowed() {
     }
 }
 
-fn mmu_words(
-    log: &Log,
-) -> Memspi2PsramMmu<oer_portable_machine_mmio::hook::Hooked<'_, Log, instances::Memspi2>> {
-    Memspi2PsramMmu::new(Block::hooked_at(log, instances::Memspi2))
+fn mmu_words(log: &Log) -> Mmu<oer_portable_machine_mmio::hook::Hooked<'_, Log, Unit>> {
+    Mmu::new(Block::hooked_at(log, Unit))
 }
 
 #[test]

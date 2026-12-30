@@ -43,7 +43,7 @@ use oer_soc_espressif_esp32s31_pac::{
         BootPeripherals, CoreVoltagePeripherals, InterruptMatrixPeripherals, Partitions,
         SocPeripherals, WatchdogPeripherals,
     },
-    pmu, spi_mem_s,
+    pmu,
 };
 
 use crate::{
@@ -315,9 +315,7 @@ impl Root {
             cache_clock: CacheClock::new(hp_sys_clkrst_cache_clock),
             flash: BootFlashParts {
                 clock: FlashControllerClock::new(hp_sys_clkrst_flash_clock),
-                controller: oer_soc_espressif_esp32s31_ip_spi_mem_c_block::FlashController::new(
-                    spi0_flash,
-                ),
+                controller: oer_ip_espressif_spi_mem_c_block::FlashController::new(spi0_flash),
                 port: oer_ip_espressif_spi1_mem_c_block::FlashCommandPort::new(spi1_flash),
             },
             frequency_counter: slow_clock_calibration.timg0_calibration,
@@ -630,8 +628,12 @@ const fn clock_tree(
 /// The PSRAM's devices over their partitions.
 const fn psram_parts(
     clock: hp_sys_clkrst::HpSysClkrstPsramClock,
-    controller: spi_mem_s::Memspi2Psram,
-    mmu: spi_mem_s::Memspi2PsramMmu,
+    controller: oer_ip_espressif_spi_mem_s_block::registers::Controller<
+        oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::PsramControllerPlaced,
+    >,
+    mmu: oer_ip_espressif_spi_mem_s_block::registers::Mmu<
+        oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::PsramControllerPlaced,
+    >,
     port: oer_ip_espressif_spi1_mem_s_block::registers::CommandPort<
         oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::PsramPortPlaced,
     >,
@@ -639,10 +641,10 @@ const fn psram_parts(
 ) -> PsramParts {
     PsramParts {
         clock: PsramControllerClock::new(clock),
-        controller: oer_soc_espressif_esp32s31_ip_memspi2_block::PsramController::new(controller),
+        controller: oer_ip_espressif_spi_mem_s_block::PsramController::new(controller),
         port: oer_ip_espressif_spi1_mem_s_block::PsramCommandPort::new(port),
         pads: oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads::new(pads),
-        mmu: oer_soc_espressif_esp32s31_ip_memspi2_block::PsramMmu::new(mmu),
+        mmu: oer_ip_espressif_spi_mem_s_block::PsramMmu::new(mmu),
     }
 }
 

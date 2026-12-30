@@ -61,9 +61,9 @@ oer-soc-espressif-esp32s31-ip-lp-periclkrst-block = { path = "../ip/lp-periclkrs
 oer-soc-espressif-esp32s31-ip-bus-monitor-block = { path = "../ip/bus-monitor/block" }
 oer-soc-espressif-esp32s31-ip-pvt-block = { path = "../ip/pvt/block" }
 oer-soc-espressif-esp32s31-ip-lp-wdt-block = { path = "../ip/lp-wdt/block" }
-oer-soc-espressif-esp32s31-ip-memspi2-block = { path = "../ip/memspi2/block" }
+oer-ip-espressif-spi-mem-s-block = { path = "../../../../ip/espressif/spi-mem-s/block" }
 oer-ip-espressif-spi1-mem-s-block = { path = "../../../../ip/espressif/spi1-mem-s/block" }
-oer-soc-espressif-esp32s31-ip-spi-mem-c-block = { path = "../ip/spi-mem-c/block" }
+oer-ip-espressif-spi-mem-c-block = { path = "../../../../ip/espressif/spi-mem-c/block" }
 oer-ip-espressif-spi1-mem-c-block = { path = "../../../../ip/espressif/spi1-mem-c/block" }
 oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block = { path = "../ip/iomux-mspi-pin/block" }
 oer-soc-espressif-family-drivers-usb-serial-jtag = { path = "../../family/drivers/usb-serial-jtag" }

@@ -1,5 +1,6 @@
-# Imported by `cargo registers import` from the pinned vendor SVD and
-# ESP-IDF headers (registers/import.toml).
+# The registers of the cache's controller of the flash: imported from the pinned vendor SVD and
+# ESP-IDF headers, with the curated refinements merged in. This file is the
+# source of truth; what it cites is in sources.toml.
 
 [type]
 name = "SPI_MEM_C"
@@ -6001,3 +6002,10 @@ description = "The bytes one entry of the flash MMU maps. The codes are this con
 width = 2
 values = [{ name = "KIB_256", value = 0x0, description = "An entry maps 256 KiB of the flash.", sources = ["ESP_IDF_4D80C1B2_S31_FLASH_MMU_PAGE_SIZE"] }, { name = "KIB_128", value = 0x1, description = "An entry maps 128 KiB of the flash.", sources = ["ESP_IDF_4D80C1B2_S31_FLASH_MMU_PAGE_SIZE"] }, { name = "KIB_64", value = 0x2, description = "An entry maps 64 KiB of the flash.", sources = ["ESP_IDF_4D80C1B2_S31_FLASH_MMU_PAGE_SIZE"] }, { name = "KIB_32", value = 0x3, description = "An entry maps 32 KiB of the flash.", sources = ["ESP_IDF_4D80C1B2_S31_FLASH_MMU_PAGE_SIZE"] }]
 sources = ["ESP_IDF_4D80C1B2_S31_FLASH_MMU_PAGE_SIZE"]
+
+[[dictionaries]]
+name = "MSPI_CLOCK_DIVISION"
+description = "An MSPI bus clock: divided from its source, or equal to it (one-division mode)."
+width = 1
+values = [{ name = "DIVIDED", value = 0x0, description = "The bus clock is divided from its source.", sources = ["ESP_IDF_4D80C1B2_S31_MSPI_CLK_EQU_SYSCLK", "ESP_IDF_4D80C1B2_S31_PSRAM_BUS_CLOCK"] }, { name = "UNDIVIDED", value = 0x1, description = "The bus clock equals its source.", sources = ["ESP_IDF_4D80C1B2_S31_MSPI_CLK_EQU_SYSCLK", "ESP_IDF_4D80C1B2_S31_PSRAM_BUS_CLOCK"] }]
+sources = ["ESP_IDF_4D80C1B2_S31_MSPI_CLK_EQU_SYSCLK", "ESP_IDF_4D80C1B2_S31_PSRAM_BUS_CLOCK"]

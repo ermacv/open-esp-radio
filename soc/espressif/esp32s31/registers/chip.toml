@@ -58,8 +58,6 @@ types = [
     "types/saradc.toml",
     "types/sdm.toml",
     "types/soc-etm.toml",
-    "types/spi-mem-c.toml",
-    "types/spi-mem-s.toml",
     "types/trng.toml",
     "types/txrf.toml",
     "types/uart.toml",
@@ -72,6 +70,8 @@ units = [
     "ip/espressif/fe",
     "ip/espressif/modem-pwr",
     "ip/espressif/sha",
+    "ip/espressif/spi-mem-c",
+    "ip/espressif/spi-mem-s",
     "ip/espressif/spi1-mem-c",
     "ip/espressif/spi1-mem-s",
     "ip/espressif/systimer",
@@ -493,7 +493,7 @@ resets = [
   { role = "apb", field = "HP_SYS_CLKRST.FLASH_CTRL0.REG_FLASH_APB_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L814"], registers = { sources = ["HW_S31_FLASH_RESET_WORDS_20261221"] } },
 ]
 muxes = [
-  { role = "source", field = "HP_SYS_CLKRST.FLASH_CTRL0.REG_FLASH_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "BBPLL", 2 = "CPLL" }, sources = ["ESP_IDF_4D59230D_S31_MSPI_LL_H_L202", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L203", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L205", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L206", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L208", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L209", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L218"] },
+  { role = "core", field = "HP_SYS_CLKRST.FLASH_CTRL0.REG_FLASH_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "BBPLL", 2 = "CPLL" }, sources = ["ESP_IDF_4D59230D_S31_MSPI_LL_H_L202", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L203", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L205", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L206", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L208", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L209", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L218"] },
 ]
 
 [[instances]]
@@ -529,7 +529,7 @@ resets = [
   { role = "apb", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_APB_RST_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L395"], registers = { sources = ["HW_S31_PSRAM_CONTROLLERS_RESET_WORDS_20261230"] } },
 ]
 muxes = [
-  { role = "source", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "MPLL", 2 = "CPLL" }, sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L419", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L420", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L422", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L423", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L425", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L426", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L433"] },
+  { role = "core", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "MPLL", 2 = "CPLL" }, sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L419", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L420", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L422", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L423", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L425", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L426", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L433"] },
 ]
 
 [[instances]]

@@ -1,6 +1,6 @@
 //! The flash driver: the owner of the flash's two controllers, the
 //! cache-side one (`SPI0`, the block
-//! `oer-soc-espressif-esp32s31-ip-spi-mem-c-block`) and the command port (`SPI1`,
+//! `oer-ip-espressif-spi-mem-c-block`) and the command port (`SPI1`,
 //! `oer-ip-espressif-spi1-mem-c-block`), which it joins to the
 //! module's flash (`ip/jedec/spi-nor`) where the chip's facts wire
 //! it.
@@ -42,6 +42,7 @@
 #[cfg(test)]
 extern crate std;
 
+use oer_ip_espressif_spi_mem_c_block::{self as spi0, FlashController, FlashMmuPage, SetUp};
 use oer_ip_espressif_spi1_mem_c_block::{self as spi1, FlashCommandPort};
 use oer_ip_jedec_spi_nor_block::mapped;
 use oer_portable_bus_contracts_command_port::{MappedAccess, SpiMode};
@@ -53,9 +54,6 @@ use oer_soc_espressif_esp32s31_ip_cache_block::{CORE_0, Suspended};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block as clkrst;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     ClockGate, FlashClock, FlashControllerClock,
-};
-use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{
-    self as spi0, FlashController, FlashMmuPage, SetUp,
 };
 use oer_soc_espressif_esp32s31_knowledge::{devices::FLASH_BOOT_MODE, memory::MMU_PAGE_BYTES};
 use oer_soc_espressif_family_boot::{
@@ -172,7 +170,7 @@ const FLASH_TUNING: FlashClock = FlashClock {
 /// the flash MMU, the command port, and the word of their clock and reset.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct Flash<
-    P: Placement = spi0::Placed,
+    P: Placement = clkrst::FlashControllerPlaced,
     Q: Placement = clkrst::FlashPortPlaced,
     K: Placement = clkrst::Placed,
 > {

@@ -13,6 +13,13 @@
 use core::cell::Cell;
 use std::{boxed::Box, vec, vec::Vec};
 
+use oer_ip_espressif_spi_mem_c_block::registers::{
+    Controller as Spi0Words, mmu_item_content, spi_mem_cache_fctrl, spi_mem_clock, spi_mem_ctrl,
+    spi_mem_ctrl2, spi_mem_din_mode, spi_mem_din_num, spi_mem_mmu_item_index,
+    spi_mem_mmu_power_ctrl, spi_mem_rd_status, spi_mem_timing_cali, spi_mem_user, spi_mem_user1,
+    spi_mem_user2, spi_smem_axi_addr_ctrl,
+};
+use oer_ip_espressif_spi_mem_c_block::{ENTRIES, EntryIndex, FlashController, PAGE_BITS, Page};
 use oer_ip_espressif_spi1_mem_c_block::{
     FlashCommandPort,
     registers::{self as spi1_words, CommandPort as Spi1Words},
@@ -34,19 +41,10 @@ use oer_soc_espressif_esp32s31_ip_cache_model::{Caches, Core, Fetch};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     ClockGate, FlashClock, FlashControllerClock, Reset,
 };
-use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{
-    ENTRIES, EntryIndex, FlashController, PAGE_BITS, Page,
-};
 use oer_soc_espressif_esp32s31_pac::{
     cache::{CacheBoot, dictionaries::IbusAccess},
     hp_sys_clkrst::{HpSysClkrstFlashClock, flash_ctrl0},
     instances,
-    spi_mem_c::{
-        Spi0Flash, mmu_item_content, spi_mem_cache_fctrl, spi_mem_clock, spi_mem_ctrl,
-        spi_mem_ctrl2, spi_mem_din_mode, spi_mem_din_num, spi_mem_mmu_item_index,
-        spi_mem_mmu_power_ctrl, spi_mem_rd_status, spi_mem_timing_cali, spi_mem_user,
-        spi_mem_user1, spi_mem_user2, spi_smem_axi_addr_ctrl,
-    },
 };
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_family_boot::{
@@ -88,7 +86,7 @@ fn asserted(word: u32) -> bool {
 fn closes(word: u32) -> bool {
     let mut words = vec![0_u32; instances::spi0::SIZE / 4];
     words[spi_mem_cache_fctrl::OFFSET / 4] = word;
-    Spi0Flash::host(&mut words)
+    Spi0Words::host(&mut words)
         .expect("host memory")
         .read_spi_mem_cache_fctrl()
         .spi_close_axi_inf_en()
@@ -420,9 +418,9 @@ impl Board {
     }
 
     /// An earlier stage made `change` of SPI0's words.
-    fn left_spi0(&self, change: impl FnOnce(&mut Spi0Flash<Host<'_>>)) {
+    fn left_spi0(&self, change: impl FnOnce(&mut Spi0Words<Host<'_>>)) {
         self.changed(instances::Spi0, |words| {
-            change(&mut Spi0Flash::host(words).expect("host memory holds it"));
+            change(&mut Spi0Words::host(words).expect("host memory holds it"));
         });
     }
 
@@ -433,8 +431,8 @@ impl Board {
             .sample_at(self.log.memory::<I>(), offset, Width::Word)
     }
 
-    fn spi0_view(&self) -> Spi0Flash<Placed<'_, instances::Spi0>> {
-        Spi0Flash::new(Block::hooked_at(&self.log, instances::Spi0))
+    fn spi0_view(&self) -> Spi0Words<Placed<'_, instances::Spi0>> {
+        Spi0Words::new(Block::hooked_at(&self.log, instances::Spi0))
     }
 
     fn flash(
@@ -783,7 +781,7 @@ fn the_reset_waits_for_the_controller_at_rest_and_the_open_is_last(board: &Board
     let entries: Vec<Entry> = board.log.accesses().into_iter().skip(from).collect();
     /// Whether the interface's word closes it.
     fn is_closing(at: &Probe) -> bool {
-        Spi0Flash::<Hooked<'_, Probe, instances::Spi0>>::new(Block::hooked(at))
+        Spi0Words::<Hooked<'_, Probe, instances::Spi0>>::new(Block::hooked(at))
             .read_spi_mem_cache_fctrl()
             .spi_close_axi_inf_en()
     }
@@ -798,7 +796,7 @@ fn the_reset_waits_for_the_controller_at_rest_and_the_open_is_last(board: &Board
     let idle = |step: &Entry| {
         assert_eq!((step.direction, step.place()), (Direction::Read, flag));
         step.by(|at| {
-            Spi0Flash::<Hooked<'_, Probe, instances::Spi0>>::new(Block::hooked(at))
+            Spi0Words::<Hooked<'_, Probe, instances::Spi0>>::new(Block::hooked(at))
                 .read_spi_smem_axi_addr_ctrl()
                 .spi_all_axi_trans_afifo_empty()
         })
@@ -1159,7 +1157,7 @@ fn the_sweep_s_clocks_and_dummy_inputs_keep_their_source_s_order() {
 
 /// The cache's extra dummy cycles in SPI0's timing word.
 fn cache_dummy(at: &Probe) -> u32 {
-    Spi0Flash::<Hooked<'_, Probe, instances::Spi0>>::new(Block::hooked(at))
+    Spi0Words::<Hooked<'_, Probe, instances::Spi0>>::new(Block::hooked(at))
         .read_spi_mem_timing_cali()
         .spi_mem_extra_dummy_cyclelen()
         .get()

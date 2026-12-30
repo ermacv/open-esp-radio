@@ -10,7 +10,7 @@
 //! with a trigger bit is kept by its fields ([`Words`](crate::Words)).
 
 /// SPI0's recorded words: `$each! { read_…(); … }`, each the PAC reader of
-/// `Spi0Flash`, an array's with its index.
+/// `spi-mem-c`'s `Controller`, an array's with its index.
 #[macro_export]
 macro_rules! cache_side_words {
     ($each:ident) => {
