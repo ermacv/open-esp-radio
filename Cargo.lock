@@ -2134,6 +2134,7 @@ dependencies = [
  "oer-protocols-hil-agent",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-ip-cache-block",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
@@ -5186,6 +5187,7 @@ dependencies = [
  "oer-portable-memory-dma",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
+ "oer-soc-espressif-esp32s31-ip-cache-block",
  "oer-soc-espressif-esp32s31-testing-models",
 ]
 

@@ -45,6 +45,27 @@ sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_L1_
 [review.entity."L1_DBUS0_ACS_NXTLVL_WR_CNT.L1_DBUS0_NXTLVL_WR_CNT"]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_L1_CACHE_COUNTERS_20261226"]
 
+[review.entity."L1_CACHE_WRAP_AROUND_CTRL.L1_ICACHE0_WRAP"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_CACHE_LINE_COSTS_20261230", "HW_S31_CACHE_WORD_FIRST_FAULTS_20261230"]
+
+[review.entity."L1_CACHE_WRAP_AROUND_CTRL.L1_ICACHE1_WRAP"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_CACHE_LINE_COSTS_20261230", "HW_S31_CACHE_WORD_FIRST_FAULTS_20261230"]
+
+[review.entity."L1_CACHE_WRAP_AROUND_CTRL.L1_DCACHE_WRAP"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_CACHE_LINE_COSTS_20261230", "HW_S31_CACHE_WORD_FIRST_FAULTS_20261230"]
+
+[review.entity."L1_CACHE_MISS_ACCESS_CTRL.L1_ICACHE0_MISS_DISABLE_ACCESS"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_CACHE_LINE_COSTS_20261230"]
+
+[review.entity."L1_CACHE_MISS_ACCESS_CTRL.L1_ICACHE1_MISS_DISABLE_ACCESS"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_CACHE_LINE_COSTS_20261230"]
+
+[review.entity."L1_CACHE_MISS_ACCESS_CTRL.L1_CACHE_MISS_DISABLE_ACCESS"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_CACHE_LINE_COSTS_20261230"]
+
+[review.entity."L1_DCACHE_PRELOAD_CTRL.L1_DCACHE_PRELOAD_MODE"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_CACHE_LINE_COSTS_20261230"]
+
 [review.entity."L1_CACHE_DEBUG_BUS"]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
 
@@ -604,19 +625,19 @@ reserved = { mask = 0xffffffec, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 name = "L1_ICACHE0_WRAP"
 bits = "0"
 class = "plain"
-description = "Configures whether to enable the critical word first function.\\\\1: Enable\\\\"
+description = "Configures whether to enable the critical word first function.\\\\1: Enable\\\\ On the stand a program with its code and data in the PSRAM faults with it and L1_DCACHE_WRAP both on."
 
 [[registers.fields]]
 name = "L1_ICACHE1_WRAP"
 bits = "1"
 class = "plain"
-description = "Configures whether to enable the critical word first function.\\\\1: Enable\\\\"
+description = "Configures whether to enable the critical word first function.\\\\1: Enable\\\\ On the stand a program with its code and data in the PSRAM faults with it and L1_DCACHE_WRAP both on."
 
 [[registers.fields]]
 name = "L1_DCACHE_WRAP"
 bits = "4"
 class = "plain"
-description = "Configures whether to enable the critical word first function.\\\\1: Enable\\\\"
+description = "Configures whether to enable the critical word first function.\\\\1: Enable\\\\ On the stand a program with its code and data in the PSRAM faults with it, and gains nothing."
 
 [[registers]]
 name = "L1_CACHE_MISS_ACCESS_CTRL"
@@ -629,19 +650,19 @@ reserved = { mask = 0xffffffec, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 name = "L1_ICACHE0_MISS_DISABLE_ACCESS"
 bits = "0"
 class = "plain"
-description = "Configures whether to enable early restart function.\\\\1: Enable\\\\"
+description = "The header says that it configures whether to enable the early restart function, 1: Enable. On the stand 1 disables it: a hart then waits for the whole line, as the name of the field has it."
 
 [[registers.fields]]
 name = "L1_ICACHE1_MISS_DISABLE_ACCESS"
 bits = "1"
 class = "plain"
-description = "Configures whether to enable early restart function.\\\\1: Enable\\\\"
+description = "The header says that it configures whether to enable the early restart function, 1: Enable. The like bits of the two other caches disable it at 1 on the stand; this one no run has asked."
 
 [[registers.fields]]
 name = "L1_CACHE_MISS_DISABLE_ACCESS"
 bits = "4"
 class = "plain"
-description = "Configures whether to enable early restart function.\\\\1: Enable\\\\"
+description = "The header says that it configures whether to enable the early restart function, 1: Enable. On the stand 1 disables it: a hart then waits for the whole line, as the name of the field has it."
 
 [[registers]]
 name = "L1_CACHE_FREEZE_CTRL"
@@ -1564,7 +1585,7 @@ description = "Configures the gid of l1 dcache preload."
 name = "L1_DCACHE_PRELOAD_MODE"
 bits = "7"
 class = "plain"
-description = "Configures the mode of l1 dcache preload, 0: load data from next level memory, 1: not load data from next level memory."
+description = "Configures the mode of l1 dcache preload, 0: load data from next level memory, 1: not load data from next level memory. On the stand 1 claims the lines without their fetch."
 
 [[registers]]
 name = "L1_DCACHE_PRELOAD_ADDR"
@@ -5126,19 +5147,31 @@ sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H_L1574"]
 [[geometry]]
 name = "LINE_BYTES"
 value = 64
-sources = ["S31_CACHE_LINE_GEOMETRY"]
+sources = ["S31_CACHE_LINE_GEOMETRY", "ESP32_S31_DATASHEET_V06_CACHE"]
 description = "Bytes per instruction or data cache line."
+
+[[geometry]]
+name = "L1_ICACHE_BYTES"
+value = 32768
+sources = ["ESP32_S31_DATASHEET_V06_CACHE"]
+description = "Bytes of the L1 instruction cache of each hart."
+
+[[geometry]]
+name = "L1_DCACHE_BYTES"
+value = 65536
+sources = ["ESP32_S31_DATASHEET_V06_CACHE"]
+description = "Bytes of the L1 data cache, which the harts share."
 
 [[geometry]]
 name = "L1_ICACHE_WAYS"
 value = 2
-sources = ["S31_CACHE_WAY_GEOMETRY"]
+sources = ["S31_CACHE_WAY_GEOMETRY", "ESP32_S31_DATASHEET_V06_CACHE"]
 description = "Ways of the L1 instruction cache; no ESP32-S31 register selects another associativity."
 
 [[geometry]]
 name = "L1_DCACHE_WAYS"
 value = 2
-sources = ["S31_CACHE_WAY_GEOMETRY"]
+sources = ["S31_CACHE_WAY_GEOMETRY", "ESP32_S31_DATASHEET_V06_CACHE"]
 description = "Ways of the L1 data cache; no ESP32-S31 register selects another associativity."
 
 [[dictionaries]]
