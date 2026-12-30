@@ -6,8 +6,8 @@ use oer_hil_host_air::{Station, judge};
 
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Need};
 use oer_hil_services_wifi_port::{
-    Category, Join, Key, Long, Move, Moved, Pace, Protection, Rate, RateSet, Send, SetRate, Stay,
-    Traffic, Width,
+    Category, Join, Key, Long, Move, Moved, Pace, Protection, Rate, RateSet, Reserves, Send,
+    SetRate, Stay, Traffic, Width,
 };
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_wire::{
@@ -61,6 +61,7 @@ fn every_ht_rate(cx: &mut Cx<'_>) -> Result<(), Failure> {
             peer,
             protection: Protection::Sealed(Key::First),
             traffic: Traffic::Qos,
+            reserves: Reserves::Nothing,
         };
         join(cx, role, link)?;
     }

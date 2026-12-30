@@ -72,4 +72,6 @@ released, and the next is made over the same memory. It moves a running radio to
 (`Move`) by the engine's own gate and the port's retune. A link has the QoS Control field where the
 host asks for it (`Join`), and a relay then goes by two queues at once (`Relay`). `MoveUnder` leaves the channel and
 comes back while frames of its own wait. The receive ring is the product's: 32 descriptors and 24 buffers
-beside them, 1 664 octets each.
+beside them, 1 664 octets each. With `long-aggregates` 67 buffers are
+beside them, 72 more send, and an agreement's window is 59 frames: a port has 64 staging places at the most, a
+controller holds four units, and the ring has to find one free.

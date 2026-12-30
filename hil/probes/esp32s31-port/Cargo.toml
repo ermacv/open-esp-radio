@@ -16,6 +16,8 @@ access-point = []
 both = []
 # The port has HE: HE rates beside the others.
 he = []
+# Buffers for the longest aggregates that a port of ours takes, both ways, and a window as wide.
+long-aggregates = []
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 heapless = "0.9.3"

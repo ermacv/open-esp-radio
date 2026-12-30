@@ -1,6 +1,5 @@
 //! The access point's interface: its clients are told of it, whatever its beacons say.
 
-use oer_hil_services_wifi_port::Traffic;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U8;
@@ -82,10 +81,10 @@ fn rule(_peer: IndividualAddress) -> Option<AccessPointReceive<Caps>> {
 fn link<'r, 'e, 'p, 'id>(
     free: FreePeer<'_, Engine<'r, 'e, 'p, 'id>, Part<'r, 'e, 'p, 'id>>,
     (own, peer): (IndividualAddress, IndividualAddress),
-    traffic: Traffic,
+    join: &Join,
     turn: &mut Lent<'_, 'e, 'p, 'id>,
 ) -> Option<oer_protocols_ieee80211_core_datapath::engine::Rest> {
-    let ends = DataLinkEnds::to_client(peer, own, super::qos(traffic));
+    let ends = DataLinkEnds::to_client(peer, own, super::qos(join.traffic));
     Some(free.link(
         ClientLink {
             link: new_link(ends),
@@ -213,10 +212,10 @@ pub(crate) fn asks(
     on: On<'_, '_, '_, '_, '_>,
     at: u8,
     (own, peer): ([u8; 6], [u8; 6]),
-    first: SequenceNumber,
+    asked: (WmmUserPriority, SequenceNumber),
 ) -> Result<Rest, Refusal> {
     let to = FrameTo::Client(named(at)?);
-    let frame = super::addba(on.port, (own, peer, own), first, on.now)?;
+    let frame = super::addba(on.port, (own, peer, own), asked, on.now)?;
     let [ticket, ..] = BssTickets::of([(); BSS_COMMANDS]).frames;
     Ok(on.engine.bss(
         BssCommand::Frame(ticket, to, frame),

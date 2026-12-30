@@ -8,7 +8,7 @@ use oer_hil_host_air::{Fcs, Records, Refusal, radiotap};
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Need};
 use oer_hil_services_wifi_port::{
     Agree, Agreed, COLOR, Category, HeGuard, Join, Key, Long, Pace, Protection, Rate, RateSet,
-    Send, SetRate, Traffic,
+    Reserves, Send, SetRate, Traffic,
 };
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::{
@@ -23,7 +23,8 @@ use crate::{
 };
 
 /// The boards' channel, by their image.
-const CHANNEL: Ghz2_4Channel = match Ghz2_4Channel::new(crate::HOME, ChannelWidth::Mhz20) {
+pub(crate) const CHANNEL: Ghz2_4Channel = match Ghz2_4Channel::new(crate::HOME, ChannelWidth::Mhz20)
+{
     Ok(channel) => channel,
     Err(_) => panic!("the boards' channel is one of 2.4 GHz"),
 };
@@ -47,7 +48,7 @@ pub(crate) const CASES: Group = Group::built(
 .leasing(&NEEDS);
 
 /// What the cases lease.
-const NEEDS: [Need; 2] = ear::needs_the_laptop(CHANNEL);
+pub(crate) const NEEDS: [Need; 2] = ear::needs_the_laptop(CHANNEL);
 
 /// The HE-MCSs that ours announce, with 2x HE-LTF and 0.8 us; then the other guard intervals at a slow rate and at the
 /// fastest.
@@ -67,7 +68,7 @@ const FULL_AT_MCS0: u16 = 3;
 /// hears it at that rate, with the color of the network from the station and with none from the access point.
 fn every_he_rate(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let [station, _] = STATIONS;
-    let (ap, own) = joined(cx, Protection::Sealed(Key::First))?;
+    let (ap, own) = joined(cx, Protection::Sealed(Key::First), Reserves::Nothing)?;
     let listening = ear::the_laptop_listens(cx, "every-he-rate.pcap", CHANNEL)?;
     let rates: Vec<_> = EVERY_MCS
         .map(|mcs| (mcs, HeGuard::Ltf2xNs800))
@@ -132,11 +133,17 @@ fn he_aggregates(cx: &mut Cx<'_>) -> Result<(), Failure> {
         (Protection::Open, "open"),
         (Protection::Sealed(Key::First), "sealed"),
     ] {
-        let boards = joined(cx, protection)?;
+        let boards = joined(cx, protection, Reserves::Nothing)?;
         let listening =
             ear::the_laptop_listens(cx, &format!("he-aggregates-{name}.pcap"), CHANNEL)?;
         for role in [station, AP] {
-            let agreed = cx.device(role)?.call(Agree { at: 0 }, STEP)?;
+            let agreed = cx.device(role)?.call(
+                Agree {
+                    at: 0,
+                    category: Category::BestEffort,
+                },
+                STEP,
+            )?;
             check(
                 matches!(agreed, Agreed::Agreed { window } if window > 1),
                 format!("{name}: {role} asked: {agreed:?}"),
@@ -176,7 +183,7 @@ fn both_aggregate(
     for (from, to) in [(station, AP), (AP, station)] {
         goes_at(cx, from, mcs, HeGuard::Ltf2xNs800)?;
         let name = format!("he-{name}/mcs{mcs}-{long:?}");
-        let settled = aggregated(cx, (from, to), (first, long), &name)?;
+        let settled = aggregated(cx, (from, to), (first, long, Category::BestEffort), &name)?;
         check(
             mcs != 0 || long == Long::Short || settled.longest <= FULL_AT_MCS0,
             format!("{name}: {from} sent {} full frames in one", settled.longest),
@@ -186,7 +193,11 @@ fn both_aggregate(
 }
 
 /// The access point and the first station, from new boots, linked with QoS; their addresses.
-fn joined(cx: &mut Cx<'_>, protection: Protection) -> Result<(Eui48, Eui48), Failure> {
+pub(crate) fn joined(
+    cx: &mut Cx<'_>,
+    protection: Protection,
+    reserves: Reserves,
+) -> Result<(Eui48, Eui48), Failure> {
     let [station, _] = STATIONS;
     boot(cx)?;
     let ap = start(cx, AP)?.access_point;
@@ -202,20 +213,21 @@ fn joined(cx: &mut Cx<'_>, protection: Protection) -> Result<(Eui48, Eui48), Fai
             peer,
             protection,
             traffic: Traffic::Qos,
+            reserves,
         };
         join(cx, role, link)?;
     }
     Ok((Eui48::new(ap), Eui48::new(own)))
 }
 
-fn goes_at(cx: &mut Cx<'_>, role: &str, mcs: u8, guard: HeGuard) -> Result<(), Failure> {
+pub(crate) fn goes_at(cx: &mut Cx<'_>, role: &str, mcs: u8, guard: HeGuard) -> Result<(), Failure> {
     let rate = Rate::He { mcs, guard };
     let set = cx.device(role)?.call(SetRate { rate }, STEP)?;
     check(set == RateSet::Set, format!("{role}: {rate:?}: {set:?}"))
 }
 
 /// [`FRAMES`] full frames of one board to the other. How many are acknowledged is a measure; each that is came whole.
-fn at_a_rate(
+pub(crate) fn at_a_rate(
     cx: &mut Cx<'_>,
     (from, to): (&str, &str),
     name: &str,

@@ -63,8 +63,18 @@ use crate::role::{self, LENT, MSDU, PEERS};
 
 /// A buffer as the port lends it.
 type Buffer = Lendable<TxBuffer, BUFFERS>;
-/// The one priority of the frames.
+/// The priority of best effort, that of the frames which name none.
 pub(crate) const PRIORITY: WmmUserPriority = WmmUserPriority::UP0;
+
+/// The priority of a frame of `category`.
+pub(crate) const fn priority_of(category: service::Category) -> WmmUserPriority {
+    match category {
+        service::Category::BestEffort => PRIORITY,
+        service::Category::Background => WmmUserPriority::UP1,
+        service::Category::Video => WmmUserPriority::UP5,
+        service::Category::Voice => WmmUserPriority::UP6,
+    }
+}
 /// The address of a group's frames.
 pub(crate) const EVERYBODY: [u8; 6] = [0xff; 6];
 

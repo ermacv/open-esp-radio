@@ -4,8 +4,8 @@
 use core::num::NonZeroU8;
 
 use oer_hil_services_wifi_port::{
-    Interface, Join, Key, Listen, Move, PowerMode, Probe, Queues, Rate, Received, Refusal, Renew,
-    Settled, StartBss,
+    Category, Interface, Join, Key, Listen, Move, PowerMode, Probe, Queues, Rate, Received,
+    Refusal, Renew, Settled, StartBss,
 };
 
 use crate::image::Answer;
@@ -27,7 +27,7 @@ pub(crate) enum Ask {
     Stop,
     Join(Join),
     Renew(Renew),
-    Agree(u8),
+    Agree(u8, Category),
     StartBss(StartBss),
     HearGroup(Key),
     Probe(Probe),

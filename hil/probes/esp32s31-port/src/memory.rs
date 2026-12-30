@@ -65,11 +65,13 @@ use crate::role::{Engine, LENT, Layout, MSDU, PEERS};
 /// The ring's descriptors, the staging places and a reserve of three: the product's geometry, one
 /// MPDU a buffer.
 pub(crate) const RING: usize = 32;
-pub(crate) const STAGING: usize = 21;
+pub(crate) const STAGING: usize = if MANY { 64 } else { 21 };
 /// The receive side's buffers.
-const RECEIVED: usize = 56;
-/// The transmit side's.
-pub(crate) const BUFFERS: usize = 8;
+const RECEIVED: usize = RING + STAGING + 3;
+/// The transmit side's. Of many a dozen are more than an aggregate holds: what goes alone at first keeps some.
+pub(crate) const BUFFERS: usize = if MANY { 72 } else { 8 };
+/// The most frames of an aggregate: no more than a BlockAck names.
+const LONGEST: usize = if BUFFERS < 64 { BUFFERS } else { 64 };
 /// The octets of all of them.
 pub(crate) const PLACE: usize = PortBuffers::COUNT * PortBuffers::SIZE;
 const _: () = {
@@ -105,9 +107,16 @@ const _: () = {
     }
 };
 
+#[cfg(not(feature = "long-aggregates"))]
 oer_portable_memory_dma::arena! {
     /// The port's buffers, of both sides.
     pub(crate) PortBuffers: window DmaWindow, count 64, size 1_664, floor 56,
+        placed by oer_soc_espressif_esp32s31_hal::dma_static in block "port_probe_buffers", for OfBuffers;
+}
+#[cfg(feature = "long-aggregates")]
+oer_portable_memory_dma::arena! {
+    /// The same of the build with many.
+    pub(crate) PortBuffers: window DmaWindow, count 171, size 1_664, floor 56,
         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "port_probe_buffers", for OfBuffers;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
@@ -161,6 +170,9 @@ impl<'e> PortTypes for Types<'e> {
         units_per_interrupt::<RING, { crate::role::WINDOW }>();
 }
 
+/// Whether the build has buffers for the longest aggregates that a port of ours takes, both ways.
+pub(crate) const MANY: bool = cfg!(feature = "long-aggregates");
+
 /// Whether the build has HE.
 const HE: bool = cfg!(feature = "he");
 
@@ -177,7 +189,7 @@ impl Ieee80211Capabilities for Caps {
             ..CAPS.rates
         },
         ampdu: AmpduCapabilities {
-            max_subframes: ChainLength::constant::<BUFFERS>(),
+            max_subframes: ChainLength::constant::<LONGEST>(),
             formats: if HE {
                 PhyFormat::Ht.set().union(PhyFormat::He.set())
             } else {

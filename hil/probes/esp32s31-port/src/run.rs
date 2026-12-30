@@ -349,7 +349,9 @@ async fn live<'id, 'w>(
                         radio.renew(renew, timer.now()),
                         Answer::Renewed(Renewed::Renewed),
                     ),
-                    Ask::Agree(at) => Reply::Host(Answer::Agreed(radio.agree(at, timer).await)),
+                    Ask::Agree(at, category) => {
+                        Reply::Host(Answer::Agreed(radio.agree(at, category, timer).await))
+                    }
                     Ask::StartBss(asked) => host(
                         radio.start_bss(asked, timer.now()),
                         Answer::BssStarted(BssStarted::Started),
@@ -877,14 +879,24 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     }
 
     /// Ask peer `at` for an agreement, and begin it as the peer grants it.
-    async fn agree(&mut self, at: u8, timer: &RadioTimer<'_>) -> Agreed {
-        match self.agrees(at, timer).await {
+    async fn agree(
+        &mut self,
+        at: u8,
+        category: service::Category,
+        timer: &RadioTimer<'_>,
+    ) -> Agreed {
+        match self.agrees(at, category, timer).await {
             Ok(agreed) => agreed,
             Err(refusal) => Agreed::Refused(refusal),
         }
     }
 
-    async fn agrees(&mut self, at: u8, timer: &RadioTimer<'_>) -> Result<Agreed, Refusal> {
+    async fn agrees(
+        &mut self,
+        at: u8,
+        category: service::Category,
+        timer: &RadioTimer<'_>,
+    ) -> Result<Agreed, Refusal> {
         let until = timer.now().checked_add(BOUND).ok_or(Refusal::StepFailed)?;
         let own = role::own(&self.identity, at).get().octets();
         let peer = self
@@ -893,7 +905,8 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             .address(role::numbered(at)?)
             .ok_or(Refusal::NotLinked)?;
         let before = ends();
-        let owed = role::names(self.on(timer.now()), at)?;
+        let priority = crate::ends::priority_of(category);
+        let owed = role::names(self.on(timer.now()), at, priority)?;
         self.owed = self.owed.and(owed);
         let first = loop {
             if let Some(first) = role::next(self.on(timer.now()), at)? {
@@ -904,7 +917,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             }
         };
         self.ends.told.granted = Granted::Waits;
-        let owed = role::asks(self.on(timer.now()), at, (own, peer), first)?;
+        let owed = role::asks(self.on(timer.now()), at, (own, peer), (priority, first))?;
         self.owed = self.owed.and(owed);
         let mut went = false;
         let granted = loop {
