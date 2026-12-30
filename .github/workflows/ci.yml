@@ -1,8 +1,8 @@
 # The host checks run on every pull request, whatever its base, and on the
-# result of every merge into `main`, and beside them the tests of the packages
-# that hold `unsafe` under Miri. The mutants of
+# result of every merge into `main`. The mutants of
 # a pull request's diff in the crates tested as a machine or on the register
-# journal run beside them, a report. The chip target, the image builds and their reports, and the
+# journal run beside them, a report. The tests of the packages that hold `unsafe` under Miri,
+# the chip target, the image builds and their reports, and the
 # comparisons with the vendor's pinned code (`cargo vendor-run`) with the provenance of
 # the facts read from it (`cargo vendor-check check provenance`), run once a
 # day on `main` and by hand. A red result tells whoever broke it to fix it;
@@ -10,10 +10,12 @@
 name: ci
 
 on:
+  # A closed one starts a run without a job, which ends the run that it left.
   pull_request:
+    types: [opened, synchronize, reopened, closed]
   push:
     branches: [main]
-  # Once a day, the tip of main: the host, chip and vendor-run jobs.
+  # Once a day, the tip of main: the host, Miri, chip and vendor-run jobs.
   schedule:
     - cron: "17 2 * * *"
   # A run of main or of a branch started by hand: the host, chip and
@@ -29,13 +31,13 @@ on:
         required: false
         default: ""
 
-# A pull request's newer push cancels its older run (its ref is the pull
-# request's); the pushes of a branch queue behind each other; runs of
+# A pull request's newer push cancels its older run, and so does its end, merged or not
+# (its number names the group, for a closed one's ref is another); the pushes of a branch queue behind each other; runs of
 # different refs never touch. A group keeps one waiting run and drops it for a
 # newer one, so the daily run and one by hand have a group apart from the
 # pushes': no merge drops the chip's job. A package's mutants have theirs.
 concurrency:
-  group: ci-${{ github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('chip-{0}', inputs.mutants-package) || 'push' }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('chip-{0}', inputs.mutants-package) || 'push' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The runs read the repository and write nothing to it; a pull request from
@@ -45,7 +47,7 @@ permissions:
 
 jobs:
   host:
-    if: github.event_name != 'workflow_dispatch' || inputs.mutants-package == ''
+    if: github.event.action != 'closed' && (github.event_name != 'workflow_dispatch' || inputs.mutants-package == '')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -108,7 +110,7 @@ jobs:
   # the repository (a yanked version, a new advisory), and its red must not
   # skip the host job's lint and tests, which read only the repository.
   dependencies:
-    if: github.event_name != 'workflow_dispatch' || inputs.mutants-package == ''
+    if: github.event.action != 'closed' && (github.event_name != 'workflow_dispatch' || inputs.mutants-package == '')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -142,8 +144,11 @@ jobs:
   # is taken the day it appears; one of `PARTLY_UNDER_MIRI` by the modules that
   # hold it.
   miri:
-    if: github.event_name != 'workflow_dispatch' || inputs.mutants-package == ''
+    # Once a day and by hand, as the chip's job.
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mutants-package == '')
     runs-on: ubuntu-latest
+    # Two hours and a half at the most as measured: a test that grew does not hold a runner for six.
+    timeout-minutes: 240
     env:
       # Miri comes with a nightly alone: this job's own, by its date. No other
       # job and no build of ours takes it. It is not older than the pinned
@@ -401,7 +406,7 @@ jobs:
   # tree holds: the PAC and the linker scripts, printed for the request and
   # for its base, and their difference. A report: it fails nothing.
   build-outputs:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && github.event.action != 'closed'
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
@@ -517,7 +522,7 @@ jobs:
     # program of the passes (tools/test/passes) of its base and of its result,
     # counted in instructions beside each other. A report, never a gate: no
     # number fails, only a count that could not be made does.
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -560,7 +565,7 @@ jobs:
     # hand, a package's mutants in the files its globs name. A report, never
     # a gate: a missed mutant fails nothing, and the job fails only where a
     # run could not be made.
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.mutants-package != '')
+    if: (github.event_name == 'pull_request' && github.event.action != 'closed') || (github.event_name == 'workflow_dispatch' && inputs.mutants-package != '')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

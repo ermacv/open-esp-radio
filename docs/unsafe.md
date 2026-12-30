@@ -94,7 +94,7 @@ why they are sound in a plain comment above them, since Clippy reserves
 `// SAFETY:` for blocks and impls (`unnecessary_safety_comment`).
 
 CI's `miri` job runs the tests of these packages' libraries under Miri, by tree
-borrows, on every pull request: undefined behaviour that a test reaches fails
+borrows, once a day on `main` and by hand: undefined behaviour that a test reaches fails
 it. `OUTSIDE_MIRI` of the layer tests names the packages it does not run, each
 with why, and `PARTLY_UNDER_MIRI` the one of which it runs the modules that hold
 `unsafe` alone; a new package below the boundary is run at once. Miri knows no
