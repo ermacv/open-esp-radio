@@ -219,7 +219,7 @@ pub struct AskWindow {
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Window {
-    pub numbers: [u32; 10],
+    pub numbers: [u32; 16],
 }
 
 /// Ask where the probe's buffers lie.

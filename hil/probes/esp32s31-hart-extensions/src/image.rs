@@ -183,6 +183,7 @@ fn second(hart: &mut OnHart1<'_, Second>, parts: Hart1Parts) -> Hart1Parts {
 /// Run every case that is asked for.
 fn answer(mut cases: Answering<'static, Asks, Record>, pend: &Pend) -> ! {
     loop {
+        crate::claims::beside();
         if let Some(reply) = cases.try_next() {
             reply.answer(|case| {
                 let record = match case {
@@ -245,7 +246,7 @@ static WRITER: Place<start::First, oer_hil_agent::Writer> =
 
 /// What the console answers at once.
 struct Observing(
-    oer_soc_espressif_esp32s31_hal::peripherals::cache::CacheCounters,
+    #[allow(dead_code)] oer_soc_espressif_esp32s31_hal::peripherals::cache::CacheCounters,
     oer_soc_espressif_esp32s31_drivers_cache::L1Cache,
 );
 
@@ -255,7 +256,7 @@ impl service::Observer for Observing {
     }
 
     fn window(&mut self, asked: service::AskWindow) -> service::Window {
-        crate::lines::window(&mut self.0, &mut self.1, asked.kind)
+        crate::claims::window(&mut self.1, asked.kind)
     }
 }
 

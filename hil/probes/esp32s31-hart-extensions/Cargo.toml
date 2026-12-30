@@ -38,7 +38,7 @@ workspace = true
 # The console speaks the HIL protocol: the verdict is `cargo hil run hart-extensions`'s.
 console = "hil"
 # Hart 1 starts during boot and runs every case; it runs no executor.
-harts = { boot = { stack = { bytes = 16384 } }, 1 = {} }
+harts = { boot = {}, 1 = {} }
 # Each case installs the probe's own trap entry in place of the chip's for its
 # window (`ext_enter`, undone by `ext_restore`): `mtvec` at `ext_trap`, and
 # `mtvt` at `ext_vectors`, whose every word is `ext_trap`.
@@ -54,11 +54,6 @@ reason = "The window around a case: the probe's trap entry and the routines that
 symbols = ["ext_case_misa", "ext_case_mtvt_low", "ext_case_zba", "ext_case_zbb", "ext_case_zbs", "ext_case_zcb_mul", "ext_case_zcb_lbu", "ext_case_push", "ext_case_popret", "ext_case_popretz", "ext_case_mva01s", "ext_case_mvsa01", "ext_case_fence_i", "ext_case_control", "ext_case_push_masked", "ext_case_load_half", "ext_case_load_word", "ext_case_load_float", "ext_case_store_half", "ext_case_store_word", "ext_case_store_float", "ext_case_load_half_by_octets", "ext_case_load_word_by_octets", "ext_case_store_half_by_octets", "ext_case_store_word_by_octets", "ext_popret_callee", "ext_popretz_callee", "ext_case_register", "ext_registers"]
 source = "hil/probes/esp32s31-hart-extensions/src/cases.rs"
 reason = "One instruction each under the probe's own trap entry, written as assembly so that the compiler neither chooses nor moves it."
-
-[[package.metadata.open-radio.stack-reviews]]
-symbols = ["line_walk"]
-source = "hil/probes/esp32s31-hart-extensions/src/lines.rs"
-reason = "A walk over lines of code, each a leaf that returns, without a stack."
 
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each a
