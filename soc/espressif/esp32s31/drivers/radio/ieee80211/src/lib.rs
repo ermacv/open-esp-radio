@@ -50,29 +50,7 @@ use oer_portable_memory_placement::{Occupied, Uncached};
 use oer_soc_espressif_family_contracts_platform::LevelRun;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Served, Spares, Stop};
 
-/// A measure: what the receive was told by, and what was read behind it. An entry of three words: the
-/// cycle; the kind, 1 a cause and 2 a unit, with the cause's bits or the unit's; the unit's PPDU's begin.
-pub static LOG: [[core::sync::atomic::AtomicU32; 3]; 512] =
-    [const { [const { core::sync::atomic::AtomicU32::new(0) }; 3] }; 512];
-pub static LOG_AT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(u32::MAX);
-
-/// Keep an entry while a log goes on.
-#[oer_portable_memory_hot::uncached]
-pub fn log(what: u32, value: u32) {
-    use core::sync::atomic::Ordering::SeqCst;
-    if LOG_AT.load(SeqCst) == u32::MAX {
-        return;
-    }
-    let at = LOG_AT.fetch_add(1, SeqCst);
-    if let Some([cycle, is, with]) = LOG.get(at as usize) {
-        #[cfg(target_arch = "riscv32")]
-        cycle.store(oer_portable_machine_riscv::cycle32().count(), SeqCst);
-        #[cfg(not(target_arch = "riscv32"))]
-        cycle.store(at, SeqCst);
-        is.store(what, SeqCst);
-        with.store(value, SeqCst);
-    }
-}
+pub use oer_portable_machine_riscv::measure::{LOG, LOG_AT, log};
 
 pub mod capabilities;
 pub mod client;
