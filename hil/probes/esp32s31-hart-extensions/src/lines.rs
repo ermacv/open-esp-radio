@@ -147,7 +147,7 @@ fn copy(at: usize) {
 /// 0 to 3: code entered at its first, middle and last pair, and run whole. 4 to 7: a word loaded at the first, the middle
 /// and the last place, and the first with all of the line behind it. 8 to 11: a text written: as today, claimed unread,
 /// claimed with its fetch, and into lines that are there. 12: as 9, the claim not waited for.
-fn work(cache: &mut L1Cache, kind: u8, round: u32, data: [bool; 2]) -> (u32, u32, u32) {
+fn work(cache: &mut L1Cache, kind: u8, round: u32, _: [bool; 2]) -> (u32, u32, u32) {
     let at = |offset: u32| (0..256_u32).map(|n| (n * 32 + offset) & 0x7ff).sum::<u32>() * 16;
     let timed = |run: &mut dyn FnMut() -> u32| {
         let begun = cycle32();
@@ -175,13 +175,11 @@ fn work(cache: &mut L1Cache, kind: u8, round: u32, data: [bool; 2]) -> (u32, u32
                     word.store((n * 16 + k) as u32, Relaxed);
                 }
             }
-            core::hint::black_box(evict());
+            // What was stored is not thrown out: the walk does it.
             let word = [0, 8, 15, 0][usize::from(kind - 4)];
-            cache.order_of_a_line([false; 2], data);
             let begun = cycle32();
             let value = load(word, kind == 7);
             let cycles = cycle32().since(begun).count();
-            cache.order_of_a_line([false; 2], [false; 2]);
             // What came wrong stays in no line.
             core::hint::black_box(evict());
             // The same from lines that are not fetched by the walk's order: the sum by words of one line at a time.
@@ -215,7 +213,6 @@ fn work(cache: &mut L1Cache, kind: u8, round: u32, data: [bool; 2]) -> (u32, u32
             if kind != 11 {
                 core::hint::black_box(evict());
             }
-            cache.order_of_a_line([false; 2], data);
             let begun = cycle32();
             let ended = match kind {
                 9 => cache.claim(address, 1472, true),
@@ -225,7 +222,6 @@ fn work(cache: &mut L1Cache, kind: u8, round: u32, data: [bool; 2]) -> (u32, u32
             let claimed = cycle32().since(begun).count();
             copy(at);
             let cycles = cycle32().since(begun).count();
-            cache.order_of_a_line([false; 2], [false; 2]);
             let ended = u32::from(ended);
             // Out of the cache and read again: the text, and its neighbours as they were.
             core::hint::black_box(evict());
@@ -258,9 +254,8 @@ pub(crate) fn window(counters: &mut CacheCounters, cache: &mut L1Cache, asked: u
             cache.arbitrate_instructions(CacheArbitration::HoldUntilFetched);
         }
         let bits = [asked & 16 != 0, asked & 32 != 0];
-        let code = asked & 15 < 4;
-        cache.order_of_a_line(if code { bits } else { [false; 2] }, [false; 2]);
-        let data = if code { [false; 2] } else { bits };
+        cache.order_of_a_line(bits, bits);
+        let data = bits;
         // Once for the walk's own lines, and once that is told.
         let _ = work(cache, asked & 15, 1, data);
         counters.start(Bus::Ibus0.set().union(Bus::Dbus0.set()));

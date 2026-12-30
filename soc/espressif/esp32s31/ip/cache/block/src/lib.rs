@@ -125,10 +125,12 @@ impl<P: Placement> L1Cache<P> {
     pub fn order_of_a_line(&mut self, code: [bool; 2], data: [bool; 2]) {
         self.words.modify_l1_cache_wrap_around_ctrl(|w| {
             w.assign_l1_icache0_wrap(code[0])
+                .assign_l1_icache1_wrap(code[0])
                 .assign_l1_dcache_wrap(data[0]);
         });
         self.words.modify_l1_cache_miss_access_ctrl(|w| {
             w.assign_l1_icache0_miss_disable_access(code[1])
+                .assign_l1_icache1_miss_disable_access(code[1])
                 .assign_l1_cache_miss_disable_access(data[1]);
         });
     }
