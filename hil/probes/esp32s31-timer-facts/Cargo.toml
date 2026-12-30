@@ -18,6 +18,7 @@ oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
+oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-portable-values-counter = { path = "../../../portable/values/counter" }
 oer-portable-time-contracts-settle = { path = "../../../portable/time/contracts/settle" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
@@ -34,6 +35,7 @@ oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 oer-hil-services-timer-facts = { path = "../../services/timer-facts" }
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
+oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-portable-values-counter = { path = "../../../portable/values/counter" }
 
 [build-dependencies]

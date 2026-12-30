@@ -9,19 +9,18 @@
 use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Permille, Scenario, Table, check};
-use oer_hil_services_profile_shares::{
-    HANDLER_MICROS, LONG_MICROS, Request, Spin, Spun, THREAD_MICROS, TURN_MICROS,
-};
+use oer_hil_services_profile_shares::{HANDLER, LONG, Request, Spin, Spun, THREAD, TURN};
 use oer_protocols_host_link_wire::Service as _;
 use serde_json::json;
 
 /// The sampler's period, which the turns' own is no multiple of: ticks that
-/// ran in step with the turns would tell one place of them.
-const PERIOD: Duration = Duration::from_micros(251);
+/// ran in step with the turns would tell one place of them. Half as often the samples fill the link, and a host that is
+/// busy with something else loses some.
+const PERIOD: Duration = Duration::from_micros(501);
 /// The turns of a run: some 4 000 samples.
-const TURNS: u16 = 20;
+const TURNS: u16 = 40;
 /// How far a share may lie from the known one: 3 points.
-const BOUND: u32 = 30;
+const BOUND: Permille = Permille(30);
 /// The run and its answer.
 const ANSWER: Duration = Duration::from_secs(10);
 
@@ -81,12 +80,17 @@ fn share(table: &Table, name: &str) -> Result<(Option<u8>, Permille), Failure> {
     }
 }
 
-/// The share of `micros` a turn.
-const fn known(micros: u32) -> u32 {
-    match micros.checked_div(TURN_MICROS / 1000) {
-        Some(thousandths) => thousandths,
-        None => 0,
-    }
+/// The share that `span` has of a turn.
+fn known(span: Duration) -> Permille {
+    let share = span
+        .as_nanos()
+        .saturating_mul(1_000)
+        .checked_div(TURN.as_nanos());
+    Permille(
+        share
+            .and_then(|share| u32::try_from(share).ok())
+            .unwrap_or(0),
+    )
 }
 
 /// Each function has the share it was given, at its own level, and the rest is
@@ -104,19 +108,19 @@ fn known_shares(cx: &mut Cx<'_>) -> Result<(), Failure> {
             "levels": [thread, handler],
         }),
     );
-    near("thread_spins", thread_share, THREAD_MICROS)?;
-    near("handler_spins", handler_share, HANDLER_MICROS)?;
+    near("thread_spins", thread_share, THREAD)?;
+    near("handler_spins", handler_share, HANDLER)?;
     check(
         thread == Some(0) && handler > Some(0),
         format!("the levels are {thread:?} and {handler:?}"),
     )
 }
 
-/// `share` of the function `name` is within the bound of its `micros` a turn.
-fn near(name: &str, share: Permille, micros: u32) -> Result<(), Failure> {
-    let known = Permille(known(micros));
+/// `share` of the function `name` is within the bound of its `span` a turn.
+fn near(name: &str, share: Permille, span: Duration) -> Result<(), Failure> {
+    let known = known(span);
     check(
-        share.0.abs_diff(known.0) <= BOUND,
+        share.0.abs_diff(known.0) <= BOUND.0,
         format!("{name}: {share} per cent of {known}"),
     )
 }
@@ -132,12 +136,8 @@ fn hart_1(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let (_, long) = share(&table, "::long_spins")?;
     let (_, short) = share(&table, "::short_spins")?;
     cx.measure("shares", json!({ "long": long.0, "short": short.0 }));
-    near("long_spins", long, LONG_MICROS)?;
-    near(
-        "short_spins",
-        short,
-        TURN_MICROS.saturating_sub(LONG_MICROS),
-    )
+    near("long_spins", long, LONG)?;
+    near("short_spins", short, TURN.saturating_sub(LONG))
 }
 
 /// What a tick takes of the hart: the rounds of the task's loop that are
@@ -146,20 +146,16 @@ fn cost(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let with = cx.call(Spin { turns: TURNS }, ANSWER)?;
     cx.profile()?;
     let without = cx.call(Spin { turns: TURNS }, ANSWER)?;
-    let nanos = nanos_a_tick(&with, &without)
+    let took = a_tick_takes(&with, &without)
         .ok_or_else(|| Failure::Fail(format!("{with:?} against {without:?}")))?;
-    cx.measure("nanos-a-tick", json!(nanos));
+    cx.measure("nanos-a-tick", json!(u64::try_from(took.as_nanos()).ok()));
     Ok(())
 }
 
-/// The nanoseconds a tick takes; `None` where the loop was no slower with it.
-fn nanos_a_tick(with: &Spun, without: &Spun) -> Option<u64> {
+/// What a tick takes; `None` where the loop was no slower with it.
+fn a_tick_takes(with: &Spun, without: &Spun) -> Option<Duration> {
     let missing = without.rounds.checked_sub(with.rounds)?;
-    let nanos = PERIOD
-        .as_nanos()
-        .saturating_mul(missing.into())
-        .checked_div(without.rounds.into())?;
-    u64::try_from(nanos).ok()
+    PERIOD.saturating_mul(missing).checked_div(without.rounds)
 }
 
 #[cfg(test)]
@@ -173,17 +169,18 @@ mod tests {
             cycles_a_micro: 320,
             rounds,
         };
-        // One per cent of 251 us.
-        assert_eq!(nanos_a_tick(&spun(990), &spun(1000)), Some(2_510));
-        assert_eq!(nanos_a_tick(&spun(1001), &spun(1000)), None);
-        assert_eq!(nanos_a_tick(&spun(0), &spun(0)), None);
+        // One per cent of 501 us.
+        let took = Duration::from_nanos(5_010);
+        assert_eq!(a_tick_takes(&spun(990), &spun(1000)), Some(took));
+        assert_eq!(a_tick_takes(&spun(1001), &spun(1000)), None);
+        assert_eq!(a_tick_takes(&spun(0), &spun(0)), None);
     }
 
     #[test]
     fn the_known_shares_are_60_20_and_70_per_cent() {
         assert_eq!(
-            [THREAD_MICROS, HANDLER_MICROS, LONG_MICROS].map(known),
-            [600, 200, 700]
+            [THREAD, HANDLER, LONG].map(known),
+            [600, 200, 700].map(Permille)
         );
     }
 }

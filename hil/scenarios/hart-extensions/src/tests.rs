@@ -1,5 +1,9 @@
 use super::*;
 
+/// `mcause` of an illegal instruction, and its bit of an interrupt.
+const ILLEGAL_INSTRUCTION: u32 = 2;
+const INTERRUPT: u32 = 1 << 31;
+
 const CLEAN: Record = Record {
     value: 0,
     words: [0; 4],
@@ -153,7 +157,7 @@ fn the_control_ends_in_its_interrupt_and_a_masked_push_takes_none() {
     let held = returned(0x1800, [1, 0, 0, 0]);
     assert_eq!(verdict(Instruction::PushMasked, &held), Verdict::Expected);
     // `cm.push` set MIE.
-    let enabled = returned(0x1800 | MSTATUS_MIE, [1, 0, 0, 0]);
+    let enabled = returned(0x1808, [1, 0, 0, 0]);
     assert_eq!(
         verdict(Instruction::PushMasked, &enabled),
         Verdict::Unexpected

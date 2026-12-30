@@ -44,15 +44,15 @@ fn before_holds_across_the_counter_s_wrap() {
 fn a_window_keeps_its_count_and_its_first_two_alarms() {
     let one = Seen::NONE.with(Reading::new(10));
     assert_eq!(
-        (one.count, one.first, one.second, one.bin()),
+        (one.count, one.first, one.second, one.bin().get()),
         (1, Some(Reading::new(10)), None, 1)
     );
     let three = one.with(Reading::new(20)).with(Reading::new(30));
     assert_eq!(
-        (three.count, three.first, three.second, three.bin()),
+        (three.count, three.first, three.second, three.bin().get()),
         (3, Some(Reading::new(10)), Some(Reading::new(20)), 2)
     );
-    assert_eq!(Seen::NONE.bin(), 0);
+    assert_eq!(Seen::NONE.bin().get(), 0);
 }
 
 #[test]

@@ -2270,6 +2270,7 @@ dependencies = [
  "oer-portable-time-contracts-clock",
  "oer-portable-time-contracts-settle",
  "oer-portable-time-values",
+ "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-protocols-hil-agent",
  "oer-soc-espressif-esp32s31-composition",
@@ -2331,6 +2332,7 @@ dependencies = [
  "oer-board-host-link",
  "oer-hil-host-harness",
  "oer-hil-services-hart-1",
+ "oer-portable-machine-riscv",
  "oer-protocols-hil-protocol",
  "oer-protocols-host-link-wire",
  "serde_json",
@@ -2342,6 +2344,7 @@ version = "0.1.0"
 dependencies = [
  "oer-hil-host-harness",
  "oer-hil-services-hart-extensions",
+ "oer-portable-machine-riscv",
  "oer-protocols-host-link-wire",
  "serde_json",
 ]
@@ -2352,6 +2355,7 @@ version = "0.1.0"
 dependencies = [
  "oer-hil-host-harness",
  "oer-hil-services-last-boot",
+ "oer-portable-machine-riscv",
  "oer-protocols-hil-protocol",
  "oer-protocols-host-link-wire",
  "serde_json",

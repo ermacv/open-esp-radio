@@ -1,10 +1,7 @@
 //! A load from where nothing lies.
 
-use oer_hil_services_last_boot::{LOADED_AT, Window};
+use oer_hil_services_last_boot::{LOADED_AT, PAGE, Window};
 use oer_soc_espressif_esp32s31_hal::system::memory::map;
-
-/// The bytes the load's offset counts in: [`LOADED_AT`] is below it.
-const BLOCK: u32 = 1 << 12;
 
 /// A block of the peripherals' space that no unit and no register of the model lies in, and whose
 /// load the bus refuses. SOURCE: HW_S31_REFUSED_ACCESS_20261227.
@@ -14,8 +11,8 @@ const NO_DEVICE: u32 = 0x2700_0000;
 /// pages of its window, and the part's PSRAM lies at the start of its own.
 const fn address(window: Window) -> u32 {
     let block = match window {
-        Window::Flash => map::FLASH_XIP.end().wrapping_sub(BLOCK),
-        Window::Psram => map::PSRAM_WINDOW.end().wrapping_sub(BLOCK),
+        Window::Flash => map::FLASH_XIP.end().wrapping_sub(PAGE),
+        Window::Psram => map::PSRAM_WINDOW.end().wrapping_sub(PAGE),
         Window::Peripherals => NO_DEVICE,
     };
     block.wrapping_add(LOADED_AT)

@@ -24,8 +24,6 @@ pub const RA_MARK: u32 = 0x5a00_0001;
 pub const CALLEE_A0: u32 = 0x1234;
 /// The word whose byte 1 `c.lbu` reads.
 pub const LBU_WORD: u32 = 0x1122_3344;
-/// `mstatus.MIE` (privileged ISA, `mstatus`).
-pub const MSTATUS_MIE: u32 = 1 << 3;
 
 oer_protocols_host_link_wire::messages! {
     endpoint RunCase = "hart-extensions/run-case" => Ran;

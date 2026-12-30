@@ -1,7 +1,7 @@
 //! An interrupt of a line that the image's table has no row for: what no hardware of ours
 //! does. The probe makes one, as nothing else can.
 
-use oer_hil_services_hart_1::{OPENED, Strayed};
+use oer_hil_services_hart_1::{OPENED, STRAY_LINE, Strayed};
 use oer_portable_machine_mmio::{InterruptSource as _, assume_owned};
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_values_bounded::{Index, bits::U32};
@@ -16,9 +16,7 @@ use oer_soc_espressif_esp32s31_pac::{
     },
 };
 
-/// A line without a row in this program's table.
-const LINE: u8 = 30;
-const INDEX: Index<{ ip::COUNT }> = Index::constant::<{ LINE as usize }>();
+const INDEX: Index<{ ip::COUNT }> = Index::constant::<{ STRAY_LINE as usize }>();
 /// The route of the source that stands: a software interrupt line that nobody else uses.
 const SOURCE: Index<{ route::COUNT }> = match Index::new(FromCpu3Irq::SOURCE.get() as usize) {
     Ok(source) => source,
@@ -81,7 +79,7 @@ fn stray<const H: u8>(
         seen: clic_divide(clic).1,
         enables: ClicEnables::new(enables),
     };
-    route(U32::constant::<{ LINE as u32 }>());
+    route(U32::constant::<{ STRAY_LINE as u32 }>());
     let closed = (0..OPENED).fold(0_u32, |closed, _| {
         closed.saturating_add(u32::from(lines.opened(on)))
     });
@@ -89,7 +87,7 @@ fn stray<const H: u8>(
     let mut marked = unserved(hart);
     Strayed {
         closed,
-        line: marked.next().map_or(0, Index::to_u8),
+        line: marked.next().map(Index::to_u8),
         others: marked.fold(0, |others, _| others.saturating_add(1)),
     }
 }

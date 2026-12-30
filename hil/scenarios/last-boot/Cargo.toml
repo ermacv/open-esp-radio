@@ -9,6 +9,7 @@ publish = false
 description = "How the last start ended, and how many came in a row: each end of a program is made on the board and read back by the next start"
 
 [dependencies]
+oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
 oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
 oer-hil-host-harness = { path = "../../host/harness" }

@@ -79,6 +79,13 @@ pub enum Window {
 /// Where in its page the load of [`Way::Unmapped`] is: the lowest twelve bits of the
 /// address, by which a trap's `mtval` is known to be this load's.
 pub const LOADED_AT: u32 = 0x5a8;
+/// The bytes of the page that it counts in.
+pub const PAGE: u32 = 1 << 12;
+
+/// Whether `address` is that load's, in whichever window.
+pub const fn is_the_load(address: u32) -> bool {
+    address % PAGE == LOADED_AT
+}
 
 /// The reason of the start that refuses.
 pub const REFUSED: &str = "asked-to-refuse";

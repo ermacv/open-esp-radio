@@ -34,9 +34,10 @@
 use core::sync::atomic::AtomicU32;
 
 use oer_hil_services_hart_extensions::{
-    Access, Buffers, CALLEE_A0, Case, End, LBU_WORD, LINE, Look, MSTATUS_MIE, PAGE, RA_MARK,
-    REGISTERS, Record, S0_MARK, S1_MARK, S2_MARK, SIDE, STORED, TIMED, is_around, middle, pattern,
+    Access, Buffers, CALLEE_A0, Case, End, LBU_WORD, LINE, Look, PAGE, RA_MARK, REGISTERS, Record,
+    S0_MARK, S1_MARK, S2_MARK, SIDE, STORED, TIMED, is_around, middle, pattern,
 };
+use oer_portable_machine_riscv::machine::status;
 use oer_portable_values_bounded::Index;
 
 core::arch::global_asm!(
@@ -575,9 +576,9 @@ ext_record:
     ra = const RA_MARK,
     callee_a0 = const CALLEE_A0,
     lbu_word = const LBU_WORD,
-    mie = const MIE,
-    mpie = const MPIE,
-    fs = const FS,
+    mie = const status::MIE,
+    mpie = const status::MPIE,
+    fs = const status::FS_INITIAL,
     timed = const TIMED,
     mtvt = const oer_portable_machine_riscv::clic::MTVT,
     clic_mode = const oer_portable_machine_riscv::machine::MTVEC_CLIC_MODE,
@@ -610,12 +611,6 @@ macro_rules! reads {
 }
 oer_hil_services_hart_extensions::registers!(reads);
 
-/// `mstatus.MIE` and `mstatus.MPIE` (privileged ISA, `mstatus`).
-const MIE: u32 = MSTATUS_MIE;
-const MPIE: u32 = 1 << 7;
-/// The lower bit of `mstatus.FS` (privileged ISA, `mstatus`): with it the hart has its
-/// floating-point registers.
-const FS: u32 = 1 << 13;
 /// One hart's vector table, its length and alignment in words.
 const VECTOR_WORDS: usize = oer_soc_espressif_family_platform_runtime::stacks::VECTOR_TABLE_WORDS;
 
