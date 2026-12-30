@@ -132,7 +132,12 @@ pub(crate) fn run(
                     coexistence: *coexistence,
                 },
             )?;
-            router::admit(&mut router.ssh, &router.radio, channel, &router.phys)?;
+            router::admit(
+                &mut router.ssh,
+                (&router.radio, &router.ap_section),
+                channel,
+                &router.phys,
+            )?;
             let profile = match forward_host {
                 Some(host) => profile.forwarding_host(*host),
                 None => profile,

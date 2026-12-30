@@ -46,7 +46,22 @@ pub enum ManagementProtection {
 #[serde(rename_all = "kebab-case")]
 pub enum RsnOverriding {
     Without,
+    /// Beside the RSN element, which offers SAE too.
     With,
+    /// SAE is in the elements of overriding alone, and the RSN element offers the pre-shared key alone: a station
+    /// that does not know them joins by WPA2.
+    Alone,
+}
+
+/// What a network of WPA2 and WPA3 says to a station that joined by SAE: whether it may come by the pre-shared key
+/// another time.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PersonalTransition {
+    /// Nothing: it goes on.
+    Open,
+    /// It is over (WPA3 Specification 4.0, 9: the Transition Disable KDE's bit 0).
+    Over,
 }
 
 /// How a station joins the network, always with a passphrase and CCMP. WPA3 requires the
@@ -56,7 +71,10 @@ pub enum RsnOverriding {
 pub enum RouterSecurity {
     Wpa2(ManagementProtection),
     Wpa3,
-    Wpa2AndWpa3(RsnOverriding),
+    Wpa2AndWpa3 {
+        overriding: RsnOverriding,
+        transition: PersonalTransition,
+    },
 }
 
 /// What the network does about others on the channels that a 40 MHz one covers.

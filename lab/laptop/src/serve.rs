@@ -17,7 +17,7 @@ use oer_lab_records::laptop::{
     PROTECTED_REKEY_SECONDS, SERVED_ADDRESS,
 };
 use oer_lab_records::router::{
-    ManagementProtection, RouterChannelWidth, RouterSecurity, RsnOverriding,
+    ManagementProtection, PersonalTransition, RouterChannelWidth, RouterSecurity, RsnOverriding,
 };
 
 use crate::Result;
@@ -216,15 +216,30 @@ impl Served {
                 say("ieee80211w=2");
                 say("sae_pwe=2");
             }
-            RouterSecurity::Wpa2AndWpa3(overriding) => {
-                say("wpa_key_mgmt=SAE WPA-PSK WPA-PSK-SHA256");
+            RouterSecurity::Wpa2AndWpa3 {
+                overriding,
+                transition,
+            } => {
+                say(match overriding {
+                    RsnOverriding::Without | RsnOverriding::With => {
+                        "wpa_key_mgmt=SAE WPA-PSK WPA-PSK-SHA256"
+                    }
+                    RsnOverriding::Alone => "wpa_key_mgmt=WPA-PSK WPA-PSK-SHA256",
+                });
                 say("ieee80211w=1");
                 say("sae_require_mfp=1");
                 say("sae_pwe=2");
-                if overriding == RsnOverriding::With {
-                    say("rsn_override_key_mgmt=SAE");
-                    say("rsn_override_pairwise=CCMP");
-                    say("rsn_override_mfp=2");
+                match overriding {
+                    RsnOverriding::Without => {}
+                    RsnOverriding::With | RsnOverriding::Alone => {
+                        say("rsn_override_key_mgmt=SAE");
+                        say("rsn_override_pairwise=CCMP");
+                        say("rsn_override_mfp=2");
+                    }
+                }
+                match transition {
+                    PersonalTransition::Open => {}
+                    PersonalTransition::Over => say("transition_disable=0x01"),
                 }
             }
         }

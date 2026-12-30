@@ -1152,11 +1152,36 @@ fn answering(answer: Result<String>) -> Canned {
     Canned::new(vec![("", vec![answer])])
 }
 
+const fn mixed(overriding: RsnOverriding, transition: PersonalTransition) -> RouterSecurity {
+    RouterSecurity::Wpa2AndWpa3 {
+        overriding,
+        transition,
+    }
+}
+
+/// OpenWrt has no setting for it: our line goes into the network's own list, one alone, and only where it is asked for.
+#[test]
+fn a_transition_that_is_over_is_one_line_of_the_network_s_own() {
+    let script = |transition| {
+        let security = mixed(RsnOverriding::Without, transition);
+        let profile = station_of(security, RouterCoexistence::Ignored);
+        profile.apply_script().unwrap()
+    };
+    let line = "add_list 'wireless.lab_ap.hostapd_bss_options=transition_disable=0x01'";
+    let over = script(PersonalTransition::Over);
+    let clears = over
+        .find("uci -q delete wireless.lab_ap.hostapd_bss_options")
+        .or_else(|| over.find("uci -q delete 'wireless.lab_ap.hostapd_bss_options'"));
+    assert!(clears.unwrap() < over.find(line).unwrap());
+    let open = script(PersonalTransition::Open);
+    assert!(!open.contains("transition_disable") && open.contains("lab_ap.hostapd_bss_options"));
+}
+
 #[test]
 fn each_security_has_openwrt_s_words_and_its_own_offers() {
     use ManagementProtection::{Off, Offered, Required};
     let sae = "wpa_key_mgmt=SAE";
-    let mixed = "wpa_key_mgmt=SAE WPA-PSK WPA-PSK-SHA256";
+    let both = "wpa_key_mgmt=SAE WPA-PSK WPA-PSK-SHA256";
     let protected = "wpa_key_mgmt=WPA-PSK WPA-PSK-SHA256";
     for (security, settings, mgmt, extra) in [
         (
@@ -1184,24 +1209,44 @@ fn each_security_has_openwrt_s_words_and_its_own_offers() {
             "ieee80211w=2\n",
         ),
         (
-            RouterSecurity::Wpa2AndWpa3(RsnOverriding::Without),
+            mixed(RsnOverriding::Without, PersonalTransition::Open),
             [
                 "encryption=sae-mixed+ccmp",
                 "ieee80211w=1",
                 "rsn_override=0",
             ],
-            mixed,
+            both,
             "ieee80211w=1\n",
         ),
         (
-            RouterSecurity::Wpa2AndWpa3(RsnOverriding::With),
+            mixed(RsnOverriding::With, PersonalTransition::Open),
             [
                 "encryption=sae-mixed+ccmp",
                 "ieee80211w=1",
                 "rsn_override=1",
             ],
-            mixed,
+            both,
             "ieee80211w=1\nrsn_override_key_mgmt=SAE\n",
+        ),
+        (
+            mixed(RsnOverriding::Alone, PersonalTransition::Open),
+            [
+                "encryption=sae-mixed+ccmp",
+                "ieee80211w=1",
+                "rsn_override=2",
+            ],
+            protected,
+            "ieee80211w=1\nrsn_override_key_mgmt=SAE\n",
+        ),
+        (
+            mixed(RsnOverriding::Without, PersonalTransition::Over),
+            [
+                "encryption=sae-mixed+ccmp",
+                "ieee80211w=1",
+                "rsn_override=0",
+            ],
+            both,
+            "ieee80211w=1\ntransition_disable=0x01\n",
         ),
     ] {
         let profile = station_of(security, RouterCoexistence::Ignored);
@@ -1219,8 +1264,10 @@ fn each_security_has_openwrt_s_words_and_its_own_offers() {
             RouterSecurity::Wpa2(Off),
             RouterSecurity::Wpa2(Required),
             RouterSecurity::Wpa3,
-            RouterSecurity::Wpa2AndWpa3(RsnOverriding::Without),
-            RouterSecurity::Wpa2AndWpa3(RsnOverriding::With),
+            mixed(RsnOverriding::Without, PersonalTransition::Open),
+            mixed(RsnOverriding::With, PersonalTransition::Open),
+            mixed(RsnOverriding::Alone, PersonalTransition::Open),
+            mixed(RsnOverriding::Without, PersonalTransition::Over),
         ] {
             let another = station_of(other, RouterCoexistence::Ignored);
             let held = runs(&mut answering(Ok(says.clone())), &another);
@@ -1286,15 +1333,16 @@ fn what_the_router_runs_is_told_without_its_credentials() {
 fn a_mode_is_admitted_by_the_stand_file_and_the_radio_before_anything_is_set() {
     let phys = ["legacy", "ht20", "he40"].map(str::to_owned);
     let offers = "HT20\nHT40\nHE20\n";
-    let admits = |format, options: &str| {
+    let of_both = |format, options: &str, network: &str| {
         let channel = StationChannel::new(6, format).unwrap();
-        let mut remote = answering(Ok(format!("{options}\n{offers}")));
-        let answer = admit(&mut remote, "radio9", channel, &phys);
+        let mut remote = answering(Ok(format!("{options}\n{network}\n{offers}")));
+        let answer = admit(&mut remote, ("radio9", "lab_ap"), channel, &phys);
         for script in &remote.scripts {
             assert!(!script.contains("uci set") && !script.contains("commit"));
         }
         answer
     };
+    let admits = |format, options: &str| of_both(format, options, "nobody");
     let ht20 = RouterFormat::Ht(RouterChannelWidth::Mhz20);
     assert_eq!(admits(ht20, "nobody"), Ok(()));
     assert_eq!(admits(RouterFormat::NonHt, "nobody"), Ok(()));
@@ -1305,18 +1353,22 @@ fn a_mode_is_admitted_by_the_stand_file_and_the_radio_before_anything_is_set() {
     assert_eq!(admits(ht20, "us"), Ok(()));
     assert!(admits(ht20, "another").unwrap_err().contains("not ours"));
     assert!(admits(ht20, "").is_err());
+    // The same of the network's own lines.
+    assert_eq!(of_both(ht20, "nobody", "us"), Ok(()));
+    let refused = of_both(ht20, "us", "another").unwrap_err();
+    assert!(refused.contains("lab_ap.hostapd_bss_options"), "{refused}");
 }
 
 #[test]
 fn the_end_state_takes_our_line_away_and_leaves_another_s() {
-    let script = park_script("radio9", "lab_ap").unwrap();
-    assert!(
-        script
-            .contains("if test \"$whose\" = us; then uci delete 'wireless.radio9.hostapd_options'")
-            || script.contains(
-                "if test \"$whose\" = us; then uci delete wireless.radio9.hostapd_options"
-            )
-    );
+    let script = park_script("radio9", "lab_ap").unwrap().replace('\'', "");
+    for option in ["radio9.hostapd_options", "lab_ap.hostapd_bss_options"] {
+        let asks = script
+            .find(&format!("uci -q get wireless.{option}"))
+            .unwrap();
+        let takes = format!("if test \"$whose\" = us; then uci delete wireless.{option}; fi");
+        assert!(asks < script.find(&takes).unwrap(), "{option}");
+    }
     let off = script.find("lab_ap.disabled=1").unwrap();
     assert!(off < script.find("uci commit wireless").unwrap());
 }
