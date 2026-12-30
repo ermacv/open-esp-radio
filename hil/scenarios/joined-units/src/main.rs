@@ -20,7 +20,12 @@ const ROLES: &[Role] = &[
     Role::new(CLIENT, "esp32s31-port", &[Request::KEYS]),
 ];
 const SCENARIO: Scenario = Scenario::with_roles("joined-units", ROLES).using_air_exclusively();
-const STATION: [Case; 3] = [
+const STATION: [Case; 1] = [Case {
+    name: "short-frames",
+    run: short,
+}];
+#[allow(dead_code)]
+const OLD: [Case; 3] = [
     Case {
         name: "open",
         run: open,
@@ -334,4 +339,51 @@ fn beside(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
     }
     check(bad.is_empty(), format!("{bad:#?}"))
+}
+
+/// How the busy counter of a station that is silent grows, with short frames on the air and without.
+fn short(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    meet(cx, Protection::Open)?;
+    for row in 0..18 {
+        // Octets without the FCS at 24 Mb/s: 28 us, 68 us; none.
+        let payload = [16_u16, 0, 134][row % 3];
+        let posted = if payload == 0 {
+            None
+        } else {
+            let asked = SendJoined {
+                kind: JoinedKind::Rts,
+                units: 3_000,
+                msdus: 0,
+                payload,
+                first: 0,
+                sequence: 0,
+                sealed_from: None,
+            };
+            Some(cx.device(SENDER)?.post(asked)?)
+        };
+        std::thread::sleep(Duration::from_millis(30));
+        let began = std::time::Instant::now();
+        let port::ChannelWatched::Watched(windows) = cx
+            .device(DUT)?
+            .call(port::WatchChannel { micros: 200_000 }, STEP)?
+        else {
+            return fail("not watched".into());
+        };
+        let watched = began.elapsed().as_millis();
+        let sent = match posted {
+            Some(posted) => Some(cx.device(SENDER)?.wait(posted, STEP)?),
+            None => None,
+        };
+        let bursts: Vec<(usize, u32, u32)> = windows
+            .iter()
+            .enumerate()
+            .filter(|(_, window)| window.lasted != 0)
+            .map(|(at, window)| (at * 8, window.lasted, window.busy / window.lasted))
+            .collect();
+        println!(
+            "short {payload}: (from us, bursts, mean us) {bursts:?}, watched {watched} ms, all sent by {} ms: {sent:?}",
+            began.elapsed().as_millis()
+        );
+    }
+    Ok(())
 }

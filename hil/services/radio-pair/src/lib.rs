@@ -984,6 +984,8 @@ pub struct SendJoined {
 pub enum JoinedKind {
     Data,
     ProbeResponse,
+    /// An RTS to a station that is not there, as long as `payload` octets (16 are its own), once each.
+    Rts,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum JoinedSent {

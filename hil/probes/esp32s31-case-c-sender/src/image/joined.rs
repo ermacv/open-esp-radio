@@ -47,13 +47,20 @@ fn unit(
     unit: u16,
 ) -> Option<usize> {
     let mut frame = Written { room, at: 0 };
+    if let JoinedKind::Rts = asked.kind {
+        frame.put([0xb4, 0, 0, 0])?;
+        frame.put([0x02, 0, 0, 0, 0, 0x77])?;
+        frame.put(own)?;
+        frame.put((frame.at..usize::from(asked.payload)).map(|_| 0))?;
+        return Some(frame.at);
+    }
     let sequence = asked.sequence.wrapping_add(unit).wrapping_shl(4);
     let (control, sealed) = match asked.kind {
         JoinedKind::Data => match asked.sealed_from {
             Some(from) => ([0x88, 0x42], Some(from.saturating_add(u64::from(unit)))),
             None => ([0x88, 0x02], None),
         },
-        JoinedKind::ProbeResponse => ([0x50, 0], None),
+        JoinedKind::ProbeResponse | JoinedKind::Rts => ([0x50, 0], None),
     };
     frame.put(control)?;
     frame.put([0, 0])?;
@@ -129,7 +136,11 @@ pub(super) async fn send(
             return Ok(JoinedSent::NoSuchFrame);
         };
         octets = u16::try_from(length).unwrap_or(u16::MAX);
-        for attempt in 0..ATTEMPTS {
+        let attempts = match asked.kind {
+            JoinedKind::Rts => 1,
+            JoinedKind::Data | JoinedKind::ProbeResponse => ATTEMPTS,
+        };
+        for attempt in 0..attempts {
             if attempt == 1 {
                 retried = retried.saturating_add(1);
                 if let Some(control) = room.get_mut(1) {

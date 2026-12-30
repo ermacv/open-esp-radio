@@ -824,26 +824,57 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     }
 
     /// How busy the channel is, window behind window of `micros`: the radio goes on meanwhile.
+    ///
+    /// MEASURE: the counter is read without a pause, 5 ms at a time, `micros` in all. Window n holds the bursts of
+    /// n * 8 us and more (the last: all above): `lasted` how many, `busy` their sum. A burst ends with 6 us in which
+    /// the counter stood.
     async fn watches(&mut self, micros: u32, timer: &RadioTimer<'_>) -> ChannelWatched {
         let mut windows = [service::Window::default(); service::WINDOWS];
-        for window in &mut windows {
+        let turns = micros / 5_000;
+        for _ in 0..turns {
             let began = timer.now();
-            let Some(first) = self.port.channel_busy() else {
+            let until = began.saturating_add(Duration::from_micros(5_000));
+            let Some(mut last) = self.port.channel_busy() else {
                 return ChannelWatched::Refused(Refusal::NotUp);
             };
-            let until = began.saturating_add(Duration::from_micros(micros.into()));
-            while timer.now() < until {
-                let _passed = self.pass(timer, timer.wait_until(until)).await;
+            let mut burst = 0_u32;
+            let mut grew = began;
+            // What runs as the window begins is no whole burst.
+            let mut whole = false;
+            loop {
+                let now = timer.now();
+                if now >= until {
+                    break;
+                }
+                let Some(seen) = self.port.channel_busy() else {
+                    return ChannelWatched::Refused(Refusal::NotUp);
+                };
+                let more = CHANNEL_BUSY_RATE
+                    .time_down(seen.since(last).wide())
+                    .record_micros();
+                if more != 0 {
+                    last = seen;
+                    grew = now;
+                    burst = burst.saturating_add(more);
+                    continue;
+                }
+                if now.saturating_duration_since(grew) > Duration::from_micros(6) {
+                    if whole && burst != 0 {
+                        let at = usize::try_from(burst / 8).unwrap_or(0);
+                        let at = at.min(service::WINDOWS.saturating_sub(1));
+                        if let Some(window) = windows.get_mut(at) {
+                            window.lasted = window.lasted.saturating_add(1);
+                            window.busy = window.busy.saturating_add(burst);
+                        }
+                    }
+                    burst = 0;
+                    whole = true;
+                }
             }
-            let Some(last) = self.port.channel_busy() else {
-                return ChannelWatched::Refused(Refusal::NotUp);
-            };
-            *window = service::Window {
-                lasted: timer.now().saturating_duration_since(began).record_micros(),
-                busy: CHANNEL_BUSY_RATE
-                    .time_down(last.since(first).wide())
-                    .record_micros(),
-            };
+            let next = timer.now().saturating_add(Duration::from_micros(1_000));
+            while timer.now() < next {
+                let _passed = self.pass(timer, timer.wait_until(next)).await;
+            }
         }
         ChannelWatched::Watched(windows)
     }
