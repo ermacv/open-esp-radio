@@ -602,10 +602,11 @@ impl PhyState {
         self.wifi.rx_saturation = measured.verdict();
     }
 
-    pub fn begin_full_calibration(&mut self, config: PhyConfig) {
+    /// A full calibration begins: its results are as a registration seeds them. The configuration stays the one that
+    /// the state was made with.
+    pub fn begin_full_calibration(&mut self) {
         self.wifi.tx = TxResults::UNMEASURED;
         self.wifi.tracking_gain_base = INITIAL_WIFI_TX_GAIN_BASE;
-        self.config = config;
         self.clear_calibration_status();
     }
 

@@ -1,7 +1,7 @@
 use super::*;
 use clap::CommandFactory as _;
 
-/// The table has every subcommand's comparison in each daily world, the channel at each width, and each row a name of
+/// The table has every subcommand's comparison in each daily world, the channel at each tuning, and each row a name of
 /// its own.
 #[test]
 fn the_table_has_every_comparison_in_every_daily_world() {
@@ -23,6 +23,7 @@ fn the_table_has_every_comparison_in_every_daily_world() {
         "pbus-clear",
         "channel-above-moving-ones",
         "channel-below-still-zeros",
+        "channel-14-option-moving-ones",
     ] {
         assert!(names.iter().any(|one| one == name), "{name}");
     }
