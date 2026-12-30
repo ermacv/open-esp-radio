@@ -427,13 +427,7 @@ impl<T: Table> Session<T> {
         async move {
             let timer = PhyTimer::new(timer, cycles);
             let mut phy = MaybeUninit::uninit();
-            let phy = PhyPlace::place(
-                &mut phy,
-                &mut parts.clocks,
-                &mut parts.phy,
-                &mut parts.bus,
-                &timer,
-            );
+            let phy = PhyPlace::place(&mut phy, &mut parts.clocks, &mut parts.phy, &timer);
             pinned!(
                 session = session::session(
                     session::Radio {

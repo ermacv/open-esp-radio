@@ -4,6 +4,7 @@
 //! to its last; one that waits for its hardware is lent the PHY's record
 //! too and writes there the wait that ran out.
 
+use crate::{registers::access::SharedPhyAccess, registers::access::SharedPhyContext};
 use oer_ip_espressif_fe_block::pbus::{PathValue, TransmitPathSetting, transmit_power_value};
 use oer_ip_espressif_fe_block::{
     pbus::{ForceTest, PbusPoint, SidesForce},
@@ -14,10 +15,7 @@ use oer_ip_espressif_fe_block::{
     },
 };
 use oer_portable_time_contracts_settle::{SettleCounter, Wait};
-use oer_soc_espressif_esp32s31_hal::{
-    radio::owner::{SharedPhyAccess, SharedPhyContext},
-    types::PhyWifiEnable,
-};
+use oer_soc_espressif_esp32s31_ip_modem_syscon_block::WifiEnable;
 
 use crate::{
     fault::PhyFault,
@@ -176,7 +174,7 @@ pub(crate) fn force_test<W: Wait>(
     command: ForceTest,
     wait: W,
 ) -> Result<(), W::Exhausted> {
-    let mut pbus = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers);
+    let mut pbus = crate::registers::pbus(registers);
     pbus.publish_command(command);
     let ended = wait.until_idle(|| !pbus.is_busy());
     pbus.clear_transaction();
@@ -188,7 +186,7 @@ pub(crate) fn force_test<W: Wait>(
 ///
 /// SOURCE(esp32s31): ROM_REV0_PHY_PBUS (`phy_pbus_force_mode`).
 pub(crate) fn debug_mode(registers: &mut impl SharedPhyAccess) {
-    let mut pbus = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers);
+    let mut pbus = crate::registers::pbus(registers);
     pbus.set_work_mode(WorkModeEnable::Disabled);
     pbus.set_debug_mode(DebugModeEnable::Enabled);
 }
@@ -197,11 +195,11 @@ pub(crate) fn debug_mode(registers: &mut impl SharedPhyAccess) {
 /// baseband's enable read, by which the work mode's pulse follows or not.
 ///
 /// SOURCE(esp32s31): ROM_REV0_PHY_PBUS (`phy_pbus_force_mode`).
-pub(crate) fn leave_debug_mode(registers: &mut impl SharedPhyContext) -> PhyWifiEnable {
-    let mut pbus = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers);
+pub(crate) fn leave_debug_mode(registers: &mut impl SharedPhyContext) -> WifiEnable {
+    let mut pbus = crate::registers::pbus(registers);
     pbus.set_debug_mode(DebugModeEnable::Disabled);
     pbus.set_work_mode(WorkModeEnable::Enabled);
-    oer_soc_espressif_esp32s31_hal::radio::phy::wifi_baseband(registers)
+    crate::registers::wifi_baseband(registers)
 }
 
 /// `phy_pbus_force_test`, whole, in one observation settle on `counter`:
@@ -254,13 +252,11 @@ pub(crate) fn work_mode<K: SettleCounter + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyContext,
 ) {
-    if leave_debug_mode(registers) == PhyWifiEnable::Enabled {
+    if leave_debug_mode(registers) == WifiEnable::Enabled {
         crate::wait::short_settle(counter, SETTLE_ONE_MICRO);
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers)
-            .configure_pbus_work_mode_pulse();
+        crate::registers::baseband_agc(registers).configure_pbus_work_mode_pulse();
         crate::wait::short_settle(counter, SETTLE_TWO_MICROS);
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers)
-            .clear_pbus_work_mode_pulse();
+        crate::registers::baseband_agc(registers).clear_pbus_work_mode_pulse();
     }
 }
 
@@ -307,7 +303,7 @@ pub(crate) fn force_txrx<K: SettleCounter + WaitTally + ?Sized>(
         ],
     };
     for state in states {
-        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers).force_sides(state);
+        crate::registers::pbus(registers).force_sides(state);
         crate::wait::short_settle(counter, SETTLE_ONE_MICRO);
     }
 }

@@ -1,5 +1,5 @@
-//! The radio's hardware: its clocks, the PHY's registers
-//! and each protocol's MAC. Atoms and owners only; algorithms
+//! The radio's hardware: its clocks, its places and its partitions, which
+//! the PHY's driver and each protocol's make their registers of. Atoms and owners only; algorithms
 //! and lifecycles belong to the crates of `soc/espressif/esp32s31/drivers/radio/`.
 
 pub mod clocks;
@@ -7,7 +7,5 @@ pub mod clocks;
 pub mod hooked;
 #[cfg(test)]
 pub(crate) mod over_journal;
-pub mod owner;
 pub mod partitions;
-pub mod phy;
 pub mod places;

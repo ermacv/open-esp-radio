@@ -10,10 +10,10 @@
 //! one is taken down on every way out, in the reverse of its set-up.
 
 use crate::calibration::estimator::{BinaryWindow, Window};
+use crate::registers::access::{SharedPhyAccess, SharedPhyContext};
 use oer_ip_espressif_fe_block::iq_correction::IqCorrection;
 use oer_ip_espressif_fe_block::pbus::PhyClockPair;
 use oer_portable_time_contracts_settle::SettleCounter;
-use oer_soc_espressif_esp32s31_hal::radio::owner::{SharedPhyAccess, SharedPhyContext};
 
 use super::{
     LoopbackGain, PhyRxIqDataOutcome, PhyRxIqDataRequest, PhyRxIqGainOutcome,
@@ -119,7 +119,7 @@ pub(crate) fn rx_iq_total_power<K: SettleCounter + WaitTally + ?Sized>(
         window,
         |registers| {
             TotalPower::new(
-                oer_soc_espressif_esp32s31_hal::radio::phy::estimator(registers)
+                crate::registers::estimator(registers)
                     .read_total_power()
                     .get()
                     >> 7,
@@ -150,8 +150,7 @@ pub(crate) fn rx_iq_mismatch<K: SettleCounter + WaitTally + ?Sized>(
         |registers| {
             rxiq_mismatch(
                 window,
-                oer_soc_espressif_esp32s31_hal::radio::phy::estimator(registers)
-                    .read_rxiq_mismatch(),
+                crate::registers::estimator(registers).read_rxiq_mismatch(),
             )
         },
         record,
@@ -178,15 +177,13 @@ pub(crate) fn rx_iq_cover<K: SettleCounter + WaitTally + ?Sized>(
     let mut phase = 0_i8;
     for _ in 0..COVER_PASSES {
         let correction = IqCorrection::new(gain, phase);
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-            .set_rx_iq_correction(correction);
+        crate::registers::front_end_baseband(registers).set_rx_iq_correction(correction);
         let step = rx_iq_mismatch::<K>(counter, registers, window, record, site)?;
         gain = correction.gain().wrapping_add(step.gain);
         phase = correction.phase().wrapping_sub(step.phase);
     }
     let correction = IqCorrection::new(gain, phase);
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-        .set_rx_iq_correction(correction);
+    crate::registers::front_end_baseband(registers).set_rx_iq_correction(correction);
     Ok(correction)
 }
 
@@ -425,8 +422,7 @@ pub(crate) fn rx_iq_gain<K: SettleCounter + WaitTally + ?Sized>(
     // SOURCE: libphy `phy_set_rx_gain_cal_iq_new` +0xa8
     // `phy_set_lb_txiq_new`: the loopback's correction written as it is, no
     // D-code read.
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-        .set_tx_iq_correction(parameters.loopback_tx_iq);
+    crate::registers::front_end_baseband(registers).set_tx_iq_correction(parameters.loopback_tx_iq);
     dc =
         crate::rx::dc_offset::rx_dco::<K>(counter, registers, dc, record, WaitSite::RxDcOffset)?.dc;
     // Up to two measurements; after each outside the window the gain or
@@ -519,8 +515,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Recei
     type TakeDownFault = crate::fault::PhyFault;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
-            .configure_rxiq_root_status();
+        crate::registers::pbus(self.registers).configure_rxiq_root_status();
         crate::analog::pbus::debug_mode(self.registers);
         for command in crate::analog::pbus::RX_ON {
             crate::analog::pbus::force(
@@ -583,8 +578,7 @@ impl<R: SharedPhyAccess> Level for Correction<'_, R> {
     type TakeDownFault = core::convert::Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(self.registers)
-            .begin_rxiq_root_correction();
+        crate::registers::front_end_baseband(self.registers).begin_rxiq_root_correction();
         Ok(())
     }
 

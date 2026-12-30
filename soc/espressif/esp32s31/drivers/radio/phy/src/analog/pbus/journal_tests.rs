@@ -5,6 +5,9 @@
 //! its memory holds them.
 
 use crate::analog::pbus::force_test;
+use crate::hooked::with_sensed_hardware;
+use crate::registers::SensedHardware;
+use crate::registers::pbus;
 use oer_ip_espressif_fe_block::pbus::SidesForce;
 use oer_ip_espressif_fe_block::pbus_memory::{PbusMemoryGroupBoundary, PbusMemoryWord};
 use oer_ip_espressif_fe_block::registers::dictionaries::SideForce;
@@ -15,13 +18,10 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{JournalLog, Place, RunInstant, Unmarked, compare_runs};
 use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::Offset;
-use oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware;
-use oer_soc_espressif_esp32s31_hal::radio::phy::pbus;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::regions;
-use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 use std::vec::Vec;
 
 use super::{CLEAR, ForceTxRx, force, force_txrx, pbus_clear};
@@ -225,15 +225,13 @@ fn the_rom_s_clear(
     let mut bus = pbus(hardware);
     bus.set_debug_mode(DebugModeEnable::Disabled);
     bus.set_work_mode(WorkModeEnable::Enabled);
-    let _ = oer_soc_espressif_esp32s31_hal::radio::phy::wifi_baseband(hardware);
+    let _ = crate::registers::wifi_baseband(hardware);
     if baseband == WifiBaseband::Enabled {
         log.label("phy_pbus_clear_reg: the work mode's pulse");
         settle(counter, Duration::from_micros(1));
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
-            .configure_pbus_work_mode_pulse();
+        crate::registers::baseband_agc(hardware).configure_pbus_work_mode_pulse();
         settle(counter, Duration::from_micros(2));
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
-            .clear_pbus_work_mode_pulse();
+        crate::registers::baseband_agc(hardware).clear_pbus_work_mode_pulse();
     }
 }
 
@@ -366,8 +364,7 @@ fn a_force_and_its_release_write_two_states_each_with_its_settle() {
             |log| {
                 journalled(log, |counter, _, hardware| {
                     for state in states {
-                        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
-                            .force_sides(state);
+                        crate::registers::pbus(hardware).force_sides(state);
                         settle(counter, Duration::from_micros(1));
                     }
                 });
@@ -492,8 +489,8 @@ fn the_table_stores_sixty_entries_in_the_rom_s_twelve_groups() {
 
 #[test]
 fn the_table_programs_its_sixty_entries_by_index_each_group_s_boundary_at_its_first() {
+    use crate::registers::pbus_memory;
     use oer_ip_espressif_fe_block::pbus_memory::PbusMemoryCommand;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory;
     let words = WORDS.concat();
     assert_eq!(words.len(), 60);
     let difference = compare_runs(

@@ -4,17 +4,18 @@
 //! each runs and its record, the fault at each command and each bound,
 //! read from the model, the record and the timer.
 
+use crate::registers::SensedHardware;
 use core::cell::Cell;
-use oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware;
 use std::vec::Vec;
 
+use crate::hooked::with_sensed_hardware;
+use crate::registers::partition::analog_master;
 use oer_ip_espressif_fe_block::front_end::AdcRate as PhyAdcRate;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Asked, Entry, JournalLog, Unmarked, compare_runs_by};
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
@@ -27,7 +28,6 @@ use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{BehindTheSupply, ChargePum
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 use super::{
     Address, FilterCodes, PhyRfInitParameterSnapshot, Sar2InitialCode, SdmStability, adc_rate,
@@ -286,7 +286,7 @@ fn operations() -> [Operation; 8] {
 /// `operation` by its procedure.
 fn run_operation<K>(
     counter: &K,
-    hardware: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
+    hardware: &mut impl crate::registers::access::SharedPhyAccess,
     operation: Operation,
     record: &mut PhyRecord,
 ) -> Result<(), PhyFault>
@@ -343,8 +343,7 @@ fn same_steps(operation: Operation, expected: &[Step]) {
                         vendor_step(counter, hardware, *step);
                     }
                     if let Operation::ConfigureAdcRate(rate) = operation {
-                        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-                            .configure_adc_rate(rate);
+                        crate::registers::front_end_baseband(hardware).configure_adc_rate(rate);
                     }
                 },
             );
@@ -544,8 +543,7 @@ fn the_command_memory_is_loaded_with_the_entries_of_the_parameters() {
         |_, hardware| {
             for slot in oer_portable_values_bounded::Index::every() {
                 let (address, value) = SNAPSHOT.command_memory_entry(slot);
-                oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
-                    .write_command_slot(slot, address, value);
+                crate::registers::analog_bus(hardware).write_command_slot(slot, address, value);
             }
         },
     );
@@ -574,8 +572,7 @@ fn the_adc_rate_writes_its_field_then_its_registers_and_none_after_a_fault() {
                 analog_bus::write_field(analog_master(hardware), field, poll(counter, OBSERVATION))
                     .expect("the host idles");
                 counter.label("phy_adc_rate_set: its two registers");
-                oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-                    .configure_adc_rate(rate);
+                crate::registers::front_end_baseband(hardware).configure_adc_rate(rate);
             },
         );
         // A fault at either command of the field ends the procedure there:

@@ -16,8 +16,8 @@ The chip implementation, from its facts up to what an image on `oer` starts with
 | Composition | [`composition/`](composition/README.md) | The image's chip platform and retained faults |
 | Interrupt table | [`interrupt-table/`](interrupt-table/README.md) | The one table of the images on `oer`, the console's opening |
 
-`hal/src/radio/` holds the radio's atoms; `drivers/radio/` holds the crates
-above them. [Coexistence](../family/radio/coex/README.md) policy is the family's.
+`hal/src/radio/` holds the radio's clocks and hands out its partitions; `drivers/radio/` holds the crates
+that make their registers of them. [Coexistence](../family/radio/coex/README.md) policy is the family's.
 
 Exclusive root ownership and inactive route selection do not establish safe
 active protocol switching. PHY maintenance admission, protocol power-save

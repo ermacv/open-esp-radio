@@ -128,7 +128,7 @@ fn run_ours<'c>(
     >,
 ) -> Result<super::Made, String> {
     let mut state = PhyState::new(PhyConfig::production());
-    oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware(log, |hardware| {
+    oer_soc_espressif_esp32s31_drivers_radio_phy::hooked::with_sensed_hardware(log, |hardware| {
         match (
             Range::of_dac(case.dac),
             observe_temperature_with_hal(counter, hardware, &mut state),

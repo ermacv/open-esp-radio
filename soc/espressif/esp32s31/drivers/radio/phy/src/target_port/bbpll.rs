@@ -2,7 +2,8 @@
 
 use core::convert::Infallible;
 
-use oer_soc_espressif_esp32s31_hal::{radio::owner::SharedPhyAccess, types::PhyBbpllCalibration};
+use crate::registers::access::SharedPhyAccess;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::BbpllCalMode;
 
 use crate::scope::Level;
 
@@ -16,14 +17,12 @@ impl<R: SharedPhyAccess> Level for BbpllCalibration<'_, R> {
     type TakeDownFault = Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(self.registers)
-            .set_bbpll_calibration(PhyBbpllCalibration::Enabled);
+        crate::registers::analog_bus(self.registers).set_bbpll_calibration(BbpllCalMode::Enabled);
         Ok(())
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(self.registers)
-            .set_bbpll_calibration(PhyBbpllCalibration::Disabled);
+        crate::registers::analog_bus(self.registers).set_bbpll_calibration(BbpllCalMode::Disabled);
         Ok(())
     }
 }

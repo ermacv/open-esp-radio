@@ -13,9 +13,11 @@
 //! installed around those ROM leaves. Neither oracle is linked into the
 //! firmware.
 
-use oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess;
+use crate::registers::access::SharedPhyAccess;
 
-pub(crate) use oer_soc_espressif_esp32s31_hal::analog_i2c::{self, Address, Field};
+pub(crate) use oer_soc_espressif_esp32s31_hal::{
+    analog_i2c, analog_i2c::Address, analog_i2c::Field,
+};
 
 #[cfg(test)]
 mod journal_tests;
@@ -49,7 +51,7 @@ pub fn configure_i2c_master_command_memory(
     registers: &mut impl SharedPhyAccess,
     parameter: PhyRfInitParameterSnapshot,
 ) {
-    oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers)
+    crate::registers::analog_bus(registers)
         .load_command_memory(|slot| parameter.command_memory_entry(slot));
 }
 
@@ -72,7 +74,7 @@ pub(crate) fn configure_i2c_initialization_stage_two<
     site: crate::record::WaitSite,
 ) -> Result<(), crate::fault::PhyFault> {
     oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::write_parallel_pairs(
-        oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master(registers),
+        crate::registers::partition::analog_master(registers),
         StageTwoPair::every().map(|index| parameter.initialization_stage_two_pair(index)),
         crate::wait::poll::observed(counter, crate::wait::Polled::BusCommand),
     )
@@ -97,7 +99,7 @@ pub(crate) fn configure_i2c_initialization_stage_two<
 // nothing, as the trigger class gives it. The owner's word, 2026-12-13:
 // the departure is accepted.
 pub fn configure_open_i2c_pre_delay(registers: &mut impl SharedPhyAccess) {
-    oer_soc_espressif_esp32s31_hal::radio::phy::radio_supply(registers).cut_rf_circuits();
+    crate::registers::radio_supply(registers).cut_rf_circuits();
 }
 
 /// Execute the finite common register suffix of `phy_open_i2c_xpd_new`.
@@ -109,7 +111,7 @@ pub fn configure_open_i2c_pre_delay(registers: &mut impl SharedPhyAccess) {
 /// 2026-12-14; its pair is `cargo vendor-run pair
 /// open-i2c-xpd`).
 pub fn configure_open_i2c_power(registers: &mut impl SharedPhyAccess) {
-    let supply = oer_soc_espressif_esp32s31_hal::radio::phy::radio_supply(registers);
+    let mut supply = crate::registers::radio_supply(registers);
     supply.power_rf_circuits();
     supply.tie_baseband_i2c();
 }
@@ -137,7 +139,7 @@ pub(crate) fn write_field<
     site: crate::record::WaitSite,
 ) -> Result<(), crate::fault::PhyFault> {
     oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::write_field(
-        oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master(registers),
+        crate::registers::partition::analog_master(registers),
         value,
         crate::wait::poll::observed(counter, crate::wait::Polled::BusCommand),
     )
@@ -178,7 +180,7 @@ pub(crate) fn read_byte<
     site: crate::record::WaitSite,
 ) -> Result<u8, crate::fault::PhyFault> {
     oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::read_byte(
-        oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master(registers),
+        crate::registers::partition::analog_master(registers),
         byte,
         crate::wait::poll::observed(counter, crate::wait::Polled::BusCommand),
     )
@@ -203,7 +205,7 @@ pub(crate) fn write_byte<
     site: crate::record::WaitSite,
 ) -> Result<(), crate::fault::PhyFault> {
     oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::write_byte(
-        oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master(registers),
+        crate::registers::partition::analog_master(registers),
         byte,
         value,
         crate::wait::poll::observed(counter, crate::wait::Polled::BusCommand),
@@ -229,7 +231,7 @@ pub(crate) fn read_field<
     site: crate::record::WaitSite,
 ) -> Result<u8, crate::fault::PhyFault> {
     oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::read_field(
-        oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master(registers),
+        crate::registers::partition::analog_master(registers),
         field,
         crate::wait::poll::observed(counter, crate::wait::Polled::BusCommand),
     )

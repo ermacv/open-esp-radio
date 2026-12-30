@@ -11,7 +11,7 @@ use oer_ip_espressif_fe_block::registers::clocks as front_end;
 use oer_ip_espressif_modem_pwr_block::{TimersMayRun, registers::clocks as power};
 use oer_ip_espressif_wifi_bb_block::registers::{clocks as baseband, conditions::Published};
 use oer_ip_espressif_wifi_mac_block::{Mac, registers::clocks};
-use oer_portable_machine_mmio::{At, Places, Reaches, StandsByStates, StandsOn};
+use oer_portable_machine_mmio::{At, Placement, Places, Reaches, StandsByStates, StandsOn};
 use oer_soc_espressif_esp32s31_pac::{
     i2c_ana_mst::clocks as analog_master, instances, modem_lpcon::clocks as low_power,
     modem_syscon::clocks as modem_system,
@@ -38,6 +38,7 @@ pub trait RadioPlaces:
     + Places<At<instances::ModemPwr> = Self::ModemPwr>
     + Places<At<instances::Fe> = Self::FrontEnd>
     + Places<At<instances::I2cAnaMst> = Self::AnalogMaster>
+    + Places<At<instances::Pmu> = Self::Pmu>
     + Places<At<instances::ModemLpcon> = Self::LowPower>
     + Places<At<instances::ModemSyscon> = Self::ModemSystem>
 {
@@ -61,6 +62,8 @@ pub trait RadioPlaces:
     type FrontEnd: StandsOn<front_end::Bus, WithPhy>;
     /// The placement of the analog bus's master, whose clock runs while the PHY's module is held.
     type AnalogMaster: StandsOn<analog_master::Master, WithPhy>;
+    /// The placement of what the PMU gives the radio.
+    type Pmu: Placement;
     /// The placement of the clocks' low-power side, which answers behind the modem's register bus.
     type LowPower: StandsOn<low_power::Bus, ModemBusHeld>
         + StandsOn<low_power::Bus, WithPhy>
@@ -122,6 +125,7 @@ where
     type ModemPwr = P::At<instances::ModemPwr>;
     type FrontEnd = P::At<instances::Fe>;
     type AnalogMaster = P::At<instances::I2cAnaMst>;
+    type Pmu = P::At<instances::Pmu>;
     type LowPower = P::At<instances::ModemLpcon>;
     type ModemSystem = P::At<instances::ModemSyscon>;
     type Coex = P::At<instances::Coex>;

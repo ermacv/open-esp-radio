@@ -10,7 +10,18 @@ use oer_soc_espressif_esp32s31_pac::ownership::{
     WifiRxDmaPeripherals,
 };
 
-use super::{clocks::Reference, partitions::RadioParts};
+use super::{
+    clocks::{RadioClocks, Reference},
+    partitions::RadioParts,
+    places::RadioPlaces,
+};
+/// The modules of the modem's clocks, by which a test asks what is held.
+pub use oer_soc_espressif_esp32s31_knowledge::modem_clock::ModemClockModule;
+
+/// Whether `module` is held, which the clocks tell a test alone: a guard is what a product knows it by.
+pub fn holds<P: RadioPlaces>(clocks: &RadioClocks<P>, module: ModemClockModule) -> bool {
+    clocks.holds(module)
+}
 
 /// The radio's partitions over the memories of `log`, a journal or what stands before one.
 pub fn parts<H: Hook>(log: &H) -> RadioParts<HookedPlaces<'_, H>> {

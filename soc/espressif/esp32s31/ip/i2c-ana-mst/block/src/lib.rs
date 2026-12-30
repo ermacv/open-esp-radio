@@ -35,9 +35,11 @@ use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
 /// A byte the normal profile routes: its route and its index.
 pub use oer_soc_espressif_esp32s31_pac::analog_i2c::Request;
+/// What [`OpenBus::set_bbpll_calibration`] selects.
+pub use oer_soc_espressif_esp32s31_pac::i2c_ana_mst::ana_conf0::BbpllCalMode;
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::{Address, Field, Host, Profile, Route},
-    i2c_ana_mst::{I2cAnaMst, ana_conf0::BbpllCalMode, clocks, dictionaries::ReadWrite},
+    i2c_ana_mst::{I2cAnaMst, clocks, dictionaries::ReadWrite},
     i2c_ana_mst_mem::{PhyI2cCommandRam, command_memory},
     instances,
 };

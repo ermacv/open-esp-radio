@@ -7,7 +7,14 @@ license.workspace = true
 repository.workspace = true
 description = "Allocation-free Rust ESP32-S31 PHY state machines"
 
+[features]
+# What a test takes beside the public constructors: the PHY over a hook.
+test-support = ["oer-soc-espressif-esp32s31-hal/test-support", "oer-portable-machine-mmio/test-support"]
+
 [dependencies]
+oer-ip-espressif-tsens-block = { path = "../../../../../../ip/espressif/tsens/block" }
+oer-soc-espressif-esp32s31-ip-modem-lpcon-block = { path = "../../../ip/modem-lpcon/block" }
+oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../../../ip/pmu/block" }
 oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
 oer-portable-time-contracts-clock = { path = "../../../../../../portable/time/contracts/clock" }
 oer-soc-espressif-family-radio-coex = { path = "../../../../family/radio/coex" }
@@ -27,6 +34,7 @@ oer-portable-values-bounded = { path = "../../../../../../portable/values/bounde
 oer-protocols-radio-regulatory = { path = "../../../../../../protocols/radio/regulatory" }
 
 [dev-dependencies]
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio", features = ["test-support"] }
 oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../ieee80211" }
 oer-portable-values-address-space = { path = "../../../../../../portable/values/address-space" }
 oer-ip-espressif-fe-model = { path = "../../../../../../ip/espressif/fe/model" }

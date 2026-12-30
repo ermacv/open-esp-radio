@@ -3,21 +3,21 @@
 //! forced TX/RX its callers hold, and a fault inside its scopes with the
 //! take-downs that follow, which are the vendor's own.
 
+use crate::hooked::with_sensed_hardware;
+use crate::registers::SensedHardware;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, JournalLog};
-use oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware;
-use oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::BbpllCalMode;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 use crate::{
     PhyConfig, PhyState,
@@ -36,7 +36,7 @@ type Hardware<'a, 'b, A> = SensedHardware<
 /// Channel 11 at the primary bandwidth.
 const REQUEST: ChannelRequest = ChannelRequest {
     frequency: crate::analog::rfpll::table_frequency!(11),
-    width: oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz20,
+    width: oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth::Mhz20,
 };
 
 /// The three depths of forced TX/RX a caller holds: none (a selected or
@@ -174,10 +174,9 @@ async fn vendor_order<A: Answers>(
 ) -> Result<(), crate::fault::PhyFault> {
     use crate::journal_runs::{PairCall, vendor_count, vendor_force_txrx_off};
     let mut count = vendor_count(depth);
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware).disable();
+    crate::registers::baseband_agc(hardware).disable();
     vendor_force_txrx_off(timer, hardware, &mut count, PairCall::Enter);
-    oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
-        .set_bbpll_calibration(PhyBbpllCalibration::Enabled);
+    crate::registers::analog_bus(hardware).set_bbpll_calibration(BbpllCalMode::Enabled);
     let steps: Result<(), crate::fault::PhyFault> = async {
         let temperature = crate::analog::temperature::temperature(
             timer,
@@ -194,8 +193,7 @@ async fn vendor_order<A: Answers>(
             WaitSite::ChannelFrequency,
         )?;
         crate::hardware::configure_phy_bss_bandwidth(hardware, request.width);
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
-            .configure_rx_compensation();
+        crate::registers::baseband_agc(hardware).configure_rx_compensation();
         let capacitance = state
             .tx_results()
             .capacitance()
@@ -204,10 +202,9 @@ async fn vendor_order<A: Answers>(
             .command();
         tx_cap(timer, hardware, state, Some(capacitance.get()))?;
         // Every request here is on the channel grid: its MHz is its channel's.
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_channel(hardware)
-            .configure_receiver_frequency(
-                oer_ip_espressif_wifi_bb_block::channel::ReceiverMhz::new(request.frequency.mhz()),
-            );
+        crate::registers::baseband_channel(hardware).configure_receiver_frequency(
+            oer_ip_espressif_wifi_bb_block::channel::ReceiverMhz::new(request.frequency.mhz()),
+        );
         let image = crate::channel::wifi_tx_gain_image(
             state.tx_results(),
             request.frequency,
@@ -226,26 +223,25 @@ async fn vendor_order<A: Answers>(
         // the field, 1 on channel 14 and 3 elsewhere, then
         // `phy_set_most_tpw`'s publication of the same image.
         if mic == crate::Channel14Mic::On {
-            oer_soc_espressif_esp32s31_hal::radio::phy::baseband_configuration(hardware)
-                .configure_channel_14_field(if request.frequency.mhz() == 2_484 {
+            crate::registers::baseband_configuration(hardware).configure_channel_14_field(
+                if request.frequency.mhz() == 2_484 {
                     oer_ip_espressif_wifi_bb_block::configuration::Channel14Field::Channel14
                 } else {
                     oer_ip_espressif_wifi_bb_block::configuration::Channel14Field::OtherChannel
-                });
+                },
+            );
             vendor_force_txrx_off(timer, hardware, &mut count, PairCall::Enter);
             crate::hardware::publish_phy_tx_gain_memory(hardware, &image);
             vendor_force_txrx_off(timer, hardware, &mut count, PairCall::Leave);
         }
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
-            .configure_rx_compensation();
+        crate::registers::baseband_agc(hardware).configure_rx_compensation();
         Ok(())
     }
     .await;
-    oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
-        .set_bbpll_calibration(PhyBbpllCalibration::Disabled);
+    crate::registers::analog_bus(hardware).set_bbpll_calibration(BbpllCalMode::Disabled);
     vendor_force_txrx_off(timer, hardware, &mut count, PairCall::Leave);
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware).clear_dc_memory();
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware).enable();
+    crate::registers::baseband_agc(hardware).clear_dc_memory();
+    crate::registers::baseband_agc(hardware).enable();
     steps
 }
 
@@ -282,7 +278,7 @@ fn compared(
 #[test]
 fn each_width_s_trace_is_the_vendor_s() {
     use crate::analog::rfpll::table_frequency;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
+    use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
     for request in [
         REQUEST,
         // Primary 6, the secondary above: the centre 2 447 MHz.
@@ -325,8 +321,8 @@ fn each_width_s_trace_is_the_vendor_s() {
 #[test]
 fn channel_14_s_branch_is_the_vendor_s_to_14_from_14_and_between_others() {
     use crate::{Channel14Mic::On, analog::rfpll::table_frequency};
+    use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
     use oer_protocols_radio_regulatory::QuarterDbm;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
     let at = |frequency| ChannelRequest {
         frequency,
         width: PhyChannelWidth::Mhz20,
@@ -369,8 +365,8 @@ fn channel_14_s_branch_is_the_vendor_s_to_14_from_14_and_between_others() {
 #[test]
 fn channel_14_then_6_leaves_the_application_s_maximum_on_6() {
     use crate::{Channel14Mic::On, PhyTxTargetPowerProfile, analog::rfpll::table_frequency};
+    use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
     use oer_protocols_radio_regulatory::QuarterDbm;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
     let mut log = JournalLog::new(ready());
     let profile = PhyTxTargetPowerProfile::PRODUCTION;
     let (caps, _) = over_on(
@@ -507,7 +503,7 @@ fn a_fault_inside_the_scopes_takes_all_three_down_as_the_vendor_does() {
 fn channel_14_runs_the_program_and_tunes() {
     let fourteen = ChannelRequest {
         frequency: crate::analog::rfpll::table_frequency!(14),
-        width: oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz20,
+        width: oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth::Mhz20,
     };
     let depth = ForceTxRxDepth::Outermost;
     let difference = oer_portable_machine_model::compare_runs(

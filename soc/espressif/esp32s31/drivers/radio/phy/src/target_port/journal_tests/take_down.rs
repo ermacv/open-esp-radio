@@ -2,6 +2,7 @@
 //! words answer what was written (`FromFacts`), the rest of the PHY's
 //! devices as the other journal tests model them.
 
+use crate::hooked::with_phy_module;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::JournalLog;
 use oer_portable_machine_model::host_idle::HostIdle;
@@ -10,7 +11,6 @@ use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::radio::RegModemClkEn;
 use oer_soc_espressif_esp32s31_testing_models::radio::modem_bus_clock;
-use oer_soc_espressif_esp32s31_testing_radio::with_phy_module;
 
 /// The guard's destructor's take-down, from RF open: the module's clock
 /// held before it, as the registration holds it; after it the modem's
@@ -52,10 +52,8 @@ fn the_take_down_disarms_the_baseband_s_watchdog_first() {
         FromFacts,
     ));
     let writes = with_phy_module(&log, |mut module, _sensor| {
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_configuration(
-            &mut module.clocked().hardware(),
-        )
-        .configure_watchdog();
+        crate::registers::baseband_configuration(&mut module.clocked().hardware())
+            .configure_watchdog();
         let armed = log.accesses().len();
         crate::target_port::owner::take_down_hardware::<_>(&log, &mut module);
         log.accesses()

@@ -392,7 +392,7 @@ struct Entered<'a, K: ?Sized, R> {
 
 impl<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
+    R: crate::registers::access::SharedPhyContext,
 > crate::scope::Level for Entered<'_, K, R>
 {
     type SetUpFault = crate::fault::PhyFault;
@@ -410,8 +410,8 @@ impl<
             )?;
         }
         if let PhyTxDcMode::Bluetooth = self.mode {
-            let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
-                .read_result(crate::analog::pbus::BB_FIRST);
+            let value =
+                crate::registers::pbus(self.registers).read_result(crate::analog::pbus::BB_FIRST);
             for command in [
                 ForceTest::new(crate::analog::pbus::BB_FIRST, value.with_bit_1()),
                 bluetooth_tx_path_transaction(),
@@ -451,7 +451,7 @@ struct Exiting<'a, K: ?Sized, R> {
 
 impl<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
+    R: crate::registers::access::SharedPhyContext,
 > crate::scope::Level for Exiting<'_, K, R>
 {
     type SetUpFault = crate::fault::PhyFault;
@@ -495,7 +495,7 @@ struct Tone<'a, K: ?Sized, R> {
 
 impl<
     K: oer_portable_time_contracts_settle::SettleCounter + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
+    R: crate::registers::access::SharedPhyAccess,
 > crate::scope::Level for Tone<'_, K, R>
 {
     type SetUpFault = crate::fault::PhyFault;
@@ -547,7 +547,7 @@ fn await_ready<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
+    registers: &mut impl crate::registers::access::SharedPhyAccess,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<(), crate::fault::PhyFault> {
@@ -592,7 +592,7 @@ pub fn tx_dc<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
+    registers: &mut impl crate::registers::access::SharedPhyContext,
     mode: PhyTxDcMode,
     place: &'a mut TxDc,
     record: &mut crate::record::PhyRecord,
@@ -638,8 +638,7 @@ pub fn tx_dc<
                         ] {
                             force(counter, registers, command, record, site)?;
                         }
-                        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
-                            .set_tx_clock_pair(PhyClockPair::Enabled);
+                        crate::registers::pbus(registers).set_tx_clock_pair(PhyClockPair::Enabled);
                         *this.slot(&mut place.dco) = crate::scope::within(
                             Tone::<K, _> {
                                 counter,

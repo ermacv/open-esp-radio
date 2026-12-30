@@ -5,25 +5,23 @@
 use core::cell::Cell;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::LendsRadio;
 
+use crate::hooked::with_phy_module;
 use oer_ip_espressif_fe_block::{
     pbus::{ForceTest, PbusPoint},
     registers::pbus_command::{Path as PbusPath, Selector},
 };
 use oer_ip_espressif_tsens_driver::{Powered, Settled, TemperatureSensor};
+use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Access, Direction, JournalLog, Unmarked};
 use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply;
-use oer_soc_espressif_esp32s31_hal::radio::{
-    clocks::{RadioClocks, WifiBusHeld},
-    phy::PhyChannelWidth,
-};
+use oer_soc_espressif_esp32s31_hal::{radio::clocks::RadioClocks, radio::clocks::WifiBusHeld};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_testing_models::radio::RegModemClkEn;
 use oer_soc_espressif_esp32s31_testing_models::radio::modem_bus_clock;
 use oer_soc_espressif_esp32s31_testing_models::radio::open_wifi_bus;
-use oer_soc_espressif_esp32s31_testing_radio::with_phy_module;
 use std::vec::Vec;
 
 use super::{Devices, registration::models_of, run};
@@ -238,7 +236,7 @@ const EVERY: TrackingDecision = TrackingDecision {
 /// Channel 14 at 20 MHz.
 const FOURTEEN: ChannelRequest = ChannelRequest {
     frequency: crate::channel::CHANNEL_14,
-    width: oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz20,
+    width: oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth::Mhz20,
 };
 
 /// RF tuned to `request`.
@@ -348,8 +346,8 @@ fn a_reading_of_the_registers_writes_no_clock() {
     writes_no_clock(|phy, _sensor| {
         let mut open = open(phy);
         let mut hardware = open.hardware();
-        let _fields = oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(&mut hardware)
-            .observe_txdc_power_detector();
+        let _fields =
+            crate::registers::front_end_baseband(&mut hardware).observe_txdc_power_detector();
     });
 }
 
@@ -715,8 +713,7 @@ fn a_channel_tuned_is_every_later_view_s() {
 #[test]
 fn a_wake_tunes_the_channel_rf_was_closed_on() {
     let frequency = |open: &mut Open<'_, '_, '_>| {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(&mut open.hardware())
-            .observe()
+        crate::registers::front_end_frequency(&mut open.hardware()).observe()
     };
     ready(|_log, place, sensor| {
         let mut phy = registered_under_wifi(place, sensor);

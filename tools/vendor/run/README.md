@@ -4,7 +4,7 @@ The runs of a vendor's functions against our procedures. `cargo vendor-run
 <comparison>` runs a vendor procedure from its pinned bytes and our
 procedure that follows it, each over the same device models on a journal
 of its own (`oer-portable-machine-model`, the chip's models in
-`soc/espressif/esp32s31/testing/models`, the HAL's parts over the journal by
+`soc/espressif/esp32s31/testing/models`, the PHY over the journal by its package's `hooked`, Wi-Fi by
 `soc/espressif/esp32s31/testing/radio`), and
 compares the two records. The run, the planes and their printer are the
 analyzer's ([`journal-run`](../../../analysis/journal-run/README.md)); this

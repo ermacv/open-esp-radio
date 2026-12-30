@@ -8,9 +8,9 @@
 //! measures (`journal_tests::behind_a_failure` finds them); one that is written before anything can
 //! measure through it is not here.
 
+use crate::registers::access::SharedPhyAccess;
 use oer_ip_espressif_fe_block::pbus::PhyClockPair;
 use oer_portable_time_contracts_settle::SettleCounter;
-use oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess;
 
 use crate::{
     analog::i2c::known_analog_values,
@@ -49,7 +49,6 @@ pub fn known_values<K: SettleCounter + WaitTally + ?Sized>(
 ) -> Result<(), PhyFault> {
     crate::hardware::clear_phy_tx_dc_measurement(registers);
     crate::calibration::estimator::disable(counter, registers);
-    oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
-        .set_tx_clock_pair(PhyClockPair::Disabled);
+    crate::registers::pbus(registers).set_tx_clock_pair(PhyClockPair::Disabled);
     known_analog_values(counter, registers, record, WaitSite::ColdI2cConfiguration)
 }

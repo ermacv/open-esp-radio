@@ -2,6 +2,8 @@
 //! models: it ends done, and each way out takes down the levels it is
 //! inside of, in the reverse of their set-up, and none it did not reach.
 
+use crate::hooked::with_sensed_hardware;
+use crate::registers::SensedHardware;
 use oer_ip_espressif_fe_block::registers::frequency_control::HardwareFrequencyDisable as PhyFrequencyControl;
 use oer_ip_espressif_fe_model::estimator::Accumulators;
 use oer_ip_espressif_fe_model::estimator::Activity;
@@ -23,14 +25,12 @@ use oer_portable_machine_model::{Access, Direction, JournalLog, RunDuration};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::analog_i2c;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Host;
-use oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware;
-use oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::BbpllCalMode;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 use std::vec::Vec;
 
 use super::state::leaves;
@@ -144,16 +144,15 @@ pub(super) fn registered_accesses(
     // frequency the hardware's, and past the prelude the BBPLL calibration and its clock off.
     leaves(log, || {
         with_sensed_hardware(log, |hardware: &mut Hardware<'_, '_, Devices>| {
-            oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+            crate::registers::front_end_frequency(hardware)
                 .set_hardware_control(PhyFrequencyControl::Hardware);
             force_txrx::<_>(log, hardware, ForceTxRx::Release);
             if state.record().last().map(|last| last.site)
                 != Some(crate::record::WaitSite::RegistrationMasterReset)
             {
-                oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
-                    .set_bbpll_calibration(PhyBbpllCalibration::Disabled);
-                oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
-                    .disable_calibration_clock();
+                crate::registers::analog_bus(hardware)
+                    .set_bbpll_calibration(BbpllCalMode::Disabled);
+                crate::registers::front_end_clocks(hardware).disable_calibration_clock();
             }
         })
     });
@@ -182,7 +181,7 @@ fn force_down() -> Vec<Place> {
     let log = JournalLog::new(models(HostIdle::AtFirstRead));
     let log = &log;
     with_sensed_hardware(log, |hardware: &mut Hardware<'_, '_, Devices>| {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+        crate::registers::front_end_frequency(hardware)
             .set_hardware_control(PhyFrequencyControl::Hardware);
         force_txrx::<_>(log, hardware, ForceTxRx::Release);
     });
@@ -195,17 +194,13 @@ fn force_down() -> Vec<Place> {
 /// The BBPLL calibration's take-down.
 fn bbpll_down() -> Vec<Place> {
     places_of(|hardware| {
-        oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
-            .set_bbpll_calibration(PhyBbpllCalibration::Disabled);
+        crate::registers::analog_bus(hardware).set_bbpll_calibration(BbpllCalMode::Disabled);
     })
 }
 
 /// The calibration clock's take-down.
 fn clock_down() -> Vec<Place> {
-    places_of(|hardware| {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
-            .disable_calibration_clock()
-    })
+    places_of(|hardware| crate::registers::front_end_clocks(hardware).disable_calibration_clock())
 }
 
 /// `places` ends with `tail`.
@@ -281,28 +276,22 @@ fn a_fault_of_the_rf_init_takes_down_the_three_levels_in_order() {
 /// SOURCE: BLOB_LIBPHY_REGISTER_CHIPV7_PHY.
 #[test]
 fn the_registration_s_steps_are_the_vendor_s_in_its_order() {
-    use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::{prelude, registers::analog_master},
-        types::PhyWifiEnable,
-    };
+    use crate::{registers::partition::analog_master, registers::prelude};
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as bus;
+    use oer_soc_espressif_esp32s31_ip_modem_syscon_block::WifiEnable;
     let vendor = |log: &JournalLog<Devices>, hardware: &mut Hardware<'_, '_, Devices>| {
         let mut state = PhyState::new(PhyConfig::production());
-        oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(hardware)
-            .set_wifi(PhyWifiEnable::Disabled);
+        crate::registers::modem_baseband(hardware).set_wifi(WifiEnable::Disabled);
         force_txrx::<_>(log, hardware, ForceTxRx::Hold);
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware).reset_module();
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+        crate::registers::front_end_frequency(hardware).reset_module();
+        crate::registers::front_end_frequency(hardware)
             .set_hardware_control(PhyFrequencyControl::Software);
         crate::journal_runs::settle(log, Duration::from_micros(2));
         for host in [Host::Host0, Host::Host1] {
-            assert!(
-                !oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware).is_busy(host)
-            );
+            assert!(!crate::registers::analog_bus(hardware).is_busy(host));
         }
         prelude::configure_fixed_xtal_40mhz(hardware);
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
-            .enable_calibration_clock();
+        crate::registers::front_end_clocks(hardware).enable_calibration_clock();
         super::run(crate::target_port::rf_init::rf_init::<_, _>(
             log, hardware, &mut state,
         ))
@@ -315,8 +304,7 @@ fn the_registration_s_steps_are_the_vendor_s_in_its_order() {
             crate::channel::REGISTRATION_CHANNEL,
         )
         .expect("the baseband ends");
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
-            .disable_calibration_clock();
+        crate::registers::front_end_clocks(hardware).disable_calibration_clock();
         let mut record = crate::record::PhyRecord::CLEAN;
         crate::analog::temperature::temperature(
             log,
@@ -325,8 +313,7 @@ fn the_registration_s_steps_are_the_vendor_s_in_its_order() {
             crate::record::WaitSite::RegistrationTemperature,
         )
         .expect("the temperature is read");
-        oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
-            .set_bbpll_calibration(PhyBbpllCalibration::Disabled);
+        crate::registers::analog_bus(hardware).set_bbpll_calibration(BbpllCalMode::Disabled);
         bus::read_byte(
             analog_master(hardware),
             bus::routed(analog_i2c::sdm::update_enable::UPDATE_ENABLE.address())
@@ -334,7 +321,7 @@ fn the_registration_s_steps_are_the_vendor_s_in_its_order() {
             crate::journal_runs::poll(log, Duration::from_micros(20)),
         )
         .expect("the host idles");
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+        crate::registers::front_end_frequency(hardware)
             .set_hardware_control(PhyFrequencyControl::Hardware);
         force_txrx::<_>(log, hardware, ForceTxRx::Release);
     };
@@ -381,8 +368,7 @@ fn a_busy_master_is_pulsed_and_waited_for() {
     assert_eq!(answer, Ok(()));
     let (_, idle, _) = registered(models(HostIdle::AtFirstRead));
     let pulse = places_of(|hardware| {
-        oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
-            .pulse_master_reset(Host::Host0)
+        crate::registers::analog_bus(hardware).pulse_master_reset(Host::Host0)
     });
     assert!(count(&busy, &pulse) > count(&idle, &pulse));
 }
@@ -504,12 +490,12 @@ fn a_busy_master_is_sampled_a_thousand_times_each_after_a_microsecond() {
 }
 
 /// The value each write of one BBPLL calibration mode leaves, by place.
-fn bbpll_writes(mode: PhyBbpllCalibration) -> Vec<Access> {
+fn bbpll_writes(mode: BbpllCalMode) -> Vec<Access> {
     bbpll_writes_behind(None, mode)
 }
 
 /// The same behind the store `found`.
-fn bbpll_writes_behind(found: Option<&Access>, mode: PhyBbpllCalibration) -> Vec<Access> {
+fn bbpll_writes_behind(found: Option<&Access>, mode: BbpllCalMode) -> Vec<Access> {
     let log = JournalLog::new(models(HostIdle::AtFirstRead));
     let log = &log;
     if let Some(store) = found {
@@ -517,8 +503,7 @@ fn bbpll_writes_behind(found: Option<&Access>, mode: PhyBbpllCalibration) -> Vec
     }
     let from = log.accesses().len();
     with_sensed_hardware(log, |hardware: &mut Hardware<'_, '_, Devices>| {
-        oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
-            .set_bbpll_calibration(mode);
+        crate::registers::analog_bus(hardware).set_bbpll_calibration(mode);
     });
     log.accesses()
         .into_iter()
@@ -534,8 +519,8 @@ fn bbpll_writes_behind(found: Option<&Access>, mode: PhyBbpllCalibration) -> Vec
 fn the_bbpll_calibration_is_left_disabled() {
     let (answer, accesses, _) = registered_accesses(models(HostIdle::AtFirstRead));
     assert_eq!(answer, Ok(()));
-    let disabled = bbpll_writes(PhyBbpllCalibration::Disabled);
-    let enabled = bbpll_writes(PhyBbpllCalibration::Enabled);
+    let disabled = bbpll_writes(BbpllCalMode::Disabled);
+    let enabled = bbpll_writes(BbpllCalMode::Enabled);
     assert_eq!(disabled.len(), enabled.len());
     let mut compared = 0;
     for (off, on) in disabled.iter().zip(&enabled) {
@@ -549,8 +534,8 @@ fn the_bbpll_calibration_is_left_disabled() {
             .expect("the registration writes it");
         // The disabled mode written over what stands there changes nothing, and the enabled one does.
         for (mode, stands) in [
-            (PhyBbpllCalibration::Disabled, true),
-            (PhyBbpllCalibration::Enabled, false),
+            (BbpllCalMode::Disabled, true),
+            (BbpllCalMode::Enabled, false),
         ] {
             let left = bbpll_writes_behind(Some(last), mode);
             let again = left.iter().rfind(|write| write.place() == last.place());

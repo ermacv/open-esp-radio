@@ -2,10 +2,9 @@
 //! each a procedure or a HAL operation, its values locals of the text
 //! (SOURCE: pinned libphy `phy_rf_init`, Blobray `function-records`).
 
+use crate::{registers::access::SharedPhyContext, registers::active_power};
 use oer_ip_espressif_fe_block::front_end::AdcRate as PhyAdcRate;
-use oer_soc_espressif_esp32s31_hal::{
-    radio::owner::SharedPhyContext, radio::phy::active_power, types::PhyBbpllCalibration,
-};
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::BbpllCalMode;
 
 use super::Timer;
 use crate::{
@@ -52,8 +51,7 @@ where
 
     crate::hardware::open_phy_front_end_clocks(registers);
     active_power(registers).enable_frontend_baseband_power();
-    oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers)
-        .set_bbpll_calibration(PhyBbpllCalibration::Enabled);
+    crate::registers::analog_bus(registers).set_bbpll_calibration(BbpllCalMode::Enabled);
     bias_registers(timer, registers, record, I2C)?;
     // Both ends of the SDM's poll go on, as the vendor's does; the record
     // keeps a poll that did not see the value.
@@ -61,10 +59,10 @@ where
     super::known_values::known_values(timer, registers, record)?;
     delay::<_>(timer, POST_I2C).await;
     pbus_clear::<_>(timer, registers, record, WaitSite::ColdPbusClear)?;
-    oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers).configure_clock_selection();
+    crate::registers::analog_bus(registers).configure_clock_selection();
     enable_bbpll_calibration(timer, registers, record, I2C)?;
     adc_rate(timer, registers, PhyAdcRate::High, record, I2C)?;
-    oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers).configure_master_registers();
+    crate::registers::analog_bus(registers).configure_master_registers();
     crate::hardware::initialize_phy_power_detector(registers);
     crate::hardware::configure_phy_front_end_registers(registers);
     // The vendor's `phy_tsens_read_init` and its override's power-on of

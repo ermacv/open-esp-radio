@@ -105,8 +105,8 @@ and the IEEE 802.11 wire reaches the ports of time by no path.
 
 ## Test support
 
-`soc/<vendor>/<soc>/testing/radio` makes the chip's radio over the journal of the HAL's own values and the port's. Its role,
-`ChipRadio`, stands on the HAL, the PAC and the chip's adapters; only a dev-dependency and a host tool take it
+`soc/<vendor>/<soc>/testing/radio` makes the chip's Wi-Fi over the journal of the HAL's own values, the port's and the PHY's. Its role,
+`ChipRadio`, stands on the HAL, the PAC and the packages that the radio's parts lie in, the chip's drivers and adapters; only a dev-dependency and a host tool take it
 (`the_radio_of_a_test_is_taken_by_tests_and_host_tools`).
 
 `TestSupport` is the role of a host library that a product package builds

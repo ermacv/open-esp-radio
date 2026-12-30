@@ -15,11 +15,11 @@ use oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel;
 use oer_protocols_ieee80211_wire::channel::{Channel, Ghz2_4Channel};
 use oer_protocols_radio_regulatory::{Country, Mbm, Permitted, PowerLimits, RegulatoryDomain};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTxTargetPowerProfile;
+use oer_soc_espressif_esp32s31_drivers_radio_phy::registers::PhyRegisters;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     SensorPlacement, SensorSupply, ShutSensor,
 };
-use oer_soc_espressif_esp32s31_hal::radio::{clocks::RadioClocks, phy::PhyPartition};
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
+use oer_soc_espressif_esp32s31_hal::radio::clocks::RadioClocks;
 use oer_soc_espressif_esp32s31_platform_board as board;
 
 /// The radio level's one timer: TIMG0 T0's deadline, read on the
@@ -39,9 +39,7 @@ pub(crate) type RadioTimer<'t> = oer_soc_espressif_esp32s31_drivers_radio_phy::w
 pub struct SessionParts {
     /// The words by which the modem is clocked, for the PHY and for Wi-Fi.
     pub(crate) clocks: RadioClocks,
-    pub(crate) phy: PhyPartition,
-    /// The analog bus, lent to a registration for its life.
-    pub(crate) bus: AnalogBus,
+    pub(crate) phy: PhyRegisters,
     /// The temperature sensor.
     pub(crate) sensor: ShutSensor<SensorPlacement>,
     /// What the sensor stands on.
@@ -80,7 +78,6 @@ pub(crate) fn split(
         clocks,
         phy,
         wifi,
-        analog: bus,
         sensor,
         sensor_supply,
     } = radio.split(reference);
@@ -88,8 +85,7 @@ pub(crate) fn split(
     (
         SessionParts {
             clocks,
-            phy,
-            bus,
+            phy: PhyRegisters::new(phy),
             sensor,
             sensor_supply,
             wifi,

@@ -1,11 +1,12 @@
 //! The PHY's words inside the MAC's block, which the reset of that block clears.
 #![forbid(unsafe_code)]
-use super::registers::PhyPartition;
-use crate::radio::clocks::WifiBusHeld;
-use crate::radio::places::RadioPlaces;
+use super::partition::PhyRegisters;
+use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 use oer_portable_values_bounded::bits::U32;
+use oer_soc_espressif_esp32s31_hal::radio::clocks::WifiBusHeld;
+use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 
-impl<P: RadioPlaces> PhyPartition<P> {
+impl<P: RadioPlaces> PhyRegisters<P> {
     /// Write back, Wi-Fi's register bus open as `wifi` shows, after an `RST_WIFIMAC` pulse, what the block's other
     /// owners keep in it, and Wi-Fi's constants of those same words, so that
     /// each word has one writing context: the radio system's.
@@ -13,7 +14,7 @@ impl<P: RadioPlaces> PhyPartition<P> {
     /// - The PHY's channel nibble of `CHANNEL_TX_OFFSET_CONTROL`, by the
     ///   first write of the channel change's own last writer of it,
     ///   `phy_bb_cbw_chan_cfg`
-    ///   ([`PhyChannelWidth::primary_offset`](crate::radio::phy::PhyChannelWidth::primary_offset)),
+    ///   ([`PhyChannelWidth::primary_offset`](PhyChannelWidth::primary_offset)),
     ///   with the tuned channel's width. The channel's three
     ///   baseband fields are outside the block and are not written.
     /// - The low twelve bits of `RADIO_INIT_CONTROL`, `0x0f0`, which
@@ -31,22 +32,22 @@ impl<P: RadioPlaces> PhyPartition<P> {
     /// `libpp.a[hal_mac_tx.o]::hal_set_tx_min_pwr` and
     /// `libpp.a[hal_mac.o]::mac_txrx_init` (the constants). The pair is
     /// `foreign-words` (`tools/vendor/run`).
-    pub fn write_back_in_the_mac(
-        &mut self,
-        width: crate::radio::phy::PhyChannelWidth,
-        wifi: &WifiBusHeld,
-    ) {
-        let parts = &mut self.registers.peripherals;
+    pub fn write_back_in_the_mac(&mut self, width: PhyChannelWidth, wifi: &WifiBusHeld) {
+        let partition = &mut self.partition;
+        let parts = &mut partition.registers;
         write_back_wifi_mac_foreign_words(
             &mut parts.phy_frequency_channel_oracle_wifi_mac.opened(wifi),
-            &mut self.radio_init.opened(wifi),
+            &mut partition
+                .shared_radio
+                .shared_radio_init_control
+                .opened(wifi),
             parts.phy_agc_oracle_wifi_bb.read(wifi),
             width,
         );
     }
 }
 
-/// [`PhyPartition::write_back_in_the_mac`] over its
+/// [`PhyRegisters::write_back_in_the_mac`] over its
 /// parts, at any placement.
 pub(crate) fn write_back_wifi_mac_foreign_words<
     M: oer_portable_machine_mmio::Placement,
@@ -55,7 +56,7 @@ pub(crate) fn write_back_wifi_mac_foreign_words<
     channel: &mut oer_ip_espressif_wifi_mac_block::registers::ChannelOffset<M>,
     init: &mut oer_ip_espressif_wifi_mac_block::registers::RadioInit<M>,
     agc: &oer_ip_espressif_wifi_bb_block::registers::Agc<B>,
-    width: crate::radio::phy::PhyChannelWidth,
+    width: PhyChannelWidth,
 ) {
     use oer_ip_espressif_wifi_mac_block::{MINIMUM_TX_POWER_HIGH, MINIMUM_TX_POWER_LOW};
     channel.set_primary(width.primary_offset());
@@ -78,17 +79,17 @@ pub(crate) fn write_back_wifi_mac_foreign_words<
 #[cfg(test)]
 mod foreign_word_tests {
     use super::write_back_wifi_mac_foreign_words;
-    use oer_ip_espressif_wifi_bb_block::registers::{Agc, Channel};
-    use oer_ip_espressif_wifi_mac_block::registers::{ChannelOffset, RadioInit};
-    use oer_soc_espressif_esp32s31_pac::instances;
+    use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
+    use oer_ip_espressif_wifi_bb_block::registers::{self as wifi_bb, Agc, Channel};
+    use oer_ip_espressif_wifi_mac_block::registers::{self as wifi_mac, ChannelOffset, RadioInit};
 
     #[test]
     fn the_write_back_sets_the_channels_nibble_wifis_constants_and_nothing_of_bluetooth() {
         for fill in [0, u32::MAX] {
-            let mut offset_words = std::vec![fill; instances::wifi_mac::SIZE.div_ceil(4)];
-            let mut channel_words = std::vec![fill; instances::wifi_bb::SIZE.div_ceil(4)];
-            let mut init_words = std::vec![fill; instances::wifi_mac::SIZE.div_ceil(4)];
-            let mut agc_words = std::vec![fill; instances::wifi_bb::SIZE.div_ceil(4)];
+            let mut offset_words = std::vec![fill; wifi_mac::SIZE.div_ceil(4)];
+            let mut channel_words = std::vec![fill; wifi_bb::SIZE.div_ceil(4)];
+            let mut init_words = std::vec![fill; wifi_mac::SIZE.div_ceil(4)];
+            let mut agc_words = std::vec![fill; wifi_bb::SIZE.div_ceil(4)];
             let agc_before = agc_words.clone();
             {
                 let mut offset =
@@ -106,7 +107,7 @@ mod foreign_word_tests {
                     &mut offset,
                     &mut init,
                     &agc,
-                    crate::radio::phy::PhyChannelWidth::Mhz40SecondaryBelow,
+                    PhyChannelWidth::Mhz40SecondaryBelow,
                 );
                 // The baseband's channel fields are outside the MAC's block:
                 // the write-back leaves what the channel's selection wrote.

@@ -10,11 +10,11 @@
 //! Every level is taken down on every way out, in the reverse of its
 //! set-up.
 
+use crate::registers::access::{SharedPhyAccess, SharedPhyContext};
 use oer_ip_espressif_fe_block::iq_correction::IqCorrection;
 use oer_ip_espressif_fe_block::pbus::PhyClockPair;
 use oer_ip_espressif_fe_block::tones::TxIqMismatchPolarity;
 use oer_portable_time_contracts_settle::SettleCounter;
-use oer_soc_espressif_esp32s31_hal::radio::owner::{SharedPhyAccess, SharedPhyContext};
 
 use super::{
     MismatchRatio, PhyTxIqCalibrationOutcome, PhyTxIqCalibrationRequest, PhyTxIqCalibrationVariant,
@@ -142,12 +142,11 @@ pub(crate) fn tx_iq_mis_power<K: SettleCounter + WaitTally + ?Sized>(
     let arm = crate::tx::calibration::TONE_ARM;
     // The head of `phy_txiq_get_mis_pwr`: both writes of the first
     // polarity, then its sample.
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-        .configure_txiq_mismatch_power_first(
-            request.polarity,
-            request.attenuation.tone(),
-            request.selector.code(),
-        );
+    crate::registers::front_end_baseband(registers).configure_txiq_mismatch_power_first(
+        request.polarity,
+        request.attenuation.tone(),
+        request.selector.code(),
+    );
     crate::wait::short_settle(counter, POLARITY_SETTLE);
     let first = tx_iq_linear_power::<K>(
         counter,
@@ -158,7 +157,7 @@ pub(crate) fn tx_iq_mis_power<K: SettleCounter + WaitTally + ?Sized>(
         site,
     )?;
     // Then bits 27:24 alone for the second, and its sample.
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+    crate::registers::front_end_baseband(registers)
         .configure_txiq_mismatch_power_second(request.polarity);
     crate::wait::short_settle(counter, POLARITY_SETTLE);
     let second = tx_iq_linear_power::<K>(
@@ -238,8 +237,7 @@ pub(crate) fn tx_iq_cover<K: SettleCounter + WaitTally + ?Sized>(
     let mut phase_sum = 0_i8;
     for iteration in 0..TXIQ_COVER_ITERATIONS {
         let correction = IqCorrection::new(gain, phase);
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-            .set_tx_iq_correction(correction);
+        crate::registers::front_end_baseband(registers).set_tx_iq_correction(correction);
         (gain, phase) = (correction.gain(), correction.phase());
         let inverted = tx_iq_mis_power::<K>(
             counter,
@@ -273,8 +271,7 @@ pub(crate) fn tx_iq_cover<K: SettleCounter + WaitTally + ?Sized>(
         gain.wrapping_sub(gain_sum.wrapping_add(2) >> 2),
         phase.wrapping_sub(phase_sum.wrapping_add(2) >> 2),
     );
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-        .set_tx_iq_correction(correction);
+    crate::registers::front_end_baseband(registers).set_tx_iq_correction(correction);
     Ok(PhyTxIqCoverOutcome {
         correction,
         iterations: TXIQ_COVER_ITERATIONS,
@@ -302,8 +299,8 @@ pub(crate) fn tx_iq_loopback<K: SettleCounter + WaitTally + ?Sized>(
         PhyClockPair::Disabled => routed!(ENABLE, 0),
     };
     let written = crate::analog::i2c::write_field(counter, registers, enable, record, site);
-    oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers).set_tx_clock_pair(state);
-    oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers).set_rx_clock_pair(state);
+    crate::registers::pbus(registers).set_tx_clock_pair(state);
+    crate::registers::pbus(registers).set_rx_clock_pair(state);
     written
 }
 
@@ -326,15 +323,13 @@ impl<R: SharedPhyAccess> Level for Correction<'_, R> {
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         // ROM `phy_rfcal_txiq`'s prefix.
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(self.registers)
-            .begin_tx_iq_correction();
+        crate::registers::front_end_baseband(self.registers).begin_tx_iq_correction();
         Ok(())
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         // ROM `phy_rfcal_txiq`'s suffix.
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(self.registers)
-            .end_tx_iq_correction();
+        crate::registers::front_end_baseband(self.registers).end_tx_iq_correction();
         Ok(())
     }
 }
@@ -370,8 +365,7 @@ impl<R: SharedPhyAccess> Level for TonePath<'_, R> {
 }
 
 fn end_mismatch_power(registers: &mut impl SharedPhyAccess) {
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-        .end_txiq_mismatch_power();
+    crate::registers::front_end_baseband(registers).end_txiq_mismatch_power();
 }
 
 /// The Loopback form's environment, one level run by [`within`]. Its set-up is the vendor's in
@@ -658,7 +652,7 @@ pub(crate) fn write_external_dcodes<K: SettleCounter + WaitTally + ?Sized>(
 pub(crate) fn tx_iq_init<
     'a,
     K: SettleCounter + WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess + SharedPhyContext,
+    R: crate::registers::SensorAccess + SharedPhyContext,
 >(
     counter: &K,
     registers: &mut R,

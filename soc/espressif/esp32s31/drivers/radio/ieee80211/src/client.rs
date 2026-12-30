@@ -55,14 +55,15 @@ use oer_portable_memory_placement::Occupied;
 
 use crate::places::MacPlaces;
 use crate::registers::{MacPowerInterrupts, RadioAccess, WifiRxDmaRegisters, WithMac};
+use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 use oer_portable_machine_mmio::ChipPlaces;
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
+use oer_soc_espressif_esp32s31_hal::radio::clocks::ShowsWifiBus;
 use oer_soc_espressif_esp32s31_hal::radio::clocks::{
     RadioClocks, WifiBusHeld, WifiHeld, WifiMacLine,
 };
 use oer_soc_espressif_esp32s31_hal::radio::partitions::WifiPartition;
 use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
-use oer_soc_espressif_esp32s31_hal::radio::{clocks::ShowsWifiBus, phy::PhyChannelWidth};
 
 /// What Wi-Fi's level stands on: the radio's clocks, which others hold beside it, and whoever has words in the MAC's
 /// block. The session implements it over the PHY's guard: it alone knows both sides.
@@ -274,7 +275,7 @@ impl<R: LendsRadio> WifiOn<'_, R> {
     ///
     /// ```compile_fail,E0308
     /// use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::{LendsRadio, OpenMac, WifiOn};
-    /// use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
+    /// use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
     /// fn reset<R: LendsRadio>(on: &mut WifiOn<'_, R>, running: OpenMac) {
     ///     let _ = on.reset_halted(running, PhyChannelWidth::Mhz20);
     /// }

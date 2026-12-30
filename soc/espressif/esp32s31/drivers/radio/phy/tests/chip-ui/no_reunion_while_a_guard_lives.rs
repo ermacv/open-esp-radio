@@ -1,9 +1,9 @@
 #![no_std]
 use core::mem::MaybeUninit;
-use oer_soc_espressif_esp32s31_hal::radio::partitions::{RadioHardware, RadioPartitions};
+use oer_soc_espressif_esp32s31_hal::radio::partitions::RadioPartitions;
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
-    NoopPhyObserver, PhyPlace, wait::WaitTally,
+    NoopPhyObserver, PhyPlace, registers::PhyRegisters, wait::WaitTally,
 };
 
 pub async fn reunite<T>(
@@ -19,11 +19,11 @@ pub async fn reunite<T>(
     let mut powered = sensor.power_on(|| {}, timer);
     let settled = powered.settled(timer).await;
     let mut slot = MaybeUninit::uninit();
+    let mut registers = PhyRegisters::new(partitions.phy);
     let place = PhyPlace::<_>::place(
         &mut slot,
         &mut partitions.clocks,
-        &mut partitions.phy,
-        &mut partitions.analog,
+        &mut registers,
         timer,
     );
     let Ok(phy) =
@@ -32,8 +32,6 @@ pub async fn reunite<T>(
         return;
     };
     #[cfg(ui_reject)]
-    let _hardware = RadioHardware::reunite(
-        partitions, // ui-error: E0505
-    );
+    let _partition = registers.into_partition(); // ui-error: E0505
     let _ = phy.state();
 }

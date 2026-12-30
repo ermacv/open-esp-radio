@@ -10,6 +10,7 @@ use oer_ip_espressif_fe_model::frequency::READY_BEHIND_A_SWITCH;
 use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_portable_time_values::Duration;
 
+use crate::hooked::with_sensed_hardware;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
@@ -23,7 +24,6 @@ use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 use super::radio_lifecycle;
 
@@ -182,7 +182,7 @@ fn on<A: Answers, R>(
     log: &mut JournalLog<A>,
     body: impl FnOnce(
         &RunCounter<'_, A>,
-        &mut oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware<
+        &mut crate::registers::SensedHardware<
             '_,
             oer_portable_machine_model::JournalPlaces<'_, A, oer_portable_machine_model::Unmarked>,
             oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
@@ -229,8 +229,9 @@ fn the_close_observes_the_temperature_through_its_procedure() {
 ///
 /// SOURCE: BLOB_LIBPHY_PHY_CLOSE_RF, BLOB_LIBPHY_PHY_XPD_RF_NEW_20260907.
 fn vendor_close<A: Answers>(log: &mut JournalLog<A>) {
+    use crate::registers::radio_supply;
     use oer_ip_espressif_fe_block::registers::frequency_control::HardwareFrequencyDisable as PhyFrequencyControl;
-    use oer_soc_espressif_esp32s31_hal::{radio::phy::radio_supply, types::PhyBbpllCalibration};
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::BbpllCalMode;
     let mut record = crate::record::PhyRecord::CLEAN;
     let written = on(log, |timer, hardware| {
         let mut bus = |hardware: &mut _, byte, value| {
@@ -243,13 +244,13 @@ fn vendor_close<A: Answers>(log: &mut JournalLog<A>) {
                 crate::record::WaitSite::CloseI2c,
             )
         };
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+        crate::registers::front_end_frequency(hardware)
             .set_hardware_control(PhyFrequencyControl::Software);
         // `phy_dis_hw_set_freq`'s tail call: `ets_delay_us(2)`.
         crate::wait::short_settle(timer, crate::wait::SETTLE_TWO_MICROS);
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware).disable();
-        oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(hardware)
-            .set_wifi(oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Disabled);
+        crate::registers::baseband_agc(hardware).disable();
+        crate::registers::modem_baseband(hardware)
+            .set_wifi(oer_soc_espressif_esp32s31_ip_modem_syscon_block::WifiEnable::Disabled);
         crate::wait::short_settle(timer, crate::wait::SETTLE_ONE_MICRO);
         bus(
             hardware,
@@ -259,8 +260,7 @@ fn vendor_close<A: Answers>(log: &mut JournalLog<A>) {
         radio_supply(hardware).cut_rf_circuits();
         radio_supply(hardware).clear_immediate_ties();
         crate::hardware::close_phy_front_end_clocks(hardware);
-        oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
-            .set_bbpll_calibration(PhyBbpllCalibration::Enabled);
+        crate::registers::analog_bus(hardware).set_bbpll_calibration(BbpllCalMode::Enabled);
         bus(
             hardware,
             routed_byte!(analog_i2c::bias::i2c_bias_dreg_1p6::ADDRESS),
@@ -398,25 +398,18 @@ fn the_wake_s_master_reset_takes_host_0_then_host_1() {
         },
         |log| {
             on(log, |counter, hardware| {
-                let _busy = oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
-                    .is_busy(Host::Host0);
-                oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
-                    .pulse_master_reset(Host::Host0);
+                let _busy = crate::registers::analog_bus(hardware).is_busy(Host::Host0);
+                crate::registers::analog_bus(hardware).pulse_master_reset(Host::Host0);
                 // The vendor polls host 0 until idle, with no bound
                 // (+0x66…+0x6e); the bound is ours: 20 µs, the worst direct
                 // wait the W2 measurements on s31-a saw (18.6 µs), as
                 // `wait::poll::OBSERVATION` names it.
                 let idle = oer_portable_time_contracts_settle::settle(
                     runs::poll(counter, Duration::from_micros(20)),
-                    || {
-                        (!oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
-                            .is_busy(Host::Host0))
-                        .then_some(())
-                    },
+                    || (!crate::registers::analog_bus(hardware).is_busy(Host::Host0)).then_some(()),
                 );
                 assert_eq!(idle, Ok(()));
-                let _busy = oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
-                    .is_busy(Host::Host1);
+                let _busy = crate::registers::analog_bus(hardware).is_busy(Host::Host1);
             });
         },
     );
@@ -560,7 +553,7 @@ fn wake_take_downs() -> std::vec::Vec<Place> {
 /// The wake's three take-downs, written out.
 fn write_wake_take_downs<P: oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces>(
     timer: &(impl oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally),
-    hardware: &mut oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware<
+    hardware: &mut crate::registers::SensedHardware<
         '_,
         P,
         oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
@@ -570,14 +563,12 @@ fn write_wake_take_downs<P: oer_soc_espressif_esp32s31_hal::radio::places::Radio
         frequency_control::HardwareFrequencyDisable as PhyFrequencyControl,
         frequency_parameter_1_status::BasebandMode,
     };
-    use oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration;
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::BbpllCalMode;
+    crate::registers::front_end_frequency(hardware)
         .set_hardware_control(PhyFrequencyControl::Hardware);
-    oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
-        .set_bbpll_calibration(PhyBbpllCalibration::Disabled);
+    crate::registers::analog_bus(hardware).set_bbpll_calibration(BbpllCalMode::Disabled);
     crate::analog::pbus::force_txrx::<_>(timer, hardware, crate::analog::pbus::ForceTxRx::Release);
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
-        .set_baseband_mode(BasebandMode::Idle);
+    crate::registers::front_end_frequency(hardware).set_baseband_mode(BasebandMode::Idle);
 }
 
 /// The wake over `log`'s devices, from a new state: its answer and its record. However it ends, its
@@ -615,10 +606,10 @@ fn wake_set_ups() -> std::vec::Vec<Place> {
 
     let mut log = JournalLog::new(ready_at_once());
     on(&mut log, |timer, hardware| {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+        crate::registers::front_end_frequency(hardware)
             .set_baseband_mode(BasebandMode::Calibration);
         crate::analog::pbus::force_txrx::<_>(timer, hardware, crate::analog::pbus::ForceTxRx::Hold);
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+        crate::registers::front_end_frequency(hardware)
             .set_hardware_control(PhyFrequencyControl::Software);
     });
     places(&log)
@@ -829,13 +820,14 @@ fn every_bus_wait_of_the_wake_that_runs_out_is_kept_in_the_record() {
 /// the PHY's observation settle.
 mod analog_bus {
 
+    use crate::hooked::with_sensed_hardware;
+    use crate::registers::partition::analog_master;
     use oer_ip_espressif_fe_model::pbus::PbusScript;
     use oer_portable_bus_byte_registers::{ByteField, FieldValue};
     use oer_portable_machine_model::host_idle::HostIdle;
     use oer_portable_machine_model::{Answers, JournalLog};
     use oer_portable_time_contracts_settle::Unsettled;
     use oer_soc_espressif_esp32s31_hal::analog_i2c::Field;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Fault;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Request;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::read_byte;
@@ -846,7 +838,6 @@ mod analog_bus {
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
     use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
     use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-    use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
     use super::{Address, RunCounter, analog_i2c};
     use crate::wait::poll::observation_settle;

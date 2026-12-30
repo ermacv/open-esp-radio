@@ -42,8 +42,7 @@ windows and the statics of the DMA window (`memory`; the `dma_static!` macro is
 exported at the crate root) and the bootstrap's owners with the console's early writer (`boot`). `places` says where each
 block lies. `power` holds the
 modem clock accounting (`clock`) and the PMU sleep (`sleep`). `radio` holds the radio's root and its split (`partitions`), the radio's clocks
-(`clocks`), what an operation of the PHY is lent (`owner`) and the PHY's registers
-(`phy`). The root drops the PAC's owners of their
+(`clocks`) and where its blocks lie (`places`). The root drops the PAC's owners of their
 blocks at its claim, as it drops the PMU wake observer, and the shared radio
 drops the Bluetooth and IEEE 802.15.4 baseband words; the domain keeps no
 BTBB membership and no Bluetooth low-power timer clock.
@@ -278,12 +277,7 @@ has the one proof that the sensor's clock is open (`SensorClocked`):
   bus powered, reset released; off, the word is at zero, the value the power-on begins from;
 - the sensor's clock and reset (`SensorClock` of `ip/lp-periclkrst`), `LP_PERI_CLKRST.TSENS_CTRL`.
 
-And the byte of its range on the analog bus: `SensedHardware` lends an operation the PHY's
-registers with the unit's `Reader` beside them, and `SensorAccess` has the sensor's code, one read
-of its control word, and its DAC field read and written over the bus, a `Range` of the unit written
-as a field. A write tells the reader, from which the driver counts the range's wait. The reading
-procedure (`phy_tsens_temp_read`: the range and the selection) is the PHY's driver over those
-atoms.
+The byte of its range on the analog bus and the reading are the [PHY](../drivers/radio/phy/README.md)'s.
 
 The sequence assigns no literal zero to analog69.04. SOURCE:
 pinned ESP-IDF `phy_override.c::phy_set_tsens_power`,
@@ -338,34 +332,17 @@ lanes, nor simultaneous set/clear priority.
 SOURCE: `HW8_S31_WIFI_TSF_MASK_20261026`.
 
 `RadioHardware::split` gives each part to its owner (`RadioPartitions`): the radio's clocks
-(`RadioClocks`), the PHY's partition (`PhyPartition`), Wi-Fi's, the sensor, and the analog
-bus, `AnalogBus` (the master `I2C_ANA_MST` and the PHY's command memory),
-a device beside the radio's partitions; the reunion takes them all
-and cannot refuse. The clocks are the set of the held modules, eight octets, and pass by value. A PHY's registration
-is lent the bus for its whole life, because the PHY's take-down writes over
-it: the module holds it and lends it inside `PhyHardware`. The master is shut behind `CLK_I2C_MST_EN`, and the bus opens
-(`OpenBus`) by what shows that clock on: `WithPhy`, or in the bootstrap the guard that switched it on.
-None of them carries a state of an upper layer: the PHY's state has its
-own owner. The PHY's place is made from its module: `PhyModule::over`
-borrows the clocks, the PHY's partition and the bus, with no write; whoever holds that partition by `&mut` is
-the one who may use the PHY. Whether
-`PERIPH_PHY_MODULE`'s modem clocks are held is the clocks' accounting's to
-know, and no value outside the module says it: `PhyModule::clocked` asks
-it, switches them on where they are off, and lends the view `Clocked`,
-the one that lends the PHY's registers; a view let go leaves them held, and
-`Clocked::release` alone switches them off (RF's close and the take-down). Each hold is the clocks' own
+(`RadioClocks`), the PHY's partition (`PhyPartition`, the analog bus with it), Wi-Fi's (`WifiPartition`) and the sensor; the
+reunion takes them all and cannot refuse. The clocks are the set of the held modules, eight octets, and pass by value. A
+partition is what the PAC gives, in one struct: its driver makes its registers of it, once
+([the PHY's](../drivers/radio/phy/README.md) `PhyRegisters`, [Wi-Fi's](../drivers/radio/ieee80211/README.md) `WifiOff`), and
+the operations are the driver's. None of them carries a state of an upper layer.
+
+Whether a module's modem clocks are held is the clocks' accounting's to know. Each hold of the PHY's is the clocks' own
 guard (`RadioClocks::hold_phy`, and of it `calibrating` and `protecting`), and each proof that a loan keeps
-beside the registers is that guard's to give (`Held`), so nothing outside the clocks says that one runs.
-The take-down is one frame of the module's,
-`PhyModule::take_down`: it has the clocks on, lends
-the registers to the caller's writes, then releases the PHY module's clocks; its body is lent the
-registers, not the module, so it cannot keep the clocks held or release
-them, and no caller has a release to forget. A registration's or a
-wake's calibration is a level of that view's, `Clocked::calibrating`:
-a guard that holds the PHY calibration module's clocks, lends the registers, and whose destructor releases them whatever
-the calibration's outcome. Its loan says so in its type (`WithCalibration`,
-`radio::owner::CalibrationAccess`): what reaches the baseband's receive block,
-which answers no load without those clocks, takes no other.
+beside the registers is that guard's to give (`Held`), so nothing outside the clocks says that one runs. A proof is made
+outside the guards by `every_clock_of_the_phy` alone, which asks for one value that shows every clock: no value on the chip
+does, and over a journal any.
 
 The registers of a block whose gate the facts name are given out shut (`mmio`'s `Shut`), and each owner of a gate has a
 value that opens them (`radio::places` says of which blocks):
@@ -380,37 +357,15 @@ value that opens them (`radio::places` says of which blocks):
 | `WifiHeld` | the clocks as Wi-Fi's level comes up (`RadioClocks::switch_wifi_on`), which keeps it to its end | the MAC, by value for the length of its states |
 | `WithMac`, the port's | a MAC with its clocks on | Wi-Fi's words of `MODEM_PWR`, the receiver of the low rates, the noise floor |
 
-A device of the PHY's is lent by value for as long as the loan is borrowed (`radio::phy::pbus` and those beside it). The
+The analog bus's master is shut behind `CLK_I2C_MST_EN`, and the bus opens (`OpenBus`) by what shows that clock on:
+`WithPhy`, or in the bootstrap the guard that switched it on. The
 MAC goes through its states by value: that it is at rest before its clocks go is held by its level, whose body has to
 give it back, and a body that is let go drops it before the level's guard ends.
 
-The hold and the release are the module's own,
-no caller's. The domain, the module and
-the loans take the place of their blocks (`Places`, the chip's by default), and each is put together
+The clocks and the partitions take the place of their blocks (`Places`, the chip's by default), and each is put together
 by one constructor whatever the place is. On the chip its parts are the PAC's one claim. Over a journal they
-are what the PAC gives under its `test-support` (`hooked`), and
-[`testing/radio`](../testing/radio/src/lib.rs) lends the result to a test, so a host test runs the
-frame and the PHY's take-down over it. A loan of the PHY's registers is made outside the guards by
-`PhyHardware::opened` alone, which asks for one value that shows every clock: no value on the chip does,
-and over a journal any.
-The PHY's registers are lent by `Clocked` for one operation:
-`hardware` gives `PhyHardware` (the register partition) and `loan` gives `PhyLoan` (the same with the grant-protect request);
-at rest, while no guard holds the PHY's place, a diagnostic reads the front end's settings through
-`PhyModule::read_front_end`, which holds the module's clocks for the reading and lends nothing that
-writes. No loan leaves a request programmed
-(the grant-protect request is a guard that ends with its scope) and no loan
-leaves a field to write back: a calibration
-that changes a field the registration set writes the registration's value
-back at its own end (the front end's `restore_txdc_power_detector` writes its
-`POWER_DETECTOR_REGISTRATION_TABLE` and `_CALIBRATION`; the
-Bluetooth TX-power control's `Restore` writes the byte the registration's
-analog configuration wrote), and the RX-DCO control field is cleared and
-left at the value a stand run found it to hold (`ReceiveDcOffset::clear_control`,
-`ReceiveDcOffset::leave_control`).
-The right comes back for the reunion only through that take-down. A channel operation takes the
-domain's loan and the sensor alone: the MAC is quiet around it, which is its
-own owner's to see to (the MAC's unit's `Open::quiet`). Letting a loan go gives nothing
-back, because nothing left the domain.
+are what the PAC gives under its `test-support` (`radio::hooked`), of which the drivers' own makers make their values
+(the PHY's `hooked`, and [`testing/radio`](../testing/radio/src/lib.rs) for Wi-Fi).
 
 ## The ECC accelerator
 

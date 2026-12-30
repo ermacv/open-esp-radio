@@ -2,6 +2,9 @@
 //! calls in the vendor's order, the SAR2's branch, the results written once
 //! at its end, a fault that ends it.
 
+use crate::hooked::with_sensed_hardware;
+use crate::registers::SensedHardware;
+use crate::registers::active_power;
 use oer_ip_espressif_fe_block::front_end::AdcRate as PhyAdcRate;
 use oer_ip_espressif_fe_model::estimator::Accumulators;
 use oer_ip_espressif_fe_model::estimator::Activity;
@@ -16,9 +19,7 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, JournalLog, compare_runs};
 use oer_soc_espressif_esp32s31_hal::analog_i2c;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
-use oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware;
-use oer_soc_espressif_esp32s31_hal::radio::phy::active_power;
-use oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::BbpllCalMode;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogSpace;
@@ -27,7 +28,6 @@ use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 use crate::known_values;
 use crate::{
@@ -162,8 +162,7 @@ async fn vendor_until_clear<A: Answers>(
     const I2C: WaitSite = WaitSite::ColdI2cConfiguration;
     crate::hardware::open_phy_front_end_clocks(hardware);
     active_power(hardware).enable_frontend_baseband_power();
-    oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
-        .set_bbpll_calibration(PhyBbpllCalibration::Enabled);
+    crate::registers::analog_bus(hardware).set_bbpll_calibration(BbpllCalMode::Enabled);
     bias_registers(timer, hardware, record, I2C)?;
     open_i2c_xpd::<_>(timer, hardware, record, WaitSite::ColdOpenI2c).await?;
     // Ours, a stated difference of the pair `cargo vendor-run pair open-i2c-xpd`.
@@ -187,10 +186,10 @@ async fn vendor_from_clear<A: Answers>(
     record: &mut PhyRecord,
 ) -> Result<ColdResults, PhyFault> {
     const I2C: WaitSite = WaitSite::ColdI2cConfiguration;
-    oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware).configure_clock_selection();
+    crate::registers::analog_bus(hardware).configure_clock_selection();
     enable_bbpll_calibration(timer, hardware, record, I2C)?;
     adc_rate(timer, hardware, PhyAdcRate::High, record, I2C)?;
-    oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware).configure_master_registers();
+    crate::registers::analog_bus(hardware).configure_master_registers();
     crate::hardware::initialize_phy_power_detector(hardware);
     crate::hardware::configure_phy_front_end_registers(hardware);
     crate::hardware::configure_phy_power_detector_background(hardware);

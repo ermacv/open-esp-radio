@@ -1,16 +1,15 @@
-//! phy register and hardware operations.
+//! The PHY's registers and what an operation of the PHY is lent of them.
 
-use crate::radio::places::RadioPlaces;
 use oer_ip_espressif_fe_block::registers as fe;
 use oer_ip_espressif_wifi_bb_block::registers as wifi_bb;
 use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
 use oer_portable_machine_mmio::On;
-use oer_portable_machine_mmio::Places;
+use oer_portable_machine_mmio::RegisterOwner as _;
+use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::BasebandConfig;
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, Radio, RadioSupply};
-use oer_soc_espressif_esp32s31_pac::instances;
 
-use crate::radio::owner::{
+use crate::registers::access::{
     CalibrationAccess, SharedPhyAccess, SharedPhyContext, WifiBusAccess, clocked_blocks_mut,
 };
 
@@ -28,6 +27,10 @@ pub mod power_detector;
 
 pub mod prelude;
 
+pub mod access;
+mod sensed;
+pub use sensed::{SensedHardware, SensorAccess};
+
 #[cfg(test)]
 mod entry_tests;
 #[cfg(test)]
@@ -36,19 +39,16 @@ mod observe_tests;
 pub(crate) mod on_journal;
 
 /// Owned physical register sets for PHY operations.
-pub mod registers;
-pub use registers::{PhyPartition, RadioPhyRegisters};
-
-/// The width of a tuned channel, which the MAC's reset is told.
-pub use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
+pub mod partition;
+pub use partition::PhyRegisters;
 
 /// The placement of the front end of the PHY that `R` lends.
 type FrontEnd<R> =
-    <<R as crate::radio::owner::sealed::SharedPhyAccess>::Placement as RadioPlaces>::FrontEnd;
+    <<R as crate::registers::access::sealed::SharedPhyAccess>::Placement as RadioPlaces>::FrontEnd;
 
 /// The placement of the Wi-Fi baseband of the PHY that `R` lends.
 type Baseband<R> =
-    <<R as crate::radio::owner::sealed::SharedPhyAccess>::Placement as RadioPlaces>::WifiBb;
+    <<R as crate::registers::access::sealed::SharedPhyAccess>::Placement as RadioPlaces>::WifiBb;
 
 /// The baseband's automatic gain control and its words of the receive block, lent by `R`.
 type LentAgc<'h, R> = wifi_bb::Agc<On<'h, Baseband<R>>>;
@@ -56,11 +56,11 @@ type LentReceiverAgc<'h, R> = wifi_bb::ReceiverAgc<On<'h, Baseband<R>>>;
 
 /// The placement of the words of the Wi-Fi MAC's aperture that the PHY that `R` lends has.
 type MacWords<R> =
-    <<R as crate::radio::owner::sealed::SharedPhyAccess>::Placement as RadioPlaces>::WifiMac;
+    <<R as crate::registers::access::sealed::SharedPhyAccess>::Placement as RadioPlaces>::WifiMac;
 
 /// The placement of the modem's system words of the PHY that `R` lends.
 type Modem<R> =
-    <<R as crate::radio::owner::sealed::SharedPhyAccess>::Placement as RadioPlaces>::ModemSystem;
+    <<R as crate::registers::access::sealed::SharedPhyAccess>::Placement as RadioPlaces>::ModemSystem;
 
 /// The parallel bus to the RF circuits, lent.
 pub fn pbus<R: SharedPhyAccess + ?Sized>(registers: &mut R) -> fe::Pbus<On<'_, FrontEnd<R>>> {
@@ -121,8 +121,9 @@ pub struct FrontEndRead<'h, P: RadioPlaces> {
 pub fn front_end_read<R: SharedPhyAccess + ?Sized>(
     registers: &R,
 ) -> FrontEndRead<'_, R::Placement> {
-    let (registers, phy) = crate::radio::owner::sealed::SharedPhyAccess::clocked_to_read(registers);
-    let blocks = &registers.peripherals;
+    let (registers, phy) =
+        crate::registers::access::sealed::SharedPhyAccess::clocked_to_read(registers);
+    let blocks = &registers;
     FrontEndRead {
         baseband: blocks.phy_baseband_config_oracle_fe.read(phy),
         receive_dc_offset: blocks.phy_rx_dco_oracle.read(phy),
@@ -156,11 +157,11 @@ pub fn front_end_data<R: SharedPhyAccess + ?Sized>(
 /// The bus to the analog registers with the memory of its commands, lent.
 pub fn analog_bus<R: SharedPhyAccess + ?Sized>(
     registers: &mut R,
-) -> crate::radio::places::OpenAnalogBus<
+) -> oer_soc_espressif_esp32s31_hal::radio::places::OpenAnalogBus<
     '_,
-    <R as crate::radio::owner::sealed::SharedPhyAccess>::Placement,
+    <R as crate::registers::access::sealed::SharedPhyAccess>::Placement,
 > {
-    crate::radio::owner::analog_bus_mut(registers)
+    crate::registers::access::analog_bus_mut(registers)
 }
 
 /// The baseband's automatic gain control, lent.
@@ -175,9 +176,8 @@ pub fn baseband_agc<R: SharedPhyAccess + ?Sized>(registers: &mut R) -> LentAgc<'
 pub fn baseband_receiver_agc<R: CalibrationAccess + ?Sized>(
     registers: &mut R,
 ) -> (LentReceiverAgc<'_, R>, LentAgc<'_, R>) {
-    let (registers, phy, clocks) =
-        crate::radio::owner::sealed::CalibrationAccess::clocked_mut(registers);
-    let blocks = &mut registers.peripherals;
+    let (blocks, phy, clocks) =
+        crate::registers::access::sealed::CalibrationAccess::clocked_mut(registers);
     (
         blocks.phy_agc_oracle_wifi_bb_brx.opened(clocks),
         blocks.phy_agc_oracle_wifi_bb.opened(phy),
@@ -212,7 +212,7 @@ pub fn baseband_channel<R: SharedPhyAccess + ?Sized>(
 /// loan has to show.
 ///
 /// ```compile_fail,E0277
-/// use oer_soc_espressif_esp32s31_hal::radio::phy::{Clocked, mac_channel_offset};
+/// use oer_soc_espressif_esp32s31_drivers_radio_phy::registers::{Clocked, mac_channel_offset};
 /// fn placed(clocked: &mut Clocked<'_>) {
 ///     let _ = mac_channel_offset(&mut clocked.hardware());
 /// }
@@ -220,37 +220,41 @@ pub fn baseband_channel<R: SharedPhyAccess + ?Sized>(
 pub fn mac_channel_offset<R: WifiBusAccess + ?Sized>(
     registers: &mut R,
 ) -> wifi_mac::ChannelOffset<On<'_, MacWords<R>>> {
-    let (registers, bus) = crate::radio::owner::sealed::WifiBusAccess::beside_wifi_mut(registers);
-    registers
-        .peripherals
-        .phy_frequency_channel_oracle_wifi_mac
-        .opened(bus)
+    let (registers, bus) =
+        crate::registers::access::sealed::WifiBusAccess::beside_wifi_mut(registers);
+    registers.phy_frequency_channel_oracle_wifi_mac.opened(bus)
 }
 
 /// The transmit rate's word of the analog bus in the MAC's aperture, lent.
 pub fn mac_i2c_tx_rate<R: WifiBusAccess + ?Sized>(
     registers: &mut R,
 ) -> wifi_mac::I2cTxRate<On<'_, MacWords<R>>> {
-    let (registers, bus) = crate::radio::owner::sealed::WifiBusAccess::beside_wifi_mut(registers);
-    registers
-        .peripherals
-        .phy_baseband_config_oracle_wifi_mac
-        .opened(bus)
+    let (registers, bus) =
+        crate::registers::access::sealed::WifiBusAccess::beside_wifi_mut(registers);
+    registers.phy_baseband_config_oracle_wifi_mac.opened(bus)
 }
 
 /// What the PMU gives the radio, lent: the RF circuits' power and the tie of the baseband's analog
 /// bus.
 pub fn radio_supply<R: SharedPhyAccess + ?Sized>(
     registers: &mut R,
-) -> &mut RadioSupply<<R::Placement as Places>::At<instances::Pmu>> {
-    &mut crate::radio::owner::phy_blocks_mut(registers).radio_supply
+) -> RadioSupply<On<'_, <R::Placement as RadioPlaces>::Pmu>> {
+    RadioSupply::new(
+        crate::registers::access::phy_blocks_mut(registers)
+            .pmu_radio
+            .lent(),
+    )
 }
 
 /// The active state's clock power, lent: the front end's and its baseband's are the PHY's.
 pub fn active_power<R: SharedPhyAccess + ?Sized>(
     registers: &mut R,
-) -> &mut ActivePower<Radio, <R::Placement as Places>::At<instances::Pmu>> {
-    &mut crate::radio::owner::phy_blocks_mut(registers).active_power
+) -> ActivePower<Radio, On<'_, <R::Placement as RadioPlaces>::Pmu>> {
+    ActivePower::new(
+        crate::registers::access::phy_blocks_mut(registers)
+            .pmu_active_ck_power
+            .lent(),
+    )
 }
 
 /// The baseband's settings in the modem's system words, lent. The word is the PHY's: at the vendor
@@ -267,10 +271,12 @@ pub fn modem_baseband<R: SharedPhyAccess + ?Sized>(
 /// SOURCE: ROM_REV0_PHY_PBUS: complete `phy_pbus_force_mode` loads `MODEM_SYSCON.WIFI_BB_CFG` and
 /// branches on `WIFI_ENABLE` (bit 1): the vendor's own read of the bit (Blobray
 /// `register-accesses`, the rev0 ROM).
-pub fn wifi_baseband(registers: &impl SharedPhyContext) -> crate::types::PhyWifiEnable {
-    let (registers, phy) = crate::radio::owner::sealed::SharedPhyAccess::clocked_to_read(registers);
+pub fn wifi_baseband(
+    registers: &impl SharedPhyContext,
+) -> oer_soc_espressif_esp32s31_ip_modem_syscon_block::WifiEnable {
+    let (registers, phy) =
+        crate::registers::access::sealed::SharedPhyAccess::clocked_to_read(registers);
     registers
-        .peripherals
         .modem_syscon_radio
         .read(phy)
         .read_wifi_bb_cfg()

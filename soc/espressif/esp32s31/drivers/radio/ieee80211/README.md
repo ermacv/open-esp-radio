@@ -195,7 +195,7 @@ halt and its block's reset.
 
 The reset of the Wi-Fi MAC's block is that level's to ask (`WifiOn::first_reset`, and
 `WifiOn::reset_halted` after every stop): the clocks lend the line `RST_WIFIMAC`, and in the same operation whoever has words inside
-the block writes them back (`LendsRadio::write_back`, the PHY's by the HAL's `PhyPartition::write_back_in_the_mac`). The MAC at its reset is the proof: it alone is prepared
+the block writes them back (`LendsRadio::write_back`, the PHY's by `PhyRegisters::write_back_in_the_mac`). The MAC at its reset is the proof: it alone is prepared
 (`ResetMac::begin_cold_start`), and the ring's release borrows it.
 
 The root hands out Wi-Fi's registers as the PAC gives them (`WifiPartition`), and `WifiOff::from_partition` puts the

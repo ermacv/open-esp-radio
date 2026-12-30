@@ -1,6 +1,8 @@
 //! The baseband's program on the journal over the devices' models: its
 //! scopes' take-downs on every way out.
 
+use crate::hooked::with_sensed_hardware;
+use crate::registers::SensedHardware;
 use oer_ip_espressif_fe_model::estimator::Accumulators;
 use oer_ip_espressif_fe_model::estimator::Activity;
 use oer_ip_espressif_fe_model::estimator::Estimator;
@@ -18,11 +20,9 @@ use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcScript;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Access, Answers, Direction, JournalLog};
-use oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 use crate::{
     PhyConfig, PhyState,
@@ -123,21 +123,17 @@ fn vendor_order<A: Answers>(
         frequency_parameter_1_status::BasebandMode,
         table_memory_index_source::ForceDigitalGainEnable as PhyForcedDigitalGain,
     };
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
-        .enable_calibration_clock();
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
-        .set_baseband_mode(BasebandMode::Calibration);
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
-        .configure_forced_digital_gain(
-            PhyForcedDigitalGain::Enabled,
-            oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120),
-        );
+    crate::registers::front_end_clocks(hardware).enable_calibration_clock();
+    crate::registers::front_end_frequency(hardware).set_baseband_mode(BasebandMode::Calibration);
+    crate::registers::front_end_clocks(hardware).configure_forced_digital_gain(
+        PhyForcedDigitalGain::Enabled,
+        oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120),
+    );
     vendor_transmit(timer, hardware, state)?;
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
-        .configure_forced_digital_gain(
-            PhyForcedDigitalGain::Disabled,
-            oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120),
-        );
+    crate::registers::front_end_clocks(hardware).configure_forced_digital_gain(
+        PhyForcedDigitalGain::Disabled,
+        oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120),
+    );
     vendor_receive(timer, hardware, state)?;
     crate::hardware::enable_phy_agc(hardware);
     channel::<_, _, _>(
@@ -147,11 +143,9 @@ fn vendor_order<A: Answers>(
         state,
         crate::channel::REGISTRATION_CHANNEL,
     )?;
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
-        .set_baseband_mode(BasebandMode::Idle);
+    crate::registers::front_end_frequency(hardware).set_baseband_mode(BasebandMode::Idle);
     crate::hardware::configure_phy_i2c_tx_rate(hardware);
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_configuration(hardware)
-        .configure_tx_power_tracking(
+    crate::registers::baseband_configuration(hardware).configure_tx_power_tracking(
         oer_ip_espressif_wifi_bb_block::registers::tx_power_track_control_0::TrackEnable::Enabled,
     );
     Ok(())
@@ -288,8 +282,8 @@ fn vendor_receive<A: Answers>(
             wifi: crate::calibration::baseband::TableLimit::constant::<79>(),
         },
     );
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware).set_saturation_bit_26();
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware).disable_rf_rx_saturation();
+    crate::registers::baseband_agc(hardware).set_saturation_bit_26();
+    crate::registers::baseband_agc(hardware).disable_rf_rx_saturation();
     let saturation = crate::rx::saturation::rx_saturation::<_>(
         timer,
         hardware,
@@ -301,7 +295,7 @@ fn vendor_receive<A: Answers>(
     let (tables, record) = state.rx_gain_tables_and_record();
     crate::rx::gain::rx_gain::<_, _>(timer, hardware, parameters, tables, record)?;
     state.commit_rx_gain_tables();
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware).enable_rf_rx_saturation();
+    crate::registers::baseband_agc(hardware).enable_rf_rx_saturation();
     crate::hardware::configure_phy_registers(
         hardware,
         PhyRegisterInitParameters {
@@ -310,7 +304,7 @@ fn vendor_receive<A: Answers>(
         },
     );
     crate::hardware::configure_phy_bb_agc_register_update(hardware);
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware).update_post_initialization();
+    crate::registers::baseband_agc(hardware).update_post_initialization();
     Ok(())
 }
 
@@ -368,14 +362,14 @@ fn places_of<A: Answers>(
 /// The forced gain's take-down's places.
 fn gain_disable() -> std::vec::Vec<Place> {
     places_of(models, |_, hardware| {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware).configure_forced_digital_gain(oer_ip_espressif_fe_block::registers::table_memory_index_source::ForceDigitalGainEnable::Disabled, oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120))
+        crate::registers::front_end_clocks(hardware).configure_forced_digital_gain(oer_ip_espressif_fe_block::registers::table_memory_index_source::ForceDigitalGainEnable::Disabled, oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120))
     })
 }
 
 /// The calibration mode's take-down's places.
 fn idle() -> std::vec::Vec<Place> {
     places_of(models, |_, hardware| {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware).set_baseband_mode(
+        crate::registers::front_end_frequency(hardware).set_baseband_mode(
             oer_ip_espressif_fe_block::registers::frequency_parameter_1_status::BasebandMode::Idle,
         )
     })
@@ -419,13 +413,11 @@ fn failed(
                 table_memory_index_source::ForceDigitalGainEnable as PhyForcedDigitalGain,
             };
 
-            oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
-                .configure_forced_digital_gain(
-                    PhyForcedDigitalGain::Disabled,
-                    oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120),
-                );
-            oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
-                .set_baseband_mode(BasebandMode::Idle);
+            crate::registers::front_end_clocks(hardware).configure_forced_digital_gain(
+                PhyForcedDigitalGain::Disabled,
+                oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120),
+            );
+            crate::registers::front_end_frequency(hardware).set_baseband_mode(BasebandMode::Idle);
         })
     });
     let places = accesses
@@ -700,13 +692,10 @@ impl Atom {
 /// is told by what it left in the word it modifies last.
 #[test]
 fn the_rx_saturation_is_reset_off_before_its_check_and_on_after_the_gain_table() {
-    let off = Atom::of(|hardware| {
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
-            .disable_rf_rx_saturation()
-    });
-    let on = Atom::of(|hardware| {
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware).enable_rf_rx_saturation()
-    });
+    let off =
+        Atom::of(|hardware| crate::registers::baseband_agc(hardware).disable_rf_rx_saturation());
+    let on =
+        Atom::of(|hardware| crate::registers::baseband_agc(hardware).enable_rf_rx_saturation());
     assert_eq!((off.marker, off.word), (on.marker, on.word));
     let mut log = JournalLog::new(models());
     let answer = over(&mut log, async |timer, hardware, state| {
@@ -750,13 +739,9 @@ fn the_rx_saturation_is_reset_off_before_its_check_and_on_after_the_gain_table()
 /// atom over the word it found.
 #[test]
 fn the_saturation_control_s_bit_26_is_set_before_the_check() {
-    let off = Atom::of(|hardware| {
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
-            .disable_rf_rx_saturation()
-    });
-    let bit = Atom::of(|hardware| {
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware).set_saturation_bit_26()
-    });
+    let off =
+        Atom::of(|hardware| crate::registers::baseband_agc(hardware).disable_rf_rx_saturation());
+    let bit = Atom::of(|hardware| crate::registers::baseband_agc(hardware).set_saturation_bit_26());
     assert_eq!(bit.word, off.word);
     let mut log = JournalLog::new(models());
     let answer = over(&mut log, async |timer, hardware, state| {
@@ -793,10 +778,9 @@ fn the_saturation_control_s_bit_26_is_set_before_the_check() {
 #[test]
 fn tx_cfr_reads_the_base_once_then_writes_every_entry_in_order() {
     let base_at = |hardware: &mut Hardware<'_, '_, PhyDevices<FromFacts>>| {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
-            .set_table_base_index(
-                oer_ip_espressif_fe_block::pbus_memory::TableMemoryIndex::new(0xfa),
-            );
+        crate::registers::front_end_clocks(hardware).set_table_base_index(
+            oer_ip_espressif_fe_block::pbus_memory::TableMemoryIndex::new(0xfa),
+        );
     };
     let difference = oer_portable_machine_model::compare_runs(
         models,
@@ -810,7 +794,7 @@ fn tx_cfr_reads_the_base_once_then_writes_every_entry_in_order() {
             over(log, async |_timer, hardware, _state| {
                 base_at(hardware);
                 assert_eq!(
-                    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
+                    crate::registers::front_end_clocks(hardware)
                         .table_base_index()
                         .byte(),
                     0xfa
@@ -820,8 +804,7 @@ fn tx_cfr_reads_the_base_once_then_writes_every_entry_in_order() {
                     let index = oer_ip_espressif_fe_block::pbus_memory::TableMemoryIndex::new(0xfa)
                         .after(oer_portable_values_bounded::Index::from_byte(number));
                     assert_eq!(index.byte(), 0xfa_u8.wrapping_add(number));
-                    oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(hardware)
-                        .write_tx_cfr_entry(data, index);
+                    crate::registers::pbus_memory(hardware).write_tx_cfr_entry(data, index);
                 }
             })
         },

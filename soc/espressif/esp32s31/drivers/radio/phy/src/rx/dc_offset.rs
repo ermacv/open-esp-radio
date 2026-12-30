@@ -390,11 +390,11 @@ const RX_DCO_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
 /// The vendor's three procedures that hold the field so read it first and
 /// write the read value back: `phy_xtal_duty_cal`, `phy_set_rx_gain_table`
 /// and `phy_pbus_rx_dco_cal_1step_new`.
-pub struct ControlCleared<'a, R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess> {
+pub struct ControlCleared<'a, R: crate::registers::access::SharedPhyAccess> {
     registers: &'a mut R,
 }
 
-impl<'a, R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess> ControlCleared<'a, R> {
+impl<'a, R: crate::registers::access::SharedPhyAccess> ControlCleared<'a, R> {
     /// The level over the PHY's `registers`, not yet set up:
     /// [`crate::scope::within`] sets it up and takes it down.
     pub const fn new(registers: &'a mut R) -> Self {
@@ -407,21 +407,17 @@ impl<'a, R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess> Contr
     }
 }
 
-impl<R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess> crate::scope::Level
-    for ControlCleared<'_, R>
-{
+impl<R: crate::registers::access::SharedPhyAccess> crate::scope::Level for ControlCleared<'_, R> {
     type SetUpFault = crate::fault::PhyFault;
     type TakeDownFault = core::convert::Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(self.registers)
-            .clear_control();
+        crate::registers::receive_dc_offset(self.registers).clear_control();
         Ok(())
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(self.registers)
-            .leave_control();
+        crate::registers::receive_dc_offset(self.registers).leave_control();
         Ok(())
     }
 }
@@ -443,7 +439,7 @@ pub(crate) fn rx_dco<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
+    registers: &mut impl crate::registers::access::SharedPhyAccess,
     initial: SearchedReceiveDcPair,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
@@ -457,14 +453,13 @@ fn rx_dco_rounds<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
+    registers: &mut impl crate::registers::access::SharedPhyAccess,
     initial: SearchedReceiveDcPair,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<PhyRxDcoOutcome, crate::fault::PhyFault> {
     use crate::analog::pbus::force;
-    let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
-        .read_result(crate::analog::pbus::BB_SECOND);
+    let value = crate::registers::pbus(registers).read_result(crate::analog::pbus::BB_SECOND);
     let population = ControlPopulation::of(value);
     let upper = ControlUpper::of(value);
     let threshold = threshold(population);
@@ -549,7 +544,7 @@ pub(crate) fn rx_dc_minimum<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
+    registers: &mut impl crate::registers::access::SharedPhyAccess,
     request: PhyRxDcMinimumRequest,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,

@@ -9,14 +9,13 @@ publish = false
 description = "The ESP32-S31's radio over a journal of register accesses, lent to the tests of its drivers and to the comparison with the vendor"
 
 [dependencies]
-oer-ip-espressif-tsens-block = { path = "../../../../../ip/espressif/tsens/block" }
+oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../../drivers/radio/phy" }
+oer-ip-espressif-wifi-bb-block = { path = "../../../../../ip/espressif/wifi-bb/block" }
 oer-ip-espressif-wifi-mac-block = { path = "../../../../../ip/espressif/wifi-mac/block", features = ["test-support"] }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
 oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../../drivers/radio/ieee80211", features = ["test-support"] }
 oer-soc-espressif-esp32s31-hal = { path = "../../hal", features = ["test-support"] }
-oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block = { path = "../../ip/i2c-ana-mst/block" }
-oer-soc-espressif-esp32s31-pac = { path = "../../pac", features = ["test-support"] }
 
 [lints]
 workspace = true

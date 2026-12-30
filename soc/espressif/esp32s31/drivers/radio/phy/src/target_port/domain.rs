@@ -19,7 +19,7 @@ pub async fn register_state<R, O>(
     mut observer: O,
 ) -> Result<crate::channel::ChannelRequest, crate::fault::PhyFault>
 where
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess + CalibrationAccess,
+    R: crate::registers::SensorAccess + CalibrationAccess,
     O: PhyObserver,
 {
     registration::<_, _, _>(

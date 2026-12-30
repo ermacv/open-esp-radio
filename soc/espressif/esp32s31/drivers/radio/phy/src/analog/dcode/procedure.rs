@@ -4,8 +4,8 @@
 //! Wi-Fi channels 1, 5, 10 and 14, the table frequency, the clock
 //! generator's four field writes, and the two six-bit D-codes.
 
+use crate::registers::access::SharedPhyAccess;
 use oer_portable_time_contracts_settle::SettleCounter;
-use oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess;
 
 use super::{ChannelDcodes, DcodePair};
 use crate::{

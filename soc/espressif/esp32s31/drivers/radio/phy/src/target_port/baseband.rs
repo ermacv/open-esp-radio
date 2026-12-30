@@ -32,11 +32,11 @@
 
 use core::convert::Infallible;
 
+use crate::registers::access::{CalibrationAccess, SharedPhyContext};
 use oer_ip_espressif_fe_block::registers::{
     frequency_parameter_1_status::BasebandMode,
     table_memory_index_source::ForceDigitalGainEnable as PhyForcedDigitalGain,
 };
-use oer_soc_espressif_esp32s31_hal::radio::owner::{CalibrationAccess, SharedPhyContext};
 
 use super::{PhyFault, PhyObserver, Timer};
 use crate::{
@@ -58,14 +58,13 @@ impl<R: SharedPhyContext> Level for CalibrationMode<'_, R> {
     type TakeDownFault = Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(self.registers)
+        crate::registers::front_end_frequency(self.registers)
             .set_baseband_mode(BasebandMode::Calibration);
         Ok(())
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(self.registers)
-            .set_baseband_mode(BasebandMode::Idle);
+        crate::registers::front_end_frequency(self.registers).set_baseband_mode(BasebandMode::Idle);
         Ok(())
     }
 }
@@ -81,20 +80,18 @@ impl<R: SharedPhyContext> Level for ForcedGain<'_, R> {
     type TakeDownFault = Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(self.registers)
-            .configure_forced_digital_gain(
-                PhyForcedDigitalGain::Enabled,
-                oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120),
-            );
+        crate::registers::front_end_clocks(self.registers).configure_forced_digital_gain(
+            PhyForcedDigitalGain::Enabled,
+            oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120),
+        );
         Ok(())
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(self.registers)
-            .configure_forced_digital_gain(
-                PhyForcedDigitalGain::Disabled,
-                oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120),
-            );
+        crate::registers::front_end_clocks(self.registers).configure_forced_digital_gain(
+            PhyForcedDigitalGain::Disabled,
+            oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120),
+        );
         Ok(())
     }
 }
@@ -110,11 +107,10 @@ pub(super) fn baseband<T, R, O>(
 ) -> Result<(), PhyFault>
 where
     T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess + CalibrationAccess,
+    R: crate::registers::SensorAccess + CalibrationAccess,
     O: PhyObserver,
 {
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(registers)
-        .enable_calibration_clock();
+    crate::registers::front_end_clocks(registers).enable_calibration_clock();
     let calibrated = within(
         CalibrationMode {
             registers: &mut *registers,
@@ -146,8 +142,7 @@ where
     );
     calibrated?;
     crate::hardware::configure_phy_i2c_tx_rate(registers);
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_configuration(registers)
-        .configure_tx_power_tracking(
+    crate::registers::baseband_configuration(registers).configure_tx_power_tracking(
         oer_ip_espressif_wifi_bb_block::registers::tx_power_track_control_0::TrackEnable::Enabled,
     );
     Ok(())
@@ -162,7 +157,7 @@ pub(super) fn transmit<T, R>(
 ) -> Result<(), PhyFault>
 where
     T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess + CalibrationAccess,
+    R: crate::registers::SensorAccess + CalibrationAccess,
 {
     let (results, record) = state.tx_results_and_record();
     let done = super::calibration::tx_chain::<_>(timer, registers, results, record)?;
@@ -211,7 +206,7 @@ pub(super) fn receive<T, R>(
 ) -> Result<(), PhyFault>
 where
     T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess + CalibrationAccess,
+    R: crate::registers::SensorAccess + CalibrationAccess,
 {
     let temperature = crate::analog::temperature::temperature(
         timer,
@@ -227,11 +222,11 @@ where
     crate::hardware::configure_phy_rx_table(registers, RX_TABLE_INIT);
     // SOURCE: libphy `phy_bb_init` +0xf6..+0x104: bit 26 of the saturation
     // control set before the check (Blobray `function-records`).
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers).set_saturation_bit_26();
+    crate::registers::baseband_agc(registers).set_saturation_bit_26();
     // SOURCE: libphy `phy_bb_init` +0x10a, `phy_rfrx_sat_rst(0)` (Blobray
     // `call-arguments`, pin `esp32s31/libphy`): the ROM's branch for 0,
     // the disabling one, before the saturation check.
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers).disable_rf_rx_saturation();
+    crate::registers::baseband_agc(registers).disable_rf_rx_saturation();
     let saturation = crate::rx::saturation::rx_saturation::<_>(
         timer,
         registers,
@@ -245,7 +240,7 @@ where
     state.commit_rx_gain_tables();
     // SOURCE: libphy `phy_bb_init` +0x12c, `phy_rfrx_sat_rst(1)`: the
     // enabling branch, after the RX gain table.
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers).enable_rf_rx_saturation();
+    crate::registers::baseband_agc(registers).enable_rf_rx_saturation();
     // `phy_reg_init` again: the RX table's init ran it already
     // (`hardware::configure_phy_rx_table`) with other indices (0x4f/0x4f
     // there, the generated tables' 71/75 here), and the saturation's enable
@@ -263,8 +258,7 @@ where
     // writes beyond their values, and whether the steps between (saturation
     // check, RX gain) need the first one; so both stay.
     crate::hardware::configure_phy_bb_agc_register_update(registers);
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers)
-        .update_post_initialization();
+    crate::registers::baseband_agc(registers).update_post_initialization();
     Ok(())
 }
 
@@ -279,7 +273,7 @@ pub(super) fn channel<T, R, O>(
 ) -> Result<(), PhyFault>
 where
     T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess + CalibrationAccess,
+    R: crate::registers::SensorAccess + CalibrationAccess,
     O: PhyObserver,
 {
     super::channel::channel::<_, _, _>(

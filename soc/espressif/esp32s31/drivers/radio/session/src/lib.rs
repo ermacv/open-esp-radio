@@ -33,6 +33,7 @@ extern crate std;
 use core::future::{Future, poll_fn};
 use core::task::Poll;
 use oer_ip_espressif_tsens_driver::{Powered, Settled, TemperatureSensor};
+use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 use oer_portable_memory_hand_over::exchange::Reply;
 use oer_portable_memory_hand_over::{AtomicWaker, QueueNotify};
 use oer_portable_memory_placement::pinned;
@@ -57,7 +58,6 @@ use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     SAR_I2C_RESET_SETTLE, SensorSupply,
 };
 use oer_soc_espressif_esp32s31_hal::radio::clocks::{RadioClocks, WifiBusHeld};
-use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 
 mod channel;
 mod policy;

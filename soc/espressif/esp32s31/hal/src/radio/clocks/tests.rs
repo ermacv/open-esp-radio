@@ -27,34 +27,6 @@ fn the_phy_and_its_calibration_hold_their_dependencies_until_released() {
     }
 }
 
-/// A reading at rest has the PHY's module held for its length and no longer, and writes the clocks'
-/// words alone.
-#[test]
-fn a_reading_at_rest_is_made_with_the_clocks_on_and_writes_no_word_of_the_front_end() {
-    use crate::radio::over_journal::with_phy_module;
-    use oer_portable_machine_model::{Direction, JournalLog};
-    use oer_soc_espressif_esp32s31_testing_models::radio::{RegModemClkEn, modem_bus_clock};
-    use oer_soc_espressif_esp32s31_testing_models::regions;
-
-    let log = JournalLog::new(FromFacts);
-    let clocked = with_phy_module(&log, |mut module, _sensor| {
-        module.read_front_end(|front_end| {
-            let _ = front_end.receive_dc_offset.observe_control();
-            let _ = front_end.baseband.observe_txdc_power_detector();
-            modem_bus_clock(&log)
-        })
-    });
-    assert_eq!(clocked, Some(RegModemClkEn::Enabled));
-    assert_eq!(modem_bus_clock(&log), Some(RegModemClkEn::Disabled));
-    let of_the_front_end: std::vec::Vec<_> = log
-        .accesses()
-        .iter()
-        .filter(|access| access.region == regions::fe::REGION)
-        .map(|access| access.direction)
-        .collect();
-    assert_eq!(of_the_front_end, [Direction::Read; 3]);
-}
-
 /// The MAC's reset is held by its own line of the modem's reset word: what the unit's
 /// code asks for before it pulses it.
 #[test]
@@ -67,72 +39,6 @@ fn the_macs_reset_is_its_own_line() {
     };
     fn held<L, P: ResetBy<resets::Mac, L>>() {}
     held::<ModemSysconResetsWifiMac<'_, At<ModemSyscon>>, At<WifiMac>>();
-}
-
-/// The pass's guard holds the coexistence's clock for its life, by itself where nobody else does; its
-/// loan has the PHY's registers; and its request is the one of event 48.
-#[test]
-fn the_pass_s_guard_holds_the_arbiter_s_clock_and_lends_the_phy_s_registers() {
-    use crate::radio::over_journal::with_phy_module;
-    use oer_ip_espressif_coex_block::grant_protect::Priority;
-    use oer_portable_machine_model::{Direction, JournalLog};
-    use oer_soc_espressif_esp32s31_testing_models::regions;
-
-    let log = JournalLog::new(FromFacts);
-    let requests = || {
-        let accesses = log.accesses();
-        let of_the_block = accesses.iter().filter(|access| {
-            access.region == regions::coex::REGION && access.direction == Direction::Write
-        });
-        of_the_block.count()
-    };
-    with_phy_module(&log, |mut module, _sensor| {
-        let mut clocked = module.clocked();
-        assert_eq!(requests(), 0);
-        {
-            let mut protecting = clocked.protecting();
-            let mut loan = protecting.loan();
-            let (hardware, mut grant) = loan.hardware_and_grant();
-            let before = log.accesses().len();
-            crate::radio::phy::prelude::configure_fixed_xtal_40mhz(hardware);
-            assert!(log.accesses().len() > before);
-            let requested = grant.request(Priority::constant::<15>());
-            assert_eq!(requests(), 6);
-            drop(requested);
-            assert_eq!(requests(), 8);
-        }
-        let radio = module.clocks();
-        assert!(!radio.holds(ModemClockModule::Coexistence));
-        assert!(radio.holds(ModemClockModule::Phy));
-        module.clocked().release();
-    });
-}
-
-/// Where Wi-Fi's module holds the arbiter's clock, the pass's guard writes nothing of the clocks.
-#[test]
-fn under_wifi_the_pass_s_guard_writes_no_clock() {
-    use crate::radio::over_journal::with_phy_module;
-    use oer_portable_machine_model::JournalLog;
-
-    let log = JournalLog::new(FromFacts);
-    let written = with_phy_module(&log, |mut module, _sensor| {
-        module.clocked();
-        let held = module.clocks().switch_wifi_on();
-        let before = log.accesses().len();
-        drop(module.clocked().protecting());
-        let under = log.accesses().len() - before;
-        module.clocks().switch_wifi_off(&held);
-        let before = log.accesses().len();
-        drop(module.clocked().protecting());
-        let alone = log.accesses().len() - before;
-        module.clocked().release();
-        (under, alone)
-    });
-    assert_eq!(written.0, 0);
-    assert_ne!(
-        written.1, 0,
-        "the clock goes on and off where nobody else holds it"
-    );
 }
 
 /// Wi-Fi's low-power clock follows the RTC's slow clock: the crystal where it runs from it, and the

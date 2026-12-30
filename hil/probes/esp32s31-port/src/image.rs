@@ -478,13 +478,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let app = own.timer();
     let phy_timer = PhyTimer::new(&app, session.cycles);
     let mut phy = MaybeUninit::uninit();
-    let phy = PhyPlace::place(
-        &mut phy,
-        &mut session.clocks,
-        &mut session.phy,
-        &mut session.bus,
-        &phy_timer,
-    );
+    let phy = PhyPlace::place(&mut phy, &mut session.clocks, &mut session.phy, &phy_timer);
     // Nobody asks for the radio back: it is this program's for its life.
     let (_asking, mut released) = RELEASE.take(release).split();
     pinned!(

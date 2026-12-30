@@ -2,6 +2,8 @@
 //! endings, its observations and its accesses against the accessors with literal values; the two
 //! procedures of the bus's modes.
 
+use crate::hooked::with_hardware;
+use crate::{registers::PhyHardware, registers::pbus};
 use oer_ip_espressif_fe_block::registers::{
     mode::WorkModeEnable, pbus_command::DebugModeEnable, status_clock_force,
 };
@@ -13,19 +15,13 @@ use oer_portable_machine_model::{
 use oer_portable_time_contracts_settle::{Ask, Settle, SettleCounter, SettleLimit, Unsettled};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_hal::{
-    radio::{
-        clocks::WithCalibration,
-        phy::{PhyHardware, pbus},
-    },
-    types::PhyWifiEnable,
-};
+use oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration;
+use oer_soc_espressif_esp32s31_ip_modem_syscon_block::WifiEnable;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::{
     counter::Jumping, phy::devices::PhyDevices, regions,
 };
-use oer_soc_espressif_esp32s31_testing_radio::with_hardware;
 
 use super::force_test;
 use oer_ip_espressif_fe_block::{
@@ -397,8 +393,8 @@ fn a_mode_is_entered_behind_the_one_it_leaves() {
         },
     );
     for (baseband, enable) in [
-        (WifiBaseband::Enabled, PhyWifiEnable::Enabled),
-        (WifiBaseband::Disabled, PhyWifiEnable::Disabled),
+        (WifiBaseband::Enabled, WifiEnable::Enabled),
+        (WifiBaseband::Disabled, WifiEnable::Disabled),
     ] {
         same_accesses(
             quiet,
@@ -412,7 +408,7 @@ fn a_mode_is_entered_behind_the_one_it_leaves() {
                 bus.modify_mode(|w| {
                     w.set_work_mode_enable(WorkModeEnable::Enabled);
                 });
-                let _enable = oer_soc_espressif_esp32s31_hal::radio::phy::wifi_baseband(hardware);
+                let _enable = crate::registers::wifi_baseband(hardware);
             },
         );
     }

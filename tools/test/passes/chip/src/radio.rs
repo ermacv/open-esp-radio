@@ -7,6 +7,7 @@ use core::pin::{Pin, pin};
 use core::task::{Context, Poll, Waker};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::LendsRadio;
 
+use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 use oer_ip_espressif_wifi_mac_block::events::MacInterruptSeenSet;
 use oer_ip_espressif_wifi_mac_block::transmit::TxInstallation;
 use oer_ip_espressif_wifi_mac_block::{Addresses, MacAddress};
@@ -30,12 +31,9 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     wifi::{Cold, TxSide, radio::RestParts},
     wifi_interrupt as handles,
 };
+use oer_soc_espressif_esp32s31_drivers_radio_phy::registers::PhyRegisters;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{HangReset, Holds, arm_runtime};
-use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
-use oer_soc_espressif_esp32s31_hal::radio::{
-    clocks::{RadioClocks, WifiBusHeld},
-    phy::PhyPartition,
-};
+use oer_soc_espressif_esp32s31_hal::radio::clocks::{RadioClocks, WifiBusHeld};
 use oer_soc_espressif_esp32s31_hal::system::platform::Port;
 use oer_soc_espressif_esp32s31_hal::system::root::{
     Armed, ProgramRight, Root, WatchdogParts, Watchdogs,
@@ -170,7 +168,7 @@ fn entered(handoff: Handoff<Port>) -> ! {
     let partitions = hardware.radio.split(shares.radio);
     let mut below = Below {
         clocks: partitions.clocks,
-        phy: partitions.phy,
+        phy: PhyRegisters::new(partitions.phy),
     };
     let (wifi, walker) = WifiOff::from_partition(partitions.wifi);
     let cycles = hardware.cycles;
@@ -186,7 +184,7 @@ fn entered(handoff: Handoff<Port>) -> ! {
 /// What Wi-Fi's level stands on in a program without a PHY.
 struct Below {
     clocks: RadioClocks,
-    phy: PhyPartition,
+    phy: PhyRegisters,
 }
 
 impl LendsRadio for Below {

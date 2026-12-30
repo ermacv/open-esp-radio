@@ -40,18 +40,17 @@
 
 use core::mem::MaybeUninit;
 
+use crate::registers::SensedHardware;
+use crate::registers::{FrontEndRead, PhyRegisters};
+use crate::{registers::PhyHardware, registers::PhyModule};
 use oer_ip_espressif_tsens_driver::Settled;
+use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 use oer_portable_machine_mmio::ChipPlaces;
 use oer_protocols_radio_regulatory::QuarterDbm;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply;
+use oer_soc_espressif_esp32s31_hal::radio::clocks::ShowsWifiBus;
 use oer_soc_espressif_esp32s31_hal::radio::clocks::{RadioClocks, WifiBusHeld};
-use oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware;
-use oer_soc_espressif_esp32s31_hal::radio::phy::{FrontEndRead, PhyChannelWidth, PhyPartition};
 use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
-use oer_soc_espressif_esp32s31_hal::radio::{
-    clocks::ShowsWifiBus,
-    phy::{PhyHardware, PhyModule},
-};
 
 use crate::tracking::{
     decision::{Decided, Measured},
@@ -61,7 +60,6 @@ use crate::tracking::{
 use super::domain::register_state;
 use super::{PhyFault, PhyObserver, PhyState, radio_lifecycle};
 use crate::channel::ChannelRequest;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 
 /// RF's state, as the place holds it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -119,16 +117,14 @@ where
         + crate::wait::WaitTally,
 {
     /// Make the PHY's place in `slot`, in its owner's frame: the PHY's
-    /// take. It borrows the radio's clocks, the PHY's partition and the analog
-    /// bus from here to its end ([`Self::over`]).
+    /// take. It borrows the radio's clocks and the PHY's registers from here to its end ([`Self::over`]).
     pub fn place<'s>(
         slot: &'s mut MaybeUninit<Self>,
         clocks: &'a mut RadioClocks,
-        phy: &'a mut PhyPartition,
-        bus: &'a mut AnalogBus,
+        phy: &'a mut PhyRegisters,
         timer: &'a T,
     ) -> &'s mut Self {
-        Self::over(slot, PhyModule::over(clocks, phy, bus), timer)
+        Self::over(slot, PhyModule::over(clocks, phy), timer)
     }
 }
 
@@ -387,8 +383,8 @@ where
     // this write nor the wake's (HW_S31_PHY_MARKS_20261223) held the bit
     // after the registration and after five wakes, and received as the
     // others. Not known: other boards; it stays until the owner's word.
-    oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(&mut clocked.hardware())
-        .set_wifi(oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Enabled);
+    crate::registers::modem_baseband(&mut clocked.hardware())
+        .set_wifi(oer_soc_espressif_esp32s31_ip_modem_syscon_block::WifiEnable::Enabled);
     *rf = RfState::Open(channel);
     Ok(phy)
 }
@@ -572,8 +568,8 @@ where
             // times with the same temperature DAC, words and traffic. Not
             // known: other boards, and a frame in the air at the close's start;
             // it stays until the owner's word.
-            oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(&mut registers)
-                .set_wifi(oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Disabled);
+            crate::registers::modem_baseband(&mut registers)
+                .set_wifi(oer_soc_espressif_esp32s31_ip_modem_syscon_block::WifiEnable::Disabled);
             radio_lifecycle::observe_temperature_with_hal(timer, &mut registers, state)?;
             // The override's release of the sensor after `phy_close_rf`
             // is the sensor's owner's, after this close.
@@ -637,8 +633,8 @@ where
             // the registration's (HW_S31_PHY_MARKS_20261223) held the bit
             // after five wakes (`register`'s mark). Not known: other boards;
             // it stays until the owner's word.
-            oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(&mut clocked.hardware())
-                .set_wifi(oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Enabled);
+            crate::registers::modem_baseband(&mut clocked.hardware())
+                .set_wifi(oer_soc_espressif_esp32s31_ip_modem_syscon_block::WifiEnable::Enabled);
         }
         place.rf = RfState::Open(channel);
         Ok(RfOpen { place, channel })
@@ -685,7 +681,7 @@ pub(crate) fn take_down_hardware<P: oer_soc_espressif_esp32s31_hal::radio::place
 /// close (the AGC's disable among them), the width at 20 MHz, the PHY's own fields switched off. The sensor is its owner's. No refusal: a write that misses its bound is in the
 /// answer, and the rest goes on.
 pub(in crate::target_port) fn take_down_phy_registers<
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
+    R: crate::registers::access::SharedPhyContext,
 >(
     timer: &(
          impl oer_portable_time_contracts_clock::Clock
@@ -695,7 +691,7 @@ pub(in crate::target_port) fn take_down_phy_registers<
      ),
     registers: &mut R,
 ) -> Written {
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_configuration(registers).disarm_watchdog();
+    crate::registers::baseband_configuration(registers).disarm_watchdog();
     // The take-down's own record: a bus write that missed its bound is in
     // its answer; the close's writes all run whatever one of them met.
     let mut record = crate::record::PhyRecord::CLEAN;
@@ -705,6 +701,6 @@ pub(in crate::target_port) fn take_down_phy_registers<
             Err(_) => Written::Missed,
         };
     crate::hardware::end_phy_bandwidth(registers);
-    oer_soc_espressif_esp32s31_hal::radio::phy::own_fields::switch_off(registers);
+    crate::registers::own_fields::switch_off(registers);
     close_control
 }

@@ -119,7 +119,7 @@ pub(super) fn reference_codes<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
+    registers: &mut impl crate::registers::access::SharedPhyAccess,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<ReferenceCodes, crate::fault::PhyFault> {
@@ -131,8 +131,7 @@ pub(super) fn reference_codes<
     );
     let mut codes = [SarCode::new(0); 2];
     for (code, control) in codes.iter_mut().zip([first, second]) {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-            .set_power_detector_reference(control);
+        crate::registers::front_end_baseband(registers).set_power_detector_reference(control);
         *code = crate::tx::sar::tone_sar::<K>(
             counter,
             registers,
@@ -142,8 +141,7 @@ pub(super) fn reference_codes<
             site,
         )?;
     }
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-        .set_power_detector_reference(last);
+    crate::registers::front_end_baseband(registers).set_power_detector_reference(last);
     Ok(ReferenceCodes::of(codes))
 }
 
@@ -167,7 +165,7 @@ pub fn pwdet<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
+    registers: &mut impl crate::registers::access::SharedPhyContext,
     environment: crate::tx::calibration::PhyTxCalibrationParameters,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,

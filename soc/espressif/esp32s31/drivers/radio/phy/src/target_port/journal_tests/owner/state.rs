@@ -94,7 +94,7 @@ fn a_second_registration_leaves_every_word_as_the_first_did() {
 /// registration, which switches them on: written off once more, no word of any block changes.
 #[test]
 fn a_dropped_guard_leaves_the_phy_s_own_fields_off() {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::own_fields;
+    use crate::registers::own_fields;
     over(devices(), |log, place, sensor| {
         drop(registered(place, sensor));
         leaves(log, || {

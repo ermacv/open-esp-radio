@@ -58,7 +58,7 @@ fn the_registration_s_channel_is_the_vendor_s_channel_11() {
     );
     assert_eq!(
         REGISTRATION_CHANNEL.width,
-        oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz20
+        oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth::Mhz20
     );
 }
 

@@ -3,6 +3,7 @@
 //! lock poll and its record, the ready poll and its bound, and the fault
 //! at each command, read from the journal and the record.
 
+use crate::hooked::with_sensed_hardware;
 use crate::journal_runs::LAST_READY_SAMPLE;
 use core::cell::Cell;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
@@ -20,7 +21,6 @@ use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{Command, OnTheBus, ReadWri
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 use std::{collections::BTreeMap, vec::Vec};
 
 use super::{
@@ -656,8 +656,8 @@ fn the_table_frequency_polls_its_ready_samples_and_records_a_frequency_not_ready
 /// The last access of a table run, or of the baseband's NRX write for `mhz`
 /// alone, on a baseband whose initialization set the NRX's shift.
 fn nrx_write(mhz: Option<u16>) -> Access {
+    use crate::registers::baseband_channel;
     use oer_ip_espressif_wifi_bb_block::channel::ReceiverMhz;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::baseband_channel;
     let log = JournalLog::new(ready_as(idle(), Readiness::AtFirstRead));
     let counter = &log;
     let mut record = PhyRecord::CLEAN;
@@ -742,7 +742,7 @@ fn a_table_frequency_is_one_of_the_table_s_eighty_five() {
     assert_eq!(TableFrequency::new(5_180), None);
 }
 
-type JournalHardware<'h, 'a, S> = oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware<
+type JournalHardware<'h, 'a, S> = crate::registers::SensedHardware<
     'h,
     oer_portable_machine_model::JournalPlaces<'a, Devices<S>, oer_portable_machine_model::Unmarked>,
     oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
@@ -779,12 +779,11 @@ fn vendor_direct<S: AnalogSpace>(
 }
 
 /// The answers' blocks over a journal.
-pub(crate) type JournalOver<'h, 'a, A> =
-    oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware<
-        'h,
-        oer_portable_machine_model::JournalPlaces<'a, A, oer_portable_machine_model::Unmarked>,
-        oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
-    >;
+pub(crate) type JournalOver<'h, 'a, A> = crate::registers::SensedHardware<
+    'h,
+    oer_portable_machine_model::JournalPlaces<'a, A, oer_portable_machine_model::Unmarked>,
+    oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
+>;
 
 /// [`vendor_direct`]'s order, the SDM's four values as `sdm` gives them
 /// (its most significant, upper and lower middle bytes and its low
@@ -795,6 +794,7 @@ pub(crate) fn vendor_direct_frequency<A: oer_portable_machine_model::Answers>(
     sdm: [u8; 4],
 ) {
     use crate::journal_runs::{poll, settle};
+    use crate::registers::partition::analog_master;
     use analog_i2c::{
         rfpll::{
             calibrated_capacitor_low,
@@ -811,7 +811,6 @@ pub(crate) fn vendor_direct_frequency<A: oer_portable_machine_model::Answers>(
             upper_middle_byte,
         },
     };
-    use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
@@ -925,11 +924,11 @@ fn vendor_track<A: oer_portable_machine_model::Answers>(
     hardware: &mut JournalOver<'_, '_, A>,
 ) {
     use crate::journal_runs::{poll, settle};
+    use crate::registers::partition::analog_master;
     use analog_i2c::rfpll::{
         calibrated_capacitor_low, capacitor_high::CAPACITOR_HIGH, capacitor_low,
         capacitor_search_enable::CAPACITOR_SEARCH_ENABLE, lock_status::CALIBRATED_CAPACITOR_HIGH,
     };
-    use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
