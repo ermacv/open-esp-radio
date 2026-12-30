@@ -492,10 +492,10 @@ impl Network {
                     came.stall |= 1;
                 } else {
                     came.stall |= if came.stall & 2 == 0 { 2 } else { 4 };
-                    crate::run::STALL.store(1, core::sync::atomic::Ordering::Relaxed);
+                    if crate::run::STALL.load(core::sync::atomic::Ordering::Relaxed) == 0 {
+                        crate::run::STALL.store(1, core::sync::atomic::Ordering::Relaxed);
+                    }
                     side.port.tells_again();
-                    let found = crate::run::STALL.load(core::sync::atomic::Ordering::Relaxed);
-                    came.stall |= u16::try_from(found).unwrap_or(0) << 4;
                     if side.port.register(cx).is_ready() {
                         came.stall |= 8;
                     }
@@ -629,7 +629,11 @@ impl Network {
                     Said::Hung
                 }
             }
-            Order::Take => Said::Took(core::mem::take(&mut self.came)),
+            Order::Take => {
+                let found = crate::run::STALL.swap(0, core::sync::atomic::Ordering::Relaxed);
+                self.came.stall |= u16::try_from(found).unwrap_or(0) << 4;
+                Said::Took(core::mem::take(&mut self.came))
+            }
             Order::Receives(frames) => {
                 self.came = Came::default();
                 let _came = self
