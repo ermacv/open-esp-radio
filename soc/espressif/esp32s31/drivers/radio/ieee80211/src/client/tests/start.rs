@@ -16,8 +16,8 @@ use std::boxed::Box;
 use std::vec::Vec;
 
 use oer_ip_espressif_wifi_mac_block::{
-    Addresses, AtReset, Beside, ColdPriorities, DelaySlot, Look, Mac, Pti, TxPowerIndex,
-    TxPowerPair, TxPowerTable,
+    Addresses, AtReset, Beside, ColdPriorities, DelaySlot, LastBufferRules, Look, Mac, Pti,
+    TxPowerIndex, TxPowerPair, TxPowerTable,
     receive::{RxRingParts, RxTable},
     registers::{RxDma, rx_control::WalkerEnable, rx_descriptor_base},
 };
@@ -36,6 +36,7 @@ use crate::over_journal::{MacParts, with_mac_parts};
 use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 
+use crate::last_buffer::LAST_BUFFER;
 use crate::places::MacPlaces;
 use crate::registers::{RadioAccess, WithMac};
 use oer_ip_espressif_modem_pwr_block::SlowClockPeriod;
@@ -175,6 +176,7 @@ impl<M: MacPlaces> Beside<M::WifiMac> for Written<'_, M> {
     /// Events 1, 3, 10 and 15 have 5, 7, 3 and 1.
     ///
     /// SOURCE: `BLOB_LIBCOEX_PTI_TABLE`.
+    const LAST_BUFFER: LastBufferRules = LAST_BUFFER;
     const PRIORITIES: ColdPriorities = ColdPriorities {
         receive_ack: pti::<7>(),
         default: pti::<1>(),
