@@ -139,7 +139,7 @@ pub struct Port<
     giving: Giving,
     /// The places that were given and did not come home.
     out: usize,
-    marks: Marking,
+    marks: Marking<'p>,
     marked: &'p N,
     interface: Interface,
     links: &'p mut [Option<Link>; PEERS],
@@ -188,7 +188,7 @@ impl<
             M,
         >,
         (answers, places): ToRadio<'p, B, C, PEERS, MSDU, BUFFERS, COPIES, N>,
-        (marks, marked): (Marking, &'p N),
+        (marks, marked): (Marking<'p>, &'p N),
         (interface, links): (Interface, &'p mut [Option<Link>; PEERS]),
     ) -> &'p mut Self {
         place.write(Self {

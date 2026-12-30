@@ -277,13 +277,13 @@ pub struct PortLink<N: 'static, M: MacPlaces + 'static = ChipPlaces> {
 
 /// The port's end of the session's indication.
 pub struct StopNeeded {
-    asked: LatchTake<Asks>,
+    asked: LatchTake<'static, Asks>,
 }
 
 impl StopNeeded {
     /// Over its latch's end.
     #[cfg(test)]
-    pub(crate) const fn of(asked: LatchTake<Asks>) -> Self {
+    pub(crate) const fn of(asked: LatchTake<'static, Asks>) -> Self {
         Self { asked }
     }
 
@@ -324,7 +324,7 @@ pub struct RunLink<N: QueueNotify + 'static, M: MacPlaces + 'static = ChipPlaces
 
 /// The session's end of its indication.
 pub struct NeedStop<N: 'static> {
-    raise: LatchRaise<Asks>,
+    raise: LatchRaise<'static, Asks>,
     port: &'static N,
 }
 
