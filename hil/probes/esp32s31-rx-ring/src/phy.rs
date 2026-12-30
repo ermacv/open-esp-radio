@@ -61,7 +61,17 @@ impl WaitBook {
     /// The waits since the last read are the registration's that just
     /// ended, whether it completed or failed.
     pub(crate) fn registered(&self) {
-        self.registration.set(self.running.take());
+        // Of every registration of the boot, the references' polls together.
+        let before = self.registration.get().polls.pwdet_ready;
+        let mut waits = self.running.take();
+        let now = &mut waits.polls.pwdet_ready;
+        now.count = now.count.saturating_add(before.count);
+        now.reads = now.reads.saturating_add(before.reads);
+        now.ready = now.ready.saturating_add(before.ready);
+        now.taken_micros = now.taken_micros.saturating_add(before.taken_micros);
+        now.most_reads = now.most_reads.max(before.most_reads);
+        now.longest_micros = now.longest_micros.max(before.longest_micros);
+        self.registration.set(waits);
     }
 
     /// The last registration's waits; none when no registration ran.

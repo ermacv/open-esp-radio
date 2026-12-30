@@ -296,6 +296,10 @@ pub(crate) fn take_down(cx: &mut Cx<'_>) -> Result<(), Failure> {
             sender,
         )?;
     }
+    let waits = cx
+        .device(RECEIVER)?
+        .call(service::RegistrationWaits, STEP)?;
+    keep(cx, RECEIVER, "take-down-all-register-waits", &waits);
     keep(cx, RECEIVER, "take-down", &book.samples);
     keep(cx, RECEIVER, "take-down-image", &book.image);
     // The image against the run's first cold snapshot: only the named set
