@@ -5,9 +5,9 @@ use oer_portable_crypto_contracts_engine::engines::Engines;
 
 use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::Length;
+use oer_portable_values_power::Dbm;
 use oer_protocols_ieee80211_core_security_rsn::announced::RsnParametersDigest;
 use oer_protocols_ieee80211_wire::channel::Channel;
-use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::scan::{ElementList, ScanFrame, ScanRecord};
 use oer_protocols_ieee80211_wire::security::overriding::{RsnParameters, RsnVariant};
 

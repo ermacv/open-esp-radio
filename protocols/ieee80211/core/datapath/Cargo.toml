@@ -15,6 +15,7 @@ oer-protocols-ieee80211-contracts-lower-mac = { path = "../../contracts/lower-ma
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
 oer-protocols-ieee80211-core-upper-mac = { path = "../upper-mac" }
 oer-protocols-ieee80211-contracts-security = { path = "../../contracts/security" }
+oer-portable-values-power = { path = "../../../../portable/values/power" }
 oer-protocols-ieee80211-wire = { path = "../../wire" }
 oer-protocols-ieee802-wire = { path = "../../../ieee802/wire" }
 
@@ -25,6 +26,7 @@ oer-protocols-ieee80211-testing-model = { path = "../../testing/model" }
 oer-protocols-radio-contracts-installation = { path = "../../../radio/contracts/installation" }
 oer-protocols-radio-regulatory = { path = "../../../radio/regulatory", features = ["test-support"] }
 oer-protocols-ieee80211-core-upper-mac = { path = "../upper-mac", features = ["test-support"] }
+oer-portable-values-power = { path = "../../../../portable/values/power" }
 oer-protocols-ieee80211-wire = { path = "../../wire", features = ["test-support"] }
 
 [lints]

@@ -10,7 +10,7 @@ use oer_analysis_riscv_execute::{Reg, Segment};
 use oer_ip_espressif_wifi_mac_block::with_open;
 use oer_portable_machine_model::{Direction, JournalLog, RawAccess};
 use oer_portable_values_address_space::{Address, Image as Space};
-use oer_protocols_ieee80211_wire::power::{Dbm, Snr};
+use oer_portable_values_power::{Dbm, Snr};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::he::report_rate;
 use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::{
     DcmReceive, HeLowMetricReportFeatures, Ofdm6M, sounding_report,

@@ -30,6 +30,7 @@ pub(crate) use station::*;
 use oer_hil_services_wifi_port::{Interface, Key, Refusal, Traffic};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
+use oer_portable_values_power::Dbm;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     LinkMetric, ManagementTxPlan, Running, Stopped, TxPort as _, TxTypes,
@@ -58,7 +59,6 @@ use oer_protocols_ieee80211_wire::{
     ht::MinimumMpduStartSpacing,
     management::{DialogToken, MANAGEMENT_HEADER_LEN},
     phy::LegacyRate,
-    power::Dbm,
     sequence::SequenceNumber,
 };
 

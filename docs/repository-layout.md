@@ -92,6 +92,7 @@ Data is not run, so it lies with the thing it tells of: a chip's facts in
 | a serial flash's commands and words | `ip/jedec/spi-nor` | it knows one part, no chip |
 | that flash on the S31's controllers | `soc/espressif/esp32s31/drivers/flash` | it knows the chip |
 | a checksum the image's maker and the chip's loader need | `portable/values/checksum` | it knows nothing outside |
+| a power in dBm, of a block's word and of a frame's element | `portable/values/power` | it knows nothing outside |
 | a clock a test moves by hand | `portable/time/model` | it stands in for the time's contract |
 | writing an image to a plugged board | `board/device` | one board, no laboratory |
 | `cargo fw flash` | `tools/fw` | it joins the making, the board and the laboratory |

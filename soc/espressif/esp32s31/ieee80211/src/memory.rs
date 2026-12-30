@@ -60,7 +60,7 @@ use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::EspressifRateControl;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Block, Book, BookPlace, Chain, Room};
 
-use crate::numbers::{CHAIN, Gathering, Gathers, LONG, RING, WINDOW};
+use crate::numbers::{CHAIN, Formats, Gathering, Gathers, Highest, LONG, RING, WINDOW};
 use crate::parts::Sources;
 
 /// What the radio takes of the interrupt table of its image.
@@ -183,22 +183,23 @@ type TxBuffer = TxRoom<Buffers, PLACE, MPDU>;
 pub(crate) type TxBook = Book<Queue, Frame, TxBuffer, TxLaid<MPDU>, BUFFERS, TX_QUEUES, QUEUES>;
 type TxBookPlace = BookPlace<Queue, Frame, TxBuffer, TxLaid<MPDU>, BUFFERS, TX_QUEUES, QUEUES>;
 
-/// What the image takes of the port: HT at 20 and 40 MHz and no HE, aggregates of its own buffers.
+/// What the image takes of the port: HT at 20 and 40 MHz, HE where the image chose it, aggregates of its own
+/// buffers.
 pub struct Caps;
 impl Ieee80211Capabilities for Caps {
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         formats: FormatWidths {
-            he: Set::EMPTY,
+            he: Highest::HE,
             ..CAPS.formats
         },
         rates: RateSupport {
-            he_max_mcs: None,
+            he_max_mcs: Highest::HE_MAX_MCS,
             ..CAPS.rates
         },
         ampdu: AmpduCapabilities {
             max_subframes: ChainLength::constant::<CHAIN>(),
             formats: if CHAIN > 1 {
-                PhyFormat::Ht.set()
+                Highest::IN_CHAINS
             } else {
                 Set::EMPTY
             },
@@ -208,6 +209,16 @@ impl Ieee80211Capabilities for Caps {
         ..CAPS
     };
 }
+
+/// The formats of [`Caps`].
+pub const FORMATS: Set<PhyFormat> = {
+    let without_he = PhyFormat::NonHt.set().union(PhyFormat::Ht.set());
+    if Highest::HE.is_empty() {
+        without_he
+    } else {
+        without_he.union(PhyFormat::He.set())
+    }
+};
 
 /// The channels of the station, and the port's.
 pub type On = StationChannel<Caps>;

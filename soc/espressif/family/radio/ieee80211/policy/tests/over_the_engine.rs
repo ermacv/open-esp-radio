@@ -10,6 +10,7 @@ use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_portable_values_bounded::Length;
+use oer_portable_values_power::Dbm;
 use oer_protocols_ieee802_wire::ethernet::HEADER_LEN as ETHERNET;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
@@ -45,7 +46,6 @@ use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, DataLinkEnds, MsduP
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::ht::ht_peer_capabilities;
 use oer_protocols_ieee80211_wire::phy::DataRate;
-use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_radio_contracts_installation::Mint;

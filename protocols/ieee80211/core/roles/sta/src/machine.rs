@@ -84,6 +84,7 @@ use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_values_bounded::{Member, Set};
+use oer_portable_values_power::{Dbm, Decibels};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ActiveChannel, FrameRoom, Ieee80211Capabilities, InstanceChannel, InterfaceProtection,
     ManagementTxPlan, PhyFormat, RxMetadata, Station as StationRole, StationHe, StationReceive,
@@ -128,7 +129,6 @@ use oer_protocols_ieee80211_wire::coexistence::{BssCoexistence, Coexistence};
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::frame::{FrameProtection, ManagementSubtype};
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
-use oer_protocols_ieee80211_wire::power::{Dbm, Decibels};
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::rates::{AdvertisedRate, SupportedRate};
 use {
@@ -670,6 +670,16 @@ impl<C: InstanceChannel> ScanChannel<C> {
         Self {
             channel,
             he_power: Some(power),
+        }
+    }
+
+    /// The one of the two above that fits the set, for code that is written once for both: `power` is left
+    /// out where the set has no HE.
+    pub const fn of_set(channel: C, power: StaHePower) -> Self {
+        let he = !C::Caps::CAPS.formats.of(PhyFormat::He).is_empty();
+        Self {
+            channel,
+            he_power: if he { Some(power) } else { None },
         }
     }
 

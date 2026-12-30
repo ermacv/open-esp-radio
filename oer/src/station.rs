@@ -6,6 +6,7 @@
 pub use oer_portable_crypto_contracts_engine::engines::{Engines, Pair};
 /// A set of formats.
 pub use oer_portable_values_bounded::Set;
+pub use oer_portable_values_power::Decibels;
 /// What the engine refused of what it received, by its reasons.
 pub use oer_protocols_ieee80211_contracts_lower_mac::JoinedUnits;
 /// Channels of an application, of a country's domain.
@@ -27,8 +28,8 @@ pub use oer_protocols_ieee80211_core_roles_sta::{
     join::{association::StaAssociationPolicy, sae::StaSaePolicy},
     link_monitor::StaLinkPolicy,
     machine::{
-        BeaconContradiction, BeaconRefusals, BeaconsStand, ScanChannel, ScanChannels, ScanEnds,
-        StaDisconnectReason, StaProfile, StaSecurity,
+        BeaconContradiction, BeaconRefusals, BeaconsStand, ScanEnds, StaDisconnectReason,
+        StaProfile, StaSecurity,
     },
     policy::StaPolicy,
     request::StationListenInterval,
@@ -60,7 +61,6 @@ pub use oer_protocols_ieee80211_runtime::station_alone::chains::{
 pub use oer_protocols_ieee80211_wire::{
     block_ack::frame::BlockAckWindow,
     frame::FrameProtection,
-    power::Decibels,
     security::{LinkSecurity, rsn::Akm},
     tsf::{ComebackTime, NonZeroTimeUnits},
 };

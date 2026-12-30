@@ -12,6 +12,7 @@ use std::task::Wake;
 use oer_portable_memory_hand_over::AtomicWaker;
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_portable_values_bounded::Index;
+use oer_portable_values_power::Dbm;
 use oer_protocols_bridges_ieee80211_ethernet as bridge;
 use oer_protocols_bridges_ieee80211_ethernet::{Interface, Lanes, Marks, RadioEnd};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -43,7 +44,6 @@ use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, DataLinkEnds, PeerQos};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
-use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_network_contracts_ethernet::{
     Answer as FrameAnswer, CopyPlace, FramePort, FrameSource as _, Keep, Lent, LinkState, More,

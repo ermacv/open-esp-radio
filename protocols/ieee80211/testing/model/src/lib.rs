@@ -42,6 +42,7 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 use core::ops::Deref;
 use core::task::{Context, Poll, Waker};
+use oer_portable_values_power::Dbm;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
 use oer_protocols_ieee80211_contracts_lower_mac::RemainingLifetime;
@@ -53,7 +54,6 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{RxCryptoStatus, RxEvidence, TxResponse};
 use oer_protocols_ieee80211_wire::channel::Band;
-use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
 
 use oer_portable_time_values::Instant;

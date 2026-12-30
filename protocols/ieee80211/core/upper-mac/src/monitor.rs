@@ -59,7 +59,7 @@ pub enum RssiFloor {
     /// Any frame, with or without RSSI evidence.
     Any,
     /// A frame whose RSSI is observed and at least this many dBm.
-    AtLeast(oer_protocols_ieee80211_wire::power::Dbm),
+    AtLeast(oer_portable_values_power::Dbm),
 }
 
 /// The address a monitored frame must hold.
@@ -85,7 +85,7 @@ impl MonitorFilter {
         self
     }
 
-    pub const fn minimum_rssi(mut self, minimum: oer_protocols_ieee80211_wire::power::Dbm) -> Self {
+    pub const fn minimum_rssi(mut self, minimum: oer_portable_values_power::Dbm) -> Self {
         self.minimum_rssi = RssiFloor::AtLeast(minimum);
         self
     }

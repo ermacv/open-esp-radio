@@ -607,6 +607,7 @@ const STRICT_CODECS: [(&str, &[&str]); 3] = [
         "protocols/ieee80211/wire",
         &[
             "oer-portable-values-bounded",
+            "oer-portable-values-power",
             "oer-portable-time-values",
             "oer-portable-values-wire",
             "oer-protocols-ieee802-wire",

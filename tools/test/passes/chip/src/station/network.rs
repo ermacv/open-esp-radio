@@ -22,6 +22,7 @@ use oer_portable_memory_hand_over::{AtomicWaker, QueueNotify};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
+use oer_portable_values_power::Dbm;
 use oer_protocols_bridges_ieee80211_ethernet::{
     Interface as Between, Lanes, Marks, Port, Radio, RadioEnd as _,
 };
@@ -54,7 +55,6 @@ use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::phy::{HtGuardInterval, HtMcs, HtRate, PpduBandwidth};
-use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_network_contracts_ethernet::{

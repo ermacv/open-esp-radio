@@ -1,11 +1,11 @@
 use super::{Overriding, ScanObservation, ScanRoom, ScanTable};
 use crate::security::StaSecurityPolicy;
+use oer_portable_values_power::Dbm;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_testing_model::engines::{Unstopped, refusing, software};
 use oer_protocols_ieee80211_wire::{
     channel::{Band, Channel, ChannelWidth},
     ht::{HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN},
-    power::Dbm,
     scan::{
         EXTENDED_RATES_CAPACITY, HE_CAPABILITY_IE_CAPACITY, HE_OPERATION_IE_CAPACITY,
         RSN_IE_CAPACITY, RSNXE_CAPACITY, ScanFrame, ScanRecord, ScanRecordError, WMM_IE_CAPACITY,

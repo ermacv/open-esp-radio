@@ -17,7 +17,7 @@ use oer_portable_machine_model::JournalLog;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_address_space::{Address, Image as Space};
 use oer_portable_values_bounded::bits::U32;
-use oer_protocols_ieee80211_wire::power::Snr;
+use oer_portable_values_power::Snr;
 use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::{
     Aggregates, Judged, Last, RateControlState, RateScheduleState, Standing, SuccessShare,
 };

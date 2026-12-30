@@ -19,6 +19,7 @@ oer-protocols-ieee80211-contracts-security = { path = "../../../contracts/securi
 oer-protocols-ieee80211-core-datapath = { path = "../../datapath" }
 oer-protocols-ieee80211-core-security-rsn = { path = "../../security/rsn" }
 oer-protocols-ieee80211-core-upper-mac = { path = "../../upper-mac" }
+oer-portable-values-power = { path = "../../../../../portable/values/power" }
 oer-protocols-ieee80211-wire = { path = "../../../wire" }
 
 [dev-dependencies]

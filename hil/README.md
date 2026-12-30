@@ -30,6 +30,7 @@ layout, since the placement of the code alone moves it.
 | [`hil-network`](images/network/README.md) | Ethernet |
 | [`hil-network-two-harts`](images/network-two-harts/README.md) | Ethernet |
 | [`hil-station`](images/station/README.md) | station |
+| [`hil-station-he`](images/station-he/README.md) | station |
 | [`hil-station-small`](images/station-small/README.md) | station |
 | [`hil-station-two-harts`](images/station-two-harts/README.md) | station |
 

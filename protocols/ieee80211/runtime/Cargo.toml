@@ -38,6 +38,7 @@ oer-protocols-ieee80211-core-upper-mac = { path = "../core/upper-mac", features 
 oer-protocols-ieee80211-testing-conformance = { path = "../testing/conformance" }
 oer-protocols-ieee80211-testing-model = { path = "../testing/model" }
 oer-protocols-ieee80211-testing-radios = { path = "../testing/radios" }
+oer-portable-values-power = { path = "../../../portable/values/power" }
 oer-protocols-ieee80211-wire = { path = "../wire" }
 oer-protocols-radio-regulatory = { path = "../../radio/regulatory", features = ["test-support"] }
 

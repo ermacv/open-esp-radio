@@ -46,7 +46,7 @@ mod tests {
     #[test]
     fn a_radios_recipe_reads_what_the_manifest_says() {
         let table = serde_json::json!({
-            "receive-window": 4, "longest-chain": 6, "gathers": "beside-the-air", "ring": 8, "units-over-buffers": 2,
+            "receive-window": 4, "longest-chain": 6, "gathers": "beside-the-air", "ring": 8, "units-over-buffers": 2, "highest-format": "ht",
         });
         let value = handed(Some(&table)).unwrap();
         let constants = oer_build_image_radio::rendered(Some(&value)).unwrap();

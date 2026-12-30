@@ -34,6 +34,7 @@ oer-portable-time-contracts-clock = { path = "../../../../../../portable/time/co
 oer-portable-time-contracts-settle = { path = "../../../../../../portable/time/contracts/settle" }
 oer-soc-espressif-family-radio-ieee80211-transmit-book = { path = "../../../../family/radio/ieee80211/transmit-book" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../../../../protocols/ieee80211/contracts/lower-mac" }
+oer-portable-values-power = { path = "../../../../../../portable/values/power" }
 oer-protocols-ieee80211-wire = { path = "../../../../../../protocols/ieee80211/wire" }
 
 oer-protocols-ieee80211-contracts-security = { path = "../../../../../../protocols/ieee80211/contracts/security" }

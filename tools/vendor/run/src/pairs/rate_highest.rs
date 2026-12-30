@@ -5,8 +5,9 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
 use oer_portable_machine_model::JournalLog;
+use oer_portable_values_power::Dbm;
 use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
-use oer_protocols_ieee80211_wire::{phy::HeMcs, power::Dbm};
+use oer_protocols_ieee80211_wire::phy::HeMcs;
 use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::{
     HeLowMetricReportFeatures, LongRangeRates, Peering, StaRateControlAssociation,
     StaRateControlAssociationInput, StaRateControlPeerHighestRate, StaRateControlPhy,

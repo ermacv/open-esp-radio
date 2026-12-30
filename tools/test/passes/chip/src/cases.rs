@@ -7,6 +7,7 @@ use core::task::{Context, Waker};
 
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_portable_values_bounded::Index;
+use oer_portable_values_power::Dbm;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AccessPointReceive, GateNow, InterfaceProtection, InterfaceRights, LinkMetric,
     PhyRate, ReceiveRule as Rule, Running, SupportedFilter, TransmitGate,
@@ -33,7 +34,6 @@ use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::phy::{
     HtGuardInterval, HtMcs, HtRate, LegacyRate, PpduBandwidth,
 };
-use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
 use crate::numbers::{AGREEMENTS, BUFFERS, GROUPS, STAGING, WINDOW};

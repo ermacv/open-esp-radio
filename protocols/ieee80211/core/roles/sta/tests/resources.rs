@@ -74,8 +74,8 @@ impl oer_protocols_ieee80211_contracts_lower_mac::SignalMetadata for Measured {
 /// The signal of every frame over the noise floor.
 const METRIC: oer_protocols_ieee80211_contracts_lower_mac::LinkMetric =
     oer_protocols_ieee80211_contracts_lower_mac::LinkMetric::new(
-        oer_protocols_ieee80211_wire::power::Dbm::new(-40),
-        oer_protocols_ieee80211_wire::power::Dbm::new(-95),
+        oer_portable_values_power::Dbm::new(-40),
+        oer_portable_values_power::Dbm::new(-95),
     );
 
 struct Types<'id>(core::marker::PhantomData<fn(&'id ()) -> &'id ()>);

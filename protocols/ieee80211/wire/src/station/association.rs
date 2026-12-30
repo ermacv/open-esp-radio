@@ -21,56 +21,48 @@ use crate::security::overriding::{RSN_SELECTION_LEN, RsnVariant};
 use crate::station_beacon::HtOperationSaid;
 use crate::status::StatusCode;
 use oer_portable_values_bounded::Length;
+use oer_portable_values_power::Dbm;
 use oer_protocols_ieee802_wire::Eui48;
 
-/// Relative HE UL-MU transmit-power capability for MAC rates 16 through 25.
+/// The UL MU Power Capabilities of a station of HE-MCS 0 to 9: how many dB the most power that it
+/// answers a Trigger with at each HE-MCS from 1 on lies below that of HE-MCS 0.
 ///
-/// The caller supplies calibrated Rust-owned PHY gain-table indices. No ROM
-/// function, C ABI callback or vendor global is retained at this boundary.
-///
-/// SOURCE(esp32s31): complete `libnet80211.a[ieee80211_he.o]::
-/// ieee80211_add_ulmu_pwrcap` queries `phy_get_max_pwr` for rates 16..=25,
-/// subtracts every rate 17..=25 primary byte from rate 16, then writes the
-/// nine differences after Extension ID 60 and two reserved zero bytes.
+/// SOURCE: IEEE Std 802.11-2024, 9.4.2.263. SOURCE(esp32s31): complete
+/// `libnet80211.a[ieee80211_he.o]::ieee80211_add_ulmu_pwrcap`, which takes the powers of the chip's rates
+/// 16 to 25, HE-MCS 0 to 9, and leaves the fields of HE-MCS 10 and 11 zero.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HeUlMuPowerCapability {
-    relative_to_rate_16: [u8; 9],
+    below_mcs_0: [u8; 9],
 }
 
+/// An HE-MCS has more power than HE-MCS 0, which the element cannot say.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum HeUlMuPowerCapabilityError {
-    HigherPowerThanRate16 { rate: u8 },
-}
+pub struct PowerAboveMcs0;
 
 impl HeUlMuPowerCapability {
-    /// Every rate at rate 16's power.
-    pub const LEVEL: Self = Self {
-        relative_to_rate_16: [0; 9],
-    };
-
-    pub fn from_rate_power_indices(
-        rate_16_through_25: [i8; 10],
-    ) -> Result<Self, HeUlMuPowerCapabilityError> {
-        let base = i16::from(rate_16_through_25[0]);
-        let mut relative_to_rate_16 = [0_u8; 9];
-        for (rate, (relative, power)) in (17_u8..=25).zip(
-            relative_to_rate_16
-                .iter_mut()
-                .zip(rate_16_through_25[1..].iter().copied()),
-        ) {
-            let difference = base
-                .checked_sub(i16::from(power))
-                .ok_or(HeUlMuPowerCapabilityError::HigherPowerThanRate16 { rate })?;
-            *relative = u8::try_from(difference)
-                .map_err(|_| HeUlMuPowerCapabilityError::HigherPowerThanRate16 { rate })?;
+    /// Of the most power at each HE-MCS from 0 on.
+    ///
+    /// # Errors
+    ///
+    /// [`PowerAboveMcs0`].
+    pub const fn new(powers: [Dbm; 10]) -> Result<Self, PowerAboveMcs0> {
+        let [first, others @ ..] = powers;
+        let mut below_mcs_0 = [0; 9];
+        let (mut places, mut rest) = (below_mcs_0.as_mut_slice(), others.as_slice());
+        while let ([place, later @ ..], [power, behind @ ..]) = (places, rest) {
+            if power.get() > first.get() {
+                return Err(PowerAboveMcs0);
+            }
+            // Two signed octets, the second no more than the first, are at most 255 apart.
+            *place = first.get().wrapping_sub(power.get()).cast_unsigned();
+            (places, rest) = (later, behind);
         }
-        Ok(Self {
-            relative_to_rate_16,
-        })
+        Ok(Self { below_mcs_0 })
     }
 
-    pub const fn relative_to_rate_16(self) -> [u8; 9] {
-        self.relative_to_rate_16
+    /// The differences of HE-MCS 1 to 9, in dB.
+    pub const fn below_mcs_0(self) -> [u8; 9] {
+        self.below_mcs_0
     }
 
     fn encode(self) -> [u8; HE_UL_MU_POWER_CAPABILITY_IE_LEN] {
@@ -78,7 +70,7 @@ impl HeUlMuPowerCapability {
         element[0] = ElementId::EXTENSION.value();
         element[1] = 12;
         element[2] = ElementIdExtension::UL_MU_POWER_CAPABILITIES.value();
-        crate::encoding::write_array::<3, _, _>(&mut element, &self.relative_to_rate_16);
+        crate::encoding::write_array::<3, _, _>(&mut element, &self.below_mcs_0);
         element
     }
 }
@@ -92,8 +84,8 @@ impl HeUlMuPowerCapability {
 /// and before Extended Supported Rates whenever the HE cipher path is active.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaPowerCapability {
-    minimum: crate::power::Dbm,
-    maximum: crate::power::Dbm,
+    minimum: Dbm,
+    maximum: Dbm,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -102,21 +94,18 @@ pub enum StaPowerCapabilityError {
 }
 
 impl StaPowerCapability {
-    pub const fn new(
-        minimum: crate::power::Dbm,
-        maximum: crate::power::Dbm,
-    ) -> Result<Self, StaPowerCapabilityError> {
+    pub const fn new(minimum: Dbm, maximum: Dbm) -> Result<Self, StaPowerCapabilityError> {
         if minimum.get() > maximum.get() {
             return Err(StaPowerCapabilityError::MinimumAboveMaximum);
         }
         Ok(Self { minimum, maximum })
     }
 
-    pub const fn minimum(self) -> crate::power::Dbm {
+    pub const fn minimum(self) -> Dbm {
         self.minimum
     }
 
-    pub const fn maximum(self) -> crate::power::Dbm {
+    pub const fn maximum(self) -> Dbm {
         self.maximum
     }
 
@@ -569,18 +558,15 @@ mod tests {
     /// powers are signed, in dBm.
     #[test]
     fn a_power_capability_carries_both_powers_in_two_s_complement() {
-        let capability =
-            StaPowerCapability::new(crate::power::Dbm::new(-2), crate::power::Dbm::new(20))
-                .unwrap();
+        let capability = StaPowerCapability::new(Dbm::new(-2), Dbm::new(20)).unwrap();
         assert_eq!(capability.encode(), [33, 2, 0xfe, 20]);
     }
 
     #[test]
     fn a_ul_mu_power_capability_is_its_extension_element() {
-        let capability = HeUlMuPowerCapability::from_rate_power_indices([
-            20, 19, 18, 17, 16, 15, 14, 13, 12, 11,
-        ])
-        .unwrap();
+        let capability =
+            HeUlMuPowerCapability::new([20, 19, 18, 17, 16, 15, 14, 13, 12, 11].map(Dbm::new))
+                .unwrap();
         assert_eq!(
             capability.encode(),
             [255, 12, 60, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0][..HE_UL_MU_POWER_CAPABILITY_IE_LEN]

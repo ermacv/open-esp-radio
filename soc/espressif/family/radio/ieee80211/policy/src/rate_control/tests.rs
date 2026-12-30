@@ -232,8 +232,8 @@ fn beamforming_policy_has_three_exact_modes() {
 /// A link's metric of `db` dB.
 fn metric(db: i8) -> LinkMetric {
     LinkMetric::new(
-        oer_protocols_ieee80211_wire::power::Dbm::new(db),
-        oer_protocols_ieee80211_wire::power::Dbm::new(0),
+        oer_portable_values_power::Dbm::new(db),
+        oer_portable_values_power::Dbm::new(0),
     )
 }
 
@@ -592,7 +592,7 @@ fn associated_he_owner_keeps_low_metric_feature_gates_explicit() {
 
 #[test]
 fn a_link_s_metric_is_the_vendor_s_signed_byte_subtraction() {
-    use oer_protocols_ieee80211_wire::power::Dbm;
+    use oer_portable_values_power::Dbm;
     let metric = |rssi, floor| LinkMetric::new(Dbm::new(rssi), Dbm::new(floor)).snr().db();
     assert_eq!(metric(-30, -96), 66);
     assert_eq!(metric(100, -100), -56);

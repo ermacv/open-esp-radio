@@ -1192,6 +1192,7 @@ dependencies = [
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
+ "oer-portable-values-power",
  "oer-protocols-host-link-device",
  "oer-protocols-host-link-line",
  "oer-protocols-host-link-wire",
@@ -1999,6 +2000,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-images-station-he"
+version = "0.1.0"
+dependencies = [
+ "oer",
+ "oer-hil-images-station",
+]
+
+[[package]]
 name = "oer-hil-images-station-small"
 version = "0.1.0"
 dependencies = [
@@ -2186,6 +2195,7 @@ dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+ "oer-portable-values-power",
  "oer-protocols-bridges-ieee80211-ethernet",
  "oer-protocols-hil-agent",
  "oer-protocols-host-link-device",
@@ -2906,6 +2916,7 @@ dependencies = [
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+ "oer-portable-values-power",
 ]
 
 [[package]]
@@ -3432,6 +3443,10 @@ name = "oer-portable-values-counter"
 version = "0.1.0"
 
 [[package]]
+name = "oer-portable-values-power"
+version = "0.1.0"
+
+[[package]]
 name = "oer-portable-values-wire"
 version = "0.1.0"
 dependencies = [
@@ -3452,6 +3467,7 @@ dependencies = [
  "oer-portable-time-model",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
+ "oer-portable-values-power",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-core-controller",
@@ -3553,6 +3569,7 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-bounded",
+ "oer-portable-values-power",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-security",
  "oer-protocols-ieee80211-wire",
@@ -3616,6 +3633,7 @@ dependencies = [
  "oer-portable-records-contracts-events",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
+ "oer-portable-values-power",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-contracts-security",
@@ -3650,6 +3668,7 @@ dependencies = [
  "oer-portable-memory-placement",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
+ "oer-portable-values-power",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-contracts-security",
@@ -3677,6 +3696,7 @@ dependencies = [
  "oer-portable-time-model",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
+ "oer-portable-values-power",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-contracts-security",
@@ -3749,6 +3769,7 @@ dependencies = [
  "oer-portable-time-model",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
+ "oer-portable-values-power",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-contracts-security",
@@ -3770,6 +3791,7 @@ dependencies = [
  "oer-portable-time-model",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
+ "oer-portable-values-power",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-core-arbiter",
@@ -3809,6 +3831,7 @@ dependencies = [
  "oer-portable-crypto-software-hash",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
+ "oer-portable-values-power",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-contracts-security",
@@ -3833,6 +3856,7 @@ dependencies = [
  "oer-portable-records-contracts-events",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
+ "oer-portable-values-power",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-core-arbiter",
@@ -3857,6 +3881,7 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-bounded",
+ "oer-portable-values-power",
  "oer-portable-values-wire",
  "oer-protocols-ieee802-wire",
  "tempfile",
@@ -3958,6 +3983,7 @@ version = "0.1.0"
 dependencies = [
  "oer-build-regulatory-generate",
  "oer-portable-values-bounded",
+ "oer-portable-values-power",
 ]
 
 [[package]]
@@ -4244,6 +4270,7 @@ dependencies = [
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+ "oer-portable-values-power",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-contracts-security",
@@ -4430,6 +4457,7 @@ dependencies = [
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
+ "oer-portable-values-power",
  "oer-protocols-bridges-ieee80211-ethernet",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
@@ -5016,6 +5044,7 @@ dependencies = [
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
+ "oer-portable-values-power",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-core-datapath",
@@ -5137,6 +5166,7 @@ dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+ "oer-portable-values-power",
  "oer-protocols-bridges-ieee80211-ethernet",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
@@ -5200,6 +5230,7 @@ dependencies = [
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
+ "oer-portable-values-power",
  "oer-portable-values-wire",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
@@ -5309,6 +5340,7 @@ dependencies = [
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+ "oer-portable-values-power",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-contracts-security",

@@ -10,6 +10,7 @@ description = "Espressif's Wi-Fi MAC: the registers and the structures in RAM it
 readme = "README.md"
 
 [dependencies]
+oer-portable-values-power = { path = "../../../../portable/values/power" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics"] }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
 oer-portable-memory-dma = { path = "../../../../portable/memory/dma" }

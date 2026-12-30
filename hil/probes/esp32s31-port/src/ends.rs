@@ -13,6 +13,7 @@ use core::{
 use oer_hil_services_wifi_port::{self as service, Settled};
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::{Duration, Instant};
+use oer_portable_values_power::Snr;
 use oer_protocols_bridges_ieee80211_ethernet::RadioEnd as _;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -38,7 +39,6 @@ use oer_protocols_ieee80211_wire::block_ack::{
     frame::{BlockAckWindow, BufferSize},
     parse_block_ack_action,
 };
-use oer_protocols_ieee80211_wire::power::Snr;
 use oer_protocols_ieee80211_wire::status::StatusCode;
 use oer_protocols_ieee80211_wire::{
     data::MsduParts,

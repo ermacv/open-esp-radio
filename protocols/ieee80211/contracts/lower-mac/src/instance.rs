@@ -211,7 +211,6 @@ use oer_protocols_radio_regulatory::{Initiate, Refused, RegulatoryDomain};
 use crate::{Band, Channel, Ieee80211Capabilities, RegulatedChannel, SupportedChannel};
 use oer_protocols_ieee80211_wire::ap::profile::{Advertisement, ApChannel};
 use oer_protocols_ieee80211_wire::country::BssCountry;
-use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
 
 /// Why a channel is none of an instance's.
@@ -386,8 +385,7 @@ impl<K: Ieee80211Capabilities> BssChannel<K> {
             let permitted = channel.supported().permitted();
             letters = permitted.country().code();
             band = channel.channel().band();
-            *channel.channel().select_mut(&mut ceilings) =
-                Some(Dbm::new(permitted.eirp_limit().dbm()));
+            *channel.channel().select_mut(&mut ceilings) = Some(permitted.eirp_limit().dbm());
         }
         BssCountry::new(letters, band, &ceilings)
     }
@@ -446,6 +444,15 @@ impl<K: Ieee80211Capabilities> StationChannel<K> {
     ) -> Result<[Self; N], ChannelRefused> {
         each!(channels, |channel| Self::of(domain, *channel))
     }
+
+    /// The channel as the port is tuned to it.
+    pub const fn supported(self) -> SupportedChannel<K> {
+        match self {
+            Self::Active(ActiveChannel(channel)) | Self::Passive(PassiveChannel(channel)) => {
+                channel
+            }
+        }
+    }
 }
 
 impl<K> sealed::Sealed for BssChannel<K> {}
@@ -469,11 +476,7 @@ impl<K: Ieee80211Capabilities> InstanceChannel for StationChannel<K> {
     type Beacons = ();
 
     fn supported(self) -> SupportedChannel<K> {
-        match self {
-            Self::Active(ActiveChannel(channel)) | Self::Passive(PassiveChannel(channel)) => {
-                channel
-            }
-        }
+        Self::supported(self)
     }
 
     fn active(self) -> Option<ActiveChannel<K>> {

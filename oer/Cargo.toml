@@ -81,6 +81,7 @@ oer-protocols-ieee80211-core-roles-sta = { path = "../protocols/ieee80211/core/r
 oer-protocols-ieee80211-core-security-rsn = { path = "../protocols/ieee80211/core/security/rsn", optional = true }
 oer-protocols-ieee80211-core-upper-mac = { path = "../protocols/ieee80211/core/upper-mac", optional = true }
 oer-protocols-ieee80211-runtime = { path = "../protocols/ieee80211/runtime", optional = true }
+oer-portable-values-power = { path = "../portable/values/power" }
 oer-protocols-ieee80211-wire = { path = "../protocols/ieee80211/wire", optional = true }
 oer-protocols-network-contracts-ethernet = { path = "../protocols/network/contracts/ethernet", optional = true }
 oer-protocols-network-core = { path = "../protocols/network/core", optional = true }
