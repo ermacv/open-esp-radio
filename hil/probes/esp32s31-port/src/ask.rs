@@ -31,8 +31,6 @@ pub(crate) enum Ask {
     StartBss(StartBss),
     HearGroup(Key),
     Probe(Probe),
-    Cycle(oer_hil_services_wifi_port::Cycle),
-    Triggers(Option<u16>),
     Listen(Listen),
     SetPowerMode(PowerMode),
     Move(Move),

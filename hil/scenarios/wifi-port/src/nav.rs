@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group};
 use oer_hil_services_wifi_port::{
-    Counted, Cycle, Cycled, Join, Move, Moved, Protection, Reserves, Stay, Traffic, Triggers,
+    Cycle, Join, Measure, Move, Moved, Probe, Probed, Protection, Reserves, Stay, Traffic,
     Who::{self, Ap, Member, Nobody, Stranger, Third},
     Width,
 };
@@ -163,7 +163,13 @@ fn rows(cx: &mut Cx<'_>, file: &str, rows: &[Row]) -> Result<(), Failure> {
             after_millis,
             times: TIMES,
         };
-        let went = cx.device(speaks)?.call(cycle, STEP)?;
+        let went = cx.device(speaks)?.call(
+            Probe {
+                frames: 0,
+                measure: Some(Measure::Cycle(cycle)),
+            },
+            STEP,
+        )?;
         std::thread::sleep(Duration::from_millis(30));
         let after = count(cx, None)?;
         let [taken, answers, nulls, withheld] =
@@ -177,15 +183,21 @@ fn rows(cx: &mut Cx<'_>, file: &str, rows: &[Row]) -> Result<(), Failure> {
                 "went": format!("{went:?}"),
             }),
         );
-        check(matches!(went, Cycled::Went(_)), format!("{name}: {went:?}"))?;
+        let whole =
+            u16::from(TIMES) * (1 + u16::from(reserves.is_some()) + u16::from(ended_by.is_some()));
+        check(went == Probed::Sent(whole), format!("{name}: {went:?}"))?;
     }
     ear::heard(listening).map(|_| ())
 }
 
 fn count(cx: &mut Cx<'_>, install: Option<u16>) -> Result<[u16; 4], Failure> {
     let [asks, _] = STATIONS;
-    match cx.device(asks)?.call(Triggers { install }, STEP)? {
-        Counted::Counts(counts) => Ok(counts),
-        other @ Counted::Refused(_) => Err(Failure::Fail(format!("{other:?}"))),
+    let asked = Probe {
+        frames: 0,
+        measure: Some(Measure::Count(install)),
+    };
+    match cx.device(asks)?.call(asked, STEP)? {
+        Probed::Counts(counts) => Ok(counts),
+        other => Err(Failure::Fail(format!("{other:?}"))),
     }
 }

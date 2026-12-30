@@ -364,10 +364,6 @@ async fn live<'id, 'w>(
                     Ask::Probe(asked) => {
                         Reply::Host(Answer::Probed(radio.probes(asked, timer).await))
                     }
-                    Ask::Cycle(asked) => {
-                        Reply::Host(Answer::Cycled(radio.cycles(&asked, timer).await))
-                    }
-                    Ask::Triggers(install) => Reply::Host(Answer::Counted(radio.triggers(install))),
                     Ask::Listen(asked) => host(
                         role::listens(radio.on(timer.now()), asked.to),
                         Answer::Listening(Listening::Listens),
@@ -762,13 +758,13 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     }
 
     /// MEASURE: the frames of the host's, so many times.
-    async fn cycles(&mut self, asked: &service::Cycle, timer: &RadioTimer<'_>) -> service::Cycled {
+    async fn cycles(&mut self, asked: &service::Cycle, timer: &RadioTimer<'_>) -> Probed {
         // The speaker is linked with the board that answers.
         let third = role::numbered(0)
             .ok()
             .and_then(|peer| self.ends.net.address(peer));
         let Some(third) = third else {
-            return service::Cycled::Refused(Refusal::NotLinked);
+            return Probed::Refused(Refusal::NotLinked);
         };
         let mut went = 0_u16;
         for _ in 0..asked.times {
@@ -782,19 +778,19 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                         .saturating_add(Duration::from_micros(after_micros.into()));
                     while timer.now() < until {
                         if let Passed::NeedsStop = self.pass(timer, timer.wait_until(until)).await {
-                            return service::Cycled::Hung(went);
+                            return Probed::Sent(went);
                         }
                     }
                 }
                 let Some(bound) = timer.now().checked_add(BOUND) else {
-                    return service::Cycled::Hung(went);
+                    return Probed::Sent(went);
                 };
                 let Some(frame) = asked.frame(at, third) else {
                     continue;
                 };
                 match role::raw(self.on(timer.now()), &frame) {
                     Ok(owed) => self.owed = self.owed.and(owed),
-                    Err(refusal) => return service::Cycled::Refused(refusal),
+                    Err(refusal) => return Probed::Refused(refusal),
                 }
                 loop {
                     let (owed, end) = role::probed(self.on(timer.now()));
@@ -804,16 +800,16 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                         break;
                     }
                     if self.pass(timer, timer.wait_until(bound)).await.ends() {
-                        return service::Cycled::Hung(went);
+                        return Probed::Sent(went);
                     }
                 }
             }
         }
-        service::Cycled::Went(went)
+        Probed::Sent(went)
     }
 
     /// MEASURE: an HE association of the identifier, and the counts.
-    fn triggers(&mut self, install: Option<u16>) -> service::Counted {
+    fn triggers(&mut self, install: Option<u16>) -> Probed {
         use oer_protocols_ieee80211_contracts_lower_mac::ControlCommands as _;
         use oer_protocols_ieee80211_contracts_lower_mac::{HeAssociation, StationHe, ValueCommand};
         use oer_protocols_ieee80211_wire::he::{
@@ -821,7 +817,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         };
         if let Some(identifier) = install {
             let Ok(color) = oer_portable_values_bounded::bits::U8::new(service::COLOR) else {
-                return service::Counted::Refused(Refusal::StepFailed);
+                return Probed::Refused(Refusal::StepFailed);
             };
             let peer = HePeerState {
                 capability_prefix: [0; 24],
@@ -837,14 +833,14 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::NoRestriction,
             );
             let Ok(association) = association else {
-                return service::Counted::Refused(Refusal::StepFailed);
+                return Probed::Refused(Refusal::StepFailed);
             };
             self.port
                 .set_values(ValueCommand::SetHe(StationHe::He(association)));
         }
         match self.port.triggers() {
-            Some(counts) => service::Counted::Counts(counts),
-            None => service::Counted::Refused(Refusal::NotUp),
+            Some(counts) => Probed::Counts(counts),
+            None => Probed::Refused(Refusal::NotUp),
         }
     }
 
@@ -876,6 +872,11 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     /// Send the Probe Requests of `asked`, each behind the time that the last one's answer has: an
     /// access point answers one at a time.
     async fn probes(&mut self, asked: service::Probe, timer: &RadioTimer<'_>) -> Probed {
+        match asked.measure {
+            Some(service::Measure::Cycle(cycle)) => return self.cycles(&cycle, timer).await,
+            Some(service::Measure::Count(install)) => return self.triggers(install),
+            None => {}
+        }
         if !(1..=service::MOST_FRAMES).contains(&asked.frames) {
             return Probed::Refused(Refusal::Frames);
         }

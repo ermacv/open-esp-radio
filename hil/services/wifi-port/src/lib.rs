@@ -69,10 +69,6 @@ oer_protocols_host_link_wire::messages! {
     topic GroupSent = "port/group-sent";
     endpoint Probe = "port/probe" => Probed;
     topic Probed = "port/probed";
-    endpoint Cycle = "port/cycle" => Cycled;
-    topic Cycled = "port/cycled";
-    endpoint Triggers = "port/triggers" => Counted;
-    topic Counted = "port/counted";
     endpoint Listen = "port/listen" => Listening;
     topic Listening = "port/listening";
     endpoint SetPowerMode = "port/set-power-mode" => PowerModeSet;
@@ -278,6 +274,7 @@ pub enum GroupSent {
 pub struct Probe {
     /// How many, [`MOST_FRAMES`] at the most.
     pub frames: u16,
+    pub measure: Option<Measure>,
 }
 
 /// MEASURE: how a frame goes.
@@ -430,25 +427,13 @@ impl Cycle {
     }
 }
 
+/// MEASURE: what a [`Probe`] is in place of its Probe Requests.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub enum Cycled {
-    /// So many frames ended.
-    Went(u16),
-    Hung(u16),
-    Refused(Refusal),
-}
-
-/// MEASURE: install an HE association of this identifier first, where one is named; and tell the counts.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Triggers {
-    pub install: Option<u16>,
-}
-
-/// The Triggers taken, the answers, their QoS Nulls, the answers withheld.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub enum Counted {
-    Counts([u16; 4]),
-    Refused(Refusal),
+pub enum Measure {
+    /// How many of its frames ended is the answer.
+    Cycle(Cycle),
+    /// The counts, behind an HE association of this identifier where one is named.
+    Count(Option<u16>),
 }
 
 /// What the station's interface receives from now on.
@@ -507,6 +492,8 @@ pub enum Probed {
     Sent(u16),
     /// Nothing was sent.
     Refused(Refusal),
+    /// MEASURE: the Triggers taken, the answers, their QoS Nulls, the answers withheld.
+    Counts([u16; 4]),
 }
 
 /// Begin an agreement on blocks of frames with peer `at`, whose link has QoS: the board asks for it
@@ -1380,8 +1367,6 @@ oer_protocols_host_link_device::service! {
         HearGroup(HearGroup) => command hear_group,
         SendGroup(SendGroup) => command send_group,
         Probe(Probe) => command probe,
-        Cycle(Cycle) => command cycle,
-        Triggers(Triggers) => command triggers,
         Listen(Listen) => command listen,
         SetPowerMode(SetPowerMode) => command set_power_mode,
         Agree(Agree) => command agree,
