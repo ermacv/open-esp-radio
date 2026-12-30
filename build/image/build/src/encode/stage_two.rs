@@ -4,7 +4,7 @@
 //! The profile data is the host's view of the bootstrap's contract
 //! (`oer-soc-espressif-family-contracts-layout`'s `stage_two`), which this generic
 //! pipeline does not link; both check the shared fixture
-//! `soc/espressif/family/contracts/layout/fixtures/stage-two.txt`, so they agree.
+//! `soc/espressif/family/stage-two/fixtures/stage-two.txt`, so they agree.
 use crate::Result;
 use oer_build_chip_facts::StageTwo;
 use oer_portable_values_checksum::RecordCrc32;
@@ -192,7 +192,7 @@ mod tests {
     /// The fixture line `key` of the stage-two packing fixture the
     /// bootstrap's contract (`oer-soc-espressif-family-contracts-layout`) checks too.
     fn fixture(key: &str) -> String {
-        include_str!("../../../../../soc/espressif/family/contracts/layout/fixtures/stage-two.txt")
+        include_str!("../../../../../soc/espressif/family/stage-two/fixtures/stage-two.txt")
             .lines()
             .find_map(|line| Some(line.strip_prefix(key)?.strip_prefix(' ')?.to_owned()))
             .unwrap()

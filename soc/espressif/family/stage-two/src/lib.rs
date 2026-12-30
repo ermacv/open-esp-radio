@@ -5,6 +5,8 @@
 //! CRC and the bootstrap validates both before transferring control. The CRC
 //! covers the whole payload with the checksum field read as zero
 //! (`oer_portable_values_checksum::RecordCrc32`, its field at [`CRC_OFFSET`]).
+#![no_std]
+#![forbid(unsafe_code)]
 
 use core::mem::{offset_of, size_of};
 
@@ -84,23 +86,19 @@ pub const fn zeroed_of(image: &[u8]) -> Option<u32> {
 impl Header {
     /// Reads a header from the start of an image.
     pub fn from_le_bytes(image: &[u8]) -> Option<Self> {
-        let word = |index: usize| {
-            let bytes = image.get(index * 4..index * 4 + 4)?;
-            Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
-        };
         Some(Self {
-            magic: word(0)?,
-            abi_version: word(1)?,
-            load_address: word(2)?,
-            entry: word(3)?,
-            payload_end: word(4)?,
-            bss_start: word(5)?,
-            bss_end: word(6)?,
-            header_size: word(7)?,
-            text_start: word(8)?,
-            text_end: word(9)?,
-            harts: word(10)?,
-            payload_crc32: word(11)?,
+            magic: word_of(image, offset_of!(Header, magic))?,
+            abi_version: word_of(image, offset_of!(Header, abi_version))?,
+            load_address: word_of(image, offset_of!(Header, load_address))?,
+            entry: word_of(image, offset_of!(Header, entry))?,
+            payload_end: word_of(image, offset_of!(Header, payload_end))?,
+            bss_start: word_of(image, offset_of!(Header, bss_start))?,
+            bss_end: word_of(image, offset_of!(Header, bss_end))?,
+            header_size: word_of(image, offset_of!(Header, header_size))?,
+            text_start: word_of(image, offset_of!(Header, text_start))?,
+            text_end: word_of(image, offset_of!(Header, text_end))?,
+            harts: word_of(image, offset_of!(Header, harts))?,
+            payload_crc32: word_of(image, offset_of!(Header, payload_crc32))?,
         })
     }
 
@@ -131,7 +129,7 @@ impl Header {
         bytes
     }
 
-    /// Whether the magic, ABI version and header size match this contract.
+    /// Whether the magic, ABI version and header size match this format.
     pub const fn is_compatible(&self) -> bool {
         self.magic == MAGIC
             && self.abi_version == ABI_VERSION
@@ -225,7 +223,7 @@ mod tests {
     }
 
     #[test]
-    fn the_shared_packing_fixture_is_this_contract() {
+    fn the_shared_packing_fixture_is_this_format() {
         let hex = fixture("unpacked").as_bytes();
         let mut unpacked = [0_u8; 64];
         assert_eq!(hex.len(), unpacked.len() * 2);

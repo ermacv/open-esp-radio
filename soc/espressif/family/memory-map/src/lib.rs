@@ -4,6 +4,8 @@
 //! from the chip facts (`oer-build-chip-facts`); sizes describe the module's
 //! fitted memories and the staged-boot contract, not universal chip
 //! capabilities.
+#![no_std]
+#![forbid(unsafe_code)]
 
 /// A contiguous address range whose exclusive end fits in a `u32`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -17,7 +19,7 @@ impl Region {
     /// Fixed maps check admission in a const initializer.
     ///
     /// ```compile_fail,E0080
-    /// use oer_soc_espressif_family_contracts_layout::Region;
+    /// use oer_soc_espressif_family_memory_map::Region;
     /// const INVALID: Region = Region::new(u32::MAX, 1).expect("region fits");
     /// ```
     pub const fn new(origin: u32, length: u32) -> Option<Self> {
@@ -35,34 +37,34 @@ impl Region {
         self.length
     }
 
-    /// First address past the region.
+    /// First address past the region. It fits, as each constructor saw.
     pub const fn end(self) -> u32 {
-        self.origin + self.length
+        self.origin.wrapping_add(self.length)
     }
 
     /// The remainder of this region after its first `offset` bytes.
     /// Returns `None` when `offset` lies beyond the region.
     ///
     /// ```compile_fail,E0080
-    /// use oer_soc_espressif_family_contracts_layout::Region;
+    /// use oer_soc_espressif_family_memory_map::Region;
     /// const REGION: Region = Region::new(0x100, 0x100).expect("region fits");
     /// const INVALID: Region = REGION.after(0x101).expect("subregion fits");
     /// ```
     pub const fn after(self, offset: u32) -> Option<Self> {
-        if offset > self.length {
-            return None;
+        match (
+            self.origin.checked_add(offset),
+            self.length.checked_sub(offset),
+        ) {
+            (Some(origin), Some(length)) => Some(Self { origin, length }),
+            _ => None,
         }
-        Some(Self {
-            origin: self.origin + offset,
-            length: self.length - offset,
-        })
     }
 
     /// The first `length` bytes of this region.
     /// Returns `None` when `length` exceeds this region's length.
     ///
     /// ```compile_fail,E0080
-    /// use oer_soc_espressif_family_contracts_layout::Region;
+    /// use oer_soc_espressif_family_memory_map::Region;
     /// const REGION: Region = Region::new(0x100, 0x100).expect("region fits");
     /// const INVALID: Region = REGION.first(0x101).expect("subregion fits");
     /// ```
@@ -143,7 +145,7 @@ pub struct Layout {
     /// Bytes at the end of [`Self::retained`] that ESP-IDF's bootloader and
     /// RTC timer keep.
     pub retained_reserved_tail: u32,
-    /// The boot's stage word ([`crate::boot_stage`]): the last word of
+    /// The boot's stage word (`oer-soc-espressif-family-starts`): the last word of
     /// [`Self::retained`] below its reserved tail, from the chip's facts.
     /// The bootstrap and the runtime place their one cell of it here, and
     /// the runtime's other retained records end below it.
@@ -223,11 +225,17 @@ impl Layout {
         } else if self.retained_reserved_tail > self.retained.length {
             LayoutFault::RetainedTail
         } else if !self.boot_stage_word.is_multiple_of(4)
-            || !self
-                .retained
-                .contains_range(self.boot_stage_word as u64, self.boot_stage_word as u64 + 4)
-            || self.boot_stage_word as u64 + 4
-                > self.retained.end() as u64 - self.retained_reserved_tail as u64
+            || !match self.retained.first(
+                self.retained
+                    .length
+                    .saturating_sub(self.retained_reserved_tail),
+            ) {
+                Some(kept) => kept.contains_range(
+                    self.boot_stage_word as u64,
+                    (self.boot_stage_word as u64).saturating_add(4),
+                ),
+                None => false,
+            }
         {
             LayoutFault::BootStageWord
         // Per-hart guards belong to the chip's stack policy (`stack.toml`) and

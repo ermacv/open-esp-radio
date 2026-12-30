@@ -5,7 +5,7 @@
 /// as the layout's region.
 pub mod map {
     use oer_soc_espressif_esp32s31_knowledge::memory;
-    use oer_soc_espressif_family_contracts_layout::Region;
+    use oer_soc_espressif_family_memory_map::Region;
 
     /// `[memory] flash-xip`: the flash MMU's window.
     pub const FLASH_XIP: Region = const {

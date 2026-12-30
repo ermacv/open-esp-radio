@@ -3,7 +3,8 @@ use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::Duration;
 use oer_portable_values_checksum::RecordCrc32;
 use oer_soc_espressif_family_boot::wait::{BootBudget, WaitFailure};
-use oer_soc_espressif_family_contracts_layout::{Region, stage_two};
+use oer_soc_espressif_family_memory_map::Region;
+use oer_soc_espressif_family_stage_two as stage_two;
 use std::vec::Vec;
 
 /// A second of boot budget below a watchdog of two.
@@ -402,7 +403,7 @@ fn told(reason: Text, rest: &str) -> std::string::String {
 /// the table's name where they are another image's.
 #[test]
 fn a_refused_start_is_told_by_the_next_one() {
-    use oer_soc_espressif_family_contracts_layout::starts::Refused;
+    use oer_soc_espressif_family_starts::words::Refused;
     let (step, reason) = (text!("flash-tuning"), text!("boot-wait-timeout"));
     let why = Refused {
         table: 7,
@@ -587,7 +588,7 @@ fn a_read_point_is_said_as_it_goes_on_and_as_it_ends_a_start() {
         BootFailure,
         psram::{PsramFailure, ReadPointTaken, ReadWindow, SensorCode},
     };
-    use oer_soc_espressif_family_contracts_layout::starts::PsramRead;
+    use oer_soc_espressif_family_starts::words::PsramRead;
     let window = ReadWindow { first: 7, last: 22 };
     let taken = ReadPointTaken {
         window,

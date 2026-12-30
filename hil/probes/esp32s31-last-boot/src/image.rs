@@ -34,10 +34,10 @@ use oer_soc_espressif_esp32s31_hal::{
     },
     system::{cores::Cores, platform::Port},
 };
-use oer_soc_espressif_family_contracts_layout::starts::{checked, read};
 use oer_soc_espressif_family_interrupt_table::Leaves;
 use oer_soc_espressif_family_platform_executor::{Root, Waits};
 use oer_soc_espressif_family_platform_runtime::{Handoff, name};
+use oer_soc_espressif_family_starts::words::{checked, read};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];

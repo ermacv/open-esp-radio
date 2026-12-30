@@ -9,16 +9,14 @@ use oer_portable_machine_mmio::{read_volatile, write_volatile};
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_values_checksum::by_word::RecordCrc32ByWord;
 use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline};
+use oer_soc_espressif_family_memory_map::Layout;
+use oer_soc_espressif_family_stage_two::{CRC_OFFSET, Header as RuntimeHeader};
 #[cfg(any(test, target_arch = "riscv32"))]
-use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
+use oer_soc_espressif_family_starts::stage::BootStage;
 #[cfg(any(test, target_arch = "riscv32"))]
-use oer_soc_espressif_family_contracts_layout::starts::Refused;
+use oer_soc_espressif_family_starts::words::Refused;
 #[cfg(target_arch = "riscv32")]
-use oer_soc_espressif_family_contracts_layout::starts::Stood;
-use oer_soc_espressif_family_contracts_layout::{
-    Layout,
-    stage_two::{CRC_OFFSET, Header as RuntimeHeader},
-};
+use oer_soc_espressif_family_starts::words::Stood;
 
 use oer_protocols_host_link_line::text;
 #[cfg(any(test, target_arch = "riscv32"))]
@@ -79,7 +77,7 @@ pub fn start(stood: Stood) -> Found {
 pub struct Found {
     previous: crate::stage_word::Previous,
     refused: Option<Refused>,
-    start: Option<oer_soc_espressif_family_contracts_layout::starts::Start>,
+    start: Option<oer_soc_espressif_family_starts::words::Start>,
     stood: Stood,
 }
 
@@ -254,9 +252,9 @@ pub(crate) fn psram_told(
         oer_soc_espressif_family_boot::psram::ReadPointTaken,
         oer_soc_espressif_family_boot::BootFailure,
     >,
-) -> Option<oer_soc_espressif_family_contracts_layout::starts::PsramRead> {
+) -> Option<oer_soc_espressif_family_starts::words::PsramRead> {
     use oer_soc_espressif_family_boot::{BootFailure, psram::PsramFailure};
-    use oer_soc_espressif_family_contracts_layout::starts::PsramRead;
+    use oer_soc_espressif_family_starts::words::PsramRead;
     match found {
         Ok(taken) => Some(PsramRead::At {
             first: taken.window.first,
@@ -365,7 +363,7 @@ pub fn flash_tuned(
 /// constant. A payload too short to hold a header only type-checks (an empty
 /// stand-in): its entry is 0, which no header names, and [`stage`] rejects it.
 pub const fn runtime_entry(payload: &[u8]) -> usize {
-    match oer_soc_espressif_family_contracts_layout::stage_two::entry_of(payload) {
+    match oer_soc_espressif_family_stage_two::entry_of(payload) {
         Some(entry) => entry as usize,
         None => 0,
     }
@@ -376,7 +374,7 @@ pub const fn runtime_entry(payload: &[u8]) -> usize {
 /// secondary. A payload too short to hold a header (an empty stand-in) uses
 /// none, and [`stage`] rejects it.
 pub const fn runtime_harts(payload: &[u8]) -> u32 {
-    match oer_soc_espressif_family_contracts_layout::stage_two::harts_of(payload) {
+    match oer_soc_espressif_family_stage_two::harts_of(payload) {
         Some(harts) => harts,
         None => 0,
     }
@@ -385,7 +383,7 @@ pub const fn runtime_harts(payload: &[u8]) -> u32 {
 /// The octets that [`stage`] zeroes behind the packed runtime `payload`, for the chip's count of
 /// what a start takes. A payload too short to hold a header has none, and is rejected there.
 pub const fn runtime_zeroed(payload: &[u8]) -> usize {
-    match oer_soc_espressif_family_contracts_layout::stage_two::zeroed_of(payload) {
+    match oer_soc_espressif_family_stage_two::zeroed_of(payload) {
         Some(zeroed) => zeroed as usize,
         None => 0,
     }
@@ -509,7 +507,7 @@ impl<'a> Published<'a> {
 ///
 /// ```compile_fail,E0499
 /// use oer_soc_espressif_family_platform_bootstrap::stage;
-/// use oer_soc_espressif_family_contracts_layout::Layout;
+/// use oer_soc_espressif_family_memory_map::Layout;
 /// fn rewrite(
 ///     layout: &Layout,
 ///     payload: &[u8],

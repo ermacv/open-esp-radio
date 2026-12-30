@@ -14,9 +14,8 @@ use std::collections::BTreeSet;
 use oer_build_chip_boot_chain::second_stage::{self, SecondStage};
 use oer_build_chip_facts::{Facts, Region, RegionName};
 use oer_build_chip_profile::Profile;
-use oer_soc_espressif_family_contracts_layout::{
-    Layout, Region as LayoutRegion, zeroed::RUNTIME_ZEROED_REGIONS,
-};
+use oer_soc_espressif_family_contracts_layout::zeroed::RUNTIME_ZEROED_REGIONS;
+use oer_soc_espressif_family_memory_map::{Layout, Region as LayoutRegion};
 
 const CHIPS: [(&str, Layout); 1] = [(
     "esp32s31",

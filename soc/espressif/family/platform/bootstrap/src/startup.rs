@@ -13,8 +13,9 @@ use oer_soc_espressif_family_boot::{
     mmu,
     wait::{Boot, BootBudget, BootDeadline, BootWait},
 };
-use oer_soc_espressif_family_contracts_layout::{Layout, starts::Stood};
 use oer_soc_espressif_family_contracts_platform::EarlyFrames;
+use oer_soc_espressif_family_memory_map::Layout;
+use oer_soc_espressif_family_starts::words::Stood;
 
 /// The chip's binding to the family cold-start sequence. No method chooses
 /// cross-block startup order; that order belongs to `run`.
@@ -403,7 +404,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     };
     use oer_protocols_host_link_line::text;
     use oer_protocols_host_link_wire::Table;
-    use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
+    use oer_soc_espressif_family_starts::stage::BootStage;
     // SAFETY: the reset entry calls this once, first of all, by this function's
     // contract, and no other code of the image begins a series.
     let rights = unsafe { Rights::begin() };

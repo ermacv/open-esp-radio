@@ -1435,8 +1435,9 @@ dependencies = [
  "oer-os-files",
  "oer-os-process",
  "oer-os-serial",
+ "oer-portable-values-address-space",
  "oer-portable-values-bounded",
- "oer-soc-espressif-family-contracts-layout",
+ "oer-soc-espressif-family-starts",
  "serde",
  "serde_json",
  "serialport",
@@ -1480,6 +1481,7 @@ version = "0.1.0"
 dependencies = [
  "md-5 0.11.0",
  "oer-build-chip-facts",
+ "oer-portable-values-address-space",
  "oer-portable-values-checksum",
  "oer-portable-values-wire",
  "serde",
@@ -1504,6 +1506,7 @@ dependencies = [
  "oer-os-files",
  "oer-soc-espressif-esp32s31-platform-layout",
  "oer-soc-espressif-family-contracts-layout",
+ "oer-soc-espressif-family-memory-map",
  "serde",
  "toml",
 ]
@@ -2158,6 +2161,7 @@ dependencies = [
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
+ "oer-soc-espressif-family-starts",
 ]
 
 [[package]]
@@ -2979,6 +2983,7 @@ dependencies = [
  "oer-lab-model",
  "oer-os-files",
  "oer-os-process",
+ "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "serde",
 ]
@@ -3987,6 +3992,7 @@ dependencies = [
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-platform-bootstrap",
+ "oer-soc-espressif-family-starts",
 ]
 
 [[package]]
@@ -4402,6 +4408,7 @@ dependencies = [
  "oer-soc-espressif-family-drivers-pmu",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
+ "oer-soc-espressif-family-memory-map",
  "oer-tools-test-ui-cases",
  "static_assertions",
 ]
@@ -4794,6 +4801,8 @@ version = "0.1.0"
 dependencies = [
  "oer-build-chip-render",
  "oer-soc-espressif-family-contracts-layout",
+ "oer-soc-espressif-family-memory-map",
+ "oer-soc-espressif-family-stage-two",
 ]
 
 [[package]]
@@ -4856,12 +4865,11 @@ dependencies = [
 name = "oer-soc-espressif-family-contracts-layout"
 version = "0.1.0"
 dependencies = [
- "bytemuck",
  "oer-build-chip-facts",
  "oer-build-chip-render",
  "oer-portable-machine-mmio",
  "oer-portable-memory-placement",
- "oer-portable-values-checksum",
+ "oer-soc-espressif-family-starts",
 ]
 
 [[package]]
@@ -4923,6 +4931,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-soc-espressif-family-memory-map"
+version = "0.1.0"
+
+[[package]]
 name = "oer-soc-espressif-family-platform-bootstrap"
 version = "0.1.0"
 dependencies = [
@@ -4944,6 +4956,9 @@ dependencies = [
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
+ "oer-soc-espressif-family-memory-map",
+ "oer-soc-espressif-family-stage-two",
+ "oer-soc-espressif-family-starts",
 ]
 
 [[package]]
@@ -4995,6 +5010,7 @@ dependencies = [
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
+ "oer-soc-espressif-family-starts",
  "oer-tools-test-ui-cases",
 ]
 
@@ -5053,6 +5069,21 @@ dependencies = [
 [[package]]
 name = "oer-soc-espressif-family-registers-analog-i2c"
 version = "0.1.0"
+
+[[package]]
+name = "oer-soc-espressif-family-stage-two"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-values-checksum",
+]
+
+[[package]]
+name = "oer-soc-espressif-family-starts"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "oer-build-chip-render",
+]
 
 [[package]]
 name = "oer-tools-fw"

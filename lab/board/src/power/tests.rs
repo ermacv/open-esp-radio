@@ -1,10 +1,11 @@
 use super::*;
 use oer_board_device::examine::ResetCauseField;
+use oer_portable_values_address_space::Address;
 use oer_portable_values_bounded::{Index, Length};
 
 fn cause(code: u32) -> ResetCause {
     ResetCauseField {
-        address: 0x2070_1030,
+        address: Address::new(0x2070_1030),
         bit_offset: Index::constant::<1>(),
         bit_width: Length::constant::<6>(),
         power_on: 1,

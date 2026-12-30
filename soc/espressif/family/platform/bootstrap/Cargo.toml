@@ -21,6 +21,9 @@ oer-soc-espressif-family-boot = { path = "../../boot" }
 oer-ip-espressif-systimer-access-order = { path = "../../../../../ip/espressif/systimer/access-order" }
 oer-portable-machine-riscv = { path = "../../../../../portable/machine/riscv" }
 oer-soc-espressif-family-contracts-layout.workspace = true
+oer-soc-espressif-family-memory-map.workspace = true
+oer-soc-espressif-family-stage-two.workspace = true
+oer-soc-espressif-family-starts.workspace = true
 oer-soc-espressif-family-contracts-platform = { path = "../../contracts/platform" }
 
 [build-dependencies]

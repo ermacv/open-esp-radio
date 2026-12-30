@@ -1,4 +1,4 @@
-//! The boot's stage word ([`oer_soc_espressif_family_contracts_layout::boot_stage`])
+//! The boot's stage word ([`oer_soc_espressif_family_starts::stage`])
 //! as the runtime writes it.
 //!
 //! Two writers take turns on the one word at the chip's fixed address
@@ -8,7 +8,7 @@
 //! [`entry!`](crate::entry)). Each image has its own cell, which its linker
 //! places at that address; neither writes while the other runs.
 
-use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
+use oer_soc_espressif_family_starts::stage::BootStage;
 
 oer_soc_espressif_family_contracts_layout::retained_static! {
     static WORD: boot stage;
@@ -40,7 +40,7 @@ pub fn entered() {
 
 #[cfg(test)]
 mod tests {
-    use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
+    use oer_soc_espressif_family_starts::stage::BootStage;
 
     #[test]
     fn the_runtime_records_that_it_entered() {

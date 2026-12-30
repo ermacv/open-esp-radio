@@ -268,6 +268,9 @@ members = [
     "tools/test/passes/program",
     "soc/espressif/family/platform/bootstrap",
     "soc/espressif/family/contracts/layout",
+    "soc/espressif/family/memory-map",
+    "soc/espressif/family/stage-two",
+    "soc/espressif/family/starts",
     "soc/espressif/family/platform/runtime",
     "soc/espressif/esp32s31/platform/board",
     "soc/espressif/esp32s31/bootstrap",
@@ -522,6 +525,9 @@ default-members = [
     "build/registers/generate",
     "tools/test/layers",
     "soc/espressif/family/contracts/layout",
+    "soc/espressif/family/memory-map",
+    "soc/espressif/family/stage-two",
+    "soc/espressif/family/starts",
     "soc/espressif/family/platform/runtime",
     "soc/espressif/esp32s31/platform/layout",
 ]
@@ -541,6 +547,9 @@ publish = false
 static_assertions = "1.1.0"
 static_cell = "2.1.1"
 oer-soc-espressif-family-contracts-layout = { path = "soc/espressif/family/contracts/layout" }
+oer-soc-espressif-family-memory-map = { path = "soc/espressif/family/memory-map" }
+oer-soc-espressif-family-stage-two = { path = "soc/espressif/family/stage-two" }
+oer-soc-espressif-family-starts = { path = "soc/espressif/family/starts" }
 oer-ip-espressif-wifi-mac-receive-order = { path = "ip/espressif/wifi-mac/receive-order" }
 oer-soc-espressif-family-drivers-usb-serial-jtag = { path = "soc/espressif/family/drivers/usb-serial-jtag" }
 oer-soc-espressif-esp32s31-platform-layout = { path = "soc/espressif/esp32s31/platform/layout" }

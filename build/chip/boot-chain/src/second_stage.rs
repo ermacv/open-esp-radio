@@ -13,6 +13,7 @@ use alloc::{format, string::String};
 use core::num::NonZeroU8;
 
 use oer_build_chip_facts::{FlashMode, Kept, Memory, Region, Result, Rom, Source, Widths};
+use oer_portable_values_address_space::{Address, Image, Offset};
 use serde::Deserialize;
 
 /// The second stage of chip `chip`, relative to the root.
@@ -181,18 +182,18 @@ pub fn bootstrap_sram(memory: &Memory, rom: Option<&Rom>, stage: &SecondStage) -
 /// The bytes the bootstrap counts the starts in, and hands on
 /// where each hart stood, the slow clock's rate, the PSRAM's read point, what it said on the
 /// console and why it refused: seventeen words
-/// (`oer_soc_espressif_family_contracts_layout::starts::StartWords`).
+/// (`oer_soc_espressif_family_starts::words::StartWords`).
 pub const START_BYTES: u32 = 17 * Widths::WORD_BYTES;
 
 /// The address of the bootstrap's count of the starts: [`START_BYTES`] right
 /// below the boot's stage word.
-pub fn start_words(memory: &Memory, stage: &SecondStage) -> Result<u32> {
+pub fn start_words(memory: &Memory, stage: &SecondStage) -> Result<Address<Image>> {
     let word = boot_stage_word(memory, stage)?;
     memory
         .retained
         .and_then(|retained| {
-            word.checked_sub(START_BYTES)
-                .filter(|start| *start >= retained.origin())
+            word.checked_sub_offset(Offset::new(START_BYTES))
+                .filter(|start| *start >= Address::new(retained.origin()))
         })
         .ok_or_else(|| {
             format!(
@@ -205,19 +206,18 @@ pub fn start_words(memory: &Memory, stage: &SecondStage) -> Result<u32> {
 }
 
 /// The address of the boot's stage word
-/// (`oer_soc_espressif_family_contracts_layout::boot_stage`), one word of the ISA
+/// (`oer_soc_espressif_family_starts::stage`), one word of the ISA
 /// ([`Widths::WORD_BYTES`]): the last word of the
 /// chip's retained memory below `stage`'s reserved tail.
-pub fn boot_stage_word(memory: &Memory, stage: &SecondStage) -> Result<u32> {
+pub fn boot_stage_word(memory: &Memory, stage: &SecondStage) -> Result<Address<Image>> {
     let tail = stage.memory()?.retained_reserved_tail;
     let retained = memory
         .retained
         .ok_or("the boot's stage word needs the chip's retained memory")?;
-    retained
-        .end()
-        .checked_sub(tail)
-        .and_then(|below| below.checked_sub(Widths::WORD_BYTES))
-        .filter(|word| *word >= retained.origin())
+    Address::new(retained.end())
+        .checked_sub_offset(Offset::new(tail))
+        .and_then(|below| below.checked_sub_offset(Offset::new(Widths::WORD_BYTES)))
+        .filter(|word| *word >= Address::new(retained.origin()))
         .ok_or_else(|| {
             format!(
                 "{}: the retained tail of {tail} bytes leaves no room for the boot's stage \

@@ -36,6 +36,7 @@ oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
 oer-soc-espressif-family-interrupt-table = { path = "../../family/interrupt-table" }
 oer-soc-espressif-family-contracts-layout.workspace = true
+oer-soc-espressif-family-memory-map.workspace = true
 oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics", "zeroable_atomics", "zeroable_maybe_uninit"] }
 oer-portable-bus-byte-registers = { path = "../../../../portable/bus/byte-registers" }

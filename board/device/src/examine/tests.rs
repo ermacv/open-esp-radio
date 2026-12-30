@@ -58,8 +58,8 @@ fn an_examination_names_each_hart_s_registers_or_why_it_was_not_read() {
 const RUNTIME_ENTERED: u32 = 0xb007_0009;
 
 /// The reset cause's word and the boot's stage word of one examination.
-const CAUSE: u32 = 0x2070_1030;
-const STAGE: u32 = 0x2e00_7fe4;
+const CAUSE: Address<Image> = Address::new(0x2070_1030);
+const STAGE: Address<Image> = Address::new(0x2e00_7fe4);
 
 #[test]
 fn a_stage_word_that_records_no_stage_is_kept_with_no_stage() {

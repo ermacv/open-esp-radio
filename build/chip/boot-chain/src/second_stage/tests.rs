@@ -131,13 +131,16 @@ fn a_rom_range_kept_until_stage_two_is_refused_in_the_bootstrap_s_sram() {
 fn the_boot_stage_word_is_the_last_word_below_the_retained_tail() {
     let facts = facts();
     let memory = facts.memory.as_ref().unwrap();
-    assert_eq!(boot_stage_word(memory, &s31()).unwrap(), 0x2e00_7fe4);
+    assert_eq!(
+        boot_stage_word(memory, &s31()).unwrap(),
+        Address::new(0x2e00_7fe4)
+    );
     let length = memory.retained.unwrap().length();
     let mut stage = s31();
     stage.memory.as_mut().unwrap().retained_reserved_tail = length - 4;
     assert_eq!(
         boot_stage_word(memory, &stage).unwrap(),
-        memory.retained.unwrap().origin()
+        Address::new(memory.retained.unwrap().origin())
     );
     for tail in [length - 3, 0x1_0000, u32::MAX] {
         stage.memory.as_mut().unwrap().retained_reserved_tail = tail;
@@ -150,7 +153,10 @@ fn the_boot_stage_word_is_the_last_word_below_the_retained_tail() {
     stage.memory.as_mut().unwrap().retained_reserved_tail = length - 4;
     let error = start_words(memory, &stage).unwrap_err().to_string();
     assert!(error.contains("no room for the count"), "{error}");
-    assert_eq!(start_words(memory, &s31()).unwrap(), 0x2e00_7fa0);
+    assert_eq!(
+        start_words(memory, &s31()).unwrap(),
+        Address::new(0x2e00_7fa0)
+    );
     let mut without = memory.clone();
     without.retained = None;
     assert!(boot_stage_word(&without, &s31()).is_err());

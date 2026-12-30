@@ -1,5 +1,5 @@
 //! The count of the chip's starts, in reset-retained memory: the words the bootstrap
-//! writes beside the boot's stage word ([`crate::boot_stage`]), right below it, and the
+//! writes beside the boot's stage word ([`crate::stage`]), right below it, and the
 //! runtime reads.
 //!
 //! A start ends without a word where a watchdog expired, the supply fell or the
@@ -21,7 +21,7 @@
 
 use core::num::NonZeroU32;
 
-use crate::boot_stage::BootStage;
+use crate::stage::BootStage;
 
 /// The number of a start since the count began, from one on.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -421,7 +421,7 @@ impl PsramRead {
 #[cfg(test)]
 mod tests {
     use super::{Mark, PsramRead, Refused, Spoken, Start, StartWords, checked, read};
-    use crate::boot_stage::BootStage;
+    use crate::stage::BootStage;
 
     #[test]
     fn each_start_has_the_next_number_and_keeps_where_the_last_one_ended() {

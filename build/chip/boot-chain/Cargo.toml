@@ -15,6 +15,7 @@ oer-build-chip-facts = { path = "../facts" }
 # The binary partition table's fields.
 oer-portable-values-wire = { path = "../../../portable/values/wire" }
 # The checksum of an entry of the OTA data.
+oer-portable-values-address-space = { path = "../../../portable/values/address-space" }
 oer-portable-values-checksum = { path = "../../../portable/values/checksum" }
 md-5 = { workspace = true }
 serde = { version = "=1.0.230", default-features = false, features = ["alloc", "derive"] }

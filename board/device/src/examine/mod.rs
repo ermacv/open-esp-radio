@@ -6,8 +6,9 @@ use std::{path::Path, time::Duration};
 use oer_board_identity::DeviceId;
 use oer_build_chip_boot_chain::second_stage::{self, SecondStage};
 use oer_build_chip_profile::{Profile, Tree};
+use oer_portable_values_address_space::{Address, Image};
 use oer_portable_values_bounded::{Index, Length};
-use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
+use oer_soc_espressif_family_starts::stage::BootStage;
 
 use crate::openocd::{HartState, HartView, Openocd};
 
@@ -20,7 +21,7 @@ pub struct Words {
     /// Where the chip holds why it last reset, which a power cycle reads too.
     pub reset_cause: Option<ResetCauseField>,
     /// The address of the boot's stage word, from the chip's facts.
-    pub boot_stage: Option<u32>,
+    pub boot_stage: Option<Address<Image>>,
 }
 
 impl Words {
@@ -125,7 +126,7 @@ pub struct BoardExamination {
 
 /// The boot's stage word as read by the board's JTAG: the raw word and the
 /// stage it records, none when it records no stage
-/// (`oer_soc_espressif_family_contracts_layout::boot_stage`).
+/// (`oer_soc_espressif_family_starts::stage`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BootStageRead {
     pub word: u32,
@@ -172,7 +173,10 @@ impl BoardExamination {
 /// The boot's stage word among the `words` an examination read, found at
 /// its own `address`: its value and the stage it records, or none when the
 /// word was not read.
-fn boot_stage_at(words: &[(u32, Option<u32>)], address: u32) -> Option<BootStageRead> {
+fn boot_stage_at(
+    words: &[(Address<Image>, Option<u32>)],
+    address: Address<Image>,
+) -> Option<BootStageRead> {
     words
         .iter()
         .find(|(read, _)| *read == address)
@@ -189,7 +193,7 @@ fn boot_stage_at(words: &[(u32, Option<u32>)], address: u32) -> Option<BootStage
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResetCauseField {
     /// The address of the word holding the field.
-    pub address: u32,
+    pub address: Address<Image>,
     pub bit_offset: Index<32>,
     pub bit_width: Length<32>,
     pub power_on: u32,
@@ -221,7 +225,8 @@ impl ResetCauseField {
             .ok_or_else(|| format!("no field {}", profile.field))?;
         let address = match model.register(register).map(|register| register.location) {
             Some(oer_build_registers_model::chip_model::Location::Mmio { address }) => {
-                u32::try_from(address).map_err(|_| format!("{register} lies above 4 GiB"))?
+                Address::of_field("a register", address)
+                    .map_err(|_| format!("{register} lies above 4 GiB"))?
             }
             _ => return Err(format!("no MMIO register {register}")),
         };
