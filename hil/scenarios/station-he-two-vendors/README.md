@@ -8,7 +8,7 @@ router chooses by a request from what it never does. Its library is that of [`st
 **It judges nothing**, so it is run by hand. In one join of each, for ten seconds a row, this host sends to the `dut`
 alone, to the `other` alone, and to both, more to each than the air carries, and then the same in the other order. Beside
 each row stand the router's own count of its HE PPDUs, those of several users by resource units and by spatial streams, and
-what it sent each and sent again. The two receivers are asked nothing meanwhile. `<role>-said` has what the laptop heard of
+how many frames it sent each again. The two receivers are asked nothing meanwhile. `<role>-said` has what the laptop heard of
 each request.
 
 The vendor's image is a guest on both boards ([the harness](../../host/harness/README.md#a-guest)), and ESP-IDF has to be on

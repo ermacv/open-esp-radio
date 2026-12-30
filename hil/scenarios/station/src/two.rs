@@ -148,7 +148,6 @@ fn row_of_the_vendors(
         each.insert(
             (*role).to_owned(),
             json!({
-                "packets": behind.tx_packets.saturating_sub(before.tx_packets),
                 "sent_again": behind.tx_retries.saturating_sub(before.tx_retries),
                 "failed": behind.tx_failed.saturating_sub(before.tx_failed),
                 "last_rate": behind.tx_bitrate.as_ref().map(|rate| &rate.text),
