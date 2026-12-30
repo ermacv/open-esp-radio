@@ -5,7 +5,7 @@ use std::io::Read as _;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
-use oer_hil_host_air::{Joining, Levels, Rates, Sent, Way, joining, levels, sent_by};
+use oer_hil_host_air::{Joining, Levels, Overlap, Rates, Sent, Way, joining, levels, sent_by};
 use oer_hil_host_harness::{Cause, Cx, Failure, Need, Operating, Operation};
 use oer_lab_records::{
     claims::spectrum::{self, Emits},
@@ -13,8 +13,8 @@ use oer_lab_records::{
     phone::{PhoneJoined, PhoneOperation},
     readiness::{LAPTOP, OBSERVER, ROUTER},
     router::{
-        CAPTURE_OCTETS, CaptureWidth, HeldRate, RouterChannelWidth, RouterCoexistence,
-        RouterFormat, RouterOperation, RouterSecurity, RouterStation,
+        CAPTURE_OCTETS, CaptureWidth, HeldRate, ManagementProtection, RouterChannelWidth,
+        RouterCoexistence, RouterFormat, RouterOperation, RouterSecurity, RouterStation,
     },
     station_link::StationLink,
 };
@@ -128,11 +128,34 @@ impl Network {
         Self::drawn()
     }
 
+    /// The same of `format`, by WPA2, which does with others on its channels as `coexistence` says.
+    pub fn among_others(
+        &self,
+        cx: &mut Cx<'_>,
+        name: &str,
+        format: RouterFormat,
+        coexistence: RouterCoexistence,
+    ) -> Result<(), Failure> {
+        let security = RouterSecurity::Wpa2(ManagementProtection::Offered);
+        self.served_so(cx, name, (security, format, coexistence), None)
+    }
+
     fn applied(
         &self,
         cx: &mut Cx<'_>,
         name: &str,
         (security, format): (RouterSecurity, RouterFormat),
+        password_identifier: Option<String>,
+    ) -> Result<(), Failure> {
+        let of_it = (security, format, RouterCoexistence::Ignored);
+        self.served_so(cx, name, of_it, password_identifier)
+    }
+
+    fn served_so(
+        &self,
+        cx: &mut Cx<'_>,
+        name: &str,
+        (security, format, coexistence): (RouterSecurity, RouterFormat, RouterCoexistence),
         password_identifier: Option<String>,
     ) -> Result<(), Failure> {
         cx.operate(
@@ -145,7 +168,7 @@ impl Network {
                     channel: CHANNEL,
                     format,
                     security,
-                    coexistence: RouterCoexistence::Ignored,
+                    coexistence,
                     forward_host: Some(this_host()?),
                 },
             },
@@ -388,6 +411,11 @@ impl Listens {
         )?;
         listening.ready(READY)?;
         Ok(Self(listening))
+    }
+
+    /// It ends: what `station` did for the networks that overlap its own.
+    pub fn ends_with_overlap(self, station: Eui48) -> Result<Overlap, Failure> {
+        Overlap::of(&self.octets()?, station).map_err(cut)
     }
 
     /// It ends: the rates of the frames of `way`.

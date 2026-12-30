@@ -8,6 +8,7 @@ mod held;
 mod life;
 mod measured;
 mod network;
+mod overlap;
 mod station;
 mod traffic;
 mod turns;
@@ -232,6 +233,7 @@ pub fn main(name: &'static str, image: &'static str, judges: At40) -> Main {
         &[
             Group::built(&[("dut", &[])], &CASES).leasing(&network::NEEDS),
             Group::built(&[("dut", &[])], &life::CASES).leasing(&network::WIDE_NEEDS),
+            Group::built(&[("dut", &[])], &overlap::CASES).leasing(&network::HEARD_NEEDS),
             Group::built(&[("dut", &["speed"])], &SPEED).leasing(&network::HEARD_NEEDS),
             Group::built(&[("dut", &["speed"])], at_40).leasing(&network::HEARD_NEEDS),
         ],
