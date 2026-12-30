@@ -25,4 +25,4 @@ it took, and gives it to the shell until the shell ends. Tried inside one:
 - Without `--board` they are refused where several boards are plugged in, as outside.
 - A command that ends leaves the board to the shell; what it wrote runs on.
 
-The service ends every lease after an hour (`HARD_LIMIT`), and the shell with it. A lease without `--air` shares the air.
+The service ends every lease after two hours (`HARD_LIMIT`), and the shell with it. A lease without `--air` shares the air.

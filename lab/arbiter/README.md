@@ -36,7 +36,7 @@ recoveries the scheduler returns and reports each driver's confirmation.
   board, the router) is ready, and, when it uses the air (the air, a
   frequency range or the whole stand), what every other stateful resource
   of the stand may put on the air is known ([`readiness`](src/readiness.rs)).
-- The service ends a lease at `HARD_LIMIT` (one hour), on `cargo stand
+- The service ends a lease at `HARD_LIMIT` (two hours), on `cargo stand
   preempt ID --reason TEXT`, and for a waiting maintenance request that
   conflicts with it; divisible work held for `MIN_SLICE` (ten minutes) is
   asked to yield to a waiting owner with a higher balance. A preempted lease
