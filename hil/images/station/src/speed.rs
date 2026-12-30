@@ -30,6 +30,11 @@ pub trait Idles {
     fn idle(&self) -> Option<Duration>;
     /// A window of its account begins.
     fn begins(&mut self) {}
+    /// MEASURE (770/10): the same of the network's own hart, and what it did.
+    fn begin_here(&self) {}
+    fn counted_here(&self) -> Option<Spent> {
+        None
+    }
     /// What the hart did since the window began, of an image that counts it.
     fn spent(&mut self) -> Option<Spent> {
         None
@@ -108,6 +113,7 @@ struct Window<'a, I> {
 
 impl<'a, I: Idles> Window<'a, I> {
     fn from(begun: Instant, idles: &'a I) -> Self {
+        idles.begin_here();
         Self {
             begun,
             idle: idles.idle(),
@@ -123,8 +129,17 @@ impl<'a, I: Idles> Window<'a, I> {
             idle_us: self.waited(),
             beside: None,
             refused: None,
-            spent: None,
+            spent: self.counted(now),
         }
+    }
+
+    /// MEASURE (770/10).
+    fn counted(&self, now: Instant) -> Option<Spent> {
+        self.idles.counted_here().map(|spent| Spent {
+            us: whole(now.saturating_duration_since(self.begun)),
+            idle_us: self.waited().unwrap_or(0),
+            ..spent
+        })
     }
 
     /// How long the hart waited since the window began.
@@ -146,7 +161,7 @@ impl<'a, I: Idles> Window<'a, I> {
             beside: None,
             meanwhile: None,
             refused: None,
-            spent: None,
+            spent: self.counted(now),
         })
     }
 }

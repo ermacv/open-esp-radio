@@ -219,7 +219,7 @@ impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Commands<'_,
             Some(DatagramsMoved::Moved(moved)) => DatagramsMoved::Moved(Moved {
                 beside,
                 refused,
-                spent,
+                spent: spent.or(moved.spent),
                 ..moved
             }),
             Some(other) => other,
@@ -235,7 +235,7 @@ impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Commands<'_,
             Some(StreamMoved::Moved(moved)) => StreamMoved::Moved(Streamed {
                 beside,
                 refused,
-                spent,
+                spent: spent.or(moved.spent),
                 ..moved
             }),
             Some(other) => other,

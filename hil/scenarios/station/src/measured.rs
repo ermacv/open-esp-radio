@@ -443,6 +443,18 @@ impl Joined {
 fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     let joined = Joined::to(cx, wide)?;
     let chains = own_chains(cx)?;
+    // MEASURE (770/10): a hundred, while nothing else goes.
+    let mut lone = traffic::Echoes::begin(joined.address)?.ended()?;
+    lone.sort_unstable();
+    cx.measure(
+        "lone-echoes",
+        json!([
+            lone.len(),
+            lone.get(lone.len() / 2),
+            lone.get(lone.len() * 95 / 100),
+            lone.last()
+        ]),
+    );
     let (sent, _) = from_the_station(cx, &joined.socket, Goes::One, &mut Beside::Nobody)?;
     let behind = Network::link(cx, "sent-ends", joined.own)?;
     let now = own_chains(cx)?;

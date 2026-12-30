@@ -2016,8 +2016,10 @@ dependencies = [
  "oer-hil-images-station",
  "oer-hil-services-profile",
  "oer-hil-services-station",
+ "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
+ "oer-soc-espressif-esp32s31-ip-cache-block",
 ]
 
 [[package]]

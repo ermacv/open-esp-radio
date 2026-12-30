@@ -46,6 +46,7 @@ workspace = true
 [package.metadata.open-radio]
 # Every task stack of this image is sized from its proven bound
 # (`stack.toml`'s rule): it declares no size.
+harts = { boot = {} }
 
 [package.metadata.open-radio.features.speed]
 instrumentation = ["trace", "cpu-load", "profile"]
