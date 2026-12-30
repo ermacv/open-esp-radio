@@ -55,7 +55,7 @@ pub const PAIR: Pair<OpenI2c> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fill: 0,
+    fills: &super::ZEROS_AND_ONES,
     models,
     run_ours,
     answered: &[],
@@ -77,7 +77,7 @@ pub const PAIR: Pair<OpenI2c> = Pair {
 pub const RESET_RELEASED: Pair<OpenI2c> = Pair {
     name: "open-i2c-xpd-reset-released",
     cases: &[OpenI2c::PowerOnly],
-    fill: words::SAR_RESET_RELEASED,
+    fills: &[words::SAR_RESET_RELEASED],
     // By the case, so that a whole run holds a call by the one pair.
     expected: super::Expected::Case(|_, vendor| {
         let mut expected = expected(PAIR_FOUND, vendor);

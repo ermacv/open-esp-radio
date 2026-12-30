@@ -36,7 +36,7 @@ pub const PAIR: Pair<Busy> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fill: 0,
+    fills: &super::ZEROS_AND_ONES,
     models,
     run_ours: |_, counter, log| {
         made(log, |hardware, record, site| {

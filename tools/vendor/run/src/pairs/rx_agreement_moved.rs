@@ -68,7 +68,7 @@ pub const PAIR: Pair<Moved> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fill: RUNNING,
+    fills: &[RUNNING],
     models: super::as_written,
     run_ours,
     answered: &[],

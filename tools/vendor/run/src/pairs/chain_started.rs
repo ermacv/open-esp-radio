@@ -114,7 +114,7 @@ pub const PAIR: Pair<Case> = Pair {
     stack: program::unwritten,
     answers: super::Answers::Left,
     cases: &program::CASES,
-    fill: program::FILL,
+    fills: &[program::FILL],
     models: super::as_written,
     run_ours,
     answered: &[

@@ -56,7 +56,7 @@ pub const PAIR: Pair<Scans> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &[Scans::Alone, Scans::OfNetwork],
-    fill: FILL,
+    fills: &[FILL],
     models: super::as_written,
     run_ours,
     answered: &[],

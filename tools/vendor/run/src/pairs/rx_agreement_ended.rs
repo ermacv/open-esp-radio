@@ -18,6 +18,9 @@ use super::{Devices, Made, Pair, Start, Step, Structures};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Entry(u8);
 
+/// What every word holds as the pair begins.
+const FILL: u32 = u32::MAX;
+
 /// The pair.
 pub const PAIR: Pair<Entry> = Pair {
     name: "rx-agreement-ended",
@@ -36,7 +39,7 @@ pub const PAIR: Pair<Entry> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &[Entry(0), Entry(7)],
-    fill: u32::MAX,
+    fills: &[FILL],
     models: super::as_written,
     run_ours,
     answered: &[],
@@ -76,7 +79,7 @@ fn run_ours<'c>(
 ///
 /// SOURCE: Blobray `function-records` of `hal_agreement_del_rx_ba` on `pin:esp32s31/libpp`.
 fn expected(vendor: &[Step]) -> Vec<Step> {
-    let mut expected = counts(PAIR.fill, 0, status::TRIGGER_BASED_TID_5_ENABLED_MASK).to_vec();
-    expected.extend(stores_behind_reads(vendor, PAIR.fill));
+    let mut expected = counts(FILL, 0, status::TRIGGER_BASED_TID_5_ENABLED_MASK).to_vec();
+    expected.extend(stores_behind_reads(vendor, FILL));
     expected
 }

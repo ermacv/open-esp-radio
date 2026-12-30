@@ -52,7 +52,7 @@ pub const PAIR: Pair<Hosted> = Pair {
     answers: super::Answers::Left,
     cases: &CASES,
     // The MAC has one BSSID: with several neither side writes.
-    fill: !control::MULTI_BSSID_ENABLE_MASK,
+    fills: &[!control::MULTI_BSSID_ENABLE_MASK],
     models: super::as_written,
     run_ours,
     answered: &[],

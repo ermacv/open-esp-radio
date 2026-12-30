@@ -94,7 +94,7 @@ pub const PAIR: Pair<Cold> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fill: FILL,
+    fills: &[FILL],
     models: super::as_written,
     run_ours,
     answered: &[],
@@ -120,7 +120,7 @@ pub const PAIR: Pair<Cold> = Pair {
 /// writes where the bit stands so already in [`PAIR`] shows here.
 pub const OTHER_BITS: Pair<Cold> = Pair {
     name: "mac-start-from-the-other-bits",
-    fill: OTHERS,
+    fills: &[OTHERS],
     expected: super::Expected::Call(|vendor| expected(OTHERS, vendor)),
     ..PAIR
 };

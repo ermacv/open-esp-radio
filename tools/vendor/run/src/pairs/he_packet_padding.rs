@@ -36,6 +36,9 @@ const fn micros(padding: MacHePacketPadding) -> u32 {
     }
 }
 
+/// What every word holds as the pair begins.
+const FILL: u32 = u32::MAX;
+
 /// The pair.
 pub const PAIR: Pair<Asked> = Pair {
     name: "he-packet-padding",
@@ -50,7 +53,7 @@ pub const PAIR: Pair<Asked> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fill: u32::MAX,
+    fills: &[FILL],
     models: super::as_written,
     run_ours,
     answered: &[],
@@ -97,7 +100,7 @@ const FIELDS: [u32; 5] = [
 ///    the owner's word, 2026-12-27.
 fn expected(Asked(asked): Asked, vendor: &[Step]) -> Vec<Step> {
     let mut stored = asked.into_iter().zip(FIELDS);
-    let mut word = PAIR.fill;
+    let mut word = FILL;
     let mut ours = Vec::new();
     for step in vendor {
         ours.push(match step {

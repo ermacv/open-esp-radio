@@ -21,6 +21,9 @@ pub struct Leave;
 
 const CASES: [Leave; 1] = [Leave];
 
+/// What every word holds as the pair begins.
+const FILL: u32 = !control::MULTI_BSSID_ENABLE_MASK;
+
 /// The pair.
 pub const PAIR: Pair<Leave> = Pair {
     name: "he-leave",
@@ -37,7 +40,7 @@ pub const PAIR: Pair<Leave> = Pair {
     answers: super::Answers::Left,
     cases: &CASES,
     // Every bit that a leave clears is set, and the MAC has one BSSID.
-    fill: !control::MULTI_BSSID_ENABLE_MASK,
+    fills: &[FILL],
     models: super::as_written,
     run_ours,
     answered: &[],
@@ -188,7 +191,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
             .iter()
             .rev()
             .find(|access| access.offset == offset)
-            .map_or(PAIR.fill, |access| access.value);
+            .map_or(FILL, |access| access.value);
         access(accesses, Direction::Read, offset, held);
         held
     };
@@ -207,7 +210,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     );
     // The vendor's stores, each with the enables that ours leaves set.
     let enables = control::BSS_COLOR_ENABLE_MASK | control::PARTIAL_BSS_COLOR_ENABLE_MASK;
-    let mut before = PAIR.fill;
+    let mut before = FILL;
     for step in vendor {
         if let Step::Access(store) = step
             && store.direction == Direction::Write

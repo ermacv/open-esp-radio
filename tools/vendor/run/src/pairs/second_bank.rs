@@ -42,6 +42,9 @@ const PEER: [u8; 6] = [2, 0x34, 0x56, 0x78, 0x9a, 0xbc];
 /// Where the vendor's peer address lies.
 const PEER_AT: Address<Space> = Address::new(0xfff8_0000);
 
+/// What every word holds as the pair begins.
+const FILL: u32 = u32::MAX;
+
 /// The pair of an agreement begun.
 pub const ADDED: Pair<Entry> = Pair {
     name: "second-bank-added",
@@ -74,7 +77,7 @@ pub const ADDED: Pair<Entry> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &ENTRIES,
-    fill: u32::MAX,
+    fills: &[FILL],
     models: super::as_written,
     run_ours: run_added,
     answered: &[],
@@ -151,7 +154,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
                 .iter()
                 .rev()
                 .find(|made| made.offset == access.offset)
-                .map_or(ADDED.fill, |made| made.value);
+                .map_or(FILL, |made| made.value);
             expected.push(RawAccess {
                 direction: Direction::Read,
                 value: held,

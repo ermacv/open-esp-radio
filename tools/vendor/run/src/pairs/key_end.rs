@@ -50,7 +50,7 @@ pub const PAIR: Pair<Last> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fill: EVERY_ENTRY,
+    fills: &[EVERY_ENTRY],
     models: super::as_written,
     run_ours,
     answered: &[],

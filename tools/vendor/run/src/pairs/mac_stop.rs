@@ -38,7 +38,7 @@ pub const PAIR: Pair<Ran> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fill: u32::MAX,
+    fills: &[u32::MAX],
     models: super::as_written,
     run_ours,
     answered: &[],
@@ -56,7 +56,7 @@ pub const PAIR: Pair<Ran> = Pair {
 /// as what they clear shows in [`PAIR`].
 pub const OVER_ZEROS: Pair<Ran> = Pair {
     name: "mac-stop-over-zeros",
-    fill: ANSWERED,
+    fills: &[ANSWERED],
     expected: super::Expected::Call(expected::<ANSWERED>),
     ..PAIR
 };

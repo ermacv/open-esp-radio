@@ -51,7 +51,7 @@ pub const PAIR: Pair<Of> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &[Of(Interface::Station), Of(Interface::AccessPoint)],
-    fill: u32::MAX,
+    fills: &[u32::MAX],
     models: super::as_written,
     run_ours,
     answered: &[],

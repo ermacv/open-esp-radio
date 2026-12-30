@@ -128,7 +128,7 @@ pub const PAIR: Pair<Installed> = Pair {
     cases: &CASES,
     // Ones and zeros among the entries' validity and in the word that is changed by a part. The
     // validity's bits above the last entry are zero, as they are after the MAC's reset.
-    fill: 0x01a5_a5a5,
+    fills: &[0x01a5_a5a5],
     models: super::as_written,
     run_ours,
     answered: &[],

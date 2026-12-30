@@ -80,7 +80,7 @@ pub const PAIR: Pair<Causes> = Pair {
         causes(FATAL | RX, 0),
         causes(0, 0),
     ],
-    fill: 0,
+    fills: &super::ZEROS_AND_ONES,
     models,
     run_ours,
     answered: &[

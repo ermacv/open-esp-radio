@@ -41,7 +41,7 @@ const fn exact<C: Copy + 'static>(
         cases,
         // Every bit beside a field is one, and between a pair's two cases each place of a value is zero once: what a store
         // keeps and what it clears are both seen.
-        fill: u32::MAX,
+        fills: &[u32::MAX],
         models: super::as_written,
         run_ours,
         answered: &[],
@@ -165,7 +165,7 @@ pub struct Taken;
 
 /// The pair of `hal_clear_rx_beacon_pti`, over words of zeros: the request is a bit set.
 pub const CLEARED: Pair<Taken> = Pair {
-    fill: 0,
+    fills: &super::ZEROS_AND_ONES,
     ..exact(
         "beacon-priorities-cleared",
         "hal_clear_rx_beacon_pti",

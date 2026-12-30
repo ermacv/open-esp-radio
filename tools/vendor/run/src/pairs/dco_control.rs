@@ -172,7 +172,7 @@ const fn frame(
         answers: super::Answers::Left,
         cases: &CASES,
         // Every word is ones, the field among them: what the vendor writes back is seen.
-        fill: u32::MAX,
+        fills: &[u32::MAX],
         models,
         run_ours,
         answered,

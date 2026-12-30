@@ -44,6 +44,9 @@ const PEER: [u8; 6] = [2, 0, 0, 0, 0, 9];
 /// Where the vendor's peer address lies.
 const PEER_AT: Address<Space> = Address::new(0xfff8_0000);
 
+/// What every word holds as the pair begins.
+const FILL: u32 = 0x0000_0202;
+
 /// The pair.
 pub const PAIR: Pair<Entry> = Pair {
     name: "rx-agreement-added",
@@ -76,7 +79,7 @@ pub const PAIR: Pair<Entry> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &ENTRIES,
-    fill: 0x0000_0202,
+    fills: &[FILL],
     models: super::as_written,
     run_ours,
     answered: &[],
@@ -127,12 +130,8 @@ fn run_ours<'c>(
 ///
 /// SOURCE: Blobray `function-records` of `hal_agreement_add_rx_ba` on `pin:esp32s31/libpp`.
 fn expected(vendor: &[Step]) -> Vec<Step> {
-    let mut expected = stores_behind_reads(vendor, PAIR.fill);
-    expected.extend(counts(
-        PAIR.fill,
-        status::TRIGGER_BASED_TID_5_ENABLED_MASK,
-        0,
-    ));
+    let mut expected = stores_behind_reads(vendor, FILL);
+    expected.extend(counts(FILL, status::TRIGGER_BASED_TID_5_ENABLED_MASK, 0));
     expected
 }
 

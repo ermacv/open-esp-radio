@@ -790,6 +790,10 @@ fn state(octets: &mut [Option<u8>], written: &[(usize, &[u8])]) {
     }
 }
 
+/// The starts of a pair that says nothing of the words it finds: a bit that one side clears and the other keeps shows
+/// from ones alone, and one that it sets from zeros alone.
+pub(crate) const ZEROS_AND_ONES: [u32; 2] = [0, u32::MAX];
+
 /// What a pair states of octets that the vendor's function reads and whose value changes nothing that is compared:
 /// neither zero nor a value that anybody would write. An octet that decides something is stated as what it is.
 const READ_AND_UNUSED: [u8; 4] = [0xa5; 4];
@@ -914,9 +918,9 @@ pub struct Pair<C: Copy + 'static> {
     /// Whether what the function answers is compared, after its other steps.
     pub answers: Answers,
     pub cases: &'static [C],
-    /// What each word reads, on both sides, until a side writes it and where
-    /// no model answers it.
-    pub fill: u32,
+    /// What every word that no model answers holds as a run begins; the pair is run from each. A start that is not
+    /// one of [`ZEROS_AND_ONES`] is there for a reason, which the pair says.
+    pub fills: &'static [u32],
     /// The models a case runs over, made fresh for each side.
     pub models: fn(C) -> Devices,
     /// Our side: our procedure for a case called over the blocks of the
@@ -1025,7 +1029,7 @@ impl<C: Copy> Pair<C> {
         }
     }
 
-    /// Run `case`: ours, then the vendor's from `image` (already started as
+    /// Run `case` over words that hold `fill`: ours, then the vendor's from `image` (already started as
     /// [`Self::start`] says, its installer, where the start has one, at
     /// `installer`), each call to
     /// `hold` taken as a hold. The vendor's steps are its function's alone.
@@ -1040,12 +1044,12 @@ impl<C: Copy> Pair<C> {
         image: &Image,
         (installer, entry): (Option<Address<Space>>, Address<Space>),
         hold: Option<Address<Space>>,
-        case: C,
+        (case, fill): (C, u32),
     ) -> Result<Ran, String> {
         let ours_log = JournalLog::marked((self.models)(case));
-        stand(&ours_log, self.fill);
-        ours_log.block(regions::systimer::REGION, self.fill);
-        ours_log.block(regions::efuse::REGION, self.fill);
+        stand(&ours_log, fill);
+        ours_log.block(regions::systimer::REGION, fill);
+        ours_log.block(regions::efuse::REGION, fill);
         let ended = {
             let log = &ours_log;
             let counter = Counting::new(log);
@@ -1066,9 +1070,9 @@ impl<C: Copy> Pair<C> {
         };
         let ours_end = ended.map(|_| ());
         let vendor_log = JournalLog::marked((self.models)(case));
-        stand(&vendor_log, self.fill);
-        vendor_log.block(regions::systimer::REGION, self.fill);
-        vendor_log.block(regions::efuse::REGION, self.fill);
+        stand(&vendor_log, fill);
+        vendor_log.block(regions::systimer::REGION, fill);
+        vendor_log.block(regions::efuse::REGION, fill);
         // A name of another library is at the address that the link gave it.
         let outside = |name: &str| {
             let mut names = mac_start::OUTSIDE.iter();
@@ -2052,17 +2056,22 @@ fn report<C: Copy>(
         pair.differences.len(),
         pair.differences.join("; ")
     );
+    let runs = pair.cases.len().saturating_mul(pair.fills.len());
     let mut parted = 0_usize;
     let mut weak = std::collections::BTreeSet::new();
-    for case in pair.cases {
-        let mut ran = pair.run(image, functions, hold, *case)?;
+    let starts = pair
+        .cases
+        .iter()
+        .flat_map(|case| pair.fills.iter().map(move |fill| (case, *fill)));
+    for (case, fill) in starts {
+        let mut ran = pair.run(image, functions, hold, (*case, fill))?;
         weak.append(&mut ran.weak);
         let outcome = ran.outcome();
         if outcome != Outcome::Holds {
             parted = parted.saturating_add(1);
         }
         out.push_str(&format!(
-            "  case {}: {} (ours {:?}, vendor {:?}, {} steps)\n",
+            "  case {} from {fill:#010x}: {} (ours {:?}, vendor {:?}, {} steps)\n",
             label(case),
             match outcome {
                 Outcome::Holds => "holds",
@@ -2088,13 +2097,13 @@ fn report<C: Copy>(
     }
     out.push_str(&format!(
         "  {} of {} cases hold\n",
-        pair.cases.len().saturating_sub(parted),
-        pair.cases.len()
+        runs.saturating_sub(parted),
+        runs
     ));
     out.push_str(&crate::report::weak(&weak, &|at| {
         image.function_at(at).map(|function| function.name.as_str())
     }));
-    Ok((out, parted, pair.cases.len()))
+    Ok((out, parted, runs))
 }
 
 /// A pair as it stands in a whole run: its name, and what it expects of

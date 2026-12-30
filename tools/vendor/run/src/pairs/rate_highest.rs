@@ -54,7 +54,7 @@ pub const PAIR: Pair<Case> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: Answers::Compared,
     cases: &CASES,
-    fill: 0,
+    fills: &super::ZEROS_AND_ONES,
     models: super::as_written,
     run_ours,
     answered: &[],

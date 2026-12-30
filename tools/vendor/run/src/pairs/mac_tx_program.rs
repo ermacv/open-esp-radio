@@ -188,7 +188,7 @@ pub const PAIR: Pair<Case> = Pair {
     stack: unwritten,
     answers: super::Answers::Left,
     cases: &CASES,
-    fill: FILL,
+    fills: &[FILL],
     models: super::as_written,
     run_ours,
     answered: &[],
@@ -747,7 +747,7 @@ const QUEUE_ONE: u32 = he_buffer_status_control::VALID_1_MASK;
 pub const TRIGGER: Pair<Case> = Pair {
     name: "mac-tx-program-trigger",
     cases: &[Case::HeWithoutControl { tid: 0 }],
-    fill: FILL & !(TIMER_ENABLE | QUEUE_ONE),
+    fills: &[FILL & !(TIMER_ENABLE | QUEUE_ONE)],
     ..PAIR
 };
 

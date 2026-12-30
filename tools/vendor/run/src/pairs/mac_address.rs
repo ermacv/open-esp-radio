@@ -34,7 +34,7 @@ pub const PAIR: Pair<Read> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &[Read],
-    fill: 0,
+    fills: &super::ZEROS_AND_ONES,
     models: super::as_written,
     run_ours: |_, _, log: &JournalLog<Devices, Mark>| Ok(super::Made::accesses(log)),
     answered: &[],

@@ -44,7 +44,7 @@ pub const WAITS: Pair<Of> = Pair {
 /// A chain that the MAC has: every word zero, so VALID is clear.
 pub const ON_AIR: Pair<Of> = Pair {
     name: "chain-on-air",
-    fill: 0,
+    fills: &super::ZEROS_AND_ONES,
     differences: &["nothing is written over a chain that is on the air"],
     expected: super::Expected::Case(on_air),
     ..BASE
@@ -63,7 +63,7 @@ const BASE: Pair<Of> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fill: u32::MAX,
+    fills: &[u32::MAX],
     models: super::as_written,
     run_ours,
     answered: &[],
