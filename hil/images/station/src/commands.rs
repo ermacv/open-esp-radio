@@ -95,7 +95,16 @@ impl<K, H: Hears, N: QueueNotify, C, I> Commands<'_, K, H, N, C, I> {
     /// What the radio refused since its installation began; `None` where no data flows.
     async fn refused(&mut self) -> Option<Counts> {
         let counted = self.counted.ask(()).await?;
-        Some(counts(&counted.refused?, counted.in_parts?, counted.joined))
+        let mut told = counts(&counted.refused?, counted.in_parts?, counted.joined);
+        #[cfg(target_arch = "riscv32")]
+        for (place, word) in told
+            .mac
+            .iter_mut()
+            .zip(&oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::SOUNDING)
+        {
+            *place = word.load(core::sync::atomic::Ordering::SeqCst);
+        }
+        Some(told)
     }
 }
 
@@ -302,5 +311,6 @@ const fn counts(refused: &RxRefusals, in_parts: UnitsInParts, joined: JoinedUnit
         in_parts: in_parts.begun,
         in_parts_lost: in_parts.lost,
         gave_way: in_parts.gave_way,
+        mac: [0; 8],
     }
 }

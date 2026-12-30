@@ -2004,6 +2004,7 @@ dependencies = [
  "oer-portable-time-values",
  "oer-protocols-hil-agent",
  "oer-protocols-host-link-wire",
+ "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
 ]
 
 [[package]]
