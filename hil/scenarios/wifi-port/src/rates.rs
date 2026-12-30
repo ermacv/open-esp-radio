@@ -31,10 +31,16 @@ const CHANNELS: [(Width, Ghz2_4Channel); 2] = [(Width::Mhz20, NARROW), (Width::M
 pub(crate) const CASES: Group = Group::for_role(
     AP,
     &["access-point"],
-    &[Case {
-        name: "every-ht-rate",
-        run: every_ht_rate,
-    }],
+    &[
+        Case {
+            name: "he",
+            run: he,
+        },
+        Case {
+            name: "every-ht-rate",
+            run: every_ht_rate,
+        },
+    ],
 )
 .leasing(&NEEDS);
 
@@ -178,4 +184,44 @@ fn at_a_rate(
         && !received.needs_stop;
     Ok((!holds)
         .then(|| format!("{name}: {from} at MCS {mcs} sent {settled:?}, {to} received {of:?}")))
+}
+
+/// A measure: HE SU between the two, alone and in aggregates.
+fn he(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    boot(cx)?;
+    let ap = start(cx, AP)?.access_point;
+    let peer = start(cx, station)?.station;
+    crate::start_bss(cx, AP, Protection::Sealed(Key::Third))?;
+    for (role, peer) in [(AP, peer), (station, ap)] {
+        let link = Join {
+            at: 0,
+            peer,
+            protection: Protection::Sealed(Key::First),
+            traffic: Traffic::Qos,
+        };
+        join(cx, role, link)?;
+    }
+    let mut wrong = Vec::new();
+    let listening = ear::listens(cx, "he.pcap", NARROW)?;
+    for kind in ["alone", "aggregates"] {
+        if kind == "aggregates" {
+            for role in [AP, station] {
+                let agreed = cx
+                    .device(role)?
+                    .call(oer_hil_services_wifi_port::Agree { at: 0 }, STEP)?;
+                println!("{role}: {agreed:?}");
+            }
+        }
+        for mcs in [0, 3, 4, 7, 9] {
+            let rate = Rate::He { mcs };
+            for (from, to) in [(AP, station), (station, AP)] {
+                let set = cx.device(from)?.call(SetRate { rate }, STEP)?;
+                check(set == RateSet::Set, format!("{from}: {rate:?}: {set:?}"))?;
+                wrong.extend(at_a_rate(cx, (from, to), mcs, &format!("he-{kind}"))?);
+            }
+        }
+    }
+    let (_file, _report) = ear::heard(listening)?;
+    check(wrong.is_empty(), wrong.join("; "))
 }

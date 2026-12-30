@@ -152,8 +152,5 @@ pub const fn narrowed<K: Ieee80211Capabilities>() {
         if let Some(name) = K::CAPS.beyond(&CAPS) {
             panic!("{}", name);
         }
-        if !K::CAPS.formats.he.is_empty() {
-            panic!("the causes of a receive were not shown with HE");
-        }
     }
 }

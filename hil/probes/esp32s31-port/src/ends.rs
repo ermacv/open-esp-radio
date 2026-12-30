@@ -45,7 +45,10 @@ use oer_protocols_ieee80211_wire::{
     element::{Element, ElementId},
     frame::ManagementSubtype,
     management::MANAGEMENT_HEADER_LEN,
-    phy::{HtGuardInterval, HtMcs, HtRate, LegacyRate, PpduBandwidth},
+    phy::{
+        Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, HtGuardInterval, HtMcs, HtRate, LegacyRate,
+        PpduBandwidth, SpatialStreams,
+    },
     qos::WmmUserPriority,
     tsf::TimestampField,
 };
@@ -313,6 +316,20 @@ impl Steady {
         self.at.set(match rate {
             service::Rate::Ofdm24M => Goes::Ofdm24M,
             service::Rate::Dsss1M => Goes::Dsss1M,
+            service::Rate::He { mcs } => Goes::He(
+                HeMcs::new(mcs)
+                    .and_then(|mcs| {
+                        HeRate::new(
+                            mcs,
+                            SpatialStreams::ONE,
+                            PpduBandwidth::Mhz20,
+                            HeGiLtf::Ltf2xGi800Ns,
+                            FecCoding::Bcc,
+                            Dcm::NotUsed,
+                        )
+                    })
+                    .ok_or(service::Refusal::Rate)?,
+            ),
             service::Rate::Ht { mcs, width } => Goes::Ht(
                 HtMcs::new(mcs).ok_or(service::Refusal::Rate)?,
                 match width {
@@ -411,6 +428,7 @@ impl RateControl for Steadily {
                 Goes::Ofdm24M => PhyRate::Legacy(LegacyRate::Ofdm24M),
                 Goes::Dsss1M => PhyRate::Legacy(LegacyRate::Dsss1M),
                 Goes::Ht(mcs, wide) => ht(mcs, wide, width),
+                Goes::He(rate) => PhyRate::He(rate),
             },
             transmissions: self.0.attempts.get(),
         })
@@ -420,6 +438,7 @@ impl RateControl for Steadily {
     fn aggregate(&self, width: Width) -> PhyRate {
         match self.0.at.get() {
             Goes::Ht(mcs, wide) => ht(mcs, wide, width),
+            Goes::He(rate) => PhyRate::He(rate),
             Goes::Ofdm24M | Goes::Dsss1M => {
                 ht(const { HtMcs::new(7).unwrap() }, Width::Mhz20, width)
             }
@@ -458,6 +477,7 @@ enum Goes {
     Dsss1M,
     /// HT, so wide where the channel is.
     Ht(HtMcs, Width),
+    He(HeRate),
 }
 
 /// HT at `mcs`, `wide` at the most and no wider than the channel's `width`.

@@ -16,11 +16,9 @@ use oer_portable_memory_placement::{
     Ground, Next, Occupied, Place, Rights as Places, Uncached, UncachedRef, zeroed::zeroed,
 };
 use oer_portable_values_bounded::Index;
-use oer_portable_values_bounded::Set;
 use oer_protocols_bridges_ieee80211_ethernet::{self as bridge, Interface, Lanes, Marks};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AmpduCapabilities, ChainLength, FormatWidths, Ieee80211Capabilities, LowerMacCapabilities,
-    MpduOctets, PhyFormat, RateSupport,
+    AmpduCapabilities, ChainLength, Ieee80211Capabilities, LowerMacCapabilities, MpduOctets,
 };
 #[cfg(any(feature = "access-point", feature = "both"))]
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
@@ -167,17 +165,8 @@ impl<'e> PortTypes for Types<'e> {
 pub(crate) struct Caps;
 impl Ieee80211Capabilities for Caps {
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
-        formats: FormatWidths {
-            he: Set::EMPTY,
-            ..CAPS.formats
-        },
-        rates: RateSupport {
-            he_max_mcs: None,
-            ..CAPS.rates
-        },
         ampdu: AmpduCapabilities {
             max_subframes: ChainLength::constant::<BUFFERS>(),
-            formats: PhyFormat::Ht.set(),
             ..CAPS.ampdu
         },
         max_mpdu_length: MpduOctets::constant::<MPDU>(),

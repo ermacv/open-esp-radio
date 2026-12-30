@@ -586,6 +586,11 @@ pub enum Rate {
         /// How wide, where the channel is so.
         width: Width,
     },
+    /// HE SU at 20 MHz, 2x HE-LTF and 0.8 us, BCC.
+    He {
+        /// The MCS, 0 to 9.
+        mcs: u8,
+    },
     /// DSSS at 1 Mb/s, the slowest: a frame of [`PAYLOAD`] octets takes 2 ms.
     Dsss1M,
 }
