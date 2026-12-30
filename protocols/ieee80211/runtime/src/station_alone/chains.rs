@@ -48,6 +48,7 @@ pub const BINS: usize = 8;
 
 /// The frames of the network's that were lost before they were delivered, each once and by why
 /// ([`DataLoss`]): those of a chain that settled, those that went alone, and those that waited and never went.
+/// A chain on the air as its link ended is in none: nothing is told of it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Lost {
     pub indeterminate: u32,
