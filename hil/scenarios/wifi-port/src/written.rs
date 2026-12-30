@@ -28,6 +28,10 @@ pub(crate) const KEPT: Group = Group::for_role(
             run: phy_registrations,
         },
         Case {
+            name: "phy-scale",
+            run: phy_scale,
+        },
+        Case {
             name: "phy-hot",
             run: phy_hot,
         },
@@ -1446,5 +1450,22 @@ fn phy_hot(cx: &mut Cx<'_>) -> Result<(), Failure> {
         registered(cx, &format!("hot {n}"), &mut all)?;
     }
     keep(cx, AP, "written/phy-hot", &all);
+    Ok(())
+}
+
+/// A registration with the DAC scale's two writes, and one whose scale is zero, by turns.
+fn phy_scale(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let _own = links(cx)?;
+    let mut all = Vec::new();
+    registered(cx, "cold", &mut all)?;
+    for n in 0..24 {
+        measure(cx, 41, Some(n % 2))?;
+        again(cx, true)?;
+        let kind = if n % 2 == 0 { "written" } else { "zero" };
+        let found = measure(cx, 56, Some(0))?;
+        registered(cx, &format!("scale {kind} {n} found {found:05x}"), &mut all)?;
+    }
+    measure(cx, 41, Some(0))?;
+    keep(cx, AP, "written/phy-scale", &all);
     Ok(())
 }

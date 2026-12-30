@@ -121,7 +121,7 @@ impl<P: Placement> Baseband<P> {
     }
 
     /// Measure branch.
-    pub fn update_front_end_without_scale(&mut self) {
+    pub fn update_front_end_without_scale(&mut self) -> [u8; 2] {
         // SOURCE(esp32s31): ROM_REV0_PHY_FE_REG_UPDATE, S31_ESP_PACS_SVD.
         self.modify_word_0c08_opaque(|w| {
             w.set_bit_25_opaque();
@@ -135,6 +135,13 @@ impl<P: Placement> Baseband<P> {
             w.set_bit_0_opaque(Bit0Opaque::High)
                 .set_bit_1_opaque(Bit1Opaque::High);
         });
+        // As a reset leaves it, whatever the last registration wrote.
+        let mut found = [0; 2];
+        self.modify_dac_scale_control(|w| {
+            found = [w.bits_8_15_opaque(), w.bits_16_23_opaque()];
+            w.set_bits_16_23_opaque(0).set_bits_8_15_opaque(0);
+        });
+        found
     }
 
     /// The complete ROM `phy_fe_reg_update`, which the vendor's firmware runs in
