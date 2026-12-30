@@ -150,8 +150,9 @@ names of its stated differences, and its expectation.
   library-linked image, the library's `phy_get_romfunc_addr` run first (it
   writes the library's bus leaves into the ROM's function table,
   `rom_phyFuns`), and the ROM's PHY state pointer `phy_param_rom` on a
-  zeroed block of the pair's. Each pair says, with its `SOURCE:`, which
-  fields of that block its function reads, and that it writes them first.
+  block of the pair's that holds nothing yet. Each pair says, with its `SOURCE:`, which
+  fields of that block its function reads, and that it writes them first: one that
+  it reads and has not written stops the run there.
 - **The steps** of each side: the journal's view with each write of a host's
   control word read as its command of the analog bus (`bus_view`), the
   busy polls of that word left out, every other access, and the time asked
@@ -164,7 +165,10 @@ names of its stated differences, and its expectation.
   memory the hardware reads and not over registers, the pair gives the
   vendor's side its structures at the pair's addresses and reads, after the
   return, the octets it compares; ours gives the same octets of its own.
-  They follow the side's other steps.
+  They follow the side's other steps. A structure holds what the pair states of it, and
+  the vendor's run stops at an octet that nobody stated. One that the function reads and that decides
+  nothing is stated as `unused`, a pattern that nobody writes; one that decides something, zero
+  too, as what it is.
 - **The pointers** (`Pair::pointers`): a pointer of the vendor's data the
   function reads through, by its symbol, and what the vendor's own start
   leaves it at: an object of the image, by its symbol, or a structure the
@@ -429,17 +433,14 @@ and bend are a board's (`HW_S31_TX_DC_DENSE_SCAN_20261212`), every other number 
 | `pass` | `phy_param_track_tot(1, 0)`, after the registration | `pass`, decided by the vendor's thresholds (RFPLL 15, TX power 10, calibration 30) on our measurement made before the compared part, which the pair `tsens-temp-read` holds there | as `registration` |
 | `pass-forced` | `phy_track_temp_debug(2, 0)`, then `phy_param_track_tot(1, 0)`, after the registration: the calibration's threshold zero, both its branches due | `pass`, decided as `pass` with the calibration's two branches told to run | as `registration` |
 | `tx-dc` | `phy_txdc_cal_init(&phy_param + 0xa8, 0xf, 0, 0)`, after the registration | `tx_dc`, Wi-Fi's graph, a place before its calibration | as `registration` |
-| `track-rfpll`, `track-wifi-i2c`, `track-tx-power`, `track-calibration` | `phy_rfpll_cap_track_new`, `phy_tx_i2c_track`, `phy_wifi_track_tx_power_new`, `phy_cal_param_track`, each with the arguments `phy_param_track_tot` gives it, after the registration | `rfpll`, `tracking::i2c::track`, `tx_power`, `calibration`, each decided by the vendor's thresholds at the state's temperature | as `registration` |
+| `track-wifi-i2c`, `track-tx-power` | `phy_tx_i2c_track`, `phy_wifi_track_tx_power_new`, each with the arguments `phy_param_track_tot` gives it, after the registration | `tracking::i2c::track`, `tx_power`, the second decided by the vendor's threshold at the state's temperature | as `registration` |
 | `track-rfpll-forced` | `phy_track_temp_debug(1, 0)`, then `phy_rfpll_cap_track_new` with `phy_param_track_tot`'s argument, after the registration: the RFPLL's threshold zero, the correction due | `rfpll`, told to run | as `registration` |
 | `track-calibration-forced` | `phy_track_temp_debug(2, 0)`, then `phy_cal_param_track` with `phy_param_track_tot`'s arguments, after the registration: the calibration's threshold zero, both its branches due | `calibration`, both branches told to run | as `registration` |
 
-`track-rfpll` and `track-calibration` make no access on either side: each
-child returns at its entry when the temperature has moved less than its
-threshold since its last correction (`phy_rfpll_cap_track_new`: under 15
-from `phy_param + 0x130`; `phy_cal_param_track`: under 30 from
-`phy_param + 0x190`; Blobray `function-records`). Right after the
-registration the move is zero, so these two compare the entry's
-condition alone. Their `-forced` rows set the threshold to zero, as
+The RFPLL's and the calibration's children are compared with their thresholds at zero alone. Behind a
+registration the temperature has not moved, and each returns at its entry (`phy_rfpll_cap_track_new`: under 15 from
+`phy_param + 0x130`; `phy_cal_param_track`: under 30 from `phy_param + 0x190`; Blobray `function-records`), so
+neither side would make an access. `pass` compares that both let them be. The threshold is set as
 `pass-forced` does for the pass, and compare the branch.
 
 A second entry (`close` and the rows after it) runs in the machine the

@@ -32,7 +32,7 @@ use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::left_out::{Gone, left_out};
 use super::mac_start::{OPERATING_SYSTEM, operating_system};
-use super::{Datum, Devices, Made, Pair, Start, Step, Structures, structure};
+use super::{Datum, Devices, Made, Pair, Start, Step, Structures, structure, unused};
 use crate::within::Within;
 
 /// What ended.
@@ -140,7 +140,10 @@ fn given(ended: Ended) -> Vec<Segment> {
     let mut segments = operating_system();
     segments.extend([
         structure(FRAME, &[(52, &FLAGS.get().to_le_bytes())]),
-        structure(FLAGS, &[(0, &flags.to_le_bytes())]),
+        structure(
+            FLAGS,
+            &[(0, &flags.to_le_bytes()), (4, unused(4)), (16, &[0; 4])],
+        ),
     ]);
     segments
 }

@@ -320,3 +320,35 @@ fn a_name_the_pair_answers_and_the_image_lacks_refuses_the_pair() {
     .unwrap_err();
     assert!(error.contains("`gone`"), "{error}");
 }
+
+/// A structure holds what is stated of it, and nobody's octets are read as nothing; what is stated later
+/// goes over what was.
+#[test]
+fn a_structure_holds_what_is_stated_and_no_more() {
+    let base = Address::new(0x1000);
+    let segment = structure(base, &[(1, &[7, 8]), (4, unused(2))]);
+    let stated = |segment: &Segment| {
+        let memory = Memory::new(vec![segment.clone()]).unwrap();
+        [0, 1, 2, 3, 4, 5, 6].map(|at| {
+            memory
+                .read(Address::new(0x1000 + at), Offset::new(1))
+                .map(|octets| octets[0])
+        })
+    };
+    assert_eq!(
+        stated(&segment),
+        [None, Some(7), Some(8), None, Some(0xa5), Some(0xa5), None]
+    );
+    assert_eq!(
+        stated(&restated(&segment, &[(2, &[9, 0])])),
+        [
+            None,
+            Some(7),
+            Some(9),
+            Some(0),
+            Some(0xa5),
+            Some(0xa5),
+            None
+        ]
+    );
+}

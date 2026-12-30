@@ -32,7 +32,7 @@ use super::dis_hw_set_freq::MAC_LOCAL_TIME;
 use super::left_out::{Gone, left_out};
 use super::mac_start::OPERATING_SYSTEM;
 use super::mac_tx_program::{self as program, Case};
-use super::{Datum, Devices, Made, Pair, Start, Step, Structures, structure};
+use super::{Datum, Devices, Made, Pair, Start, Step, Structures};
 use crate::within::Within;
 
 /// The queue of every case, the pair `mac-tx-program`'s.
@@ -135,7 +135,8 @@ pub const PAIR: Pair<Case> = Pair {
 };
 
 /// The program's structures, with the interface in bits 19:18 of the flags' word at +16, where the
-/// contention reads it, the lane ([`LANES`]) in bits 23:20, and when the frame was born, one time unit before now, at +24.
+/// contention reads it, the lane ([`LANES`]) in bits 23:20, when the frame was born, one time unit before now, at +24, and
+/// the least timeout that it asks for at +64, 64 bits of microseconds, none: the limit of its life decides.
 fn given(case: Case) -> Vec<Segment> {
     let mut segments = program::given_with(case, DESCRIPTOR);
     for segment in &mut segments {
@@ -147,23 +148,21 @@ fn given(case: Case) -> Vec<Segment> {
 }
 
 fn flags(segment: &Segment, case: Case) -> Segment {
-    let mut octets = match segment.contents() {
-        oer_analysis_riscv_execute::Contents::Data(octets) => octets.clone(),
-        _ => Vec::new(),
-    };
     let interface = match case {
         Case::Ht => 1 << 2,
         _ => 0,
     };
     let lane = case.frame().ends << 4;
     let born = program::FILL.wrapping_sub(1024).to_le_bytes();
-    let written = [(18, interface | lane)].into_iter().chain((24..).zip(born));
-    for (at, value) in written {
-        if let Some(octet) = octets.get_mut(at) {
-            *octet = value;
-        }
-    }
-    structure(segment.base(), &[(0, &octets)])
+    super::restated(
+        segment,
+        &[
+            (18, &[interface | lane]),
+            (24, &born),
+            (64, &[0; 4]),
+            (68, &[0; 4]),
+        ],
+    )
 }
 
 const FRAMES: usize = 1;

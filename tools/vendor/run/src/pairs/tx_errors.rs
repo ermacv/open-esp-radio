@@ -126,7 +126,7 @@ const BASE: Pair<Detail> = Pair {
             let mut segments = operating_system();
             segments.extend([
                 structure(FRAME, &[(52, &FLAGS.get().to_le_bytes())]),
-                structure(FLAGS, &[]),
+                structure(FLAGS, &[(16, &[0; 4])]),
             ]);
             segments
         },
