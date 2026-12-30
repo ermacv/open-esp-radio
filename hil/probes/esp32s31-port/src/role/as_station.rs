@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU8;
 
-use oer_hil_services_wifi_port::{Hears, Key, PowerMode};
+use oer_hil_services_wifi_port::{Hears, Key, PowerMode, Traffic};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -26,7 +26,7 @@ use oer_protocols_ieee80211_wire::{
     ccmp::{CcmpPacketNumber, GroupKeyId},
     channel::Channel,
     channel_switch::SupportedOperatingClasses,
-    data::{DataLinkEnds, PeerQos},
+    data::DataLinkEnds,
     frame::FrameProtection,
     management::ProbeRequest,
     phy::LegacyRate,
@@ -76,10 +76,14 @@ fn rule(peer: IndividualAddress) -> Option<StationReceive<Caps>> {
 fn link<'r, 'e, 'p, 'id>(
     free: FreePeer<'_, Engine<'r, 'e, 'p, 'id>, Part<'r, 'e, 'p, 'id>>,
     (own, peer): (IndividualAddress, IndividualAddress),
-    qos: PeerQos,
+    traffic: Traffic,
     turn: &mut Lent<'_, 'e, 'p, 'id>,
 ) -> Option<oer_protocols_ieee80211_core_datapath::engine::Rest> {
-    let ends = DataLinkEnds::to_access_point(OwnAddress::new(own), Bssid::new(peer)?, qos);
+    let (own, bssid, qos) = (OwnAddress::new(own), Bssid::new(peer)?, super::qos(traffic));
+    let ends = match traffic {
+        Traffic::Plain | Traffic::Qos => DataLinkEnds::to_access_point(own, bssid, qos),
+        Traffic::QosOfUnknownQueue => DataLinkEnds::to_he_access_point(own, bssid, qos),
+    };
     let link = StationLink {
         bss: BssData::unknown(),
         link: NewLink {

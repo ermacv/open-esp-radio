@@ -5,6 +5,7 @@
 
 mod behind_a_beacon;
 mod ear;
+mod queue_octet;
 mod rates;
 
 use std::time::Duration;
@@ -247,6 +248,7 @@ fn main() -> oer_hil_host_harness::Main {
             Group::built(&[(AP, &["access-point"])], &CASES),
             behind_a_beacon::CASES,
             rates::CASES,
+            queue_octet::CASES,
             Group::built(&[(AP, &["access-point"]), ("b", &["both"])], &BOTH),
         ],
     )
