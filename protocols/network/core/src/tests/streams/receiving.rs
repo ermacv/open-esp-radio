@@ -1,6 +1,6 @@
 extern crate std;
 
-use oer_protocols_network_wire::tcp::{Header, SequenceNumber, Then};
+use oer_protocols_network_wire::tcp::{Control, Header, SequenceNumber, Then};
 
 use super::super::at;
 use super::bench::{CELLS, DELAY, OPTIONS, POOL, Permits, SIZE, Seen, WINDOW, bench, remote, text};
@@ -340,6 +340,81 @@ fn a_closed_window_hears_acknowledgements() {
         b.one();
         b.closes();
         assert_eq!(b.one().acknowledges(), b.next);
+    });
+}
+
+/// The text fills the window to its last octet, and the FIN behind it is one past it.
+fn fills_and_ends(b: &mut super::bench::Bench<'_, impl crate::Brand>) {
+    let mut at = 0;
+    while at + 1460 < WINDOW {
+        b.says(&text(at, 1460));
+        at += 1460;
+    }
+    let last = text(at, WINDOW - at);
+    b.hears(&b.stream(Then::End), &last);
+    b.next = b.next.wrapping_add(u32::try_from(last.len()).unwrap());
+}
+
+/// RFC 9293, 3.10.7.4: what of a segment lies outside the window is cut off. A FIN one past the window is
+/// such a part: the text counts and the FIN does not, a segment that comes before our acknowledgement finds the
+/// window closed, and the FIN ends the stream once it comes again with room for its number.
+#[test]
+fn a_fin_one_past_the_window_is_not_taken_and_what_follows_finds_it_closed() {
+    bench(|b| {
+        let id = b.open();
+        fills_and_ends(b);
+        // Before our acknowledgement went: text behind the FIN, and the FIN alone.
+        let behind = Header {
+            sequence: SequenceNumber::new(b.next.wrapping_add(1)),
+            ..b.stream(Then::Push)
+        };
+        b.hears(&behind, b"late");
+        b.hears(&b.stream(Then::End), &[]);
+        let sent = b.all();
+        assert!(!sent.is_empty());
+        for told in &sent {
+            assert!(!told.is_reset());
+            assert_eq!((told.acknowledges(), told.header.window.get()), (b.next, 0));
+        }
+        assert_eq!(b.ended(&id), None);
+        assert_eq!(b.reads(&id), text(0, WINDOW));
+        assert!(matches!(b.net.read(&id), Ok(Read::Nothing)), "it goes on");
+        b.all();
+        b.closes();
+        assert_eq!(b.one().acknowledges(), b.next);
+        assert!(matches!(b.net.read(&id), Ok(Read::Finished)));
+    });
+}
+
+/// RFC 5961, 4.2, and RFC 9293, 3.10.7.4: a SYN of a connection that stands is answered by an acknowledgement and
+/// changes nothing, wherever its number lies: also at the edge of a window that is full, and one past it.
+#[test]
+fn a_forged_syn_moves_no_window() {
+    bench(|b| {
+        let id = b.open();
+        fills_and_ends(b);
+        b.all();
+        for past in [0, 1, u32::MAX, 0x8000_0000] {
+            // Past the time in which a second challenge is withheld.
+            b.now += 1_000;
+            let forged = Header {
+                sequence: SequenceNumber::new(b.next.wrapping_add(past)),
+                ..b.peers(Control::Synchronize(b.syn_options()))
+            };
+            b.hears(&forged, &[]);
+            let told = b.one();
+            assert!(!told.is_reset(), "{past:#x}");
+            assert_eq!(
+                (told.acknowledges(), told.header.window.get()),
+                (b.next, 0),
+                "{past:#x}"
+            );
+            assert_eq!(b.ended(&id), None, "{past:#x}");
+        }
+        assert_eq!(b.reads(&id), text(0, WINDOW));
+        b.all();
+        b.says(b"on");
+        assert_eq!(b.reads(&id), b"on");
     });
 }
 
