@@ -3043,3 +3043,13 @@ description = "SOURCE: Blobray, pinned esp32s31/librftest.a, complete phy_11ax_r
 [[sources]]
 id = "BLOB_LIBPP_MULTI_STA_BA_CHECK"
 description = "SOURCE: Blobray, pinned esp32s31/libpp.a sha256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, hal_debug.o: dbg_dump_rx_ba+0x2e4 to +0x30e calls test_rx_ba_check for the entry of a received Multi-STA BlockAck whose AID is hal_he_get_aid(); test_rx_ba_check compares the transmitter, the bitmap, the fragment and the start of that entry with 0x201042a4, 0x201042a8, 0x2010429c, 0x201042a0 and 0x201042ac and reports each difference as an error. It is the expectation of a check of the vendor's; no board of ours has shown it."
+
+[[sources]]
+id = "HW_WIFIMAC_KEEPS_TWO_NAVS_20261231"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a, asked, s31-b and s31-c, rev v0.0, a measuring build of scenario wifi-port, channel 13 at 20 MHz, 2026-12-31. The MAC with an HE association tells a reservation of its own network from a stranger's, as IEEE Std 802.11-2024, 26.2.4 and 26.5.2.5, has it. s31-b sent RTS of a Duration of 8288 us to s31-c, one behind the other, whose transmitter address was a stranger's or the BSSID; s31-c answered each with its CTS and sent 100 Triggers a row in the name of the access point. To those that ask for carrier sense s31-a answered 6, 3, 2 and 1 of 100 under the stranger's reservation, the high half of +0x3a8 rising by the rest, and 98 to 100 under its network's; without carrier sense 100 under the stranger's; without a reservation 99 and 100. The laptop's radio put 89 to 100 of the Triggers inside a reservation. Of 100 frames of s31-a's own a row none went inside either, twice each: so both reservations are kept. A reservation that nobody answered is no witness, for a NAV of an RTS may be dropped. Not shown: both kinds at once, a CF-End of either, a reservation by the TXOP field of HE-SIG-A. Runs wifi-port-1798672635285793367 and wifi-port-1798672858084415822."
+
+[[sources]]
+id = "HW_WIFIMAC_NAV_BY_BOTH_WIDTHS_OF_40_MHZ_20261231"
+kind = "unattested-hil-observation"
+description = "SOURCE: the boards and the runs of HW_WIFIMAC_KEEPS_TWO_NAVS_20261231, channel 13 with 9 below it. On a channel of 40 MHz the MAC minds an RTS in the primary channel alone and one in both, as IEEE Std 802.11-2024, 11.15.10, has it: s31-a answered 7 and 2 of 100 Triggers with carrier sense under a stranger's RTS of 8288 us in the primary channel; under one of 2028 us in both, 55 and 52, with 44 and 48 of the Triggers inside by the laptop's clock; and 99 and 100 under its own network's in both. An RTS in the second channel alone was not tried."
