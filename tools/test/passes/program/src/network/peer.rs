@@ -7,7 +7,7 @@ use oer_portable_values_wire::Writer;
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_wire::address::Ipv4Address;
-use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
+use oer_protocols_network_wire::checksum::ipv4_pseudo_header;
 use oer_protocols_network_wire::ip::{
     DsField, IPV4_HEADER_LEN, IpProtocol, Ipv4Fields, Ipv4Header,
 };
@@ -103,8 +103,7 @@ impl Peer {
             source: Ipv4Address::new(PEER_IP),
             destination: Ipv4Address::new(OUR_IP),
         };
-        let pseudo = ipv4_pseudo_header(ip.source, ip.destination, ip.protocol, length);
-        let sum = Checksum::new().with(&pseudo).with(&segment);
+        let sum = ipv4_pseudo_header(ip.source, ip.destination, ip.protocol, length).with(&segment);
         if fill_checksum(&mut segment, sum).is_err() {
             panic!("the header is there");
         }
