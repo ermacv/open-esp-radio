@@ -378,9 +378,11 @@ impl Steady {
                     service::Width::Mhz40 => Width::Mhz40,
                 },
             ),
-            service::Rate::He { mcs, guard } => {
-                Goes::He(he(mcs, guard).ok_or(service::Refusal::Rate)?)
-            }
+            service::Rate::He {
+                mcs,
+                guard,
+                carriers,
+            } => Goes::He(he(mcs, guard, carriers).ok_or(service::Refusal::Rate)?),
         });
         Ok(())
     }
@@ -526,8 +528,9 @@ enum Goes {
     He(HeRate),
 }
 
-/// HE at `mcs` with `guard`; none of an MCS that the port has not, as the port of a build without HE has none.
-fn he(mcs: u8, guard: service::HeGuard) -> Option<HeRate> {
+/// HE at `mcs` with `guard`, on `carriers`; none of an MCS that the port has not, as the port of a build without HE has
+/// none, or that has no dual carriers.
+fn he(mcs: u8, guard: service::HeGuard, carriers: service::HeCarriers) -> Option<HeRate> {
     let mcs = HeMcs::new(mcs)?;
     if mcs.index() > Caps::CAPS.rates.he_max_mcs?.index() {
         return None;
@@ -543,7 +546,10 @@ fn he(mcs: u8, guard: service::HeGuard) -> Option<HeRate> {
         PpduBandwidth::Mhz20,
         guard,
         FecCoding::Bcc,
-        Dcm::NotUsed,
+        match carriers {
+            service::HeCarriers::Single => Dcm::NotUsed,
+            service::HeCarriers::Dual => Dcm::Used,
+        },
     )
 }
 

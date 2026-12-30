@@ -617,7 +617,16 @@ pub enum Rate {
         mcs: u8,
         /// Its guard interval, with the HE-LTF that goes with it.
         guard: HeGuard,
+        carriers: HeCarriers,
     },
+}
+
+/// On how many subcarriers each bit of HE goes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum HeCarriers {
+    Single,
+    /// Dual carrier modulation, which HE-MCS 0, 1, 3 and 4 have. Refused at another.
+    Dual,
 }
 
 /// The guard intervals of HE that a station of ours takes, each with its HE-LTF.

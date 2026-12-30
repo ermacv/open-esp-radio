@@ -7,8 +7,8 @@ use std::time::Duration;
 use oer_hil_host_air::{Fcs, Records, Refusal, radiotap};
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Need};
 use oer_hil_services_wifi_port::{
-    Agree, Agreed, COLOR, Category, HeGuard, Join, Key, Long, Pace, Protection, Rate, RateSet,
-    Reserves, Send, SetRate, Traffic,
+    Agree, Agreed, COLOR, Category, HeCarriers, HeGuard, Join, Key, Long, Pace, Protection, Rate,
+    RateSet, Reserves, Send, SetRate, Traffic,
 };
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::{
@@ -43,6 +43,11 @@ pub(crate) const CASES: Group = Group::built(
             within: Duration::from_secs(240),
             run: he_aggregates,
         },
+        Case {
+            name: "he-dual-carriers",
+            within: Duration::from_secs(300),
+            run: he_dual_carriers,
+        },
     ],
 )
 .leasing(&NEEDS);
@@ -53,6 +58,8 @@ pub(crate) const NEEDS: [Need; 2] = ear::needs_the_laptop(CHANNEL);
 /// The HE-MCSs that ours announce, with 2x HE-LTF and 0.8 us; then the other guard intervals at a slow rate and at the
 /// fastest.
 const EVERY_MCS: core::ops::RangeInclusive<u8> = 0..=9;
+/// Those that have dual carriers (IEEE Std 802.11-2024, 27.3.12.15).
+const OF_DUAL_CARRIERS: [u8; 4] = [0, 1, 3, 4];
 const GUARDED: [(u8, HeGuard); 4] = [
     (4, HeGuard::Ltf2xNs1600),
     (4, HeGuard::Ltf4xNs3200),
@@ -64,25 +71,76 @@ const HEARD: u64 = 20;
 /// The full frames at HE-MCS 0 that a PPDU of 5.484 ms holds: three last 4 377 us, four 5 819.
 const FULL_AT_MCS0: u16 = 3;
 
+/// An HE rate of the rows.
+type At = (u8, HeGuard, HeCarriers);
+
 /// Full frames alone, sealed, of one attempt, both ways at each rate: each that is acknowledged came whole, and the ear
 /// hears it at that rate, with the color of the network from the station and with none from the access point.
 fn every_he_rate(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let [station, _] = STATIONS;
     let (ap, own) = joined(cx, Protection::Sealed(Key::First), Reserves::Nothing)?;
     let listening = ear::the_laptop_listens(cx, "every-he-rate.pcap", CHANNEL)?;
     let rates: Vec<_> = EVERY_MCS
         .map(|mcs| (mcs, HeGuard::Ltf2xNs800))
         .chain(GUARDED)
+        .map(|(mcs, guard)| (mcs, guard, HeCarriers::Single))
         .collect();
+    let mut wrong = alone_at(cx, &rates)?;
+    let (file, _) = ear::heard(listening)?;
+    wrong.extend(the_ear_says(cx, &file, (ap, own), &rates, "alone")?);
+    check(wrong.is_empty(), wrong.join("; "))
+}
+
+/// Full frames alone, both ways, at each of `rates`: what was wrong.
+fn alone_at(cx: &mut Cx<'_>, rates: &[At]) -> Result<Vec<String>, Failure> {
+    let [station, _] = STATIONS;
     let mut wrong = Vec::new();
-    for &(mcs, guard) in &rates {
+    for &(mcs, guard, carriers) in rates {
         for (from, to) in [(AP, station), (station, AP)] {
-            goes_at(cx, from, mcs, guard)?;
-            wrong.extend(at_a_rate(cx, (from, to), &format!("mcs{mcs}-{guard:?}"))?);
+            goes_on(cx, from, (mcs, guard, carriers))?;
+            let name = match carriers {
+                HeCarriers::Single => format!("mcs{mcs}-{guard:?}"),
+                HeCarriers::Dual => format!("mcs{mcs}-{guard:?}-dual"),
+            };
+            wrong.extend(at_a_rate(cx, (from, to), &name)?);
+        }
+    }
+    Ok(wrong)
+}
+
+/// The rates that have dual carriers with them, and beside each the same without: alone, then the slowest and the fastest of
+/// them in aggregates. The ear reads the bit in the PPDU's own signal field.
+fn he_dual_carriers(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    let (ap, own) = joined(cx, Protection::Sealed(Key::First), Reserves::Nothing)?;
+    let listening = ear::the_laptop_listens(cx, "he-dual-carriers.pcap", CHANNEL)?;
+    let rates: Vec<_> = OF_DUAL_CARRIERS
+        .into_iter()
+        .flat_map(|mcs| {
+            [HeCarriers::Dual, HeCarriers::Single]
+                .map(|carriers| (mcs, HeGuard::Ltf2xNs800, carriers))
+        })
+        .collect();
+    let mut wrong = alone_at(cx, &rates)?;
+    for role in [station, AP] {
+        let asked = Agree {
+            at: 0,
+            category: Category::BestEffort,
+        };
+        let agreed = cx.device(role)?.call(asked, STEP)?;
+        check(
+            matches!(agreed, Agreed::Agreed { window } if window > 1),
+            format!("{role} asked: {agreed:?}"),
+        )?;
+    }
+    for (first, (mcs, long)) in [(0, (0, Long::Short)), (FRAMES, (4, Long::Full))] {
+        for (from, to) in [(station, AP), (AP, station)] {
+            goes_on(cx, from, (mcs, HeGuard::Ltf2xNs800, HeCarriers::Dual))?;
+            let what = (first, long, Category::BestEffort);
+            aggregated(cx, (from, to), what, &format!("dual/mcs{mcs}-{long:?}"))?;
         }
     }
     let (file, _) = ear::heard(listening)?;
-    wrong.extend(the_ear_says(cx, &file, (ap, own), &rates, "alone")?);
+    wrong.extend(the_ear_says(cx, &file, (ap, own), &rates, "dual")?);
     check(wrong.is_empty(), wrong.join("; "))
 }
 
@@ -92,7 +150,7 @@ fn the_ear_says(
     cx: &mut Cx<'_>,
     file: &[u8],
     (ap, own): (Eui48, Eui48),
-    rates: &[(u8, HeGuard)],
+    rates: &[At],
     name: &str,
 ) -> Result<Vec<String>, Failure> {
     let [station, _] = STATIONS;
@@ -104,7 +162,7 @@ fn the_ear_says(
         keep(cx, "laptop", &format!("{name}/heard-of-{role}"), &heard);
         let asked: Vec<_> = rates
             .iter()
-            .map(|&(mcs, guard)| said(air(mcs, guard), Some(color)))
+            .map(|&rate| said(air(rate), Some(color)))
             .collect();
         for wanted in &asked {
             let count = heard.get(wanted).copied().unwrap_or(0);
@@ -166,7 +224,7 @@ fn he_aggregates(cx: &mut Cx<'_>) -> Result<(), Failure> {
             both_aggregate(cx, (9, Long::Full), first, "renewed")?;
         }
         let (file, _) = ear::heard(listening)?;
-        let rates = [0, 9].map(|mcs| (mcs, HeGuard::Ltf2xNs800));
+        let rates = [0, 9].map(|mcs| (mcs, HeGuard::Ltf2xNs800, HeCarriers::Single));
         let others = the_ear_says(cx, &file, boards, &rates, name)?;
         check(others.is_empty(), others.join("; "))?;
     }
@@ -221,7 +279,15 @@ pub(crate) fn joined(
 }
 
 pub(crate) fn goes_at(cx: &mut Cx<'_>, role: &str, mcs: u8, guard: HeGuard) -> Result<(), Failure> {
-    let rate = Rate::He { mcs, guard };
+    goes_on(cx, role, (mcs, guard, HeCarriers::Single))
+}
+
+fn goes_on(cx: &mut Cx<'_>, role: &str, (mcs, guard, carriers): At) -> Result<(), Failure> {
+    let rate = Rate::He {
+        mcs,
+        guard,
+        carriers,
+    };
     let set = cx.device(role)?.call(SetRate { rate }, STEP)?;
     check(set == RateSet::Set, format!("{role}: {rate:?}: {set:?}"))
 }
@@ -255,7 +321,7 @@ pub(crate) fn at_a_rate(
 }
 
 /// What the rate is on the air.
-fn air(mcs: u8, guard: HeGuard) -> Option<PhyRate> {
+fn air((mcs, guard, carriers): At) -> Option<PhyRate> {
     let guard = match guard {
         HeGuard::Ltf2xNs800 => HeGiLtf::Ltf2xGi800Ns,
         HeGuard::Ltf2xNs1600 => HeGiLtf::Ltf2xGi1600Ns,
@@ -267,7 +333,10 @@ fn air(mcs: u8, guard: HeGuard) -> Option<PhyRate> {
         PpduBandwidth::Mhz20,
         guard,
         FecCoding::Bcc,
-        Dcm::NotUsed,
+        match carriers {
+            HeCarriers::Single => Dcm::NotUsed,
+            HeCarriers::Dual => Dcm::Used,
+        },
     )
     .map(PhyRate::He)
 }
@@ -276,8 +345,9 @@ fn air(mcs: u8, guard: HeGuard) -> Option<PhyRate> {
 fn said(rate: Option<PhyRate>, color: Option<u8>) -> String {
     let rate = match rate {
         Some(PhyRate::He(rate)) => format!(
-            "HE-MCS {} {:?} {:?}",
+            "HE-MCS {}{} {:?} {:?}",
             rate.mcs().index(),
+            if rate.dcm() { " DCM" } else { "" },
             rate.gi_ltf(),
             rate.fec()
         ),

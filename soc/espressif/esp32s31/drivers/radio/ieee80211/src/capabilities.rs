@@ -51,7 +51,7 @@ const AMPDU_LENGTHS: AmpduLengthTable =
     AmpduLengthTable::uniform(Some(LongestAmpdu::constant::<65_535>()));
 
 /// What the port does at the most. A form that no run has shown over the MAC's queues is not here:
-/// HE's LDPC and its dual carrier modulation, and HE at 40 MHz.
+/// HE's LDPC, and HE at 40 MHz.
 pub const CAPS: LowerMacCapabilities = LowerMacCapabilities {
     bands: Band::Ghz2_4.set(),
     formats: FormatWidths {
@@ -86,7 +86,7 @@ pub const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         // Received and sent.
         // SOURCE(esp32s31): HW_WIFIMAC_HE_SU_AT_EVERY_MCS_20261230, HW_WIFIMAC_HE_SU_TO_ITS_BOUNDS_20261230.
         he_max_mcs: HeMcs::new(9),
-        he_dcm: Support::Unsupported,
+        he_dcm: Support::Supported,
         // An older sender of ours went by it to an access point that takes it; this one was not tried so.
         // SOURCE(esp32s31): HIL_OPEN_HE20_LDPC_MATRIX_2026_07_30.
         he_ldpc: Support::Unsupported,
