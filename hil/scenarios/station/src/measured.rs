@@ -362,7 +362,10 @@ impl Joined {
 fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     let joined = Joined::to(cx, wide)?;
     let chains = own_chains(cx)?;
+    let passes = own_passes(cx)?;
     let (sent, _) = from_the_station(cx, &joined.socket, Goes::One, &mut Beside::Nobody)?;
+    let passed = own_passes(cx)?;
+    cx.measure("passes", json!(since(&passes, &passed)));
     let behind = Network::link(cx, "sent-ends", joined.own)?;
     let now = own_chains(cx)?;
     cx.measure("sent", sent);
@@ -382,12 +385,25 @@ fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
 
 fn receives(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     let joined = Joined::to(cx, wide)?;
+    // MEASURE: a hundred echoes of the router's, each alone.
+    let mut lone = Vec::new();
+    for ten in 0..10 {
+        lone.extend(traffic::pings(
+            cx,
+            &format!("ht40-receives-lone-{ten}"),
+            joined.address,
+        )?);
+    }
+    cx.measure("lone-echoes", json!(lone));
+    let passes = own_passes(cx)?;
     let taken = to_the_station(
         cx,
         &joined.socket,
         (wide.offered(), OCTETS),
         &mut Beside::Nobody,
     )?;
+    let passed = own_passes(cx)?;
+    cx.measure("passes", json!(since(&passes, &passed)));
     let behind = Network::link(cx, "received-ends", joined.own)?;
     cx.measure("received", taken.told);
     cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
@@ -696,6 +712,33 @@ fn own_chains(cx: &mut Cx<'_>) -> Result<Vec<(&'static str, u32)>, Failure> {
         ("of_25_to_28", g),
         ("of_29_to_32", h),
     ])
+}
+
+/// MEASURE.
+fn own_passes(cx: &mut Cx<'_>) -> Result<[[u32; 32]; 4], Failure> {
+    let mut rows = [[0; 32]; 4];
+    for _ in 0..4 {
+        let Chains::Counted(counts) = cx.device(DUT)?.call(ReadChains, ANSWER)? else {
+            return Err(Failure::Fail("the image counts no chains".to_owned()));
+        };
+        if let Some(row) = rows.get_mut(usize::from(counts.row)) {
+            *row = counts.passes;
+        }
+    }
+    Ok(rows)
+}
+
+/// MEASURE.
+fn since(from: &[[u32; 32]; 4], to: &[[u32; 32]; 4]) -> Vec<Vec<u32>> {
+    from.iter()
+        .zip(to)
+        .map(|(from, to)| {
+            from.iter()
+                .zip(to)
+                .map(|(from, to)| to.wrapping_sub(*from))
+                .collect()
+        })
+        .collect()
 }
 
 fn difference(

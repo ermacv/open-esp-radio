@@ -288,6 +288,8 @@ impl<
 
     /// The lane has a cell for whatever is sent: see [`crate::lanes`].
     fn send(&self, down: Down<B, PEERS, MSDU>) {
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::tick(10);
         let _sent = self.lane.try_send(down);
     }
 }
@@ -328,6 +330,8 @@ impl<
     }
 
     fn lent(&mut self, _: LendPermit, data: LentData<L, PEERS>) {
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::gives(false);
         self.lacked.set(Lacked::Nothing);
         // Given for a cell: without one it would go home here.
         if self.units.try_send_held(data).is_ok() {
@@ -342,6 +346,8 @@ impl<
     /// nobody. It is to be held against the time between two frames at 40 MHz of HT, 80 us for so
     /// many octets at 150 Mbit/s.
     fn copied(&mut self, _: Peer<PEERS>, _: CopyPermit, msdu: MsduParts<'_>) {
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::gives(true);
         self.lacked.set(Lacked::Nothing);
         let Some(place) = self.held.last_mut() else {
             return;
@@ -432,11 +438,18 @@ impl<
     ///
     /// The two promises that this stands on are the engine's ([`Sends`]).
     fn grant(&mut self, grant: Grant<B, PEERS, MSDU>) {
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::count(0);
         self.send(Down::Grant(grant));
     }
 
     fn answer(&mut self) -> Option<Answer<B, PEERS, MSDU>> {
-        self.answers.try_receive()
+        let answer = self.answers.try_receive();
+        #[cfg(target_arch = "riscv32")]
+        if answer.is_some() {
+            oer_portable_machine_riscv::passes::takes();
+        }
+        answer
     }
 }
 
@@ -461,6 +474,10 @@ impl<
         self.marked.register(cx);
         self.look();
         let goes = |waits: &Peers| waits.each().any(|peer| self.is_read(peer));
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::cause(
+            u32::from(answered.is_ready()) << 2 | u32::from(self.waits.iter().any(goes)) << 3,
+        );
         if self.waits.iter().any(goes) {
             Poll::Ready(())
         } else {
