@@ -13,7 +13,12 @@ use oer_portable_crypto_modes::{
     rfc3394::{KeyUnwrapError, unwrap},
 };
 use oer_portable_machine_mmio::{Block as Registers, hook::Hooked};
-use oer_portable_machine_model::{Answers, BlockWords as DeviceWords, JournalLog, Read, Write};
+use oer_portable_machine_model::{
+    Answers, BlockWords as DeviceWords, JournalLog, Read, RunInstant, Write, host_idle::HostIdle,
+    offset,
+};
+use oer_portable_time_values::Duration;
+use oer_portable_values_address_space::Offset;
 use std::vec::Vec;
 
 /// The `STATE` codes the model answers, by their generated names.
@@ -30,13 +35,21 @@ enum Gate {
 /// What `STATE` answers after a start.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Answer {
-    /// `WORK` for `busy_reads` reads, then `IDLE`.
-    Normal,
-    /// `WORK` for ever.
-    Stuck,
+    /// `WORK` until the block ends, as this says of a command, then `IDLE`.
+    Ends(HostIdle),
     /// This code.
     Code(U32<2>),
 }
+
+/// A block that never ends.
+const STUCK: Answer = Answer::Ends(HostIdle::NeverAfterCommand);
+
+/// The longest that a block took on a board, rounded up: from the crystal, at the highest level of the
+/// clock's protection. From the 240 MHz reference it is under a microsecond, which is [`QUICK`].
+///
+/// SOURCE(esp32s31): HW734_S31_CRYPTO_LEVELS_20261227 (3.1 us, and 0.4 to 0.7).
+const LONGEST: Answer = Answer::Ends(HostIdle::AfterEachCommand(Duration::from_micros(4)));
+const QUICK: Answer = Answer::Ends(HostIdle::AtFirstRead);
 
 /// What reached the accelerator, words of one operation as one step.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -56,19 +69,14 @@ enum Step {
     Output,
 }
 
-/// The accelerator in a chip.
+/// The accelerator in a chip. Its operands, its mode and its output are the block's words, which the journal
+/// holds.
 struct Chip {
     gate: Cell<Gate>,
-    key: Cell<KeyWords>,
-    input: Cell<BlockWords>,
-    output: Cell<BlockWords>,
-    mode: Cell<mode::Mode>,
-    started: Cell<bool>,
+    /// When the last block started; none before one and behind a reset.
+    started: Cell<Option<RunInstant>>,
     starts: Cell<usize>,
     reads: Cell<usize>,
-    /// `STATE` reads after a start that still answer `WORK`.
-    busy_reads: usize,
-    busy_left: Cell<usize>,
     answer: Cell<Answer>,
     /// What `STATE` answers before any start.
     before_start: Cell<U32<2>>,
@@ -76,19 +84,12 @@ struct Chip {
 }
 
 impl Chip {
-    fn new(answer: Answer, busy_reads: usize) -> Self {
+    fn new(answer: Answer) -> Self {
         Self {
             gate: Cell::new(Gate::Off),
-            // What no reset leaves: the erasure shows.
-            key: Cell::new([!0; 8]),
-            input: Cell::new([!0; 4]),
-            output: Cell::new([!0; 4]),
-            mode: Cell::new(mode::Mode::Decrypt128),
-            started: Cell::new(false),
+            started: Cell::new(None),
             starts: Cell::new(0),
             reads: Cell::new(0),
-            busy_reads,
-            busy_left: Cell::new(0),
             answer: Cell::new(answer),
             before_start: Cell::new(IDLE),
             steps: RefCell::new(Vec::new()),
@@ -107,53 +108,70 @@ impl Chip {
         self.steps.take()
     }
 
-    /// The reset: it erases the output, which no store can, and ends a calculation. The key and
-    /// the input stay, so that whoever leaves them there shows.
-    fn reset(&self) {
+    /// The reset, over the words of `block`: each goes to what the facts say but the key's and the input's.
+    /// Whether it erases those no record says, so they stay, and whoever leaves them there shows. A
+    /// calculation ends.
+    fn reset(&self, block: &mut DeviceWords<'_>) {
         assert_eq!(self.gate.get(), Gate::On, "a reset with no clock");
-        self.output.set([0; 4]);
-        self.started.set(false);
+        self.started.set(None);
+        for at in (0..SIZE).step_by(4) {
+            let kept = element(at, key::OFFSET, key::COUNT)
+                .or(element(at, text_in::OFFSET, text_in::COUNT))
+                .is_some();
+            if !kept {
+                let at = Offset::of_usize(at).expect("inside the block");
+                block.set(at, oer_ip_espressif_testing_words::AES.at_reset(at));
+            }
+        }
     }
 
-    fn calculate(&self) {
+    /// A block starts at `now`: its output lies in the words of `block` from here on, and nobody may read
+    /// it before its end.
+    fn calculate(&self, block: &mut DeviceWords<'_>, now: RunInstant) {
         self.starts.set(self.starts.get() + 1);
-        self.started.set(true);
-        self.busy_left.set(self.busy_reads);
+        self.started.set(Some(now));
         // The model reads the vendor's little-endian word interface independently of the
         // driver's packing helpers.
-        let octets = |words: &[u32]| -> Vec<u8> {
-            words.iter().flat_map(|word| word.to_le_bytes()).collect()
+        let words = |offset: usize, count: usize| -> Vec<u8> {
+            (0..count)
+                .flat_map(|index| block.word(place(offset, index)).to_le_bytes())
+                .collect()
         };
-        let cipher = aes::Aes128::new(GenericArray::from_slice(&octets(&self.key.get()[..4])));
-        let mut block = GenericArray::clone_from_slice(&octets(&self.input.get()));
-        match self.mode.get() {
-            mode::Mode::Encrypt128 => cipher.encrypt_block(&mut block),
-            mode::Mode::Decrypt128 => cipher.decrypt_block(&mut block),
+        let cipher = aes::Aes128::new(GenericArray::from_slice(&words(key::OFFSET, 4)));
+        let mut text = GenericArray::clone_from_slice(&words(text_in::OFFSET, text_in::COUNT));
+        match mode_of(block.word(offset!(mode::OFFSET))) {
+            mode::Mode::Encrypt128 => cipher.encrypt_block(&mut text),
+            mode::Mode::Decrypt128 => cipher.decrypt_block(&mut text),
             other => panic!("{other:?}"),
         }
-        self.output.set(core::array::from_fn(|index| {
-            u32::from_le_bytes(block[index * 4..index * 4 + 4].try_into().unwrap())
-        }));
+        for (index, word) in text.as_chunks::<4>().0.iter().enumerate() {
+            let word = u32::from_le_bytes(*word);
+            block.set(place(text_out::OFFSET, index), word);
+        }
     }
 
-    fn status(&self) -> U32<2> {
+    fn status(&self, now: RunInstant) -> U32<2> {
         self.step(Step::State);
         self.reads.set(self.reads.get() + 1);
-        if !self.started.get() {
-            return self.before_start.get();
-        }
-        match self.answer.get() {
-            Answer::Code(code) => code,
-            Answer::Stuck => WORK,
-            Answer::Normal => match self.busy_left.get().checked_sub(1) {
-                Some(left) => {
-                    self.busy_left.set(left);
-                    WORK
-                }
-                None => IDLE,
-            },
+        match (self.started.get(), self.answer.get()) {
+            (None, _) => self.before_start.get(),
+            (Some(_), Answer::Code(code)) => code,
+            (at, Answer::Ends(ends)) if ends.idle(now, at) => IDLE,
+            (Some(_), Answer::Ends(_)) => WORK,
         }
     }
+}
+
+/// The word of an array from `offset` at `index`.
+fn place(offset: usize, index: usize) -> Offset {
+    Offset::of_usize(offset + 4 * index).expect("inside the block")
+}
+
+/// The mode that `word` names.
+fn mode_of(word: u32) -> mode::Mode {
+    assert_eq!(word & mode::USE_HARDWARE_KEY_MASK, 0);
+    let code = U32::new(word & mode::MODE_MASK).expect("the field's width");
+    mode::Mode::from_bits(code).expect("a mode with a name")
 }
 
 /// The element of the array of `count` words from `offset` that `at` is.
@@ -171,19 +189,13 @@ impl Answers for Chip {
         Some(&oer_ip_espressif_testing_words::AES)
     }
 
-    fn written(&self, _: &mut DeviceWords<'_>, write: &Write) {
+    fn written(&self, block: &mut DeviceWords<'_>, write: &Write) {
         assert_eq!(self.gate.get(), Gate::On, "a store with no clock");
         let at = usize::try_from(write.offset.get()).unwrap();
-        if let Some(index) = element(at, key::OFFSET, key::COUNT) {
-            let mut words = self.key.get();
-            words[index] = write.word;
-            self.key.set(words);
+        if element(at, key::OFFSET, key::COUNT).is_some() {
             return self.step(Step::Key);
         }
-        if let Some(index) = element(at, text_in::OFFSET, text_in::COUNT) {
-            let mut words = self.input.get();
-            words[index] = write.word;
-            self.input.set(words);
+        if element(at, text_in::OFFSET, text_in::COUNT).is_some() {
             return self.step(Step::Input);
         }
         match at {
@@ -203,16 +215,10 @@ impl Answers for Chip {
                 assert_eq!(write.word & free::FREE_MASK, 0);
                 self.step(Step::Hold);
             }
-            mode::OFFSET => {
-                assert_eq!(write.word & mode::USE_HARDWARE_KEY_MASK, 0);
-                let code = U32::new(write.word & mode::MODE_MASK).unwrap();
-                let mode = mode::Mode::from_bits(code).expect("a mode with a name");
-                self.mode.set(mode);
-                self.step(Step::Mode(mode));
-            }
+            mode::OFFSET => self.step(Step::Mode(mode_of(write.word))),
             trigger::OFFSET => {
                 self.step(Step::Start);
-                self.calculate();
+                self.calculate(block, write.now);
             }
             other => panic!("a store at {other:#x}"),
         }
@@ -222,11 +228,17 @@ impl Answers for Chip {
         assert_eq!(self.gate.get(), Gate::On, "a read with no clock");
         let at = usize::try_from(read.offset.get()).unwrap();
         if at == state_word::OFFSET {
-            block.set(read.offset, self.status().get());
+            block.set(read.offset, self.status(read.now).get());
         }
-        if let Some(index) = element(at, text_out::OFFSET, text_out::COUNT) {
+        if element(at, text_out::OFFSET, text_out::COUNT).is_some() {
+            let Answer::Ends(ends) = self.answer.get() else {
+                panic!("the output of a block that did not end");
+            };
+            assert!(
+                ends.idle(read.now, self.started.get()),
+                "the output of a block that runs"
+            );
             self.step(Step::Output);
-            block.set(read.offset, self.output.get()[index]);
         }
     }
 }
@@ -242,7 +254,7 @@ struct Reset<'a>(&'a Log);
 impl ResetLine<resets::Block> for Reset<'_> {
     fn assert(&self) {
         let chip = self.0.answers();
-        chip.reset();
+        self.0.lend(Unit, |block| chip.reset(block));
         chip.step(Step::Reset);
     }
 
@@ -262,7 +274,7 @@ impl<'a> Supply for Wired<'a> {
         let chip = self.0.0.answers();
         chip.gate.set(Gate::On);
         chip.step(Step::On);
-        chip.reset();
+        self.0.0.lend(Unit, |block| chip.reset(block));
         Fed(&self.0)
     }
 }
@@ -298,31 +310,17 @@ impl oer_portable_machine_mmio::Instance for Unit {
     const BYTES: usize = SIZE;
 }
 
-/// `body` over an engine on `chip`.
+/// `body` over an engine on `chip`, whose words hold ones before it: what no reset leaves, so that the
+/// erasure shows. The engine's settles are counted on the journal's clock, a microsecond a sample.
 fn over<T>(
     chip: Chip,
-    body: impl for<'h, 'a> FnOnce(&Chip, &mut AesBlocks<'h, Wired<'a>, Ticking>) -> T,
+    body: impl for<'h, 'a> FnOnce(&'a Log, &mut AesBlocks<'h, Wired<'a>, &'a Log>) -> T,
 ) -> T {
     let log = JournalLog::new(chip);
+    log.fill(u32::MAX);
     let mut registers = ShutEngine::new(Words::new(Registers::hooked(&log)));
-    let mut engine = AesBlocks::new(&mut registers, Wired(Reset(&log)), Ticking::default());
-    body(log.answers(), &mut engine)
-}
-
-/// A counter of one cycle a microsecond that advances one at every sample,
-/// so a settle on a stuck port ends.
-#[derive(Default)]
-struct Ticking(core::cell::Cell<u32>);
-impl SettleCounter for Ticking {
-    type Counter = Self;
-    fn cycles(&self, limit: SettleLimit) -> oer_portable_values_counter::Ticks<Self::Counter> {
-        oer_portable_values_counter::Ticks::new(limit.micros())
-    }
-    fn sample(&self) -> oer_portable_values_counter::Reading<Self::Counter> {
-        let now = self.0.get() + 1;
-        self.0.set(now);
-        oer_portable_values_counter::Reading::new(now)
-    }
+    let mut engine = AesBlocks::new(&mut registers, Wired(Reset(&log)), &log);
+    body(&log, &mut engine)
 }
 
 /// The RFC 3394 §4.1 unwrap, in place in its own buffer: whether it
@@ -333,11 +331,19 @@ fn unwrapped<E: Aes128Engine>(engine: &mut E) -> (Result<bool, KeyUnwrapError<E:
         .map(|plaintext| *plaintext == RFC3394_4_1_KEY_DATA);
     (outcome, buffer)
 }
-fn assert_erased(chip: &Chip) {
-    assert_eq!(chip.gate.get(), Gate::Off);
-    assert_eq!(chip.key.get(), [0; 8]);
-    assert_eq!(chip.input.get(), [0; 4]);
-    assert_eq!(chip.output.get(), [0; 4]);
+fn assert_erased(log: &Log) {
+    assert_eq!(log.answers().gate.get(), Gate::Off);
+    for (offset, count) in [
+        (key::OFFSET, key::COUNT),
+        (text_in::OFFSET, text_in::COUNT),
+        (text_out::OFFSET, text_out::COUNT),
+    ] {
+        for index in 0..count {
+            let at = place(offset, index);
+            let word = log.lend(Unit, |block| block.word(at));
+            assert_eq!(word, 0, "{at:?}");
+        }
+    }
 }
 
 /// The stop: the block reset, the key and block words erased, the clock gated.
@@ -357,28 +363,31 @@ fn encrypted(plain: Block) -> Block {
 
 #[test]
 fn the_engine_passes_the_shared_rfc3394_conformance() {
-    over(Chip::new(Answer::Normal, 2), |chip, engine| {
+    over(Chip::new(LONGEST), |log, engine| {
+        let chip = log.answers();
         conformance::key_unwrap_rfc3394(engine);
         conformance::key_unwrap_rfc3394(engine);
         assert_eq!(chip.starts.get(), 72);
-        assert_erased(chip);
+        assert_erased(log);
     });
 }
 
 #[test]
 fn a_block_waits_on_its_state_flag_and_the_key_is_erased_after_the_run() {
-    over(Chip::new(Answer::Normal, 3), |chip, engine| {
+    over(Chip::new(LONGEST), |log, engine| {
+        let chip = log.answers();
         assert_eq!(unwrapped(engine).0, Ok(true));
         assert_eq!(chip.starts.get(), 12);
-        // The setup's read, then each block's three busy reads and its idle one.
-        assert_eq!(chip.reads.get(), 1 + 12 * 4);
-        assert_erased(chip);
+        // The setup's read, then each block's two looks that find it working, a microsecond apart, and
+        // the one that finds it idle.
+        assert_eq!(chip.reads.get(), 1 + 12 * 3);
+        assert_erased(log);
     });
 }
 
 #[test]
 fn encryption_and_decryption_select_their_mode_and_agree_with_the_cipher() {
-    over(Chip::new(Answer::Normal, 0), |chip, engine| {
+    over(Chip::new(QUICK), |log, engine| {
         engine
             .with_key(&kek(), |keyed| {
                 let mut block = PLAIN;
@@ -388,7 +397,7 @@ fn encryption_and_decryption_select_their_mode_and_agree_with_the_cipher() {
                 assert_eq!(block, PLAIN);
             })
             .unwrap();
-        assert_erased(chip);
+        assert_erased(log);
     });
 }
 
@@ -401,7 +410,7 @@ fn encryption_and_decryption_select_their_mode_and_agree_with_the_cipher() {
 fn a_failed_block_ends_its_run_and_the_next_key_starts_again() {
     for (answer, observed) in [
         (
-            Answer::Stuck,
+            STUCK,
             AesStop::Timeout {
                 observation: WORK.get(),
             },
@@ -411,13 +420,14 @@ fn a_failed_block_ends_its_run_and_the_next_key_starts_again() {
             AesStop::InvalidState { observation: 3 },
         ),
     ] {
-        over(Chip::new(answer, 0), |chip, engine| {
+        over(Chip::new(answer), |log, engine| {
+            let chip = log.answers();
             engine
                 .with_key(&kek(), |keyed| {
                     let mut block = PLAIN;
                     assert_eq!(keyed.decrypt(&mut block), Err(EngineStopped));
                     assert_eq!(block, [0; 16], "the failed block is erased");
-                    if answer == Answer::Stuck {
+                    if answer == STUCK {
                         // One microsecond per counter sample: the setup's read, then one
                         // attempt per microsecond of the settle and the last one after
                         // its end.
@@ -441,7 +451,7 @@ fn a_failed_block_ends_its_run_and_the_next_key_starts_again() {
                 "the driver keeps what the stop observed"
             );
             assert_eq!(chip.take_steps(), STOP);
-            assert_erased(chip);
+            assert_erased(log);
 
             // The block still fails: the next key starts, and the block fails
             // again with its own error.
@@ -452,14 +462,14 @@ fn a_failed_block_ends_its_run_and_the_next_key_starts_again() {
             assert_eq!(failed, Ok(Err(EngineStopped)));
 
             // It answers idle: the next key runs a block.
-            chip.answer.set(Answer::Normal);
+            chip.answer.set(QUICK);
             let mut block = PLAIN;
             assert_eq!(
                 engine.with_key(&kek(), |keyed| keyed.encrypt(&mut block)),
                 Ok(Ok(()))
             );
             assert_eq!(block, encrypted(PLAIN));
-            assert_erased(chip);
+            assert_erased(log);
 
             // Through the unwrap: every failed request gives its typed error.
             chip.answer.set(answer);
@@ -467,7 +477,7 @@ fn a_failed_block_ends_its_run_and_the_next_key_starts_again() {
                 let (outcome, buffer) = unwrapped(engine);
                 assert_eq!(outcome, Err(KeyUnwrapError::Engine(EngineStopped)));
                 assert_eq!(buffer, [0; 24], "a stopped unwrap clears its buffer");
-                assert_erased(chip);
+                assert_erased(log);
             }
         });
     }
@@ -477,7 +487,8 @@ fn a_failed_block_ends_its_run_and_the_next_key_starts_again() {
 /// leaves the block stopped; the next key starts again.
 #[test]
 fn a_not_idle_accelerator_refuses_the_key_and_the_next_one_starts_again() {
-    over(Chip::new(Answer::Normal, 0), |chip, engine| {
+    over(Chip::new(QUICK), |log, engine| {
+        let chip = log.answers();
         chip.before_start.set(WORK);
         let refused = engine.with_key(&kek(), |_| panic!("no key, no run"));
         assert_eq!(refused, Err::<(), _>(EngineStopped));
@@ -495,7 +506,7 @@ fn a_not_idle_accelerator_refuses_the_key_and_the_next_one_starts_again() {
             "no key reaches the accelerator before the stop"
         );
         assert_eq!(chip.starts.get(), 0);
-        assert_erased(chip);
+        assert_erased(log);
 
         chip.before_start.set(IDLE);
         assert_eq!(
@@ -503,7 +514,7 @@ fn a_not_idle_accelerator_refuses_the_key_and_the_next_one_starts_again() {
             Ok(Ok(()))
         );
         assert_eq!(chip.starts.get(), 1);
-        assert_erased(chip);
+        assert_erased(log);
     });
 }
 
@@ -511,7 +522,8 @@ fn a_not_idle_accelerator_refuses_the_key_and_the_next_one_starts_again() {
 /// and checks `STATE` before it goes in; the end erases, then gates.
 #[test]
 fn a_key_goes_in_and_out_in_the_vendor_order() {
-    over(Chip::new(Answer::Normal, 0), |chip, engine| {
+    over(Chip::new(QUICK), |log, engine| {
+        let chip = log.answers();
         let inside = engine.with_key(&kek(), |_| chip.take_steps());
         assert_eq!(
             inside.unwrap(),
@@ -533,7 +545,8 @@ fn a_key_goes_in_and_out_in_the_vendor_order() {
 /// write it once, and each change of direction writes it once more.
 #[test]
 fn the_mode_word_is_written_once_a_direction() {
-    over(Chip::new(Answer::Normal, 0), |chip, engine| {
+    over(Chip::new(QUICK), |log, engine| {
+        let chip = log.answers();
         engine
             .with_key(&kek(), |keyed| {
                 let mut block = PLAIN;

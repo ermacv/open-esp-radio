@@ -20,8 +20,8 @@ oer-ip-espressif-testing-words = { path = "../../testing/words" }
 oer-portable-crypto-modes = { path = "../../../../portable/crypto/modes", features = ["test-support"] }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
 oer-portable-machine-model = { path = "../../../../portable/machine/model" }
+oer-portable-time-values = { path = "../../../../portable/time/values" }
 oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
-oer-portable-values-counter = { path = "../../../../portable/values/counter" }
 sha1 = { version = "0.10.7", default-features = false, features = ["compress"] }
 sha2 = { version = "0.10.9", default-features = false, features = ["compress"] }
 

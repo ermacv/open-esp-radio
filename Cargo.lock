@@ -2619,9 +2619,9 @@ dependencies = [
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-time-contracts-settle",
+ "oer-portable-time-values",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
- "oer-portable-values-counter",
  "zeroize",
 ]
 
@@ -2746,8 +2746,8 @@ dependencies = [
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-time-contracts-settle",
+ "oer-portable-time-values",
  "oer-portable-values-address-space",
- "oer-portable-values-counter",
  "sha1",
  "sha2 0.10.9",
 ]
