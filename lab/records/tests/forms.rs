@@ -18,8 +18,9 @@ use oer_lab_records::{
     preempt::Preemption,
     readiness::{Emission, Readiness},
     router::{
-        CaptureWidth, EchoCount, ManagementProtection, RouterAccessCategory, RouterChannelWidth,
-        RouterCoexistence, RouterFormat, RouterOperation, RouterSecurity, RsnOverriding,
+        CaptureWidth, EchoCount, ManagementProtection, PersonalTransition, RouterAccessCategory,
+        RouterChannelWidth, RouterCoexistence, RouterFormat, RouterOperation, RouterSecurity,
+        RsnOverriding,
     },
     standing::Standing,
     station_link::{
@@ -380,11 +381,14 @@ fn a_router_operation_is_tagged_by_its_name() {
                 passphrase: "p".to_owned(),
                 channel: 6,
                 format: RouterFormat::Ht(RouterChannelWidth::Mhz40Below),
-                security: RouterSecurity::Wpa2AndWpa3(RsnOverriding::Without),
+                security: RouterSecurity::Wpa2AndWpa3 {
+                    overriding: RsnOverriding::Without,
+                    transition: PersonalTransition::Open,
+                },
                 coexistence: RouterCoexistence::Heeded { scan_seconds: 30 },
                 forward_host: Some(address),
             },
-            r#"{"router":"apply-station-profile","ssid":"s","passphrase":"p","channel":6,"format":{"ht":"mhz40-below"},"security":{"wpa2-and-wpa3":"without"},"coexistence":{"heeded":{"scan_seconds":30}},"forward_host":"10.0.0.1"}"#,
+            r#"{"router":"apply-station-profile","ssid":"s","passphrase":"p","channel":6,"format":{"ht":"mhz40-below"},"security":{"wpa2-and-wpa3":{"overriding":"without","transition":"open"}},"coexistence":{"heeded":{"scan_seconds":30}},"forward_host":"10.0.0.1"}"#,
         ),
         (
             RouterOperation::VerifyObservationTools,
@@ -502,8 +506,11 @@ fn a_router_operation_is_tagged_by_its_name() {
         ),
         (RouterSecurity::Wpa3, r#""wpa3""#),
         (
-            RouterSecurity::Wpa2AndWpa3(RsnOverriding::With),
-            r#"{"wpa2-and-wpa3":"with"}"#,
+            RouterSecurity::Wpa2AndWpa3 {
+                overriding: RsnOverriding::Alone,
+                transition: PersonalTransition::Over,
+            },
+            r#"{"wpa2-and-wpa3":{"overriding":"alone","transition":"over"}}"#,
         ),
     ] {
         form(&security, json);

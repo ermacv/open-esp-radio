@@ -16,8 +16,8 @@ use oer_lab_records::{
     phone::{PhoneEchoes, PhoneJoined, PhoneOperation, PhoneWifi},
     readiness::{LAPTOP, PHONE, ROUTER},
     router::{
-        EchoCount, ManagementProtection, RouterChannelWidth, RouterCoexistence, RouterFormat,
-        RouterOperation, RouterSecurity, RsnOverriding,
+        EchoCount, ManagementProtection, PersonalTransition, RouterChannelWidth, RouterCoexistence,
+        RouterFormat, RouterOperation, RouterSecurity, RsnOverriding,
     },
 };
 
@@ -76,6 +76,10 @@ pub(crate) enum SecurityArg {
     Mixed,
     /// The same, with the elements of RSN overriding.
     MixedOverriding,
+    /// WPA2 and WPA3 at once, where the elements of RSN overriding alone have WPA3.
+    MixedOverridingAlone,
+    /// WPA2 and WPA3 at once, which says to each station of WPA3 that the transition is over.
+    MixedTransitionOver,
 }
 
 impl SecurityArg {
@@ -85,9 +89,18 @@ impl SecurityArg {
             Self::Wpa2Offered => RouterSecurity::Wpa2(ManagementProtection::Offered),
             Self::Wpa2Required => RouterSecurity::Wpa2(ManagementProtection::Required),
             Self::Wpa3 => RouterSecurity::Wpa3,
-            Self::Mixed => RouterSecurity::Wpa2AndWpa3(RsnOverriding::Without),
-            Self::MixedOverriding => RouterSecurity::Wpa2AndWpa3(RsnOverriding::With),
+            Self::Mixed => mixed(RsnOverriding::Without, PersonalTransition::Open),
+            Self::MixedOverriding => mixed(RsnOverriding::With, PersonalTransition::Open),
+            Self::MixedOverridingAlone => mixed(RsnOverriding::Alone, PersonalTransition::Open),
+            Self::MixedTransitionOver => mixed(RsnOverriding::Without, PersonalTransition::Over),
         }
+    }
+}
+
+const fn mixed(overriding: RsnOverriding, transition: PersonalTransition) -> RouterSecurity {
+    RouterSecurity::Wpa2AndWpa3 {
+        overriding,
+        transition,
     }
 }
 

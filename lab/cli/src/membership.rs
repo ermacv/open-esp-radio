@@ -118,7 +118,7 @@ pub(crate) fn check(
         channel,
         security: match args.security.is() {
             RouterSecurity::Wpa2(_) => StationSecurity::Wpa2,
-            RouterSecurity::Wpa3 | RouterSecurity::Wpa2AndWpa3(_) => StationSecurity::Wpa3,
+            RouterSecurity::Wpa3 | RouterSecurity::Wpa2AndWpa3 { .. } => StationSecurity::Wpa3,
         },
         address: if args.fixed_address {
             StationAddress::Static {

@@ -280,8 +280,12 @@ selected radio and BSS, by `RouterOperation::ApplyStationProfile`:
   | --- | --- | --- | --- |
   | `Wpa2(Off)`, `(Offered)`, `(Required)` | `psk2+ccmp` | 0, 1, 2 | 0 |
   | `Wpa3` | `sae+ccmp` | 2 | 0 |
-  | `Wpa2AndWpa3(Without)` | `sae-mixed+ccmp` | 1 | 0 |
-  | `Wpa2AndWpa3(With)` | `sae-mixed+ccmp` | 1 | 1, OpenWrt's own default |
+  | `Wpa2AndWpa3`, overriding `Without` | `sae-mixed+ccmp` | 1 | 0 |
+  | overriding `With` | `sae-mixed+ccmp` | 1 | 1, OpenWrt's own default |
+  | overriding `Alone`: the RSN element has the pre-shared key alone | `sae-mixed+ccmp` | 1 | 2 |
+
+  With the transition `Over` the network says so to each station of WPA3. OpenWrt has no setting for it: it goes into
+  `hostapd_bss_options` as `transition_disable=0x01`.
 
 - **Others on its channels** (`RouterCoexistence`): `Ignored` is `ht_coex=0` and `noscan=1`, for figures of throughput.
   `Heeded` is `ht_coex=1`, `noscan=0`, without which this `hostapd` reads no report, and the seconds between two
@@ -289,7 +293,7 @@ selected radio and BSS, by `RouterOperation::ApplyStationProfile`:
 - `wpa_group_rekey=30` for the run's GTK-change gate.
 
 Before anything is set, `router::admit` refuses a mode that the stand file's `phys` (`legacy`, `ht20`, `ht40`, `he20`,
-`he40`) or the radio does not have, and a radio whose `hostapd_options` hold a line that is not our `obss_interval`: one of
+`he40`) or the radio does not have, and a radio whose `hostapd_options` or a network whose `hostapd_bss_options` hold a line that is not ours: one of
 ours is what a cut run left. The end state after a lease takes ours away and leaves another's.
 
 After the interface is up, `router::runs` holds the running program's file against the profile, since OpenWrt makes it by

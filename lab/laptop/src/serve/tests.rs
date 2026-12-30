@@ -55,16 +55,29 @@ fn a_network_of_802_11b_has_four_rates_and_nothing_newer() {
     assert!(!file.contains("ieee80211n") && !file.contains("ht_capab"));
 }
 
+const fn mixed(overriding: RsnOverriding, transition: PersonalTransition) -> RouterSecurity {
+    RouterSecurity::Wpa2AndWpa3 {
+        overriding,
+        transition,
+    }
+}
+
 #[test]
 fn each_security_offers_its_own() {
     let file = |security| served(ht(security, LaptopCoexistence::Ignored)).configuration("wlan0");
     let wpa3 = file(RouterSecurity::Wpa3);
     assert!(has(&wpa3, "wpa_key_mgmt=SAE") && has(&wpa3, "ieee80211w=2"));
-    let without = file(RouterSecurity::Wpa2AndWpa3(RsnOverriding::Without));
+    let without = file(mixed(RsnOverriding::Without, PersonalTransition::Open));
     assert!(has(&without, "ieee80211w=1") && has(&without, "sae_require_mfp=1"));
     assert!(!without.contains("rsn_override"));
-    let with = file(RouterSecurity::Wpa2AndWpa3(RsnOverriding::With));
-    assert!(with.contains("rsn_override_key_mgmt=SAE"));
+    let with = file(mixed(RsnOverriding::With, PersonalTransition::Open));
+    assert!(with.contains("rsn_override_key_mgmt=SAE") && !with.contains("transition_disable"));
+    let alone = file(mixed(RsnOverriding::Alone, PersonalTransition::Open));
+    assert!(has(&alone, "wpa_key_mgmt=WPA-PSK WPA-PSK-SHA256"));
+    assert!(has(&alone, "rsn_override_key_mgmt=SAE"));
+    let over = file(mixed(RsnOverriding::Without, PersonalTransition::Over));
+    assert_eq!(over.replace("transition_disable=0x01\n", ""), without);
+    assert_ne!(over, without);
     assert!(has(&file(PLAIN), "ieee80211w=0"));
 }
 

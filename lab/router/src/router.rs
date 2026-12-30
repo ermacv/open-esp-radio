@@ -48,8 +48,8 @@ use oer_lab_capture::{
     quote,
 };
 use oer_lab_records::router::{
-    ManagementProtection, RouterChannelWidth, RouterCoexistence, RouterFormat, RouterSecurity,
-    RsnOverriding,
+    ManagementProtection, PersonalTransition, RouterChannelWidth, RouterCoexistence, RouterFormat,
+    RouterSecurity, RsnOverriding,
 };
 use oer_protocols_ieee80211_wire::channel::Frequency;
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
@@ -163,7 +163,9 @@ struct Words {
     encryption: &'static str,
     /// `ieee80211w`: none, offered or required.
     protection: &'static str,
-    /// `rsn_override`.
+    /// `rsn_override`. 2 takes SAE out of the RSN element.
+    ///
+    /// SOURCE: OpenWrt 25.12.5, `/usr/share/ucode/wifi/iface.uc:188`, read on the router 2026-12-28.
     overriding: &'static str,
     /// What the running network offers to authenticate by, in any order.
     ///
@@ -180,15 +182,15 @@ const fn words(security: RouterSecurity) -> Words {
         RouterSecurity::Wpa2(Offered) => ("psk2+ccmp", "1", "0", PSK_PROTECTED),
         RouterSecurity::Wpa2(Required) => ("psk2+ccmp", "2", "0", PSK_PROTECTED),
         RouterSecurity::Wpa3 => ("sae+ccmp", "2", "0", &["SAE"] as &[&str]),
-        RouterSecurity::Wpa2AndWpa3(overriding) => (
-            "sae-mixed+ccmp",
-            "1",
-            match overriding {
-                RsnOverriding::Without => "0",
-                RsnOverriding::With => "1",
-            },
-            &["SAE", "WPA-PSK", "WPA-PSK-SHA256"] as &[&str],
-        ),
+        RouterSecurity::Wpa2AndWpa3 { overriding, .. } => {
+            const BOTH: &[&str] = &["SAE", "WPA-PSK", "WPA-PSK-SHA256"];
+            let (word, offers) = match overriding {
+                RsnOverriding::Without => ("0", BOTH),
+                RsnOverriding::With => ("1", BOTH),
+                RsnOverriding::Alone => ("2", PSK_PROTECTED),
+            };
+            ("sae-mixed+ccmp", "1", word, offers)
+        }
     };
     Words {
         encryption,
@@ -399,7 +401,7 @@ impl Profile {
                 steps.push(set(&self.ap_section, "ieee80211r", "0")?);
                 steps.push(set(&self.ap_section, "ieee80211w", words.protection)?);
                 steps.push(set(&self.ap_section, "rsn_override", words.overriding)?);
-                let options = quote(&format!("wireless.{}.hostapd_options", self.radio))?;
+                let options = quote(&SCANS.option(&self.radio))?;
                 // Only a line of ours can lie there: `admit` refused any other.
                 steps.push(format!("{{ uci -q delete {options} || true; }}"));
                 let (heeds, forced) = coexisting(*coexistence);
@@ -409,8 +411,19 @@ impl Profile {
                     steps.push(format!(
                         "uci add_list {}",
                         quote(&format!(
-                            "wireless.{}.hostapd_options={SCAN_INTERVAL}={scan_seconds}",
-                            self.radio
+                            "{}={SCAN_INTERVAL}={scan_seconds}",
+                            SCANS.option(&self.radio)
+                        ))?
+                    ));
+                }
+                let lines = quote(&TRANSITION.option(&self.ap_section))?;
+                steps.push(format!("{{ uci -q delete {lines} || true; }}"));
+                if says_over(*joined) {
+                    steps.push(format!(
+                        "uci add_list {}",
+                        quote(&format!(
+                            "{}={TRANSITION_DISABLE}={PERSONAL_OVER}",
+                            TRANSITION.option(&self.ap_section)
                         ))?
                     ));
                 }
@@ -465,6 +478,68 @@ impl Profile {
 /// `hostapd`'s word for the seconds between two scans, for which OpenWrt has no setting.
 const SCAN_INTERVAL: &str = "obss_interval";
 
+/// `hostapd`'s word for the bits of the Transition Disable KDE, for which this OpenWrt has no setting, and the bit of a
+/// personal network's.
+const TRANSITION_DISABLE: &str = "transition_disable";
+const PERSONAL_OVER: &str = "0x01";
+
+/// Whether the network tells its stations that its transition is over.
+const fn says_over(security: RouterSecurity) -> bool {
+    matches!(
+        security,
+        RouterSecurity::Wpa2AndWpa3 {
+            transition: PersonalTransition::Over,
+            ..
+        }
+    )
+}
+
+/// A list of `hostapd`'s own lines among OpenWrt's settings, in which one of ours may lie.
+struct OwnLines {
+    /// The list, in the section of a radio or of a network.
+    list: &'static str,
+    /// The shell's patterns of a line that has our word and not our value, and of one of ours.
+    alike: &'static str,
+    ours: &'static str,
+}
+
+/// Where [`SCAN_INTERVAL`] goes, and [`TRANSITION_DISABLE`].
+///
+/// SOURCE: OpenWrt 25.12.5, `/usr/share/ucode/wifi/ap.uc:541`, read on the router 2026-12-28: each string of
+/// `hostapd_bss_options` goes into the network's section of the program's file, behind all that OpenWrt writes.
+const SCANS: OwnLines = OwnLines {
+    list: "hostapd_options",
+    alike: "obss_interval=|obss_interval=*[!0-9]*",
+    ours: "obss_interval=*",
+};
+const TRANSITION: OwnLines = OwnLines {
+    list: "hostapd_bss_options",
+    alike: "",
+    ours: "transition_disable=0x01",
+};
+
+impl OwnLines {
+    fn option(&self, section: &str) -> String {
+        format!("wireless.{section}.{}", self.list)
+    }
+
+    /// Shell that sets `whose` to who wrote the list of `section`: `nobody`, `us` where each line is ours, or
+    /// `another`. The lines themselves stay on the router.
+    fn whose(&self, section: &str) -> Result<String> {
+        let alike = match self.alike {
+            "" => String::new(),
+            alike => format!("{alike}) whose=another;;\n"),
+        };
+        Ok(format!(
+            "set -f\nwhose=nobody\nfor line in $(uci -q get {}); do\ncase \"$line\" in\n\
+             {alike}{}) test \"$whose\" = another || whose=us;;\n\
+             *) whose=another;;\nesac\ndone\nset +f\n",
+            quote(&self.option(section))?,
+            self.ours
+        ))
+    }
+}
+
 /// `ht_coex` and `noscan`. With `noscan` this `hostapd` reads no report of a station, whatever `ht_coex` says,
 /// and does not look for others itself before it is 40 MHz wide.
 ///
@@ -476,31 +551,24 @@ const fn coexisting(coexistence: RouterCoexistence) -> (&'static str, &'static s
     }
 }
 
-/// Shell that sets `whose` to who wrote the radio's `hostapd_options`: `nobody`, `us` where each line is our
-/// `obss_interval`, or `another`. The lines themselves stay on the router.
-fn whose_options(radio: &str) -> Result<String> {
-    Ok(format!(
-        "set -f\nwhose=nobody\nfor line in $(uci -q get {}); do\ncase \"$line\" in\n\
-         {SCAN_INTERVAL}=|{SCAN_INTERVAL}=*[!0-9]*) whose=another;;\n\
-         {SCAN_INTERVAL}=*) test \"$whose\" = another || whose=us;;\n\
-         *) whose=another;;\nesac\ndone\nset +f\n",
-        quote(&format!("wireless.{radio}.hostapd_options"))?
-    ))
-}
-
 /// Whether the router can run `channel`'s mode, before anything of it is changed: the stand file's
-/// `phys` name it, the radio offers it, and nobody else's lines lie where our `obss_interval` goes.
+/// `phys` name it, the radio offers it, and nobody else's lines lie where ours go ([`OwnLines`]).
 ///
 /// # Errors
 /// Which of them it is.
 pub fn admit(
     remote: &mut dyn Remote,
-    radio: &str,
+    (radio, ap_section): (&str, &str),
     channel: StationChannel,
     phys: &[String],
 ) -> Result<()> {
     if !section_name(radio) {
         return Err("[router].radio is no named UCI section (letters, digits and `_`)".to_owned());
+    }
+    if !section_name(ap_section) {
+        return Err(
+            "[router].ap_section is no named UCI section (letters, digits and `_`)".to_owned(),
+        );
     }
     let (word, mode) = channel.mode();
     if !phys.iter().any(|phy| phy == word) {
@@ -508,23 +576,28 @@ pub fn admit(
     }
     let answer = remote
         .run(&format!(
-            "set -e\n{}echo \"$whose\"\nubus call iwinfo info {} | jsonfilter -e '@.htmodes[*]'\n",
-            whose_options(radio)?,
+            "set -e\n{}echo \"$whose\"\n{}echo \"$whose\"\nubus call iwinfo info {} | jsonfilter -e '@.htmodes[*]'\n",
+            SCANS.whose(radio)?,
+            TRANSITION.whose(ap_section)?,
             quote(&format!("{{\"device\":\"{radio}\"}}"))?
         ))
         .map_err(|_| "the router did not say what its radio offers".to_owned())?;
     let mut lines = answer.lines().map(str::trim);
-    match lines.next() {
-        Some("nobody" | "us") => {}
-        Some("another") => {
-            return Err(format!(
-                "the router's {radio}.hostapd_options hold lines that are not ours: look at them there"
-            ));
-        }
-        Some(_) | None => {
-            return Err(
-                "the router's answer on its hostapd_options is of no known form".to_owned(),
-            );
+    for (section, own) in [(radio, &SCANS), (ap_section, &TRANSITION)] {
+        match lines.next() {
+            Some("nobody" | "us") => {}
+            Some("another") => {
+                return Err(format!(
+                    "the router's {section}.{} hold lines that are not ours: look at them there",
+                    own.list
+                ));
+            }
+            Some(_) | None => {
+                return Err(format!(
+                    "the router's answer on its {} is of no known form",
+                    own.list
+                ));
+            }
         }
     }
     match mode {
@@ -535,17 +608,20 @@ pub fn admit(
     }
 }
 
-/// The end state's settings: the AP section `ap_section` off, and no `obss_interval` of ours left on `radio`, which a
-/// run that was cut leaves there. Another's lines stay.
+/// The end state's settings: the AP section `ap_section` off, and no line of ours ([`OwnLines`]) left on it or on
+/// `radio`, where a run that was cut leaves one. Another's lines stay.
 ///
 /// # Errors
 /// A name is no word of the remote shell.
 pub fn park_script(radio: &str, ap_section: &str) -> Result<String> {
     Ok(format!(
         "set -e\n{}if test \"$whose\" = us; then uci delete {}; fi\n\
+         {}if test \"$whose\" = us; then uci delete {}; fi\n\
          uci set {}\nuci commit wireless\nwifi reload\n",
-        whose_options(radio)?,
-        quote(&format!("wireless.{radio}.hostapd_options"))?,
+        SCANS.whose(radio)?,
+        quote(&SCANS.option(radio))?,
+        TRANSITION.whose(ap_section)?,
+        quote(&TRANSITION.option(ap_section))?,
         quote(&format!("wireless.{ap_section}.disabled=1"))?
     ))
 }
@@ -560,12 +636,13 @@ const RADIO_LINES: [&str; 6] = [
     "noscan",
     SCAN_INTERVAL,
 ];
-const NETWORK_LINES: [&str; 5] = [
+const NETWORK_LINES: [&str; 6] = [
     "wpa",
     "wpa_key_mgmt",
     "wpa_pairwise",
     "ieee80211w",
     "rsn_override_key_mgmt",
+    TRANSITION_DISABLE,
 ];
 
 /// Hold what the router runs against `profile`: OpenWrt makes the program's file of the settings, by
@@ -654,8 +731,12 @@ pub fn runs(remote: &mut dyn Remote, profile: &Profile) -> Result<()> {
             words.offers.join(" ")
         ));
     }
-    if line("rsn_override_key_mgmt").is_some() != (words.overriding == "1") {
+    if line("rsn_override_key_mgmt").is_some() != (words.overriding != "0") {
         return Err("the router's network differs from the profile in RSN overriding".to_owned());
+    }
+    let over = says_over(joined).then_some(PERSONAL_OVER);
+    if line(TRANSITION_DISABLE) != over {
+        return Err("the router's network differs from the profile in its transition".to_owned());
     }
     Ok(())
 }
