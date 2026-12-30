@@ -3,6 +3,10 @@
 //! again, by the one set-up that is here.
 //! SOURCE: ESP-IDF 4d80c1b2 `hal/esp32s31/include/hal/rng_ll.h:163-193` (`rng_ll_enable`,
 //! `rng_ll_disable`).
+//!
+//! No clock but these is its owner's to open: the vendor's loader keeps the fast RC oscillator on for it ("RNG always
+//! needs it", ESP-IDF 4d80c1b2 `rtc_clk_init.c`), and the generator starts and runs with that oscillator off
+//! (HW_S31_RANDOM_WORDS_WITHOUT_RC_FAST_20261230).
 
 pub struct Profile<N, C> {
     pub noise_source: N,

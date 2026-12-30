@@ -374,6 +374,8 @@ type = "COEX"
 base = 0x2010f400
 extent = { size = 0xdc, partial = true, sources = ["BLOB_LIBCOEX_EXTERNAL"] }
 sources = ["BLOB_LIBCOEX_HW_TIMER", "BLOB_LIBCOEX_PHY_GRANT_PROTECT", "BLOB_LIBCOEX_EXTERNAL", "S31_MMIO_COEX_EXTERNAL"]
+# Beside this gate the registers need the modem's power state (HW_S31_COEX_NEEDS_THE_POWER_STATE_20261230), and not its
+# source at the PLL.
 clocks = [
   { role = "function", field = "MODEM_LPCON.CLK_CONF.CLK_COEX_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L176"], registers = { sources = ["HW_S31_COEX_LOSES_A_STORE_BEHIND_ITS_GATE_20261229"] } },
 ]
@@ -515,11 +517,10 @@ clocks = [
   { role = "pll", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_PLL_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L376"] },
   { role = "core", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_CORE_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L470"] },
 ]
-# What the pair does to the registers no source says: the vendor's function is "Reset PSRAM module clock", and no
-# board was read behind it. So neither has `registers`.
+# The two were pulsed together, so which of them clears the registers is not told. The MMU's entries stay.
 resets = [
-  { role = "axi", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_AXI_RST_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L394"] },
-  { role = "apb", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_APB_RST_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L395"] },
+  { role = "axi", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_AXI_RST_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L394"], registers = { sources = ["HW_S31_PSRAM_CONTROLLERS_RESET_WORDS_20261230"] } },
+  { role = "apb", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_APB_RST_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L395"], registers = { sources = ["HW_S31_PSRAM_CONTROLLERS_RESET_WORDS_20261230"] } },
 ]
 muxes = [
   { role = "source", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "MPLL", 2 = "CPLL" }, sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L419", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L420", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L422", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L423", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L425", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L426", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L433"] },
@@ -536,11 +537,10 @@ clocks = [
   { role = "pll", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_PLL_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L376"] },
   { role = "core", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_CORE_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L470"] },
 ]
-# What the pair does to the registers no source says: the vendor's function is "Reset PSRAM module clock", and no
-# board was read behind it. So neither has `registers`.
+# The two were pulsed together, so which of them clears the registers is not told. The MMU's entries stay.
 resets = [
-  { role = "axi", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_AXI_RST_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L394"] },
-  { role = "apb", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_APB_RST_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L395"] },
+  { role = "axi", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_AXI_RST_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L394"], registers = { sources = ["HW_S31_PSRAM_CONTROLLERS_RESET_WORDS_20261230"] } },
+  { role = "apb", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_APB_RST_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L395"], registers = { sources = ["HW_S31_PSRAM_CONTROLLERS_RESET_WORDS_20261230"] } },
 ]
 muxes = [
   { role = "source", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "MPLL", 2 = "CPLL" }, sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L419", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L420", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L422", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L423", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L425", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L426", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L433"] },

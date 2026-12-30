@@ -22,7 +22,7 @@ use oer_soc_espressif_esp32s31_pac::{
     hp_sys_clkrst::soc_clk_sel::RegSocClkSel, lp_aonclkrst::LpAonClkrstCpll, pmu::PmuActiveCkPower,
     pmu::PmuBootClock, pmu::PmuCoreSupply,
 };
-use oer_soc_espressif_esp32s31_testing_models::pll::MEMORY_PLL_CALIBRATED;
+use oer_soc_espressif_esp32s31_testing_models::pll::CPU_PLL_CALIBRATED;
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait, TICK, WaitFailure};
 
 use super::{ClockStart, ClockWaits, CpuClockDevices, CpuClockFailure, bring_up};
@@ -79,9 +79,12 @@ const WANTED_PAIR: Pair = Pair {
     reference: 1,
 };
 
-/// An update's length, made up, and a calibration's, the memory PLL's: no source has either.
-const UPDATE: HostIdle = HostIdle::AfterEachCommand(Duration::from_micros(3));
-const CALIBRATION: HostIdle = HostIdle::AfterEachCommand(MEMORY_PLL_CALIBRATED);
+/// An update's length and a calibration's. The update's is a border: on the board it was over at the first look, 1.6 us
+/// behind its store at the most.
+///
+/// SOURCE: HW_S31_CPU_PLL_CALIBRATION_20261230.
+const UPDATE: HostIdle = HostIdle::AfterEachCommand(Duration::from_micros(2));
+const CALIBRATION: HostIdle = HostIdle::AfterEachCommand(CPU_PLL_CALIBRATED);
 
 /// How an earlier stage left the clock.
 #[derive(Clone, Copy, Debug)]

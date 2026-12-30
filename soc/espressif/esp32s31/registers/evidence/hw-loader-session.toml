@@ -1,0 +1,45 @@
+# What the ROM leaves at the first image's entry, and what the start rests on
+# (tasks/709, 709/9). Rev v0.0, 2026-12-30, no radio. "The reader" is an image
+# in the place of the vendor's loader, of the branch measure/709-9-the-reader
+# at a6b5b6d4e, not merged; "the debugger" stops a chip that the vendor's
+# loader started.
+
+[[sources]]
+id = "HW_S31_WORDS_BEHIND_THE_ROM_20261230"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-b and s31-c, 2026-12-30, the reader behind a cut of the port's power, two starts and more on each, all alike. At the first instruction, before a write: TIMG0 and TIMG1 WDTCONFIG0 0x0004c000 (WDT_FLASHBOOT_MOD_EN 1, WDT_EN 0) with WDTCONFIG2 26000000, TIMERGRP0_CTRL0 and TIMERGRP1_CTRL0 0x921; LP_WDT.CONFIG0 0x00013214 with a hold of 200000, SWD_CONFIG 0x12c00000 (no feeding of its own, not disabled); the ROM's word of the place it loaded from, 0x2f07fc34, 0x2000; mintthresh of hart 0 0x0f. Then, the watchdogs stopped: MODEM_LPCON CLK_CONF, CLK_CONF_FORCE_ON and CLK_CONF_POWER_ST 0, MODEM_SYSCON.CLK_CONF 0x00200002, MODEM_CTRL0 1, HP_ACTIVE_ICG_MODEM 0; BUSMON_CTRL0 0x11; IO_MUX of pins 40, 41 and 42 0x1a00, GPIO_ENABLE1 0; SOC_CLK_SEL 0, ANA_PLL_CTRL0 0x45 (CPU_PLL_CAL_END 1, CPU_PLL_CAL_STOP 0), CPLL_DIV 0xf2, HP_ACTIVE_HP_CK_POWER 0; HPCORE1_CTRL0 4; HP_ACTIVE_HP_REGULATOR0 0xc667f180, HP_SLEEP_LP_CK_POWER 0x40000000. The analog bytes, read with CLK_I2C_MST_FO and CLK_I2C_MST_EN set, by either source: DIG_REG[5] 0x18, [7] 0x18, [13] 0x4e, BIAS[0] 0x77, BIAS[1] 0x77, MPLL[1] 0 with its PLL off; behind the vendor's loader the same read 0x98, 0x98, 0x42, 0xc7, 0x7c, 0. An image of 37768 octets had its first instruction 1218723 to 1218789 cycles of the crystal behind the hart's reset, 30.5 ms; the RTC timer read some 34.5 ms."
+
+[[sources]]
+id = "HW_S31_ANALOG_MASTER_WITHOUT_ITS_FORCE_20261230"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c, 2026-12-30, the debugger at the bootstrap's entry, one session. Six reads of analog bytes with MODEM_LPCON.CLK_CONF.CLK_I2C_MST_EN open and the 160 MHz source selected. With CLK_I2C_MST_FO set each command was taken and gave its byte. With it clear and the modem's power state as found (HP_ACTIVE_ICG_MODEM 0, both CLK_CONF_POWER_ST 0) no command was taken, the hosts' words read 0, their busy bit with them. With it clear and the power state published each was taken and gave the byte that the force gives. The gate shut, none; the power state withdrawn, none again. The reader saw the same behind the ROM: zeros without the force."
+
+[[sources]]
+id = "HW_S31_COEX_NEEDS_THE_POWER_STATE_20261230"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c, 2026-12-30, the debugger at the bootstrap's entry, one session, MODEM_LPCON.CLK_CONF.CLK_COEX_EN open. A value stored in the time of COEX.CONFIGURATION5 in the four states of (the modem's power state, its source at the PLL), in an order and then in its reverse, each read in the state and again with both on: kept with the power state published, from the PLL and from the crystal; lost with it withdrawn, from either. A load behind a lost store gave the word as it stood."
+
+[[sources]]
+id = "HW_S31_PSRAM_CONTROLLERS_RESET_WORDS_20261230"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-b and s31-c, 2026-12-30, the debugger at the program's first instruction, the PSRAM set up and read by the cache; 118 words, alike on both. HP_SYS_CLKRST.PSRAM_CTRL0's AXI and APB resets asserted together, then released. MEMSPI2 back at the reset: CTRL1, CACHE_FCTRL, CACHE_SCTRL, SRAM_CMD, SRAM_DRD_CMD, SRAM_DWR_CMD, SRAM_CLK, INT_RAW, SMEM_DDR, TIMING_CALI, SMEM_TIMING_CALI, SMEM_AC, MMU_ITEM_INDEX. MEMSPI3: CTRL, CLOCK, USER, USER1, USER2, MISO_DLEN, MISC, CACHE_FCTRL, INT_RAW, DDR. No word that stood off its reset before kept its value. The PSRAM's MMU keeps its entries, six read. The bounds of both permission tables, FMEM_PMS and SMEM_PMS, stood at the values they have at every other reading, so of them nothing is told; the other words stood at their reset before and behind. Not shown: which of the two resets does it."
+
+[[sources]]
+id = "HW_S31_RANDOM_WORDS_WITHOUT_RC_FAST_20261230"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c, 2026-12-30, the reader, two starts, the LP system's fast clock from the crystal. PMU.HP_SLEEP_LP_CK_POWER.HP_SLEEP_XPD_FOSC_CLK read 1 behind the ROM. Set 1, 0, 1, 0 and 1: timer 0 of group 0 from RC_FAST counted some 8790 in a millisecond with it 1 and 0 with it 0. In each state twice 10000 words of TRNG.CRC_SYNC_DATA 80 cycles and more apart, the second time behind the whole set-up made in that state: no word equalled the one before or was zero, 15.95 to 16.03 ones a word, each bit seen in both values, no health error. So the generator starts and runs with the oscillator off. Not shown: whether its noise is as good."
+
+[[sources]]
+id = "HW_S31_CPU_PLL_CALIBRATION_20261230"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c, 2026-12-30, the reader from the crystal at 40 MHz, two starts, a hundred rounds each, alike: the PLL's ties low and its power off for 100 us, where CPU_PLL_CAL_END reads 0; the pair of 320 MHz, the ties, the gate, the active state, CPU_PLL_CAL_STOP cleared. From that store to the look that saw CPU_PLL_CAL_END: longest 470 cycles, 11.8 us, middle 11.2 us, twelve looks. From the first tie: longest 18.3 us, middle 17.7. The update of the clocks (REG_SOC_CLK_UPDATE), to the PLL and back to the crystal, was over at the first look behind its store in all 400: 65 cycles at the most, so 1.6 us is a border and no length."
+
+[[sources]]
+id = "HW_S31_SPI0_BEHIND_A_CLOSE_20261230"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c, 2026-12-30, the reader at the ROM's flash clock, 40 MHz in DIO, two starts, a hundred times each, never the same line. From the store of SPI_CLOSE_AXI_INF_EN to the look that saw SPI_ALL_AXI_TRANS_AFIFO_EMPTY: behind a load of one line longest 6.0 us, middle 5.8; closed inside a preload of eight lines of the data cache longest 22.5 us, middle 20.2. It was busy at the first look each time."
+
+[[sources]]
+id = "HW_S31_HUNG_BOOTSTRAP_RESET_20261230"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a, s31-b and s31-c, 2026-12-30, a bootstrap of the reader's branch that loops behind the arming of its RTC watchdog, under the vendor's loader, three resets on each. The loop's last turn came 8.998 to 9.007 s behind its first by the hart's cycles at 80 MHz, and each next start read the reset cause 0x10. The hold's words were half of 9 s of the slow clock at the rate measured in that start; EFUSE WDT_DELAY_SEL reads 0 on all three."

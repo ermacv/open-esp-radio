@@ -10,8 +10,8 @@
 //!
 //! The handshakes, each with the lever a test turns:
 //!
-//! - `ROOT_CLK_CTRL0.REG_SOC_CLK_UPDATE` reads set while an update runs. No source says how long one takes,
-//!   so its length is made up;
+//! - `ROOT_CLK_CTRL0.REG_SOC_CLK_UPDATE` reads set while an update runs. No update was seen running on
+//!   the board: a border of its length is known, not the length;
 //! - `ANA_PLL_CTRL0.REG_CPU_PLL_CAL_END` reads set once the calibration has ended
 //!   ([`PllCalibration`]), which its stop bit's clearing began.
 //!

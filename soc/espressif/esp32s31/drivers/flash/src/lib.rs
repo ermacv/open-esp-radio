@@ -199,7 +199,8 @@ impl<P: Placement, Q: Placement, K: Placement> Flash<P, Q, K> {
 /// The wait for the cache-side controller at rest: its interface to the
 /// cache closed, every transfer inside ended. The longest of them, one
 /// 64-byte line on two lines at the crystal's 40 MHz, takes under 10 us,
-/// and the queues hold a few. The ROM's `SPI_init` polls the same bit
+/// and the queues hold a few: 22.5 us at the longest were seen behind a
+/// close inside a preload (HW_S31_SPI0_BEHIND_A_CLOSE_20261230). The ROM's `SPI_init` polls the same bit
 /// without a limit (`ip/spi-mem-c/block`); this bound is this driver's.
 pub const IDLE_WAIT: BootWait = const {
     match BootWait::new("flash-idle", Duration::from_millis(1)) {

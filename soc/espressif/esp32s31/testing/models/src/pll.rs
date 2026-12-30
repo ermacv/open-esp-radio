@@ -18,10 +18,16 @@ use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::ana_pll_ctrl0;
 use crate::regions::hp_sys_clkrst::REGION;
 
 /// How long the memory PLL takes from its power to its calibration's end, rounded up: seen once, on one
-/// board. No record has the CPU PLL's.
+/// board.
 ///
 /// SOURCE: HW_S31_MPLL_START_20261224 (2 591 cycles at 320 MHz, 8.1 us).
 pub const MEMORY_PLL_CALIBRATED: Duration = Duration::from_micros(9);
+
+/// How long the CPU PLL takes from its calibration's start to its end, the longest seen on one board,
+/// rounded up.
+///
+/// SOURCE: HW_S31_CPU_PLL_CALIBRATION_20261230 (470 cycles at 40 MHz, 11.8 us).
+pub const CPU_PLL_CALIBRATED: Duration = Duration::from_micros(12);
 
 /// One of the PLLs that calibrate by the word.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
