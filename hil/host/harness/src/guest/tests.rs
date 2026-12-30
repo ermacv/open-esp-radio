@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::fakes::{FakeBoard, NO_EQUIPMENT};
+use crate::fakes::{CANCELS, FakeBoard, NO_EQUIPMENT};
 use crate::finish::Board as _;
 use crate::tests::{SCENARIO, answer, dut, hello};
 use crate::{Case, Cause, Cx, Failure, Verdict, check, run};
@@ -112,5 +112,31 @@ fn a_guest_that_is_not_ready_or_speaks_otherwise_goes_at_once() {
     let (another, visits) = run(&[("", "@READY protocol=3\n")], &[("asks", asks)]);
     let why = "the guest speaks protocol 3, not 4".to_owned();
     assert_eq!(another, [Verdict::Defect(why)]);
+    assert_eq!(visits, (1, 1));
+}
+
+/// A case that asks its guest again and again is left at the next question once the run is cancelled, also where its guest
+/// would answer, and the board has its own image again.
+#[test]
+fn a_case_that_asks_on_ends_with_the_run() {
+    fn asks_on(cx: &mut Cx<'_>) -> Result<(), Failure> {
+        let mut guest = cx.guest("dut", 4)?;
+        for asked in 0..100 {
+            let left = guest.ask(if asked == 3 { CANCELS } else { "LEVEL" }, WITHIN);
+            check(left.is_ok() == (asked < 3), format!("{asked}: {left:?}"))?;
+            if asked == 4 {
+                return left.map(drop);
+            }
+        }
+        Ok(())
+    }
+    let says = &[
+        READY,
+        ("LEVEL", "@LEVEL rssi=-60\n@OK LEVEL\n"),
+        (CANCELS, "@OK CANCELS\n"),
+    ];
+    let (verdicts, visits) = run(says, &[("asks-on", asks_on)]);
+    let why = "the guest was left: the run is cancelled".to_owned();
+    assert_eq!(verdicts, [Verdict::NotJudged(Cause::Cancelled, why)]);
     assert_eq!(visits, (1, 1));
 }

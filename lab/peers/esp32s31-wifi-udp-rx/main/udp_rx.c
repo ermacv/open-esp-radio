@@ -65,7 +65,7 @@
 #define VARIANT "socket"
 #endif
 
-#define PROTOCOL_VERSION 4
+#define PROTOCOL_VERSION 5
 #define LINE_CAPACITY 192
 #define JOIN_TIMEOUT_MS 30000
 /* The load header: run and sequence, big-endian. */
@@ -747,14 +747,20 @@ static void join_failed(const char *call, esp_err_t error)
     reply_esp_error("JOIN", call, error);
 }
 
-/* `JOIN <channel> <format> <ssid> <passphrase>`: join the run's network of WPA2 or
- * WPA3 by `format`, power save off, and wait for the link to be up: associated, addressed and
+/* The least and the most that `esp_wifi_set_max_tx_power` takes, in quarters of a dBm. */
+#define LEAST_POWER 8
+#define MOST_POWER 84
+
+/* `JOIN <channel> <format> <power> <ssid> <passphrase>`: join the run's network of WPA2 or
+ * WPA3 by `format`, sending nothing above `power` quarters of a dBm, power save off, and wait for the link to be up: associated, addressed and
  * read back, with no later event taking either. */
 static void command_join(char **argv, int argc)
 {
     unsigned long channel;
-    if (argc != 5 || !parse_unsigned(argv[1], 13, &channel) || channel == 0 ||
-        strlen(argv[3]) > 32 || strlen(argv[4]) < 8 || strlen(argv[4]) > 63) {
+    unsigned long power;
+    if (argc != 6 || !parse_unsigned(argv[1], 13, &channel) || channel == 0 ||
+        !parse_unsigned(argv[3], MOST_POWER, &power) || power < LEAST_POWER ||
+        strlen(argv[4]) > 32 || strlen(argv[5]) < 8 || strlen(argv[5]) > 63) {
         reply_error("JOIN", "invalid");
         return;
     }
@@ -769,8 +775,8 @@ static void command_join(char **argv, int argc)
         return;
     }
     wifi_config_t config = { 0 };
-    memcpy(config.sta.ssid, argv[3], strlen(argv[3]));
-    memcpy(config.sta.password, argv[4], strlen(argv[4]));
+    memcpy(config.sta.ssid, argv[4], strlen(argv[4]));
+    memcpy(config.sta.password, argv[5], strlen(argv[5]));
     config.sta.channel = (uint8_t)channel;
     config.sta.scan_method = WIFI_FAST_SCAN;
     /* The least: a network of WPA3 is joined by SAE, whichever way it makes its element. */
@@ -799,6 +805,16 @@ static void command_join(char **argv, int argc)
     }
     if ((error = esp_wifi_set_ps(WIFI_PS_NONE)) != ESP_OK) {
         join_failed("set_ps", error);
+        return;
+    }
+    if ((error = esp_wifi_set_max_tx_power((int8_t)power)) != ESP_OK) {
+        join_failed("set_max_tx_power", error);
+        return;
+    }
+    /* The step that the vendor took of it. */
+    int8_t took = 0;
+    if ((error = esp_wifi_get_max_tx_power(&took)) != ESP_OK) {
+        join_failed("get_max_tx_power", error);
         return;
     }
     if ((error = esp_wifi_enable_rx_statistics(true, false)) != ESP_OK) {
@@ -851,10 +867,23 @@ static void command_join(char **argv, int argc)
         }
     }
     printf("@JOINED format=%s channel=%u second=%d rssi=%d phymode=%d ip=" IPSTR
-           " disconnects=%" PRIu32 "\n",
+           " power=%d disconnects=%" PRIu32 "\n",
            format->name, facts.ap.primary, (int)facts.ap.second, facts.ap.rssi, (int)facts.phymode,
-           IP2STR(&facts.ip.ip), s_link.disconnects);
+           IP2STR(&facts.ip.ip), took, s_link.disconnects);
     reply_ok("JOIN");
+}
+
+/* `LEVEL`: the level at which the joined access point's beacons come now. */
+static void command_level(void)
+{
+    wifi_ap_record_t ap = { 0 };
+    esp_err_t error = esp_wifi_sta_get_ap_info(&ap);
+    if (error != ESP_OK) {
+        reply_esp_error("LEVEL", "sta_get_ap_info", error);
+        return;
+    }
+    printf("@LEVEL rssi=%d\n", ap.rssi);
+    reply_ok("LEVEL");
 }
 
 /* `RX <run> <port> <delay_ms> <window_ms> <drain_ms>`: count run `run`'s
@@ -1339,6 +1368,8 @@ static void dispatch(char *line)
     }
     if (strcmp(argv[0], "JOIN") == 0) {
         command_join(argv, argc);
+    } else if (strcmp(argv[0], "LEVEL") == 0 && argc == 1) {
+        command_level();
     } else if (strcmp(argv[0], "RX") == 0) {
         command_rx(argv, argc);
     } else if (strcmp(argv[0], "REPORT") == 0) {

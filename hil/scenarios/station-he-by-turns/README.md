@@ -5,12 +5,15 @@
 of the router's, to answer whether a frame that our receiver loses another receiver with one antenna takes. Its library is
 that of [`station`](../station/README.md).
 
-**It judges nothing but the two links**, which never fall, so it is run by hand.
+**It judges nothing but the two links**, which never fall, so it is run by hand. `the-level-sent` alone judges more: ours
+answers within 1 dB of the vendor's, each level taken against its own ceiling, 17 dBm and 16.5, the step of the vendor's table below
+ours. Two turns of one that differ by more than 1 dB compare nothing.
 
 | Case | Its turns | The rows of each, forth and back |
 | --- | --- | --- |
 | `by-turns` | ours, the vendor's, ours, the vendor's | the router's own choice; HE-MCS 9 held; both again at 9 dBm at the most |
 | `by-turns-weaker` | the same turns | held rates alone, HE-MCS 7 and 9, at 5, 3 and 1 dBm at the most: the weakest that the router's power makes |
+| `the-level-sent` | the same turns | the router's own choice: at what level the laptop hears the BlockAcks by which each answers it |
 | `the-vendors-with-stbc` | the vendor's | the router's own choice; the same at 9 dBm |
 
 A turn is one image and one join. In the turns of both the vendor's says of itself what ours says, HE-MCS 0 to 9 and no reception

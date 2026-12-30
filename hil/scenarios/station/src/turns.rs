@@ -20,9 +20,13 @@ use crate::{LINK, leaves};
 
 /// The vendor's receiver of the laboratory (`lab/peers/esp32s31-wifi-udp-rx`), and the protocol that it speaks.
 const VENDORS: &str = "wifi-udp-rx-fast-peer";
-const PROTOCOL: u32 = 4;
+const PROTOCOL: u32 = 5;
 
-const CASES: [Case; 3] = [
+/// The most that the vendor's sends, in quarters of a dBm: 16.5 dBm, the step of its table below the 17 that ours keeps to.
+/// The next is 18, which with the antenna's gain goes over the rule.
+const POWER: u8 = 66;
+
+const CASES: [Case; 4] = [
     Case {
         name: "by-turns",
         within: Duration::from_secs(1_800),
@@ -32,6 +36,11 @@ const CASES: [Case; 3] = [
         name: "by-turns-weaker",
         within: Duration::from_secs(2_400),
         run: by_turns_weaker,
+    },
+    Case {
+        name: "the-level-sent",
+        within: Duration::from_secs(900),
+        run: the_level_sent,
     },
     Case {
         name: "the-vendors-with-stbc",
@@ -63,24 +72,100 @@ fn by_turns_weaker(cx: &mut Cx<'_>) -> Result<(), Failure> {
     turns_of(cx, rows.as_flattened())
 }
 
-/// Ours and the vendor's, twice, where the vendor's says of itself what ours says.
+/// The two of `rows` in a network of their own.
 fn turns_of(cx: &mut Cx<'_>, rows: &[Row]) -> Result<(), Failure> {
     let network = Network::of(cx, RouterSecurity::Wpa3, demanding(HeBasicSet::To7))?;
-    for turn in 1..=2 {
-        ours(cx, &format!("ours-{turn}-"), &network, rows)?;
-        the_vendors(cx, &format!("vendors-{turn}-"), &network, ("he20", rows))?;
-    }
-    Ok(())
+    turns_in(cx, &network, rows).map(drop)
+}
+
+/// Ours and the vendor's, twice, where the vendor's says of itself what ours says: what each told in its two turns.
+fn turns_in(
+    cx: &mut Cx<'_>,
+    network: &Network,
+    rows: &[Row],
+) -> Result<[[Vec<Value>; 2]; 2], Failure> {
+    let mut turn = |turn: u8| {
+        let ours = ours(cx, &format!("ours-{turn}-"), network, rows)?;
+        let vendors = the_vendors(cx, &format!("vendors-{turn}-"), network, ("he20", rows))?;
+        Ok::<_, Failure>((ours, vendors))
+    };
+    let (ours_1, vendors_1) = turn(1)?;
+    let (ours_2, vendors_2) = turn(2)?;
+    Ok([[ours_1, ours_2], [vendors_1, vendors_2]])
 }
 
 /// The vendor's as it is left to itself but for its HE-MCSs: it says that it receives STBC.
 fn with_stbc(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let network = Network::of(cx, RouterSecurity::Wpa3, demanding(HeBasicSet::To7))?;
     let rows = [OWN, below(OWN, 9)];
-    the_vendors(cx, "vendors-", &network, ("he20-stbc", &rows))
+    the_vendors(cx, "vendors-", &network, ("he20-stbc", &rows)).map(drop)
 }
 
-fn ours(cx: &mut Cx<'_>, turn: &str, network: &Network, rows: &[Row]) -> Result<(), Failure> {
+/// Which frames of the two are compared: both answer the router's chains by them, some 350 a second.
+const ANSWER: &str = "BlockAck Ofdm24M";
+
+/// The most that each sends, in dBm, by its own word: the request of ours, and [`POWER`].
+const CEILINGS: [f64; 2] = [17.0, 16.5];
+
+/// How far apart, in decibels, the two may send under one ceiling, and two turns of one for the two to be compared.
+const WITHIN: f64 = 1.0;
+
+/// At what level the laptop hears the two answer the router, by turns.
+fn the_level_sent(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let network = Network::of(cx, RouterSecurity::Wpa3, demanding(HeBasicSet::To7))?;
+    let told = turns_in(cx, &network, &[OWN])?;
+    let levels = told
+        .each_ref()
+        .map(|turns| turns.each_ref().map(|rows| answered_at(rows)));
+    let over = over(levels, CEILINGS);
+    cx.measure(
+        "the-level-sent",
+        json!({ "ours_dbm": levels[0], "vendors_dbm": levels[1], "ours_over_db": over }),
+    );
+    let Some(over) = over else {
+        let why = format!("no level of an answer in a turn, or two of one differ: {levels:?}");
+        return Err(Failure::NotJudged(Cause::Evidence, why));
+    };
+    check(
+        over.abs() <= WITHIN,
+        format!("ours answers {over:+.1} dB against the vendor's under one ceiling"),
+    )
+}
+
+/// The mean level of the answers in all of `rows`; none where one has none.
+fn answered_at(rows: &[Value]) -> Option<f64> {
+    let mut frames = 0.0;
+    let mut sum = 0.0;
+    for row in rows {
+        let sent = row.get("the_ear_of_its_own")?.get(ANSWER)?;
+        let of_it = sent.get("frames")?.as_f64()?;
+        frames += of_it;
+        sum += of_it * sent.get("mean_dbm")?.as_f64()?;
+    }
+    (frames > 0.0).then_some(sum / frames)
+}
+
+/// By how much the first of two was heard over the second, each against its own ceiling, by the means of two turns each;
+/// none where a turn has no level, or the two of one do not repeat.
+fn over(levels: [[Option<f64>; 2]; 2], ceilings: [f64; 2]) -> Option<f64> {
+    let mean = |turns: [Option<f64>; 2]| {
+        let [Some(one), Some(other)] = turns else {
+            return None;
+        };
+        ((one - other).abs() <= WITHIN).then_some(f64::midpoint(one, other))
+    };
+    let [first, second] = levels.map(mean);
+    let [its, other] = ceilings;
+    Some((first? - its) - (second? - other))
+}
+
+/// What a turn of ours told, row by row, forth and back.
+fn ours(
+    cx: &mut Cx<'_>,
+    turn: &str,
+    network: &Network,
+    rows: &[Row],
+) -> Result<Vec<Value>, Failure> {
     names(cx, network, Security::Wpa3, network.passphrase())?;
     let ear = Listens::to_a_joining(cx, &format!("{turn}air.pcap"))?;
     joins(cx, LINK)?;
@@ -90,31 +175,33 @@ fn ours(cx: &mut Cx<'_>, turn: &str, network: &Network, rows: &[Row]) -> Result<
     let address = leases(cx, LINK)?;
     let joined = Joined::at(cx, turn, address, 20)?;
     let before = stands(cx)?;
-    held::go(&mut held::Device { cx, joined }, turn, rows)?;
+    let told = held::go(&mut held::Device { cx, joined }, turn, rows)?;
     let now = stands(cx)?;
     leaves(cx)?;
     check(
         now.interrupted == before.interrupted,
         format!("the link fell: {now:?}"),
-    )
+    )?;
+    Ok(told)
 }
 
 /// How long the vendor's may take to answer, and to join.
 const ANSWERS: Duration = Duration::from_secs(5);
 const JOINS: Duration = Duration::from_secs(40);
 
+/// The same of the vendor's, which joins by `format`.
 fn the_vendors(
     cx: &mut Cx<'_>,
     turn: &str,
     network: &Network,
     (format, rows): (&str, &[Row]),
-) -> Result<(), Failure> {
+) -> Result<Vec<Value>, Failure> {
     let mut guest = cx.guest(DUT, PROTOCOL)?;
     let own = address(&guest.ask("SYNC", ANSWERS)?)?;
     let ear = Listens::to_a_joining(guest.case(), &format!("{turn}air.pcap"))?;
     let (name, passphrase) = (network.name(), network.passphrase());
     let joined = guest.ask(
-        &format!("JOIN {CHANNEL} {format} {name} {passphrase}"),
+        &format!("JOIN {CHANNEL} {format} {POWER} {name} {passphrase}"),
         JOINS,
     )?;
     let heard = ear.ends(own)?;
@@ -138,8 +225,9 @@ fn the_vendors(
         socket,
         run: 0,
     };
-    held::go(&mut vendors, turn, rows)?;
-    vendors.guest.ends()
+    let told = held::go(&mut vendors, turn, rows)?;
+    vendors.guest.ends()?;
+    Ok(told)
 }
 
 /// Where the vendor's listens, and what its window has before it and behind it, in milliseconds: the datagrams of this
@@ -259,6 +347,27 @@ fn fields(report: &Report) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_level_of_a_turn_is_that_of_its_answers_alone() {
+        let row = |frames: u64, mean: f64| json!({ "the_ear_of_its_own": { ANSWER: { "frames": frames, "mean_dbm": mean }, "Data Ofdm6M": { "frames": 9, "mean_dbm": 0.0 } } });
+        assert_eq!(
+            answered_at(&[row(100, -30.0), row(300, -32.0)]),
+            Some(-31.5)
+        );
+        assert_eq!(answered_at(&[row(100, -30.0), json!({})]), None);
+        assert_eq!(answered_at(&[]), None);
+    }
+
+    #[test]
+    fn two_that_send_alike_are_alike_whatever_their_ceilings() {
+        let twice = |level| [Some(level); 2];
+        let over = |levels| over(levels, CEILINGS);
+        assert_eq!(over([twice(-30.0), twice(-30.5)]), Some(0.0));
+        assert_eq!(over([twice(-32.0), twice(-30.0)]), Some(-2.5));
+        assert_eq!(over([[Some(-30.0), Some(-31.5)], twice(-30.0)]), None);
+        assert_eq!(over([twice(-30.0), [Some(-30.0), None]]), None);
+    }
 
     fn report(name: &str, fields: &[&str]) -> Report {
         Report {

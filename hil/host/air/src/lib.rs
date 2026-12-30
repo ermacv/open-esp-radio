@@ -20,7 +20,7 @@ mod sequence;
 mod tally;
 
 pub use joining::{Joining, Request, Response, Ways, joining};
-pub use levels::{Levels, levels};
+pub use levels::{Levels, Sent, levels, sent_by};
 pub use pcap::{Record, Records, Refusal};
 pub use radiotap::Fcs;
 pub use tally::{Count, End, Listened, Rate, Row, Station, Table, Touch, judge};

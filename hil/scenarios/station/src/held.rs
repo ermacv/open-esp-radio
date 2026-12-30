@@ -160,13 +160,21 @@ impl<'a> Receives<'a> for Device<'_, 'a> {
     }
 }
 
-/// The rows forth and back, each measured under its number. `turn` begins the names of all of them.
-pub fn go<'a>(to: &mut impl Receives<'a>, turn: &str, rows: &[Row]) -> Result<(), Failure> {
+/// The rows forth and back, each measured under its number, and what was told of each in that order. `turn` begins the
+/// names of all of them.
+pub fn go<'a>(
+    to: &mut impl Receives<'a>,
+    turn: &str,
+    rows: &[Row],
+) -> Result<Vec<serde_json::Value>, Failure> {
+    let mut all = Vec::new();
     for (number, row) in rows.iter().chain(rows.iter().rev()).enumerate() {
         let told = held_to(to, turn, number, *row)?;
-        to.case().measure(format!("{turn}row-{number}"), told);
+        to.case()
+            .measure(format!("{turn}row-{number}"), told.clone());
+        all.push(told);
     }
-    Ok(())
+    Ok(all)
 }
 
 fn held_to<'a>(
@@ -185,7 +193,7 @@ fn held_to<'a>(
         .transpose()?;
     let ear = Listens::to_headers(to.case(), &format!("{turn}ear-{number}.pcap"))?;
     let mut told = to.takes(&format!("{turn}row-{number}"))?;
-    let heard = ear.ends_with_levels(to.station())?;
+    let (heard, of_it) = ear.ends_with_levels(to.station())?;
     for operation in [power, rate].into_iter().flatten() {
         operation.end(END)?;
     }
@@ -195,6 +203,7 @@ fn held_to<'a>(
             json!({ "rate": row.rate, "dbm": row.dbm }),
         );
         told.insert("the_ear".to_owned(), json!(heard));
+        told.insert("the_ear_of_its_own".to_owned(), json!(of_it));
     }
     Ok(told)
 }

@@ -1,10 +1,11 @@
 //! The network of the stand's router, and the laptop's ear beside it.
 
+use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
-use oer_hil_host_air::{Joining, Levels, joining, levels};
+use oer_hil_host_air::{Joining, Levels, Sent, joining, levels, sent_by};
 use oer_hil_host_harness::{Cause, Cx, Failure, Need, Operating, Operation};
 use oer_lab_records::{
     claims::spectrum::{self, Emits},
@@ -270,12 +271,18 @@ impl Listens {
         Ok(Self(listening))
     }
 
-    /// It ends: at what level and by which rates it heard the data frames to `station`.
-    pub fn ends_with_levels(self, station: Eui48) -> Result<Levels, Failure> {
-        levels(&self.octets()?, station).map_err(cut)
+    /// It ends: at what level and by which rates it heard the data frames to `station`, and at what level the frames of
+    /// `station` itself, by their kind and rate.
+    pub fn ends_with_levels(
+        self,
+        station: Eui48,
+    ) -> Result<(Levels, BTreeMap<String, Sent>), Failure> {
+        let octets = self.octets()?;
+        let to = levels(&octets, station).map_err(cut)?;
+        Ok((to, sent_by(&octets, station).map_err(cut)?))
     }
 
-    /// The same of each of `stations`, in their order.
+    /// The data frames to each of `stations`, in their order.
     pub fn ends_with_levels_of(self, stations: &[Eui48]) -> Result<Vec<Levels>, Failure> {
         let octets = self.octets()?;
         stations
