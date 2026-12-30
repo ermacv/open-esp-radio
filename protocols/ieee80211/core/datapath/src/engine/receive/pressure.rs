@@ -237,7 +237,21 @@ enum Slot<H, const N: usize> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Row<const N: usize> {
     Empty,
-    Of { first: Index<N>, last: Index<N> },
+    Of {
+        first: Index<N>,
+        last: Index<N>,
+        /// How many they are: each unit that comes asks it, and forty may wait.
+        count: Length<N>,
+    },
+}
+
+impl<const N: usize> Row<N> {
+    const fn count(self) -> usize {
+        match self {
+            Self::Empty => 0,
+            Self::Of { count, .. } => count.get(),
+        }
+    }
 }
 
 /// The rows: a line's each, and that of the clients' first data.
@@ -294,14 +308,17 @@ impl<H: Slotted<N>, const N: usize> Slots<H, N> {
             self.follow(before, Some(own));
         }
         let row = row.slot(&mut self.rows);
+        let count = Length::clamped(row.count().saturating_add(1));
         *row = match *row {
             Row::Empty => Row::Of {
                 first: own,
                 last: own,
+                count,
             },
-            Row::Of { first, last } => Row::Of {
+            Row::Of { first, last, .. } => Row::Of {
                 first: if before.is_none() { own } else { first },
                 last: if next.is_none() { own } else { last },
+                count,
             },
         };
     }
@@ -349,8 +366,20 @@ impl<H: Slotted<N>, const N: usize> Slots<H, N> {
     }
 
     /// When the first of them is over, each by `bound`.
+    ///
+    /// A station's began to wait in their turns, so its first one is over first. An access point's did not: a
+    /// client's first data has the turn of its coming, and waits for the network from later on.
     fn bound(&self, bound: impl Fn(&Waiting<H>) -> Option<Instant>) -> Option<Instant> {
-        self.iter().filter_map(bound).min()
+        let station = Self::row(Line::Station);
+        let others = Index::<ROWS>::every()
+            .filter(|row| *row != station)
+            .flat_map(|row| self.each(row))
+            .filter_map(|at| self.waits(at));
+        let first = self.first(VifRole::Station);
+        let over = first.into_iter().chain(others).filter_map(&bound).min();
+        #[cfg(test)]
+        assert_eq!(over, self.iter().filter_map(bound).min());
+        over
     }
 
     fn iter(&self) -> impl Iterator<Item = &Waiting<H>> {
@@ -394,15 +423,21 @@ impl<H: Slotted<N>, const N: usize> Slots<H, N> {
             self.follow(before, next);
         }
         let row = row.slot(&mut self.rows);
-        if let Row::Of { first, last } = *row {
+        let count = Length::clamped(row.count().saturating_sub(1));
+        if let Row::Of { first, last, .. } = *row {
             *row = match (before, next) {
                 (None, None) => Row::Empty,
-                (None, Some(next)) => Row::Of { first: next, last },
+                (None, Some(next)) => Row::Of {
+                    first: next,
+                    last,
+                    count,
+                },
                 (Some(before), None) => Row::Of {
                     first,
                     last: before,
+                    count,
                 },
-                (Some(_), Some(_)) => Row::Of { first, last },
+                (Some(_), Some(_)) => Row::Of { first, last, count },
             };
         }
         Some(waiting)
@@ -410,7 +445,19 @@ impl<H: Slotted<N>, const N: usize> Slots<H, N> {
 
     /// How many wait.
     fn count(&self) -> usize {
-        self.iter().count()
+        let count = self
+            .rows
+            .iter()
+            .fold(0_usize, |all, row| all.saturating_add(row.count()));
+        #[cfg(test)]
+        assert_eq!(count, self.iter().count());
+        count
+    }
+
+    /// How many wait for a network, all but the clients' first data.
+    fn for_a_network(&self) -> usize {
+        let firsts = Self::row(FIRSTS).read(&self.rows).count();
+        self.count().saturating_sub(firsts)
     }
 }
 
@@ -496,7 +543,7 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
     /// The ring is read again where nobody waits for a network any more. A client's first data waits for its
     /// link and is not asked.
     pub(super) fn drained(&mut self) {
-        if self.units.iter().all(|waiting| waiting.line.is_first()) && self.asides.count() == 0 {
+        if self.units.for_a_network() == 0 && self.asides.count() == 0 {
             self.reading = Reading::Reads;
         }
     }
@@ -507,7 +554,7 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
         let waits = self.units.count();
         if kept.saturating_add(waits) < staging {
             Frees::Free
-        } else if self.units.iter().any(|waiting| !waiting.line.is_first()) {
+        } else if self.units.for_a_network() != 0 {
             Frees::Waiting
         } else {
             Frees::Nobody
