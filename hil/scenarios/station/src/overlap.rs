@@ -5,51 +5,50 @@ use std::time::Duration;
 use oer_hil_host_air::Overlap;
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, check};
 use oer_hil_services_station::{LinkStands, Security};
-use oer_lab_records::router::{CaptureWidth, RouterChannelWidth, RouterCoexistence, RouterFormat};
+use oer_lab_records::laptop::{LaptopCoexistence, SERVED_ADDRESS};
+use oer_lab_records::router::CaptureWidth;
 use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
 use crate::network::{Listens, Network};
-use crate::station::{joins, leases, names, stands};
+use crate::station::{joins, leases_in, names, stands};
 use crate::{LINK, leaves, traffic};
 
 pub const CASES: [Case; 1] = [Case {
     name: "overlap-search",
-    within: Duration::from_secs(480),
+    within: Duration::from_secs(600),
     run: overlap_search,
 }];
 
-/// How often the router asks its stations to look, the least that the standard has (9.4.2.57).
+/// How often the network asks its stations to look, the least that the standard has (9.4.2.57).
 const INTERVAL: u16 = 10;
-/// Two of those, and the beginning of the third.
-const LOOKS: Duration = Duration::from_secs(25);
-/// From the beginning of one absence to the next one's at the least, less what a frame waits for the air.
+/// From the beginning of one absence to the next one's at the least: 400 ms, less what the frame that says it may have waited
+/// for the air the first time.
 const PACE: Duration = Duration::from_millis(380);
-/// The absences of [`LOOKS`] at the least. The station has twelve other channels and looks at each twice an interval, and
-/// the listener misses one of its frames in seven.
-const ABSENCES: usize = 20;
+/// The absences of the hundred seconds of pings at the least. The station has twelve other channels to look at in each
+/// interval, and the listener misses one of its frames in seven.
+const ABSENCES: usize = 60;
+/// How long the laptop may take to end.
+const ENDS: Duration = Duration::from_secs(60);
 
-/// A router that is able of 40 MHz and asks for reports: the station leaves its channel to look at the others, at a pace of
-/// its own, and its link goes on. One that takes no report has a station that stays.
+/// A network of 40 MHz that asks for reports: the station leaves its channel to look at the others, at a pace of its own,
+/// and its link goes on. In one that takes no report it stays. The laptop serves both: it begins at 40 MHz whoever is
+/// there, and a station that joins at 20 is none of 40 (IEEE Std 802.11-2024, 11.15.2), and does not look.
 fn overlap_search(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let format = RouterFormat::Ht(RouterChannelWidth::Mhz40Below);
-    let asks = RouterCoexistence::Heeded {
+    let asks = LaptopCoexistence::HeededUnscanned {
         scan_seconds: INTERVAL,
     };
-    let network = Network::unserved()?;
-    network.among_others(cx, "asks", format, asks)?;
-    let looks = heard(cx, &network, "looks")?;
-    network.among_others(cx, "takes-none", format, RouterCoexistence::Ignored)?;
-    let stays = heard(cx, &network, "stays")?;
+    let looks = heard(cx, "looks", asks)?;
+    let stays = heard(cx, "stays", LaptopCoexistence::Ignored)?;
     let pace = looks.pace();
     check(
         pace.is_none_or(|pace| pace >= PACE),
         format!("two absences began {pace:?} apart"),
     )?;
-    // That one was not heard refutes nothing: the ear of a station that stays is shown by the same one beside it.
+    // Nothing heard proves nothing by itself: the same ear beside the same station heard its absences before.
     check(
         stays.absences.is_empty() && stays.reports.is_empty(),
-        format!("a router that takes no report was left: {stays:?}"),
+        format!("a network that takes no report was left: {stays:?}"),
     )?;
     if looks.absences.len() < ABSENCES {
         return Err(Failure::NotJudged(
@@ -60,35 +59,37 @@ fn overlap_search(cx: &mut Cx<'_>) -> Result<(), Failure> {
     Ok(())
 }
 
-/// What the observer hears of the station in `network` for [`LOOKS`], while datagrams go and come back.
-fn heard(cx: &mut Cx<'_>, network: &Network, name: &str) -> Result<Overlap, Failure> {
-    names(cx, network, Security::Wpa2, network.passphrase())?;
+/// What the observer hears of the station in a network of `coexistence` while the laptop pings it a hundred times.
+fn heard(cx: &mut Cx<'_>, name: &str, coexistence: LaptopCoexistence) -> Result<Overlap, Failure> {
+    let served = format!("{name}-network");
+    let (network, serves) = Network::of_the_laptop_among_others(cx, &served, coexistence)?;
+    names(cx, &network, Security::Wpa2, network.passphrase())?;
     let linked = joins(cx, LINK)?;
+    let address = leases_in(cx, LINK, SERVED_ADDRESS)?;
     let before = stands(cx)?;
-    let own = Eui48::new(before.own);
-    let address = leases(cx, LINK)?;
     let ear = Listens::by_the_observer(cx, &format!("{name}.pcap"), CaptureWidth::Ht40Below)?;
-    std::thread::sleep(LOOKS);
-    let heard = ear.ends_with_overlap(own)?;
-    let link = Network::link(cx, &format!("{name}-ends"), own)?;
+    let came = traffic::of_the_laptop(cx, &format!("{name}-pings"), address)?;
+    let heard = ear.ends_with_overlap(Eui48::new(before.own))?;
     let now = stands(cx)?;
+    leaves(cx)?;
+    let served = serves.end(ENDS)?;
     let ms = |at: &Duration| at.as_millis();
+    let reports = heard.reports.iter();
     cx.measure(
         name,
         json!({
             "linked": format!("{linked:?}"),
-            "the_router_is_mhz_wide": link.width_mhz,
+            "served": served.result,
+            "came_of_100": came,
             "absences_ms": heard.absences.iter().map(ms).collect::<Vec<_>>(),
             "least_apart_ms": heard.pace().map(|pace| pace.as_millis()),
-            "reports": heard.reports.iter().map(|(at, body)| (ms(at), format!("{body:02x?}"))).collect::<Vec<_>>(),
+            "reports": reports.map(|(at, body)| (ms(at), format!("{body:02x?}"))).collect::<Vec<_>>(),
         }),
     );
-    let came = traffic::datagrams(address)?;
-    check(came >= 9, format!("{came} of 10 datagrams came back"))?;
     check(
         now.interrupted == before.interrupted && matches!(now.link, LinkStands::Linked(_)),
         format!("the link fell: {now:?}"),
     )?;
-    leaves(cx)?;
+    check(came >= 95, format!("{came} of 100 pings came back"))?;
     Ok(heard)
 }

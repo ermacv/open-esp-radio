@@ -57,6 +57,12 @@ pub const HEARD_NEEDS: [Need; 3] = {
     [router, air, Need::Exclusive(OBSERVER)]
 };
 
+/// The same with the laptop, whose network the observer hears.
+pub const OVERLAP_NEEDS: [Need; 4] = {
+    let [router, air, observer] = HEARD_NEEDS;
+    [router, air, observer, Need::Exclusive(LAPTOP)]
+};
+
 /// What is kept of each frame that is heard: radiotap and an Association Request, whole.
 const WHOLE_REQUEST: u16 = 512;
 
@@ -128,34 +134,11 @@ impl Network {
         Self::drawn()
     }
 
-    /// The same of `format`, by WPA2, which does with others on its channels as `coexistence` says.
-    pub fn among_others(
-        &self,
-        cx: &mut Cx<'_>,
-        name: &str,
-        format: RouterFormat,
-        coexistence: RouterCoexistence,
-    ) -> Result<(), Failure> {
-        let security = RouterSecurity::Wpa2(ManagementProtection::Offered);
-        self.served_so(cx, name, (security, format, coexistence), None)
-    }
-
     fn applied(
         &self,
         cx: &mut Cx<'_>,
         name: &str,
         (security, format): (RouterSecurity, RouterFormat),
-        password_identifier: Option<String>,
-    ) -> Result<(), Failure> {
-        let of_it = (security, format, RouterCoexistence::Ignored);
-        self.served_so(cx, name, of_it, password_identifier)
-    }
-
-    fn served_so(
-        &self,
-        cx: &mut Cx<'_>,
-        name: &str,
-        (security, format, coexistence): (RouterSecurity, RouterFormat, RouterCoexistence),
         password_identifier: Option<String>,
     ) -> Result<(), Failure> {
         cx.operate(
@@ -168,7 +151,7 @@ impl Network {
                     channel: CHANNEL,
                     format,
                     security,
-                    coexistence,
+                    coexistence: RouterCoexistence::Ignored,
                     forward_host: Some(this_host()?),
                 },
             },
@@ -320,6 +303,35 @@ impl Network {
                         coexistence: LaptopCoexistence::Ignored,
                         beacons: LaptopBeacons::Protected,
                         name: LaptopName::Protected,
+                    },
+                },
+            },
+        )?;
+        serves.ready(SERVED)?;
+        Ok((network, serves))
+    }
+
+    /// One of the laptop's by WPA2, 40 MHz wide, which does with others on its channels as `coexistence` says. It begins
+    /// at 40 MHz whoever is there, but where it is to look itself.
+    pub fn of_the_laptop_among_others(
+        cx: &mut Cx<'_>,
+        name: &str,
+        coexistence: LaptopCoexistence,
+    ) -> Result<(Self, Operating), Failure> {
+        let network = Self::drawn()?;
+        let serves = cx.operate(
+            name,
+            Operation::Laptop {
+                request: LaptopOperation::Serve {
+                    ssid: network.name.clone(),
+                    passphrase: network.passphrase.clone(),
+                    channel: CHANNEL,
+                    network: LaptopNetwork::Ht {
+                        width: RouterChannelWidth::Mhz40Below,
+                        security: RouterSecurity::Wpa2(ManagementProtection::Offered),
+                        coexistence,
+                        beacons: LaptopBeacons::Open,
+                        name: LaptopName::Unsaid,
                     },
                 },
             },

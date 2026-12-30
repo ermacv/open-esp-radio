@@ -233,7 +233,7 @@ pub fn main(name: &'static str, image: &'static str, judges: At40) -> Main {
         &[
             Group::built(&[("dut", &[])], &CASES).leasing(&network::NEEDS),
             Group::built(&[("dut", &[])], &life::CASES).leasing(&network::WIDE_NEEDS),
-            Group::built(&[("dut", &[])], &overlap::CASES).leasing(&network::HEARD_NEEDS),
+            Group::built(&[("dut", &[])], &overlap::CASES).leasing(&network::OVERLAP_NEEDS),
             Group::built(&[("dut", &["speed"])], &SPEED).leasing(&network::HEARD_NEEDS),
             Group::built(&[("dut", &["speed"])], at_40).leasing(&network::HEARD_NEEDS),
         ],
@@ -585,7 +585,7 @@ fn protected_beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let address = leases_in(cx, LINK, SERVED_ADDRESS)?;
     let before = stands(cx)?;
     let heard = listens.ends(Eui48::new(before.own))?;
-    let answered = traffic::of_the_laptop(cx, address)?;
+    let answered = traffic::of_the_laptop(cx, "laptop-pings", address)?;
     let now = stands(cx)?;
     cx.measure(
         "protected-beacons",
