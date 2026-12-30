@@ -23,6 +23,8 @@ use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 
 /// The router's channel, 20 MHz wide.
 pub const CHANNEL: u8 = 13;
+/// The second channel of [`WIDE_ON`], by its number: a network there is inside of the air that is claimed.
+pub const SECONDARY: u8 = 9;
 const ON: Ghz2_4Channel = match Ghz2_4Channel::new(CHANNEL, ChannelWidth::Mhz20) {
     Ok(channel) => channel,
     Err(_) => panic!("channel 13 is one of 2.4 GHz"),
@@ -95,6 +97,27 @@ impl Network {
         Self::of(cx, security, RouterFormat::Ht(width))
     }
 
+    /// The router is a neighbour without HT on the secondary channel of ours: it beacons, answers a Probe Request, and
+    /// nobody joins it. [`Self::neighbour_ends`] has it on its own channel again.
+    pub fn neighbour(cx: &mut Cx<'_>) -> Result<Self, Failure> {
+        let network = Self::drawn()?;
+        let of_it = (
+            RouterSecurity::Wpa2(ManagementProtection::Offered),
+            RouterFormat::NonHt,
+        );
+        network.applied_on(cx, "neighbour", SECONDARY, of_it, None)?;
+        Ok(network)
+    }
+
+    /// The router's settings name [`CHANNEL`] again: they stay as they are behind a lease, whose end ends its radio alone.
+    pub fn neighbour_ends(self, cx: &mut Cx<'_>) -> Result<(), Failure> {
+        self.joined_by(
+            cx,
+            "neighbour-ends",
+            RouterSecurity::Wpa2(ManagementProtection::Offered),
+        )
+    }
+
     /// The same of `format`.
     pub fn of(
         cx: &mut Cx<'_>,
@@ -141,6 +164,17 @@ impl Network {
         (security, format): (RouterSecurity, RouterFormat),
         password_identifier: Option<String>,
     ) -> Result<(), Failure> {
+        self.applied_on(cx, name, CHANNEL, (security, format), password_identifier)
+    }
+
+    fn applied_on(
+        &self,
+        cx: &mut Cx<'_>,
+        name: &str,
+        channel: u8,
+        (security, format): (RouterSecurity, RouterFormat),
+        password_identifier: Option<String>,
+    ) -> Result<(), Failure> {
         cx.operate(
             name,
             Operation::Router {
@@ -148,7 +182,7 @@ impl Network {
                     ssid: self.name.clone(),
                     passphrase: self.passphrase.clone(),
                     password_identifier,
-                    channel: CHANNEL,
+                    channel,
                     format,
                     security,
                     coexistence: RouterCoexistence::Ignored,

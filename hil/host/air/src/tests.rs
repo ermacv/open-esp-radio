@@ -764,10 +764,16 @@ fn a_station_s_absences_and_its_reports_are_told() {
             Ppdu::Alone,
             &between([0xd0, 0], RECEIVER, SENDER, &report),
             0,
+        )
+        .heard(
+            Ppdu::In(1),
+            &between([0x88, 1], SENDER, RECEIVER, &[0; 40]),
+            0,
         );
     let heard = Overlap::of(&file.octets, Eui48::new(SENDER)).unwrap();
     assert_eq!(heard.absences.len(), 3);
     assert_eq!(heard.pace(), Some(Duration::from_millis(404)));
-    let reports: Vec<_> = heard.reports.iter().map(|(_, body)| &body[..]).collect();
-    assert_eq!(reports, [&report[..]]);
+    let reports: Vec<_> = heard.reports.iter().map(|one| &one.channels[..]).collect();
+    assert_eq!(reports, [&[9][..]]);
+    assert_eq!((heard.frames, heard.wide.len()), (12, 1));
 }
