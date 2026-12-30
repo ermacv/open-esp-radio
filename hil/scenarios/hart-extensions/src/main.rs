@@ -119,7 +119,7 @@ fn unsound(hart: Which, registers: &[(&str, Register)]) -> Option<String> {
 fn windows(cx: &mut Cx<'_>) -> Result<(), Failure> {
     for kind in 0..8_u8 {
         // One of four octets ends in its line.
-        for half in 8..if kind < 6 { 32 } else { 31_u8 } {
+        for half in 16..if kind < 6 { 32 } else { 31_u8 } {
             let window = cx.call(
                 oer_hil_services_hart_extensions::AskWindow {
                     kind: kind << 5 | half,

@@ -47,7 +47,7 @@ const LINES: usize = 4096;
 #[repr(C, align(64))]
 struct Line([AtomicU32; 16]);
 static CODE: [Line; LINES] = [const { Line([const { AtomicU32::new(0) }; 16]) }; LINES];
-const CALLS: usize = 1024;
+const CALLS: usize = 3;
 static LIST: [AtomicU32; CALLS] = [const { AtomicU32::new(0) }; CALLS];
 
 /// `c.jr ra`, `c.nop`, `cm.push {ra}, -16`, `cm.popret {ra}, 16`, and the two of
@@ -156,28 +156,29 @@ pub(crate) fn window(counters: &mut CacheCounters, cache: &mut L1Cache, asked: u
         }
     }
     let mut expected = 0_u32;
-    // 512 of the lines of even number, each twice: as it is brought, and as it is there.
-    for (n, to) in LIST.iter().enumerate() {
-        let at = 2 + n / 2 * 74 % 2048;
+    // One line, and two of the set that the line behind it is of: these stay if nobody asks for that one.
+    let mut calls = 0;
+    for (at, to) in [2, 3 + 256, 3 + 512].into_iter().zip(&LIST) {
         to.store(
             CODE[at].0.as_ptr().addr() as u32 + ENTRY as u32 * 2,
             Relaxed,
         );
         expected += gives(at);
+        calls += 1;
     }
-    let rounds = 16;
+    let rounds = 4096;
     let mut numbers = [0_u32; 10];
     interrupt_free(|| {
         cold(cache);
         counters.start(Bus::Ibus0.set().union(Bus::Dbus0.set()));
         let begun = cycle32();
         // SAFETY: each address of the list is the entry of a whole function in the code above, which changes a0 alone.
-        let sum = unsafe { list_walk(LIST.as_ptr().cast(), CALLS as u32, rounds) };
+        let sum = unsafe { list_walk(LIST.as_ptr().cast(), calls, rounds) };
         let cycles = cycle32().since(begun).count();
         let seen = counters.snapshot();
         numbers = [
             seen.ibus0.lines_filled,
-            CALLS as u32,
+            calls,
             rounds,
             seen.ibus0.waited.count(),
             cycles,
