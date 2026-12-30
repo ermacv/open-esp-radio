@@ -90,6 +90,7 @@ pub async fn moves<B: Brand>(
             .await
         }
         Way::FromTheHost => takes(udp, lasts, timer, idles).await,
+        Way::Computes { times } => computes(udp, (lasts, times), timer, idles).await,
     }
 }
 
@@ -351,6 +352,33 @@ async fn takes<B: Brand>(
                 came.counts(&arrival);
             }
             Either::Second(Err(_)) => return DatagramsMoved::Unserved,
+        }
+    }
+    window.ends(timer.now(), (came.datagrams, came.octets, came.next))
+}
+
+/// So many `times` compute for `each`, and then count what comes for as long.
+async fn computes<B: Brand>(
+    udp: &mut Udp<B>,
+    (each, times): (Duration, u8),
+    timer: &impl Timer,
+    idles: &impl Idles,
+) -> DatagramsMoved {
+    let mut came = Came::default();
+    let window = Window::from(timer.now(), idles);
+    for _ in 0..times {
+        let begun = timer.now();
+        // It reads the clock and goes on, as a program that computes: nobody of its level runs.
+        while timer.now().saturating_duration_since(begun) < each {}
+        pinned!(mut ends = timer.wait_until(timer.now().saturating_add(each)));
+        loop {
+            match select(ends.as_mut(), udp.receive()).await {
+                Either::First(()) => break,
+                Either::Second(Ok(arrival)) => {
+                    came.counts(&arrival);
+                }
+                Either::Second(Err(_)) => return DatagramsMoved::Unserved,
+            }
         }
     }
     window.ends(timer.now(), (came.datagrams, came.octets, came.next))

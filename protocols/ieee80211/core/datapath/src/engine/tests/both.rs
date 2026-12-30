@@ -732,6 +732,26 @@ fn a_frame_goes_to_the_network_of_its_interface() {
     });
 }
 
+/// The station's network stands, and one unit waits for it. What a client sends goes to the access point's in the
+/// round that finds it.
+#[test]
+fn a_unit_that_waits_for_one_network_does_not_stop_the_others() {
+    on_both(|engine, mut around| {
+        (around.net.lend_limit, around.net.copy_room) = (0, 16);
+        around.net.shut.push(UP);
+        around.port.land(&data(1, receive::IPV4, 1), meta());
+        let _ = engine.received(&mut around.turn());
+        for number in 2..12 {
+            let frame = to_own(CLIENT_A, data(number, receive::IPV4, number as u8));
+            around.port.land(&frame, meta());
+            let _ = engine.received(&mut around.turn());
+            assert_eq!(engine.reading(), Reading::Reads);
+            assert_eq!(tags(&around).last(), Some(&(number as u8)));
+        }
+        assert_eq!(engine.rx_held(), (1, 0));
+    });
+}
+
 /// The station's data stops over a hole of its reorder. Its agreement orders nothing any more:
 /// the hole that gives way for the last place is the access point's, and the ring is read.
 #[test]

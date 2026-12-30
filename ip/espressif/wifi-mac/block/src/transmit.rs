@@ -42,7 +42,7 @@ use crate::registers::layouts::{
     WifiTxDmaDescriptorNext, WifiTxMetadataEntry, WifiTxMetadataEntryControl,
     WifiTxMetadataEntryMut,
 };
-use crate::{TX_CCMP_MIC_BYTES, TX_FCS_BYTES, TX_TAIL_BYTES, TxMic, TxPsdu};
+use crate::{CCMP_MIC_BYTES, FCS_BYTES, TX_TAIL_BYTES, TxMic, TxPsdu};
 
 mod queues;
 
@@ -273,12 +273,12 @@ impl<B: Brand, const PLACE: usize, const N: usize, const BYTES: usize>
         // chosen.
         let (psdu, transfer) = match mic {
             TxMic::None => (
-                length.after::<TX_FCS_BYTES, FIELD>(),
-                length.after::<{ TX_ENTRY_BYTES + TX_FCS_BYTES }, FIELD>(),
+                length.after::<FCS_BYTES, FIELD>(),
+                length.after::<{ TX_ENTRY_BYTES + FCS_BYTES }, FIELD>(),
             ),
             TxMic::Ccmp128 => (
-                length.after::<{ TX_CCMP_MIC_BYTES + TX_FCS_BYTES }, FIELD>(),
-                length.after::<{ TX_ENTRY_BYTES + TX_CCMP_MIC_BYTES + TX_FCS_BYTES }, FIELD>(),
+                length.after::<{ CCMP_MIC_BYTES + FCS_BYTES }, FIELD>(),
+                length.after::<{ TX_ENTRY_BYTES + CCMP_MIC_BYTES + FCS_BYTES }, FIELD>(),
             ),
         };
         // Not a case: a buffer has an entry's octets above its floor.

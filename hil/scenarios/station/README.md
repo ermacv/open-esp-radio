@@ -14,6 +14,7 @@ router.
 | `five-minutes` | The router renews its group key every 30 s, which a station has to answer to keep its link. Ten datagrams a second go to the device and come back: the link never falls, no more than 30 of 3 000 are missing, and at the end the radio is down within 5 s, which it is once every buffer is home |
 | `protected-beacons` | The laptop serves a network of WPA3 that protects its beacons and renews their key every 30 s, and pings the device 100 times, once a second: 95 come back, the link never falls, and at the end the beacons verify by the network's key. The network has its name in Message 3, and the router hears that the station's request asks for it. Read out: how often that changed, for the laptop signs with a key that it gave nobody until its first renewal |
 
+| `network-stands` | This host sends more than the link carries, and the device's program computes for a second at a stretch, ten times, so its network takes nothing meanwhile: the link never falls. Between two it takes what comes for a second. Read out: what came, and what the radio refused |
 | `ht20-light` | This host sends 10 Mbit/s for as long, which every image carries, the one with the least memory too. No frame that the MAC acknowledged is lost for want of room |
 | `ht20-both-ways` | The device sends as fast as it can for ten seconds, and this host sends it 10 Mbit/s for nine of them. No more than one of a hundred of these is missing at the device, and none that the MAC acknowledged is lost for want of room: what a socket holds ready to send leaves blocks for what comes |
 | `ht40-both-ways` | 40 Mbit/s of datagrams each way at once: 35 and more each, 72 and more together |
@@ -28,8 +29,9 @@ router.
 Behind every run of datagrams both ways each of the device's that did not come is in a count of its radio's: given up,
 by its reason, or not taken. One in none fails the case, whatever the speed.
 
-The four of both ways at 40 MHz are judged where the network has a hart of its own (`station-two-harts`), and told
-elsewhere: one hart is slower than the air. The last thirteen are of an image built with `speed`, and need both channels of 40 MHz. **Beside each figure stands how busy
+`ht40-receives` and the four of both ways at 40 MHz are judged where the network has a hart of its own
+(`station-two-harts`), and told elsewhere: one hart is slower than the air, and what it does not take it does not acknowledge,
+so the router's last rate there is no word on the link. The last fourteen are of an image built with `speed`, and need both channels of 40 MHz. **Beside each figure stands how busy
 the channel was**, by the router's survey, for three seconds before and while the datagrams went: a figure without it
 says nothing. Read out with it: what was missing, the busy share of the network's hart and of the console's where they are two, what one hart did for a frame (its cycles and instructions by who ran it, and what its fetches and its data waited for behind the cache), the length of the chains (the device counts
 its own, the router's radio those that it sent), and what the radio refused while the datagrams went. With `--profile=1000` the run names the

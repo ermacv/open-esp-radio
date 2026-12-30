@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Cx, Failure, check};
 use oer_hil_services_station::{
-    Chains, Counts, DatagramsMoved, MoveDatagrams, MoveStream, Moved, ReadChains, Security,
-    StreamMoved, StreamWay, Way,
+    Chains, Counts, DatagramsMoved, LinkStands, MoveDatagrams, MoveStream, Moved, ReadChains,
+    Security, StreamMoved, StreamWay, Way,
 };
 use oer_lab_records::router::{RouterChannelWidth, RouterSecurity};
 use oer_lab_records::station_link::{Bitrate, RateFormat, StationLink};
@@ -75,6 +75,12 @@ pub fn ht40_sends(cx: &mut Cx<'_>) -> Result<(), Failure> {
 
 pub fn ht40_receives(cx: &mut Cx<'_>) -> Result<(), Failure> {
     receives(cx, Wide::Mhz40)
+}
+
+/// The same for an image without a gate: what its hart does not take is not acknowledged, so the router lowers its
+/// rate, and the last frame says nothing of the link.
+pub fn ht40_receives_told(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    received(cx, Wide::Mhz40).map(drop)
 }
 
 /// Bits a second that every image carries, the least of them too.
@@ -456,6 +462,13 @@ fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
 }
 
 fn receives(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
+    let rate = received(cx, wide)?;
+    // The guard interval is the router's choice: it sends the long one to other stations too, whatever they receive.
+    fastest(rate.as_ref(), wide)
+}
+
+/// The host's datagrams in a network as `wide`, and the rate of the router's last frame.
+fn received(cx: &mut Cx<'_>, wide: Wide) -> Result<Option<Bitrate>, Failure> {
     let joined = Joined::to(cx, wide)?;
     let taken = to_the_station(
         cx,
@@ -469,8 +482,7 @@ fn receives(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     cx.measure("the-routers-chains", radio(&joined.quiet, &behind));
     cx.measure("rate-to-the-station", json!(behind.tx_bitrate));
     leaves(cx)?;
-    // The guard interval is the router's choice: it sends the long one to other stations too, whatever they receive.
-    fastest(behind.tx_bitrate.as_ref(), wide)
+    Ok(behind.tx_bitrate)
 }
 
 /// The last frame went at MCS 7, as wide as the network.
@@ -633,6 +645,48 @@ fn paced(socket: &UdpSocket, (offered, octets): (u64, u16), whole: Duration) -> 
         std::thread::sleep(Duration::from_micros(500));
     }
     (number, unsent)
+}
+
+/// How often the device's program computes, and how long each time and between two.
+const STANDS: u8 = 10;
+const COMPUTES: Duration = Duration::from_secs(1);
+
+/// Under more datagrams than the link carries the device's program computes for a second, ten times, and its network
+/// takes nothing meanwhile: the link stands throughout.
+pub fn network_stands(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let wide = Wide::Mhz40;
+    let joined = Joined::to(cx, wide)?;
+    let before = stands(cx)?;
+    // It is asked before anything comes: under the flood the program would echo and hear of nothing else.
+    let asked = MoveDatagrams {
+        ms: u32::try_from(COMPUTES.as_millis()).unwrap_or(u32::MAX),
+        ..moves(Way::Computes { times: STANDS })
+    };
+    let posted = cx.device(DUT)?.post(asked)?;
+    let whole = COMPUTES.saturating_mul(u32::from(STANDS).saturating_mul(2));
+    let (went, unsent) = paced(&joined.socket, (wide.offered(), OCTETS), whole);
+    let moved = moved(cx.device(DUT)?.wait(posted, BEHIND)?)?;
+    let now = stands(cx)?;
+    let behind = Network::link(cx, "stands-ends", joined.own)?;
+    cx.measure(
+        "computed",
+        json!({
+            "went": went,
+            "unsent": unsent,
+            "device": told(&moved),
+            "refused": format!("{:?}", moved.refused),
+        }),
+    );
+    cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
+    cx.measure("the-routers-chains", radio(&joined.quiet, &behind));
+    leaves(cx)?;
+    check(
+        now.interrupted == before.interrupted && matches!(now.link, LinkStands::Linked(_)),
+        format!(
+            "the link fell: {:?}, for the {}th time",
+            now.link, now.interrupted
+        ),
+    )
 }
 
 /// This host sends `offered` bits a second for a little longer than ten seconds, and the device counts.

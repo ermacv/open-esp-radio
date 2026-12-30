@@ -43,7 +43,9 @@ use oer_protocols_network_contracts_ethernet::{Bringer, CopyPlace, FrameSource};
 use oer_soc_espressif_esp32s31_composition::start::{First, SystemClock};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::capabilities::CAPS;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::Link;
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received::UnitMeta;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received::{
+    LONG_PLACE, UnitMeta, longest_in,
+};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::staged::{LentUnit, Staging};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{TX_QUEUES, TxAir, TxLaid};
@@ -89,13 +91,9 @@ pub const BUFFERS: usize = Gathers::CHAINS * CHAIN + OWN;
 const OWN: usize = 2;
 /// The octets of all of them.
 pub(crate) const PLACE: usize = Buffers::COUNT * Buffers::SIZE;
-/// The octets of a place of a unit over several buffers: the longest A-MSDU that the
-/// station's HT Capabilities allow, which [`ASSOCIATION`](crate::ASSOCIATION) compares.
-pub const LONG_OCTETS: usize = 4_992;
-/// The receive header at the front of one.
-const RECEIVE_HEADER: usize = 64;
-/// The longest frame that is received, over several buffers.
-pub const LONGEST_RECEIVED: usize = LONG_OCTETS - RECEIVE_HEADER;
+/// The longest frame that is received, over several buffers: that of a long place, which the station's HT
+/// Capabilities announce ([`ASSOCIATION`](crate::ASSOCIATION)).
+pub const LONGEST_RECEIVED: usize = longest_in(LONG_PLACE);
 /// The buffers of the receive side, for what the station announces.
 pub const RECEIVE_BUFFERS: usize = RECEIVED;
 /// A cell for every buffer beyond the ring's and for each long place.
@@ -170,13 +168,13 @@ impl Home for Lent {
 pub type Ring = RxRing<Buffers, PLACE, RING, WifiRxDmaRegisters>;
 type Served = OwnRing<Buffers, PLACE, RING, ChipPlaces>;
 /// The port's own task serves the ring.
-pub(crate) type RxParts = RxSide<'static, Lent, Served, PLACE, LONG_OCTETS, DOWN, LONG, STAGING>;
+pub(crate) type RxParts = RxSide<'static, Lent, Served, PLACE, LONG_PLACE, DOWN, LONG, STAGING>;
 pub(crate) type RingParts = RxRingParts<Buffers, PLACE, RING, WifiRxDmaRegisters>;
 pub(crate) type RingAtRest = RingRest<Buffers, PLACE, RING, ChipPlaces>;
 pub(crate) type ServerAtRest = <RxParts as ReceiveSide>::Resting;
 /// Where staged units lie, and what lies between the ring's server and the port.
-pub type Stages = Staging<Lent, LONG_OCTETS, STAGING>;
-pub type Between = ReceiveQueues<HandleSet<Buffers>, LONG_OCTETS, DOWN, LONG>;
+pub type Stages = Staging<Lent, LONG_PLACE, STAGING>;
+pub type Between = ReceiveQueues<HandleSet<Buffers>, LONG_PLACE, DOWN, LONG>;
 
 type Queue = TxList<PEERS>;
 const QUEUES: usize = Queue::COUNT;
@@ -276,7 +274,7 @@ pub const fn parts_octets<T: Table>() -> usize {
 pub(crate) type Lendable = Room<TxBuffer, BUFFERS>;
 /// The room of a frame of the station's own, encoded whole.
 pub(crate) type OwnFrame = Block<TxBuffer, BUFFERS>;
-pub(crate) type Unit = LentUnit<Lent, PLACE, LONG_OCTETS>;
+pub(crate) type Unit = LentUnit<Lent, PLACE, LONG_PLACE>;
 pub(crate) type Meta = UnitMeta;
 
 type NetLanes<T> = bridge::Lanes<
@@ -398,7 +396,7 @@ pub(crate) type Fragments = [FragmentContext; LEAST_CONTEXTS];
 pub struct Places<T: Table, const ENGINE: usize> {
     pub(crate) link: MaybeUninit<Link<T::Notify>>,
     pub(crate) ring: MaybeUninit<RingParts>,
-    pub(crate) long: [[u8; LONG_OCTETS]; LONG],
+    pub(crate) long: [[u8; LONG_PLACE]; LONG],
     pub(crate) book: TxBookPlace,
     pub(crate) engine: Ground<ENGINE>,
     pub(crate) air: Ground<AIR>,
@@ -431,7 +429,7 @@ impl<T: Table, const ENGINE: usize> Places<T, ENGINE> {
         Self {
             link: MaybeUninit::uninit(),
             ring: MaybeUninit::uninit(),
-            long: [[0; LONG_OCTETS]; LONG],
+            long: [[0; LONG_PLACE]; LONG],
             book: BookPlace::EMPTY,
             engine: zeroed(),
             air: zeroed(),

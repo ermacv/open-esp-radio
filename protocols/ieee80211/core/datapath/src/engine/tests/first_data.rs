@@ -107,3 +107,33 @@ fn first_data_that_nobody_lets_go_goes_home() {
         });
     }
 }
+
+/// The places run out behind a client's first data, which waits for its link: the ring drains until nobody waits for a
+/// network, and that data does not hold it.
+#[test]
+fn first_data_does_not_hold_a_ring_that_drains() {
+    on_clients(|engine, mut around| {
+        a_handshake(engine, &mut around);
+        key_b(engine, &mut around);
+        message4(engine, &mut around);
+        around.told.unread();
+        sends(engine, &mut around, 2);
+        assert_eq!(around.port.places_held(), 1);
+        (around.net.lend_limit, around.net.copy_room) = (0, 0);
+        let mut number = 0;
+        while engine.reading() == Reading::Reads {
+            number += 1;
+            assert!(number < 64, "the places run out");
+            let frame = ciphered(
+                &from_client(CLIENT_B, qos_data(number.into(), number)),
+                number,
+            );
+            around.port.land(&frame, verified());
+            let _ = engine.received(&mut around.turn());
+        }
+        around.net.copy_room = number;
+        let _ = engine.returned(&mut around.turn());
+        assert_eq!(engine.reading(), Reading::Reads);
+        assert_eq!(around.port.places_held(), 1, "the first data waits yet");
+    });
+}

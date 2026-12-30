@@ -6,7 +6,7 @@ use crate::hooked::at_reset;
 use oer_ip_espressif_wifi_mac_block::with_open;
 use std::vec::Vec;
 
-use oer_ip_espressif_wifi_mac_block::TX_FCS_BYTES;
+use oer_ip_espressif_wifi_mac_block::FCS_BYTES;
 use oer_ip_espressif_wifi_mac_block::registers::control_n::PlcpFormat;
 use oer_ip_espressif_wifi_mac_model::transmit::{Captured, Started};
 use oer_portable_time_values::Duration;
@@ -82,7 +82,7 @@ pub(crate) fn chain<B: Brand<Window = DmaWindow>, const PLACE: usize>(
             let room = book.memory(at).expect("a laid frame's buffer");
             let entry = room.entry().try_into().expect("an entry's octets");
             let length = WifiTxMetadataEntry::new(&entry).control().mpdu_len();
-            let mpdu = &room.octets()[..usize::from(length) - TX_FCS_BYTES];
+            let mpdu = &room.octets()[..usize::from(length) - FCS_BYTES];
             let mic = if mpdu[1] & 0x40 == 0 { 0 } else { CCMP_MIC_LEN };
             mpdu[..mpdu.len() - mic].to_vec()
         })

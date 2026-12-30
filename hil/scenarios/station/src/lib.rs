@@ -52,8 +52,13 @@ const CASES: [Case; 6] = [
     },
 ];
 
-/// Both ways at once at 40 MHz, judged where the network has a hart of its own.
-const BOTH_WAYS: [Case; 4] = [
+/// What one hart is slower than at 40 MHz, judged where the network has a hart of its own: all that the air brings,
+/// and both ways at once.
+const AT_40: [Case; 5] = [
+    Case {
+        name: "ht40-receives",
+        run: measured::ht40_receives,
+    },
     Case {
         name: "ht40-both-ways-65",
         run: measured::ht40_both_ways_65,
@@ -73,7 +78,11 @@ const BOTH_WAYS: [Case; 4] = [
 ];
 
 /// The same, told: one hart is slower than the air.
-const BOTH_WAYS_TOLD: [Case; 4] = [
+const AT_40_TOLD: [Case; 5] = [
+    Case {
+        name: "ht40-receives",
+        run: measured::ht40_receives_told,
+    },
     Case {
         name: "ht40-both-ways-65",
         run: measured::ht40_both_ways_65_told,
@@ -94,6 +103,10 @@ const BOTH_WAYS_TOLD: [Case; 4] = [
 
 /// Those of the figures of speed, each for an image that counts.
 const SPEED: [Case; 9] = [
+    Case {
+        name: "network-stands",
+        run: measured::network_stands,
+    },
     Case {
         name: "ht40-stream-sends",
         run: measured::ht40_stream_sends,
@@ -126,10 +139,6 @@ const SPEED: [Case; 9] = [
         name: "ht40-sends",
         run: measured::ht40_sends,
     },
-    Case {
-        name: "ht40-receives",
-        run: measured::ht40_receives,
-    },
 ];
 
 /// How long a link, an address and a network that is not to be come take at the most.
@@ -146,18 +155,18 @@ const ECHOES: u32 = 3_000;
 /// Of those, how many may be missing.
 const MISSING: usize = 30;
 
-/// Whether the figures of both ways at once have a gate.
+/// Whether the figures at 40 MHz that ask for more than one hart have a gate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BothWays {
+pub enum At40 {
     Judged,
     Told,
 }
 
 /// The program of scenario `name`, which puts `image` through the cases.
-pub fn main(name: &'static str, image: &'static str, both_ways: BothWays) -> Main {
-    let at_40: &'static [Case] = match both_ways {
-        BothWays::Judged => &BOTH_WAYS,
-        BothWays::Told => &BOTH_WAYS_TOLD,
+pub fn main(name: &'static str, image: &'static str, judges: At40) -> Main {
+    let at_40: &'static [Case] = match judges {
+        At40::Judged => &AT_40,
+        At40::Told => &AT_40_TOLD,
     };
     let scenario = Scenario::new(name, image, &[Request::KEYS]).using_air_exclusively();
     oer_hil_host_harness::main(
