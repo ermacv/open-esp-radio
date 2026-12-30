@@ -1,26 +1,38 @@
 //! The owned S31 console binding. Images select its interrupt entries.
 use crate::Esp32s31;
 use oer_portable_machine_riscv::OnHart;
+use oer_portable_memory_placement::Place;
 use oer_portable_time_contracts_clock::Timer;
 use oer_protocols_host_link_wire::Before;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag as hw;
-use oer_soc_espressif_family_drivers_usb_serial_jtag::{Endpoint, Interrupt, device};
+use oer_soc_espressif_esp32s31_hal::system::root::{ConsoleAtStart, ConsoleEvents};
+use oer_soc_espressif_family_drivers_usb_serial_jtag::{Endpoint, Events, Hears, Raises, device};
 use oer_soc_espressif_family_interrupt_table::{
-    Controller, Entry, InterruptSource, Leaves, Line, LineByte, Open, Router, Table,
-    signal::IrqSignal,
+    Controller, Entry, Leaves, Line, LineByte, Open, Router, Table, WithPend,
 };
-use oer_soc_espressif_family_platform_executor::Executor;
+use oer_soc_espressif_family_platform_executor::HandlerNotify;
 
-/// The console's byte stream, of a task of hart 0's executor, while the console is on.
+/// The console's byte stream, of one task, while the console is on.
 pub type Console<'d> = Endpoint<
     'd,
-    Executor<Esp32s31, 0>,
+    HandlerNotify<Esp32s31>,
     hw::UsbSerialJtagPlacement,
     device::On<'d, hw::UsbSerialJtagPlacement, hw::UsbClocks>,
 >;
 
-/// What the console's interrupt raises, and its stream waits on.
-type Signal = IrqSignal<Executor<Esp32s31, 0>, hw::Event>;
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    /// What the console's handler tells its stream.
+    static EVENTS: Place<ConsoleEvents, Events<HandlerNotify<Esp32s31>>> = Place::new(Events::new()), in critical_data "console_usb";
+}
+
+/// The part of the console's entry: its events' words, and what tells its stream of them.
+pub type Part = WithPend<hw::ConsoleInterrupt, Raises<'static, HandlerNotify<Esp32s31>>>;
+
+/// The handler of the console's entry: it leaves nothing it read.
+pub fn interrupt(part: &mut Part) -> Leaves {
+    oer_soc_espressif_family_drivers_usb_serial_jtag::service(&mut part.part, &part.pend);
+    Leaves::Over
+}
 
 /// The console's share of the PLL its device runs from.
 pub type ConsoleClock = hw::UsbClockShare;
@@ -31,7 +43,7 @@ pub type ConsoleClock = hw::UsbClockShare;
 pub struct Device<I: Entry> {
     block: hw::UsbConsole,
     line: Line<I>,
-    signal: &'static Signal,
+    hears: Hears<'static, HandlerNotify<Esp32s31>>,
     /// What the link goes on from, which the first stream is given.
     before: Before,
     _runs_from: ConsoleClock,
@@ -52,13 +64,13 @@ impl<I: Entry<Byte: LineByte<0>>> Device<I> {
         let Self {
             block,
             line,
-            signal,
+            hears,
             before,
             ..
         } = self;
         let (fifo, device) = block.halves();
         let device = device::on(device, timer).await;
-        let stream = Endpoint::new(fifo, device, signal, core::mem::take(before));
+        let stream = Endpoint::new(fifo, device, hears, core::mem::take(before));
         On {
             _line: line.open(hart),
             stream,
@@ -87,41 +99,29 @@ impl<'d, I: Entry<Byte: LineByte<0>>> On<'d, I> {
     }
 }
 
-pub struct Binding(Interrupt<Executor<Esp32s31, 0>>);
-impl Binding {
-    pub const fn new<I, W>() -> Self
-    where
-        I: Entry<Part = hw::ConsoleInterrupt>,
-        W: Entry,
-        W::Part: InterruptSource,
-    {
-        Self(Interrupt::new::<_, I, W>())
-    }
-    /// The handler of the console's entry: it leaves nothing it read.
-    pub fn interrupt(&'static self, part: &mut hw::ConsoleInterrupt) -> Leaves {
-        self.0.service(part);
-        Leaves::Over
-    }
-    /// The console's device, its entry bound, of the early writer: no line is written by it
-    /// any more.
-    pub fn device<C: Controller, I, T: Table>(
-        &'static self,
-        router: &Router<C, 0, T>,
-        early: oer_soc_espressif_esp32s31_hal::system::boot::EarlyConsole,
-        token: I,
-        clock: ConsoleClock,
-    ) -> Device<I>
-    where
-        C::Byte: LineByte<0>,
-        I: Entry<Part = hw::ConsoleInterrupt, Table = T, Byte = C::Byte>,
-    {
-        let (block, handler, before) = early.retire();
-        Device {
-            block,
-            line: router.bind(token, handler),
-            signal: self.0.signal(),
-            before,
-            _runs_from: clock,
-        }
+/// The console's device, its entry bound, of the early writer: no line is written by it
+/// any more.
+pub fn device<C: Controller, I, T: Table>(
+    router: &Router<C, 0, T>,
+    ConsoleAtStart { early, events }: ConsoleAtStart,
+    token: I,
+    clock: ConsoleClock,
+) -> Device<I>
+where
+    C::Byte: LineByte<0>,
+    I: Entry<Part = Part, Table = T, Byte = C::Byte>,
+{
+    let (block, handler, before) = early.retire();
+    let (raises, hears) = EVENTS.take(events).split();
+    let part = WithPend {
+        part: handler,
+        pend: raises,
+    };
+    Device {
+        block,
+        line: router.bind(token, part),
+        hears,
+        before,
+        _runs_from: clock,
     }
 }

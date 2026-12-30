@@ -11,7 +11,7 @@ use oer_protocols_ieee802_wire::ethernet::LONGEST_PAYLOAD;
 use oer_protocols_network_core::{Away, ImageNetwork, NetworkClaim};
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_composition::crypto::{
-    EccEngine, EccFact, EccRight, EccWaits, ecc_interrupt,
+    self, EccEngine, EccEvents, EccHears, EccRight, EccWaits,
 };
 use oer_soc_espressif_esp32s31_composition::level_alarm::Timg0LevelAlarm;
 use oer_soc_espressif_esp32s31_composition::start::{First, Hart0, StartFault, SystemClock};
@@ -20,7 +20,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::MacInterruptE
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{self as driver, MacRaise, mac_hand_over};
 use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::EccClock;
 use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{
-    Done, Ecc, EccMemories, EccParts, EccPlacement, EccSupply, split,
+    Ecc, EccMemories, EccParts, EccPlacement, EccSupply, split,
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::timer_group::{
     AlarmInterrupt, AlarmParts, Group0,
@@ -29,11 +29,10 @@ use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, PendLines};
 use oer_soc_espressif_esp32s31_hal::system::radio_parts::RadioParts;
 use oer_soc_espressif_esp32s31_ieee80211 as radio;
-use oer_soc_espressif_family_interrupt_table::signal::{FromHandler, IrqSignal};
 use oer_soc_espressif_family_interrupt_table::{Closed, Here, Leaves, Line, Pend, WithPend};
 use oer_soc_espressif_family_platform_executor::account::in_handler;
 use oer_soc_espressif_family_platform_executor::level::{self, LevelTimer, OwnLevel};
-use oer_soc_espressif_family_platform_executor::{Executor, LevelNotify};
+use oer_soc_espressif_family_platform_executor::{HandlerNotify, LevelNotify};
 
 use crate::{EccToken, InterruptTable, RadioAlarmToken, RadioTask, WakeToken, WifiToken};
 
@@ -42,6 +41,8 @@ const RADIO_LINE: u8 = 17;
 type RadioLinePend = LinePend<'static, RADIO_LINE>;
 /// A pend of the radio's level by its timer's handler, or by a task below it.
 type RadioPend = Pend<RadioTask, RadioAlarmToken, WakeToken, RadioLinePend, 0>;
+/// The curve engine's end, with what tells it.
+pub(crate) type EccPart = crypto::EccPart<HandlerNotify<Esp32s31>>;
 /// The timer's interrupt with the pend that it raises.
 pub(crate) type RadioAlarmPart = WithPend<AlarmInterrupt<Group0>, RadioPend>;
 /// A pend of the radio's level by the MAC's handler.
@@ -49,8 +50,6 @@ type RadioFromWifi = Pend<RadioTask, WifiToken, WakeToken, RadioLinePend, 0>;
 /// The MAC bank's events with what their handler raises.
 pub(crate) type WifiPart =
     WithPend<MacInterruptEventRegisters, MacRaise<RadioFromWifi, RadioFromWifi>>;
-/// The curve engine's end.
-pub(crate) type EccPart = Done<EccPlacement>;
 
 /// The timer's handler: its alarm acknowledged, the radio's task pended.
 pub(crate) fn radio_alarm(alarm: &mut RadioAlarmPart, here: Here<'_, RadioAlarmToken>) -> Leaves {
@@ -65,17 +64,6 @@ pub(crate) fn radio_alarm(alarm: &mut RadioAlarmPart, here: Here<'_, RadioAlarmT
 /// The MAC bank's handler.
 pub(crate) fn wifi_interrupt(part: &mut WifiPart, here: Here<'_, WifiToken>) -> Leaves {
     in_handler(|| driver::wifi_interrupt(&mut part.part, &mut part.pend, here))
-}
-
-type EccSignal = IrqSignal<Executor<Esp32s31, 0>, EccFact>;
-oer_soc_espressif_family_platform_runtime::placed_static! {
-    static CURVE_ENDED: EccSignal = IrqSignal::new::<FromHandler<EccToken>, WakeToken>(), in critical_data "wifi_curve";
-}
-
-/// The curve engine's handler: its end told.
-pub(crate) fn ecc(done: &mut EccPart) -> Leaves {
-    ecc_interrupt(done, &CURVE_ENDED);
-    Leaves::Over
 }
 
 /// What an image hears of the engine's decisions: one of the `trace` class its chains, and any other nothing.
@@ -112,7 +100,8 @@ type OfBridge = Next<OfPort>;
 type OfSeen = Next<OfBridge>;
 type OfFatal = Next<OfSeen>;
 type OfStart = Next<OfFatal>;
-type OfNetwork = Next<OfStart>;
+type OfCurve = Next<OfStart>;
+type OfNetwork = Next<OfCurve>;
 /// The program's rights behind the station's.
 pub type OfProgram = Next<OfNetwork>;
 
@@ -139,6 +128,10 @@ pub(crate) struct RadioStart {
     line: Line<WifiToken>,
     alarm: Timg0LevelAlarm<RadioAlarmToken>,
     clock: SystemClock,
+}
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    /// What the curve engine's handler tells it.
+    static CURVE: Place<OfCurve, EccEvents<HandlerNotify<Esp32s31>>> = Place::new(EccEvents::new()), in critical_data "wifi_curve";
 }
 /// The level's start, until its task takes it out.
 static START: Place<OfStart, core::mem::MaybeUninit<RadioStart>> =
@@ -218,6 +211,7 @@ pub struct Station {
 pub struct Curve {
     ecc: Ecc<EccPlacement, EccRight<EccToken, 0>>,
     memories: EccMemories,
+    hears: EccHears<HandlerNotify<Esp32s31>>,
     answers: radio::CurveAnswers,
     cycles: CycleCounter,
 }
@@ -228,6 +222,7 @@ impl Curve {
         let Self {
             mut ecc,
             mut memories,
+            mut hears,
             answers,
             cycles,
         } = self;
@@ -235,7 +230,7 @@ impl Curve {
             let mut engine: EccEngine<'_, EccToken, 0, _, _> = EccEngine::new(
                 &mut ecc,
                 EccSupply::new(clock, &mut memories),
-                EccWaits::new(&CURVE_ENDED, timer),
+                EccWaits::new(&mut hears, timer),
                 cycles,
             );
             radio::curve(&mut engine, answers).await;
@@ -282,6 +277,7 @@ pub fn start(
     let (seen, rights) = rights.next();
     let (fatal, rights) = rights.next();
     let (level_start, rights) = rights.next();
+    let (curve_right, rights) = rights.next();
     let (of_network, rights) = rights.next();
 
     let (raise, seen) = mac_hand_over(
@@ -345,6 +341,11 @@ pub fn start(
         ..
     } = ecc;
     let (block, done) = split(engine, operands, status);
+    let (ends, hears) = CURVE.take(curve_right).split();
+    let done = WithPend {
+        part: done,
+        pend: ends,
+    };
     let right = EccRight::new(router.bind(rows.ecc, done), hart.on_hart());
     // Nobody stops the radio's level: it lives as long as the program, and this returns.
     radio_line.start_for_good(
@@ -365,6 +366,7 @@ pub fn start(
         curve: Curve {
             ecc: block.served(right),
             memories,
+            hears,
             answers: curve,
             cycles,
         },

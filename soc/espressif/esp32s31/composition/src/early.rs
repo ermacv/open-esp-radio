@@ -6,7 +6,10 @@ use oer_protocols_host_link_line::{EarlyLine, Line};
 use oer_protocols_host_link_wire::{Before, CrashStack, Level, Stage, Stamp, Table, Turn};
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::system_timer::SystimerCounter,
-    system::{boot::EarlyConsole, root::Hardware},
+    system::{
+        boot::EarlyConsole,
+        root::{ConsoleAtStart, Hardware},
+    },
 };
 use oer_soc_espressif_family_contracts_layout::texts;
 use oer_soc_espressif_family_contracts_platform::{EarlyFrames as _, EarlyLog, EndLog, Written};
@@ -50,7 +53,7 @@ pub struct Booting<'h> {
 impl<'h> Booting<'h> {
     pub(crate) const fn of(hardware: &'h mut Hardware) -> Self {
         Self {
-            console: &mut hardware.console,
+            console: &mut hardware.console.early,
             counter: &hardware.system_timer.timer.counter,
         }
     }
@@ -80,8 +83,11 @@ impl EndLog for Booting<'_> {
 /// The early writer as a program's own lines go by it, before the console's device is made of
 /// it: `log!(early(&mut chip.console, &time.clock), Info, "up after {} us", took)`. It lets
 /// every level through, and answers whether the line went out whole ([`Written`]).
-pub const fn early<'h>(console: &'h mut EarlyConsole, clock: &'h SystemClock) -> EarlyLane<'h> {
-    EarlyLane { console, clock }
+pub const fn early<'h>(console: &'h mut ConsoleAtStart, clock: &'h SystemClock) -> EarlyLane<'h> {
+    EarlyLane {
+        console: &mut console.early,
+        clock,
+    }
 }
 
 /// What [`early`] gives.

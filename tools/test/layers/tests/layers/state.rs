@@ -107,20 +107,12 @@ const SAMPLED_BIT: &str = "predicate: a sampled bit of the hardware";
 
 const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ("Count::on", "predicate: the switchable diagnostics are on"),
-    (
-        "ContextProof::is_current",
-        "predicate: the proof's context runs now; `Entered` is the proof itself",
-    ),
     ("CounterLatch::valid", SAMPLED_BIT),
     (
         "Diagnostics::on",
         "predicate: the switchable diagnostics are on",
     ),
     ("ExecutorPlatform::debugger_connected", SAMPLED_BIT),
-    (
-        "ExecutionContext::running",
-        "predicate: the context runs now; `Entered::enter` answers with the proof",
-    ),
     ("Registers::rtc_wake_pending", SAMPLED_BIT),
     ("RuntimeRegisters::held", SAMPLED_BIT),
     ("RuntimeRegisters::is_stalled", SAMPLED_BIT),

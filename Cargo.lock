@@ -4891,6 +4891,7 @@ dependencies = [
  "oer-ip-espressif-usb-serial-jtag-model",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
+ "oer-portable-memory-hand-over",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-address-space",
@@ -4899,7 +4900,6 @@ dependencies = [
  "oer-protocols-host-link-line",
  "oer-protocols-host-link-wire",
  "oer-soc-espressif-family-contracts-platform",
- "oer-soc-espressif-family-interrupt-table",
 ]
 
 [[package]]
@@ -4909,7 +4909,6 @@ dependencies = [
  "bytemuck",
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
- "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-values-bounded",
  "oer-soc-espressif-family-interrupt-table",

@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     Root, SoftwareInterrupt,
     task::{
-        Current, TaskIndex, poll_round,
+        TaskIndex, poll_round,
         tests::{TestBinding, ready, task_of},
     },
 };
@@ -51,11 +51,10 @@ impl Counts for TestBinding {
 
 /// Run `rounds` rounds of `roots`, the counter `step` further before each.
 fn run(waits: &Waits, roots: &mut impl crate::Roots, rounds: u32, step: Duration) {
-    let current = Current::new();
     for _ in 0..rounds {
         COUNTED.set(COUNTED.get() + step.as_micros());
         waits.take_due(count(&COUNTER), mark);
-        poll_round::<TestBinding, _>(ON, ready(ON), &current, &mut *roots);
+        poll_round::<TestBinding, _>(ON, ready(ON), &mut *roots);
     }
 }
 

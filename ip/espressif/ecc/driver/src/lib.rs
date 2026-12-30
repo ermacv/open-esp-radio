@@ -27,7 +27,6 @@
 #[cfg(test)]
 extern crate std;
 
-use embassy_futures::select::{Either, select};
 use oer_ip_espressif_ecc_block::{
     Calculation, Clocked, Ecc, Memory, ModBase, Number, Raising, Right, SecurityMode, Supplied,
     Supply, VerificationResult, WORDS, WorkMode, registers::resets,
@@ -39,7 +38,6 @@ use oer_portable_crypto_contracts_engine::curve::{
     procedure::{Decompression, Mapping, Modular, Turn},
 };
 use oer_portable_machine_mmio::{Placement, ResetBy, ResetLine};
-use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, SettleLimit, settle};
 use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_counter::{Hertz, Ticks};
@@ -82,16 +80,20 @@ const fn limit(rate: Hertz) -> Duration {
     CounterRate::new(rate).time_up(LONGEST)
 }
 
-/// What the driver waits with: the time of its executor, the interrupt's word
-/// of an end, and its executor's other tasks.
-pub trait Waits: Timer {
+/// No end was told within its limit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Overdue;
+
+/// What the driver waits with: the interrupt's word
+/// of an end or the time of its executor, and its executor's other tasks.
+pub trait Waits {
     /// Forget the ends told until now. The driver asks it before each
     /// calculation that raises the interrupt, while the interrupt is off.
-    fn forget(&self);
+    fn forget(&mut self);
 
-    /// Until the interrupt's handler tells an end that was not forgotten. The
-    /// handler clears the block's status first.
-    fn told(&self) -> impl Future<Output = ()>;
+    /// Until the interrupt's handler tells an end that was not forgotten, or `limit` has passed. The
+    /// handler clears the block's status first. An end that is told as the limit passes counts.
+    fn told(&mut self, limit: Duration) -> impl Future<Output = Result<(), Overdue>>;
 
     /// Let the executor's other tasks have their turn.
     fn give_way(&self) -> impl Future<Output = ()>;
@@ -176,11 +178,17 @@ impl<'h, S: Supply, L: Right, W: Waits, K: SettleCounter> EccCurve<'h, S, L, W, 
             } => {
                 memories.load(Memory::K, scalar.octets());
                 memories.load_p(point.x(), point.y());
-                Work::Product(memories.raise(&self.waits, WorkMode::PointMultiply), asked)
+                Work::Product(
+                    memories.raise(&mut self.waits, WorkMode::PointMultiply),
+                    asked,
+                )
             }
             Operation::Check { x, y, asked } => {
                 memories.load_p(x, y);
-                Work::Check(memories.raise(&self.waits, WorkMode::PointVerify), asked)
+                Work::Check(
+                    memories.raise(&mut self.waits, WorkMode::PointVerify),
+                    asked,
+                )
             }
             Operation::Add {
                 first,
@@ -191,7 +199,7 @@ impl<'h, S: Supply, L: Right, W: Waits, K: SettleCounter> EccCurve<'h, S, L, W, 
                 memories.load(Memory::Qx, second.x().octets());
                 memories.load(Memory::Qy, second.y().octets());
                 memories.load(Memory::Qz, &ONE);
-                Work::Sum(memories.raise(&self.waits, WorkMode::PointAdd), asked)
+                Work::Sum(memories.raise(&mut self.waits, WorkMode::PointAdd), asked)
             }
             Operation::Map { value, asked } => {
                 Work::Map(memories.poll(), Mapping::new(value), asked)
@@ -202,7 +210,7 @@ impl<'h, S: Supply, L: Right, W: Waits, K: SettleCounter> EccCurve<'h, S, L, W, 
         };
         Running {
             work,
-            waits: &self.waits,
+            waits: &mut self.waits,
             counter: &self.counter,
             limit,
             last_stop: &mut self.last_stop,
@@ -240,7 +248,7 @@ where
     }
 
     /// Start `work` over the memories, whose end the interrupt tells.
-    fn raise(self, waits: &impl Waits, work: WorkMode) -> Told<'e, P, L, R> {
+    fn raise(self, waits: &mut impl Waits, work: WorkMode) -> Told<'e, P, L, R> {
         // The interrupt is off until `raise` turns it on.
         waits.forget();
         Told {
@@ -311,7 +319,7 @@ enum Work<'e, A, P: Placement, L: Right, R: ResetLine<resets::Block>> {
 #[must_use = "await its end"]
 pub struct Running<'e, A, S: Supply, L: Right, W: Waits, K: SettleCounter> {
     work: Work<'e, A, S::Place, L, S::Reset>,
-    waits: &'e W,
+    waits: &'e mut W,
     counter: &'e K,
     limit: Duration,
     last_stop: &'e mut Option<EccStop>,
@@ -400,18 +408,15 @@ fn finite(x: FieldElement, y: FieldElement) -> Option<(FieldElement, FieldElemen
 
 impl<P: Placement, L: Right, R: ResetLine<resets::Block>> Told<'_, P, L, R> {
     /// Wait for the end that the interrupt's handler tells.
-    async fn end(&self, waits: &impl Waits, limit: Duration) -> Result<(), EccStop> {
-        match select(waits.told(), waits.wait_for(limit)).await {
-            Either::First(()) => Ok(()),
-            Either::Second(_) => Err(EccStop::Overdue {
-                work: self.work,
-                status: if self.raising.is_untold() {
-                    RawStatus::Raised
-                } else {
-                    RawStatus::Clear
-                },
-            }),
-        }
+    async fn end(&self, waits: &mut impl Waits, limit: Duration) -> Result<(), EccStop> {
+        waits.told(limit).await.map_err(|Overdue| EccStop::Overdue {
+            work: self.work,
+            status: if self.raising.is_untold() {
+                RawStatus::Raised
+            } else {
+                RawStatus::Clear
+            },
+        })
     }
 
     /// The point the calculation left in the memories of P.

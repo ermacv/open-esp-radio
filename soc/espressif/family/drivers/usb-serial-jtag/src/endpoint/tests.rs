@@ -1,44 +1,63 @@
-//! The endpoint over the fake block and the host signal executor: a write
+//! The endpoint over the fake block: a write
 //! completes only after the host read its packets, a read waits for a
 //! packet, and an abandoned wait loses no event.
 
 use core::{
     future::Future,
     pin::pin,
-    sync::atomic::{AtomicUsize, Ordering},
     task::{Context, Poll, Waker},
 };
-use std::{boxed::Box, sync::Arc, task::Wake, vec, vec::Vec};
+use std::{boxed::Box, vec, vec::Vec};
 
 use embedded_io_async::{Read, Write};
-use oer_soc_espressif_family_interrupt_table::signal::host::{Host, foreign_signal};
+use oer_portable_memory_hand_over::AtomicWaker;
 
 use super::Endpoint;
 use crate::{
-    Interrupt,
+    Events, Raises,
     bench::{Bench, Clocked, Place},
 };
-use oer_ip_espressif_usb_serial_jtag_block::{Event, PACKET};
+use oer_ip_espressif_usb_serial_jtag_block::{Event, Handler, PACKET};
 use oer_ip_espressif_usb_serial_jtag_model::Raised;
 use oer_protocols_host_link_wire::Before;
+
+/// The interrupt: what its handler tells by.
+struct Interrupt(Raises<'static, AtomicWaker>);
+
+impl Interrupt {
+    fn service(&self, handler: &mut Handler<Place>) {
+        crate::service(handler, &self.0);
+    }
+}
+
+/// An endpoint over `block`, and its interrupt.
+fn endpoint(
+    block: Bench,
+) -> (
+    Endpoint<'static, AtomicWaker, Place, Clocked>,
+    &'static Interrupt,
+) {
+    let (raises, hears) = Box::leak(Box::new(Events::new())).split();
+    let endpoint = Endpoint::new(
+        Box::leak(Box::new(block.fifo())),
+        Clocked,
+        Box::leak(Box::new(hears)),
+        Before::NONE,
+    );
+    (endpoint, Box::leak(Box::new(Interrupt(raises))))
+}
 
 /// The block, the endpoint over it and its interrupt.
 struct Console {
     block: Bench,
-    endpoint: Endpoint<'static, Host, Place, Clocked>,
-    interrupt: &'static Interrupt<Host>,
+    endpoint: Endpoint<'static, AtomicWaker, Place, Clocked>,
+    interrupt: &'static Interrupt,
 }
 
 impl Console {
     fn new() -> Self {
         let block = Bench::new();
-        let interrupt: &'static Interrupt<Host> = Box::leak(Box::new(Interrupt::for_host_test()));
-        let endpoint = Endpoint::new(
-            Box::leak(Box::new(block.fifo())),
-            Clocked,
-            interrupt.signal(),
-            Before::NONE,
-        );
+        let (endpoint, interrupt) = endpoint(block);
         Self {
             block,
             endpoint,
@@ -48,7 +67,7 @@ impl Console {
 }
 
 /// The host reads the packet in flight, and the interrupt fires.
-fn host_reads(block: Bench, interrupt: &'static Interrupt<Host>) {
+fn host_reads(block: Bench, interrupt: &'static Interrupt) {
     block.host_reads();
     interrupt.service(&mut block.handler());
 }
@@ -61,13 +80,7 @@ fn poll<F: Future>(future: core::pin::Pin<&mut F>) -> Poll<F::Output> {
 fn the_console_s_interrupts_are_enabled_for_as_long_as_the_endpoint_lives() {
     let block = Bench::new();
     assert_eq!(block.enabled(), 0);
-    let interrupt: &'static Interrupt<Host> = Box::leak(Box::new(Interrupt::for_host_test()));
-    let endpoint = Endpoint::new(
-        Box::leak(Box::new(block.fifo())),
-        Clocked,
-        interrupt.signal(),
-        Before::NONE,
-    );
+    let (endpoint, _interrupt) = endpoint(block);
     assert_ne!(block.enabled(), 0);
     drop(endpoint);
     assert_eq!(block.enabled(), 0);
@@ -172,7 +185,7 @@ fn a_write_ending_on_a_full_packet_ends_the_transfer_with_an_empty_one() {
 }
 
 /// The host resets the bus, and the interrupt fires.
-fn host_resets_the_bus(block: Bench, interrupt: &'static Interrupt<Host>) {
+fn host_resets_the_bus(block: Bench, interrupt: &'static Interrupt) {
     block.host_resets_the_bus();
     interrupt.service(&mut block.handler());
 }
@@ -312,55 +325,11 @@ fn an_abandoned_read_loses_no_byte_and_no_event() {
     assert_eq!(&buffer[..2], b"hi");
 }
 
-/// Polled where its signal is not, the endpoint is woken at once and asks again: it
-/// ends nothing, hands nothing over and leaves the host's octets where they are.
-#[test]
-fn an_endpoint_outside_its_executor_asks_again() {
-    struct Counted(AtomicUsize);
-    impl Wake for Counted {
-        fn wake(self: Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
-        }
-    }
-    let counted = Arc::new(Counted(AtomicUsize::new(0)));
-    let waker = Waker::from(counted.clone());
-    let mut cx = Context::from_waker(&waker);
-    let block = Bench::new();
-    let mut endpoint = Endpoint::new(
-        Box::leak(Box::new(block.fifo())),
-        Clocked,
-        foreign_signal(),
-        Before::NONE,
-    );
-    {
-        let mut send = pin!(endpoint.send(b"x"));
-        for asked in 1..=2 {
-            assert!(send.as_mut().poll(&mut cx).is_pending());
-            assert_eq!(counted.0.load(Ordering::SeqCst), asked);
-        }
-    }
-    assert!(!block.is_in_flight(), "nothing went out");
-    let mut place = [0; 4];
-    {
-        let mut receive = pin!(endpoint.receive(&mut place));
-        assert!(receive.as_mut().poll(&mut cx).is_pending());
-        assert_eq!(counted.0.load(Ordering::SeqCst), 3);
-        block.host_sends(b"abc");
-        assert!(receive.as_mut().poll(&mut cx).is_pending());
-    }
-    let mut receive = pin!(endpoint.receive(&mut place));
-    assert_eq!(
-        receive.as_mut().poll(&mut cx),
-        Poll::Ready(&b"abc"[..]),
-        "it stayed"
-    );
-}
-
 #[test]
 fn the_handler_raises_only_what_it_acknowledged() {
     let Console {
         block,
-        endpoint: _enabled,
+        endpoint,
         interrupt,
     } = Console::new();
     block.host_sends(b"z");
@@ -368,5 +337,5 @@ fn the_handler_raises_only_what_it_acknowledged() {
     interrupt.service(&mut block.handler());
     // The second entry sees nothing, and clears nothing.
     assert_eq!(block.cleared().len(), 1);
-    assert_eq!(interrupt.signal().take(), Ok(Event::OutReceived.set()));
+    assert_eq!(endpoint.hears.take(), Event::OutReceived.set());
 }

@@ -37,7 +37,6 @@ use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
         system_timer::SystimerAlarm1,
         timer_group::{AlarmInterrupt, Group0},
-        usb_serial_jtag::ConsoleInterrupt,
     },
     system::{cores::Cores, platform::LinePend},
 };
@@ -63,7 +62,7 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     // Four words, no state: the handler's ends of its two hand-overs and two pends of the port's
     // task, which serves the ring itself.
     wifi: WifiIrq = WifiPart => wifi_interrupt, with here, line 19, context radio, hart 0, Hardware, words 4;
-    console_usb: ConsoleUsb = ConsoleInterrupt => crate::console::interrupt, line 41, context app, hart 0, Hardware;
+    console_usb: ConsoleUsb = oer_soc_espressif_esp32s31_composition::console::Part => oer_soc_espressif_esp32s31_composition::console::interrupt, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = Alarm0<SystimerAlarm1> => Alarm0::enter, line 42, context app, hart 0, Hardware;
 }
 

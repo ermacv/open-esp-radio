@@ -14,16 +14,15 @@ neither it nor its state need be `Send`, and nothing starts or refuses a task at
 The executor keeps one ready bit a task, polls each
 task ready when a round starts once, by a direct call, and does not poll a
 finished root again. Every root is ready for the first round. A task woken during a round waits for the
-next one, after the executor's timers and signals. Every waker has one vtable, the binding's, whose data is the executor and the task's
+next one, after the executor's timers. Every waker has one vtable, the binding's, whose data is the executor and the task's
 index, never a pointer; an executor's deadlines, one a task, lie by that
 index. Each poll of a root is one direct call of its never-inlined instance of
 `task::poll_root`, whose zero-sized first parameter, `task::PollBoundary`,
-marks it in the DWARF for the image checks. An executor
-implements `SignalExecutor`, so an `IrqSignal` wakes a task by its
-`TaskId`. An executor's context is the executor that runs on the core and
-the interrupt level it entered at (`mintstatus.mil`): a hardware interrupt
-that preempts it runs at a higher level and is never its context, so it gets
-no signal context. The executor's calls into the chip
+marks it in the DWARF for the image checks. A hardware handler tells a task by `HandlerNotify`, the notify of a
+`WakingLatch` (`portable/memory/hand-over`): it keeps the word of the task's waker and marks that task by a direct
+call, or pends the line of a level's task, and it lies in the SRAM. A waker of another kind, a combinator's own, no
+handler can call: such a wait is woken at once and asks again in each round. A wake from the context of the task's own
+executor needs no pend: which one runs on the core, at which interrupt level it entered (`mintstatus.mil`), says it. The executor's calls into the chip
 (software interrupt lines, the wait for an interrupt, the interrupt level,
 the core, the system timer's counter, the pending sources) sit in
 `chip.rs`; architectural instructions come from `oer-portable-machine-riscv`. The executor
@@ -34,9 +33,8 @@ hart's own software line and its source, the counter, the debugger's read and th
 generic statics, so the chip's composition crate declares the binding once
 with `bind!(Esp32s31, Port)` (`soc/espressif/esp32s31/composition`): the `Storage` of what
 every context reads, the counter and each hart's line, each in a cell that one right of the
-root fills, and the one `static` waker vtable. The signal lists and memory contexts
-(`ThreadContext<SWI>`) name no binding, since an
-image links one.
+root fills, and the one `static` waker vtable. An
+image links one binding.
 
 ## A level's task
 
@@ -165,7 +163,7 @@ contexts:
 - **`SystemClock`** (`Copy`, `Send`, `'static`) only reads. `publish_counter` makes it of a
   started timer's counter.
 
-A round marks the tasks whose deadline has come, serves the signals, polls, and then has the
+A round marks the tasks whose deadline has come, polls, and then has the
 comparator hold the earliest deadline: once, whatever its tasks asked. It loads nothing where
 the comparator holds that deadline and no alarm came. After a load it reads the counter: a
 target that passed meanwhile, or is nearer than a load takes, is due, and the executor goes
@@ -224,14 +222,6 @@ Four diagnostic words and the
 reason reuse the runtime's retained panic slot; the next boot prints them,
 retaining the record if console output is refused.
 
-`SignalExecutor` is a safe scheduling contract. Each executor's context
-type's `ExecutionContext` implementation proves exclusive execution on its
-claimed hart, excluding preempting handlers; an architectural ID that names
-no hart is no executor's context. Checked `Entered` proofs admit its
-signal cells; each software line and executor mode has its own typed static
-signal list. Signal task handles are `Send` values, while mutable payload
-access remains confined to the receiving execution context.
-
 ## Idle account
 
 A build of the `cpu-load` instrumentation class (`oer_cpu_load`) keeps each
@@ -262,7 +252,7 @@ idle boundaries with hart, executor, raw CLIC level and wrapping platform
 monotonic microseconds. The event uses platform kind 40, channel 7. No factory,
 clock or context read is compiled into these points without `oer_trace`.
 
-Work brackets timer/signal service and the entire poll round, including
+Work brackets the timers' service and the entire poll round, including
 preemption. Work spans of different executors overlap. Idle brackets WFI with
 interrupts masked; both edges are reported after the wait and before the waking
 handler runs, excluding observer work. A debugger-skipped WFI reports no idle.

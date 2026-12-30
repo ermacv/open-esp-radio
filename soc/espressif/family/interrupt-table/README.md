@@ -197,62 +197,13 @@ row, which nobody else can open.
   it. Such an entry comes at the first instruction behind the store at the latest
   (`HW_S31_CLIC_ENTRY_BEHIND_A_CLOSING_STORE_20261225`).
 
-## Signals
+## What a handler tells
 
-An interrupt handler reaches its task only through a static signal
-(`signal`), never through the router or a lock. `IrqSignal<E, M>` carries facts of one
-enum `M` as a set (`Set<M>`), which it alone turns into its atomic word. A signal binds its executor's
-entry and all raising contexts at construction:
-
-```text
-IrqSignal::<AppExecutor>::new::<
-    FromHandler<WifiToken>,
-    WakeToken,
->()
-```
-
-`FromHandler<Entry>` is a handler of the receiving executor's hart, above it as every
-handler is. A task raises no signal, on whatever hart: it wakes the receiving task.
-
-A wait (`IrqSignal::wait`, `poll_take`) registers the task whose waker polls it. One that names
-no task of the executor, a combinator's own waker or a poll outside the executor, cannot be
-registered: it is polled again in each round, takes the facts where it may, and so ends with
-them. No such wait stays silent.
-
-An executor's wake entry must name its actual software interrupt source, and all
-participating contexts share a hart. Nested pairs declare several
-raisers of one signal; the signal's layout and atomic publication are unchanged.
-The composition must keep `raise` calls within those declared contexts;
-`raise` itself does not check the caller. A raise publishes its facts
-(fetch-or, Release) before the executor's pend, whose software-line raise
-fences `w, o`; the receiving handler lowers its line and fences `o, rw`
-before it swaps the facts (`oer-soc-espressif-family-platform-executor`'s software line).
-
-Static signal initializers are checked by
-`cargo check`. The generic runtime constructors and driver calls evaluate
-their inline const checks at monomorphization, covered by paired codegen
-tests here and in the executor and driver crates. Stable Rust cannot use these
-associated scheduling constants in generic const expressions in a signature.
-
-```console
-cargo test -p oer-soc-espressif-family-interrupt-table
-```
-
-Signal memory admission belongs to `oer_soc_espressif_family_interrupt_table::ExecutionContext`.
-`SignalExecutor` is safe and names its context; `Entered<Context>` checks
-both entry and every `ContextCell` access.
-The signal and `oer_soc_espressif_family_interrupt_table::signal::SignalList` own the task cell, atomic facts
-and intrusive links and carry that context type, so one context's token
-cannot access another's state.
-
-With `test-support`, `host::signal()` and `host::deferred_signal()` return
-`(owner, raiser)`. The owner is a local `&'static IrqSignal` that is !Send
-and !Sync: only its creating thread takes, polls or services payload.
-The `host::Raiser` is Send + Sync and contains only the atomic
-pending-word reference. Its `raise` coalesces facts without servicing payload or invoking
-a waker; the owner services them explicitly. Raising through the local
-`Host` owner retains immediate local service; `Deferred` waits for a take
-or service. No transferable handle exposes the owner or context proof.
+A handler shares nothing with the task it tells but one hand-over, whose raising end lies in its part, given with its
+row's bind ([`WithPend`]): so who raises is who holds the end. The MAC's has a `Latch` and the pend of its level's line
+([`Pend`]). One that tells a task of an executor has a `WakingLatch` of `portable/memory/hand-over`, whose notify is the
+executor's `HandlerNotify`. It raises the facts and then marks the task that waits ready and raises its executor's
+line, by direct calls, for a handler calls no waker.
 
 ## The handler's cell
 

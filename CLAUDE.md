@@ -412,7 +412,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   polls a word of cached memory. Several tasks on one level between the
   handlers and the application, and work cut into steps so that they may
   share it, are debt to remove, never a precedent to repeat. A signal
-  names its raisers at compile time; a raising handler sits strictly above
+  has one raiser, who holds its raising end: a handler has it in its part,
+  given with its row's bind. A level's line is pended by the raisers that
+  its type names. A raising handler sits strictly above
   what it wakes, an executor or a level's task; the raisers that are tasks
   are listed in [Execution](docs/architecture.md#execution). Driver code never
   blocks: a wait leaves its level through the level's timer, or yields to

@@ -210,10 +210,11 @@ levels and timers are counted against every radio and both harts.
   its hart once, by reading `mhartid`, and the executor at each wake that carries no
   proof, in an image that runs more than one hart, as does the one entry of the lines without a row, which both harts share; a row's
   vector and the runtime's hand-off know theirs by construction.
-- **A signal names its raisers** at compile time, and the build checks them against the
-  table: a handler of the woken executor's hart, above it as every handler is
-  (`FromHandler`). A task raises none: it wakes a task as any other does. A raise does not
-  check its caller: the composition keeps it in the contexts the signal declares.
+- **A signal has one raiser, who holds its raising end**: a handler has it in its part,
+  given with its row's bind. It is a latch that wakes (`WakingLatch`), split once: the handler latches its facts and
+  marks the task that waits, on whatever hart, by `HandlerNotify`, and a task of the taking end finds them. A level's line
+  is pended by the raisers that its type names (`Pend`), which the build checks against the table. A raising handler sits
+  strictly above what it wakes, an executor or a level's task. A task raises no signal: it wakes a task as any other does.
 - **The other hart is asked.** A program that wants to know that its second hart lives
   asks it something each period, through an exchange, and ends by its own word when no
   answer came in time: the period and the limit are the program's. Hart 0 feeds the RTC

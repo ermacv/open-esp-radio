@@ -1,5 +1,5 @@
 //! The console's duplex endpoint: one task reads and writes the CDC-ACM
-//! FIFOs and waits for the interrupt's events on its static signal.
+//! FIFOs and waits for the events that the interrupt's handler tells.
 //!
 //! A write fills the IN FIFO while it has room, at most one packet, hands it
 //! to the host and waits until the host read it: a new IN-empty event after
@@ -18,8 +18,7 @@ use core::future::poll_fn;
 use core::marker::PhantomData;
 use core::task::{Context, Poll};
 
-use oer_soc_espressif_family_interrupt_table::signal::{IrqSignal, SignalExecutor};
-
+use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_values_bounded::Set;
 use oer_protocols_host_link_wire::Before;
 
@@ -27,37 +26,36 @@ use oer_ip_espressif_usb_serial_jtag_block::{
     Bus, Event, Fifo, On, PACKET, Placement, ShutEndpoint, StandsOn, registers::clocks,
 };
 
-use crate::device::KeepsOpen;
+use crate::{Hears, device::KeepsOpen};
 
 #[cfg(test)]
 mod tests;
 
-/// The console's endpoint over the task's words of the block, woken by the
-/// interrupt's signal of executor `E`. It has the guard `G` under which the block's bus clock is open, and ends before
-/// it. It stays on the hart of its executor:
+/// The console's endpoint over the task's words of the block, told by the
+/// interrupt's handler, whose notify is `N`. It has the guard `G` under which the block's bus clock is open, and ends before
+/// it. It stays on the hart of its task:
 ///
 /// ```compile_fail,E0277
 /// use oer_ip_espressif_usb_serial_jtag_block::{Event, Placement, StandsOn};
 /// use oer_ip_espressif_usb_serial_jtag_block::registers::clocks::Bus;
 /// use oer_soc_espressif_family_drivers_usb_serial_jtag::{Endpoint, device::KeepsOpen};
-/// use oer_soc_espressif_family_interrupt_table::signal::{IrqSignal, SignalExecutor};
+/// use oer_portable_memory_hand_over::QueueNotify;
 /// fn other_hart<T: Send>(_: T) {}
-/// fn moves<E: SignalExecutor, P: Placement + Send, G>(endpoint: Endpoint<'_, E, P, G>)
+/// fn moves<N: QueueNotify + Sync + 'static, P: Placement + Send, G>(endpoint: Endpoint<'_, N, P, G>)
 /// where
 ///     P: StandsOn<Bus, G::Open>,
 ///     G: KeepsOpen + Send,
-///     IrqSignal<E, Event>: Sync,
 /// {
 ///     other_hart(endpoint);
 /// }
 /// ```
-pub struct Endpoint<'d, E: SignalExecutor, P, G: KeepsOpen>
+pub struct Endpoint<'d, N: QueueNotify + 'static, P, G: KeepsOpen>
 where
     P: Placement + StandsOn<clocks::Bus, G::Open>,
 {
     registers: &'d mut ShutEndpoint<P>,
-    signal: &'static IrqSignal<E, Event>,
-    /// Events taken from the signal and not yet used.
+    hears: &'d mut Hears<'static, N>,
+    /// Events taken from the handler and not yet used.
     came: Set<Event>,
     /// What the early writer left to say.
     before: Before,
@@ -68,7 +66,7 @@ where
 }
 
 /// It masks what it enabled. Its handler's line is closed by then.
-impl<E: SignalExecutor, P, G: KeepsOpen> Drop for Endpoint<'_, E, P, G>
+impl<N: QueueNotify + 'static, P, G: KeepsOpen> Drop for Endpoint<'_, N, P, G>
 where
     P: Placement + StandsOn<clocks::Bus, G::Open>,
 {
@@ -85,22 +83,22 @@ enum HandedOver {
     Lost,
 }
 
-impl<'d, E: SignalExecutor, P, G: KeepsOpen> Endpoint<'d, E, P, G>
+impl<'d, N: QueueNotify + 'static, P, G: KeepsOpen> Endpoint<'d, N, P, G>
 where
     P: Placement + StandsOn<clocks::Bus, G::Open>,
 {
-    /// The endpoint over `registers`, which the interrupt that raises
-    /// `signal` wakes: it enables the console's interrupts.
+    /// The endpoint over `registers`, which the interrupt's handler tells by
+    /// what `hears` hears: it enables the console's interrupts.
     pub fn new(
         registers: &'d mut ShutEndpoint<P>,
         on: G,
-        signal: &'static IrqSignal<E, Event>,
+        hears: &'d mut Hears<'static, N>,
         before: Before,
     ) -> Self {
         Fifo::new(registers.opened(on.open())).enable_events();
         Self {
             registers,
-            signal,
+            hears,
             came: Set::EMPTY,
             before,
             hart: PhantomData,
@@ -123,18 +121,9 @@ where
         core::mem::replace(&mut self.before, Before::NONE)
     }
 
-    /// Moves the events raised so far into the endpoint.
-    async fn take_events(&mut self) {
-        poll_fn(|cx| match self.signal.take() {
-            Ok(events) => {
-                self.came = self.came | events;
-                Poll::Ready(())
-            }
-            // Outside the signal's executor nothing can be taken: a combinator with a waker of
-            // its own runs on it all the same, and the endpoint is not `Send`.
-            Err(_) => again(cx),
-        })
-        .await;
+    /// Moves the events told so far into the endpoint.
+    fn take_events(&mut self) {
+        self.came = self.came | self.hears.take();
     }
 
     /// Waits for one of `events`, then uses up those that came.
@@ -146,7 +135,7 @@ where
                     self.came = self.came.without(came);
                     return Poll::Ready(came);
                 }
-                match self.signal.poll_take(cx) {
+                match self.hears.poll_taken(cx) {
                     Poll::Ready(events) => self.came = self.came | events,
                     Poll::Pending => return Poll::Pending,
                 }
@@ -159,7 +148,7 @@ where
     /// one since [`Self::bus_stands`].
     async fn hand_over(&mut self) -> HandedOver {
         // IN-empty is an event: only one after this hand-over completes it.
-        self.take_events().await;
+        self.take_events();
         self.came = self.came.without(Event::InEmpty.set());
         self.fifo().send();
         loop {
@@ -181,7 +170,7 @@ where
     /// here on a reset is an event. Its end is none, so the task asks each round of its
     /// executor; a host holds it for some tens of milliseconds.
     async fn bus_stands(&mut self) {
-        self.take_events().await;
+        self.take_events();
         self.came = self.came.without(Event::BusReset.set());
         poll_fn(|cx| match self.fifo().bus() {
             Bus::InReset => again(cx),
@@ -276,14 +265,15 @@ fn again<T>(cx: &Context<'_>) -> Poll<T> {
     Poll::Pending
 }
 
-impl<E: SignalExecutor, P, G: KeepsOpen> embedded_io_async::ErrorType for Endpoint<'_, E, P, G>
+impl<N: QueueNotify + 'static, P, G: KeepsOpen> embedded_io_async::ErrorType
+    for Endpoint<'_, N, P, G>
 where
     P: Placement + StandsOn<clocks::Bus, G::Open>,
 {
     type Error = Infallible;
 }
 
-impl<E: SignalExecutor, P, G: KeepsOpen> embedded_io_async::Write for Endpoint<'_, E, P, G>
+impl<N: QueueNotify + 'static, P, G: KeepsOpen> embedded_io_async::Write for Endpoint<'_, N, P, G>
 where
     P: Placement + StandsOn<clocks::Bus, G::Open>,
 {
@@ -299,7 +289,7 @@ where
     }
 }
 
-impl<E: SignalExecutor, P, G: KeepsOpen> embedded_io_async::Read for Endpoint<'_, E, P, G>
+impl<N: QueueNotify + 'static, P, G: KeepsOpen> embedded_io_async::Read for Endpoint<'_, N, P, G>
 where
     P: Placement + StandsOn<clocks::Bus, G::Open>,
 {

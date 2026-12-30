@@ -47,6 +47,8 @@ for one task that waits. `Latest` is the last value one side said, for one that 
 
 ## The forms that wait
 
+- `WakingLatch`: the latch with a notify for its reader. It tells of what is new alone. A handler's raising end lies in
+  its part, and the notify is then the executor's `HandlerNotify`, for a handler calls no waker.
 - `WakingSpscQueue`: the queue with a notify for each end (`QueueNotify`): a waker's
   cell, the default, or a level's
   pend. A freed cell tells the sender only while it waits.
@@ -93,7 +95,7 @@ each have a data cache brings its own layout with that fact.
 
 The unit tests and Miri run each form in one thread. Between two, every schedule of at
 most three preemptions is run by `loom`, with each load free to answer what the orders let
-it: the ring, the ends that wait, the latch, the lossy queue, the exchange, its question let
+it: the ring, the ends that wait, the latch and the one that wakes, the lossy queue, the exchange, its question let
 go and its answering end gone, and the lending (`src/model.rs`). A slot is the checker's cell there, so two accesses that nothing orders
 fail, and a wake that is lost leaves its thread asleep, which fails too. The circulation is
 not among them.

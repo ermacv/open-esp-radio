@@ -7,8 +7,7 @@ use oer_hil_services_flash_reset::{
     self as service, FlashRead, MmuEntries, PageRead, Pulsed, RecordRead, Request, ShutRead,
     ShutRecordRead, Taken, WordsRead,
 };
-use oer_soc_espressif_esp32s31_composition::console::{Binding, Device};
-use oer_soc_espressif_family_interrupt_table::Leaves;
+use oer_soc_espressif_esp32s31_composition::console::{self, Device};
 
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_placement::{Place, pinned};
@@ -19,7 +18,6 @@ use oer_soc_espressif_esp32s31_composition::{
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
 use oer_soc_espressif_esp32s31_drivers_flash::WINDOW;
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
-use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
 use oer_soc_espressif_esp32s31_hal::system::root::FlashParts;
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::EntryIndex;
 use oer_soc_espressif_family_platform_executor::{Root, Waits};
@@ -29,18 +27,8 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     contexts { app: 1; }
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
-    console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
+    console_usb: ConsoleUsb = console::Part => console::interrupt, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = Alarm0<SystimerAlarm0> => Alarm0::enter, line 42, context app, hart 0, Hardware;
-}
-
-oer_soc_espressif_family_platform_runtime::placed_static! {
-    /// The console, whose interrupt raises its endpoint's signal.
-    static CONSOLE: Binding = Binding::new::<ConsoleUsb, WakeToken>(), in critical_data "console_usb";
-}
-
-/// The console's handler.
-fn on_usb(part: &mut ConsoleInterrupt) -> Leaves {
-    CONSOLE.interrupt(part)
 }
 
 oer_soc_espressif_esp32s31_composition::entry!(main);
@@ -65,7 +53,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     let record = crate::shut::kept().ok_or(name!("record"; 32))?;
     let (_clocks, shares) = chip.clocks.running();
-    let console = CONSOLE.device(hart.router(), chip.console, console_usb, shares.console);
+    let console = console::device(hart.router(), chip.console, console_usb, shares.console);
     let (writer, _rights) = chip.rights.next();
     let mut host = Host {
         console,

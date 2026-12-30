@@ -10,18 +10,19 @@ use oer_hil_services_profile::sampler as profile;
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_placement::{Next, Place, pinned};
 use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
-use oer_soc_espressif_esp32s31_composition::console::{Binding, Device};
+use oer_soc_espressif_esp32s31_composition::Esp32s31;
+use oer_soc_espressif_esp32s31_composition::console::{self, Device};
 use oer_soc_espressif_esp32s31_composition::crypto::EccRight;
-use oer_soc_espressif_esp32s31_composition::sampler::{self, Harts, Memory, SamplerPart};
+use oer_soc_espressif_esp32s31_composition::crypto::{EccEvents, EccPart, ecc_interrupt};
+use oer_soc_espressif_esp32s31_composition::sampler::{Harts, Memory, SamplerPart};
 use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
     start::{self, Alarm0, Chip, Last, StartFault, Time, Timer, Wake0},
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{Done, EccParts, EccPlacement, split};
+use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{EccParts, split};
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
-use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
-use oer_soc_espressif_family_interrupt_table::Leaves;
-use oer_soc_espressif_family_platform_executor::{Root, Waits};
+use oer_soc_espressif_family_interrupt_table::WithPend;
+use oer_soc_espressif_family_platform_executor::{HandlerNotify, Root, Waits};
 
 use crate::bench::{Bench, Crypto};
 
@@ -29,20 +30,10 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     contexts { app: 1; profile: 5; }
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
-    console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
+    console_usb: ConsoleUsb = console::Part => console::interrupt, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = Alarm0<SystimerAlarm0> => Alarm0::enter, line 42, context app, hart 0, Hardware;
-    ecc: EccDone = Done<EccPlacement> => crate::bench::interrupt, line 43, context app, hart 0, Hardware;
+    ecc: EccDone = EccPart<Told> => ecc_interrupt, line 43, context app, hart 0, Hardware;
     sample: SampleToken = SamplePart => SamplerPart::enter, line 44, context profile, hart 0, Hardware;
-}
-
-oer_soc_espressif_family_platform_runtime::placed_static! {
-    /// The console, whose interrupt raises its endpoint's signal.
-    static CONSOLE: Binding = Binding::new::<ConsoleUsb, WakeToken>(), in critical_data "console_usb";
-}
-
-/// The console's handler.
-fn on_usb(part: &mut ConsoleInterrupt) -> Leaves {
-    CONSOLE.interrupt(part)
 }
 
 /// The samples that wait for the host: 85 ms at one in 250 us.
@@ -50,8 +41,12 @@ const SAMPLES: usize = 341;
 
 oer_soc_espressif_family_platform_runtime::placed_static! {
     static SAMPLER: Place<Next<start::First>, Memory<SAMPLES>> = Place::new(Memory::new()), in critical_data "sampler";
-    static SAMPLED: sampler::Signal = sampler::signal::<SAMPLES, SampleToken, WakeToken>(), in critical_data "sampler_signal";
+    /// What the accelerator's handler tells of an end.
+    static CURVE: Place<Next<Next<start::First>>, EccEvents<Told>> = Place::new(EccEvents::new()), in critical_data "ecc_facts";
 }
+
+/// What tells the task that waits for an end.
+pub(crate) type Told = HandlerNotify<Esp32s31>;
 
 /// The part of the sampler's entry.
 type SamplePart = SamplerPart<SAMPLES>;
@@ -89,12 +84,21 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         surroundings,
     } = chip.ecc;
     let (block, done) = split(engine, operands, status);
+    let (writer, rights) = chip.rights.next();
+    let (right, rights) = rights.next();
+    let (curve, _rights) = rights.next();
+    let (ends, hears) = CURVE.take(curve).split();
+    let done = WithPend {
+        part: done,
+        pend: ends,
+    };
     let line = hart.router().bind(ecc, done);
     let (_clocks, shares) = chip.clocks.running();
     let bench = Bench::new(
         Crypto {
             ecc: block.served(EccRight::new(line, hart.on_hart())),
             memories,
+            hears,
             surroundings,
             // Its blocks are polled: no entry of the table binds the AES interrupt.
             aes: chip.aes.into_polled(),
@@ -107,14 +111,12 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         own.timer(),
     );
     let on_hart = hart.on_hart();
-    let (writer, rights) = chip.rights.next();
-    let (right, _rights) = rights.next();
     let (sampler, ticks) = SAMPLER
         .take(right)
-        .split(chip.timg1_alarm.take(), Harts::Own, &SAMPLED);
+        .split(chip.timg1_alarm.take(), Harts::Own);
     let mut ticks = hart.router().bind(sample, ticks);
     let sampler = sampler.on(&mut ticks, &on_hart);
-    let console = CONSOLE.device(hart.router(), chip.console, console_usb, shares.console);
+    let console = console::device(hart.router(), chip.console, console_usb, shares.console);
     let mut host = Host {
         console,
         hart: hart.on_hart(),

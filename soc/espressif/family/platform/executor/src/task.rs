@@ -21,7 +21,8 @@ use core::{
     future::Future,
     marker::PhantomData,
     pin::Pin,
-    sync::atomic::{AtomicU8, AtomicU32, Ordering},
+    ptr::NonNull,
+    sync::atomic::{AtomicU32, Ordering},
     task::{Context, RawWaker, RawWakerVTable, Waker},
 };
 use oer_portable_machine_riscv::OnHart;
@@ -176,7 +177,15 @@ fn clone<W: Wakes>(data: *const ()) -> RawWaker {
     RawWaker::new(data, W::vtable().functions())
 }
 
-fn wake_data<W: Wakes>(data: *const ()) {
+/// The word of `waker`, where it is one of binding `W`'s: a task's, or the address of a level task's slot, so never null.
+pub(crate) fn word_of<W: Wakes>(waker: &Waker) -> Option<NonNull<()>> {
+    core::ptr::eq(waker.vtable(), W::vtable().functions())
+        .then(|| NonNull::new(waker.data().cast_mut()))
+        .flatten()
+}
+
+/// Wake whom `data` names, the word of one of binding `W`'s wakers.
+pub(crate) fn wake_data<W: Wakes>(data: *const ()) {
     match TaskId::from_data(data) {
         Some(task) => wake::<W>(task),
         None => crate::level::wake_level::<W>(data),
@@ -242,56 +251,11 @@ const fn bit(index: TaskIndex) -> u32 {
     1_u32.wrapping_shl(index.to_u32())
 }
 
-/// The task one executor polls now, or none.
-pub(crate) struct Current(AtomicU8);
-
-/// The octet of [`Current`] while no task is polled: no task's index.
-const NO_TASK: u8 = u8::MAX;
-
-impl Current {
-    pub(crate) const fn new() -> Self {
-        Self(AtomicU8::new(NO_TASK))
-    }
-
-    /// The task polled now, when `waker` is its waker.
-    pub(crate) fn matching<W: Wakes>(
-        &self,
-        executor: SoftwareInterrupt,
-        waker: &Waker,
-    ) -> Option<TaskId> {
-        // ORDERING: Relaxed: only this executor's context writes and reads the
-        // word.
-        let current = self.0.load(Ordering::Relaxed);
-        TaskId::of::<W>(waker)
-            .filter(|task| task.executor == executor && task.index.to_u8() == current)
-    }
-}
-
-/// The signal side of an executor (`oer_soc_espressif_family_interrupt_table::signal`): the task
-/// its `current` names, when `cx`'s waker is the waker of the task
-/// executor `executor` polls now.
-pub(crate) fn signal_current<W: Wakes>(
-    current: &Current,
-    executor: SoftwareInterrupt,
-    cx: &Context<'_>,
-) -> Result<TaskId, oer_soc_espressif_family_interrupt_table::signal::ForeignTask> {
-    current
-        .matching::<W>(executor, cx.waker())
-        .ok_or(oer_soc_espressif_family_interrupt_table::signal::ForeignTask)
-}
-
-/// The signal side's `wake`, in the executor's context before its poll
-/// round: mark the task ready, which the round takes; no pend is needed.
-pub(crate) fn signal_wake(task: TaskId) {
-    ready(task.executor).mark(task.index);
-}
-
 /// One poll round of executor `executor`: each task ready when the round
 /// starts is polled once, in index order. Returns whether a task is ready again.
 pub(crate) fn poll_round<W: Wakes, R: Roots>(
     executor: SoftwareInterrupt,
     ready: &Ready,
-    current: &Current,
     roots: &mut R,
 ) -> bool {
     // ORDERING: Acquire, stronger than it needs: the round's set only selects
@@ -301,13 +265,8 @@ pub(crate) fn poll_round<W: Wakes, R: Roots>(
         if round & bit(index) == 0 || !ready.take(index) {
             continue;
         }
-        // ORDERING: Relaxed: only this executor's context writes and reads the
-        // word.
-        current.0.store(index.to_u8(), Ordering::Relaxed);
         let waker = TaskId { executor, index }.waker::<W>();
         roots.poll(index, &mut Context::from_waker(&waker));
-        // ORDERING: Relaxed: as the store above.
-        current.0.store(NO_TASK, Ordering::Relaxed);
     }
     ready.any(count::<R>())
 }

@@ -50,13 +50,13 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     /// Hart 0's executor's wake (thread mode).
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     #[cfg(feature = "console")]
-    /// The USB Serial/JTAG console: it raises the console endpoint's signal.
-    console_usb: ConsoleToken = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt => console::on_usb, line 41, context app, hart 0, Hardware;
+    /// The USB Serial/JTAG console: it tells the console's stream.
+    console_usb: ConsoleToken = oer_soc_espressif_esp32s31_composition::console::Part => oer_soc_espressif_esp32s31_composition::console::interrupt, line 41, context app, hart 0, Hardware;
     /// Hart 0's executor's alarm (system timer comparator 1).
     alarm: AppAlarmToken = Alarm0<SystimerAlarm1> => Alarm0::enter, line 42, context app, hart 0, Hardware;
     #[cfg(feature = "station")]
     /// The curve's engine: it tells its owner of an end.
-    ecc: EccToken = station::EccPart => station::ecc, line 43, context app, hart 0, Hardware;
+    ecc: EccToken = station::EccPart => oer_soc_espressif_esp32s31_composition::crypto::ecc_interrupt, line 43, context app, hart 0, Hardware;
     #[cfg(feature = "station")]
     /// The radio's level: its one task.
     radio: RadioTask = oer_soc_espressif_family_interrupt_table::TaskPart => station::RadioLevel, line 17, context radio_executor, hart 0, Task;

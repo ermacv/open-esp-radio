@@ -8,9 +8,9 @@
 //! The block has one owner at a time, and passes by value. The early writer ([`early::Early`])
 //! has it first, in the bootstrap and in a program's start, and gives it up whole to the
 //! driver. The driver is one duplex [`Endpoint`] (`embedded-io-async` `Read` and `Write`) of
-//! one task and its [`Interrupt`]: the handler, which holds the interrupt's words as its table
-//! entry's part, reads the pending events, acknowledges exactly those and raises the
-//! endpoint's static [`IrqSignal`](oer_soc_espressif_family_interrupt_table::signal::IrqSignal);
+//! one task and its interrupt's [`service`]: the handler, which holds the interrupt's words as its table
+//! entry's part, reads the pending events, acknowledges exactly those and tells the
+//! endpoint by the latch between them ([`Events`]);
 //! it calls no waker, and the interrupt enables belong to the task, which sets them when it is
 //! made and masks them at its end, so the two share no register and no lock. A fatal path has
 //! no console: it writes its record, and the next start says it.
@@ -25,7 +25,7 @@ mod fifo;
 mod interrupt;
 
 pub use endpoint::Endpoint;
-pub use interrupt::Interrupt;
+pub use interrupt::{Events, Hears, Raises, service};
 
 #[cfg(test)]
 mod bench;

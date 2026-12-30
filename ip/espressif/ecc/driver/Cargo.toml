@@ -10,9 +10,7 @@ description = "Espressif's ECC accelerator as an engine of the curve P-256: one 
 readme = "README.md"
 
 [dependencies]
-embassy-futures = "0.1.2"
 oer-ip-espressif-ecc-block = { path = "../block" }
-oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 oer-portable-crypto-contracts-engine = { path = "../../../../portable/crypto/contracts/engine" }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
 oer-portable-time-contracts-settle = { path = "../../../../portable/time/contracts/settle" }
@@ -21,6 +19,8 @@ oer-portable-values-counter = { path = "../../../../portable/values/counter" }
 zeroize = { version = "1.9.0", default-features = false }
 
 [dev-dependencies]
+embassy-futures = "0.1.2"
+oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 oer-ip-espressif-testing-words = { path = "../../testing/words" }
 oer-portable-crypto-contracts-engine = { path = "../../../../portable/crypto/contracts/engine", features = ["test-support"] }
 oer-ip-espressif-ecc-model = { path = "../model" }

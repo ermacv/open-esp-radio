@@ -34,8 +34,11 @@ pub type Hart1Mail = Next<ClockCounter>;
 /// What crosses between a program and hart 1.
 pub type Hart1Work = Next<Hart1Mail>;
 
+/// What the console's handler tells its stream.
+pub type ConsoleEvents = Next<Hart1Work>;
+
 /// The first right the root leaves to its program.
-pub type ProgramRight = Next<Hart1Work>;
+pub type ProgramRight = Next<ConsoleEvents>;
 /// The rights the root leaves to its program.
 pub type ProgramRights = Rights<ProgramRight>;
 
@@ -54,6 +57,7 @@ pub(super) struct Told {
     pub(super) clock_counter: Right<ClockCounter>,
     pub(super) hart1_mail: Right<Hart1Mail>,
     pub(super) hart1_work: Right<Hart1Work>,
+    pub(super) console_events: Right<ConsoleEvents>,
     pub(super) program: ProgramRights,
 }
 
@@ -71,7 +75,8 @@ impl Told {
         let (cpu1_line, rights) = rights.next();
         let (clock_counter, rights) = rights.next();
         let (hart1_mail, rights) = rights.next();
-        let (hart1_work, program) = rights.next();
+        let (hart1_work, rights) = rights.next();
+        let (console_events, program) = rights.next();
         Self {
             chip,
             table,
@@ -86,6 +91,7 @@ impl Told {
             clock_counter,
             hart1_mail,
             hart1_work,
+            console_events,
             program,
         }
     }

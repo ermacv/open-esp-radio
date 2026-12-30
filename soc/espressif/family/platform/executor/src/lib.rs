@@ -63,8 +63,12 @@ mod fault;
 mod turn;
 #[cfg(any(feature = "chip", test))]
 pub use fault::Fault;
+#[cfg(any(feature = "chip", test))]
+mod handler_notify;
 #[cfg(feature = "chip")]
 mod hart_binding;
+#[cfg(any(feature = "chip", test))]
+pub use handler_notify::HandlerNotify;
 #[cfg(any(feature = "chip", test))]
 mod software_line;
 #[cfg(any(feature = "chip", test))]
@@ -98,7 +102,7 @@ pub use binding::{Binding, Storage};
 #[cfg(feature = "chip")]
 pub use chip::publish_counter;
 #[cfg(feature = "chip")]
-pub use executor::{Executor, Looked, OwnLine, Raise, ThreadContext, Wake};
+pub use executor::{Executor, Looked, OwnLine, Raise, Wake};
 #[cfg(feature = "chip")]
 pub use own::{Alarm, HartAlarm, NoWaits, Own, RowAlarm, WaitsBy};
 #[cfg(any(feature = "chip", test))]

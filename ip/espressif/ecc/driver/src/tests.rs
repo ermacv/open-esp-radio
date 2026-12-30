@@ -8,6 +8,7 @@ use core::{
     task::{Context, Poll, Waker},
 };
 
+use embassy_futures::select::{Either, select};
 use oer_ip_espressif_ecc_block::{
     Done, Right,
     registers::{Engine, Operands, Status as StatusWords, conf},
@@ -23,7 +24,7 @@ use oer_portable_machine_model::{
     offset,
     preempted::{Preempted, Preempts, every_moment},
 };
-use oer_portable_time_contracts_clock::Clock;
+use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::Instant;
 
 use super::*;
@@ -303,12 +304,15 @@ impl Timer for Lent<'_, '_> {
 }
 
 impl Waits for Lent<'_, '_> {
-    fn forget(&self) {
+    fn forget(&mut self) {
         self.0.told.set(false);
     }
 
-    fn told(&self) -> impl Future<Output = ()> {
-        until(|| self.0.told.take())
+    async fn told(&mut self, limit: Duration) -> Result<(), Overdue> {
+        match select(until(|| self.0.told.take()), self.wait_for(limit)).await {
+            Either::First(()) => Ok(()),
+            Either::Second(_) => Err(Overdue),
+        }
     }
 
     fn give_way(&self) -> impl Future<Output = ()> {
