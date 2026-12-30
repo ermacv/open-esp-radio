@@ -8,7 +8,7 @@ use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use oer_portable_values_power::Dbm;
 use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
-use oer_protocols_ieee80211_core_datapath::network::OnItsOwnHart;
+use oer_protocols_ieee80211_core_datapath::network::{BelowTheLevel, OnItsOwnHart, Stands};
 use oer_protocols_ieee80211_core_datapath::plane::LinkRates;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
@@ -97,21 +97,9 @@ const UNITS: usize = 2;
 const COPIES: usize = 2;
 const LANE: usize = LENT + 1 + UNITS + COPIES + 1;
 /// The lanes and their ends, of a network that copies into places `C`.
-type Between<C> = Lanes<
-    ModelRoom,
-    ModelLent,
-    C,
-    1,
-    MSDU,
-    LENT,
-    UNITS,
-    COPIES,
-    LANE,
-    AtomicWaker,
-    AtomicWaker,
-    OnItsOwnHart,
->;
-type Radio<'p, C> = bridge::Radio<
+type Between<C, H> =
+    Lanes<ModelRoom, ModelLent, C, 1, MSDU, LENT, UNITS, COPIES, LANE, AtomicWaker, AtomicWaker, H>;
+type Radio<'p, C, H = OnItsOwnHart> = bridge::Radio<
     'p,
     ModelRoom,
     ModelLent,
@@ -124,9 +112,9 @@ type Radio<'p, C> = bridge::Radio<
     LANE,
     AtomicWaker,
     AtomicWaker,
-    OnItsOwnHart,
+    H,
 >;
-type Port<'p, C> = bridge::Port<
+type Port<'p, C, H = OnItsOwnHart> = bridge::Port<
     'p,
     ModelRoom,
     ModelLent,
@@ -139,7 +127,7 @@ type Port<'p, C> = bridge::Port<
     LANE,
     AtomicWaker,
     AtomicWaker,
-    OnItsOwnHart,
+    H,
 >;
 
 /// A place of a network that is played by hand, by its name.
@@ -178,9 +166,9 @@ fn channel() -> Channel {
 }
 
 /// What wakes the radio's level for its network, as a composition joins the two.
-struct Wakes<'a, 'p, C>(&'a mut Radio<'p, C>);
+struct Wakes<'a, 'p, C, H>(&'a mut Radio<'p, C, H>);
 
-impl<C: CopyPlace> NetworkWake for Wakes<'_, '_, C> {
+impl<C: CopyPlace, H: Stands> NetworkWake for Wakes<'_, '_, C, H> {
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> NetworkReady {
         let signal = |ready: Poll<()>| match ready {
             Poll::Ready(()) => Signal::Raised,
@@ -244,7 +232,7 @@ impl Woken {
 }
 
 /// What a section is lent here.
-type Section<'t, 'p, 'id, C> = Turn<'t, Model<'id>, (Radio<'p, C>, (), Controller, NoDraw)>;
+type Section<'t, 'p, 'id, C, H> = Turn<'t, Model<'id>, (Radio<'p, C, H>, (), Controller, NoDraw)>;
 
 /// What a section is lent, of `$radio` over `$port`.
 macro_rules! turn {
@@ -410,7 +398,10 @@ fn datagram(data: &[u8]) -> Vec<u8> {
 /// `$act` over a station's engine whose data flows, over the model of a radio with an open gate and
 /// no link yet, and the two ends of its network's lanes.
 macro_rules! on_radio {
-    (|$engine:ident, $radio:ident, $port:ident, $model:ident| $act:block) => {{
+    (|$engine:ident, $radio:ident, $port:ident, $model:ident| $act:block) => {
+        on_radio!(OnItsOwnHart, |$engine, $radio, $port, $model| $act)
+    };
+    ($stands:ty, |$engine:ident, $radio:ident, $port:ident, $model:ident| $act:block) => {{
         let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
             .permit(RegulatedChannel::from(channel()))
             .unwrap();
@@ -455,7 +446,7 @@ macro_rules! on_radio {
                     install.gate,
                     &mut fragments,
                 );
-                let lanes: &mut Between<_> = Box::leak(Box::new(Lanes::new(
+                let lanes: &mut Between<_, $stands> = Box::leak(Box::new(Lanes::new(
                     AtomicWaker::new(),
                     AtomicWaker::new(),
                     AtomicWaker::new(),
@@ -794,7 +785,7 @@ fn a_network_that_stopped_gives_the_buffers_back() {
 }
 
 /// The next turn of a network's that is played by hand, as its port registers it.
-fn look(port: &mut Port<'_, Place>) -> Poll<()> {
+fn look<H: Stands>(port: &mut Port<'_, Place, H>) -> Poll<()> {
     port.register(&mut Context::from_waker(Waker::noop()))
 }
 
@@ -810,8 +801,8 @@ fn write(_: Asked, slot: &mut Slot<'_>) -> FrameAnswer {
 }
 
 /// The first octet of the next frame and how it is held; the reader keeps it if it can.
-fn take(
-    port: &mut Port<'_, Place>,
+fn take<H: Stands>(
+    port: &mut Port<'_, Place, H>,
 ) -> Option<(u8, Holding, Taken<bridge::Kept<ModelLent, 1>, Place>)> {
     let mut seen = None;
     let taken = port.take_frame(|frame, holding| {
@@ -956,6 +947,35 @@ fn a_lane_that_was_read_wakes_a_radio_whose_units_wait() {
     });
 }
 
+/// The network below the level reads a part and stands. The places that it gives meanwhile wake nobody, for the units
+/// that wait are to have cells; as it reads the rest the level is told, and one pass brings all that waited, a part of
+/// it copied.
+#[test]
+fn a_network_that_takes_a_part_and_stands_leaves_nobody_asleep() {
+    on_radio!(BelowTheLevel, |engine, radio, port, model| {
+        let (woken, waker) = Woken::new();
+        let mut cx = Context::from_waker(&waker);
+        links!(engine, radio, model);
+        assert!(take(port).is_none());
+        for number in 1..=5_u8 {
+            let unit = from_the_air(number.into(), 0x0806, &[vec![number; 40]]);
+            model.land(&unit, RxMeta::unavailable(channel()));
+        }
+        pass!(engine, radio, model, &mut cx);
+        woken.take();
+        assert_eq!(take(port).map(|(octet, ..)| octet), Some(1));
+        assert_eq!(give(port, &[1]), [1]);
+        assert!(!woken.take(), "nobody asked for a place alone");
+        assert_eq!(take(port).map(|(octet, ..)| octet), Some(2));
+        assert!(take(port).is_none());
+        assert!(woken.take(), "it has read all there was");
+        pass!(engine, radio, model, &mut cx);
+        let lent = [take(port), take(port)].map(|taken| taken.map(|(octet, ..)| octet));
+        assert_eq!(lent, [Some(3), Some(4)]);
+        assert_eq!(copied(port).1, [5; 40]);
+    });
+}
+
 /// The engine is told what was read: a buffer is lent on behind every unit that came before it,
 /// and before none that came later.
 #[test]
@@ -1016,7 +1036,7 @@ fn a_unit_of_several_goes_home_behind_its_last() {
 }
 
 /// Give the radio places `names`, as many as the port asks for: those that it took.
-fn give(port: &mut Port<'_, Place>, names: &[u8]) -> Vec<u8> {
+fn give<H: Stands>(port: &mut Port<'_, Place, H>, names: &[u8]) -> Vec<u8> {
     let mut left = names.iter();
     let mut given = Vec::new();
     port.take_places(|| {
@@ -1028,7 +1048,7 @@ fn give(port: &mut Port<'_, Place>, names: &[u8]) -> Vec<u8> {
 }
 
 /// The next frame that was copied: which place it lies in, and its octets.
-fn copied(port: &mut Port<'_, Place>) -> (u8, Vec<u8>) {
+fn copied<H: Stands>(port: &mut Port<'_, Place, H>) -> (u8, Vec<u8>) {
     match port.take_frame(|_, _| panic!("it was copied")) {
         Taken::Copied(frame) => {
             assert_eq!(frame.source, Eui48::new(ACCESS_POINT));
@@ -1177,6 +1197,25 @@ fn a_place_that_comes_wakes_a_radio_whose_unit_found_none() {
         lands_joined!(model, 4, vec![4; 40]);
         pass!(engine, radio, model, &mut cx);
         assert_eq!(copied(port).1, [4; 40]);
+    });
+}
+
+/// Below the level too a unit that cannot be lent is woken by the place alone, though every cell is free.
+#[test]
+fn a_unit_that_waits_for_a_place_alone_is_woken_by_it() {
+    on_radio!(BelowTheLevel, |engine, radio, port, model| {
+        let (woken, waker) = Woken::new();
+        let mut cx = Context::from_waker(&waker);
+        links!(engine, radio, model);
+        assert!(take(port).is_none());
+        lands_joined!(model, 1, vec![1; 40]);
+        pass!(engine, radio, model, &mut cx);
+        assert!(take(port).is_none(), "it has no place yet");
+        woken.take();
+        assert_eq!(give(port, &[1]), [1]);
+        assert!(woken.take());
+        pass!(engine, radio, model, &mut cx);
+        assert_eq!(copied(port).1, [1; 40]);
     });
 }
 

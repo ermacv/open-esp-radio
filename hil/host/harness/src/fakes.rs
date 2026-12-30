@@ -126,10 +126,18 @@ pub(crate) struct FakeBoard {
 struct Speaks {
     answers: &'static [(&'static str, &'static str)],
     said: std::cell::RefCell<std::collections::VecDeque<u8>>,
+    /// The run is cancelled, which the word [`CANCELS`] does.
+    cancelled: Cell<bool>,
 }
+
+/// The word to a guest behind which the run is cancelled.
+pub(crate) const CANCELS: &str = "CANCELS";
 
 impl Speaks {
     fn says(&self, word: &str) {
+        if word == CANCELS {
+            self.cancelled.set(true);
+        }
         for (_, says) in self.answers.iter().filter(|(asked, _)| *asked == word) {
             self.said.borrow_mut().extend(says.as_bytes());
         }
@@ -148,6 +156,10 @@ impl crate::guest::Wire for Speaks {
         let mut said = self.said.borrow_mut();
         let few = said.len().min(7);
         Ok((few > 0).then(|| said.drain(..few).collect()))
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancelled.get()
     }
 }
 
@@ -204,6 +216,7 @@ impl Board for FakeBoard {
         self.image_up.set(false);
         let speaks = Speaks {
             answers: self.guest,
+            cancelled: Cell::new(false),
             said: std::cell::RefCell::default(),
         };
         speaks.says("");

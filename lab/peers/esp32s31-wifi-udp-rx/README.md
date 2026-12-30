@@ -75,14 +75,15 @@ in 64 bits.
 
 Lines end with `\n`. Every protocol line from the peer starts with `@`; the
 host ignores any other output. At start the peer prints
-`@READY protocol=4 target=esp32s31 app=wifi-udp-rx variant=socket|fast` and
+`@READY protocol=5 target=esp32s31 app=wifi-udp-rx variant=socket|fast` and
 `@ADDR <its station address>`. Each command is answered by `@OK <command>` or `@ERR <command>
 <reason>`; a refused vendor call is named with its `esp_err_t`.
 
 | Command | Effect |
 | --- | --- |
 | `SYNC` | Print `@READY` and `@ADDR` again. |
-| `JOIN <channel> <format> <ssid> <passphrase>` | Once per boot: join the network of WPA2 or WPA3 on channel 1–13 by `format` (below), power save off, and wait up to 30 s for the link to be up, connecting again after a disconnection meanwhile. Prints `@JOINED format=<format> channel=<n> second=<n> rssi=<dBm> phymode=<n> ip=<a.b.c.d> disconnects=<n>` with the vendor's codes. An unknown format is refused as `format`. A failed vendor call, or a failed read of the joined access point, mode or address, refuses the join. A later end of the link prints `@LOST state=<state> reason=<code> disconnects=<n>` and is not rejoined. |
+| `JOIN <channel> <format> <power> <ssid> <passphrase>` | Once per boot: join the network of WPA2 or WPA3 on channel 1–13 by `format` (below), sending nothing above `power` quarters of a dBm (8 to 84), power save off, and wait up to 30 s for the link to be up, connecting again after a disconnection meanwhile. Prints `@JOINED format=<format> channel=<n> second=<n> rssi=<dBm> phymode=<n> ip=<a.b.c.d> power=<quarters of a dBm> disconnects=<n>` with the vendor's codes; the power is the step that the vendor took of the one asked. An unknown format is refused as `format`. A failed vendor call, or a failed read of the joined access point, mode or address, refuses the join. A later end of the link prints `@LOST state=<state> reason=<code> disconnects=<n>` and is not rejoined. |
+| `LEVEL` | After `JOIN`: print `@LEVEL rssi=<dBm>`, at which the access point's beacons come now. Refused where the link is not up. |
 | `RX <run> <port> <delay_ms> <window_ms> <drain_ms>` | Once the last run's end is confirmed, start counting run `run`'s load datagrams on UDP `port` for `delay_ms + window_ms + drain_ms`, those within the window apart, echo every probe (an echo request of any run) to its source as an echo reply, and answer. A run task takes the vendor's counters at the run's start, the window's start and end and the run's end (the MAC's hardware counters are cleared at the window's start and read at its end), then confirms that the counter stopped and completes the run with its id. Refused while a run is active (`running`), and for good once a counter did not confirm its stop (`counter-unconfirmed`). |
 | `REPORT <run>` | Wait for run `run`'s completion, which must name it and confirm its stop, then print its counts and counters (below); `unknown-run` for another run. |
 | `START <channel> <width>` | Once per boot instead of `JOIN`: start the station with no network, HT only, power save off, on `channel` at `width` MHz: 20 (channel 1–13, no secondary) or 40 (channel 5–13, the secondary channel below). For `REGS` and `TRACK` beside a running radio. |

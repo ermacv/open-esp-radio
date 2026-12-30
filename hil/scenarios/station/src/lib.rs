@@ -5,6 +5,7 @@ mod beside;
 mod hart;
 mod he;
 mod held;
+mod life;
 mod measured;
 mod network;
 mod station;
@@ -33,7 +34,7 @@ use crate::station::{ANSWER, DUT, joins, leases, leases_in, names, stands};
 pub use crate::turns::main as he_by_turns;
 pub use crate::two::main as he_two;
 
-const CASES: [Case; 6] = [
+const CASES: [Case; 7] = [
     Case {
         name: "wpa2",
         within: Duration::from_secs(240),
@@ -63,6 +64,11 @@ const CASES: [Case; 6] = [
         name: "protected-beacons",
         within: Duration::from_secs(420),
         run: protected_beacons,
+    },
+    Case {
+        name: "restart-pmf-required",
+        within: Duration::from_secs(240),
+        run: life::restart_pmf_required,
     },
 ];
 
@@ -206,6 +212,7 @@ pub fn main(name: &'static str, image: &'static str, judges: At40) -> Main {
         &scenario,
         &[
             Group::built(&[("dut", &[])], &CASES).leasing(&network::NEEDS),
+            Group::built(&[("dut", &[])], &life::CASES).leasing(&network::WIDE_NEEDS),
             Group::built(&[("dut", &["speed"])], &SPEED).leasing(&network::WIDE_NEEDS),
             Group::built(&[("dut", &["speed"])], at_40).leasing(&network::WIDE_NEEDS),
         ],

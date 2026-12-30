@@ -8,7 +8,7 @@ use oer_protocols_ieee80211_wire::phy::{LegacyRate, PhyRate};
 
 use crate::{
     Count, End, Listened, Rate, Refusal, Request, Response, Row, Station, Touch, Ways, joining,
-    judge, levels, radiotap,
+    judge, levels, radiotap, sent_by,
 };
 
 const SENDER: [u8; 6] = [2, 0, 0, 0, 0, 1];
@@ -550,6 +550,14 @@ fn a_joining_tells_what_its_request_and_its_response_say_of_he() {
         (Some(Request::default()), None)
     );
     assert_eq!(of(&[response(SENDER, 17, &[])]), (None, granted(17, None)));
+    // An access point that has an association of the station still puts it off, and then takes it.
+    let file = [(SENDER, 30), (STRANGER, 30), (SENDER, 30), (SENDER, 0)]
+        .into_iter()
+        .fold(File::new(), |file, (to, status)| {
+            file.heard(Ppdu::Alone, &response(to, status, &[]), 0)
+        });
+    let heard = joining(&file.octets, Eui48::new(SENDER)).unwrap();
+    assert_eq!((heard.put_off, heard.response), (2, granted(0, None)));
     let cut = [255, 3, 35, 0, 0, 33, 1, 0xf5];
     assert_eq!(of(&[request(&cut)]).0, Some(Request::default()));
 }
@@ -624,4 +632,28 @@ fn the_levels_are_of_the_data_to_one_receiver() {
     assert_eq!(heard.rates.values().sum::<u64>(), 3);
     let nobody = levels(&File::new().octets, Eui48::new(SENDER)).unwrap();
     assert_eq!((nobody.frames, nobody.median_dbm), (0, None));
+}
+
+/// The frames of a sender are told apart by their kind and their rate, each kind with its mean.
+#[test]
+fn the_frames_of_one_sender_are_told_by_kind_and_rate() {
+    const DATA: [u8; 2] = [0x08, 1];
+    const BLOCK_ACK: [u8; 2] = [0x94, 0];
+    let of = |control, transmitter| between(control, transmitter, RECEIVER, &[0; 8]);
+    let file = File::new()
+        .at_level(-30, &of(BLOCK_ACK, SENDER))
+        .at_level(-31, &of(BLOCK_ACK, SENDER))
+        .at_level(-40, &of(DATA, SENDER))
+        .at_level(-10, &of(BLOCK_ACK, STRANGER))
+        // An Ack names whom it is to and not who sent it.
+        .at_level(-10, &ack(SENDER));
+    let sent = sent_by(&file.octets, Eui48::new(SENDER)).unwrap();
+    let told: Vec<_> = sent
+        .iter()
+        .map(|(name, sent)| (name.as_str(), sent.frames, sent.mean_dbm))
+        .collect();
+    assert_eq!(
+        told,
+        [("BlockAck Ofdm6M", 2, -30.5), ("Data Ofdm6M", 1, -40.0)]
+    );
 }

@@ -1,4 +1,4 @@
-//! At what level and by which rates the data frames to one receiver were heard.
+//! At what level and by which rates the data frames to one receiver were heard, and the frames of one sender.
 
 use std::collections::BTreeMap;
 
@@ -58,6 +58,52 @@ pub fn levels(octets: &[u8], receiver: Eui48) -> Result<Levels, Refusal> {
     heard.strongest_dbm = signals.last().map(|one| one.get());
     heard.median_dbm = signals.get(signals.len() / 2).map(|one| one.get());
     Ok(heard)
+}
+
+/// Frames of one kind by one rate from one sender.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize)]
+pub struct Sent {
+    pub frames: u64,
+    /// The mean of their levels at the listener, each of which is told in whole dBm.
+    pub mean_dbm: f64,
+}
+
+/// The frames that `sender` names itself in, by their kind and their rate, as `BlockAck Ofdm24M`; those that came damaged,
+/// and those of which the listener told no rate or no level, are left out. An Ack and a CTS name no sender.
+///
+/// # Errors
+/// It is no pcap file of radiotap, or it is cut.
+pub fn sent_by(octets: &[u8], sender: Eui48) -> Result<BTreeMap<String, Sent>, Refusal> {
+    let mut sums: BTreeMap<String, (u64, i64)> = BTreeMap::new();
+    for record in Records::new(octets)? {
+        let record = record?;
+        let Some(received) = radiotap::read(record.octets).filter(|one| one.fcs != Fcs::Failed)
+        else {
+            continue;
+        };
+        let Ok(addresses) = AddressFields::parse(received.frame) else {
+            continue;
+        };
+        let (Some(rate), Some(signal)) = (received.rate, received.signal) else {
+            continue;
+        };
+        if addresses.transmitter() != Some(sender) {
+            continue;
+        }
+        let control = addresses.control();
+        let kind = match control.kind() {
+            FrameType::Control => format!("{:?}", control.control_subtype()),
+            kind => format!("{kind:?}"),
+        };
+        let (frames, sum) = sums.entry(format!("{kind} {}", name(rate))).or_default();
+        *frames = frames.saturating_add(1);
+        *sum = sum.saturating_add(signal.get().into());
+    }
+    let sent = sums.into_iter().map(|(name, (frames, sum))| {
+        let mean_dbm = sum as f64 / frames as f64;
+        (name, Sent { frames, mean_dbm })
+    });
+    Ok(sent.collect())
 }
 
 fn name(rate: PhyRate) -> String {
