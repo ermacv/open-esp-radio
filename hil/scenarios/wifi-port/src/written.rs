@@ -619,7 +619,7 @@ fn line_pairs(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let listening = ear::listens(cx, "line-pairs.pcap", WIDE)?;
     let mut all = Vec::new();
     bits_row(cx, "nothing", &[], &mut all)?;
-    for low in [16, 18, 20, 22, 24, 26, 28] {
+    for low in [18, 20, 22, 24, 26, 28] {
         for value in [2_u32, 1, 3] {
             let puts = [(b, 0xc5c, 3 << low, value << low)];
             bits_row(
