@@ -1,4 +1,6 @@
+use oer_portable_values_address_space::{Address, Offset};
 use oer_soc_espressif_esp32s31_platform_layout::LAYOUT;
+use oer_soc_espressif_family_boot::mmu::Flash;
 use oer_soc_espressif_family_platform_bootstrap::{self as staged, startup};
 
 staged::panic_handler!();
@@ -20,10 +22,12 @@ const _: () = {
         panic!("a start of this image that nobody reads fits the boot's budget");
     }
 };
-const FLASH_CAPACITY_BYTES: u32 = include!(concat!(env!("OUT_DIR"), "/flash-capacity.rs"));
-// The flash offset the XIP window's base shows: the application
+const FLASH_CAPACITY: Offset =
+    Offset::new(include!(concat!(env!("OUT_DIR"), "/flash-capacity.rs")));
+// The flash address the XIP window's base shows: the application
 // partition the vendor's second stage writes this image to.
-const FLASH_IMAGE: u32 = include!(concat!(env!("OUT_DIR"), "/flash-image.rs"));
+const FLASH_IMAGE: Address<Flash> =
+    Address::new(include!(concat!(env!("OUT_DIR"), "/flash-image.rs")));
 
 // The link section is sound: the linker owns this immutable payload
 // section in flash.
@@ -65,7 +69,7 @@ const _: () = {
             layout: &LAYOUT,
             payload: &RUNTIME_PAYLOAD,
             tuning_reference: &FLASH_TUNING_REFERENCE,
-            flash_capacity: FLASH_CAPACITY_BYTES,
+            flash_capacity: FLASH_CAPACITY,
             flash_image: FLASH_IMAGE,
             pma: startup::pma_outcome(pma, index, written, read),
         };

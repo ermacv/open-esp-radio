@@ -29,9 +29,11 @@ use oer_soc_espressif_esp32s31_hal::system::boot::COMMAND_WAIT;
 use oer_soc_espressif_esp32s31_hal::system::root::FlashParts;
 use oer_soc_espressif_esp32s31_ip_cache_block::{FlashLines, IbusAccess};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{FlashControllerPlaced, FlashPortPlaced};
+use oer_soc_espressif_family_boot::mmu::Flash as FlashMemory;
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline};
 
 use oer_portable_machine_riscv::HartCycles;
+use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_portable_values_counter::Ticks;
 
 use crate::words::{Cycles, MICROSECOND, SinceBegun, suspend};
@@ -40,7 +42,7 @@ use crate::words::{Cycles, MICROSECOND, SinceBegun, suspend};
 type CacheSide = FlashController<FlashControllerPlaced>;
 
 /// A flash page's bytes.
-const PAGE_BYTES: u32 = 256;
+const PAGE_BYTES: Offset = Offset::new(256);
 
 /// The reads' budget: the masked stretch and the commands before it take
 /// microseconds, a wait that fails its own bound.
@@ -163,10 +165,10 @@ const fn bus_code(access: IbusAccess) -> u32 {
 }
 
 /// The octets of a page's half, as it is read.
-const HALF_BYTES: u32 = PAGE_BYTES / 2;
+const HALF_BYTES: Offset = Offset::new(PAGE_BYTES.get() / 2);
 
 const _: () = {
-    if HALF_BYTES as usize != size_of::<[u32; HALF_WORDS]>() {
+    if HALF_BYTES.get() as usize != size_of::<[u32; HALF_WORDS]>() {
         panic!("a page is read in its two halves");
     }
 };
@@ -258,28 +260,28 @@ pub struct Place {
     first: Page,
     second: Page,
     /// Bytes into the MMU's page.
-    offset: u32,
+    offset: Offset,
 }
 
 impl Place {
     /// The request's place; `None` past the pages an entry names or the
     /// MMU's page, or not at a flash page.
     pub fn of(request: ReadShut) -> Option<Self> {
-        if !request.offset.is_multiple_of(PAGE_BYTES) || request.offset >= WINDOW.page_bytes() {
+        let offset = Offset::new(request.offset);
+        if !request.offset.is_multiple_of(PAGE_BYTES.get()) || offset >= WINDOW.page_bytes() {
             return None;
         }
         Some(Self {
             first: U32::new(u32::from(request.first)).ok()?,
             second: U32::new(u32::from(request.second)).ok()?,
-            offset: request.offset,
+            offset,
         })
     }
 
     /// The flash's address of the reads in `page`.
-    fn flash(&self, page: Page) -> Option<u32> {
-        page.get()
-            .checked_mul(WINDOW.page_bytes())?
-            .checked_add(self.offset)
+    fn flash(&self, page: Page) -> Option<Address<FlashMemory>> {
+        let start = WINDOW.page_bytes().checked_mul(page.get())?;
+        Address::new(start.get()).checked_add(self.offset)
     }
 }
 
@@ -287,12 +289,13 @@ impl Place {
 /// the hart's cycles they took. The words' stores are volatile: they lie in
 /// `words` before the step that names them.
 #[inline(always)]
-fn load(address: u32, words: &mut FlashPage) -> Ticks<HartCycles> {
+fn load(address: Address<Image>, words: &mut FlashPage) -> Ticks<HartCycles> {
     let start = oer_portable_machine_riscv::cycle32();
     let mut at = address;
     for word in words.iter_mut().flatten() {
         write_volatile(word, crate::window::read(at));
-        at = at.wrapping_add(4);
+        // Within the flash page, whose end the window holds.
+        at = Address::new(at.get().wrapping_add(4));
     }
     oer_portable_machine_riscv::cycle32().since(start)
 }
@@ -312,7 +315,7 @@ fn load(address: u32, words: &mut FlashPage) -> Ticks<HartCycles> {
 #[oer_portable_memory_hot::hot(1)]
 fn load_shut(
     caches: &mut L1Cache,
-    address: u32,
+    address: Address<Image>,
     record: &mut Record,
     opening: Opening,
     deadline: &BootDeadline<'_, Cycles, SinceBegun>,
@@ -384,10 +387,10 @@ fn compare(record: &mut Record) {
 /// The data cache's lines of the flash page at `address` dropped.
 fn drop_lines(
     caches: &mut L1Cache,
-    address: u32,
+    address: Address<Image>,
     deadline: &BootDeadline<'_, Cycles, SinceBegun>,
 ) -> Option<()> {
-    let lines = FlashLines::cover(address, PAGE_BYTES).ok()?;
+    let lines = FlashLines::cover(address.get(), PAGE_BYTES.get()).ok()?;
     cache::sync(caches.sync_engine(), lines, cache::SYNC, deadline)
         .map(drop)
         .ok()
@@ -446,12 +449,15 @@ fn reads(
         // The flash up to the page's end, the bound of its reads: the page is
         // one the MMU can name.
         let flash = FlashGeometry {
-            capacity: from.checked_add(PAGE_BYTES).ok_or(ShutFailure::Command)?,
+            capacity: from
+                .checked_add(PAGE_BYTES)
+                .and_then(|end| end.checked_sub(Address::new(0)))
+                .ok_or(ShutFailure::Command)?,
         };
         for half in words {
             flash::read(port, flash, from, half, COMMAND_WAIT, &deadline)
                 .map_err(|_| ShutFailure::Command)?;
-            from = from.wrapping_add(HALF_BYTES);
+            from = from.checked_add(HALF_BYTES).ok_or(ShutFailure::Command)?;
         }
     }
     let address = crate::window::address(entry, place.offset);

@@ -5,10 +5,11 @@
 //! holds the MMU's owner at each end.
 
 use core::cell::RefCell;
+use oer_portable_values_address_space::{Address as At, Offset};
 use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
-use oer_ip_ap_memory_octal_psram_block::registers::mr2;
+use oer_ip_ap_memory_octal_psram_block::{density_bytes, registers::mr2};
 use oer_ip_ap_memory_octal_psram_model::Command;
 use oer_ip_espressif_spi_mem_s_block::registers::{
     Controller, Mmu as Entries, dictionaries::MspiClockDivision,
@@ -157,10 +158,10 @@ enum Stuck {
 }
 
 /// The word of the PLLs' calibrations.
-const CALIBRATIONS: oer_portable_values_address_space::Offset = offset!(ana_pll_ctrl0::OFFSET);
+const CALIBRATIONS: Offset = offset!(ana_pll_ctrl0::OFFSET);
 
 /// The PSRAM MMU's content word.
-const CONTENT: oer_portable_values_address_space::Offset =
+const CONTENT: Offset =
     offset!(oer_ip_espressif_spi_mem_s_block::registers::mmu_item_content::OFFSET);
 
 /// The models, and the journal time of every write.
@@ -183,7 +184,7 @@ struct Timed {
     changed: core::cell::Cell<bool>,
     /// The PSRAM MMU's content reads as an entry never written.
     forgets_pages: core::cell::Cell<bool>,
-    writes: RefCell<Vec<(Region, oer_portable_values_address_space::Offset, u64)>>,
+    writes: RefCell<Vec<(Region, Offset, u64)>>,
 }
 
 /// What the pads' words say of the port's timing.
@@ -523,7 +524,7 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
         run.mapped,
         Some(MappedRange {
             virtual_start: crate::WINDOW_BASE,
-            len: 16 * MIB,
+            len: density_bytes(mr2::Density::Mib16),
         })
     );
     let Ok((first, bytes)) = run.answered else {
@@ -1122,8 +1123,8 @@ fn a_valid_entry_without_the_psram_s_flag_stops_the_mapping_unwritten() {
 
 #[test]
 fn the_last_entry_maps_its_page_and_nothing_past_the_table_or_the_page_field_does() {
-    let base = WINDOW.virtual_base();
-    let page = WINDOW.page_bytes();
+    let base = WINDOW.virtual_base().get();
+    let page = WINDOW.page_bytes().get();
     let log = journal(REGISTERS, HostIdle::NeverAfterCommand);
     let mut owner = mmu(&log);
     let before = log.accesses().len();
@@ -1133,7 +1134,12 @@ fn the_last_entry_maps_its_page_and_nothing_past_the_table_or_the_page_field_doe
         (base, page << PAGE_BITS, MmuFailure::PhysicalRange),
     ] {
         assert_eq!(
-            map(&mut Mmu(&mut owner), virtual_start, physical, page),
+            map(
+                &mut Mmu(&mut owner),
+                At::new(virtual_start),
+                At::new(physical),
+                Offset::new(page)
+            ),
             Err(BootFailure::Mmu(failure))
         );
     }
@@ -1142,12 +1148,12 @@ fn the_last_entry_maps_its_page_and_nothing_past_the_table_or_the_page_field_doe
     assert_eq!(
         map(
             &mut Mmu(&mut owner),
-            base + (entries - 1) * page,
-            7 * page,
-            page
+            At::new(base + (entries - 1) * page),
+            At::new(7 * page),
+            Offset::new(page)
         )
         .map(|mapped| mapped.len),
-        Ok(page)
+        Ok(Offset::new(page))
     );
     assert_eq!(
         owner.read_entry(EntryIndex::new(ENTRIES - 1).unwrap()),

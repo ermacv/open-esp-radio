@@ -67,15 +67,21 @@ fn a_missing_answer_of_the_take_or_of_the_read_after_it_names_its_step() {
 fn the_word_is_read_through_two_entries_of_one_page_the_later_first() {
     // The board's MMU as the reset run read it: entries 0 to 3 map pages
     // 1 to 4 and the last entry page 1 again.
-    let valid = [(0, 1), (1, 2), (2, 3), (3, 4), (1023, 1)];
-    assert_eq!(two_entries_of_one_page(&valid), Some((1023, 0)));
+    let two = |valid: &[(usize, u32)]| {
+        let valid = valid
+            .iter()
+            .map(|(entry, page)| (Entry::new(*entry).unwrap(), Page::new(*page).unwrap()))
+            .collect::<Vec<_>>();
+        two_entries_of_one_page(&valid).map(|(before, after)| (before.get(), after.get()))
+    };
     assert_eq!(
-        two_entries_of_one_page(&[(0, 1), (1, 2), (2, 2), (3, 1)]),
-        Some((3, 0))
+        two(&[(0, 1), (1, 2), (2, 3), (3, 4), (1023, 1)]),
+        Some((1023, 0))
     );
-    assert_eq!(two_entries_of_one_page(&[(0, 1), (1, 2), (2, 3)]), None);
-    assert_eq!(two_entries_of_one_page(&[(4, 7)]), None);
-    assert_eq!(two_entries_of_one_page(&[]), None);
+    assert_eq!(two(&[(0, 1), (1, 2), (2, 2), (3, 1)]), Some((3, 0)));
+    assert_eq!(two(&[(0, 1), (1, 2), (2, 3)]), None);
+    assert_eq!(two(&[(4, 7)]), None);
+    assert_eq!(two(&[]), None);
 }
 
 #[test]
@@ -122,8 +128,17 @@ fn a_record_names_each_value_by_its_place_and_drops_what_is_past_the_list() {
 
 #[test]
 fn the_valid_entries_are_found_by_their_bit_and_keep_their_page() {
-    let entries = [0, VALID | 5, 3, VALID | PAGE, 0];
-    assert_eq!(valid_entries(&entries), (vec![(1, 5), (3, PAGE)], 3));
+    let entries = [0, VALID | 5, 3, VALID | 0x7ff, 0];
+    assert_eq!(
+        valid_entries(&entries),
+        (
+            vec![
+                (Entry::constant::<1>(), Page::constant::<5>()),
+                (Entry::constant::<3>(), Page::constant::<0x7ff>()),
+            ],
+            3
+        )
+    );
 }
 
 /// The reads of a board whose loads reach the flash with the bus shut and
@@ -356,5 +371,5 @@ fn the_reads_of_a_session_have_numbers_and_places_of_their_own() {
     assert_eq!(run_number(boot, 0), 0xffff_ffff);
     assert_ne!(run_number(boot, 0), run_number(boot, 1));
     let [(_, _, first), (_, _, second)] = SHUT_READS;
-    assert!(first.abs_diff(second) >= 256);
+    assert!(first.get().abs_diff(second.get()) >= 256);
 }

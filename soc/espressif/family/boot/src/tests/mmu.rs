@@ -1,13 +1,43 @@
 use std::vec::Vec;
 
+use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_portable_values_bounded::{Index, bits::U32};
 
 use crate::{
     BootFailure, MmuFailure,
-    mmu::{Entry, FlashImage, ImageRegion, MmuRegisters, MmuWindow, map},
+    mmu::{self, Entry, FlashImage, ImageRegion, MmuRegisters, MmuWindow},
 };
 
 const PAGE: u32 = 0x1_0000;
+
+/// An address of the window.
+const fn at(address: u32) -> Address<Image> {
+    Address::new(address)
+}
+
+const fn bytes(count: u32) -> Offset {
+    Offset::new(count)
+}
+
+/// The image that the window's base shows from `start` of the flash on.
+const fn image_at(start: u32) -> FlashImage {
+    FlashImage {
+        start: Address::new(start),
+    }
+}
+
+/// [`mmu::map`] of plain numbers.
+fn map<R, const ENTRIES: usize, const PAGE_BITS: u32>(
+    table: &mut R,
+    virtual_start: u32,
+    physical: u32,
+    len: u32,
+) -> Result<mmu::MappedRange, BootFailure>
+where
+    R: MmuRegisters<ENTRIES, PAGE_BITS>,
+{
+    mmu::map(table, at(virtual_start), Address::new(physical), bytes(len))
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Op {
@@ -18,23 +48,27 @@ enum Op {
 /// An MMU table of `ENTRIES` entries whose window starts at `BASE` and
 /// whose memory has as many pages as `PAGE_BITS` bits name: it logs every
 /// selector use; `drop_writes` drops each write.
-struct Table<const BASE: u32, const ENTRIES: usize, const PAGE_BITS: u32> {
+struct Table<M, const BASE: u32, const ENTRIES: usize, const PAGE_BITS: u32> {
+    memory: core::marker::PhantomData<M>,
     entries: Vec<Entry<PAGE_BITS>>,
     log: Vec<Op>,
     drop_writes: bool,
 }
 
-type Psram = Table<0x5000_0000, 1024, 10>;
-type Flash = Table<0x4000_0000, 1024, 11>;
+type Psram = Table<mmu::Psram, 0x5000_0000, 1024, 10>;
+type Flash = Table<mmu::Flash, 0x4000_0000, 1024, 11>;
 
 /// The entry that maps page `PAGE`.
 const fn page<const PAGE: u32, const PAGE_BITS: u32>() -> Entry<PAGE_BITS> {
     Entry::Page(U32::constant::<PAGE>())
 }
 
-impl<const BASE: u32, const ENTRIES: usize, const PAGE_BITS: u32> Table<BASE, ENTRIES, PAGE_BITS> {
+impl<M, const BASE: u32, const ENTRIES: usize, const PAGE_BITS: u32>
+    Table<M, BASE, ENTRIES, PAGE_BITS>
+{
     fn new() -> Self {
         Self {
+            memory: core::marker::PhantomData,
             entries: std::vec![Entry::Free; ENTRIES],
             log: Vec::new(),
             drop_writes: false,
@@ -49,10 +83,11 @@ impl<const BASE: u32, const ENTRIES: usize, const PAGE_BITS: u32> Table<BASE, EN
     }
 }
 
-impl<const BASE: u32, const ENTRIES: usize, const PAGE_BITS: u32> MmuRegisters<ENTRIES, PAGE_BITS>
-    for Table<BASE, ENTRIES, PAGE_BITS>
+impl<M, const BASE: u32, const ENTRIES: usize, const PAGE_BITS: u32>
+    MmuRegisters<ENTRIES, PAGE_BITS> for Table<M, BASE, ENTRIES, PAGE_BITS>
 {
-    const WINDOW: MmuWindow<ENTRIES, PAGE_BITS> = match MmuWindow::new(BASE, PAGE) {
+    type Memory = M;
+    const WINDOW: MmuWindow<ENTRIES, PAGE_BITS> = match MmuWindow::new(at(BASE), bytes(PAGE)) {
         Some(window) => window,
         None => panic!("the test's window"),
     };
@@ -72,7 +107,7 @@ impl<const BASE: u32, const ENTRIES: usize, const PAGE_BITS: u32> MmuRegisters<E
 fn a_range_maps_entry_by_entry_each_read_back() {
     let mut table = Psram::new();
     let mapped = map(&mut table, 0x5000_0000, 0, 0x3_0000).expect("mapped");
-    assert_eq!(mapped.len, 0x3_0000);
+    assert_eq!(mapped.len, bytes(0x3_0000));
     // Every entry is checked free first, then written and read back.
     assert_eq!(
         &table.log[3..],
@@ -163,20 +198,20 @@ fn a_window_whose_shape_no_table_can_have_is_none() {
         (0x5000_8000, PAGE),
     ] {
         assert_eq!(
-            MmuWindow::<1024, 10>::new(base, page_bytes),
+            MmuWindow::<1024, 10>::new(at(base), bytes(page_bytes)),
             None,
             "{base:#x} {page_bytes:#x}"
         );
     }
     // No entry.
-    assert_eq!(MmuWindow::<0, 10>::new(0x5000_0000, PAGE), None);
+    assert_eq!(MmuWindow::<0, 10>::new(at(0x5000_0000), bytes(PAGE)), None);
     // The window's second page starts past the last address.
-    assert_eq!(MmuWindow::<2, 10>::new(0xffff_0000, PAGE), None);
+    assert_eq!(MmuWindow::<2, 10>::new(at(0xffff_0000), bytes(PAGE)), None);
 }
 
 #[test]
 fn a_window_up_to_the_last_address_maps_its_page_and_refuses_the_next() {
-    type Last = Table<0xffff_0000, 1, 10>;
+    type Last = Table<mmu::Psram, 0xffff_0000, 1, 10>;
     let mut table = Last::new();
     assert_eq!(
         map(&mut table, 0xffff_0000, 0, 2 * PAGE),
@@ -184,7 +219,7 @@ fn a_window_up_to_the_last_address_maps_its_page_and_refuses_the_next() {
     );
     assert!(table.log.is_empty(), "no selector was read or written");
     let mapped = map(&mut table, 0xffff_0000, 0, PAGE).expect("mapped");
-    assert_eq!(mapped.len, PAGE);
+    assert_eq!(mapped.len, bytes(PAGE));
     assert_eq!(table.log, [Op::Read(0), Op::Write(0, 0), Op::Read(0)]);
 }
 
@@ -192,35 +227,39 @@ fn a_window_up_to_the_last_address_maps_its_page_and_refuses_the_next() {
 fn an_address_is_its_page_s_entry_and_the_offset_in_it() {
     let window = Psram::WINDOW;
     assert_eq!(
-        window.locate(0x5003_0124),
-        Some((Index::constant::<3>(), 0x124))
+        window.locate(at(0x5003_0124)),
+        Some((Index::constant::<3>(), bytes(0x124)))
     );
     assert_eq!(
-        window.locate(0x53ff_ffff),
-        Some((Index::constant::<1023>(), 0xffff))
+        window.locate(at(0x53ff_ffff)),
+        Some((Index::constant::<1023>(), bytes(0xffff)))
     );
-    assert_eq!(window.locate(0x4fff_ffff), None);
-    assert_eq!(window.locate(0x5400_0000), None);
+    assert_eq!(window.locate(at(0x4fff_ffff)), None);
+    assert_eq!(window.locate(at(0x5400_0000)), None);
 }
 
 #[test]
 fn an_image_shows_its_offset_plus_the_distance_from_the_window_s_base() {
-    let image = FlashImage { offset: 0x1_0000 };
-    assert_eq!(image.physical(Flash::WINDOW, 0x4000_0000), Ok(0x1_0000));
-    assert_eq!(image.physical(Flash::WINDOW, 0x4004_0020), Ok(0x5_0020));
+    let image = image_at(0x1_0000);
     assert_eq!(
-        image.physical(Flash::WINDOW, 0x3fff_ffff),
+        image.physical(Flash::WINDOW, at(0x4000_0000)),
+        Ok(Address::new(0x1_0000))
+    );
+    assert_eq!(
+        image.physical(Flash::WINDOW, at(0x4004_0020)),
+        Ok(Address::new(0x5_0020))
+    );
+    assert_eq!(
+        image.physical(Flash::WINDOW, at(0x3fff_ffff)),
         Err(MmuFailure::OutsideWindow)
     );
     assert_eq!(
-        image.physical(Flash::WINDOW, 0x4400_0000),
+        image.physical(Flash::WINDOW, at(0x4400_0000)),
         Err(MmuFailure::OutsideWindow)
     );
-    let far = FlashImage {
-        offset: u32::MAX - 0xf,
-    };
+    let far = image_at(u32::MAX - 0xf);
     assert_eq!(
-        far.physical(Flash::WINDOW, 0x4000_0010),
+        far.physical(Flash::WINDOW, at(0x4000_0010)),
         Err(MmuFailure::PhysicalRange)
     );
 }
@@ -228,11 +267,13 @@ fn an_image_shows_its_offset_plus_the_distance_from_the_window_s_base() {
 #[test]
 fn an_image_maps_every_page_its_span_touches_at_its_offset() {
     let mut table = Flash::new();
-    let image = FlashImage { offset: 0x1_0000 };
+    let image = image_at(0x1_0000);
     // A span from inside page 0 to inside page 4 of the window.
-    let mapped = image.map(&mut table, 0x4000_0020, 0x4004_0021).unwrap();
-    assert_eq!(mapped.range().virtual_start, 0x4000_0000);
-    assert_eq!(mapped.range().len, 0x5_0000);
+    let mapped = image
+        .map(&mut table, at(0x4000_0020), at(0x4004_0021))
+        .unwrap();
+    assert_eq!(mapped.range().virtual_start, at(0x4000_0000));
+    assert_eq!(mapped.range().len, bytes(0x5_0000));
     assert_eq!(
         table.entries[..5],
         [
@@ -253,20 +294,20 @@ fn an_image_maps_every_page_its_span_touches_at_its_offset() {
 
 #[test]
 fn an_image_keeps_the_loader_s_equal_entries_and_refuses_another_page() {
-    let image = FlashImage { offset: 0x1_0000 };
+    let image = image_at(0x1_0000);
     let mut table = Flash::new();
     table.entries[0] = page::<1, _>();
     table.entries[1] = page::<2, _>();
     assert_eq!(
         image
-            .map(&mut table, 0x4000_0020, 0x4001_ffff)
+            .map(&mut table, at(0x4000_0020), at(0x4001_ffff))
             .map(|m| m.range().len),
-        Ok(0x2_0000)
+        Ok(bytes(0x2_0000))
     );
     let mut table = Flash::new();
     table.entries[1] = page::<7, _>();
     assert_eq!(
-        image.map(&mut table, 0x4000_0020, 0x4001_ffff),
+        image.map(&mut table, at(0x4000_0020), at(0x4001_ffff)),
         Err(BootFailure::Mmu(MmuFailure::Occupied))
     );
     assert_eq!(table.writes(), 0, "a refused span writes nothing");
@@ -274,7 +315,7 @@ fn an_image_keeps_the_loader_s_equal_entries_and_refuses_another_page() {
 
 #[test]
 fn an_image_refuses_an_empty_reversed_or_outside_span_unwritten() {
-    let image = FlashImage { offset: 0x1_0000 };
+    let image = image_at(0x1_0000);
     let mut table = Flash::new();
     for (start, end, failure) in [
         (0x4001_0000, 0x4001_0000, MmuFailure::Misaligned),
@@ -284,7 +325,7 @@ fn an_image_refuses_an_empty_reversed_or_outside_span_unwritten() {
         (0x4000_0000, u32::MAX, MmuFailure::OutsideWindow),
     ] {
         assert_eq!(
-            image.map(&mut table, start, end),
+            image.map(&mut table, at(start), at(end)),
             Err(BootFailure::Mmu(failure)),
             "{start:#x}..{end:#x}"
         );
@@ -295,22 +336,26 @@ fn an_image_refuses_an_empty_reversed_or_outside_span_unwritten() {
 #[test]
 fn a_reader_takes_a_region_inside_the_mapped_span_with_its_flash_address() {
     let mut table = Flash::new();
-    let image = FlashImage { offset: 0x1_0000 };
+    let image = image_at(0x1_0000);
     // Pages 1 and 2 of the window: 0x4001_0000..0x4003_0000.
-    let mapped = image.map(&mut table, 0x4001_0020, 0x4002_0021).unwrap();
+    let mapped = image
+        .map(&mut table, at(0x4001_0020), at(0x4002_0021))
+        .unwrap();
     assert_eq!(
-        mapped.region(0x4001_0000, 0x2_0000),
+        mapped.region(at(0x4001_0000), bytes(0x2_0000)),
         Ok(ImageRegion {
-            virtual_start: 0x4001_0000,
-            physical_start: 0x2_0000,
-            bytes: 0x2_0000,
+            virtual_start: at(0x4001_0000),
+            physical_start: Address::new(0x2_0000),
+            bytes: bytes(0x2_0000),
         })
     );
     assert_eq!(
-        mapped.region(0x4002_0010, 0x10).map(|r| r.physical_start),
-        Ok(0x3_0010)
+        mapped
+            .region(at(0x4002_0010), bytes(0x10))
+            .map(|r| r.physical_start),
+        Ok(Address::new(0x3_0010))
     );
-    for (start, bytes) in [
+    for (start, count) in [
         // Below the span, though inside the window.
         (0x4000_fffc, 0x8),
         // Past the span's end by one byte.
@@ -319,9 +364,9 @@ fn a_reader_takes_a_region_inside_the_mapped_span_with_its_flash_address() {
         (0x4001_0000, u32::MAX),
     ] {
         assert_eq!(
-            mapped.region(start, bytes),
+            mapped.region(at(start), bytes(count)),
             Err(MmuFailure::Unmapped),
-            "{start:#x}+{bytes:#x}"
+            "{start:#x}+{count:#x}"
         );
     }
 }

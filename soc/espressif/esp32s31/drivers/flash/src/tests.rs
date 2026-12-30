@@ -9,10 +9,13 @@ use std::{vec, vec::Vec};
 use oer_ip_espressif_spi1_mem_c_block::registers::CommandPort as Spi1;
 use oer_portable_machine_model::JournalLog;
 use oer_portable_time_values::Duration;
+use oer_portable_values_address_space::{Address, Offset};
+use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_family_boot::{
     BootFailure, WaitFailure,
+    flash::{Candidate, Candidates},
     wait::{BootBudget, BootDeadline, BootWait},
 };
 
@@ -36,8 +39,11 @@ const fn wait(name: &'static str) -> BootWait {
     }
 }
 
+/// The module's flash: 16 MiB.
+const CAPACITY: u32 = 16 * 1024 * 1024;
+
 const FLASH: FlashGeometry = FlashGeometry {
-    capacity: 16 * 1024 * 1024,
+    capacity: Offset::new(CAPACITY),
 };
 
 /// The command port over `words`.
@@ -55,7 +61,7 @@ fn read_over(words: &mut [u32], address: u32, destination: &mut [u32]) -> Result
     read(
         &mut port(words),
         FLASH,
-        address,
+        Address::new(address),
         destination,
         wait("flash-command"),
         &deadline,
@@ -128,7 +134,7 @@ fn a_sweep_s_region_is_a_page_a_candidate_and_three_more() {
         (4, 1, Some(3)),
         (3, 0, None),
         (3, 4, None),
-        // A mask's bits.
+        // The most candidates.
         (19, 16, Some(3)),
         (20, 17, None),
     ] {
@@ -142,7 +148,13 @@ fn a_sweep_s_region_is_a_page_a_candidate_and_three_more() {
 
 #[test]
 fn the_window_is_the_middle_of_the_first_longest_run_of_three() {
-    let window = |mask| select_window::<12>(mask).map(Index::get);
+    /// The candidates whose bits `mask` has.
+    fn passed(mask: u16) -> Candidates {
+        Candidate::every()
+            .filter(|candidate| mask >> candidate.get() & 1 != 0)
+            .fold(Candidates::NONE, Candidates::with)
+    }
+    let window = |mask| select_window::<12>(passed(mask)).map(Index::get);
     assert_eq!(window(0), None);
     assert_eq!(window(0b110_1101_1011), None);
     assert_eq!(window(0xf000), None, "beyond the candidates");
@@ -151,5 +163,8 @@ fn the_window_is_the_middle_of_the_first_longest_run_of_three() {
     assert_eq!(window(0b1111_0111), Some(6));
     assert_eq!(window(0b111_0111), Some(1));
     assert_eq!(window(0xfff), Some(6));
-    assert_eq!(select_window::<16>(0xe000).map(Index::get), Some(14));
+    assert_eq!(
+        select_window::<16>(passed(0xe000)).map(Index::get),
+        Some(14)
+    );
 }

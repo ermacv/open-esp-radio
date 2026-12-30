@@ -10,6 +10,8 @@ description = "What the flash controller's reset clears: the flash controllers' 
 
 [dependencies]
 oer-board-host-link = { path = "../../../board/host-link" }
+oer-portable-values-address-space = { path = "../../../portable/values/address-space" }
+oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
 oer-build-registers-model = { path = "../../../build/registers/model" }
 oer-build-registers-shape = { path = "../../../build/registers/shape" }

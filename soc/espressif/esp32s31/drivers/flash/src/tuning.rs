@@ -37,22 +37,29 @@ use oer_ip_espressif_spi_mem_c_block::InputTiming;
 use oer_portable_machine_mmio::{Placement, read_volatile};
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::Deadlines;
+use oer_portable_values_address_space::{Address, Offset};
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_family_boot::{
     BootFailure, FlashFailure,
-    flash::FlashTiming,
+    flash::{Candidate, Candidates, FlashTiming, MOST_CANDIDATES},
+    mmu::Flash as FlashMemory,
     wait::{BootDeadline, BootWait},
 };
 
 use crate::{FLASH_START, FetchSuspended, Flash, FlashGeometry, read, rest::TimedReads};
 
-/// The bytes of a page of the sweep.
+/// A page of the sweep, as the cache reads it.
 ///
-/// SOURCE: esp-hal 1f646c5 `esp-hal/src/flash/tuning.rs:6-23`.
-pub const TUNING_PAGE_BYTES: u32 = 4096;
+/// SOURCE: esp-hal 1f646c5 `esp-hal/src/flash/tuning.rs:6-23` (4096 bytes).
+pub type TuningPage = [u32; 1024];
 
-/// A page of the sweep.
-pub type TuningPage = [u32; TUNING_PAGE_BYTES as usize / size_of::<u32>()];
+/// The bytes of a page of the sweep.
+pub const TUNING_PAGE_BYTES: Offset = const {
+    match Offset::of_usize(size_of::<TuningPage>()) {
+        Some(bytes) => bytes,
+        None => panic!("a page's bytes fit 32 bits"),
+    }
+};
 
 /// The direct reference's words: a 128-byte prefix at flash address 0.
 const PREFIX_WORDS: usize = 32;
@@ -60,7 +67,7 @@ const PREFIX_WORDS: usize = 32;
 /// The flash pages the sweep compares; nothing else reads them.
 pub struct TuningRegion<'a, const PAGES: usize> {
     /// The flash address of the first page.
-    pub flash_address: u32,
+    pub flash_address: Address<FlashMemory>,
     /// The pages in the flash's window, as the cache reads them.
     pub mapped: &'a [TuningPage; PAGES],
     /// Where the sweep keeps what it compares them with, read through the command port first:
@@ -90,11 +97,11 @@ pub struct TuningProfile<'a, const CANDIDATES: usize> {
 
 /// The pages of `pages` no candidate reads, the first ones: at least three
 /// beside one for each candidate; or `None` when there are fewer, or when
-/// the candidates are none or more than a mask's bits.
+/// the candidates are none or more than a sweep tries.
 ///
 /// SOURCE: esp-hal 1f646c5 `esp-hal/src/flash/tuning.rs:6-23`.
 pub(crate) const fn untouched_pages(pages: usize, candidates: usize) -> Option<usize> {
-    if candidates == 0 || candidates > u16::BITS as usize {
+    if candidates == 0 || candidates > MOST_CANDIDATES {
         return None;
     }
     match pages.checked_sub(candidates) {
@@ -103,15 +110,17 @@ pub(crate) const fn untouched_pages(pages: usize, candidates: usize) -> Option<u
     }
 }
 
-/// The middle of the longest run of at least three set bits among the
-/// candidates' bits of `mask`; a tie keeps the first run.
+/// The middle of the longest run of at least three candidates of `passed`; a
+/// tie keeps the first run.
 ///
 /// SOURCE: esp-hal 1f646c5 `esp-hal/src/flash/tuning.rs:25-53`.
-pub(crate) fn select_window<const CANDIDATES: usize>(mask: u16) -> Option<Index<CANDIDATES>> {
+pub(crate) fn select_window<const CANDIDATES: usize>(
+    passed: Candidates,
+) -> Option<Index<CANDIDATES>> {
     let mut longest: Option<(Index<CANDIDATES>, usize)> = None;
     let mut run: Option<(Index<CANDIDATES>, usize)> = None;
-    for (candidate, bit) in Index::every().zip(bits()) {
-        run = (mask & bit != 0).then(|| match run {
+    for (candidate, place) in Index::every().zip(Candidate::every()) {
+        run = passed.holds(place).then(|| match run {
             // At most one more than the candidates.
             Some((start, length)) => (start, length.wrapping_add(1)),
             None => (candidate, 1),
@@ -126,11 +135,6 @@ pub(crate) fn select_window<const CANDIDATES: usize>(mask: u16) -> Option<Index<
         .filter(|(_, length)| *length >= 3)
         // The run's middle lies inside it.
         .map(|(start, length)| start.advance(length / 2))
-}
-
-/// One bit for each candidate, the first one's the lowest.
-fn bits() -> impl Iterator<Item = u16> + Clone {
-    core::iter::successors(Some(1_u16), |bit| bit.checked_mul(2))
 }
 
 /// Whether the mapped page reads through the cache as `reference`: each of
@@ -198,7 +202,7 @@ impl<P: Placement, Q: Placement, K: Placement> Flash<P, Q, K> {
         read(
             &mut self.port,
             profile.flash,
-            0,
+            Address::new(0),
             &mut prefix,
             profile.waits.command,
             deadline,
@@ -250,39 +254,39 @@ impl<P: Placement, Q: Placement, K: Placement> Flash<P, Q, K> {
         } = sweep.profile;
         self.at_rest(suspended, waits.idle, deadline)?
             .select_tuning_clock();
-        let mut direct_mask = 0_u16;
-        for (&timing, bit) in timings.iter().zip(bits()) {
+        let mut direct = Candidates::NONE;
+        for (&timing, candidate) in timings.iter().zip(Candidate::every()) {
             self.at_rest(suspended, waits.idle, deadline)?
                 .apply(timing, TimedReads::CommandPort);
             let mut received = [0_u32; PREFIX_WORDS];
             read(
                 &mut self.port,
                 flash,
-                0,
+                Address::new(0),
                 &mut received,
                 waits.command,
                 deadline,
             )?;
             if received == *sweep.prefix {
-                direct_mask |= bit;
+                direct = direct.with(candidate);
             }
         }
         // Each candidate reads its own untouched page, so no cache hit
         // passes it falsely.
-        let mut cache_mask = 0_u16;
-        let candidates = timings.iter().zip(bits());
+        let mut cached = Candidates::NONE;
+        let candidates = timings.iter().zip(Candidate::every());
         let pages = sweep.pages().skip(Sweep::<PAGES, CANDIDATES>::UNTOUCHED);
-        for ((&timing, bit), (mapped, reference)) in candidates.zip(pages) {
-            if direct_mask & bit == 0 {
+        for ((&timing, candidate), (mapped, reference)) in candidates.zip(pages) {
+            if !direct.holds(candidate) {
                 continue;
             }
             self.at_rest(suspended, waits.idle, deadline)?
                 .apply(timing, TimedReads::CommandPortAndCache);
             if reads_back(mapped, reference) {
-                cache_mask |= bit;
+                cached = cached.with(candidate);
             }
         }
-        let best = select_window::<CANDIDATES>(cache_mask).ok_or(FlashFailure::NoStableWindow)?;
+        let best = select_window::<CANDIDATES>(cached).ok_or(FlashFailure::NoStableWindow)?;
         self.at_rest(suspended, waits.idle, deadline)?
             .apply(best.read(timings), TimedReads::CommandPortAndCache);
         // The pages no candidate read, through the cache at the chosen
@@ -293,9 +297,10 @@ impl<P: Placement, Q: Placement, K: Placement> Flash<P, Q, K> {
             .all(|(mapped, reference)| reads_back(mapped, reference))
         {
             Ok(FlashTiming {
-                index: best.to_u8(),
-                direct_mask,
-                cache_mask,
+                // At most sixteen candidates (`UNTOUCHED`): nothing is clamped.
+                chosen: Candidate::clamped(best.get()),
+                direct,
+                cached,
             })
         } else {
             Err(FlashFailure::CacheMismatch.into())

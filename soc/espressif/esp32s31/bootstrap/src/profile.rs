@@ -123,7 +123,7 @@ pub static TUNING_REFERENCE: Place<ProgramRight, TuningPages> = Place::new([[0; 
 /// equal here.
 pub const TUNING_PAGES: usize = const {
     let bytes = oer_soc_espressif_esp32s31_platform_layout::LAYOUT.flash_tuning_reference_bytes;
-    let page = flash::TUNING_PAGE_BYTES;
+    let page = flash::TUNING_PAGE_BYTES.get();
     if oer_soc_espressif_esp32s31_platform_layout::LINK.flash_tuning_page_bytes != page {
         panic!("the flash tuning sweep's page differs from the layout's");
     }
