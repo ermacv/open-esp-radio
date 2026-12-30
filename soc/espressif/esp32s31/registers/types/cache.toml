@@ -34,10 +34,10 @@ sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_COD
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_L1_CACHE_COUNTERS_20261226"]
 
 [review.entity."L1_DBUS0_ACS_MISS_CNT.L1_DBUS0_MISS_CNT"]
-sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_L1_CACHE_COUNTERS_20261226"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_L1_CACHE_COUNTERS_20261226", "HW_S31_DATA_BUS_WAIT_20261230"]
 
 [review.entity."L1_DBUS0_ACS_CONFLICT_CNT.L1_DBUS0_CONFLICT_CNT"]
-sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_L1_CACHE_COUNTERS_20261226"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_L1_CACHE_COUNTERS_20261226", "HW_S31_DATA_BUS_WAIT_20261230"]
 
 [review.entity."L1_DBUS0_ACS_NXTLVL_RD_CNT.L1_DBUS0_NXTLVL_RD_CNT"]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_L1_CACHE_COUNTERS_20261226"]
@@ -2708,7 +2708,7 @@ reset = { value = 0x0 }
 name = "L1_DBUS0_MISS_CNT"
 bits = "31:0"
 class = "read-only"
-description = "The register records the number of missing when bus0 accesses L1-DCache. On the stand it counts nothing: 0 beside 4 096 lines filled."
+description = "The register records the number of missing when bus0 accesses L1-DCache. On the stand it counts the cycles that the accesses waited, 112 to 129 a line filled for loads."
 
 [[registers]]
 name = "L1_DBUS0_ACS_CONFLICT_CNT"
@@ -2720,7 +2720,7 @@ reset = { value = 0x0 }
 name = "L1_DBUS0_CONFLICT_CNT"
 bits = "31:0"
 class = "read-only"
-description = "The register records the number of access-conflicts when bus0 accesses L1-DCache. On the stand it counts the cycles that the accesses waited, some 129 a line filled."
+description = "The register records the number of access-conflicts when bus0 accesses L1-DCache. On the stand it counts nothing: 0 beside 4 096 lines filled."
 
 [[registers]]
 name = "L1_DBUS0_ACS_NXTLVL_RD_CNT"
