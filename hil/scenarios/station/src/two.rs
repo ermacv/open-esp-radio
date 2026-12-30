@@ -2,6 +2,7 @@
 //! asks them for an uplink by a Trigger, and what each receives then. One join a case; the rows go forth and back, by
 //! which a change of the air shows itself.
 
+use std::net::UdpSocket;
 use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Main, Role, Scenario, check};
@@ -12,7 +13,10 @@ use oer_protocols_ieee802_wire::Eui48;
 use serde_json::{Value, json};
 
 use crate::he::demanding;
-use crate::measured::{FLOOD, Joined, LASTS, OCTETS, channel, mbit, moved, moves, paced, told};
+use crate::measured::{
+    FLOOD, Goes, Joined, LASTS, NINE, OCTETS, channel, counted, mbit, moved, moves, opens, paced,
+    told, way_to,
+};
 use crate::network::{Listens, NEEDS, Network};
 use crate::station::{DUT, joins_at, leases_at, names_to, stands_at};
 use crate::{LINK, leaves_at};
@@ -25,11 +29,18 @@ const ROLES: &[Role] = &[
     Role::new(OTHER, IMAGE, &[Request::KEYS]),
 ];
 
-const CASES: [Case; 1] = [Case {
-    name: "the-router-to-two",
-    within: Duration::from_secs(480),
-    run: to_two,
-}];
+const CASES: [Case; 2] = [
+    Case {
+        name: "the-router-to-two",
+        within: Duration::from_secs(480),
+        run: to_two,
+    },
+    Case {
+        name: "the-two-to-the-router",
+        within: Duration::from_secs(480),
+        run: from_two,
+    },
+];
 
 pub fn main() -> Main {
     oer_hil_host_harness::main(
@@ -52,15 +63,42 @@ enum Router {
     DoesNot,
 }
 
-/// Whom this host sends in a row, more to each than the air carries to both, and what the router does beside.
-const ROWS: [(&[&str], Router); 4] = [
-    (&[DUT], Router::Counts),
-    (&[OTHER], Router::Counts),
-    (&[DUT, OTHER], Router::Counts),
-    (&[DUT], Router::DoesNot),
-];
+/// Which way the datagrams of a row go, of all its stations at once.
+#[derive(Clone, Copy)]
+enum Ways {
+    /// This host's to them, more to each than the air carries to both.
+    To,
+    /// Theirs, each as fast as it goes.
+    From,
+    /// Both.
+    Both,
+}
+
+/// The stations of a row, the way of its datagrams, and what the router does beside.
+type Row = (&'static [&'static str], Ways, Router);
 
 fn to_two(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const ROWS: [Row; 4] = [
+        (&[DUT], Ways::To, Router::Counts),
+        (&[OTHER], Ways::To, Router::Counts),
+        (&[DUT, OTHER], Ways::To, Router::Counts),
+        (&[DUT], Ways::To, Router::DoesNot),
+    ];
+    forth_and_back(cx, &ROWS)
+}
+
+/// A Trigger asks for what a station has to send, so here they have.
+fn from_two(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const ROWS: [Row; 4] = [
+        (&[DUT], Ways::From, Router::Counts),
+        (&[OTHER], Ways::From, Router::Counts),
+        (&[DUT, OTHER], Ways::From, Router::Counts),
+        (&[DUT, OTHER], Ways::Both, Router::Counts),
+    ];
+    forth_and_back(cx, &ROWS)
+}
+
+fn forth_and_back(cx: &mut Cx<'_>, rows: &[Row]) -> Result<(), Failure> {
     let network = Network::of(cx, RouterSecurity::Wpa3, demanding(HeBasicSet::To7))?;
     let mut stations = Vec::new();
     for role in [DUT, OTHER] {
@@ -78,8 +116,8 @@ fn to_two(cx: &mut Cx<'_>) -> Result<(), Failure> {
             .collect()
     };
     let before = fell(cx)?;
-    for (number, (roles, router)) in ROWS.iter().chain(ROWS.iter().rev()).enumerate() {
-        let told = row(cx, &stations, number, roles, *router)?;
+    for (number, of) in rows.iter().chain(rows.iter().rev()).enumerate() {
+        let told = row(cx, &stations, number, *of)?;
         cx.measure(format!("row-{number}"), told);
     }
     let now = fell(cx)?;
@@ -89,13 +127,12 @@ fn to_two(cx: &mut Cx<'_>) -> Result<(), Failure> {
     check(now == before, format!("a link fell: {before:?}, {now:?}"))
 }
 
-/// This host's datagrams go to the stations of `roles` at once, for the time of a row.
+/// The datagrams of a row go, for its time.
 fn row(
     cx: &mut Cx<'_>,
     stations: &[Station],
     number: usize,
-    roles: &[&str],
-    router: Router,
+    (roles, ways, router): Row,
 ) -> Result<Value, Failure> {
     let named = |what: &str| format!("row-{number}-{what}");
     let counts = match router {
@@ -116,14 +153,25 @@ fn row(
             joined.own,
         )?);
     }
-    let mut posted = Vec::new();
-    for Station { role, .. } in of_row() {
-        posted.push(cx.device(role)?.post(moves(Way::FromTheHost))?);
+    let mut ends = Vec::new();
+    for station in of_row() {
+        ends.push(match ways {
+            Ways::To => None,
+            Ways::From | Ways::Both => Some(opens(&station.joined.socket)?),
+        });
     }
-    let whole = LASTS.saturating_add(Duration::from_millis(500));
+    let mut posted = Vec::new();
+    for (Station { role, .. }, own) in of_row().zip(ends) {
+        let asked = match (ways, own) {
+            (Ways::To, _) | (_, None) => moves(Way::FromTheHost),
+            (Ways::From, Some(own)) => way_to(own, Goes::One),
+            (Ways::Both, Some(own)) => way_to(own, Goes::Both(None)),
+        };
+        posted.push(cx.device(role)?.post(asked)?);
+    }
     let went: Vec<_> = std::thread::scope(|scope| {
         let senders: Vec<_> = of_row()
-            .map(|station| scope.spawn(|| paced(&station.joined.socket, (FLOOD, OCTETS), whole)))
+            .map(|station| scope.spawn(move || this_host(&station.joined.socket, ways)))
             .collect();
         senders.into_iter().map(|sender| sender.join()).collect()
     });
@@ -131,7 +179,7 @@ fn row(
     for (((Station { role, joined }, posted), went), before) in
         of_row().zip(posted).zip(went).zip(before)
     {
-        let (went, unsent) =
+        let ((went, unsent), (came, octets, us)) =
             went.map_err(|_| Failure::Defect("the sender of this host ended".to_owned()))?;
         let moved = moved(cx.device(role)?.wait(posted, BEHIND)?)?;
         let behind = Network::link(cx, &named(&format!("{role}-ends")), joined.own)?;
@@ -140,6 +188,9 @@ fn row(
             json!({
                 "device": told(&moved),
                 "mbit_per_s": mbit(moved.octets.into(), moved.us.into()),
+                "came_here": came,
+                "mbit_per_s_here": mbit(octets, us),
+                "at_it_meanwhile": moved.meanwhile,
                 "went": went,
                 "unsent": unsent,
                 "sent_again": behind.tx_retries.saturating_sub(before.tx_retries),
@@ -170,10 +221,36 @@ fn row(
         .collect();
     Ok(json!({
         "to": roles,
+        "ways": match ways {
+            Ways::To => "to them",
+            Ways::From => "from them",
+            Ways::Both => "both ways",
+        },
         "stations": each,
         "the_routers_he_ppdus": shared,
         "the_ear": heard,
     }))
+}
+
+/// This host's part of a row: how many datagrams went and how many of them it refused, and what came to it.
+fn this_host(socket: &UdpSocket, ways: Ways) -> ((u32, u32), (u64, u64, u128)) {
+    let sends = |whole| paced(socket, (FLOOD, OCTETS), whole);
+    match ways {
+        Ways::To => (
+            sends(LASTS.saturating_add(Duration::from_millis(500))),
+            (0, 0, 0),
+        ),
+        Ways::From => ((0, 0), counted(socket)),
+        Ways::Both => std::thread::scope(|scope| {
+            // The device begins behind the first echo, which its question follows.
+            let went = scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(500));
+                sends(NINE)
+            });
+            let came = counted(socket);
+            (went.join().unwrap_or((0, 0)), came)
+        }),
+    }
 }
 
 /// How long a device may take to answer behind its time, and the router to end its count.

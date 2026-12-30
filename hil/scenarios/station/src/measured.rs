@@ -631,7 +631,7 @@ fn fastest(rate: Option<&Bitrate>, wide: Wide) -> Result<(), Failure> {
 }
 
 /// How long this host sends beside the device's ten seconds, so that the last lies within.
-const NINE: Duration = Duration::from_secs(9);
+pub const NINE: Duration = Duration::from_secs(9);
 
 /// What went both ways at once.
 struct Both {
@@ -694,7 +694,7 @@ fn both_ways(
 
 /// Which way the datagrams go as the device sends.
 #[derive(Clone, Copy)]
-enum Goes {
+pub enum Goes {
     /// From it alone, as fast as it can.
     One,
     /// Both ways, the device's at so many thousands of bits a second.
@@ -708,6 +708,24 @@ fn from_the_station(
     goes: Goes,
     beside: &mut Beside,
 ) -> Result<(serde_json::Value, Moved), Failure> {
+    let own = opens(socket)?;
+    cx.device(DUT)?.profile_from_here();
+    let posted = cx.device(DUT)?.post(way_to(own, goes))?;
+    let (came, octets, us) = while_it_goes(cx, beside, || counted(socket))?;
+    let moved = moved(cx.device(DUT)?.wait(posted, LASTS.saturating_add(BEHIND))?)?;
+    owners(cx, moved.spent, frames(&moved))?;
+    let told = json!({
+        "device": told(&moved),
+        "came": came,
+        "missing": u64::from(moved.datagrams).saturating_sub(came),
+        "us": us,
+        "mbit_per_s": mbit(octets, us),
+    });
+    Ok((told, moved))
+}
+
+/// Open the way back of `socket` to who was asked first, by an echo: this host's end of it.
+pub fn opens(socket: &UdpSocket) -> Result<SocketAddrV4, Failure> {
     let own = match socket.local_addr().map_err(io("a socket"))? {
         std::net::SocketAddr::V4(own) => own,
         std::net::SocketAddr::V6(own) => {
@@ -717,38 +735,30 @@ fn from_the_station(
             ));
         }
     };
-    // The way back is open to who was asked first, and its echo is the first that comes.
+    // Its echo is the first that comes.
     socket.send(&[0; 1]).map_err(io("a datagram"))?;
     let mut text = [0; 2_048];
     socket
         .set_read_timeout(Some(Duration::from_secs(2)))
         .map_err(io("a socket"))?;
     socket.recv(&mut text).map_err(io("an echo"))?;
-    cx.device(DUT)?.profile_from_here();
-    let posted = cx.device(DUT)?.post(way_to(own, goes))?;
-    let (came, octets, span) = while_it_goes(cx, beside, || {
-        let (mut came, mut octets) = (0_u64, 0_u64);
-        let mut span: Option<(Instant, Instant)> = None;
-        // It ends as nothing comes for the time of the socket.
-        while let Ok(length) = socket.recv(&mut text) {
-            let now = Instant::now();
-            came = came.saturating_add(1);
-            octets = octets.saturating_add(u64::try_from(length).unwrap_or(0));
-            span = Some((span.map_or(now, |(first, _)| first), now));
-        }
-        (came, octets, span)
-    })?;
-    let moved = moved(cx.device(DUT)?.wait(posted, LASTS.saturating_add(BEHIND))?)?;
-    owners(cx, moved.spent, frames(&moved))?;
+    Ok(own)
+}
+
+/// The datagrams that come to `socket` until nothing comes for the time of the socket: how many, their octets, and the
+/// microseconds from the first to the last.
+pub fn counted(socket: &UdpSocket) -> (u64, u64, u128) {
+    let mut text = [0; 2_048];
+    let (mut came, mut octets) = (0_u64, 0_u64);
+    let mut span: Option<(Instant, Instant)> = None;
+    while let Ok(length) = socket.recv(&mut text) {
+        let now = Instant::now();
+        came = came.saturating_add(1);
+        octets = octets.saturating_add(u64::try_from(length).unwrap_or(0));
+        span = Some((span.map_or(now, |(first, _)| first), now));
+    }
     let us = span.map_or(0, |(first, last)| last.duration_since(first).as_micros());
-    let told = json!({
-        "device": told(&moved),
-        "came": came,
-        "missing": u64::from(moved.datagrams).saturating_sub(came),
-        "us": us,
-        "mbit_per_s": mbit(octets, us),
-    });
-    Ok((told, moved))
+    (came, octets, us)
 }
 
 /// Send `offered` bits a second in texts of `octets` for `whole`, numbered: how many went, and how many of them this host refused.
@@ -874,7 +884,7 @@ struct Taken {
     refused: Option<Counts>,
 }
 
-fn way_to(own: SocketAddrV4, goes: Goes) -> MoveDatagrams {
+pub fn way_to(own: SocketAddrV4, goes: Goes) -> MoveDatagrams {
     let (address, port) = (own.ip().octets(), own.port());
     match goes {
         Goes::One => moves(Way::ToTheHost { address, port }),

@@ -8,7 +8,9 @@ receives then. Its library is that of [`station`](../station/README.md).
 
 In one join of each, forth and back, this host sends for ten seconds a row to the `dut` alone, to the `other` alone, and to
 both at once, to each more than the air carries, and to the `dut` alone without the router's count, by which one sees
-whether the count changes what it counts. Beside each row stand:
+whether the count changes what it counts (`the-router-to-two`). In the other case, `the-two-to-the-router`, the boards
+send, as fast as each goes: one alone, the other, both at once, and both while this host sends to both, for a Trigger asks
+for what a station has to send. Beside each row stand:
 
 - **the router's own count of its HE PPDUs**, all of them and those of several users by resource units and by spatial
   streams, sent and triggered (`CountSharedPpdus` of the [router](../../../lab/router/README.md));
