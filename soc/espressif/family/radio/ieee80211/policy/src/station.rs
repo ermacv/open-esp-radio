@@ -125,11 +125,47 @@ const fn longest_ampdu(buffers: usize) -> Option<HtAmpduParameters> {
 ///   (IEEE Std 802.11-2024, 26.7.2 and Table 9-376). Its reports have one column, of one antenna.
 /// - 16 us of padding behind a frame and behind a Trigger: a wish for time, and the vendor's own values.
 ///
-/// What the vendor's station says besides, and nobody has shown of our MAC, is not said: the feedback in
-/// answer to a Trigger, the grouping of 16, the finer codebooks, the CQI without a Trigger, TWT, the
-/// Multi-STA BlockAck of 32 bits and more LTFs for several RUs.
+/// What the vendor's station says besides is not said, for nobody has shown it of our MAC. All that its
+/// element has by default, by the standard's fields (IEEE Std 802.11-2024, 9.4.2.247); a field that is
+/// not here is zero there and with us:
 ///
-/// SOURCE(esp32s31): complete `libnet80211[ieee80211_he.o]::ieee80211_add_hecap`.
+/// | Field | Bits | The vendor's station | This one |
+/// |---|---|---|---|
+/// | **HE MAC Capabilities** | | `03 18 9c ca 10 80` | `00 08 00 00 00 00` |
+/// | +HTC-HE | 0 | yes | no |
+/// | TWT requester | 1 | yes | no |
+/// | padding behind a Trigger | 11:10 | 16 us | 16 us |
+/// | TIDs of one received aggregate | 14:12 | two | one |
+/// | TRS | 18 | yes | no |
+/// | BSR | 19 | yes | no |
+/// | broadcast TWT | 20 | yes | no |
+/// | BlockAck bitmap of 32 bits | 21 | **no** | no |
+/// | ack-enabled aggregates | 23 | yes | no |
+/// | OM Control | 25 | yes | no |
+/// | a longer A-MPDU, the exponent's extension | 28:27 | 1 | 0 |
+/// | flexible TWT schedule | 30 | yes | no |
+/// | Control frames to several BSSs | 31 | yes | no |
+/// | NDP feedback report | 36 | yes | no |
+/// | a Trigger in an HT or a VHT PPDU | 47 | yes | no |
+/// | **HE PHY Capabilities** | | `00 10 8a 1b 0d c0 1f 00 02 82 01` | `00 00 00 00 0d 00 00 00 00 80 00` |
+/// | device class A | 12 | yes | no |
+/// | LDPC of the payload | 13 | no | the port's |
+/// | an NDP of 4x HE-LTF and 3.2 us | 17 | yes | no |
+/// | STBC received | 19 | yes | no |
+/// | uplink MU-MIMO in a part of the width | 23 | yes | no |
+/// | DCM sent, received | 25:24, 28:27 | 16-QAM both | none |
+/// | SU beamformee, its streams | 32, 36:34 | yes, four | yes, four |
+/// | reports of Ng 16, SU and MU | 46, 47 | yes | no |
+/// | the finer codebooks, SU and MU | 48, 49 | yes | no |
+/// | reports by a Trigger: SU, MU, CQI | 50, 51, 52 | yes | no |
+/// | 20 MHz in an HE PPDU of 40 MHz | 65 | yes | no |
+/// | the CQI without a Trigger | 73 | yes | no |
+/// | nominal packet padding | 79:78 | 16 us | 16 us |
+/// | more HE-LTFs in a PPDU of several units | 80 | yes | no |
+///
+/// DCM, STBC, the beamformee and the reports by a Trigger are its configuration's to take back.
+///
+/// SOURCE(esp32s31): BLOB_LIBNET80211_HE_CAPABILITIES_ANNOUNCED_20261231.
 ///
 /// An HE-MCS that is not the last of a range which the element can name does not build:
 ///

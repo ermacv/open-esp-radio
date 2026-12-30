@@ -52,6 +52,22 @@ const AMPDU_LENGTHS: AmpduLengthTable =
 
 /// What the port does at the most. A form that no run has shown over the MAC's queues is not here:
 /// HE's LDPC and its dual carrier modulation, and HE at 40 MHz.
+///
+/// **What has no switch.** For these abilities of HE the vendor's code writes no register, so a port that
+/// takes one up has nothing to set and a run to make:
+///
+/// - the reception of HE MU by units: the MAC takes a unit by the STA-IDs that an association writes;
+/// - the reception of HE MU by MU-MIMO: the same, and no group;
+/// - the reception of STBC: a board of ours took such frames without a word written;
+/// - the reception of DCM;
+/// - a Multi-STA BlockAck to our frames: the vendor expects the MAC to take our part by the AID;
+/// - the CQI: a kind of the sounding report, whose switches are on;
+/// - spatial reuse: no threshold, group of colours or power in the vendor's code, and nobody knows of one
+///   in the hardware.
+///
+/// Where that was searched is said by the source, so that nobody searches it again.
+/// SOURCE(esp32s31): BLOB_S31_HE_ABILITIES_WITHOUT_A_SWITCH_20261231,
+/// HIL_OPEN_HE20_STBC_NSTS_2026_07_30.
 pub const CAPS: LowerMacCapabilities = LowerMacCapabilities {
     bands: Band::Ghz2_4.set(),
     formats: FormatWidths {
