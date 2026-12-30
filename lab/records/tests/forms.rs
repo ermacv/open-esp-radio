@@ -18,9 +18,9 @@ use oer_lab_records::{
     preempt::Preemption,
     readiness::{Emission, Readiness},
     router::{
-        CaptureWidth, EchoCount, HeBasicSet, ManagementProtection, PersonalTransition,
-        RouterAccessCategory, RouterChannelWidth, RouterCoexistence, RouterFormat, RouterOperation,
-        RouterSecurity, RsnOverriding,
+        CaptureWidth, EchoCount, HeBasicSet, HeGuard, HeldRate, ManagementProtection,
+        PersonalTransition, RouterAccessCategory, RouterChannelWidth, RouterCoexistence,
+        RouterFormat, RouterOperation, RouterSecurity, RsnOverriding,
     },
     standing::Standing,
     station_link::{
@@ -462,6 +462,25 @@ fn a_router_operation_is_tagged_by_its_name() {
                 station: Some(mac()),
             },
             r#"{"router":"set-airtime-limit","ac":"vi","low_us":1,"high_us":2,"station":"02:00:00:00:00:01"}"#,
+        ),
+        (
+            RouterOperation::HoldRate {
+                rate: HeldRate::He {
+                    mcs: 9,
+                    guard: HeGuard::Ns1600,
+                },
+            },
+            r#"{"router":"hold-rate","rate":{"he":{"mcs":9,"guard":"ns1600"}}}"#,
+        ),
+        (
+            RouterOperation::HoldRate {
+                rate: HeldRate::Ht { mcs: 7 },
+            },
+            r#"{"router":"hold-rate","rate":{"ht":{"mcs":7}}}"#,
+        ),
+        (
+            RouterOperation::LimitPower { dbm: 5 },
+            r#"{"router":"limit-power","dbm":5}"#,
         ),
         (
             RouterOperation::AirtimeLimits { mac: Some(mac()) },

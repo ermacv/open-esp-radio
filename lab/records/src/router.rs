@@ -43,6 +43,25 @@ pub enum HeBasicSet {
     To11,
 }
 
+/// The guard interval of an HE PPDU.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HeGuard {
+    Ns800,
+    Ns1600,
+    Ns3200,
+}
+
+/// One rate of one spatial stream, by which the router sends the stations of its format.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HeldRate {
+    /// MCS 0 to 7. The guard interval stays the router's choice.
+    Ht { mcs: u8 },
+    /// HE-MCS 0 to 11.
+    He { mcs: u8, guard: HeGuard },
+}
+
 /// What the router knows of a station: its radio's word of the association, and its program's of the formats.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -318,6 +337,14 @@ pub enum RouterOperation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         station: Option<String>,
     },
+    /// Have the AP send the stations of `rate`'s format by that rate alone, in place of its firmware's choice, until the
+    /// operation stops, which allows every rate again. Once it is so the client hears `Ready`. Needs the router held
+    /// exclusively. Result: null.
+    HoldRate { rate: HeldRate },
+    /// Have the AP's radio send nothing above `dbm`, 1 to 20, its beacons among it, until the operation stops, which gives
+    /// its own power back. Once the radio says that it is so the client hears `Ready`. Needs the router held exclusively.
+    /// Result: null, where the radio has the power that it had before; else the operation fails.
+    LimitPower { dbm: u8 },
     /// The AP radio's airtime limits and total threshold, and station
     /// `mac`'s own limits and pending airtime when given. Result: the
     /// router's `station::airtime::Airtime`.

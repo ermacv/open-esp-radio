@@ -16,7 +16,26 @@ use serde_json::json;
 use crate::measured::{Joined, Went, one_after_the_other, own_chains};
 use crate::network::{Listens, NEEDS, Network};
 use crate::station::{joins, leases, names, stands};
-use crate::{LINK, leaves, traffic};
+use crate::{LINK, held, leaves, traffic};
+
+/// The rows that are told and not judged, for the question what the router's rates are to the station.
+const HELD: [Case; 3] = [
+    Case {
+        name: "he-held",
+        within: Duration::from_secs(600),
+        run: held::he,
+    },
+    Case {
+        name: "ht-held",
+        within: Duration::from_secs(240),
+        run: held::ht,
+    },
+    Case {
+        name: "he-less-power",
+        within: Duration::from_secs(720),
+        run: held::he_less_power,
+    },
+];
 
 const CASES: [Case; 4] = [
     Case {
@@ -46,7 +65,10 @@ pub fn main() -> Main {
         Scenario::new("station-he", "hil-station-he", &[Request::KEYS]).using_air_exclusively();
     oer_hil_host_harness::main(
         &scenario,
-        &[Group::built(&[("dut", &["speed"])], &CASES).leasing(&NEEDS)],
+        &[
+            Group::built(&[("dut", &["speed"])], &CASES).leasing(&NEEDS),
+            Group::built(&[("dut", &["speed"])], &HELD).leasing(&NEEDS),
+        ],
     )
 }
 
@@ -93,7 +115,7 @@ fn ht(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )
 }
 
-const fn demanding(basic: HeBasicSet) -> RouterFormat {
+pub const fn demanding(basic: HeBasicSet) -> RouterFormat {
     RouterFormat::He {
         width: RouterChannelWidth::Mhz20,
         basic,

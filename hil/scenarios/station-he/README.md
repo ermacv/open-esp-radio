@@ -24,6 +24,16 @@ not judged: how fast each way was, at which MCS, and how busy the channel.
 that the size of the queue is unknown: all ones. A MAC that did not mask that octet for the CCMP (IEEE Std 802.11-2024,
 12.5.2.3.3) would link and get no lease, its frames acknowledged. What the router and the device counted by then is read out.
 
+Three cases more are told and not judged but for the link, and answer why the router sends as it does. In one join
+each, forth and back, this host offers 120 Mbit/s for ten seconds a row, more than the air carries, and the laptop hears
+at what level and by which rates the frames go:
+
+| Case | Its rows |
+| --- | --- |
+| `he-held` | the router's own choice; HE-MCS 5, 7, 8 and 9 held; 9 with 1.6 and with 3.2 us of guard interval |
+| `ht-held` | its own choice; HT MCS 7 held |
+| `he-less-power` | its own choice, HE-MCS 7 and 9 held; the same at 9 dBm at the most, and at 1 |
+
 Not here: an access point that has HE-MCS 0 to 7 alone, for `hostapd` takes its own maps from the driver; and the powers
 as `hostapd` read them, for it tells them to nobody.
 

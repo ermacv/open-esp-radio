@@ -605,6 +605,18 @@ impl Drivers for StandDrivers {
                             .to_owned(),
                     );
                 }
+                if matches!(
+                    request,
+                    oer_lab_records::router::RouterOperation::HoldRate { .. }
+                        | oer_lab_records::router::RouterOperation::LimitPower { .. }
+                ) && !covers(claims, &[Claim::exclusive(ROUTER)])
+                {
+                    return Err(
+                        "holding what the router sends by needs a lease that holds the router \
+                         exclusively"
+                            .to_owned(),
+                    );
+                }
                 crate::router::run(self.parent, request, &self.stand()?, &io, &self.journal)
             }
             Operation::Laptop { request } => {

@@ -30,7 +30,7 @@ use oer_lab_router::{
     station::{
         self,
         airtime::{self, AccessCategory, Limit},
-        stream,
+        held, stream,
     },
     station_wpa2,
 };
@@ -315,6 +315,25 @@ pub(crate) fn run(
                 &monitor::HostClock,
             )?)
         }
+        RouterOperation::HoldRate { rate } => {
+            let mut back = router.ssh.parallel();
+            let interface = router.interface.as_str();
+            held_while(
+                || held::hold_rate(&mut router.ssh, interface, *rate),
+                || told_to_stop(io),
+                || held::free_rate(&mut back, interface),
+            )
+        }
+        RouterOperation::LimitPower { dbm } => {
+            let mut back = router.ssh.parallel();
+            let (radio, interface) = (router.radio.as_str(), router.interface.as_str());
+            let before = held::power(&mut router.ssh, interface)?;
+            held_while(
+                || held::limit_power(&mut router.ssh, radio, interface, *dbm),
+                || told_to_stop(io),
+                || held::free_power(&mut back, radio, interface, before),
+            )
+        }
         RouterOperation::AirtimeLimits { mac: station } => {
             let station = station.as_deref().map(mac).transpose()?;
             json(airtime::read(
@@ -448,6 +467,30 @@ fn restore_airtime(router: &mut Fixture, journal: &Journal) -> Result<()> {
     Ok(())
 }
 
+/// `begins`, `stands` until the stop, and `ends`, which is made whatever became of the beginning: a script that failed may
+/// have done its work.
+fn held_while(
+    begins: impl FnOnce() -> Result<()>,
+    stands: impl FnOnce(),
+    ends: impl FnOnce() -> Result<()>,
+) -> Result<serde_json::Value> {
+    let begun = begins();
+    if begun.is_ok() {
+        stands();
+    }
+    match (begun, ends()) {
+        (Ok(()), Ok(())) => Ok(serde_json::Value::Null),
+        (Err(why), Ok(())) | (Ok(()), Err(why)) => Err(why),
+        (Err(why), Err(also)) => Err(format!("{why}; {also}")),
+    }
+}
+
+/// Tell the client that what it asked for stands, and wait for the stop.
+fn told_to_stop(io: &OperationIo) {
+    io.output.ready();
+    wait(io);
+}
+
 /// Wait until the operation is told to stop.
 fn wait(io: &OperationIo) {
     while !io.stop.load(Ordering::SeqCst) {
@@ -459,7 +502,7 @@ fn wait(io: &OperationIo) {
 const AP_DOWN: Duration = Duration::from_secs(20);
 
 /// Park the router: its end state after a lease is the stand's AP section
-/// disabled, no client of ours with its rules, no `hostapd_options` line of ours on its radio, the rest of its configuration kept, and no wireless interface
+/// disabled, no client of ours with its rules, no `hostapd_options` line of ours on its radio, no limit of its power, the rest of its configuration kept, and no wireless interface
 /// on its radio's PHY, so it does not radiate between leases: one netifd
 /// does not own, as a monitor a run added, is removed. A run's profile
 /// enables the section again. Its radio's airtime limits return to
@@ -491,6 +534,8 @@ fn quiet(router: &mut Fixture) -> Result<()> {
     router
         .ssh
         .run(&router::park_script(&router.radio, &router.ap_section)?)?;
+    // A limit of its power that was cut: the radio keeps it without an interface.
+    held::own_power(&mut router.ssh, &router.radio)?;
     let radio = quote(&router.radio)?;
     // The radio's PHY index, then every interface: `iw dev` lists nothing
     // for a PHY without interfaces, so only the script's exit, which `run`
@@ -599,6 +644,8 @@ fn phy_interfaces(listing: &str, index: u32) -> Result<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
     use oer_lab_capture::channel::ChannelWidth;
 
@@ -687,5 +734,27 @@ mod tests {
         assert!(radiating(SETTLED, "", "radio0").is_err(), "no PHY index");
         assert!(radiating(SETTLED, "0\ncommand failed: No such device", "radio0").is_err());
         assert!(radiating(SETTLED, "0\nphy#x\n", "radio0").is_err());
+    }
+
+    /// What was begun is ended also where the beginning failed, and a client is told only of one that stands.
+    #[test]
+    fn what_is_held_is_given_back_whatever_became_of_it() {
+        let refused = || Err("refused".to_owned());
+        for begins in [true, false] {
+            for ends in [true, false] {
+                let (stood, ended) = (Cell::new(false), Cell::new(false));
+                let answer = held_while(
+                    || if begins { Ok(()) } else { refused() },
+                    || stood.set(true),
+                    || {
+                        ended.set(true);
+                        if ends { Ok(()) } else { refused() }
+                    },
+                );
+                assert!(ended.get());
+                assert_eq!(stood.get(), begins);
+                assert_eq!(answer.is_ok(), begins && ends);
+            }
+        }
     }
 }

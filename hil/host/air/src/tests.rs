@@ -2,12 +2,13 @@
 
 use std::time::Duration;
 
+use oer_portable_values_power::Dbm;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_wire::phy::{LegacyRate, PhyRate};
 
 use crate::{
     Count, End, Listened, Rate, Refusal, Request, Response, Row, Station, Touch, Ways, joining,
-    judge, radiotap,
+    judge, levels, radiotap,
 };
 
 const SENDER: [u8; 6] = [2, 0, 0, 0, 0, 1];
@@ -83,6 +84,26 @@ impl File {
             self.at.subsec_micros(),
             length,
             length + more,
+        ] {
+            self.octets.extend(word.to_le_bytes());
+        }
+        self.octets.extend(kept);
+        self
+    }
+
+    /// `frame` at 6 Mb/s, heard at `dbm`.
+    fn at_level(mut self, dbm: i8, frame: &[u8]) -> Self {
+        let mut kept = vec![0, 0, 11, 0];
+        kept.extend(0b10_0110_u32.to_le_bytes());
+        kept.extend([0x10, 12, dbm.cast_unsigned()]);
+        kept.extend(frame);
+        self.at += Duration::from_millis(1);
+        let length = u32::try_from(kept.len()).unwrap();
+        for word in [
+            u32::try_from(self.at.as_secs()).unwrap(),
+            self.at.subsec_micros(),
+            length,
+            length,
         ] {
             self.octets.extend(word.to_le_bytes());
         }
@@ -372,6 +393,7 @@ fn a_header_of_the_stand_s_router_reads() {
     octets.extend([0x88, 0]);
     let read = radiotap::read(&octets).unwrap();
     assert_eq!((read.header, read.frame), (64, &[0x88, 0][..]));
+    assert_eq!(read.signal.map(Dbm::get), Some(-22));
     assert_eq!(read.fcs, radiotap::Fcs::Absent);
     assert_eq!(read.aggregate, Some(0x0231_d73c));
     let Some(PhyRate::Ht(rate)) = read.rate else {
@@ -521,4 +543,26 @@ fn a_joining_tells_what_its_request_and_its_response_say_of_he() {
     assert_eq!(of(&[response(SENDER, 17, &[])]), (None, granted(17, None)));
     let cut = [255, 3, 35, 0, 0, 33, 1, 0xf5];
     assert_eq!(of(&[request(&cut)]).0, Some(Request::default()));
+}
+
+/// The level and the rates are of the data frames to the one receiver: another's, and what is no data, are not counted.
+#[test]
+fn the_levels_are_of_the_data_to_one_receiver() {
+    const DATA: [u8; 2] = [0x08, 2];
+    let to = |receiver, control| between(control, RECEIVER, receiver, &[0; 8]);
+    let file = File::new()
+        .at_level(-31, &to(SENDER, DATA))
+        .at_level(-47, &to(SENDER, DATA))
+        .at_level(-33, &to(SENDER, DATA))
+        .at_level(-90, &to(STRANGER, DATA))
+        .at_level(-10, &to(SENDER, [0x10, 0]));
+    let heard = levels(&file.octets, Eui48::new(SENDER)).unwrap();
+    assert_eq!(heard.frames, 3);
+    assert_eq!(
+        [heard.weakest_dbm, heard.median_dbm, heard.strongest_dbm],
+        [Some(-47), Some(-33), Some(-31)]
+    );
+    assert_eq!(heard.rates.values().sum::<u64>(), 3);
+    let nobody = levels(&File::new().octets, Eui48::new(SENDER)).unwrap();
+    assert_eq!((nobody.frames, nobody.median_dbm), (0, None));
 }
