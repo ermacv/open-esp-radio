@@ -5,26 +5,26 @@ struct Span(u32, u32);
 
 impl RadioChannel for Span {
     fn span(&self) -> FrequencySpan {
-        FrequencySpan::new(self.0, self.1).unwrap()
+        FrequencySpan::new(Kilohertz::new(self.0), Kilohertz::new(self.1)).unwrap()
     }
 }
 
 const RULES: &[Rule] = &[
     Rule::new(
-        FrequencySpan::new(2_400_000, 2_483_500).unwrap(),
-        40_000,
+        FrequencySpan::new(Kilohertz::new(2_400_000), Kilohertz::new(2_483_500)).unwrap(),
+        Kilohertz::new(40_000),
         Mbm::new(2000),
         Set::EMPTY,
     ),
     Rule::new(
-        FrequencySpan::new(5_150_000, 5_250_000).unwrap(),
-        80_000,
+        FrequencySpan::new(Kilohertz::new(5_150_000), Kilohertz::new(5_250_000)).unwrap(),
+        Kilohertz::new(80_000),
         Mbm::new(2300),
         RuleFlag::NoIr.set(),
     ),
     Rule::new(
-        FrequencySpan::new(5_250_000, 5_350_000).unwrap(),
-        80_000,
+        FrequencySpan::new(Kilohertz::new(5_250_000), Kilohertz::new(5_350_000)).unwrap(),
+        Kilohertz::new(80_000),
         Mbm::new(2000),
         RuleFlag::Dfs.set(),
     ),
@@ -51,28 +51,28 @@ fn country_is_two_uppercase_letters() {
 fn domain_rejects_unsorted_and_overlapping_rules() {
     static OVERLAP: [Rule; 2] = [
         Rule::new(
-            FrequencySpan::new(2_400_000, 2_450_000).unwrap(),
-            40_000,
+            FrequencySpan::new(Kilohertz::new(2_400_000), Kilohertz::new(2_450_000)).unwrap(),
+            Kilohertz::new(40_000),
             Mbm::new(2000),
             Set::EMPTY,
         ),
         Rule::new(
-            FrequencySpan::new(2_440_000, 2_483_500).unwrap(),
-            40_000,
+            FrequencySpan::new(Kilohertz::new(2_440_000), Kilohertz::new(2_483_500)).unwrap(),
+            Kilohertz::new(40_000),
             Mbm::new(2000),
             Set::EMPTY,
         ),
     ];
     static UNSORTED: [Rule; 2] = [
         Rule::new(
-            FrequencySpan::new(5_150_000, 5_250_000).unwrap(),
-            80_000,
+            FrequencySpan::new(Kilohertz::new(5_150_000), Kilohertz::new(5_250_000)).unwrap(),
+            Kilohertz::new(80_000),
             Mbm::new(2000),
             Set::EMPTY,
         ),
         Rule::new(
-            FrequencySpan::new(2_400_000, 2_483_500).unwrap(),
-            40_000,
+            FrequencySpan::new(Kilohertz::new(2_400_000), Kilohertz::new(2_483_500)).unwrap(),
+            Kilohertz::new(40_000),
             Mbm::new(2000),
             Set::EMPTY,
         ),
@@ -138,14 +138,14 @@ fn a_channel_across_touching_rules_takes_the_least_ceiling_and_every_flag() {
     );
     static TOUCHING: [Rule; 2] = [
         Rule::new(
-            FrequencySpan::new(2_400_000, 2_440_000).unwrap(),
-            40_000,
+            FrequencySpan::new(Kilohertz::new(2_400_000), Kilohertz::new(2_440_000)).unwrap(),
+            Kilohertz::new(40_000),
             Mbm::new(2000),
             Set::EMPTY,
         ),
         Rule::new(
-            FrequencySpan::new(2_440_000, 2_483_500).unwrap(),
-            40_000,
+            FrequencySpan::new(Kilohertz::new(2_440_000), Kilohertz::new(2_483_500)).unwrap(),
+            Kilohertz::new(40_000),
             Mbm::new(1000),
             RuleFlag::NoIr.set(),
         ),
@@ -160,14 +160,14 @@ fn a_channel_across_touching_rules_takes_the_least_ceiling_and_every_flag() {
 fn a_gap_between_rules_refuses() {
     static GAP: [Rule; 2] = [
         Rule::new(
-            FrequencySpan::new(2_400_000, 2_440_000).unwrap(),
-            40_000,
+            FrequencySpan::new(Kilohertz::new(2_400_000), Kilohertz::new(2_440_000)).unwrap(),
+            Kilohertz::new(40_000),
             Mbm::new(2000),
             Set::EMPTY,
         ),
         Rule::new(
-            FrequencySpan::new(2_441_000, 2_483_500).unwrap(),
-            40_000,
+            FrequencySpan::new(Kilohertz::new(2_441_000), Kilohertz::new(2_483_500)).unwrap(),
+            Kilohertz::new(40_000),
             Mbm::new(2000),
             Set::EMPTY,
         ),
@@ -217,8 +217,8 @@ fn ceiling_rounds_down_to_the_unit() {
 #[test]
 fn indoor_only_rules_are_reported() {
     static INDOOR: [Rule; 1] = [Rule::new(
-        FrequencySpan::new(5_150_000, 5_250_000).unwrap(),
-        80_000,
+        FrequencySpan::new(Kilohertz::new(5_150_000), Kilohertz::new(5_250_000)).unwrap(),
+        Kilohertz::new(80_000),
         Mbm::new(2300),
         RuleFlag::NoOutdoor.set(),
     )];
@@ -280,10 +280,10 @@ fn a_hopping_radio_is_bounded_by_the_width_of_one_hop() {
     struct Hopper;
     impl RadioChannel for Hopper {
         fn span(&self) -> FrequencySpan {
-            FrequencySpan::new(2_400_000, 2_483_500).unwrap()
+            FrequencySpan::new(Kilohertz::new(2_400_000), Kilohertz::new(2_483_500)).unwrap()
         }
-        fn bandwidth_khz(&self) -> u32 {
-            2_000
+        fn bandwidth(&self) -> Kilohertz {
+            Kilohertz::new(2_000)
         }
     }
     // The 83.5 MHz band exceeds the 40 MHz rule, one 2 MHz hop does not.
@@ -298,31 +298,37 @@ fn a_hopping_radio_is_bounded_by_the_width_of_one_hop() {
 #[test]
 fn span_width_covers_the_entire_u32_domain_without_overflow() {
     for (low, high) in [(0, u32::MAX), (u32::MAX - 1, u32::MAX), (0, 1)] {
-        let span = FrequencySpan::new(low, high).unwrap();
-        assert_eq!(span.width_khz(), high.checked_sub(low).unwrap());
+        let span = FrequencySpan::new(Kilohertz::new(low), Kilohertz::new(high)).unwrap();
+        assert_eq!(span.width().get(), high.checked_sub(low).unwrap());
     }
-    assert_eq!(FrequencySpan::new(u32::MAX, 0), None);
-    assert_eq!(FrequencySpan::new(u32::MAX, u32::MAX), None);
+    assert_eq!(
+        FrequencySpan::new(Kilohertz::new(u32::MAX), Kilohertz::new(0)),
+        None
+    );
+    assert_eq!(
+        FrequencySpan::new(Kilohertz::new(u32::MAX), Kilohertz::new(u32::MAX)),
+        None
+    );
 }
 
 #[test]
 fn overlap_reports_the_later_rules_index_after_a_valid_prefix() {
     const MANY: &[Rule] = &[
         Rule::new(
-            FrequencySpan::new(0, 1).unwrap(),
-            1,
+            FrequencySpan::new(Kilohertz::new(0), Kilohertz::new(1)).unwrap(),
+            Kilohertz::new(1),
             Mbm::new(0),
             Set::EMPTY,
         ),
         Rule::new(
-            FrequencySpan::new(1, 2).unwrap(),
-            1,
+            FrequencySpan::new(Kilohertz::new(1), Kilohertz::new(2)).unwrap(),
+            Kilohertz::new(1),
             Mbm::new(0),
             Set::EMPTY,
         ),
         Rule::new(
-            FrequencySpan::new(1, 3).unwrap(),
-            1,
+            FrequencySpan::new(Kilohertz::new(1), Kilohertz::new(3)).unwrap(),
+            Kilohertz::new(1),
             Mbm::new(0),
             Set::EMPTY,
         ),
@@ -353,4 +359,13 @@ fn a_quarter_is_rounded_down_to_whole_dbm_and_the_lesser_of_two_is_taken() {
         assert_eq!(power.dbm().get(), quarters.div_euclid(4));
         assert_eq!(power.at_most(QuarterDbm::new(50)).get(), quarters.min(50));
     }
+}
+
+#[test]
+fn a_channel_is_as_wide_as_its_rule_admits_and_no_wider() {
+    assert!(domain().permit(Span(2_402_000, 2_442_000)).is_ok());
+    assert_eq!(
+        domain().permit(Span(2_402_000, 2_442_001)).unwrap_err(),
+        Refused::Bandwidth
+    );
 }

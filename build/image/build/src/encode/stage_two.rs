@@ -7,6 +7,7 @@
 //! `soc/espressif/family/stage-two/fixtures/stage-two.txt`, so they agree.
 use crate::Result;
 use oer_build_chip_facts::StageTwo;
+use oer_portable_values_address_space::Offset;
 use oer_portable_values_checksum::RecordCrc32;
 use std::{fs, path::Path};
 
@@ -19,8 +20,8 @@ fn word(bytes: &[u8], offset: u32) -> Option<u32> {
 
 /// The checksum of `payload`, whose field the chip's contract places at
 /// `crc_offset`.
-fn payload_crc32(payload: &[u8], crc_offset: u32) -> Result<u32> {
-    Ok(RecordCrc32::of(payload, usize::try_from(crc_offset)?))
+fn payload_crc32(payload: &[u8], crc_offset: u32) -> u32 {
+    RecordCrc32::of(payload, Offset::new(crc_offset))
 }
 
 /// Store the payload CRC in the stage-two runtime image at `path`, behind
@@ -38,7 +39,7 @@ pub fn pack_runtime(
     fs::write(path, bytes)?;
     let packed = fs::read(path)?;
     if word(&packed, header.crc_offset) != Some(crc)
-        || payload_crc32(&packed, header.crc_offset)? != crc
+        || payload_crc32(&packed, header.crc_offset) != crc
     {
         return Err("runtime CRC did not survive packing".into());
     }
@@ -79,7 +80,7 @@ fn pack(header: &StageTwo, bytes: &mut [u8]) -> Result<u32> {
     {
         return Err("runtime image has an incompatible stage-two header".into());
     }
-    let crc = payload_crc32(bytes, header.crc_offset)?;
+    let crc = payload_crc32(bytes, header.crc_offset);
     let at = header.crc_offset as usize;
     bytes
         .get_mut(at..at + 4)
@@ -144,10 +145,7 @@ mod tests {
         assert_eq!(packed[at..at + 4], checksum.to_le_bytes());
         assert_eq!(packed[..at], image[..at]);
         assert_eq!(packed[at + 4..], image[at + 4..]);
-        assert_eq!(
-            payload_crc32(&packed, contract.crc_offset).unwrap(),
-            checksum
-        );
+        assert_eq!(payload_crc32(&packed, contract.crc_offset), checksum);
     }
 
     #[test]

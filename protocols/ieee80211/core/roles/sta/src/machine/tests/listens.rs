@@ -3,21 +3,21 @@
 use super::*;
 use oer_protocols_ieee80211_contracts_lower_mac::StationChannel;
 use oer_protocols_radio_regulatory::{
-    Country, FrequencySpan, Mbm, RegulatoryDomain, Rule, RuleFlag,
+    Country, FrequencySpan, Kilohertz, Mbm, RegulatoryDomain, Rule, RuleFlag,
 };
 
 /// One may begin to transmit on channel 1, and only listen on channel 6.
 fn channels() -> [StationChannel<Caps>; 2] {
     const RULES: &[Rule] = &[
         Rule::new(
-            FrequencySpan::new(2_400_000, 2_424_000).unwrap(),
-            20_000,
+            FrequencySpan::new(Kilohertz::new(2_400_000), Kilohertz::new(2_424_000)).unwrap(),
+            Kilohertz::new(20_000),
             Mbm::new(2_000),
             Set::EMPTY,
         ),
         Rule::new(
-            FrequencySpan::new(2_424_000, 2_483_500).unwrap(),
-            20_000,
+            FrequencySpan::new(Kilohertz::new(2_424_000), Kilohertz::new(2_483_500)).unwrap(),
+            Kilohertz::new(20_000),
             Mbm::new(2_000),
             RuleFlag::NoIr.set(),
         ),

@@ -53,8 +53,32 @@ const _: () = {
     }
 };
 
+/// The state to which a claim of a free cell brings it.
+#[derive(Clone, Copy)]
+enum Next {
+    Lent,
+    Taken,
+    Sealed,
+}
+
+impl Next {
+    const fn code(self) -> u8 {
+        match self {
+            Self::Lent => LENT,
+            Self::Taken => TAKEN,
+            Self::Sealed => SEALED,
+        }
+    }
+}
+
+/// The state of a cell held for `key`: within the byte for every key, as the check above says.
 const fn held(key: HoldKey) -> u8 {
-    HELD + 2 * key.0
+    HELD.wrapping_add(key.0.wrapping_mul(2))
+}
+
+/// The state of a cell held for `key` and lent to one of its calls: the one after [`held`]'s.
+const fn held_and_lent(key: HoldKey) -> u8 {
+    held(key).wrapping_add(1)
 }
 
 /// A key a cell holds for ([`ClaimCell::hold`]): an index below [`KEYS`].
@@ -198,7 +222,7 @@ impl<T, G> ClaimCell<T, G> {
     /// The cell is empty, lent now, or taken or sealed for good.
     #[inline(always)]
     pub fn lend<R>(&self, f: impl FnOnce(&mut T) -> R) -> Result<R, Claim> {
-        self.claim(LENT)?;
+        self.claim(Next::Lent)?;
         Ok(self.lent(f))
     }
 
@@ -231,7 +255,7 @@ impl<T, G> ClaimCell<T, G> {
     /// As [`Self::visit`], and `empty` where the cell has held no value yet.
     #[inline(always)]
     pub fn visit_or(&self, f: impl FnOnce(&mut T), empty: impl FnOnce()) {
-        match self.claim(LENT) {
+        match self.claim(Next::Lent) {
             Ok(()) => self.lent(f),
             Err(Claim::Empty) => empty(),
             Err(Claim::Lent | Claim::Kept) => {}
@@ -245,7 +269,7 @@ impl<T, G> ClaimCell<T, G> {
     ///
     /// The cell is empty, lent now, or taken or sealed before.
     pub fn take(&self) -> Result<T, Claim> {
-        self.claim(TAKEN)?;
+        self.claim(Next::Taken)?;
         // SAFETY: the exchange from FREE to TAKEN succeeded for this call
         // alone and no exchange leaves TAKEN: no other reference to the
         // place exists, now or later.
@@ -263,7 +287,7 @@ impl<T, G> ClaimCell<T, G> {
     /// The cell is empty, lent now, or taken or sealed before.
     #[inline(always)]
     pub fn seal<R>(&self, f: impl FnOnce(&mut T) -> R) -> Result<R, Claim> {
-        self.claim(SEALED)?;
+        self.claim(Next::Sealed)?;
         // SAFETY: the exchange from FREE to SEALED succeeded for this call
         // alone and no exchange leaves SEALED, so this is the last and only
         // reference to the place.
@@ -283,6 +307,7 @@ impl<T, G> ClaimCell<T, G> {
     #[inline(always)]
     pub fn hold<R>(&self, key: HoldKey, f: impl FnOnce(&mut T) -> R) -> Result<Held<R>, Claim> {
         let ours = held(key);
+        let lent = held_and_lent(key);
         // ORDERING: Acquire on success: pairs with the `Release` store of FREE
         // (the fill's write, a lend's end) or of `ours` (this key's last
         // call), so the value is the one written. Acquire on failure, stronger
@@ -291,7 +316,7 @@ impl<T, G> ClaimCell<T, G> {
         let first =
             match self
                 .state
-                .compare_exchange(FREE, ours + 1, Ordering::Acquire, Ordering::Acquire)
+                .compare_exchange(FREE, lent, Ordering::Acquire, Ordering::Acquire)
             {
                 Ok(_) => true,
                 Err(found) if found == ours => {
@@ -301,7 +326,7 @@ impl<T, G> ClaimCell<T, G> {
                     // and reads nothing.
                     match self.state.compare_exchange(
                         ours,
-                        ours + 1,
+                        lent,
                         Ordering::Acquire,
                         Ordering::Acquire,
                     ) {
@@ -310,10 +335,10 @@ impl<T, G> ClaimCell<T, G> {
                     }
                 }
                 Err(EMPTY) => return Err(Claim::Empty),
-                Err(found) if found == LENT || found == ours + 1 => return Err(Claim::Lent),
+                Err(found) if found == LENT || found == lent => return Err(Claim::Lent),
                 Err(_) => return Err(Claim::Kept),
             };
-        // SAFETY: the exchange to `ours + 1` succeeded for this call alone;
+        // SAFETY: the exchange to `lent` succeeded for this call alone;
         // no other exchange admits a caller until `ours` is stored below, so
         // this reference is the only one to the place.
         let place = unsafe { &mut *self.value.get() };
@@ -329,13 +354,13 @@ impl<T, G> ClaimCell<T, G> {
 
     /// Move the cell from FREE to `next`, or say why not.
     #[inline(always)]
-    fn claim(&self, next: u8) -> Result<(), Claim> {
+    fn claim(&self, next: Next) -> Result<(), Claim> {
         // ORDERING: Acquire on success: pairs with the `Release` store of FREE,
         // so the value written before it is seen. Acquire on failure, stronger
         // than it needs: the state found names the refusal and nothing is read.
         match self
             .state
-            .compare_exchange(FREE, next, Ordering::Acquire, Ordering::Acquire)
+            .compare_exchange(FREE, next.code(), Ordering::Acquire, Ordering::Acquire)
         {
             Ok(_) => Ok(()),
             Err(EMPTY) => Err(Claim::Empty),

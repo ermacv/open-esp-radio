@@ -1,4 +1,3 @@
-#![expect(clippy::cast_possible_truncation, reason = "761/6")]
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -406,7 +405,7 @@ pub mod __private {
     /// narrowing is lossless and the cut at zero keeps every bit; the
     /// write keeps every other bit.
     macro_rules! carried {
-        ($from:ident, $to:ident, $number:ident, narrow: [$($narrow:tt)*], widen: [$($widen:tt)*]) => {
+        ($from:ident, $to:ident, $number:ident, cut: $cut:ident, widen: [$($widen:tt)*]) => {
             #[inline(always)]
             pub const fn $from<
                 const WIDTH: u32,
@@ -422,7 +421,7 @@ pub mod __private {
                         panic!("invalid wire field geometry or value");
                     }
                 }
-                $number::<WIDTH>::field::<0>(get::<START, END, LITTLE, N>(bytes) $($narrow)*)
+                $number::<WIDTH>::$cut::<0>(get::<START, END, LITTLE, N>(bytes))
             }
 
             #[inline(always)]
@@ -446,10 +445,10 @@ pub mod __private {
         };
     }
 
-    carried!(u8_from_field, u8_to_field, U8, narrow: [as u8], widen: [as u64]);
-    carried!(u16_from_field, u16_to_field, U16, narrow: [as u16], widen: [as u64]);
-    carried!(u32_from_field, u32_to_field, U32, narrow: [as u32], widen: [as u64]);
-    carried!(u64_from_field, u64_to_field, U64, narrow: [], widen: []);
+    carried!(u8_from_field, u8_to_field, U8, cut: field_u64, widen: [as u64]);
+    carried!(u16_from_field, u16_to_field, U16, cut: field_u64, widen: [as u64]);
+    carried!(u32_from_field, u32_to_field, U32, cut: field_u64, widen: [as u64]);
+    carried!(u64_from_field, u64_to_field, U64, cut: field, widen: []);
 
     pub const fn fits(value: u64, width: usize) -> bool {
         width >= 64 || value < (1_u64 << width)

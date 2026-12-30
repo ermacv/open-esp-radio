@@ -10,6 +10,8 @@
 
 use core::mem::{offset_of, size_of};
 
+use oer_portable_values_address_space::Offset;
+
 /// `"STG2"` in little-endian byte order.
 pub const MAGIC: u32 = 0x3247_5453;
 
@@ -45,7 +47,10 @@ pub struct Header {
 pub const HEADER_BYTES: usize = size_of::<Header>();
 
 /// Byte offset of [`Header::payload_crc32`] in the image.
-pub const CRC_OFFSET: usize = offset_of!(Header, payload_crc32);
+pub const CRC_OFFSET: Offset = match Offset::of_usize(offset_of!(Header, payload_crc32)) {
+    Some(offset) => offset,
+    None => panic!("the header fits the address width"),
+};
 
 /// The header's word at octet `start` of an image, readable in a constant. `None` for an image
 /// too short to hold it.
@@ -238,7 +243,8 @@ mod tests {
         assert_eq!(RecordCrc32::of(&unpacked, CRC_OFFSET), crc);
         // The stored CRC does not change its own calculation.
         let mut packed = unpacked;
-        packed[CRC_OFFSET..CRC_OFFSET + size_of::<u32>()].copy_from_slice(&crc.to_le_bytes());
+        let at = usize::try_from(CRC_OFFSET.get()).unwrap();
+        packed[at..at + size_of::<u32>()].copy_from_slice(&crc.to_le_bytes());
         assert_eq!(RecordCrc32::of(&packed, CRC_OFFSET), crc);
     }
 }

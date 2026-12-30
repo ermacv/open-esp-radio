@@ -7,6 +7,7 @@
 use crate::clic::HartLevel;
 use core::arch::asm;
 
+use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::Reading;
 
 use crate::{HartCycles, machine};
@@ -22,6 +23,12 @@ mod number {
     pub(super) const MINSTRET: u16 = 0xb02;
     pub(super) const MINSTRETH: u16 = 0xb82;
     pub(super) const MTVAL: u16 = 0x343;
+}
+
+/// A counter's half as the 32 bits that it is on this machine.
+#[inline(always)]
+const fn word(half: usize) -> u32 {
+    U32::<32>::field_usize::<0>(half).get()
 }
 
 /// This hart's machine register `CSR`, one whose read changes nothing of the
@@ -93,16 +100,16 @@ pub fn hart_id() -> usize {
 /// that can be longer is read by [`cycle64`].
 #[inline(always)]
 pub fn cycle32() -> Reading<HartCycles> {
-    Reading::new(read::<{ number::MCYCLE }>() as u32)
+    Reading::new(word(read::<{ number::MCYCLE }>()))
 }
 
 /// This hart's cycle counter whole, read high, low, high.
 pub fn cycle64() -> Reading<HartCycles, u64> {
     loop {
-        let before = read::<{ number::MCYCLEH }>() as u32;
+        let before = word(read::<{ number::MCYCLEH }>());
         let low = cycle32().count();
         // The second high read detects rollover during the low read.
-        let after = read::<{ number::MCYCLEH }>() as u32;
+        let after = word(read::<{ number::MCYCLEH }>());
         if before == after {
             return Reading::new((u64::from(before) << 32) | u64::from(low));
         }
@@ -113,10 +120,10 @@ pub fn cycle64() -> Reading<HartCycles, u64> {
 /// [`cycle64`].
 pub fn instret64() -> u64 {
     loop {
-        let before = read::<{ number::MINSTRETH }>() as u32;
-        let low = read::<{ number::MINSTRET }>() as u32;
+        let before = word(read::<{ number::MINSTRETH }>());
+        let low = word(read::<{ number::MINSTRET }>());
         // The second high read detects rollover during the low read.
-        let after = read::<{ number::MINSTRETH }>() as u32;
+        let after = word(read::<{ number::MINSTRETH }>());
         if before == after {
             return (u64::from(before) << 32) | u64::from(low);
         }

@@ -120,7 +120,7 @@ fn qualifiers_and_raw_names_are_read_past() {
         assert_eq!(
             plan(&shapes("3"), &shapes(item)),
             Ok(Placement {
-                mark: Mark::Hot(3),
+                mark: Mark::Hot(Level::Third),
                 name: "checksum".into()
             }),
             "{item}"
@@ -202,4 +202,12 @@ fn a_refusal_is_a_compile_error_naming_the_attribute() {
         source(&Refusal::NotAFunction.tokens()),
         ": : core : : compile_error ! (\"#[hot] takes a function only\") ;"
     );
+}
+
+#[test]
+fn each_level_names_its_own_sections() {
+    for level in ["1", "2", "3"] {
+        let attributes = written(level, "fn step() {}").unwrap();
+        assert!(attributes.contains(&format!("\".hot.{level}.text.\"")));
+    }
 }

@@ -241,7 +241,7 @@ impl Drivers for Fake {
             "air" => Ok(serde_json::json!(
                 io.air
                     .iter()
-                    .map(|range| (range.span.low_khz(), range.span.high_khz()))
+                    .map(|range| (range.span.low().get(), range.span.high().get()))
                     .collect::<Vec<_>>()
             )),
             "episodes" => {

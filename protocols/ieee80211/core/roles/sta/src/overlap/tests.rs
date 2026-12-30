@@ -3,7 +3,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::StationChannel;
 use oer_protocols_ieee80211_testing_model::ModelCaps;
 use oer_protocols_ieee80211_wire::channel::ChannelWidth;
 use oer_protocols_radio_regulatory::{
-    Country, FrequencySpan, Mbm, RegulatoryDomain, Rule, RuleFlag,
+    Country, FrequencySpan, Kilohertz, Mbm, RegulatoryDomain, Rule, RuleFlag,
 };
 use std::vec::Vec;
 
@@ -12,8 +12,8 @@ type On = StationChannel<ModelCaps>;
 /// The channels 1, 2, 8 and 9 of a domain that lets one only listen on the last two.
 fn channels() -> [On; 4] {
     let rule = |from, to, flags| {
-        let span = FrequencySpan::new(from, to).unwrap();
-        Rule::new(span, 20_000, Mbm::new(2_000), flags)
+        let span = FrequencySpan::new(Kilohertz::new(from), Kilohertz::new(to)).unwrap();
+        Rule::new(span, Kilohertz::new(20_000), Mbm::new(2_000), flags)
     };
     let rules = Vec::from([
         rule(2_400_000, 2_427_500, Set::EMPTY),

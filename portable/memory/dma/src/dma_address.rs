@@ -2,6 +2,8 @@
 
 use core::marker::PhantomData;
 
+use oer_portable_values_bounded::bits::U32;
+
 /// The RAM region a chip's DMA engines reach, as the generated `layouts`
 /// module of its PAC names it.
 pub trait DmaWindow {
@@ -130,11 +132,16 @@ impl<A: DmaLayout, B: DmaLayout<Window = A::Window>> DmaLayout for (A, B) {
     type Window = A::Window;
 }
 
+/// `bytes` in 32 bits, where a check of the build has said that they hold it.
+const fn word(bytes: usize) -> u32 {
+    U32::<32>::field_usize::<0>(bytes).get()
+}
+
 impl<L: DmaLayout, const N: usize> DmaRef<[L; N]> {
     /// The bytes between two items: the layout's size. The whole run is
     /// within the address width.
     const STRIDE: u32 = match N.checked_mul(size_of::<L>()) {
-        Some(run) if run <= u32::MAX as usize => size_of::<L>() as u32,
+        Some(run) if run <= u32::MAX as usize => word(size_of::<L>()),
         _ => panic!("a placed run fits the address width"),
     };
 
@@ -159,11 +166,11 @@ impl<A: DmaLayout, B: DmaLayout<Window = A::Window>> DmaRef<(A, B)> {
         }
         (
             DmaRef::within_placed(
-                self.byte_within(core::mem::offset_of!((A, B), 0) as u32)
+                self.byte_within(word(core::mem::offset_of!((A, B), 0)))
                     .get(),
             ),
             DmaRef::within_placed(
-                self.byte_within(core::mem::offset_of!((A, B), 1) as u32)
+                self.byte_within(word(core::mem::offset_of!((A, B), 1)))
                     .get(),
             ),
         )

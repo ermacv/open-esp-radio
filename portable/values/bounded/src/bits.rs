@@ -195,7 +195,9 @@ cut!(U8, u8, field_u64, u64, [b0]);
 cut!(U8, u8, field_usize, usize, [b0]);
 cut!(U16, u16, field_u32, u32, [b0, b1]);
 cut!(U16, u16, field_u64, u64, [b0, b1]);
+cut!(U16, u16, field_usize, usize, [b0, b1]);
 cut!(U32, u32, field_u64, u64, [b0, b1, b2, b3]);
+cut!(U32, u32, field_usize, usize, [b0, b1, b2, b3]);
 
 impl<const WIDTH: u32> U32<WIDTH> {
     /// The value in 16 bits. It is lossless: a width of at most 16 bits is

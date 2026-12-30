@@ -9,6 +9,7 @@ publish = false
 description = "The one image pipeline: build(ImageSpec) -> ImageBundle, with the flash contents encoded at build time and the checks a caller requests"
 
 [dependencies]
+oer-portable-values-address-space = { path = "../../../portable/values/address-space" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-analysis-elf = { path = "../../../analysis/elf" }
 oer-build-image-stack = { path = "../stack" }

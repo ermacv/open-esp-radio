@@ -2,7 +2,7 @@
 //! (`rust-toolchain.toml`) evaluates them: a valid table builds, and an
 //! empty span, an invalid country code and overlapping rules each fail
 //! with E0080 and its message. rustc builds the metadata of
-//! `oer-portable-values-bounded`, the regulatory crate's one dependency, from its
+//! `oer-portable-values-bounded` and `-power`, the regulatory crate's dependencies, from their
 //! sources, then reads the regulatory crate on its standard input, with
 //! the rendered module inline, and writes only into
 //! a build directory of its own below `CARGO_TARGET_TMPDIR`, the one
@@ -51,6 +51,18 @@ impl Drop for Build {
     }
 }
 
+/// What the regulatory crate depends on, none of which depends on another: a crate and its root.
+const DEPENDENCIES: [(&str, &str); 2] = [
+    (
+        "oer_portable_values_bounded",
+        "../../../portable/values/bounded/src/lib.rs",
+    ),
+    (
+        "oer_portable_values_power",
+        "../../../portable/values/power/src/lib.rs",
+    ),
+];
+
 /// rustc's metadata check of the regulatory crate with `countries`
 /// rendered as its generated module, in the build directory of the case
 /// `name` of `build`. The pinned rustc is found from this package's directory.
@@ -74,24 +86,22 @@ fn compile_generated(build: &Build, name: &str, countries: &[(&str, &[Rule])]) -
         1,
     );
     let directory = build.case(name);
-    let bounded = Command::new("rustc")
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .args([
-            "--edition=2024",
-            "--crate-type=lib",
-            "--crate-name=oer_portable_values_bounded",
-            "--emit=metadata",
-        ])
-        .arg("--out-dir")
-        .arg(&directory)
-        .arg("../../../portable/values/bounded/src/lib.rs")
-        .output()
-        .unwrap();
-    assert!(
-        bounded.status.success(),
-        "{}",
-        String::from_utf8_lossy(&bounded.stderr)
-    );
+    for (name, source) in DEPENDENCIES {
+        let built = Command::new("rustc")
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(["--edition=2024", "--crate-type=lib", "--emit=metadata"])
+            .arg(format!("--crate-name={name}"))
+            .arg("--out-dir")
+            .arg(&directory)
+            .arg(source)
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+    }
     let mut rustc = Command::new("rustc")
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .args([
@@ -100,13 +110,10 @@ fn compile_generated(build: &Build, name: &str, countries: &[(&str, &[Rule])]) -
             "--crate-name=oer_protocols_radio_regulatory",
             "--emit=metadata",
         ])
-        .arg("--extern")
-        .arg(format!(
-            "oer_portable_values_bounded={}",
-            directory
-                .join("liboer_portable_values_bounded.rmeta")
-                .display()
-        ))
+        .args(DEPENDENCIES.iter().flat_map(|(name, _)| {
+            let built = directory.join(format!("lib{name}.rmeta"));
+            ["--extern".to_owned(), format!("{name}={}", built.display())]
+        }))
         .arg("--out-dir")
         .arg(&directory)
         .arg("-")
