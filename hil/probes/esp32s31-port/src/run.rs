@@ -384,6 +384,52 @@ async fn live<'id, 'w>(
                     Ask::WatchChannel(micros) => {
                         Reply::Host(Answer::ChannelWatched(radio.watches(micros, timer).await))
                     }
+                    Ask::Write(asked) => {
+                        Reply::Host(Answer::Wrote(radio.writes(&asked, timer).await))
+                    }
+                    Ask::Word(service::Word {
+                        at: 0x7ffc,
+                        write: Some(attempts),
+                    }) => {
+                        let attempts = NonZeroU8::new(attempts as u8).unwrap_or(NonZeroU8::MIN);
+                        radio.ends.rates.attempts.set(attempts);
+                        Reply::Host(Answer::WordWas(service::WordWas(attempts.get().into())))
+                    }
+                    Ask::Word(service::Word {
+                        at: 0x7ff8,
+                        write: Some(millis),
+                    }) => {
+                        let until = timer
+                            .now()
+                            .saturating_add(Duration::from_millis(millis.into()));
+                        stands(timer, until);
+                        Reply::Host(Answer::WordWas(service::WordWas(millis)))
+                    }
+                    Ask::Word(asked) => Reply::Host(Answer::WordWas(word(asked))),
+                    Ask::Refusals => {
+                        Reply::Host(Answer::Refusals(match role::refusals(radio.engine) {
+                            Some(now) => service::Refusals([
+                                now.link_held,
+                                now.no_link,
+                                now.no_place_to_wait,
+                                now.late,
+                                now.foreign,
+                                now.unverified,
+                                now.no_key,
+                                now.earlier_key,
+                                now.replayed,
+                                now.duplicate,
+                                now.own,
+                                now.aggregated_eapol,
+                                now.fragment,
+                                now.undecapsulable,
+                                now.amsdu_addresses,
+                                now.no_agreement,
+                                now.reorder,
+                            ]),
+                            None => service::Refusals([u16::MAX; 17]),
+                        }))
+                    }
                     Ask::Lines => Reply::Host(Answer::Lines(LinesTaken::Taken(radio.lines.take()))),
                     Ask::Begins(to) => radio.begins(to),
                     Ask::Settles(chains) => Reply::Settled(radio.settling(chains, timer).await),
@@ -751,6 +797,33 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             }
             if self.pass(timer, timer.wait_until(until)).await.ends() {
                 return Ok(None);
+            }
+        }
+    }
+
+    /// Send the frame of `asked` as it is.
+    async fn writes(&mut self, asked: &service::Write, timer: &RadioTimer<'_>) -> service::Wrote {
+        let Some(until) = timer.now().checked_add(BOUND) else {
+            return service::Wrote::Hung;
+        };
+        let before = ends();
+        match role::writes(self.on(timer.now()), asked) {
+            Ok(owed) => self.owed = self.owed.and(owed),
+            Err(refusal) => return service::Wrote::Refused(refusal),
+        }
+        loop {
+            let (owed, end) = role::asked(self.on(timer.now()));
+            self.owed = self.owed.and(owed);
+            if let Some(end) = end {
+                self.ends.rates.apart(ends().wrapping_sub(before));
+                return match end {
+                    FrameEnd::Delivered => service::Wrote::Delivered,
+                    FrameEnd::NotAcknowledged => service::Wrote::NotAcknowledged,
+                    FrameEnd::NotSent(_) => service::Wrote::NotSent,
+                };
+            }
+            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
+                return service::Wrote::Hung;
             }
         }
     }
@@ -1183,6 +1256,54 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             needs_stop: self.ends.net.needs_stop,
             ..Received::default()
         }
+    }
+}
+
+/// What a stand of the level saw: RAW of the MAC's bank, of the power bank, all ORed; the
+/// milliseconds until the control of the beacon's memory changed; its first sixteen words at the end.
+static SNAP: [core::sync::atomic::AtomicU32; 19] =
+    [const { core::sync::atomic::AtomicU32::new(0) }; 19];
+
+/// The level stands still until `until`.
+fn stands(timer: &RadioTimer<'_>, until: Instant) {
+    use core::sync::atomic::Ordering::SeqCst;
+    let read = |at: u16| word(service::Word { at, write: None }).0;
+    let (first, began) = (read(0x2000), timer.now());
+    let (mut mac, mut power, mut changed) = (0, 0, u32::MAX);
+    while timer.now() < until {
+        mac |= read(0xc44);
+        power |= read(0x98b8);
+        if changed == u32::MAX && read(0x2000) != first {
+            changed = timer.now().saturating_duration_since(began).as_micros() as u32 / 1000;
+        }
+    }
+    let words = (0..16_u16).map(|k| read(0x2000 + 4 * k));
+    for (slot, value) in SNAP
+        .iter()
+        .zip([mac, power, changed].into_iter().chain(words))
+    {
+        slot.store(value, SeqCst);
+    }
+}
+
+/// The MAC's word of `asked`, and the store behind its read.
+fn word(asked: service::Word) -> service::WordWas {
+    use core::sync::atomic::Ordering::SeqCst;
+    if let Some(slot) = SNAP.get(usize::from(asked.at.wrapping_sub(0x8200))) {
+        return service::WordWas(slot.load(SeqCst));
+    }
+    if let 0x8000..0x8101 = asked.at {
+        let seen = &oer_protocols_ieee80211_core_datapath::SEEN[usize::from(asked.at) - 0x8000];
+        return service::WordWas(seen.load(SeqCst));
+    }
+    let at = (0x2010_4000_usize + usize::from(asked.at & 0xfffc)) as *mut u32;
+    // SAFETY: a measure branch's: the MAC runs, and nobody else stores to the word asked for.
+    unsafe {
+        let was = at.read_volatile();
+        if let Some(write) = asked.write {
+            at.write_volatile(write);
+        }
+        service::WordWas(was)
     }
 }
 

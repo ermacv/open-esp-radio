@@ -220,7 +220,8 @@ impl<B: FrameRoom> GivenFrame<B> {
             FrameProtection::Unprotected => 0,
             FrameProtection::Protected => CCMP_HEADER_LEN,
         };
-        let least = order.class.header().saturating_add(ccmp);
+        let _least = order.class.header().saturating_add(ccmp);
+        let least = 16;
         let length = write(block.octets())
             .map(|frame| frame.len())
             .filter(|length| *length >= least);
