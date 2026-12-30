@@ -159,11 +159,14 @@ fn both_ways_in(
 ) -> Result<(Both, Vec<u64>), Failure> {
     let joined = Joined::to(cx, wide)?;
     let echoes = traffic::Echoes::begin(joined.address)?;
+    let chains = own_chains(cx)?;
     let both = both_ways(cx, &joined.socket, offered, device)?;
+    let now = own_chains(cx)?;
     let echoes = echoes.ended()?;
     let behind = Network::link(cx, "both-end", joined.own)?;
     cx.measure("both-ways", both.told.clone());
     cx.measure("echoes", spread(&echoes));
+    cx.measure("its-chains", json!(difference(&chains, &now)));
     cx.measure("refused", json!(format!("{:?}", both.refused)));
     cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
     cx.measure("the-routers-chains", radio(&joined.quiet, &behind));
@@ -197,12 +200,15 @@ fn ht40_stream_told_of(cx: &mut Cx<'_>) -> Result<f64, Failure> {
     let joined = Joined::to(cx, Wide::Mhz40)?;
     let address = joined.address;
     let stream = std::thread::spawn(move || traffic::paced_stream(address, 30_000_000, NINE));
+    let chains = own_chains(cx)?;
     // Beside a few datagrams, whose count has the harts' time and what the radio refused.
     let beside = to_the_station(cx, &joined.socket, (1_000_000, OCTETS))?;
     let (there, back) = stream
         .join()
         .map_err(|_| Failure::Incomplete("the stream of this host ended".to_owned()))??;
     let behind = Network::link(cx, "stream-ends", joined.own)?;
+    let now = own_chains(cx)?;
+    cx.measure("its-chains", json!(difference(&chains, &now)));
     let us = NINE.as_micros();
     let back = mbit(back, us).unwrap_or(0.0);
     cx.measure(

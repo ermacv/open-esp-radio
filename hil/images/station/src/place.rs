@@ -45,7 +45,7 @@ const COMES: usize = CHAIN;
 /// The seat's, one stranger who waits, the datagrams', what comes, and those that the port copies into.
 const POOL: usize = GIVEN + WINDOW + READ + 1 + DATAGRAMS + COMES + COPIES;
 const NEIGHBORS: usize = 4;
-const CREDITS: usize = DATAGRAMS - AHEAD;
+pub(crate) const CREDITS: usize = DATAGRAMS - AHEAD;
 const RECEIVED: usize = DATAGRAMS;
 /// A command for each credit, one that asks for blocks and the socket's end.
 const REQUESTS: usize = CREDITS + 2;

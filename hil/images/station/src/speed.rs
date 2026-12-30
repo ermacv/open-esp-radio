@@ -1,13 +1,15 @@
 //! Datagrams one way for a while, as fast as they go: what the host's measurement of the link asks.
 
 use embassy_futures::select::{Either, select};
+use heapless::Deque;
 use oer::network::core::{Arrival, Brand, Remote};
+use oer::network::runtime::Observer;
 use oer::network::wire::address::Ipv4Address;
 use oer::time::{Duration, Instant, Timer};
 use oer_hil_services_station::{DatagramsMoved, MoveDatagrams, Moved, Way};
 use oer_portable_memory_placement::pinned;
 
-use crate::place::{AHEAD, SIZE, Udp};
+use crate::place::{AHEAD, CREDITS, SIZE, Udp};
 
 /// The headers of a datagram in a block: IPv4's without options and UDP's.
 const HEADERS: usize = 28;
@@ -149,6 +151,7 @@ async fn sends<B: Brand>(
     udp.reserve_ahead(AHEAD);
     let window = Window::from(timer.now(), idles);
     let mut sent = 0_u32;
+    let mut under_way = Deque::<Observer<'static>, CREDITS>::new();
     loop {
         let goes = timer.now().saturating_duration_since(window.begun);
         if goes >= lasts {
@@ -173,7 +176,27 @@ async fn sends<B: Brand>(
             }
             continue;
         }
-        if udp.credit().await.is_err() {
+        if let Some(came) = &mut meanwhile {
+            // What comes is read while a command of ours is waited for: the air may take many milliseconds for
+            // it, in which more comes than the socket holds.
+            if under_way.is_full()
+                && let Some(mut oldest) = under_way.pop_front()
+            {
+                let read = match select(oldest.finished(), udp.receive()).await {
+                    Either::First(()) => None,
+                    Either::Second(Ok(arrival)) => Some(arrival),
+                    Either::Second(Err(_)) => return DatagramsMoved::Unserved,
+                };
+                if let Some(arrival) = read {
+                    came.counts(&arrival);
+                    // Its place is the one that it left.
+                    if under_way.push_front(oldest).is_err() {
+                        return DatagramsMoved::Unserved;
+                    }
+                    continue;
+                }
+            }
+        } else if udp.credit().await.is_err() {
             return DatagramsMoved::Unserved;
         }
         let Ok(mut block) = udp.reserve().await else {
@@ -188,7 +211,14 @@ async fn sends<B: Brand>(
                 *front = number;
             }
         }
-        if block.set_length(octets).is_err() || udp.send(remote, block).is_err() {
+        if block.set_length(octets).is_err() {
+            return DatagramsMoved::Unserved;
+        }
+        let Ok(ends) = udp.send(remote, block) else {
+            return DatagramsMoved::Unserved;
+        };
+        // Nobody else asks for the end of one.
+        if meanwhile.is_some() && under_way.push_back(ends).is_err() {
             return DatagramsMoved::Unserved;
         }
         sent = sent.saturating_add(1);
