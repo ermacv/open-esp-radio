@@ -23,8 +23,8 @@
 //! - A unit is copied an MSDU at a time, as many as the network has room for, over as many rounds as
 //!   that takes: at the head of its line it waits with what is left of it ([`Part`]). How many MSDUs it
 //!   has is never a reason to refuse it, and what is refused of it is counted by the MSDU.
-//! - **A unit waits in the last place as in any other**, and with every place taken the port's ring
-//!   stands until the network takes one or the oldest is late. What it brings behind them is not
+//! - **A unit waits in the last place as in any other**, and from there on the port's ring is not read until
+//!   nobody waits for a network ([`Reading`]), by its room or by `late`. What the ring has no buffer for is not
 //!   acknowledged meanwhile, and its sender has it yet. A newcomer in the last place is copied where it can be, and
 //!   lent only else: a loan has no time of its own.
 //! - A unit that the network is not lent ([`Unit::lendable`]) waits and is copied as any other. It is one of
@@ -44,7 +44,7 @@ use oer_portable_values_bounded::{Index, Length};
 
 use oer_protocols_ieee80211_contracts_lower_mac::{PLACES, VifRole};
 
-use super::{Copies, CopyPermit, LendPermit, Room, RxRefusal, UnitsInParts};
+use super::{Copies, CopyPermit, LendPermit, Reading, Room, RxRefusal, UnitsInParts};
 
 /// A unit in a staging place, as the rule needs to know it.
 pub(super) trait Unit<const N: usize>: Slotted<N> + Sized {
@@ -67,9 +67,9 @@ pub(super) trait Unit<const N: usize>: Slotted<N> + Sized {
 pub(super) enum Frees {
     /// Nothing has to: there is one.
     Free,
-    /// One of those that wait, by its network or by its time.
+    /// One of those that wait for a network, by its room or by its time.
     Waiting,
-    /// Nobody in a time of its own: all are lent or retained.
+    /// None of those that wait for a network: all are lent or retained, or wait for a client's link.
     Nobody,
 }
 
@@ -452,6 +452,7 @@ pub(super) struct Pressure<U, A, const UNITS: usize, const ASIDES: usize> {
     /// How long a client's first data waits for its link, from the message that lets it go.
     first: Duration,
     lent: u8,
+    reading: Reading,
     in_parts: UnitsInParts,
 }
 
@@ -466,6 +467,7 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
             late,
             first: Duration::ZERO,
             lent: 0,
+            reading: Reading::Reads,
             in_parts: UnitsInParts {
                 begun: 0,
                 lost: 0,
@@ -481,13 +483,34 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
         self.first = first;
     }
 
+    /// Whether a round reads the ring.
+    pub(super) const fn reading(&self) -> Reading {
+        self.reading
+    }
+
+    /// The places ran out, and one of them waits for a network.
+    pub(super) const fn ran_out(&mut self) {
+        self.reading = Reading::Drains;
+    }
+
+    /// The ring is read again where nobody waits for a network any more. A client's first data waits for its
+    /// link and is not asked.
+    pub(super) fn drained(&mut self) {
+        if self.units.iter().all(|waiting| waiting.line.is_first()) && self.asides.count() == 0 {
+            self.reading = Reading::Reads;
+        }
+    }
+
     /// Where the next place comes from, of the `staging` of the port, `outside` of them the reorder's.
     pub(super) fn frees(&self, outside: Length<PLACES>, staging: usize) -> Frees {
         let kept = outside.get().saturating_add(usize::from(self.lent));
-        match self.units.count() {
-            0 if kept >= staging => Frees::Nobody,
-            waiting if kept.saturating_add(waiting) >= staging => Frees::Waiting,
-            _ => Frees::Free,
+        let waits = self.units.count();
+        if kept.saturating_add(waits) < staging {
+            Frees::Free
+        } else if self.units.iter().any(|waiting| !waiting.line.is_first()) {
+            Frees::Waiting
+        } else {
+            Frees::Nobody
         }
     }
 
@@ -626,7 +649,11 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
         if let Some(unit) = unit {
             return Some(Kind::Unit(unit.handle));
         }
-        let aside = self.asides.pop(line)?;
+        let Some(aside) = self.asides.pop(line) else {
+            // The other interface's data flows on, and no round of its own has to come for this.
+            self.drained();
+            return None;
+        };
         Some(Kind::Aside(aside.handle))
     }
 
@@ -977,7 +1004,7 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Place {
     Held,
-    /// The unit is in the last one: it may wait there, and is not retained in it.
+    /// The unit is in the last one: it is lent there only where it cannot be copied.
     Last,
 }
 

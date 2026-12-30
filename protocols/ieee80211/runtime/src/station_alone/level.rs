@@ -181,7 +181,7 @@ where
     X: Surrounds<'id, P, PEERS, MSDU>,
 {
     let came = radio::Came {
-        data: came,
+        data: came.worked_on(engine.reading()),
         network_stopped: between.network,
     };
     let owed = take_commands(engine, station, between.data, turn);

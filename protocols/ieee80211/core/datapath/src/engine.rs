@@ -1517,6 +1517,15 @@ where
         rest.and(places).and(self.intake(turn))
     }
 
+    /// Whether a receive round reads the port's ring now. While it drains, the port's receive fact is no work
+    /// for a pump: what brings the ring back is the network's room or [`Self::deadline`].
+    pub fn reading(&self) -> Reading {
+        match self.data {
+            Data::Flowing => self.receive.reading(),
+            Data::Stopped | Data::Rested => Reading::Reads,
+        }
+    }
+
     /// When the engine wants [`Self::due`] though nothing comes: the first moment at which what
     /// waits for the network is late, a hole of a reorder is given up, or an agreement was
     /// idle too long. `None`: nothing of it waits by the clock.
@@ -3852,7 +3861,7 @@ impl<
     /// The engine's relations, a station's
     /// ([`EngineOfStation::GEOMETRY`]), and that its peers are the station's one, the
     /// clients and the group. Each interface's window leaves a place free; both windows' frames together
-    /// need not: the frame that takes the last place makes the oldest hole of both give way.
+    /// need not: where they and the loans fill every place, the oldest hole of both gives way.
     pub const GEOMETRY: EngineFits = {
         if let Some(refusal) = engine_refusal(
             (P::STAGING, STAGING),
@@ -4610,7 +4619,7 @@ pub use permit::Permit;
 pub(crate) use radio::LiesFor;
 use radio::Stay;
 pub use radio::{Announced, Arrival, Arrived, FrameGoes, Leaves, Stays};
-pub use receive::{CopyPermit, LendPermit, Room, RxRefusal, RxRefusals, UnitsInParts};
+pub use receive::{CopyPermit, LendPermit, Reading, Room, RxRefusal, RxRefusals, UnitsInParts};
 use receive::{Receive, ReceiveRoom, Ring, Rounded};
 use room::EngineRoom;
 pub use room::{RoomOf, Roomed};

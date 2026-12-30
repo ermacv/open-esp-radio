@@ -44,7 +44,9 @@ use oer_portable_memory_placement::pinned;
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{Facts, PortWake, Signal};
-use oer_protocols_ieee80211_core_datapath::engine::{Engine, Parts, Rest, Surrounds, Turn};
+use oer_protocols_ieee80211_core_datapath::engine::{
+    Engine, Parts, Reading, Rest, Surrounds, Turn,
+};
 use oer_protocols_ieee80211_core_datapath::record::EnginePort;
 
 /// What the network has for the engine.
@@ -95,6 +97,16 @@ impl Came {
         }
     }
 
+    /// What of it is work for an engine that is `reading`: a ring that it does not read is none, whatever lies
+    /// there. The network's room is, and the engine's deadline.
+    #[must_use]
+    pub const fn worked_on(mut self, reading: Reading) -> Self {
+        if let Reading::Drains = reading {
+            self.port.rx = Signal::Quiet;
+        }
+        self
+    }
+
     /// Whether nothing came.
     pub const fn is_empty(&self) -> bool {
         self.port.is_empty()
@@ -135,7 +147,11 @@ where
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
 {
     // What came already asks for no deadline: it goes over all that waits by the clock.
-    let came = poll_fn(|cx| Poll::Ready(Came::poll(port, network, cx, timer.now()))).await;
+    // Nothing here changes what the engine reads.
+    let reading = engine.reading();
+    let came = poll_fn(|cx| Poll::Ready(Came::poll(port, network, cx, timer.now())))
+        .await
+        .worked_on(reading);
     if owed == Rest::Round || !came.is_empty() {
         return came;
     }
@@ -154,7 +170,7 @@ where
             woken = true;
             return Poll::Pending;
         }
-        Poll::Ready(Came::poll(port, network, cx, timer.now()))
+        Poll::Ready(Came::poll(port, network, cx, timer.now()).worked_on(reading))
     })
     .await
 }
@@ -198,6 +214,7 @@ where
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
     X: Surrounds<'id, P, PEERS, MSDU>,
 {
+    let came = came.worked_on(engine.reading());
     let mut rest = Rest::Event;
     if came.port.tx.is_raised() {
         rest = rest.and(engine.transmitted(turn));

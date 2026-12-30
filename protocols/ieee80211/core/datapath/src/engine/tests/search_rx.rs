@@ -236,6 +236,8 @@ enum Fact {
     ReleasedByItsFrame,
     /// A unit behind a hole came to the last place, and the hole gave way.
     TheHoleGaveWay,
+    /// The places ran out, and the ring was left.
+    TheRingWasLeft,
     /// The data stopped while the reorder retained a unit.
     StoppedOverTheReorder,
     /// A recorded frame was refused, and a later one of the access point delivered.
@@ -285,6 +287,8 @@ struct World<'w, 'id, const P: usize, const W: usize> {
     retries: Vec<(u8, u8)>,
     /// The stop asked.
     stopped: bool,
+    /// The ring is left until nobody waits.
+    drains: bool,
     /// Whether the controller holds the link.
     link: Link,
     /// The world's record of each unit waiting for the network: its id and
@@ -331,6 +335,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             skipped: Vec::new(),
             retries: Vec::new(),
             stopped: false,
+            drains: false,
             link: Link::Carrying,
             waits: Vec::new(),
             owed: Rest::Event,
@@ -741,21 +746,11 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 }
             }
             self.advance_start(&held_before, waiting_before, delivered_before);
-            // The oldest hole waits no more once the reorder kept a frame in the last place that is not a
-            // ticket's, and where every place is lent or kept behind it. What was behind it waits for the
-            // network from here on, and the hole's numbers pass undelivered.
+            // The oldest hole waits no more where every place is lent or kept behind it. What was behind it
+            // waits for the network from here on, and the hole's numbers pass undelivered.
             if !self.stopped && self.retained() > 0 {
                 let held = self.held_units();
-                let kept = match action {
-                    Move::Arrives(index) => {
-                        let number = self.kinds()[index].1;
-                        held.contains(&number) && !held_before.contains(&number)
-                    }
-                    _ => false,
-                };
-                let taken = self.around.port.places_held();
-                let tickets = self.around.told.desk.home();
-                if kept && taken + tickets >= P || taken >= P && self.waiting() == 0 {
+                if self.around.port.places_held() >= P && self.waiting() == 0 {
                     let hole = self.start.wrapping_add(self.span());
                     let behind = held.iter().copied().filter(|n| *n > hole).min();
                     self.skipped.extend(hole..behind.unwrap_or(hole));
@@ -772,21 +767,39 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             delivered_before,
             ring_before,
         );
+        let drained = self.drains;
         // P5: a round that finds a free place services the ring: a unit
         // the ring held at the step's start, or the one that landed, left
-        // it.
+        // it. Not while it drains.
         let landed = usize::from(matches!(action, Move::Arrives(_)));
         let ring_in = ring_before + landed;
         if !self.stopped
             && !matches!(action, Move::Stop | Move::Lies(_))
             && ring_in > 0
             && places_before < P
+            && !drained
             && self.around.port.ring_len() >= ring_in
         {
             self.problems
                 .push("P5 a round found a free place and did not service the ring");
         }
         self.record_waits();
+        // The world's own word of a ring that drains: from the round that left no place free and one that
+        // waits, to the one behind which none of those waits that did.
+        let same = |(id, _): &(u8, u64)| waits_before.iter().any(|(waited, _)| waited == id);
+        let waits_yet = self.waits.iter().any(same);
+        if drained && waits_yet && !self.stopped && self.around.port.ring_len() < ring_in {
+            self.problems
+                .push("P20 a unit came out of a ring that drains");
+        }
+        let ran_out = self.around.port.places_held() >= P && !self.waits.is_empty();
+        self.drains = !self.stopped && (ran_out || drained && waits_yet);
+        if self.drains != (self.engine.reading() == Reading::Drains) {
+            self.problems
+                .push("P20 the ring is left or read against the rule");
+        }
+        self.reached
+            .extend(self.drains.then_some(Fact::TheRingWasLeft));
         // P9: data that arrives while the link is held is refused, never
         // kept for the reorder.
         if link_before == Link::Held
@@ -1303,7 +1316,8 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         // Work left has a wake: the port's fact, an instant, or the network's
         // return, or the controller's, which has read a unit by the next turn.
         let reads = !self.around.told.up.is_empty();
-        if self.owed != Rest::Round && !self.receive_fact() && !self.stopped && !reads {
+        let fact = self.receive_fact() && self.engine.reading() == Reading::Reads;
+        if self.owed != Rest::Round && !fact && !self.stopped && !reads {
             let work = self.around.port.ring_len() > 0 || waiting > 0;
             let wake = self.engine.deadline().is_some() || !self.around.net.lent.is_empty();
             if work && !wake {
@@ -1353,7 +1367,8 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 self.link,
                 self.left.holds,
                 self.relative_waits(),
-                &self.skipped
+                &self.skipped,
+                self.drains,
             ),
             self.owed,
             self.around.net.copy_room,

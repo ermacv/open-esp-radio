@@ -434,7 +434,8 @@ impl Passes<'_, '_, '_, '_, '_, '_, '_> {
         let waker = Waker::from(Arc::clone(&self.woken));
         let cx = &mut Context::from_waker(&waker);
         let came = radio::Came {
-            data: data::Came::poll(self.port, &mut Nobody, cx, self.now),
+            data: data::Came::poll(self.port, &mut Nobody, cx, self.now)
+                .worked_on(self.engine.reading()),
             network_stopped: core::mem::take(&mut self.parties.network_stops),
         };
         let mut turn = Turn::<Port<'_>, (Nobody, (), Up<'_, '_>, Nobody)> {

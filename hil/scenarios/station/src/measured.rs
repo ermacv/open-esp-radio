@@ -3,12 +3,14 @@
 
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Cx, Failure, check};
 use oer_hil_services_station::{
-    Chains, Counts, DatagramsMoved, MoveDatagrams, MoveStream, Moved, ReadChains, Security,
-    StreamMoved, StreamWay, Way,
+    Chains, Counts, DatagramsMoved, LinkStands, MoveDatagrams, MoveStream, Moved, ReadChains,
+    Security, StreamMoved, StreamWay, Way,
 };
 use oer_lab_records::router::{RouterChannelWidth, RouterSecurity};
 use oer_lab_records::station_link::{Bitrate, RateFormat, StationLink};
@@ -645,6 +647,58 @@ fn paced(socket: &UdpSocket, (offered, octets): (u64, u16), whole: Duration) -> 
         std::thread::sleep(Duration::from_micros(500));
     }
     (number, unsent)
+}
+
+/// How often the device's program computes, how long each time, and how long it serves its network between.
+const STANDS: usize = 10;
+const COMPUTES: Duration = Duration::from_secs(1);
+
+/// Under more datagrams than the link carries the device's program computes for a second, ten times, and its network
+/// takes nothing meanwhile: the link stands throughout.
+pub fn network_stands(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let wide = Wide::Mhz40;
+    let joined = Joined::to(cx, wide)?;
+    let before = stands(cx)?;
+    let flood = joined.socket.try_clone().map_err(io("a socket"))?;
+    let ends = Arc::new(AtomicBool::new(false));
+    let told = Arc::clone(&ends);
+    let offered = (wide.offered(), OCTETS);
+    let sender = std::thread::spawn(move || {
+        while !told.load(Ordering::SeqCst) {
+            paced(&flood, offered, Duration::from_millis(250));
+        }
+    });
+    let mut refused = Vec::new();
+    let mut each = || -> Result<(), Failure> {
+        for _ in 0..STANDS {
+            std::thread::sleep(COMPUTES);
+            let ms = u32::try_from(COMPUTES.as_millis()).unwrap_or(u32::MAX);
+            let asked = MoveDatagrams {
+                ms,
+                ..moves(Way::Computes)
+            };
+            let answer = cx.device(DUT)?.call(asked, BEHIND)?;
+            refused.push(format!("{:?}", moved(answer)?.refused));
+        }
+        Ok(())
+    };
+    let went = each();
+    ends.store(true, Ordering::SeqCst);
+    let sent = sender.join();
+    went?;
+    sent.map_err(|_| Failure::Incomplete("the sender's thread ended".to_owned()))?;
+    cx.measure("refused-meanwhile", json!(refused));
+    let now = stands(cx)?;
+    let behind = Network::link(cx, "stands-ends", joined.own)?;
+    cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
+    leaves(cx)?;
+    check(
+        now.interrupted == before.interrupted && matches!(now.link, LinkStands::Linked(_)),
+        format!(
+            "the link fell: {:?}, for the {}th time",
+            now.link, now.interrupted
+        ),
+    )
 }
 
 /// This host sends `offered` bits a second for a little longer than ten seconds, and the device counts.
