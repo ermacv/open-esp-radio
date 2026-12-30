@@ -462,6 +462,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   only what the facts cannot express is written by hand. Which line, level,
   hart and handler an interrupt source has is no fact but the image's choice:
   its interrupt table says it once, and the build checks it against the facts.
+  What a study finds of a register, by the vendor's code or on a board, goes
+  into the facts in that study's own request; a page of notes is no home for
+  it. That nothing was found is a fact too, and names what was searched.
 - **Hardware access.** MMIO only through typed accessors, the PAC's or a
   unit's. A missing field is added to `soc/<vendor>/<soc>/registers/`, or for a unit
   to its `facts/`, and the next build renders it; it is never written as a
