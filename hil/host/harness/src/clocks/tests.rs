@@ -2,6 +2,8 @@ use std::thread;
 
 use oer_board_host_link::test_support::Device;
 
+use oer_protocols_hil_protocol::DeviceTime;
+
 use super::*;
 use crate::run::{self, Verdict};
 use crate::tests::{SCENARIO, hello};
@@ -17,7 +19,7 @@ fn look(asked: u64, came: u64, device: u64) -> Look {
     Look {
         asked: at(asked),
         came: at(came),
-        device: DeviceTime { micros: device },
+        device,
     }
 }
 
@@ -98,8 +100,9 @@ fn a_boot_is_compared_with_itself_alone_and_a_step_is_told_once() {
     assert!(!gone(clocks.take(8, second(31, 15 * SECOND))));
 }
 
-/// Run a case over a device that answers a question for its time with the next of `times`, and with none behind them.
-fn ran(times: &'static [u64]) -> Verdict {
+/// Run a case over a device that answers a question for its time with the next of `times`, and with none
+/// behind them.
+fn ran(times: &'static [Option<u64>]) -> Verdict {
     let (mut device, link) = Device::new(7);
     let server = thread::spawn(move || {
         let mut times = times.iter();
@@ -148,11 +151,17 @@ fn ran(times: &'static [u64]) -> Verdict {
 /// No time passes here between the two questions.
 #[test]
 fn a_step_fails_its_case_and_a_device_that_does_not_answer_does_not() {
-    assert_eq!(ran(&[90 * SECOND, 90 * SECOND]), Verdict::Passed);
-    let Verdict::Failed(reason) = ran(&[90 * SECOND, 90 * SECOND - 4_194_304]) else {
+    assert_eq!(
+        ran(&[Some(90 * SECOND), Some(90 * SECOND)]),
+        Verdict::Passed
+    );
+    let Verdict::Failed(reason) = ran(&[Some(90 * SECOND), Some(90 * SECOND - 4_194_304)]) else {
         panic!("the step passed");
     };
     assert!(reason.contains("the device's clock went back"), "{reason}");
-    assert_eq!(ran(&[90 * SECOND]), Verdict::Passed);
+    assert_eq!(ran(&[Some(90 * SECOND)]), Verdict::Passed);
+    // It says that it has no time, which is no zero.
+    assert_eq!(ran(&[Some(90 * SECOND), None]), Verdict::Passed);
+    assert_eq!(ran(&[None, Some(90 * SECOND)]), Verdict::Passed);
     assert_eq!(ran(&[]), Verdict::Passed);
 }

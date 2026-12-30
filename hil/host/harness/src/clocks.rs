@@ -11,7 +11,7 @@ use std::time::Duration;
 use oer_board_host_link::{Boot, Link};
 use oer_os_clock::WaitClock;
 use oer_portable_time_values::Instant;
-use oer_protocols_hil_protocol::{DeviceTime, GetTime};
+use oer_protocols_hil_protocol::GetTime;
 
 const ANSWER: Duration = Duration::from_secs(2);
 
@@ -32,7 +32,7 @@ const STEP: u128 = 1 << (LOWEST_LOST - 4);
 struct Look {
     asked: Instant,
     came: Instant,
-    device: DeviceTime,
+    device: u64,
 }
 
 /// The last answer of a device, and the boot that gave it.
@@ -49,8 +49,8 @@ pub(crate) struct Passed {
 }
 
 impl Clocks {
-    /// Ask the device of `link`, on `boot`, beside this computer's `clock`. A device that does not answer says nothing of
-    /// its clock.
+    /// Ask the device of `link`, on `boot`, beside this computer's `clock`. One that does not answer, or has no
+    /// time, says nothing of its clock.
     pub(crate) fn ask(
         &mut self,
         link: &Link,
@@ -58,7 +58,7 @@ impl Clocks {
         clock: &dyn WaitClock,
     ) -> Option<Passed> {
         let asked = clock.now();
-        let device = link.call(boot, GetTime, ANSWER).ok()?;
+        let device = link.call(boot, GetTime, ANSWER).ok()?.micros?;
         let look = Look {
             asked,
             came: clock.now(),
@@ -74,7 +74,7 @@ impl Clocks {
             |from: Instant, to: Instant| i128::from(to.saturating_duration_since(from).as_micros());
         let least = here(before.came, look.asked);
         let most = here(before.asked, look.came);
-        let there = i128::from(look.device.micros).saturating_sub(before.device.micros.into());
+        let there = i128::from(look.device).saturating_sub(before.device.into());
         // Each answer was on its way for a time that nobody knows, and the clock is only wrong past all of it.
         let early = least.saturating_sub(there);
         let late = there.saturating_sub(most);

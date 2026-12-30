@@ -100,9 +100,10 @@ impl<C: Clock> Boot for Observed<'_, C> {
     }
 
     fn time(&mut self, GetTime: GetTime) -> DeviceTime {
-        // The clock began before the image did: a time before its zero is none of it.
-        let counted = counted_at(self.clock.now()).map_or(0, |counted| counted.as_micros());
-        DeviceTime { micros: counted }
+        let counted = counted_at(self.clock.now());
+        DeviceTime {
+            micros: counted.map(|counted| counted.as_micros()),
+        }
     }
 
     fn crash_stack(&mut self, GetCrashStack: GetCrashStack) -> CrashStack {

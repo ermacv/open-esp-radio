@@ -68,10 +68,10 @@ pub struct UnservedLines {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct GetTime;
 
-/// What the device's clock has counted since its zero, whole.
+/// What the device's clock has counted since its zero, whole; none where it says a time before that.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct DeviceTime {
-    pub micros: u64,
+    pub micros: Option<u64>,
 }
 
 /// Ask which addresses of code lay on the stack of the exception that ended the last start.

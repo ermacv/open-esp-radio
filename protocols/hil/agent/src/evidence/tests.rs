@@ -44,7 +44,7 @@ impl Boot for ThisBoot {
     }
 
     fn time(&mut self, GetTime: GetTime) -> DeviceTime {
-        DeviceTime { micros: 0 }
+        DeviceTime { micros: None }
     }
 
     fn crash_stack(&mut self, GetCrashStack: GetCrashStack) -> CrashStack {
