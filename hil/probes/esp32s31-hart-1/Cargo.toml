@@ -23,6 +23,10 @@ oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../portable/values/counter" }
+oer-portable-values-wire = { path = "../../../portable/values/wire" }
+oer-portable-memory-hot = { path = "../../../portable/memory/hot" }
+oer-protocols-network-wire = { path = "../../../protocols/network/wire" }
+bytemuck = { version = "1.25.2", default-features = false, features = ["min_const_generics"] }
 oer-soc-espressif-esp32s31-ip-cache-block = { path = "../../../soc/espressif/esp32s31/ip/cache/block" }
 oer-soc-espressif-esp32s31-drivers-cache = { path = "../../../soc/espressif/esp32s31/drivers/cache" }
 oer-soc-espressif-esp32s31-platform-layout = { path = "../../../soc/espressif/esp32s31/platform/layout" }

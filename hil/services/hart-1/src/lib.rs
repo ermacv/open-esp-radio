@@ -21,6 +21,7 @@ oer_protocols_host_link_wire::messages! {
     endpoint Walk = "hart-1/walk" => Walked;
     endpoint Copy = "hart-1/copy" => Copied;
     endpoint Upkeep = "hart-1/upkeep" => Kept;
+    endpoint Text = "hart-1/text" => TextRan;
     endpoint Whole = "hart-1/whole" => Wrote;
     endpoint Wait = "hart-1/wait" => Waited;
     endpoint Runs = "hart-1/runs" => Ran;
@@ -41,6 +42,7 @@ oer_protocols_host_link_wire::messages! {
     topic Walked = "hart-1/walked";
     topic Copied = "hart-1/copied";
     topic Kept = "hart-1/kept";
+    topic TextRan = "hart-1/texts";
     topic Wrote = "hart-1/wrote";
     topic Waited = "hart-1/waited";
     topic Ran = "hart-1/ran";
@@ -737,6 +739,96 @@ pub struct Kept {
     pub loads: WalkBy,
 }
 
+/// Hart 0 copies a text of [`TEXT`] octets, sums it, or both, by `form`, [`GOES`] times.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Text {
+    pub form: Form,
+    pub from: Side,
+    pub to: Side,
+    pub lines: TextLines,
+    pub code: Code,
+}
+
+/// How a text is gone through.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Form {
+    /// Not at all: what the look at the counters costs.
+    Nothing,
+    /// The network's own, `Checksum::copied`.
+    Product,
+    /// The compiler's copy, and no sum.
+    Memcpy,
+    /// The same, and a sum over the copy by halves.
+    HalvesBehind,
+    /// Four words a step, a length asked for on each side, and four sums.
+    Fours,
+    /// Four words a step by one length for both sides, and one sum.
+    FoursOneSum,
+    Eights,
+    Sixteens,
+    /// Eight words a step, and a sum of 64 bits.
+    EightsWide,
+    /// Eight words a step copied, and no sum.
+    Copies,
+    /// Eight words a step summed, and no copy.
+    Sums,
+}
+
+/// One end of a text: its memory, and how many octets it begins behind a word.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Side {
+    pub lies: TextLies,
+    pub off: u8,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum TextLies {
+    /// Past the data cache.
+    Sram,
+    /// Behind it.
+    Psram,
+}
+
+/// What of the texts the data cache holds as a go begins.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum TextLines {
+    Held,
+    ThrownOut,
+}
+
+/// Where the loop lies, and what of it the instruction cache holds as a go begins.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Code {
+    /// Behind the cache, which holds it.
+    Psram,
+    /// Behind the cache, thrown out of it.
+    PsramCold,
+    Sram,
+}
+
+/// The octets of a text: a datagram's of a whole packet of 1 500.
+pub const TEXT: u32 = 1_472;
+pub const GOES: u32 = 256;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum TextRan {
+    Ran(Texts),
+    /// The form does not lie there, a side begins past a word, or the cache's engine did not end.
+    Refused,
+}
+
+/// What the goes took, the counters' own cost ([`Form::Nothing`]) among it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Texts {
+    pub least_cycles: u32,
+    pub median_cycles: u32,
+    pub longest_cycles: u32,
+    /// Of the shortest go.
+    pub instructions: u32,
+    /// The goes whose copy or sum was not the text's.
+    pub wrong: u32,
+}
+
 /// The reason of the program that ends since hart 1 did not answer in time.
 pub const SILENT: &str = "hart-1-silent";
 /// The reason of the program that ends since a run did not end in time.
@@ -756,6 +848,7 @@ oer_protocols_host_link_device::service! {
         Walk(Walk) => command walk,
         Copy(Copy) => command copy,
         Upkeep(Upkeep) => command upkeep,
+        Text(Text) => command text,
         Whole(Whole) => command whole,
         Wait(Wait) => command wait,
         Runs(Runs) => command runs,

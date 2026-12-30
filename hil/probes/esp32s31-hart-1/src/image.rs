@@ -14,8 +14,8 @@ use oer_hil_services_hart_1::{
     Hanging, Held, Hold, Holding, Kept, Level, Lock, Locking, Looked, Looks, MOST_AHEAD_MICROS,
     Miss, Missed, NOT_HELD, Peer, REST_STALLED, REST_STALLED_WHEN_RUNG, REST_UNTOLD, REST_WENT_ON,
     RUNG_LATER, RUNG_NEVER, RUNG_PASSED, Ran, Request, Ring, RingBoth, Rung, RungBoth, Runs,
-    SILENT, STUCK, State, Stop, Stray, Strayed, Then, TrapBoth, Trapping, Upkeep, Wait, Waited,
-    Walk, Walked, Which, Whole, Window, Windowed, Wrote,
+    SILENT, STUCK, State, Stop, Stray, Strayed, Text, TextRan, Then, TrapBoth, Trapping, Upkeep,
+    Wait, Waited, Walk, Walked, Which, Whole, Window, Windowed, Wrote,
 };
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
@@ -57,7 +57,7 @@ use crate::{
         self, Askings, AtOnce, Came, Crossing, Ends0, Ends1, HasCrossed, Hung, Late, Part, Shared,
         Wakes,
     },
-    stray,
+    stray, texts,
     words::{Differs, Own, Words},
 };
 
@@ -151,6 +151,7 @@ type Walkeds = WakingSpscQueue<Walked, 1, Notify, Notify>;
 type Wrotes = WakingSpscQueue<Wrote, 1, Notify, Notify>;
 type Copieds = WakingSpscQueue<Copied, 1, Notify, Notify>;
 type Kepts = WakingSpscQueue<Kept, 1, Notify, Notify>;
+type TextRans = WakingSpscQueue<TextRan, 1, Notify, Notify>;
 /// How a wait of either end is told: both run on hart 0.
 type Notify = AtomicWaker;
 static ORDERS: Place<Next<First>, Orders> = Place::new(WakingSpscQueue::new());
@@ -177,6 +178,9 @@ type FromEnterings = Next<Next<Next<Next<ForCopies>>>>;
 static ENTERINGS: Place<FromEnterings, Enterings> = Place::new(WakingSpscQueue::new());
 static LEVEL_START: Place<Next<FromEnterings>, MaybeUninit<harts::LevelStart>> =
     Place::new(MaybeUninit::uninit());
+static TEXTS: Place<Next<Next<FromEnterings>>, TextRans> = Place::new(WakingSpscQueue::new());
+/// The right behind which the texts' memories have theirs.
+pub type BeforeTexts = Next<Next<FromEnterings>>;
 /// What hart 1 is lent for each of its runs.
 static PARTS: Place<Next<Next<Next<FromShared>>>, MaybeUninit<Parts>> =
     Place::new(MaybeUninit::uninit());
@@ -196,6 +200,7 @@ enum Order {
     Wait(Wait),
     Copy(Copy),
     Upkeep(Upkeep),
+    Text(Text),
     Stray(Which),
     Trap,
     Lock,
@@ -314,7 +319,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (rungs, rights) = rights.next();
     let (boths, rights) = rights.next();
     let (enterings, rights) = rights.next();
-    let (level_start, _rights) = rights.next();
+    let (level_start, rights) = rights.next();
+    let (texts, rights) = rights.next();
     let (order, ordered) = ORDERS.take(orders).split();
     let (crossed, crossing) = CROSSINGS.take(crossings).split();
     let (windowed, windowing) = WINDOWEDS.take(windoweds).split();
@@ -331,6 +337,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (waited, waiting) = WAITEDS.take(waiteds).split();
     let (copied, copying) = COPIEDS.take(copieds).split();
     let (kept, keeping) = KEPTS.take(kepts).split();
+    let (went, going) = TEXTS.take(texts).split();
     let (
         Ends0 {
             asking,
@@ -396,6 +403,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         waiting,
         copying,
         keeping,
+        going,
     };
     let mut observer = Observing;
     let console_timer = own.timer();
@@ -438,6 +446,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         waited,
         copied,
         kept,
+        went,
+        texts: texts::Memories::take(rights),
         controller: Controller::claim(nodes),
         stands: lines.line3,
         on: hart.on_hart(),
@@ -588,6 +598,8 @@ struct Bench<'t> {
     waited: WakingSpscSender<'static, Waited, 1, Notify, Notify>,
     copied: WakingSpscSender<'static, Copied, 1, Notify, Notify>,
     kept: WakingSpscSender<'static, Kept, 1, Notify, Notify>,
+    went: WakingSpscSender<'static, TextRan, 1, Notify, Notify>,
+    texts: &'static mut texts::Memories,
     controller: Controller,
     /// The source that stands while a line without a row is open.
     stands: FromCpu3,
@@ -727,6 +739,11 @@ impl Bench<'_> {
                 }) => {
                     let kept = copies::upkeep(&mut self.cache, work, octets, hart0);
                     self.kept.ready().await.send(kept);
+                }
+                Order::Text(asked) => {
+                    let ran = texts::goes(&mut self.cache, self.texts, asked)
+                        .map_or(TextRan::Refused, TextRan::Ran);
+                    self.went.ready().await.send(ran);
                 }
                 Order::Walk(asked) => {
                     match asking.walk(asked, &AT_ONCE, &self.timer, deadline).await {
@@ -1142,6 +1159,7 @@ struct Ordering {
     waiting: WakingSpscReceiver<'static, Waited, 1, Notify, Notify>,
     copying: WakingSpscReceiver<'static, Copied, 1, Notify, Notify>,
     keeping: WakingSpscReceiver<'static, Kept, 1, Notify, Notify>,
+    going: WakingSpscReceiver<'static, TextRan, 1, Notify, Notify>,
 }
 
 /// The one value that comes back by `end`.
@@ -1214,6 +1232,11 @@ impl service::Commander for Ordering {
     async fn upkeep(&mut self, asked: Upkeep) -> Kept {
         self.order.ready().await.send(Order::Upkeep(asked));
         back(&mut self.keeping).await
+    }
+
+    async fn text(&mut self, asked: Text) -> TextRan {
+        self.order.ready().await.send(Order::Text(asked));
+        back(&mut self.going).await
     }
 
     async fn walk(&mut self, asked: Walk) -> Walked {
