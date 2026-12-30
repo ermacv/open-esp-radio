@@ -123,6 +123,13 @@ impl<P: Placement> L1Cache<P> {
         });
     }
 
+    /// MEASURE (770/16): the data cache asks for the word that is waited for first.
+    pub fn data_word_first(&mut self, on: bool) {
+        self.words.modify_l1_cache_wrap_around_ctrl(|w| {
+            w.assign_l1_dcache_wrap(on);
+        });
+    }
+
     /// Whether autoload is on in any of the three caches. It writes nothing.
     pub fn autoload(&self) -> Autoload {
         let core_0 = self

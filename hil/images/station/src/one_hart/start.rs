@@ -101,6 +101,8 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
         #[cfg(oer_profile)]
         sample,
     } = irq;
+    let mut cache = chip.cache;
+    oer::esp32s31::first::begins(&mut cache);
     let time = Time::start(chip.system_timer)?;
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, alarm, time.alarm1);

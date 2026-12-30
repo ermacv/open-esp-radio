@@ -89,6 +89,9 @@ pub mod brownout {
     };
 }
 
+/// MEASURE (770/16).
+pub use oer_soc_espressif_esp32s31_composition::first;
+
 /// The clock of what a network counts.
 #[cfg(feature = "network")]
 pub use oer_soc_espressif_esp32s31_interrupt_table::Cycles;
