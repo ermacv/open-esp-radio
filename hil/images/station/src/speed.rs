@@ -368,8 +368,14 @@ async fn computes<B: Brand>(
     let window = Window::from(timer.now(), idles);
     for _ in 0..times {
         let begun = timer.now();
+        #[cfg(target_arch = "riscv32")]
+        let before = oer_portable_machine_riscv::beacons::read();
         // It reads the clock and goes on, as a program that computes: nobody of its level runs.
         while timer.now().saturating_duration_since(begun) < each {}
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::beacons::computing(
+            oer_portable_machine_riscv::beacons::read().wrapping_sub(before),
+        );
         pinned!(mut ends = timer.wait_until(timer.now().saturating_add(each)));
         loop {
             match select(ends.as_mut(), udp.receive()).await {

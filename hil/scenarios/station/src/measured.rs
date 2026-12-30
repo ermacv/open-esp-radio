@@ -675,10 +675,15 @@ pub fn network_stands(cx: &mut Cx<'_>) -> Result<(), Failure> {
         ms: u32::try_from(COMPUTES.as_millis()).unwrap_or(u32::MAX),
         ..moves(Way::Computes { times: STANDS })
     };
+    let chains = own_chains(cx)?;
+    let begun = Instant::now();
     let posted = cx.device(DUT)?.post(asked)?;
     let whole = COMPUTES.saturating_mul(u32::from(STANDS).saturating_mul(2));
     let (went, unsent) = paced(&joined.socket, (wide.offered(), OCTETS), whole);
     let moved = moved(cx.device(DUT)?.wait(posted, BEHIND)?)?;
+    let counted = own_chains(cx)?;
+    cx.measure("its-chains", json!(difference(&chains, &counted)));
+    cx.measure("ms", json!(begun.elapsed().as_millis()));
     let now = stands(cx)?;
     let behind = Network::link(cx, "stands-ends", joined.own)?;
     cx.measure(
@@ -857,6 +862,8 @@ fn own_chains(cx: &mut Cx<'_>) -> Result<Vec<(&'static str, u32)>, Failure> {
         ("alone", counts.alone),
         ("full_socket", counts.full[0]),
         ("no_block", counts.full[1]),
+        ("beacons", counts.beacons),
+        ("beacons_computing", counts.computing),
         ("lost_indeterminate", counts.lost.indeterminate),
         ("lost_expired", counts.lost.expired),
         ("lost_retry_limit", counts.lost.retry_limit),

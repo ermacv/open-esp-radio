@@ -586,6 +586,10 @@ fn read(
     let vouched = received::frame(header, written).map_err(Why::Unvouched)?;
     let octets = vouched.octets;
     let frame = bytes.get(..octets.get()).ok_or(Why::LENGTH)?;
+    #[cfg(target_arch = "riscv32")]
+    if frame.first() == Some(&0x80) {
+        oer_portable_machine_riscv::beacons::came();
+    }
     let Staged { head, meta } = unit;
     *head = RxHead::of(frame).ok_or(Why::Unread)?;
     if reception.asks(head) == Asked::ByNone {

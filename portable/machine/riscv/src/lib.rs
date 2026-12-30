@@ -306,3 +306,31 @@ mod tests {
         assert_eq!(trigger::mcontrol::DMODE, 1 << (usize::BITS - 5));
     }
 }
+
+/// MEASURE: the beacons that came out of the receive ring.
+#[cfg(target_arch = "riscv32")]
+pub mod beacons {
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+    #[expect(unsafe_code, reason = "a measure")]
+    #[unsafe(link_section = ".critical.data.beacons")]
+    static CAME: AtomicU32 = AtomicU32::new(0);
+
+    pub fn came() {
+        CAME.store(CAME.load(Relaxed).wrapping_add(1), Relaxed);
+    }
+    pub fn read() -> u32 {
+        CAME.load(Relaxed)
+    }
+
+    #[expect(unsafe_code, reason = "a measure")]
+    #[unsafe(link_section = ".critical.data.beacons")]
+    static COMPUTING: AtomicU32 = AtomicU32::new(0);
+
+    /// So many more came while the program computed; how many in all.
+    pub fn computing(more: u32) -> u32 {
+        let all = COMPUTING.load(Relaxed).wrapping_add(more);
+        COMPUTING.store(all, Relaxed);
+        all
+    }
+}

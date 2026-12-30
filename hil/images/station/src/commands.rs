@@ -262,6 +262,14 @@ fn chains(sent: &station::Chains) -> ChainCounts {
         lengths: sent.lengths,
         alone: sent.alone,
         full: crate::full::read(),
+        #[cfg(target_arch = "riscv32")]
+        beacons: oer_portable_machine_riscv::beacons::read(),
+        #[cfg(not(target_arch = "riscv32"))]
+        beacons: 0,
+        #[cfg(target_arch = "riscv32")]
+        computing: oer_portable_machine_riscv::beacons::computing(0),
+        #[cfg(not(target_arch = "riscv32"))]
+        computing: 0,
         lost: LostFrames {
             indeterminate: sent.lost.indeterminate,
             expired: sent.lost.expired,

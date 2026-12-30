@@ -484,6 +484,10 @@ pub struct ChainCounts {
     pub alone: u32,
     /// MEASURE: datagrams that a full socket did not take, and those for which no block was free.
     pub full: [u32; 2],
+    /// MEASURE: the beacons that came out of the ring.
+    pub beacons: u32,
+    /// MEASURE: of them those that came while the program computed.
+    pub computing: u32,
     /// The frames of the network's that the radio gave up, each once, and those that it did not take.
     pub lost: LostFrames,
     pub not_taken: u32,
