@@ -22,29 +22,32 @@ pub struct Case {
     half_megabits: u32,
 }
 
-const fn case(mcs: u8, half_megabits: u32) -> Case {
-    Case {
-        mcs: match HeMcs::new(mcs) {
-            Some(mcs) => mcs,
-            None => panic!("the table's rates are HE-MCS"),
-        },
-        half_megabits,
+/// Every rate that the vendor's table has, by the MCS.
+const CASES: [Case; 10] = {
+    const LOWEST: HeMcs = match HeMcs::new(0) {
+        Some(mcs) => mcs,
+        None => panic!("the table begins with an HE-MCS"),
+    };
+    let mut cases = [Case {
+        mcs: LOWEST,
+        half_megabits: 0,
+    }; 10];
+    let mut half_megabits: &[u32] = &[17, 34, 51, 68, 104, 137, 154, 172, 206, 229];
+    let mut at = 0_u8;
+    let mut rest: &mut [Case] = &mut cases;
+    while let (Some((next, left)), [rate, rates @ ..]) = (rest.split_first_mut(), half_megabits) {
+        *next = Case {
+            mcs: match HeMcs::new(at) {
+                Some(mcs) => mcs,
+                None => panic!("ten of the twelve"),
+            },
+            half_megabits: *rate,
+        };
+        at = at.saturating_add(1);
+        (rest, half_megabits) = (left, rates);
     }
-}
-
-/// Every rate that the vendor's table has.
-const CASES: [Case; 10] = [
-    case(0, 17),
-    case(1, 34),
-    case(2, 51),
-    case(3, 68),
-    case(4, 104),
-    case(5, 137),
-    case(6, 154),
-    case(7, 172),
-    case(8, 206),
-    case(9, 229),
-];
+    cases
+};
 
 /// The pair.
 pub const PAIR: Pair<Case> = Pair {

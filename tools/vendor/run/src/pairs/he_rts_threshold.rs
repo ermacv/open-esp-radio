@@ -136,19 +136,29 @@ impl Padding {
 /// lengths of a frame and of an aggregate, and the longest, where the half-word no longer holds
 /// the result.
 const CASES: [Case; 90] = {
-    let mut cases = [case(0); 90];
+    const LOWEST: HeMcs = match HeMcs::new(0) {
+        Some(mcs) => mcs,
+        None => panic!("an HE-MCS"),
+    };
+    let mut cases = [case(0, LOWEST); 90];
     let mut at = 0_u8;
     let mut rest: &mut [Case] = &mut cases;
     while let Some((next, left)) = rest.split_first_mut() {
-        *next = case(at);
+        *next = case(
+            at,
+            match HeMcs::new(at % 10) {
+                Some(mcs) => mcs,
+                None => panic!("ten of the twelve"),
+            },
+        );
         at = at.saturating_add(1);
         rest = left;
     }
     cases
 };
 
-const fn case(at: u8) -> Case {
-    let (threshold, mcs) = (at / 10, at % 10);
+const fn case(at: u8, mcs: HeMcs) -> Case {
+    let threshold = at / 10;
     Case {
         units: match threshold {
             0 => 1,
@@ -161,10 +171,7 @@ const fn case(at: u8) -> Case {
             7 => 128,
             _ => 1022,
         },
-        mcs: match HeMcs::new(mcs) {
-            Some(mcs) => mcs,
-            None => panic!("ten of the twelve"),
-        },
+        mcs,
         guard: match threshold % 3 {
             0 => Guard::Ns800,
             1 => Guard::Ns1600,

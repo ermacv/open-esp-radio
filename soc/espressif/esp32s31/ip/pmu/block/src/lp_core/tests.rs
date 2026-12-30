@@ -79,7 +79,7 @@ fn the_core_is_held_whatever_was_found() {
 fn a_core_at_its_reset_is_changed_by_the_stall_and_the_reset_alone() {
     // SOURCE: the model's reset of `LP_CPU_PWR0`; HW_S31_WORDS_AT_BOOT_20261224.
     let before = 0x1ff0_0000_u32;
-    let mut words = vec![0; PMU.bytes() / 4];
+    let mut words = vec![0; PMU.words().count()];
     words[lp_cpu_pwr0::OFFSET / 4] = before;
     let mut device = LpCore::new(PmuLpCore::host(&mut words).expect("memory holds the block"));
     device.hold();
