@@ -1039,9 +1039,24 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         self.refusals = now;
         let probe_responses = core::mem::take(&mut self.ends.told.probe_responses);
         let beacons = core::mem::take(&mut self.ends.told.beacons);
+        let joined = self.port.joined_units();
+        let parts = role::in_parts(self.engine).unwrap_or_default();
+        let units = oer_hil_services_wifi_port::Units {
+            joined_two: joined.two,
+            joined_three: joined.three,
+            joined_lent: joined.lent,
+            in_parts: parts.begun,
+            in_parts_lost: parts.lost,
+            late: now.late,
+            no_place: now.no_place_to_wait,
+            join_cycles: oer_soc_espressif_family_radio_ieee80211_receive_keeper::JOIN
+                .load(core::sync::atomic::Ordering::Relaxed),
+            longest_heard: core::mem::take(&mut self.ends.told.longest_heard),
+        };
         Received {
             probe_responses,
             beacons,
+            units,
             taken_back: self.taken_back(),
             earlier_key: now.earlier_key.saturating_sub(before.earlier_key),
             refused: others(&now).saturating_sub(others(&before)),

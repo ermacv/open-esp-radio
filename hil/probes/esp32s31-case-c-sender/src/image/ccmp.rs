@@ -63,9 +63,12 @@ pub(super) async fn series(
         let counter = case.counter(hello);
         let stop = at(hello, case);
         sender
-            .frame(access, timer, case.length(), |offset| {
-                byte(case, station, peer, counter, offset)
-            })
+            .frame(
+                access,
+                timer,
+                (case.length(), service::Rate::Ofdm6M),
+                |offset| byte(case, station, peer, counter, offset),
+            )
             .await
             .map_err(&stop)?;
     }
@@ -100,7 +103,7 @@ pub(super) async fn series(
             }
             let frame: &[u8] = frame;
             let ended = sender
-                .frame(access, timer, length, |offset| {
+                .frame(access, timer, (length, service::Rate::Ofdm6M), |offset| {
                     frame.get(offset).copied().unwrap_or(0)
                 })
                 .await

@@ -10,6 +10,7 @@ description = "The keeper of a receive walk: each unit rebound for a spare or jo
 readme = "README.md"
 
 [dependencies]
+oer-portable-machine-riscv = { path = "../../../../../../portable/machine/riscv" }
 oer-portable-memory-dma = { path = "../../../../../../portable/memory/dma" }
 oer-portable-memory-hand-over = { path = "../../../../../../portable/memory/hand-over" }
 oer-ip-espressif-wifi-mac-receive-order = { workspace = true }

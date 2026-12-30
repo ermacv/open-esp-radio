@@ -88,6 +88,8 @@ oer_protocols_host_link_wire::messages! {
     topic Relayed = "port/relayed";
     endpoint Take = "port/take" => Taken;
     topic Taken = "port/taken";
+    endpoint ReadLate = "port/read-late" => ReadsLate;
+    topic ReadsLate = "port/reads-late";
     endpoint AskLines = "port/lines" => LinesTaken;
     topic LinesTaken = "port/lines-taken";
     endpoint Move = "port/move" => Moved;
@@ -671,6 +673,34 @@ pub enum LinesTaken {
     Refused(Refusal),
 }
 
+/// The network of `of` reads what lies there once in so many microseconds; nought, as it comes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ReadLate {
+    pub of: Interface,
+    pub every_micros: u32,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum ReadsLate {
+    So,
+    Refused(Refusal),
+}
+/// What became of units over several buffers, since the radio began.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Units {
+    pub joined_two: u16,
+    pub joined_three: u16,
+    pub joined_lent: u16,
+    pub in_parts: u16,
+    pub in_parts_lost: u16,
+    /// MSDUs refused as late, and for want of a place.
+    pub late: u16,
+    pub no_place: u16,
+    /// The longest join of one, in cycles of the hart.
+    pub join_cycles: u32,
+    /// The longest frame that the controller was given, and the sum of its octets behind its header.
+    pub longest_heard: (u16, u32),
+}
+
 /// Take the counts of what was received, which begin anew.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Take {}
@@ -797,6 +827,7 @@ pub struct Received {
     pub earlier_key: u16,
     /// Those that it refused for another reason.
     pub refused: u16,
+    pub units: Units,
     /// The chains that the port took back in the run, whenever it was asked last.
     pub taken_back: TakenBack,
     /// Whether the port asks for its stop.
@@ -1040,6 +1071,7 @@ oer_protocols_host_link_device::service! {
         Relay(Relay) => command relay,
         EndRelay(EndRelay) => command end_relay,
         Take(Take) => command take,
+        ReadLate(ReadLate) => command read_late,
         AskLines(AskLines) => command ask_lines,
         Move(Move) => command move_radio,
         Stop(Stop) => command stop,

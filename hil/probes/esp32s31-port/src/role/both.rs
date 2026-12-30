@@ -113,6 +113,12 @@ pub(crate) fn opens<'id>(on: On<'_, '_, '_, '_, 'id>, running: &Running<'id>) ->
     as_station::opens(on, running)
 }
 
+pub(crate) fn in_parts(
+    engine: &mut Engine<'_, '_, '_, '_>,
+) -> Option<oer_protocols_ieee80211_core_datapath::engine::UnitsInParts> {
+    as_station::in_parts(engine)
+}
+
 /// The radio's, which both count in one place.
 pub(crate) fn refusals(engine: &mut Engine<'_, '_, '_, '_>) -> Option<RxRefusals> {
     as_station::refusals(engine)

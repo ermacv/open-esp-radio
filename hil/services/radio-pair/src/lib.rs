@@ -47,6 +47,8 @@ oer_protocols_host_link_wire::messages! {
     topic Sent = "radio-pair/sent";
     endpoint Single = "radio-pair/single" => SentOne;
     topic SentOne = "radio-pair/sent-one";
+    endpoint SendJoined = "radio-pair/send-joined" => JoinedSent;
+    topic JoinedSent = "radio-pair/joined-sent";
     endpoint AskRecord = "radio-pair/ask-record" => RecordTold;
     topic RecordTold = "radio-pair/record-told";
     endpoint Expect = "radio-pair/expect" => Expecting;
@@ -963,6 +965,40 @@ pub enum QueueOwnership {
 
 /// The lengths [`Single`] takes: a Data header to the frame pool's slot.
 pub const SINGLE_LENGTHS: core::ops::RangeInclusive<u16> = 24..=1_500;
+
+/// The name in a joined Probe Response.
+pub const JOINED_SSID: &[u8] = b"oer-wifi-port";
+/// Units over several of the receiver's buffers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct SendJoined {
+    pub kind: JoinedKind,
+    pub units: u16,
+    /// The MSDUs of each, and their payload's octets; of a Probe Response the frame's.
+    pub msdus: u8,
+    pub payload: u16,
+    /// The number of the first MSDU, and of the first frame.
+    pub first: u16,
+    pub sequence: u16,
+    /// The packet number of the first, where they are sealed.
+    pub sealed_from: Option<u64>,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum JoinedKind {
+    Data,
+    ProbeResponse,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum JoinedSent {
+    Sent {
+        acknowledged: u16,
+        retried: u16,
+        /// A frame's octets.
+        octets: u16,
+    },
+    NoSuchFrame,
+    Refused(Refusal),
+    Failed(Failure),
+}
 
 /// Send one non-QoS Data frame of `length` octets (without its FCS) to the
 /// receiver, awaited.
@@ -2484,6 +2520,7 @@ oer_protocols_host_link_device::service! {
         Target(Target) => command target,
         Round(Round) => command round,
         Single(Single) => command single,
+        SendJoined(SendJoined) => command send_joined,
         AskRecord(AskRecord) => command ask_record,
         Burst(Burst) => command burst,
         Keyed(Keyed) => command keyed,

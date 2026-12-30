@@ -102,7 +102,7 @@ async fn rounds(
             let length = case.length();
             let stop = at(round, case);
             let ended = sender
-                .frame(access, timer, length, |offset| {
+                .frame(access, timer, (length, service::Rate::Ofdm6M), |offset| {
                     byte(case, station, peer, counter, offset)
                 })
                 .await

@@ -52,6 +52,8 @@ pub(crate) enum Order {
     Peer { at: u8, is: Option<[u8; 6]> },
     /// Nobody has a link, nothing waits, and the counts begin anew.
     Rest,
+    /// One interface's frames are read once in a while.
+    Late(service::ReadLate),
     /// Frames for `to`, whose address is `address`.
     Offer(Offer),
     /// Nothing waits any more.
@@ -112,6 +114,9 @@ pub(crate) type Orders = lent::Asks<'static, 'static, Order, Said>;
 pub(crate) struct Side {
     pub(crate) port: &'static mut NetPort,
     pub(crate) own: [u8; 6],
+    /// How often it is read, if not as it comes, and when it is next.
+    every: Option<Duration>,
+    reads_at: Instant,
 }
 
 /// The network of the board's interfaces.
@@ -406,7 +411,20 @@ impl Came {
         let sent = known
             && (to_all || frame.destination.octets() == own)
             && frame.ether_type.octets() == service::ETHERTYPE
-            && frame.payload == service::payload(number);
+            && {
+                let [low, high] = number.to_le_bytes();
+                frame.payload.iter().zip(0_u32..).all(|(octet, at)| {
+                    *octet
+                        == match at {
+                            0 => low,
+                            1 => high,
+                            _ => {
+                                let [at, ..] = at.to_le_bytes();
+                                at.wrapping_add(low)
+                            }
+                        }
+                })
+            };
         if sent {
             of.came(number);
         } else {
@@ -436,6 +454,8 @@ impl Network {
                 port,
                 // An address a side.
                 own: owns.next().unwrap_or(EVERYBODY),
+                every: None,
+                reads_at: Instant::EPOCH,
             }),
             spare: blocks.iter_mut().map(Block).collect(),
             peers: [None; service::PEERS],
@@ -458,9 +478,19 @@ impl Network {
         } = self;
         for (at, side) in sides.iter_mut().enumerate() {
             let own = side.own;
+            let late = side.every;
+            let quiet = late.is_some() && now < side.reads_at;
             loop {
-                side.port.take_places(|| spare.pop());
-                while reads(side, (peers, work, ways, came), spare) {}
+                if !quiet {
+                    side.port.take_places(|| spare.pop());
+                    let mut any = false;
+                    while reads(side, (peers, work, ways, came), spare) {
+                        any = true;
+                    }
+                    if let (Some(every), true) = (late, any) {
+                        side.reads_at = now.saturating_add(every);
+                    }
+                }
                 match work {
                     Work::Offers(offers) if offers.side == at && offers.goes(now) => {
                         let _way = side.port.raise(Eui48::new(offers.to), offers.priority);
@@ -478,7 +508,7 @@ impl Network {
                     == Lent::One
                 {}
                 side.port.flush();
-                if side.port.register(cx).is_pending() {
+                if late.is_some() || side.port.register(cx).is_pending() {
                     break;
                 }
             }
@@ -497,11 +527,11 @@ impl Network {
             if until.is_some_and(|until| until <= now) {
                 return false;
             }
+            // A side that is read late is looked at each half a millisecond: its lane wakes nobody then.
+            let looks = self.sides.iter().any(|side| side.every.is_some());
+            let looks = looks.then(|| now.saturating_add(Duration::from_micros(500)));
             let due = self.work.due(now);
-            let next = match (due, until) {
-                (Some(due), Some(until)) => Some(due.min(until)),
-                (one, other) => one.or(other),
-            };
+            let next = [due, until, looks].into_iter().flatten().min();
             pinned!(
                 mut waits = async {
                     match next {
@@ -535,6 +565,18 @@ impl Network {
             Order::Peer { at, is } => {
                 if let Some(peer) = self.peers.get_mut(usize::from(at)) {
                     *peer = is;
+                }
+                Said::Done
+            }
+            Order::Late(asked) => {
+                let at = match asked.of {
+                    service::Interface::Station => 0,
+                    service::Interface::AccessPoint => SIDES - 1,
+                };
+                if let Some(side) = self.sides.get_mut(at) {
+                    side.every = (asked.every_micros != 0)
+                        .then(|| Duration::from_micros(asked.every_micros.into()));
+                    side.reads_at = Instant::EPOCH;
                 }
                 Said::Done
             }
