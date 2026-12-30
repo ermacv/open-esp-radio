@@ -66,6 +66,8 @@ oer_protocols_host_link_wire::messages! {
     topic Probed = "port/probed";
     endpoint Listen = "port/listen" => Listening;
     topic Listening = "port/listening";
+    endpoint SetPowerMode = "port/set-power-mode" => PowerModeSet;
+    topic PowerModeSet = "port/power-mode-set";
     endpoint Agree = "port/agree" => Agreed;
     topic Agreed = "port/agreed";
     endpoint Renew = "port/renew" => Renewed;
@@ -207,14 +209,27 @@ pub enum GroupHeard {
     Refused(Refusal),
 }
 
-/// Send `frames` frames to the access point's group, numbered from `first`. No client sleeps, so
-/// they wait for no beacon.
+/// Send `frames` frames to the access point's group, numbered from `first`. While a client is in power
+/// save mode they wait for a beacon.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct SendGroup {
     /// The number of the first.
     pub first: u16,
     /// How many, [`MOST_FRAMES`] at the most.
     pub frames: u16,
+    /// How they come one behind another.
+    pub pace: Pace,
+    /// What goes at the same time.
+    pub beside: Option<Beside>,
+}
+
+/// Frames that go to a peer at once, one behind another, until those they go beside are written. Their
+/// numbers begin at zero.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Beside {
+    /// The peer's number.
+    pub to: u8,
+    pub category: Category,
 }
 
 /// What became of a [`SendGroup`].
@@ -261,6 +276,29 @@ pub enum Listening {
     /// The rule holds.
     Listens,
     /// It stands as it was.
+    Refused(Refusal),
+}
+
+/// Tell the station's access point which power management mode it is in. It listens in either.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct SetPowerMode {
+    pub mode: PowerMode,
+}
+
+/// The power management mode of a station (IEEE Std 802.11-2024, 11.2.3.2).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum PowerMode {
+    Active,
+    PowerSave,
+}
+
+/// What became of a [`SetPowerMode`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum PowerModeSet {
+    /// The access point acknowledged it.
+    Told,
+    /// It did not, within the frame's time.
+    Untold,
     Refused(Refusal),
 }
 
@@ -887,6 +925,48 @@ pub struct MoveUnder {
     pub away: u8,
     /// Its own, to which it comes back.
     pub home: u8,
+    /// What the application does meanwhile: it holds its level for so many microseconds at a stretch, and rests
+    /// as long behind each. Zero: nothing.
+    pub computes_micros: u32,
+}
+
+/// How long the tunings of a [`MoveUnder`] took, each from the shut gate to the open one, where the radio
+/// hears nobody: in microseconds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Deaf {
+    pub times: u32,
+    pub least: u32,
+    pub most: u32,
+    pub all: u32,
+}
+
+impl Deaf {
+    /// Of no tuning yet.
+    pub const NONE: Self = Self {
+        times: 0,
+        least: u32::MAX,
+        most: 0,
+        all: 0,
+    };
+
+    /// With one more, of `micros`.
+    #[must_use]
+    pub const fn and(self, micros: u32) -> Self {
+        Self {
+            times: self.times.saturating_add(1),
+            least: if micros < self.least {
+                micros
+            } else {
+                self.least
+            },
+            most: if micros > self.most {
+                micros
+            } else {
+                self.most
+            },
+            all: self.all.saturating_add(micros),
+        }
+    }
 }
 
 /// What became of a [`MoveUnder`].
@@ -898,6 +978,9 @@ pub enum MovedUnder {
         settled: Settled,
         /// The longest that a gate took to shut over them, in microseconds.
         shut_micros: u32,
+        deaf: Deaf,
+        /// The rounds in which no frame was answered: each behind a tuning that nobody heard.
+        unheard: u16,
         /// What the port took back in the run before the air.
         taken_back: TakenBack,
     },
@@ -1029,6 +1112,7 @@ oer_protocols_host_link_device::service! {
         SendGroup(SendGroup) => command send_group,
         Probe(Probe) => command probe,
         Listen(Listen) => command listen,
+        SetPowerMode(SetPowerMode) => command set_power_mode,
         Agree(Agree) => command agree,
         Renew(Renew) => command renew,
         Leave(Leave) => command leave,

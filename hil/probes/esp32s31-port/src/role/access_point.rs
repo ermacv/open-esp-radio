@@ -3,7 +3,7 @@
 use core::mem::MaybeUninit;
 use oer_protocols_ieee802_wire::IndividualAddress;
 
-use oer_hil_services_wifi_port::{Interface, Key, Refusal};
+use oer_hil_services_wifi_port::{Interface, Key, PowerMode, Refusal};
 use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, InterfaceRights, Retired, RoomsHome, TransmitGate,
@@ -92,6 +92,19 @@ pub(crate) const fn listens(
     _to: oer_hil_services_wifi_port::Hears,
 ) -> Result<(), Refusal> {
     Err(Refusal::Role)
+}
+
+/// An access point has no mode of a station's.
+pub(crate) const fn says_mode(
+    _on: On<'_, '_, '_, '_, '_>,
+    _mode: PowerMode,
+) -> Result<Rest, Refusal> {
+    Err(Refusal::Role)
+}
+
+/// None is under way.
+pub(crate) const fn told_mode(_on: On<'_, '_, '_, '_, '_>) -> (Rest, Option<FrameEnd>) {
+    (Rest::Event, None)
 }
 
 /// None is under way.

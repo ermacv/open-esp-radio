@@ -12,6 +12,10 @@ description = "The port on the stand: two boards of one image send each other fr
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
 oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
 oer-hil-host-harness = { path = "../../host/harness" }
+oer-hil-host-air = { path = "../../host/air" }
+oer-lab-records = { path = "../../../lab/records" }
+oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
+oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }
 oer-hil-services-wifi-port = { path = "../../services/wifi-port" }
 serde = "1.0"
 serde_json = "1.0"

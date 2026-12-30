@@ -54,6 +54,8 @@ pub(crate) enum Order {
     Rest,
     /// Frames for `to`, whose address is `address`.
     Offer(Offer),
+    /// These beside those of the last [`Self::Offer`], until those are written.
+    Beside(Offer),
     /// Nothing waits any more.
     Withdraw,
     /// Wait until every offered frame is written.
@@ -130,6 +132,8 @@ pub(crate) struct Network {
 enum Work {
     Nothing,
     Offers(Offers),
+    /// The first ones, and those that go beside them until they are written.
+    Both([Offers; 2]),
     Relays(Relays),
 }
 
@@ -274,8 +278,18 @@ impl Offers {
         self.left > 0 && self.due <= now
     }
 
+    /// Whether the next frame may go at `now` in what is `asked`.
+    fn answers(&self, asked: Asked, now: Instant) -> bool {
+        self.goes(now) && asked.has(Eui48::new(self.to), self.priority)
+    }
+
+    /// When the next frame may go, if not at `now`.
+    fn due(&self, now: Instant) -> Option<Instant> {
+        (self.left > 0 && self.due > now).then_some(self.due)
+    }
+
     fn write(&mut self, own: [u8; 6], asked: Asked, slot: &mut Slot<'_>, now: Instant) -> Answer {
-        if !self.goes(now) || !asked.has(Eui48::new(self.to), self.priority) {
+        if !self.answers(asked, now) {
             return Answer::Unused;
         }
         let payload = service::payload(self.number);
@@ -356,6 +370,13 @@ impl Work {
         match self {
             Self::Nothing => Answer::Unused,
             Self::Offers(offers) => offers.write(own, asked, slot, now),
+            Self::Both(both) => {
+                let of = |offers: &&mut Offers| offers.answers(asked, now);
+                match both.iter_mut().find(of) {
+                    Some(offers) => offers.write(own, asked, slot, now),
+                    None => Answer::Unused,
+                }
+            }
             Self::Relays(relays) => relays.write(ways, own, asked, slot),
         }
     }
@@ -363,15 +384,16 @@ impl Work {
     /// When the next frame may go, if not at `now`.
     fn due(&self, now: Instant) -> Option<Instant> {
         match self {
-            Self::Offers(offers) if offers.left > 0 && offers.due > now => Some(offers.due),
-            Self::Offers(_) | Self::Nothing | Self::Relays(_) => None,
+            // What goes beside goes at once.
+            Self::Offers(offers) | Self::Both([offers, _]) => offers.due(now),
+            Self::Nothing | Self::Relays(_) => None,
         }
     }
 
     /// Whether every frame that was offered is written.
     const fn is_written(&self) -> bool {
         match self {
-            Self::Offers(offers) => offers.left == 0,
+            Self::Offers(offers) | Self::Both([offers, _]) => offers.left == 0,
             Self::Nothing | Self::Relays(_) => true,
         }
     }
@@ -470,6 +492,11 @@ impl Network {
                             let _way = side.port.raise(Eui48::new(to), priority);
                         }
                     }
+                    Work::Both(both) => {
+                        for offers in both.iter().filter(|one| one.side == at && one.goes(now)) {
+                            let _way = side.port.raise(Eui48::new(offers.to), offers.priority);
+                        }
+                    }
                     Work::Offers(_) | Work::Nothing => {}
                 }
                 while side
@@ -548,6 +575,13 @@ impl Network {
                 self.work = Work::Offers(Offers::new(&offer, timer.now()));
                 Said::Done
             }
+            Order::Beside(offer) => {
+                self.work = match core::mem::replace(&mut self.work, Work::Nothing) {
+                    Work::Offers(first) => Work::Both([first, Offers::new(&offer, timer.now())]),
+                    other => other,
+                };
+                Said::Done
+            }
             Order::Withdraw => {
                 self.work = Work::Nothing;
                 Said::Done
@@ -557,6 +591,7 @@ impl Network {
                     .turns(timer, bound, |net, _| net.work.is_written())
                     .await
                 {
+                    self.work = Work::Nothing;
                     Said::Done
                 } else {
                     self.work = Work::Nothing;
@@ -589,7 +624,7 @@ impl Network {
                         of,
                     },
                     Work::Relays(_) => Said::Hung,
-                    Work::Nothing | Work::Offers(_) => Said::NoRelay,
+                    Work::Nothing | Work::Offers(_) | Work::Both(_) => Said::NoRelay,
                 }
             }
         }
@@ -613,7 +648,7 @@ fn reads(
         from = frame.source;
         let way = match work {
             Work::Relays(relays) => relays.of(frame.source, ways),
-            Work::Nothing | Work::Offers(_) => None,
+            Work::Nothing | Work::Offers(_) | Work::Both(_) => None,
         };
         let Some(way) = way else {
             came.lent = came.lent.saturating_add(1);
@@ -649,7 +684,7 @@ fn reads(
             };
             let way = match work {
                 Work::Relays(relays) => relays.of(frame.source, ways),
-                Work::Nothing | Work::Offers(_) => None,
+                Work::Nothing | Work::Offers(_) | Work::Both(_) => None,
             };
             match way {
                 Some(way) => {

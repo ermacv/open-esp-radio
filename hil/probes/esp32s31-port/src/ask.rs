@@ -4,8 +4,8 @@
 use core::num::NonZeroU8;
 
 use oer_hil_services_wifi_port::{
-    Interface, Join, Key, Listen, Move, Probe, Queues, Rate, Received, Refusal, Renew, Settled,
-    StartBss,
+    Interface, Join, Key, Listen, Move, PowerMode, Probe, Queues, Rate, Received, Refusal, Renew,
+    Settled, StartBss,
 };
 
 use crate::image::Answer;
@@ -32,6 +32,7 @@ pub(crate) enum Ask {
     HearGroup(Key),
     Probe(Probe),
     Listen(Listen),
+    SetPowerMode(PowerMode),
     Move(Move),
     SetRate(Rate),
     /// Watch the channel in windows of so many microseconds.
@@ -89,6 +90,8 @@ pub(crate) enum Reply {
     /// The radio came back, its gate shut within so many microseconds.
     CameBack {
         shut_micros: u32,
+        /// How long the two tunings took, there and back.
+        tuned_micros: [u32; 2],
     },
     /// Not within the bound.
     Hung,

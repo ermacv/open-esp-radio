@@ -2522,10 +2522,14 @@ dependencies = [
 name = "oer-hil-scenarios-wifi-port"
 version = "0.1.0"
 dependencies = [
+ "oer-hil-host-air",
  "oer-hil-host-harness",
  "oer-hil-services-wifi-port",
+ "oer-lab-records",
  "oer-protocols-hil-protocol",
  "oer-protocols-host-link-wire",
+ "oer-protocols-ieee802-wire",
+ "oer-protocols-ieee80211-wire",
  "serde",
  "serde_json",
 ]
