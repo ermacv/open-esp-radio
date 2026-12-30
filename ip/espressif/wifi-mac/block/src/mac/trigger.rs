@@ -118,6 +118,10 @@ impl<P: Placement> Mac<P> {
 
     /// Whether an answer to a Trigger minds the channel's state and the NAV.
     ///
+    /// Of the MAC's two NAVs that is the one of other networks alone (IEEE Std 802.11-2024, 26.5.2.5).
+    /// SOURCE(esp32s31): `HW_WIFIMAC_KEEPS_TWO_NAVS_20261231`, and by 40 MHz
+    /// `HW_WIFIMAC_NAV_BY_BOTH_WIDTHS_OF_40_MHZ_20261231`.
+    ///
     /// SOURCE(esp32s31): complete pinned
     /// `libpp.a[hal_debug.o]::dbg_tb_ignore_cca_enable` and its strings: a set
     /// bit is "tb care CCA and NAV", and the vendor's switch, which none of its

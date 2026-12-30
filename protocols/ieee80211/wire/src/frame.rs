@@ -84,6 +84,10 @@ impl FrameControl {
     pub const fn protected(self) -> bool {
         self.fields().protected()
     }
+    /// The station is in power save mode from this frame on.
+    pub const fn power_management(self) -> bool {
+        self.fields().power_management()
+    }
     /// The DS direction bits, ToDS followed by FromDS.
     pub const fn ds(self) -> u16 {
         self.fields().ds()

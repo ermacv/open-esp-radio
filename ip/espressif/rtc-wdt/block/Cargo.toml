@@ -1,0 +1,26 @@
+[package]
+name = "oer-ip-espressif-rtc-wdt-block"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Espressif's RTC watchdog and the super watchdog beside it, over the registers their facts give, bound to no chip"
+readme = "README.md"
+
+[dependencies]
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+
+[build-dependencies]
+oer-build-registers-shape = { path = "../../../../build/registers/shape" }
+
+[dev-dependencies]
+oer-ip-espressif-testing-words = { path = "../../testing/words" }
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
+oer-portable-machine-model = { path = "../../../../portable/machine/model" }
+oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
+
+[lints]
+workspace = true

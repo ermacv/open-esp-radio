@@ -537,8 +537,10 @@ fn check_units(
                 .collect::<Vec<_>>()
         };
         let conditions = instance.conditions.iter().map(|row| row.role.clone());
+        let mut clocks = roles(&instance.clocks);
+        clocks.extend(instance.ungated.iter().map(|row| row.role.clone()));
         for (what, asked, links) in [
-            ("clock", &inputs.clocks, roles(&instance.clocks)),
+            ("clock", &inputs.clocks, clocks),
             ("reset", &inputs.resets, roles(&instance.resets)),
             ("power", &inputs.powers, roles(&instance.powers)),
             ("condition", &inputs.conditions, conditions.collect()),

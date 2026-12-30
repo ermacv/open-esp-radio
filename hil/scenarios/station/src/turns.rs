@@ -19,8 +19,8 @@ use crate::station::{DUT, joins, leases, names, stands};
 use crate::{LINK, leaves};
 
 /// The vendor's receiver of the laboratory (`lab/peers/esp32s31-wifi-udp-rx`), and the protocol that it speaks.
-const VENDORS: &str = "wifi-udp-rx-fast-peer";
-const PROTOCOL: u32 = 5;
+pub const VENDORS: &str = "wifi-udp-rx-fast-peer";
+pub const PROTOCOL: u32 = 5;
 
 /// The most that the vendor's sends, in quarters of a dBm: 16.5 dBm, the step of its table below the 17 that ours keeps to.
 /// The next is 18, which with the antenna's gain goes over the rule.
@@ -197,6 +197,30 @@ fn the_vendors(
     (format, rows): (&str, &[Row]),
 ) -> Result<Vec<Value>, Failure> {
     let mut guest = cx.guest(DUT, PROTOCOL)?;
+    let joined = comes(&mut guest, turn, network, format)?;
+    let own = joined.own;
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(io("a socket"))?;
+    socket
+        .connect(SocketAddrV4::new(joined.address, PORT))
+        .map_err(io("a socket"))?;
+    let mut vendors = Vendors {
+        guest,
+        own,
+        socket,
+        run: 0,
+    };
+    let told = held::go(&mut vendors, turn, rows)?;
+    vendors.guest.ends()?;
+    Ok(told)
+}
+
+/// The vendor's joins `network` by `format`.
+pub fn comes(
+    guest: &mut Guest<'_, '_>,
+    turn: &str,
+    network: &Network,
+    format: &str,
+) -> Result<Joined, Failure> {
     let own = address(&guest.ask("SYNC", ANSWERS)?)?;
     let ear = Listens::to_a_joining(guest.case(), &format!("{turn}air.pcap"))?;
     let (name, passphrase) = (network.name(), network.passphrase());
@@ -214,20 +238,7 @@ fn the_vendors(
     guest
         .case()
         .measure(format!("{turn}joined"), fields(one(&joined, "JOINED")?));
-    let joined = Joined::of(guest.case(), turn, own, at, 20)?;
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(io("a socket"))?;
-    socket
-        .connect(SocketAddrV4::new(joined.address, PORT))
-        .map_err(io("a socket"))?;
-    let mut vendors = Vendors {
-        guest,
-        own,
-        socket,
-        run: 0,
-    };
-    let told = held::go(&mut vendors, turn, rows)?;
-    vendors.guest.ends()?;
-    Ok(told)
+    Joined::of(guest.case(), turn, own, at, 20)
 }
 
 /// Where the vendor's listens, and what its window has before it and behind it, in milliseconds: the datagrams of this

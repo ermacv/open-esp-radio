@@ -79,7 +79,7 @@ access = "owned"
 name = "VALUE"
 bits = "31:0"
 writer = "hardware"
-description = "HE-SIG-A1, or HT-SIG for an HT PPDU, captured verbatim."
+description = "HE-SIG-A1, or HT-SIG for an HT PPDU, captured verbatim. Of an HE MU PPDU bit 22, the compression of HE-SIG-B, parts MU-MIMO (set) from OFDMA (clear), and the vendor reads the user field by it. SOURCE: BLOB_LIBPP_HE_MU_USER_20261231."
 
 [[layout.bytes]]
 name = "RXEND_STATE"
@@ -164,7 +164,7 @@ name = "BB_FORMAT"
 values = [{ name = "DSSS_CCK", value = 0 }, { name = "OFDM", value = 1 }, { name = "HT", value = 2 }, { name = "VHT", value = 3 }, { name = "HE_SU", value = 4 }, { name = "HE_MU", value = 5 }, { name = "HE_ER_SU", value = 6 }, { name = "HE_TB", value = 7 }, { name = "VHT_MU", value = 11 }]
 bits = "7:4"
 writer = "hardware"
-description = "The PPDU format (11b, 11g, HT, VHT, HE SU, HE MU, HE ER SU, HE TB, VHT MU)."
+description = "The PPDU format (11b, 11g, HT, VHT, HE SU, HE MU, HE ER SU, HE TB, VHT MU). The vendor takes a unit for one of HE MU by 5 here, of OFDMA and of MU-MIMO alike. SOURCE: BLOB_LIBPP_HE_MU_USER_20261231."
 
 [[layout.bytes]]
 name = "CHANNEL_ESTIMATE"
@@ -194,7 +194,7 @@ access = "owned"
 name = "SELECTED_USER"
 bits = "20:0"
 writer = "hardware"
-description = "The selected HE-SIG-B user field."
+description = "The user field of HE-SIG-B by which the MAC took the unit: ours or one for all. It stands here whether the whole of HE-SIG-B is kept or not (DUMP_COMPLETE_HESIGB). Bits 10:0 are the STA-ID, 18:15 the MCS and 20 the coding; by OFDMA bits 13:11 are the streams, 14 the beamforming and 19 DCM, by MU-MIMO bits 14:11 the spatial configuration. SOURCE: BLOB_LIBPP_HE_MU_USER_20261231, BLOB_LIBPP_DBG_DUMP_RX_SIGB."
 
 [[layout.bytes.fields]]
 name = "LENGTH_BITS"

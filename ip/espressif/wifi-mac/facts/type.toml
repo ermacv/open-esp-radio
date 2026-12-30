@@ -172,7 +172,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."BROADCAST_RU_LOW.VALUE"]
-sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX"]
+sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HE_STA_IDS_OF_ALL_20261231"]
 provenance = "observed"
 
 [review.entity."BROADCAST_RU_LOW.ENABLE"]
@@ -185,13 +185,13 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."BROADCAST_RU_HIGH"]
-sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX"]
+sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HE_STA_IDS_OF_ALL_20261231"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "partial"
 
 [review.entity."BROADCAST_RU_HIGH.LOW_VALUE"]
-sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX"]
+sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HE_STA_IDS_OF_ALL_20261231"]
 provenance = "observed"
 
 [review.entity."BROADCAST_RU_HIGH.LOW_ENABLE"]
@@ -199,7 +199,7 @@ sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX"]
 provenance = "observed"
 
 [review.entity."BROADCAST_RU_HIGH.HIGH_VALUE"]
-sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX"]
+sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HE_STA_IDS_OF_ALL_20261231"]
 provenance = "observed"
 
 [review.entity."BROADCAST_RU_HIGH.HIGH_ENABLE"]
@@ -1039,7 +1039,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."BITMAP_HIGH"]
-sources = ["BLOB_LIBPP_DBG_READ_INTERNAL_TXBA"]
+sources = ["BLOB_LIBPP_DBG_READ_INTERNAL_TXBA", "BLOB_LIBPP_MULTI_STA_BA_CHECK"]
 provenance = "observed"
 
 [review.entity."BITMAP_HIGH.BITMAP"]
@@ -1047,7 +1047,7 @@ sources = ["BLOB_LIBPP_DBG_READ_INTERNAL_TXBA"]
 provenance = "observed"
 
 [review.entity."BITMAP_LOW"]
-sources = ["BLOB_LIBPP_DBG_READ_INTERNAL_TXBA"]
+sources = ["BLOB_LIBPP_DBG_READ_INTERNAL_TXBA", "BLOB_LIBPP_MULTI_STA_BA_CHECK"]
 provenance = "observed"
 
 [review.entity."BITMAP_LOW.BITMAP"]
@@ -1059,7 +1059,7 @@ sources = ["BLOB_LIBPP_DBG_READ_INTERNAL_TXBA", "BLOB_LIBPP_MULTI_STA_BA_CHECK"]
 provenance = "observed"
 
 [review.entity."TRANSMITTER_ADDRESS_WORD_1"]
-sources = ["BLOB_LIBPP_DBG_READ_INTERNAL_TXBA"]
+sources = ["BLOB_LIBPP_DBG_READ_INTERNAL_TXBA", "BLOB_LIBPP_MULTI_STA_BA_CHECK"]
 provenance = "observed"
 
 [review.entity."TRANSMITTER_ADDRESS_WORD_1.ADDRESS_BYTES_0_3"]
@@ -1068,7 +1068,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."CONTROL_SEQUENCE"]
-sources = ["BLOB_LIBPP_DBG_READ_INTERNAL_TXBA"]
+sources = ["BLOB_LIBPP_DBG_READ_INTERNAL_TXBA", "BLOB_LIBPP_MULTI_STA_BA_CHECK"]
 provenance = "observed"
 
 [review.entity."CONTROL_SEQUENCE.FRAGMENT_NUMBER"]
@@ -2025,7 +2025,7 @@ sources = ["BLOB_LIBPP_HAL_HE_TRIGGER_RX_DIAGNOSTICS"]
 provenance = "observed"
 
 [review.entity."COMMON_PHY.SPATIAL_REUSE"]
-sources = ["BLOB_LIBPP_HAL_HE_TRIGGER_RX_DIAGNOSTICS"]
+sources = ["BLOB_LIBPP_HAL_HE_TRIGGER_RX_DIAGNOSTICS", "BLOB_S31_HE_ABILITIES_WITHOUT_A_SWITCH_20261231"]
 provenance = "observed"
 
 [review.entity."COMMON_TRIGGER"]
@@ -2794,7 +2794,7 @@ sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_BF_CONFIG", "BLOB_LI
 provenance = "observed"
 
 [review.entity."BF_TIMING_CONTROL.HE_BEAM_ENABLE"]
-sources = ["BLOB_LIBPP_HAL_BF_CONFIG", "BLOB_LIBPP_HAL_BF_DEBUG_CONTROL"]
+sources = ["BLOB_LIBPP_HAL_BF_CONFIG", "BLOB_LIBPP_HAL_BF_DEBUG_CONTROL", "BLOB_S31_HE_ABILITIES_WITHOUT_A_SWITCH_20261231"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -2896,7 +2896,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."ERSU_AND_VHT_CONTROL.TB_CARE_CCA_AND_NAV"]
-sources = ["BLOB_LIBPP_HAL_HE_BSR_DEBUG"]
+sources = ["BLOB_LIBPP_HAL_HE_BSR_DEBUG", "HW_WIFIMAC_KEEPS_TWO_NAVS_20261231"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -3908,7 +3908,7 @@ sources = ["BLOB_LIBPP_TEST_BF_SET_FEEDBACK", "ESP_IDF_4D80C1B2_HE_SOUNDING_TYPE
 provenance = "observed"
 
 [review.entity."CONFIGURATION.FEEDBACK_KIND"]
-sources = ["BLOB_LIBPP_TEST_BF_SET_FEEDBACK", "ESP_IDF_4D80C1B2_HE_SOUNDING_TYPES"]
+sources = ["BLOB_LIBPP_TEST_BF_SET_FEEDBACK", "ESP_IDF_4D80C1B2_HE_SOUNDING_TYPES", "BLOB_S31_HE_ABILITIES_WITHOUT_A_SWITCH_20261231"]
 provenance = "observed"
 
 [review.entity."CONFIGURATION.COLUMNS_LESS_ONE"]
@@ -4069,7 +4069,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."HE_OBSS_NARROW_BAND_RU_CONTROL"]
-sources = ["BLOB_LIBPP_HAL_HE_OBSS_NARROW_BAND_RU"]
+sources = ["BLOB_LIBPP_HAL_HE_OBSS_NARROW_BAND_RU", "BLOB_S31_HE_ABILITIES_WITHOUT_A_SWITCH_20261231"]
 provenance = "observed"
 
 [review.entity."HE_OBSS_NARROW_BAND_RU_CONTROL.GLOBAL_DISABLE"]
@@ -4929,7 +4929,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."HE_CONTROL%s"]
-sources = ["BLOB_LIBPP_HAL_HE_TX", "BLOB_LIBNET80211_HE_CONTROL_TX", "BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222", "HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227"]
+sources = ["BLOB_LIBPP_HAL_HE_TX", "BLOB_LIBNET80211_HE_CONTROL_TX", "BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222", "HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227", "BLOB_LIBNET80211_HE_CONTROL_PLACE_20261231"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -5068,7 +5068,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."HE_SU_SIGNAL_A1%s.SPATIAL_REUSE"]
-sources = ["BLOB_LIBPP_HAL_HE_TX", "HIL_VENDOR_HE20_MCS9_SU_2026_07_29", "HIL_VENDOR_HE20_MCS0_DCM_RAW_2026_07_29", "HIL_OPEN_HE20_MCS9_AMPDU_2026_07_29", "ESP_WIFI_SYS_S31_HE_SU_SIG"]
+sources = ["BLOB_LIBPP_HAL_HE_TX", "HIL_VENDOR_HE20_MCS9_SU_2026_07_29", "HIL_VENDOR_HE20_MCS0_DCM_RAW_2026_07_29", "HIL_OPEN_HE20_MCS9_AMPDU_2026_07_29", "ESP_WIFI_SYS_S31_HE_SU_SIG", "BLOB_S31_HE_ABILITIES_WITHOUT_A_SWITCH_20261231"]
 
 [review.entity."HE_SU_SIGNAL_A1%s.BANDWIDTH"]
 sources = ["BLOB_LIBPP_HAL_HE_TX", "HIL_VENDOR_HE20_MCS9_SU_2026_07_29", "HIL_VENDOR_HE20_MCS0_DCM_RAW_2026_07_29", "HIL_OPEN_HE20_MCS9_AMPDU_2026_07_29", "ESP_WIFI_SYS_S31_HE_SU_SIG"]
@@ -5276,7 +5276,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."HE_CONTROL_CONFIG%s.SOFTWARE_HE_CONTROL_ENABLE"]
-sources = ["BLOB_LIBPP_HAL_HE_TX", "BLOB_LIBNET80211_HE_CONTROL_TX", "HIL_VENDOR_HE_CONTROL_INSERTION_2026_07_30", "HIL_OPEN_HE_CONTROL_METADATA_2026_07_30"]
+sources = ["BLOB_LIBPP_HAL_HE_TX", "BLOB_LIBNET80211_HE_CONTROL_TX", "HIL_VENDOR_HE_CONTROL_INSERTION_2026_07_30", "HIL_OPEN_HE_CONTROL_METADATA_2026_07_30", "BLOB_LIBNET80211_HE_CONTROL_PLACE_20261231"]
 
 [review.entity."TX_QUEUE_INFORMATION_Q3"]
 sources = ["BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
@@ -6083,7 +6083,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."FREQUENCY_HOP_ERROR.BF_NDP_TIMEOUT_COUNT"]
-sources = ["BLOB_LIBPP_HARDWARE_STATISTICS_20261228", "S31_MMIO_USE_20104394", "S31_MMIO_DECLARED_20104394"]
+sources = ["BLOB_LIBPP_HARDWARE_STATISTICS_20261228", "S31_MMIO_USE_20104394", "S31_MMIO_DECLARED_20104394", "HW_WIFIMAC_NDP_ANNOUNCEMENT_TAKEN_20261231", "HW_WIFIMAC_NO_ANNOUNCEMENT_HEARD_IN_VHT_20261231"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -6557,13 +6557,14 @@ description = "Observed source use; the individual hardware meaning is unknown."
 [[registers]]
 name = "BROADCAST_RU_HIGH"
 offset = 0x3c
-description = "Complete hal_he_set_bcast_ru independently sets bit 11, replaces bits 10:0, sets bit 23 and replaces bits 22:12."
+description = "Two more STA-IDs that the MAC takes a unit of an HE MU PPDU by, as BROADCAST_RU_LOW.VALUE is one. Complete hal_he_set_bcast_ru independently sets bit 11, replaces bits 10:0, sets bit 23 and replaces bits 22:12: both 0 at the MAC's start, and at an association by hal_he_set_mmss_and_aid."
 
 [[registers.fields]]
 name = "LOW_VALUE"
 bits = "10:0"
 class = "plain"
 write-range = { min = 0x0, max = 0x7ff }
+description = "At an association 2047 where MULTI_BSSID_CONTROL.MULTI_BSSID_ENABLE is set, else 0."
 
 [[registers.fields]]
 name = "LOW_ENABLE"
@@ -6575,6 +6576,7 @@ name = "HIGH_VALUE"
 bits = "22:12"
 class = "plain"
 write-range = { min = 0x0, max = 0x7ff }
+description = "0, at the MAC's start and at an association alike."
 
 [[registers.fields]]
 name = "HIGH_ENABLE"
@@ -7716,6 +7718,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 [[registers]]
 name = "BITMAP_HIGH"
 offset = 0x29c
+description = "Of the last BlockAck to our frames, or of our part of a Multi-STA one, as TRANSMITTER_ADDRESS_WORD_0 (BLOB_LIBPP_MULTI_STA_BA_CHECK)."
 
 [[registers.fields]]
 name = "BITMAP"
@@ -7726,6 +7729,7 @@ description = "High 32 bits of the internal transmit BlockAck acknowledgement bi
 [[registers]]
 name = "BITMAP_LOW"
 offset = 0x2a0
+description = "Of the last BlockAck to our frames, or of our part of a Multi-STA one, as TRANSMITTER_ADDRESS_WORD_0 (BLOB_LIBPP_MULTI_STA_BA_CHECK)."
 
 [[registers.fields]]
 name = "BITMAP"
@@ -7753,7 +7757,7 @@ description = "Octet 5 of the address above octet 4."
 [[registers]]
 name = "TRANSMITTER_ADDRESS_WORD_1"
 offset = 0x2a8
-description = "Second WDEVTXBA TA word printed by the complete blob decoder. Byte ordering is retained as a raw word until a matching live frame qualifies it."
+description = "Second WDEVTXBA TA word printed by the complete blob decoder. Byte ordering is retained as a raw word until a matching live frame qualifies it. Of the last BlockAck to our frames, or of our part of a Multi-STA one, as TRANSMITTER_ADDRESS_WORD_0 (BLOB_LIBPP_MULTI_STA_BA_CHECK)."
 
 [[registers.fields]]
 name = "ADDRESS_BYTES_0_3"
@@ -7764,6 +7768,7 @@ description = "Octets 0 to 3 of the address, octet 0 the lowest."
 [[registers]]
 name = "CONTROL_SEQUENCE"
 offset = 0x2ac
+description = "Of the last BlockAck to our frames, or of our part of a Multi-STA one, as TRANSMITTER_ADDRESS_WORD_0 (BLOB_LIBPP_MULTI_STA_BA_CHECK)."
 
 [[registers.fields]]
 name = "FRAGMENT_NUMBER"
@@ -9450,6 +9455,7 @@ class = "read-only"
 name = "SPATIAL_REUSE"
 bits = "31:16"
 class = "read-only"
+description = "The diagnostic copy of a Trigger's field, four numbers of four bits. No word that acts on it was found (BLOB_S31_HE_ABILITIES_WITHOUT_A_SWITCH_20261231)."
 
 [[registers]]
 name = "COMMON_TRIGGER"
@@ -10625,7 +10631,7 @@ class = "plain"
 name = "HE_BEAM_ENABLE"
 bits = "20"
 class = "plain"
-description = "Complete dbg_read_rx_misc names bit 20 HE_BEAM_ENA. Complete dbg_disable_report_cbf clears it for a nonzero disable argument and sets it for zero, connecting the general hardware label to compressed-beamforming-report output."
+description = "Complete dbg_read_rx_misc names bit 20 HE_BEAM_ENA. Complete dbg_disable_report_cbf clears it for a nonzero disable argument and sets it for zero, connecting the general hardware label to compressed-beamforming-report output. It is the one switch of every sounding report, the CQI among them, which has none of its own (BLOB_S31_HE_ABILITIES_WITHOUT_A_SWITCH_20261231)."
 
 [[registers.fields]]
 name = "NON_TB_BEAM_RU_SELECT"
@@ -12076,13 +12082,13 @@ description = "What a sounding report carries, set by hand. Only the vendor's te
 name = "AUXILIARY_ARGUMENT_LOW"
 bits = "6:0"
 class = "plain"
-description = "Low seven-bit argument passed as esp_test_bf_set_feedback argument two."
+description = "Low seven-bit argument passed as esp_test_bf_set_feedback argument two. AN ASSUMPTION, by the form of an announcement of a sounding, whose Partial BW Info has two such numbers of seven bits: the first unit of the report."
 
 [[registers.fields]]
 name = "AUXILIARY_ARGUMENT_HIGH"
 bits = "13:7"
 class = "plain"
-description = "High seven-bit argument passed as esp_test_bf_set_feedback argument three."
+description = "High seven-bit argument passed as esp_test_bf_set_feedback argument three. AN ASSUMPTION, by the form of an announcement of a sounding, whose Partial BW Info has two such numbers of seven bits: the last unit of the report."
 
 [[registers.fields]]
 name = "STREAMS_LESS_ONE"
@@ -12095,7 +12101,7 @@ name = "FEEDBACK_KIND"
 values = [{ name = "SU_NG4_CODEBOOK_0", value = 0 }, { name = "SU_NG4_CODEBOOK_1", value = 1 }, { name = "SU_NG16_CODEBOOK_0", value = 2 }, { name = "SU_NG16_CODEBOOK_1", value = 3 }, { name = "MU_NG4_CODEBOOK_0", value = 4 }, { name = "MU_NG4_CODEBOOK_1", value = 5 }, { name = "CQI", value = 6 }, { name = "MU_NG16_CODEBOOK_1", value = 7 }]
 bits = "19:17"
 class = "plain"
-description = "Project-assigned name. The kind of report, by the names of the vendor's kinds zero to seven, each written as its number. Of the kinds without a Trigger the CQI writes six and the SU ones clear bits 19:18 and leave bit 17."
+description = "Project-assigned name. The kind of report, by the names of the vendor's kinds zero to seven, each written as its number. Of the kinds without a Trigger the CQI writes six and the SU ones clear bits 19:18 and leave bit 17. Without this word the kind is the announcement's, an assumption: the driver writes no kind anywhere and only counts and prints what an announcement asks for (BLOB_S31_HE_ABILITIES_WITHOUT_A_SWITCH_20261231)."
 
 [[registers.fields]]
 name = "COLUMNS_LESS_ONE"
@@ -12329,7 +12335,7 @@ description = "Observed as zero in the vendor's store of the whole word (libpp[h
 [[registers]]
 name = "HE_OBSS_NARROW_BAND_RU_CONTROL"
 offset = 0xea0
-description = "The complete leaf updates CLASS_DISABLE bits first and GLOBAL_DISABLE second through independent fresh-read RMWs."
+description = "The complete leaf updates CLASS_DISABLE bits first and GLOBAL_DISABLE second through independent fresh-read RMWs. Nothing of the S31's libraries calls that leaf (hal_he_disable_obss_narrow_bw_ru): no code of them writes the word. By its name it is of units of 26 tones beside another network, and no part of spatial reuse."
 
 [[registers.fields]]
 name = "GLOBAL_DISABLE"
@@ -13361,7 +13367,7 @@ description = "Per-queue four-byte HT-Control/HE-Control image at 0x201054e4-log
 name = "VALUE"
 bits = "31:0"
 class = "plain"
-description = "Complete four-byte HE-Control image. Its A-Control subfields depend on the control ID; keep the finite protocol interpretation in the handwritten IEEE 802.11 layer rather than exposing overlapping mode-dependent SVD fields."
+description = "Complete four-byte HE-Control image. Its A-Control subfields depend on the control ID; keep the finite protocol interpretation in the handwritten IEEE 802.11 layer rather than exposing overlapping mode-dependent SVD fields. The vendor's software writes it for the operating mode control alone (control identifier 1); no function of its libraries composes a buffer status or a power headroom."
 write-range = { min = 0x0, max = 0xffffffff }
 
 [[registers]]
@@ -13556,6 +13562,7 @@ name = "SPATIAL_REUSE"
 bits = "18:15"
 class = "plain"
 write-range = { min = 0x0, max = 0xf }
+description = "The vendor's libpp[hal_mac_tx.o]::mac_tx_set_hesig leaves it 0 (BLOB_S31_HE_ABILITIES_WITHOUT_A_SWITCH_20261231)."
 
 [[registers.fields]]
 name = "BANDWIDTH"
@@ -13886,7 +13893,7 @@ description = "Per-queue control word at 0x20105518-logical_queue*0x7c. Complete
 name = "SOFTWARE_HE_CONTROL_ENABLE"
 bits = "28"
 class = "plain"
-description = "Use the software HE_CONTROL word instead of the hardware-generated HE-Control value."
+description = "Use the software HE_CONTROL word instead of the hardware-generated HE-Control value. Clear, the MAC writes a value of its own into the place that the frame has for one. The vendor's station gives the place to QoS Data of the TIDs let go for a Trigger and to a QoS Null, and a value of the software to a change of the operating mode alone; its flag for the power headroom gives the place and no value (BLOB_LIBNET80211_HE_CONTROL_PLACE_20261231). In HE SU the value was the buffer status (HIL_VENDOR_HE_CONTROL_INSERTION_2026_07_30). AN ASSUMPTION: that in an answer to a Trigger it is, or may be, the power headroom; no record of such an answer exists, and no word, counter or message says it."
 
 [[registers]]
 name = "TX_QUEUE_INFORMATION_Q3"
