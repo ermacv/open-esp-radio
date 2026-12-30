@@ -44,8 +44,9 @@ use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, SpatialStreams};
 use oer_protocols_ieee80211_wire::qos::Tid;
 
 /// The longest A-MPDU at each rate: HT up to its longest PSDU (IEEE Std 802.11-2024, 9.4.2.54.3:
-/// 2^16 - 1 octets) and HE as many, which the queue's length holds. The rate's longest PPDU bounds
-/// both besides.
+/// 2^16 - 1 octets) and HE as many. The rate's longest PPDU bounds both besides. The MAC itself sends
+/// and receives a longer one of HE.
+// SOURCE(esp32s31): HW_WIFIMAC_HE_SU_ABOVE_65535_OCTETS_20261230.
 const AMPDU_LENGTHS: AmpduLengthTable =
     AmpduLengthTable::uniform(Some(LongestAmpdu::constant::<65_535>()));
 
@@ -86,6 +87,8 @@ pub const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         // SOURCE(esp32s31): HW_WIFIMAC_HE_SU_AT_EVERY_MCS_20261230, HW_WIFIMAC_HE_SU_TO_ITS_BOUNDS_20261230.
         he_max_mcs: HeMcs::new(9),
         he_dcm: Support::Unsupported,
+        // An older sender of ours went by it to an access point that takes it; this one was not tried so.
+        // SOURCE(esp32s31): HIL_OPEN_HE20_LDPC_MATRIX_2026_07_30.
         he_ldpc: Support::Unsupported,
         spatial_streams: SpatialStreams::ONE,
     },

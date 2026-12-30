@@ -380,6 +380,11 @@ kind = "unattested-hil-observation"
 description = "../esp32s31_rust open-radio-phy-prelude-hil on ESP32-S31 rev0 and the same nearby FRITZ!Box HE20 WPA2 BSS, 2026-07-29. The fully open PHY/MAC path associated as HE20, installed the recovered HE peer state, then published selector-one GI/LTF, descriptor rate 0x23/MCS9 and 32 owned CCMP MPDUs through the typed HE queue program. The first aggregate completed with status zero and a full BlockAck bitmap 0x00000000ffffffff on its first attempt. A sustained raw-MAC run exceeded 13,800 aggregates with tx_ampdu_partial zero, RX dropped zero and five-second Ethernet-payload windows of 83.6 to 87.5 Mbit/s. This qualifies the complete bounded HE SU q0 image and its ordered PAC publication, not OFDMA, DCM, LDPC, STBC or beamforming."
 
 [[sources]]
+id = "HIL_OPEN_HE20_LDPC_MATRIX_2026_07_30"
+kind = "unattested-hil-observation"
+description = "../esp32s31_rust open-radio-phy-prelude-hil on ESP32-S31 rev0, open PHY and MAC, against an LDPC-capable FRITZ!Box, 2026-07-30. The MAC sends HE SU A-MPDUs by LDPC: the open formatter's LDPC image completed three matrices of 30 profiles each, MCS 0 to 9 by the GI and HE-LTF pairs, with no failed profile and no terminal retry. The sender's code of that day is not this tree's, whose path has sent none by LDPC to a receiver that takes it; the raw data is not kept."
+
+[[sources]]
 id = "HIL_OPEN_HE20_STBC_NSTS_2026_07_30"
 kind = "unattested-hil-observation"
 description = "../esp32s31_rust firmware/esp32s31/app/src/open_radio_phy_prelude_hil.rs on ESP32-S31 rev0, standard psram-code-psram-data profile, fully open PHY/MAC against the nearby FRITZ!Box HE20 WPA2 BSS, 2026-07-30. During a controlled 10-Mbit/s UDP downlink the RX owner captured HE-SIG-A1 0x00e0591b and HE-SIG-A2 0x4a0c for HE-SU MCS3, and later 0x00a0594b/0x520c for MCS9. Both vectors set STBC and encode bits 25:23 as one. Because the S31 is 1T1R, this is two space-time streams generated from one spatial stream and independently disproves the previous unconditional spatial_streams_minus_one label."
@@ -3021,3 +3026,8 @@ description = "SOURCE: s31-a, an access point, and s31-b, its station, rev v0.0,
 id = "HW_WIFIMAC_HE_SU_TO_ITS_BOUNDS_20261230"
 kind = "unattested-hil-observation"
 description = "SOURCE: s31-a, an access point, and s31-b, its station, rev v0.0, scenario wifi-port, cases he-behind-an-rts and he-to-the-bound over the build long-aggregates, channel 13 at 20 MHz, 2026-12-30. The MAC sends and receives HE SU A-MPDUs of 59 frames of 200 octets at HE-MCS 3, whole and answered by one BlockAck; of 23 such at HE-MCS 0, some 5290 us; of seven full frames at HE-MCS 3 in video and of three in voice: 200 of 200 acknowledged and whole each way in each of the eight rows. Asked for an RTS before each, it sent one: the laptop's radio heard 217 of the station for its 200 single frames and 15 aggregates at HE-MCS 3, and none of the access point, which was asked for none and sent as many. Run wifi-port-1798669194569999105."
+
+[[sources]]
+id = "HW_WIFIMAC_HE_SU_ABOVE_65535_OCTETS_20261230"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a, an access point, and s31-b, its station, rev v0.0, a measuring build of scenario wifi-port, channel 13 at 20 MHz, HE-MCS 9 with 2x HE-LTF and 0.8 us, open, 2026-12-30. The queue's APEP length holds and the MAC sends and receives an HE SU A-MPDU above 65535 octets, in all 17 bits of the field: 50 full frames in one, 77200 octets. Two builds by turns, twice each: under a bound of 65535 octets the longest had 42 frames, 64848 octets; without it 50, which is all that 5484 us hold at that rate. Of 1600 frames in each run, 800 each way, every one was acknowledged and came whole. The laptop's radio heard as many in one PPDU. No longer one was tried. Runs wifi-port-1798669981588249993 and wifi-port-1798670516486766582 with the bound, wifi-port-1798670225641752123 and wifi-port-1798670717772845594 without."
