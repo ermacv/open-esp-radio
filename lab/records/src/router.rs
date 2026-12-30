@@ -282,6 +282,10 @@ pub enum RouterOperation {
     ApplyStationProfile {
         ssid: String,
         passphrase: String,
+        /// The identifier of the password in SAE: 1 to 32 letters, digits, `.`, `_` and `-`, of a network that has
+        /// SAE. A station finds the password by it alone, with hash to element alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        password_identifier: Option<String>,
         channel: u8,
         format: RouterFormat,
         security: RouterSecurity,
@@ -305,6 +309,9 @@ pub enum RouterOperation {
     /// Take the applied network off the air, as a router that is switched off by its owner: its
     /// stations are told. Its settings stay. Result: null, once the radio has no interface.
     StopAccessPoint,
+    /// Take it off the air as a router that lost its power: its stations are told nothing. Its settings stay. Result:
+    /// null, once its interface is down.
+    VanishAccessPoint,
     /// Have the applied network back on the air as it was. Result: null, once its interface is an
     /// access point on its channel.
     StartAccessPoint,

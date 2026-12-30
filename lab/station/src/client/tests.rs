@@ -6,6 +6,7 @@ fn profile(security: StationSecurity) -> StationProfile {
     StationProfile {
         ssid: "ours".to_owned(),
         passphrase: KEY.to_owned(),
+        password_identifier: None,
         channel: 13,
         security,
         address: StationAddress::Dhcp,
@@ -32,9 +33,17 @@ fn a_station_joins_by_the_one_way_it_was_asked_for() {
     let file = |security| Client::new(&profile(security)).unwrap().configuration();
     let (wpa2, wpa3) = (file(StationSecurity::Wpa2), file(StationSecurity::Wpa3));
     assert!(has(&wpa3, "key_mgmt=SAE") && has(&wpa3, "ieee80211w=2"));
+    let overriding = file(StationSecurity::Wpa3Overriding);
+    assert_eq!(overriding, format!("rsn_overriding=2\n{wpa3}"));
     assert!(!wpa3.contains("psk="));
     assert!(has(&wpa2, "key_mgmt=WPA-PSK WPA-PSK-SHA256") && has(&wpa2, "ieee80211w=1"));
     assert!(!wpa2.contains("SAE") && !wpa2.contains("sae_password"));
+    let named = StationProfile {
+        password_identifier: Some("one.of-2".to_owned()),
+        ..profile(StationSecurity::Wpa3)
+    };
+    let named = Client::new(&named).unwrap().configuration();
+    assert!(has(&named, "sae_password_id=\"one.of-2\"") && !wpa3.contains("sae_password_id"));
     for file in [wpa2, wpa3] {
         assert!(has(&file, "ssid=6f757273") && has(&file, "scan_freq=2472"));
         assert!(file.contains(&format!("=\"{KEY}\"\n")));
@@ -61,6 +70,15 @@ fn what_would_be_another_line_or_another_network_is_refused_and_a_key_is_shown_n
         StationProfile {
             channel: 14,
             ..good.clone()
+        },
+        // It has no SAE; and the second would be another line.
+        StationProfile {
+            password_identifier: Some("one".to_owned()),
+            ..good.clone()
+        },
+        StationProfile {
+            password_identifier: Some("one\"\nkey_mgmt=NONE".to_owned()),
+            ..profile(StationSecurity::Wpa3)
         },
         StationProfile {
             address: from,

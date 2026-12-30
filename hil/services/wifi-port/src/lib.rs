@@ -23,6 +23,9 @@ pub const ETHERTYPE: [u8; 2] = [0x88, 0xb5];
 pub const GROUP_KEY_ID: u8 = 1;
 /// The name of an access point's network.
 pub const SSID: &[u8] = b"oer-wifi-port";
+/// The color of the network of an access point, as its stations of a build with HE know it: their HE PPDUs carry it. An
+/// access point's carry zero.
+pub const COLOR: u8 = 37;
 /// The time units from one beacon of it to the next.
 pub const BEACON_UNITS: u16 = 100;
 /// The same in microseconds.
@@ -166,6 +169,10 @@ pub enum Traffic {
     Plain,
     /// It has: a frame goes by the queue of its priority.
     Qos,
+    /// As [`Self::Qos`], and each frame of a station says to its access point that the size of its queue is unknown, as
+    /// an HE station's do: bit 4 of the field is up and its second octet 0xff (IEEE Std 802.11-2024, 9.2.4.5.6). An access
+    /// point's frames have no such word and go as they would.
+    QosOfUnknownQueue,
 }
 
 /// What became of a [`Join`].
@@ -590,6 +597,24 @@ pub enum Rate {
     },
     /// DSSS at 1 Mb/s, the slowest: a frame of [`PAYLOAD`] octets takes 2 ms.
     Dsss1M,
+    /// HE SU, 20 MHz wide, one stream by BCC. Refused by a build without HE.
+    He {
+        /// The HE-MCS, 0 to 9.
+        mcs: u8,
+        /// Its guard interval, with the HE-LTF that goes with it.
+        guard: HeGuard,
+    },
+}
+
+/// The guard intervals of HE that a station of ours takes, each with its HE-LTF.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum HeGuard {
+    /// 2x HE-LTF, 0.8 us.
+    Ltf2xNs800,
+    /// 2x HE-LTF, 1.6 us.
+    Ltf2xNs1600,
+    /// 4x HE-LTF, 3.2 us.
+    Ltf4xNs3200,
 }
 
 /// How wide a channel or a frame is.

@@ -135,6 +135,13 @@ image has neither, or the device runs on and does not say, the case that would p
 stacks were not compared". A boot that ended by itself took its paint along and is noted alone. The
 depths and the bounds are the measurement `<role>/stacks`; a depth below its bound proves nothing.
 
+**The clock.** As a case begins, as it ends and before each reset that it makes, the harness asks each device for its time
+(`base/time`, 64 bits of microseconds). Between two answers of one boot as much has to pass there as at this computer, to a
+second, for the whole time that an answer may have been on its way. A clock that stepped fails the case, with how far, which
+way and by which bits of a count of 16 MHz: of two sister chips it is told that the system timer loses its upper bits now and
+then. A device that does not answer, or says that it has no time, says nothing of its clock, and the case is judged as it would be. What passed is the
+measurement `<role>/clock`; a boot that began in a case and ended with it was asked once or never, and has none.
+
 **The interrupts that nobody serves.** With the stacks each device is asked which lines raised an interrupt
 that its image has no handler for (`base/unserved`). The chip closed each at its first entry, so the program
 ran on, and what raised it is not what the image thinks it is. Such a line fails the case at whose end it

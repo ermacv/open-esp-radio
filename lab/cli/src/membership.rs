@@ -20,7 +20,7 @@ use oer_lab_records::{
     },
     laptop::{LaptopOperation, SERVED_ADDRESS},
     readiness::{LAPTOP, ROUTER},
-    router::{EchoCount, RouterCoexistence, RouterOperation, RouterSecurity},
+    router::{EchoCount, RouterCoexistence, RouterOperation, RouterSecurity, RsnOverriding},
     station::{
         ACCESS_POINT_OVER_THE_ROUTER, StationAddress, StationJoined, StationLeft, StationProfile,
         StationSecurity,
@@ -53,8 +53,28 @@ const LOAD: usize = 8 * 1024 * 1024;
 /// How long one step of it may take.
 const LOAD_STEP: Duration = Duration::from_secs(10);
 
+/// The laptop's check, in the router's network.
+#[derive(clap::Args)]
+pub(crate) struct LaptopArgs {
+    #[command(flatten)]
+    pub(crate) membership: MembershipArgs,
+    #[command(flatten)]
+    pub(crate) password: PasswordArgs,
+}
+
+/// How the password is called in SAE, where it is.
+#[derive(clap::Args)]
+pub(crate) struct PasswordArgs {
+    /// The identifier of the network's password in SAE.
+    #[arg(long)]
+    password_identifier: Option<String>,
+    /// The client names this one, and not the network's.
+    #[arg(long, requires = "password_identifier")]
+    names_identifier: Option<String>,
+}
+
 pub(crate) enum Joins {
-    TheLaptop,
+    TheLaptop(PasswordArgs),
     TheRouter,
 }
 
@@ -112,12 +132,24 @@ pub(crate) fn check(
             .collect(),
     )?;
     let (ssid, passphrase) = (format!("oer-client-{}", random(4)?), random(16)?);
+    let named = match joins {
+        Joins::TheLaptop(password) => password
+            .names_identifier
+            .as_ref()
+            .or(password.password_identifier.as_ref()),
+        Joins::TheRouter => None,
+    };
     let profile = |address, access_point| StationProfile {
         ssid: ssid.clone(),
         passphrase: passphrase.clone(),
+        password_identifier: named.cloned(),
         channel,
         security: match args.security.is() {
             RouterSecurity::Wpa2(_) => StationSecurity::Wpa2,
+            RouterSecurity::Wpa2AndWpa3 {
+                overriding: RsnOverriding::Alone,
+                ..
+            } => StationSecurity::Wpa3Overriding,
             RouterSecurity::Wpa3 | RouterSecurity::Wpa2AndWpa3 { .. } => StationSecurity::Wpa3,
         },
         address: if args.fixed_address {
@@ -131,13 +163,14 @@ pub(crate) fn check(
         },
     };
     let whole = match joins {
-        Joins::TheLaptop => {
+        Joins::TheLaptop(password) => {
             let applied = crate::service::run(
                 &mut client,
                 Operation::Router {
                     request: RouterOperation::ApplyStationProfile {
                         ssid: ssid.clone(),
                         passphrase: passphrase.clone(),
+                        password_identifier: password.password_identifier.clone(),
                         channel,
                         format: args.format.on(channel),
                         security: args.security.is(),

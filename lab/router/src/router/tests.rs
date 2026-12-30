@@ -367,6 +367,7 @@ fn station_wpa2_profile() -> Profile {
 const PLAIN: Station<'static> = Station {
     ssid: SSID,
     passphrase: PASSPHRASE,
+    password_identifier: None,
     security: RouterSecurity::Wpa2(ManagementProtection::Off),
     coexistence: RouterCoexistence::Ignored,
 };
@@ -486,7 +487,10 @@ fn station_wpa2_key_is_only_in_uci_stdin_and_is_quoted_without_shell_expansion()
             .split_once("uci batch 2>&1 <<'OER_STATION_WPA2_KEY'\n")
             .unwrap();
         let (batch, suffix) = rest.split_once("\nOER_STATION_WPA2_KEY\n").unwrap();
-        assert_eq!(prefix, "set +x\n{\ndiagnostic=$(");
+        assert_eq!(
+            prefix,
+            "set +x\n{\nuci -q delete wireless.lab_ap.hostapd_bss_options\ndiagnostic=$("
+        );
         assert_eq!(
             shlex::split(batch).unwrap(),
             [
@@ -1185,6 +1189,60 @@ fn a_transition_that_is_over_is_one_line_of_the_network_s_own() {
     assert!(!open.contains("transition_disable") && open.contains("lab_ap.hostapd_bss_options"));
 }
 
+/// The password goes to the program with its identifier and by the shell's input alone, as the key does, and no other way
+/// from it to an element is left. The router says the identifier back, and never the password.
+#[test]
+fn a_password_with_an_identifier_is_a_line_that_no_command_names() {
+    let of = |security, passphrase, password_identifier| {
+        let station = Station {
+            security,
+            passphrase,
+            password_identifier,
+            ..PLAIN
+        };
+        Profile::station("radio9", "lab_ap", INTERFACE, on(6), &station)
+    };
+    let named = of(RouterSecurity::Wpa3, "a-made-up-key", Some("one")).unwrap();
+    let script = named.apply_script().unwrap();
+    let (before, rest) = script.split_once("<<'OER_STATION_WPA2_KEY'\n").unwrap();
+    let (batch, behind) = rest.split_once("\nOER_STATION_WPA2_KEY\n").unwrap();
+    assert!(before.contains("uci -q delete") && before.contains("lab_ap.hostapd_bss_options"));
+    assert!(batch.contains("wireless.lab_ap.hostapd_bss_options=sae_pwe=1\n"));
+    assert!(
+        batch.contains("sae_password=a-made-up-key|id=one"),
+        "{batch}"
+    );
+    assert!(!before.contains("made-up") && !behind.contains("made-up"));
+
+    let says = |lines: &str| running(lines).replace("wpa_key_mgmt=WPA-PSK\n", "wpa_key_mgmt=SAE\n");
+    let held =
+        |profile: &Profile, lines: &str| runs(&mut answering(Ok(says(lines))), profile).is_ok();
+    let whole = "ieee80211w=2\nsae_pwe=2\nsae_pwe=1\npassword_identifier=one\n";
+    assert!(held(&named, whole));
+    for lines in [
+        "ieee80211w=2\nsae_pwe=1\n",
+        "ieee80211w=2\nsae_pwe=1\npassword_identifier=two\n",
+        "ieee80211w=2\nsae_pwe=2\npassword_identifier=one\n",
+    ] {
+        assert!(!held(&named, lines), "{lines}");
+    }
+    let plain = of(RouterSecurity::Wpa3, "a-made-up-key", None).unwrap();
+    assert!(held(&plain, "ieee80211w=2\nsae_pwe=2\n") && !held(&plain, whole));
+
+    for (security, passphrase, identifier) in [
+        (PLAIN.security, "a-made-up-key", "one"),
+        (RouterSecurity::Wpa3, "a-made-up-key", ""),
+        (RouterSecurity::Wpa3, "a-made-up-key", "one|mac=x"),
+        (RouterSecurity::Wpa3, "a made-up key", "one"),
+        (RouterSecurity::Wpa3, "a-made-up|key", "one"),
+    ] {
+        assert!(
+            of(security, passphrase, Some(identifier)).is_err(),
+            "{identifier}"
+        );
+    }
+}
+
 #[test]
 fn each_security_has_openwrt_s_words_and_its_own_offers() {
     use ManagementProtection::{Off, Offered, Required};
@@ -1358,7 +1416,17 @@ fn what_the_router_runs_is_told_without_its_credentials() {
     let mut remote = answering(Ok(running("")));
     runs(&mut remote, &profile).unwrap();
     assert!(!remote.scripts[0].contains("wpa_passphrase"));
-    assert!(!remote.scripts[0].contains("sae_password"));
+    // Of the line with SAE's password what stands behind the identifier's word is printed, and nothing else.
+    let of_the_password = remote.scripts[0]
+        .lines()
+        .filter(|line| line.contains("sae_password") || line.contains("substr"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        of_the_password,
+        [
+            r#"selected && $1=="sae_password" && match($0, /[|]id=[^|]*$/) {print "password_identifier=" substr($0, RSTART+4)}' "/var/run/hostapd-$phy.conf""#
+        ]
+    );
     for answer in [
         Ok(running(&format!("wpa_passphrase={PASSPHRASE}\n"))),
         Ok(PASSPHRASE.to_owned()),
@@ -1427,6 +1495,19 @@ fn an_access_point_is_stopped_once_its_interface_is_gone() {
     assert_eq!(remote.pauses, 1);
     remote.answer("if iw dev", vec![Ok("there\n".to_owned())]);
     assert!(stop(&mut remote, "radio9", INTERFACE).is_err());
+}
+
+/// Its interface goes down and nothing of OpenWrt's is asked, which would tell the stations.
+#[test]
+fn an_access_point_vanishes_without_its_program() {
+    let vanishes = |answer: &str| {
+        let mut remote = Canned::new(vec![("ip link set", vec![Ok(answer.to_owned())])]);
+        let done = vanish(&mut remote, INTERFACE);
+        assert!(!remote.scripts.iter().any(|script| script.contains("wifi")));
+        done
+    };
+    assert_eq!(vanishes("gone\n"), Ok(()));
+    assert!(vanishes("there\n").is_err());
 }
 
 #[test]

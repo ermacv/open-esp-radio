@@ -1,8 +1,8 @@
 # A capture of the air
 
 `oer-lab-capture` listens on a radio of the laboratory's: a monitor interface of its own, a `tcpdump` on it, its stream
-and its end. It knows no equipment. Its two readers are the router's driver ([`oer-lab-router`](../router/README.md)),
-over SSH, and the laptop's ([`oer-lab-laptop`](../laptop/README.md)), over a shell of this host.
+and its end. It knows no equipment. Its readers are the router's driver ([`oer-lab-router`](../router/README.md)) and the
+observer's in the [service](../service/README.md), over SSH, and the laptop's ([`oer-lab-laptop`](../laptop/README.md)), over a shell of this host.
 
 | Part | What it is |
 | --- | --- |

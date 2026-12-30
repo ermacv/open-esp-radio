@@ -589,6 +589,15 @@ fn an_he_ppdu_says_its_format_and_another_says_none() {
         ]
         .map(Some)
     );
+    let mut colored = in_he(0);
+    assert_eq!(
+        radiotap::read(&colored).unwrap().color,
+        None,
+        "it is not told"
+    );
+    colored[8] |= 4;
+    colored[12] = 37;
+    assert_eq!(radiotap::read(&colored).unwrap().color, Some(37));
     let mut legacy = vec![0, 0, 9, 0];
     legacy.extend(0b100_u32.to_le_bytes());
     legacy.push(12);

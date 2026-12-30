@@ -5,6 +5,8 @@
 
 mod behind_a_beacon;
 mod ear;
+mod he;
+mod queue_octet;
 mod rates;
 
 use std::time::Duration;
@@ -247,6 +249,8 @@ fn main() -> oer_hil_host_harness::Main {
             Group::built(&[(AP, &["access-point"])], &CASES),
             behind_a_beacon::CASES,
             rates::CASES,
+            queue_octet::CASES,
+            he::CASES,
             Group::built(&[(AP, &["access-point"]), ("b", &["both"])], &BOTH),
         ],
     )
@@ -1200,7 +1204,8 @@ fn aggregates(cx: &mut Cx<'_>) -> Result<(), Failure> {
             }
         }
         for (from, to) in [(station, AP), (AP, station)] {
-            aggregated(cx, (from, to), first, &format!("aggregates-{name}"))?;
+            let long = Long::Short;
+            aggregated(cx, (from, to), (first, long), &format!("aggregates-{name}"))?;
         }
     }
     Ok(())
@@ -1211,15 +1216,15 @@ fn aggregates(cx: &mut Cx<'_>) -> Result<(), Failure> {
 fn aggregated(
     cx: &mut Cx<'_>,
     (from, to): (&str, &str),
-    first: u16,
+    (first, long): (u16, Long),
     name: &str,
-) -> Result<(), Failure> {
+) -> Result<Settled, Failure> {
     take(cx, to)?;
     let send = Send {
         to: 0,
         first,
         frames: FRAMES,
-        long: Long::Short,
+        long,
         pace: Pace::AtOnce,
         category: Category::BestEffort,
     };
@@ -1242,7 +1247,8 @@ fn aggregated(
             && (received.earlier_key, received.refused) == (0, 0)
             && !received.needs_stop,
         format!("{name}: {from} sent {settled:?}, {to} received {received:?}"),
-    )
+    )?;
+    Ok(settled)
 }
 
 /// `from`'s sealed link to an open board ends with a chain on the air: nothing of the sealed frames

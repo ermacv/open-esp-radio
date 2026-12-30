@@ -13,6 +13,7 @@
       "preempt",
       "router",
       "laptop",
+      "observer",
       "phone",
       "discover",
       "doctor",
@@ -251,7 +252,35 @@
     "flags": [
       "--security",
       "--format",
-      "--fixed-address"
+      "--fixed-address",
+      "--password-identifier",
+      "--names-identifier"
+    ],
+    "forwards": false
+  },
+  {
+    "path": [
+      "stand",
+      "observer"
+    ],
+    "subcommands": [
+      "listen"
+    ],
+    "flags": [],
+    "forwards": false
+  },
+  {
+    "path": [
+      "stand",
+      "observer",
+      "listen"
+    ],
+    "subcommands": [],
+    "flags": [
+      "--channel",
+      "--width",
+      "--seconds",
+      "--output"
     ],
     "forwards": false
   },

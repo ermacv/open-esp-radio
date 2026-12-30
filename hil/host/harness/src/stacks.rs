@@ -123,15 +123,25 @@ impl Bounds {
 /// What a case's depths came to, of every boot that was asked.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Judged {
-    /// The stacks past their bound, and the interrupts that nobody serves: each fails the case.
+    /// The stacks past their bound, the interrupts that nobody serves and the steps of the clock: each fails the case.
     pub(crate) broken: Vec<String>,
     /// What was not told or compared though the device runs on: the case does not pass.
     pub(crate) uncompared: Vec<String>,
     /// Each answer, for the run's results; a reason where there was none.
     pub(crate) told: Vec<serde_json::Value>,
+    /// What passed there and here between two answers of its clock, for the same.
+    pub(crate) clock: Vec<serde_json::Value>,
 }
 
 impl Judged {
+    /// The device's clock went beside this computer's so; none where there is nothing to compare.
+    pub(crate) fn clocks(&mut self, passed: Option<crate::clocks::Passed>) {
+        if let Some(passed) = passed {
+            self.clock.push(passed.told);
+            self.broken.extend(passed.stepped);
+        }
+    }
+
     /// Ask the device of `link`, on `boot`, and put its stacks beside `bounds`.
     /// Ask it too which interrupts nobody serves, those of `accounted` known.
     pub(crate) fn ask(

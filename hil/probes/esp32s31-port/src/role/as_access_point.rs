@@ -1,5 +1,6 @@
 //! The access point's interface: its clients are told of it, whatever its beacons say.
 
+use oer_hil_services_wifi_port::Traffic;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U8;
@@ -26,7 +27,7 @@ use oer_protocols_ieee80211_wire::{
     ccmp::GroupKeyId,
     channel::Channel,
     country::BssCountry,
-    data::{DataLinkEnds, PeerQos},
+    data::DataLinkEnds,
     extensions::wmm::{TxopLimit, Uapsd, WmmAcParameters, WmmParameterSet},
     ht::{HtAmpduParameters, HtCapabilityInfo, HtLocalCapabilities},
     management::CapabilityInformation,
@@ -81,10 +82,10 @@ fn rule(_peer: IndividualAddress) -> Option<AccessPointReceive<Caps>> {
 fn link<'r, 'e, 'p, 'id>(
     free: FreePeer<'_, Engine<'r, 'e, 'p, 'id>, Part<'r, 'e, 'p, 'id>>,
     (own, peer): (IndividualAddress, IndividualAddress),
-    qos: PeerQos,
+    traffic: Traffic,
     turn: &mut Lent<'_, 'e, 'p, 'id>,
 ) -> Option<oer_protocols_ieee80211_core_datapath::engine::Rest> {
-    let ends = DataLinkEnds::to_client(peer, own, qos);
+    let ends = DataLinkEnds::to_client(peer, own, super::qos(traffic));
     Some(free.link(
         ClientLink {
             link: new_link(ends),

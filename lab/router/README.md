@@ -304,6 +304,10 @@ selected radio and BSS, by `RouterOperation::ApplyStationProfile`:
 
   With the transition `Over` the network says so to each station of WPA3. OpenWrt has no setting for it: it goes into
   `hostapd_bss_options` as `transition_disable=0x01`.
+- **A password with an identifier** (`password_identifier`), of a network that has SAE: 1 to 32 letters, digits, `.`, `_`
+  and `-`. `hostapd_bss_options` get `sae_password=<password>|id=<identifier>` and `sae_pwe=1`, hash to element alone; the
+  password goes there as the key does, by `uci batch` on stdin. The network keeps its passphrase beside it, for WPA2 and
+  for a station that names no identifier.
 
 - **Others on its channels** (`RouterCoexistence`): `Ignored` is `ht_coex=0` and `noscan=1`, for figures of throughput.
   `Heeded` is `ht_coex=1`, `noscan=0`, without which this `hostapd` reads no report, and the seconds between two
@@ -321,6 +325,8 @@ rules of its own: the lines of the format, the width, the security and the neigh
 
 `StopAccessPoint` takes the radio down (`wifi down`; `hostapd` tells the stations) and `StartAccessPoint` brings the
 applied network up again as it was. Both end once the interface shows it.
+`VanishAccessPoint` takes the interface alone down (`ip link set dev <interface> down`), so the stations are told nothing;
+`StartAccessPoint` has it back too.
 
 These lab settings are committed without restoration. The [OpenWrt wireless
 options](https://openwrt.org/docs/guide-user/network/wifi/basic) define the encryption and PMF values.

@@ -379,6 +379,7 @@ fn a_router_operation_is_tagged_by_its_name() {
             RouterOperation::ApplyStationProfile {
                 ssid: "s".to_owned(),
                 passphrase: "p".to_owned(),
+                password_identifier: Some("i".to_owned()),
                 channel: 6,
                 format: RouterFormat::Ht(RouterChannelWidth::Mhz40Below),
                 security: RouterSecurity::Wpa2AndWpa3 {
@@ -388,7 +389,7 @@ fn a_router_operation_is_tagged_by_its_name() {
                 coexistence: RouterCoexistence::Heeded { scan_seconds: 30 },
                 forward_host: Some(address),
             },
-            r#"{"router":"apply-station-profile","ssid":"s","passphrase":"p","channel":6,"format":{"ht":"mhz40-below"},"security":{"wpa2-and-wpa3":{"overriding":"without","transition":"open"}},"coexistence":{"heeded":{"scan_seconds":30}},"forward_host":"10.0.0.1"}"#,
+            r#"{"router":"apply-station-profile","ssid":"s","passphrase":"p","password_identifier":"i","channel":6,"format":{"ht":"mhz40-below"},"security":{"wpa2-and-wpa3":{"overriding":"without","transition":"open"}},"coexistence":{"heeded":{"scan_seconds":30}},"forward_host":"10.0.0.1"}"#,
         ),
         (
             RouterOperation::VerifyObservationTools,
@@ -397,6 +398,10 @@ fn a_router_operation_is_tagged_by_its_name() {
         (
             RouterOperation::StopAccessPoint,
             r#"{"router":"stop-access-point"}"#,
+        ),
+        (
+            RouterOperation::VanishAccessPoint,
+            r#"{"router":"vanish-access-point"}"#,
         ),
         (
             RouterOperation::StartAccessPoint,
@@ -792,6 +797,7 @@ fn a_station_s_membership_keeps_its_form() {
     let profile = |security, address| StationProfile {
         ssid: "s".into(),
         passphrase: "a-secret".into(),
+        password_identifier: None,
         channel: 9,
         security,
         address,

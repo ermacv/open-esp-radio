@@ -13,6 +13,9 @@ use crate::router::RouterChannelWidth;
 pub struct StationProfile {
     pub ssid: String,
     pub passphrase: String,
+    /// The identifier by which the network knows the password, with SAE alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password_identifier: Option<String>,
     /// The primary channel of 2.4 GHz: it is looked for there alone.
     pub channel: u8,
     pub security: StationSecurity,
@@ -38,6 +41,8 @@ pub enum StationSecurity {
     Wpa2,
     /// By SAE, with that protection.
     Wpa3,
+    /// The same, and it reads the elements of RSN overriding, where a network may have SAE alone.
+    Wpa3Overriding,
 }
 
 /// Where its address is from.
