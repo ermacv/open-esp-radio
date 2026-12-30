@@ -26,7 +26,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     AccessPointTickets, Announced, BssCommand, BssEnd, ClientCommand, ClientEnd,
     NotStarted as BssNotStarted, QueryCommand, QueryEnd, Switches, WatchCommand, WatchEnd,
 };
-use oer_protocols_ieee80211_core_installation::keeper::NotStarted;
+use oer_protocols_ieee80211_core_installation::Unreached;
 use oer_protocols_ieee80211_core_installation::mover::{BssMove, Move};
 use oer_protocols_ieee80211_core_roles_ap::machine::{
     AccessPoint, AccessPointPermits, AccessPointTypes, ApAction, ApDrop, ApLeaveCause, ApLent,
@@ -101,7 +101,7 @@ pub enum AccessPointRefusal {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AccessPointFailure {
     /// The radio did not start.
-    Radio(NotStarted),
+    Radio(Unreached),
     /// The radio failed so often that it is off; the last time so. The next Start makes its whole start.
     RadioOff(RadioFailure),
     /// The radio's run ended by itself.
@@ -872,7 +872,7 @@ impl<
             .min()
     }
 
-    fn not_started(&mut self, now: Instant, on: On, why: NotStarted) {
+    fn not_started(&mut self, now: Instant, on: On, why: Unreached) {
         self.radio_failed(now, on, AccessPointFailure::Radio(why), Beside::Rests);
     }
 

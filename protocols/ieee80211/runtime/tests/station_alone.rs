@@ -92,11 +92,7 @@ type DataEngine<'e, 'id, T> = EngineOfStation<
     WINDOW,
     station::StationTicket<OfStation<T>>,
 >;
-type RadioLane = Circulation<
-    oer_protocols_ieee80211_core_installation::keeper::RadioWord<PortOn>,
-    oer_protocols_ieee80211_core_installation::keeper::RadioEndWord,
-    { oer_protocols_ieee80211_core_installation::keeper::RADIO_TICKETS },
->;
+type RadioLane<T> = radio::RadioLane<OfRadio<T>, PortOn>;
 type StationLane = Circulation<
     oer_protocols_ieee80211_core_datapath::engine::StationWord<ModelBlock, ModelCaps>,
     oer_protocols_ieee80211_core_datapath::engine::EndWord<ModelBlock, ModelCaps>,
@@ -526,7 +522,7 @@ fn with_secrets<T: Once>(
     by: By,
     script: impl AsyncFnOnce(Asks<'_, ModelCaps>, Asker<'_>, &VirtualClock, &dyn Fn(Does)),
 ) -> (Vec<Shown>, u32) {
-    let (radio_lane, station_lane) = (&mut RadioLane::new(), &mut StationLane::new());
+    let (radio_lane, station_lane) = (&mut RadioLane::<T>::new(), &mut StationLane::new());
     let unit_lane = &mut UnitLane::<ModelLent, ModelMeta, 1, UNITS>::new();
     let desk = &mut Desk::new();
     let (curve, down) = (&mut Exchange::new(), &mut Exchange::new());

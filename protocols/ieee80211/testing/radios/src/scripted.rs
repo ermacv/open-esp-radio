@@ -16,7 +16,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 use oer_protocols_ieee80211_core_datapath::heard::{Class, Given, Heard, Units};
 use oer_protocols_ieee80211_core_installation::Unreached;
 use oer_protocols_ieee80211_core_installation::keeper::{
-    NotMoved, NotStarted, RadioAnswer, RadioEndWord, RadioWord,
+    NotMoved, RadioAnswer, RadioEndWord, RadioWord,
 };
 use oer_protocols_ieee80211_core_installation::mover::{Move, NotBegun};
 use oer_protocols_ieee80211_core_roles_sta::machine::STA_FRAME_CAPACITY;
@@ -174,18 +174,13 @@ impl Scripted<'_, '_, '_, '_> {
         };
         assert!(!self.released, "nothing is asked of a released radio");
         let answer = match word {
-            RadioWord::RunsTicket => {
+            RadioWord::Run { runs, on } => {
                 assert!(self.run.is_none(), "one run at a time");
-                self.run = Some(ticket);
-                return self.takes_radio();
-            }
-            RadioWord::Run(on) => {
+                self.run = Some(runs);
                 assert!(self.on.is_none(), "a run is asked of a stopped radio");
                 if core::mem::take(&mut self.fails) {
                     self.over();
-                    RadioAnswer::NotStarted(NotStarted::Unreached(Unreached::StartFailed(
-                        StartFailure::Channel,
-                    )))
+                    RadioAnswer::NotStarted(Unreached::StartFailed(StartFailure::Channel))
                 } else {
                     self.on = Some(on.channel());
                     RadioAnswer::Started

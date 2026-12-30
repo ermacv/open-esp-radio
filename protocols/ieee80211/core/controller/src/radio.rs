@@ -2,11 +2,11 @@
 //! tickets are.
 
 use oer_protocols_ieee80211_core_arbiter::ArbiterEnd;
-use oer_protocols_ieee80211_core_installation::Network;
 use oer_protocols_ieee80211_core_installation::keeper::{
-    NotMoved, NotStarted, RadioAnswer, RadioCommand, RadioEnded, RadioTickets,
+    NotMoved, RadioAnswer, RadioCommand, RadioEnded, RadioTickets,
 };
 use oer_protocols_ieee80211_core_installation::mover::Move;
+use oer_protocols_ieee80211_core_installation::{Network, Unreached};
 
 use crate::AllHome;
 
@@ -53,7 +53,7 @@ pub(crate) enum Heard<C> {
     Nothing,
     /// The radio runs on this channel.
     Started(C),
-    NotStarted(NotStarted),
+    NotStarted(Unreached),
     /// The move came to its end, or did not begin.
     Moved,
     NotBegun,

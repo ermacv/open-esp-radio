@@ -46,8 +46,7 @@ use oer_protocols_ieee80211_core_datapath::plane::{BssData, PeerLink};
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_installation::keeper::{
-    Keeper, NotMoved, RADIO_TICKETS, RadioAnswer, RadioCommand, RadioEndWord, RadioEnded,
-    RadioTickets, RadioWord,
+    Keeper, NotMoved, RadioAnswer, RadioCommand, RadioEnded, RadioTickets,
 };
 use oer_protocols_ieee80211_core_installation::mover::{Move, Mover, Window};
 use oer_protocols_ieee80211_core_installation::{
@@ -57,7 +56,7 @@ use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_runtime::data::{self, Came, NetworkReady, NetworkWake};
 use oer_protocols_ieee80211_runtime::installation::{MachineOf, Parties, drive};
 use oer_protocols_ieee80211_runtime::radio::{
-    self, Beside, ControllerEnd, Level, Others, RadioEnd, RadioTicket,
+    self, Beside, ControllerEnd, Level, Others, RadioEnd, RadioLane, RadioTicket,
 };
 use oer_protocols_ieee80211_testing_model::{
     Air, Anomaly, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES,
@@ -1175,8 +1174,6 @@ fn on_the_lane(
     ) -> RadioTickets<RadioTicket<Scope<'lane>>>,
 ) {
     let mut ground = EngineGround::new();
-    let mut circulation = Circulation::<RadioWord<LaneChannel>, RadioEndWord, RADIO_TICKETS>::new();
-    let circulation = &mut circulation;
     let future = pin!(left_as_it_stands(
         async |mint: Mint<'_, PortPools<StationModel>>| {
             let install = mint.into_pools();
@@ -1228,6 +1225,7 @@ fn on_the_lane(
                 fails: false,
             };
             generation(async |grant| {
+                let mut circulation = RadioLane::new();
                 let Circulating {
                     send,
                     receive,

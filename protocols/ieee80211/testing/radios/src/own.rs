@@ -35,9 +35,7 @@ use oer_protocols_ieee80211_core_datapath::heard::{Shares, UnitDesk};
 use oer_protocols_ieee80211_core_datapath::plane::BssData;
 use oer_protocols_ieee80211_core_datapath::queues::TxList;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
-use oer_protocols_ieee80211_core_installation::keeper::{
-    Keeper, RADIO_TICKETS, RadioEndWord, RadioTickets, RadioWord,
-};
+use oer_protocols_ieee80211_core_installation::keeper::{Keeper, RadioTickets};
 use oer_protocols_ieee80211_core_installation::mover::Mover;
 use oer_protocols_ieee80211_core_roles_ap::machine::{
     AccessPoint, AccessPointPermits, ApDrop, ClientPermits,
@@ -227,7 +225,6 @@ pub async fn lives(plan: &Plan<'_>, behind: impl Behind<PEERS>) -> Shown {
 
 /// The same, and what becomes of its curve engine's owner.
 pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owner) -> Shown {
-    let mut radio_lane = Circulation::<RadioWord<PortOn>, RadioEndWord, RADIO_TICKETS>::new();
     let mut bss_lane = Circulation::<
         BssWord<ModelBlock, ModelCaps, CLIENTS>,
         BssEndWord<ModelBlock, ModelCaps>,
@@ -243,7 +240,7 @@ pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owne
     let mut watch_lane =
         Circulation::<OfClient<WatchWord, CLIENTS>, OfClient<Watched, CLIENTS>, CLIENTS>::new();
     let mut unit_lane = UnitLane::<ModelLent, ModelMeta, PEERS, UNITS>::new();
-    let (radio_lane, unit_lane) = (&mut radio_lane, &mut unit_lane);
+    let unit_lane = &mut unit_lane;
     let (bss_lane, client_lane, query_lane) = (&mut bss_lane, &mut client_lane, &mut query_lane);
     let watch_lane = &mut watch_lane;
     let test = pin!(left_as_it_stands::<AccessPointModel<CLIENTS>, _>(
@@ -255,7 +252,9 @@ pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owne
                             generation(async |for_queries| {
                                 generation(async |for_watches| {
                                     generation(async |for_units| {
-                                        let radio = radio_lane.split(for_radio);
+                                        let mut radio_lane = radio::RadioLane::new();
+ let radio_lane = &mut radio_lane;
+let radio = radio_lane.split(for_radio);
                                         let units = unit_lane.split(for_units);
                                         let (bss, bss_up, bss_tickets) = split!(bss_lane, for_bss);
                                         let (clients, clients_up, [first, second]) =

@@ -15,7 +15,6 @@ use oer_protocols_ieee80211_core_controller::access_point::{
 use oer_protocols_ieee80211_core_controller::failing::{RadioFailure, RadioPolicy};
 use oer_protocols_ieee80211_core_controller::retry::{Attempts, RetryPolicy, RetryPolicyValues};
 use oer_protocols_ieee80211_core_controller::station::{StationFailure, StationRefusal};
-use oer_protocols_ieee80211_core_installation::keeper::NotStarted;
 use oer_protocols_ieee80211_core_roles_sta::machine::StaDisconnectReason;
 
 use oer_protocols_ieee80211_testing_radios::both::{self, OWN_ON};
@@ -177,7 +176,7 @@ fn a_start_that_fails_spends_an_attempt() {
     let shown = runs(&TWICE, &[Do::StartsFail(1), Do::Connect]);
     assert_eq!(shown.told, [Told::Linked]);
     let shown = runs(&TWICE, &[Do::StartsFail(2), Do::Connect]);
-    let [Told::GivenUp(StationFailure::Radio(NotStarted::Unreached(_)))] = shown.told[..] else {
+    let [Told::GivenUp(StationFailure::Radio(_))] = shown.told[..] else {
         panic!("{:?}", shown.told);
     };
     assert_eq!(shown.runs.len(), 2);
@@ -208,7 +207,7 @@ fn a_radio_that_keeps_failing_is_off_until_the_next_connect() {
     let mut ends = [off, down];
     ends.sort_by_key(|end| *end == Told::TakesDown);
     let [
-        Told::GivenUp(StationFailure::RadioOff(RadioFailure::Start(NotStarted::Unreached(_)))),
+        Told::GivenUp(StationFailure::RadioOff(RadioFailure::Start(_))),
         Told::TakesDown,
     ] = ends
     else {

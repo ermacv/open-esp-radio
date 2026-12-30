@@ -57,7 +57,7 @@ enum Out {
 #[derive(Debug)]
 struct World {
     keeper: &'static mut Keeper<'static, u8, &'static str>,
-    down: VecDeque<(&'static str, RadioWord<u8>)>,
+    down: VecDeque<(&'static str, RadioWord<&'static str, u8>)>,
     up: Vec<(&'static str, RadioEndWord)>,
     /// The tickets with the controller.
     asks: bool,
@@ -137,7 +137,7 @@ impl World {
         if let RadioCommand::Run { .. } = &command {
             self.runs = false;
         }
-        command.part(|ticket, word| self.down.push_back((ticket, word)));
+        self.down.push_back(command.part());
     }
 
     fn act(&mut self, act: Act) {
@@ -353,19 +353,37 @@ fn search_every_order_of_what_comes_to_the_radios_end() {
     }
 }
 
-/// A run asked without its ticket finds the last one's end unheard: it is refused, and the run goes on.
+/// A second run while one stands ends both, as a halt does: the radio is stopped with both tickets at home, and the
+/// next run is a run.
 #[test]
-fn a_run_without_the_runs_ticket_does_not_begin() {
-    let mut world = walk(&[Act::Run, Act::Take, Act::Take, Act::Goes]);
-    world.asks = false;
-    world.down.push_back((ASKS, RadioWord::Run(6)));
+fn a_second_run_ends_the_one_that_stands() {
+    let mut world = walk(&[Act::Run, Act::Take, Act::Goes]);
     let mut up = Vec::new();
-    let down = &mut world.down;
-    let does = world.keeper.take(|| down.pop_front(), &mut |ticket, word| {
-        up.push((ticket, word))
-    });
-    assert!(matches!(does, Some(Does::Nothing)));
-    let refused = RadioAnswer::NotStarted(NotStarted::LastNotOver);
-    assert_eq!(up, [(ASKS, RadioEndWord::Answer(refused))]);
+    let second = RadioWord::Run {
+        runs: "second",
+        on: 6,
+    };
+    let does = world
+        .keeper
+        .take(|| Some((ASKS, second)), &mut |ticket, word| {
+            up.push((ticket, word))
+        });
+    assert!(matches!(does, Some(Does::Ask(Request { .. }))));
+    assert_eq!(up, [("second", RadioEndWord::RunOver)]);
+    up.clear();
+    let halted = Input::Ended(Ended::Request(Ok(End::Halted), stopped()));
+    let does = world.step(halted, &mut up);
+    assert!(matches!(does, Does::Nothing));
+    let refused = RadioAnswer::NotStarted(Unreached::Interrupted);
+    let ends = [
+        (RUNS, RadioEndWord::RunOver),
+        (ASKS, RadioEndWord::Answer(refused)),
+    ];
+    assert_eq!(up, ends);
+    (world.asks, world.runs, world.running) = (true, true, false);
+    for act in [Act::Run, Act::Take, Act::Goes] {
+        world.act(act);
+    }
     assert!(matches!(world.keeper.at, At::Rest(AtRest::Runs(..))));
+    assert!(world.problems.is_empty(), "{:?}", world.problems);
 }

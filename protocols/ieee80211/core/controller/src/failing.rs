@@ -7,13 +7,13 @@
 use core::num::NonZeroU8;
 
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
-use oer_protocols_ieee80211_core_installation::keeper::NotStarted;
+use oer_protocols_ieee80211_core_installation::Unreached;
 
 /// A failure of the radio.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RadioFailure {
     /// It did not start.
-    Start(NotStarted),
+    Start(Unreached),
     /// Its run ended by itself.
     RunOver,
 }
