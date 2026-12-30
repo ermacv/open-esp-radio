@@ -27,7 +27,7 @@ use oer_protocols_ieee802_wire::Eui48;
 /// The UL MU Power Capabilities of a station of HE-MCS 0 to 9: how many dB the most power that it
 /// answers a Trigger with at each HE-MCS from 1 on lies below that of HE-MCS 0.
 ///
-/// SOURCE: IEEE Std 802.11-2024, 9.4.2.263. SOURCE(esp32s31): complete
+/// SOURCE(esp32s31): IEEE Std 802.11-2024, 9.4.2.263. SOURCE(esp32s31): complete
 /// `libnet80211.a[ieee80211_he.o]::ieee80211_add_ulmu_pwrcap`, which takes the powers of the chip's rates
 /// 16 to 25, HE-MCS 0 to 9, and leaves the fields of HE-MCS 10 and 11 zero.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
