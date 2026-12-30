@@ -859,16 +859,16 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."LAST_RX_BUFFER_CONTROL"]
-sources = ["BLOB_LIBPP_MAC_LAST_RXBUF_INIT", "HW_WIFIMAC_LAST_RX_BUFFER_RULES_20261230"]
+sources = ["BLOB_LIBPP_MAC_LAST_RXBUF_INIT", "HW_WIFIMAC_LAST_RX_BUFFER_RULES_20261230", "HW_WIFIMAC_LAST_RX_BUFFER_KEEPS_FOR_20261230"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."LAST_RX_BUFFER_CONTROL.BITS_1_6_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20104120"]
+[review.entity."LAST_RX_BUFFER_CONTROL.RULES_ON_LOW"]
+sources = ["S31_MMIO_DECLARED_20104120", "HW_WIFIMAC_LAST_RX_BUFFER_KEEPS_FOR_20261230"]
 
-[review.entity."LAST_RX_BUFFER_CONTROL.BITS_8_13_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20104120"]
+[review.entity."LAST_RX_BUFFER_CONTROL.RULES_ON_HIGH"]
+sources = ["S31_MMIO_DECLARED_20104120", "HW_WIFIMAC_LAST_RX_BUFFER_KEEPS_FOR_20261230"]
 
 [review.entity."LAST_RX_BUFFER_CONTROL.BITS_16_31_OPAQUE"]
 sources = ["S31_MMIO_USE_20104120", "S31_MMIO_DECLARED_20104120"]
@@ -876,12 +876,22 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."LAST_RX_RULE_PLACE%s"]
-sources = ["BLOB_LIBPP_MAC_LAST_RXBUF_INIT", "BLOB_LIBPP_LAST_RX_RULES_20261227", "HW_WIFIMAC_LAST_RX_BUFFER_RULES_20261230"]
+sources = ["BLOB_LIBPP_MAC_LAST_RXBUF_INIT", "BLOB_LIBPP_LAST_RX_RULES_20261227", "HW_WIFIMAC_LAST_RX_BUFFER_RULES_20261230", "HW_WIFIMAC_LAST_RX_BUFFER_KEEPS_FOR_20261230"]
 accuracy = "exact"
-completeness = "complete"
+completeness = "partial"
 
-[review.entity."LAST_RX_RULE_PLACE%s.VALUE"]
-sources = ["BLOB_LIBPP_MAC_LAST_RXBUF_INIT", "BLOB_LIBPP_LAST_RX_RULES_20261227"]
+[review.entity."LAST_RX_RULE_PLACE%s.OFFSET"]
+sources = ["BLOB_LIBPP_MAC_LAST_RXBUF_INIT", "BLOB_LIBPP_LAST_RX_RULES_20261227", "HW_WIFIMAC_LAST_RX_BUFFER_KEEPS_FOR_20261230"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."LAST_RX_RULE_PLACE%s.INTERFACES"]
+sources = ["BLOB_LIBPP_MAC_LAST_RXBUF_INIT", "HW_WIFIMAC_LAST_RX_BUFFER_RULES_20261230", "HW_WIFIMAC_LAST_RX_BUFFER_KEEPS_FOR_20261230"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."LAST_RX_RULE_PLACE%s.ORIGIN"]
+sources = ["BLOB_LIBPP_MAC_LAST_RXBUF_INIT", "HW_WIFIMAC_LAST_RX_BUFFER_KEEPS_FOR_20261230"]
 accuracy = "exact"
 completeness = "complete"
 
@@ -6844,7 +6854,7 @@ write-values-only = true
 name = "LAST_RX_BUFFER_RULES"
 bits = "27"
 class = "plain"
-description = "Set by mac_last_rxbuf_init alone, behind its six rules and their control. The functions of the CSI touch bit 23 of this word and no other."
+description = "Set by mac_last_rxbuf_init alone, behind its rules and their control. It was up in every run that saw the rules keep a buffer; what it does by itself was not asked. The functions of the CSI touch bit 23 of this word and no other."
 
 [[registers.fields]]
 name = "CSI_APPEND_ENABLE"
@@ -7441,21 +7451,21 @@ description = "Observed source use; the individual hardware meaning is unknown."
 [[registers]]
 name = "LAST_RX_BUFFER_CONTROL"
 offset = 0x120
-description = "Complete leaf sets bits 13:8 first, then sets bits 6:1 through a second fresh-read RMW. With all twelve set the last buffer that the ring has is kept for a frame that meets one of the six rules. Rule 0 alone is on by bits 13 and 6; what each of the others is on by was not found (HW_WIFIMAC_LAST_RX_BUFFER_RULES_20261230)."
+description = "Which rules of the last receive buffer are on: rule k by the bits 6-k and 13-k together, k from 0 to 6. With them the last buffer that the ring has is kept for a data frame that meets a rule that is on, and for a management frame whatever the rules are; any other data frame is refused without an acknowledgement. The first frame that may have the buffer has it. With no rule on none is kept, for a management frame neither. A set without the rules 0 and 1 keeps none ({2}, {3}, {4}, {5} and {2, 3} were asked), and one with either does: why is not known. mac_last_rxbuf_init sets bits 13:8, then 6:1 through a second fresh-read RMW."
 
 [[registers.fields]]
-name = "BITS_1_6_OPAQUE"
-bits = "6:1"
+name = "RULES_ON_LOW"
+bits = "6:0"
 class = "plain"
-description = "All six bits are set by the second control RMW."
-write-range = { min = 0x0, max = 0x3f }
+description = "Project-assigned name. Bit 6-k is one of the two by which rule k is on. What one of the two says alone was not asked."
+write-range = { min = 0x0, max = 0x7f }
 
 [[registers.fields]]
-name = "BITS_8_13_OPAQUE"
-bits = "13:8"
+name = "RULES_ON_HIGH"
+bits = "13:7"
 class = "plain"
-description = "All six bits are set by the first control RMW."
-write-range = { min = 0x0, max = 0x3f }
+description = "Project-assigned name. Bit 13-k is the other."
+write-range = { min = 0x0, max = 0x7f }
 
 [[registers.fields]]
 name = "BITS_16_31_OPAQUE"
@@ -7466,20 +7476,35 @@ description = "Observed source use; the individual hardware meaning is unknown."
 [[registers]]
 name = "LAST_RX_RULE_PLACE%s"
 offset = 0x124
-dim = { count = 6, stride = 0x4 }
-description = "Where rule i of the last receive buffer looks. The low octet is an offset in the frame's body: 6 is the type behind LLC and SNAP, 0x11 the protocol and 0x1c the ports of an IPv4 packet behind them. 15:12 are the interfaces that the rule is for, a bit each: bit 13 is the access point's. What 17 and 16 say is unknown."
+dim = { count = 7, stride = 0x4 }
+description = "Where rule k of the last receive buffer looks. The vendor writes six places, and the seventh works as they do."
 
 [[registers.fields]]
-name = "VALUE"
-bits = "31:0"
+name = "OFFSET"
+bits = "7:0"
 class = "write-only"
-write-range = { min = 0x0, max = 0xffffffff }
+description = "The first octet that the rule compares, by ORIGIN: in the body 6 is the type behind LLC and SNAP, 0x11 the protocol and 0x1c the ports of an IPv4 packet behind them. A cipher's header is no part of the body. Whether more bits belong to it is unknown."
+write-range = { min = 0x0, max = 0xff }
+
+[[registers.fields]]
+name = "INTERFACES"
+bits = "15:12"
+class = "write-only"
+description = "The interfaces that the rule is for, a bit each, bit 12 the first one's, the station's, and 13 the access point's. A rule that is on and does not name an interface ends the keeping for that interface: no buffer is kept there for any frame."
+write-range = { min = 0x0, max = 0xf }
+
+[[registers.fields]]
+name = "ORIGIN"
+values = [{ name = "HEADER", value = 0 }, { name = "BODY", value = 1 }]
+bits = "17"
+class = "write-only"
+description = "Project-assigned name. Where OFFSET begins: at the first octet of the MAC header or of the frame's body. What bit 16 says is unknown."
 
 [[registers]]
 name = "LAST_RX_RULE_PATTERN%s"
 offset = 0x140
-dim = { count = 6, stride = 0x4 }
-description = "The octets that rule i of the last receive buffer finds there, the first in the low bits. The vendor's six are 08 06 (ARP), 08 08, 88 8e (EAPOL), the ports 67 to 68 and 68 to 67 (DHCP) and protocol 1 (ICMP)."
+dim = { count = 7, stride = 0x4 }
+description = "The octets that rule i of the last receive buffer finds there, the first in the low bits. The vendor's six are 08 06 (ARP), 08 08 (Frame Relay ARP), 88 8e (EAPOL), the ports 67 to 68 and 68 to 67 (DHCP) and protocol 1 (ICMP)."
 
 [[registers.fields]]
 name = "VALUE"
@@ -7490,7 +7515,7 @@ write-range = { min = 0x0, max = 0xffffffff }
 [[registers]]
 name = "LAST_RX_RULE_MASK%s"
 offset = 0x15c
-dim = { count = 6, stride = 0x4 }
+dim = { count = 7, stride = 0x4 }
 description = "The bits of the pattern that rule i of the last receive buffer compares, the whole word: two octets of the first three rules, four of the next two, one of the last."
 
 [[registers.fields]]

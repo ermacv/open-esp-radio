@@ -1,36 +1,44 @@
-//! The six rules of the last receive buffer: the ring's last one is kept for a frame that meets one of them, and any
-//! other is refused, without an acknowledgement. They are for the station's interface and the access point's; a third
-//! has none.
+//! The rules of the last receive buffer. While one is on, the ring's last buffer is kept for a data frame that meets a rule
+//! and for a management frame, which needs none; any other data frame is refused, without an acknowledgement. There is
+//! one such buffer, and the first frame that may have it has it, a ping before a beacon too. The vendor has six rules, on
+//! for the station's interface and the access point's; a rule that is on and does not name an interface would end the
+//! keeping there, for management frames too. Of the MAC's seven places the last stays free.
 //!
-//! SOURCE(esp32s31): HW_WIFIMAC_LAST_RX_BUFFER_RULES_20261230.
+//! SOURCE(esp32s31): HW_WIFIMAC_LAST_RX_BUFFER_RULES_20261230, HW_WIFIMAC_LAST_RX_BUFFER_KEEPS_FOR_20261230.
 
 use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::{Index, bits::U32};
 
 use super::Mac;
-use crate::registers::MacWords;
+use crate::registers::{
+    MacWords,
+    last_rx_rule_place::{COUNT, Origin},
+};
 
-/// One rule: where to look in a frame and of which interfaces, what to find there and which of its bits count.
+/// One rule: the octet of a data frame's body to look from, behind a cipher's header, what to find there and which of its
+/// bits count.
 struct Rule {
-    place: u32,
+    offset: u8,
     pattern: u32,
     mask: u32,
 }
 
 /// The type behind LLC and SNAP.
-const TYPE: u32 = 0x0002_3006;
+const TYPE: u8 = 0x06;
 /// The ports of an IPv4 packet without options.
-const PORTS: u32 = 0x0002_301c;
+const PORTS: u8 = 0x1c;
 /// The protocol of an IPv4 packet.
-const PROTOCOL: u32 = 0x0002_3011;
+const PROTOCOL: u8 = 0x11;
+/// The station's interface and the access point's, a bit each.
+const INTERFACES: U32<4> = U32::constant::<0b11>();
 
 /// The vendor's six rules.
 ///
 /// SOURCE(esp32s31): BLOB_LIBPP_MAC_LAST_RXBUF_INIT, read by BLOB_LIBPP_LAST_RX_RULES_20261227.
 const RULES: [Rule; 6] = {
-    const fn rule(place: u32, pattern: u32, mask: u32) -> Rule {
+    const fn rule(offset: u8, pattern: u32, mask: u32) -> Rule {
         Rule {
-            place,
+            offset,
             pattern,
             mask,
         }
@@ -38,7 +46,7 @@ const RULES: [Rule; 6] = {
     [
         // ARP.
         rule(TYPE, 0x0608, 0xffff),
-        // The type 08 08, which we know no protocol of; IPv4 is 08 00.
+        // 08 08, Frame Relay ARP (IANA, IEEE 802 Numbers; IETF RFC 1701).
         rule(TYPE, 0x0808, 0xffff),
         // EAPOL.
         rule(TYPE, 0x8e88, 0xffff),
@@ -50,10 +58,17 @@ const RULES: [Rule; 6] = {
     ]
 };
 
+/// `on`, the rules by a bit each, the first by the highest, with the first six on; the seventh's, the lowest, stays.
+const fn with_six(on: U32<7>) -> U32<7> {
+    U32::field::<0>(U32::<6>::constant::<0b11_1111>().place::<1>(on.get()))
+}
+
 /// `rule` at its place, in the vendor's store order.
-fn store<P: Placement>(table: &mut MacWords<P>, index: Index<6>, rule: &Rule) {
+fn store<P: Placement>(table: &mut MacWords<P>, index: Index<COUNT>, rule: &Rule) {
     table.write_last_rx_rule_place(index, |w| {
-        w.set_value(rule.place);
+        w.set_offset(rule.offset)
+            .set_interfaces(INTERFACES)
+            .set_origin(Origin::Body);
     });
     table.write_last_rx_rule_pattern(index, |w| {
         w.set_value(rule.pattern);
@@ -74,12 +89,12 @@ impl<P: Placement> Mac<P> {
             store(words, index, rule);
         }
 
-        // Preserve the two distinct fresh-read edges from the complete leaf.
+        // Rule k is on by the bits 6-k and 13-k. Preserve the two distinct fresh-read edges from the complete leaf.
         words.modify_last_rx_buffer_control(|w| {
-            w.set_bits_8_13_opaque(U32::constant::<0x3f>());
+            w.set_rules_on_high(with_six(w.rules_on_high()));
         });
         words.modify_last_rx_buffer_control(|w| {
-            w.set_bits_1_6_opaque(U32::constant::<0x3f>());
+            w.set_rules_on_low(with_six(w.rules_on_low()));
         });
         self.words.modify_rx_csi_control(|w| {
             w.set_last_rx_buffer_rules();

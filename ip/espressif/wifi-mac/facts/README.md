@@ -59,6 +59,8 @@ buffer and next words retain raw address images outside the allocatable
 EOF is already one during initialization; neither it nor OWNER establishes
 a completion or detach/release predicate for this special descriptor.
 The model supplies no beacon-memory access owner or running offload lifecycle.
+With the harts awake and the vendor's set-up of the memory alone nothing was written
+there (`HW_WIFIMAC_LAST_RX_BUFFER_KEEPS_FOR_20261230`).
 
 ## Role contexts
 
