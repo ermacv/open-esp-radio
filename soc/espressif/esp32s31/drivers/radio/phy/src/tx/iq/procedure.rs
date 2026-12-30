@@ -31,7 +31,7 @@ use crate::{
     tx::{
         calibration::{PhyPowerAttenuationRequest, ToneAttenuation},
         power_detector::{ReferenceCodes, SignalReference},
-        sar::{ReadyPoll, ToneArm},
+        sar::ToneArm,
     },
     wait::WaitTally,
 };
@@ -107,15 +107,8 @@ pub(crate) fn tx_iq_linear_power<K: SettleCounter + WaitTally + ?Sized>(
 ) -> Result<MismatchRatio, PhyFault> {
     let mut power = 0_i16;
     for _ in 0..LINEAR_POWER_PASSES {
-        let sample = crate::tx::sar::tone_sar::<K>(
-            counter,
-            registers,
-            TWO_SAMPLES,
-            ReadyPoll::Tone,
-            arm,
-            record,
-            site,
-        )?;
+        let sample =
+            crate::tx::sar::tone_sar::<K>(counter, registers, TWO_SAMPLES, arm, record, site)?;
         let SignalReference { signal, reference } = reference_codes.signal_reference(sample);
         // SOURCE: libphy `phy_txtone_linear_pwr`, a zero reference read as
         // one. `None` is that zero reference: the quotient by one is the

@@ -190,12 +190,7 @@ pub enum End {
 
 /// `vendor` with `pace` held between the samples of each wait of the word at `offset` in `region`: for a pair
 /// that says why ours does so.
-fn with_pace(
-    vendor: &[Step],
-    region: Region,
-    offset: Offset,
-    pace: Option<RunDuration>,
-) -> Vec<Step> {
+fn with_pace(vendor: &[Step], region: Region, offset: Offset, pace: RunDuration) -> Vec<Step> {
     vendor
         .iter()
         .map(|step| match *step {
@@ -207,7 +202,7 @@ fn with_pace(
             }) if word == (planes::Word { region, offset }) => Step::Time(Time::Wait {
                 word,
                 bound,
-                pace,
+                pace: Some(pace),
                 ended,
             }),
             other => other,

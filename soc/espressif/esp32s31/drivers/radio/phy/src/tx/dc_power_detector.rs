@@ -121,7 +121,7 @@ fn force_dco<
 /// ([`crate::tx::dc_parabola::search`]), the other component at its code
 /// so far; then the four DCO force tests of the found word. A measurement
 /// forces the working word, waits 10 µs and averages two tone conversions
-/// ([`crate::tx::sar::convert`] by [`crate::tx::sar::ReadyPoll::Tone`]),
+/// ([`crate::tx::sar::convert`]),
 /// each told to `watch`. A component whose search found no vertex keeps
 /// the code of its least reading, and `record` keeps the fact
 /// ([`crate::record::MissedVertex`]).
@@ -167,15 +167,8 @@ pub fn tx_dc_pwdet_search<
         crate::wait::short_settle(counter, SEARCH_SETTLE);
         let mut sum = 0_u32;
         for _ in 0..2 {
-            let value = crate::tx::sar::convert::<K, W>(
-                counter,
-                registers,
-                crate::tx::sar::ReadyPoll::Tone,
-                arm,
-                watch,
-                record,
-                site,
-            )?;
+            let value =
+                crate::tx::sar::convert::<K, W>(counter, registers, arm, watch, record, site)?;
             sum = sum.wrapping_add(u32::from(value.get()));
         }
         // The mean of two 16-bit samples fits 16 bits.
