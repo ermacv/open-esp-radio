@@ -15,11 +15,13 @@ pub(crate) trait Wire {
     /// # Errors
     /// The console is over.
     fn send(&self, octets: &[u8]) -> Result<(), String>;
-    /// What came next; none where nothing did `within`.
+    /// What came next; none where nothing did `within`, or before the run was cancelled.
     ///
     /// # Errors
     /// The console ended, and why.
     fn next(&self, within: Duration) -> Result<Option<Vec<u8>>, String>;
+    /// Whether the run is cancelled: nothing more is asked of the guest then.
+    fn cancelled(&self) -> bool;
 }
 
 impl Wire for oer_lab_access::console::Console {
@@ -28,13 +30,27 @@ impl Wire for oer_lab_access::console::Console {
     }
 
     fn next(&self, within: Duration) -> Result<Option<Vec<u8>>, String> {
-        match self.0.recv_timeout(within) {
-            Ok(came) => came.map(Some),
-            Err(RecvTimeoutError::Timeout) => Ok(None),
-            Err(RecvTimeoutError::Disconnected) => Err("the console is over".to_owned()),
+        let began = std::time::Instant::now();
+        loop {
+            let left = within.saturating_sub(began.elapsed());
+            match self.0.recv_timeout(left.min(LOOKS)) {
+                Ok(came) => return came.map(Some),
+                Err(RecvTimeoutError::Timeout) if left > LOOKS && !self.cancelled() => {}
+                Err(RecvTimeoutError::Timeout) => return Ok(None),
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err("the console is over".to_owned());
+                }
+            }
         }
     }
+
+    fn cancelled(&self) -> bool {
+        oer_os_process::cancellation_requested()
+    }
 }
+
+/// How often a wait on a guest looks whether the run is cancelled.
+const LOOKS: Duration = Duration::from_millis(100);
 
 /// How long a guest may take from its start to its first line.
 const READY: Duration = Duration::from_secs(10);
@@ -83,8 +99,9 @@ impl<'c, 'a> Guest<'c, 'a> {
     /// alone is ever told, for the others may be a secret.
     ///
     /// # Errors
-    /// The case is not judged: the guest refused, answered nothing, or is gone.
+    /// The case is not judged: the guest refused, answered nothing, or is gone, or the run is cancelled.
     pub fn ask(&mut self, command: &str, within: Duration) -> Result<Vec<Report>, Failure> {
+        self.goes_on()?;
         let name = command.split(' ').next().unwrap_or_default().to_owned();
         let ends = self.cx.time.until(within)?;
         self.wire()?
@@ -137,6 +154,14 @@ impl<'c, 'a> Guest<'c, 'a> {
             .ok_or_else(|| by_the_link("the guest is gone".to_owned()))
     }
 
+    fn goes_on(&self) -> Result<(), Failure> {
+        if self.wire()?.cancelled() {
+            let why = "the guest was left: the run is cancelled".to_owned();
+            return Err(Failure::NotJudged(Cause::Cancelled, why));
+        }
+        Ok(())
+    }
+
     /// The next line of the protocol; none where none came by `ends`. Others are the guest's own.
     fn line(&mut self, ends: Instant) -> Result<Option<Line>, Failure> {
         loop {
@@ -146,13 +171,17 @@ impl<'c, 'a> Guest<'c, 'a> {
                     return Ok(Some(line));
                 }
             }
+            self.goes_on()?;
             let left = self.cx.time.rest(ends);
             if left.is_zero() {
                 return Ok(None);
             }
             match self.wire()?.next(left).map_err(by_the_link)? {
                 Some(octets) => self.came.extend(octets),
-                None => return Ok(None),
+                None => {
+                    self.goes_on()?;
+                    return Ok(None);
+                }
             }
         }
     }
