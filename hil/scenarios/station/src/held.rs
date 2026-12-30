@@ -2,18 +2,49 @@
 //! router's choice of it. One join a case, so that every row of it has one place and one calibration; the rows go forth
 //! and back, by which a change of the air shows itself.
 
-use oer_hil_host_harness::{Cx, Failure, check};
-use oer_hil_services_station::Security;
+use std::time::Duration;
+
+use oer_hil_host_harness::{Case, Cx, Failure, Group, Main, Scenario, check};
+use oer_hil_services_station::{Request, Security};
 use oer_lab_records::router::{
     HeBasicSet, HeGuard, HeldRate, RouterChannelWidth, RouterFormat, RouterSecurity,
 };
+use oer_protocols_host_link_wire::Service as _;
 use serde_json::json;
 
 use crate::he::demanding;
 use crate::measured::{Joined, flooded};
-use crate::network::{Listens, Network};
+use crate::network::{Listens, NEEDS, Network};
 use crate::station::{joins, leases, names, stands};
 use crate::{LINK, leaves};
+
+/// The rows that are told and not judged, for the question what the router's rates are to the station.
+const CASES: [Case; 3] = [
+    Case {
+        name: "he-held",
+        within: Duration::from_secs(600),
+        run: he,
+    },
+    Case {
+        name: "ht-held",
+        within: Duration::from_secs(240),
+        run: ht,
+    },
+    Case {
+        name: "he-less-power",
+        within: Duration::from_secs(720),
+        run: he_less_power,
+    },
+];
+
+pub fn main() -> Main {
+    let scenario = Scenario::new("station-he-held", "hil-station-he", &[Request::KEYS])
+        .using_air_exclusively();
+    oer_hil_host_harness::main(
+        &scenario,
+        &[Group::built(&[("dut", &["speed"])], &CASES).leasing(&NEEDS)],
+    )
+}
 
 /// What the router is held to, each unless its own choice.
 #[derive(Clone, Copy)]
@@ -133,4 +164,4 @@ fn held_to(
 }
 
 /// How long the router may take to give back what it held.
-const END: std::time::Duration = std::time::Duration::from_secs(40);
+const END: Duration = Duration::from_secs(40);
