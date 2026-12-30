@@ -17,12 +17,12 @@ const STEP: Duration = Duration::from_secs(10);
 const BESIDE: Duration = Duration::from_secs(30);
 
 /// How many of a hundred pings of the laptop, a second apart, came back.
-pub fn of_the_laptop(cx: &mut Cx<'_>, address: Ipv4Addr) -> Result<usize, Failure> {
+pub fn of_the_laptop(cx: &mut Cx<'_>, name: &str, address: Ipv4Addr) -> Result<usize, Failure> {
     let count = EchoCount::Hundred;
     let operation = Operation::Laptop {
         request: LaptopOperation::Ping { address, count },
     };
-    came(cx.operate("laptop-pings", operation)?, count).map(|replies| replies.len())
+    came(cx.operate(name, operation)?, count).map(|replies| replies.len())
 }
 
 /// Whether the device answers at all.
