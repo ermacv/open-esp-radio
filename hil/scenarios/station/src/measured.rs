@@ -623,3 +623,8 @@ fn difference(
 fn io(what: &str) -> impl Fn(std::io::Error) -> Failure {
     move |error| Failure::Incomplete(format!("{what}: {error}"))
 }
+
+/// MEASURE: the archive's load, 65 Mbit/s each way.
+pub fn ht40_both_ways_65(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    both_ways_in(cx, Wide::Mhz40, (65_000_000, Some(65_000))).map(drop)
+}
