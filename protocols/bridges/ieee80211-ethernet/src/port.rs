@@ -243,7 +243,11 @@ impl<
                     // The network has read all there is: the radio is told of the cells once, for
                     // each telling is a round of its engine, which brings as many units as there
                     // are cells.
+                    #[cfg(target_arch = "riscv32")]
+                    oer_portable_machine_riscv::passes::word(true);
                     self.units.tell_room();
+                    #[cfg(target_arch = "riscv32")]
+                    oer_portable_machine_riscv::passes::word(false);
                     return;
                 }
                 Some(Down::Link { peer, to }) => self.linked(peer, to),

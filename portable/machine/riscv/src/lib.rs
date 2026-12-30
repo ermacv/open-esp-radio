@@ -319,13 +319,36 @@ pub mod passes {
     #[unsafe(link_section = ".critical.data.passes")]
     static NEXT: AtomicU32 = AtomicU32::new(0);
 
-    /// A pass that found `what`: 1 an end, 2 the ring, 4 what is sent, 8 room, 16 a ring that drains.
-    pub fn passed(what: usize, instructions: u64) {
-        for (row, more) in ROWS.iter().zip([1, instructions as u32]) {
-            if let Some(count) = row.get(what) {
-                count.store(count.load(Relaxed).wrapping_add(more), Relaxed);
+    /// The free cells that the last look found, the units given since, whether the network tells of room now.
+    #[expect(unsafe_code, reason = "a measure")]
+    #[unsafe(link_section = ".critical.data.passes")]
+    static NOW: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+
+    pub fn free(cells: usize) {
+        NOW[0].store(cells as u32, Relaxed);
+        NOW[1].store(0, Relaxed);
+    }
+    pub fn gave() {
+        NOW[1].store(NOW[1].load(Relaxed) + 1, Relaxed);
+    }
+    pub fn word(tells: bool) {
+        NOW[2].store(u32::from(tells), Relaxed);
+    }
+
+    /// A pass that found room is over. Row 0: at `free + 9 * word` how many, at 18 + given how many. Row 1: the units
+    /// given by the first, and by the second how many of them gave fewer than were free.
+    pub fn passed() {
+        let [free, given, word] = NOW.each_ref().map(|now| now.load(Relaxed) as usize);
+        let add = |row: usize, at: usize, more: usize| {
+            if let Some(count) = ROWS[row].get(at) {
+                count.store(count.load(Relaxed).wrapping_add(more as u32), Relaxed);
             }
-        }
+        };
+        let (began, gave) = (free.min(8) + 9 * word, 18 + given.min(13));
+        add(0, began, 1);
+        add(1, began, given);
+        add(0, gave, 1);
+        add(1, gave, usize::from(given < free));
     }
 
     /// The next row, and which it is.

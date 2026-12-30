@@ -139,6 +139,8 @@ impl<
 {
     /// The unit first: whoever reads the word finds it.
     fn lend(self, data: LentData<L, PEERS>) {
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::gave();
         self.unit.send(data);
         self.word.send(Down::Unit);
     }
@@ -612,6 +614,10 @@ impl<
             Lacked::Both => (true, true),
         };
         let room = cell && self.units.poll_room(cx).is_ready();
+        #[cfg(target_arch = "riscv32")]
+        if cell {
+            oer_portable_machine_riscv::passes::free(self.units.free_capacity());
+        }
         let copies = place && self.places.poll_asked(cx).is_ready();
         if room || copies {
             Poll::Ready(())
