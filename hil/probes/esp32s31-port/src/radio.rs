@@ -1,8 +1,7 @@
-//! The radio of the probes, on two levels: the PHY and Wi-Fi's level are the radio's session's, a
+//! The radio of the probe, on two levels: the PHY and Wi-Fi's level are the radio's session's, a
 //! task of the application's level; the MAC, the receive ring and the transmit half are the port's,
 //! the radio level's task. Here lie the split of the radio between the two and what a cold start of
-//! the MAC takes. Shared by the probes of the pair and of the port, which include this file; the
-//! pair's own start and stop are `own_run.rs`'s.
+//! the MAC takes.
 
 use oer_ip_espressif_wifi_mac_block::MacAddress;
 use oer_protocols_ieee802_wire::IndividualAddress;

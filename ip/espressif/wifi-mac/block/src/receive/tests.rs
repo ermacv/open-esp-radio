@@ -810,10 +810,10 @@ fn a_chain_is_copied_as_far_as_the_place_reaches_and_counted() {
     }
 }
 
-/// What a served view handed the keeper, or the anomaly with it.
+/// What a served view handed its server, or the anomaly with it.
 type Served<B> = Result<Option<Handle<B>>, (RingAnomaly, Option<Handle<B>>)>;
 
-/// Serve one view in which the keeper lends the first single unit, or
+/// Serve one view in which the server lends the first single unit, or
 /// copies nothing: what it was handed.
 fn lend_first<B: Brand<Window = Memory> + 'static>(
     bench: &mut Bench<B>,

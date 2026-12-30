@@ -21,10 +21,6 @@
 //! - [`ExecutorPlatform`]: what the executor has of the chip: each hart's own software
 //!   interrupt line ([`SoftwareLine`], [`HartLine`]) with its source, the counter's owner
 //!   (the binding requires its family driver's latch atoms) and the debugger's read;
-//! - [`LevelTaskLine`], [`LevelWait`] and [`LevelRun`]: what a driver that
-//!   owns a level task needs of its line, and what the task's future needs
-//!   of its level (the raise of the task below, the wait for its next
-//!   entry);
 //! - [`SecondaryStart`]: the release of a secondary hart into the staged
 //!   runtime's generated entry ([`SecondaryEntry`]), consuming the root's
 //!   one-shot launch permit, the retirement of its ROM boot word and the
@@ -40,9 +36,6 @@ use oer_protocols_host_link_wire::{Before, CrashStack, Stage, Stamp};
 use oer_portable_memory_placement::Single;
 #[cfg(chip_geometry)]
 use oer_soc_espressif_family_interrupt_table::Unserved;
-
-mod level;
-pub use level::{LevelRun, LevelTaskLine, LevelWait};
 
 pub use oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry;
 

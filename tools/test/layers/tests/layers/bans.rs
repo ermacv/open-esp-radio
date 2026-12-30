@@ -265,7 +265,7 @@ fn the_trait_object_scan_takes_library_packages_and_skips_tests_and_tools() {
     for other in [
         "build/image/build",
         "hil/scenarios/example",
-        "hil/probes/esp32s31-rx-ring",
+        "hil/probes/esp32s31-port",
         "examples/example",
         "protocols/ieee80211/testing/radios",
     ] {

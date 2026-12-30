@@ -1,10 +1,10 @@
-//! The keeper of a receive walk: what is done with each unit a walk offers,
+//! What is done with each unit that a receive walk offers,
 //! where its spares rest, the queue the units cross on and the long places it lends.
 //!
 //! A walk is a service of a receive list, given by its order
-//! ([`Walk`]). The keeper sees a unit
-//! as a buffer's handle and a length, a chain as bytes to join; it reads no
-//! frame, knows no descriptor and names no chip. Its policy, unit by unit in
+//! ([`Walk`]). A unit is seen here
+//! as a buffer's handle and a length, a chain as bytes to join: no
+//! frame is read. The policy, unit by unit in
 //! the walk's order:
 //!
 //! - a single unit is rebound for a spare and its buffer goes down; with no
@@ -18,15 +18,8 @@
 //! unit asked for the proof of its exchange or its fit; the spare or the place
 //! taken; the walk's atom; the send.
 //!
-//! What the walk's hardware must not do is not the keeper's: the walk's end
-//! is its order's, taken by the order's caller after the keeper is done.
-
-#![no_std]
-#![forbid(unsafe_code)]
-#![deny(missing_docs)]
-
-#[cfg(test)]
-extern crate std;
+//! What the walk's hardware must not do is not asked here: the walk's end
+//! is its order's, taken by the order's caller after the service.
 
 use oer_ip_espressif_wifi_mac_receive_order::{
     CopyRefused, FrameBytes, Offered, Port, RebindBlocked, UnitBytes, Walk,
@@ -37,7 +30,7 @@ use oer_portable_memory_hand_over::{AffineSpscSender, Lender, Lent};
 #[cfg(test)]
 mod tests;
 
-/// Where the spares rest between whoever gives one back and the keeper, which takes them. It
+/// Where the spares rest between whoever gives one back and the service, which takes them. It
 /// has room for every one of them, so a spare given is never refused; which one is taken is of no
 /// weight.
 pub trait Spares {
@@ -91,13 +84,13 @@ pub enum Down<'p, B, const L: usize> {
     },
 }
 
-/// The keeper's spares and its ends of its two queues, held in its owner's place, for
+/// The server's spares and its ends of its two queues, held in its owner's place, for
 /// units of `LONGEST` bytes at most, their headers' included: a long place of `L` bytes holds the
 /// longest, checked at monomorphization.
 ///
 /// ```compile_fail,E0080
 /// use oer_portable_memory_hand_over::{AffineSpscQueue, Lending};
-/// use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Spares};
+/// use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::walk::{Down, Ends, Spares};
 /// use oer_ip_espressif_wifi_mac_model::{Buffer, Model};
 /// use oer_ip_espressif_wifi_mac_receive_order::ReceiveList;
 /// # struct Nowhere;

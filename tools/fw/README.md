@@ -3,8 +3,8 @@
 Builds the staged images, writes them into a board's flash and runs
 them to a verdict: the board plugged into this computer, with nothing installed and nothing
 configured, or one of a laboratory. An image is named by its directory: an example
-(`examples/<name>` is `<name>`), a probe (`hil/probes/esp32s31-rx-ring`
-is `esp32s31-rx-ring`) or a HIL image as `hil-<directory>` (`hil/images/aes` is
+(`examples/<name>` is `<name>`), a probe (`hil/probes/esp32s31-port`
+is `esp32s31-port`) or a HIL image as `hil-<directory>` (`hil/images/aes` is
 `hil-aes`). A path is refused, so a bundle stays below `target/fw/`. An image
 on `oer` names its chip in its start alone: the build selects the board's chip
 (`oer/<chip>`) and links the image for it.

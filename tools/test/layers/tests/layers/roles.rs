@@ -865,7 +865,7 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
             (Role::Hal, "soc/espressif/esp32s31/hal", false),
             (
                 Role::HardwareDriver,
-                "soc/espressif/family/radio/ieee80211/receive-keeper",
+                "soc/espressif/family/radio/ieee80211/transmit-book",
                 false,
             ),
             (
@@ -882,7 +882,7 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
             (Role::Facts, "soc/espressif/esp32s31/knowledge", true),
             (
                 Role::HardwareDriver,
-                "soc/espressif/family/radio/ieee80211/receive-keeper",
+                "soc/espressif/family/radio/ieee80211/transmit-book",
                 false,
             ),
             (Role::Hal, "soc/espressif/esp32s31/hal", false),
@@ -970,7 +970,7 @@ fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
         (Role::Hal, "soc/espressif/esp32s31/hal", true),
         (
             Role::HardwareDriver,
-            "soc/espressif/family/radio/ieee80211/receive-keeper",
+            "soc/espressif/family/radio/ieee80211/transmit-book",
             true,
         ),
         (
