@@ -421,6 +421,23 @@ pub mod passes {
         add(3, 16 + 4 * with + long, 1);
     }
 
+    /// The ring was shut: 24 so many times, 25 for so many microseconds in all.
+    pub fn ring_opened(us: u32) {
+        add(3, 24, 1);
+        add(3, 25, us);
+    }
+    /// It was opened for a pass, for it was shut long: whose hart it was then, of row 2 from 16 on; by what it was shut,
+    /// 26 the units that the network had not read, 27 its room.
+    pub fn ring_guarded(tag: usize, by_room: bool) {
+        add(3, 3, 1);
+        add(2, 16 + tag, 1);
+        add(2, 26 + usize::from(by_room), 1);
+    }
+    /// Who had the hart since it was shut, in microseconds: row 1 from 16 on, and 26 the whole.
+    pub fn ring_waited_for(tag: usize, us: u32) {
+        add(1, 16 + tag, us);
+    }
+
     /// The longest poll of the program, of 26, and the sum of them, of 27: both in 16 cycles.
     pub fn program_polled(cycles: u32) {
         let took = cycles / 16;
@@ -457,11 +474,158 @@ pub mod passes {
         add(1, gave, took / 16);
         add(2, gave, 1);
         let _ = cause;
+        crate::trial::level_ran(took);
         #[cfg(any())]
         add(1, cause as usize, took / 16);
         #[cfg(any())]
         if cause & 12 != 0 {
             add(2, NOW[1].load(Relaxed).min(31) as usize, 1);
         }
+    }
+}
+
+/// MEASURE, 770/7: the ring is shut and opened by the network's word, over two contexts.
+#[cfg(target_arch = "riscv32")]
+pub mod trial {
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+    /// The network has not read all that the radio gave it.
+    const UNREAD: usize = 0;
+    /// It has no room for more.
+    const SHUT: usize = 1;
+    /// When the first of the two came, in cycles.
+    const SINCE: usize = 2;
+    /// The units that this round may take from the ring yet.
+    const QUOTA: usize = 3;
+    /// The ring is open again, and the level was not told.
+    const TELLS: usize = 4;
+    /// When the ring was last looked into by the guard, or was shut.
+    const GUARDED: usize = 5;
+    /// Whose poll runs, when it began, and what the level had run then.
+    const TAG: usize = 6;
+    const BEGAN: usize = 7;
+    const LEVEL: usize = 8;
+    const TAGS: usize = 9;
+
+    #[expect(unsafe_code, reason = "a measure")]
+    #[unsafe(link_section = ".critical.data.trial")]
+    static WORDS: [AtomicU32; 9] = [const { AtomicU32::new(0) }; 9];
+    /// What each ran: 0 nobody, 1 the network, 2 the program, 3 to 5 the radio's tasks, 6 the standing, 7 the console,
+    /// 8 the level; and the same as the ring was shut.
+    #[expect(unsafe_code, reason = "a measure")]
+    #[unsafe(link_section = ".critical.data.trial")]
+    static RAN: [[AtomicU32; TAGS]; 2] = [const { [const { AtomicU32::new(0) }; TAGS] }; 2];
+
+    fn get(at: usize) -> u32 {
+        WORDS[at].load(Relaxed)
+    }
+    fn set(at: usize, to: u32) {
+        WORDS[at].store(to, Relaxed);
+    }
+    fn now() -> u32 {
+        crate::cycle64().count() as u32
+    }
+    /// What `tag` ran until now.
+    fn ran(tag: usize) -> u32 {
+        let whole = RAN[0][tag].load(Relaxed);
+        if tag != 0 && tag == get(TAG) as usize {
+            let level = RAN[0][8].load(Relaxed).wrapping_sub(get(LEVEL));
+            whole.wrapping_add(now().wrapping_sub(get(BEGAN)).saturating_sub(level))
+        } else {
+            whole
+        }
+    }
+
+    pub fn polls(tag: usize) {
+        set(LEVEL, RAN[0][8].load(Relaxed));
+        set(BEGAN, now());
+        set(TAG, tag as u32);
+    }
+    pub fn polled(tag: usize) {
+        let all = ran(tag);
+        set(TAG, 0);
+        RAN[0][tag].store(all, Relaxed);
+    }
+    pub fn level_ran(cycles: u32) {
+        RAN[0][8].store(RAN[0][8].load(Relaxed).wrapping_add(cycles), Relaxed);
+    }
+
+    /// Whether a unit may be taken from the ring.
+    pub fn takes() -> bool {
+        get(UNREAD) == 0 && get(SHUT) == 0
+    }
+    fn shuts(by: usize) {
+        if takes() {
+            let now = now();
+            set(SINCE, now);
+            set(GUARDED, now);
+            for tag in 0..TAGS {
+                RAN[1][tag].store(ran(tag), Relaxed);
+            }
+        }
+        set(by, 1);
+    }
+    fn opens(by: usize) {
+        if get(by) != 0 {
+            set(by, 0);
+            if takes() {
+                set(TELLS, 1);
+                crate::passes::ring_opened(now().wrapping_sub(get(SINCE)) / 320);
+            }
+        }
+    }
+
+    /// The radio gave the network a unit.
+    pub fn gave() {
+        shuts(UNREAD);
+    }
+    /// The network found the lane empty.
+    pub fn read_all() {
+        opens(UNREAD);
+    }
+    /// What the socket's lane and the pool have free.
+    pub fn room(cells: usize, free: usize, blocks: usize) {
+        if get(SHUT) != 0 {
+            if free * 4 >= cells * 3 && blocks >= 16 {
+                opens(SHUT);
+            }
+        } else if free * 4 <= cells || blocks <= 8 {
+            shuts(SHUT);
+        }
+    }
+    /// Whether the level is to be told now that the ring is open.
+    pub fn tells() -> bool {
+        let tells = get(TELLS) != 0;
+        set(TELLS, 0);
+        tells
+    }
+
+    /// A receive round begins, and so many units wait for the network: none is taken behind them, and else as many as
+    /// the network has room for once it read all, eight lent and four copied.
+    pub fn round(waiting: usize) {
+        set(QUOTA, if waiting == 0 { 12 } else { 0 });
+    }
+    /// Take one of the round's units.
+    pub fn stages() -> bool {
+        let left = get(QUOTA);
+        set(QUOTA, left.saturating_sub(1));
+        left != 0
+    }
+
+    /// Shut for 10 ms: one pass takes all the same.
+    pub fn guard() -> bool {
+        let long = !takes() && now().wrapping_sub(get(GUARDED)) >= 3_200_000;
+        if long {
+            crate::passes::ring_guarded((get(TAG) as usize).min(8), get(SHUT) != 0);
+            crate::passes::ring_waited_for(10, now().wrapping_sub(get(GUARDED)) / 320);
+            for tag in 1..TAGS {
+                let ran = ran(tag);
+                let since = ran.wrapping_sub(RAN[1][tag].load(Relaxed));
+                crate::passes::ring_waited_for(tag, since / 320);
+                RAN[1][tag].store(ran, Relaxed);
+            }
+            set(GUARDED, now());
+        }
+        long
     }
 }

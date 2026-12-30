@@ -240,6 +240,18 @@ pub struct Around<'t, P, N, V, D, A> {
     pub reads: &'t mut A,
 }
 
+/// MEASURE: what came, without the ring's units and the network's room, while no unit is to be taken.
+#[cfg(target_arch = "riscv32")]
+fn without_the_ring(came: data::Came, all_the_same: bool) -> data::Came {
+    if all_the_same || oer_portable_machine_riscv::trial::takes() {
+        return came;
+    }
+    let mut came = came;
+    came.port.rx = Signal::Quiet;
+    came.network.receives = Signal::Quiet;
+    came
+}
+
 /// Serve an installation until it is released: a pass, and the wait for the next one ([`data::wait`]).
 ///
 /// The controller tells this task by `told` of a command, and of a frame that it read; `controller` tells
@@ -309,6 +321,8 @@ where
             let now = timer.now();
             let came = data::Came::poll(port, network, cx, now);
             #[cfg(target_arch = "riscv32")]
+            let came = without_the_ring(came, oer_portable_machine_riscv::trial::guard());
+            #[cfg(target_arch = "riscv32")]
             let facts = {
                 use oer_protocols_ieee80211_contracts_lower_mac::{HardwareIs, TxContender};
                 let out = port.air(TxContender::Category(
@@ -341,6 +355,28 @@ where
         }
         between = passed.between;
         if between.goes_on() {
+            continue;
+        }
+        #[cfg(target_arch = "riscv32")]
+        if !oer_portable_machine_riscv::trial::takes() {
+            // The ring stands: whatever else comes ends the wait, and any wake that is not of a unit.
+            let guard = timer
+                .now()
+                .saturating_add(oer_portable_time_values::Duration::from_millis(10));
+            let until = between.until.map_or(guard, |until| until.min(guard));
+            let until = engine.deadline().map_or(until, |at| until.min(at));
+            let until = port.deadline().map_or(until, |at| until.min(at));
+            pinned!(mut time = timer.wait_until(until));
+            let mut woken = false;
+            poll_fn(|cx| {
+                let came = data::Came::poll(port, network, cx, timer.now());
+                if woken || !without_the_ring(came, false).is_empty() {
+                    return Poll::Ready(());
+                }
+                woken = true;
+                time.as_mut().poll(cx)
+            })
+            .await;
             continue;
         }
         pinned!(mut came = data::wait(engine, port, network, between.data, timer));

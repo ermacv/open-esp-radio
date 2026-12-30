@@ -357,6 +357,10 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
     ) -> Up {
         let mut up = Up::Nothing;
         while let Some(at) = self.free() {
+            #[cfg(target_arch = "riscv32")]
+            if !oer_portable_machine_riscv::trial::stages() {
+                break;
+            }
             let Ok(down) = ends.down.try_receive() else {
                 break;
             };

@@ -599,7 +599,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
     }
 
     /// The units waiting for the network, for the crate's search.
-    #[cfg(test)]
+    #[cfg(any(test, target_arch = "riscv32"))]
     pub(super) fn waiting(&self) -> usize {
         self.delivery.pressure.waiting()
     }

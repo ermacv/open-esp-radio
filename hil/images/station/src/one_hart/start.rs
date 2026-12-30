@@ -224,9 +224,9 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
 }
 
 /// MEASURE: a future whose polls are timed.
-struct Timed<F>(F);
+struct Timed<F, const TAG: usize>(F);
 
-impl<F: core::future::Future + Unpin> core::future::Future for Timed<F> {
+impl<F: core::future::Future + Unpin, const TAG: usize> core::future::Future for Timed<F, TAG> {
     type Output = F::Output;
 
     fn poll(
@@ -234,12 +234,16 @@ impl<F: core::future::Future + Unpin> core::future::Future for Timed<F> {
         cx: &mut core::task::Context<'_>,
     ) -> core::task::Poll<F::Output> {
         let from = oer_portable_machine_riscv::cycle64().count();
+        oer_portable_machine_riscv::trial::polls(TAG);
         let polled = core::pin::Pin::new(&mut self.0).poll(cx);
-        oer_portable_machine_riscv::passes::program_polled(
-            oer_portable_machine_riscv::cycle64()
-                .count()
-                .wrapping_sub(from) as u32,
-        );
+        oer_portable_machine_riscv::trial::polled(TAG);
+        if TAG == 2 {
+            oer_portable_machine_riscv::passes::program_polled(
+                oer_portable_machine_riscv::cycle64()
+                    .count()
+                    .wrapping_sub(from) as u32,
+            );
+        }
         polled
     }
 }
@@ -415,10 +419,22 @@ fn users<C: Clock>(
         }
     );
     runner.run((
-        (Root::new(radio), (Root::new(control), Root::new(curves))),
         (
-            (Root::new(net), Root::new(core::pin::pin!(Timed(echoes)))),
-            (Root::new(follows), Root::new(host)),
+            Root::new(core::pin::pin!(Timed::<_, 3>(radio))),
+            (
+                Root::new(core::pin::pin!(Timed::<_, 4>(control))),
+                Root::new(core::pin::pin!(Timed::<_, 5>(curves))),
+            ),
+        ),
+        (
+            (
+                Root::new(core::pin::pin!(Timed::<_, 1>(net))),
+                Root::new(core::pin::pin!(Timed::<_, 2>(echoes))),
+            ),
+            (
+                Root::new(core::pin::pin!(Timed::<_, 6>(follows))),
+                Root::new(core::pin::pin!(Timed::<_, 7>(host))),
+            ),
         ),
     ))
 }

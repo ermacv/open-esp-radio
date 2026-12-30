@@ -465,6 +465,10 @@ impl<
     fn register(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         #[cfg(target_arch = "riscv32")]
         oer_portable_machine_riscv::passes::tick(11);
+        #[cfg(target_arch = "riscv32")]
+        if oer_portable_machine_riscv::trial::tells() {
+            self.marked.notify();
+        }
         if self.lane.poll_ready(cx).is_ready() {
             // The links that came are those that the next turn asks for.
             self.pull();
@@ -555,7 +559,16 @@ impl<
         loop {
             self.pull();
             let (data, next) = match core::mem::replace(&mut self.front, Front::Lane) {
-                Front::Lane => return Taken::Empty,
+                Front::Lane => {
+                    #[cfg(target_arch = "riscv32")]
+                    {
+                        oer_portable_machine_riscv::trial::read_all();
+                        if oer_portable_machine_riscv::trial::tells() {
+                            self.marked.notify();
+                        }
+                    }
+                    return Taken::Empty;
+                }
                 Front::Copied(frame) => {
                     self.out = self.out.saturating_sub(1);
                     return Taken::Copied(frame);
