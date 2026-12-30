@@ -25,7 +25,7 @@ pub struct ModemBusHeld(());
 
 impl ModemBusHeld {
     /// Of a module that its guard holds.
-    pub(in crate::radio) const fn by_a_module() -> Self {
+    pub(super) const fn by_a_module() -> Self {
         Self(())
     }
 }

@@ -42,8 +42,8 @@ windows and the statics of the DMA window (`memory`; the `dma_static!` macro is
 exported at the crate root) and the bootstrap's owners with the console's early writer (`boot`). `places` says where each
 block lies. `power` holds the
 modem clock accounting (`clock`) and the PMU sleep (`sleep`). `radio` holds the radio's root and its split (`partitions`), the radio's clocks
-(`clocks`), what an operation of the PHY is lent (`owner`), the PHY's registers
-(`phy`) and Wi-Fi's hardware (`ieee80211`). The root drops the PAC's owners of their
+(`clocks`), what an operation of the PHY is lent (`owner`) and the PHY's registers
+(`phy`). The root drops the PAC's owners of their
 blocks at its claim, as it drops the PMU wake observer, and the shared radio
 drops the Bluetooth and IEEE 802.15.4 baseband words; the domain keeps no
 BTBB membership and no Bluetooth low-power timer clock.
@@ -352,7 +352,9 @@ the one who may use the PHY. Whether
 know, and no value outside the module says it: `PhyModule::clocked` asks
 it, switches them on where they are off, and lends the view `Clocked`,
 the one that lends the PHY's registers; a view let go leaves them held, and
-`Clocked::release` alone switches them off (RF's close and the take-down).
+`Clocked::release` alone switches them off (RF's close and the take-down). Each hold is the clocks' own
+guard (`RadioClocks::hold_phy`, and of it `calibrating` and `protecting`), and each proof that a loan keeps
+beside the registers is that guard's to give (`Held`), so nothing outside the clocks says that one runs.
 The take-down is one frame of the module's,
 `PhyModule::take_down`: it has the clocks on, lends
 the registers to the caller's writes, then releases the PHY module's clocks; its body is lent the

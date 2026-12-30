@@ -21,13 +21,10 @@ pub mod own_fields;
 mod foreign_words;
 mod lent;
 mod module;
-pub use lent::{LentGrant, LentRequest, PhyHardware, PhyLoan, ShowsWifiBus, WithoutCalibration};
+pub use lent::{LentGrant, LentRequest, PhyHardware, PhyLoan};
 pub use module::{Calibrating, Clocked, PhyModule, Protecting};
 
 pub mod power_detector;
-
-/// The radio's power, clock and reset words for a diagnostic record.
-pub mod power_words;
 
 pub mod prelude;
 
@@ -212,7 +209,7 @@ pub fn baseband_channel<R: SharedPhyAccess + ?Sized>(
 ///
 /// ```compile_fail,E0277
 /// use oer_soc_espressif_esp32s31_hal::radio::phy::{Clocked, mac_channel_offset};
-/// fn placed(clocked: &mut Clocked<'_, '_>) {
+/// fn placed(clocked: &mut Clocked<'_>) {
 ///     let _ = mac_channel_offset(&mut clocked.hardware());
 /// }
 /// ```

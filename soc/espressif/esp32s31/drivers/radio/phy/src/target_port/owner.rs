@@ -46,12 +46,12 @@ use oer_protocols_radio_regulatory::QuarterDbm;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply;
 use oer_soc_espressif_esp32s31_hal::radio::clocks::{RadioClocks, WifiBusHeld};
 use oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware;
-use oer_soc_espressif_esp32s31_hal::radio::phy::{
-    FrontEndRead, PhyChannelWidth, PhyPartition,
-    power_words::{ModemBus, RadioPowerWords},
-};
-use oer_soc_espressif_esp32s31_hal::radio::phy::{PhyHardware, PhyModule, ShowsWifiBus};
+use oer_soc_espressif_esp32s31_hal::radio::phy::{FrontEndRead, PhyChannelWidth, PhyPartition};
 use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
+use oer_soc_espressif_esp32s31_hal::radio::{
+    clocks::ShowsWifiBus,
+    phy::{PhyHardware, PhyModule},
+};
 
 use crate::tracking::{
     decision::{Decided, Measured},
@@ -168,12 +168,6 @@ where
         + crate::wait::WaitTally,
     P: RadioPlaces,
 {
-    /// The radio's power, clock and reset words while no guard holds the place
-    /// ([`PhyModule::observe_power`]). Writes nothing.
-    pub fn observe_power(&self) -> (RadioPowerWords, ModemBus<'_>) {
-        self.module.observe_power()
-    }
-
     /// What the PHY's last take-down's bounded writes did; absent before
     /// the first take-down.
     pub const fn last_take_down(&self) -> Option<PhyTakeDown> {
@@ -264,11 +258,6 @@ where
     /// channel of `width` ([`PhyModule::write_back_in_the_mac`]).
     pub fn write_back_in_the_mac(&mut self, width: PhyChannelWidth, wifi: &WifiBusHeld) {
         self.0.module.write_back_in_the_mac(width, wifi);
-    }
-
-    /// The radio's power, clock and reset words ([`PhyModule::observe_power`]). Writes nothing.
-    pub fn observe_power(&self) -> (RadioPowerWords, ModemBus<'_>) {
-        self.0.module.observe_power()
     }
 }
 

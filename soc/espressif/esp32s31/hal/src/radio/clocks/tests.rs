@@ -1,5 +1,5 @@
 use super::*;
-use crate::radio::over_journal::clocks_and_phy;
+use crate::radio::over_journal::clocks;
 use oer_portable_machine_model::{JournalLog, Unmarked};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
@@ -9,7 +9,7 @@ use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 fn the_phy_and_its_calibration_hold_their_dependencies_until_released() {
     let log = JournalLog::<FromFacts, Unmarked>::new(FromFacts);
     let log = &log;
-    let mut radio = clocks_and_phy(log).clocks;
+    let mut radio = clocks(log);
     let (phy, calibration) = (ModemClockModule::Phy, ModemClockModule::PhyCalibration);
     radio.acquire(phy);
     assert!(radio.holds(phy));
@@ -144,7 +144,7 @@ fn wifi_s_low_power_clock_follows_the_rtc_s() {
     for (code, crystal) in [(0, false), (1, true), (2, false), (7, false)] {
         let log = JournalLog::<FromFacts, Unmarked>::new(FromFacts);
         log.fill(code << 23);
-        let mut radio = clocks_and_phy(&log).clocks;
+        let mut radio = clocks(&log);
         let selected = {
             let _held = radio.switch_wifi_on();
             let word = radio
@@ -169,7 +169,7 @@ fn the_power_down_leaves_every_word_as_the_power_up_found_it() {
 
     let log = JournalLog::<FromFacts, Unmarked>::new(FromFacts);
     log.begins_at_the_reset();
-    let mut radio = clocks_and_phy(&log).clocks;
+    let mut radio = clocks(&log);
     let mut clocked = radio.hold_wifi();
     let from = log.accesses().len();
     clocked.power_up();

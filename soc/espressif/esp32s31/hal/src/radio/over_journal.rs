@@ -1,26 +1,19 @@
-//! The radio over a journal of register accesses, for the tests of this crate: `testing/radio` lends the same
+//! What this crate's own tests make of the radio's root over a journal: `testing/radio` lends the same
 //! to those above it, and is built over another copy of this one.
 
 use crate::peripherals::temperature_sensor::{self, SensorSupply, ShutSensor};
 use crate::radio::{
-    clocks::{RadioClocks, Reference, WithCalibration},
-    partitions::{RadioHardware, RadioPartitions, RadioParts},
-    phy::{PhyHardware, PhyModule, PhyPartition, RadioPhyRegisters},
+    clocks::{RadioClocks, WithCalibration, every_clock_of_the_phy},
+    hooked::{parts, reference},
+    partitions::{RadioHardware, RadioPartitions},
+    phy::{PhyHardware, PhyModule, RadioPhyRegisters},
 };
 use oer_portable_machine_model::{Answers, InJournal, JournalLog, JournalPlaces};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_soc_espressif_esp32s31_pac::{
     instances,
-    ownership::{
-        AnalogBusPeripherals, BootPeripherals, CoexistencePeripherals, MacLocalTimePeripherals,
-        RadioClockPeripherals, RadioPhyPeripherals, SharedRadioPeripherals,
-        TemperatureSensorPeripherals, WifiInterruptPeripherals, WifiMacPeripherals,
-        WifiRxDmaPeripherals,
-    },
+    ownership::{AnalogBusPeripherals, RadioPhyPeripherals, TemperatureSensorPeripherals},
 };
-
-use crate::radio::places::RadioPlaces;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 
 /// Lend `run` the PHY's registers over `log`, every clock of theirs taken as open: whether a gate stood open in
 /// a run is the journal's model to say.
@@ -49,8 +42,9 @@ pub(crate) fn with_hardware_and_sensor<'l, A: Answers, M: Copy, R>(
     let mut registers = RadioPhyRegisters::new(RadioPhyPeripherals::hooked(log));
     let (mut sensor, mut supply) =
         temperature_sensor::parts(TemperatureSensorPeripherals::hooked(log));
+    let (phy, calibration) = every_clock_of_the_phy::<JournalPlaces<'_, A, M>, _>(&());
     run(
-        PhyHardware::opened(&mut registers, &mut bus, &()),
+        PhyHardware::new(&mut registers, &mut bus, phy, calibration),
         &mut sensor,
         &mut supply,
     )
@@ -91,50 +85,9 @@ pub(crate) fn kept_log()
     )))
 }
 
-/// The radio's partitions over the memories of `log`.
-pub(crate) fn parts<A: Answers, M: Copy>(
+/// The radio's clocks over `log`, nothing held.
+pub(crate) fn clocks<A: Answers, M: Copy>(
     log: &JournalLog<A, M>,
-) -> RadioParts<JournalPlaces<'_, A, M>> {
-    RadioParts {
-        wifi_mac: WifiMacPeripherals::hooked(log),
-        wifi_rx_dma: WifiRxDmaPeripherals::hooked(log),
-        wifi_interrupts: WifiInterruptPeripherals::hooked(log),
-        mac_local_time: MacLocalTimePeripherals::hooked(log),
-        radio_clocks: RadioClockPeripherals::hooked(log),
-        radio_phy: RadioPhyPeripherals::hooked(log),
-        coexistence: CoexistencePeripherals::hooked(log),
-        shared_radio: SharedRadioPeripherals::hooked(log),
-        analog_bus: AnalogBusPeripherals::hooked(log),
-        temperature_sensor: TemperatureSensorPeripherals::hooked(log),
-    }
-}
-
-/// The radio's share of a clock tree over the memories of `log`. No access.
-pub(crate) fn reference<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> Reference {
-    let boot = BootPeripherals::hooked(log);
-    let (_trunk, shares) = BootClocks::new(boot.hp_sys_clkrst_boot_clock).share_out();
-    shares.radio
-}
-
-/// The radio's clocks with nothing held and the PHY's words, for a test of Wi-Fi's level without a PHY.
-pub(crate) struct ClocksAndPhy<P: RadioPlaces> {
-    pub(crate) clocks: RadioClocks<P>,
-    pub(crate) phy: PhyPartition<P>,
-}
-
-/// Both over `log`.
-pub(crate) fn clocks_and_phy<A: Answers, M: Copy>(
-    log: &JournalLog<A, M>,
-) -> ClocksAndPhy<JournalPlaces<'_, A, M>> {
-    let RadioParts {
-        radio_clocks,
-        radio_phy,
-        coexistence,
-        shared_radio,
-        ..
-    } = parts(log);
-    ClocksAndPhy {
-        clocks: RadioClocks::new(radio_clocks, reference(log)),
-        phy: PhyPartition::new(radio_phy, coexistence, shared_radio),
-    }
+) -> RadioClocks<JournalPlaces<'_, A, M>> {
+    RadioClocks::new(parts(log).radio_clocks, reference(log))
 }
