@@ -622,9 +622,6 @@ fn last_buffer(cx: &mut Cx<'_>) -> Result<(), Failure> {
 #[derive(Clone, Copy)]
 enum Behind {
     Beacons,
-    Deauthentication,
-    Pings,
-    OnePing,
     /// A frame of a kind, in the clear or under the key, twice.
     Kind(&'static str, bool),
 }
@@ -659,40 +656,88 @@ fn body_of(kind: &str) -> Vec<u8> {
     }
 }
 
-/// Which rules keep the buffer as some of them are on: rule k by the bits 6 - k and 13 - k.
+/// The control's image with the rules of `set` on: rule k by the bits 6 - k and 13 - k.
+fn bits_of(set: &[u16]) -> u32 {
+    set.iter()
+        .fold(0, |all, k| all | 1 << (6 - k) | 1 << (13 - k))
+}
+
+/// The access point is the receiver: no beacon comes.
+fn ask(
+    cx: &mut Cx<'_>,
+    (b, ap, own): (&str, Mac, Mac),
+    kind: &'static str,
+    sealed: bool,
+    (n, at): (&mut u16, &mut u32),
+) -> Result<String, Failure> {
+    *n += 1;
+    let way = Way {
+        receiver: AP,
+        sender: b,
+        to: ap,
+        from: own,
+        bss: ap,
+        flags: 1,
+        filling: 120,
+    };
+    one_go(cx, &way, Behind::Kind(kind, sealed), *n, at)
+}
+
 fn fewer_rules(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let [b, _] = STATIONS;
     let (ap, own) = linked(cx, Protection::Open)?;
+    let who = (b, ap, own);
     let rate = Rate::Ofdm24M;
-    cx.device(AP)?.call(SetRate { rate }, STEP)?;
-    let control = word(cx, b, 0x120, None)?;
+    cx.device(b)?.call(SetRate { rate }, STEP)?;
+    let control = word(cx, AP, 0x120, None)? & !0x3fff;
     let (mut all, mut at, mut n) = (Vec::new(), 0, 0);
-    let sets: [&[u16]; 10] = [
+    let sets: [&[u16]; 12] = [
+        &[],
         &[0, 1, 2, 3, 4, 5],
+        &[0],
         &[0, 1],
         &[0, 2],
         &[0, 3],
         &[0, 4],
         &[0, 5],
         &[0, 2, 3],
-        &[0, 2, 3, 5],
-        &[0, 1, 2, 3, 4],
+        &[0, 2, 4],
         &[1, 2, 3, 4, 5],
+        &[2],
     ];
     for set in sets {
-        let bits = set
-            .iter()
-            .fold(0, |all, k| all | 1 << (6 - k) | 1 << (13 - k));
-        word(cx, b, 0x120, Some(control & !0x3f7e | bits))?;
-        for kind in KINDS {
-            n += 1;
-            let said = one_go(cx, (b, ap, own), Behind::Kind(kind, false), n, &mut at)?;
-            let line = format!("{set:?} {kind:<10} {said}");
+        word(cx, AP, 0x120, Some(control | bits_of(set)))?;
+        for kind in KINDS.into_iter().chain(["deauth", "probe", "udp"]) {
+            for _ in 0..2 {
+                let said = ask(cx, who, kind, false, (&mut n, &mut at))?;
+                let line = format!("A {set:?} {kind:<10} {said}");
+                println!("{line}");
+                all.push(line);
+            }
+        }
+    }
+    let six = control | bits_of(&[0, 1, 2, 3, 4, 5]);
+    let rows: [(&str, u32, [u32; 3], &str); 6] = [
+        ("C with bits", 0x81, [0x2_301c, 0x8813_8813, !0], "udp"),
+        ("C without", 0, [0x2_301c, 0x8813_8813, !0], "udp"),
+        ("D without 17", 0x81, [0x3010, 0x1132, 0xffff], "to-another"),
+        ("D with 17", 0x81, [0x2_3010, 0x1132, 0xffff], "to-another"),
+        ("D none", 0x81, [0, 0, 0], "to-another"),
+        ("D nothing asked", 0x81, [0x3010, 0x1132, 0xffff], "udp"),
+    ];
+    for (name, bits, rule, kind) in rows {
+        for (at, value) in [0x13c, 0x158, 0x174].into_iter().zip(rule) {
+            word(cx, AP, at, Some(value))?;
+        }
+        word(cx, AP, 0x120, Some(six | bits))?;
+        for _ in 0..4 {
+            let said = ask(cx, who, kind, false, (&mut n, &mut at))?;
+            let line = format!("{name} {kind:<10} {said}");
             println!("{line}");
             all.push(line);
         }
     }
-    keep(cx, b, "written/fewer-rules", &all);
+    keep(cx, AP, "written/fewer-rules", &all);
     Ok(())
 }
 
@@ -701,9 +746,9 @@ fn rules_behind_a_cipher(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let [b, _] = STATIONS;
     let (ap, own) = linked(cx, Protection::Sealed(Key::First))?;
     let rate = Rate::Ofdm24M;
-    cx.device(AP)?.call(SetRate { rate }, STEP)?;
+    cx.device(b)?.call(SetRate { rate }, STEP)?;
     let (mut all, mut at, mut n) = (Vec::new(), 0, 0);
-    let first = word(cx, b, 0x124, None)?;
+    let first = word(cx, AP, 0x124, None)?;
     let mut rows: Vec<(u32, &'static str, bool)> = Vec::new();
     for kind in KINDS.into_iter().chain(["udp"]) {
         rows.extend([(first, kind, true); 3]);
@@ -712,112 +757,97 @@ fn rules_behind_a_cipher(cx: &mut Cx<'_>) -> Result<(), Failure> {
     // The first rule's offset eight octets on, where the type lies behind the cipher's header.
     rows.extend([(first + 8, "arp", true); 3]);
     for (place, kind, sealed) in rows {
-        word(cx, b, 0x124, Some(place))?;
-        n += 1;
-        let said = one_go(cx, (b, ap, own), Behind::Kind(kind, sealed), n, &mut at)?;
-        let line = format!("place {place:08x} {kind:<10} sealed {sealed} {said}");
+        word(cx, AP, 0x124, Some(place))?;
+        let said = ask(cx, (b, ap, own), kind, sealed, (&mut n, &mut at))?;
+        let line = format!("E place {place:08x} {kind:<10} sealed {sealed} {said}");
         println!("{line}");
         all.push(line);
     }
-    keep(cx, b, "written/rules-behind-a-cipher", &all);
+    keep(cx, AP, "written/rules-behind-a-cipher", &all);
     Ok(())
 }
 
-/// The station's radio level stands still, its ring fills, and beacons come beside what is named.
+/// Who receives a filling and what is behind it, and who sends it.
+struct Way<'a> {
+    receiver: &'a str,
+    sender: &'a str,
+    to: Mac,
+    from: Mac,
+    bss: Mac,
+    flags: u8,
+    filling: u16,
+}
+
+/// The vendor's setting of the beacon's memory.
+fn sets_up_the_memory(cx: &mut Cx<'_>, b: &str) -> Result<(), Failure> {
+    let map = word(cx, b, 0x80, None)?;
+    word(cx, b, 0x80, Some(map & !0x3fc | 0xf0 << 2))?;
+    let exit = word(cx, b, 0x9830, None)?;
+    word(cx, b, 0x9830, Some(exit & !0x3_0000 | 2 << 16))?;
+    for k in 0..256 {
+        word(cx, b, 0x2000 + 4 * k, Some(0))?;
+    }
+    word(cx, b, 0x2004, Some(0x408f_0010))?;
+    word(cx, b, 0x2008, Some(0x408f_0000))?;
+    word(cx, b, 0x2000, Some(0xc0fc_03f0))?;
+    Ok(())
+}
+
+/// The station is the receiver, and beacons come.
 fn a_place_for_a_beacon(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    const SECOND: [u16; 3] = [0x128, 0x144, 0x160];
-    const SEVENTH: [u16; 3] = [0x13c, 0x158, 0x174];
-    const MANAGEMENT: [u32; 3] = [0x3000, 0, 0x0c];
     let [b, _] = STATIONS;
     let (ap, own) = linked(cx, Protection::Open)?;
     let rate = Rate::Ofdm24M;
     cx.device(AP)?.call(SetRate { rate }, STEP)?;
-    let mut found = Vec::new();
-    for at in [0x80, 0x120].into_iter().chain(SECOND).chain(SEVENTH) {
-        found.push(format!("{at:03x} {:08x}", word(cx, b, at, None)?));
-    }
-    println!("as found: {found:?}");
-    let control = word(cx, b, 0x120, None)?;
-    let mut vendor = [0; 3];
-    for (kept, at) in vendor.iter_mut().zip(SECOND) {
-        *kept = word(cx, b, at, None)?;
-    }
-    let was = word(cx, b, SEVENTH[0], None)?;
-    let mut all = vec![format!("as found {found:?} seventh's place {was:08x}")];
-    let mut at = 0;
-    let mut n = 0_u16;
-    let rows: [(&str, bool, Option<bool>, bool, Behind, u16); 10] = [
-        ("0 control", false, None, false, Behind::Beacons, 10),
-        ("1 esp32 for 0808", true, None, false, Behind::Beacons, 10),
+    let six = word(cx, b, 0x120, None)?;
+    let none = six & !0x3fff;
+    let (mut all, mut at, mut n) = (Vec::new(), 0, 0);
+    let rows: [(&str, u32, bool, Behind, u16, u16); 6] = [
+        ("F none", none, false, Behind::Beacons, 120, 10),
+        ("F six", six, false, Behind::Beacons, 120, 5),
         (
-            "2 the same",
-            true,
-            None,
+            "G deauth",
+            six,
             false,
-            Behind::Deauthentication,
-            10,
+            Behind::Kind("deauth", false),
+            45,
+            12,
         ),
         (
-            "2c control",
+            "G group 88b5",
+            six,
             false,
-            None,
-            false,
-            Behind::Deauthentication,
-            5,
-        ),
-        ("3 seventh", false, Some(true), false, Behind::Beacons, 10),
-        (
-            "3a without bits",
-            false,
-            Some(false),
-            false,
-            Behind::Beacons,
-            5,
+            Behind::Kind("group-88b5", false),
+            45,
+            12,
         ),
         (
-            "3b seventh",
+            "G group arp",
+            six,
             false,
-            Some(true),
-            false,
-            Behind::Deauthentication,
-            5,
+            Behind::Kind("group-arp", false),
+            45,
+            12,
         ),
-        ("5 pings", true, None, false, Behind::Pings, 10),
-        ("5a one ping", true, None, false, Behind::OnePing, 20),
-        ("4 memory", false, None, true, Behind::Beacons, 10),
+        ("H memory", none, true, Behind::Beacons, 120, 6),
     ];
-    for (name, second, seventh, memory, behind, goes) in rows {
-        let rule = if second { MANAGEMENT } else { vendor };
-        for (at, value) in SECOND.into_iter().zip(rule) {
-            word(cx, b, at, Some(value))?;
-        }
-        let rule = seventh.map_or([0; 3], |_| MANAGEMENT);
-        for (at, value) in SEVENTH.into_iter().zip(rule) {
-            word(cx, b, at, Some(value))?;
-        }
-        let bits = if seventh == Some(true) { 0x81 } else { 0 };
-        word(cx, b, 0x120, Some(control | bits))?;
+    for (name, control, memory, behind, filling, goes) in rows {
+        word(cx, b, 0x120, Some(control))?;
         if memory {
-            let map = word(cx, b, 0x80, None)?;
-            word(cx, b, 0x80, Some(map & !0x3fc | 0xf0 << 2))?;
-            let exit = word(cx, b, 0x9830, None)?;
-            word(cx, b, 0x9830, Some(exit & !0x3_0000 | 2 << 16))?;
-            for k in 0..256 {
-                word(cx, b, 0x2000 + 4 * k, Some(0))?;
-            }
-            word(cx, b, 0x2004, Some(0x408f_0010))?;
-            word(cx, b, 0x2008, Some(0x408f_0000))?;
-            word(cx, b, 0x2000, Some(0xc0fc_03f0))?;
+            sets_up_the_memory(cx, b)?;
         }
-        let mut stand = Vec::new();
-        for at in [0x80, 0x120].into_iter().chain(SECOND).chain(SEVENTH) {
-            stand.push(format!("{at:03x} {:08x}", word(cx, b, at, None)?));
-        }
-        println!("{name}: {stand:?}");
-        all.push(format!("{name}: {stand:?}"));
+        let way = Way {
+            receiver: b,
+            sender: AP,
+            to: own,
+            from: ap,
+            bss: ap,
+            flags: 2,
+            filling,
+        };
         for go in 0..goes {
             n += 1;
-            let said = one_go(cx, (b, ap, own), behind, n, &mut at)?;
+            let said = one_go(cx, &way, behind, n, &mut at)?;
             println!("{name} {go}: {said}");
             all.push(format!("{name} {go}: {said}"));
         }
@@ -828,11 +858,13 @@ fn a_place_for_a_beacon(cx: &mut Cx<'_>) -> Result<(), Failure> {
 
 fn one_go(
     cx: &mut Cx<'_>,
-    (b, ap, own): (&str, Mac, Mac),
+    way: &Way<'_>,
     behind: Behind,
     n: u16,
     at: &mut u32,
 ) -> Result<String, Failure> {
+    let (b, sender) = (way.receiver, way.sender);
+    let (own, ap) = (way.to, way.from);
     word(cx, b, 0xc4c, Some(1 << 9))?;
     let _old = seen(cx, b, at)?;
     let still = cx.device(b)?.post(Word {
@@ -840,64 +872,57 @@ fn one_go(
         write: Some(500),
     })?;
     let began = std::time::Instant::now();
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::thread::sleep(std::time::Duration::from_millis(10));
     let send = Send {
         to: 0,
         first: 0,
-        frames: 120,
+        frames: way.filling,
         long: Long::Short,
         pace: Pace::AtOnce,
         category: Category::BestEffort,
     };
-    let filled = match cx.device(AP)?.call(send, STEP)? {
+    let filled = match cx.device(sender)?.call(send, STEP)? {
         oer_hil_services_wifi_port::Sent::Sent(settled) => settled.acknowledged,
         _ => u16::MAX,
     };
     let full = began.elapsed().as_millis();
-    let ping = |k: u16| {
-        let mut frame = header([0x88, 0x02], [own, ap, ap], (0x800 + k) << 4);
-        frame.extend([0, 0, 0xaa, 0xaa, 3, 0, 0, 0, 0x08, 0x00]);
-        frame.extend([
-            0x45, 0, 0, 60, 0, 1, 0, 0, 64, 1, 0, 0, 10, 0, 0, 2, 10, 0, 0, 1, 8, 0,
-        ]);
-        frame.extend([0; 38]);
-        frame
-    };
     let mut ends = Vec::new();
     match behind {
         Behind::Beacons => {}
         Behind::Kind(kind, sealed) => {
             for k in 0..2 {
-                let (flags, number) = if sealed {
-                    (0x42, 0)
-                } else {
-                    (0x02, 0x200 + 2 * n + k)
+                let number = (0x200 + 2 * (n % 0x600) + k) << 4;
+                let bss = way.bss;
+                let (as_data, mut frame) = match kind {
+                    "deauth" => (false, header([0xc0, 0], [own, ap, bss], number)),
+                    "probe" => (false, header([0x40, 0], [own, ap, bss], number)),
+                    "to-another" => (true, header([0x88, way.flags], [own, ap, FOREIGN], number)),
+                    "group-88b5" | "group-arp" => {
+                        (true, header([0x88, way.flags], [ALL, ap, ap], number))
+                    }
+                    _ if sealed => (true, header([0x88, way.flags | 0x40], [own, ap, bss], 0)),
+                    _ => (true, header([0x88, way.flags], [own, ap, bss], number)),
                 };
-                let mut frame = header([0x88, flags], [own, ap, ap], number << 4);
-                frame.extend([0, 0]);
+                if as_data {
+                    frame.extend([0, 0]);
+                }
                 if sealed {
                     frame.extend([0; 8]);
                 }
-                frame.extend(body_of(kind));
+                frame.extend(match kind {
+                    "deauth" => vec![7, 0],
+                    "probe" => vec![0, 0, 1, 2, 0x8c, 0x98],
+                    "to-another" | "group-88b5" => {
+                        let mut body = vec![0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0xb5];
+                        body.extend([0; 60]);
+                        body
+                    }
+                    "group-arp" => body_of("arp"),
+                    kind => body_of(kind),
+                });
                 let attempts = if sealed { 0x81 } else { 1 };
-                ends.push(write(cx, AP, true, attempts, &frame)?);
+                ends.push(write(cx, sender, as_data, attempts, &frame)?);
             }
-        }
-        Behind::Deauthentication => {
-            for k in 0..2 {
-                let mut frame = header([0xc0, 0], [own, ap, ap], (0x400 + 2 * n + k) << 4);
-                frame.extend([7, 0]);
-                ends.push(write(cx, AP, false, 1, &frame)?);
-            }
-        }
-        Behind::Pings => {
-            while began.elapsed().as_millis() < 450 {
-                ends.push(write(cx, AP, true, 1, &ping(ends.len() as u16 + 1))?);
-            }
-        }
-        Behind::OnePing => {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            ends.push(write(cx, AP, true, 1, &ping(n))?);
         }
     }
     let ended = began.elapsed().as_millis();
@@ -912,28 +937,29 @@ fn one_go(
     for one in *at..count {
         let slot = (one % 128) as u16 * 2 + 0x8001;
         let first = word(cx, b, slot, None)?.to_le_bytes();
-        let [_, _, a3, _] = word(cx, b, slot + 1, None)?.to_le_bytes();
-        units.push((first, a3));
+        let [a1, _, a3, _] = word(cx, b, slot + 1, None)?.to_le_bytes();
+        units.push((first, a3, a1));
     }
     *at = count;
     take(cx, b)?;
     let beacons: Vec<(usize, u16)> = units
         .iter()
         .enumerate()
-        .filter(|(_, (first, a3))| first[0] == 0x80 && *a3 == ap[5])
-        .map(|(k, (first, _))| (k, u16::from_le_bytes([first[2], first[3]])))
+        .filter(|(_, (first, a3, _))| first[0] == 0x80 && *a3 == way.bss[5])
+        .map(|(k, (first, _, _))| (k, u16::from_le_bytes([first[2], first[3]])))
         .collect();
-    let last = units.iter().rposition(|(first, _)| first[0] == 0x88);
+    let last = units.iter().rposition(|(first, _, _)| first[0] == 0x88);
     let kept = beacons
         .windows(2)
         .any(|two| Some(two[0].0) > last && two[1].1.wrapping_sub(two[0].1) >= 250);
     let list: Vec<String> = units
         .iter()
-        .map(|(first, a3)| match first[0] {
+        .map(|(first, a3, a1)| match first[0] {
             0x80 => format!(
                 "beacon {} of {a3:02x}",
                 u16::from_le_bytes([first[2], first[3]])
             ),
+            kind if *a1 == 0xff => format!("{kind:02x}*"),
             kind => format!("{kind:02x}"),
         })
         .collect();
