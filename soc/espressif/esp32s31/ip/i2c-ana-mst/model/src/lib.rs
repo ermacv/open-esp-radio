@@ -60,6 +60,10 @@ pub trait AnalogSpace {
 
     /// The byte a read command of `address` finds at `now`.
     fn answer(&self, address: Address, now: RunInstant) -> u8;
+
+    /// The analog supply was switched on at `now`: a direct write of another block, which no command of
+    /// the bus tells.
+    fn supplied(&self, _now: RunInstant) {}
 }
 
 /// The analog registers as a register file alone: each reads the byte its
@@ -146,6 +150,144 @@ impl AnalogSpace for AnalogAsWritten {
     }
 }
 
+/// What the SDM's sample reads once the analog supply has settled, by the reading of the ROM that waits
+/// for it and not of the driver.
+///
+/// SOURCE: ROM_REV0_PHY_WAIT_I2C_SDM_STABLE.
+pub const SDM_STABLE: u8 = 0x5b;
+
+/// The registers of `space` behind the analog supply: the SDM's sample reads stable once the supply has
+/// settled, and another value before; every other register is `space`'s.
+///
+/// Its command is the supply switched on ([`AnalogSpace::supplied`]). No source says how long it takes to
+/// settle, so every length is made up for a test; the ROM gives up behind 9 999 us.
+#[derive(Debug)]
+pub struct BehindTheSupply<S> {
+    space: S,
+    settled: HostIdle,
+    /// When the supply was last switched on; none before the first.
+    since: Cell<Option<RunInstant>>,
+    /// The reads of the sample.
+    samples: Cell<u32>,
+}
+
+impl<S> BehindTheSupply<S> {
+    /// `space`, the supply settled as `settled` says.
+    pub const fn new(settled: HostIdle, space: S) -> Self {
+        Self {
+            space,
+            settled,
+            since: Cell::new(None),
+            samples: Cell::new(0),
+        }
+    }
+
+    /// `space` behind a supply that settled before the run.
+    pub const fn settled(space: S) -> Self {
+        Self::new(HostIdle::AtFirstRead, space)
+    }
+
+    /// The registers behind the supply.
+    pub const fn space(&self) -> &S {
+        &self.space
+    }
+
+    /// The reads of the SDM's sample.
+    pub fn samples(&self) -> u32 {
+        self.samples.get()
+    }
+}
+
+impl<S: AnalogSpace> AnalogSpace for BehindTheSupply<S> {
+    fn written(&self, address: Address, byte: u8, now: RunInstant) {
+        self.space.written(address, byte, now);
+    }
+
+    fn answer(&self, address: Address, now: RunInstant) -> u8 {
+        if address != analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
+            return self.space.answer(address, now);
+        }
+        self.samples.set(self.samples.get().saturating_add(1));
+        if self.settled.idle(now, self.since.get()) {
+            SDM_STABLE
+        } else {
+            !SDM_STABLE
+        }
+    }
+
+    fn supplied(&self, now: RunInstant) {
+        self.since.set(Some(now));
+        self.space.supplied(now);
+    }
+}
+
+/// The registers of `space` with the RFPLL's charge pump among them: the status's lock bit reads as
+/// `lock` says, a command being a write of the calibration's byte, whose last one before the lock's poll
+/// is the pulse's rise; every other bit and register is `space`'s.
+///
+/// No source says how long a calibration takes, so every length is made up for a test; the ROM looks a
+/// hundred times, 20 us apart, and goes on without the lock.
+///
+/// SOURCE: rev0 ROM `phy_rfpll_chgp_cal`.
+#[derive(Debug)]
+pub struct ChargePump<S> {
+    space: S,
+    lock: HostIdle,
+    /// When the calibration's byte was last written; none before the first.
+    pulsed: Cell<Option<RunInstant>>,
+    /// The reads of the status.
+    status_reads: Cell<u32>,
+}
+
+impl<S> ChargePump<S> {
+    /// `space`, the pump locked as `lock` says.
+    pub const fn new(lock: HostIdle, space: S) -> Self {
+        Self {
+            space,
+            lock,
+            pulsed: Cell::new(None),
+            status_reads: Cell::new(0),
+        }
+    }
+
+    /// The registers with the pump among them.
+    pub const fn space(&self) -> &S {
+        &self.space
+    }
+
+    /// The reads of the status.
+    pub fn status_reads(&self) -> u32 {
+        self.status_reads.get()
+    }
+}
+
+impl<S: AnalogSpace> AnalogSpace for ChargePump<S> {
+    fn written(&self, address: Address, byte: u8, now: RunInstant) {
+        if address == analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS {
+            self.pulsed.set(Some(now));
+        }
+        self.space.written(address, byte, now);
+    }
+
+    fn answer(&self, address: Address, now: RunInstant) -> u8 {
+        use analog_i2c::rfpll::charge_pump_lock_status::{ADDRESS, CHARGE_PUMP_LOCK_STATUS};
+        let byte = self.space.answer(address, now);
+        if address != ADDRESS {
+            return byte;
+        }
+        self.status_reads
+            .set(self.status_reads.get().saturating_add(1));
+        let locked = self.lock.idle(now, self.pulsed.get());
+        CHARGE_PUMP_LOCK_STATUS
+            .place(u8::from(locked))
+            .map_or(byte, |lock| lock.apply(byte))
+    }
+
+    fn supplied(&self, now: RunInstant) {
+        self.space.supplied(now);
+    }
+}
+
 /// When a host reads busy (made up for a test: the device gives no figure
 /// of its own).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -166,9 +308,6 @@ pub enum HostScript {
     },
     /// Each host idle as its own [`HostIdle`] says, host 0's first.
     PerHost([HostIdle; 2]),
-    /// Each command busy at this many reads of its host's control word, then idle: for two runs whose
-    /// clocks count otherwise and which read the word alike.
-    BusyReads(u32),
 }
 
 /// One host's state.
@@ -179,8 +318,6 @@ struct HostState {
     /// The byte the space answered its last command, a read; none after a
     /// write command.
     read: Option<u8>,
-    /// The reads of the control word since the last command.
-    reads: u32,
 }
 
 /// The analog I2C master, the transport: two hosts, each publishing a
@@ -241,7 +378,6 @@ impl<S: AnalogSpace> AnalogMaster<S> {
                 [HostState {
                     command_at: None,
                     read: None,
-                    reads: 0,
                 }; 2],
             ),
             commands: Cell::new(0),
@@ -286,7 +422,6 @@ impl<S: AnalogSpace> AnalogMaster<S> {
             self.update(host, |state| {
                 state.command_at = Some(write.now);
                 state.read = None;
-                state.reads = 0;
             });
             return;
         }
@@ -302,7 +437,6 @@ impl<S: AnalogSpace> AnalogMaster<S> {
         self.update(host, |state| {
             state.command_at = Some(write.now);
             state.read = read;
-            state.reads = 0;
         });
     }
 
@@ -316,10 +450,6 @@ impl<S: AnalogSpace> AnalogMaster<S> {
         let state = self.state(host);
         let idle = match self.script {
             HostScript::Idle(idle) => idle.idle(read.now, state.command_at),
-            HostScript::BusyReads(busy) => {
-                self.update(host, |state| state.reads = state.reads.saturating_add(1));
-                state.command_at.is_none() || state.reads >= busy
-            }
             HostScript::PerHost([zero, one]) => match host {
                 Host::Host0 => zero,
                 Host::Host1 => one,

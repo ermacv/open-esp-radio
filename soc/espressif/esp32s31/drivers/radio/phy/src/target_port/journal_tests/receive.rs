@@ -5,6 +5,7 @@
 //! reads, its analog commands) and its result and record, against what the
 //! vendor's procedure does, written out here.
 
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, JournalLog};
@@ -18,7 +19,6 @@ use oer_ip_espressif_fe_model::estimator::Accumulators;
 use oer_ip_espressif_fe_model::estimator::Activity;
 use oer_ip_espressif_fe_model::estimator::Estimator;
 use oer_ip_espressif_fe_model::estimator::EstimatorScript;
-use oer_ip_espressif_fe_model::estimator::Readiness;
 use oer_ip_espressif_fe_model::estimator::Signal;
 use oer_ip_espressif_fe_model::pbus::Pbus;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
@@ -214,15 +214,28 @@ fn vendor_forces<A: Answers>(
 }
 
 /// When the estimator reads ready, and the samples of its poll then not
-/// ready: at once, after a few reads, at the poll's last read; one read
-/// after it, and never, both of which the poll runs out at.
+/// ready: at once, after a few reads, at the poll's last read; a microsecond
+/// after it, and never, both of which the poll runs out at. A read comes two
+/// microseconds behind the one before, the first with the start.
 fn readiness() -> [(Readiness, u32, crate::wait::Seen); 5] {
     use crate::wait::Seen::{NotReady, Ready};
     [
-        (Readiness::After(0), 0, Ready),
-        (Readiness::After(3), 3, Ready),
-        (Readiness::After(9_999), 9_999, Ready),
-        (Readiness::After(10_000), 10_000, NotReady),
+        (Readiness::AtFirstRead, 0, Ready),
+        (
+            Readiness::After(oer_portable_time_values::Duration::from_micros(6)),
+            3,
+            Ready,
+        ),
+        (
+            Readiness::After(oer_portable_time_values::Duration::from_micros(19_998)),
+            9_999,
+            Ready,
+        ),
+        (
+            Readiness::After(oer_portable_time_values::Duration::from_micros(19_999)),
+            10_000,
+            NotReady,
+        ),
         (Readiness::Never, 10_000, NotReady),
     ]
 }
@@ -408,7 +421,7 @@ mod rx_dc_offset {
     fn constant(dc: [i32; 3]) -> EstimatorScript {
         EstimatorScript {
             accumulators: Accumulators::Constant(dc),
-            ..script(Readiness::After(0), 0)
+            ..script(Readiness::AtFirstRead, 0)
         }
     }
 
@@ -612,7 +625,7 @@ mod rx_dc_offset {
                             from: 1,
                             after: [100 * divided, 0, 0x7fff_ffff],
                         },
-                        ..script(Readiness::After(0), 0)
+                        ..script(Readiness::AtFirstRead, 0)
                     })
                 },
                 INITIAL[1],
@@ -1251,7 +1264,9 @@ mod crystal_duty {
                     || {
                         crystal(
                             stands,
-                            Readiness::After(not_ready),
+                            Readiness::After(oer_portable_time_values::Duration::from_micros(
+                                2 * u64::from(not_ready),
+                            )),
                             Power::Dip(5),
                             PbusScript::Idle(HostIdle::AtFirstRead),
                         )
@@ -1289,7 +1304,7 @@ mod crystal_duty {
             || {
                 crystal(
                     0x1e,
-                    Readiness::After(0),
+                    Readiness::AtFirstRead,
                     Power::Alternating,
                     PbusScript::Idle(HostIdle::AtFirstRead),
                 )
@@ -1319,7 +1334,7 @@ mod crystal_duty {
             || {
                 crystal(
                     0x1e,
-                    Readiness::After(0),
+                    Readiness::AtFirstRead,
                     Power::Edge,
                     PbusScript::Idle(HostIdle::AtFirstRead),
                 )
@@ -1353,7 +1368,7 @@ mod crystal_duty {
         let cases = [
             (
                 End::SetUp,
-                Readiness::After(0),
+                Readiness::AtFirstRead,
                 PbusScript::StuckFrom(0),
                 crate::record::Cause::Pbus,
                 1 + 3,
@@ -1367,7 +1382,7 @@ mod crystal_duty {
             ),
             (
                 End::TakeDown,
-                Readiness::After(0),
+                Readiness::AtFirstRead,
                 PbusScript::StuckFrom(38 - 3),
                 crate::record::Cause::Pbus,
                 3,
@@ -1402,7 +1417,7 @@ mod crystal_duty {
                 || {
                     crystal(
                         0x1e,
-                        Readiness::After(0),
+                        Readiness::AtFirstRead,
                         Power::Flat,
                         PbusScript::Idle(HostIdle::AtFirstRead),
                     )
@@ -1508,7 +1523,7 @@ mod ends {
         // An offset far outside every threshold: no round converges.
         let far = EstimatorScript {
             accumulators: Accumulators::Constant([0x3fff_0000, -0x3fff_0000, 0x7fff_ffff]),
-            ..script(Readiness::After(0), 0)
+            ..script(Readiness::AtFirstRead, 0)
         };
         let run = ended(
             devices_with(quiet_bus(longest()), far),

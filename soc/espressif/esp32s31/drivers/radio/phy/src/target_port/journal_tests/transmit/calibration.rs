@@ -41,7 +41,7 @@ mod environment {
     #[test]
     fn the_environment_enters_and_leaves_in_the_vendor_s_order() {
         let (result, record) = same(
-            || devices(Conversion::After(0), IDLE),
+            || devices(Readiness::AtFirstRead, IDLE),
             |counter, hardware, record| {
                 (
                     enter_tx_calibration(counter, hardware, ENVIRONMENT, record, SITE),
@@ -63,7 +63,7 @@ mod environment {
     fn a_force_test_that_runs_out_ends_the_entry_there() {
         for (stuck, &force) in debug_forces(ENVIRONMENT).iter().enumerate() {
             let (result, record) = same(
-                || devices(Conversion::After(0), PbusScript::StuckFrom(stuck)),
+                || devices(Readiness::AtFirstRead, PbusScript::StuckFrom(stuck)),
                 |counter, hardware, record| {
                     enter_tx_calibration(counter, hardware, ENVIRONMENT, record, SITE)
                 },
@@ -85,7 +85,7 @@ mod environment {
         let all = work_forces();
         for stuck in 0..all.len() {
             let (result, record) = same(
-                || devices(Conversion::After(0), PbusScript::StuckFrom(stuck)),
+                || devices(Readiness::AtFirstRead, PbusScript::StuckFrom(stuck)),
                 |counter, hardware, record| {
                     exit_tx_calibration::<_>(counter, hardware, record, SITE)
                 },
@@ -137,7 +137,7 @@ mod power_attenuation {
     ) -> Result<PhyPowerAttenuationOutcome, PhyFault> {
         let samples = of_powers(powers);
         let (result, record) = same(
-            || sampled(Conversion::After(0), samples, IDLE),
+            || sampled(Readiness::AtFirstRead, samples, IDLE),
             |counter, hardware, record| {
                 crate::tx::calibration::power_attenuation::<_>(
                     counter,
@@ -237,7 +237,7 @@ mod power_attenuation {
     #[test]
     fn a_conversion_that_never_reads_ready_is_the_attenuation_s_fault() {
         let (result, record) = same(
-            || devices(Conversion::Never, IDLE),
+            || devices(Readiness::Never, IDLE),
             |counter, hardware, record| {
                 crate::tx::calibration::power_attenuation::<_>(
                     counter,
@@ -366,7 +366,7 @@ mod tx_cap {
                 .collect();
             let samples = Samples::Listed(samples.leak());
             assert_eq!(
-                search(|| sampled(Conversion::After(0), samples, IDLE), best),
+                search(|| sampled(Readiness::AtFirstRead, samples, IDLE), best),
                 (
                     Ok(PhyTxCapSearchOutcome {
                         capacitance: crate::tx::calibration::TxCapacitance::of(best[0], best[1])
@@ -383,7 +383,7 @@ mod tx_cap {
     /// environment's take-down.
     #[test]
     fn a_fault_ends_the_search_where_it_happened() {
-        let (result, record) = search(|| devices(Conversion::Never, IDLE), [7, 13]);
+        let (result, record) = search(|| devices(Readiness::Never, IDLE), [7, 13]);
         assert_eq!(result, Err(PhyFault));
         assert_eq!(record.count(), 1);
         assert_eq!(
@@ -393,7 +393,7 @@ mod tx_cap {
         for stuck in [0, 1, 2, 15, 16, 17] {
             let host = || {
                 // Every sample alike: each bank's best is its largest.
-                let mut models = sampled(Conversion::After(0), Samples::Constant(0x100), IDLE);
+                let mut models = sampled(Readiness::AtFirstRead, Samples::Constant(0x100), IDLE);
                 models.analog = AnalogMaster::new(
                     HostScript::StuckFrom(stuck),
                     AnalogAsWritten::behind_the_sensor_s_power_on(),
@@ -507,7 +507,7 @@ mod tx_cap {
     /// Every sample of a power alike.
     fn at_power(power: i16) -> impl Fn() -> Devices {
         let sample = sample_of(power);
-        move || sampled(Conversion::After(0), Samples::Constant(sample), IDLE)
+        move || sampled(Readiness::AtFirstRead, Samples::Constant(sample), IDLE)
     }
 
     /// `phy_tx_cap_init`: in the environment, for channels 1, 6 and 11 the
@@ -553,9 +553,8 @@ mod tx_cap {
     #[test]
     fn a_frequency_never_ready_is_the_fault_at_its_site() {
         let (result, record) = capacitance_over(|| {
-            let mut models = devices(Conversion::After(0), IDLE);
-            models.fe.frequency =
-                FrequencySynthesizer::with_readiness(0, FrequencyReadiness::Never);
+            let mut models = devices(Readiness::AtFirstRead, IDLE);
+            models.fe.frequency = FrequencySynthesizer::with_readiness(0, Readiness::Never);
             models
         });
         assert_eq!(result, Err(PhyFault));
@@ -573,13 +572,13 @@ mod tx_cap {
     #[test]
     fn the_environment_is_left_on_every_way_out() {
         let (result, record) =
-            capacitance_over(|| devices(Conversion::After(0), PbusScript::StuckFrom(3)));
+            capacitance_over(|| devices(Readiness::AtFirstRead, PbusScript::StuckFrom(3)));
         assert_eq!(result, Err(PhyFault));
         assert_eq!(
             record.last_cause(),
             Some((WaitSite::TxCapEnvironment, crate::record::Cause::Pbus))
         );
-        let (result, record) = capacitance_over(|| devices(Conversion::Never, IDLE));
+        let (result, record) = capacitance_over(|| devices(Readiness::Never, IDLE));
         assert_eq!(result, Err(PhyFault));
         assert_eq!(record.count(), 1);
         assert_eq!(
@@ -594,7 +593,7 @@ mod tx_cap {
 #[test]
 fn a_table_frequency_switches_to_its_own_index() {
     for (code, index) in [(1, 12), (6, 37), (11, 62)] {
-        let mut log = JournalLog::new(devices(Conversion::After(0), IDLE));
+        let mut log = JournalLog::new(devices(Readiness::AtFirstRead, IDLE));
         let (result, _) = journalled(&mut log, |counter, hardware, record| {
             crate::analog::rfpll::set_table_frequency::<_>(
                 counter,
@@ -606,7 +605,7 @@ fn a_table_frequency_switches_to_its_own_index() {
         });
         assert_eq!(result, Ok(()), "{code}");
         assert_eq!(
-            log.answers().fe.frequency.channel_index(),
+            crate::journal_runs::selected_channel(&log),
             Some(index),
             "{code}"
         );

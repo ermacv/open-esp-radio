@@ -17,8 +17,8 @@ use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
 use oer_ip_espressif_fe_block::iq_correction::IqCorrection;
 use oer_ip_espressif_fe_block::pbus::PathValue;
 use oer_ip_espressif_fe_block::pbus_memory::{DcCode, EncodedReceiveGain, MixerDigitalGain};
-use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::pbus::Published;
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::pbus_of;
 
@@ -108,7 +108,7 @@ enum Fault {
     /// never.
     Estimator(u32),
     /// The table frequency ready after this many reads, or never.
-    Frequency(FrequencyReadiness),
+    Frequency(Readiness),
     /// The analog hosts busy from their command this many into the run.
     Analog(usize),
     /// The analog hosts busy for 30 µs, longer than a command's 20 µs
@@ -127,8 +127,8 @@ fn faulty(receiver: Receiver, fault: Fault) -> Devices {
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
     let mut devices = devices(EstimatorScript {
         ready: match fault {
-            Fault::Estimator(ready) => Readiness::For(ready),
-            _ => Readiness::After(0),
+            Fault::Estimator(ready) => Readiness::StuckFrom(ready),
+            _ => Readiness::AtFirstRead,
         },
         beside: 0,
         activity: Activity::First(0),
@@ -139,7 +139,7 @@ fn faulty(receiver: Receiver, fault: Fault) -> Devices {
         0,
         match fault {
             Fault::Frequency(ready) => ready,
-            _ => FrequencyReadiness::After(0),
+            _ => Readiness::AtFirstRead,
         },
     );
     match fault {
@@ -734,7 +734,7 @@ fn the_whole_graph_is_the_vendor_s_with_either_saturation() {
 /// first result.
 #[test]
 fn a_fault_ends_the_procedure_after_the_take_downs_open() {
-    use FrequencyReadiness::{After, Never};
+    use Readiness::{After, Never};
     let pbus = (0..=332).map(|stuck| (Fault::Pbus(stuck), (stuck < 332).then_some(Cause::Pbus)));
     let estimator = (0..=43).map(|ready| {
         (
@@ -744,8 +744,16 @@ fn a_fault_ends_the_procedure_after_the_take_downs_open() {
     });
     let frequency = [
         (Fault::Frequency(Never), Some(Cause::FrequencyReady)),
-        (Fault::Frequency(After(9_999)), None),
-        (Fault::Frequency(After(10_000)), Some(Cause::FrequencyReady)),
+        (
+            Fault::Frequency(After(crate::journal_runs::LAST_READY_SAMPLE)),
+            None,
+        ),
+        (
+            Fault::Frequency(After(
+                crate::journal_runs::LAST_READY_SAMPLE.saturating_add(Duration::from_micros(1)),
+            )),
+            Some(Cause::FrequencyReady),
+        ),
     ];
     let analog = (0..=4).map(|stuck| {
         (
@@ -924,7 +932,7 @@ fn measuring(accumulators: Accumulators, results: Option<[u16; 2]>) -> Devices {
     let mut devices = models(Receiver::Quiet);
     devices.fe.pbus = Pbus::with_bb_results(PbusScript::Idle(HostIdle::AtFirstRead), results);
     devices.fe.estimator = Estimator::new(EstimatorScript {
-        ready: Readiness::After(0),
+        ready: Readiness::AtFirstRead,
         beside: 0,
         activity: Activity::First(0),
         accumulators,
@@ -1022,7 +1030,7 @@ fn a_radio_minimum_without_an_estimate_answers_the_last_measurement() {
     let first_radio = 2 * (11 + 1);
     let mut devices = measuring(Accumulators::Constant(radio_i(4)), None);
     devices.fe.estimator = Estimator::new(EstimatorScript {
-        ready: Readiness::After(1),
+        ready: Readiness::After(oer_ip_espressif_fe_model::estimator::LONGEST_ESTIMATE),
         beside: 0,
         activity: Activity::FromEstimate(first_radio + 1),
         accumulators: Accumulators::Constant(radio_i(4)),

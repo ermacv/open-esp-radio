@@ -15,24 +15,18 @@ use oer_ip_espressif_fe_block::registers::{
 use oer_portable_machine_model::{BlockWords, Read, Write, offset};
 
 use crate::pbus::Pbus;
+use crate::readiness::{Begun, Readiness};
 use oer_ip_espressif_fe_block::registers::pbus_command::{Path as PbusPath, Selector};
+use oer_portable_time_values::Duration;
 
 /// The words of the front-end block a copy holds: the block's window.
 const FE_WORDS: usize = oer_ip_espressif_fe_block::registers::SIZE / 4;
 
-/// When the ready status reads ready (made up for a test: the device gives
-/// no count of its own).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Readiness {
-    /// From the read that follows this many reads since the control word's
-    /// last write (none written: since the run's beginning).
-    After(u32),
-    /// Never: every read finds the estimator busy.
-    Never,
-    /// For the run's first this many reads, then never: with each estimate
-    /// ready at its first read, the first this many estimates.
-    For(u32),
-}
+/// The longest that an estimate takes, a border and not its length: the whole procedure, its forces
+/// aside, over a window of 0x800.
+///
+/// SOURCE(esp32s31): HW_S31_BUSY_BEFORE_THE_GAIN_20261229.
+pub const LONGEST_ESTIMATE: Duration = Duration::from_micros(32);
 
 /// When the activity indication reads active (made up for a test).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -151,7 +145,7 @@ pub struct EstimatorScript {
 impl EstimatorScript {
     /// Ready at its first read, never active, every word zero.
     pub const QUIET: Self = Self {
-        ready: Readiness::After(0),
+        ready: Readiness::AtFirstRead,
         beside: 0,
         activity: Activity::First(0),
         accumulators: Accumulators::Constant([0; 3]),
@@ -161,8 +155,8 @@ impl EstimatorScript {
 
 /// The DC/IQ estimator.
 ///
-/// - A write of the control word holds its enables; the reads of the ready
-///   status count from it.
+/// - A write of the control word that holds the measurement's start begins an
+///   estimate, and its time runs from there.
 /// - The ready status, the activity indication, the accumulators and the
 ///   signal-power words read as the script says; each is read-only, and
 ///   its answer is placed by the generated mask over the word as written.
@@ -174,11 +168,8 @@ impl EstimatorScript {
 #[derive(Debug)]
 pub struct Estimator {
     script: EstimatorScript,
-    /// The control word as last written.
-    control: Cell<u32>,
-    /// The reads of the ready status since the control word's last write;
-    /// none before its first.
-    since_control: Cell<Option<u32>>,
+    /// The estimates begun.
+    begun: Begun,
     /// The reads of the ready status.
     ready_reads: Cell<u32>,
     /// The reads of the activity indication.
@@ -221,8 +212,7 @@ impl Estimator {
     pub const fn new(script: EstimatorScript) -> Self {
         Self {
             script,
-            control: Cell::new(0),
-            since_control: Cell::new(None),
+            begun: Begun::none(),
             ready_reads: Cell::new(0),
             activity_reads: Cell::new(0),
             estimates: Cell::new(0),
@@ -256,23 +246,22 @@ impl Estimator {
         earlier
     }
 
-    /// The start's and the measurement's enables, as the control word was
-    /// last written.
-    pub fn enables(&self) -> (bool, bool) {
-        use estimator_control::{EstimatorEnable, MeasurementStart};
+    /// Whether the control word `word` holds the measurement's start.
+    fn started(word: u32) -> bool {
         let mut words = [0; FE_WORDS];
-        let Some(word) = words.get_mut(estimator_control::OFFSET / 4) else {
-            return (false, false);
+        let Some(slot) = words.get_mut(estimator_control::OFFSET / 4) else {
+            return false;
         };
-        *word = self.control.get();
-        let Ok(estimator) = fe::Estimator::host(&mut words) else {
-            return (false, false);
-        };
-        let control = estimator.read_estimator_control();
-        (
-            matches!(control.estimator_enable(), EstimatorEnable::Enabled),
-            matches!(control.measurement_start(), MeasurementStart::Started),
-        )
+        *slot = word;
+        fe::Estimator::host(&mut words).is_ok_and(|estimator| {
+            estimator.read_estimator_control().measurement_start()
+                == estimator_control::MeasurementStart::Started
+        })
+    }
+
+    /// The estimates begun.
+    pub fn estimates_begun(&self) -> u32 {
+        self.begun.count()
     }
 
     /// The reads of the ready status.
@@ -297,9 +286,10 @@ impl Estimator {
 
     /// Told of `write`: a write of the control word.
     pub fn written(&self, write: &Write) {
-        if write.offset.get() / 4 == offset!(estimator_control::OFFSET).get() / 4 {
-            self.control.set(write.word);
-            self.since_control.set(Some(0));
+        if write.offset.get() / 4 == offset!(estimator_control::OFFSET).get() / 4
+            && Self::started(write.word)
+        {
+            self.begun.begin(write.now);
         }
     }
 
@@ -321,20 +311,7 @@ impl Estimator {
         };
         match read.offset {
             at if at == offset!(estimator_ready_status::OFFSET) => {
-                let earlier = self.ready_reads.get();
-                let ready = match self.script.ready {
-                    // Nothing was started, so nothing becomes ready.
-                    Readiness::After(reads) => {
-                        self.since_control.get().is_some_and(|since| since >= reads)
-                    }
-                    Readiness::Never => false,
-                    Readiness::For(reads) => earlier < reads,
-                };
-                self.since_control.set(
-                    self.since_control
-                        .get()
-                        .map(|reads| reads.saturating_add(1)),
-                );
+                let ready = self.begun.is_ready(self.script.ready, read.now);
                 bump(&self.ready_reads);
                 use estimator_ready_status::{BITS_0_15_OPAQUE_MASK, READY_MASK};
                 Some((

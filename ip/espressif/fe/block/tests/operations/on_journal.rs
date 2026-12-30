@@ -14,7 +14,7 @@ use oer_ip_espressif_fe_model::{
 };
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{
-    Answers, BlockWords, JournalLog, Read, Write, compare_runs, host_idle::HostIdle,
+    Answers, BlockWords, JournalLog, Read, RunTime, Write, compare_runs, host_idle::HostIdle,
 };
 
 /// The tests' instance of the block.
@@ -37,6 +37,8 @@ pub struct FrontEnd<'l, A: Answers> {
     pub frequency: Frequency<Placed<'l, A>>,
     pub agc: Agc<Placed<'l, A>>,
     pub data: FrontEndData<Placed<'l, A>>,
+    /// The run's time, which a test moves on where a device takes its own.
+    pub time: &'l RunTime,
 }
 
 /// The block's devices: PBUS, the estimator and the power detector's converter, which read what PBUS
@@ -78,10 +80,10 @@ impl Answers for Devices {
         self.tx_dc.read(block, read, &self.pbus);
     }
 
-    fn written(&self, _: &mut BlockWords<'_>, write: &Write) {
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         self.pbus.written(write);
         self.estimator.written(write);
-        self.frequency.written(write);
+        self.frequency.written(block, write);
         self.sar.written(write);
         self.tx_dc.written(write);
     }
@@ -105,6 +107,7 @@ pub fn on_journal<A: Answers, R>(
         frequency: Frequency::new(Block::hooked_at(log, Unit)),
         agc: Agc::new(Block::hooked_at(log, Unit)),
         data: FrontEndData::new(Block::hooked_at(log, Unit)),
+        time: log.time(),
     })
 }
 

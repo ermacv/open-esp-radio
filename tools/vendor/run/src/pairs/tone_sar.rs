@@ -3,8 +3,10 @@
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_ip_espressif_fe_block::registers::power_detector_sar_control_status;
-use oer_ip_espressif_fe_model::power_detector::{Conversion, Sar, SarScript};
+use oer_ip_espressif_fe_model::power_detector::{SEEN_READY_BEHIND_A_TRIGGER, Sar, SarScript};
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_portable_machine_model::{JournalLog, JournalPlaces, RunDuration, offset};
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     PhyTxCalibrationParameters, TransmitDcPoints, Unwatched, pwdet,
     record::{PhyRecord, WaitSite},
@@ -16,11 +18,12 @@ use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 use super::{Devices, Pair, Start, Step, with_pace};
 
-/// The reads that find the converter busy.
+/// How long the converter takes from its trigger.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Busy(u32);
+pub struct Busy(Duration);
 
-const CASES: [Busy; 2] = [Busy(0), Busy(3)];
+/// Ready at once, and as late as a board was first seen to have it.
+const CASES: [Busy; 2] = [Busy(Duration::ZERO), Busy(SEEN_READY_BEHIND_A_TRIGGER)];
 
 /// The pair of one conversion.
 pub const PAIR: Pair<Busy> = Pair {
@@ -69,10 +72,10 @@ pub const REFERENCE: Pair<Busy> = Pair {
     ..PAIR
 };
 
-fn models(Busy(reads): Busy) -> Devices {
+fn models(Busy(length): Busy) -> Devices {
     let mut devices = super::as_written(());
     devices.fe.sar = Sar::new(SarScript {
-        ready: Conversion::After(reads),
+        ready: Readiness::After(length),
         ..SarScript::QUIET
     });
     devices

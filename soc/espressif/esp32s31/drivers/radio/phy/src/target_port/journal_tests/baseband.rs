@@ -5,17 +5,14 @@ use oer_ip_espressif_fe_model::estimator::Accumulators;
 use oer_ip_espressif_fe_model::estimator::Activity;
 use oer_ip_espressif_fe_model::estimator::Estimator;
 use oer_ip_espressif_fe_model::estimator::EstimatorScript;
-use oer_ip_espressif_fe_model::estimator::Readiness;
 use oer_ip_espressif_fe_model::estimator::Signal;
-use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
-use oer_ip_espressif_fe_model::power_detector::Conversion;
 use oer_ip_espressif_fe_model::power_detector::Samples;
 use oer_ip_espressif_fe_model::power_detector::Sar;
 use oer_ip_espressif_fe_model::power_detector::SarScript;
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_ip_espressif_fe_model::transmit_dc_offset::Comparator;
-use oer_ip_espressif_fe_model::transmit_dc_offset::Measurement;
 use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcMeasurement;
 use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcScript;
 use oer_portable_machine_model::JournalPlaces;
@@ -49,9 +46,9 @@ fn models() -> PhyDevices<FromFacts> {
         WifiBaseband::Enabled,
         FromFacts,
     );
-    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, Readiness::AtFirstRead);
     devices.fe.sar = Sar::new(SarScript {
-        ready: Conversion::After(0),
+        ready: Readiness::AtFirstRead,
         samples: Samples::Cycling {
             base: 0x0f0,
             step: 37,
@@ -59,7 +56,7 @@ fn models() -> PhyDevices<FromFacts> {
         },
     });
     devices.fe.tx_dc = TxDcMeasurement::new(TxDcScript {
-        ready: Measurement::After(0),
+        ready: Readiness::AtFirstRead,
         i: Comparator::Cycling {
             every: 3,
             from: 0,
@@ -72,7 +69,7 @@ fn models() -> PhyDevices<FromFacts> {
         },
     });
     devices.fe.estimator = Estimator::new(EstimatorScript {
-        ready: Readiness::After(0),
+        ready: Readiness::AtFirstRead,
         beside: 0,
         activity: Activity::First(0),
         accumulators: Accumulators::Constant([0, 0, 0x0080_0000]),
@@ -453,7 +450,7 @@ fn a_fault_inside_the_gain_s_scope_takes_down_both_scopes() {
     let (answer, places, record) = failed(|| {
         let mut devices = models();
         devices.fe.tx_dc = TxDcMeasurement::new(TxDcScript {
-            ready: Measurement::Never,
+            ready: Readiness::Never,
             i: Comparator::Cycling {
                 every: 3,
                 from: 0,
@@ -517,10 +514,9 @@ fn a_fault_after_the_gain_s_scope_takes_down_the_calibration_mode_alone() {
 
 /// The models with the synthesizer ready for the first `switches` channel
 /// switches and never after.
-fn stuck_after(switches: usize) -> PhyDevices<FromFacts> {
+fn stuck_after(switches: u32) -> PhyDevices<FromFacts> {
     let mut devices = models();
-    devices.fe.frequency =
-        FrequencySynthesizer::with_readiness(0, FrequencyReadiness::StuckFrom(switches));
+    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, Readiness::StuckFrom(switches));
     devices
 }
 

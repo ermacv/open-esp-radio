@@ -50,14 +50,17 @@ fn run(make: impl Fn() -> Devices) -> (Result<crate::ReferenceCodes, PhyFault>, 
 fn the_codes_are_measured_between_their_controls_in_the_environment() {
     const SAMPLES: Samples =
         Samples::Listed(&[0x120, 0x121, 0x122, 0x125, 0x160, 0x161, 0x162, 0x165]);
-    for ready in [0, 1] {
+    for ready in [
+        Readiness::AtFirstRead,
+        Readiness::After(oer_ip_espressif_fe_model::power_detector::SEEN_READY_BEHIND_A_TRIGGER),
+    ] {
         assert_eq!(
-            run(|| sampled(Conversion::After(ready), SAMPLES, IDLE)),
+            run(|| sampled(ready, SAMPLES, IDLE)),
             (
                 Ok(crate::ReferenceCodes::halfwords([0x122, 0x162])),
                 PhyRecord::CLEAN
             ),
-            "{ready}"
+            "{ready:?}"
         );
     }
 }
@@ -69,7 +72,8 @@ fn the_codes_are_measured_between_their_controls_in_the_environment() {
 #[test]
 fn an_entry_that_runs_out_takes_down_the_work_mode_alone() {
     for (stuck, &(selector, path, value)) in debug_forces(ENVIRONMENT).iter().enumerate() {
-        let (result, record) = run(|| devices(Conversion::After(0), PbusScript::StuckFrom(stuck)));
+        let (result, record) =
+            run(|| devices(Readiness::AtFirstRead, PbusScript::StuckFrom(stuck)));
         assert_eq!(result, Err(PhyFault), "{stuck}");
         assert_eq!(record.count(), 1, "{stuck}");
         assert_eq!(
@@ -90,7 +94,7 @@ fn an_entry_that_runs_out_takes_down_the_work_mode_alone() {
 /// stopped, the path down, then the work mode, all of it.
 #[test]
 fn a_conversion_that_never_reads_ready_takes_everything_down() {
-    let (result, record) = run(|| devices(Conversion::Never, IDLE));
+    let (result, record) = run(|| devices(Readiness::Never, IDLE));
     assert_eq!(result, Err(PhyFault));
     assert_eq!(record.count(), 1);
     assert_eq!(

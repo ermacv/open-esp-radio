@@ -2,13 +2,14 @@
 //! by a fault of every procedure it joins, each with its levels taken down. The module's name keeps
 //! it out of the first stage of a run of mutants, which runs a crate's tests for each.
 
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use std::vec::Vec;
 
-use oer_ip_espressif_fe_model::estimator::{Estimator, EstimatorScript, Readiness};
-use oer_ip_espressif_fe_model::frequency::{FrequencyReadiness, FrequencySynthesizer};
+use oer_ip_espressif_fe_model::estimator::{Estimator, EstimatorScript};
+use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
-use oer_ip_espressif_fe_model::power_detector::{Conversion, Sar, SarScript};
-use oer_ip_espressif_fe_model::transmit_dc_offset::{Measurement, TxDcMeasurement, TxDcScript};
+use oer_ip_espressif_fe_model::power_detector::{Sar, SarScript};
+use oer_ip_espressif_fe_model::transmit_dc_offset::{TxDcMeasurement, TxDcScript};
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 
@@ -148,7 +149,7 @@ fn every_switch_of_the_frequency_ends_it_at_its_site() {
         sites(|switch| {
             let mut devices = models(HostIdle::AtFirstRead);
             devices.fe.frequency =
-                FrequencySynthesizer::with_readiness(0, FrequencyReadiness::StuckFrom(switch));
+                FrequencySynthesizer::with_readiness(0, Readiness::StuckFrom(number(switch)));
             devices
         }),
         at(
@@ -178,7 +179,7 @@ fn every_conversion_of_the_power_detector_ends_it_at_its_site() {
         sites(|conversion| {
             let mut devices = models(HostIdle::AtFirstRead);
             devices.fe.sar = Sar::new(SarScript {
-                ready: Conversion::StuckFrom(number(conversion)),
+                ready: Readiness::StuckFrom(number(conversion)),
                 ..SAR
             });
             devices
@@ -204,7 +205,7 @@ fn every_measurement_of_the_tx_dc_ends_it_at_its_site() {
         sites(|measurement| {
             let mut devices = models(HostIdle::AtFirstRead);
             devices.fe.tx_dc = TxDcMeasurement::new(TxDcScript {
-                ready: Measurement::StuckFrom(number(measurement)),
+                ready: Readiness::StuckFrom(number(measurement)),
                 ..TX_DC
             });
             devices
@@ -222,7 +223,7 @@ fn every_estimate_ends_it_at_its_site() {
         sites(|estimate| {
             let mut devices = models(HostIdle::AtFirstRead);
             devices.fe.estimator = Estimator::new(EstimatorScript {
-                ready: Readiness::For(number(estimate)),
+                ready: Readiness::StuckFrom(number(estimate)),
                 ..ESTIMATOR
             });
             devices

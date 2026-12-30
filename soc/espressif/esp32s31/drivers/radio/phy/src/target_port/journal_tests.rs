@@ -6,9 +6,10 @@ use core::{
     pin::pin,
     task::{Context, Poll, Waker},
 };
+use oer_ip_espressif_fe_model::frequency::READY_BEHIND_A_SWITCH;
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_portable_time_values::Duration;
 
-use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
@@ -17,7 +18,7 @@ use oer_soc_espressif_esp32s31_hal::analog_i2c;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogSpace;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::BehindTheSupply;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
@@ -90,41 +91,23 @@ fn wake<A: Answers>(log: &mut JournalLog<A>) {
     assert_eq!(woken, Ok(()));
 }
 
-/// The analog registers as written, but the SDM's sample, which reads
-/// stable at once.
-struct SdmStable(AnalogAsWritten);
-
-impl AnalogSpace for SdmStable {
-    fn written(&self, address: Address, byte: u8, now: oer_portable_machine_model::RunInstant) {
-        self.0.written(address, byte, now);
-    }
-
-    fn answer(&self, address: Address, now: oer_portable_machine_model::RunInstant) -> u8 {
-        if address == analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
-            crate::analog::i2c::PHY_I2C_SDM_STABLE_VALUE
-        } else {
-            self.0.answer(address, now)
-        }
-    }
-}
-
-/// The analog registers as a registration finds them, the SDM's sample stable.
-const fn settled() -> SdmStable {
-    SdmStable(AnalogAsWritten::behind_the_sensor_s_power_on())
+/// The analog registers as a registration finds them, the supply settled before.
+const fn settled() -> BehindTheSupply<AnalogAsWritten> {
+    BehindTheSupply::settled(AnalogAsWritten::behind_the_sensor_s_power_on())
 }
 
 /// The models of a run whose every wait is over at its first read.
-type Devices = PhyDevices<FromFacts, SdmStable>;
+type Devices = PhyDevices<FromFacts, BehindTheSupply<AnalogAsWritten>>;
 
 /// Every wait over at its first read: the hosts and PBUS idle, the
 /// baseband enabled, the synthesizer ready and the SDM's sample stable at
 /// once.
 fn ready_at_once() -> Devices {
-    frequency_ready(FrequencyReadiness::After(0))
+    frequency_ready(Readiness::AtFirstRead)
 }
 
 /// As [`ready_at_once`], the synthesizer ready as `ready` says.
-fn frequency_ready(ready: FrequencyReadiness) -> Devices {
+fn frequency_ready(ready: Readiness) -> Devices {
     with_frequency(
         PhyDevices::with_analog(
             PbusScript::Idle(HostIdle::AtFirstRead),
@@ -137,7 +120,7 @@ fn frequency_ready(ready: FrequencyReadiness) -> Devices {
 }
 
 /// `devices` with the synthesizer ready as `ready` says.
-fn with_frequency(mut devices: Devices, ready: FrequencyReadiness) -> Devices {
+fn with_frequency(mut devices: Devices, ready: Readiness) -> Devices {
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, ready);
     devices
 }
@@ -448,7 +431,7 @@ fn the_wake_restores_the_state_s_channel() {
     wake(&mut log);
     let channel = crate::channel::REGISTRATION_CHANNEL;
     assert_eq!(
-        log.answers().fe.frequency.channel_index(),
+        crate::journal_runs::selected_channel(&log),
         Some(channel.frequency.index().to_u8())
     );
 }
@@ -467,14 +450,16 @@ fn woken(devices: Devices) -> Result<(), super::PhyFault> {
     })
 }
 
-/// The wake's wait for the frequency reads it again after its cadence
-/// while its 20 µs last: ready at the second read, the wake ends done;
-/// never ready, with its fault.
+/// The wake's wait for the frequency: ready as late as a board had it, the wake ends done; never ready,
+/// with its fault.
 #[test]
-fn the_wake_s_frequency_wait_reads_again_within_its_deadline() {
-    assert_eq!(woken(frequency_ready(FrequencyReadiness::After(1))), Ok(()));
+fn the_wake_waits_as_long_as_a_board_s_synthesizer_takes() {
     assert_eq!(
-        woken(frequency_ready(FrequencyReadiness::Never)),
+        woken(frequency_ready(Readiness::After(READY_BEHIND_A_SWITCH))),
+        Ok(())
+    );
+    assert_eq!(
+        woken(frequency_ready(Readiness::Never)),
         Err(super::PhyFault)
     );
 }
@@ -483,11 +468,14 @@ fn the_wake_s_frequency_wait_reads_again_within_its_deadline() {
 /// it ends well.
 #[test]
 fn the_wake_waits_for_the_synthesizer_as_the_channel_does() {
-    let reads = crate::analog::rfpll::FREQUENCY_READY.samples();
-    let mut log = JournalLog::new(frequency_ready(FrequencyReadiness::After(reads - 1)));
-    let (woken, record) = wake_to_its_ends(&mut log);
-    assert_eq!(woken, Ok(()));
+    // Less than the channel's own by what stands between its switch and its first sample.
+    let last = oer_portable_time_values::Duration::from_micros(20_008);
+    let ended = |ready| wake_to_its_ends(&mut JournalLog::new(frequency_ready(ready)));
+    let (in_time, record) = ended(Readiness::After(last));
+    assert_eq!(in_time, Ok(()));
     assert_eq!(record, crate::record::PhyRecord::CLEAN);
+    let past = last.saturating_add(oer_portable_time_values::Duration::from_micros(1));
+    assert_eq!(ended(Readiness::After(past)).0, Err(super::PhyFault));
 }
 
 /// The pairs of the wake's second I2C stage all reach the bus, host zero's byte then host one's.
@@ -506,7 +494,7 @@ fn the_wake_s_second_i2c_stage_puts_its_pairs_on_the_bus() {
             ),
             FromFacts,
         ),
-        FrequencyReadiness::After(0),
+        Readiness::AtFirstRead,
     ));
     let mut state = PhyState::new(PhyConfig::production());
     let parameters = state.rf_init_parameter_snapshot();
@@ -756,7 +744,7 @@ fn a_close_whose_bus_is_stuck_makes_its_other_writes_and_keeps_the_fault() {
             AnalogMaster::new(HostScript::StuckFrom(0), settled()),
             FromFacts,
         ),
-        FrequencyReadiness::After(0),
+        Readiness::AtFirstRead,
     );
     let (failed, record, written_stuck) = close(stuck);
     assert_eq!(failed, Err(super::PhyFault));
@@ -771,7 +759,7 @@ fn a_close_whose_bus_is_stuck_makes_its_other_writes_and_keeps_the_fault() {
 /// three take-downs.
 #[test]
 fn a_frequency_never_ready_ends_the_wake_after_its_take_downs() {
-    let mut log = JournalLog::new(frequency_ready(FrequencyReadiness::Never));
+    let mut log = JournalLog::new(frequency_ready(Readiness::Never));
     let (woken, record) = wake_to_its_ends(&mut log);
     assert_eq!(woken, Err(super::PhyFault));
     assert_eq!(
@@ -802,7 +790,7 @@ fn every_bus_wait_of_the_wake_that_runs_out_is_kept_in_the_record() {
                 AnalogMaster::new(HostScript::StuckFrom(from), settled()),
                 FromFacts,
             ),
-            FrequencyReadiness::After(0),
+            Readiness::AtFirstRead,
         ));
         let (woken, record) = wake_to_its_ends(&mut log);
         if woken == Ok(()) {

@@ -13,15 +13,13 @@ use oer_ip_espressif_fe_model::estimator::Accumulators;
 use oer_ip_espressif_fe_model::estimator::Activity;
 use oer_ip_espressif_fe_model::estimator::Estimator;
 use oer_ip_espressif_fe_model::estimator::EstimatorScript;
-use oer_ip_espressif_fe_model::estimator::Readiness;
 use oer_ip_espressif_fe_model::estimator::Signal;
-use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
-use oer_ip_espressif_fe_model::power_detector::Conversion;
 use oer_ip_espressif_fe_model::power_detector::Samples;
 use oer_ip_espressif_fe_model::power_detector::Sar;
 use oer_ip_espressif_fe_model::power_detector::SarScript;
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, JournalLog};
@@ -136,16 +134,16 @@ fn models(change: impl FnOnce(&mut PhyDevices<FromFacts>)) -> PhyDevices<FromFac
         ),
         FromFacts,
     );
-    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, Readiness::AtFirstRead);
     devices.fe.estimator = Estimator::new(EstimatorScript {
-        ready: Readiness::After(0),
+        ready: Readiness::AtFirstRead,
         beside: 0,
         activity: Activity::First(0),
         accumulators: Accumulators::Constant([0, 0, 0x40]),
         signal: Signal::Constant([0; 4]),
     });
     devices.fe.sar = Sar::new(SarScript {
-        ready: Conversion::After(0),
+        ready: Readiness::AtFirstRead,
         samples: Samples::Cycling {
             base: 0x0f0,
             step: 37,
@@ -724,7 +722,7 @@ fn a_failed_rx_gain_ends_in_the_common_branch_s_take_downs() {
         || {
             models(|devices| {
                 devices.fe.estimator = Estimator::new(EstimatorScript {
-                    ready: Readiness::For(0),
+                    ready: Readiness::StuckFrom(0),
                     beside: 0,
                     activity: Activity::First(0),
                     accumulators: Accumulators::Constant([0, 0, 0x40]),
@@ -798,7 +796,7 @@ fn a_failed_tx_dc_ends_in_the_transmit_branch_s_take_downs() {
         || {
             models(|devices| {
                 devices.fe.sar = Sar::new(SarScript {
-                    ready: Conversion::Never,
+                    ready: Readiness::Never,
                     samples: Samples::Cycling {
                         base: 0x0f0,
                         step: 37,
@@ -844,7 +842,7 @@ fn each_fault_is_recorded_at_the_tracking_s_site() {
             || {
                 models(|devices| {
                     devices.fe.frequency =
-                        FrequencySynthesizer::with_readiness(0, FrequencyReadiness::Never);
+                        FrequencySynthesizer::with_readiness(0, Readiness::Never);
                 })
             },
             fresh,
@@ -855,7 +853,7 @@ fn each_fault_is_recorded_at_the_tracking_s_site() {
             || {
                 models(|devices| {
                     devices.fe.estimator = Estimator::new(EstimatorScript {
-                        ready: Readiness::For(0),
+                        ready: Readiness::StuckFrom(0),
                         beside: 0,
                         activity: Activity::First(0),
                         accumulators: Accumulators::Constant([0, 0, 0x40]),
@@ -871,7 +869,7 @@ fn each_fault_is_recorded_at_the_tracking_s_site() {
             || {
                 models(|devices| {
                     devices.fe.sar = Sar::new(SarScript {
-                        ready: Conversion::Never,
+                        ready: Readiness::Never,
                         samples: Samples::Cycling {
                             base: 0x0f0,
                             step: 37,
@@ -1285,7 +1283,7 @@ fn a_decision_that_names_no_branch_writes_nothing() {
 fn a_failed_child_ends_the_pass_with_the_calibration_s_error() {
     let mut log = JournalLog::new(models(|devices| {
         devices.fe.estimator = Estimator::new(EstimatorScript {
-            ready: Readiness::For(0),
+            ready: Readiness::StuckFrom(0),
             beside: 0,
             activity: Activity::First(0),
             accumulators: Accumulators::Constant([0, 0, 0x40]),
@@ -1551,7 +1549,7 @@ fn rfpll_models(script: HostScript) -> PhyDevices<FromFacts, RfpllSpace> {
         ),
         FromFacts,
     );
-    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, Readiness::AtFirstRead);
     devices
 }
 
@@ -1788,8 +1786,7 @@ fn a_zero_delta_writes_nothing_into_the_frequency_memory() {
             ),
             FromFacts,
         );
-        devices.fe.frequency =
-            FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+        devices.fe.frequency = FrequencySynthesizer::with_readiness(0, Readiness::AtFirstRead);
         devices
     };
     let mut ours = None;
@@ -1862,7 +1859,7 @@ fn passed(
     let log = JournalLog::new(models(|devices| {
         devices.fe.frequency = FrequencySynthesizer::with_readiness(
             0,
-            FrequencyReadiness::After(crate::analog::rfpll::FREQUENCY_READY.samples() - 1),
+            Readiness::After(crate::journal_runs::LAST_READY_SAMPLE),
         );
     }));
     let log = &log;
@@ -1959,7 +1956,7 @@ fn a_common_branch_kept_for_a_busy_channel_stays_due() {
     let loud = || {
         models(|devices| {
             devices.fe.estimator = Estimator::new(EstimatorScript {
-                ready: Readiness::After(0),
+                ready: Readiness::AtFirstRead,
                 beside: 0,
                 activity: Activity::First(0),
                 accumulators: Accumulators::Constant([0, 0, 0x7fff_ffff]),

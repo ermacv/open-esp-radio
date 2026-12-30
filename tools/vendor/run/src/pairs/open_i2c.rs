@@ -108,9 +108,7 @@ fn models(_case: OpenI2c) -> Devices {
         WifiBaseband::Enabled,
         AnalogMaster::new(
             HostScript::Idle(HostIdle::AtFirstRead),
-            AnalogAsWritten::new(
-                oer_soc_espressif_esp32s31_drivers_radio_phy::PHY_I2C_SDM_STABLE_VALUE,
-            ),
+            AnalogAsWritten::new(oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::SDM_STABLE),
         ),
         super::written(),
     )
@@ -266,7 +264,7 @@ fn held_between_samples(steps: Vec<Step>) -> Vec<Step> {
             if command.direction == ReadWrite::Read
                 && command.address == SDM
                 && command.byte
-                    != oer_soc_espressif_esp32s31_drivers_radio_phy::PHY_I2C_SDM_STABLE_VALUE);
+                    != oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::SDM_STABLE);
         held.push(step);
     }
     held
@@ -299,7 +297,7 @@ enum Known {
 const PAIR_FOUND: Found = Found {
     known: Known::AsBegun,
     force: None,
-    analog: oer_soc_espressif_esp32s31_drivers_radio_phy::PHY_I2C_SDM_STABLE_VALUE,
+    analog: oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::SDM_STABLE,
 };
 
 /// A whole run's: the force that the registration holds since its first writes (`phy_force_txrx_off_new(1)`),

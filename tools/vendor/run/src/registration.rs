@@ -2,7 +2,6 @@
 //! given ESP-IDF's default `init_data` and a zeroed `cal_data`, against our
 //! `register_state`, each on a journal of its own over the same models.
 
-use core::cell::Cell;
 use oer_analysis_journal_run::{
     image::{Image, LoadError},
     planes::{self, Mark, Viewed},
@@ -10,27 +9,26 @@ use oer_analysis_journal_run::{
 };
 use oer_analysis_riscv_execute::{Contents, Reg, Segment};
 use oer_ip_espressif_fe_model::estimator::{
-    Accumulators, DcoCodes, Estimator, EstimatorScript, Readiness, Signal,
+    Accumulators, DcoCodes, Estimator, EstimatorScript, Signal,
 };
-use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
-use oer_ip_espressif_fe_model::power_detector::Conversion;
+use oer_ip_espressif_fe_model::power_detector::SEEN_READY_BEHIND_A_TRIGGER;
 use oer_ip_espressif_fe_model::power_detector::Samples;
 use oer_ip_espressif_fe_model::power_detector::Sar;
 use oer_ip_espressif_fe_model::power_detector::SarScript;
-use oer_ip_espressif_fe_model::transmit_dc_offset::{
-    Comparator, Measurement, TxDcMeasurement, TxDcScript,
-};
+use oer_ip_espressif_fe_model::readiness::Readiness;
+use oer_ip_espressif_fe_model::transmit_dc_offset::{Comparator, TxDcMeasurement, TxDcScript};
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
 use oer_portable_machine_model::JournalPlaces;
+use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, EntryIndex, JournalLog, Region, RunInstant, offset};
+use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::{Address as ImageAddress, Image as Space, Offset};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PhyConfig, PhyState, fault::PhyFault, register_state,
 };
 use oer_soc_espressif_esp32s31_hal::analog_i2c;
-use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_hal::{
     radio::clocks::WithCalibration,
     radio::owner::{CalibrationAccess, SensedHardware},
@@ -39,6 +37,7 @@ use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogSpace;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{BehindTheSupply, ChargePump};
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
@@ -102,65 +101,8 @@ pub const ARGUMENTS: [(Reg, u32); 3] = [
     (Reg::constant::<12>(), PHY_RF_CAL_FULL),
 ];
 
-/// The analog registers as written, but two reads that end a wait, each
-/// read as the hardware reads it once ready:
-///
-/// - the SDM's sample reads stable, the analog supply settled. SOURCE: rev0
-///   ROM `phy_wait_i2c_sdm_stable` samples the byte until it reads the PHY
-///   crate's `PHY_I2C_SDM_STABLE_VALUE`, or until the MAC's microsecond
-///   counter has moved 9 999 µs, a counter the models do not move: without
-///   this answer the wait has no end;
-/// - the RFPLL charge pump's status reads locked, its result field as
-///   written. SOURCE: rev0 ROM `phy_rfpll_chgp_cal` reads the lock status
-///   up to 100 times, 20 µs apart, and prints when it never sees it
-///   (`CHARGE_PUMP_POLL` in the PHY crate).
-pub struct Settled {
-    space: AnalogAsWritten,
-    /// The reads of either, since the last write to the space, that find it not there yet.
-    unsettled: u32,
-    /// Those reads so far.
-    reads: Cell<u32>,
-}
-
-impl Settled {
-    /// Over `space`, each there behind `unsettled` reads.
-    pub const fn behind(unsettled: u32, space: AnalogAsWritten) -> Self {
-        Self {
-            space,
-            unsettled,
-            reads: Cell::new(0),
-        }
-    }
-
-    /// Whether this read of one of the two finds it there.
-    fn is_there(&self) -> bool {
-        let earlier = self.reads.get();
-        self.reads.set(earlier.saturating_add(1));
-        earlier >= self.unsettled
-    }
-}
-
-impl AnalogSpace for Settled {
-    fn written(&self, address: Address, byte: u8, now: RunInstant) {
-        self.reads.set(0);
-        self.space.written(address, byte, now);
-    }
-
-    fn answer(&self, address: Address, now: RunInstant) -> u8 {
-        use analog_i2c::rfpll::charge_pump_lock_status::{ADDRESS, CHARGE_PUMP_LOCK_STATUS};
-        let byte = self.space.answer(address, now);
-        if address == analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
-            let stable = oer_soc_espressif_esp32s31_drivers_radio_phy::PHY_I2C_SDM_STABLE_VALUE;
-            if self.is_there() { stable } else { !stable }
-        } else if address == ADDRESS {
-            CHARGE_PUMP_LOCK_STATUS
-                .place(u8::from(self.is_there()))
-                .map_or(byte, |locked| locked.apply(byte))
-        } else {
-            byte
-        }
-    }
-}
+/// The analog registers as written, behind the supply and with the charge pump among them.
+pub type Analog = BehindTheSupply<ChargePump<AnalogAsWritten>>;
 
 /// The eFuse block, which `phy_get_mac_addr` reads for the station's MAC
 /// address: on the journal, reading zero, a block never programmed. The
@@ -169,7 +111,7 @@ impl AnalogSpace for Settled {
 const EFUSE: Region = oer_soc_espressif_esp32s31_testing_models::regions::efuse::REGION;
 
 /// The models' type.
-pub type Devices = PhyDevices<FromFacts, Settled>;
+pub type Devices = PhyDevices<FromFacts, Analog>;
 
 /// What the devices measure in a comparison. Each answers by what it was given and not by how often
 /// it was read, for the two sides read a word unequally often where a pair says so.
@@ -199,26 +141,32 @@ impl World {
         }
     }
 
-    /// Made up: more than one read each, and no length that a side gives up at.
+    /// The detector at the border that a board gave, the others made up. Each is longer than either side takes to
+    /// its first look, so that both find the device busy, and shorter than what a side gives up at. So the
+    /// synthesizer takes twice what a board's did ([`super::pairs::synthesizer_ready`] has that): a wake looks at it
+    /// only behind four commands of the bus. The supply's and the pump's looks stand in the record one by one, and
+    /// their times end behind the first look of both.
     const fn takes(self) -> Takes {
         match self {
             Self::Still => Takes {
-                pbus: 0,
-                analog: 0,
-                settling: 0,
-                synthesizer: 0,
-                detector: 0,
+                pbus: Duration::ZERO,
+                analog: Duration::ZERO,
+                supply: Duration::ZERO,
+                pump: Duration::ZERO,
+                synthesizer: Duration::ZERO,
+                detector: Duration::ZERO,
                 estimator: 0,
-                tx_dc: 0,
+                tx_dc: Duration::ZERO,
             },
             Self::Moving | Self::Far => Takes {
-                pbus: 2,
-                analog: 3,
-                settling: 2,
-                synthesizer: 4,
-                detector: 2,
+                pbus: Duration::from_micros(10),
+                analog: Duration::from_micros(10),
+                supply: Duration::from_micros(8),
+                pump: Duration::from_micros(30),
+                synthesizer: Duration::from_micros(60),
+                detector: SEEN_READY_BEHIND_A_TRIGGER,
                 estimator: 3,
-                tx_dc: 2,
+                tx_dc: Duration::from_micros(15),
             },
         }
     }
@@ -246,23 +194,26 @@ impl World {
     }
 }
 
-/// How long each device takes: the reads of its status that find it busy behind what started it. Counted in reads and
-/// not in time, for the two sides' clocks move otherwise; and the hold that a side makes between them is its own.
+/// How long each device takes, by the run's time behind what started it. The two sides look at it at a pace of
+/// their own, and the last look of a wait is what a run keeps.
 struct Takes {
     /// PBUS, behind a force test.
-    pbus: u32,
+    pbus: Duration,
     /// A host of the analog bus, behind a command.
-    analog: u32,
-    /// The analog supply's settling and the charge pump's lock.
-    settling: u32,
+    analog: Duration,
+    /// The analog supply's settling behind its power.
+    supply: Duration,
+    /// The charge pump's lock behind its pulse.
+    pump: Duration,
     /// The frequency synthesizer, behind a channel's switch.
-    synthesizer: u32,
+    synthesizer: Duration,
     /// The power detector's conversion.
-    detector: u32,
-    /// The receive estimator's measurement.
+    detector: Duration,
+    /// The receive estimator's measurement, by its busy reads: the vendor waits for it in a loop of two words, which
+    /// moves no clock of his run ([`Readiness::BusyReads`]).
     estimator: u32,
     /// The TX DC's measurement.
-    tx_dc: u32,
+    tx_dc: Duration,
 }
 
 /// A receiver whose offset lies a little off the middle of each DCO's range, on either side of it, and a
@@ -325,7 +276,7 @@ impl Detector {
             Self::Far => Samples::OfDcos(far),
         };
         SarScript {
-            ready: Conversion::After(0),
+            ready: Readiness::AtFirstRead,
             samples,
         }
     }
@@ -357,26 +308,32 @@ fn far(codes: [u16; 2]) -> u16 {
 pub fn devices(world: World) -> Devices {
     let takes = world.takes();
     let mut devices = PhyDevices::with_analog(
-        PbusScript::BusyReads(takes.pbus),
+        PbusScript::Idle(HostIdle::AfterEachCommand(takes.pbus)),
         WifiBaseband::Enabled,
         AnalogMaster::new(
-            HostScript::BusyReads(takes.analog),
-            Settled::behind(takes.settling, behind_a_power_cycle()),
+            HostScript::Idle(HostIdle::AfterEachCommand(takes.analog)),
+            BehindTheSupply::new(
+                HostIdle::AfterEachCommand(takes.supply),
+                ChargePump::new(
+                    HostIdle::AfterEachCommand(takes.pump),
+                    behind_a_power_cycle(),
+                ),
+            ),
         ),
         FromFacts,
     );
     devices.fe.frequency =
-        FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(takes.synthesizer));
+        FrequencySynthesizer::with_readiness(0, Readiness::After(takes.synthesizer));
     devices.fe.sar = Sar::new(SarScript {
-        ready: Conversion::After(takes.detector),
+        ready: Readiness::After(takes.detector),
         ..world.detector().script()
     });
     devices.fe.estimator = Estimator::new(EstimatorScript {
-        ready: Readiness::After(takes.estimator),
+        ready: Readiness::BusyReads(takes.estimator),
         ..world.estimator()
     });
     devices.fe.tx_dc = TxDcMeasurement::new(TxDcScript {
-        ready: Measurement::After(takes.tx_dc),
+        ready: Readiness::After(takes.tx_dc),
         ..world.tx_dc()
     });
     devices
@@ -481,14 +438,14 @@ pub struct Compared {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct State {
     pub memories: Vec<(Region, Vec<u32>)>,
-    pub analog: Vec<(Address, u8)>,
+    pub analog: Vec<(analog_i2c::Address, u8)>,
 }
 
 /// The state `log`'s models hold.
 pub fn state(log: &JournalLog<Devices, Mark>) -> State {
     State {
         memories: log.memories(),
-        analog: log.answers().analog.space().space.written_bytes(),
+        analog: log.answers().analog.space().space().space().written_bytes(),
     }
 }
 
@@ -777,70 +734,6 @@ pub fn compare(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_settled_devices_answer_stable_and_locked_and_the_rest_as_written() {
-        use analog_i2c::rfpll::charge_pump_lock_status::{ADDRESS, CHARGE_PUMP_LOCK_STATUS};
-        let space = Settled::behind(0, AnalogAsWritten::behind_the_sensor_s_power_on());
-        let sdm = analog_i2c::sdm::update_enable::UPDATE_ENABLE.address();
-        assert_eq!(
-            space.answer(sdm, oer_portable_machine_model::RunInstant::from_micros(0)),
-            oer_soc_espressif_esp32s31_drivers_radio_phy::PHY_I2C_SDM_STABLE_VALUE
-        );
-        space.written(
-            sdm,
-            0x11,
-            oer_portable_machine_model::RunInstant::from_micros(0),
-        );
-        assert_eq!(
-            space.answer(sdm, oer_portable_machine_model::RunInstant::from_micros(1)),
-            oer_soc_espressif_esp32s31_drivers_radio_phy::PHY_I2C_SDM_STABLE_VALUE,
-            "a write does not unsettle the sample"
-        );
-        // The lock status: its lock bit set, every other bit as written.
-        let unlocked = CHARGE_PUMP_LOCK_STATUS
-            .place(0)
-            .expect("one bit")
-            .apply(0xff);
-        space.written(
-            ADDRESS,
-            unlocked,
-            oer_portable_machine_model::RunInstant::from_micros(0),
-        );
-        assert_eq!(
-            space.answer(
-                ADDRESS,
-                oer_portable_machine_model::RunInstant::from_micros(0)
-            ),
-            0xff
-        );
-        space.written(
-            ADDRESS,
-            0,
-            oer_portable_machine_model::RunInstant::from_micros(0),
-        );
-        assert_eq!(
-            space.answer(
-                ADDRESS,
-                oer_portable_machine_model::RunInstant::from_micros(0)
-            ),
-            CHARGE_PUMP_LOCK_STATUS.place(1).expect("one bit").apply(0)
-        );
-        // Another address reads as written.
-        let other = analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS;
-        space.written(
-            other,
-            0x2a,
-            oer_portable_machine_model::RunInstant::from_micros(0),
-        );
-        assert_eq!(
-            space.answer(
-                other,
-                oer_portable_machine_model::RunInstant::from_micros(0)
-            ),
-            0x2a
-        );
-    }
 
     #[test]
     fn a_stop_s_address_is_named_by_what_the_run_was_given() {

@@ -12,9 +12,11 @@ use oer_ip_espressif_fe_block::registers::{
     power_detector_sar_result_3,
 };
 use oer_portable_machine_model::{BlockWords, Read, Write, offset};
+use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::Offset;
 
 use crate::pbus::Pbus;
+use crate::readiness::{Begun, Readiness};
 use oer_ip_espressif_fe_block::registers::pbus_command::{Path as PbusPath, Selector};
 
 /// The words of the front-end block a copy holds: the block's window.
@@ -28,20 +30,11 @@ const OTHER_RESULTS: [Offset; 3] = [
     offset!(power_detector_sar_result_3::OFFSET),
 ];
 
-/// When a conversion reads ready, counted in reads of the ready status
-/// since the trigger that started it (made up for a test: how long a
-/// conversion takes is the stand's).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Conversion {
-    /// From the read that follows this many reads since the trigger; none
-    /// started: never.
-    After(u32),
-    /// At its first read for the conversions before this one, counted from
-    /// 0, and never from it on.
-    StuckFrom(u32),
-    /// Never: every read finds the conversion busy.
-    Never,
-}
+/// How long behind its trigger a conversion was first seen ready, a border and not its length: the
+/// store is uncertain by 0.725 us and nothing looked before.
+///
+/// SOURCE(esp32s31): HW17_S31_SAR_REVIEW_20261027 (20.125 us, one board).
+pub const SEEN_READY_BEHIND_A_TRIGGER: Duration = Duration::from_micros(21);
 
 /// What the SAR's sample reads, by the reads of it before (made up for a
 /// test: a tone's power as the detector measures it). Both lanes of all four result words hold it:
@@ -88,7 +81,7 @@ impl Samples {
 #[derive(Clone, Copy, Debug)]
 pub struct SarScript {
     /// When a conversion reads ready.
-    pub ready: Conversion,
+    pub ready: Readiness,
     /// What the sample reads.
     pub samples: Samples,
 }
@@ -96,7 +89,7 @@ pub struct SarScript {
 impl SarScript {
     /// Each conversion ready at its first read, every sample zero.
     pub const QUIET: Self = Self {
-        ready: Conversion::After(0),
+        ready: Readiness::AtFirstRead,
         samples: Samples::Constant(0),
     };
 }
@@ -104,8 +97,8 @@ impl SarScript {
 /// The power detector's SAR.
 ///
 /// - A write of the control word whose trigger rises (set where the word
-///   as last written held it clear) starts a conversion; the reads of the
-///   ready status count from it.
+///   as last written held it clear) starts a conversion, and its time runs
+///   from there.
 /// - The ready status's field reads all set when the conversion is ready
 ///   and clear otherwise, the sample's field as the script says; each is
 ///   read-only, placed by its generated mask over the word as written.
@@ -116,13 +109,8 @@ impl SarScript {
 #[derive(Debug)]
 pub struct Sar {
     script: SarScript,
-    /// The control word as last written.
-    control: Cell<u32>,
-    /// The reads of the ready status since the last conversion started;
-    /// none before the first.
-    since_trigger: Cell<Option<u32>>,
     /// The conversions started.
-    conversions: Cell<u32>,
+    begun: Begun,
     /// The reads of the sample.
     samples: Cell<u32>,
 }
@@ -132,16 +120,14 @@ impl Sar {
     pub const fn new(script: SarScript) -> Self {
         Self {
             script,
-            control: Cell::new(0),
-            since_trigger: Cell::new(None),
-            conversions: Cell::new(0),
+            begun: Begun::none(),
             samples: Cell::new(0),
         }
     }
 
     /// The conversions started.
     pub fn conversions(&self) -> u32 {
-        self.conversions.get()
+        self.begun.count()
     }
 
     /// The reads of the sample.
@@ -164,12 +150,9 @@ impl Sar {
         if write.offset != offset!(power_detector_control::OFFSET) {
             return;
         }
-        if Self::triggered(write.word) && !Self::triggered(self.control.get()) {
-            self.since_trigger.set(Some(0));
-            self.conversions
-                .set(self.conversions.get().saturating_add(1));
+        if Self::triggered(write.word) && !Self::triggered(write.before) {
+            self.begun.begin(write.now);
         }
-        self.control.set(write.word);
     }
 
     /// `read` comes: what the device holds then in a word of its own is put into `block`.
@@ -197,15 +180,7 @@ impl Sar {
     fn found(&self, read: &Read, pbus: &Pbus) -> Option<(u32, u32)> {
         match read.offset {
             at if at == offset!(power_detector_sar_control_status::OFFSET) => {
-                let since = self.since_trigger.get();
-                let ready = match (self.script.ready, since) {
-                    (Conversion::After(reads), Some(since)) => since >= reads,
-                    (Conversion::StuckFrom(stuck), Some(_)) => self.conversions.get() <= stuck,
-                    (Conversion::After(_) | Conversion::StuckFrom(_), None)
-                    | (Conversion::Never, _) => false,
-                };
-                self.since_trigger
-                    .set(since.map(|reads| reads.saturating_add(1)));
+                let ready = self.begun.is_ready(self.script.ready, read.now);
                 use power_detector_sar_control_status::SAR_READY_MASK;
                 Some((SAR_READY_MASK, if ready { SAR_READY_MASK } else { 0 }))
             }

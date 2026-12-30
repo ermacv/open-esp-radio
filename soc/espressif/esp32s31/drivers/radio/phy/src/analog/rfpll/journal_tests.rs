@@ -3,10 +3,12 @@
 //! lock poll and its record, the ready poll and its bound, and the fault
 //! at each command, read from the journal and the record.
 
+use crate::journal_runs::LAST_READY_SAMPLE;
 use core::cell::Cell;
-use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
+use oer_ip_espressif_fe_model::frequency::READY_BEHIND_A_SWITCH;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Access, Entry, JournalLog, RunInstant};
 use oer_portable_time_values::Duration;
@@ -191,7 +193,7 @@ pub(crate) fn models<S: AnalogSpace>(script: HostScript, space: S) -> Devices<S>
 }
 
 /// `devices` with the table frequency ready as `readiness` says.
-fn ready_as<S: AnalogSpace>(mut devices: Devices<S>, readiness: FrequencyReadiness) -> Devices<S> {
+fn ready_as<S: AnalogSpace>(mut devices: Devices<S>, readiness: Readiness) -> Devices<S> {
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, readiness);
     devices
 }
@@ -595,7 +597,7 @@ fn the_direct_frequency_ends_done_or_at_the_command_that_ran_out() {
 /// What a table run ended in: its result, its record, when it ended, and its accesses.
 fn table(
     frequency: TableFrequency,
-    ready: FrequencyReadiness,
+    ready: Readiness,
 ) -> (Result<(), PhyFault>, PhyRecord, RunInstant, Vec<Access>) {
     let log = JournalLog::new(ready_as(idle(), ready));
     let counter = &log;
@@ -612,15 +614,18 @@ fn table(
     (result, record, counter.time().now(), log.accesses())
 }
 
+/// A microsecond past the last sample of the wait.
+const PAST_THE_LAST: Duration = LAST_READY_SAMPLE.saturating_add(Duration::from_micros(1));
+
 #[test]
 fn the_table_frequency_polls_its_ready_samples_and_records_a_frequency_not_ready() {
     let samples = FREQUENCY_READY.samples();
     for (ready, done) in [
-        (FrequencyReadiness::After(0), true),
-        (FrequencyReadiness::After(3), true),
-        (FrequencyReadiness::After(samples - 1), true),
-        (FrequencyReadiness::After(samples), false),
-        (FrequencyReadiness::Never, false),
+        (Readiness::AtFirstRead, true),
+        (Readiness::After(READY_BEHIND_A_SWITCH), true),
+        (Readiness::After(LAST_READY_SAMPLE), true),
+        (Readiness::After(PAST_THE_LAST), false),
+        (Readiness::Never, false),
     ] {
         let (result, record, ended, accesses) = table(table_frequency!(6), ready);
         if done {
@@ -643,8 +648,8 @@ fn the_table_frequency_polls_its_ready_samples_and_records_a_frequency_not_ready
         );
     }
     // A frequency not ready leaves the NRX unset: fewer accesses than done.
-    let done = table(table_frequency!(6), FrequencyReadiness::After(samples - 1)).3;
-    let not = table(table_frequency!(6), FrequencyReadiness::After(samples)).3;
+    let done = table(table_frequency!(6), Readiness::After(LAST_READY_SAMPLE)).3;
+    let not = table(table_frequency!(6), Readiness::After(PAST_THE_LAST)).3;
     assert!(done.len() > not.len());
 }
 
@@ -653,7 +658,7 @@ fn the_table_frequency_polls_its_ready_samples_and_records_a_frequency_not_ready
 fn nrx_write(mhz: Option<u16>) -> Access {
     use oer_ip_espressif_wifi_bb_block::channel::ReceiverMhz;
     use oer_soc_espressif_esp32s31_hal::radio::phy::baseband_channel;
-    let log = JournalLog::new(ready_as(idle(), FrequencyReadiness::After(0)));
+    let log = JournalLog::new(ready_as(idle(), Readiness::AtFirstRead));
     let counter = &log;
     let mut record = PhyRecord::CLEAN;
     let result = with_sensed_hardware(&log, |hardware| {
@@ -691,19 +696,20 @@ fn a_table_frequency_sets_the_nrx_to_its_own_mhz() {
 fn the_ready_poll_settles_a_microsecond_between_each_two_samples_and_none_before_the_first() {
     // On a counter a microsecond a sample each settle ends a sample past
     // its limit: the switch's 1 µs and 10 µs, then 1 µs a busy sample.
-    let at_once = table(table_frequency!(6), FrequencyReadiness::After(0))
+    let at_once = table(table_frequency!(6), Readiness::AtFirstRead)
         .2
         .as_micros();
     assert_eq!(at_once, 1 + 10 + 2 * SAMPLE_PAST);
     for busy in [1, 5, 40] {
-        let micros = table(table_frequency!(6), FrequencyReadiness::After(busy))
-            .2
-            .as_micros();
-        assert_eq!(
-            micros - at_once,
-            u64::from(busy) * (1 + SAMPLE_PAST),
-            "{busy}"
-        );
+        let micros = table(
+            table_frequency!(6),
+            Readiness::After(Duration::from_micros(
+                1 + 10 + 2 * SAMPLE_PAST + busy * (1 + SAMPLE_PAST),
+            )),
+        )
+        .2
+        .as_micros();
+        assert_eq!(micros - at_once, busy * (1 + SAMPLE_PAST), "{busy}");
     }
 }
 
@@ -715,8 +721,8 @@ fn a_channel_and_its_mhz_select_the_same_table_frequency() {
         assert_eq!(by_channel, by_mhz);
         assert_eq!(by_mhz.mhz(), mhz);
         assert_eq!(
-            table(by_channel, FrequencyReadiness::After(0)).3,
-            table(by_mhz, FrequencyReadiness::After(0)).3
+            table(by_channel, Readiness::AtFirstRead).3,
+            table(by_mhz, Readiness::AtFirstRead).3
         );
     }
 }

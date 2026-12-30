@@ -386,27 +386,6 @@ fn each_host_reads_busy_as_its_own_script_says() {
     }
 }
 
-/// Busy for so many reads behind each host's own command, whatever the time.
-#[test]
-fn a_host_busy_for_reads_counts_its_own_behind_each_command() {
-    let log = JournalLog::new(scripted(HostScript::BusyReads(2)));
-    let mut master = master(&log);
-    assert!(!is_busy(&master, Host::Host0), "no command before");
-    for _ in 0..2 {
-        publish_command(
-            &mut master,
-            Host::Host0,
-            Address::new(0x69, 4),
-            0,
-            ReadWrite::Read,
-        );
-        assert!(is_busy(&master, Host::Host0));
-        assert!(!is_busy(&master, Host::Host1), "it has no command");
-        assert!(is_busy(&master, Host::Host0));
-        assert!(!is_busy(&master, Host::Host0));
-    }
-}
-
 #[test]
 fn the_data_is_one_read_of_the_host_s_data_field() {
     // A read command published on each host, then its data: the register's

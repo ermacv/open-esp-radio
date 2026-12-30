@@ -6,6 +6,7 @@
 //! - [`estimator`]: the estimator of the receiver's I and Q, which reads the levels PBUS forces;
 //! - [`frequency`]: the synthesizer's memory and the channel's switch;
 //! - [`power_detector`]: the power detector's converter, which reads the codes PBUS forces;
+//! - [`readiness`]: when a measurement of the last four reads ready;
 //! - [`transmit_dc_offset`]: the measurement of the transmitter's DC offset.
 #![no_std]
 #![forbid(unsafe_code)]
@@ -17,4 +18,5 @@ pub mod frequency;
 pub mod pbus;
 pub mod pbus_memory;
 pub mod power_detector;
+pub mod readiness;
 pub mod transmit_dc_offset;

@@ -7,11 +7,10 @@ use oer_ip_espressif_fe_model::estimator::Accumulators;
 use oer_ip_espressif_fe_model::estimator::Activity;
 use oer_ip_espressif_fe_model::estimator::Estimator;
 use oer_ip_espressif_fe_model::estimator::EstimatorScript;
-use oer_ip_espressif_fe_model::estimator::Readiness;
 use oer_ip_espressif_fe_model::estimator::Signal;
-use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, JournalLog, compare_runs};
@@ -23,6 +22,7 @@ use oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogSpace;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::BehindTheSupply;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
@@ -64,8 +64,8 @@ enum Sar2 {
     Set,
 }
 
-/// The analog registers as written, but the SDM's sample, which reads
-/// stable at once, and the SAR2's initial code, which reads as `sar2`.
+/// The analog registers as written, but the SAR2's initial code, which
+/// reads as `sar2`.
 struct Analog {
     written: AnalogAsWritten,
     sar2: Sar2,
@@ -81,9 +81,7 @@ impl AnalogSpace for Analog {
     }
 
     fn answer(&self, address: Address, now: oer_portable_machine_model::RunInstant) -> u8 {
-        if address == analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
-            crate::analog::i2c::PHY_I2C_SDM_STABLE_VALUE
-        } else if address == SAR2_CODE.address() && self.sar2 == Sar2::Set {
+        if address == SAR2_CODE.address() && self.sar2 == Sar2::Set {
             0xff
         } else {
             self.written.answer(address, now)
@@ -91,7 +89,7 @@ impl AnalogSpace for Analog {
     }
 }
 
-type Devices = PhyDevices<FromFacts, Analog>;
+type Devices = PhyDevices<FromFacts, BehindTheSupply<Analog>>;
 
 /// Every wait over at its first read, the estimator ready with a signal
 /// steady but for a dip at one candidate of the low pass (made up for a
@@ -102,16 +100,16 @@ fn models(sar2: Sar2) -> Devices {
         WifiBaseband::Enabled,
         AnalogMaster::new(
             HostScript::Idle(HostIdle::AtFirstRead),
-            Analog {
+            BehindTheSupply::settled(Analog {
                 written: AnalogAsWritten::behind_the_sensor_s_power_on(),
                 sar2,
-            },
+            }),
         ),
         FromFacts,
     );
-    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, Readiness::AtFirstRead);
     devices.fe.estimator = Estimator::new(EstimatorScript {
-        ready: Readiness::After(0),
+        ready: Readiness::AtFirstRead,
         beside: 0,
         activity: Activity::First(0),
         accumulators: Accumulators::Constant([0, 0, 0x0080_0000]),

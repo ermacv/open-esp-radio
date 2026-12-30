@@ -23,16 +23,17 @@ use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogSpace;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::bus_view;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{BehindTheSupply, ChargePump};
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 use super::{
-    Address, FilterCodes, PHY_I2C_SDM_STABLE_VALUE, PhyRfInitParameterSnapshot, Sar2InitialCode,
-    SdmStability, adc_rate, analog_i2c, bias_registers, enable_bbpll_calibration, filter_dcap,
-    i2c_init1, open_i2c_power, open_i2c_xpd, rc_calibration, rc_calibration_settings,
-    read_charge_pump, read_sar2_initial_code, rfpll_charge_pump, sar2_initialization,
+    Address, FilterCodes, PhyRfInitParameterSnapshot, Sar2InitialCode, SdmStability, adc_rate,
+    analog_i2c, bias_registers, enable_bbpll_calibration, filter_dcap, i2c_init1, open_i2c_power,
+    open_i2c_xpd, rc_calibration, rc_calibration_settings, read_charge_pump,
+    read_sar2_initial_code, rfpll_charge_pump, sar2_initialization,
 };
 use crate::{
     fault::PhyFault,
@@ -819,30 +820,6 @@ fn the_rc_calibration_runs_the_rom_s_order() {
 
 const PUMP_SITE: WaitSite = WaitSite::ColdChargePump;
 
-/// When a device's state reads reached: from this long after its start
-/// on the run's time, or never.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Lock {
-    After(Duration),
-    Never,
-}
-
-impl Lock {
-    /// Reached at `now`, started at `start`; never before a start.
-    fn reached(
-        self,
-        now: oer_portable_machine_model::RunInstant,
-        start: Option<oer_portable_machine_model::RunInstant>,
-    ) -> bool {
-        match (self, start) {
-            (Lock::After(after), Some(start)) => now
-                .checked_duration_since(start)
-                .is_some_and(|passed| passed.as_micros() >= after.as_micros()),
-            _ => false,
-        }
-    }
-}
-
 /// `micros` microseconds.
 const fn micros(micros: u64) -> Duration {
     Duration::from_micros(micros)
@@ -852,64 +829,21 @@ const fn micros(micros: u64) -> Duration {
 /// other lanes set, its field clear.
 const VALUE_BYTE: u8 = 0xe0;
 
-/// The charge pump: its value's byte as written, [`VALUE_BYTE`] before; its
-/// status with the lock as `lock` says, from the last write of the
-/// calibration's byte, and the result `result`. Every other register reads
-/// [`ANSWERED`].
-///
-/// SOURCE: rev0 ROM `phy_rfpll_chgp_cal`: the
-/// calibration starts at its pulse's rising edge, the last write of that
-/// byte before the lock poll; the lock is polled after it.
-struct Pump {
-    lock: Lock,
-    result: u8,
-    /// The status's reads so far.
-    status_reads: Cell<u32>,
-    /// The value's byte as last written; none before.
-    value: Cell<Option<u8>>,
-    /// When the calibration's byte was last written; none before.
-    pulsed_at: Cell<Option<oer_portable_machine_model::RunInstant>>,
-}
-
-fn pump(lock: Lock, result: u8) -> Pump {
-    Pump {
-        lock,
-        result,
-        status_reads: Cell::new(0),
-        value: Cell::new(None),
-        pulsed_at: Cell::new(None),
+/// The charge pump, locked as `lock` says from its calibration's pulse, with the result `result`, its
+/// value's byte [`VALUE_BYTE`] before the run writes it. Every other register reads [`ANSWERED`].
+fn pump(lock: HostIdle, result: u8) -> ChargePump<AnalogAsWritten> {
+    use analog_i2c::rfpll::{
+        charge_pump_calibration_enable::ADDRESS as VALUE,
+        charge_pump_lock_status::{ADDRESS as STATUS, CHARGE_PUMP_RESULT},
+    };
+    let space = AnalogAsWritten::new(ANSWERED);
+    let result = CHARGE_PUMP_RESULT
+        .place(result)
+        .expect("the result fits its field");
+    for (address, byte) in [(STATUS, result.apply(0)), (VALUE, VALUE_BYTE)] {
+        space.written(address, byte, oer_portable_machine_model::RunInstant::EPOCH);
     }
-}
-
-impl AnalogSpace for Pump {
-    fn written(&self, address: Address, byte: u8, now: oer_portable_machine_model::RunInstant) {
-        if address == analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS {
-            self.value.set(Some(byte));
-            self.pulsed_at.set(Some(now));
-        }
-    }
-
-    fn answer(&self, address: Address, now: oer_portable_machine_model::RunInstant) -> u8 {
-        use analog_i2c::rfpll::charge_pump_lock_status::{
-            ADDRESS, CHARGE_PUMP_LOCK_STATUS, CHARGE_PUMP_RESULT,
-        };
-        if address == analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS {
-            return self.value.get().unwrap_or(VALUE_BYTE);
-        }
-        if address != ADDRESS {
-            return ANSWERED;
-        }
-        self.status_reads
-            .set(self.status_reads.get().saturating_add(1));
-        let locked = self.lock.reached(now, self.pulsed_at.get());
-        let lock = CHARGE_PUMP_LOCK_STATUS
-            .place(u8::from(locked))
-            .expect("one bit");
-        let result = CHARGE_PUMP_RESULT
-            .place(self.result)
-            .expect("the result fits its field");
-        result.apply(lock.apply(0))
-    }
+    ChargePump::new(lock, space)
 }
 
 fn charge_pump<S: AnalogSpace>(
@@ -936,13 +870,25 @@ fn the_charge_pump_polls_its_lock_and_goes_on_without_it() {
     // The lock read `n` falls `n` periods after the pulse: a lock from that
     // time on is seen by it, a lock a microsecond later by the next.
     for (lock, observed, lock_reads) in [
-        (Lock::After(micros(0)), true, 1),
-        (Lock::After(micros(lock_read_at(1))), true, 1),
-        (Lock::After(micros(lock_read_at(1) + 1)), true, 2),
-        (Lock::After(micros(lock_read_at(5))), true, 5),
-        (Lock::After(micros(lock_read_at(100))), true, 100),
-        (Lock::After(micros(lock_read_at(100) + 1)), false, 100),
-        (Lock::Never, false, 100),
+        (HostIdle::AfterEachCommand(micros(0)), true, 1),
+        (HostIdle::AfterEachCommand(micros(lock_read_at(1))), true, 1),
+        (
+            HostIdle::AfterEachCommand(micros(lock_read_at(1) + 1)),
+            true,
+            2,
+        ),
+        (HostIdle::AfterEachCommand(micros(lock_read_at(5))), true, 5),
+        (
+            HostIdle::AfterEachCommand(micros(lock_read_at(100))),
+            true,
+            100,
+        ),
+        (
+            HostIdle::AfterEachCommand(micros(lock_read_at(100) + 1)),
+            false,
+            100,
+        ),
+        (HostIdle::Never, false, 100),
     ] {
         let run = charge_pump(devices(
             HostScript::Idle(HostIdle::AtFirstRead),
@@ -957,7 +903,7 @@ fn the_charge_pump_polls_its_lock_and_goes_on_without_it() {
         assert_eq!(run.commands(), 12 + lock_reads, "{lock:?}");
         // The lock reads, and the result's read, of the status byte.
         assert_eq!(
-            run.analog().space().status_reads.get(),
+            run.analog().space().status_reads(),
             u32::try_from(lock_reads + 1).expect("small"),
             "{lock:?}"
         );
@@ -972,7 +918,10 @@ fn the_charge_pump_polls_its_lock_and_goes_on_without_it() {
         // the run wrote there.
         assert_eq!(
             Some(outcome.byte.get()),
-            run.analog().space().value.get(),
+            run.analog()
+                .space()
+                .space()
+                .byte(analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS),
             "{lock:?}"
         );
     }
@@ -993,7 +942,7 @@ fn the_charge_pump_runs_the_rom_s_order() {
         || {
             devices(
                 HostScript::Idle(HostIdle::AtFirstRead),
-                pump(Lock::After(micros(lock_read_at(3))), 3),
+                pump(HostIdle::AfterEachCommand(micros(lock_read_at(3))), 3),
             )
         },
         |counter, hardware| {
@@ -1029,14 +978,14 @@ fn the_charge_pump_writes_its_adjusted_value_at_most_the_field_s_largest() {
     for (result, adjusted) in [(0, 9), (3, 12), (18, 30), (19, 31), (20, 31), (0x1f, 31)] {
         let run = charge_pump(devices(
             HostScript::Idle(HostIdle::AtFirstRead),
-            pump(Lock::After(micros(0)), result),
+            pump(HostIdle::AfterEachCommand(micros(0)), result),
         ));
         assert!(run.result.is_ok());
         let byte = run
             .analog()
             .space()
-            .value
-            .get()
+            .space()
+            .byte(analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS)
             .expect("the run wrote the value's byte");
         assert_eq!(value.extract(byte), adjusted, "{result}");
     }
@@ -1049,7 +998,7 @@ fn the_charge_pump_stops_at_each_command_and_records_it() {
         charge_pump(devices(
             HostScript::StuckFrom(command),
             // Seen at its second read.
-            pump(Lock::After(micros(lock_read_at(2))), 3),
+            pump(HostIdle::AfterEachCommand(micros(lock_read_at(2))), 3),
         ))
         .ends_at_the_bus(command + 1, PUMP_SITE);
     }
@@ -1058,40 +1007,10 @@ fn the_charge_pump_stops_at_each_command_and_records_it() {
 // ---------------------------------------------------------------------------
 // The analog supply's opening.
 
-/// The SDM: its sample reads stable as `stable` says, from the run's start,
-/// which stands for the opening's pulse: the SDM's start is a direct
-/// register write the analog space does not see, and the run's first act.
-/// Every other register reads [`ANSWERED`].
-struct Sdm {
-    stable: Lock,
-    /// The sample's reads so far.
-    samples: Cell<u32>,
-}
-
-fn sdm(stable: Lock) -> Sdm {
-    Sdm {
-        stable,
-        samples: Cell::new(0),
-    }
-}
-
-impl AnalogSpace for Sdm {
-    fn written(&self, _: Address, _: u8, _: oer_portable_machine_model::RunInstant) {}
-
-    fn answer(&self, address: Address, now: oer_portable_machine_model::RunInstant) -> u8 {
-        if address != analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
-            return ANSWERED;
-        }
-        self.samples.set(self.samples.get().saturating_add(1));
-        if self
-            .stable
-            .reached(now, Some(oer_portable_machine_model::RunInstant::EPOCH))
-        {
-            PHY_I2C_SDM_STABLE_VALUE
-        } else {
-            !PHY_I2C_SDM_STABLE_VALUE
-        }
-    }
+/// The registers behind a supply that settles as `settled` says from the opening's power on. Every
+/// register but the SDM's sample reads [`ANSWERED`].
+fn sdm(settled: HostIdle) -> BehindTheSupply<AnalogAsWritten> {
+    BehindTheSupply::new(settled, AnalogAsWritten::new(ANSWERED))
 }
 
 /// Which of the two openings a run makes.
@@ -1116,16 +1035,10 @@ fn opening<S: AnalogSpace>(devices: Devices<S>, opening: Opening) -> Run<SdmStab
 /// observation, 3 µs (no sample before the command, as the ROM's leaf).
 const SAMPLE_PERIOD: u64 = 23;
 
-/// The run's time of the opening's sample `n`, from 1: the whole opening's
-/// first sample follows 100 µs of its earlier steps, the power's at once;
-/// each sample's command observes the host as it is written (the read
-/// publishes its command at once, as the ROM's leaf).
-const fn sample_at(kind: Opening, n: u64) -> u64 {
-    let first = match kind {
-        Opening::Whole => 100,
-        Opening::Power => 0,
-    };
-    first + (n - 1) * SAMPLE_PERIOD
+/// How long behind the power the opening's sample `n`, from 1, is: the first at once, for each sample's
+/// command observes the host as it is written (the read publishes its command at once, as the ROM's leaf).
+const fn sample_at(n: u64) -> u64 {
+    (n - 1) * SAMPLE_PERIOD
 }
 
 #[test]
@@ -1134,33 +1047,37 @@ fn the_sdm_poll_samples_until_stable_and_goes_on_without_it() {
         // A sample sees the SDM stable from its own time on; a time a
         // microsecond later is seen by the next sample.
         for (stable, stability, samples) in [
-            (Lock::After(micros(0)), SdmStability::Stable, 1),
             (
-                Lock::After(micros(sample_at(kind, 1))),
+                HostIdle::AfterEachCommand(micros(0)),
                 SdmStability::Stable,
                 1,
             ),
             (
-                Lock::After(micros(sample_at(kind, 1) + 1)),
+                HostIdle::AfterEachCommand(micros(sample_at(1))),
+                SdmStability::Stable,
+                1,
+            ),
+            (
+                HostIdle::AfterEachCommand(micros(sample_at(1) + 1)),
                 SdmStability::Stable,
                 2,
             ),
             (
-                Lock::After(micros(sample_at(kind, 5))),
+                HostIdle::AfterEachCommand(micros(sample_at(5))),
                 SdmStability::Stable,
                 5,
             ),
             (
-                Lock::After(micros(sample_at(kind, 500))),
+                HostIdle::AfterEachCommand(micros(sample_at(500))),
                 SdmStability::Stable,
                 500,
             ),
             (
-                Lock::After(micros(sample_at(kind, 500) + 1)),
+                HostIdle::AfterEachCommand(micros(sample_at(500) + 1)),
                 SdmStability::NotSeen,
                 500,
             ),
-            (Lock::Never, SdmStability::NotSeen, 500),
+            (HostIdle::Never, SdmStability::NotSeen, 500),
         ] {
             let run = opening(
                 devices(HostScript::Idle(HostIdle::AtFirstRead), sdm(stable)),
@@ -1170,7 +1087,7 @@ fn the_sdm_poll_samples_until_stable_and_goes_on_without_it() {
             // Each sample one read of the SDM's byte, and no other command.
             assert_eq!(run.commands(), samples, "{kind:?} {stable:?}");
             assert_eq!(
-                run.analog().space().samples.get(),
+                run.analog().space().samples(),
                 u32::try_from(samples).expect("small"),
                 "{kind:?} {stable:?}"
             );
@@ -1206,7 +1123,7 @@ fn the_opening_powers_the_supply_after_its_delay_and_before_its_sample() {
         || {
             devices(
                 HostScript::Idle(HostIdle::AtFirstRead),
-                sdm(Lock::After(micros(0))),
+                sdm(HostIdle::AfterEachCommand(micros(0))),
             )
         },
         |timer, hardware| {
@@ -1238,7 +1155,10 @@ fn the_opening_powers_the_supply_after_its_delay_and_before_its_sample() {
 fn a_poll_that_never_sees_the_sdm_tries_at_least_the_vendor_s_time() {
     // `phy_wait_i2c_sdm_stable` gives up past 9 999 µs.
     let run = opening(
-        devices(HostScript::Idle(HostIdle::AtFirstRead), sdm(Lock::Never)),
+        devices(
+            HostScript::Idle(HostIdle::AtFirstRead),
+            sdm(HostIdle::Never),
+        ),
         Opening::Power,
     );
     assert!(run.micros > 9_999, "{} µs", run.micros);
@@ -1252,7 +1172,7 @@ fn the_opening_stops_at_each_sample_and_records_it() {
                 // Stable from the sixth sample on, past every stop.
                 devices(
                     HostScript::StuckFrom(command),
-                    sdm(Lock::After(micros(sample_at(kind, 6)))),
+                    sdm(HostIdle::AfterEachCommand(micros(sample_at(6)))),
                 ),
                 kind,
             )

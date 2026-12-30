@@ -1,7 +1,7 @@
 //! The frequency synthesizer's memory and channel control as a device model
 //! for the journal of register accesses: told of the writes of its words,
-//! it holds the memory's words, the selected channel index and the read
-//! result its read pulse latched; every other word reads as written. It
+//! it holds the memory's words and the read result its read pulse latched,
+//! and knows when the last switch began; every other word reads as written. It
 //! reads a written field through the PAC's host placement over a copy of
 //! the word; the data word is write-only, so its two fields are taken by
 //! the generated masks.
@@ -11,12 +11,14 @@ use core::cell::Cell;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+use crate::readiness::{Begun, Readiness};
 use oer_ip_espressif_fe_block::frequency::FrequencyMemoryAddress;
 use oer_ip_espressif_fe_block::registers::{
     Frequency, SIZE, frequency_control, frequency_memory_data, frequency_memory_read_control,
     frequency_memory_read_result, frequency_parameter_1_status, i2c_number_control,
 };
 use oer_portable_machine_model::{BlockWords, Read, Write, offset};
+use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
 
@@ -47,21 +49,22 @@ pub struct MemoryWord {
     pub mode: u8,
 }
 
-/// When the frequency-ready field reads ready, counted in reads of its word
-/// since the control word's last write (a channel switch's clear is one):
-/// after this many reads not ready, or never (made up for a test: how long
-/// a switch takes is the stand's); or not answered here, the word read as
-/// the run's other answers say.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FrequencyReadiness {
-    After(u32),
-    /// Ready at once for the channel switches before this one, counted
-    /// from 0 (a write of the control word with its switch pulse set is
-    /// one), and never from it on.
-    StuckFrom(usize),
-    Never,
-    Unanswered,
+impl MemoryWord {
+    /// What the data word `word` stores.
+    fn of(word: u32) -> Self {
+        use frequency_memory_data::{DATA_START, DATA_WIDTH, MODE_START, MODE_WIDTH};
+        Self {
+            data: U32::<DATA_WIDTH>::field::<DATA_START>(word).get(),
+            mode: U32::<MODE_WIDTH>::field::<MODE_START>(word).to_u8(),
+        }
+    }
 }
+
+/// How long behind a channel's switch the synthesizer is ready, by one board: 11 us of settles, then 19
+/// reads with a microsecond between.
+///
+/// SOURCE(esp32s31): HW_S31_SYNTHESIZER_READY_BEHIND_A_SWITCH_20261230.
+pub const READY_BEHIND_A_SWITCH: Duration = Duration::from_micros(30);
 
 /// The frequency synthesizer's memory and channel control.
 ///
@@ -78,8 +81,9 @@ pub enum FrequencyReadiness {
 ///   updates permitted, takes the selected entry's record to the
 ///   analog registers ([`FrequencySynthesizer::switched_to_by`]).
 /// - The parameter status's frequency-ready field reads as its
-///   [`FrequencyReadiness`] says, the word's other fields as written; an
-///   unanswered readiness leaves the word to the run's other answers.
+///   [`Readiness`] says, by the time since the last switch, or since the run's
+///   start before the first; the word's other fields as written. With none given
+///   the word is left to the run's other answers.
 ///
 /// SOURCE(esp32s31): ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_freq_i2c_mem_write`: the
 /// address, the data word, the pulse set then cleared;
@@ -90,30 +94,20 @@ pub enum FrequencyReadiness {
 pub struct FrequencySynthesizer {
     /// What the read result latches at an address never written.
     unwritten: u32,
-    /// When the frequency-ready field reads ready.
-    readiness: FrequencyReadiness,
-    /// The control word as last written; none before the first write.
-    control: Cell<Option<u32>>,
-    /// The number control as last written.
-    number: Cell<u32>,
-    /// The data word as last written.
-    data: Cell<MemoryWord>,
+    /// When the frequency-ready field reads ready; none where the run does not say it.
+    readiness: Option<Readiness>,
     /// The words stored, by address.
     memory: Cell<BTreeMap<u16, MemoryWord>>,
     /// The read result the last read pulse latched; none before the first.
     result: Cell<Option<u32>>,
     /// The channel switches the control word's pulse started.
-    switches: Cell<usize>,
-    /// The reads of the parameter status since the control word's last
-    /// write, or since the run's start before the first.
-    ready_reads: Cell<u32>,
+    switches: Begun,
 }
 
 impl core::fmt::Debug for FrequencySynthesizer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("FrequencySynthesizer")
             .field("unwritten", &self.unwritten)
-            .field("control", &self.control.get())
             .field("result", &self.result.get())
             .finish_non_exhaustive()
     }
@@ -123,22 +117,22 @@ impl FrequencySynthesizer {
     /// The memory with no word stored, each address latching `unwritten`, which the result reads before
     /// the first latch too, its readiness unanswered: a run that reads it says it.
     pub const fn new(unwritten: u32) -> Self {
-        Self::with_readiness(unwritten, FrequencyReadiness::Unanswered)
+        Self::with(unwritten, None)
     }
 
     /// The memory with no word stored, each address latching `unwritten`,
     /// the frequency ready as `readiness` says.
-    pub const fn with_readiness(unwritten: u32, readiness: FrequencyReadiness) -> Self {
+    pub const fn with_readiness(unwritten: u32, readiness: Readiness) -> Self {
+        Self::with(unwritten, Some(readiness))
+    }
+
+    const fn with(unwritten: u32, readiness: Option<Readiness>) -> Self {
         Self {
             unwritten,
             readiness,
-            control: Cell::new(None),
-            number: Cell::new(0),
-            data: Cell::new(MemoryWord { data: 0, mode: 0 }),
             memory: Cell::new(BTreeMap::new()),
             result: Cell::new(None),
-            switches: Cell::new(0),
-            ready_reads: Cell::new(0),
+            switches: Begun::none(),
         }
     }
 
@@ -161,10 +155,8 @@ impl FrequencySynthesizer {
         words
     }
 
-    /// The channel index the control word selects; none before its first
-    /// write.
-    pub fn channel_index(&self) -> Option<u8> {
-        let control = self.control.get()?;
+    /// The channel index that the control word `control` selects.
+    pub fn channel_of(control: u32) -> Option<u8> {
         let mut words = [0; FE_WORDS];
         let block = Self::over(&mut words, offset!(frequency_control::OFFSET), control)?;
         Some(block.read_frequency_control().channel_index())
@@ -225,9 +217,8 @@ impl FrequencySynthesizer {
         Frequency::host(words).ok()
     }
 
-    /// The address the control word as last written carries.
-    fn address(&self) -> Option<FrequencyMemoryAddress> {
-        let control = self.control.get()?;
+    /// The address that the control word `control` carries.
+    fn address(control: u32) -> Option<FrequencyMemoryAddress> {
         let mut words = [0; FE_WORDS];
         let block = Self::over(&mut words, offset!(frequency_control::OFFSET), control)?;
         let control = block.read_frequency_control();
@@ -242,37 +233,29 @@ impl FrequencySynthesizer {
         FrequencyMemoryAddress::new(u16::try_from(address).ok()?)
     }
 
-    /// Told of `write`: a write of the control, the data, the number
-    /// control or the read control word.
-    pub fn written(&self, write: &Write) {
+    /// Told of `write` over the words of `held`: a write of the control or the read control word.
+    pub fn written(&self, held: &BlockWords<'_>, write: &Write) {
         let mut words = [0; FE_WORDS];
         match write.offset {
             at if at == offset!(frequency_control::OFFSET) => {
-                self.control.set(Some(write.word));
-                self.ready_reads.set(0);
                 let Some(block) = Self::over(&mut words, write.offset, write.word) else {
                     return;
                 };
                 if block.read_frequency_control().channel_switch_pulse() {
-                    self.switches.set(self.switches.get().saturating_add(1));
+                    self.switches.begin(write.now);
                 }
                 if block.read_frequency_control().memory_write_pulse() {
-                    let Some(address) = self.address() else {
+                    let Some(address) = Self::address(write.word) else {
                         return;
                     };
                     let mut memory = self.memory.take();
-                    memory.insert(address.get(), self.data.get());
+                    memory.insert(
+                        address.get(),
+                        MemoryWord::of(held.word(offset!(frequency_memory_data::OFFSET))),
+                    );
                     self.memory.set(memory);
                 }
             }
-            at if at == offset!(frequency_memory_data::OFFSET) => {
-                use frequency_memory_data::{DATA_START, DATA_WIDTH, MODE_START, MODE_WIDTH};
-                self.data.set(MemoryWord {
-                    data: U32::<DATA_WIDTH>::field::<DATA_START>(write.word).get(),
-                    mode: U32::<MODE_WIDTH>::field::<MODE_START>(write.word).to_u8(),
-                });
-            }
-            at if at == offset!(i2c_number_control::OFFSET) => self.number.set(write.word),
             at if at == offset!(frequency_memory_read_control::OFFSET) => {
                 let Some(block) = Self::over(&mut words, write.offset, write.word) else {
                     return;
@@ -284,14 +267,15 @@ impl FrequencySynthesizer {
                 let Some(numbers) = Self::over(
                     &mut number,
                     offset!(i2c_number_control::OFFSET),
-                    self.number.get(),
+                    held.word(offset!(i2c_number_control::OFFSET)),
                 ) else {
                     return;
                 };
                 if numbers.read_i2c_number_control().memory_read_mode() != LATCHING_READ_MODE {
                     return;
                 }
-                let Some(address) = self.address() else {
+                let Some(address) = Self::address(held.word(offset!(frequency_control::OFFSET)))
+                else {
                     return;
                 };
                 let latched = self.word(address).map_or(self.unwritten, |word| word.data);
@@ -316,14 +300,7 @@ impl FrequencySynthesizer {
                 Some((u32::MAX, self.result.get().unwrap_or(self.unwritten)))
             }
             at if at == offset!(frequency_parameter_1_status::OFFSET) => {
-                let reads = self.ready_reads.get();
-                self.ready_reads.set(reads.saturating_add(1));
-                let ready = match self.readiness {
-                    FrequencyReadiness::After(not_ready) => reads >= not_ready,
-                    FrequencyReadiness::StuckFrom(switch) => self.switches.get() <= switch,
-                    FrequencyReadiness::Never => false,
-                    FrequencyReadiness::Unanswered => return None,
-                };
+                let ready = self.switches.is_ready_or_was(self.readiness?, read.now);
                 use frequency_parameter_1_status::FREQUENCY_READY_MASK;
                 Some((
                     FREQUENCY_READY_MASK,

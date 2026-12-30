@@ -152,7 +152,7 @@ fn searched(
 /// The models, each conversion the power `power` gives the codes forced at
 /// the second paths of DCO A and DCO B.
 fn powered(power: fn([u16; 2]) -> u16) -> Devices {
-    sampled(Conversion::After(0), Samples::OfDcos(power), IDLE)
+    sampled(Readiness::AtFirstRead, Samples::OfDcos(power), IDLE)
 }
 
 /// The search's outcome of `dco` after `measurements`.
@@ -243,7 +243,7 @@ fn a_far_least_is_reached_a_spacing_a_fit() {
 fn a_fault_ends_the_search_where_it_happened() {
     let codes = || [flat(0x100), flat(0x100)];
     let (result, record, ran_out) = searched(
-        || sampled(Conversion::Never, Samples::OfDcos(|_| 100), IDLE),
+        || sampled(Readiness::Never, Samples::OfDcos(|_| 100), IDLE),
         codes(),
         [0x100; 2],
     );
@@ -260,7 +260,7 @@ fn a_fault_ends_the_search_where_it_happened() {
         let (result, record, ran_out) = searched(
             || {
                 sampled(
-                    Conversion::After(0),
+                    Readiness::AtFirstRead,
                     Samples::OfDcos(|_| 100),
                     PbusScript::StuckFrom(stuck),
                 )
@@ -505,7 +505,7 @@ fn the_take_down_tries_every_force_test_after_the_body_s_fault() {
     let (result, record, ran_out) = run(
         || {
             sampled(
-                Conversion::After(0),
+                Readiness::AtFirstRead,
                 Samples::OfDcos(|_| 100),
                 PbusScript::StuckFrom(0),
             )
@@ -533,7 +533,7 @@ fn a_search_s_fault_takes_the_path_down() {
         (BLUETOOTH, WaitSite::BluetoothTxDcPowerDetectorSearch),
     ] {
         let (result, record, ran_out) = run(
-            || sampled(Conversion::Never, Samples::OfDcos(|_| 100), IDLE),
+            || sampled(Readiness::Never, Samples::OfDcos(|_| 100), IDLE),
             mode,
             [flat_row(INITIAL), flat_row(INITIAL), flat_row(INITIAL)],
         );

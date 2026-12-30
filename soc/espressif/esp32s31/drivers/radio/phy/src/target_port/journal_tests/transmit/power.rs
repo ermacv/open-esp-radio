@@ -60,7 +60,7 @@ mod power_control_point {
         let samples = Samples::Listed(samples.leak());
         {
             let (result, record) = same(
-                || sampled(Conversion::After(0), samples, IDLE),
+                || sampled(Readiness::AtFirstRead, samples, IDLE),
                 |counter, hardware, record| {
                     crate::tx::power::power_control_point::<_>(
                         counter,
@@ -205,7 +205,7 @@ mod power_control_point {
     #[test]
     fn a_conversion_that_never_reads_ready_leaves_the_tone() {
         let (result, record) = same(
-            || devices(Conversion::Never, IDLE),
+            || devices(Readiness::Never, IDLE),
             |counter, hardware, record| {
                 crate::tx::power::power_control_point::<_>(
                     counter,
@@ -254,7 +254,7 @@ mod tx_power {
     /// The models of a run in `mode`: every point's measurement at its
     /// target (56, `phy_param` adjusting it by 0); in Wi-Fi's graph the reference codes' eight
     /// conversions before them, measured at [`REFERENCE_CODES`].
-    fn models(mode: PhyTxPowerMode, ready: Conversion, pbus: PbusScript) -> Devices {
+    fn models(mode: PhyTxPowerMode, ready: Readiness, pbus: PbusScript) -> Devices {
         let level = sample_of_level(56, REFERENCE_CODES);
         let samples: std::vec::Vec<u16> = match mode {
             PhyTxPowerMode::Wifi => REFERENCE_CODES
@@ -400,9 +400,9 @@ mod tx_power {
         for mode in [PhyTxPowerMode::Wifi, BLUETOOTH] {
             let (result, record) = run(
                 || {
-                    let mut devices = models(mode, Conversion::After(0), IDLE);
+                    let mut devices = models(mode, Readiness::AtFirstRead, IDLE);
                     devices.fe.frequency =
-                        FrequencySynthesizer::with_readiness(0, FrequencyReadiness::Never);
+                        FrequencySynthesizer::with_readiness(0, Readiness::Never);
                     devices
                 },
                 mode,
@@ -432,7 +432,7 @@ mod tx_power {
     #[test]
     fn wi_fi_s_graph_visits_its_three_channels_in_the_environment() {
         let (result, record) = run(
-            || models(PhyTxPowerMode::Wifi, Conversion::After(0), IDLE),
+            || models(PhyTxPowerMode::Wifi, Readiness::AtFirstRead, IDLE),
             PhyTxPowerMode::Wifi,
         );
         assert_eq!(record, PhyRecord::CLEAN);
@@ -457,7 +457,10 @@ mod tx_power {
     /// parameters'.
     #[test]
     fn bluetooth_s_graph_writes_channel_six_s_capacitance_then_its_points() {
-        let (result, record) = run(|| models(BLUETOOTH, Conversion::After(0), IDLE), BLUETOOTH);
+        let (result, record) = run(
+            || models(BLUETOOTH, Readiness::AtFirstRead, IDLE),
+            BLUETOOTH,
+        );
         assert_eq!(record, PhyRecord::CLEAN);
         // The points: 32 at 40; 32 at 40, +2; 34 at 42. The first lies
         // above 0..=22: every point shifts by its distance from 10, 22.
@@ -483,7 +486,7 @@ mod tx_power {
         ] {
             let (result, record) = run(
                 || {
-                    let mut devices = models(mode, Conversion::After(0), IDLE);
+                    let mut devices = models(mode, Readiness::AtFirstRead, IDLE);
                     devices.analog = AnalogMaster::new(
                         HostScript::StuckFrom(0),
                         AnalogAsWritten::behind_the_sensor_s_power_on(),
@@ -518,11 +521,11 @@ mod tx_power {
             )
         };
         assert_eq!(
-            capacitance(&|| devices(Conversion::After(0), IDLE)),
+            capacitance(&|| devices(Readiness::AtFirstRead, IDLE)),
             (Ok(()), PhyRecord::CLEAN)
         );
         let (result, record) = capacitance(&|| {
-            let mut models = devices(Conversion::After(0), IDLE);
+            let mut models = devices(Readiness::AtFirstRead, IDLE);
             models.analog = AnalogMaster::new(
                 HostScript::StuckFrom(0),
                 AnalogAsWritten::behind_the_sensor_s_power_on(),
@@ -545,12 +548,12 @@ mod tx_power {
     fn wi_fi_s_environment_is_left_on_every_way_out() {
         for (ready, pbus, expected) in [
             (
-                Conversion::Never,
+                Readiness::Never,
                 IDLE,
                 (WaitSite::TxPower, crate::record::Cause::SarReady),
             ),
             (
-                Conversion::After(0),
+                Readiness::AtFirstRead,
                 PbusScript::StuckFrom(0),
                 (WaitSite::TxPowerEnvironment, crate::record::Cause::Pbus),
             ),
@@ -562,7 +565,7 @@ mod tx_power {
             assert_eq!(result, Err(PhyFault));
             assert_eq!(record.last_cause(), Some(expected));
         }
-        let (result, record) = run(|| models(BLUETOOTH, Conversion::Never, IDLE), BLUETOOTH);
+        let (result, record) = run(|| models(BLUETOOTH, Readiness::Never, IDLE), BLUETOOTH);
         assert_eq!(result, Err(PhyFault));
         assert_eq!(
             record.last_cause(),

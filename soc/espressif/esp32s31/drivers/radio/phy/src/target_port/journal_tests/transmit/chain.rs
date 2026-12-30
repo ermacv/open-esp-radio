@@ -197,7 +197,7 @@ fn with_dcodes() -> PhyDevices<FromFacts, DcodeBytes> {
         ),
         FromFacts,
     );
-    models.fe = devices(Conversion::After(0), IDLE).fe;
+    models.fe = devices(Readiness::AtFirstRead, IDLE).fe;
     models
 }
 
@@ -218,7 +218,7 @@ fn the_chain_is_its_procedures_in_order_to_its_end() {
 /// DC, with nothing after it run.
 #[test]
 fn a_conversion_never_ready_ends_the_chain_at_the_tx_dc() {
-    let (answer, _, record) = chain_over(|| devices(Conversion::Never, IDLE));
+    let (answer, _, record) = chain_over(|| devices(Readiness::Never, IDLE));
     assert_eq!(answer, Err(PhyFault));
     assert_eq!(
         record.last_cause(),
@@ -231,7 +231,7 @@ fn a_conversion_never_ready_ends_the_chain_at_the_tx_dc() {
 #[test]
 fn pbus_busy_ends_the_chain_at_the_tx_dc() {
     let (answer, _, record) =
-        chain_over(|| devices(Conversion::After(0), PbusScript::StuckFrom(0)));
+        chain_over(|| devices(Readiness::AtFirstRead, PbusScript::StuckFrom(0)));
     assert_eq!(answer, Err(PhyFault));
     assert_eq!(
         record.last_cause(),
@@ -245,8 +245,8 @@ fn pbus_busy_ends_the_chain_at_the_tx_dc() {
 #[test]
 fn a_frequency_never_ready_ends_the_chain_at_the_capacitance() {
     let (answer, results, record) = chain_over(|| {
-        let mut models = devices(Conversion::After(0), IDLE);
-        models.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::Never);
+        let mut models = devices(Readiness::AtFirstRead, IDLE);
+        models.fe.frequency = FrequencySynthesizer::with_readiness(0, Readiness::Never);
         models
     });
     assert_eq!(answer, Err(PhyFault));

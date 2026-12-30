@@ -407,12 +407,13 @@ What the devices measure, and how long they take, is the comparison's `--world`,
 | `moving`, the default | the power detector reads a parabola over the forced DCO codes, its least at 261 and 253, within a spacing of the search's start; the estimator's offset is what the codes do not cancel, the first paths' 248 and 263 with the second paths at 256, of either sign, and the halves of its signal have two signs; the TX DC's comparators turn at the codes 262 and 251 |
 | `far` | as `moving`, the detector's least at 276 and 239, beyond a spacing: the two sides part there by the decision that the pair `txdc-search` states, so it is no row of the daily table |
 
-In `still` every device is ready at its first read. In the others each is busy first: PBUS and a host of the
-analog bus behind each command, the supply's settling and the charge pump's lock behind the last command that
-wrote, the synthesizer behind a switch, the detector, the estimator and the TX DC's comparators behind a start. How
-long is counted in reads of the status, for the two sides' clocks move otherwise; the numbers are
-made up (`World::takes`). A wait's samples are not compared, but that it is a wait, of which word, what it holds
-between its samples and how it ended.
+In `still` every device is ready at its first read. In the others each takes a time by the run's clock: PBUS and a
+host of the analog bus behind each command, the supply behind its power, the charge pump's lock behind its pulse,
+the synthesizer behind a switch, the detector and the TX DC's comparators behind a start. The numbers are made up but
+for the detector's (`World::takes`), each longer than either side takes to its first look. A wait's samples are not
+compared, but that it is a wait, of which word, what it holds between its samples and how it ended. The estimator alone
+is counted in reads: the vendor waits for it in a loop of two words, which is no wait in the record and moves no clock
+of his run, so its reads stand one by one and each side has to make as many.
 
 A measurement answers by the codes that were forced, and not by how often it was read: a pair may leave out
 a read of the vendor's, and a value that moves with the reads would part the sides behind it. The curve's floor
@@ -493,13 +494,13 @@ by its record entry, the vendor's in their functions.
 `registration` gives `init_data` (ESP-IDF's default table), a zeroed
 `cal_data` and `cal_mode` `PHY_RF_CAL_FULL`. Three of its waits have no
 bound the models can end, and the models answer each as the hardware
-reads once ready, at once or behind the reads that the world says:
+reads once ready, at once or behind the time that the world says:
 
 | Wait | The vendor's end | The answer | It rests on |
 | --- | --- | --- | --- |
-| The analog supply's SDM sample (`phy_wait_i2c_sdm_stable`) | the sample reads `0x5b`, or the MAC's microsecond counter moves 9 999 µs, which no model moves | the sample reads `PHY_I2C_SDM_STABLE_VALUE` | the PHY crate's constant (rev0 ROM's comparison) |
-| The RFPLL charge pump's lock (`phy_rfpll_chgp_cal`) | the lock status reads set, or 100 reads 20 µs apart, then a print | the status reads locked, its other bits as written | the PHY crate's `rfpll_charge_pump` (rev0 ROM) and the register model's field |
-| The frequency synthesizer's software start (`phy_set_chan_freq_sw_start`) | the frequency-ready field reads ready, no bound | ready behind each start | the front end's model `FrequencySynthesizer` (`FrequencyReadiness::After`) |
+| The analog supply's SDM sample (`phy_wait_i2c_sdm_stable`) | the sample reads `0x5b`, or the MAC's microsecond counter moves 9 999 µs, which no model moves | the sample reads `0x5b` behind the supply's power | the analog master's model `BehindTheSupply` (rev0 ROM's comparison) |
+| The RFPLL charge pump's lock (`phy_rfpll_chgp_cal`) | the lock status reads set, or 100 reads 20 µs apart, then a print | the status reads locked, its other bits as written | the analog master's model `ChargePump` (rev0 ROM) and the register model's field |
+| The frequency synthesizer's software start (`phy_set_chan_freq_sw_start`) | the frequency-ready field reads ready, no bound | ready behind each start | the front end's model `FrequencySynthesizer` (`Readiness::After`) |
 
 `phy_get_mac_addr` reads the station's MAC address from the eFuse block,
 a per-chip value: the run reads zero, a block never programmed, and

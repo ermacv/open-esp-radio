@@ -8,27 +8,26 @@ use core::cell::Cell;
 use core::future::{Future, poll_fn};
 use core::pin::{Pin, pin};
 use core::task::{Context, Poll, Waker};
+use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_soc_espressif_esp32s31_testing_radio::running;
 use std::boxed::Box;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use oer_ip_espressif_fe_model::estimator::{
-    Accumulators, Activity, Estimator, EstimatorScript, Readiness, Signal,
+    Accumulators, Activity, Estimator, EstimatorScript, Signal,
 };
-use oer_ip_espressif_fe_model::frequency::{FrequencyReadiness, FrequencySynthesizer};
+use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
-use oer_ip_espressif_fe_model::power_detector::{Conversion, Samples, Sar, SarScript};
-use oer_ip_espressif_fe_model::transmit_dc_offset::{
-    Comparator, Measurement, TxDcMeasurement, TxDcScript,
-};
+use oer_ip_espressif_fe_model::power_detector::{Samples, Sar, SarScript};
+use oer_ip_espressif_fe_model::transmit_dc_offset::{Comparator, TxDcMeasurement, TxDcScript};
 use oer_ip_espressif_tsens_driver::{Powered, Settled, TemperatureSensor};
 use oer_ip_espressif_wifi_mac_block::receive::WalkerEdge;
 use oer_ip_espressif_wifi_mac_model::interrupts::MacInterruptBank;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{
-    Answers, BlockWords, JournalLog, Read, RunInstant, Unmarked, Write, first_difference,
+    Answers, BlockWords, JournalLog, Read, Unmarked, Write, first_difference,
 };
 use oer_portable_memory_hand_over::AtomicWaker;
 use oer_portable_memory_hand_over::exchange::{Asking, Exchange, LetGo};
@@ -44,16 +43,13 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{
 use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{
     Polled, Seen, WaitTally, Waited, short_settle,
 };
-use oer_soc_espressif_esp32s31_drivers_radio_phy::{
-    NoopPhyObserver, PHY_I2C_SDM_STABLE_VALUE, Phy, PhyPlace, Rf, register,
-};
-use oer_soc_espressif_esp32s31_hal::analog_i2c::{Address, sdm::update_enable};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::{NoopPhyObserver, Phy, PhyPlace, Rf, register};
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     SAR_I2C_RESET_SETTLE, SensorSupply,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
-    AnalogAsWritten, AnalogMaster, AnalogSpace, HostScript,
+    AnalogAsWritten, AnalogMaster, BehindTheSupply, HostScript,
 };
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
@@ -67,22 +63,6 @@ use super::{
     session,
 };
 
-/// The analog registers as written, but the SDM's sample, which reads stable.
-struct SdmStable(AnalogAsWritten);
-
-impl AnalogSpace for SdmStable {
-    fn written(&self, address: Address, byte: u8, now: RunInstant) {
-        self.0.written(address, byte, now);
-    }
-    fn answer(&self, address: Address, now: RunInstant) -> u8 {
-        if address == update_enable::UPDATE_ENABLE.address() {
-            PHY_I2C_SDM_STABLE_VALUE
-        } else {
-            self.0.answer(address, now)
-        }
-    }
-}
-
 /// The analog bus: answering, or its hosts never idle.
 #[derive(Clone, Copy)]
 enum Bus {
@@ -93,7 +73,7 @@ enum Bus {
 /// The PHY's devices, ready at once, until the analog bus is stuck: then its
 /// hosts never go idle, and every operation that reaches it fails.
 struct Devices {
-    ready: PhyDevices<MacInterruptBank<FromFacts>, SdmStable>,
+    ready: PhyDevices<MacInterruptBank<FromFacts>, BehindTheSupply<AnalogAsWritten>>,
     busy: AnalogMaster<AnalogAsWritten>,
     bus: Cell<Bus>,
 }
@@ -105,13 +85,13 @@ impl Devices {
             WifiBaseband::Enabled,
             AnalogMaster::new(
                 HostScript::Idle(HostIdle::AtFirstRead),
-                SdmStable(AnalogAsWritten::behind_the_sensor_s_power_on()),
+                BehindTheSupply::settled(AnalogAsWritten::behind_the_sensor_s_power_on()),
             ),
             MacInterruptBank::at_reset(regions::wifi_mac::REGION, FromFacts),
         );
-        ready.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+        ready.fe.frequency = FrequencySynthesizer::with_readiness(0, Readiness::AtFirstRead);
         ready.fe.sar = Sar::new(SarScript {
-            ready: Conversion::After(0),
+            ready: Readiness::AtFirstRead,
             samples: Samples::Cycling {
                 base: 0x0f0,
                 step: 37,
@@ -119,7 +99,7 @@ impl Devices {
             },
         });
         ready.fe.tx_dc = TxDcMeasurement::new(TxDcScript {
-            ready: Measurement::After(0),
+            ready: Readiness::AtFirstRead,
             i: Comparator::Cycling {
                 every: 3,
                 from: 0,
@@ -132,7 +112,7 @@ impl Devices {
             },
         });
         ready.fe.estimator = Estimator::new(EstimatorScript {
-            ready: Readiness::After(0),
+            ready: Readiness::AtFirstRead,
             beside: 0,
             activity: Activity::First(0),
             accumulators: Accumulators::Constant([0, 0, 0x0080_0000]),

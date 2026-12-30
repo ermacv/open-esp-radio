@@ -17,6 +17,7 @@ use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_pac::analog_i2c;
 
 use crate::regions;
+use crate::words::{BB_I2C_TIE, BB_I2C_TIED};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{AnalogAsWritten, AnalogMaster, AnalogSpace};
 
 use oer_ip_espressif_fe_model::{
@@ -109,10 +110,10 @@ impl FrontEnd {
     }
 
     /// Told of `write`, a write of the front end's.
-    fn written(&self, write: &Write) {
+    fn written(&self, block: &BlockWords<'_>, write: &Write) {
         self.pbus.written(write);
         self.pbus_table.written(write);
-        self.frequency.written(write);
+        self.frequency.written(block, write);
         self.estimator.written(write);
         self.sar.written(write);
         self.tx_dc.written(write);
@@ -233,7 +234,7 @@ impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
         match route(write.region) {
             Some(Route::Analog) => self.analog.written(write),
             Some(Route::FrontEnd) => {
-                self.fe.written(write);
+                self.fe.written(block, write);
                 if let Some(record) = self.fe.frequency.switched_to_by(write) {
                     for (address, byte) in RECORD_REGISTERS.into_iter().zip(record) {
                         self.analog.space().written(address, byte, write.now);
@@ -243,7 +244,15 @@ impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
             Some(Route::Modem) => self.modem.written(write),
             // The sensor's output is read-only: it keeps nothing written.
             Some(Route::Temperature) => {}
-            Some(Route::Baseband) | None => self.rest.written(block, write),
+            Some(Route::Baseband) => self.rest.written(block, write),
+            None => {
+                if (write.region, write.offset) == (BB_I2C_TIE.region, BB_I2C_TIE.offset)
+                    && write.value & BB_I2C_TIED != 0
+                {
+                    self.analog.space().supplied(write.now);
+                }
+                self.rest.written(block, write);
+            }
         }
     }
 }
@@ -322,7 +331,7 @@ mod tests {
             wifi_bb_cfg::OFFSET,
             ONES,
         );
-        assert_eq!(routed.answers().fe.estimator.enables(), (true, true));
+        assert_eq!(routed.answers().fe.estimator.estimates_begun(), 1);
         assert_eq!(
             routed.answers().modem.wifi_baseband(),
             WifiBaseband::Enabled
@@ -337,7 +346,7 @@ mod tests {
             ONES,
         );
         write(&elsewhere, regions::fe::Instance, wifi_bb_cfg::OFFSET, ONES);
-        assert_eq!(elsewhere.answers().fe.estimator.enables(), (false, false));
+        assert_eq!(elsewhere.answers().fe.estimator.estimates_begun(), 0);
         assert_eq!(
             elsewhere.answers().modem.wifi_baseband(),
             WifiBaseband::Disabled
