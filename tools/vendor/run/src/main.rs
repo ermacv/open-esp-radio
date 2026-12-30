@@ -129,7 +129,7 @@ struct Cli {
 enum Command {
     #[command(flatten)]
     Comparison(Comparison),
-    /// Every comparison in each daily world, the channel at each width: one table of
+    /// Every comparison in each daily world, the channel at each tuning: one table of
     /// their exit codes and counts (access blocks, write blocks, state
     /// words, time's partings) on stdout, as Markdown. A report: its exit code is 0
     /// whatever the comparisons found, 2 where the tool could not write
@@ -181,10 +181,10 @@ enum Comparison {
     /// our registration and our close.
     Wake,
     /// The library's `phy_chip_set_chan` from the registration's memory,
-    /// against our `channel` after our registration, at `width`.
+    /// against our `channel` after our registration, as `tuning` says.
     Channel {
-        #[arg(long, value_enum, default_value_t = after::Width::Twenty)]
-        width: after::Width,
+        #[arg(long, value_enum, default_value_t = after::Tuning::Eleven)]
+        tuning: after::Tuning,
     },
     /// The library's `phy_param_track_tot` from the registration's memory,
     /// against our `pass` after our registration.
@@ -232,7 +232,7 @@ impl Comparison {
     }
 
     /// Every comparison the command line names, in the order of their subcommands, the channel at each
-    /// width.
+    /// tuning.
     fn every() -> Result<Vec<Self>, String> {
         use clap::{FromArgMatches as _, Subcommand as _, ValueEnum as _};
         let command = Self::augment_subcommands(clap::Command::new("vendor-run"));
@@ -243,10 +243,10 @@ impl Comparison {
                 .try_get_matches_from(["vendor-run", subcommand.get_name()])
                 .map_err(|error| error.to_string())?;
             match Self::from_arg_matches(&matches).map_err(|error| error.to_string())? {
-                Self::Channel { width: _ } => every.extend(
-                    after::Width::value_variants()
+                Self::Channel { tuning: _ } => every.extend(
+                    after::Tuning::value_variants()
                         .iter()
-                        .map(|&width| Self::Channel { width }),
+                        .map(|&tuning| Self::Channel { tuning }),
                 ),
                 one => every.push(one),
             }
@@ -266,7 +266,7 @@ impl Comparison {
             Self::Dcode => Some(after::Family::Dcode),
             Self::Close => Some(after::Family::Close),
             Self::Wake => Some(after::Family::Wake),
-            Self::Channel { width } => Some(after::Family::Channel(*width)),
+            Self::Channel { tuning } => Some(after::Family::Channel(*tuning)),
             Self::Pass => Some(after::Family::Pass),
             Self::PassForced => Some(after::Family::PassForced),
             Self::TxDc => Some(after::Family::TxDc),
@@ -310,12 +310,8 @@ impl Case {
     /// Its row's name and its report's.
     fn name(&self) -> String {
         let mut name = self.comparison.name().to_owned();
-        if let Comparison::Channel { width } = &self.comparison {
-            name.push_str(match width {
-                after::Width::Twenty => "",
-                after::Width::Above => "-above",
-                after::Width::Below => "-below",
-            });
+        if let Comparison::Channel { tuning } = &self.comparison {
+            name.push_str(tuning.name());
         }
         if self.comparison.measures() {
             name.push('-');
@@ -529,6 +525,9 @@ fn compare(
             out.push_str(&init_pin);
             let table = init_data::table(&text(&init_path)?)?;
             registration::give(&mut image, table).map_err(|error| error.to_string())?;
+            if let Some(family) = comparison.family() {
+                image = family.given(image)?;
+            }
             out.push_str(&format!(
                 "  image  sections not placed: {}\n",
                 image.skipped.join(", ")

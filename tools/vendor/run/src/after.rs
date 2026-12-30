@@ -13,8 +13,8 @@ use oer_portable_machine_model::JournalLog;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_values_address_space::{Address, Image as Space};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
-    ChannelRequest, ForceTxRxDepth, NoopPhyObserver, PhyConfig, PhyGrantProtectPort, PhyState,
-    PhyTxDcMode, TxDc, calibration, channel, dcode, execute_rf_close_with_hal,
+    Channel14Mic, ChannelRequest, ForceTxRxDepth, NoopPhyObserver, PhyConfig, PhyGrantProtectPort,
+    PhyState, PhyTxDcMode, TxDc, calibration, channel, dcode, execute_rf_close_with_hal,
     execute_rf_wake_with_hal, measure, observe_temperature_with_hal, pass,
     record::{PhyRecord, WaitSite},
     rfpll,
@@ -84,31 +84,68 @@ pub fn resolve(
         .collect()
 }
 
-/// The width a channel comparison tunes at: one channel each, as the
-/// vendor's Wi-Fi layer tunes it (`chm_set_current_channel`: the centre
-/// frequency, the width's code).
+/// What a channel comparison tunes: the centre frequency and the width's code, as the vendor's Wi-Fi layer
+/// tunes it (`chm_set_current_channel`), and whether channel 14's option is on ([`Channel14Mic`]). With it on both
+/// sides have a branch of their own, one way on channel 14 and another on any other.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, clap::ValueEnum)]
-pub enum Width {
+pub enum Tuning {
     /// Channel 11 at 20 MHz, the vendor's own call of `phy_chip_set_chan`
     /// in `phy_bb_init`, the registration's channel
     /// ([`oer_soc_espressif_esp32s31_drivers_radio_phy::REGISTRATION_CHANNEL`] cites it).
-    Twenty,
+    Eleven,
     /// Primary 6 with the secondary above: the centre 2 447 MHz, code 2.
     Above,
     /// Primary 11 with the secondary below: the centre 2 452 MHz, code 3.
     Below,
+    /// Channel 14 at 20 MHz, the option off: as any channel.
+    Fourteen,
+    /// Channel 11 at 20 MHz with the option on.
+    ElevenOption,
+    /// Channel 14 at 20 MHz with the option on.
+    FourteenOption,
 }
 
-impl Width {
-    /// Our request at this width.
+impl Tuning {
+    /// Our request.
     const fn request(self) -> ChannelRequest {
         match self {
-            Self::Twenty => oer_soc_espressif_esp32s31_drivers_radio_phy::REGISTRATION_CHANNEL,
+            Self::Eleven | Self::ElevenOption => {
+                oer_soc_espressif_esp32s31_drivers_radio_phy::REGISTRATION_CHANNEL
+            }
             Self::Above => ABOVE,
             Self::Below => BELOW,
+            Self::Fourteen | Self::FourteenOption => FOURTEEN,
+        }
+    }
+
+    /// Channel 14's option, on for the registration too.
+    const fn option(self) -> Channel14Mic {
+        match self {
+            Self::ElevenOption | Self::FourteenOption => Channel14Mic::On,
+            Self::Eleven | Self::Above | Self::Below | Self::Fourteen => Channel14Mic::Off,
+        }
+    }
+
+    /// What its row's name adds to the comparison's.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Eleven => "",
+            Self::Above => "-above",
+            Self::Below => "-below",
+            Self::Fourteen => "-14",
+            Self::ElevenOption => "-option",
+            Self::FourteenOption => "-14-option",
         }
     }
 }
+
+const FOURTEEN: ChannelRequest = ChannelRequest {
+    frequency: match oer_soc_espressif_esp32s31_drivers_radio_phy::TableFrequency::new(2_484) {
+        Some(frequency) => frequency,
+        None => panic!("2 484 MHz is a frequency of the table"),
+    },
+    width: oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz20,
+};
 
 const ABOVE: ChannelRequest = ChannelRequest {
     frequency: match oer_soc_espressif_esp32s31_drivers_radio_phy::TableFrequency::new(2_447) {
@@ -126,9 +163,10 @@ const BELOW: ChannelRequest = ChannelRequest {
     width: oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryBelow,
 };
 
-/// Each width's request as the vendor's `phy_chip_set_chan` takes it: raw
+/// Each request as the vendor's `phy_chip_set_chan` takes it: raw
 /// words of its calling convention (a register boundary).
-const TWENTY_VENDOR: [u32; 2] = vendor_arguments(Width::Twenty.request());
+const ELEVEN_VENDOR: [u32; 2] = vendor_arguments(Tuning::Eleven.request());
+const FOURTEEN_VENDOR: [u32; 2] = vendor_arguments(FOURTEEN);
 const ABOVE_VENDOR: [u32; 2] = vendor_arguments(ABOVE);
 const BELOW_VENDOR: [u32; 2] = vendor_arguments(BELOW);
 
@@ -223,8 +261,8 @@ pub enum Family {
     /// `execute_rf_wake_with_hal` after our close: the wake from the state a
     /// registration and a close leave.
     Wake,
-    /// `phy_chip_set_chan` against `channel`, at a width.
-    Channel(Width),
+    /// `phy_chip_set_chan` against `channel`, at a tuning.
+    Channel(Tuning),
     /// `phy_param_track_tot` against `pass`.
     Pass,
     /// `phy_param_track_tot` after `phy_track_temp_debug` set the
@@ -251,6 +289,30 @@ pub enum Family {
 }
 
 impl Family {
+    /// Channel 14's option as our side has it, from the registration on.
+    const fn option(self) -> Channel14Mic {
+        match self {
+            Self::Channel(tuning) => tuning.option(),
+            _ => Channel14Mic::Off,
+        }
+    }
+
+    /// `image` with the vendor's data as this family's run has them from the registration on: channel 14's option, a
+    /// byte of his state that no function of the library writes and that is zero in its initial data, so a firmware
+    /// that wants it on writes it itself.
+    ///
+    /// SOURCE: BLOB_LIBPHY_CHANNEL_14_BRANCH_20261212 (`phy_param[38]`).
+    ///
+    /// # Errors
+    ///
+    /// The image has no `phy_param`.
+    pub fn given(self, image: Image) -> Result<Image, String> {
+        match self.option() {
+            Channel14Mic::Off => Ok(image),
+            Channel14Mic::On => crate::pairs::with_octet(image, PHY_PARAM, Within::octets(38), 1),
+        }
+    }
+
     /// The vendor's function.
     pub const fn function(self) -> &'static str {
         match self {
@@ -303,7 +365,7 @@ impl Family {
     /// - `phy_wakeup_init`: none. SOURCE: ESP-IDF
     ///   `components/esp_phy/src/phy_init.c`, `esp_phy_enable`:
     ///   `phy_wakeup_init();` once the PHY was calibrated.
-    /// - `phy_chip_set_chan`: the width's [`vendor_arguments`].
+    /// - `phy_chip_set_chan`: the tuning's [`vendor_arguments`].
     /// - `phy_param_track_tot`: Wi-Fi's tracking on, Bluetooth LE's and
     ///   IEEE 802.15.4's off. SOURCE: ESP-IDF
     ///   `components/esp_phy/src/phy_common.c`,
@@ -323,15 +385,19 @@ impl Family {
     pub const fn arguments(self) -> &'static [(Reg, Argument)] {
         match self {
             Self::Close | Self::Wake => &[],
-            Self::Channel(Width::Twenty) => &[
-                (Reg::A0, Argument::Value(TWENTY_VENDOR[0])),
-                (Reg::A1, Argument::Value(TWENTY_VENDOR[1])),
+            Self::Channel(Tuning::Eleven | Tuning::ElevenOption) => &[
+                (Reg::A0, Argument::Value(ELEVEN_VENDOR[0])),
+                (Reg::A1, Argument::Value(ELEVEN_VENDOR[1])),
             ],
-            Self::Channel(Width::Above) => &[
+            Self::Channel(Tuning::Fourteen | Tuning::FourteenOption) => &[
+                (Reg::A0, Argument::Value(FOURTEEN_VENDOR[0])),
+                (Reg::A1, Argument::Value(FOURTEEN_VENDOR[1])),
+            ],
+            Self::Channel(Tuning::Above) => &[
                 (Reg::A0, Argument::Value(ABOVE_VENDOR[0])),
                 (Reg::A1, Argument::Value(ABOVE_VENDOR[1])),
             ],
-            Self::Channel(Width::Below) => &[
+            Self::Channel(Tuning::Below) => &[
                 (Reg::A0, Argument::Value(BELOW_VENDOR[0])),
                 (Reg::A1, Argument::Value(BELOW_VENDOR[1])),
             ],
@@ -464,16 +530,16 @@ impl Family {
             ),
             // The vendor's force count after the registration: no caller
             // holds a force level.
-            Self::Channel(width) => Some(
+            Self::Channel(tuning) => Some(
                 channel::<_, _, _>(
                     counter,
                     hardware,
                     &mut NoopPhyObserver,
                     state,
                     ForceTxRxDepth::Outermost,
-                    width.request(),
+                    tuning.request(),
                 )
-                .map(|()| format!("{:?}", width.request()))
+                .map(|()| format!("{:?}", tuning.request()))
                 .map_err(|error| format!("{error:?}")),
             ),
             // A place before its calibration, as the registration's own.
@@ -683,7 +749,7 @@ pub fn compare(
     let mut ahead = 0;
     let ours = {
         let counter = Counting::new(&ours_log);
-        let mut state = PhyState::new(PhyConfig::production());
+        let mut state = PhyState::new(PhyConfig::production().with_channel_14_mic(family.option()));
         // The sensor's owner powers it before the registration and switches
         // it off after the compared part, as the image's composition does.
         let first = registration::with_powered_sensor(

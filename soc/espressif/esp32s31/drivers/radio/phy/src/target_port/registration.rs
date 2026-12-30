@@ -214,7 +214,7 @@ where
     let held = ForceHeld::<T, R> { timer, registers };
     within_waiting(held, async |held: &mut ForceHeld<'_, '_, T, R>| {
         before_calibration::<T, R>(timer, held.registers, state.record_mut())?;
-        state.begin_full_calibration(crate::PhyConfig::production());
+        state.begin_full_calibration();
         prelude::configure_fixed_xtal_40mhz(held.registers);
         within_waiting(
             BbpllCalibrationEnd {

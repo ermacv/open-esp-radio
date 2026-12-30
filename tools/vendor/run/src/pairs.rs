@@ -708,6 +708,27 @@ fn stored(mut image: Image, name: &str, offset: Within, value: u32) -> Result<Im
     Ok(image)
 }
 
+/// `image` with `octet` at `at` of its data's object `name`, the other octets of that word as they are.
+///
+/// # Errors
+///
+/// As [`stored`].
+pub fn with_octet(image: Image, name: &str, at: Within, octet: u8) -> Result<Image, String> {
+    let (lane, word) = (at.get() % 4, Within::octets(at.get() & !3));
+    let held = image
+        .object(name)
+        .and_then(|object| crate::within::read(&image.memory, word.at(object)?, 4))
+        .and_then(|octets| <[u8; 4]>::try_from(octets).ok())
+        .ok_or_else(|| format!("the image has no `{name}`"))?;
+    let mut octets = held;
+    for (place, to) in (0_u32..).zip(&mut octets) {
+        if place == lane {
+            *to = octet;
+        }
+    }
+    stored(image, name, word, u32::from_le_bytes(octets))
+}
+
 /// `image` with `phy_param_rom` pointing at a block of the pair's that holds nothing yet:
 /// what the ROM's procedure reads through it, it has written first, or it stops there (each
 /// pair says which fields, with its `SOURCE:`).

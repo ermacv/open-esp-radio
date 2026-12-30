@@ -506,3 +506,13 @@ fn a_new_state_s_codes_and_corrections_are_zero() {
         [[0; 2]; 11]
     );
 }
+
+/// A registration seeds its results anew and leaves the application's choice as the state was made with it.
+#[test]
+fn a_calibration_that_begins_keeps_the_configuration() {
+    for mic in [Channel14Mic::Off, Channel14Mic::On] {
+        let mut state = PhyState::new(PhyConfig::production().with_channel_14_mic(mic));
+        state.begin_full_calibration();
+        assert_eq!(state.channel_14_mic(), mic);
+    }
+}

@@ -373,7 +373,7 @@ of each plane where they part, and the time plane over the whole run.
 ## Every comparison, once a day
 
 `cargo vendor-run all` runs every comparison in each daily world ([The worlds](#the-worlds)) from each start ([The starts](#the-starts)), the channel at
-each of its three widths (the comparisons are the command line's subcommands, so a new one
+each of its six tunings (the comparisons are the command line's subcommands, so a new one
 joins), and every pair, and prints two Markdown tables: each comparison's
 exit code, its access blocks, its write blocks, its state parts (the state's
 differences: the words and the analog registers either side changed whose
@@ -441,7 +441,7 @@ vendor keeps, as they are on a board. What ours does with ones there its pairs h
 | `dcode` | the ROM's `phy_dcode_cal_init`, no argument, after the registration: on the ROM alone it reads the ROM's PHY state pointer, zero before a registration | `dcode`, after `register_state` | as `registration` |
 | `close` | `phy_close_rf`, after the registration: its temperature read first | `observe_temperature_with_hal` then `execute_rf_close_with_hal`, as our owner's `close` runs them, after `register_state` | as `registration` |
 | `wake` | `phy_wakeup_init`, after the registration and `phy_close_rf` | `execute_rf_wake_with_hal`, after `register_state` and our close | as `registration` |
-| `channel` | `phy_chip_set_chan(11, 0)`, after the registration | `channel`, channel 11, bandwidth image 0, the outermost force depth; `--width` for 40 MHz, the second channel above or below | as `registration` |
+| `channel` | `phy_chip_set_chan(11, 0)`, after the registration | `channel`, channel 11, bandwidth image 0, the outermost force depth; `--tuning` for 40 MHz, the second channel above or below, for channel 14, and for channels 11 and 14 with channel 14's option on, by which both sides have a branch of their own | as `registration` |
 | `pass` | `phy_param_track_tot(1, 0)`, after the registration | `pass`, decided by the vendor's thresholds (RFPLL 15, TX power 10, calibration 30) on our measurement made before the compared part, which the pair `tsens-temp-read` holds there | as `registration` |
 | `pass-forced` | `phy_track_temp_debug(2, 0)`, then `phy_param_track_tot(1, 0)`, after the registration: the calibration's threshold zero, both its branches due | `pass`, decided as `pass` with the calibration's two branches told to run | as `registration` |
 | `tx-dc` | `phy_txdc_cal_init(&phy_param + 0xa8, 0xf, 0, 0)`, after the registration | `tx_dc`, Wi-Fi's graph, a place before its calibration | as `registration` |
