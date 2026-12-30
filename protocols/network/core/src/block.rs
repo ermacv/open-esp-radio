@@ -316,6 +316,35 @@ impl<'m, const SIZE: usize> Chain<'m, SIZE> {
     }
 }
 
+/// A pool's free places and how many they are: each is put and taken here alone, and counted as it is.
+#[derive(Debug)]
+struct Free<'m, const SIZE: usize> {
+    places: Chain<'m, SIZE>,
+    count: usize,
+}
+
+impl<'m, const SIZE: usize> Free<'m, SIZE> {
+    const NONE: Self = Self {
+        places: Chain::End,
+        count: 0,
+    };
+
+    fn push(&mut self, place: &'m mut Placed<'m, SIZE>) {
+        self.places.push(place);
+        self.count = self.count.saturating_add(1);
+    }
+
+    fn pop(&mut self) -> Option<&'m mut Placed<'m, SIZE>> {
+        let place = self.places.pop()?;
+        self.count = self.count.saturating_sub(1);
+        Some(place)
+    }
+
+    const fn count(&self) -> usize {
+        self.count
+    }
+}
+
 /// One block of stack memory and the octets it holds: the handle of its place. Let go, wherever
 /// that is, it goes home to its pool.
 ///
@@ -719,7 +748,7 @@ struct Account {
 /// next taken; the first taken of all is the storage's last.
 #[derive(Debug)]
 pub struct Pool<'m, B, const SIZE: usize> {
-    free: Chain<'m, SIZE>,
+    free: Free<'m, SIZE>,
     /// How many blocks its storage has. The number ends here: a pool is of one type whatever it is.
     blocks: usize,
     home: &'m Homeward<'m, SIZE>,
@@ -740,7 +769,7 @@ impl<'m, B, const SIZE: usize> Pool<'m, B, SIZE> {
         const { Placed::<SIZE>::AS_IN_A_FRAME };
         let BlockStorage { home, places } = storage;
         let home = &*home.write(Homeward::new());
-        let mut free = Chain::End;
+        let mut free = Free::NONE;
         for place in places {
             free.push(place.write(Placed {
                 link: Link::Off,
@@ -953,16 +982,14 @@ impl<'m, B, const SIZE: usize> Pool<'m, B, SIZE> {
     }
 
     /// How many blocks are free.
-    pub fn free(&self) -> usize {
-        self.blocks.saturating_sub(self.outstanding())
+    pub const fn free(&self) -> usize {
+        self.free.count()
     }
 
     /// How many blocks are out: behind an end, what applications still have,
     /// which comes home whenever they let it go.
-    pub fn outstanding(&self) -> usize {
-        self.groups
-            .iter()
-            .fold(0, |out: usize, account| out.saturating_add(account.held))
+    pub const fn outstanding(&self) -> usize {
+        self.blocks.saturating_sub(self.free())
     }
 
     /// Of the blocks that are out, those that the port has to copy into: nobody's to let go.
