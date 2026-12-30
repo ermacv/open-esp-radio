@@ -489,8 +489,8 @@ fn the_agc_update_ends_with_the_modem_s_register_updates_enabled() {
         devices,
         |hardware| super::configure_phy_bb_agc_register_update(hardware),
         |hardware| {
-            let (mut receiver, agc) = baseband_receiver_agc(hardware);
-            receiver.update(agc);
+            let (mut receiver, mut agc) = baseband_receiver_agc(hardware);
+            receiver.update(&mut agc);
             modem_baseband(hardware).set_agc_update(AgcUpdate::RegisterUpdatesEnabled);
         },
     );

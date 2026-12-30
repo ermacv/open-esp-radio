@@ -94,6 +94,9 @@ pub struct Inputs {
     /// The powers of its memories.
     #[serde(default)]
     pub powers: Vec<String>,
+    /// What its registers stand on that no one bit switches.
+    #[serde(default)]
+    pub conditions: Vec<String>,
     pub sources: Vec<String>,
 }
 
@@ -489,6 +492,7 @@ impl Unit {
             &file.inputs.clocks,
             &file.inputs.resets,
             &file.inputs.powers,
+            &file.inputs.conditions,
         ] {
             let distinct = roles.iter().collect::<BTreeSet<_>>();
             if distinct.len() != roles.len() || roles.iter().any(|role| !names::valid(role)) {
@@ -971,9 +975,9 @@ fn render_outputs(output: &mut String, unit: &Unit) {
     output.push_str("}\n\n");
 }
 
-/// A type for each reset, each clock and each power the type asks its instance for: the role by which the chip says whose line
-/// holds the instance (`oer_portable_machine_mmio::Resets`), and which value shows its clock running
-/// or its power on (`oer_portable_machine_mmio::StandsOn`).
+/// A type for each reset, clock, power and condition the type asks its instance for: the role by which the chip says whose line
+/// holds the instance (`oer_portable_machine_mmio::Resets`), and which value shows its clock running,
+/// its power on or its condition there (`oer_portable_machine_mmio::StandsOn`).
 fn render_roles(output: &mut String, unit: &Unit) {
     let inputs = unit.inputs();
     let name = unit.name();
@@ -1006,6 +1010,16 @@ fn render_roles(output: &mut String, unit: &Unit) {
                 "/// The powers of its memories `{name}` asks its instance for, a type each: the switch's\n\
                  /// owner gives a value as long as it is on, and says of which instance it is the proof\n\
                  /// (`oer_portable_machine_mmio::StandsOn`)."
+            ),
+        ),
+        (
+            "conditions",
+            "condition",
+            &inputs.conditions,
+            format!(
+                "/// What the registers of `{name}` stand on that no one bit switches, a type each: whoever\n\
+                 /// sets it up gives a value as long as it is there, and says of which instance it is the\n\
+                 /// proof (`oer_portable_machine_mmio::StandsOn`)."
             ),
         ),
     ] {

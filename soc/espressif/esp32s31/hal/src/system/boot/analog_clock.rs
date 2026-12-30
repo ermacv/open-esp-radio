@@ -41,6 +41,7 @@ use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerGates;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemGates;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::ClockGate,
+    i2c_ana_mst::clocks as master,
     instances,
     modem_lpcon::{ModemLpconChipClocks, clocks as low_power},
     modem_syscon::{ModemSysconClocks, clk_conf::ClkI2cMstSel160m, clocks as modem_system},
@@ -58,6 +59,14 @@ pub struct LoadersBus(());
 
 /// The one of a boot.
 const LOADERS_BUS: LoadersBus = LoadersBus(());
+
+/// The analog master's clock is on: the guard that switched it on shows it.
+pub struct MasterClocked(());
+
+/// The one of a boot.
+const MASTER_CLOCKED: MasterClocked = MasterClocked(());
+
+impl StandsOn<master::Master, MasterClocked> for At<instances::I2cAnaMst> {}
 
 impl StandsOn<low_power::Bus, LoadersBus> for At<instances::ModemLpcon> {}
 impl StandsOn<modem_system::Bus, LoadersBus> for At<instances::ModemSyscon> {}
@@ -105,6 +114,11 @@ pub struct AnalogMasterClockOn<
 impl<P: StandsOn<low_power::Bus, LoadersBus>, Q: StandsOn<modem_system::Bus, LoadersBus>>
     AnalogMasterClockOn<'_, P, Q>
 {
+    /// What opens the bus, for as long as this is borrowed.
+    const fn shown(&self) -> &MasterClocked {
+        &MASTER_CLOCKED
+    }
+
     /// The gate and the select as the hardware has them: a test's reading;
     /// nothing decides by it.
     #[cfg(test)]
@@ -172,40 +186,41 @@ impl<
 /// switches the clock off, after the bus's last transaction.
 pub struct AnalogBusOn<
     'a,
-    P: Placement = At<instances::I2cAnaMst>,
+    P: StandsOn<master::Master, MasterClocked> = At<instances::I2cAnaMst>,
+    R: Placement = At<instances::I2cAnaMstMem>,
     L: StandsOn<low_power::Bus, LoadersBus> = At<instances::ModemLpcon>,
     S: StandsOn<modem_system::Bus, LoadersBus> = At<instances::ModemSyscon>,
 > {
-    master: Master<'a, P>,
-    _clock: AnalogMasterClockOn<'a, L, S>,
+    bus: &'a mut analog_bus::AnalogBus<P, R>,
+    clock: AnalogMasterClockOn<'a, L, S>,
 }
 
 impl<
-    P: Placement,
+    P: StandsOn<master::Master, MasterClocked>,
     R: Placement,
     L: StandsOn<low_power::Bus, LoadersBus>,
     S: StandsOn<modem_system::Bus, LoadersBus>,
 > AnalogBus<P, R, L, S>
 {
-    /// Switch the bus on: its clock, then the master lent. It switches off
+    /// Switch the bus on: its clock, then the bus beside it. It switches off
     /// when the result ends.
-    pub fn on(&mut self) -> AnalogBusOn<'_, P, L, S> {
-        let clock = self.clock.on();
+    pub fn on(&mut self) -> AnalogBusOn<'_, P, R, L, S> {
         AnalogBusOn {
-            master: self.bus.master(),
-            _clock: clock,
+            clock: self.clock.on(),
+            bus: &mut self.bus,
         }
     }
 }
 
 impl<
-    P: Placement,
+    P: StandsOn<master::Master, MasterClocked>,
+    R: Placement,
     L: StandsOn<low_power::Bus, LoadersBus>,
     S: StandsOn<modem_system::Bus, LoadersBus>,
-> AnalogBusOn<'_, P, L, S>
+> AnalogBusOn<'_, P, R, L, S>
 {
     /// Lend the master, its clock on, to one transaction of a driver's.
     pub const fn master(&mut self) -> Master<'_, P> {
-        self.master.renew()
+        self.bus.opened(self.clock.shown()).into_master()
     }
 }

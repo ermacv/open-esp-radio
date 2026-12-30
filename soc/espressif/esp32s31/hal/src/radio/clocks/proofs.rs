@@ -4,10 +4,12 @@
 use core::marker::PhantomData;
 
 use oer_ip_espressif_fe_block::registers::clocks as front_end;
-use oer_ip_espressif_wifi_bb_block::registers::clocks as baseband;
+use oer_ip_espressif_wifi_bb_block::registers::{clocks as baseband, conditions::Published};
 use oer_ip_espressif_wifi_mac_block::registers::clocks as mac;
 use oer_portable_machine_mmio::StandsOn;
-use oer_soc_espressif_esp32s31_pac::modem_lpcon::clocks as low_power;
+use oer_soc_espressif_esp32s31_pac::{
+    i2c_ana_mst::clocks as analog_master, modem_lpcon::clocks as low_power,
+};
 
 use crate::radio::places::RadioPlaces;
 
@@ -62,8 +64,9 @@ impl WithoutCalibration {
     }
 }
 
-/// The PHY module's clocks are held: its module's loan keeps one for its length. Behind them lie the front end and the
-/// clocks' low-power side.
+/// The PHY module's clocks are held: its module's loan keeps one for its length. Behind them lie the front end, the
+/// analog bus's master and the clocks' low-power side, and the baseband before its receive block, which wants the modem's
+/// power state that any hold publishes.
 ///
 /// ```compile_fail,E0423
 /// use oer_soc_espressif_esp32s31_hal::radio::clocks::WithPhy;
@@ -159,7 +162,8 @@ pub const fn every_clock_of_the_phy<P: RadioPlaces, C>(
 where
     P::FrontEnd: StandsOn<front_end::Bus, C>,
     P::LowPower: StandsOn<low_power::Bus, C>,
-    P::WifiBb: StandsOn<baseband::Bus, C>,
+    P::WifiBb: StandsOn<baseband::Bus, C> + StandsOn<Published, C>,
+    P::AnalogMaster: StandsOn<analog_master::Master, C>,
     C: ShowsWifiBus<P>,
 {
     (Held::by_its_guard(), Held::by_its_guard())

@@ -626,6 +626,11 @@ A power's row says the same of what it feeds, in the same words: its `field` tak
 is a board's record of what an access does behind it. A part behind both a clock and a power is shut by both, a pair
 of their roles' types (`Shut<Part, (clocks::Block, powers::Memories)>`): a value that shows the clock alone does not
 open it, for the switches' owner says of which pair a value is the proof. One power at most of an instance says it.
+What a board showed the registers to stand on, where no source names one bit of it, is a row of `conditions`:
+`{ role = "published", before = 0x1000, sources = [..] }`, a name with no `field`, of the registers before the byte offset
+`before` or of all. It is no control: nothing is switched by it, and the test journal does not judge it. A part with a word
+there is shut by the type of its role (`<unit>::conditions::<Role>`) as by a clock's, and whoever sets the condition up says
+which value is its proof.
 The part of an interrupt's handler is given out open: its line is open only while the block's owner holds the proof.
 A reset's row may say `registers = { sources = [..] }`: the
 line, held, puts the instance's registers at their reset values, all of them but those that state

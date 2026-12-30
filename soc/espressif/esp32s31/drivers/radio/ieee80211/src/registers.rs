@@ -9,7 +9,9 @@
 use oer_ip_espressif_modem_pwr_block::{
     MacLocalTime, MacPowerInterruptRegisters, MacTime, ShutPowerInterrupts, WifiPowerWords,
 };
-use oer_ip_espressif_wifi_bb_block::registers::{LowRateReceiver, NoiseFloor, clocks as baseband};
+use oer_ip_espressif_wifi_bb_block::registers::{
+    LowRateReceiver, NoiseFloor, clocks as baseband, conditions::Published,
+};
 use oer_ip_espressif_wifi_mac_block::{
     Mac, Off, Open, Unreset,
     receive::{Limits, ReceiveWalker},
@@ -104,7 +106,7 @@ pub struct RadioAccess<M: MacPlaces = ChipPlaces, S = Open<<M as RadioPlaces>::W
     /// Wi-Fi's words of `MODEM_PWR`.
     pub(crate) power: WifiPowerWords<M::ModemPwr>,
     /// The baseband's noise floor.
-    pub(crate) baseband: NoiseFloor<M::WifiBb>,
+    pub(crate) baseband: Shut<NoiseFloor<M::WifiBb>, Published>,
     /// The baseband's receiver of the low rates.
     pub(crate) baseband_rx: Shut<LowRateReceiver<M::WifiBb>, baseband::Bus>,
     /// The WDEVPWR interrupt bank: closed as Wi-Fi comes up.
@@ -214,9 +216,9 @@ pub type MacInterruptEventRegisters<M = ChipPlaces> =
         <M as RadioPlaces>::WifiMac,
     >;
 
-impl<M: MacPlaces, S> RadioAccess<M, S> {
-    /// The baseband's measurement of the noise, lent to be read.
-    pub const fn noise_floor(&self) -> &NoiseFloor<M::WifiBb> {
-        &self.baseband
+impl<M: MacPlaces, Q> RadioAccess<M, Open<M::WifiMac, Q>> {
+    /// The baseband's measurement of the noise, lent to be read while the MAC is open.
+    pub fn noise_floor(&self) -> &NoiseFloor<M::WifiBb> {
+        self.baseband.read(WithMac::of(&self.mac))
     }
 }

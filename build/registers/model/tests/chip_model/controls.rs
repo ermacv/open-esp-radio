@@ -1397,6 +1397,46 @@ fn a_power_that_keeps_the_registers_stands_beside_the_gate() -> TestResult {
     Ok(())
 }
 
+/// A condition is a cited role of its own, up to a word of the instance, and switches nothing: the table has none.
+#[test]
+fn a_condition_is_said_once_and_up_to_a_word_of_the_instance() -> TestResult {
+    let gate = "field = \"CR.CONTROL_1.GATE\", sources = [\"SRC_HEADER\"] }]";
+    let row = |role: &str, rest: &str| format!("{{ role = \"{role}\", {rest} }}");
+    let with = |rows: &str| -> Result<Fixture, Box<dyn std::error::Error>> {
+        let fixture = fixture()?;
+        fixture.edit("root.toml", gate, &format!("{gate}\nconditions = [{rows}]"))?;
+        Ok(fixture)
+    };
+    let cited = "sources = [\"SRC_USE\"]";
+    let said = with(&row("power-state", &format!("before = 0x40, {cited}")))?.load()?;
+    let plain = fixture()?.load()?;
+    let words = oer_build_registers_model::words::render;
+    assert_eq!(words(&said), words(&plain));
+
+    let twice = format!("{0}, {0}", row("state", cited));
+    for (rows, says) in [
+        (row("State", cited), "lowercase-kebab"),
+        (twice, "once per instance"),
+        (row("state", "sources = [\"SRC_NOBODY\"]"), "SRC_NOBODY"),
+        (
+            row("state", &format!("before = 2, {cited}")),
+            "a word inside",
+        ),
+        (
+            row("state", &format!("before = 0, {cited}")),
+            "a word inside",
+        ),
+        (
+            row("state", &format!("before = 0x1000, {cited}")),
+            "a word inside",
+        ),
+    ] {
+        let error = with(&rows)?.rejection()?;
+        assert!(error.to_string().contains(says), "{says}: {error}");
+    }
+    Ok(())
+}
+
 /// The table has a gate and the lines at the block that they keep and erase, and at the word that has them; a word
 /// that stands through the reset says so.
 #[test]

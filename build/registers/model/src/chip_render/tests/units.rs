@@ -447,6 +447,46 @@ fn a_division_on_a_clock_and_a_power_is_shut_by_both() {
     assert!(!rust.contains("pub mod gates"));
 }
 
+/// What a board showed the registers to stand on shuts them as a gate does, beside the gate, and no gate's owner is told
+/// of it. A division with no word before `before` is not of it.
+#[test]
+fn a_division_on_a_condition_is_shut_by_it_before_its_end_alone() {
+    let (field, gated) = behind_a_gate(0);
+    let first = "clocks = [{ role = \"count\", field = \"RADIO0";
+    let second = "clocks = [{ role = \"count\", field = \"RADIO1";
+    let with = |rest: &str, edits: &[(&str, &str)]| {
+        let bound = |clocks: &str| {
+            format!(
+                "conditions = [{{ role = \"state\", {rest}sources = [\"SRC_HEADER\"] }}]\n{clocks}"
+            )
+        };
+        let (one, other) = (bound(first), bound(second));
+        let asked = "clocks = [\"count\"]\nconditions = [\"state\"]\n";
+        let mut all = vec![
+            ("clocks = [\"count\"]\n", asked),
+            (first, one.as_str()),
+            (second, other.as_str()),
+        ];
+        all.extend_from_slice(edits);
+        with_unit(&all).expect("the chip renders")
+    };
+    let module = "oer_ip_vendor_pulse_block::registers";
+    let alone = format!(", {module}::conditions::State>,");
+    let rust = with("", &[]);
+    assert!(rust.contains(&alone), "{rust}");
+    assert!(!rust.contains("pub mod gates"));
+    let rust = with("", &[(field, &gated)]);
+    assert!(rust.contains(&format!(
+        ", ({module}::clocks::Count, {module}::conditions::State)>,"
+    )));
+    assert!(rust.contains(&format!("pub type Pulse0 = {module}::clocks::Count;")));
+
+    let word = "name = \"CONTROL\"\noffset = 0x0\n";
+    let later = "name = \"CONTROL\"\noffset = 0x20\n";
+    assert!(with("before = 0x24, ", &[(word, later)]).contains(&alone));
+    assert!(!with("before = 0x20, ", &[(word, later)]).contains("Shut<"));
+}
+
 /// The words of a division lie before the gate's: nothing of it is behind.
 #[test]
 fn a_division_before_the_registers_of_a_gate_is_given_out_open() {

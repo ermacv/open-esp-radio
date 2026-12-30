@@ -9,11 +9,12 @@
 use oer_ip_espressif_coex_block::registers::clocks as coex;
 use oer_ip_espressif_fe_block::registers::clocks as front_end;
 use oer_ip_espressif_modem_pwr_block::{TimersMayRun, registers::clocks as power};
-use oer_ip_espressif_wifi_bb_block::registers::clocks as baseband;
+use oer_ip_espressif_wifi_bb_block::registers::{clocks as baseband, conditions::Published};
 use oer_ip_espressif_wifi_mac_block::{Mac, registers::clocks};
 use oer_portable_machine_mmio::{At, Places, Reaches, StandsByStates, StandsOn};
 use oer_soc_espressif_esp32s31_pac::{
-    instances, modem_lpcon::clocks as low_power, modem_syscon::clocks as modem_system,
+    i2c_ana_mst::clocks as analog_master, instances, modem_lpcon::clocks as low_power,
+    modem_syscon::clocks as modem_system,
 };
 
 use crate::{
@@ -36,12 +37,16 @@ pub trait RadioPlaces:
     + Places<At<instances::Coex> = Self::Coex>
     + Places<At<instances::ModemPwr> = Self::ModemPwr>
     + Places<At<instances::Fe> = Self::FrontEnd>
+    + Places<At<instances::I2cAnaMst> = Self::AnalogMaster>
     + Places<At<instances::ModemLpcon> = Self::LowPower>
     + Places<At<instances::ModemSyscon> = Self::ModemSystem>
 {
     /// The placement of the baseband's parts. The clock of its receive block is that of Wi-Fi's
-    /// register bus: it runs while the PHY's calibration module holds it.
-    type WifiBb: StandsOn<baseband::Bus, WithCalibration>;
+    /// register bus: it runs while the PHY's calibration module holds it. Its other words answer while the modem's power
+    /// state is published: while the PHY's module is held, or one that lists Wi-Fi's register bus.
+    type WifiBb: StandsOn<baseband::Bus, WithCalibration>
+        + StandsOn<Published, WithPhy>
+        + StandsOn<Published, WifiBusHeld>;
     /// The placement of the MAC's parts, whose descriptors lie in the chip's DMA window, and whose clocks run while the radio's clocks
     /// says so. A MAC with its clocks on is the proof for what stands beside it, and Wi-Fi's bus held for the PHY's two
     /// words and the coexistence's one in the block.
@@ -54,6 +59,8 @@ pub trait RadioPlaces:
     type ModemPwr: StandsOn<power::Wifi, TimersMayRun>;
     /// The placement of the front end's parts, whose clock runs while the PHY's module is held.
     type FrontEnd: StandsOn<front_end::Bus, WithPhy>;
+    /// The placement of the analog bus's master, whose clock runs while the PHY's module is held.
+    type AnalogMaster: StandsOn<analog_master::Master, WithPhy>;
     /// The placement of the clocks' low-power side, which answers behind the modem's register bus.
     type LowPower: StandsOn<low_power::Bus, ModemBusHeld>
         + StandsOn<low_power::Bus, WithPhy>
@@ -79,11 +86,20 @@ pub type RadioAnalogBus<P> = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::An
     <P as Places>::At<instances::I2cAnaMstMem>,
 >;
 
+/// The analog bus at the places `P` with its master's clock on.
+pub type OpenAnalogBus<'c, P> = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::OpenBus<
+    'c,
+    <P as Places>::At<instances::I2cAnaMst>,
+    <P as Places>::At<instances::I2cAnaMstMem>,
+>;
+
 /// Every place whose blocks stand on these proofs is one.
 impl<P> RadioPlaces for P
 where
     P: SensorPlaces,
-    P::At<instances::WifiBb>: StandsOn<baseband::Bus, WithCalibration>,
+    P::At<instances::WifiBb>: StandsOn<baseband::Bus, WithCalibration>
+        + StandsOn<Published, WithPhy>
+        + StandsOn<Published, WifiBusHeld>,
     P::At<instances::WifiMac>: Reaches<DmaWindow>
         + StandsOn<clocks::Mac, WifiHeld>
         + StandsByStates<clocks::Bus, WifiHeld>
@@ -91,6 +107,7 @@ where
         + StandsOn<clocks::Bus, WifiBusHeld>,
     P::At<instances::ModemPwr>: StandsOn<power::Wifi, TimersMayRun>,
     P::At<instances::Fe>: StandsOn<front_end::Bus, WithPhy>,
+    P::At<instances::I2cAnaMst>: StandsOn<analog_master::Master, WithPhy>,
     P::At<instances::ModemLpcon>: StandsOn<low_power::Bus, ModemBusHeld>
         + StandsOn<low_power::Bus, WithPhy>
         + for<'c> StandsOn<low_power::Bus, ModemBusOpen<'c>>,
@@ -104,6 +121,7 @@ where
     type WifiMac = P::At<instances::WifiMac>;
     type ModemPwr = P::At<instances::ModemPwr>;
     type FrontEnd = P::At<instances::Fe>;
+    type AnalogMaster = P::At<instances::I2cAnaMst>;
     type LowPower = P::At<instances::ModemLpcon>;
     type ModemSystem = P::At<instances::ModemSyscon>;
     type Coex = P::At<instances::Coex>;
@@ -111,6 +129,11 @@ where
 
 /// The calibration module of the PHY's clocks holds `CLK_WIFI_APB_EN`.
 impl StandsOn<baseband::Bus, WithCalibration> for At<instances::WifiBb> {}
+/// The first hold of any module publishes the modem's power state, and the last release withdraws it.
+impl StandsOn<Published, WithPhy> for At<instances::WifiBb> {}
+impl StandsOn<Published, WifiBusHeld> for At<instances::WifiBb> {}
+/// The PHY's module holds `CLK_I2C_MST_EN`.
+impl StandsOn<analog_master::Master, WithPhy> for At<instances::I2cAnaMst> {}
 /// The coexistence module of the modem's clocks holds `CLK_COEX_EN`.
 impl StandsOn<coex::Function, WithCoexistence> for At<instances::Coex> {}
 /// Wi-Fi's modem clock module holds both of the MAC's clocks.

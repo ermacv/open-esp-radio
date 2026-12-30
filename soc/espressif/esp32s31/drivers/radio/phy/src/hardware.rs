@@ -27,8 +27,8 @@ use oer_soc_espressif_esp32s31_ip_modem_syscon_block::{AgcUpdate, BssCbw40Digita
 /// SOURCE: ROM_REV0_PHY_AGC.
 pub(crate) fn configure_phy_bb_agc_register_update(registers: &mut impl CalibrationAccess) {
     use oer_soc_espressif_esp32s31_hal::radio::phy::{baseband_receiver_agc, modem_baseband};
-    let (mut receiver, agc) = baseband_receiver_agc(registers);
-    receiver.update(agc);
+    let (mut receiver, mut agc) = baseband_receiver_agc(registers);
+    receiver.update(&mut agc);
     modem_baseband(registers).set_agc_update(AgcUpdate::RegisterUpdatesEnabled);
 }
 
@@ -164,9 +164,9 @@ pub(crate) fn initialize_phy_baseband(registers: &mut impl SharedPhyAccess) {
 ///
 /// SOURCE: ROM_REV0_PHY_AGC.
 pub(crate) fn configure_phy_11b_optimization(registers: &mut impl CalibrationAccess) {
-    let (mut receiver, agc) =
+    let (mut receiver, mut agc) =
         oer_soc_espressif_esp32s31_hal::radio::phy::baseband_receiver_agc(registers);
-    receiver.enable_11b_optimization(agc);
+    receiver.enable_11b_optimization(&mut agc);
 }
 
 /// The first three operations of complete rev0 ROM `phy_open_fe_bb_clk`: the front end's two clock
