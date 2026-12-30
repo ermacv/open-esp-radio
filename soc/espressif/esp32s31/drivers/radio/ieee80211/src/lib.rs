@@ -420,7 +420,7 @@ pub struct ReceiveQueues<
 > {
     down: AffineSpscQueue<Down<'static, S::Buffer, L>, DOWN>,
     spares: S,
-    lent: Lending<&'static mut [u8; L], PLACES>,
+    lent: Lending<'static, &'static mut [u8; L], PLACES>,
 }
 
 impl<B: Brand, const L: usize, const DOWN: usize, const PLACES: usize>

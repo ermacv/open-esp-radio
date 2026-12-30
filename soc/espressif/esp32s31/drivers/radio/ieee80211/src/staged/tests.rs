@@ -115,7 +115,7 @@ impl<H: Home> PortBase<'_> for Bench<H> {
 
 impl<H: Home> ReceivePort<'_> for Bench<H> {
     type Meta = UnitMeta;
-    type Held = HeldUnit<H>;
+    type Held = HeldUnit<H, LONG>;
     type Lent = LentUnit<H, BYTES, LONG>;
     const STAGING: usize = STAGING;
     const RING: RingUnits = RingUnits::constant::<{ (RING + DOWN) as u8 }>();
@@ -141,7 +141,7 @@ impl<H: Home> ReceivePort<'_> for Bench<H> {
         &mut self,
         _: &Sealed,
         place: Index<PLACES_OF_ROUND>,
-    ) -> Option<Taken<HeldUnit<H>>> {
+    ) -> Option<Taken<HeldUnit<H, LONG>>> {
         self.staging.take::<BYTES, LONGS>(&self.arena, place)
     }
     fn round_unit(&self, _: &Sealed, place: Index<PLACES_OF_ROUND>) -> &Staged<UnitMeta> {
@@ -151,7 +151,7 @@ impl<H: Home> ReceivePort<'_> for Bench<H> {
         &'s self,
         _: &Sealed,
         place: Index<PLACES_OF_ROUND>,
-        held: &'s HeldUnit<H>,
+        held: &'s HeldUnit<H, LONG>,
     ) -> &'s [u8] {
         self.staging.held(&self.arena, place, held)
     }
@@ -159,12 +159,12 @@ impl<H: Home> ReceivePort<'_> for Bench<H> {
         &mut self,
         _: &Sealed,
         place: Index<PLACES_OF_ROUND>,
-        held: HeldUnit<H>,
+        held: HeldUnit<H, LONG>,
     ) -> Self::Lent {
         self.staging.lend(&self.arena, place, held)
     }
     fn round_close(&mut self, _: &Sealed, back: PlaceSet) -> Rest {
-        let (rest, up) = self.staging.close(&self.ends, back);
+        let (rest, up) = self.staging.close(&mut self.ends, back);
         self.up.push(up);
         rest
     }
@@ -247,7 +247,7 @@ where
 }
 
 /// A unit that the network may be lent.
-fn lendable<H: Home>(unit: UnitHandle<'_, HeldUnit<H>>) -> Lendable<'_, HeldUnit<H>> {
+fn lendable<H: Home>(unit: UnitHandle<'_, HeldUnit<H, LONG>>) -> Lendable<'_, HeldUnit<H, LONG>> {
     match unit {
         UnitHandle::Lendable(unit) => unit,
         UnitHandle::Last(_) => panic!("the last joined unit"),
@@ -460,6 +460,45 @@ fn a_joined_loan_and_a_buffers_come_home_each_to_its_own() {
             lent: 1
         }
     );
+}
+
+home!(
+    LongDropped,
+    LongDroppedHome,
+    LongDroppedSeries,
+    "staged_test_long_dropped"
+);
+
+/// The owner of a joined unit has its long place: dropped unread, it is home at the next opening, and its
+/// staging place at the stop. One that waits past its round is read whole meanwhile.
+#[test]
+fn a_dropped_joined_unit_brings_its_long_place_home() {
+    let (mut bench, _ring) = Bench::<LongDroppedHome>::new();
+    let frames = [1, 2].map(|number| data(OURS, FROM_DS, number, 90));
+    for frame in &frames {
+        let place = bench.longs.lend().unwrap();
+        bench.joined(place, frame, header(frame.len(), 0, 0));
+    }
+    let mut round = Round::open(&mut bench, Instant::EPOCH);
+    let (first, last) = (round.staged().unwrap(), round.staged().unwrap());
+    assert!(matches!(
+        (&first, &last),
+        (UnitHandle::Lendable(_), UnitHandle::Last(_))
+    ));
+    drop(first);
+    let _ = round.close();
+    let round = Round::open(&mut bench, Instant::EPOCH);
+    assert_eq!(round.reclaimed(), 0, "no loan was out");
+    assert_eq!(round.unit(&last).bytes, frames[1]);
+    let _ = round.close();
+    assert_eq!(bench.longs.at_home(), 1);
+    let mut round = Round::open(&mut bench, Instant::EPOCH);
+    round.release(last);
+    let _ = round.close();
+    assert_eq!(bench.longs.at_home(), LONGS);
+    assert_eq!(bench.staging.home().err(), Some(1), "that of the dropped");
+    bench.staging.stop(&bench.ends);
+    assert!(bench.staging.home().is_ok());
 }
 
 home!(Dropped, DroppedHome, DroppedSeries, "staged_test_dropped");

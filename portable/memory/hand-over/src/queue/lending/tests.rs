@@ -4,6 +4,11 @@ use std::vec::Vec;
 
 use super::*;
 
+/// In a place for good: the values out have it for as long as it lives.
+fn placed<T>(value: T) -> &'static mut T {
+    std::boxed::Box::leak(std::boxed::Box::new(value))
+}
+
 fn left<const N: usize>(lender: &mut Lender<'_, u8, N>) -> Vec<u8> {
     let mut out: Vec<_> = core::iter::from_fn(|| lender.lend()).collect();
     let mut values: Vec<_> = out.iter().map(|lent| **lent).collect();
@@ -14,7 +19,7 @@ fn left<const N: usize>(lender: &mut Lender<'_, u8, N>) -> Vec<u8> {
 
 #[test]
 fn each_value_is_lent_once_until_it_is_home() {
-    let mut place = Lending::<u8, 2>::new();
+    let place = placed(Lending::<u8, 2>::new());
     let (mut lender, _) = place.of([1, 2]);
     let (first, second) = (lender.lend().unwrap(), lender.lend().unwrap());
     assert_eq!((*first, *second), (1, 2));
@@ -32,7 +37,7 @@ fn each_value_is_lent_once_until_it_is_home() {
 /// Every order of the ways home over many turns: none is refused, lost or doubled.
 #[test]
 fn any_order_brings_every_value_home() {
-    let mut place = Lending::<u8, 3>::new();
+    let place = placed(Lending::<u8, 3>::new());
     let (mut lender, _) = place.of([1, 2, 3]);
     for turn in 0..60 {
         let mut out: Vec<_> = core::iter::from_fn(|| lender.lend()).collect();
@@ -46,7 +51,7 @@ fn any_order_brings_every_value_home() {
 
 #[test]
 fn what_a_value_was_written_as_comes_home() {
-    let mut place = Lending::<u8, 1>::new();
+    let place = placed(Lending::<u8, 1>::new());
     let (mut lender, _) = place.of([1]);
     let mut lent = lender.lend().unwrap();
     *lent = 7;
@@ -54,20 +59,10 @@ fn what_a_value_was_written_as_comes_home() {
     assert_eq!(left(&mut lender), [7]);
 }
 
-/// A value that was lost out there is replaced as the cells are filled again, and one at home too.
-#[test]
-fn a_new_filling_replaces_what_is_home_and_what_is_lost() {
-    let mut place = Lending::<u8, 2>::new();
-    let (mut lender, _) = place.of([1, 2]);
-    let _lost = lender.lend();
-    let (mut lender, _) = place.of([3, 4]);
-    assert_eq!(left(&mut lender), [3, 4]);
-}
-
 /// Another context gives back while the lender's takes.
 #[test]
 fn a_value_comes_home_from_another_thread() {
-    let mut place = Lending::<u8, 2>::new();
+    let place = placed(Lending::<u8, 2>::new());
     let (mut lender, _) = place.of([1, 2]);
     std::thread::scope(|scope| {
         for _ in 0..50 {
@@ -82,7 +77,7 @@ fn a_value_comes_home_from_another_thread() {
 /// A value handed in is not at home: whoever takes it there has it out, and gives it back.
 #[test]
 fn a_value_handed_in_is_out_until_its_taker_gives_it_back() {
-    let mut place = Lending::<u8, 2>::new();
+    let place = placed(Lending::<u8, 2>::new());
     let (mut lender, mut handed_in) = place.of([1, 2]);
     for _ in 0..3 {
         let (first, second) = (lender.lend().unwrap(), lender.lend().unwrap());
@@ -102,4 +97,10 @@ fn a_value_handed_in_is_out_until_its_taker_gives_it_back() {
         assert!(handed_in.is_empty());
         assert_eq!(left(&mut lender), [1, 2]);
     }
+}
+
+/// An owner that crosses a function is one word.
+#[test]
+fn a_value_out_is_one_word() {
+    assert_eq!(size_of::<Lent<'_, [u8; 100]>>(), size_of::<usize>());
 }
