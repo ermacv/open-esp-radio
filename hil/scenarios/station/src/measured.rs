@@ -215,7 +215,7 @@ fn both_ways_in(
 }
 
 /// The round trips of `echoes`, in microseconds, by their places in their order.
-fn spread(echoes: &[u64]) -> serde_json::Value {
+pub fn spread(echoes: &[u64]) -> serde_json::Value {
     let mut sorted = echoes.to_vec();
     sorted.sort_unstable();
     let at = |percent: usize| sorted.get(sorted.len().saturating_mul(percent) / 100);

@@ -550,6 +550,14 @@ fn a_joining_tells_what_its_request_and_its_response_say_of_he() {
         (Some(Request::default()), None)
     );
     assert_eq!(of(&[response(SENDER, 17, &[])]), (None, granted(17, None)));
+    // An access point that has an association of the station still puts it off, and then takes it.
+    let file = [(SENDER, 30), (STRANGER, 30), (SENDER, 30), (SENDER, 0)]
+        .into_iter()
+        .fold(File::new(), |file, (to, status)| {
+            file.heard(Ppdu::Alone, &response(to, status, &[]), 0)
+        });
+    let heard = joining(&file.octets, Eui48::new(SENDER)).unwrap();
+    assert_eq!((heard.put_off, heard.response), (2, granted(0, None)));
     let cut = [255, 3, 35, 0, 0, 33, 1, 0xf5];
     assert_eq!(of(&[request(&cut)]).0, Some(Request::default()));
 }

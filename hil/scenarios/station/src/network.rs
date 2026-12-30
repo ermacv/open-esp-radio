@@ -106,6 +106,19 @@ impl Network {
         Ok(network)
     }
 
+    /// It leaves the air, and its stations are told.
+    pub fn goes(&self, cx: &mut Cx<'_>) -> Result<(), Failure> {
+        off_the_air(cx)
+    }
+
+    /// It is on the air again, as it was.
+    pub fn comes_back(&self, cx: &mut Cx<'_>) -> Result<(), Failure> {
+        let request = RouterOperation::StartAccessPoint;
+        cx.operate("router-on", Operation::Router { request })?
+            .finished(SERVED)?;
+        Ok(())
+    }
+
     /// What the router says of the link of `station`.
     pub fn link(cx: &mut Cx<'_>, name: &str, station: Eui48) -> Result<StationLink, Failure> {
         let mac = text(station);
@@ -301,13 +314,7 @@ impl Listens {
 
     /// The router, whose own network is off the air from here on, for its radio listens where it has none.
     pub fn by_the_router(cx: &mut Cx<'_>) -> Result<Self, Failure> {
-        cx.operate(
-            "router-off",
-            Operation::Router {
-                request: RouterOperation::StopAccessPoint,
-            },
-        )?
-        .finished(SERVED)?;
+        off_the_air(cx)?;
         let listening = cx.operate(
             "air.pcap",
             Operation::Router {
@@ -327,6 +334,14 @@ impl Listens {
         joining(&self.octets()?, station)
             .map_err(|error| Failure::NotJudged(Cause::Evidence, format!("the capture: {error}")))
     }
+}
+
+/// The router's network leaves the air.
+fn off_the_air(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let request = RouterOperation::StopAccessPoint;
+    cx.operate("router-off", Operation::Router { request })?
+        .finished(SERVED)?;
+    Ok(())
 }
 
 /// An address as the router's tools write it.
