@@ -289,10 +289,8 @@ impl Root {
             ),
             timer_group0: TimerGroup0Clock::new(hp_sys_clkrst_timg0),
             main_watchdog0: timg0_wdt,
-            rtc_watchdog: oer_soc_espressif_esp32s31_ip_lp_wdt_block::RtcWatchdog::new(lp_wdt),
-            super_watchdog: oer_soc_espressif_esp32s31_ip_lp_wdt_block::SuperWatchdog::new(
-                lp_wdt_swd,
-            ),
+            rtc_watchdog: oer_ip_espressif_rtc_wdt_block::RtcWatchdog::new(lp_wdt),
+            super_watchdog: oer_ip_espressif_rtc_wdt_block::SuperWatchdog::new(lp_wdt_swd),
             clock: clock_tree(
                 hp_sys_clkrst_boot_clock,
                 lp_aon_clkrst_cpll,
@@ -494,10 +492,8 @@ impl Root {
                 group1: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::TimerGroup1Found::new(
                     hp_sys_clkrst_timg1,
                 ),
-                rtc: oer_soc_espressif_esp32s31_ip_lp_wdt_block::RtcWatchdog::new(lp_wdt),
-                super_watchdog: oer_soc_espressif_esp32s31_ip_lp_wdt_block::SuperWatchdog::new(
-                    lp_wdt_swd,
-                ),
+                rtc: oer_ip_espressif_rtc_wdt_block::RtcWatchdog::new(lp_wdt),
+                super_watchdog: oer_ip_espressif_rtc_wdt_block::SuperWatchdog::new(lp_wdt_swd),
             },
             resources: RuntimeResources {
                 clocks: Clocks::received(clock_tree(
@@ -727,9 +723,13 @@ pub struct Bootstrap {
     /// Timer group 0's main watchdog's IP device.
     pub main_watchdog0: MainWatchdog0,
     /// The RTC watchdog's IP device, as the loader left it.
-    pub rtc_watchdog: oer_soc_espressif_esp32s31_ip_lp_wdt_block::RtcWatchdog,
+    pub rtc_watchdog: oer_ip_espressif_rtc_wdt_block::RtcWatchdog<
+        oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::WatchdogPlaced,
+    >,
     /// The super watchdog's IP device.
-    pub super_watchdog: oer_soc_espressif_esp32s31_ip_lp_wdt_block::SuperWatchdog,
+    pub super_watchdog: oer_ip_espressif_rtc_wdt_block::SuperWatchdog<
+        oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::WatchdogPlaced,
+    >,
     /// The clock tree's boot devices: the CPU clock's root, dividers,
     /// update and PLL, the flash clock, the memory PLL and the PSRAM
     /// supply.

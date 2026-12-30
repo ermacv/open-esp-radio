@@ -17,6 +17,7 @@ oer-ip-espressif-coex-block = { path = "../../../../ip/espressif/coex/block" }
 oer-ip-espressif-ecc-block = { path = "../../../../ip/espressif/ecc/block" }
 oer-ip-espressif-fe-block = { path = "../../../../ip/espressif/fe/block" }
 oer-ip-espressif-modem-pwr-block = { path = "../../../../ip/espressif/modem-pwr/block" }
+oer-ip-espressif-rtc-wdt-block = { path = "../../../../ip/espressif/rtc-wdt/block" }
 oer-ip-espressif-sha-block = { path = "../../../../ip/espressif/sha/block" }
 oer-ip-espressif-spi-mem-c-block = { path = "../../../../ip/espressif/spi-mem-c/block" }
 oer-ip-espressif-spi-mem-s-block = { path = "../../../../ip/espressif/spi-mem-s/block" }

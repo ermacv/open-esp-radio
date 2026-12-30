@@ -5,7 +5,9 @@
 use std::net::{Ipv4Addr, UdpSocket};
 use std::time::Duration;
 
-use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Main, Need, Role, Scenario, check};
+use oer_hil_host_harness::{
+    Case, Cause, Cx, Failure, Group, Main, Need, Operating, Role, Scenario, check,
+};
 use oer_hil_services_station::{Request, Security, Way};
 use oer_lab_records::{
     readiness::PHONE,
@@ -22,6 +24,7 @@ use crate::measured::{
 };
 use crate::network::{Listens, NEEDS, Network};
 use crate::station::{DUT, joins_at, leases_at, names_to, stands_at};
+use crate::turns::{PROTOCOL, VENDORS, comes};
 use crate::{LINK, leaves_at};
 
 /// The second station's board.
@@ -69,6 +72,111 @@ pub fn with_a_phone() -> Main {
         &Scenario::new("station-he-phone", IMAGE, &[Request::KEYS]).using_air_exclusively(),
         &[Group::built(&[(DUT, &["speed"])], &WITH_A_PHONE).leasing(&PHONE_NEEDS)],
     )
+}
+
+/// The case with the vendor's receiver on both boards.
+const THE_VENDORS: [Case; 1] = [Case {
+    name: "the-router-to-two-of-the-vendors",
+    within: Duration::from_secs(600),
+    run: to_two_of_the_vendors,
+}];
+
+pub fn of_the_vendors() -> Main {
+    oer_hil_host_harness::main(
+        &Scenario::with_roles("station-he-two-vendors", ROLES)
+            .using_air_exclusively()
+            .visited_by(VENDORS),
+        &[Group::built(&[(DUT, &["speed"]), (OTHER, &["speed"])], &THE_VENDORS).leasing(&NEEDS)],
+    )
+}
+
+/// Both boards have the vendor's receiver, each as it is left to itself but for its HE-MCSs. Nothing is asked of either
+/// while the other is there: the router's counts say what it sent and what of it was not acknowledged.
+fn to_two_of_the_vendors(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const ROWS: [&[&str]; 6] = [
+        &[DUT],
+        &[OTHER],
+        &[DUT, OTHER],
+        &[DUT, OTHER],
+        &[OTHER],
+        &[DUT],
+    ];
+    let network = Network::of(cx, RouterSecurity::Wpa3, demanding(HeBasicSet::To7))?;
+    let mut one = cx.guest(DUT, PROTOCOL)?;
+    let first = comes(&mut one, "dut-", &network, LEFT_ALONE)?;
+    let mut another = one.case().guest(OTHER, PROTOCOL)?;
+    let second = comes(&mut another, "other-", &network, LEFT_ALONE)?;
+    let stations = [(DUT, first), (OTHER, second)].map(|(role, joined)| Station { role, joined });
+    for (number, roles) in ROWS.into_iter().enumerate() {
+        let told = row_of_the_vendors(another.case(), &stations, number, roles)?;
+        another.case().measure(format!("row-{number}"), told);
+    }
+    another.ends()?;
+    one.ends()
+}
+
+/// The vendor's own abilities, the reception of STBC among them.
+const LEFT_ALONE: &str = "he20-stbc";
+
+fn row_of_the_vendors(
+    cx: &mut Cx<'_>,
+    stations: &[Station],
+    number: usize,
+    roles: &[&str],
+) -> Result<Value, Failure> {
+    let named = |what: &str| format!("row-{number}-{what}");
+    let counts = Network::counts_shared(cx, &named("shared"))?;
+    let ear = Listens::to_headers(cx, &named("ear.pcap"))?;
+    let of_row = || {
+        stations
+            .iter()
+            .filter(|station| roles.contains(&station.role))
+    };
+    let mut before = Vec::new();
+    for Station { role, joined } in of_row() {
+        let name = named(&format!("{role}-begins"));
+        before.push(Network::link(cx, &name, joined.own)?);
+    }
+    std::thread::scope(|scope| {
+        for Station { joined, .. } in of_row() {
+            scope.spawn(|| paced(&joined.socket, (FLOOD, OCTETS), LASTS));
+        }
+    });
+    let mut each = serde_json::Map::new();
+    for (Station { role, joined }, before) in of_row().zip(before) {
+        let behind = Network::link(cx, &named(&format!("{role}-ends")), joined.own)?;
+        each.insert(
+            (*role).to_owned(),
+            json!({
+                "sent_again": behind.tx_retries.saturating_sub(before.tx_retries),
+                "failed": behind.tx_failed.saturating_sub(before.tx_failed),
+                "last_rate": behind.tx_bitrate.as_ref().map(|rate| &rate.text),
+                "the_router_hears_dbm": behind.signal_avg_dbm,
+                "channel": channel(&before, &behind),
+            }),
+        );
+    }
+    let own: Vec<_> = stations.iter().map(|station| station.joined.own).collect();
+    let heard = ear.ends_with_levels_of(&own)?;
+    let heard: serde_json::Map<_, _> = stations
+        .iter()
+        .zip(heard)
+        .map(|(station, levels)| (station.role.to_owned(), json!(levels)))
+        .collect();
+    Ok(json!({
+        "to": roles,
+        "stations": each,
+        "the_routers_he_ppdus": shared(counts)?,
+        "the_ear": heard,
+    }))
+}
+
+/// The end of the router's count.
+fn shared(counts: Operating) -> Result<SharedPpdus, Failure> {
+    serde_json::from_value(counts.end(END)?.result).map_err(|error| {
+        let why = format!("the router's count of its PPDUs: {error}");
+        Failure::NotJudged(Cause::Stand, why)
+    })
 }
 
 /// A station that has joined, on the board of its role.
@@ -279,16 +387,7 @@ fn row(
     }
     let own: Vec<_> = stations.iter().map(|station| station.joined.own).collect();
     let heard = ear.ends_with_levels_of(&own)?;
-    let shared = counts
-        .map(|counts| {
-            serde_json::from_value::<SharedPpdus>(counts.end(END)?.result).map_err(|error| {
-                Failure::NotJudged(
-                    Cause::Stand,
-                    format!("the router's count of its PPDUs: {error}"),
-                )
-            })
-        })
-        .transpose()?;
+    let shared = counts.map(shared).transpose()?;
     let heard: serde_json::Map<_, _> = stations
         .iter()
         .zip(heard)

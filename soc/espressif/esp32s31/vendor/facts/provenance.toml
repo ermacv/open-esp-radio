@@ -2514,6 +2514,12 @@ code = "25f77af3255fa3ae45c48c3f6140dd45c725a1444ae66890e00a265707b3e9b4"
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_he.o"
+symbol = "esp_wifi_enable_htc_uph"
+code = "4bd41a77ad030882129fece74f2119339d17f283d8769a5b8adb3cf61e5fc471"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_he.o"
 symbol = "esp_wifi_enable_rx_stbc"
 code = "a891728f4806e098f51d53d5b9b19b5489eda2b69ec59c10f994b976187e3fcf"
 
@@ -2556,6 +2562,12 @@ code = "b33589ac057cebdcf5ffbc77fa1e1677413a798ed8f755ef2d8c38595b963d8d"
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_he.o"
+symbol = "ieee80211_he_node_init"
+code = "de3b60a5b7582687daca44cfc2d566f5582856ca48374ac8dfe029e576a2c914"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_he.o"
 symbol = "ieee80211_parse_hecap"
 code = "74f62518a3009aa493c57ebaad8cbffaca8321e4024669ecfea4827804600966"
 
@@ -2564,6 +2576,24 @@ artifact = "libnet80211"
 member = "ieee80211_he.o"
 symbol = "ieee80211_parse_heopr"
 code = "1040b3244c9c410ec2b03c7b434b0a36a0b1bf28cc87951f75e90e17f3a71953"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_he.o"
+symbol = "ieee80211_parse_spatial_reuse"
+code = "a51e681e787d957529f536670bee6d83965d639c30e73cd397c05dd5be5354a3"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_he.o"
+symbol = "s_mac_cap_padding_duration"
+code = "70f923c3eb4a3199636895aec70d1be86fdebb6c4fadc69a5ccc69da10200e69"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_he.o"
+symbol = "s_phy_cap_bmfmee_sts"
+code = "618f21b646b0560877a1909a25856534e5a9dc1175679abcd1b1eb8d0650d985"
 
 [[function]]
 artifact = "libnet80211"
@@ -2900,6 +2930,12 @@ artifact = "libnet80211"
 member = "ieee80211_output.o"
 symbol = "ieee80211_encap_esfbuf"
 code = "39224ff48b5ebd2f9e6f9660da81700a403c99c5909ef97435668d99c526ccac"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_output.o"
+symbol = "ieee80211_encap_null_data"
+code = "8fa3af473d2272e1e56d4e96f434bea2925a52e7ee6c17f3e36e5e0c80905e06"
 
 [[function]]
 artifact = "libnet80211"
@@ -6372,6 +6408,12 @@ code = "1bfaf200565216da5c17a590448899235dbd4413c69fdc42fb5e94f08467bed4"
 [[function]]
 artifact = "libpp"
 member = "test_hal_rx_mu.o"
+symbol = "esp_test_rx_parse_mu"
+code = "355a179215523a0dde233e5c9bfaf7ae001dd7bbfd52578650ac4ce56dc64f57"
+
+[[function]]
+artifact = "libpp"
+member = "test_hal_rx_mu.o"
 symbol = "get_user_num"
 code = "c6f1099d541787989b48c890b5c10bf5aab07c4fbda9a449bee5ef3cf6915026"
 
@@ -6398,6 +6440,24 @@ artifact = "libpp"
 member = "test_hal_rx_mu_sigb.o"
 symbol = "dbg_dump_rx_sigb"
 code = "c93bcb8686043d6ee41e7c692c3370ddb25e6777a306de3bc4bd8fb8bf0bcbb2"
+
+[[function]]
+artifact = "libpp"
+member = "test_hal_rx_mu_sigb.o"
+symbol = "test_parse_rx_mu_nonmimo_staid"
+code = "3665e6955d5aa10962bb0f6f59da0f9ba886074e6448d7ca090ae1b978975d21"
+
+[[function]]
+artifact = "libpp"
+member = "test_hal_rx_mu_sigb.o"
+symbol = "test_rx_parse_mumimo"
+code = "c5b4d99f1cdf12cdd89962977ecb092dab57240004baccb9711f5f39becb18cb"
+
+[[function]]
+artifact = "libpp"
+member = "test_hal_rx_mu_sigb.o"
+symbol = "test_rx_parse_nonmumimo"
+code = "defde244b25972feed2eea3246c48a75eb26c7801399eb9d25b6b16ecc139ccf"
 
 [[function]]
 artifact = "libpp"

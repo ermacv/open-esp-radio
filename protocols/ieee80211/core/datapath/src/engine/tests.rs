@@ -71,7 +71,7 @@ mod commanded;
 mod ends;
 mod first_data;
 mod gathers;
-mod grants;
+pub(super) mod grants;
 mod group;
 mod lists;
 mod moves;

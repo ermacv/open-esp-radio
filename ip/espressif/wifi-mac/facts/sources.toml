@@ -3028,6 +3028,11 @@ kind = "unattested-hil-observation"
 description = "SOURCE: s31-a, an access point, and s31-b, its station, rev v0.0, scenario wifi-port, cases he-behind-an-rts and he-to-the-bound over the build long-aggregates, channel 13 at 20 MHz, 2026-12-30. The MAC sends and receives HE SU A-MPDUs of 59 frames of 200 octets at HE-MCS 3, whole and answered by one BlockAck; of 23 such at HE-MCS 0, some 5290 us; of seven full frames at HE-MCS 3 in video and of three in voice: 200 of 200 acknowledged and whole each way in each of the eight rows. Asked for an RTS before each, it sent one: the laptop's radio heard 217 of the station for its 200 single frames and 15 aggregates at HE-MCS 3, and none of the access point, which was asked for none and sent as many. Run wifi-port-1798669194569999105."
 
 [[sources]]
+id = "HW_WIFIMAC_HE_SU_BY_DUAL_CARRIERS_20261231"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a, an access point, and s31-b, its station, rev v0.0, some 30 cm apart, scenario wifi-port, case he-dual-carriers, channel 13 at 20 MHz, CCMP-128, 2026-12-31. The MAC sends and receives HE SU PPDUs of one stream by BCC with dual carrier modulation at HE-MCS 0, 1, 3 and 4, 2x HE-LTF and 0.8 us: of 200 full frames alone each way, of one attempt, each was acknowledged and came whole in all eight rows, as in the eight beside them without the modulation; and in aggregates of up to seven, of short frames at HE-MCS 0 and of full ones at 4, 800 of 800. No word was written for the reception. The laptop's radio read the DCM bit of HE-SIG-A in 390 to 400 of the 400 frames at HE-MCS 0 and at 4, in 198 to 200 of the 200 at 1 and at 3, and heard 197 to 199 of each 200 without it. What the modulation gives on a weak link was not looked at. Run wifi-port-1798674248906679450."
+
+[[sources]]
 id = "HW_WIFIMAC_HE_SU_ABOVE_65535_OCTETS_20261230"
 kind = "unattested-hil-observation"
 description = "SOURCE: s31-a, an access point, and s31-b, its station, rev v0.0, a measuring build of scenario wifi-port, channel 13 at 20 MHz, HE-MCS 9 with 2x HE-LTF and 0.8 us, open, 2026-12-30. The queue's APEP length holds and the MAC sends and receives an HE SU A-MPDU above 65535 octets, in all 17 bits of the field: 50 full frames in one, 77200 octets. Two builds by turns, twice each: under a bound of 65535 octets the longest had 42 frames, 64848 octets; without it 50, which is all that 5484 us hold at that rate. Of 1600 frames in each run, 800 each way, every one was acknowledged and came whole. The laptop's radio heard as many in one PPDU. No longer one was tried. Runs wifi-port-1798669981588249993 and wifi-port-1798670516486766582 with the bound, wifi-port-1798670225641752123 and wifi-port-1798670717772845594 without."
@@ -3042,7 +3047,7 @@ description = "SOURCE: Blobray, pinned esp32s31/librftest.a, complete phy_11ax_r
 
 [[sources]]
 id = "BLOB_LIBPP_MULTI_STA_BA_CHECK"
-description = "SOURCE: Blobray, pinned esp32s31/libpp.a sha256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, hal_debug.o: dbg_dump_rx_ba+0x2e4 to +0x30e calls test_rx_ba_check for the entry of a received Multi-STA BlockAck whose AID is hal_he_get_aid(); test_rx_ba_check compares the transmitter, the bitmap, the fragment and the start of that entry with 0x201042a4, 0x201042a8, 0x2010429c, 0x201042a0 and 0x201042ac and reports each difference as an error. It is the expectation of a check of the vendor's; no board of ours has shown it."
+description = "SOURCE: Blobray, pinned esp32s31/libpp.a sha256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, hal_debug.o: dbg_dump_rx_ba+0x2e4 to +0x30e calls test_rx_ba_check for the entry of a received Multi-STA BlockAck whose AID is hal_he_get_aid(); test_rx_ba_check compares the transmitter, the bitmap, the TID, the fragment and the start of that entry with 0x201042a4, 0x201042a8, 0x2010429c, 0x201042a0 and 0x201042ac and reports each difference as an error. It is the expectation of a check of the vendor's; no board of ours has shown it."
 
 [[sources]]
 id = "HW_WIFIMAC_KEEPS_TWO_NAVS_20261231"
@@ -3053,3 +3058,33 @@ description = "SOURCE: s31-a, asked, s31-b and s31-c, rev v0.0, a measuring buil
 id = "HW_WIFIMAC_NAV_BY_BOTH_WIDTHS_OF_40_MHZ_20261231"
 kind = "unattested-hil-observation"
 description = "SOURCE: the boards and the runs of HW_WIFIMAC_KEEPS_TWO_NAVS_20261231, channel 13 with 9 below it. On a channel of 40 MHz the MAC minds an RTS in the primary channel alone and one in both, as IEEE Std 802.11-2024, 11.15.10, has it: s31-a answered 7 and 2 of 100 Triggers with carrier sense under a stranger's RTS of 8288 us in the primary channel; under one of 2028 us in both, 55 and 52, with 44 and 48 of the Triggers inside by the laptop's clock; and 99 and 100 under its own network's in both. An RTS in the second channel alone was not tried."
+
+[[sources]]
+id = "HW_WIFIMAC_NDP_ANNOUNCEMENT_TAKEN_20261231"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a, asked, and s31-b, rev v0.0, a measuring build of scenario wifi-port, channel 13 at 20 MHz, 2026-12-31. With an HE association installed the MAC takes an HE NDP Announcement that comes at 6 Mb/s and names its identifier: of 100 with no NDP behind them bits 31:24 of +0x394 rose by 100, twice; of 100 that named another identifier, and of 100 before the association, by none. No report was sent and no failure counted. A sounding with its NDP was not tried. Run wifi-port-1798673808122764550."
+
+[[sources]]
+id = "HW_WIFIMAC_NO_ANNOUNCEMENT_HEARD_IN_VHT_20261231"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a, rev v0.0, a measuring build of hil-station-he, linked with an MT7915 access point, channel 13 at 20 MHz, 2026-12-31. The access point announced 92 soundings to the station by its own identifier, each in a VHT PPDU at MCS 0 by the laptop's radio, with an HE NDP some 97 us behind the announcement's start, and the MAC counted none of them: no report (the high half of +0x3a0), no failure and no NDP that did not come (+0x394), with the reports switched on (bit 20 of +0xc78). A phone beside such a board answered 75 of 79 announcements of the same format. Whether the receiver has a setting for VHT is not known. Run station-he-held-1798673470044412526, and station-he-phone-1798672095228593175 for the phone."
+
+[[sources]]
+id = "BLOB_LIBPP_HE_STA_IDS_OF_ALL_20261231"
+description = "SOURCE: Blobray, pinned esp32s31/libpp.a sha256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, hal_mac_ctl.o hal_he_set_mmss_and_aid+0x5a to +0x7c: the AID goes to 0x20104038 bits 10:0, and hal_he_set_bcast_ru is called in every case, with the index of the BSS in its set, then 2047 where 0x20104020 bit 8 (MULTI_BSSID_ENABLE) is set and 0 where it is clear, then 0. hal_he_init+0x132 calls it with 2045, 0 and 0."
+
+[[sources]]
+id = "BLOB_LIBNET80211_HE_CONTROL_PLACE_20261231"
+description = "SOURCE: Blobray, pinned esp32s31/libnet80211.a sha256 1be66616556b40911bdded1afdbd70b5a310677ca4b7604ee59f24d8ad967d3f, ieee80211_encap_esfbuf+0x28c to +0x2c2 reads the word at +900 of the peer's record and gives a QoS Data frame the place of an HE Control where its bits 23:8 are not zero (byte +901, the flag that esp_wifi_enable_htc_uph sets and ieee80211_he_node_init first gives a value; bytes +902 and +903, the operating mode control's) and the frame's TID is of libpp[if_hecfg.o]::wifi_he_get_hetb_tid_bitmap. ieee80211_encap_null_data+0x70 to +0x7e does it for a QoS Null by the same bits, without asking for the TID. A value of the software is written by ieee80211_encap_esfbuf_htc alone, for the operating mode control. A search by the byte's own offset, 901, finds no reader: it is read as a part of the word."
+
+[[sources]]
+id = "BLOB_LIBPP_HE_MU_USER_20261231"
+description = "SOURCE: Blobray, pinned esp32s31/libpp.a sha256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, test_hal_rx_mu_sigb.o and test_hal_rx_mu.o: esp_test_rx_parse_mu takes a unit whose byte 0x25 has 5 in bits 7:4, and by bit 22 of the word at 4 (HE-SIG-A1) goes to test_rx_parse_mumimo, else to test_rx_parse_nonmumimo. Both read the user field at 0x28 to 0x2a, bits 20:0. test_parse_rx_mu_nonmimo_staid+0x2a to +0x11e counts the STA-IDs hal_he_get_aid(), 0, the index of 0x20104028 bits 23:16, 2047 and 2046, and calls any other unexpected. The mark is the vendor's reading; no unit of HE MU received by a board of ours is on record."
+
+[[sources]]
+id = "BLOB_S31_HE_ABILITIES_WITHOUT_A_SWITCH_20261231"
+description = "SOURCE: Blobray, the pinned esp32s31 libpp.a, libnet80211.a, libphy.a, libcoexist.a, librftest.a and the rev0 ROM, 2026-12-31; and a reading of the same libraries of the ESP32-C5, C6 and C61 beside it. A FINDING OF ABSENCE. No switch was found for the reception of HE MU by units (what selects is the STA-IDs) and by MU-MIMO, of STBC, of DCM, of a Multi-STA BlockAck, nor for the CQI report: the vendor's driver announces STBC (g_phy_cap_rx_stbc), DCM (the configuration's constellations) and the CQI in the HE Capabilities and stores to no register for them. STBC was received by a board with none (HIL_OPEN_HE20_STBC_NSTS_2026_07_30); of the others no board has shown the reception. Spatial reuse: ieee80211_parse_spatial_reuse stores the element in the peer's record at +875 to +896 and is the only reader of it, by the bytes and by the words around them; no threshold of OBSS PD, group of colours or power for it was found, the one CCA threshold is phy_set_cca's, and libpp[hal_mac_tx.o]::mac_tx_set_hesig leaves the field of HE-SIG-A 0. Whether the hardware has it is not known. Searched: names and messages by sigb, mimo, sta, stbc, dcm, cqi, bfr, obss, srg, spatial, psr, cca, colour, uph and headroom; the callers of each leaf by those names; the writers of the 555 words of 0x20100000 to 0x20110000 that an address resolves to; the users of the capabilities' bytes. Not covered: a store through an address that is not resolved, and a constant of the start whose meaning nobody names."
+
+[[sources]]
+id = "BLOB_LIBNET80211_HE_CAPABILITIES_ANNOUNCED_20261231"
+description = "SOURCE: Blobray, pinned esp32s31/libnet80211.a sha256 1be66616556b40911bdded1afdbd70b5a310677ca4b7604ee59f24d8ad967d3f, ieee80211_add_hecap+0x12c to +0x210 over the initial values of s_mac_cap_padding_duration (2), s_phy_cap_bmfmee_sts (3) and g_phy_cap_rx_stbc (1), and the configuration's defaults by the header (esp_wifi_types_generic.h: DCM 3 both ways, no feedback disabled). HE MAC Capabilities 03 18 9c ca 10 80, HE PHY Capabilities 00 10 8a 1b 0d c0 1f 00 02 82 01. The bits of TWT's requester and of the broadcast TWT are there where the word at +312 of the interface is zero. MAC byte 2 has bit 5, the BlockAck bitmap of 32 bits, clear (+0x142: 0x8c, with 0x10)."
