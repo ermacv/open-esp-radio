@@ -13,7 +13,7 @@ use oer_hil_agent::lent;
 use oer_hil_services_wifi_port::{
     self as service, Agreed, BroughtUp, BssStarted, ChannelWatched, GroupHeard, Join, Joined,
     Level, LinesTaken, Listening, Moved, PowerModeSet, Probed, Queues, RateSet, Received, Refusal,
-    Reinstalled, Renew, Renewed, Settled, Stay, Stopped, TakenBack, Width,
+    Reinstalled, Renew, Renewed, Settled, Stay, Stopped, StoppedBy, TakenBack, Width,
 };
 use oer_ip_espressif_wifi_mac_block::{CHANNEL_BUSY_RATE, transmit::TxInstallation};
 use oer_portable_machine_riscv::OnHart;
@@ -23,7 +23,7 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::TxPort as _;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Install, PortPools, RadioPort, Released, Retired, RetuneFailed, RetuneFailure, RetunePoll,
-    Running, StartFailed, StartFailure, StartPoll, StopFrom, StopPoll, StopRight,
+    Retuning, Running, Signal, StartFailed, StartFailure, StartPoll, StopFrom, StopPoll, StopRight,
     Stopped as RadioStopped, SupportedChannel, TransmitGate,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
@@ -284,33 +284,37 @@ async fn live<'id, 'w>(
     timer: &RadioTimer<'_>,
 ) -> (Released<'id>, Asked<'w>) {
     let identity = radio.identity;
+    // What a stop came to that the port asked for, until the host's word of a stop is answered with it.
+    let mut untold: Option<Stopped> = None;
     loop {
         // At rest: a start is awaited.
         let reply = loop {
             let (ask, reply) = lent::next(commands).await;
-            match ask {
-                Ask::BringUp => break reply,
-                Ask::Reinstall => {
+            commands = match (ask, untold) {
+                (Ask::Stop, Some(by_itself)) => {
+                    untold = None;
+                    reply.answer(Reply::Host(Answer::Stopped(by_itself)))
+                }
+                // It was asked while the radio ran, and what did not go is withdrawn by this answer.
+                (Ask::Settles(_), Some(_)) => {
+                    let settled = radio.counted();
+                    reply.answer(Reply::Settled(Settling::NeedsStop(settled)))
+                }
+                (_, Some(_)) => reply.answer(Reply::Refused(Refusal::StoppedItself)),
+                (Ask::BringUp, None) => break reply,
+                (Ask::Reinstall, None) => {
                     let retired = radio.retires(stopped, timer).await;
                     let rooms = role::ends(radio.on(timer.now()), retired);
                     return (radio.port.release(rooms, right), reply);
                 }
-                _ => commands = reply.answer(Reply::Refused(Refusal::NotUp)),
-            }
+                (_, None) => reply.answer(Reply::Refused(Refusal::NotUp)),
+            };
         };
         let began = timer.now();
-        let running = match radio.comes_up(stopped, channel, timer).await {
+        let running = match radio.comes_up(stopped, channel, &mut right, timer).await {
             Ok(run) => run,
-            Err(StartFailed {
-                stopped: again,
-                cause,
-            }) => {
+            Err((again, level)) => {
                 stopped = again;
-                let level = match cause {
-                    StartFailure::Radio => Level::Radio,
-                    StartFailure::Mac => Level::Mac,
-                    StartFailure::Channel => Level::Channel,
-                };
                 commands = reply.answer(Reply::Host(Answer::BroughtUp(BroughtUp::Failed(level))));
                 continue;
             }
@@ -325,13 +329,17 @@ async fn live<'id, 'w>(
             start_micros: took.record_micros(),
         })));
 
-        // It runs, until a stop is asked.
+        // It runs, until a stop is asked, by the host or by the port.
         let mut run = OnAir::Runs(running);
-        let reply = loop {
-            if let Passed::Command = radio.pass(timer, commands.arrived()).await {
+        let asks = loop {
+            let passed = radio.pass(timer, commands.arrived()).await;
+            if let Passed::NeedsStop = passed {
+                break Asks::Port(commands);
+            }
+            if let Passed::Asked = passed {
                 let (ask, reply) = lent::next(commands).await;
                 let answer = match ask {
-                    Ask::Stop => break reply,
+                    Ask::Stop => break Asks::Host(reply),
                     Ask::BringUp | Ask::Reinstall => Reply::Refused(Refusal::AlreadyUp),
                     Ask::Join(join) => host(
                         radio.join(join, timer.now()),
@@ -404,11 +412,24 @@ async fn live<'id, 'w>(
         let last = radio.port.last_run();
         let services = last.record.entries;
         let anomaly = !matches!(last.outcome, RingOutcome::Stopped);
-        commands = reply.answer(Reply::Host(Answer::Stopped(Stopped::Stopped {
-            home: radio.is_home(timer).await,
+        let home = radio.is_home(timer).await;
+        let by = match asks {
+            Asks::Host(_) => StoppedBy::Host,
+            Asks::Port(_) => StoppedBy::Port,
+        };
+        let came_to = Stopped::Stopped {
+            home,
             services,
             anomaly,
-        })));
+            by,
+        };
+        commands = match asks {
+            Asks::Host(reply) => reply.answer(Reply::Host(Answer::Stopped(came_to))),
+            Asks::Port(work) => {
+                untold = Some(came_to);
+                work
+            }
+        };
     }
 }
 
@@ -416,16 +437,39 @@ async fn live<'id, 'w>(
 enum OnAir<'id> {
     /// It runs: what opens the gate and asks a retune.
     Runs(Running<'id>),
+    /// Its retune is under way, and the port asked for the stop.
+    Moving(Retuning<'id>),
     /// Its retune failed.
     Unmoved(RetuneFailed<'id>),
 }
 
 /// How a pass ended.
 enum Passed {
-    /// The host asks.
-    Command,
+    /// What was waited for beside it came: the host's word, or a time.
+    Asked,
     /// The sections that had work ran.
     Turned,
+    /// They ran, and the port asks for the radio's stop: it asks in every pass until it has it, so nothing is
+    /// waited for any more.
+    NeedsStop,
+}
+
+impl Passed {
+    /// Whether who waits for something else has waited long enough.
+    const fn ends(&self) -> bool {
+        match self {
+            Self::Asked | Self::NeedsStop => true,
+            Self::Turned => false,
+        }
+    }
+}
+
+/// Who had the radio stopped, with what he is told by.
+enum Asks<'w> {
+    /// The host, whose word is answered with it.
+    Host(Asked<'w>),
+    /// The port. The host hears of it by his next word.
+    Port(&'w mut Work),
 }
 
 /// The waker of the task that awaits this.
@@ -439,18 +483,30 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         &mut self,
         stopped: RadioStopped<'id>,
         channel: SupportedChannel<Caps>,
+        right: &mut StopRight<'id>,
         timer: &RadioTimer<'_>,
-    ) -> Result<Running<'id>, StartFailed<'id>> {
+    ) -> Result<Running<'id>, (RadioStopped<'id>, Level)> {
         let waker = waker().await;
         let mut cx = Context::from_waker(&waker);
         self.ends.rates.begins(ends());
         let mut starting = self.port.start(stopped, channel, timer.now());
         loop {
-            starting = match self.port.poll_start(starting, &mut cx, timer.now())? {
-                StartPoll::Running(running) => return Ok(running),
-                StartPoll::Pending(starting) => starting,
+            starting = match self.port.poll_start(starting, &mut cx, timer.now()) {
+                Ok(StartPoll::Running(running)) => return Ok(running),
+                Ok(StartPoll::Pending(starting)) => starting,
+                Err(StartFailed { stopped, cause }) => {
+                    let level = match cause {
+                        StartFailure::Radio => Level::Radio,
+                        StartFailure::Mac => Level::Mac,
+                        StartFailure::Channel => Level::Channel,
+                    };
+                    return Err((stopped, level));
+                }
             };
-            let _turned = self.pass(timer, pending()).await;
+            if self.pass(timer, pending()).await.ends() {
+                let from = StopFrom::Starting(starting);
+                return Err((self.falls(from, right, timer).await, Level::Stopped));
+            }
         }
     }
 
@@ -461,12 +517,22 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         right: &mut StopRight<'id>,
         timer: &RadioTimer<'_>,
     ) -> RadioStopped<'id> {
-        let waker = waker().await;
-        let mut cx = Context::from_waker(&waker);
         let from = match run {
             OnAir::Runs(running) => StopFrom::Running(running),
+            OnAir::Moving(retuning) => StopFrom::Retuning(retuning),
             OnAir::Unmoved(failed) => StopFrom::RetuneFailed(failed),
         };
+        self.falls(from, right, timer).await
+    }
+
+    async fn falls(
+        &mut self,
+        from: StopFrom<'id>,
+        right: &mut StopRight<'id>,
+        timer: &RadioTimer<'_>,
+    ) -> RadioStopped<'id> {
+        let waker = waker().await;
+        let mut cx = Context::from_waker(&waker);
         let mut stopping = self.port.stop(right, from);
         loop {
             stopping = match self.port.poll_stop(stopping, &mut cx, timer.now()) {
@@ -516,7 +582,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             return (refused(Refusal::StepFailed), OnAir::Runs(running));
         };
         while !matches!(self.engine.gate_now(), EngineGate::Shut(_)) {
-            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
+            if self.pass(timer, timer.wait_until(until)).await.ends() {
                 return (Moved::Hung, OnAir::Runs(running));
             }
         }
@@ -532,7 +598,9 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                     return (Moved::Failed, OnAir::Unmoved(failed));
                 }
             };
-            let _turned = self.pass(timer, pending()).await;
+            if self.pass(timer, pending()).await.ends() {
+                return (Moved::Failed, OnAir::Moving(retuning));
+            }
         };
         let now = timer.now();
         if let EngineGate::Shut(gate) = self.engine.gate_now() {
@@ -572,7 +640,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             if poll_fn(|cx| Poll::Ready(self.port.poll_units_home(cx).is_ready())).await {
                 return true;
             }
-            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
+            if self.pass(timer, timer.wait_until(until)).await.ends() {
                 return false;
             }
         }
@@ -594,10 +662,13 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             .await
         };
         match came {
-            None => Passed::Command,
+            None => Passed::Asked,
             Some(came) => {
                 self.turn(came, timer);
-                Passed::Turned
+                match came.port.needs_stop {
+                    Signal::Raised => Passed::NeedsStop,
+                    Signal::Quiet => Passed::Turned,
+                }
             }
         }
     }
@@ -678,7 +749,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 self.ends.rates.apart(ends().wrapping_sub(before));
                 return Ok(end);
             }
-            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
+            if self.pass(timer, timer.wait_until(until)).await.ends() {
                 return Ok(None);
             }
         }
@@ -703,7 +774,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 }
                 None => {}
             }
-            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
+            if self.pass(timer, timer.wait_until(until)).await.ends() {
                 return Ok(PowerModeSet::Untold);
             }
         }
@@ -727,7 +798,9 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 break;
             };
             while timer.now() < until {
-                let _passed = self.pass(timer, timer.wait_until(until)).await;
+                if let Passed::NeedsStop = self.pass(timer, timer.wait_until(until)).await {
+                    return Probed::Sent(sent);
+                }
             }
         }
         Probed::Sent(sent)
@@ -781,7 +854,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             if empty {
                 return true;
             }
-            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
+            if self.pass(timer, timer.wait_until(until)).await.ends() {
                 return false;
             }
         }
@@ -826,7 +899,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             if let Some(first) = role::next(self.on(timer.now()), at)? {
                 break first;
             }
-            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
+            if self.pass(timer, timer.wait_until(until)).await.ends() {
                 return Ok(Agreed::Hung);
             }
         };
@@ -843,7 +916,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             if went && !matches!(granted, Granted::Waits) {
                 break granted;
             }
-            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
+            if self.pass(timer, timer.wait_until(until)).await.ends() {
                 break Granted::Waits;
             }
         };
@@ -873,7 +946,9 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             };
             let until = began.saturating_add(Duration::from_micros(micros.into()));
             while timer.now() < until {
-                let _passed = self.pass(timer, timer.wait_until(until)).await;
+                if let Passed::NeedsStop = self.pass(timer, timer.wait_until(until)).await {
+                    return ChannelWatched::Refused(Refusal::StoppedItself);
+                }
             }
             let Some(last) = self.port.channel_busy() else {
                 return ChannelWatched::Refused(Refusal::NotUp);
@@ -948,7 +1023,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             return Reply::Settled(Settling::Hung(settled));
         };
         while self.port.queue(list).out.get() == 0 {
-            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
+            if self.pass(timer, timer.wait_until(until)).await.ends() {
                 return Reply::Settled(Settling::Hung(self.counted()));
             }
         }
@@ -998,7 +1073,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                     micros: u32::try_from(took.as_micros()).unwrap_or(u32::MAX),
                 });
             }
-            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
+            if self.pass(timer, timer.wait_until(until)).await.ends() {
                 return Ok(Reply::Hung);
             }
         }

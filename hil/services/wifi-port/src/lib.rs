@@ -113,6 +113,8 @@ pub struct BringUp {}
 /// A level of a start, in the order they come up.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Level {
+    /// None: the port asked for its stop meanwhile.
+    Stopped,
     /// The radio: the PHY and what is under it.
     Radio,
     /// The MAC.
@@ -890,6 +892,16 @@ pub enum Taken {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Stop {}
 
+/// Who had the radio stopped.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum StoppedBy {
+    /// This [`Stop`].
+    Host,
+    /// The port, before it: the hardware did what it must not, or the session asked. Until a [`Stop`] was
+    /// answered with this, everything else is refused ([`Refusal::StoppedItself`]).
+    Port,
+}
+
 /// What a stop came to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Stopped {
@@ -901,6 +913,7 @@ pub enum Stopped {
         services: u32,
         /// Whether the ring's walk ended with an anomaly.
         anomaly: bool,
+        by: StoppedBy,
     },
     /// It was not up.
     Refused(Refusal),
@@ -1110,6 +1123,8 @@ pub enum Ending {
 /// Why a request was answered without acting.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Refusal {
+    /// The port asked for its stop and the radio stopped: a [`Stop`] tells of it first ([`StoppedBy::Port`]).
+    StoppedItself,
     /// The radio is not up.
     NotUp,
     /// It is up already.

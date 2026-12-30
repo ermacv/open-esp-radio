@@ -17,8 +17,8 @@ use oer_hil_services_wifi_port::{
     Listen, Listening, Long, Move, MoveUnder, Moved, MovedUnder, Pace, Probe, Probed, Protection,
     Queues, Rate, RateSet, Received, Refusal, Reinstall, Reinstalled, Relay, Relayed, Relays,
     Renew, Renewed, Request, Send, SendGroup, Sent, SetRate, Settled, StartBss, Started, Stay,
-    Stop, Stopped, TRAPS_IN, Take, Taken, TakenBack, Traffic, WatchChannel, Way as Ends, Width,
-    Window,
+    Stop, Stopped, StoppedBy, TRAPS_IN, Take, Taken, TakenBack, Traffic, WatchChannel, Way as Ends,
+    Width, Window,
 };
 use oer_protocols_hil_protocol::{self as evidence, BootEvidence, GetBootStatus};
 use oer_protocols_host_link_wire::{Level, Service as _, base::SetLevels};
@@ -2155,6 +2155,7 @@ fn all_stop(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 Stopped::Stopped {
                     home: true,
                     anomaly: false,
+                    by: StoppedBy::Host,
                     ..
                 }
             ),

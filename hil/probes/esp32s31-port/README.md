@@ -23,6 +23,10 @@ The ring is served by the port's own task (`server::Serving` of the driver): eac
 of the task serves the ring and then the port. Its deadline is the ring's 32 buffers, and no work of
 the task between two waits comes near it.
 
+**A port that asks for its stop has it behind the same pass**, as in the product: whatever the host asked for ends
+there, and the radio stops. The probe answers nothing else until the host's `Stop`, which is told that the port was
+first (`StoppedBy::Port`); the next `BringUp` is a start like any other.
+
 ## Beside the engine
 
 `src/ends.rs`: the radio's end of the bridge to the network
