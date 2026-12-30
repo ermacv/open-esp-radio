@@ -353,6 +353,8 @@ impl PortWakes for Medium {
 }
 
 impl FrameSource for Medium {
+    const BRINGER: oer_protocols_network_contracts_ethernet::Bringer =
+        oer_protocols_network_contracts_ethernet::Bringer::TakesTheHart;
     /// The medium lends no buffer: each frame is its copy.
     type Held = oer_protocols_network_contracts_ethernet::NeverHeld;
     type CopyPlace = oer_protocols_network_contracts_ethernet::NoPlace;

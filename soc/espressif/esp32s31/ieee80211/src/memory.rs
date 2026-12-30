@@ -24,7 +24,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     EndWord, EngineOfStation, FragmentContext, GroupWord, LinkFacts, NewKey, RoomOf,
     STATION_COMMANDS, StationLayout, StationWord,
 };
-use oer_protocols_ieee80211_core_datapath::network::Stands;
+use oer_protocols_ieee80211_core_datapath::network::{Partial, Stands};
 use oer_protocols_ieee80211_core_datapath::queues::TxList;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_installation::keeper::{RADIO_TICKETS, RadioEndWord, RadioWord};
@@ -39,7 +39,7 @@ use oer_protocols_ieee80211_runtime::station_alone::application::{
 };
 use oer_protocols_ieee80211_runtime::station_alone::chains::{Counted, Hears};
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
-use oer_protocols_network_contracts_ethernet::CopyPlace;
+use oer_protocols_network_contracts_ethernet::{Bringer, CopyPlace, FrameSource};
 use oer_soc_espressif_esp32s31_composition::start::{First, SystemClock};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::capabilities::CAPS;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::Link;
@@ -324,6 +324,17 @@ pub type NetPort<T> = bridge::Port<
     AtomicWaker,
     <T as Table>::Network,
 >;
+
+/// The port of the table `T` says of the network's hart what its engine is told ([`Table::Network`]): for a constant of
+/// the table's.
+pub const fn checks_the_network_s_place<T: Table>() {
+    const {
+        match (<NetPort<T> as FrameSource>::BRINGER, T::Network::PARTIAL) {
+            (Bringer::TakesTheHart, Partial::Waits) | (Bringer::WorksBeside, Partial::Goes) => {}
+            _ => panic!("the network's port and the radio's engine name one place of the network"),
+        }
+    }
+}
 
 /// What the radio's level and the network write between them: the lanes, and what is said without one. The network
 /// may run on another hart, so it lies in memory that no cache serves, in a static of the image's.

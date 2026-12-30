@@ -214,8 +214,20 @@ pub trait PortWakes {
     fn register(&mut self, cx: &mut Context<'_>) -> Poll<()>;
 }
 
+/// Who brings a port's frames, as the network's hart sees it ([`FrameSource::BRINGER`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Bringer {
+    /// It takes the network's hart for as long as it brings them: the network does not write meanwhile.
+    TakesTheHart,
+    /// It works beside the network, on another hart: frames come as fast while the network writes.
+    WorksBeside,
+}
+
 /// Frames coming in.
 pub trait FrameSource: PortWakes {
+    /// Who brings them.
+    const BRINGER: Bringer;
+
     /// A received frame's buffer the port lets its reader keep:
     /// [`NeverHeld`] for a port that lends none.
     type Held: EthernetFrame;
@@ -281,6 +293,7 @@ impl<P: PortWakes> PortWakes for &mut P {
 }
 
 impl<P: FrameSource> FrameSource for &mut P {
+    const BRINGER: Bringer = P::BRINGER;
     type Held = P::Held;
     type CopyPlace = P::CopyPlace;
 

@@ -160,6 +160,8 @@ impl PortWakes for Port {
 }
 
 impl FrameSource for Port {
+    const BRINGER: oer_protocols_network_contracts_ethernet::Bringer =
+        oer_protocols_network_contracts_ethernet::Bringer::TakesTheHart;
     type Held = NeverHeld;
     type CopyPlace = NoPlace;
 

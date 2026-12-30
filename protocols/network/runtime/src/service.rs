@@ -13,7 +13,9 @@ use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, Length};
-use oer_protocols_network_contracts_ethernet::{CopyPlace as _, FramePort, FrameSource, Priority};
+use oer_protocols_network_contracts_ethernet::{
+    Bringer, CopyPlace as _, FramePort, FrameSource, Priority,
+};
 use oer_protocols_network_core::{
     CommandId, CommandState, CopyPlaces, CoreBrand, CoreRoom, Count, Demand, Ends, Evicted,
     Eviction, Flow, Grant, Group, Intake, Interface, LentDatagram, LinkNews, LoansRefused,
@@ -46,42 +48,23 @@ pub(crate) const TURN_FRAMES: usize = 8;
 /// long as the turn.
 ///
 /// Before the ninth frame that it publishes, and each eighth behind that, a turn looks for received ones, eight at the
-/// most, so that a long turn takes in as many frames as short ones that publish the same;
-/// [`Self::CHAIN_ON_ITS_OWN_HART`] looks once more where the first look found so many.
+/// most, so that a long turn takes in as many frames as short ones that publish the same. Where who brings them works
+/// beside the network ([`Bringer::WorksBeside`]) it looks once more behind a look that found so many: while eight
+/// datagrams go out an ESP32-S31's radio brings a dozen, and a turn that reads eight of them leaves four each time,
+/// until one that the air acknowledged finds no place. A network whose hart is taken for them gains nothing by it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LongestTurn {
     frames: u8,
-    looks: Looks,
-}
-
-/// How often a turn that publishes looks for received frames behind each eight that it sent.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Looks {
-    Once,
-    /// Again where the first look was full.
-    Twice,
 }
 
 impl LongestTurn {
     /// Eight frames: for a network that shares its hart with tasks that are to be asked soon.
     pub const SHORT: Self = Self {
         frames: TURN_PROMPT,
-        looks: Looks::Once,
     };
     /// The longest chain of a radio, so that a stream gives it a whole one at a time. 32 datagrams of 1 472 octets
     /// took an ESP32-S31 5.2 ms at the longest seen, its radio's level among them.
-    pub const CHAIN: Self = Self {
-        frames: 32,
-        looks: Looks::Once,
-    };
-    /// The same for a network that has a hart of its own beside its radio's. While eight datagrams go out the radio
-    /// brings a dozen, and a turn that reads eight of them leaves four each time, until one that the air
-    /// acknowledged finds no place. A network below its radio's level gains nothing by it, for the radio takes the hart
-    /// from it as it brings them.
-    pub const CHAIN_ON_ITS_OWN_HART: Self = Self {
-        frames: 32,
-        looks: Looks::Twice,
-    };
+    pub const CHAIN: Self = Self { frames: 32 };
 
     /// The frames, and the commands of a lane.
     pub(crate) const fn frames(self) -> usize {
@@ -1345,8 +1328,8 @@ impl<
     /// its answer, so no cancellation can leave one unanswered. A buffer for what no longer waits
     /// goes back unused.
     ///
-    /// Behind each [`TURN_FRAMES`] it looks for received frames, once or twice ([`LongestTurn`]), which `took` says of; where some came, all that may
-    /// go is raised anew, since what is owed for them goes first.
+    /// Behind each [`TURN_FRAMES`] it looks for received frames, once or twice ([`FrameSource::BRINGER`]), which `took`
+    /// says of; where some came, all that may go is raised anew, since what is owed for them goes first.
     #[inline(never)]
     fn publish(
         &mut self,
@@ -1382,7 +1365,7 @@ impl<
             if waits && frames >= looks_at {
                 looks_at = looks_at.saturating_add(TURN_FRAMES);
                 *took = self.take_in(port, now, events, tally);
-                if (self.longest.looks, *took) == (Looks::Twice, Took::Full) {
+                if (P::BRINGER, *took) == (Bringer::WorksBeside, Took::Full) {
                     *took = match self.take_in(port, now, events, tally) {
                         Took::Nothing => Took::All,
                         more => more,

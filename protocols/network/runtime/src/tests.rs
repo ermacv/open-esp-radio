@@ -11,6 +11,7 @@ use std::task::Wake;
 use std::vec;
 use std::vec::Vec;
 
+use core::marker::PhantomData;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 
@@ -21,9 +22,9 @@ use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_contracts_ethernet::{
-    Answer, Asked, CopyReason, EthernetFrame, EthernetFrameView, FrameLengthError, FramePort,
-    FrameSource, Holding, Keep, Lent, LinkSnapshot, LinkState, More, PortWakes, Priority, Slot,
-    Taken, Way,
+    Answer, Asked, Bringer, CopyReason, EthernetFrame, EthernetFrameView, FrameLengthError,
+    FramePort, FrameSource, Holding, Keep, Lent, LinkSnapshot, LinkState, More, PortWakes,
+    Priority, Slot, Taken, Way,
 };
 use oer_protocols_network_core::{
     Block, BlockStorage, Brand, Eviction, Group, Interface, Ipv4, Mtu, NetworkClaim, OpenRefused,
@@ -71,7 +72,7 @@ const PEER_IP: [u8; 4] = [192, 0, 2, 2];
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Switches<F> {
     bits: u16,
-    kind: core::marker::PhantomData<F>,
+    kind: PhantomData<F>,
 }
 
 /// A fake's switch: its bit in [`Switches`].
@@ -83,7 +84,7 @@ impl<F> Default for Switches<F> {
     fn default() -> Self {
         Self {
             bits: 0,
-            kind: core::marker::PhantomData,
+            kind: PhantomData,
         }
     }
 }
@@ -194,13 +195,43 @@ impl Wire {
     }
 }
 
-#[derive(Clone, Default)]
-struct WirePort(Rc<RefCell<Wire>>);
+/// A wire whose frames `H` brings.
+struct WireOf<H>(Rc<RefCell<Wire>>, PhantomData<H>);
+/// One whose frames come between the network's writes, as it takes the hart for them.
+type WirePort = WireOf<OnThisHart>;
+
+impl<H> Clone for WireOf<H> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone(), PhantomData)
+    }
+}
+
+impl<H> Default for WireOf<H> {
+    fn default() -> Self {
+        Self(Rc::default(), PhantomData)
+    }
+}
+
+/// Who brings a wire's frames.
+trait Brings {
+    const BRINGER: Bringer;
+}
+
+struct OnThisHart;
+struct OnAnother;
+
+impl Brings for OnThisHart {
+    const BRINGER: Bringer = Bringer::TakesTheHart;
+}
+
+impl Brings for OnAnother {
+    const BRINGER: Bringer = Bringer::WorksBeside;
+}
 
 /// The octets of the wire's buffers: a whole Ethernet frame.
 const BUFFER: usize = 1514;
 
-impl FramePort for WirePort {
+impl<H> FramePort for WireOf<H> {
     /// Expedited Forwarding is voice; the rest is best effort.
     fn priority(dscp: Dscp) -> Priority {
         if dscp.value() == 46 {
@@ -268,7 +299,7 @@ impl FramePort for WirePort {
     }
 }
 
-impl PortWakes for WirePort {
+impl<H> PortWakes for WireOf<H> {
     fn register(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         let mut wire = self.0.borrow_mut();
         wire.waker = Some(cx.waker().clone());
@@ -283,7 +314,8 @@ impl PortWakes for WirePort {
     }
 }
 
-impl FrameSource for WirePort {
+impl<H: Brings> FrameSource for WireOf<H> {
+    const BRINGER: Bringer = H::BRINGER;
     type Held = WireHeld;
     type CopyPlace = oer_protocols_network_contracts_ethernet::NoPlace;
 

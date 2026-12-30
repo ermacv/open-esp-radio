@@ -138,6 +138,8 @@ impl oer_protocols_network_contracts_ethernet::PortWakes for Port {
 }
 
 impl oer_protocols_network_contracts_ethernet::FrameSource for Port {
+    const BRINGER: oer_protocols_network_contracts_ethernet::Bringer =
+        oer_protocols_network_contracts_ethernet::Bringer::TakesTheHart;
     type Held = Held;
     type CopyPlace = oer_protocols_network_contracts_ethernet::NoPlace;
 

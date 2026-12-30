@@ -20,8 +20,8 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_contracts_ethernet::{
-    Answer, Asked, CopyReason, EthernetFrame, EthernetFrameView, FrameLengthError, FramePort,
-    FrameSource, Holding, Keep, Lent, LinkSnapshot, LinkState, More, NoPlace, PortWakes,
+    Answer, Asked, Bringer, CopyReason, EthernetFrame, EthernetFrameView, FrameLengthError,
+    FramePort, FrameSource, Holding, Keep, Lent, LinkSnapshot, LinkState, More, NoPlace, PortWakes,
     Priorities, Priority, Reaches, Slot, Taken, Way,
 };
 use oer_protocols_network_core::{
@@ -203,6 +203,7 @@ impl PortWakes for Wire {
 }
 
 impl FrameSource for Wire {
+    const BRINGER: Bringer = Bringer::TakesTheHart;
     type Held = Held;
     type CopyPlace = NoPlace;
     fn take_places(&mut self, _: impl FnMut() -> Option<NoPlace>) {}

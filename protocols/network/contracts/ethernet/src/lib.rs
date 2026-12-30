@@ -24,8 +24,8 @@ mod slot;
 pub use device::{CopyReason, EthernetFrame, EthernetFrameView, LinkSnapshot};
 
 pub use frame::{
-    Answer, Asked, CopiedFrame, CopyPlace, FramePort, FrameSource, Holding, Keep, Lent, More,
-    NeverHeld, NoPlace, PortWakes, Priorities, Priority, Reaches, Taken, Way,
+    Answer, Asked, Bringer, CopiedFrame, CopyPlace, FramePort, FrameSource, Holding, Keep, Lent,
+    More, NeverHeld, NoPlace, PortWakes, Priorities, Priority, Reaches, Taken, Way,
 };
 pub use slot::{Filled, Slot};
 
