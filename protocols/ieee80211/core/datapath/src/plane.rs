@@ -69,7 +69,7 @@ use core::num::NonZeroU16;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
-use oer_portable_values_bounded::Length;
+use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::ethernet::{EthernetHeader, HEADER_LEN as ETHERNET_HEADER_LEN};
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -1528,6 +1528,18 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
             .filter_map(|peer| Some((peer, self.linked(peer)?)))
     }
 
+    /// The same, lent.
+    pub(crate) fn each_mut(&mut self) -> impl Iterator<Item = (PeerOf<I, COUNT>, &mut Linked<X>)> {
+        let links = self.links;
+        let places = Index::every().zip(self.peers.iter_mut());
+        places
+            .filter(move |(at, _)| links.has(*at))
+            .filter_map(|(at, place)| match place {
+                Linkage::Linked(linked) => Some((PeerOf::of_index(at), linked)),
+                Linkage::Unlinked => None,
+            })
+    }
+
     /// `peer`, when it is linked.
     pub(crate) fn linked(&self, peer: PeerOf<I, COUNT>) -> Option<&Linked<X>> {
         match peer.index().entry(&self.peers) {
@@ -1568,8 +1580,8 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
 
     /// The same peer, lent.
     pub(crate) fn at_mut(&mut self, address: Eui48) -> Option<(PeerOf<I, COUNT>, &mut Linked<X>)> {
-        let (peer, _) = self.at(address)?;
-        Some((peer, self.linked_mut(peer)?))
+        self.each_mut()
+            .find(|(_, linked)| linked.link.ends.receiver() == address)
     }
 
     /// Take the next number of the interface's own space.
@@ -1646,8 +1658,8 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         &mut self,
         serial: LinkSerial,
     ) -> Option<(PeerOf<I, COUNT>, &mut Linked<X>)> {
-        let (peer, _) = self.of_serial(serial)?;
-        Some((peer, self.linked_mut(peer)?))
+        self.each_mut()
+            .find(|(_, linked)| linked.generation == serial)
     }
 
     /// The BSS the interface's chains contend by.

@@ -88,23 +88,90 @@ pub(crate) enum LinkNumbers {
     /// The interface's own space: the link has no QoS.
     Interface,
     /// A space a TID of the link.
-    Tids([SequenceCounter; 8]),
+    Tids(TidNumbers),
+}
+
+/// The spaces of a link that numbers each TID, and the TID of it that is held for its number: a link of one
+/// space has none to hold.
+pub(crate) struct TidNumbers {
+    spaces: [SequenceCounter; 8],
+    pub(crate) hold: Hold,
+}
+
+impl TidNumbers {
+    /// The next number of `tid`.
+    pub(crate) fn next(&self, tid: WmmUserPriority) -> SequenceNumber {
+        tid.select(&self.spaces).peek()
+    }
+}
+
+/// Whether a TID's intake is held for a number the controller names.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Hold {
+    Nothing,
+    /// The TID was named: its number is named once the port's places hold
+    /// nothing of it, so nothing of it is below the number.
+    Draining(WmmUserPriority),
+    /// Its number is named: it waits for the agreement's start on it, or
+    /// for the controller's release.
+    Named(WmmUserPriority, SequenceNumber),
+}
+
+impl Hold {
+    /// The TID whose intake waits.
+    pub(crate) const fn tid(self) -> Option<WmmUserPriority> {
+        match self {
+            Self::Nothing => None,
+            Self::Draining(tid) | Self::Named(tid, _) => Some(tid),
+        }
+    }
 }
 
 impl LinkNumbers {
     /// Of a link whose peer is of `qos`, each TID's space from `first`.
     pub(crate) const fn new(qos: PeerQos, first: SequenceNumber) -> Self {
         match qos {
-            PeerQos::Qos => Self::Tids([SequenceCounter::new(first); 8]),
+            PeerQos::Qos => Self::Tids(TidNumbers {
+                spaces: [SequenceCounter::new(first); 8],
+                hold: Hold::Nothing,
+            }),
             PeerQos::NonQos => Self::Interface,
         }
     }
 
     /// The next number of `tid`'s space, when the link has one.
     pub(crate) fn next(&self, tid: WmmUserPriority) -> Option<SequenceNumber> {
+        self.tids().map(|tids| tids.next(tid))
+    }
+
+    /// The spaces of the TIDs, when the link has them.
+    pub(crate) const fn tids(&self) -> Option<&TidNumbers> {
         match self {
-            Self::Tids(tids) => Some(tid.select(tids).peek()),
+            Self::Tids(tids) => Some(tids),
             Self::Interface => None,
+        }
+    }
+
+    /// The same, lent.
+    pub(crate) const fn tids_mut(&mut self) -> Option<&mut TidNumbers> {
+        match self {
+            Self::Tids(tids) => Some(tids),
+            Self::Interface => None,
+        }
+    }
+
+    /// The hold of the link's TID.
+    pub(crate) const fn hold(&self) -> Hold {
+        match self {
+            Self::Tids(tids) => tids.hold,
+            Self::Interface => Hold::Nothing,
+        }
+    }
+
+    /// The hold ends: what waited goes on.
+    pub(crate) const fn unhold(&mut self) {
+        if let Self::Tids(tids) = self {
+            tids.hold = Hold::Nothing;
         }
     }
 
@@ -116,16 +183,16 @@ impl LinkNumbers {
         own: &'a mut SequenceCounter,
     ) -> &'a mut SequenceCounter {
         match self {
-            Self::Tids(tids) => tid.select_mut(tids),
+            Self::Tids(tids) => tid.select_mut(&mut tids.spaces),
             Self::Interface => own,
         }
     }
 
-    /// Each TID's next number, for the engine's search.
+    /// Each TID's next number and the hold, for the engine's search.
     #[cfg(test)]
-    pub(crate) fn state_key(&self) -> Option<[u16; 8]> {
+    pub(crate) fn state_key(&self) -> Option<([u16; 8], Hold)> {
         match self {
-            Self::Tids(tids) => Some(tids.map(|tid| tid.peek().get())),
+            Self::Tids(tids) => Some((tids.spaces.map(|tid| tid.peek().get()), tids.hold)),
             Self::Interface => None,
         }
     }

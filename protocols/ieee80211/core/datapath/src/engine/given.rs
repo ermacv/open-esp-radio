@@ -18,9 +18,9 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use super::keys::KeyIs;
 use super::part::{Data, Part, SaysHow, empty};
 use super::station::{FrameClass, GivenFrame, SEQUENCE_CONTROL, Then, Unsent};
-use super::{DataEvent, EnginePort, EventSink, FrameGoes, Hold, LiesFor, Query, Question};
+use super::{DataEvent, EnginePort, EventSink, FrameGoes, LiesFor, Query, Question};
 use crate::names::PeerOf;
-use crate::numbers::Drawn;
+use crate::numbers::{Drawn, Hold};
 use crate::own::{
     Commanding, Fate, GIVEN_FRAMES, GivenLines, LINES, Lane, Manner, OwnKind, PeerAt,
 };
@@ -232,9 +232,9 @@ where
         let Some(linked) = self.plane.linked_mut(peer) else {
             return;
         };
-        let hold = linked.kept.hold;
+        let hold = linked.numbers.hold();
         if hold.tid() == Some(tid) {
-            linked.kept.hold = Hold::Nothing;
+            linked.numbers.unhold();
         }
         match (agreed, hold) {
             // The window begins where the request said.

@@ -23,14 +23,15 @@ use super::station::{FrameEnd, StationLane, StopPlace, Unsent, Watched};
 use super::{
     Agreements, AgreementsRoom, BackoffSource, Beaten, BufferedTraffic, Carriage, Carrying,
     DataEvent, DataPlane, EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace,
-    Hold, Instant, InterfacePolicy, InterfaceRights, Kept, KeyIs, KeyWritten, LastHeard,
-    LinkProtection, NotLaid, NotRenumbered, OwnFrames, OwnTurn, Peer, PolicyOf, Query, Question,
-    QueueId, RX_BLOCK_ACK_WINDOW, Receives, Retrieval, RulePlace, RxBlockAckRoom,
-    RxBlockAckStorage, Silence, Sleep, Told, VifRole, Watch, WmmUserPriority, either, here,
-    more_than, withdraw_own, withdraw_queue,
+    Instant, InterfacePolicy, InterfaceRights, Kept, KeyIs, KeyWritten, LastHeard, LinkProtection,
+    NotLaid, NotRenumbered, OwnFrames, OwnTurn, Peer, PolicyOf, Query, Question, QueueId,
+    RX_BLOCK_ACK_WINDOW, Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage,
+    Silence, Sleep, Told, VifRole, Watch, WmmUserPriority, either, here, more_than, withdraw_own,
+    withdraw_queue,
 };
 use super::{NamedBss, Readers};
 use crate::names::{self, Client, Member, PeerOf, PeerSet, QueueOf, Whose};
+use crate::numbers::Hold;
 use crate::own::{
     self, BEACON_LINE, Came, Commanding, Fate, GivenLines, Going, LINES, Lane, Line, Lying, Manner,
     Names, Owed, OwnEnded, OwnId, OwnKind, PeerAt,
@@ -2800,20 +2801,12 @@ impl<
     /// What of `peer`'s data goes: nothing without a link, of one that is held, or while a
     /// write of its key waits for the air; nothing while the radio is elsewhere.
     fn goes(&self, peer: PeerOf<I, COUNT>) -> Goes {
-        if self.radio.air != Air::Here {
-            return Goes::Nothing;
-        }
-        let Some(linked) = self.plane.linked(peer) else {
-            return Goes::Nothing;
-        };
-        if linked.kept.carriage != Carriage::Carrying
-            || peer.index().entry(&self.keys).is() == KeyIs::Writing
-        {
-            return Goes::Nothing;
-        }
-        match linked.kept.sleep {
-            Sleep::Awake => Goes::All,
-            Sleep::Asleep { poll, .. } => match poll {
+        let key = peer.index().entry(&self.keys).is();
+        let linked = self.plane.linked(peer);
+        match linked.and_then(|linked| linked.kept.passes(self.radio.air, key)) {
+            None => Goes::Nothing,
+            Some(Sleep::Awake) => Goes::All,
+            Some(Sleep::Asleep { poll, .. }) => match poll {
                 Retrieval::Nothing => Goes::Nothing,
                 // A reply goes before the data: it says how that is numbered.
                 Retrieval::Owed if self.sealed(peer) && self.replies(peer) => Goes::Reply,
@@ -2904,7 +2897,7 @@ impl<
     /// written next.
     fn named(&self, queue: QueueOf<I, COUNT>) -> bool {
         let linked = self.plane.linked(queue.peer());
-        linked.is_some_and(|linked| linked.kept.hold.tid() == Some(queue.tid()))
+        linked.is_some_and(|linked| linked.numbers.hold().tid() == Some(queue.tid()))
             || self
                 .empties(queue.peer())
                 .is_some_and(|ask| ask.tid == queue.tid())
@@ -3168,7 +3161,9 @@ impl<
             Owed::Query(_) | Owed::Ends(_) => linked.kept.question_written(),
             Owed::Ask(ask, first) => {
                 linked.kept.question_written();
-                linked.kept.hold = Hold::Named(ask.tid, first);
+                if let Some(tids) = linked.numbers.tids_mut() {
+                    tids.hold = Hold::Named(ask.tid, first);
+                }
             }
         }
     }
@@ -3675,11 +3670,7 @@ impl<
             self.says = Says::Ended(fate);
             return;
         }
-        let Some((peer, _)) = self.plane.of_serial(link) else {
-            return;
-        };
-        let goes = self.goes(peer);
-        let Some(linked) = self.plane.linked_mut(peer) else {
+        let Some((peer, linked)) = self.plane.of_serial_mut(link) else {
             return;
         };
         match id.kind {
@@ -3706,7 +3697,11 @@ impl<
             }
             OwnKind::Request(tid) => linked.request_ended(tid, fate),
             OwnKind::Empty => linked.kept.replied(fate),
-            OwnKind::Ask(tid) => linked.kept.ask_ended(tid, fate, goes),
+            OwnKind::Ask(tid) => {
+                let key = peer.index().entry(&self.keys).is();
+                let sleep = linked.kept.passes(self.radio.air, key);
+                linked.kept.ask_ended(&mut linked.numbers, tid, fate, sleep);
+            }
             OwnKind::Null(_) | OwnKind::Given => {}
         }
     }
@@ -3879,7 +3874,7 @@ impl<
         WmmUserPriority,
         oer_protocols_ieee80211_wire::sequence::SequenceNumber,
     )> {
-        match self.plane.linked(peer)?.kept.hold {
+        match self.plane.linked(peer)?.numbers.hold() {
             Hold::Named(tid, number) => Some((tid, number)),
             Hold::Nothing | Hold::Draining(_) => None,
         }
@@ -3891,11 +3886,11 @@ impl<
     where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {
-        for peer in self.plane.links() {
-            let Some(linked) = self.plane.linked_mut(peer) else {
+        for (peer, linked) in self.plane.each_mut() {
+            let Some(tids) = linked.numbers.tids_mut() else {
                 continue;
             };
-            let Hold::Draining(tid) = linked.kept.hold else {
+            let Hold::Draining(tid) = tids.hold else {
                 continue;
             };
             // None of its numbers waits in the port or is on the air.
@@ -3904,11 +3899,7 @@ impl<
             if now.laid.get() != 0 || now.lent.get() != 0 {
                 continue;
             }
-            // A TID is named of a link that numbers each.
-            let Some(number) = linked.numbers.next(tid) else {
-                continue;
-            };
-            linked.kept.hold = Hold::Named(tid, number);
+            tids.hold = Hold::Named(tid, tids.next(tid));
         }
     }
 }
