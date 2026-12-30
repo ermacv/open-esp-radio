@@ -7,7 +7,8 @@ receives then. Its library is that of [`station`](../station/README.md).
 **It judges nothing but the two links**, which never fall, so it is run by hand.
 
 In one join of each, forth and back, this host sends for ten seconds a row to the `dut` alone, to the `other` alone, and to
-both at once, to each more than the air carries. Beside each row stand:
+both at once, to each more than the air carries, and to the `dut` alone without the router's count, by which one sees
+whether the count changes what it counts. Beside each row stand:
 
 - **the router's own count of its HE PPDUs**, all of them and those of several users by resource units and by spatial
   streams, sent and triggered (`CountSharedPpdus` of the [router](../../../lab/router/README.md));

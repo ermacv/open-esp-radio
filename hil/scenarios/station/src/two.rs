@@ -44,8 +44,21 @@ struct Station {
     joined: Joined,
 }
 
-/// Whom this host sends in a row: more to each than the air carries to both.
-const ROWS: [&[&str]; 3] = [&[DUT], &[OTHER], &[DUT, OTHER]];
+/// Whether the router counts meanwhile.
+#[derive(Clone, Copy)]
+enum Router {
+    Counts,
+    /// So a row says whether the count itself changes what the router sends.
+    DoesNot,
+}
+
+/// Whom this host sends in a row, more to each than the air carries to both, and what the router does beside.
+const ROWS: [(&[&str], Router); 4] = [
+    (&[DUT], Router::Counts),
+    (&[OTHER], Router::Counts),
+    (&[DUT, OTHER], Router::Counts),
+    (&[DUT], Router::DoesNot),
+];
 
 fn to_two(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let network = Network::of(cx, RouterSecurity::Wpa3, demanding(HeBasicSet::To7))?;
@@ -65,8 +78,8 @@ fn to_two(cx: &mut Cx<'_>) -> Result<(), Failure> {
             .collect()
     };
     let before = fell(cx)?;
-    for (number, roles) in ROWS.iter().chain(ROWS.iter().rev()).enumerate() {
-        let told = row(cx, &stations, number, roles)?;
+    for (number, (roles, router)) in ROWS.iter().chain(ROWS.iter().rev()).enumerate() {
+        let told = row(cx, &stations, number, roles, *router)?;
         cx.measure(format!("row-{number}"), told);
     }
     let now = fell(cx)?;
@@ -82,9 +95,13 @@ fn row(
     stations: &[Station],
     number: usize,
     roles: &[&str],
+    router: Router,
 ) -> Result<Value, Failure> {
     let named = |what: &str| format!("row-{number}-{what}");
-    let counts = Network::counts_shared(cx, &named("shared"))?;
+    let counts = match router {
+        Router::Counts => Some(Network::counts_shared(cx, &named("shared"))?),
+        Router::DoesNot => None,
+    };
     let ear = Listens::to_headers(cx, &named("ear.pcap"))?;
     let of_row = || {
         stations
@@ -136,12 +153,16 @@ fn row(
     }
     let own: Vec<_> = stations.iter().map(|station| station.joined.own).collect();
     let heard = ear.ends_with_levels_of(&own)?;
-    let shared: SharedPpdus = serde_json::from_value(counts.end(END)?.result).map_err(|error| {
-        Failure::NotJudged(
-            Cause::Stand,
-            format!("the router's count of its PPDUs: {error}"),
-        )
-    })?;
+    let shared = counts
+        .map(|counts| {
+            serde_json::from_value::<SharedPpdus>(counts.end(END)?.result).map_err(|error| {
+                Failure::NotJudged(
+                    Cause::Stand,
+                    format!("the router's count of its PPDUs: {error}"),
+                )
+            })
+        })
+        .transpose()?;
     let heard: serde_json::Map<_, _> = stations
         .iter()
         .zip(heard)
