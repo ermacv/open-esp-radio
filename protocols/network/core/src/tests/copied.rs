@@ -76,6 +76,28 @@ fn a_copied_datagram_is_its_sockets_in_the_block_it_lies_in() {
     });
 }
 
+/// One with a wrong sum goes home, and its socket hears nothing.
+#[test]
+fn a_copied_datagram_with_a_wrong_sum_goes_home() {
+    with_local_network(|right| {
+        let (mut pool, brand, [ports]) = grouped(right, [2]);
+        let mut core: crate::Core<'_, _, SIZE, 2, 2, 2, 2> = crate::Core::new(
+            std::boxed::Box::leak(std::boxed::Box::default()),
+            brand,
+            interface(OUR_IP, 24, None),
+        );
+        let socket = core.open(5000, best_effort()).unwrap();
+        let mut frame = udp_frame(7, 5000, b"in place");
+        *frame.last_mut().unwrap() ^= 1;
+        let mut events = Heard::default();
+        let place = pool.take_as(ports).unwrap();
+        core.input_block(at(1), copy(place, &frame), &mut pool, &mut events);
+        assert_eq!(events.0, [NetEvent::Checksum]);
+        assert!(core.receive(&socket).unwrap().is_none());
+        assert_eq!(pool.free(), BLOCKS);
+    });
+}
+
 /// A block that counts toward the socket's own group already takes no more of it: at the group's
 /// limit the datagram is the socket's still.
 #[test]

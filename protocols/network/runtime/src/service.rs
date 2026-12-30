@@ -712,12 +712,6 @@ impl<
         Occupied::fill(service, made)
     }
 
-    /// A turn's bound of its own, for a service that no [`Opening`] made.
-    #[cfg(test)]
-    pub(crate) fn turns_for(&mut self, longest: LongestTurn) {
-        self.longest = longest;
-    }
-
     /// Say the interface's address in `watch` from now on: at once, then at the
     /// end of each turn that changed it, and that it is gone at the network's
     /// end; the next run says it again. A service has one watch: another ends the one before.

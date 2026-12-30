@@ -885,12 +885,51 @@ enum Receives<B> {
     Lent(Lender<B>),
 }
 
-/// A datagram for an open socket, its data still in the frame.
+/// A datagram for an open socket, its data still in the frame and its sum not made yet: nothing is learned from it
+/// before that.
 struct Arrived<'f, B, const SOCKETS: usize> {
     socket: Index<SOCKETS>,
     receives: Receives<B>,
     remote: Remote,
+    data: Unsummed<'f>,
+}
+
+/// A datagram's data whose checksum nobody has compared. Whoever takes the data compares it: as it lies, or as it is
+/// copied, in one pass over it.
+#[derive(Clone, Copy)]
+struct Unsummed<'f> {
     data: &'f [u8],
+    /// The sum of what stands before the data, the field among it. Its sender may have computed none (RFC 768, a
+    /// field of zero).
+    before: Option<Checksum>,
+}
+
+/// The sum of a datagram is wrong.
+struct Damaged;
+
+impl<'f> Unsummed<'f> {
+    /// The data, where it lies.
+    fn read(self) -> Result<&'f [u8], Damaged> {
+        match self.before {
+            Some(before) if !before.with(self.data).verifies() => Err(Damaged),
+            _ => Ok(self.data),
+        }
+    }
+
+    /// The data into `block`, which holds nothing of use behind an error.
+    fn copy<B, const SIZE: usize>(self, block: &mut Block<'_, B, SIZE>) -> Result<(), NetEvent> {
+        let Some(before) = self.before else {
+            return block.fill(self.data).map_err(|_| NetEvent::TooLong);
+        };
+        let sum = block
+            .fill_summed(self.data, before)
+            .map_err(|_| NetEvent::TooLong)?;
+        if sum.verifies() {
+            Ok(())
+        } else {
+            Err(NetEvent::Checksum)
+        }
+    }
 }
 
 /// How a socket takes what it receives.
@@ -2257,8 +2296,11 @@ impl<
         let arrived = self.arrived(now, frame, pool, events)?;
         match (&arrived.receives, holding) {
             (Receives::Lent(lender), Holding::Lendable) => {
-                // The data lies inside `payload`, which the parse sliced.
-                let data = arrived.data;
+                let Ok(data) = arrived.data.read() else {
+                    report(events, || NetEvent::Checksum);
+                    return None;
+                };
+                // It lies inside `payload`, which the parse sliced.
                 let at = data.as_ptr().addr().checked_sub(payload.as_ptr().addr());
                 let Some((at, end)) = at.and_then(|at| Some((at, at.checked_add(data.len())?)))
                 else {
@@ -2273,7 +2315,11 @@ impl<
                 })
             }
             (Receives::Lent(_), Holding::Copied(CopyReason::Pressure)) => {
-                report(events, || NetEvent::PressureCopy);
+                let read = arrived.data.read();
+                report(events, || match read {
+                    Ok(_) => NetEvent::PressureCopy,
+                    Err(Damaged) => NetEvent::Checksum,
+                });
                 None
             }
             // The device's copy by the frame's form: into a block of the
@@ -2315,11 +2361,15 @@ impl<
             ether_type,
             payload,
         };
-        let datagram = self.arrived(now, view, pool, events).map(|arrived| {
-            // The data lies inside `payload`, which the parse sliced.
-            let at = arrived.data.as_ptr().addr();
-            let begins = at.wrapping_sub(payload.as_ptr().addr());
-            (arrived.socket, arrived.remote, begins, arrived.data.len())
+        let arrived = self.arrived(now, view, pool, events);
+        let datagram = arrived.and_then(|arrived| {
+            let Ok(data) = arrived.data.read() else {
+                report(events, || NetEvent::Checksum);
+                return None;
+            };
+            // It lies inside `payload`, which the parse sliced.
+            let begins = data.as_ptr().addr().wrapping_sub(payload.as_ptr().addr());
+            Some((arrived.socket, arrived.remote, begins, data.len()))
         });
         let Some((socket, remote, begins, length)) = datagram else {
             pool.give(block);
@@ -2519,25 +2569,51 @@ impl<
             report(events, || NetEvent::Malformed);
             return None;
         };
-        let length = usize::from(header.length);
         // Zero says that the sender computed none, RFC 768.
-        if header.checksum != 0
-            && !datagram.get(..length).is_some_and(|whole| {
-                Checksum::new()
-                    .with(&ipv4_pseudo_header(
-                        source,
-                        destination,
-                        IpProtocol::UDP,
-                        header.length,
-                    ))
-                    .with(whole)
-                    .verifies()
-            })
-        {
+        let before = (header.checksum != 0).then(|| {
+            let head = datagram.get(..UDP_HEADER_LEN).unwrap_or(&[]);
+            Checksum::new()
+                .with(&ipv4_pseudo_header(
+                    source,
+                    destination,
+                    IpProtocol::UDP,
+                    header.length,
+                ))
+                .with(head)
+        });
+        let data = Unsummed { data, before };
+        let port = header.ports.destination;
+        let own = (self.address.client().is_some() && port == dhcp::CLIENT_PORT)
+            || (self.address.server().is_some() && port == dhcp::SERVER_PORT);
+        let found = Index::<SOCKETS>::every()
+            .zip(&self.sockets)
+            .find_map(|(index, socket)| match &socket.opened {
+                Opened::Open {
+                    port: bound, mode, ..
+                } if *bound == port && ours && !own => Some((index, mode)),
+                Opened::Open { .. } | Opened::Closed => None,
+            });
+        // A socket's is summed as it is taken.
+        let receives = match found {
+            Some((socket, Mode::Copy)) => Some((socket, Receives::Copied)),
+            Some((socket, Mode::Lend(lender))) => Some((socket, Receives::Lent(*lender))),
+            Some((_, Mode::SendOnly)) | None => None,
+        };
+        if let Some((socket, receives)) = receives {
+            return Some(Arrived {
+                socket,
+                receives,
+                remote: Remote {
+                    address: source,
+                    port: header.ports.source,
+                },
+                data,
+            });
+        }
+        let Ok(data) = data.read() else {
             report(events, || NetEvent::Checksum);
             return None;
-        }
-        let port = header.ports.destination;
+        };
         if self.address.client().is_some() && port == dhcp::CLIENT_PORT {
             if header.ports.source == dhcp::SERVER_PORT {
                 self.input_dhcp(now, source, data, pool, events);
@@ -2562,35 +2638,11 @@ impl<
             }
             return None;
         }
-        let found = Index::<SOCKETS>::every()
-            .zip(&self.sockets)
-            .find_map(|(index, socket)| match &socket.opened {
-                Opened::Open {
-                    port: bound, mode, ..
-                } if *bound == port => Some((index, mode)),
-                Opened::Open { .. } | Opened::Closed => None,
-            });
-        let Some((socket, mode)) = found else {
-            report(events, || NetEvent::NoSocket);
-            return None;
-        };
-        let receives = match mode {
-            Mode::Copy => Receives::Copied,
-            Mode::Lend(lender) => Receives::Lent(*lender),
-            Mode::SendOnly => {
-                report(events, || NetEvent::SendOnly);
-                return None;
-            }
-        };
-        Some(Arrived {
-            socket,
-            receives,
-            remote: Remote {
-                address: source,
-                port: header.ports.source,
-            },
-            data,
-        })
+        report(events, || match found {
+            Some(_) => NetEvent::SendOnly,
+            None => NetEvent::NoSocket,
+        });
+        None
     }
 
     /// A TCP segment from another host to our own address.
@@ -2668,9 +2720,9 @@ impl<
                 return;
             }
         };
-        if block.fill(arrived.data).is_err() {
+        if let Err(refused) = arrived.data.copy(&mut block) {
             pool.give(block);
-            report(events, || NetEvent::TooLong);
+            report(events, || refused);
             return;
         }
         let datagram = Datagram {
