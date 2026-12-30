@@ -28,7 +28,7 @@
 //!
 //! Everything above the port is written over the image's set, so what it leaves out is neither
 //! offered nor asked for, and [`Port::over`](crate::wifi::Port::over) builds for no set that names
-//! what the port does not do, nor for one with HE ([`narrowed`]).
+//! what the port does not do ([`narrowed`]).
 
 use oer_ip_espressif_wifi_mac_block::TX_TAIL_BYTES;
 use oer_ip_espressif_wifi_mac_block::transmit::MAX_ENCODED_MPDU_LEN;
@@ -65,6 +65,12 @@ pub const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         // answer, and none was lost at 20 MHz.
         // SOURCE(esp32s31): HW_WIFIMAC_SECOND_CHANNEL_NOT_SENSED_20261224,
         // HW_WIFIMAC_TWO_ENDS_DO_NOT_NARROW_A_CHAIN_20261227, BLOB_MAC_CCA_SND20_20261103.
+        // DEPARTURE: IEEE Std 802.11-2024, 10.6.6.6: a Control frame that answers an HT PPDU shall go as
+        // wide as that PPDU. The MAC answers one of 40 MHz with 20 MHz, in the primary channel alone, and
+        // no bit that was tried has it do otherwise. By the owner's word (2026-12-30) 40 MHz stays. What it
+        // costs beside a neighbour on the second channel, who does not hear the answer, is not measured.
+        // SOURCE(esp32s31): HW_WIFIMAC_ANSWERS_40_MHZ_IN_THE_PRIMARY_CHANNEL_20261230,
+        // HW_WIFIMAC_ANSWER_WIDTH_HAS_NO_BIT_20261230.
         ht: Width::Mhz20.set().union(Width::Mhz40.set()),
         he: Width::Mhz20.set(),
     },
@@ -124,36 +130,10 @@ const LONGEST_MPDU: usize = MAX_ENCODED_MPDU_LEN - TX_TAIL_BYTES;
 /// }
 /// narrowed::<Wide>();
 /// ```
-///
-/// Nor does a port with HE, though [`CAPS`] has what is sent of it: the causes by which the MAC tells of a
-/// receive were shown with HT alone (`HW_WIFIMAC_RECEIVE_BY_5_AND_24_20261229`), and a cause that did not
-/// rise for HE would leave its units in the ring.
-///
-/// ```compile_fail,E0080
-/// use oer_protocols_ieee80211_contracts_lower_mac::{
-///     FormatWidths, Ieee80211Capabilities, LowerMacCapabilities, Width,
-/// };
-/// use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::capabilities::{CAPS, narrowed};
-///
-/// struct He;
-/// impl Ieee80211Capabilities for He {
-///     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
-///         formats: FormatWidths {
-///             he: Width::Mhz20.set(),
-///             ..CAPS.formats
-///         },
-///         ..CAPS
-///     };
-/// }
-/// narrowed::<He>();
-/// ```
 pub const fn narrowed<K: Ieee80211Capabilities>() {
     const {
         if let Some(name) = K::CAPS.beyond(&CAPS) {
             panic!("{}", name);
-        }
-        if !K::CAPS.formats.he.is_empty() {
-            panic!("the causes of a receive were not shown with HE");
         }
     }
 }

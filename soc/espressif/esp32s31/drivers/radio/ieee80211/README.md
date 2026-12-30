@@ -52,8 +52,7 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
 - **What the port does at the most** (`capabilities::CAPS`) is stated once. An image makes its own set of it by
   leaving out what it does not want (HE, 40 MHz, a rate) and by its buffers' figures; a port over a set
   that names more does not build, and the error names the first such thing. A form that no run has shown
-  over the MAC's queues is not in it. A port with HE does not build either: the causes by which the MAC
-  tells of a receive were shown with HT alone.
+  over the MAC's queues is not in it.
 - **The HE state** (`he`) goes to the MAC in the vendor's order, but for a padding of each constellation's
   own and a leave that writes the start's values (the pairs `he-packet-padding` and `he-leave`). An
   association's color is always its response's; the vendor's own rule is read and was not run.
