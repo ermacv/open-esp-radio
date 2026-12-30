@@ -61,8 +61,18 @@ impl RandomSource for Draws {
 
 /// The credential of `password` on the network `ssid`.
 pub(crate) fn credential(ssid: &[u8], password: &[u8]) -> SaeCredential {
+    named_credential(ssid, password, None)
+}
+
+/// The same, whose token was made with `identifier`.
+pub(crate) fn named_credential(
+    ssid: &[u8],
+    password: &[u8],
+    identifier: Option<&[u8]>,
+) -> SaeCredential {
     let password = SaePassword::new(password).unwrap();
-    let mut derivation = SaeTokenDerivation::new(ssid, &password, None, &mut software()).unwrap();
+    let mut derivation =
+        SaeTokenDerivation::new(ssid, &password, identifier, &mut software()).unwrap();
     loop {
         let completion = oer_portable_crypto_software_curve::run(derivation.operation().unwrap());
         if let SaeTokenProgress::Derived(token) = derivation.completed(completion).unwrap() {
@@ -104,7 +114,10 @@ impl Eager {
         let mut commit = [0; SAE_COMMIT_LEN];
         let length = committed
             .values()
-            .encode(None, pwe, &mut commit)
+            .encode(
+                oer_protocols_ieee80211_wire::sae::SaeCommitBeside::nameless(pwe, None),
+                &mut commit,
+            )
             .unwrap()
             .len();
         let claim = committed

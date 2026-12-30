@@ -1005,7 +1005,10 @@ impl Client {
         let mut body = [0; 98];
         let length = commit
             .values()
-            .encode(None, self.method, &mut body)
+            .encode(
+                oer_protocols_ieee80211_wire::sae::SaeCommitBeside::nameless(self.method, None),
+                &mut body,
+            )
             .unwrap()
             .len();
         let status = match self.method {

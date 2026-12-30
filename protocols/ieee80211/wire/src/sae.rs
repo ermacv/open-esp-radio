@@ -133,6 +133,8 @@ pub struct SaeCommitValues {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SaeOfferedCommit<'a> {
     pub values: SaeCommitValues,
+    /// The identifier of the password that it was made with, of its Password Identifier element; none without one.
+    pub identifier: Option<&'a [u8]>,
     /// The groups that it names as rejected, the octets of its Rejected Groups element in their order; empty
     /// without one.
     pub rejected_groups: &'a [u8],
@@ -140,12 +142,10 @@ pub struct SaeOfferedCommit<'a> {
 
 impl<'a> SaeOfferedCommit<'a> {
     /// Parse an access point's group-19 commit body. Hunting and pecking
-    /// admits nothing after the element. H2E admits one Rejected Groups
-    /// element that does not reject group 19 (IEEE Std 802.11-2024, 12.4.5.4), as the vendor's
-    /// `wpa3_check_sae_rejected_groups` does; a Password Identifier, which
-    /// this station never sends, is refused.
+    /// admits nothing after the element. H2E admits a Password Identifier and then one Rejected Groups
+    /// element that does not reject group 19 (IEEE Std 802.11-2024, 9.3.3.11 and 12.4.5.4), as the vendor's
+    /// `wpa3_check_sae_rejected_groups` does.
     pub fn parse(body: &'a [u8], pwe: SaePwe) -> Result<Self, SaeBodyError> {
-        let h2e = pwe == SaePwe::HashToElement;
         let mut reader = Reader::new(body);
         let group = reader.read().map_err(|_| SaeBodyError::Malformed)?;
         let group = SaeField::from_bytes(group).group();
@@ -154,22 +154,52 @@ impl<'a> SaeOfferedCommit<'a> {
         }
         let values = SaeCommitValues::read(&mut reader).ok_or(SaeBodyError::Malformed)?;
         let rest = reader.remaining();
-        if rest.is_empty() {
-            return Ok(Self {
-                values,
-                rejected_groups: &[],
-            });
-        }
-        match extension_element_at(rest) {
-            Some((ElementIdExtension::REJECTED_GROUPS, groups, []))
-                if h2e && groups.len().is_multiple_of(2) && !contains_offered_group(groups) =>
+        let (identifier, rest) = match (pwe, extension_element_at(rest)) {
+            (
+                SaePwe::HashToElement,
+                Some((ElementIdExtension::PASSWORD_IDENTIFIER, identifier, behind)),
+            ) => (Some(identifier), behind),
+            _ => (None, rest),
+        };
+        let rejected_groups = match (pwe, extension_element_at(rest)) {
+            _ if rest.is_empty() => &[][..],
+            (SaePwe::HashToElement, Some((ElementIdExtension::REJECTED_GROUPS, groups, [])))
+                if groups.len().is_multiple_of(2) && !contains_offered_group(groups) =>
             {
-                Ok(Self {
-                    values,
-                    rejected_groups: groups,
-                })
+                groups
             }
-            _ => Err(SaeBodyError::Malformed),
+            _ => return Err(SaeBodyError::Malformed),
+        };
+        Ok(Self {
+            values,
+            identifier,
+            rejected_groups,
+        })
+    }
+}
+
+/// What a station's Commit has beside its values, by the method that its password element was made by.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SaeCommitBeside<'a> {
+    /// The anti-clogging token that the access point asked for, if it did.
+    HuntingAndPecking { token: Option<&'a [u8]> },
+    /// The same, and the identifier of the password where that has one, which hunting and pecking knows nothing of
+    /// (IEEE Std 802.11-2024, 12.4.4.2.3).
+    HashToElement {
+        identifier: Option<&'a [u8]>,
+        token: Option<&'a [u8]>,
+    },
+}
+
+impl<'a> SaeCommitBeside<'a> {
+    /// What is beside the Commit of a password without an identifier.
+    pub const fn nameless(pwe: SaePwe, token: Option<&'a [u8]>) -> Self {
+        match pwe {
+            SaePwe::HuntingAndPecking => Self::HuntingAndPecking { token },
+            SaePwe::HashToElement => Self::HashToElement {
+                identifier: None,
+                token,
+            },
         }
     }
 }
@@ -183,41 +213,57 @@ impl SaeCommitValues {
     }
 
     /// A station's commit body: group, the anti-clogging token of hunting
-    /// and pecking, scalar and element, then the token container of H2E, as
-    /// the vendor's `sae_write_commit` orders them: the body, in the front of `output`.
+    /// and pecking, scalar and element, then the Password Identifier and the token's container of H2E, in the
+    /// order of IEEE Std 802.11-2024, Table 9-70, and of the vendor's `sae_write_commit`: the body, in the front of
+    /// `output`.
+    ///
+    /// # Errors
+    ///
+    /// `output` is shorter than the body, or an element cannot hold what it is to have.
     pub fn encode<'o>(
         &self,
-        token: Option<&[u8]>,
-        pwe: SaePwe,
+        beside: SaeCommitBeside<'_>,
         output: &'o mut [u8],
     ) -> Result<&'o mut [u8], SaeBodyError> {
-        let h2e = pwe == SaePwe::HashToElement;
-        let token = token.unwrap_or(&[]);
-        let container = if h2e && !token.is_empty() {
-            Some(anti_clogging_token_container_header(token).ok_or(SaeBodyError::Malformed)?)
-        } else {
-            None
+        const NOTHING: &[u8] = &[];
+        let element = |extension, value: Option<&[u8]>| match value {
+            Some(value) => extension_header(extension, value).map(Some),
+            None => Some(None),
         };
-        let length = SAE_COMMIT_LEN
-            .checked_add(token.len())
-            .and_then(|length| length.checked_add(if container.is_some() { 3 } else { 0 }))
+        let (before, identifier, token) = match beside {
+            SaeCommitBeside::HuntingAndPecking { token } => (token, None, None),
+            // A token without an octet is none, as the vendor writes it.
+            SaeCommitBeside::HashToElement { identifier, token } => {
+                (None, identifier, token.filter(|token| !token.is_empty()))
+            }
+        };
+        let headers = [
+            element(ElementIdExtension::PASSWORD_IDENTIFIER, identifier),
+            element(ElementIdExtension::ANTI_CLOGGING_TOKEN_CONTAINER, token),
+        ];
+        let [Some(named), Some(contained)] = headers else {
+            return Err(SaeBodyError::Malformed);
+        };
+        let group = SaeGroup::P256.field().to_bytes();
+        let parts: [&[u8]; 8] = [
+            &group,
+            before.unwrap_or(NOTHING),
+            &self.scalar,
+            &self.element,
+            named.as_ref().map_or(NOTHING, |header| header),
+            identifier.unwrap_or(NOTHING),
+            contained.as_ref().map_or(NOTHING, |header| header),
+            token.unwrap_or(NOTHING),
+        ];
+        let length = parts
+            .iter()
+            .try_fold(0_usize, |length, part| length.checked_add(part.len()))
             .ok_or(SaeBodyError::Malformed)?;
         let body = output.get_mut(..length).ok_or(SaeBodyError::Malformed)?;
         let mut writer = Writer::new(&mut *body);
-        let mut write = || -> Result<(), oer_portable_values_wire::Error> {
-            writer.write(&SaeGroup::P256.field().to_bytes())?;
-            if !h2e {
-                writer.write(token)?;
-            }
-            writer.write(&self.scalar)?;
-            writer.write(&self.element)?;
-            if let Some(container) = container {
-                writer.write(&container)?;
-                writer.write(token)?;
-            }
-            Ok(())
-        };
-        write().map_err(|_| SaeBodyError::Malformed)?;
+        for part in parts {
+            writer.write(part).map_err(|_| SaeBodyError::Malformed)?;
+        }
         Ok(body)
     }
 }
@@ -311,7 +357,14 @@ fn contains_offered_group(mut groups: &[u8]) -> bool {
 /// SOURCE: IEEE Std 802.11-2024, 9.4.2.246 (Anti-Clogging Token Container
 /// element: Element ID, Length, Element ID Extension, Anti-Clogging Token).
 pub const fn anti_clogging_token_container_header(token: &[u8]) -> Option<[u8; 3]> {
-    let Some(length) = token.len().checked_add(1) else {
+    extension_header(ElementIdExtension::ANTI_CLOGGING_TOKEN_CONTAINER, token)
+}
+
+/// The three header octets of the element `extension` with `value` behind them; `None` when it cannot hold it.
+///
+/// SOURCE: IEEE Std 802.11-2024, 9.4.2.1.
+const fn extension_header(extension: ElementIdExtension, value: &[u8]) -> Option<[u8; 3]> {
+    let Some(length) = value.len().checked_add(1) else {
         return None;
     };
     let Ok(length) = oer_portable_values_bounded::Length::<{ u8::MAX as usize }>::new(length)
@@ -321,7 +374,7 @@ pub const fn anti_clogging_token_container_header(token: &[u8]) -> Option<[u8; 3
     Some([
         ElementId::EXTENSION.value(),
         length.to_u8(),
-        ElementIdExtension::ANTI_CLOGGING_TOKEN_CONTAINER.value(),
+        extension.value(),
     ])
 }
 
@@ -340,7 +393,10 @@ mod tests {
         let mut body = [0; SAE_COMMIT_LEN];
         assert_eq!(
             VALUES
-                .encode(None, SaePwe::HuntingAndPecking, &mut body)
+                .encode(
+                    SaeCommitBeside::nameless(SaePwe::HuntingAndPecking, None),
+                    &mut body
+                )
                 .map(|body| body.len()),
             Ok(SAE_COMMIT_LEN)
         );
@@ -357,6 +413,7 @@ mod tests {
             SaeOfferedCommit::parse(&body, SaePwe::HuntingAndPecking),
             Ok(SaeOfferedCommit {
                 values: VALUES,
+                identifier: None,
                 rejected_groups: &[],
             })
         );
@@ -372,10 +429,36 @@ mod tests {
         );
         assert_eq!(
             VALUES.encode(
-                None,
-                SaePwe::HuntingAndPecking,
+                SaeCommitBeside::nameless(SaePwe::HuntingAndPecking, None),
                 &mut [0; SAE_COMMIT_LEN - 1]
             ),
+            Err(SaeBodyError::Malformed)
+        );
+    }
+
+    /// Table 9-70 has the identifier before the token's container; one that no element holds goes nowhere.
+    #[test]
+    fn an_identifier_goes_behind_the_element_and_before_the_token() {
+        let mut body = [0; 400];
+        let named = |identifier, token| SaeCommitBeside::HashToElement {
+            identifier: Some(identifier),
+            token,
+        };
+        let commit = VALUES
+            .encode(named(b"guest", Some(&[7, 8])), &mut body)
+            .unwrap();
+        assert_eq!(
+            &commit[SAE_COMMIT_LEN..],
+            b"\xff\x06\x21guest\xff\x03\x5d\x07\x08"
+        );
+        let commit = VALUES.encode(named(b"guest", None), &mut body).unwrap();
+        assert_eq!(&commit[SAE_COMMIT_LEN..], b"\xff\x06\x21guest");
+        let offered = SaeOfferedCommit::parse(commit, SaePwe::HashToElement).unwrap();
+        assert_eq!(offered.identifier, Some(&b"guest"[..]));
+        assert_eq!(offered.values, VALUES);
+        assert!(SaeOfferedCommit::parse(commit, SaePwe::HuntingAndPecking).is_err());
+        assert_eq!(
+            VALUES.encode(named(&[1; 255], None), &mut body),
             Err(SaeBodyError::Malformed)
         );
     }
@@ -385,7 +468,10 @@ mod tests {
         let token = [0xab; 5];
         let mut hunting = [0; 128];
         let length = VALUES
-            .encode(Some(&token), SaePwe::HuntingAndPecking, &mut hunting)
+            .encode(
+                SaeCommitBeside::nameless(SaePwe::HuntingAndPecking, Some(&token)),
+                &mut hunting,
+            )
             .unwrap()
             .len();
         assert_eq!(length, SAE_COMMIT_LEN + 5);
@@ -394,7 +480,10 @@ mod tests {
 
         let mut h2e = [0; 128];
         let length = VALUES
-            .encode(Some(&token), SaePwe::HashToElement, &mut h2e)
+            .encode(
+                SaeCommitBeside::nameless(SaePwe::HashToElement, Some(&token)),
+                &mut h2e,
+            )
             .unwrap()
             .len();
         assert_eq!(length, SAE_COMMIT_LEN + 3 + 5);
@@ -419,13 +508,17 @@ mod tests {
     fn an_h2e_commit_admits_only_a_rejected_groups_element_without_19() {
         let mut body = [0; SAE_COMMIT_LEN + 5];
         VALUES
-            .encode(None, SaePwe::HashToElement, &mut body)
+            .encode(
+                SaeCommitBeside::nameless(SaePwe::HashToElement, None),
+                &mut body,
+            )
             .unwrap();
         body[SAE_COMMIT_LEN..].copy_from_slice(&[255, 3, 92, 20, 0]);
         assert_eq!(
             SaeOfferedCommit::parse(&body, SaePwe::HashToElement),
             Ok(SaeOfferedCommit {
                 values: VALUES,
+                identifier: None,
                 rejected_groups: &[20, 0],
             })
         );

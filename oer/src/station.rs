@@ -39,8 +39,9 @@ pub use oer_protocols_ieee80211_core_security_rsn::{
     NetworkName, Passphrase, Pmk,
     sa_query::SaQueryNumbers,
     sae::{
-        SaePassword, SaePasswordIdentifier,
-        computation::{SaeCredential, SaeFailure, StoppedEngine},
+        SAE_PASSWORD_IDENTIFIER_MAX_LEN, SaePassword, SaePasswordIdentifier,
+        SaePasswordIdentifierError,
+        computation::{SaeCredential, SaeFailure, SaeStationCredential, StoppedEngine},
         token::SaeNetworkToken,
     },
 };

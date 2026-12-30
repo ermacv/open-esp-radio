@@ -20,9 +20,17 @@ pub enum StaSecurityPolicy {
     Wpa2,
     /// The transition mode (2.3): SAE wherever the access point offers it with protected management
     /// frames, as the vendor's WPA3-enabled station does, else the pre-shared key.
-    Wpa2AndWpa3,
+    Wpa2AndWpa3(SaeMethods),
     /// SAE alone (2.2).
-    Wpa3,
+    Wpa3(SaeMethods),
+}
+
+/// By which methods the password element of the profile's password is made.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SaeMethods {
+    Either,
+    /// By hash to element alone: the password has an identifier (IEEE Std 802.11-2024, 12.4.4.2.3).
+    HashToElement,
 }
 
 impl StaSecurityPolicy {
@@ -30,7 +38,7 @@ impl StaSecurityPolicy {
     pub const fn link_protection(self) -> LinkProtection {
         match self {
             Self::Open => LinkProtection::Open,
-            Self::Wpa2 | Self::Wpa2AndWpa3 | Self::Wpa3 => LinkProtection::Ccmp,
+            Self::Wpa2 | Self::Wpa2AndWpa3(_) | Self::Wpa3(_) => LinkProtection::Ccmp,
         }
     }
 
@@ -40,8 +48,8 @@ impl StaSecurityPolicy {
     pub const fn management_protection(self) -> ManagementProtection {
         match self {
             Self::Open => ManagementProtection::Disabled,
-            Self::Wpa2 | Self::Wpa2AndWpa3 => ManagementProtection::Capable,
-            Self::Wpa3 => ManagementProtection::Required,
+            Self::Wpa2 | Self::Wpa2AndWpa3(_) => ManagementProtection::Capable,
+            Self::Wpa3(_) => ManagementProtection::Required,
         }
     }
 }
@@ -55,6 +63,8 @@ pub enum StaSecurityError {
     UnsupportedGroupCipher,
     UnsupportedPairwiseCipher,
     UnsupportedAkm,
+    /// The access point has SAE by hunting and pecking alone, and the password has an identifier.
+    NoHashToElement,
     /// The access point protects management frames with a group management
     /// cipher other than BIP-CMAC-128.
     UnsupportedGroupManagementCipher,
@@ -87,7 +97,8 @@ pub fn matches_security(record: &ScanRecord, mode: LinkProtection) -> bool {
 ///
 /// As the vendor's `ieee80211_parse_rsn` does, the station uses SAE whenever
 /// the access point offers it with management frame protection, then prefers
-/// PSK-SHA256 over PSK; [`StaSecurityPolicy::Wpa3`] admits SAE only.
+/// PSK-SHA256 over PSK; [`StaSecurityPolicy::Wpa3`] admits SAE only. SAE by hunting and pecking is not there for a password
+/// with an identifier.
 /// The station protects management frames whenever the access point is
 /// capable of it: the vendor supplicant then sets MFPC in its own element
 /// (the configuration's `capable` is always set). MFPR is the policy's: a station that takes SAE
@@ -161,29 +172,39 @@ fn select_personal_rsn(
         return Err(StaSecurityError::UnsupportedGroupManagementCipher);
     }
     let sae = management.capable() && rsn.akm_suites().contains(AkmSuite::SAE);
-    let akm = match policy {
-        _ if sae && policy != StaSecurityPolicy::Wpa2 => {
-            AssociationAkm::Sae(if extended.is_some_and(|extended| extended.sae_h2e()) {
-                SaePwe::HashToElement
+    let offered = if extended.is_some_and(|extended| extended.sae_h2e()) {
+        SaePwe::HashToElement
+    } else {
+        SaePwe::HuntingAndPecking
+    };
+    // Why there is no SAE with this access point, where there is none.
+    let by_sae = match policy {
+        StaSecurityPolicy::Wpa3(methods) | StaSecurityPolicy::Wpa2AndWpa3(methods) if sae => {
+            match (methods, offered) {
+                (SaeMethods::HashToElement, SaePwe::HuntingAndPecking) => {
+                    Err(StaSecurityError::NoHashToElement)
+                }
+                (SaeMethods::Either, _) | (SaeMethods::HashToElement, SaePwe::HashToElement) => {
+                    Ok(AssociationAkm::Sae(offered))
+                }
+            }
+        }
+        StaSecurityPolicy::Wpa3(_)
+        | StaSecurityPolicy::Wpa2AndWpa3(_)
+        | StaSecurityPolicy::Wpa2
+        | StaSecurityPolicy::Open => Err(StaSecurityError::UnsupportedAkm),
+    };
+    let akm = match (by_sae, policy) {
+        (Ok(akm), _) => akm,
+        (Err(why), StaSecurityPolicy::Wpa3(_) | StaSecurityPolicy::Open) => return Err(why),
+        (Err(why), StaSecurityPolicy::Wpa2AndWpa3(_) | StaSecurityPolicy::Wpa2) => {
+            if rsn.akm_suites().contains(AkmSuite::PSK_SHA256) {
+                AssociationAkm::PskSha256
+            } else if rsn.akm_suites().contains(AkmSuite::PSK) {
+                AssociationAkm::Psk
             } else {
-                SaePwe::HuntingAndPecking
-            })
-        }
-        StaSecurityPolicy::Wpa3 | StaSecurityPolicy::Open => {
-            return Err(StaSecurityError::UnsupportedAkm);
-        }
-        StaSecurityPolicy::Wpa2AndWpa3 | StaSecurityPolicy::Wpa2
-            if rsn.akm_suites().contains(AkmSuite::PSK_SHA256) =>
-        {
-            AssociationAkm::PskSha256
-        }
-        StaSecurityPolicy::Wpa2AndWpa3 | StaSecurityPolicy::Wpa2
-            if rsn.akm_suites().contains(AkmSuite::PSK) =>
-        {
-            AssociationAkm::Psk
-        }
-        StaSecurityPolicy::Wpa2AndWpa3 | StaSecurityPolicy::Wpa2 => {
-            return Err(StaSecurityError::UnsupportedAkm);
+                return Err(why);
+            }
         }
     };
     // Advertise support and retain the negotiated decision for key installation.
@@ -282,9 +303,9 @@ pub fn select_association_rsn(
             Ok(SelectedRsn::OPEN)
         }
         StaSecurityPolicy::Open => Err(StaSecurityError::SecurityModeMismatch),
-        StaSecurityPolicy::Wpa2AndWpa3 | StaSecurityPolicy::Wpa2 | StaSecurityPolicy::Wpa3 => {
-            select_personal_rsn(access_point, policy)
-        }
+        StaSecurityPolicy::Wpa2AndWpa3(_)
+        | StaSecurityPolicy::Wpa2
+        | StaSecurityPolicy::Wpa3(_) => select_personal_rsn(access_point, policy),
     }
 }
 

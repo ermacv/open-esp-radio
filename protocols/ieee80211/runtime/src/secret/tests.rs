@@ -178,8 +178,13 @@ fn checked(secret: &Secret, identifier: Option<&[u8]>) -> For {
     };
     assert!(pmk.is_none_or(is_the_key));
     if let Some(credential) = credential {
-        assert_eq!(credential.password.as_bytes(), PASSWORD);
-        assert_eq!(token_of(credential), token_of(&derived(identifier)));
+        assert_eq!(credential.credential.password.as_bytes(), PASSWORD);
+        assert_eq!(
+            token_of(&credential.credential),
+            token_of(&derived(identifier))
+        );
+        let named = credential.identifier.as_ref();
+        assert_eq!(named.map(SaePasswordIdentifier::as_bytes), identifier);
     }
     is
 }

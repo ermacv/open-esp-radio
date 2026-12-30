@@ -40,11 +40,14 @@ use oer_protocols_ieee80211_core_security_rsn::sae::computation::{
 use oer_protocols_ieee80211_core_security_rsn::sae::station::{
     SaeCommitted, SaeCommitting, SaeComputing, SaeKeying, StationAsker,
 };
-use oer_protocols_ieee80211_core_security_rsn::sae::{SaeError, SaeKeys, SaeUnread};
+use oer_protocols_ieee80211_core_security_rsn::sae::{
+    SAE_PASSWORD_IDENTIFIER_MAX_LEN, SaeError, SaeKeys, SaePasswordIdentifier, SaeUnread,
+};
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::management::AuthenticationTransaction;
 use oer_protocols_ieee80211_wire::sae::{
-    SAE_COMMIT_LEN, SAE_CONFIRM_LEN, SaeCommitValues, SaeOfferedCommit, anti_clogging_token,
+    SAE_COMMIT_LEN, SAE_CONFIRM_LEN, SaeCommitBeside, SaeCommitValues, SaeOfferedCommit,
+    anti_clogging_token,
 };
 use oer_protocols_ieee80211_wire::security::Pmkid;
 use oer_protocols_ieee80211_wire::security::SaePwe;
@@ -61,7 +64,10 @@ pub struct StaSaePolicy {
 }
 
 pub const STA_SAE_TOKEN_CAPACITY: usize = 64;
-pub const STA_SAE_BODY_CAPACITY: usize = SAE_COMMIT_LEN + 3 + STA_SAE_TOKEN_CAPACITY;
+/// Our longest Commit: its values, the identifier of the password and the token that was asked for, each of the two
+/// behind the three octets of its element.
+pub const STA_SAE_BODY_CAPACITY: usize =
+    SAE_COMMIT_LEN + 3 + SAE_PASSWORD_IDENTIFIER_MAX_LEN + 3 + STA_SAE_TOKEN_CAPACITY;
 
 /// The body of one Authentication frame, made when the frame goes.
 #[derive(Debug, Eq, PartialEq)]
@@ -117,6 +123,8 @@ pub enum StaSaeFailure {
         status_code: StatusCode,
     },
     Protocol(SaeError),
+    /// The access point's Commit names another password than ours, or none where ours has a name.
+    AnotherPassword,
     TokenTooLong,
     /// An engine stopped: a fault of the station's own, which says
     /// nothing of the access point or of the password.
@@ -211,17 +219,45 @@ enum Phase {
 pub struct StaSaeAuthentication {
     local: OwnAddress,
     bssid: Bssid,
-    pwe: SaePwe,
+    method: StaSaeMethod,
     phase: Phase,
+}
+
+/// By what the password element is made, and what our Commit says of the password.
+pub enum StaSaeMethod {
+    HuntingAndPecking,
+    /// With the identifier of the password, where the network has several.
+    HashToElement(Option<SaePasswordIdentifier>),
+}
+
+impl StaSaeMethod {
+    const fn pwe(&self) -> SaePwe {
+        match self {
+            Self::HuntingAndPecking => SaePwe::HuntingAndPecking,
+            Self::HashToElement(_) => SaePwe::HashToElement,
+        }
+    }
+
+    fn identifier(&self) -> Option<&[u8]> {
+        match self {
+            Self::HuntingAndPecking | Self::HashToElement(None) => None,
+            Self::HashToElement(Some(identifier)) => Some(identifier.as_bytes()),
+        }
+    }
 }
 
 impl StaSaeAuthentication {
     /// The exchange with `bssid`, which [`Self::begin`] begins.
-    pub fn new(local: OwnAddress, bssid: Bssid, credential: &SaeCredential, pwe: SaePwe) -> Self {
+    pub fn new(
+        local: OwnAddress,
+        bssid: Bssid,
+        credential: &SaeCredential,
+        method: StaSaeMethod,
+    ) -> Self {
         Self {
             local,
             bssid,
-            pwe,
+            method,
             phase: Phase::Begins(credential.duplicate()),
         }
     }
@@ -235,7 +271,7 @@ impl StaSaeAuthentication {
             return StaSaeEvent::Going;
         };
         let between = (self.local.get(), self.bssid.get());
-        match SaeCommitting::new(&credential, self.pwe, between, engines) {
+        match SaeCommitting::new(&credential, self.method.pwe(), between, engines) {
             Ok(committing) => {
                 self.phase = Phase::Committing(committing, credential);
                 StaSaeEvent::Going
@@ -340,7 +376,7 @@ impl StaSaeAuthentication {
         policy: &StaSaePolicy,
         engines: &mut E,
     ) -> Option<Result<StaSaeTransmission, StaSaeFailure>> {
-        let pwe = self.pwe;
+        let method = &self.method;
         let transmission = match &mut self.phase {
             Phase::Committed(committed, frame) => {
                 let (until, token) = match core::mem::replace(frame, CommitFrame::First) {
@@ -352,7 +388,7 @@ impl StaSaeAuthentication {
                     }
                 };
                 *frame = CommitFrame::Awaited(until);
-                encode_commit(committed.values(), pwe, token.as_deref())
+                encode_commit(committed.values(), method, token.as_deref())
             }
             Phase::Confirming(keys, frame @ ConfirmFrame::Owed(Early::None)) => {
                 *frame = ConfirmFrame::Awaited(now.saturating_add(policy.confirm.get()));
@@ -471,7 +507,7 @@ impl StaSaeAuthentication {
             }
         };
         if status == StatusCode::ANTI_CLOGGING_TOKEN_REQUIRED {
-            let token = match anti_clogging_token(body, self.pwe) {
+            let token = match anti_clogging_token(body, self.method.pwe()) {
                 Ok(token) => token,
                 Err(error) => return StaSaeEvent::Failed(StaSaeFailure::Protocol(error.into())),
             };
@@ -487,7 +523,7 @@ impl StaSaeAuthentication {
             self.phase = Phase::Committed(committed, frame);
             return StaSaeEvent::Going;
         }
-        if status != commit_status(self.pwe) {
+        if status != commit_status(self.method.pwe()) {
             return StaSaeEvent::Failed(
                 if matches!(
                     status,
@@ -501,9 +537,15 @@ impl StaSaeAuthentication {
                 },
             );
         }
-        let claim = SaeOfferedCommit::parse(body, self.pwe)
-            .map_err(|error| SaeUnread::from(SaeError::from(error)))
-            .and_then(|peer| committed.offered(peer, engines));
+        let peer = match SaeOfferedCommit::parse(body, self.method.pwe()) {
+            Ok(peer) => peer,
+            Err(error) => return StaSaeEvent::Failed(StaSaeFailure::Protocol(error.into())),
+        };
+        // IEEE Std 802.11-2024, 12.4.8.6.4.
+        if peer.identifier != self.method.identifier() {
+            return StaSaeEvent::Failed(StaSaeFailure::AnotherPassword);
+        }
+        let claim = committed.offered(peer, engines);
         match claim {
             Ok(claim) => {
                 self.phase = Phase::Keying(committed.keying(claim), Early::None);
@@ -559,18 +601,27 @@ const fn commit_status(pwe: SaePwe) -> StatusCode {
 
 fn encode_commit(
     commit: &SaeCommitValues,
-    pwe: SaePwe,
+    method: &StaSaeMethod,
     token: Option<&[u8]>,
 ) -> Result<StaSaeTransmission, StaSaeFailure> {
     let mut bytes = [0; STA_SAE_BODY_CAPACITY];
+    let beside = match method {
+        StaSaeMethod::HashToElement(Some(identifier)) => SaeCommitBeside::HashToElement {
+            identifier: Some(identifier.as_bytes()),
+            token,
+        },
+        StaSaeMethod::HuntingAndPecking | StaSaeMethod::HashToElement(None) => {
+            SaeCommitBeside::nameless(method.pwe(), token)
+        }
+    };
     let body = commit
-        .encode(token, pwe, &mut bytes)
+        .encode(beside, &mut bytes)
         .map_err(|error| StaSaeFailure::Protocol(error.into()))?;
     let body = heapless::Vec::from_slice(body)
         .map_err(|_| StaSaeFailure::Protocol(SaeError::Malformed))?;
     Ok(StaSaeTransmission {
         transaction: AuthenticationTransaction::SAE_COMMIT,
-        status_code: commit_status(pwe),
+        status_code: commit_status(method.pwe()),
         body,
     })
 }

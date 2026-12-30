@@ -102,8 +102,8 @@ use oer_protocols_ieee80211_core_security_rsn::{
     frames::{RsnFrameError, RsnSigned, RsnUnwritten},
     keys::{RsnKeyInstall, RsnKeyKind},
     nonce::SupplicantNonce,
-    sae::computation::SaeCredential,
     sae::station::{SaeComputing, StationAsker},
+    sae::{SaePasswordIdentifier, computation::SaeStationCredential},
     supplicant::{
         RsnConnectedMessage3, RsnConnectedSupplicant, RsnConnectedSupplicantError,
         RsnGroupKeyInstallRequest, RsnPairwiseKeys, RsnStaAnswer, RsnStaAssociation,
@@ -134,7 +134,7 @@ use oer_protocols_ieee80211_wire::rates::{AdvertisedRate, SupportedRate};
 use {
     crate::{
         scan::{BssObservation, Overriding, ScanRoom, ScanTable},
-        security::{StaSecurityPolicy, select_association_rsn},
+        security::{SaeMethods, StaSecurityError, StaSecurityPolicy, select_association_rsn},
     },
     oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy,
     oer_protocols_ieee80211_wire::{
@@ -142,7 +142,7 @@ use {
         management::{MANAGEMENT_HEADER_LEN, MAX_SSID_LEN, ProbeRequest},
         rates::MembershipSelector,
         scan::ScanRecord,
-        security::{AssociationAkm, AssociationSecurity, LinkSecurity, RsnAssociation},
+        security::{AssociationAkm, AssociationSecurity, LinkSecurity, RsnAssociation, SaePwe},
         sequence::SequenceNumber,
         station::{
             AssociationCapabilities, AssociationRequest, OpenAuthenticationRequest, SelectedRsn,
@@ -164,7 +164,7 @@ use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_protocols_ieee80211_contracts_lower_mac::RxEvidence;
 
 use crate::epoch::{LinkEpoch, LinkEpochs};
-use crate::join::sae::{StaSaeAuthentication, StaSaeEvent, StaSaeFailure};
+use crate::join::sae::{StaSaeAuthentication, StaSaeEvent, StaSaeFailure, StaSaeMethod};
 use crate::link_monitor::{LinkDue, LinkWatch, ProbeGoes, ProbeTo};
 use crate::overlap::{self, Overlaps, REPORT_CAPACITY, Visited};
 use crate::policy::StaPolicy;
@@ -289,20 +289,31 @@ pub enum StaSecurity {
     /// By either: the password with its token for the network's name is SAE's, the PMK is the
     /// pre-shared key's, and both are derived before the profile is given. SAE is taken wherever the
     /// access point offers it.
-    Wpa2AndWpa3 { credential: SaeCredential, pmk: Pmk },
+    Wpa2AndWpa3 {
+        credential: SaeStationCredential,
+        pmk: Pmk,
+    },
     /// By SAE alone, over protected management frames: an access point that has only a pre-shared key
     /// is not joined.
-    Wpa3 { credential: SaeCredential },
+    Wpa3 { credential: SaeStationCredential },
 }
 
 impl StaSecurity {
     /// The security policy the scan selects and the join associates with.
     pub const fn policy(&self) -> StaSecurityPolicy {
+        const fn methods(credential: &SaeStationCredential) -> SaeMethods {
+            match credential.identifier {
+                Some(_) => SaeMethods::HashToElement,
+                None => SaeMethods::Either,
+            }
+        }
         match self {
             Self::Open => StaSecurityPolicy::Open,
             Self::Wpa2 { .. } => StaSecurityPolicy::Wpa2,
-            Self::Wpa2AndWpa3 { .. } => StaSecurityPolicy::Wpa2AndWpa3,
-            Self::Wpa3 { .. } => StaSecurityPolicy::Wpa3,
+            Self::Wpa2AndWpa3 { credential, .. } => {
+                StaSecurityPolicy::Wpa2AndWpa3(methods(credential))
+            }
+            Self::Wpa3 { credential } => StaSecurityPolicy::Wpa3(methods(credential)),
         }
     }
 }
@@ -454,6 +465,9 @@ pub enum StaDisconnectReason {
     /// As [`Self::NoAdmittedFormat`], and one of them offers HE without HT
     /// Capabilities ([`NotNegotiated::HeWithoutHtCapabilities`]).
     HeWithoutHtCapabilities { scan: ScanCoverage },
+    /// Access points of the network answered, none was joined, and one of them has SAE without hash to element, which a
+    /// password with an identifier needs (IEEE Std 802.11-2024, 12.4.4.2.3). The password itself was not tried.
+    NoHashToElement { scan: ScanCoverage },
     /// The arbiter did not let the station on a channel.
     Refused(Refusal),
     /// The arbiter told the station to leave its network.
@@ -530,6 +544,7 @@ impl StaDisconnectReason {
             | Self::NoAdmittedFormat { .. }
             | Self::NotAMember { .. }
             | Self::HeWithoutHtCapabilities { .. }
+            | Self::NoHashToElement { .. }
             | Self::Refused(_)
             | Self::Arbiter(_)
             | Self::Sae(_)
@@ -1312,6 +1327,14 @@ enum ScanStep {
     NeedRelease,
     /// The lease is given back and its end is due.
     AwaitEnd,
+}
+
+/// Why an access point of the network that was heard is no candidate.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum NoCandidate {
+    NotNegotiated(NotNegotiated),
+    /// Its SAE is without hash to element, and the password has an identifier.
+    NoHashToElement,
 }
 
 /// The join of one access point.
@@ -4114,7 +4137,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// The network's access points that were heard: those of its SSID and of a security selection that the
     /// station's policy admits, on a channel that the station scans. Each with the decision taken once
     /// from its scan record: how it is joined, or why it is no candidate.
-    fn decided(&self) -> impl Iterator<Item = Result<Candidate<'_, C>, NotNegotiated>> {
+    fn decided(&self) -> impl Iterator<Item = Result<Candidate<'_, C>, NoCandidate>> {
         let StaProfile {
             ssid, phy: request, ..
         } = self.profile;
@@ -4125,7 +4148,13 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             if observation.record.ssid_bytes() != ssid {
                 return None;
             }
-            let rsn = select_association_rsn(&observation.record, policy).ok()?;
+            let rsn = match select_association_rsn(&observation.record, policy) {
+                Ok(rsn) => rsn,
+                Err(StaSecurityError::NoHashToElement) => {
+                    return Some(Err(NoCandidate::NoHashToElement));
+                }
+                Err(_) => return None,
+            };
             let scanned = channels
                 .iter()
                 .copied()
@@ -4137,6 +4166,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 wide,
                 scanned.channel,
             );
+            let joins = joins.map_err(NoCandidate::NotNegotiated);
             Some(joins.map(|(channel, phy)| Candidate {
                 observation,
                 rsn,
@@ -4180,12 +4210,15 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         }
         // Nobody was taken: the most telling of their refusals, if any.
         let refusals = || self.decided().filter_map(Result::err);
+        let is = |why| refusals().any(|refusal| refusal == why);
         let asked = refusals().find_map(|refusal| match refusal {
-            NotNegotiated::NotAMember(asked) => Some(asked),
-            NotNegotiated::NoAdmittedFormat | NotNegotiated::HeWithoutHtCapabilities => None,
+            NoCandidate::NotNegotiated(NotNegotiated::NotAMember(asked)) => Some(asked),
+            NoCandidate::NotNegotiated(_) | NoCandidate::NoHashToElement => None,
         });
-        let reason = if refusals().any(|refusal| refusal == NotNegotiated::HeWithoutHtCapabilities)
-        {
+        let he_alone = NoCandidate::NotNegotiated(NotNegotiated::HeWithoutHtCapabilities);
+        let reason = if is(NoCandidate::NoHashToElement) {
+            StaDisconnectReason::NoHashToElement { scan }
+        } else if is(he_alone) {
             StaDisconnectReason::HeWithoutHtCapabilities { scan }
         } else if let Some(asked) = asked {
             StaDisconnectReason::NotAMember { asked, scan }
@@ -4220,11 +4253,26 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 Some(pwe),
             ) => {
                 let Some(cached) = self.pmksa.resume(bssid, &profile.ssid) else {
+                    let SaeStationCredential {
+                        credential,
+                        identifier,
+                    } = credential;
+                    let identifier = identifier.as_ref().map(SaePasswordIdentifier::duplicate);
+                    let method = match (pwe, identifier) {
+                        (SaePwe::HashToElement, identifier) => {
+                            StaSaeMethod::HashToElement(identifier)
+                        }
+                        (SaePwe::HuntingAndPecking, None) => StaSaeMethod::HuntingAndPecking,
+                        // The policy of such a profile takes no such access point.
+                        (SaePwe::HuntingAndPecking, Some(_)) => {
+                            return Err(StaDisconnectReason::AuthenticationFailed);
+                        }
+                    };
                     return Ok(JoinStep::Sae(StaSaeAuthentication::new(
                         self.config.address,
                         bssid,
                         credential,
-                        pwe,
+                        method,
                     )));
                 };
                 join.rsn = join
