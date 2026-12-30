@@ -1,4 +1,8 @@
-//! The six rules of the last receive buffer.
+//! The six rules of the last receive buffer: the ring's last one is kept for a frame that meets one of them, and any
+//! other is refused, without an acknowledgement. They are for the station's interface and the access point's; a third
+//! has none.
+//!
+//! SOURCE(esp32s31): HW_WIFIMAC_LAST_RX_BUFFER_RULES_20261230.
 
 use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::{Index, bits::U32};
@@ -6,8 +10,7 @@ use oer_portable_values_bounded::{Index, bits::U32};
 use super::Mac;
 use crate::registers::MacWords;
 
-/// One rule: where to look in a frame, what to find there and which of its bits count. That reading
-/// is ours, by the numbers alone; what the MAC does by a rule was not seen.
+/// One rule: where to look in a frame and of which interfaces, what to find there and which of its bits count.
 struct Rule {
     place: u32,
     pattern: u32,

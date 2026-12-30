@@ -2895,3 +2895,48 @@ description = "SOURCE: branch measure/757-8-the-parts-before at 879499588, run w
 id = "HW_WIFIMAC_RESET_KEYS_INVALID_WORDS_KEPT_20261220"
 kind = "unattested-hil-observation"
 description = "SOURCE: s31-b rev v0.0 sending, s31-a receiving (esp32s31-rx-ring, its frames not counted), leases 2807 to 2811 (branch measure/701-rows at b23de15d8 on #2028's 5593a9047, images built from that commit, each board flashed then power-cycled by `cargo stand discover --verify-power`), scenario radio-pair case t701-stop-facts, 20 boots of the sender. Before the stop, the station's CCMP association and three key entries installed (0 pairwise, 1 group key ID 1, 24 pairwise), then the ordinary stop: MAC interrupts masked, the receive walker stopped, the stop request and its hold, the reset after a stop (RST_WIFIMAC). Result in 20 of 20: validity read 0b111 before and 0b000 after; the nine words of each entry (peer low and eight key words) read the same after the reset as before, five of them non-zero in each of the three entries. So the reset invalidates every key entry and keeps its words: a key is not usable after the reset without being installed again, and its bytes stay in the table until written over. Not run: entries other than 0, 1 and 24, a frame received or sent with a key after the reset. Details: oer-notes research/701-stop-facts-session-2026-12-20.md."
+
+[[sources]]
+id = "HW_WIFIMAC_ACKNOWLEDGES_FRAGMENTS_AND_HIDES_NO_DUPLICATE_20261230"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/757-4-written-frames at 4e4dbbe73f, run wifi-port-1798594778943242810, case written-frames, 2026-12-30, s31-a an access point and s31-b its station, both rev v0.0, channel 13 at 20 MHz, OFDM 24 Mb/s, one attempt, an open link; the host wrote the frames, every unit out of the receiver's ring was logged and a router listened. 20 MSDUs in two fragments, the second sent again with Retry, and 20 whole ones, each sent again with Retry: 100 of 100 were acknowledged and 100 units came out of the ring, the repeats among them. A first fragment went with Duration 172 and its Ack with 128, a last one with 44 and 0. 20 A-MSDUs of two MSDUs, each alone, were acknowledged and came whole in either direction."
+
+[[sources]]
+id = "HW_WIFIMAC_NO_ACK_FOR_ANOTHERS_BSSID_20261230"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/757-4-written-frames at 4e4dbbe73f, run wifi-port-1798594778943242810, case written-frames, 2026-12-30, s31-a an access point and s31-b its station, both rev v0.0, channel 13 at 20 MHz, OFDM 24 Mb/s, one attempt, an open link; the host wrote the frames, every unit out of the receiver's ring was logged and a router listened. Ten Probe Requests each to the access point's address: with its own BSSID in Address 3 all were acknowledged and in the ring; with another's none was acknowledged and all were in the ring. To the broadcast address the wildcard BSSID came into the ring, ten of ten, and another's BSSID did not, none of ten; nor did a frame to another address."
+
+[[sources]]
+id = "HW_WIFIMAC_ANSWERS_A_REQUEST_WITHOUT_AN_AGREEMENT_BY_AN_ACK_20261230"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/757-4-written-frames at 4e4dbbe73f, run wifi-port-1798594778943242810, case written-frames, 2026-12-30, s31-a an access point and s31-b its station, both rev v0.0, channel 13 at 20 MHz, OFDM 24 Mb/s, one attempt, an open link; the host wrote the frames, every unit out of the receiver's ring was logged and a router listened. Five BlockAckReqs of TID 0 to an access point without an agreement: an Ack began 44 us behind the begin of each, no BlockAck was heard, and each came into the ring. Five QoS Data frames of the Ack Policy Block Ack without an agreement: none was acknowledged, each came into the ring."
+
+[[sources]]
+id = "HW_WIFIMAC_WRITES_ITS_OWN_DURATION_20261230"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/757-4-written-frames at 4e4dbbe73f, run wifi-port-1798594778943242810, case written-frames, 2026-12-30, s31-a an access point and s31-b its station, both rev v0.0, channel 13 at 20 MHz, OFDM 24 Mb/s, one attempt, an open link; the host wrote the frames, every unit out of the receiver's ring was logged and a router listened. Four QoS Data frames whose Duration the software wrote as 0x1234, 5000, 32767 and 1 went on the air with 44, the time of their acknowledgement. So a Duration that software chose for a data frame does not reach the air."
+
+[[sources]]
+id = "HW_WIFIMAC_SECOND_BANK_BY_EXCHANGE_20261230"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/757-4-written-frames at 4e4dbbe73f, run wifi-port-1798594778943242810, case written-frames, 2026-12-30, s31-a an access point and s31-b its station, both rev v0.0, channel 13 at 20 MHz, OFDM 24 Mb/s, one attempt, an open link; the host wrote the frames, every unit out of the receiver's ring was logged and a router listened. And branch measure/757-4-written-frames at eca1f76fcb, run wifi-port-1798595169121879925, 2026-12-30, s31-a an access point and s31-b its station, both rev v0.0, channel 13 at 20 MHz. INTERRUPT_1_RAW was stored zero, one exchange went, and the word was read, five times each. Bit 8 rose at the sender of a data frame and not where its RTS found no answer. Bit 6 rose at the sender of an RTS. Bit 1 rose at the sender of a frame or an RTS that nobody answered and in no other row. Bit 2 rose at the receiver of a frame for it and at the sender with the answer, and never with nothing of the pair's. Bit 4 rose at the receiver of an RTS and not at its sender, which got the CTS. Bit 3 rose with either and with others' traffic, bit 5 with others' traffic and in no row each time. Bits 7, 9 and 10 did not rise: neither at the sender of a CTS nor behind a frame without an answer."
+
+[[sources]]
+id = "HW_WIFIMAC_CAUSE_26_EACH_1024_MS_20261230"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/757-4-written-frames at eca1f76fcb, run wifi-port-1798595169121879925, 2026-12-30, s31-a an access point and s31-b its station, both rev v0.0, channel 13 at 20 MHz. RAW of the station was read and cleared each 0.1 s for 4 s, the bits that are not enabled. Bit 26 was up at 823, 1847, 2871 and 3894 ms by the host's clock: once in 1024 ms. Bits 2, 3, 4 and 14 were up at all but one of the readings, with others' traffic on the channel."
+
+[[sources]]
+id = "HW_WIFIMAC_TSF_GOES_ON_THROUGH_A_MOVE_20261230"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/757-4-written-frames at eca1f76fcb, run wifi-port-1798595169121879925, 2026-12-30, s31-a an access point and s31-b its station, both rev v0.0, channel 13 at 20 MHz. Case clock-and-halves: the access point went to channel 9 for 0.3 s and came back, five times. The Timestamp of its beacons against the clock of a listening router drifted evenly by 30 us in 7.17 s, without a step."
+
+[[sources]]
+id = "HW_WIFIMAC_LAST_RX_BUFFER_RULES_20261230"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/757-4-written-frames at a4002fb530, run wifi-port-1798595544512490220, 2026-12-30, s31-a and s31-b, both rev v0.0. Case last-buffer, channel 13 at 20 MHz: the receiver's software stood still for 500 ms, 120 frames of the EtherType 88 b5 came, then one of a kind, twice. With the six rules on, 30 of the 120 were acknowledged, then the first ARP, 08 08, EAPOL, DHCP in either direction and ICMP and not the second; 88 b5 and another UDP were not. With 13:8 and 6:1 of LAST_RX_BUFFER_CONTROL zero 31 were acknowledged and nothing behind them. Bits 13 and 6 alone kept the buffer for ARP and not for ICMP; bits 12 and 5 alone kept it for neither; each of the other four pairs alone kept none, for ICMP too, which is not explained. With 15:12 of rule 0's place as 2 an ARP to the access point was taken; as 0, 1 or 4 it was not, and 31 frames were acknowledged before it. RAW bit 9 was up in each row in which the last buffer was taken and down in each in which it was kept."
+
+[[sources]]
+id = "HW_WIFIMAC_ANSWERS_40_MHZ_IN_THE_PRIMARY_CHANNEL_20261230"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/757-4-written-frames at a4002fb530, run wifi-port-1798595544512490220, 2026-12-30, s31-a and s31-b, both rev v0.0. Case halves, channel 13 with 9 below: 100 frames of HT MCS 3 at 40 MHz each way, each behind an RTS, all acknowledged. A router on channel 9 at 20 MHz heard the 200 RTS and no CTS and no Ack; on channel 13 with 9 below it heard them, at 24 Mb/s. So an RTS ahead of a 40 MHz frame goes on both halves, and the MAC's answers go in the primary channel alone."
