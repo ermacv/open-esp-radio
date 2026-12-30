@@ -1,0 +1,301 @@
+//! HE SU PPDUs between two boards of a build with HE, by the engine: at every HE-MCS, with every guard interval that ours
+//! take, alone and in aggregates, open and sealed. The laptop listens and tells the rate and the BSS color of each.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use oer_hil_host_air::{Fcs, Records, Refusal, radiotap};
+use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Need};
+use oer_hil_services_wifi_port::{
+    Agree, Agreed, COLOR, Category, HeGuard, Join, Key, Long, Pace, Protection, Rate, RateSet,
+    Send, SetRate, Traffic,
+};
+use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee80211_wire::{
+    channel::{ChannelWidth, Ghz2_4Channel},
+    frame::{AddressFields, FrameType},
+    phy::{Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, PhyRate, PpduBandwidth, SpatialStreams},
+};
+
+use crate::{
+    AP, FRAMES, STATIONS, STEP, aggregated, boot, check, ear, join, keep, renew, settled, start,
+    start_bss, take,
+};
+
+/// The boards' channel, by their image.
+const CHANNEL: Ghz2_4Channel = match Ghz2_4Channel::new(crate::HOME, ChannelWidth::Mhz20) {
+    Ok(channel) => channel,
+    Err(_) => panic!("the boards' channel is one of 2.4 GHz"),
+};
+
+/// The cases, over a build of HE of the two boards that speak.
+pub(crate) const CASES: Group = Group::built(
+    &[(AP, &["access-point", "he"]), ("b", &["he"])],
+    &[
+        Case {
+            name: "every-he-rate",
+            within: Duration::from_secs(300),
+            run: every_he_rate,
+        },
+        Case {
+            name: "he-aggregates",
+            within: Duration::from_secs(240),
+            run: he_aggregates,
+        },
+    ],
+)
+.leasing(&NEEDS);
+
+/// What the cases lease.
+const NEEDS: [Need; 2] = ear::needs_the_laptop(CHANNEL);
+
+/// The HE-MCSs that ours announce, with 2x HE-LTF and 0.8 us; then the other guard intervals at a slow rate and at the
+/// fastest.
+const EVERY_MCS: core::ops::RangeInclusive<u8> = 0..=9;
+const GUARDED: [(u8, HeGuard); 4] = [
+    (4, HeGuard::Ltf2xNs1600),
+    (4, HeGuard::Ltf4xNs3200),
+    (9, HeGuard::Ltf2xNs1600),
+    (9, HeGuard::Ltf4xNs3200),
+];
+/// The frames of a rate at the least that the ear has to hear.
+const HEARD: u64 = 20;
+/// The full frames at HE-MCS 0 that a PPDU of 5.484 ms holds: three last 4 377 us, four 5 819.
+const FULL_AT_MCS0: u16 = 3;
+
+/// Full frames alone, sealed, of one attempt, both ways at each rate: each that is acknowledged came whole, and the ear
+/// hears it at that rate, with the color of the network from the station and with none from the access point.
+fn every_he_rate(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    let (ap, own) = joined(cx, Protection::Sealed(Key::First))?;
+    let listening = ear::the_laptop_listens(cx, "every-he-rate.pcap", CHANNEL)?;
+    let rates: Vec<_> = EVERY_MCS
+        .map(|mcs| (mcs, HeGuard::Ltf2xNs800))
+        .chain(GUARDED)
+        .collect();
+    let mut wrong = Vec::new();
+    for &(mcs, guard) in &rates {
+        for (from, to) in [(AP, station), (station, AP)] {
+            goes_at(cx, from, mcs, guard)?;
+            wrong.extend(at_a_rate(cx, (from, to), &format!("mcs{mcs}-{guard:?}"))?);
+        }
+    }
+    let (file, _) = ear::heard(listening)?;
+    wrong.extend(the_ear_says(cx, &file, (ap, own), &rates, "alone")?);
+    check(wrong.is_empty(), wrong.join("; "))
+}
+
+/// The ear heard each of `rates` of either board, and what else it heard of them: every PPDU of the station carries the
+/// color of its network, and the access point's none.
+fn the_ear_says(
+    cx: &mut Cx<'_>,
+    file: &[u8],
+    (ap, own): (Eui48, Eui48),
+    rates: &[(u8, HeGuard)],
+    name: &str,
+) -> Result<Vec<String>, Failure> {
+    let [station, _] = STATIONS;
+    let mut others = Vec::new();
+    for (role, address, color) in [(AP, ap, 0), (station, own, COLOR)] {
+        let heard = heard(file, address).map_err(|error| {
+            Failure::NotJudged(Cause::Evidence, format!("the capture: {error}"))
+        })?;
+        keep(cx, "laptop", &format!("{name}/heard-of-{role}"), &heard);
+        let asked: Vec<_> = rates
+            .iter()
+            .map(|&(mcs, guard)| said(air(mcs, guard), Some(color)))
+            .collect();
+        for wanted in &asked {
+            let count = heard.get(wanted).copied().unwrap_or(0);
+            if count < HEARD {
+                return Err(Failure::NotJudged(
+                    Cause::Evidence,
+                    format!("the ear heard {count} frames of {role} as {wanted}: {heard:?}"),
+                ));
+            }
+        }
+        others.extend(
+            heard
+                .iter()
+                .filter(|(what, _)| !asked.contains(what))
+                .map(|(what, count)| format!("{count} frames of {role} as {what}")),
+        );
+    }
+    Ok(others)
+}
+
+/// Aggregates both ways at the slowest rate and at the fastest, of short frames and of full ones: open, then sealed, and
+/// sealed under the next key.
+fn he_aggregates(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    for (protection, name) in [
+        (Protection::Open, "open"),
+        (Protection::Sealed(Key::First), "sealed"),
+    ] {
+        let boards = joined(cx, protection)?;
+        let listening =
+            ear::the_laptop_listens(cx, &format!("he-aggregates-{name}.pcap"), CHANNEL)?;
+        for role in [station, AP] {
+            let agreed = cx.device(role)?.call(Agree { at: 0 }, STEP)?;
+            check(
+                matches!(agreed, Agreed::Agreed { window } if window > 1),
+                format!("{name}: {role} asked: {agreed:?}"),
+            )?;
+        }
+        let mut first = 0;
+        for (mcs, long) in [
+            (0, Long::Short),
+            (0, Long::Full),
+            (9, Long::Short),
+            (9, Long::Full),
+        ] {
+            both_aggregate(cx, (mcs, long), first, name)?;
+            first = first.saturating_add(FRAMES);
+        }
+        if protection != Protection::Open {
+            for role in [AP, station] {
+                renew(cx, role, 0, Key::Second)?;
+            }
+            both_aggregate(cx, (9, Long::Full), first, "renewed")?;
+        }
+        let (file, _) = ear::heard(listening)?;
+        let rates = [0, 9].map(|mcs| (mcs, HeGuard::Ltf2xNs800));
+        let others = the_ear_says(cx, &file, boards, &rates, name)?;
+        check(others.is_empty(), others.join("; "))?;
+    }
+    Ok(())
+}
+
+fn both_aggregate(
+    cx: &mut Cx<'_>,
+    (mcs, long): (u8, Long),
+    first: u16,
+    name: &str,
+) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    for (from, to) in [(station, AP), (AP, station)] {
+        goes_at(cx, from, mcs, HeGuard::Ltf2xNs800)?;
+        let name = format!("he-{name}/mcs{mcs}-{long:?}");
+        let settled = aggregated(cx, (from, to), (first, long), &name)?;
+        check(
+            mcs != 0 || long == Long::Short || settled.longest <= FULL_AT_MCS0,
+            format!("{name}: {from} sent {} full frames in one", settled.longest),
+        )?;
+    }
+    Ok(())
+}
+
+/// The access point and the first station, from new boots, linked with QoS; their addresses.
+fn joined(cx: &mut Cx<'_>, protection: Protection) -> Result<(Eui48, Eui48), Failure> {
+    let [station, _] = STATIONS;
+    boot(cx)?;
+    let ap = start(cx, AP)?.access_point;
+    let own = start(cx, station)?.station;
+    let group = match protection {
+        Protection::Open => Protection::Open,
+        Protection::Sealed(_) => Protection::Sealed(Key::Third),
+    };
+    start_bss(cx, AP, group)?;
+    for (role, peer) in [(AP, own), (station, ap)] {
+        let link = Join {
+            at: 0,
+            peer,
+            protection,
+            traffic: Traffic::Qos,
+        };
+        join(cx, role, link)?;
+    }
+    Ok((Eui48::new(ap), Eui48::new(own)))
+}
+
+fn goes_at(cx: &mut Cx<'_>, role: &str, mcs: u8, guard: HeGuard) -> Result<(), Failure> {
+    let rate = Rate::He { mcs, guard };
+    let set = cx.device(role)?.call(SetRate { rate }, STEP)?;
+    check(set == RateSet::Set, format!("{role}: {rate:?}: {set:?}"))
+}
+
+/// [`FRAMES`] full frames of one board to the other. How many are acknowledged is a measure; each that is came whole.
+fn at_a_rate(
+    cx: &mut Cx<'_>,
+    (from, to): (&str, &str),
+    name: &str,
+) -> Result<Option<String>, Failure> {
+    take(cx, to)?;
+    let send = Send {
+        to: 0,
+        first: 0,
+        frames: FRAMES,
+        long: Long::Full,
+        pace: Pace::AtOnce,
+        category: Category::BestEffort,
+    };
+    let sent = cx.device(from)?.call(send, STEP)?;
+    let received = take(cx, to)?;
+    keep(cx, from, &format!("{name}/sent"), &sent);
+    keep(cx, to, &format!("{name}/received"), &received);
+    let settled = settled(from, sent)?;
+    let [of, ..] = received.from;
+    let holds = settled.acknowledged > 0
+        && (settled.acknowledged..=FRAMES).contains(&of.whole)
+        && of.mismatched == 0
+        && !received.needs_stop;
+    Ok((!holds).then(|| format!("{name}: {from} sent {settled:?}, {to} received {of:?}")))
+}
+
+/// What the rate is on the air.
+fn air(mcs: u8, guard: HeGuard) -> Option<PhyRate> {
+    let guard = match guard {
+        HeGuard::Ltf2xNs800 => HeGiLtf::Ltf2xGi800Ns,
+        HeGuard::Ltf2xNs1600 => HeGiLtf::Ltf2xGi1600Ns,
+        HeGuard::Ltf4xNs3200 => HeGiLtf::Ltf4xGi3200Ns,
+    };
+    HeRate::new(
+        HeMcs::new(mcs)?,
+        SpatialStreams::ONE,
+        PpduBandwidth::Mhz20,
+        guard,
+        FecCoding::Bcc,
+        Dcm::NotUsed,
+    )
+    .map(PhyRate::He)
+}
+
+/// A rate and a color in words.
+fn said(rate: Option<PhyRate>, color: Option<u8>) -> String {
+    let rate = match rate {
+        Some(PhyRate::He(rate)) => format!(
+            "HE-MCS {} {:?} {:?}",
+            rate.mcs().index(),
+            rate.gi_ltf(),
+            rate.fec()
+        ),
+        Some(rate) => format!("{rate:?}"),
+        None => "a rate that is not told".to_owned(),
+    };
+    match color {
+        Some(color) => format!("{rate}, color {color}"),
+        None => rate,
+    }
+}
+
+/// The data frames of `sender` in a capture: how many came at each rate with each color.
+fn heard(octets: &[u8], sender: Eui48) -> Result<BTreeMap<String, u64>, Refusal> {
+    let mut heard: BTreeMap<String, u64> = BTreeMap::new();
+    for record in Records::new(octets)? {
+        let record = record?;
+        let Some(received) = radiotap::read(record.octets).filter(|one| one.fcs != Fcs::Failed)
+        else {
+            continue;
+        };
+        let of_sender = AddressFields::parse(received.frame).is_ok_and(|fields| {
+            fields.control().kind() == FrameType::Data && fields.transmitter() == Some(sender)
+        });
+        if of_sender {
+            let count = heard
+                .entry(said(received.rate, received.color))
+                .or_default();
+            *count = count.saturating_add(1);
+        }
+    }
+    Ok(heard)
+}

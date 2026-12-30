@@ -161,21 +161,28 @@ impl<'e> PortTypes for Types<'e> {
         units_per_interrupt::<RING, { crate::role::WINDOW }>();
 }
 
-/// What the probe takes of the port: HT and no HE, aggregates of its own buffers.
+/// Whether the build has HE.
+const HE: bool = cfg!(feature = "he");
+
+/// What the probe takes of the port: HT, and HE where the build has it, aggregates of its own buffers.
 pub(crate) struct Caps;
 impl Ieee80211Capabilities for Caps {
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         formats: FormatWidths {
-            he: Set::EMPTY,
+            he: if HE { CAPS.formats.he } else { Set::EMPTY },
             ..CAPS.formats
         },
         rates: RateSupport {
-            he_max_mcs: None,
+            he_max_mcs: if HE { CAPS.rates.he_max_mcs } else { None },
             ..CAPS.rates
         },
         ampdu: AmpduCapabilities {
             max_subframes: ChainLength::constant::<BUFFERS>(),
-            formats: PhyFormat::Ht.set(),
+            formats: if HE {
+                PhyFormat::Ht.set().union(PhyFormat::He.set())
+            } else {
+                PhyFormat::Ht.set()
+            },
             ..CAPS.ampdu
         },
         max_mpdu_length: MpduOctets::constant::<MPDU>(),

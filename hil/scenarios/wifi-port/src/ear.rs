@@ -5,7 +5,8 @@ use std::time::Duration;
 use oer_hil_host_harness::{Cause, Cx, Failure, Need, Operating, Operation};
 use oer_lab_records::{
     claims::spectrum::{self, Emits},
-    readiness::ROUTER,
+    laptop::LaptopOperation,
+    readiness::{LAPTOP, ROUTER},
     router::{CAPTURE_OCTETS, CaptureReport, CaptureWidth, RouterOperation},
 };
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
@@ -42,6 +43,28 @@ pub(crate) fn listens(
         octets: CAPTURE_OCTETS,
     };
     let listening = cx.operate(file, Operation::Router { request })?;
+    listening.ready(READY)?;
+    Ok(listening)
+}
+
+/// What a case with the laptop as the ear leases: its radio tells of an HE PPDU all that is asked here.
+pub(crate) const fn needs_the_laptop(channel: Ghz2_4Channel) -> [Need; 2] {
+    let [_, air] = needs(channel);
+    [Need::Exclusive(LAPTOP), air]
+}
+
+/// The laptop listens on `channel`, 20 MHz wide, from here on; what it hears goes to the run's `file`.
+pub(crate) fn the_laptop_listens(
+    cx: &mut Cx<'_>,
+    file: &str,
+    channel: Ghz2_4Channel,
+) -> Result<Operating, Failure> {
+    let request = LaptopOperation::Listen {
+        channel: channel.primary(),
+        width: CaptureWidth::Ht20,
+        octets: CAPTURE_OCTETS,
+    };
+    let listening = cx.operate(file, Operation::Laptop { request })?;
     listening.ready(READY)?;
     Ok(listening)
 }

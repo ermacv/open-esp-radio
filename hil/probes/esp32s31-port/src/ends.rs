@@ -17,9 +17,9 @@ use oer_portable_values_power::Snr;
 use oer_protocols_bridges_ieee80211_ethernet::RadioEnd as _;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateOutcome, BackoffDraw, BackoffSource, BlockAckSnr, LinkMetric, PhyRate, RateSupport,
-    Received as Heard, RetryPlan, RetryStage, RxEvidence, RxHead, Signal, SignalMetadata,
-    SoundingReport, VifRole, Width,
+    AggregateOutcome, BackoffDraw, BackoffSource, BlockAckSnr, Ieee80211Capabilities as _,
+    LinkMetric, PhyRate, RateSupport, Received as Heard, RetryPlan, RetryStage, RxEvidence, RxHead,
+    Signal, SignalMetadata, SoundingReport, VifRole, Width,
 };
 use oer_protocols_ieee80211_core_datapath::network::BelowTheLevel;
 use oer_protocols_ieee80211_core_datapath::{
@@ -47,14 +47,17 @@ use oer_protocols_ieee80211_wire::{
     element::{Element, ElementId},
     frame::ManagementSubtype,
     management::MANAGEMENT_HEADER_LEN,
-    phy::{HtGuardInterval, HtMcs, HtRate, LegacyRate, PpduBandwidth},
+    phy::{
+        Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, HtGuardInterval, HtMcs, HtRate, LegacyRate,
+        PpduBandwidth, SpatialStreams,
+    },
     qos::WmmUserPriority,
     tsf::TimestampField,
 };
 
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::Room as Lendable;
 
-use crate::memory::{BUFFERS, NetEnd, NetIs, ProbePort, STAGING, TxBuffer, Unit, Words};
+use crate::memory::{BUFFERS, Caps, NetEnd, NetIs, ProbePort, STAGING, TxBuffer, Unit, Words};
 use crate::radio::Identity;
 use crate::role::{self, LENT, MSDU, PEERS};
 
@@ -365,6 +368,9 @@ impl Steady {
                     service::Width::Mhz40 => Width::Mhz40,
                 },
             ),
+            service::Rate::He { mcs, guard } => {
+                Goes::He(he(mcs, guard).ok_or(service::Refusal::Rate)?)
+            }
         });
         Ok(())
     }
@@ -456,15 +462,18 @@ impl RateControl for Steadily {
                 Goes::Ofdm24M => PhyRate::Legacy(LegacyRate::Ofdm24M),
                 Goes::Dsss1M => PhyRate::Legacy(LegacyRate::Dsss1M),
                 Goes::Ht(mcs, wide) => ht(mcs, wide, width),
+                Goes::He(rate) => PhyRate::He(rate),
             },
             transmissions: self.0.attempts.get(),
         })
     }
 
-    /// Of a link with an agreement ([`service::Agree`]). None goes at a rate that is not HT: MCS 7 in its place.
+    /// Of a link with an agreement ([`service::Agree`]). None goes at a rate that is neither HT nor HE: MCS 7 of HT
+    /// in its place.
     fn aggregate(&self, width: Width) -> PhyRate {
         match self.0.at.get() {
             Goes::Ht(mcs, wide) => ht(mcs, wide, width),
+            Goes::He(rate) => PhyRate::He(rate),
             Goes::Ofdm24M | Goes::Dsss1M => {
                 ht(const { HtMcs::new(7).unwrap() }, Width::Mhz20, width)
             }
@@ -503,6 +512,29 @@ enum Goes {
     Dsss1M,
     /// HT, so wide where the channel is.
     Ht(HtMcs, Width),
+    /// HE, 20 MHz wide.
+    He(HeRate),
+}
+
+/// HE at `mcs` with `guard`; none of an MCS that the port has not, as the port of a build without HE has none.
+fn he(mcs: u8, guard: service::HeGuard) -> Option<HeRate> {
+    let mcs = HeMcs::new(mcs)?;
+    if mcs.index() > Caps::CAPS.rates.he_max_mcs?.index() {
+        return None;
+    }
+    let guard = match guard {
+        service::HeGuard::Ltf2xNs800 => HeGiLtf::Ltf2xGi800Ns,
+        service::HeGuard::Ltf2xNs1600 => HeGiLtf::Ltf2xGi1600Ns,
+        service::HeGuard::Ltf4xNs3200 => HeGiLtf::Ltf4xGi3200Ns,
+    };
+    HeRate::new(
+        mcs,
+        SpatialStreams::ONE,
+        PpduBandwidth::Mhz20,
+        guard,
+        FecCoding::Bcc,
+        Dcm::NotUsed,
+    )
 }
 
 /// HT at `mcs`, `wide` at the most and no wider than the channel's `width`.
