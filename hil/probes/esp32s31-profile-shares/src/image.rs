@@ -37,7 +37,7 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     wake1: Wake1Token = Wake1 => Wake1::enter, line 40, context app, hart 1, Rest;
 }
 
-/// The samples that wait for the host: 85 ms at one in 250 us.
+/// The samples that wait for the host: 171 ms at one in 501 us.
 const SAMPLES: usize = 341;
 
 oer_soc_espressif_family_platform_runtime::placed_static! {

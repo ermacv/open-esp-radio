@@ -5,17 +5,19 @@
 //! level, and waits for the rest, and all of hart 1's time in two others. What
 //! a profile of it has to say is known before it runs.
 
+use core::time::Duration;
+
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 
 /// One turn: the first function, then the second, then the wait.
-pub const TURN_MICROS: u32 = 50_000;
+pub const TURN: Duration = Duration::from_millis(50);
 /// Of a turn in `thread_spins`, on the task's own level.
-pub const THREAD_MICROS: u32 = 30_000;
+pub const THREAD: Duration = Duration::from_millis(30);
 /// Of a turn in `handler_spins`, called by an interrupt's handler.
-pub const HANDLER_MICROS: u32 = 10_000;
+pub const HANDLER: Duration = Duration::from_millis(10);
 /// Of a turn of hart 1, which turns for good, in `long_spins`; the rest is `short_spins`'.
-pub const LONG_MICROS: u32 = 35_000;
+pub const LONG: Duration = Duration::from_millis(35);
 
 oer_protocols_host_link_wire::messages! {
     endpoint Spin = "profile-shares/spin" => Spun;

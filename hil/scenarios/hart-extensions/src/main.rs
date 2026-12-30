@@ -14,9 +14,10 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, Scenario};
 use oer_hil_services_hart_extensions::{
-    CALLEE_A0, Case as Instruction, End, LBU_WORD, MSTATUS_MIE, RA_MARK, REGISTERS, Ran,
-    ReadRegister, Record, Request, RunCase, S0_MARK, S1_MARK, S2_MARK, Which,
+    CALLEE_A0, Case as Instruction, End, LBU_WORD, RA_MARK, REGISTERS, Ran, ReadRegister, Record,
+    Request, RunCase, S0_MARK, S1_MARK, S2_MARK, Which,
 };
+use oer_portable_machine_riscv::{TrapCause, machine::status};
 use oer_protocols_host_link_wire::Service as _;
 
 const SCENARIO: Scenario = Scenario::new(
@@ -27,15 +28,6 @@ const SCENARIO: Scenario = Scenario::new(
 
 /// One case's answer: a case runs in microseconds on hart 1.
 const ANSWER: Duration = Duration::from_secs(5);
-
-/// `mcause`'s interrupt bit (privileged ISA, `mcause`).
-const INTERRUPT: u32 = 1 << 31;
-/// `mcause`'s exception code: its low 12 bits (privileged ISA, `mcause`;
-/// CLIC, `mcause.exccode`).
-const CODE: u32 = 0xfff;
-/// The exception code of an illegal instruction (privileged ISA, table
-/// 3.6).
-const ILLEGAL_INSTRUCTION: u32 = 2;
 
 /// Each scenario case, with its instruction.
 macro_rules! cases {
@@ -89,9 +81,7 @@ enum Register {
 fn seen(record: &Record) -> Register {
     match record.end {
         End::Returned if record.interrupts == 0 => Register::There(record.value),
-        End::Trapped { cause, .. }
-            if cause & INTERRUPT == 0 && cause & CODE == ILLEGAL_INSTRUCTION =>
-        {
+        End::Trapped { cause, .. } if TrapCause::of(cause) == TrapCause::IllegalInstruction => {
             Register::Absent
         }
         End::Returned | End::Trapped { .. } => Register::Unknown,
@@ -160,14 +150,13 @@ enum Verdict {
 /// The verdict of `record` for `instruction`.
 fn verdict(instruction: Instruction, record: &Record) -> Verdict {
     let taken = match record.end {
-        End::Trapped { cause, .. } if cause & INTERRUPT == 0 => {
-            return if cause & CODE == ILLEGAL_INSTRUCTION {
-                Verdict::Illegal
-            } else {
-                Verdict::Fault
-            };
-        }
-        End::Trapped { .. } => true,
+        End::Trapped { cause, .. } => match TrapCause::of(cause) {
+            TrapCause::Interrupt(_) => true,
+            TrapCause::IllegalInstruction => return Verdict::Illegal,
+            TrapCause::Breakpoint | TrapCause::LoadAccessFault | TrapCause::Exception(_) => {
+                return Verdict::Fault;
+            }
+        },
         End::Returned => false,
     };
     let value = record.value;
@@ -190,7 +179,7 @@ fn verdict(instruction: Instruction, record: &Record) -> Verdict {
         Instruction::PopRetZ => value == 0 && w0 == S0_MARK,
         Instruction::MoveToArguments | Instruction::MoveToSaved => w0 == S0_MARK && w1 == S1_MARK,
         Instruction::FenceI => value == 1,
-        Instruction::PushMasked => value & MSTATUS_MIE == 0 && record.interrupts == 0 && w0 == 1,
+        Instruction::PushMasked => masked(value) && record.interrupts == 0 && w0 == 1,
         // What the hart keeps of the ones is the record; the address
         // written back is the case's own check.
         Instruction::MtvtLowBits if w2 == w0 => return Verdict::Reported,
@@ -203,6 +192,11 @@ fn verdict(instruction: Instruction, record: &Record) -> Verdict {
     }
 }
 
+/// Whether the hart's interrupts are off by its `mstatus`.
+fn masked(mstatus: u32) -> bool {
+    usize::try_from(mstatus).is_ok_and(|mstatus| mstatus & status::MIE == 0)
+}
+
 /// The record as measured: what the case left and, for a trap, its
 /// exception code and whether it was an interrupt.
 fn measured(record: &Record, verdict: Verdict) -> serde_json::Value {
@@ -210,8 +204,8 @@ fn measured(record: &Record, verdict: Verdict) -> serde_json::Value {
         End::Returned => serde_json::json!("returned"),
         End::Trapped { cause, pc, value } => serde_json::json!({
             "mcause": format!("{cause:#010x}"),
-            "interrupt": cause & INTERRUPT != 0,
-            "code": cause & CODE,
+            "interrupt": matches!(TrapCause::of(cause), TrapCause::Interrupt(_)),
+            "code": TrapCause::of(cause).number(),
             "mepc": format!("{pc:#010x}"),
             "mtval": format!("{value:#010x}"),
         }),

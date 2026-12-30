@@ -71,9 +71,10 @@ enum Order {
     Reach(Reach),
 }
 
-/// The bound of hart 1's answer: 100 waits of 1 ms, far above a case's
-/// microseconds.
-const ANSWER_WAITS: u32 = 100;
+/// How often the boot hart looks for hart 1's answer, and the wait between two looks: 100 ms in
+/// all, far above a case's microseconds.
+const LOOKS: u32 = 100;
+const BETWEEN_LOOKS: Duration = Duration::from_millis(1);
 
 oer_soc_espressif_family_platform_runtime::placed_static! {
     /// The boot hart's cases to hart 1 and their records.
@@ -335,12 +336,12 @@ impl Owner<'_> {
         &self,
         mut asked: Asked<'static, Asks, Record>,
     ) -> Result<(Option<Record>, Asking<'static, Asks, Record>), Asked<'static, Asks, Record>> {
-        for _ in 0..ANSWER_WAITS {
+        for _ in 0..LOOKS {
             asked = match asked.try_answered() {
                 Ok((came, asking)) => return Ok((came.ok(), asking)),
                 Err(asked) => asked,
             };
-            let next = self.timer.now().saturating_add(Duration::from_millis(1));
+            let next = self.timer.now().saturating_add(BETWEEN_LOOKS);
             self.timer.wait_until(next).await;
         }
         let (came, asking) = asked.try_answered()?;

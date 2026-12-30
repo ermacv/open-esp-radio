@@ -6,7 +6,7 @@ whether a profile says the shares that are known.
 
 | Case | What it runs | Passes when |
 |---|---|---|
-| `known-shares` | 20 turns of 50 ms, sampled every 251 us | `thread_spins` has 60 per cent at level 0 and `handler_spins` 20 above it, each within 3 points |
+| `known-shares` | 40 turns of 50 ms, sampled every 501 us | `thread_spins` has 60 per cent at level 0 and `handler_spins` 20 above it, each within 3 points |
 | `hart-1` | the same run; hart 1 turns beside it, its interrupts masked | `long_spins` has 70 per cent of hart 1 and `short_spins` 30, each within 3 points |
 | `cost` | the same with and without the sampler | measured: what a tick takes of the hart |
 

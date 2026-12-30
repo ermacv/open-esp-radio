@@ -548,13 +548,16 @@ pub enum Which {
 /// How often the line is opened.
 pub const OPENED: u32 = 2;
 
+/// The line that the program opens and has no row for.
+pub const STRAY_LINE: u8 = 30;
+
 /// The hart went on after it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Strayed {
     /// How often the line was found closed, of [`OPENED`] times that it was opened.
     pub closed: u32,
-    /// The first line of the hart that is marked as raised without a row.
-    pub line: u8,
+    /// The first line of the hart that is marked as raised without a row; none where none is.
+    pub line: Option<u8>,
     /// How many more are.
     pub others: u32,
 }
@@ -626,7 +629,7 @@ pub const NESTED_IN: [&str; 2] = ["trap_in_the_upper", "ring_from_the_lower"];
 /// The level of the lower of the two handlers. `mcause` has it at the trap: an exception leaves there
 /// the level that the last interrupt's entry interrupted.
 /// SOURCE: `HW_S31_EXCEPTION_KEEPS_MPIL_20261229`.
-pub const LOWER_LEVEL: u32 = 0x1f;
+pub const LOWER_LEVEL: u8 = 0x1f;
 
 /// It is told to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]

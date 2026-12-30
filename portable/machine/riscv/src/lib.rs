@@ -90,6 +90,13 @@ pub mod machine {
         /// `mstatus.MIE`'s mask.
         pub const MIE: usize = Usize::<MIE_WIDTH>::ONES.place::<MIE_START>(0);
 
+        /// `mstatus.MPIE`, bit 7: `MIE` as it was before the trap, which `mret` gives back.
+        ///
+        /// SOURCE: as `MIE`'s.
+        pub const MPIE_START: u32 = 7;
+        /// `mstatus.MPIE`'s mask.
+        pub const MPIE: usize = Usize::<1>::ONES.place::<MPIE_START>(0);
+
         /// `mstatus.FS`, bits 14:13: the floating-point unit's state (off,
         /// initial, clean, dirty).
         ///
@@ -101,11 +108,16 @@ pub mod machine {
         /// `mstatus.FS`'s mask: all bits set is dirty, and the mask selects
         /// the field.
         pub const FS_MASK: usize = Usize::<FS_WIDTH>::ONES.place::<FS_START>(0);
+        /// `mstatus.FS` initial, in its place: the hart has its floating-point registers.
+        pub const FS_INITIAL: usize = Usize::<FS_WIDTH>::constant::<1>().place::<FS_START>(0);
     }
 }
 
 /// Core-Local Interrupt Controller CSRs and typed line encodings.
 pub mod clic;
+
+mod cause;
+pub use cause::TrapCause;
 
 mod hart;
 pub use hart::{HartId, OnHart, OtherHart};
@@ -294,6 +306,8 @@ mod tests {
     #[test]
     fn each_csr_field_lies_at_its_chapter_s_bits() {
         assert_eq!(machine::status::MIE, 0b1000);
+        assert_eq!(machine::status::MPIE, 0b1000_0000);
+        assert_eq!(machine::status::FS_INITIAL, 0b010_0000_0000_0000);
         assert_eq!(machine::status::FS_MASK, 0b110_0000_0000_0000);
         assert_eq!(machine::MTVEC_MODE, 0b11);
         assert_eq!(machine::MTVEC_CLIC_MODE, 0b11);

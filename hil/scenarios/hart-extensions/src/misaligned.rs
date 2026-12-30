@@ -8,8 +8,9 @@ use oer_hil_services_hart_extensions::{
     Access, AskBuffers, Buffers, End, LINE, Look, PAGE, Ran, Reach, Record, STORED, TIMED, Which,
     pattern,
 };
+use oer_portable_machine_riscv::TrapCause;
 
-use crate::{ANSWER, CODE, INTERRUPT};
+use crate::ANSWER;
 
 const LOADS: [Access; 5] = [
     Access::LoadHalf,
@@ -25,9 +26,6 @@ const STORES: [Access; 5] = [
     Access::StoreHalfByOctets,
     Access::StoreWordByOctets,
 ];
-
-/// The exception code of a load access fault (privileged ISA, table 3.6).
-const LOAD_ACCESS_FAULT: u32 = 5;
 
 /// The ends of the internal SRAM and the starts of the two windows of the mapping, with their
 /// pages. SOURCE: `soc/espressif/esp32s31/facts/chip.toml`, `[memory]`.
@@ -350,9 +348,7 @@ pub(crate) fn run(cx: &mut Cx<'_>, hart: Which) -> Result<(), Failure> {
 fn beyond(record: &Record) -> String {
     match record.end {
         End::Returned => format!("the word {:#010x}", record.value),
-        End::Trapped { cause, value, .. }
-            if cause & INTERRUPT == 0 && cause & CODE == LOAD_ACCESS_FAULT =>
-        {
+        End::Trapped { cause, value, .. } if TrapCause::of(cause) == TrapCause::LoadAccessFault => {
             format!("an access fault at {value:#010x}")
         }
         End::Trapped { cause, pc, value } => {

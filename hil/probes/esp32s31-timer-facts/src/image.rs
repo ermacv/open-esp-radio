@@ -663,9 +663,8 @@ impl service::Commander for Owner<'_> {
             if observed.before.count > 0 {
                 tally.before_strobe = tally.before_strobe.saturating_add(1);
             }
-            if let Some(bin) = tally.after_strobe.get_mut(observed.after.bin()) {
-                *bin = bin.saturating_add(1);
-            }
+            let bin = observed.after.bin().slot(&mut tally.after_strobe);
+            *bin = bin.saturating_add(1);
             if let Some(first) = observed.after.first {
                 tally.first = tally.first.with(first.from(observed.expected));
             }

@@ -6,6 +6,7 @@ use oer_hil_host_harness::{Cx, Failure, SaidLine, SaidValue};
 use oer_hil_services_last_boot::{
     AskConsole, Console, End, Failure as Fails, Found, LeaveUsb, PANICKED, REFUSED, SayWell, Way,
 };
+use oer_portable_machine_riscv::TrapCause;
 
 /// The bound of an answer.
 const ANSWER: Duration = Duration::from_secs(5);
@@ -73,8 +74,6 @@ pub fn is_heard_before_it_is_on(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// `trap.rs`, `report_exception`.
 const PANIC: &str = "start {} ended by a panic on hart {} at ";
 const EXCEPTION: &str = "start {} ended by an exception on hart {}: mcause={} ";
-/// `mcause` of an illegal instruction in its lower twelve bits (RISC-V Privileged ISA).
-const ILLEGAL_INSTRUCTION: u64 = 2;
 
 /// The bound of an end at the first line. The program has no right to the chip's reset yet, so
 /// the watchdog that its bootstrap handed on ends it, nine seconds later.
@@ -115,7 +114,7 @@ pub fn tells_the_first_line(cx: &mut Cx<'_>) -> Result<(), Failure> {
                         && matches!(
                             said.values.as_slice(),
                             [_, SaidValue::Number(0), SaidValue::Number(cause), ..]
-                                if cause & 0xfff == ILLEGAL_INSTRUCTION
+                                if u32::try_from(*cause).map(TrapCause::of) == Ok(TrapCause::IllegalInstruction)
                         )
                 }
             })

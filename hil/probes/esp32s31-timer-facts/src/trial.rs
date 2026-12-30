@@ -4,6 +4,7 @@
 
 use oer_hil_services_timer_facts::{self as service, Span};
 use oer_portable_machine_riscv::HartCycles;
+use oer_portable_values_bounded::Index;
 use oer_portable_values_counter::{Reading, SignedTicks, Ticks};
 
 /// Where the hart's cycle counter stood.
@@ -63,11 +64,11 @@ impl Seen {
     }
 
     /// The tally's bin: no alarm, one, more than one.
-    pub(crate) const fn bin(self) -> usize {
+    pub(crate) const fn bin(self) -> Index<3> {
         match self.count {
-            0 => 0,
-            1 => 1,
-            _ => 2,
+            0 => Index::constant::<0>(),
+            1 => Index::constant::<1>(),
+            _ => Index::constant::<2>(),
         }
     }
 }

@@ -13,10 +13,11 @@ use oer_hil_services_hart_1::{
     Door, Entered, Form, Hang, Harts, Held, Hold, Kept, LOWER_LEVEL, Level, Lies, Lock, Looks,
     MOST_APART_MICROS, MOST_KEPT, MOST_READS, Miss, Missed, NESTED_IN, OPENED, Other, PANICS_IN,
     Peer, REST_STALLED_WHEN_RUNG, RUNG_LATER, RUNG_NEVER, RUNG_PASSED, Ran, ReadBy, Request, Ring,
-    RingBoth, Rung, RungBoth, Runs, SILENT, Side, Span, Spoil, State, Stop, Stray, Strayed, Text,
-    TextLies, TextLines, TextRan, Then, Together, TrapBoth, UPKEEPS, Upkeep, Wait, Waited, WaitsBy,
-    Walk, WalkBy, Walked, Way, Which, Whole, Window, Windowed, Work, Wrong, Wrote,
+    RingBoth, Rung, RungBoth, Runs, SILENT, STRAY_LINE, Side, Span, Spoil, State, Stop, Stray,
+    Strayed, Text, TextLies, TextLines, TextRan, Then, Together, TrapBoth, UPKEEPS, Upkeep, Wait,
+    Waited, WaitsBy, Walk, WalkBy, Walked, Way, Which, Whole, Window, Windowed, Work, Wrong, Wrote,
 };
+use oer_portable_machine_riscv::{TrapCause, clic};
 use oer_protocols_hil_protocol::{BootEvidence, End, GetBootStatus, ResetReason, Stood};
 use oer_protocols_host_link_wire::Service as _;
 
@@ -78,9 +79,6 @@ const LOOKS: u32 = 100_000;
 /// may be the slower by its place in the program.
 const TRAPS: usize = 20;
 const MOST_TRAPS: usize = 60;
-/// `mcause`'s code of an illegal instruction, and its field.
-const ILLEGAL_INSTRUCTION: u32 = 2;
-const CAUSE: u32 = 0xfff;
 /// The cause that a hart reads whose own path reset the chip. The other hart reads `0x0c`, by
 /// which that path reset it before, or this too, where the chip's reset wrote over it.
 const RESET_THE_CHIP: u8 = 0x03;
@@ -1051,9 +1049,6 @@ fn ends_under_a_looking_hart(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
 }
 
-/// The line that the probe opens, which its table has no row for.
-const STRAY_LINE: u8 = 30;
-
 fn a_line_without_a_handler(cx: &mut Cx<'_>) -> Result<(), Failure> {
     for (number, hart) in [Which::Hart0, Which::Hart1].into_iter().enumerate() {
         cx.raises_unserved(number, STRAY_LINE)?;
@@ -1070,7 +1065,7 @@ fn a_line_without_a_handler(cx: &mut Cx<'_>) -> Result<(), Failure> {
             );
             let expected = Strayed {
                 closed: OPENED,
-                line: STRAY_LINE,
+                line: Some(STRAY_LINE),
                 others: 0,
             };
             if strayed != expected {
@@ -1094,10 +1089,14 @@ struct Left {
 /// What a start was told of a time; none where it is no hart's illegal instruction.
 fn left(told: &BootEvidence) -> Option<Left> {
     match &told.end {
-        End::Exception(fault) if fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION => Some(Left {
-            recorded: fault.trap.hart,
-            causes: [told.raw_reset_reason, told.raw_reset_reason_hart1],
-        }),
+        End::Exception(fault)
+            if TrapCause::of(fault.trap.mcause) == TrapCause::IllegalInstruction =>
+        {
+            Some(Left {
+                recorded: fault.trap.hart,
+                causes: [told.raw_reset_reason, told.raw_reset_reason_hart1],
+            })
+        }
         _ => None,
     }
 }
@@ -1118,7 +1117,8 @@ fn left_beside(told: &BootEvidence) -> Option<Left> {
             0
         }
         End::Exception(fault)
-            if fault.trap.hart == 1 && fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION =>
+            if fault.trap.hart == 1
+                && TrapCause::of(fault.trap.mcause) == TrapCause::IllegalInstruction =>
         {
             1
         }
@@ -1251,7 +1251,7 @@ fn unlike_a_stop(told: &BootEvidence, peer: Peer, stop: Stop) -> Option<String> 
         &told.end,
         End::Exception(fault)
             if fault.trap.hart == 0
-                && fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION
+                && TrapCause::of(fault.trap.mcause) == TrapCause::IllegalInstruction
                 && fault.observed.as_ref().is_some_and(|read| read.stop_confirmed == confirmed)
     ) && told.raw_reset_reason == RESET_THE_CHIP;
     (!lawful).then(|| {
@@ -1334,6 +1334,12 @@ const fn number(hart: Which) -> u8 {
     }
 }
 
+/// The interrupt level that a trap interrupted, as the hart has it.
+fn interrupted(mcause: u32) -> Option<u8> {
+    let mcause = usize::try_from(mcause).ok()?;
+    Some(clic::mpil(mcause).byte())
+}
+
 /// What the start behind a trap in `hart`'s nested interrupts was told is not as it is; none where
 /// it is: the last interrupt interrupted the lower handler, and the stack is the interrupts'.
 fn unlike_nested(told: &BootEvidence, hart: Which) -> Option<String> {
@@ -1341,8 +1347,8 @@ fn unlike_nested(told: &BootEvidence, hart: Which) -> Option<String> {
         &told.end,
         End::Exception(fault)
             if fault.trap.hart == number(hart)
-                && fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION
-                && fault.trap.mcause >> 16 & 0xff == LOWER_LEVEL
+                && TrapCause::of(fault.trap.mcause) == TrapCause::IllegalInstruction
+                && interrupted(fault.trap.mcause) == Some(LOWER_LEVEL)
                 && fault.trap.sp != fault.trap.mscratch
                 && fault.observed.is_some()
     ) && [told.raw_reset_reason, told.raw_reset_reason_hart1]
@@ -1427,7 +1433,7 @@ fn unlike_a_lock_up_of_hart_0(told: &BootEvidence) -> Option<String> {
         &told.end,
         End::Exception(fault)
             if fault.trap.hart == 0
-                && fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION
+                && TrapCause::of(fault.trap.mcause) == TrapCause::IllegalInstruction
                 && fault.observed.is_none()
     ) && told.raw_reset_reason == WATCHDOG_OF_THE_SYSTEM
         && matches!(told.stood, [Stood::Locked { .. }, _]);
@@ -1448,7 +1454,7 @@ fn unlike_a_lock_up(told: &BootEvidence, hart: u8) -> Option<String> {
         &told.end,
         End::Exception(fault)
             if fault.trap.hart == hart
-                && fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION
+                && TrapCause::of(fault.trap.mcause) == TrapCause::IllegalInstruction
                 && fault.observed.is_none()
     );
     let lawful =
@@ -1534,6 +1540,9 @@ fn a_hart_that_hangs(cx: &mut Cx<'_>) -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `mcause` of an illegal instruction.
+    const ILLEGAL: u32 = 2;
     use oer_hil_services_hart_1::{Half, Look};
     use oer_protocols_hil_protocol::{
         ExceptionFault, LockupException, PlatformPanic, TRAP_SOURCE_WORDS, TrapObservation,
@@ -1626,7 +1635,7 @@ mod tests {
             end: End::Exception(ExceptionFault {
                 trap: TrapState {
                     hart,
-                    mcause: LOWER_LEVEL << 16 | ILLEGAL_INSTRUCTION,
+                    mcause: u32::from(LOWER_LEVEL) << 16 | ILLEGAL,
                     mepc: 0,
                     mtval: 0,
                     ra: 0,
@@ -1683,7 +1692,7 @@ mod tests {
     #[test]
     fn a_lock_up_of_hart_0_passes_by_its_record_and_the_chip_s() {
         let exception = LockupException {
-            cause: ILLEGAL_INSTRUCTION,
+            cause: ILLEGAL,
             mtval: 0,
             mepc: 4,
         };
@@ -1780,7 +1789,7 @@ mod tests {
             unlike_nested(&told, Which::Hart1)
         };
         // An interrupt of the task, and the task's stack.
-        assert!(with(|trap| trap.mcause = ILLEGAL_INSTRUCTION).is_some());
+        assert!(with(|trap| trap.mcause = ILLEGAL).is_some());
         assert!(with(|trap| trap.sp = trap.mscratch).is_some());
     }
 

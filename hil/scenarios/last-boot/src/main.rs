@@ -12,9 +12,10 @@ use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Case, CrashChain, Cx, Failure, Scenario};
 use oer_hil_services_last_boot::{
-    AskBrownout, AskStart, Brownout, CAUSES, Detector, End, FAULT, LOAD_ANSWERED, LOADED_AT,
-    REFUSED, Request, SayWell, Started, Way, Window,
+    AskBrownout, AskStart, Brownout, CAUSES, Detector, End, FAULT, LOAD_ANSWERED, REFUSED, Request,
+    SayWell, Started, Way, Window, is_the_load,
 };
+use oer_portable_machine_riscv::TrapCause;
 use oer_protocols_hil_protocol::{
     self as evidence, BootEvidence, GetBootStatus, ResetReason, Stood,
 };
@@ -125,17 +126,8 @@ fn watched(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
 }
 
-/// `mcause`'s exception code, its lower twelve bits under the CLIC, and the codes of an
-/// illegal instruction and of a load access fault (RISC-V Privileged ISA, `mcause`).
-const CAUSE: u32 = 0xfff;
-const ILLEGAL_INSTRUCTION: u32 = 2;
-const LOAD_ACCESS_FAULT: u32 = 5;
-/// The cause of a trigger that fires: a breakpoint.
-const BREAKPOINT: u32 = 3;
 /// The next start answers within it where the guard ended the program: before the watchdog would.
 const GUARDED: Duration = Duration::from_secs(5);
-/// The bits of an address that [`LOADED_AT`] gives.
-const OFFSET: u32 = 0xfff;
 
 /// What a hart reads as the cause of its reset: a power-on, the software's reset of the
 /// harts' system, the RTC watchdog's of the same, and the RTC watchdog's of its whole
@@ -186,10 +178,10 @@ impl Place {
                     evidence::End::Exception(fault) => Some(fault.trap.mepc),
                     _ => None,
                 };
-                if first.cause == ILLEGAL_INSTRUCTION
+                if TrapCause::of(first.cause) == TrapCause::IllegalInstruction
                     && recorded == Some(first.mepc)
-                    && later.cause == LOAD_ACCESS_FAULT
-                    && later.mtval & OFFSET == LOADED_AT
+                    && TrapCause::of(later.cause) == TrapCause::LoadAccessFault
+                    && is_the_load(later.mtval)
                     && later.mepc != first.mepc
                 {
                     Self::Locked
@@ -244,7 +236,8 @@ impl Told {
                 Self::Refused(REFUSED)
             }
             evidence::End::Exception(fault)
-                if fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION && fault.observed.is_some() =>
+                if TrapCause::of(fault.trap.mcause) == TrapCause::IllegalInstruction
+                    && fault.observed.is_some() =>
             {
                 // On an interrupt's stack `mscratch` keeps the task's `sp`, and else they are
                 // one: the entry swaps them, and the exception was entered from there.
@@ -255,15 +248,15 @@ impl Told {
                 }
             }
             evidence::End::Exception(fault)
-                if fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION
+                if TrapCause::of(fault.trap.mcause) == TrapCause::IllegalInstruction
                     && fault.observed.is_none()
                     && fault.trap.sp == fault.trap.mscratch =>
             {
                 Self::IllegalInstructionAlone
             }
             evidence::End::Exception(fault)
-                if fault.trap.mcause & CAUSE == LOAD_ACCESS_FAULT
-                    && fault.trap.mtval & OFFSET == LOADED_AT =>
+                if TrapCause::of(fault.trap.mcause) == TrapCause::LoadAccessFault
+                    && is_the_load(fault.trap.mtval) =>
             {
                 match fault.trap.failed_access {
                     None => Self::RefusedLoad,
@@ -618,7 +611,7 @@ fn unlike_a_guard(told: &BootEvidence) -> Option<String> {
     let lawful = matches!(
         &told.end,
         evidence::End::Exception(fault)
-            if fault.trap.mcause & CAUSE == BREAKPOINT
+            if TrapCause::of(fault.trap.mcause) == TrapCause::Breakpoint
                 && fault.trap.sp == fault.trap.mscratch
                 && fault.observed.is_some()
     ) && (told.reset_reason, told.raw_reset_reason)
@@ -749,6 +742,12 @@ fn end(cx: &mut Cx<'_>, way: Way) -> Result<Duration, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oer_hil_services_last_boot::LOADED_AT;
+
+    /// `mcause` of an illegal instruction, of a load access fault and of a breakpoint.
+    const ILLEGAL_INSTRUCTION: u32 = 2;
+    const LOAD_ACCESS_FAULT: u32 = 5;
+    const BREAKPOINT: u32 = 3;
     use evidence::LockupException;
 
     fn told(cause: (ResetReason, u8), end: evidence::End, starts: u32) -> BootEvidence {
