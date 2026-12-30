@@ -20,6 +20,8 @@ mod misses;
 #[cfg(target_arch = "riscv32")]
 mod stray;
 #[cfg(target_arch = "riscv32")]
+mod texts;
+#[cfg(target_arch = "riscv32")]
 mod waits;
 #[cfg(target_arch = "riscv32")]
 mod whole;

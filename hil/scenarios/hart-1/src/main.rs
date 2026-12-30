@@ -9,13 +9,13 @@ use std::time::{Duration, Instant};
 use oer_board_host_link::CallError;
 use oer_hil_host_harness::{Case, CrashChain, Cx, Failure, Scenario};
 use oer_hil_services_hart_1::{
-    Arbitration, COPY_READS, Clock, Clocked, Copied, Copy, CopyEnd, Crash, Cross, Crossed, Door,
-    Entered, Hang, Harts, Held, Hold, Kept, LOWER_LEVEL, Level, Lies, Lock, Looks,
+    Arbitration, COPY_READS, Clock, Clocked, Code, Copied, Copy, CopyEnd, Crash, Cross, Crossed,
+    Door, Entered, Form, Hang, Harts, Held, Hold, Kept, LOWER_LEVEL, Level, Lies, Lock, Looks,
     MOST_AHEAD_MICROS, MOST_KEPT, MOST_READS, Miss, Missed, NESTED_IN, OPENED, Other, PANICS_IN,
     Peer, REST_STALLED_WHEN_RUNG, RUNG_LATER, RUNG_NEVER, RUNG_PASSED, Ran, ReadBy, Request, Ring,
-    RingBoth, Rung, RungBoth, Runs, SILENT, Span, Spoil, State, Stop, Stray, Strayed, Then,
-    Together, TrapBoth, UPKEEPS, Upkeep, Wait, Waited, WaitsBy, Walk, WalkBy, Walked, Way, Which,
-    Whole, Window, Windowed, Work, Wrong, Wrote,
+    RingBoth, Rung, RungBoth, Runs, SILENT, Side, Span, Spoil, State, Stop, Stray, Strayed, Text,
+    TextLies, TextLines, TextRan, Then, Together, TrapBoth, UPKEEPS, Upkeep, Wait, Waited, WaitsBy,
+    Walk, WalkBy, Walked, Way, Which, Whole, Window, Windowed, Work, Wrong, Wrote,
 };
 use oer_protocols_hil_protocol::{BootEvidence, End, GetBootStatus, ResetReason, Stood};
 use oer_protocols_host_link_wire::Service as _;
@@ -148,6 +148,10 @@ const CASES: &[Case] = &[
     Case {
         name: "the-cache-s-upkeep",
         run: the_cache_s_upkeep,
+    },
+    Case {
+        name: "a-text-copied-and-summed",
+        run: a_text_copied_and_summed,
     },
     Case {
         name: "both-harts-write-the-whole-psram",
@@ -826,6 +830,77 @@ fn the_cache_s_upkeep(cx: &mut Cx<'_>) -> Result<(), Failure> {
                     }),
                 );
             }
+        }
+    }
+    Ok(())
+}
+
+/// What a text of a datagram costs to copy and to sum, by the form of the loop and by where all of it lies. Told, and
+/// judged by nothing but that each copy and each sum was the text's.
+fn a_text_copied_and_summed(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const ALL: [Form; 11] = [
+        Form::Nothing,
+        Form::Product,
+        Form::Memcpy,
+        Form::HalvesBehind,
+        Form::Fours,
+        Form::FoursOneSum,
+        Form::Eights,
+        Form::Sixteens,
+        Form::EightsWide,
+        Form::Copies,
+        Form::Sums,
+    ];
+    let side = |lies, off| Side { lies, off };
+    // The network's two ways, and both ends past the cache.
+    let sent = (TextLies::Psram, TextLies::Sram);
+    let received = (TextLies::Sram, TextLies::Psram);
+    let past = (TextLies::Sram, TextLies::Sram);
+    let mut asked = Vec::new();
+    for form in ALL {
+        for (from, to) in [past, sent, received] {
+            // As a frame's text and a block's lie: both two octets behind a word.
+            for code in [Code::Psram, Code::PsramCold, Code::Sram] {
+                asked.push((form, (from, 2), (to, 2), TextLines::Held, code));
+            }
+            asked.push((form, (from, 2), (to, 2), TextLines::ThrownOut, Code::Psram));
+        }
+        for (from, to) in [(0, 0), (0, 2), (2, 0)] {
+            asked.push((
+                form,
+                (past.0, from),
+                (past.1, to),
+                TextLines::Held,
+                Code::Psram,
+            ));
+        }
+    }
+    for (form, from, to, lines, code) in asked {
+        let name = format!(
+            "text/{form:?}/{:?}-{}/{:?}-{}/{lines:?}/{code:?}",
+            from.0, from.1, to.0, to.1
+        )
+        .to_lowercase();
+        let text = Text {
+            form,
+            from: side(from.0, from.1),
+            to: side(to.0, to.1),
+            lines,
+            code,
+        };
+        let of_the_image = matches!(form, Form::Product | Form::Memcpy | Form::HalvesBehind);
+        match cx.call(text, ANSWER)? {
+            TextRan::Ran(ran) if ran.wrong == 0 => cx.measure(
+                name,
+                serde_json::json!({
+                    "median_cycles": ran.median_cycles,
+                    "least_cycles": ran.least_cycles,
+                    "longest_cycles": ran.longest_cycles,
+                    "instructions": ran.instructions,
+                }),
+            ),
+            TextRan::Refused if of_the_image && code == Code::Sram => {}
+            other => return Err(Failure::Fail(format!("{name}: {other:?}"))),
         }
     }
     Ok(())

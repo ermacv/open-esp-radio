@@ -2085,6 +2085,7 @@ dependencies = [
 name = "oer-hil-probes-esp32s31-hart-1"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "oer-build-chip-render",
  "oer-hil-agent",
  "oer-hil-services-hart-1",
@@ -2092,12 +2093,15 @@ dependencies = [
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
+ "oer-portable-memory-hot",
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+ "oer-portable-values-wire",
  "oer-protocols-hil-agent",
+ "oer-protocols-network-wire",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-drivers-cache",
  "oer-soc-espressif-esp32s31-hal",
