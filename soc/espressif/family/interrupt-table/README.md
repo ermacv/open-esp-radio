@@ -104,15 +104,12 @@ call, witnesses that the code runs as entry `E`'s handler on `E`'s hart:
 `Here::on_hart::<H>()` gives the proof of the hart
 (`oer_portable_machine_riscv::OnHart<H>`), the build checking `E::HART == H`. A
 level task `T`'s pend, `Pend<T, R, X, L, H>`, names its two raisers in its
-type: entry `R` above it, either a handler, whose raise its witness proves
-(`Pend::from_handler(&Here<'_, R>)`), or a level task, which raises from its
-task with its hart's proof (`Pend::from_level(&OnHart<H>)`, the build
-checking `R`'s class `LevelTask`); and a task of the executor whose entry
+type: entry `R` above it, a handler, whose raise its witness proves
+(`Pend::from_handler(&Here<'_, R>)`); and a task of the executor whose entry
 is `X`, which raises with its hart's proof (`Pend::from_task(&OnHart<H>)`,
 from the runtime's `Hart<H>::on_hart`).
-A line whose raisers above sit on two levels has a pend for each, both of
-its line (the radio task's line 17 in the pair: the alarm's handler's and the
-keeper's). `Pend::new` takes the right to `T`'s line and the chip's handle of `T`'s line
+A line with two raisers above has a pend for each, both of
+its line (the radio task's: the alarm's handler's and the MAC's). `Pend::new` takes the right to `T`'s line and the chip's handle of `T`'s line
 (`PendLine<H>`, its line fixed at build), and the build checks that `T` is
 a level task of hart `H` on that line, `R` strictly above it and `X`
 strictly below it, all on hart `H`. A raiser holds the pend, never the

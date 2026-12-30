@@ -19,7 +19,7 @@ zero is its own access point and its clients come behind it. There is no control
 | the radio's | one task: the port's parts, built once in their place, the ring's server among them; and over them one installation behind the other, a port and an engine each |
 | above it | the MAC's handler, which latches and pends; the timer's handler |
 
-The ring is served by the port's own task (`TaskServer`), the simpler of the two servers: each entry
+The ring is served by the port's own task (`server::Serving` of the driver): each entry
 of the task serves the ring and then the port. Its deadline is the ring's 32 buffers, and no work of
 the task between two waits comes near it.
 

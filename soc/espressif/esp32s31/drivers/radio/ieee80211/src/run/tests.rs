@@ -8,7 +8,6 @@ use crate::client::{OpenMac, WifiOn};
 use crate::over_journal::running;
 use crate::over_journal::{MacParts, with_mac_parts};
 use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled};
-use oer_ip_espressif_wifi_mac_block::transmit::Silent;
 use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerIndex, TxPowerPair};
 use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, IDLE_BEHIND_A_STOP, MacActivityModel};
 use oer_portable_machine_model::JournalPlaces;
@@ -35,7 +34,7 @@ use crate::{ClosedLine, HandlerRaise, MacSeen, NoHandler, OpenLine, mac_entry};
 type Model = MacActivityModel<FromFacts>;
 type Log = JournalLog<Model, Unmarked>;
 type Placement<'l> = JournalPlaces<'l, Model, Unmarked>;
-type TestRun<'l> = MacRun<Placement<'l>, Silent>;
+type TestRun<'l> = MacRun<Placement<'l>>;
 
 const READY: BusyFor = BusyFor::Time(IDLE_BEHIND_A_STOP);
 
@@ -76,12 +75,9 @@ fn writes_of(log: &Log, body: impl FnOnce()) -> Vec<Access> {
     writes(log, from)
 }
 
-/// A run up over the parts, which sends nothing, its walker taken as started.
+/// A run up over the parts, its walker taken as started.
 fn up(access: OpenMac<Placement<'_>>) -> TestRun<'_> {
-    MacRun::start(
-        running(access).without_transmit(),
-        &WalkerEnabled::of_modelled_ring(),
-    )
+    MacRun::start(running(access), &WalkerEnabled::of_modelled_ring())
 }
 
 /// A stop's writes are its steps' in their order: the walker's edge, the
@@ -161,7 +157,9 @@ fn a_quiet_run_offers_its_release_and_a_released_one_its_quiet() {
             let Run::Up(up) = run.now() else {
                 panic!("the MAC runs")
             };
-            let _quiet = up.quiet_unsent(log).expect("the MAC goes idle");
+            let _quiet = up
+                .quiet(NothingOut::proved(), log)
+                .expect("the MAC goes idle");
             let Run::Quiet(quiet) = run.now() else {
                 panic!("the MAC is quiet")
             };
@@ -188,7 +186,9 @@ fn quiet<'l>(log: &Log, access: OpenMac<Placement<'l>>) -> TestRun<'l> {
     let Run::Up(up) = run.now() else {
         panic!("the MAC runs")
     };
-    let _quiet = up.quiet_unsent(log).expect("the MAC goes idle");
+    let _quiet = up
+        .quiet(NothingOut::proved(), log)
+        .expect("the MAC goes idle");
     run
 }
 
@@ -230,7 +230,7 @@ fn a_busy_mac_leaves_a_run_that_only_halts() {
         let Run::Up(up) = run.now() else {
             panic!("the MAC runs")
         };
-        assert!(up.quiet_unsent(log).is_err());
+        assert!(up.quiet(NothingOut::proved(), log).is_err());
         assert!(matches!(run.now(), Run::Out));
         let edge = WalkerEdge::of_modelled_ring(&mut walker);
         let halted = run.halt(&NoHandler, edge, log);
@@ -244,7 +244,7 @@ fn a_busy_mac_leaves_a_run_that_only_halts() {
 fn a_start_opens_the_banks_before_the_receive() {
     let mut steps = Vec::new();
     over(READY, u32::MAX, |log, parts| {
-        let mut open = running(parts.access).without_transmit();
+        let mut open = running(parts.access);
         steps.extend(writes_of(log, || open.mac_mut().open_interrupts()));
         steps.extend(writes_of(log, || {
             open.start_receive(&WalkerEnabled::of_modelled_ring());
@@ -253,7 +253,7 @@ fn a_start_opens_the_banks_before_the_receive() {
     over(READY, u32::MAX, |log, parts| {
         let MacParts { access, .. } = parts;
         let made = writes_of(log, || {
-            let open = running(access).without_transmit();
+            let open = running(access);
             let run = MacRun::start(open, &WalkerEnabled::of_modelled_ring());
             drop(run);
         });
@@ -415,10 +415,8 @@ fn started(rises: (u32, usize)) -> (MacInterruptSeenSet, usize, bool, usize) {
     let before = &Before::new(log, hart);
     let mut seen = MacSeen { seen, fatal };
     with_mac_parts(before, |parts: MacParts<'_, Before<'_>>| {
-        let run: MacRun<HookedPlaces<'_, Before<'_>>, Silent> = MacRun::start(
-            running(parts.access).without_transmit(),
-            &WalkerEnabled::of_modelled_ring(),
-        );
+        let run: MacRun<HookedPlaces<'_, Before<'_>>> =
+            MacRun::start(running(parts.access), &WalkerEnabled::of_modelled_ring());
         let _line = seen.listen(Line(before, hart));
         drop(run);
     });

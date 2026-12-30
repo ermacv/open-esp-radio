@@ -27,11 +27,10 @@ use oer_protocols_ieee80211_core_datapath::queues::TxList;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::init::MacDelayEntropy;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
-    MacSeen, NoHandler, OwnRing, Receive, ReceiveQueues, RingRest,
+    MacSeen, NoHandler, OwnRing, ReceiveQueues, RingRest,
     capabilities::CAPS,
     link::PortLink,
     powers::PowerTargets,
-    server::TaskServer,
     staged::{LentUnit, Staging},
     transmit::{CONTENDER_QUEUES, TX_QUEUES, TxAir, TxLaid},
     units_per_interrupt,
@@ -88,8 +87,7 @@ impl Home for Lent {
 
 type Ring = RxRing<PortBuffers, PLACE, RING, WifiRxDmaRegisters>;
 type Served = OwnRing<PortBuffers, PLACE, RING, ChipPlaces>;
-type Server = TaskServer<Served, LONG_OCTETS>;
-type RxParts = RxSide<'static, Lent, Server, PLACE, LONG_OCTETS, DOWN, LONG, STAGING>;
+type RxParts = RxSide<'static, Lent, Served, PLACE, LONG_OCTETS, DOWN, LONG, STAGING>;
 type Queue = TxList<PEERS>;
 const QUEUES: usize = Queue::COUNT;
 type TxParts<'p> = TxSide<'p, Queue, Frame, PortBuffers, PLACE, BUFFERS, MPDU, QUEUES>;
@@ -268,11 +266,7 @@ impl Memory {
                 cycles,
             ),
             at,
-            rx: RxSide::new::<BUFFERS>(
-                arena,
-                STAGES.take(stages),
-                Receive::new(TaskServer::new(), down),
-            ),
+            rx: RxSide::new::<BUFFERS>(arena, STAGES.take(stages), down),
             book,
             table: TX_TABLE.take(tx_table),
             arena,

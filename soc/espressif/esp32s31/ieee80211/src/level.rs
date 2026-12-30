@@ -174,7 +174,7 @@ pub fn radio_level<T: Table, const ENGINE: usize, const PORT: usize>(
                 parts::power_limits(cap),
             ),
             (seen, link),
-            (cycles, clock, ()),
+            (cycles, clock),
             first,
         );
         let mut installation = MaybeUninit::uninit();

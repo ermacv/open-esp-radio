@@ -336,25 +336,16 @@ cases! {
             life.rests_whole(EndsBy::Stop);
             assert_eq!(a_run(&mut life), first, "the run behind {question:?}");
         }
-        // The end of the ring's service, with the handler's line closed already.
+        // The handler's line closes as the stop is asked.
         let running = life.runs();
-        life.stand.lingers.set(true);
         let stopping = life.stand.port.stop(&mut life.right, StopFrom::Running(running));
         assert_eq!(life.stand.lines.borrow().last().map(|line| line.0), Some(LineStore::Closed));
-        let before = life.stand.session.log().accesses().len();
-        let StopPoll::Pending(stopping) = life.stand.port.poll_stop(stopping, &mut cx(), NOW)
-        else {
-            panic!("the server's end is waited for");
-        };
-        assert_eq!(life.stand.session.log().accesses().len(), before, "the MAC is not halted yet");
-        life.stand.lingers.set(false);
         let StopPoll::Stopped(stopped) = life.stand.port.poll_stop(stopping, &mut cx(), NOW)
         else {
-            panic!("the stop ends");
+            panic!("nothing is waited for");
         };
         life.stopped = Some(stopped);
         life.rests_whole(EndsBy::Stop);
-        assert_eq!(a_run(&mut life), first, "the run behind a server that lingered");
     };
     // A start that fails at the MAC alone says so to the session, which ends the registration.
     the_mac_comes_home_with_how_its_run_ended: StationModel, "wifi_life_home", |stand, rights| {

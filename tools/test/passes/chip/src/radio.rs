@@ -237,7 +237,7 @@ async fn runs<T>(
             LIMITS,
         ),
         (memory.seen, memory.link),
-        (cycles, Stands, ()),
+        (cycles, Stands),
         channel,
     );
     let mut installation = MaybeUninit::uninit();

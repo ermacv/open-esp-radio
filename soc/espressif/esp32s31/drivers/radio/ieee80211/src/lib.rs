@@ -15,9 +15,8 @@
 //! - The MAC's run ([`run`]) is a place whose view offers what its state
 //!   allows: the quiet around a move of the channel, the release after it,
 //!   and from every state the halt whose end is the block's reset.
-//! - The port's receive side ([`Receive`]) starts that server with the published ring (the
-//!   acceptance point), before the handler's line opens; the stop closes the line, ends the service and
-//!   halts the MAC, its banks closed.
+//! - The port's start begins the service with the published ring (the acceptance point), before the
+//!   handler's line opens; its stop closes the line, ends the service and halts the MAC, its banks closed.
 //!
 //! The service is written over [`ServedRing`], which the HAL's ring
 //! implements ([`HalRing`]); the port names no other chip.
@@ -41,7 +40,6 @@ mod mac;
 #[cfg(test)]
 pub(crate) mod over_journal;
 pub mod places;
-mod port;
 pub mod power;
 pub mod powers;
 pub mod received;
@@ -59,7 +57,6 @@ pub use mac::{
     ClosedLine, HandlerPend, HandlerRaise, LOOKS, MacRaise, MacSeen, NoHandler, OpenLine,
     mac_entry, mac_hand_over, wifi_interrupt,
 };
-pub use port::Receive;
 pub use ring::{HalRing, OwnRing, PublishedRing, RingRest};
 
 use oer_ip_espressif_wifi_mac_block::RxUnitsPerInterrupt;

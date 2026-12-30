@@ -12,7 +12,6 @@
 //! | | [`Stands::Moving`] | the new channel, the MAC quiet |
 //! | | [`Stands::Unmoved`] | the stop, alone |
 //! | [`Radio::Falls`] | [`Falling::Leaving`] | the channel of the move that the stop interrupted |
-//! | | [`Falling::Ending`] | the end of the ring's service |
 //! | | [`Falling::Resetting`] | the MAC at its reset |
 //! | | [`Falling::Homing`] | the session's word that the MAC is home |
 //!
@@ -33,8 +32,8 @@
 //! Behind every end the port holds what it held before its first start, and the next start is as that
 //! one.
 //!
-//! **What waits, waits by the port's line or by the clock.** The session's answers, the end of
-//! the ring's service and the end of a chain pend the port's task. The next look at the ready edge and
+//! **What waits, waits by the port's line or by the clock.** The session's answers
+//! and the end of a chain pend the port's task. The next look at the ready edge and
 //! the bound of a chain are the port's deadline ([`PortWake::deadline`]): whoever polls it, polls then.
 
 use core::task::{Context, Poll};
@@ -54,7 +53,7 @@ use crate::{
     life::Down,
     link::{self, Home, NeedsMac, NoRadio, TuneFailed},
     run::{MacRun, Run, RunUp},
-    server::{Ended, Ending},
+    server::Ended,
     start::{Looked, Preparing},
     transmit::AirOut,
     writes::LinkWrites,
@@ -64,7 +63,7 @@ use crate::{
 pub struct RestParts<C: PortTypes, W: ReceiveSide> {
     /// The ring at rest.
     pub ring: <W::Ring as PublishedRing>::Rest,
-    /// The ring's server at rest.
+    /// The ends of the ring's server.
     pub at: W::Resting,
     /// The line of the MAC's handler, closed.
     pub line: C::Line,
@@ -136,12 +135,6 @@ pub(super) enum Falling<C: PortTypes, W: ReceiveSide> {
         served: W::Serving,
         way: WayHome<C>,
         asked: Ghz2_4Channel,
-    },
-    Ending {
-        line: C::Line,
-        mac: MacRun<C::Mac>,
-        stops: W::Stops,
-        way: WayHome<C>,
     },
     Resetting {
         ring: Behind<W::Ring>,
@@ -412,23 +405,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
                     }));
                 }
                 // Whatever it says, the MAC goes to its reset.
-                Poll::Ready(_) => self.service_ends(line, mac, served, way),
-            },
-            Falling::Ending {
-                line,
-                mac,
-                stops,
-                way,
-            } => match self.parts.rx.poll_ended(stops, &self.parts.hart, cx) {
-                Err(stops) => {
-                    return self.waits(Radio::Falls(Falling::Ending {
-                        line,
-                        mac,
-                        stops,
-                        way,
-                    }));
-                }
-                Ok(ended) => self.halts(line, mac, ended, way),
+                Poll::Ready(_) => self.halts(line, mac, served, way),
             },
             Falling::Resetting {
                 ring,
@@ -520,7 +497,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
         let (ring, walker) = self.parts.rx.publish(ring, &mut open);
         let mac = MacRun::start(open, &walker);
         self.parts.writes = LinkWrites::new();
-        let served = self.parts.rx.start(at, (ring, walker), &self.parts.hart);
+        let served = self.parts.rx.start(at, (ring, walker));
         let line = MacSeen::listen(&mut self.parts.seen, line);
         Runs {
             line,
@@ -541,7 +518,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
         let line = line.close();
         match stands {
             Stands::OnChannel | Stands::Goes(_) | Stands::Unmoved(_) => {
-                self.service_ends(line, mac, served, way)
+                self.halts(line, mac, served, way)
             }
             Stands::Moving(_, asked) => Falling::Leaving {
                 line,
@@ -553,31 +530,12 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
         }
     }
 
-    /// The service of the ring told to end, behind the handler's closed line.
-    fn service_ends(
-        &mut self,
-        line: C::Line,
-        mac: MacRun<C::Mac>,
-        served: W::Serving,
-        way: WayHome<C>,
-    ) -> Falling<C, W> {
-        match self.parts.rx.stop(served, &self.parts.hart) {
-            Ending::Ended(ended) => self.halts(line, mac, ended, way),
-            Ending::Waits(stops) => Falling::Ending {
-                line,
-                mac,
-                stops,
-                way,
-            },
-        }
-    }
-
-    /// The MAC halted, its banks closed, and its reset asked. The chains on the air end with it.
+    /// Behind the handler's closed line: the ring's service ended, the MAC halted, its banks closed, and its reset asked. The chains on the air end with it.
     fn halts(
         &mut self,
         line: C::Line,
         mac: MacRun<C::Mac>,
-        ended: Ended<W::Resting, W::Ring>,
+        served: W::Serving,
         way: WayHome<C>,
     ) -> Falling<C, W> {
         let Ended {
@@ -586,7 +544,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
             edge,
             record,
             outcome,
-        } = ended;
+        } = self.parts.rx.stop(served);
         self.parts.last = LastRun { record, outcome };
         let link::WayHome { reset, home } = way;
         let reset = reset.ask(mac.halt(&line, edge, &self.parts.counter));

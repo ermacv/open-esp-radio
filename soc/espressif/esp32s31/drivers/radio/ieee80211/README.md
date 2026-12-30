@@ -5,8 +5,8 @@ contract: its receive side over the receive
 ring, its transmit device (`transmit`), the map of the port's keys to the entries of the
 MAC's key table (`transmit::entries`) and the MAC's run (`run`).
 
-- **The ring is served by the port's own task** as it takes units down (`server`: `TaskServer`, which the
-  port asks by `RingServer`). A service goes through the walk's units in their order (`walk`):
+- **The ring is served by the port's own task** as it takes units down (`server::Serving`). A
+  service goes through the walk's units in their order (`walk`):
   - A single unit is rebound for a spare and its buffer goes down. With no spare it is left, and the
     service stops.
   - A chain is joined into a long place, which goes down, its header at the head as in a buffer. One
@@ -30,9 +30,8 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   set where a loan comes home (`Home::SET`). The long places are ordinary memory: a joined frame is
   copied there. `HalRing::new` takes a ring that somebody else published, and its place is theirs to
   see to.
-- **The port's receive side** (`Receive`) starts the ring's server with
-  the published ring, the acceptance point; its stop ends the service and brings home what was
-  still down, unread. It refuses nothing.
+- **A service** starts with the published ring, the acceptance point; its stop ends it and brings home what was
+  still down, unread. Neither refuses, and nothing is waited for.
 - **The port** (`wifi::Port`) is one type for an installation's life: its rights and its transmit
   side, over the parts below (`wifi::PortParts`), which stay in a place of their own and serve one
   installation behind the other. It is what
@@ -118,8 +117,7 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   - `quiet` asks the MAC to stop and waits until it is idle, 45 µs at most, so
     that the PHY may tune. It takes the proof that no chain is out
     (`NothingOut`), which the shut gate's view, the transmit half's answer
-    (`TxAir::out`) make; a run whose opening gave its queues up
-    (`Silent`) asks for no proof (`quiet_unsent`). The walker, the ring and the banks stay as they are.
+    (`TxAir::out`) make. The walker, the ring and the banks stay as they are.
   - `halt` ends the run from any state: the MAC's timers stopped (the station's
     TBTT and TSF, the access point's TSF), its own banks closed and
     cleared, the MAC asked to stop. It takes the handler's closed line as the proof that nobody
@@ -179,7 +177,7 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   long places but one may be with the network: the unit that is taken while the others are is told as the
   last (`Taken::Last`), so the network holds up no ring. The controller may be lent any. A ring that
   stands for a long place asks for no round until one is handed in, and a round says so to the engine
-  (`RingServer::wants_place`).
+  (`Serving::wants_place`).
 
 The crate names no executor and no hart. Its code
 builds and is tested on the host over a scripted ring (`ServedRing`). The

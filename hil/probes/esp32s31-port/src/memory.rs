@@ -42,10 +42,9 @@ use oer_protocols_ieee80211_wire::{
 use oer_protocols_network_contracts_ethernet::CopyPlace;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
-    MacSeen, OwnRing, Receive, ReceiveQueues, RingRest,
+    MacSeen, OwnRing, ReceiveQueues, RingRest,
     capabilities::CAPS,
     link::PortLink,
-    server::TaskServer,
     staged::{LentUnit, Staging},
     transmit::{CONTENDER_QUEUES, TX_QUEUES, TxAir, TxLaid},
     units_per_interrupt,
@@ -132,8 +131,7 @@ pub(crate) type Ring = RxRing<PortBuffers, PLACE, RING, WifiRxDmaRegisters>;
 type Served = OwnRing<PortBuffers, PLACE, RING, ChipPlaces>;
 /// The ring is served by the port's own task: the simpler of the two servers. What a level of its
 /// own buys is measured by the probe of the data path.
-type Server = TaskServer<Served, LONG_OCTETS>;
-pub(crate) type RxParts = RxSide<'static, Lent, Server, PLACE, LONG_OCTETS, DOWN, LONG, STAGING>;
+pub(crate) type RxParts = RxSide<'static, Lent, Served, PLACE, LONG_OCTETS, DOWN, LONG, STAGING>;
 type Queue = TxList<PEERS>;
 /// The port's lists: the engine's.
 const QUEUES: usize = Queue::COUNT;
@@ -512,11 +510,7 @@ impl Memory {
                 cycles,
             ),
             at,
-            rx: RxSide::new::<BUFFERS>(
-                arena,
-                STAGES.take(stages),
-                Receive::new(TaskServer::new(), down),
-            ),
+            rx: RxSide::new::<BUFFERS>(arena, STAGES.take(stages), down),
             book,
             table: TX_TABLE.take(tx_table),
             arena,
