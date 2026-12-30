@@ -193,6 +193,12 @@ macro_rules! radio {
             Some(owed)
         }
 
+        pub(crate) fn in_parts(
+            engine: &mut Engine<'_, '_, '_, '_>,
+        ) -> Option<oer_protocols_ieee80211_core_datapath::engine::UnitsInParts> {
+            Some(flowing(engine)?.units_in_parts())
+        }
+
         /// The radio's refusals of received frames.
         pub(crate) fn refusals(engine: &mut Engine<'_, '_, '_, '_>) -> Option<RxRefusals> {
             Some(flowing(engine)?.refusals())

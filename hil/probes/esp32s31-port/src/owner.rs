@@ -337,6 +337,10 @@ impl Owner {
             Command::Relay(asked) => Answer::Relays(self.relay(asked).await?),
             Command::EndRelay(_) => Answer::Relayed(self.end_relay().await?),
             Command::Take(_) => Answer::Taken(self.take().await?),
+            Command::ReadLate(asked) => {
+                let _done = self.network(Order::Late(*asked)).await?;
+                Answer::ReadsLate(oer_hil_services_wifi_port::ReadsLate::So)
+            }
             Command::End(asked) => {
                 // The counts of a radio that is up.
                 if let Taken::Refused(refusal) = self.take().await? {
@@ -409,6 +413,9 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::Relay(_) => Answer::Relays(Relays::Refused(refusal)),
         Command::EndRelay(_) => Answer::Relayed(Relayed::Refused(refusal)),
         Command::Take(_) => Answer::Taken(Taken::Refused(refusal)),
+        Command::ReadLate(_) => {
+            Answer::ReadsLate(oer_hil_services_wifi_port::ReadsLate::Refused(refusal))
+        }
         Command::AskLines(_) => Answer::Lines(LinesTaken::Refused(refusal)),
         Command::Stop(_) => Answer::Stopped(Stopped::Refused(refusal)),
         Command::Move(_) => Answer::Moved(Moved::Refused(refusal)),

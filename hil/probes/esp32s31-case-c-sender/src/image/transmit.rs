@@ -70,7 +70,7 @@ pub(super) const FRAME: usize = 1_500;
 /// payload), and two more to whole words.
 pub(super) const BYTES: usize = longest_mpdu(SenderTx::SIZE);
 const _: () = {
-    if BYTES != 26 + 8 + 8 + FRAME + 2 {
+    if BYTES < 26 + 8 + 8 + FRAME + 2 {
         panic!("a buffer is as long as the longest frame needs");
     }
 };
@@ -221,7 +221,7 @@ pub(super) type ProbePort<'p, 'a, 'm, K> =
 #[cfg(not(feature = "buffers-64"))]
 oer_portable_memory_dma::arena! {
     /// The transmit buffers.
-    pub(super) SenderTx: window DmaWindow, count 8, size 1620, floor 56,
+    pub(super) SenderTx: window DmaWindow, count 8, size 4092, floor 56,
         placed by oer_soc_espressif_esp32s31_hal::dma_static
         in block "case_c_sender_tx", for super::OfTx;
 }
@@ -821,7 +821,7 @@ impl<'id> Sender<'_, 'id> {
         &mut self,
         access: &mut OpenMac,
         timer: &(impl Timer + SettleCounter),
-        length: usize,
+        (length, rate): (usize, Rate),
         byte: impl Fn(usize) -> u8,
     ) -> Result<service::FrameEnd, Failure> {
         let ended = self
@@ -832,7 +832,7 @@ impl<'id> Sender<'_, 'id> {
                     number: 0,
                     length,
                     cipher: Cipher::Open,
-                    plan: Single::Acked(Rate::Ofdm6M),
+                    plan: Single::Acked(rate),
                     keep: Keep::Never,
                     bytes: Compared::No,
                 },

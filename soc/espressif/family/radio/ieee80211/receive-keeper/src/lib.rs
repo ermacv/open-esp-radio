@@ -136,6 +136,9 @@ pub struct Ends<
     pub places: Lender<'p, &'p mut [u8; L], PLACES>,
 }
 
+/// MEASURE: the longest join, in cycles of the hart.
+pub static JOIN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
 /// Why a service stopped.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stop {
@@ -235,7 +238,10 @@ impl<S: Spares, const L: usize, const LONGEST: usize, const DOWN: usize, const P
                     let Some(mut place) = self.places.lend() else {
                         return Entry::Stopped(Stop::NoPlace);
                     };
+                    let began = oer_portable_machine_riscv::cycle32();
                     let len = fit.join(&mut place);
+                    let took = oer_portable_machine_riscv::cycle32().since(began).count();
+                    JOIN.fetch_max(took, core::sync::atomic::Ordering::Relaxed);
                     permit.send(Down::Joined { place, len });
                     Entry::Joined
                 }

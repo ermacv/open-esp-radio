@@ -390,6 +390,7 @@ pub(crate) enum Answer {
     Sent(service::Sent),
     SentOne(service::SentOne),
     RecordTold(service::RecordTold),
+    JoinedSent(service::JoinedSent),
     Bursted(service::Bursted),
     KeyedSent(service::KeyedSent),
     Streamed(service::Streamed),
@@ -462,6 +463,12 @@ impl From<service::Sent> for Answer {
     }
 }
 
+impl From<service::JoinedSent> for Answer {
+    fn from(answer: service::JoinedSent) -> Self {
+        Self::JoinedSent(answer)
+    }
+}
+
 impl From<service::RecordTold> for Answer {
     fn from(answer: service::RecordTold) -> Self {
         Self::RecordTold(answer)
@@ -503,6 +510,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Sent(answer) => frame.write(answer),
             Self::SentOne(answer) => frame.write(answer),
             Self::RecordTold(answer) => frame.write(answer),
+            Self::JoinedSent(answer) => frame.write(answer),
             Self::KeyedSent(answer) => frame.write(answer),
             Self::Streamed(answer) => frame.write(answer),
             Self::QueueRan(answer) => frame.write(answer),
@@ -655,6 +663,7 @@ mod amsdu;
 #[cfg(feature = "ccmp")]
 mod ccmp;
 mod installed;
+mod joined;
 use oer_protocols_ieee80211_contracts_lower_mac::PortPools;
 use oer_protocols_radio_contracts_installation::branded;
 mod queues;
@@ -771,6 +780,7 @@ fn refuse<'e>(identity: Reply<'e>, request: SenderCommand, refusal: Refusal) -> 
         SenderCommand::Round(_) => answer(identity, || service::Sent::Refused(refusal)),
         SenderCommand::Single(_) => answer(identity, || service::SentOne::Refused(refusal)),
         SenderCommand::AskRecord(_) => answer(identity, || service::RecordTold::Refused(refusal)),
+        SenderCommand::SendJoined(_) => answer(identity, || service::JoinedSent::Refused(refusal)),
         SenderCommand::Burst(_) => answer(identity, || service::Bursted::Refused(refusal)),
         SenderCommand::Keyed(_) => answer(identity, || service::KeyedSent::Refused(refusal)),
         SenderCommand::Stream(_) => answer(identity, || {
@@ -1007,6 +1017,7 @@ async fn serving<'e, 'id>(
     });
     // The receiver the host named, absent until its `target`.
     let mut receiver = None;
+    let mut joined_room = joined::room();
     let mut steps = Steps::Open;
     let (stopped, began) = loop {
         let came = {
@@ -1065,6 +1076,9 @@ async fn serving<'e, 'id>(
             }
             SenderCommand::Single(_) if matches!(steps, Steps::Failed) => {
                 inbox = answer(id, || service::SentOne::Refused(Refusal::StepFailed));
+            }
+            SenderCommand::SendJoined(_) if matches!(steps, Steps::Failed) => {
+                inbox = answer(id, || service::JoinedSent::Refused(Refusal::StepFailed));
             }
             SenderCommand::AskRecord(_) if matches!(steps, Steps::Failed) => {
                 inbox = answer(id, || service::RecordTold::Refused(Refusal::StepFailed));
@@ -1304,6 +1318,28 @@ async fn serving<'e, 'id>(
                         });
                         // As after a failed round: the frame may still be
                         // the hardware's.
+                        steps = Steps::Failed;
+                    }
+                }
+            }
+            SenderCommand::SendJoined(request) => {
+                let Some(peer) = receiver else {
+                    inbox = answer(id, || service::JoinedSent::Refused(Refusal::NoReceiver));
+                    continue;
+                };
+                let sent = apart!(joined::send(
+                    &mut sender,
+                    run.open(),
+                    timer,
+                    (peer, station),
+                    (&mut joined_room, request),
+                ));
+                match sent {
+                    Ok(sent) => inbox = answer(id, || sent),
+                    Err((phase, index)) => {
+                        inbox = answer(id, || {
+                            service::JoinedSent::Failed(service::Failure { phase, index })
+                        });
                         steps = Steps::Failed;
                     }
                 }

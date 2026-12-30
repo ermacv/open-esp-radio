@@ -100,6 +100,7 @@ impl Ends {
                 desk: desk(),
                 key: Crossing::Home(key),
                 probe_responses: 0,
+                longest_heard: (0, 0),
                 beacons: service::Beacons::NONE,
                 granted: Granted::Waits,
             },
@@ -544,6 +545,7 @@ pub(crate) struct Controller {
     desk: Desk,
     /// The Probe Responses that the station's interface was given of the scenario's network.
     pub(crate) probe_responses: u16,
+    pub(crate) longest_heard: (u16, u32),
     /// Its beacons.
     pub(crate) beacons: service::Beacons,
     /// A peer's answer to the last ADDBA Request.
@@ -598,6 +600,12 @@ impl Controller {
         let RxHead::Frame(header) = frame.head else {
             return;
         };
+        let length = u16::try_from(frame.bytes.len()).unwrap_or(u16::MAX);
+        if length > self.longest_heard.0 {
+            let body = frame.bytes.iter().skip(24);
+            let sum = body.fold(0_u32, |sum, octet| sum.wrapping_add(u32::from(*octet)));
+            self.longest_heard = (length, sum);
+        }
         if !matches!(of, FrameOf::Stranger(Readers::One(VifRole::Station)))
             || !header.control.is_management_frame()
             || ssid_of(frame.bytes) != Some(service::SSID)

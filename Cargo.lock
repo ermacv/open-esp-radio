@@ -2416,6 +2416,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-scenarios-joined-units"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-host-harness",
+ "oer-hil-services-radio-pair",
+ "oer-hil-services-wifi-port",
+ "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-wire",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "oer-hil-scenarios-last-boot"
 version = "0.1.0"
 dependencies = [
@@ -5134,6 +5147,7 @@ version = "0.1.0"
 dependencies = [
  "oer-ip-espressif-wifi-mac-model",
  "oer-ip-espressif-wifi-mac-receive-order",
+ "oer-portable-machine-riscv",
  "oer-portable-memory-dma",
  "oer-portable-memory-hand-over",
  "oer-portable-values-bounded",
