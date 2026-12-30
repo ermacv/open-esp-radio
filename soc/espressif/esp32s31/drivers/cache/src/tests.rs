@@ -4,9 +4,11 @@ use std::{
 };
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{Answers, BlockWords, JournalLog, Read, Write};
+use oer_portable_machine_model::{
+    Answers, BlockWords, JournalLog, Read, Write, host_idle::HostIdle,
+};
 use oer_soc_espressif_esp32s31_ip_cache_model::{
-    self as model, Caches as Model, Completion, Core, Fetch, Flag,
+    self as model, Caches as Model, Core, Fetch, Flag,
 };
 use oer_soc_espressif_esp32s31_pac::{
     cache::CacheBoot, hp_sys_clkrst::HpSysClkrstCacheClock, instances,
@@ -47,10 +49,10 @@ impl Answers for Stand {
     }
 }
 
-/// The caches over a journal, their commands ending as `completion` says.
-fn journal(completion: Completion) -> JournalLog<Stand> {
+/// The caches over a journal, their commands ending as `ends` says.
+fn journal(ends: HostIdle) -> JournalLog<Stand> {
     JournalLog::new(Stand {
-        caches: Model::new(regions::cache::REGION, completion),
+        caches: Model::new(regions::cache::REGION, ends),
         started: RefCell::new(Vec::new()),
         endless: Cell::new(0),
     })
@@ -161,7 +163,7 @@ fn a_take_opens_the_clocks_then_writes_the_two_arbitrations() {
 
 #[test]
 fn an_autoload_found_on_is_turned_off_and_stays_off_through_a_suspension() {
-    let log = journal(Completion::Never);
+    let log = journal(HostIdle::NeverAfterCommand);
     let mut found = part(&log);
     found.modify_l1_dcache_autoload_ctrl(|w| {
         w.set_l1_dcache_autoload_ena();
@@ -189,7 +191,7 @@ fn an_autoload_found_on_is_turned_off_and_stays_off_through_a_suspension() {
 
 #[test]
 fn a_suspension_lasts_until_its_guard_ends_and_leaves_the_other_core_s_bus() {
-    let log = journal(Completion::Never);
+    let log = journal(HostIdle::NeverAfterCommand);
     let caches = &log.answers().caches;
     let mut cache = L1Cache::new(part(&log));
     let clock = log.read_time();
@@ -209,7 +211,7 @@ fn a_suspension_lasts_until_its_guard_ends_and_leaves_the_other_core_s_bus() {
 #[test]
 fn a_flag_that_never_comes_ends_its_own_wait_and_opens_the_bus() {
     for (flag, wait) in flags(Core::Zero) {
-        let log = journal(Completion::Never);
+        let log = journal(HostIdle::NeverAfterCommand);
         let caches = &log.answers().caches;
         caches.silence(flag);
         let mut cache = L1Cache::new(part(&log));
@@ -235,8 +237,11 @@ fn a_flag_that_never_comes_ends_its_own_wait_and_opens_the_bus() {
 
 #[test]
 fn code_is_written_back_twice_then_dropped_from_the_instruction_caches() {
-    for completion in [Completion::AfterBusyReads(0), Completion::AfterBusyReads(3)] {
-        let log = journal(completion);
+    for ends in [
+        HostIdle::AtFirstRead,
+        HostIdle::AfterEachCommand(model::SIXTEEN_KIB_WRITTEN_BACK),
+    ] {
+        let log = journal(ends);
         let mut cache = L1Cache::new(part(&log));
         let clock = log.read_time();
         let deadline =
@@ -266,7 +271,7 @@ fn code_is_written_back_twice_then_dropped_from_the_instruction_caches() {
 #[test]
 fn a_command_that_never_ends_is_a_named_timeout_and_nothing_follows() {
     for endless in 1..=3 {
-        let log = journal(Completion::AfterBusyReads(0));
+        let log = journal(HostIdle::AtFirstRead);
         log.answers().endless.set(endless);
         let mut cache = L1Cache::new(part(&log));
         let clock = log.read_time();
@@ -283,7 +288,7 @@ fn a_command_that_never_ends_is_a_named_timeout_and_nothing_follows() {
 
 #[test]
 fn the_second_core_s_bus_is_opened_over_a_cache_at_rest() {
-    let log = journal(Completion::Never);
+    let log = journal(HostIdle::NeverAfterCommand);
     // Shut, as the chip's start leaves it.
     part(&log).modify_l1_icache_ctrl(|w| {
         w.set_l1_icache_shut_ibus1(oer_soc_espressif_esp32s31_ip_cache_block::IbusAccess::Disabled);
@@ -303,7 +308,7 @@ fn the_second_core_s_bus_is_opened_over_a_cache_at_rest() {
 #[test]
 fn the_second_core_s_failed_wait_is_named_and_leaves_its_bus_open() {
     for (flag, wait) in flags(Core::One) {
-        let log = journal(Completion::Never);
+        let log = journal(HostIdle::NeverAfterCommand);
         let caches = &log.answers().caches;
         caches.silence(flag);
         let mut cache = L1Cache::new(part(&log));

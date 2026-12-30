@@ -16,9 +16,10 @@ use core::cell::Cell;
 use oer_portable_bus_contracts_command_port::Dummy;
 
 use oer_ip_ap_memory_octal_psram_model::{Command, Die, REGISTERS};
+use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, BlockFacts, BlockWords, Read, Region, Write};
-use oer_soc_espressif_esp32s31_ip_memspi3_model::{CommandPort, Completion};
 
+use crate::command_port::{CommandPort, Foreign};
 use crate::regions::memspi3::REGION as MEMSPI3;
 
 /// One transaction the port started.
@@ -43,11 +44,15 @@ pub struct Psram {
 }
 
 impl Psram {
-    /// The port idle over the die's `registers`, each transaction ending
-    /// as `completion` says.
-    pub fn new(registers: [u8; REGISTERS], completion: Completion) -> Self {
+    /// The port idle over the die's `registers`, a transaction ending as `ends` says of a command.
+    pub fn new(registers: [u8; REGISTERS], ends: HostIdle) -> Self {
+        Self::beside(registers, ends, &[])
+    }
+
+    /// The same, the port beside the commands `foreign`.
+    pub fn beside(registers: [u8; REGISTERS], ends: HostIdle, foreign: &'static [Foreign]) -> Self {
         Self {
-            port: CommandPort::new(MEMSPI3, completion),
+            port: CommandPort::beside(MEMSPI3, ends, foreign),
             die: Die::new(registers),
             transactions: Cell::new(Vec::new()),
             wrong: Cell::new(false),

@@ -4237,7 +4237,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-spi-mem-c-block",
  "oer-soc-espressif-esp32s31-ip-spi1-mem-c-block",
- "oer-soc-espressif-esp32s31-ip-spi1-mem-c-model",
  "oer-soc-espressif-esp32s31-knowledge",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
@@ -4289,7 +4288,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-memspi2-block",
  "oer-soc-espressif-esp32s31-ip-memspi3-block",
- "oer-soc-espressif-esp32s31-ip-memspi3-model",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
  "oer-soc-espressif-esp32s31-knowledge",
  "oer-soc-espressif-esp32s31-pac",
@@ -4593,6 +4591,7 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
+ "oer-portable-time-values",
  "oer-portable-values-address-space",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
@@ -4740,20 +4739,7 @@ dependencies = [
  "oer-portable-bus-contracts-command-port",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
- "oer-portable-values-address-space",
- "oer-portable-values-bounded",
- "oer-soc-espressif-esp32s31-ip-memspi3-model",
- "oer-soc-espressif-esp32s31-pac",
- "oer-soc-espressif-esp32s31-testing-models",
-]
-
-[[package]]
-name = "oer-soc-espressif-esp32s31-ip-memspi3-model"
-version = "0.1.0"
-dependencies = [
- "oer-portable-bus-contracts-command-port",
- "oer-portable-machine-mmio",
- "oer-portable-machine-model",
+ "oer-portable-time-values",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-pac",
@@ -4836,20 +4822,7 @@ dependencies = [
  "oer-portable-bus-contracts-command-port",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
- "oer-portable-values-bounded",
- "oer-soc-espressif-esp32s31-ip-spi1-mem-c-model",
- "oer-soc-espressif-esp32s31-pac",
- "oer-soc-espressif-esp32s31-testing-models",
-]
-
-[[package]]
-name = "oer-soc-espressif-esp32s31-ip-spi1-mem-c-model"
-version = "0.1.0"
-dependencies = [
- "oer-portable-bus-contracts-command-port",
- "oer-portable-machine-mmio",
- "oer-portable-machine-model",
- "oer-portable-values-address-space",
+ "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
@@ -4932,7 +4905,6 @@ dependencies = [
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model",
- "oer-soc-espressif-esp32s31-ip-memspi3-model",
  "oer-soc-espressif-esp32s31-ip-modem-syscon-model",
  "oer-soc-espressif-esp32s31-pac",
 ]

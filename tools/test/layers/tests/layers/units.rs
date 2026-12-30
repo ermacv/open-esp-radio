@@ -406,7 +406,7 @@ fn a_unit_s_driver_stands_on_its_block_and_names_no_chip() {
 #[test]
 fn a_model_is_the_model_component_of_its_unit_s_directory() {
     assert_eq!(
-        role("soc/espressif/esp32s31/ip/memspi3/model"),
+        role("soc/espressif/esp32s31/ip/cache/model"),
         Some(Role::BlockModel)
     );
     assert_eq!(role("ip/another/unit/model"), Some(Role::UnitModel));

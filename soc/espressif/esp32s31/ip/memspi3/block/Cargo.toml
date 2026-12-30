@@ -14,12 +14,12 @@ oer-portable-bus-contracts-command-port = { path = "../../../../../../portable/b
 oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
 
 [dev-dependencies]
-oer-soc-espressif-esp32s31-ip-memspi3-model = { path = "../model" }
 oer-ip-ap-memory-octal-psram-model = { path = "../../../../../../ip/ap-memory/octal-psram/model" }
 oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio", features = ["test-support"] }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
 oer-portable-values-address-space = { path = "../../../../../../portable/values/address-space" }
 oer-portable-machine-model = { path = "../../../../../../portable/machine/model" }
+oer-portable-time-values = { path = "../../../../../../portable/time/values" }
 
 [lints]
 workspace = true

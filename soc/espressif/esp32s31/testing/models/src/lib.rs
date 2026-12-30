@@ -7,6 +7,8 @@
 //! - [`facts`]: where each block's memory begins, by the chip's facts.
 //! - [`bus_alone`]: the analog I2C master over a run of its own, read by the bus's block and the drivers of what
 //!   lies behind it.
+//! - [`command_port`]: the command port of `SPI1` and of `MEMSPI3`, read by the two blocks and the drivers of the flash
+//!   and of the PSRAM.
 //! - [`counter`]: a settle counter that jumps, as a preemption makes it.
 //! - [`phy`]: the router of a run's accesses to the models of the blocks that the PHY reaches, each beside its
 //!   block (`ip/espressif/{fe,wifi-bb,tsens}/model`, `ip/{modem-syscon,i2c-ana-mst}/model` of the chip), read by the
@@ -25,6 +27,7 @@ extern crate alloc;
 
 pub mod air;
 pub mod bus_alone;
+pub mod command_port;
 pub mod counter;
 pub mod facts;
 pub mod phy;

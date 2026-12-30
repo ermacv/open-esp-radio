@@ -19,12 +19,13 @@ use oer_portable_machine_mmio::{
 };
 use oer_portable_machine_model::{
     Access as Entry, Answers, BlockWords, Direction, JournalLog, Place, Probe, Read, ReadTime,
-    Region, Width, Write, offset,
+    Region, Width, Write, host_idle::HostIdle, offset,
 };
+use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::{Index, bits::U32};
 use oer_soc_espressif_esp32s31_ip_cache_block::{CORE_0, L1Cache, Suspended};
-use oer_soc_espressif_esp32s31_ip_cache_model::{Caches, Completion as CommandEnd, Core, Fetch};
+use oer_soc_espressif_esp32s31_ip_cache_model::{Caches, Core, Fetch};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     ClockGate, FlashClock, FlashControllerClock, Reset,
 };
@@ -32,9 +33,6 @@ use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{
     ENTRIES, EntryIndex, FlashController, PAGE_BITS, Page,
 };
 use oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
-use oer_soc_espressif_esp32s31_ip_spi1_mem_c_model::{
-    CommandPort as PortModel, Completion, DATA_WORDS,
-};
 use oer_soc_espressif_esp32s31_pac::{
     cache::{CacheBoot, dictionaries::IbusAccess},
     hp_sys_clkrst::{HpSysClkrstFlashClock, flash_ctrl0},
@@ -46,6 +44,9 @@ use oer_soc_espressif_esp32s31_pac::{
         spi_mem_user1, spi_mem_user2, spi_smem_axi_addr_ctrl,
     },
     spi1_mem_c::{self as spi1_words, Spi1Flash},
+};
+use oer_soc_espressif_esp32s31_testing_models::command_port::{
+    CommandPort as PortModel, DATA_WORDS,
 };
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_family_boot::{
@@ -136,10 +137,10 @@ impl Stand {
         Self {
             transfers: Cell::new(Transfers::EndAfterReads(2)),
             draining: Cell::new(None),
-            port: PortModel::new(SPI1, Completion::AfterBusyReads(1)),
+            port: PortModel::new(SPI1, HostIdle::AfterEachCommand(Duration::from_micros(1))),
             pulses: Cell::new(0),
             closes: Cell::new(0),
-            caches: Caches::new(CACHE, CommandEnd::Never),
+            caches: Caches::new(CACHE, HostIdle::NeverAfterCommand),
             direct_good: Cell::new(u16::MAX),
             applied: Cell::new(0),
             transactions: Cell::new(Vec::new()),

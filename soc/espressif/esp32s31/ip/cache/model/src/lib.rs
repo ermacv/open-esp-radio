@@ -10,8 +10,8 @@
 //!   suspended once a freeze took effect and was lifted with the bus shut.
 //! - **A sync command.** A write of the command word that sets a command's
 //!   bit starts it, with the map and the range the engine's words held
-//!   ([`Started`]); the bit reads set and `SYNC_DONE` clear for the reads
-//!   its [`Completion`] says, then the bit reads clear by itself and
+//!   ([`Started`]); the bit reads set and `SYNC_DONE` clear until its time
+//!   has passed, then the bit reads clear by itself and
 //!   `SYNC_DONE` set.
 //! - Every other word reads as written.
 //!
@@ -29,7 +29,9 @@ extern crate std;
 use core::cell::Cell;
 
 use oer_portable_machine_mmio::Placement;
-use oer_portable_machine_model::{BlockWords, Read, Region, Write, offset};
+use oer_portable_machine_model::host_idle::HostIdle;
+use oer_portable_machine_model::{BlockWords, Read, Region, RunInstant, Write, offset};
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_pac::{
     cache::{
         CacheBoot, dictionaries::IbusAccess, l1_cache_freeze_ctrl as freeze, l1_icache_ctrl,
@@ -68,14 +70,13 @@ pub enum Flag {
     Thawed(Core),
 }
 
-/// When a started command ends.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Completion {
-    /// After the command word read running this many times.
-    AfterBusyReads(u32),
-    /// Never: the command word reads running from the start on.
-    Never,
-}
+/// How long a write-back of one written line of 64 octets takes, and of 16 KiB of them, each rounded up:
+/// of 64 runs the shortest, on one board.
+///
+/// SOURCE(esp32s31): HW_S31_CACHE_UPKEEP_20261225 (355 and 15 551 cycles at 320 MHz; lines that are not
+/// written, or are dropped, take less).
+pub const ONE_LINE_WRITTEN_BACK: Duration = Duration::from_micros(2);
+pub const SIXTEEN_KIB_WRITTEN_BACK: Duration = Duration::from_micros(49);
 
 /// The command a write started.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -137,14 +138,14 @@ impl Asked {
 enum Engine {
     /// No command runs.
     Idle,
-    /// The command of these bits runs, `left` running reads before its end.
-    Running { bits: u32, left: Completion },
+    /// The command of these bits was started at this instant.
+    Started { bits: u32, at: RunInstant },
 }
 
 /// The caches.
 pub struct Caches {
     region: Region,
-    completion: Completion,
+    ends: HostIdle,
     silent: Cell<Option<Flag>>,
     engine: Cell<Engine>,
     fetch: [Cell<Fetch>; 2],
@@ -152,11 +153,11 @@ pub struct Caches {
 
 impl Caches {
     /// The caches at the journal's `region`, every bus open and every
-    /// engine idle, each command ending as `completion` says.
-    pub fn new(region: Region, completion: Completion) -> Self {
+    /// engine idle, a sync command ending as `ends` says of a command.
+    pub fn new(region: Region, ends: HostIdle) -> Self {
         Self {
             region,
-            completion,
+            ends,
             silent: Cell::new(None),
             engine: Cell::new(Engine::Idle),
             fetch: [Cell::new(Fetch::Open), Cell::new(Fetch::Open)],
@@ -212,7 +213,7 @@ impl Caches {
             }
         }
         if write.offset == offset!(sync_ctrl::OFFSET) {
-            self.command(write.word & sync_ctrl::COMMANDS, &words)
+            self.command(write, &words)
         } else {
             None
         }
@@ -243,16 +244,17 @@ impl Caches {
         });
     }
 
-    fn command<P: Placement>(&self, bits: u32, words: &CacheBoot<P>) -> Option<Started> {
+    fn command<P: Placement>(&self, write: &Write, words: &CacheBoot<P>) -> Option<Started> {
+        let bits = write.word & sync_ctrl::COMMANDS;
         let command = match bits {
             0 => return None,
             sync_ctrl::WRITEBACK_ENA_MASK => Command::Writeback,
             sync_ctrl::INVALIDATE_ENA_MASK => Command::Invalidate,
             _ => Command::Other,
         };
-        self.engine.set(Engine::Running {
+        self.engine.set(Engine::Started {
             bits,
-            left: self.completion,
+            at: write.now,
         });
         Some(Started {
             command,
@@ -314,7 +316,7 @@ impl Caches {
                     | self.frozen(Core::One, one, ONE),
             )
         } else if read.offset == offset!(sync_ctrl::OFFSET) {
-            Some(self.engine(written))
+            Some(self.engine(written, read.now))
         } else {
             None
         }
@@ -330,30 +332,12 @@ impl Caches {
         if done { mask } else { 0 }
     }
 
-    /// The command word, one read of a running command counted.
-    fn engine(&self, written: u32) -> u32 {
+    /// The command word at `now`.
+    fn engine(&self, written: u32, now: RunInstant) -> u32 {
         let rest = written & !(sync_ctrl::COMMANDS | sync_ctrl::SYNC_DONE_MASK);
         let running = match self.engine.get() {
-            Engine::Idle
-            | Engine::Running {
-                left: Completion::AfterBusyReads(0),
-                ..
-            } => {
-                self.engine.set(Engine::Idle);
-                0
-            }
-            Engine::Running { bits, left } => {
-                self.engine.set(Engine::Running {
-                    bits,
-                    left: match left {
-                        Completion::AfterBusyReads(reads) => {
-                            Completion::AfterBusyReads(reads.saturating_sub(1))
-                        }
-                        Completion::Never => Completion::Never,
-                    },
-                });
-                bits
-            }
+            Engine::Started { bits, at } if !self.ends.idle(now, Some(at)) => bits,
+            Engine::Idle | Engine::Started { .. } => 0,
         };
         if running != 0 || self.silenced(Flag::SyncIdle) {
             rest | running
