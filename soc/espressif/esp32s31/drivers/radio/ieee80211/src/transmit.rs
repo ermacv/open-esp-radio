@@ -1313,6 +1313,8 @@ where
         };
         let program = ready.vector.program(protection, settings, powers);
         mac.start_chain_tx(queue, view.parts.installation, ready.head, program);
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::chain_started();
         const {
             let longest = TxPsdu::<BYTES>::of(Length::constant::<BYTES>(), TxMic::Ccmp128);
             if !bound::fits(octets(longest)) {
