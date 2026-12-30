@@ -238,6 +238,8 @@ Each is signed at its site with the vendor's `SOURCE:`
 - A station that authenticated and did not associate is told by a Disassociation
   that its data is not taken, and stays authenticated (IEEE Std 802.11-2024,
   11.3.5.1); the vendor sends a Deauthentication.
+- The network has one password, without an identifier: a Commit that names one is refused with status 123 before
+  anything is computed (IEEE Std 802.11-2024, 12.4.5.4), and no beacon says that identifiers are in use.
 - A client that announces hash to element and proved itself by hunting and
   pecking is refused with status 1; the vendor's open part has no such check.
 

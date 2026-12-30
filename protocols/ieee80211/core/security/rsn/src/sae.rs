@@ -156,23 +156,43 @@ impl core::fmt::Debug for SaePassword {
     }
 }
 
-/// The most octets of a password identifier: those of an element behind its extension's number.
+/// The most octets of a password identifier. Its element holds 254 (IEEE Std 802.11-2024, 9.4.2.1); the bound is the
+/// vendor's, whose station has a place of 32 for one.
 ///
-/// SOURCE: IEEE Std 802.11-2024, 9.4.2.1: the Length field counts to 255, the Element ID Extension among it.
-pub const SAE_PASSWORD_IDENTIFIER_MAX_LEN: usize = 254;
+/// SOURCE: ESP-IDF b30ad8bac20b2d768f14438f5ccce8fe98412223
+/// `components/esp_wifi/include/esp_wifi_types_generic.h` (`SAE_H2E_IDENTIFIER_LEN`).
+pub const SAE_PASSWORD_IDENTIFIER_MAX_LEN: usize = 32;
+
+/// Why octets are no identifier of a password that a station can name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SaePasswordIdentifierError {
+    /// There is no octet: a password without an identifier has none.
+    Empty,
+    /// It has so many octets, more than [`SAE_PASSWORD_IDENTIFIER_MAX_LEN`].
+    TooLong(usize),
+}
 
 /// The identifier of a password, by which an access point with several finds it (IEEE Std 802.11-2024,
-/// 12.4.3): of 1 to 254 octets.
+/// 12.4.3): of 1 to 32 octets, UTF-8 by the profile UsernameCasePreserved of RFC 8265, which is the application's to apply.
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct SaePasswordIdentifier(heapless::Vec<u8, SAE_PASSWORD_IDENTIFIER_MAX_LEN, u8>);
 
 impl SaePasswordIdentifier {
-    /// `None` where it has no octet or more than an element holds.
-    pub fn new(identifier: &[u8]) -> Option<Self> {
+    /// # Errors
+    ///
+    /// Why it is none.
+    pub fn new(identifier: &[u8]) -> Result<Self, SaePasswordIdentifierError> {
         if identifier.is_empty() {
-            return None;
+            return Err(SaePasswordIdentifierError::Empty);
         }
-        heapless::Vec::from_slice(identifier).ok().map(Self)
+        heapless::Vec::from_slice(identifier)
+            .map(Self)
+            .map_err(|_| SaePasswordIdentifierError::TooLong(identifier.len()))
+    }
+
+    /// A second owner of the same identifier.
+    pub fn duplicate(&self) -> Self {
+        Self(self.0.clone())
     }
 
     pub fn as_bytes(&self) -> &[u8] {

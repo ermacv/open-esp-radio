@@ -26,7 +26,8 @@ use super::numbers::{Round, above_one, commit_scalar, token_multiplier};
 use super::token::SaeNetworkToken;
 use super::{
     Eui48, KeyseedSalt, MAXIMUM_PWE_ITERATIONS, MINIMUM_PWE_ITERATIONS, SAE_ELEMENT_LEN,
-    SaeCommitValues, SaeError, SaeKeys, SaePassword, SaeUnread, Zeroize, max_min,
+    SaeCommitValues, SaeError, SaeKeys, SaePassword, SaePasswordIdentifier, SaeUnread, Zeroize,
+    max_min,
 };
 
 /// How often the two random numbers of a Commit are drawn before the source
@@ -52,6 +53,38 @@ impl SaeCredential {
         Self {
             password: self.password.duplicate(),
             token: self.token.duplicate(),
+        }
+    }
+}
+
+/// What a station's SAE stands on: the same, and the identifier of the password where the network has several.
+///
+/// An access point of ours has one password and no name for it, so a credential of its is without one by its type.
+pub struct SaeStationCredential {
+    /// Its token was derived with the identifier, where there is one.
+    pub credential: SaeCredential,
+    pub identifier: Option<SaePasswordIdentifier>,
+}
+
+/// That of a password without an identifier.
+impl From<SaeCredential> for SaeStationCredential {
+    fn from(credential: SaeCredential) -> Self {
+        Self {
+            credential,
+            identifier: None,
+        }
+    }
+}
+
+impl SaeStationCredential {
+    /// A second zeroizing owner of the same credential.
+    pub fn duplicate(&self) -> Self {
+        Self {
+            credential: self.credential.duplicate(),
+            identifier: self
+                .identifier
+                .as_ref()
+                .map(SaePasswordIdentifier::duplicate),
         }
     }
 }

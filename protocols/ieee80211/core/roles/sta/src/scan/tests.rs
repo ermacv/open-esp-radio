@@ -1,4 +1,5 @@
 use super::{Overriding, ScanObservation, ScanRoom, ScanTable};
+use crate::security::SaeMethods;
 use crate::security::StaSecurityPolicy;
 use oer_portable_values_power::Dbm;
 use oer_protocols_ieee802_wire::Eui48;
@@ -16,7 +17,7 @@ use oer_protocols_ieee80211_wire::{
 };
 
 /// What the station of these tests takes.
-const POLICY: StaSecurityPolicy = StaSecurityPolicy::Wpa2AndWpa3;
+const POLICY: StaSecurityPolicy = StaSecurityPolicy::Wpa2AndWpa3(SaeMethods::Either);
 
 /// An empty table of `N` networks.
 pub(crate) fn empty<const N: usize>() -> ScanTable<'static, N> {
@@ -1260,16 +1261,34 @@ fn an_overriding_element_is_taken_as_the_policy_has_it() {
         Some(RsnVariant::RsneOverride2),
     );
     // None overrides: nothing is kept beside the record.
-    assert_eq!(heard(&[&own], Wpa2AndWpa3), (None, 2, 0));
+    assert_eq!(
+        heard(&[&own], Wpa2AndWpa3(SaeMethods::Either)),
+        (None, 2, 0)
+    );
     let compatible: &[&[u8]] = &[&own, &sae, &extended];
-    assert_eq!(heard(compatible, Wpa2AndWpa3), (first, 8, 3));
-    assert_eq!(heard(compatible, Wpa3), (first, 8, 3));
+    assert_eq!(
+        heard(compatible, Wpa2AndWpa3(SaeMethods::Either)),
+        (first, 8, 3)
+    );
+    assert_eq!(heard(compatible, Wpa3(SaeMethods::Either)), (first, 8, 3));
     assert_eq!(heard(compatible, Wpa2), (rsne, 2, 3));
-    assert_eq!(heard(&[&sae, &second, &own], Wpa3), (two, 8, 0));
+    assert_eq!(
+        heard(&[&sae, &second, &own], Wpa3(SaeMethods::Either)),
+        (two, 8, 0)
+    );
     // One that no station of ours takes, that has no room or is there twice gives way to the next.
-    assert_eq!(heard(&[&own, &sae, &unknown], Wpa3), (first, 8, 0));
-    assert_eq!(heard(&[&own, &sae, &long], Wpa3), (first, 8, 0));
-    assert_eq!(heard(&[&own, &sae, &sae], Wpa2AndWpa3), (rsne, 2, 0));
+    assert_eq!(
+        heard(&[&own, &sae, &unknown], Wpa3(SaeMethods::Either)),
+        (first, 8, 0)
+    );
+    assert_eq!(
+        heard(&[&own, &sae, &long], Wpa3(SaeMethods::Either)),
+        (first, 8, 0)
+    );
+    assert_eq!(
+        heard(&[&own, &sae, &sae], Wpa2AndWpa3(SaeMethods::Either)),
+        (rsne, 2, 0)
+    );
 }
 
 /// An access point whose overriding elements were not digested is not taken for one without them: it does not
@@ -1285,7 +1304,7 @@ fn a_stop_at_the_digest_leaves_the_table_as_it_was() {
     let own = [&[48, 20][..], &parameters(2, 0)].concat();
     let frame = beacon(&[&own, &alliance(0x29, &parameters(8, 0xc0))]);
     let mut table = empty::<1>();
-    let policy = StaSecurityPolicy::Wpa2AndWpa3;
+    let policy = StaSecurityPolicy::Wpa2AndWpa3(SaeMethods::Either);
     assert!(
         table
             .observe_management(&frame, twenty(1), None, policy, &mut refusing(0))

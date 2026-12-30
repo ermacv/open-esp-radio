@@ -1,4 +1,4 @@
-use super::peer::{AccessPoint, Curve, Draws, Eager, credential};
+use super::peer::{AccessPoint, Curve, Draws, Eager, credential, named_credential};
 use super::*;
 use oer_portable_crypto_contracts_engine::engines::Pair;
 use oer_portable_time_values::Duration;
@@ -17,6 +17,14 @@ const SSID: &[u8] = b"network";
 const PASSWORD: &[u8] = b"correct horse";
 const METHODS: [SaePwe; 2] = [SaePwe::HuntingAndPecking, SaePwe::HashToElement];
 
+/// By `pwe`, with a password that has no identifier.
+fn method(pwe: SaePwe) -> StaSaeMethod {
+    match pwe {
+        SaePwe::HuntingAndPecking => StaSaeMethod::HuntingAndPecking,
+        SaePwe::HashToElement => StaSaeMethod::HashToElement(None),
+    }
+}
+
 /// The station with its credential and its curve engine.
 struct Station {
     credential: SaeCredential,
@@ -27,7 +35,11 @@ struct Station {
 
 impl Station {
     fn new(pwe: SaePwe) -> Self {
-        let mut station = Self::unbegun(pwe);
+        Self::with(credential(SSID, PASSWORD), method(pwe))
+    }
+
+    fn with(credential: SaeCredential, method: StaSaeMethod) -> Self {
+        let mut station = Self::unbegun_with(credential, method);
         assert!(matches!(
             station.exchange.begin(&mut station.engines),
             StaSaeEvent::Going
@@ -37,14 +49,17 @@ impl Station {
 
     /// Whose exchange computes nothing yet.
     fn unbegun(pwe: SaePwe) -> Self {
-        let credential = credential(SSID, PASSWORD);
+        Self::unbegun_with(credential(SSID, PASSWORD), method(pwe))
+    }
+
+    fn unbegun_with(credential: SaeCredential, method: StaSaeMethod) -> Self {
         let address = |octets| IndividualAddress::new(Eui48::new(octets)).unwrap();
         let station = Self {
             exchange: StaSaeAuthentication::new(
                 OwnAddress::new(address(LOCAL)),
                 Bssid::new(address(BSSID)).unwrap(),
                 &credential,
-                pwe,
+                method,
             ),
             credential,
             curve: Curve::default(),
@@ -628,4 +643,65 @@ fn the_longest_token_goes_whole() {
         assert!(again.body().windows(token.len()).any(|part| part == token));
         assert!(again.body().len() > first.body().len());
     }
+}
+
+/// A password with an identifier: each Commit of ours names it, one with a token too, and the access point's names the
+/// same. One that names another, or none, ends the exchange, and so does one that names a password to a station whose
+/// password has no name.
+#[test]
+fn an_identifier_is_in_each_commit_of_ours_and_has_to_be_in_theirs() {
+    const ELEMENT: &[u8] = b"\xff\x06\x21guest";
+    let started = || {
+        let identifier = SaePasswordIdentifier::new(b"guest").unwrap();
+        let credential = named_credential(SSID, PASSWORD, Some(b"guest"));
+        let method = StaSaeMethod::HashToElement(Some(identifier));
+        let mut station = Station::with(credential, method);
+        assert!(matches!(station.compute(), StaSaeEvent::Going));
+        let sent = station.sent(Instant::EPOCH);
+        (station, sent)
+    };
+    // The access point's own refuses a name, so it is asked without, and says its Commit with one.
+    let answered = |sent: &StaSaeTransmission, names: &[u8]| {
+        let password = named_credential(SSID, PASSWORD, Some(b"guest"));
+        let mut access_point = AccessPoint::new(BSSID, LOCAL, password);
+        let reply = access_point.commit(sent.status_code, &sent.body()[..SAE_COMMIT_LEN]);
+        let body = [reply.body.as_bytes(), names].concat();
+        (
+            access_point,
+            from_access_point(1, reply.status.value(), &body),
+        )
+    };
+    let (mut station, sent) = started();
+    assert_eq!(&sent.body()[SAE_COMMIT_LEN..], ELEMENT);
+    let asks = from_access_point(1, 76, &[19, 0, 255, 3, 93, 7, 8]);
+    assert!(matches!(
+        station.hear(&asks, Instant::EPOCH),
+        StaSaeEvent::Going
+    ));
+    let again = station.sent(Instant::EPOCH);
+    assert_eq!(
+        &again.body()[SAE_COMMIT_LEN..],
+        [ELEMENT, &[255, 3, 93, 7, 8]].concat()
+    );
+    let (mut access_point, theirs) = answered(&again, ELEMENT);
+    assert!(matches!(
+        station.hear(&theirs, Instant::EPOCH),
+        StaSaeEvent::Going
+    ));
+    assert!(matches!(station.compute(), StaSaeEvent::Going));
+    let confirm = station.sent(Instant::EPOCH);
+    let (_, theirs) = access_point.confirm(confirm.body());
+    assert!(matches!(
+        station.hear(&from_access_point(2, 0, &theirs), Instant::EPOCH),
+        StaSaeEvent::Authenticated(_)
+    ));
+    let another = |event| matches!(event, StaSaeEvent::Failed(StaSaeFailure::AnotherPassword));
+    for names in [&b""[..], b"\xff\x06\x21other"] {
+        let (mut station, sent) = started();
+        let (_, theirs) = answered(&sent, names);
+        assert!(another(station.hear(&theirs, Instant::EPOCH)), "{names:?}");
+    }
+    let (mut nameless, sent) = start(SaePwe::HashToElement, Instant::EPOCH);
+    let (_, theirs) = answered(&sent, ELEMENT);
+    assert!(another(nameless.hear(&theirs, Instant::EPOCH)));
 }

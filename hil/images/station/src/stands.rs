@@ -136,6 +136,7 @@ pub fn why(failure: StationFailure) -> Why {
             StaDisconnectReason::NotFound { .. } => Why::NotFound,
             StaDisconnectReason::HandshakeFailed => Why::Handshake,
             StaDisconnectReason::Sae(_) => Why::Sae,
+            StaDisconnectReason::NoHashToElement { .. } => Why::NoHashToElement,
             StaDisconnectReason::AuthenticationFailed => Why::Authentication,
             StaDisconnectReason::AssociationFailed => Why::Association,
             StaDisconnectReason::Peer { reason_code } => Why::AccessPoint {

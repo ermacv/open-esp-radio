@@ -48,6 +48,8 @@ impl StatusCode {
     /// Authentication is rejected because the offered finite cyclic group
     /// is not supported.
     pub const UNSUPPORTED_FINITE_CYCLIC_GROUP: Self = Self(77);
+    /// Authentication is rejected because the password identifier is unknown.
+    pub const UNKNOWN_PASSWORD_IDENTIFIER: Self = Self(123);
     /// SAE authentication uses the hash-to-element password element.
     pub const SAE_HASH_TO_ELEMENT: Self = Self(126);
 

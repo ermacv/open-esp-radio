@@ -556,6 +556,14 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
             }
             Err(SaeCommitRefusal::Unspecified) => return self.refusal.owe(unspecified),
         };
+        // Ours is one password without a name (IEEE Std 802.11-2024, 12.4.5.4 and 12.4.8.6.3).
+        if received.identifier.is_some() {
+            return self.refusal.owe(SaeReply::refusal(
+                peer,
+                StatusCode::UNKNOWN_PASSWORD_IDENTIFIER,
+                SaeBody::EMPTY,
+            ));
+        }
         let commit = match Claimed::new(received.values, received.rejected_groups, engines) {
             Ok(commit) => commit,
             Err(SaeUnread::Refused(_)) => return self.refusal.owe(unspecified),
