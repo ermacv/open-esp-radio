@@ -245,14 +245,6 @@ pub(crate) fn configure_frequency_registers<R: SharedPhyAccess>(
         .initialize_registers();
 }
 
-/// Whether the synthesizer reads ready, inside the calibration.
-pub(crate) fn frequency_ready<R: SharedPhyAccess>(
-    calibrating: &mut BbpllCalibrating<'_, R>,
-) -> bool {
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(calibrating.registers)
-        .frequency_ready()
-}
-
 /// The bus's transactions of the wake, each inside the calibration, each
 /// a fault of its own wait that the record keeps at `site`.
 pub(crate) mod bus {

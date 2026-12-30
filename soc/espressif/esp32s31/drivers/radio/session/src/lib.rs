@@ -348,14 +348,9 @@ where
     match phy.rf() {
         Rf::Open(_) => {}
         Rf::Closed(closed) => {
-            let woken = {
-                pinned!(woken = closed.wake());
-                woken.await
+            let Ok(_open) = closed.wake() else {
+                return Err(NoRadio::Wake);
             };
-            match woken {
-                Ok(_open) => {}
-                Err(PhyFault) => return Err(NoRadio::Wake),
-            }
         }
         Rf::Out => return Err(NoRadio::Registration),
     }

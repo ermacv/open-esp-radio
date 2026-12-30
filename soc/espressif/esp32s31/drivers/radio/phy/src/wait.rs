@@ -2,8 +2,8 @@
 //!
 //! A PHY wait is either a short minimum settle, which completes inside the
 //! exclusive hardware transaction, spun ([`short_settle`]), or a wait on
-//! the caller's [`oer_portable_time_contracts_clock::Timer`]: scheduling backoff, long settles and
-//! readiness retries. [`delay`] chooses between them.
+//! the caller's [`oer_portable_time_contracts_clock::Timer`]: a long settle.
+//! [`delay`] chooses between them.
 
 use core::future::Future;
 
@@ -16,15 +16,6 @@ pub(crate) mod poll;
 #[cfg(test)]
 pub(crate) mod test_clock;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Kind {
-    /// A wait before the next completion or readiness observation.
-    /// A completion predicate alone does not require a delay before sampling.
-    Completion,
-    /// Minimum settling interval after a hardware state change.
-    Settle,
-}
-
 /// A short settle of `limit`, spun on `counter`: the vendor's blocking
 /// `ets_delay_us` inside one admitted hardware transaction.
 pub fn short_settle<K: SettleCounter + ?Sized>(counter: &K, limit: SettleLimit) {
@@ -36,12 +27,10 @@ pub fn short_settle<K: SettleCounter + ?Sized>(counter: &K, limit: SettleLimit) 
 /// What a counted wait was, by how it ran.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Waited {
-    /// A [`Kind::Settle`] short enough to complete synchronously: spun.
+    /// A settle short enough to complete synchronously: spun.
     SettleSpun,
-    /// A [`Kind::Settle`] longer than a short settle: on the timer.
+    /// A settle longer than a short settle: on the timer.
     SettleTimed,
-    /// A [`Kind::Completion`] wait on the timer.
-    Completion,
 }
 
 /// A read of readiness the PHY makes with no wait before it, by what it
@@ -221,17 +210,6 @@ pub(crate) const SETTLE_ONE_MICRO: SettleLimit = SettleLimit::constant::<1>();
 /// The vendor's two-microsecond settle.
 pub(crate) const SETTLE_TWO_MICROS: SettleLimit = SettleLimit::constant::<2>();
 
-/// The settle of a wait of `kind` and `length`, if it is a short settle, spun: one of
-/// up to [`SettleLimit::MAX`], which is part of its hardware transaction and arms no
-/// timer. A longer one waits on the timer, and so does a readiness retry of any length,
-/// which keeps its cadence.
-const fn synchronous_settle(kind: Kind, length: Duration) -> Option<SettleLimit> {
-    match kind {
-        Kind::Settle => SettleLimit::new(length),
-        Kind::Completion => None,
-    }
-}
-
 /// A short settle of `limit`, spun at once through `S` on `timer`'s
 /// counter and tallied as [`Waited::SettleSpun`] where the tally counts,
 /// as [`delay`] tallies one.
@@ -244,21 +222,20 @@ pub(crate) fn settle<T: Timer + SettleCounter + WaitTally + ?Sized>(timer: &T, l
     }
 }
 
-/// Wait at least `length` for `kind`.
+/// Settle for at least `length` after a change of the hardware's state.
 ///
-/// A short settle completes at its first poll, spun on
-/// `timer`'s counter; every other wait ends on `timer` at the deadline taken
+/// A short one, of up to [`SettleLimit::MAX`], is part of its hardware transaction: it completes at its first
+/// poll, spun on `timer`'s counter, and arms no timer. A longer one ends on `timer` at the deadline taken
 /// when this is called, so the time before the first poll counts.
 pub fn delay<'a, T: Timer + SettleCounter + WaitTally + ?Sized>(
     timer: &'a T,
-    kind: Kind,
     length: Duration,
 ) -> impl Future<Output = ()> + 'a {
     enum Ends {
         Spun(SettleLimit),
         At(oer_portable_time_values::Instant),
     }
-    let (start, ends) = match synchronous_settle(kind, length) {
+    let (start, ends) = match SettleLimit::new(length) {
         // A spun settle reads the clock only for a tally that counts.
         Some(limit) => (T::COUNTS.then(|| timer.now()), Ends::Spun(limit)),
         None => {
@@ -274,10 +251,7 @@ pub fn delay<'a, T: Timer + SettleCounter + WaitTally + ?Sized>(
             }
             Ends::At(deadline) => {
                 timer.wait_until(deadline).await;
-                match kind {
-                    Kind::Settle => Waited::SettleTimed,
-                    Kind::Completion => Waited::Completion,
-                }
+                Waited::SettleTimed
             }
         };
         if let (true, Some(start)) = (T::COUNTS, start) {

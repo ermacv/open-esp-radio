@@ -618,7 +618,7 @@ where
     ///
     /// The wake's. RF is out, and the module's clocks stay held for the
     /// take-down.
-    pub async fn wake(self) -> Result<RfOpen<'g, 'a, T, P>, PhyFault> {
+    pub fn wake(self) -> Result<RfOpen<'g, 'a, T, P>, PhyFault> {
         let Self { place, channel } = self;
         place.rf = RfState::Out;
         {
@@ -635,8 +635,7 @@ where
                 &mut calibrating.hardware(),
                 state,
                 channel,
-            )
-            .await;
+            );
             drop(calibrating);
             woken?;
             // REDUNDANT: `WIFI_ENABLE` written 1 at the open's end, as
