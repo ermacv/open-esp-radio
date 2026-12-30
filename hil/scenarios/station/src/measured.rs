@@ -617,12 +617,15 @@ fn receives(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
 fn received(cx: &mut Cx<'_>, wide: Wide) -> Result<Rates, Failure> {
     let joined = Joined::to(cx, wide)?;
     let ear = Listens::by_the_observer(cx, "received.pcap", wide.capture())?;
+    let before = own_passes(cx)?;
     let taken = to_the_station(
         cx,
         &joined.socket,
         (wide.offered(), OCTETS),
         &mut Beside::Nobody,
     )?;
+    let after = own_passes(cx)?;
+    cx.measure("passes", json!([before, after]));
     let behind = Network::link(cx, "received-ends", joined.own)?;
     let heard = ear.ends_with_rates(air::Way::To(joined.own))?;
     cx.measure("received", taken.told);
@@ -1069,6 +1072,20 @@ pub fn own_chains(cx: &mut Cx<'_>) -> Result<Vec<(&'static str, u32)>, Failure> 
         ("of_25_to_28", g),
         ("of_29_to_32", h),
     ])
+}
+
+/// MEASURE.
+fn own_passes(cx: &mut Cx<'_>) -> Result<[[u32; 32]; 2], Failure> {
+    let mut rows = [[0; 32]; 2];
+    for _ in 0..2 {
+        let Chains::Counted(counts) = cx.device(DUT)?.call(ReadChains, ANSWER)? else {
+            return Err(Failure::Fail("the image counts no chains".to_owned()));
+        };
+        if let Some(row) = rows.get_mut(usize::from(counts.row)) {
+            *row = counts.passes;
+        }
+    }
+    Ok(rows)
 }
 
 fn difference(

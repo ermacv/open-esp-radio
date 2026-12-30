@@ -30,6 +30,7 @@ heapless = "0.9.3"
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 oer = { path = "../../../oer", features = ["console", "station"] }
 oer-hil-agent = { path = "../../agent" }
 oer-hil-services-profile = { path = "../../services/profile" }

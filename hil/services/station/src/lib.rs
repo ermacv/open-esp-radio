@@ -513,6 +513,9 @@ pub struct ChainCounts {
     pub lengths: [u32; 8],
     /// The frames that went alone, however that ended.
     pub alone: u32,
+    /// MEASURE.
+    pub passes: [u32; 32],
+    pub row: u8,
     /// The frames of the network's that the radio gave up, each once, and those that it did not take.
     pub lost: LostFrames,
     pub not_taken: u32,
