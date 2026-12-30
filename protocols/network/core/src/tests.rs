@@ -405,13 +405,7 @@ fn udp_frame(source_port: u16, destination_port: u16, data: &[u8]) -> Vec<u8> {
         IpProtocol::UDP,
         length,
     );
-    let checksum = udp_field(
-        Checksum::new()
-            .with(&pseudo)
-            .with(&unfilled.to_bytes())
-            .with(data)
-            .finish(),
-    );
+    let checksum = udp_field(pseudo.with(&unfilled.to_bytes()).with(data).finish());
     let mut frame = EthernetHeader {
         destination: Eui48::new(LOCAL),
         source: Eui48::new(PEER),
@@ -562,12 +556,7 @@ fn a_reply_releases_the_datagram_and_its_frame_is_whole() {
             IpProtocol::UDP,
             udp.length,
         );
-        assert!(
-            Checksum::new()
-                .with(&pseudo)
-                .with(packet.payload())
-                .verifies()
-        );
+        assert!(pseudo.with(packet.payload()).verifies());
         assert_eq!(finished(stack.take_result(command)), Outcome::Accepted);
         assert_eq!(stack.pool().free(), BLOCKS);
     });

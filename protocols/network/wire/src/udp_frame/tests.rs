@@ -59,13 +59,7 @@ fn a_template_s_headers_are_the_ones_its_fields_make() {
             length: udp_length,
             checksum: 0,
         };
-        let checksum = udp_field(
-            Checksum::new()
-                .with(&pseudo)
-                .with(&udp.to_bytes())
-                .with(&data)
-                .finish(),
-        );
+        let checksum = udp_field(pseudo.with(&udp.to_bytes()).with(&data).finish());
         expected.extend_from_slice(&UdpHeader { checksum, ..udp }.to_bytes());
         assert_eq!(
             head.as_slice(),

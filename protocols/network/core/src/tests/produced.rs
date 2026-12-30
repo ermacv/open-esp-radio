@@ -180,15 +180,14 @@ fn a_produced_frame_is_written_in_the_slot_and_its_checksum_verifies() {
         assert_eq!(data, pattern(37));
         assert_ne!(udp.checksum, 0);
         assert!(
-            Checksum::new()
-                .with(&ipv4_pseudo_header(
-                    Ipv4Address::new(OUR_IP),
-                    Ipv4Address::new(PEER_IP),
-                    IpProtocol::UDP,
-                    udp.length
-                ))
-                .with(datagram)
-                .verifies()
+            ipv4_pseudo_header(
+                Ipv4Address::new(OUR_IP),
+                Ipv4Address::new(PEER_IP),
+                IpProtocol::UDP,
+                udp.length
+            )
+            .with(datagram)
+            .verifies()
         );
     });
 }
@@ -219,15 +218,14 @@ fn a_header_and_filler_go_out_whole_under_a_checksum_that_verifies() {
             expected.resize(length, 0x5a);
             assert_eq!(data, expected, "{length} octets");
             assert!(
-                Checksum::new()
-                    .with(&ipv4_pseudo_header(
-                        Ipv4Address::new(OUR_IP),
-                        Ipv4Address::new(PEER_IP),
-                        IpProtocol::UDP,
-                        udp.length
-                    ))
-                    .with(datagram)
-                    .verifies(),
+                ipv4_pseudo_header(
+                    Ipv4Address::new(OUR_IP),
+                    Ipv4Address::new(PEER_IP),
+                    IpProtocol::UDP,
+                    udp.length
+                )
+                .with(datagram)
+                .verifies(),
                 "{length} octets"
             );
         }
@@ -246,15 +244,14 @@ fn datagram_of(frame: &[u8]) -> (Vec<u8>, bool) {
     let (_, packet) = EthernetHeader::parse(frame).unwrap();
     let datagram = Ipv4Header::parse(packet).unwrap().payload();
     let (udp, _) = UdpHeader::parse(datagram).unwrap();
-    let verifies = Checksum::new()
-        .with(&ipv4_pseudo_header(
-            Ipv4Address::new(OUR_IP),
-            Ipv4Address::new(PEER_IP),
-            IpProtocol::UDP,
-            udp.length,
-        ))
-        .with(datagram)
-        .verifies();
+    let verifies = ipv4_pseudo_header(
+        Ipv4Address::new(OUR_IP),
+        Ipv4Address::new(PEER_IP),
+        IpProtocol::UDP,
+        udp.length,
+    )
+    .with(datagram)
+    .verifies();
     (datagram.to_vec(), verifies)
 }
 

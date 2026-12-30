@@ -249,13 +249,7 @@ impl Told {
         let (udp, data) = UdpHeader::parse(ip.payload()).unwrap();
         assert_eq!((udp.ports.source, udp.ports.destination), (67, 68));
         assert!(
-            Checksum::new()
-                .with(&ipv4_pseudo_header(
-                    ip.source(),
-                    ip.destination(),
-                    IpProtocol::UDP,
-                    udp.length
-                ))
+            ipv4_pseudo_header(ip.source(), ip.destination(), IpProtocol::UDP, udp.length)
                 .with(ip.payload())
                 .verifies()
         );

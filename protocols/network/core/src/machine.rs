@@ -2571,15 +2571,8 @@ impl<
         };
         // Zero says that the sender computed none, RFC 768.
         let before = (header.checksum != 0).then(|| {
-            let head = datagram.get(..UDP_HEADER_LEN).unwrap_or(&[]);
-            Checksum::new()
-                .with(&ipv4_pseudo_header(
-                    source,
-                    destination,
-                    IpProtocol::UDP,
-                    header.length,
-                ))
-                .with(head)
+            ipv4_pseudo_header(source, destination, IpProtocol::UDP, header.length)
+                .numbers(header.numbers())
         });
         let data = Unsummed { data, before };
         let port = header.ports.destination;

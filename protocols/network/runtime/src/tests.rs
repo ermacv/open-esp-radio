@@ -31,7 +31,7 @@ use oer_protocols_network_core::{
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
-use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header, udp_field};
+use oer_protocols_network_wire::checksum::{ipv4_pseudo_header, udp_field};
 use oer_protocols_network_wire::ip::{DsField, Dscp, Ipv4Fields, Ipv4Header};
 use oer_protocols_network_wire::transport::{Ports, UdpHeader};
 
@@ -397,13 +397,7 @@ fn udp_frame(destination_port: u16, data: &[u8]) -> Vec<u8> {
         IpProtocol::UDP,
         length,
     );
-    let checksum = udp_field(
-        Checksum::new()
-            .with(&pseudo)
-            .with(&unfilled.to_bytes())
-            .with(data)
-            .finish(),
-    );
+    let checksum = udp_field(pseudo.with(&unfilled.to_bytes()).with(data).finish());
     let mut frame = EthernetHeader {
         destination: Eui48::new(LOCAL),
         source: Eui48::new(PEER),
@@ -496,15 +490,14 @@ fn dhcp_reply(kind: MessageType, xid: u32, lease: u32) -> Vec<u8> {
     frame[34..36].copy_from_slice(&dhcp::SERVER_PORT.to_be_bytes());
     let udp_length = u16::try_from(8 + message.len()).unwrap();
     frame[40..42].copy_from_slice(&[0, 0]);
-    let sum = Checksum::new()
-        .with(&ipv4_pseudo_header(
-            Ipv4Address::new(PEER_IP),
-            Ipv4Address::new(OUR_IP),
-            IpProtocol::UDP,
-            udp_length,
-        ))
-        .with(&frame[34..])
-        .finish();
+    let sum = ipv4_pseudo_header(
+        Ipv4Address::new(PEER_IP),
+        Ipv4Address::new(OUR_IP),
+        IpProtocol::UDP,
+        udp_length,
+    )
+    .with(&frame[34..])
+    .finish();
     frame[40..42]
         .copy_from_slice(&oer_protocols_network_wire::checksum::udp_field(sum).to_be_bytes());
     frame

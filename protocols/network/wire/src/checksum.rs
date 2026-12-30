@@ -36,16 +36,6 @@ oer_portable_values_wire::bitfield! {
     }
 }
 
-oer_portable_values_wire::bitfield! {
-    /// What follows the addresses in UDP's pseudo header.
-    /// SOURCE: RFC 768 (the pseudo header).
-    struct PseudoHeaderTail[4] (big) {
-        zero, with_zero: {u8} = 24..32;
-        protocol, with_protocol: {u8} = 16..24;
-        length, with_length: {u16} = 0..16;
-    }
-}
-
 /// `sum` as a 16-bit word, its carries come back in.
 fn fold(mut sum: u64) -> u16 {
     loop {
@@ -78,6 +68,28 @@ impl Checksum {
         self.octets(head);
         self.words(words);
         self.octets(tail);
+        self
+    }
+
+    /// Add numbers of 16 bits, the next of the sequence, each in the network's order there: an addition each, where
+    /// [`Self::with`] would read their octets.
+    #[must_use]
+    pub fn numbers<const N: usize>(mut self, numbers: [u16; N]) -> Self {
+        const {
+            if N > 1 << 16 {
+                panic!("the numbers' sum is one of 32 bits");
+            }
+        }
+        // In the machine's word, and once into the sequence's sum.
+        let sum = numbers
+            .into_iter()
+            .fold(0_u32, |sum, number| sum.wrapping_add(u32::from(number)));
+        self.sum = self.sum.wrapping_add(u64::from(match self.at {
+            // Each number's octets change their places: a rotation of the sum does it to all of them, as an octet's
+            // place is a factor of 2^8 and 2^16 is one in this sum.
+            At::Octet(_) => sum.rotate_left(8),
+            At::Word => sum,
+        }));
         self
     }
 
@@ -254,33 +266,23 @@ pub const fn udp_field(computed: u16) -> u16 {
     if computed == 0 { 0xFFFF } else { computed }
 }
 
-/// The IPv4 pseudo header of a transport `length` octets long.
-pub const fn ipv4_pseudo_header(
+/// The sum of a transport's IPv4 pseudo header, the transport `length` octets long, which it begins with. Its fields are
+/// whole words of the sequence: both addresses, a zero and the protocol in one, the length.
+///
+/// SOURCE: RFC 768 (the pseudo header); RFC 9293, 3.1 (Checksum), Figure 2.
+pub fn ipv4_pseudo_header(
     source: Ipv4Address,
     destination: Ipv4Address,
     protocol: IpProtocol,
     length: u16,
-) -> [u8; 12] {
-    let [s0, s1, s2, s3] = source.octets();
-    let [d0, d1, d2, d3] = destination.octets();
-    let [zero, next, length_high, length_low] = PseudoHeaderTail::from_bytes([0; 4])
-        .with_protocol(protocol.value())
-        .with_length(length)
-        .to_bytes();
-    [
-        s0,
-        s1,
-        s2,
-        s3,
-        d0,
-        d1,
-        d2,
-        d3,
-        zero,
-        next,
-        length_high,
-        length_low,
-    ]
+) -> Checksum {
+    Checksum {
+        // An address is two words, and its number is their sum but for the carries, which `fold` brings back in.
+        sum: u64::from(source.bits()).wrapping_add(u64::from(destination.bits())),
+        at: At::Word,
+    }
+    // The zero is the protocol's high octet.
+    .numbers([u16::from(protocol.value()), length])
 }
 
 #[cfg(test)]
@@ -447,6 +449,43 @@ mod tests {
         );
     }
 
+    /// A number adds what its octets add, wherever in a word it begins.
+    #[test]
+    fn numbers_sum_as_their_octets_do() {
+        for before in [&[][..], &[0x9A], &[0x9A, 0xBC], &[0xFF, 0xFF, 0xFF]] {
+            for numbers in [[0, 0], [0x1234, 0xFF01], [0xFFFF, 0xFFFF], [0x00FF, 0x8000]] {
+                let sequence = Checksum::new().with(before);
+                let octets = numbers.map(u16::to_be_bytes);
+                assert_eq!(
+                    sequence.numbers(numbers).with(&[7]).finish(),
+                    sequence.with(octets.as_flattened()).with(&[7]).finish(),
+                    "{before:x?}, {numbers:x?}"
+                );
+            }
+        }
+    }
+
+    /// RFC 768's pseudo header by its octets: both addresses, a zero, the protocol, the length.
+    #[test]
+    fn a_pseudo_header_sums_as_its_octets_do() {
+        for (source, destination) in [([192, 0, 2, 1], [198, 51, 100, 7]), ([255; 4], [255; 4])] {
+            for length in [0_u16, 8, 0x1234, 0xFFFF] {
+                let [high, low] = length.to_be_bytes();
+                let octets = [source, destination, [0, 17, high, low]];
+                assert_eq!(
+                    ipv4_pseudo_header(
+                        Ipv4Address::new(source),
+                        Ipv4Address::new(destination),
+                        IpProtocol::UDP,
+                        length,
+                    )
+                    .finish(),
+                    reference(octets.as_flattened())
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_udp_datagram_covers_its_pseudo_header() {
         let mut datagram = [0x12, 0x34, 0x56, 0x78, 0, 10, 0, 0, 0xAB, 0xCD];
@@ -456,9 +495,9 @@ mod tests {
             IpProtocol::UDP,
             10,
         );
-        let field = Checksum::new().with(&pseudo).with(&datagram).finish();
+        let field = pseudo.with(&datagram).finish();
         datagram[6..8].copy_from_slice(&udp_field(field).to_be_bytes());
-        assert!(Checksum::new().with(&pseudo).with(&datagram).verifies());
+        assert!(pseudo.with(&datagram).verifies());
     }
 
     /// A copy summed as it goes holds its source and sums as a sum of that
