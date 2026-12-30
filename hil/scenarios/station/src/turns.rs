@@ -22,11 +22,16 @@ use crate::{LINK, leaves};
 const VENDORS: &str = "wifi-udp-rx-fast-peer";
 const PROTOCOL: u32 = 4;
 
-const CASES: [Case; 2] = [
+const CASES: [Case; 3] = [
     Case {
         name: "by-turns",
         within: Duration::from_secs(1_800),
         run: by_turns,
+    },
+    Case {
+        name: "by-turns-weaker",
+        within: Duration::from_secs(2_400),
+        run: by_turns_weaker,
     },
     Case {
         name: "the-vendors-with-stbc",
@@ -45,14 +50,25 @@ pub fn main() -> Main {
     )
 }
 
-/// Ours and the vendor's, twice, where the vendor's says of itself what ours says.
 fn by_turns(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let nine = at(9, HeGuard::Ns800);
-    let rows = [OWN, nine, below(OWN, 9), below(nine, 9)];
+    turns_of(cx, &[OWN, nine, below(OWN, 9), below(nine, 9)])
+}
+
+/// The two receivers at the weakest that the router's power makes of the signal. Held rates alone: what the router
+/// loses in its own way changes from one join to the next.
+fn by_turns_weaker(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (seven, nine) = (at(7, HeGuard::Ns800), at(9, HeGuard::Ns800));
+    let rows = [5, 3, 1].map(|dbm| [below(seven, dbm), below(nine, dbm)]);
+    turns_of(cx, rows.as_flattened())
+}
+
+/// Ours and the vendor's, twice, where the vendor's says of itself what ours says.
+fn turns_of(cx: &mut Cx<'_>, rows: &[Row]) -> Result<(), Failure> {
     let network = Network::of(cx, RouterSecurity::Wpa3, demanding(HeBasicSet::To7))?;
     for turn in 1..=2 {
-        ours(cx, &format!("ours-{turn}-"), &network, &rows)?;
-        the_vendors(cx, &format!("vendors-{turn}-"), &network, ("he20", &rows))?;
+        ours(cx, &format!("ours-{turn}-"), &network, rows)?;
+        the_vendors(cx, &format!("vendors-{turn}-"), &network, ("he20", rows))?;
     }
     Ok(())
 }
