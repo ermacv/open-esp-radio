@@ -238,5 +238,6 @@ const fn counts(refused: &RxRefusals, in_parts: UnitsInParts, joined: JoinedUnit
         joined_lent: joined.lent,
         in_parts: in_parts.begun,
         in_parts_lost: in_parts.lost,
+        gave_way: in_parts.gave_way,
     }
 }

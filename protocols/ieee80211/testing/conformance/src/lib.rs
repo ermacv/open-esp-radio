@@ -2989,6 +2989,17 @@ pub fn a_ring_that_stands_for_a_joined_unit_goes_on_as_a_loan_comes_home<
         .map(|unit| round.lend(lendable(unit)))
         .collect();
     let _ = round.close();
+    let stands = |harness: &mut H| {
+        let mut round = Round::open(harness.port(), NOW);
+        assert_eq!(round.stands(), Signal::Quiet, "no service of this round");
+        while let Some(unit) = round.staged() {
+            round.release(unit);
+        }
+        let stands = round.stands();
+        let _ = round.close();
+        stands
+    };
+    assert_eq!(stands(harness), Signal::Raised, "a round says so");
     assert_eq!(
         waits_for_receives(harness),
         Signal::Quiet,
@@ -2999,6 +3010,7 @@ pub fn a_ring_that_stands_for_a_joined_unit_goes_on_as_a_loan_comes_home<
     assert_eq!(receive_fact(harness), Signal::Raised, "one came home");
     let units = taken(harness);
     assert_eq!(units.len(), 1, "the next of the ring");
+    assert_eq!(stands(harness), Signal::Quiet, "nothing stands there");
     let mut round = Round::open(harness.port(), NOW);
     units.into_iter().for_each(|unit| round.release(unit));
     round.release(last);

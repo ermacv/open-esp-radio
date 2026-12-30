@@ -137,6 +137,9 @@ impl<H: Home> ReceivePort<'_> for Bench<H> {
         });
         self.up.push(up);
     }
+    fn round_stands(&mut self, _: &Sealed) -> Signal {
+        Signal::Quiet
+    }
     fn round_take(
         &mut self,
         _: &Sealed,

@@ -1008,6 +1008,8 @@ pub enum Fault {
     JoinedIsPassed,
     /// The last joined unit's place is lent as any other.
     LastIsLent,
+    /// A round does not say that the ring stands for a joined unit.
+    StandsUnsaid,
     /// A buffer that is lent is not waited for at the memory's return.
     LentForgotten,
     /// One that is a block is waited for too.
@@ -3522,6 +3524,13 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> R
                 is: PlaceIs::Staged,
             };
             staged.push(free.widen());
+        }
+    }
+
+    fn round_stands(&mut self, _: &Sealed) -> Signal {
+        match self.joined_stands() && !self.has(Fault::StandsUnsaid) {
+            true => Signal::Raised,
+            false => Signal::Quiet,
         }
     }
 

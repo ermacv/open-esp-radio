@@ -399,7 +399,10 @@ impl<H: Dma> ReceiveSide for Lingering<H> {
     fn home(&mut self) -> Result<PlacesHome<'_>, usize> {
         self.side.home()
     }
-    fn open(&mut self, served: Option<&Self::Serving>, hart: &()) -> usize {
+    fn stands(&mut self, served: &mut Self::Serving) -> Signal {
+        self.side.stands(served)
+    }
+    fn open(&mut self, served: Option<&mut Self::Serving>, hart: &()) -> usize {
         self.side.open(served, hart)
     }
     fn joined_units(&self) -> JoinedUnits {
@@ -426,7 +429,7 @@ impl<H: Dma> ReceiveSide for Lingering<H> {
     fn lend(&mut self, place: Index<PLACES>, held: HeldUnit<H, LONG>) -> LentUnit<H, PLACE, LONG> {
         self.side.lend(place, held)
     }
-    fn close(&mut self, served: Option<&Self::Serving>, back: PlaceSet, hart: &()) -> Rest {
+    fn close(&mut self, served: Option<&mut Self::Serving>, back: PlaceSet, hart: &()) -> Rest {
         self.side.close(served, back, hart)
     }
 }

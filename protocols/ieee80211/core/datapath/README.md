@@ -159,7 +159,10 @@ place it is copied, when nothing waits, as far as the network can, and the rest
 refused for no place to wait. A unit in the last of the few places where the port
 joins those of several buffers is not lent to the network (`UnitHandle::Last`), which could keep it: it
 waits as any other and goes by copies alone, and a hole of its agreement does not hold it
-(`FlowingData::windows_moved`). What was refused of a unit is counted by the MSDU, and the units that
+(`FlowingData::windows_moved`). It waits while nobody asks for that place: where the port says that its ring
+stands for one (`Round::stands`), everything that is received stands with it, of every interface, so what is
+left of the unit is refused behind all that the network had room for, and counted beside the others
+(`UnitsInParts::gave_way`). What was refused of a unit is counted by the MSDU, and the units that
 went in parts beside it (`FlowingData::units_in_parts`). A unit that waited `late` (a policy
 value the composition gives `Engine::place` beside its `Lending`) from its own
 moment is refused at the head, every late head in one round; a waiting

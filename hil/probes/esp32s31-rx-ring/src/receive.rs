@@ -537,7 +537,7 @@ impl StateReader {
     /// more, after its walk's anomaly.
     pub(crate) async fn read(
         self,
-        (receive, running): (&Receive, &Running),
+        (receive, running): (&mut Receive, &mut Running),
         own: &OwnLevel,
         timer: &crate::radio::RadioTimer<'_>,
     ) -> (Option<[u32; REPORT]>, Self) {

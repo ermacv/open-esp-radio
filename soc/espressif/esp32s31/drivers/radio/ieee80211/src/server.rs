@@ -57,10 +57,10 @@ pub trait RingServer<const L: usize, const DOWN: usize, const PLACES: usize> {
     fn serve(&self, serving: &mut Self::Serving);
     /// Spares or long places went up: whether the port makes another round for what was left in the
     /// ring for want of them, or is told of it.
-    fn went_up(&self, serving: &Self::Serving, hart: &Self::Hart) -> Rest;
-    /// Whether the ring may stand for want of a long place: raised where the last service left a unit for it,
-    /// and where whoever serves tells the port nothing of that.
-    fn wants_place(&self, serving: &Self::Serving) -> Signal;
+    fn went_up(&mut self, serving: &mut Self::Serving, hart: &Self::Hart) -> Rest;
+    /// Whether the ring stands for want of a long place: the last service left a unit for it, and no
+    /// place went up since.
+    fn wants_place(&mut self, serving: &mut Self::Serving) -> Signal;
     /// Whether the walk saw what the hardware must not do. Raised, it stands until the stop, and
     /// nothing is served.
     fn needs_stop(&mut self, serving: &mut Self::Serving) -> Signal;
@@ -233,6 +233,13 @@ impl<K: LevelTaskLine> LevelServer<K> {
     }
 }
 
+impl<K: LevelTaskLine> LevelServer<K> {
+    /// What the keeper indicated since it was heard last, beside what it did before.
+    fn hears<U>(&mut self, serving: &mut KeeperServes<U>) {
+        serving.indicated = serving.indicated.union(self.indication.take());
+    }
+}
+
 /// The keeper's stop, ordered and not ended, with the proof `U` that the keeper runs.
 pub struct KeeperStops<U>(U);
 
@@ -308,18 +315,26 @@ where
     fn serve(&self, _serving: &mut KeeperServes<K::Running>) {}
 
     /// The keeper is pended, and raises the port for what it sends down.
-    fn went_up(&self, _serving: &KeeperServes<K::Running>, hart: &K::Hart) -> Rest {
+    ///
+    /// What went up is there, and the keeper said before it that it stood: that is forgotten, and then the
+    /// keeper is pended. One that stands still, or anew, says so at that entry.
+    fn went_up(&mut self, serving: &mut KeeperServes<K::Running>, hart: &K::Hart) -> Rest {
+        self.hears(serving);
+        serving.indicated = serving.indicated.without(Indicated::NoPlace.set());
         self.line.pend(hart);
         Rest::Signal
     }
 
-    /// Why a service of the keeper's stopped is its own.
-    fn wants_place(&self, _serving: &KeeperServes<K::Running>) -> Signal {
-        Signal::Raised
+    fn wants_place(&mut self, serving: &mut KeeperServes<K::Running>) -> Signal {
+        self.hears(serving);
+        match serving.indicated.contains(Indicated::NoPlace) {
+            true => Signal::Raised,
+            false => Signal::Quiet,
+        }
     }
 
     fn needs_stop(&mut self, serving: &mut KeeperServes<K::Running>) -> Signal {
-        serving.indicated = serving.indicated.union(self.indication.take());
+        self.hears(serving);
         match serving.indicated.contains(Indicated::Anomaly) {
             true => Signal::Raised,
             false => Signal::Quiet,
@@ -484,7 +499,7 @@ impl<
         };
     }
 
-    fn went_up(&self, serving: &TaskServes<R, L, LONGEST, DOWN, PLACES>, (): &()) -> Rest {
+    fn went_up(&mut self, serving: &mut TaskServes<R, L, LONGEST, DOWN, PLACES>, (): &()) -> Rest {
         match serving.last {
             // The MAC's next receive pends the port.
             Last::Stopped(Stop::Walked) | Last::Anomaly(_) => Rest::Signal,
@@ -495,7 +510,7 @@ impl<
         }
     }
 
-    fn wants_place(&self, serving: &TaskServes<R, L, LONGEST, DOWN, PLACES>) -> Signal {
+    fn wants_place(&mut self, serving: &mut TaskServes<R, L, LONGEST, DOWN, PLACES>) -> Signal {
         match serving.last {
             Last::Stopped(Stop::NoPlace) => Signal::Raised,
             Last::Stopped(Stop::Walked | Stop::DownFull | Stop::NoSpare | Stop::Blocked(_))

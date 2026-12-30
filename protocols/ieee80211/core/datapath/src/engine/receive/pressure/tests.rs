@@ -54,6 +54,14 @@ impl Unit<SLOTS> for u8 {
             Ok(Lent(self))
         }
     }
+
+    fn lies(&self) -> Lies {
+        if *self == LAST {
+            Lies::InTheLast
+        } else {
+            Lies::InItsOwn
+        }
+    }
 }
 
 /// What a unit that arrives needs, in the order units arrive: a loan, an
@@ -93,6 +101,8 @@ struct Bounds {
     stops: usize,
     /// Stops of one interface's data, the other's flowing on.
     halves: usize,
+    /// Rounds behind which the port's ring stands for a long place.
+    stands: usize,
 }
 
 /// Where a unit went, by the world's record.
@@ -164,6 +174,8 @@ struct World {
     /// How many MSDUs the network has of a unit that was begun, and those that nobody got of one.
     begun: BTreeMap<u8, u16>,
     lost: u16,
+    /// Those of a unit that gave its long place.
+    gave_way: u16,
     /// Those of the arrived that hold no place: MSDUs put together from
     /// fragments.
     aside: BTreeSet<u8>,
@@ -201,6 +213,8 @@ struct Reached {
     ended_late: usize,
     /// Units of which the rest was refused at the last place.
     ended_at_last: usize,
+    /// Units that gave their long place, behind others that wait.
+    gave_way: usize,
     /// Offers of a unit that does not decapsulate at the last place.
     unread_at_last: usize,
 }
@@ -234,6 +248,8 @@ enum Given {
     /// The next one, which is copied, whole from its fragments: it holds no
     /// place.
     Msdu,
+    /// Nothing, and the port's ring stands for a long place.
+    Stands,
 }
 
 /// What the world found wrong.
@@ -249,6 +265,7 @@ impl World {
             waits: Vec::new(),
             begun: BTreeMap::new(),
             lost: 0,
+            gave_way: 0,
             aside: BTreeSet::new(),
             retained: Vec::new(),
             lent: BTreeSet::new(),
@@ -321,6 +338,10 @@ impl World {
             return steps;
         }
         steps.push(Step::Round(Given::Nothing));
+        let last = |(unit, _): &(u8, Instant)| *unit == LAST && !self.aside.contains(unit);
+        if self.left.stands > 0 && self.waits.iter().any(last) {
+            steps.push(Step::Round(Given::Stands));
+        }
         if self.arrived < self.left.units {
             steps.push(Step::Round(Given::Newcomer));
             let next = u8::try_from(self.arrived).unwrap_or(u8::MAX);
@@ -442,6 +463,49 @@ impl World {
     /// given, each decision carried out and checked.
     fn round(&mut self, then: Given, problems: &mut Problems) {
         self.core.reclaimed(core::mem::take(&mut self.returned));
+        self.drain(problems);
+        match then {
+            Given::Nothing => {}
+            Given::Stands => {
+                self.left.stands -= 1;
+                self.stands(problems);
+                self.drain(problems);
+            }
+            Given::Newcomer => {
+                let unit = self.arrive();
+                self.offer(unit, problems);
+            }
+            Given::Retained => {
+                let unit = self.arrive();
+                self.left.retains -= 1;
+                let places = Places {
+                    outside: Length::new(self.retained.len()).unwrap(),
+                    staging: self.staging,
+                };
+                let place = self.core.place(places);
+                self.retained.push(unit);
+                if place == Place::Last {
+                    self.let_go(problems);
+                }
+            }
+            Given::Closes => {
+                let unit = self.arrive();
+                self.retained.insert(0, unit);
+                self.let_go(problems);
+            }
+            Given::Msdu => {
+                let unit = self.arrive();
+                self.aside.insert(unit);
+                let line = self.line(unit);
+                let decision = self.core.offer_aside(unit, line, self.goes(line), self.now);
+                self.carried(unit, decision, Origin::Aside, problems);
+            }
+        }
+        self.closed(problems);
+    }
+
+    /// The heads, as far as the networks have room.
+    fn drain(&mut self, problems: &mut Problems) {
         for line in [VifRole::Station, VifRole::AccessPoint] {
             loop {
                 // The head the core reads, and whether as a unit or an MSDU aside.
@@ -474,39 +538,41 @@ impl World {
                 self.carried(head, decision, Origin::Head, problems);
             }
         }
-        match then {
-            Given::Nothing => {}
-            Given::Newcomer => {
-                let unit = self.arrive();
-                self.offer(unit, problems);
-            }
-            Given::Retained => {
-                let unit = self.arrive();
-                self.left.retains -= 1;
-                let places = Places {
-                    outside: Length::new(self.retained.len()).unwrap(),
-                    staging: self.staging,
-                };
-                let place = self.core.place(places);
-                self.retained.push(unit);
-                if place == Place::Last {
-                    self.let_go(problems);
+    }
+
+    /// The ring stands for a long place: the unit in the last of them goes, wherever it waits, and nobody else.
+    fn stands(&mut self, problems: &mut Problems) {
+        for line in [VifRole::Station, VifRole::AccessPoint] {
+            let at = self.waits.iter().position(|(unit, _)| {
+                *unit == LAST && !self.aside.contains(unit) && self.line(*unit) == line
+            });
+            let all = |unit: &u8| match Self::need(*unit) {
+                Need::Data((), all) => all,
+                Need::Unread(_) => 1,
+            };
+            let decision: Decision<Lent, u8, u8, (), VifRole> = self.core.gives_way(line, all);
+            match (at, decision) {
+                (None, Decision::Kept) => {}
+                (
+                    Some(at),
+                    Decision::Refused(Kind::Unit(LAST), RxRefusal::NoPlaceToWait, msdus),
+                ) => {
+                    self.waits.remove(at);
+                    let begun = self.begun.get(&LAST).copied();
+                    if msdus != all(&LAST) - begun.unwrap_or(0) {
+                        problems.push("P16 a unit that gave way was miscounted");
+                    }
+                    if begun.is_some() {
+                        self.lost += msdus;
+                    }
+                    self.gave_way += msdus;
+                    self.reached.gave_way += usize::from(at != 0);
+                    self.gone
+                        .push((LAST, Gone::Refused(RxRefusal::NoPlaceToWait)));
                 }
-            }
-            Given::Closes => {
-                let unit = self.arrive();
-                self.retained.insert(0, unit);
-                self.let_go(problems);
-            }
-            Given::Msdu => {
-                let unit = self.arrive();
-                self.aside.insert(unit);
-                let line = self.line(unit);
-                let decision = self.core.offer_aside(unit, line, self.goes(line), self.now);
-                self.carried(unit, decision, Origin::Aside, problems);
+                _ => problems.push("P17 the last long place was not given, or another one was"),
             }
         }
-        self.closed(problems);
     }
 
     /// The reorder lets go of all it retained, in its order, each offered
@@ -811,6 +877,7 @@ impl World {
         let parts = UnitsInParts {
             begun: u16::try_from(self.begun.len()).unwrap(),
             lost: self.lost,
+            gave_way: self.gave_way,
         };
         if self.core.in_parts() != parts {
             problems.push("P16 the count of units in parts is not the world's");
@@ -848,9 +915,10 @@ impl World {
         let mut gone: Vec<String> = self.gone.iter().map(|gone| format!("{gone:?}")).collect();
         gone.sort_unstable();
         format!(
-            "{ages:?}|{:?}|{}|{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{:?}",
+            "{ages:?}|{:?}|{}|{}|{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{:?}",
             self.begun,
             self.lost,
+            self.gave_way,
             self.aside,
             self.core.lent(),
             self.retained,
@@ -906,6 +974,7 @@ fn search(staging: usize, loans: u8, left: Bounds, ceiling: usize) -> Found {
             next.check(&mut problems);
             reached.unread_behind += next.reached.unread_behind;
             reached.went_on += next.reached.went_on;
+            reached.gave_way += next.reached.gave_way;
             reached.ended_late += next.reached.ended_late;
             reached.ended_at_last += next.reached.ended_at_last;
             reached.unread_at_last += next.reached.unread_at_last;
@@ -937,6 +1006,7 @@ fn run(name: &str, staging: usize, loans: u8, left: Bounds, ceiling: usize) {
     assert!(
         found.reached.unread_behind > 0
             && found.reached.unread_at_last > 0
+            && (left.stands == 0 || found.reached.gave_way > 0)
             && found.reached.went_on > 0
             && found.reached.ended_late > 0,
         "the search did not reach a unit that does not decapsulate behind a waiting one and at the last place, or one in parts to its end or to its lateness: {:?}",
@@ -963,6 +1033,7 @@ fn every_order_the_rule_is_told_keeps_its_properties() {
             holds: 1,
             stops: 1,
             halves: 0,
+            stands: 0,
         },
         2_000_000,
     );
@@ -985,6 +1056,30 @@ fn every_order_with_one_interfaces_stop_keeps_its_properties() {
             holds: 0,
             stops: 0,
             halves: 1,
+            stands: 0,
+        },
+        2_000_000,
+    );
+}
+
+/// The ring stands for a long place: the unit in the last one goes, wherever it is in its line, and those behind
+/// it go on.
+#[test]
+fn every_order_with_a_ring_that_stands_keeps_its_properties() {
+    run(
+        "the ring stands",
+        STAGING,
+        LOANS,
+        Bounds {
+            units: 7,
+            retains: 1,
+            returns: 1,
+            frees: 2,
+            ticks: 1,
+            holds: 0,
+            stops: 0,
+            halves: 0,
+            stands: 1,
         },
         2_000_000,
     );
@@ -1005,6 +1100,7 @@ fn every_order_with_two_loans_keeps_its_properties() {
             holds: 1,
             stops: 1,
             halves: 0,
+            stands: 0,
         },
         2_000_000,
     );
@@ -1025,6 +1121,7 @@ fn at_the_last_place(copy: u8) -> World {
             holds: 0,
             stops: 0,
             halves: 0,
+            stands: 0,
         },
     );
     let mut problems = Problems::new();

@@ -69,12 +69,12 @@ where
     }
 
     /// Whether the ring stands for want of a long place ([`RingServer::wants_place`]).
-    pub fn wants_place(&self, serving: &V::Serving) -> Signal {
+    pub fn wants_place(&mut self, serving: &mut V::Serving) -> Signal {
         self.server.wants_place(serving)
     }
 
     /// Spares or places went up ([`RingServer::went_up`]).
-    pub fn went_up(&self, serving: &V::Serving, hart: &V::Hart) -> Rest {
+    pub fn went_up(&mut self, serving: &mut V::Serving, hart: &V::Hart) -> Rest {
         self.server.went_up(serving, hart)
     }
 

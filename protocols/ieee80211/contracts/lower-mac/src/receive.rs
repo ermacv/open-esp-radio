@@ -20,6 +20,7 @@ use oer_protocols_ieee80211_wire::frame::{
     DecodedHeader, FrameControl, FrameControlFields, FrameType,
 };
 
+use crate::Signal;
 use crate::data::Sealed;
 use crate::life::PortBase;
 use crate::rx::RxMetadata;
@@ -168,7 +169,8 @@ impl<H> Lendable<'_, H> {
 /// It lies in the last of the few places that a unit over several buffers is joined in: lent, it would
 /// come back when the network pleases, and until then the port leaves the next such unit in the ring,
 /// and what is behind it. The engine copies it, over as many rounds as the network needs for its
-/// MSDUs, and bounds how long. The controller, which gives back what it read at once, may be lent it.
+/// MSDUs, and bounds how long; and it gives it back at once where the ring stands for it
+/// ([`Round::stands`]). The controller, which gives back what it read at once, may be lent it.
 #[must_use = "a taken unit is released: dropped, it leaves its place taken until the stop"]
 #[derive(Debug)]
 pub struct Last<'id, H> {
@@ -328,6 +330,10 @@ pub trait ReceivePort<'id>: PortBase<'id> {
     /// unit's metadata says of its key is said of the keys installed now
     /// ([`RxCryptoStatus`](crate::RxCryptoStatus)).
     fn round_service(&mut self, seal: &Sealed, staged: &mut StagedPlaces);
+    /// Whether the ring stands, behind the service of this round, for a unit over several buffers that has no
+    /// place: every one is out, and no unit comes from the ring until one of them is back. Raised for that
+    /// alone: a port that cannot tell says nothing.
+    fn round_stands(&mut self, seal: &Sealed) -> Signal;
     /// Take the unit staged at `place`: its head and evidence stay there. `None`: no unit is
     /// staged there.
     fn round_take(&mut self, seal: &Sealed, place: Index<PLACES>) -> Option<Taken<Self::Held>>;
@@ -530,6 +536,15 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
             Taken::Lendable(held) => Lendable { place, held, brand }.into(),
             Taken::Last(held) => Last { place, held, brand }.into(),
         })
+    }
+
+    /// Whether the ring stands for a unit over several buffers that has no place: one that waits in the
+    /// last of them ([`UnitHandle::Last`]) stops all that is received. Quiet before the ring was serviced.
+    pub fn stands(&mut self) -> Signal {
+        match self.staged {
+            Some(_) => self.port.round_stands(&self.seal),
+            None => Signal::Quiet,
+        }
     }
 
     /// A taken unit, read in place.

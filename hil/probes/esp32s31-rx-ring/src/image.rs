@@ -2582,7 +2582,7 @@ async fn running<'x>(
                 // answer awaited.
                 let (words, reader) = up
                     .reader
-                    .read((&kept.receive, &up.running), kept.own, &kept.timer)
+                    .read((&mut kept.receive, &mut up.running), kept.own, &kept.timer)
                     .await;
                 up.reader = reader;
                 let ring = words.map(|words| {
@@ -2668,7 +2668,7 @@ async fn running<'x>(
                 wait_micros(&kept.timer, u64::from(request.millis) * 1_000).await;
                 let (words, reader) = up
                     .reader
-                    .read((&kept.receive, &up.running), kept.own, &kept.timer)
+                    .read((&mut kept.receive, &mut up.running), kept.own, &kept.timer)
                     .await;
                 up.reader = reader;
                 let stood = words.map_or(service::Stood::Refused(Refusal::NotServed), |words| {

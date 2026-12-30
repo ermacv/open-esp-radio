@@ -193,7 +193,10 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   round (`Lent::hand_in`), which frees the staging place and gives the long one back to the ring's server. All
   long places but one may be with the network: the unit that is taken while the others are is told as the
   last (`Taken::Last`), so the network holds up no ring. The controller may be lent any. A ring that
-  stands for a long place asks for no round until one is handed in (`RingServer::wants_place`).
+  stands for a long place asks for no round until one is handed in, and a round says so to the engine
+  (`RingServer::wants_place`). The keeper of a level of its own says it by its indication at each service
+  that ended so. The port forgets it as a place went up, and pends the keeper behind that: one that lacks
+  another says it anew.
 
 The crate names no executor and no hart. It is written over the
 platform's level-task contract: the keeper raises the port and waits for
