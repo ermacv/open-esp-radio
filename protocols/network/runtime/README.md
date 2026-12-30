@@ -103,7 +103,8 @@ since, or the port is another; then it fills each buffer that the port
 lends, until it lends none or the turn's frames are spent. How many those are is the image's
 value, `LongestTurn`: 8 or 32. A turn that wrote a frame of video or
 voice ends at eight. Before the ninth frame, and each eighth behind that, it looks for received
-frames, eight at the most: a turn of 32 takes in as many as four of eight. The port is told of what was written at the end of the turn, before the service
+frames, eight at the most: a turn of 32 takes in as many as four of eight. A network on a hart of its own looks once more
+where it found so many (`LongestTurn::CHAIN_ON_ITS_OWN_HART`): its radio brings a dozen while eight go out. The port is told of what was written at the end of the turn, before the service
 yields: so no other task's turn lies between a frame and the port's hearing of it. A turn takes as many
 commands of a socket as it may publish, for a frame goes in the turn that took its command, and each
 answer to the port counts what lies in the socket's lane yet, so that the port lends for all of it at

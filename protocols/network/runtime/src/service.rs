@@ -47,20 +47,46 @@ pub(crate) const TURN_FRAMES: usize = 8;
 /// long as the turn.
 ///
 /// Before the ninth frame that it publishes, and each eighth behind that, a turn looks for received ones, eight at the
-/// most, so that a long turn takes in as many frames as short ones that publish the same.
+/// most, so that a long turn takes in as many frames as short ones that publish the same;
+/// [`Self::CHAIN_ON_ITS_OWN_HART`] looks once more where the first look found so many.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct LongestTurn(u8);
+pub struct LongestTurn {
+    frames: u8,
+    looks: Looks,
+}
+
+/// How often a turn that publishes looks for received frames behind each eight that it sent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Looks {
+    Once,
+    /// Again where the first look was full.
+    Twice,
+}
 
 impl LongestTurn {
     /// Eight frames: for a network that shares its hart with tasks that are to be asked soon.
-    pub const SHORT: Self = Self(TURN_PROMPT);
+    pub const SHORT: Self = Self {
+        frames: TURN_PROMPT,
+        looks: Looks::Once,
+    };
     /// The longest chain of a radio, so that a stream gives it a whole one at a time. 32 datagrams of 1 472 octets
     /// took an ESP32-S31 5.2 ms at the longest seen, its radio's level among them.
-    pub const CHAIN: Self = Self(32);
+    pub const CHAIN: Self = Self {
+        frames: 32,
+        looks: Looks::Once,
+    };
+    /// The same for a network that has a hart of its own beside its radio's. While eight datagrams go out the radio
+    /// brings a dozen, and a turn that reads eight of them leaves four each time, until one that the air
+    /// acknowledged finds no place. A network below its radio's level gains nothing by it, for the radio takes the hart
+    /// from it as it brings them.
+    pub const CHAIN_ON_ITS_OWN_HART: Self = Self {
+        frames: 32,
+        looks: Looks::Twice,
+    };
 
     /// The frames, and the commands of a lane.
     pub(crate) const fn frames(self) -> usize {
-        self.0 as usize
+        self.frames as usize
     }
 }
 
@@ -74,12 +100,12 @@ const fn is_prompt(priority: Priority) -> bool {
     priority.number().get() >= 4
 }
 /// The most received frames, each of the interface's MTU at the most, that a service reads and may
-/// copy between two looks for a buffer at its port ([`FramePort::lend`]); at a look it writes one
-/// more. Every turn looks, behind its intake, whether or not anything waits.
+/// copy between two looks for a buffer at its port ([`FramePort::lend`]): eight, and as a turn publishes twice as
+/// many at the most; at a look it writes one more. Every turn looks, behind its intake, whether or not anything waits.
 ///
 /// How long that takes is the image's to measure, with what else its program runs on the level: a
 /// port that waits for its buffers has a time for it.
-pub const FRAMES_BETWEEN_LOOKS: usize = TURN_FRAMES;
+pub const FRAMES_BETWEEN_LOOKS: usize = 2 * TURN_FRAMES;
 /// What of the waiting the port has not heard of in this turn.
 #[derive(Clone, Copy, Debug)]
 struct Heard {
@@ -1570,7 +1596,7 @@ impl<
     /// its answer, so no cancellation can leave one unanswered. A buffer for what no longer waits
     /// goes back unused.
     ///
-    /// Behind each [`TURN_FRAMES`] it looks for received frames, which `took` says of; where some came, all that may
+    /// Behind each [`TURN_FRAMES`] it looks for received frames, once or twice ([`LongestTurn`]), which `took` says of; where some came, all that may
     /// go is raised anew, since what is owed for them goes first.
     #[inline(never)]
     fn publish(
@@ -1601,6 +1627,12 @@ impl<
             if waits && frames >= looks_at {
                 looks_at = looks_at.saturating_add(TURN_FRAMES);
                 *took = self.take_in(port, now, events, tally);
+                if (self.longest.looks, *took) == (Looks::Twice, Took::Full) {
+                    *took = match self.take_in(port, now, events, tally) {
+                        Took::Nothing => Took::All,
+                        more => more,
+                    };
+                }
                 if *took != Took::Nothing {
                     next = self.raise(port, now, heard, tally);
                     waits = next.is_some();

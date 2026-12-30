@@ -19,7 +19,7 @@ use oer::esp32s31::{
     console, idle_of, name,
 };
 use oer::network::Eui48;
-use oer::network::runtime::ConfigurationWatch;
+use oer::network::runtime::{ConfigurationWatch, LongestTurn};
 use oer::station::{
     ArbiterPolicy, Decibels, Engines, Pair, PhyFormat, ScanChannel, ScanChannels, ScanEnds,
     StaPhyRequest, StationListenInterval, Width,
@@ -224,6 +224,7 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
         network,
         NETWORK.take(memory),
         (addresses.station.get(), u64::from(seed)),
+        LongestTurn::CHAIN,
     );
 
     let mut clocks = chip.crypto_clocks.sharing(shares.crypto);
