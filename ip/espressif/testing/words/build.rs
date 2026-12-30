@@ -9,6 +9,8 @@ const UNITS: &[&str] = &[
     "fe",
     "modem-pwr",
     "sha",
+    "spi-mem-c",
+    "spi-mem-s",
     "spi1-mem-c",
     "spi1-mem-s",
     "systimer",

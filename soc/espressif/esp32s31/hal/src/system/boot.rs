@@ -39,12 +39,16 @@ pub use soc::Soc;
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct PsramParts {
     pub clock: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::PsramControllerClock,
-    pub controller: oer_soc_espressif_esp32s31_ip_memspi2_block::PsramController,
+    pub controller: oer_ip_espressif_spi_mem_s_block::PsramController<
+        oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::PsramControllerPlaced,
+    >,
     pub port: oer_ip_espressif_spi1_mem_s_block::PsramCommandPort<
         oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::PsramPortPlaced,
     >,
     pub pads: oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads,
-    pub mmu: oer_soc_espressif_esp32s31_ip_memspi2_block::PsramMmu,
+    pub mmu: oer_ip_espressif_spi_mem_s_block::PsramMmu<
+        oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::PsramControllerPlaced,
+    >,
 }
 
 /// The flash's two controllers as the root hands them to the bootstrap,
@@ -53,19 +57,21 @@ pub struct PsramParts {
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct FlashParts {
     pub clock: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::FlashControllerClock,
-    pub controller: oer_soc_espressif_esp32s31_ip_spi_mem_c_block::FlashController,
+    pub controller: oer_ip_espressif_spi_mem_c_block::FlashController<
+        oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::FlashControllerPlaced,
+    >,
     pub port: oer_ip_espressif_spi1_mem_c_block::FlashCommandPort<
         oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::FlashPortPlaced,
     >,
 }
 
+use oer_ip_espressif_spi_mem_c_block::InputTiming;
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     BusDividers, ClockRates, CpuRoot, MAX_MEM, MemDivider, rates,
 };
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CPLL, CPLL_320, CpllDividers};
-use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::InputTiming;
 
 #[cfg(test)]
 mod register_tests;

@@ -9,6 +9,7 @@ use oer_hil_services_flash_reset::{
 };
 use oer_soc_espressif_esp32s31_composition::console::{self, Device};
 
+use oer_ip_espressif_spi_mem_c_block::EntryIndex;
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_placement::{Place, pinned};
 use oer_soc_espressif_esp32s31_composition::{
@@ -19,7 +20,6 @@ use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
 use oer_soc_espressif_esp32s31_drivers_flash::WINDOW;
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_soc_espressif_esp32s31_hal::system::root::FlashParts;
-use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::EntryIndex;
 use oer_soc_espressif_family_platform_executor::{Root, Waits};
 use oer_soc_espressif_family_platform_runtime::name;
 

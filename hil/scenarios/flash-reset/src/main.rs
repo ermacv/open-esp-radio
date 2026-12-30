@@ -43,7 +43,7 @@ const ANSWER: Duration = Duration::from_secs(5);
 /// The flash MMU's entries (`oer_soc_espressif_esp32s31_drivers_flash::WINDOW`).
 const ENTRIES: u16 = 1024;
 
-/// `MMU_ITEM_CONTENT.VALID` (`spi-mem-c.toml`, bit 12) and `PADDR` (bits
+/// `MMU_ITEM_CONTENT.VALID` (`ip/espressif/spi-mem-c/facts/type.toml`, bit 12) and `PADDR` (bits
 /// 10:0).
 const VALID: u32 = 1 << 12;
 const PAGE: u32 = 0x7ff;

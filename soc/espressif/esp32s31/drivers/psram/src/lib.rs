@@ -57,6 +57,7 @@
 #[cfg(test)]
 extern crate std;
 
+use oer_ip_espressif_spi_mem_s_block::{PsramController, PsramMmu};
 use oer_ip_espressif_spi1_mem_s_block::PsramCommandPort;
 use oer_portable_bus_byte_registers::FieldValue;
 use oer_portable_machine_mmio::Placement;
@@ -65,13 +66,14 @@ use oer_portable_values_bounded::{Index, Length, bits::U32};
 use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_ip_cache_block::{Lines, LinesRefused};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, PsramControllerClock};
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
+    BootClocks, PsramControllerClock, PsramControllerPlaced,
+};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{Fault, Master, Request};
 use oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::MemoryPllDivider;
-use oer_soc_espressif_esp32s31_ip_memspi2_block::{self as memspi2, PsramController, PsramMmu};
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls, PsramSupplyLevel};
-use oer_soc_espressif_esp32s31_knowledge::supply::Microvolts;
+use oer_soc_espressif_esp32s31_knowledge::{memory, supply::Microvolts};
 use oer_soc_espressif_family_boot::{
     BootFailure,
     wait::{BootWait, WaitFailure},
@@ -86,8 +88,20 @@ pub use sequence::bring_up;
 #[cfg(test)]
 mod tests;
 
-/// The PSRAM window's bytes: the most a profile's size can be.
-pub const WINDOW_BYTES: usize = memspi2::WINDOW_BYTES as usize;
+/// The PSRAM MMU window's first virtual address: `[memory] psram-window`'s
+/// origin, the chip facts' rendered value.
+pub(crate) const WINDOW_BASE: u32 = memory::PSRAM_WINDOW.start;
+
+/// The PSRAM window's bytes, `[memory] psram-window`'s length: the most a profile's size can be.
+pub const WINDOW_BYTES: usize = const {
+    match memory::PSRAM_WINDOW
+        .end
+        .checked_sub(memory::PSRAM_WINDOW.start)
+    {
+        Some(bytes) => bytes as usize,
+        None => panic!("a rendered window ends after its start"),
+    }
+};
 
 /// The PSRAM's size in bytes, at most its window's.
 pub type Size = Length<WINDOW_BYTES>;
@@ -197,7 +211,7 @@ impl PsramProfile {
         memory_pll_analog: MemoryPllAnalog,
         search: read_point::ReadSearch,
     ) -> Result<Self, LinesRefused> {
-        match Lines::cover(memspi2::WINDOW_BASE, size.to_u32()) {
+        match Lines::cover(WINDOW_BASE, size.to_u32()) {
             Ok(_) => Ok(Self {
                 size,
                 memory_pll_analog,
@@ -275,7 +289,7 @@ pub struct PsramDevices<
     B = oer_soc_espressif_esp32s31_ip_pmu_block::Placed,
     C = oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::Placed,
     D = oer_soc_espressif_esp32s31_ip_pmu_block::Placed,
-    E = memspi2::Placed,
+    E = PsramControllerPlaced,
     F = oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::PsramPortPlaced,
     G = oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::Placed,
     N = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Placed,
@@ -343,7 +357,7 @@ impl From<WaitFailure> for PsramStartFailure {
 
 /// A bring-up that lent nothing: the MMU's owner, kept, and why.
 #[derive(Debug, Eq, PartialEq)]
-pub struct NotMapped<M = PsramMmu> {
+pub struct NotMapped<M = PsramMmu<PsramControllerPlaced>> {
     pub(crate) mmu: M,
     pub(crate) failure: PsramStartFailure,
 }

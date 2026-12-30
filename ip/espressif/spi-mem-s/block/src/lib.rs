@@ -1,15 +1,15 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! The PSRAM's cache-side controller, `MEMSPI2` (the vendor's
-//! `PSRAM_MSPI0`): two devices over the block's two PAC parts.
+//! Espressif's controller by which the cache reaches the PSRAM (the vendor's
+//! `PSRAM_MSPI0`): two devices over the unit's two divisions.
 //!
-//! - [`PsramController`], over `Memspi2Psram`: its bus clock, the DLL of
+//! - [`PsramController`], over `Controller`: its bus clock, the DLL of
 //!   the data strobe's timing, the chip select's timing and the cache's
 //!   octal DDR access.
-//! - [`PsramMmu`], over `Memspi2PsramMmu`: the PSRAM MMU's entries, an
-//!   entry's index then its content, in the window [`WINDOW_BASE`] of the
-//!   chip facts' memory map.
+//! - [`PsramMmu`], over `Mmu`: the PSRAM MMU's entries, an
+//!   entry's index then its content. Which addresses the entries stand for,
+//!   and how many bytes one maps, the chip says.
 //!
 //! Each atom writes its block's words as the vendor's sequence does, with
 //! the vendor's values for the AP octal PSRAM at 250 MHz; none decides.
@@ -30,17 +30,19 @@ extern crate std;
 use oer_portable_bus_contracts_command_port::{
     ChipSelectTiming, Dummy, MappedAccess, MappedWrite, OctalDdr,
 };
-use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::{Index, bits::U32};
-use oer_soc_espressif_esp32s31_knowledge::memory;
-use oer_soc_espressif_esp32s31_pac::{
-    dictionaries::MspiClockDivision,
-    instances,
-    spi_mem_s::{MMU_ENTRIES, Memspi2Psram, Memspi2PsramMmu, mmu_item_content},
-};
 
-/// The cache's controller's place in the chip: its instance's base.
-pub type Placed = At<instances::Memspi2>;
+use registers::{Controller, MMU_ENTRIES, Mmu, dictionaries::MspiClockDivision, mmu_item_content};
+
+/// The registers and the divisions, rendered from the unit's facts.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "generated, for good: the value form of a one-bit field (`assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument"
+)]
+pub mod registers {
+    include!(concat!(env!("OUT_DIR"), "/registers.rs"));
+}
 
 #[cfg(test)]
 mod tests;
@@ -88,13 +90,13 @@ impl ClockDivider {
 
 /// The PSRAM's cache-side controller.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct PsramController<P: Placement = Placed> {
-    words: Memspi2Psram<P>,
+pub struct PsramController<P: Placement> {
+    words: Controller<P>,
 }
 
 impl<P: Placement> PsramController<P> {
     /// The device over its part, untouched.
-    pub const fn new(words: Memspi2Psram<P>) -> Self {
+    pub const fn new(words: Controller<P>) -> Self {
         Self { words }
     }
 
@@ -204,24 +206,6 @@ impl<P: Placement> PsramController<P> {
     }
 }
 
-/// The PSRAM MMU window's first virtual address: `[memory] psram-window`'s
-/// origin, the chip facts' rendered value.
-pub const WINDOW_BASE: u32 = memory::PSRAM_WINDOW.start;
-
-/// The PSRAM MMU window's bytes: `[memory] psram-window`'s length.
-pub const WINDOW_BYTES: u32 = const {
-    match memory::PSRAM_WINDOW
-        .end
-        .checked_sub(memory::PSRAM_WINDOW.start)
-    {
-        Some(bytes) => bytes,
-        None => panic!("a rendered window ends after its start"),
-    }
-};
-
-/// The bytes one entry maps: `[staged] mmu-page-bytes`.
-pub const PAGE_BYTES: u32 = memory::MMU_PAGE_BYTES;
-
 /// The PSRAM MMU's entries.
 pub const ENTRIES: usize = MMU_ENTRIES as usize;
 
@@ -255,13 +239,13 @@ pub enum Entry {
 /// `components/soc/esp32s31/include/soc/ext_mem_defs.h:59-76`; plaintext
 /// PSRAM: esp-hal 1f646c5 `esp-hal/src/psram/oct_hex.rs:24-33`.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct PsramMmu<P: Placement = Placed> {
-    words: Memspi2PsramMmu<P>,
+pub struct PsramMmu<P: Placement> {
+    words: Mmu<P>,
 }
 
 impl<P: Placement> PsramMmu<P> {
     /// The device over its part, untouched.
-    pub const fn new(words: Memspi2PsramMmu<P>) -> Self {
+    pub const fn new(words: Mmu<P>) -> Self {
         Self { words }
     }
 

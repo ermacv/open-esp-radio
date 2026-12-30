@@ -1,10 +1,8 @@
 //! The flash MMU: its table lent to the family's mapping, and the image
 //! mapped through it.
 
+use oer_ip_espressif_spi_mem_c_block::{ENTRIES, EntryIndex, FlashController, PAGE_BITS, Page};
 use oer_portable_machine_mmio::Placement;
-use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{
-    ENTRIES, EntryIndex, FlashController, PAGE_BITS, Page,
-};
 use oer_soc_espressif_esp32s31_knowledge::memory::{self, MMU_PAGE_BYTES};
 use oer_soc_espressif_family_boot::{
     BootFailure,

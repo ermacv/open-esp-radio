@@ -1,0 +1,23 @@
+# How the cache's controller of the PSRAM divides among its owners, and what it asks of the SoC
+# around it. A chip binds the roles for its instance.
+
+[inputs]
+clocks = ["system", "pll", "core"]
+resets = ["axi", "apb"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_S_REG_H"]
+
+[[divisions]]
+name = "Controller"
+registers = ["CTRL1", "CACHE_FCTRL", "CACHE_SCTRL", "SRAM_CMD", "SRAM_DRD_CMD", "SRAM_DWR_CMD", "SRAM_CLK", "SMEM_DDR", "TIMING_CALI", "SMEM_TIMING_CALI", "SMEM_AC"]
+description = "The cache's way to the PSRAM: the clock, the strobe's delay line, the chip select and the access, the PSRAM driver's."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_S_REG_H"]
+
+[[divisions]]
+name = "Mmu"
+registers = ["MMU_ITEM_CONTENT", "MMU_ITEM_INDEX"]
+description = "The PSRAM MMU's entries, whose owner ends with the loan of the mapped memory."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_S_REG_H"]
+
+[undivided]
+registers = ["CMD", "CTRL", "CTRL2", "CLOCK", "USER", "USER1", "USER2", "RD_STATUS", "MISC", "FSM", "INT_ENA", "INT_CLR", "INT_RAW", "INT_ST", "DDR", "DLL_DLY_DB", "DLL_DB_ST0", "DLL_DB_ST1", "FMEM_PMS%s_ATTR", "FMEM_PMS%s_ADDR", "FMEM_PMS%s_SIZE", "SMEM_PMS%s_ATTR", "SMEM_PMS%s_ADDR", "SMEM_PMS%s_SIZE", "PMS_REJECT", "PMS_REJECT_ADDR", "ECC_CTRL", "ECC_ERR_ADDR", "AXI_ERR_ADDR", "SMEM_ECC_CTRL", "SMEM_AXI_ADDR_CTRL", "AXI_ERR_RESP_EN", "DIN_MODE", "DIN_NUM", "DOUT_MODE", "SMEM_DIN_MODE", "SMEM_DIN_NUM", "SMEM_DOUT_MODE", "SMEM_DIN_HEX_MODE", "SMEM_DIN_HEX_NUM", "SMEM_DOUT_HEX_MODE", "CLOCK_GATE", "NAND_FLASH_EN", "NAND_FLASH_SR_ADDR0", "NAND_FLASH_SR_DIN0", "NAND_FLASH_CFG_DATA0", "NAND_FLASH_CFG_DATA1", "NAND_FLASH_CFG_DATA2", "NAND_FLASH_CMD_LUT0", "NAND_FLASH_SPI_SEQ0", "XTS_PLAIN_BASE", "XTS_LINESIZE", "XTS_DESTINATION", "XTS_PHYSICAL_ADDRESS", "XTS_TRIGGER", "XTS_RELEASE", "XTS_DESTROY", "XTS_STATE", "XTS_DATE", "MMU_POWER_CTRL", "DPA_CTRL", "XTS_PSEUDO_ROUND_CONF", "REGISTERRND_ECO_HIGH", "REGISTERRND_ECO_LOW", "DATE"]
+reason = "No owner yet: no driver reaches these words."

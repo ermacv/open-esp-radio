@@ -1,12 +1,12 @@
 //! Both controllers at rest: the one place that writes what a running
 //! transfer may not meet, whose words lie in three blocks.
 
+use oer_ip_espressif_spi_mem_c_block::{Closed, Drained, InputTiming};
 use oer_ip_espressif_spi1_mem_c_block::FlashCommandPort;
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::Deadlines;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{FlashClock, FlashControllerClock, Reset};
-use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{Closed, Drained, InputTiming};
 use oer_soc_espressif_family_boot::{
     WaitFailure,
     wait::{BootDeadline, BootWait},

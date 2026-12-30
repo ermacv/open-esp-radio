@@ -10,6 +10,7 @@ use oer_ip_ap_memory_octal_psram_block::{
     speeds::{self, Speed},
     write_pair,
 };
+use oer_ip_espressif_spi_mem_s_block::{self as controller, EntryIndex, PsramMmu};
 use oer_ip_espressif_spi1_mem_s_block::{self as memspi3, Ended, PsramCommandPort};
 use oer_portable_bus_contracts_command_port::{
     CommandPort, INPUT_WORDS, Input, MappedAccess, MappedCommand, MappedWrite, OUTPUT_WORDS,
@@ -23,9 +24,8 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     ReferenceDivider, ReferenceDividers, Reset,
 };
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::write_field;
-use oer_soc_espressif_esp32s31_ip_memspi2_block::{self as memspi2, EntryIndex, PsramMmu};
 use oer_soc_espressif_esp32s31_ip_pmu_block::CurrentLimit;
-use oer_soc_espressif_esp32s31_knowledge::devices::PSRAM_CHIP_SELECT;
+use oer_soc_espressif_esp32s31_knowledge::{devices::PSRAM_CHIP_SELECT, memory};
 use oer_soc_espressif_family_boot::{
     mmu::{self, MappedRange, MmuRegisters, MmuWindow},
     wait::{Boot, BootDeadline, BootWait, WaitFailure},
@@ -35,7 +35,7 @@ use oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::{PsramPads, ReadPoint};
 
 use crate::{
     MEMORY_PLL, NotMapped, PSRAM_CLOCK, PsramDevices, PsramProfile, PsramStartFailure, PsramWaits,
-    Size,
+    Size, WINDOW_BASE,
     read_point::{BLOCK_BYTES, ReadPointTaken, ReadSearch, data, longest},
 };
 
@@ -50,8 +50,8 @@ const DIVISOR: u32 = const {
 };
 
 /// The controller's bus clock from [`DIVISOR`].
-pub(crate) const CONTROLLER_CLOCK: memspi2::ClockDivider = const {
-    match memspi2::ClockDivider::new(DIVISOR) {
+pub(crate) const CONTROLLER_CLOCK: controller::ClockDivider = const {
+    match controller::ClockDivider::new(DIVISOR) {
         Some(divider) => divider,
         None => panic!("the controller's clock word holds the divisor"),
     }
@@ -171,14 +171,14 @@ const REFERENCE_DIVIDERS: ReferenceDividers = ReferenceDividers {
 };
 
 /// The PSRAM MMU's window: the chip facts' rendered base
-/// ([`memspi2::WINDOW_BASE`]) and page, the PAC's entries and page field.
+/// ([`WINDOW_BASE`]) and page, the unit's entries and page field.
 ///
 /// SOURCE: ESP-IDF 4d80c1b2
 /// `components/soc/esp32s31/include/soc/ext_mem_defs.h:19,76,85,94`
 /// (`SOC_MMU_PAGE_SIZE`, `SOC_MMU_PSRAM_VALID_VAL_MASK` 0x3ff,
 /// `SOC_MMU_ENTRY_NUM`, `SOC_MMU_PSRAM_VADDR_BASE`).
-pub(crate) const WINDOW: MmuWindow<{ memspi2::ENTRIES }, { memspi2::PAGE_BITS }> = const {
-    match MmuWindow::new(memspi2::WINDOW_BASE, memspi2::PAGE_BYTES) {
+pub(crate) const WINDOW: MmuWindow<{ controller::ENTRIES }, { controller::PAGE_BITS }> = const {
+    match MmuWindow::new(WINDOW_BASE, memory::MMU_PAGE_BYTES) {
         Some(window) => window,
         None => panic!("the PSRAM MMU's pages fill its window"),
     }
@@ -187,18 +187,18 @@ pub(crate) const WINDOW: MmuWindow<{ memspi2::ENTRIES }, { memspi2::PAGE_BITS }>
 /// The PSRAM MMU's table, lent to the family's mapping.
 pub(crate) struct Mmu<'a, P: Placement>(pub(crate) &'a mut PsramMmu<P>);
 
-impl<P: Placement> MmuRegisters<{ memspi2::ENTRIES }, { memspi2::PAGE_BITS }> for Mmu<'_, P> {
-    const WINDOW: MmuWindow<{ memspi2::ENTRIES }, { memspi2::PAGE_BITS }> = WINDOW;
+impl<P: Placement> MmuRegisters<{ controller::ENTRIES }, { controller::PAGE_BITS }> for Mmu<'_, P> {
+    const WINDOW: MmuWindow<{ controller::ENTRIES }, { controller::PAGE_BITS }> = WINDOW;
 
-    fn read_entry(&mut self, index: EntryIndex) -> mmu::Entry<{ memspi2::PAGE_BITS }> {
+    fn read_entry(&mut self, index: EntryIndex) -> mmu::Entry<{ controller::PAGE_BITS }> {
         match self.0.read_entry(index) {
-            memspi2::Entry::Free => mmu::Entry::Free,
-            memspi2::Entry::Page(page) => mmu::Entry::Page(page),
-            memspi2::Entry::Foreign => mmu::Entry::Foreign,
+            controller::Entry::Free => mmu::Entry::Free,
+            controller::Entry::Page(page) => mmu::Entry::Page(page),
+            controller::Entry::Foreign => mmu::Entry::Foreign,
         }
     }
 
-    fn write_entry(&mut self, index: EntryIndex, page: memspi2::Page) {
+    fn write_entry(&mut self, index: EntryIndex, page: controller::Page) {
         self.0.write_entry(index, page);
     }
 }
@@ -216,7 +216,7 @@ impl<P: Placement> MmuRegisters<{ memspi2::ENTRIES }, { memspi2::PAGE_BITS }> fo
 #[cfg(target_arch = "riscv32")]
 pub fn bring_up<K: Clock<Boot> + ?Sized>(
     devices: PsramDevices<'_>,
-    mmu: PsramMmu,
+    mmu: PsramMmu<oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::PsramControllerPlaced>,
     cache: SyncEngine<'_>,
     profile: PsramProfile,
     waits: PsramWaits,

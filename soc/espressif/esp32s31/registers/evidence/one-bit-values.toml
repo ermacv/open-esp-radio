@@ -35,15 +35,3 @@ description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_
 [[sources]]
 id = "ESP_IDF_4D80C1B2_S31_CLIC_SHV"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/riscv/vectors_clic.S:44-48: the CPU enters the common MTVEC entry for an interrupt configured as non-vectored, CLIC_INT_ATTR.shv = 0; one selects the line's hardware vector."
-
-[[sources]]
-id = "ESP_IDF_4D80C1B2_S31_MSPI_DDR_CMD_DIS"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/soc/esp32s31/register/soc/spi1_mem_s_reg.h:1429-1431 (SPI1_MEM_S_FMEM_DDR_CMD_DIS) and spi_mem_s_reg.h:1573-1575 (SPI_FMEM_S_DDR_CMD_DIS), 1698-1700 (SPI_SMEM_S_DDR_CMD_DIS): the bit disables dual edge in the command phase in DDR mode."
-
-[[sources]]
-id = "ESP_IDF_4D80C1B2_S31_MSPI_CLK_EQU_SYSCLK"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/soc/esp32s31/register/soc/spi_mem_s_reg.h:385-388 (SPI_MEM_S_CLK_EQU_SYSCLK: 1, one-division mode, the bus clock equals the MSPI module clock), 1070-1074 (SPI_MEM_S_SCLK_EQU_SYSCLK: 1, spi_mem_clk equals the system clock; 0, it is divided from it) and spi_mem_c_reg.h:397-400 (SPI_MEM_C_CLK_EQU_SYSCLK, as the first)."
-
-[[sources]]
-id = "ESP_IDF_4D80C1B2_S31_PSRAM_BUS_CLOCK"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:488-500: psram_ctrlr_ll_set_bus_clock writes SPI_MEM_S_SCLK_EQU_SYSCLK (MSPI2) or SPI1_MEM_S_CLK_EQU_SYSCLK (MSPI3) alone for a divider of one and the divider's counts otherwise: one is the undivided clock."
