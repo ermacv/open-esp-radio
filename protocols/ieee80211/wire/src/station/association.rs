@@ -10,7 +10,6 @@ use super::{
 use crate::address::OwnAddress;
 use crate::channel_switch::{
     OperatingClass, OperatingClassSaid, SupportedOperatingClasses, station_extended_capabilities,
-    with_station_capabilities,
 };
 use crate::element::{ElementId, ElementIdExtension};
 use crate::ht::{
@@ -143,14 +142,11 @@ pub struct AssociationCapabilities {
     pub ht: HtLocalCapabilities,
     /// The HE Capabilities element of an HE request.
     pub he: [u8; 24],
-    /// What an HE request's Extended Capabilities element says beside the extended channel switch,
-    /// which every request says; `None` says that alone.
-    pub he_extended: Option<[u8; EXTENDED_CAPABILITIES_LEN]>,
     pub wmm: [u8; 9],
 }
 
-/// The Extended Capabilities element of an HE request.
-const EXTENDED_CAPABILITIES_LEN: usize = 14;
+/// The Extended Capabilities element of each request.
+const EXTENDED_CAPABILITIES_LEN: usize = station_extended_capabilities(None).len();
 
 /// The PHY elements a request carries, chosen with its access point
 /// before the request is built: an HE request carries its power elements
@@ -199,7 +195,6 @@ pub const ASSOCIATION_REQUEST_CAPACITY: usize = {
             HtAmpduParameters::from_bytes([0]),
         ),
         he: [0; 24],
-        he_extended: None,
         wmm: [0; 9],
     };
     MANAGEMENT_HEADER_LEN
@@ -319,18 +314,9 @@ impl AssociationRequest<'_> {
         ];
         let power_capability = power_capability.map(|value| value.encode());
         let he_ul_mu_power = he_ul_mu_power.map(|value| value.encode());
-        // Where an HE request has its Extended Capabilities, behind the WMM element, is the vendor's
-        // place for it; every other request has them in the standard's, before it
-        // (IEEE Std 802.11-2024, Table 9-64).
-        let extended = capabilities
-            .he_extended
-            .map(|element| with_station_capabilities(element, ht_capability));
-        let alone = station_extended_capabilities(ht_capability);
-        let (before_wmm, behind_wmm): (&[u8], &[u8]) = match (he_capability, &extended) {
-            (None, _) => (&alone, &[]),
-            (Some(_), None) => (&[], &alone),
-            (Some(_), Some(extended)) => (&[], extended),
-        };
+        // The Extended Capabilities stand before the WMM element, a vendor-specific one, which is the last
+        // (IEEE Std 802.11-2024, Table 9-64). The vendor's HE request has them behind it.
+        let extended = station_extended_capabilities(ht_capability);
         // SOURCE(esp32s31): complete `libnet80211.a[ieee80211_output.o]::
         // ieee80211_assoc_req_construct` appends Extended Supported Rates
         // only after the selected RSN and the HE Power Capability.
@@ -356,13 +342,12 @@ impl AssociationRequest<'_> {
             he_ul_mu_power
                 .as_ref()
                 .map_or(&[], |value| value.as_slice()),
-            before_wmm,
+            &extended,
             if ht_capability.is_some() {
                 &capabilities.wmm
             } else {
                 &[]
             },
-            behind_wmm,
             selection.as_ref().map_or(&[], |value| value.as_slice()),
         ])
         .write(output)

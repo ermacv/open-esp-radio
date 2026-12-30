@@ -536,8 +536,25 @@ impl HeMcsNssSupport {
         }
     }
 
-    pub const fn supports_mcs9(self) -> bool {
-        matches!(self, Self::Mcs0To9 | Self::Mcs0To11)
+    /// The support of one stream up to `highest`; none where there is no such MCS, or one below 7, for
+    /// which the map has no code.
+    pub const fn up_to(highest: Option<crate::phy::HeMcs>) -> Self {
+        match highest {
+            Some(mcs) if mcs.index() >= 11 => Self::Mcs0To11,
+            Some(mcs) if mcs.index() >= 9 => Self::Mcs0To9,
+            Some(mcs) if mcs.index() >= 7 => Self::Mcs0To7,
+            Some(_) | None => Self::NotSupported,
+        }
+    }
+
+    /// Whether a device of this support has each HE-MCS of `other`, on one stream.
+    pub const fn has(self, other: Self) -> bool {
+        match other {
+            Self::NotSupported => true,
+            Self::Mcs0To7 => !matches!(self, Self::NotSupported),
+            Self::Mcs0To9 => matches!(self, Self::Mcs0To9 | Self::Mcs0To11),
+            Self::Mcs0To11 => matches!(self, Self::Mcs0To11),
+        }
     }
 
     /// The two-bit Max HE-MCS For n SS code of this support.
@@ -626,8 +643,11 @@ impl HeCapabilities {
         HeMcsNssSupport::one_stream_from_map(self.transmit_mcs_map)
     }
 
-    pub const fn supports_bidirectional_mcs9(self) -> bool {
-        self.receive_nss1().supports_mcs9() && self.transmit_nss1().supports_mcs9()
+    /// Whether it has HE-MCS 0 to 7 of one stream both ways, which each HE station has
+    /// (IEEE Std 802.11-2024, 27.1.1).
+    pub const fn has_one_stream(self) -> bool {
+        self.receive_nss1().has(HeMcsNssSupport::Mcs0To7)
+            && self.transmit_nss1().has(HeMcsNssSupport::Mcs0To7)
     }
 
     pub const fn supports_one_ltf_800ns_gi(self) -> bool {
@@ -732,6 +752,13 @@ impl HeOperation {
 
     pub const fn partial_bss_color(self) -> bool {
         self.fields.partial_bss_color()
+    }
+
+    /// The Basic HE-MCS And NSS Set: what each HE station of the BSS sends and receives.
+    pub const fn basic_mcs_nss(self) -> HeMcsMap {
+        // The last two octets.
+        let [_, _, _, _, first, second] = self.fields.to_bytes();
+        HeMcsMap::from_bytes([first, second])
     }
 
     /// Return the BSS color published in an HE-SIG-A1 transmit vector.
@@ -988,9 +1015,6 @@ pub enum HeElementError {
     LengthMismatch,
     TooShort,
     WrongExtension,
-    /// The HE Capabilities name Nominal Packet Padding code 3, which IEEE
-    /// Std 802.11-2024 9.4.2.247.3 reserves.
-    ReservedPacketPadding,
 }
 
 /// The packet padding a peer asks for (IEEE Std 802.11-2024, 9.4.2.247.3
@@ -1007,15 +1031,14 @@ pub enum HePacketPadding {
 }
 
 impl HePacketPadding {
-    /// The padding a Nominal Packet Padding code names; code 3 is reserved.
-    pub const fn from_nominal_code(
-        code: oer_portable_values_bounded::bits::U8<2>,
-    ) -> Result<Self, HeElementError> {
+    /// The padding a Nominal Packet Padding code names. Code 3 is reserved (IEEE Std 802.11-2024,
+    /// 9.4.2.247.3), and what a receiver of it does is undefined (9.2.2): the longest is given, so the
+    /// peer has no less time than it wanted, whatever it meant. The vendor's gives none.
+    pub const fn from_nominal_code(code: oer_portable_values_bounded::bits::U8<2>) -> Self {
         match code.get() {
-            0 => Ok(Self::None),
-            1 => Ok(Self::Us8),
-            2 => Ok(Self::Us16),
-            _ => Err(HeElementError::ReservedPacketPadding),
+            0 => Self::None,
+            1 => Self::Us8,
+            _ => Self::Us16,
         }
     }
 
@@ -1182,7 +1205,7 @@ pub fn parse_he_peer_state(
         HeOperationFields::from_bytes(reader.read().map_err(|_| HeElementError::TooShort)?);
     let capability_prefix = *capability;
     let packet_padding = if !phy.ppe_present() {
-        HePacketPaddings::all(HePacketPadding::from_nominal_code(phy.nominal_padding())?)
+        HePacketPaddings::all(HePacketPadding::from_nominal_code(phy.nominal_padding()))
     } else {
         // The PPE Thresholds field stands behind the HE-MCS maps, the first pair of which
         // ends the fixed prefix.
@@ -1236,7 +1259,7 @@ oer_portable_values_wire::bitfield! {
         pub dynamic_fragmentation, with_dynamic_fragmentation: (u8) = 3..5;
         pub maximum_fragmented_msdus_exponent, with_maximum_fragmented_msdus_exponent: (u8) = 5..8;
         pub minimum_fragment_size, with_minimum_fragment_size: (u8) = 8..10;
-        trigger_frame_mac_padding, with_trigger_frame_mac_padding: (u8) = 10..12;
+        pub trigger_frame_mac_padding, with_trigger_frame_mac_padding: (u8) = 10..12;
         pub multi_tid_aggregation_rx, with_multi_tid_aggregation_rx: (u8) = 12..15;
         pub link_adaptation, with_link_adaptation: (u8) = 15..17;
         pub all_ack, with_all_ack: bool = 17..18;
@@ -1337,7 +1360,7 @@ oer_portable_values_wire::bitfield! {
         ///
         /// HE PHY capability byte 9 bit 1.
         pub non_triggered_cqi_feedback, with_non_triggered_cqi_feedback: bool = 73..74;
-        nominal_padding, with_nominal_padding: (u8) = 78..80;
+        pub nominal_padding, with_nominal_padding: (u8) = 78..80;
         pub mu_ppdu_more_than_one_ru_maximum_ltf, with_mu_ppdu_more_than_one_ru_maximum_ltf: bool = 80..81;
     }
 }
@@ -1398,6 +1421,23 @@ oer_portable_values_wire::bitfield! {
 }
 
 impl HeMcsMap {
+    /// Whether a device of one spatial stream that has `one_stream` of it has everything of this set.
+    pub fn is_within(self, one_stream: HeMcsNssSupport) -> bool {
+        let further = [
+            self.nss2(),
+            self.nss3(),
+            self.nss4(),
+            self.nss5(),
+            self.nss6(),
+            self.nss7(),
+            self.nss8(),
+        ];
+        one_stream.has(HeMcsNssSupport::one_stream_from_map(self))
+            && further
+                .iter()
+                .all(|streams| *streams == Self::NOT_SUPPORTED)
+    }
+
     /// The Max HE-MCS For n SS code of a stream that is not supported.
     pub const NOT_SUPPORTED: oer_portable_values_bounded::bits::U8<2> =
         oer_portable_values_bounded::bits::U8::constant::<3>();

@@ -7,12 +7,17 @@ const BSSID: [u8; 6] = [0x20, 0x21, 0x22, 0x23, 0x24, 0x25];
 
 /// The octets of the station's Null.
 fn null(power_management: StaPowerManagement, qos: PeerQos) -> Vec<u8> {
+    null_saying(power_management, qos, QueueSaid::NoTxopAsked)
+}
+
+fn null_saying(power_management: StaPowerManagement, qos: PeerQos, queue: QueueSaid) -> Vec<u8> {
     let frame = StaNullFrame {
         station_address: Eui48::new(STATION),
         bssid: Eui48::new(BSSID),
         sequence_number: seq(0x123),
         power_management,
         qos,
+        queue,
     };
     let (octets, length) = frame.to_bytes();
     length.prefix(&octets).to_vec()
@@ -29,6 +34,17 @@ fn a_stations_null_is_to_the_ds_and_of_its_access_points_qos() {
     expected[0] = 0xc8;
     expected.extend([7, 0]);
     assert_eq!(null(StaPowerManagement::Active, PeerQos::Qos), expected);
+}
+
+/// To an HE access point the size of the queue is unknown, and a Null without QoS has no place for it.
+#[test]
+fn a_qos_null_to_an_he_access_point_says_an_unknown_queue() {
+    let to_he = |qos| null_saying(StaPowerManagement::Active, qos, QueueSaid::Unknown);
+    let mut expected = null(StaPowerManagement::Active, PeerQos::Qos);
+    expected[24..].copy_from_slice(&[0x17, 0xff]);
+    assert_eq!(to_he(PeerQos::Qos), expected);
+    let without = null(StaPowerManagement::Active, PeerQos::NonQos);
+    assert_eq!(to_he(PeerQos::NonQos), without);
 }
 
 #[test]

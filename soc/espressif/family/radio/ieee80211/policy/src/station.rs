@@ -4,6 +4,10 @@
 use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee80211_contracts_lower_mac::{Ieee80211Capabilities, Width};
 use oer_protocols_ieee80211_wire::{
+    he::{
+        HeChannelWidthSet, HeLocalCapabilities, HeMacCapabilities, HePhyCapabilities,
+        he_capability_ie,
+    },
     ht::{HtAmpduParameters, HtCapabilityInfo, HtLocalCapabilities, MinimumMpduStartSpacing},
     station::AssociationCapabilities,
 };
@@ -112,23 +116,93 @@ const fn longest_ampdu(buffers: usize) -> Option<HtAmpduParameters> {
     longest
 }
 
+/// The HE Capabilities element of a station over a port of `K`: a zero in each field but these.
+///
+/// - What the port does: its width, one stream of its HE-MCSs both ways, LDPC. HE's dual carrier
+///   modulation has two fields of the most constellations, for which the set has no figure: a port that
+///   has it does not build.
+/// - **An SU beamformee of four space-time streams**, for each station is one, and four are the least
+///   (IEEE Std 802.11-2024, 26.7.2 and Table 9-376). Its reports have one column, of one antenna.
+/// - 16 us of padding behind a frame and behind a Trigger: a wish for time, and the vendor's own values.
+///
+/// What the vendor's station says besides, and nobody has shown of our MAC, is not said: the feedback in
+/// answer to a Trigger, the grouping of 16, the finer codebooks, the CQI without a Trigger, TWT, the
+/// Multi-STA BlockAck of 32 bits and more LTFs for several RUs.
+///
+/// SOURCE(esp32s31): complete `libnet80211[ieee80211_he.o]::ieee80211_add_hecap`.
+///
+/// An HE-MCS that is not the last of a range which the element can name does not build:
+///
+/// ```compile_fail,E0080
+/// use oer_protocols_ieee80211_contracts_lower_mac::{
+///     Ieee80211Capabilities, LowerMacCapabilities, RateSupport, Support,
+/// };
+/// use oer_protocols_ieee80211_testing_model::ModelCaps;
+/// use oer_protocols_ieee80211_wire::phy::HeMcs;
+/// use oer_soc_espressif_family_radio_ieee80211_policy::station::he_capability;
+/// struct Odd;
+/// impl Ieee80211Capabilities for Odd {
+///     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+///         rates: RateSupport {
+///             he_max_mcs: HeMcs::new(8),
+///             he_dcm: Support::Unsupported,
+///             ..ModelCaps::CAPS.rates
+///         },
+///         ..ModelCaps::CAPS
+///     };
+/// }
+/// const HE: [u8; 24] = he_capability::<Odd>();
+/// let _ = HE;
+/// ```
+pub const fn he_capability<K: Ieee80211Capabilities>() -> [u8; 24] {
+    const {
+        let rates = K::CAPS.rates;
+        if !K::CAPS.formats.he.is_empty() {
+            match rates.he_max_mcs {
+                Some(mcs) if matches!(mcs.index(), 7 | 9 | 11) => {}
+                Some(_) | None => panic!("the element says HE-MCS 0 to 7, 9 or 11"),
+            }
+            if K::CAPS.formats.he.includes(Width::Mhz40.set()) {
+                panic!("the element says 20 MHz");
+            }
+            if rates.he_dcm.is_supported() {
+                panic!("the element says no constellation of DCM");
+            }
+        }
+    }
+    let one_stream = K::CAPS.he_one_stream();
+    he_capability_ie(
+        HeLocalCapabilities {
+            mac: HeMacCapabilities::from_bytes([0; 6])
+                .with_trigger_frame_mac_padding(PADDING_16_US),
+            phy: HePhyCapabilities::from_bytes([0; 11])
+                .with_ldpc_coding_in_payload(K::CAPS.rates.he_ldpc.is_supported())
+                .with_su_beamformee(true)
+                .with_beamformee_sts_under_80_mhz(FOUR_STREAMS)
+                .with_nominal_padding(PADDING_16_US),
+            receive: one_stream,
+            transmit: one_stream,
+        },
+        HeChannelWidthSet::MHZ20,
+    )
+}
+
+/// 16 us, in both fields of a padding.
+const PADDING_16_US: U8<2> = U8::constant::<2>();
+/// Four space-time streams, less one.
+const FOUR_STREAMS: U8<3> = U8::constant::<3>();
+
 /// What the Association Request of a station over a port of `K` offers. Its WMM element names no
 /// category that delivers by a trigger, for the station asks for its frames by none. The two numbers are
 /// [`ht_capabilities`]'.
 ///
-/// The elements of HE are of a step of their own: a port that offers HE has none here.
+/// The HE element of a port without HE says that no stream has any HE-MCS, and no request carries it:
+/// the negotiation takes no format that the port has not.
 pub const fn association<K: Ieee80211Capabilities, const BUFFERS: usize, const LONGEST: usize>()
 -> AssociationCapabilities {
-    const {
-        if !K::CAPS.formats.he.is_empty() {
-            panic!("a station's HE elements are not here: its port offers no HE");
-        }
-    }
     AssociationCapabilities {
         ht: ht_capabilities::<K, BUFFERS, LONGEST>(),
-        // No request carries it: the negotiation takes no format that the port has not.
-        he: [0; 24],
-        he_extended: None,
+        he: he_capability::<K>(),
         wmm: WMM_INFORMATION,
     }
 }

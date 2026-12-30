@@ -163,6 +163,7 @@ pub(crate) fn probe(
             supported_rates: &RATES,
             operates: SupportedOperatingClasses::new(channel, [channel]),
             ht_capability: None,
+            he_capability: None,
         }
         .encode(octets)
         .ok()

@@ -36,7 +36,6 @@ pub(super) static ELEMENTS: AssociationCapabilities = AssociationCapabilities {
         oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([0x03]),
     ),
     he: HE_CAPABILITY,
-    he_extended: Some([127, 12, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
     wmm: [221, 7, 0, 0x50, 0xf2, 2, 0, 1, 0],
 };
 
@@ -173,8 +172,8 @@ fn an_he_access_point_gets_the_he_request_and_an_he_link() {
             request(PHY_NON_HT_AND_HT.union(PHY_HE), Width::Mhz40),
             &access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::He),
         );
-        // The vendor's order: Power Capability after the rates, HT and HE
-        // Capabilities, the UL-MU power, WMM, Extended Capabilities.
+        // Power Capability after the rates, HT and HE Capabilities, the UL-MU power, Extended
+        // Capabilities, and WMM as the last.
         assert_eq!(
             request_elements(&request),
             [
@@ -185,8 +184,8 @@ fn an_he_access_point_gets_the_he_request_and_an_he_link() {
                 (45, None),
                 (255, Some(35)),
                 (255, Some(60)),
-                (221, None),
                 (127, None),
+                (221, None),
             ]
         );
         let body = &request[28..];
@@ -277,19 +276,25 @@ fn a_probe_says_what_the_station_is() {
                 _ => access_point_beacon(access_point),
             };
             let (mut world, _) = associating(mint, request(formats, Width::Mhz20), &beacon);
-            let check = |world: &World<'_>, ht: Option<&Vec<u8>>| {
+            let check = |world: &World<'_>, ht: Option<&Vec<u8>>, he: bool| {
                 let elements = elements(&world.frames, 0x40, 24);
                 let of = |id| {
                     let mut all = elements.iter().filter(move |(of, _)| *of == id);
                     all.next().map(|(_, body)| body)
                 };
                 assert_eq!(of(45), ht, "{formats:?} with {access_point:?}");
+                let own = HE_CAPABILITY[2..].to_vec();
+                assert_eq!(
+                    of(255),
+                    he.then_some(&own),
+                    "{formats:?} with {access_point:?}"
+                );
                 assert_eq!(of(59), Some(&std::vec![81, 81]));
                 // Its reports of overlapping networks are of a station that is able of 40 MHz.
                 let reports = ht.map_or(0, |ht| (ht[0] >> 1) & 1);
                 assert_eq!(of(127), Some(&std::vec![0x04 | reports]));
             };
-            check(&world, scanning);
+            check(&world, scanning, formats.contains(PhyFormat::He));
             world.station.config.policy = waits(crate::link_monitor::tests::POLICY);
             let granted: &[&[u8]] = &[&HE_CAPABILITY, &HE_OPERATION];
             world.receive(at(31), &response(granted));
@@ -298,7 +303,11 @@ fn a_probe_says_what_the_station_is() {
             while lost::probes(&world.frames[before..]).is_empty() {
                 world.advance();
             }
-            check(&world, with_link);
+            check(
+                &world,
+                with_link,
+                access_point == PhyFormat::He && formats.contains(PhyFormat::He),
+            );
         });
     }
 }
@@ -434,10 +443,27 @@ fn the_response_s_bss_color_is_the_link_s() {
 
 #[test]
 fn a_response_that_no_longer_admits_he_is_refused() {
-    // HE-MCS 0..7 only: not the HE20 the scan admitted.
+    // It asks each member for a second stream, or has none itself: not the HE that the scan admitted.
+    let mut operation = HE_OPERATION;
+    operation[7] = 0xf0;
+    refused_he(answered(&[&HE_CAPABILITY, &operation]));
+    let mut capability = HE_CAPABILITY;
+    capability[20..24].copy_from_slice(&[0xff; 4]);
+    refused_he(answered(&[&capability, &HE_OPERATION]));
+}
+
+/// An access point of HE-MCS 0 to 7 alone, which asks no more of its members, has an HE link.
+#[test]
+fn an_access_point_of_he_mcs_0_to_7_is_an_he_link() {
     let mut capability = HE_CAPABILITY;
     capability[20..24].copy_from_slice(&[0xfc, 0xff, 0xfc, 0xff]);
-    refused_he(answered(&[&capability, &HE_OPERATION]));
+    let answer = answered(&[&capability, &HE_OPERATION]);
+    assert!(answer.connected);
+    let format = answer.peer.unwrap().format;
+    assert_eq!(
+        format.he().unwrap().capabilities.receive_nss1(),
+        oer_protocols_ieee80211_wire::he::HeMcsNssSupport::Mcs0To7
+    );
 }
 
 #[test]
@@ -1039,6 +1065,43 @@ fn an_he_only_request_refuses_an_access_point_without_he_before_any_frame() {
             "no Authentication and no Association Request"
         );
     });
+}
+
+/// A network that asks of its members what nobody knows is not joined, and the end of the join names the
+/// number; one that asks for SAE by hash to element alone is joined without SAE.
+#[test]
+fn a_network_that_asks_for_the_unknown_is_refused_with_its_number() {
+    for (asked, refused) in [(85, true), (123, false)] {
+        installed(|mint| {
+            let mut world = World::new(mint, 3);
+            world.station.config.association = &ELEMENTS;
+            world.command(at(0), 1, StaCommand::Connect).unwrap();
+            world.run(at(0));
+            world.advance();
+            let beacon = access_point_beacon(PhyFormat::Ht);
+            // Extended Supported Rates.
+            world.receive(at(13), &with_element(&beacon, &[50, 1, 0x80 | asked]));
+            let told = |world: &World<'_>| {
+                world.seen.iter().find_map(|seen| match seen {
+                    Seen::Notify(StaNotice::Disconnected(StaDisconnectReason::NotAMember {
+                        asked,
+                        ..
+                    })) => Some(asked.number()),
+                    _ => None,
+                })
+            };
+            let authenticates =
+                |world: &World<'_>| world.frames.iter().any(|frame| frame[0] & 0xfc == 0xb0);
+            for _ in 0..16 {
+                if told(&world).is_some() || authenticates(&world) {
+                    break;
+                }
+                world.advance();
+            }
+            assert_eq!(told(&world), refused.then_some(asked));
+            assert_eq!(authenticates(&world), !refused, "{asked}");
+        });
+    }
 }
 
 /// An access point whose beacon offers HE and no HT Capabilities is refused by that

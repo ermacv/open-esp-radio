@@ -30,6 +30,7 @@ fn encodes_wildcard_probe_request() {
         ],
         operates: on_channel_6(),
         ht_capability: None,
+        he_capability: None,
     }
     .encode(&mut output)
     .unwrap()
@@ -74,6 +75,7 @@ fn encodes_directed_request_and_extended_rates() {
         supported_rates: &rates,
         operates: on_channel_6(),
         ht_capability: None,
+        he_capability: None,
     }
     .encode(&mut output)
     .unwrap()
@@ -104,6 +106,7 @@ fn an_ht_stations_probe_says_so() {
         supported_rates: &[Basic(SupportedRate::Dsss1M)],
         operates: on_channel_6(),
         ht_capability: Some(&element),
+        he_capability: None,
     }
     .encode(&mut output)
     .unwrap();
@@ -130,6 +133,7 @@ fn rejects_invalid_inputs_before_touching_output() {
         ],
         operates: on_channel_6(),
         ht_capability: None,
+        he_capability: None,
     }
     .encode(&mut output)
     .unwrap_err();
@@ -146,6 +150,7 @@ fn rejects_invalid_inputs_before_touching_output() {
             supported_rates: &[Basic(SupportedRate::Dsss1M)],
             operates: on_channel_6(),
             ht_capability: None,
+            he_capability: None,
         }
         .encode(&mut [0; 64]),
         Err(ProbeRequestError::SsidTooLong)
@@ -160,6 +165,7 @@ fn rejects_invalid_inputs_before_touching_output() {
             supported_rates: &[],
             operates: on_channel_6(),
             ht_capability: None,
+            he_capability: None,
         }
         .encode(&mut [0; 64]),
         Err(ProbeRequestError::NoSupportedRates)

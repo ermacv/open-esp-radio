@@ -1,5 +1,6 @@
 //! What a lower-MAC backend supports.
 
+use oer_protocols_ieee80211_wire::he::HeMcsNssSupport;
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::{
     ampdu::SubframeDistance,
@@ -278,6 +279,16 @@ impl LowerMacCapabilities {
                 .formats
                 .channels()
                 .includes(Width::of(channel.width()).set())
+    }
+
+    /// The HE-MCSs of one stream that the backend sends and receives, as the elements of HE name them;
+    /// none without HE.
+    pub const fn he_one_stream(self) -> HeMcsNssSupport {
+        if self.formats.he.is_empty() {
+            HeMcsNssSupport::NotSupported
+        } else {
+            HeMcsNssSupport::up_to(self.rates.he_max_mcs)
+        }
     }
 
     /// Whether the backend sends `rate` on `channel`.

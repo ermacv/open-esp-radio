@@ -13,21 +13,60 @@ use oer_protocols_ieee80211_core_upper_mac::protection::{
 };
 use oer_protocols_ieee80211_wire::channel::ChannelWidth;
 use oer_protocols_ieee80211_wire::channel_switch::OperatingClassSaid;
+use oer_protocols_ieee80211_wire::he::{
+    HeCapabilities, HeOperation, parse_he_capabilities, parse_he_operation,
+};
 use oer_protocols_ieee80211_wire::phy::{
     HtGuardInterval, HtRate, LegacyRate, PhyRate, PpduBandwidth,
 };
+use oer_protocols_ieee80211_wire::rates::{MembershipSelector, membership_selectors};
 use oer_protocols_ieee80211_wire::station_beacon::HtOperationSaid;
 use oer_protocols_ieee80211_wire::status::StatusCode;
 
-/// Whether `access_point` offers HE as a station needs it: HE Capabilities with
-/// HE-MCS 0..9 both ways on one stream and an HE Operation element that parses.
-fn he_offered(access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord) -> bool {
-    oer_protocols_ieee80211_wire::he::parse_he_capabilities(access_point.he_capability_ie_bytes())
-        .is_ok_and(|capability| capability.supports_bidirectional_mcs9())
-        && oer_protocols_ieee80211_wire::he::parse_he_operation(
-            access_point.he_operation_ie_bytes(),
-        )
-        .is_ok()
+/// Whether a station over a port of `K` is an HE one in the BSS of these: the access point has one
+/// stream of HE both ways, and the port has each HE-MCS and each stream that the BSS asks of its
+/// members, both ways. A station that lacks one does not join as an HE one
+/// (IEEE Std 802.11-2024, 26.17.1).
+fn he_serves<K: Ieee80211Capabilities>(
+    capabilities: HeCapabilities,
+    operation: HeOperation,
+) -> bool {
+    capabilities.has_one_stream() && operation.basic_mcs_nss().is_within(K::CAPS.he_one_stream())
+}
+
+/// Whether `access_point` offers HE as a station over a port of `K` needs it: both of its elements, which
+/// parse and say what [`he_serves`] asks.
+fn he_offered<K: Ieee80211Capabilities>(
+    access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
+) -> bool {
+    let capabilities = parse_he_capabilities(access_point.he_capability_ie_bytes());
+    let operation = parse_he_operation(access_point.he_operation_ie_bytes());
+    match (capabilities, operation) {
+        (Ok(capabilities), Ok(operation)) => he_serves::<K>(capabilities, operation),
+        _ => false,
+    }
+}
+
+/// The first of what the BSS of `access_point` asks of its members that a station of `format` in it does
+/// not meet. A selector that is not known is one of them: with it the station does not try to join
+/// (IEEE Std 802.11-2024, 11.1.4.6).
+///
+/// Hash to element is met whatever key the join takes: the station has it, and networks that take a
+/// pre-shared key beside SAE ask for it too.
+fn unmet(
+    access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
+    format: PhyFormat,
+) -> Option<MembershipSelector> {
+    membership_selectors(
+        access_point.supported_rates_bytes(),
+        access_point.extended_supported_rates_bytes(),
+    )
+    .find(|asked| match *asked {
+        MembershipSelector::HT => format == PhyFormat::NonHt,
+        MembershipSelector::HE => format != PhyFormat::He,
+        MembershipSelector::SAE_HASH_TO_ELEMENT => false,
+        _ => true,
+    })
 }
 
 /// Why no PHY was negotiated with an access point.
@@ -35,6 +74,9 @@ fn he_offered(access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord) -> 
 pub enum NotNegotiated {
     /// It offers no format the request admits.
     NoAdmittedFormat,
+    /// It asks this of its members, which the station does not meet in the format that it would join
+    /// with, or does not know.
+    NotAMember(MembershipSelector),
     /// It offers HE and lacks HT Capabilities with a one-stream MCS, which every HE
     /// station of its band has: its elements contradict each other, and no other
     /// format is taken in place of HE.
@@ -167,16 +209,18 @@ impl<K: Ieee80211Capabilities> StaPhyRequest<K> {
     }
 
     /// The most that a station under it is before it has a network, `wide` its 40 MHz channels: what
-    /// it says of itself to whoever it asks.
+    /// it says of itself to whoever it asks. One that admits HE says HE, and 20 MHz with it: an HE station
+    /// that is not able of 40 MHz with HE says the same of HT beside it (IEEE Std 802.11-2024, 26.17.1),
+    /// though it may join as an HT one of 40 MHz.
     pub(crate) fn unassociated<C>(self, wide: &[C]) -> PhyMode {
-        if self.formats.contains(PhyFormat::Ht) {
+        if self.formats.contains(PhyFormat::He) {
+            PhyMode::HE
+        } else if self.formats.contains(PhyFormat::Ht) {
             PhyMode::ht(if self.wide(wide).is_empty() {
                 Width::Mhz20
             } else {
                 Width::Mhz40
             })
-        } else if self.formats.contains(PhyFormat::He) {
-            PhyMode::HE
         } else {
             PhyMode::NON_HT
         }
@@ -196,7 +240,11 @@ impl<K: Ieee80211Capabilities> StaPhyRequest<K> {
 /// that does not parse, or names no one-stream MCS, is none. Where the BSS's Basic HT-MCS Set names
 /// one that the station's port does not send, the station is no HT station there, and no HE one
 /// (IEEE Std 802.11-2024, 6.5.4.2.4), and joins at 40 MHz only with each of them at that width
-/// (11.15.2).
+/// (11.15.2). Where its Basic HE-MCS And NSS Set names what the port has not, the station is no HE
+/// station there and joins as an HT one, whose request says nothing of HE.
+///
+/// The network may ask of its members what the format that is chosen so does not meet
+/// ([`NotNegotiated::NotAMember`]).
 ///
 /// A station that sends at 40 MHz in the 2.4 GHz band has to have a means of noticing devices that are
 /// not IEEE 802.11 (11.15.4.1). The port's carrier sense is that means: it holds the channel busy by
@@ -207,6 +255,21 @@ impl<K: Ieee80211Capabilities> StaPhyRequest<K> {
 /// [`NotNegotiated`].
 pub fn negotiate<C: InstanceChannel>(
     request: &StaPhyRequest<C::Caps>,
+    he_power: Option<StaHePower>,
+    access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
+    wide: &[C],
+    scanned: C,
+) -> Result<(C, NegotiatedPhy), NotNegotiated> {
+    let (channel, phy) = chosen(*request, he_power, access_point, wide, scanned)?;
+    match unmet(access_point, phy.mode().format()) {
+        Some(asked) => Err(NotNegotiated::NotAMember(asked)),
+        None => Ok((channel, phy)),
+    }
+}
+
+/// The format and the width of [`negotiate`], whatever the network asks of its members.
+fn chosen<C: InstanceChannel>(
+    request: StaPhyRequest<C::Caps>,
     he_power: Option<StaHePower>,
     access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
     wide: &[C],
@@ -226,7 +289,7 @@ pub fn negotiate<C: InstanceChannel>(
     let is_ht = has_basic(scanned.channel(), PpduBandwidth::Mhz20);
     if formats.contains(PhyFormat::He)
         && is_ht
-        && he_offered(access_point)
+        && he_offered::<C::Caps>(access_point)
         && let Some(he_power) = he_power
     {
         return Ok((
@@ -364,8 +427,8 @@ pub enum StaAssociatedPeerError {
     /// peer state.
     HePeer(oer_protocols_ieee80211_wire::he::HeElementError),
     /// An HE association whose Association Response's HE Capabilities no
-    /// longer admit HE20 (HE-MCS 0..9 both ways on one stream): a change from
-    /// the scanned access point the station does not take.
+    /// longer have HE-MCS 0 to 7 of one stream both ways, or whose HE Operation asks of the members
+    /// what the station's port has not: a change from the scanned access point.
     HeUnsupported,
     /// An HE association whose Association Response repeats an HE element or
     /// carries one longer than the station keeps.
@@ -442,9 +505,7 @@ impl StaAssociatedPeer {
         channel: C,
     ) -> Result<Self, StaAssociatedPeerError> {
         use oer_protocols_ieee80211_wire::{
-            extensions::wmm::WmmParameterSet,
-            he::{parse_he_capabilities, parse_he_operation, parse_he_peer_state},
-            protection::HtProtectionMode,
+            extensions::wmm::WmmParameterSet, he::parse_he_peer_state, protection::HtProtectionMode,
         };
         if response.status_code != StatusCode::SUCCESS {
             return Err(StaAssociatedPeerError::Rejected(response.status_code));
@@ -466,10 +527,11 @@ impl StaAssociatedPeer {
                 // One that is missing does not parse.
                 let capabilities = parse_he_capabilities(capability)
                     .map_err(StaAssociatedPeerError::HeCapabilities)?;
-                if !capabilities.supports_bidirectional_mcs9() {
+                let said =
+                    parse_he_operation(operation).map_err(StaAssociatedPeerError::HeOperation)?;
+                if !he_serves::<C::Caps>(capabilities, said) {
                     return Err(StaAssociatedPeerError::HeUnsupported);
                 }
-                parse_he_operation(operation).map_err(StaAssociatedPeerError::HeOperation)?;
                 let state = parse_he_peer_state(capability, operation)
                     .map_err(StaAssociatedPeerError::HePeer)?;
                 // SOURCE(esp32s31): complete pinned `libnet80211.a[wl_cnx.o]::ic_set_sta`

@@ -9,7 +9,7 @@
 //! the runtime must retain the corresponding acknowledged exchange.
 
 use crate::data::{IEEE80211_LEGACY_DATA_HEADER_LEN, IEEE80211_QOS_DATA_HEADER_LEN, PeerQos};
-use crate::frame::{FrameControlFields, QosControl};
+use crate::frame::{FrameControlFields, QosControl, QueueSaid};
 use crate::qos::Tid;
 use crate::sequence::SequenceNumber;
 use oer_portable_values_bounded::Length;
@@ -40,6 +40,8 @@ pub struct StaNullFrame {
     pub power_management: StaPowerManagement,
     /// Whether the access point has QoS.
     pub qos: PeerQos,
+    /// What a QoS Null says of the queue.
+    pub queue: QueueSaid,
 }
 
 impl StaNullFrame {
@@ -51,7 +53,7 @@ impl StaNullFrame {
                 .with_power_management(self.power_management == StaPowerManagement::PowerSave),
             [self.bssid, self.station_address, self.bssid],
             self.sequence_number,
-            self.qos,
+            (self.qos, self.queue),
         )
     }
 }
@@ -74,7 +76,7 @@ impl ApNullFrame {
             NULL_FRAME_CONTROL.with_from_ds_bit(true),
             [self.client, self.bssid, self.bssid],
             self.sequence_number,
-            self.qos,
+            (self.qos, QueueSaid::NoTxopAsked),
         )
     }
 }
@@ -88,7 +90,7 @@ fn null_frame(
     control: FrameControlFields,
     [receiver, transmitter, third]: [Eui48; 3],
     sequence_number: SequenceNumber,
-    qos: PeerQos,
+    (qos, queue): (PeerQos, QueueSaid),
 ) -> ([u8; NULL_FRAME_CAPACITY], Length<NULL_FRAME_CAPACITY>) {
     let mut frame = [0; NULL_FRAME_CAPACITY];
     let control = control.with_qos(qos == PeerQos::Qos);
@@ -106,7 +108,9 @@ fn null_frame(
             Length::constant::<IEEE80211_LEGACY_DATA_HEADER_LEN>(),
         ),
         PeerQos::Qos => {
-            let control = QosControl::from_bytes([0; 2]).with_tid(Tid::constant::<7>());
+            let control = QosControl::from_bytes([0; 2])
+                .with_tid(Tid::constant::<7>())
+                .saying(queue);
             crate::encoding::write_array::<24, _, _>(&mut frame, &control.to_bytes());
             (frame, Length::constant::<NULL_FRAME_CAPACITY>())
         }

@@ -2,6 +2,7 @@
 
 use crate::channel_switch::{SupportedOperatingClasses, station_extended_capabilities};
 use crate::element::ElementId;
+use crate::he::HE_CAPABILITIES_IE_MIN_LEN;
 use crate::ht::HT_CAPABILITY_IE_LEN;
 use crate::rates::AdvertisedRate;
 use crate::status::{ReasonCode, StatusCode};
@@ -44,6 +45,8 @@ pub struct ProbeRequest<'a> {
     pub operates: SupportedOperatingClasses,
     /// The HT Capabilities element of an HT station.
     pub ht_capability: Option<&'a [u8; HT_CAPABILITY_IE_LEN]>,
+    /// The HE Capabilities element of an HE station (IEEE Std 802.11-2024, 9.3.3.9, Table 9-68).
+    pub he_capability: Option<&'a [u8; HE_CAPABILITIES_IE_MIN_LEN]>,
 }
 
 impl ProbeRequest<'_> {
@@ -109,6 +112,7 @@ impl ProbeRequest<'_> {
             self.operates.as_bytes(),
             self.ht_capability.map_or(&[], |element| element.as_slice()),
             &station_extended_capabilities(self.ht_capability),
+            self.he_capability.map_or(&[], |element| element.as_slice()),
         ])
         .write(output)
         .map_err(|required| ProbeRequestError::OutputTooSmall { required })

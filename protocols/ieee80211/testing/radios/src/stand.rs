@@ -1138,7 +1138,6 @@ static CAPABILITIES: AssociationCapabilities = AssociationCapabilities {
         HtAmpduParameters::from_bytes([0x03]),
     ),
     he: [0; 24],
-    he_extended: None,
     wmm: [221, 7, 0, 0x50, 0xf2, 2, 0, 1, 0],
 };
 

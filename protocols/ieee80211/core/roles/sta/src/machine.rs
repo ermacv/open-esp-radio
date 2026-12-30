@@ -138,7 +138,9 @@ use {
     },
     oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy,
     oer_protocols_ieee80211_wire::{
+        data::DataLinkEnds,
         management::{MANAGEMENT_HEADER_LEN, MAX_SSID_LEN, ProbeRequest},
+        rates::MembershipSelector,
         scan::ScanRecord,
         security::{AssociationAkm, AssociationSecurity, LinkSecurity, RsnAssociation},
         sequence::SequenceNumber,
@@ -443,6 +445,12 @@ pub enum StaDisconnectReason {
     /// Access points of the network answered, and none offers a format the
     /// profile's request admits; `scan` as for [`Self::NotFound`].
     NoAdmittedFormat { scan: ScanCoverage },
+    /// Access points of the network answered, and one of them asks this of its members, which the station
+    /// does not meet or does not know ([`NotNegotiated::NotAMember`]).
+    NotAMember {
+        asked: MembershipSelector,
+        scan: ScanCoverage,
+    },
     /// As [`Self::NoAdmittedFormat`], and one of them offers HE without HT
     /// Capabilities ([`NotNegotiated::HeWithoutHtCapabilities`]).
     HeWithoutHtCapabilities { scan: ScanCoverage },
@@ -520,6 +528,7 @@ impl StaDisconnectReason {
             | Self::Requested
             | Self::NotFound { .. }
             | Self::NoAdmittedFormat { .. }
+            | Self::NotAMember { .. }
             | Self::HeWithoutHtCapabilities { .. }
             | Self::Refused(_)
             | Self::Arbiter(_)
@@ -4161,9 +4170,15 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         }
         // Nobody was taken: the most telling of their refusals, if any.
         let refusals = || self.decided().filter_map(Result::err);
+        let asked = refusals().find_map(|refusal| match refusal {
+            NotNegotiated::NotAMember(asked) => Some(asked),
+            NotNegotiated::NoAdmittedFormat | NotNegotiated::HeWithoutHtCapabilities => None,
+        });
         let reason = if refusals().any(|refusal| refusal == NotNegotiated::HeWithoutHtCapabilities)
         {
             StaDisconnectReason::HeWithoutHtCapabilities { scan }
+        } else if let Some(asked) = asked {
+            StaDisconnectReason::NotAMember { asked, scan }
         } else if refusals().next().is_some() {
             StaDisconnectReason::NoAdmittedFormat { scan }
         } else {
@@ -6426,11 +6441,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         };
         // How its data is protected is the interface's to say, by the receive rule that the join set before
         // its Authentication: open data has no way through a protected one before its key.
-        let ends = oer_protocols_ieee80211_wire::data::DataLinkEnds::to_access_point(
-            self.config.address,
-            bssid,
-            qos,
-        );
+        let ends = if peer.associated.format.he().is_some() {
+            DataLinkEnds::to_he_access_point(self.config.address, bssid, qos)
+        } else {
+            DataLinkEnds::to_access_point(self.config.address, bssid, qos)
+        };
         if let Some(tx) = self.tx_agreements.as_deref_mut() {
             tx.associate(block_ack_admission(qos, &peer));
         }
@@ -6598,6 +6613,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             }
         };
         let ht_capability = mode.ht_capability(self.config.association.ht, on.band(), peer);
+        let he_capability = (mode.format() == PhyFormat::He).then_some(&self.config.association.he);
         let (to, order) = match asks {
             Asks::Everybody(channel) | Asks::EveryNetwork(channel) => {
                 let rate = before_link(channel.channel()).ok_or(NotGiven::NoRate)?;
@@ -6625,6 +6641,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 supported_rates: &rates,
                 operates,
                 ht_capability: ht_capability.as_ref(),
+                he_capability,
             }
             .encode(output)
             .ok()

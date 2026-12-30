@@ -13,7 +13,7 @@ fn parses_single_stream_mcs9_capability_without_optional_tails() {
     let capability = parse_he_capabilities(&element).unwrap();
     assert_eq!(capability.receive_nss1(), HeMcsNssSupport::Mcs0To9);
     assert_eq!(capability.transmit_nss1(), HeMcsNssSupport::Mcs0To9);
-    assert!(capability.supports_bidirectional_mcs9());
+    assert!(capability.has_one_stream());
     assert!(!capability.supports_one_ltf_800ns_gi());
     assert_eq!(capability.dcm_receive(), HeDcmConstellation::NotSupported);
 }
@@ -345,7 +345,7 @@ fn element_checks_keep_their_order() {
 fn parse_every_element(bytes: &[u8]) {
     if let Ok(capability) = parse_he_capabilities(bytes) {
         let _ = (
-            capability.supports_bidirectional_mcs9(),
+            capability.has_one_stream(),
             capability.supports_one_ltf_800ns_gi(),
             capability.dcm_receive(),
         );
@@ -440,7 +440,7 @@ fn an_advertised_capability_reads_back_through_the_parser() {
     let capability = parse_he_capabilities(&element).unwrap();
     assert_eq!(capability.receive_nss1(), HeMcsNssSupport::Mcs0To9);
     assert_eq!(capability.transmit_nss1(), HeMcsNssSupport::Mcs0To7);
-    assert!(!capability.supports_bidirectional_mcs9());
+    assert!(capability.has_one_stream());
     assert!(capability.supports_ldpc_coding_in_payload());
     assert!(capability.phy.stbc_receive_under_80_mhz());
     assert!(!capability.phy.stbc_transmit_under_80_mhz());
@@ -502,10 +502,10 @@ fn the_element_has_no_ppe_thresholds_and_a_20_mhz_only_width_set() {
     assert!(advertised.su_beamformee());
     assert_eq!(advertised.nominal_padding().get(), 3);
     // Without PPE Thresholds the peer state needs no bytes after the prefix
-    // and takes the nominal padding, whose code 3 is reserved.
+    // and takes the nominal padding, whose code 3 is reserved and gets the longest.
     assert_eq!(
-        parse_he_peer_state(&element, &SEED_OPERATION),
-        Err(HeElementError::ReservedPacketPadding)
+        parse_he_peer_state(&element, &SEED_OPERATION).map(|state| state.packet_padding),
+        Ok(HePacketPaddings::all(HePacketPadding::Us16))
     );
 }
 
@@ -627,7 +627,7 @@ fn the_named_fields_reproduce_the_archive_station_element() {
     assert!(!capability.phy.triggered_su_beamforming_feedback());
     assert!(!capability.phy.triggered_cqi_feedback());
     assert!(!capability.phy.non_triggered_cqi_feedback());
-    assert!(capability.supports_bidirectional_mcs9());
+    assert!(capability.has_one_stream());
 }
 
 #[test]
@@ -821,7 +821,7 @@ fn the_padding_follows_the_nominal_one_or_the_thresholds_of_the_242_tone_ru() {
         (0, all(HePacketPadding::None)),
         (1, all(HePacketPadding::Us8)),
         (2, all(HePacketPadding::Us16)),
-        (3, Err(HeElementError::ReservedPacketPadding)),
+        (3, all(HePacketPadding::Us16)),
     ] {
         capability[18] = (capability[18] & 0x3f) | (code << 6);
         assert_eq!(padding(&capability), expected, "code {code}");
@@ -838,4 +838,40 @@ fn a_packet_padding_lasts_its_microseconds() {
     ] {
         assert_eq!(padding.span::<Air>().as_micros(), micros);
     }
+}
+
+/// Every set of a BSS against each support of a device of one stream: the first stream's codes in their
+/// order, and any support asked of a second one or of the eighth is more than it has.
+#[test]
+fn a_basic_set_lies_in_what_one_stream_has() {
+    use HeMcsNssSupport::{Mcs0To7, Mcs0To9, Mcs0To11, NotSupported};
+    let none = HeMcsMap::from_bytes([0xff; 2]);
+    let code = oer_portable_values_bounded::bits::U8::new;
+    for (support, has) in [
+        (NotSupported, [false, false, false, true]),
+        (Mcs0To7, [true, false, false, true]),
+        (Mcs0To9, [true, true, false, true]),
+        (Mcs0To11, [true, true, true, true]),
+    ] {
+        for (asked, has) in (0..).zip(has) {
+            let set = none.with_nss1(code(asked).unwrap());
+            assert_eq!(set.is_within(support), has, "{support:?} {asked}");
+            for more in 0..3 {
+                let more = code(more).unwrap();
+                assert!(!set.with_nss2(more).is_within(support));
+                assert!(!set.with_nss8(more).is_within(support));
+            }
+        }
+    }
+}
+
+#[test]
+fn the_highest_mcs_is_rounded_down_to_a_range_with_a_code() {
+    use crate::phy::HeMcs;
+    let up_to = |mcs| HeMcsNssSupport::up_to(Some(HeMcs::new(mcs).unwrap()));
+    assert_eq!(HeMcsNssSupport::up_to(None), HeMcsNssSupport::NotSupported);
+    assert_eq!(up_to(6), HeMcsNssSupport::NotSupported);
+    assert_eq!([7, 8].map(up_to), [HeMcsNssSupport::Mcs0To7; 2]);
+    assert_eq!([9, 10].map(up_to), [HeMcsNssSupport::Mcs0To9; 2]);
+    assert_eq!(up_to(11), HeMcsNssSupport::Mcs0To11);
 }
