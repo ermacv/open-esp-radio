@@ -45,7 +45,7 @@ pub const PAIR: Pair<Channel> = Pair {
     stack: |_| super::Unwritten::Holds(0),
     answers: super::Answers::Left,
     cases: &[Channel::Quiet, Channel::Busy],
-    fill: 0,
+    starts: super::Starts::ZerosAndOnes,
     models,
     run_ours,
     answered: &[],

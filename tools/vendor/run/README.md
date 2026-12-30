@@ -273,10 +273,8 @@ another.
 | `tx-error` | the ROM's `lmacProcessTxError`, each of the 256 details of a transmission's error, the ends' handlers answered by their numbers | the driver's `transmit::read` | a frame that the stop cut is told as cut, not as a collision; a frame refused before the air is an anomaly, not an ACK timeout |
 | `rts-error` | the ROM's `lmacProcessTxRtsError`, the same of an RTS's error | the same | an error without a name ends the chain unsent, where the vendor gives it no end |
 | `mac-start` | libpp's `hal_init`, the operating system's table given | `ResetMac::begin_cold_start`, `StartingMac::look`, `ReadyMac::configure`, `PreparedMac::open` | the walker is off first; the core is held; the first bank opens last and for the causes with a handler alone, the second stays closed; the receive buffers' words and two shared words are their owners', and of the first the MAC's two limits hold the image's DMA memory, where the vendor's hold the whole SRAM; the powers are written behind the preparation, before the core opens; reads nothing takes are left out; the interface addresses follow and both contexts are closed; the wait for the ready edge has a bound |
-| `mac-start-from-the-other-bits` | the same | the same | the same, from the complement of its words but for the handshake's answer: a bit that stands from the one start as the vendor writes it shows from the other |
 | `move-powers` | libpp's `hal_init_tx_pwr`, the PHY's power of a rate given | `OpenMac::set_powers`, then `OpenMac::resume` | the MAC is let go behind its powers, where the vendor lets it go before them |
 | `mac-stop` | libpp's `hal_deinit` | the halt's close of the MAC's two banks and the key table's erasure | four words are left to the block's reset, which ends every stop of ours; the bank's part is not cleared before the whole; the causes are cleared behind the mask, by a sample; the second bank is closed; the key table is erased |
-| `mac-stop-over-zeros` | the same | the same | the same, from words that are zeros but for the handshake's answer: what the vendor's steps set shows here, as what they clear shows from ones |
 | `ring-published` | libpp's `mac_rxbuf_init`, its pointer to the first descriptor given | `RxRing::publish_cold` | the MAC's two limits are round the image's DMA memory, where the vendor's are round the whole SRAM |
 | `foreign-words` | what libpp's `hal_init` does to the words of the MAC's block that its reset clears and others own, and its discarded read of the baseband's; one case a width of the channel | `WifiOn::first_reset`, behind the pulse | the channel's nibble is written first, behind each reset |
 | `mac-tx-program` | libpp's `hal_mac_tx_set_ppdu`, a frame's structures given: a non-HT PPDU answered by an ACK, by a BlockAck and by nothing; an HT and an HE A-MPDU, HE's with the stack's unwritten octets zeros and ones; an HT MPDU alone, with an RTS asked for and without; an HE one alone under software's HE Control, and without it for a traffic identifier that the vendor arms for a Trigger and for one that it does not | the unit's `TxQueues::program_ppdu` | the BSS color is the program's, not read back; nothing is armed for a Trigger; an RTS is asked for after the contention's words |
@@ -374,7 +372,7 @@ of each plane where they part, and the time plane over the whole run.
 
 ## Every comparison, once a day
 
-`cargo vendor-run all` runs every comparison in each daily world ([The worlds](#the-worlds)), the channel at
+`cargo vendor-run all` runs every comparison in each daily world ([The worlds](#the-worlds)) from each start ([The starts](#the-starts)), the channel at
 each of its three widths (the comparisons are the command line's subcommands, so a new one
 joins), and every pair, and prints two Markdown tables: each comparison's
 exit code, its access blocks, its write blocks, its state parts (the state's
@@ -383,7 +381,7 @@ values at the end differ, counted together) and its time's partings (a pbus-clea
 and its stated differences, counted, so that the list of pairs and what it
 lets through is seen. A pair's row in `table.tsv` is named
 `pair:<name>`; its report is `pair-<name>.txt`. `--out DIR` writes each comparison's report
-(`<comparison>-<world>.txt`) and the table's rows (`table.tsv`, a line each:
+(`<comparison>-<world>-<start>.txt`) and the table's rows (`table.tsv`, a line each:
 comparison, exit code and the four counts, `-` where a comparison could
 not run) into `DIR`. `--since FILE` reads the rows of an earlier run and
 marks each comparison whose exit code or counts changed, a new one and
@@ -419,6 +417,20 @@ between its samples and how it ended.
 A measurement answers by the codes that were forced, and not by how often it was read: a pair may leave out
 a read of the vendor's, and a value that moves with the reads would part the sides behind it. The curve's floor
 and bend are a board's (`HW_S31_TX_DC_DENSE_SCAN_20261212`), every other number is made up for the comparison.
+
+## The starts
+
+What every word that no model answers holds as a run begins is its `--from`: `zeros` or `ones`, the default, and
+the table has each comparison from both. A bit that one side clears and the other keeps shows from ones alone, and one
+that it sets from zeros alone.
+
+A pair runs each of its cases from both too (`Pair::starts`). One that cannot has a start of its own and says why;
+the table lists these with their reasons. An expectation that needs what a word held is given it
+(`Expected::Start`, `Expected::CaseFrom`).
+
+Ones are not in every bit of a whole run (`registration::journal`): the trigger word of the PMU's immediate clock ties reads zero whatever
+is written, and four words of the front end begin with the fields at zero that a registration of ours writes and the
+vendor keeps, as they are on a board. What ours does with ones there its pairs hold (`open-i2c-xpd`, `dco-*`).
 
 ## Comparisons
 

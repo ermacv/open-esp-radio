@@ -117,6 +117,10 @@ struct Cli {
     /// in every daily world and takes none.
     #[arg(long, value_enum, global = true)]
     world: Option<registration::World>,
+    /// What every word that no model answers holds as a comparison begins: by default ones. `all` begins each
+    /// from both and takes none.
+    #[arg(long, value_enum, global = true)]
+    from: Option<registration::Start>,
     #[command(subcommand)]
     command: Command,
 }
@@ -274,20 +278,29 @@ impl Comparison {
     }
 }
 
-/// A comparison in a world.
+/// A comparison in a world, from a start.
 struct Case {
     comparison: Comparison,
     world: registration::World,
+    start: registration::Start,
 }
 
 impl Case {
-    /// The table's cases: every comparison in each daily world, one that measures nothing once.
+    /// The table's cases: every comparison in each daily world from each start, one that measures nothing once.
     fn daily() -> Result<Vec<Self>, String> {
         let mut cases = Vec::new();
         for world in registration::World::DAILY {
-            for comparison in Comparison::every()? {
-                if comparison.measures() || world == registration::World::Still {
-                    cases.push(Self { comparison, world });
+            for start in registration::Start::EVERY {
+                for comparison in Comparison::every()? {
+                    let is_first =
+                        (world, start) == (registration::World::Still, registration::Start::Zeros);
+                    if comparison.measures() || is_first {
+                        cases.push(Self {
+                            comparison,
+                            world,
+                            start,
+                        });
+                    }
                 }
             }
         }
@@ -307,6 +320,8 @@ impl Case {
         if self.comparison.measures() {
             name.push('-');
             name.push_str(self.world.name());
+            name.push('-');
+            name.push_str(self.start.name());
         }
         name
     }
@@ -453,7 +468,7 @@ fn linked(root: &std::path::Path, library: Library) -> Result<(Image, String), S
 fn compare(
     root: Option<&std::path::Path>,
     comparison: &Comparison,
-    world: registration::World,
+    (world, start): (registration::World, registration::Start),
 ) -> Result<(String, report::Judged), String> {
     let checkout = match root {
         Some(root) => Checkout::new(root),
@@ -528,12 +543,16 @@ fn compare(
                 registration::CAL_DATA,
                 registration::PHY_RF_CAL_FULL
             ));
-            out.push_str(&format!("  world  {}\n", world.name()));
+            out.push_str(&format!(
+                "  world  {}, from {}\n",
+                world.name(),
+                start.name()
+            ));
             let names = |pc| image.function_at(pc).map(|function| function.name.as_str());
             let compared = match comparison.family() {
                 None => {
                     out.push_str(&format!("  ours   {}\n", registration::PROCEDURE));
-                    registration::compare(&image, entry, image.function(HOLD), world)
+                    registration::compare(&image, entry, image.function(HOLD), (world, start))
                 }
                 Some(family) => {
                     let mut between = Vec::new();
@@ -563,7 +582,7 @@ fn compare(
                         then,
                         family,
                         image.function(HOLD),
-                        world,
+                        (world, start),
                     )
                 }
             };
@@ -584,7 +603,7 @@ fn all(
 ) -> Result<(String, u8), String> {
     let mut rows = Vec::new();
     for case in Case::daily()? {
-        let (text, ran) = match compare(root, &case.comparison, case.world) {
+        let (text, ran) = match compare(root, &case.comparison, (case.world, case.start)) {
             Ok((text, judged)) => (
                 text,
                 table::Ran::Judged {
@@ -646,7 +665,12 @@ fn all(
         Some(path) => Some(table::Base::of(&text(path)?)),
         None => None,
     };
-    Ok((table::markdown(&rows, base.as_ref()), 0))
+    let own = pairs::Paired::ALL
+        .iter()
+        .filter_map(|pair| Some((pair.name(), pair.starts().why()?)));
+    let mut text = table::markdown(&rows, base.as_ref());
+    text.push_str(&table::own_starts(own));
+    Ok((text, 0))
 }
 
 /// The image a pair of the PHY's runs in, its PHY state pointer on the pair's
@@ -752,20 +776,22 @@ fn write(path: &std::path::Path, text: &str) -> Result<(), String> {
     std::fs::write(path, text).map_err(|error| format!("{}: {error}", path.display()))
 }
 
-/// Why a command takes no `--world`.
-const NO_WORLD: &str = "`--world` is of a comparison whose devices measure";
+/// Why a command takes no `--world` and no `--from`.
+const NO_WORLD: &str = "`--world` and `--from` are of a comparison whose devices measure";
 
 fn run(cli: &Cli) -> Result<(String, u8), String> {
+    let is_placed = cli.world.is_some() || cli.from.is_some();
     match &cli.command {
         Command::Comparison(comparison) => {
-            if cli.world.is_some() && !comparison.measures() {
+            if is_placed && !comparison.measures() {
                 return Err(NO_WORLD.to_owned());
             }
             let world = cli.world.unwrap_or(registration::World::Moving);
-            compare(cli.root.as_deref(), comparison, world)
+            let start = cli.from.unwrap_or(registration::Start::Ones);
+            compare(cli.root.as_deref(), comparison, (world, start))
                 .map(|(text, judged)| (text, report::code(judged.verdict)))
         }
-        _ if cli.world.is_some() => Err(NO_WORLD.to_owned()),
+        _ if is_placed => Err(NO_WORLD.to_owned()),
         Command::All { out, since } => all(cli.root.as_deref(), out.as_deref(), since.as_deref()),
         Command::Pins => Ok((
             format!(

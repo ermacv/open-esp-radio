@@ -230,5 +230,17 @@ pub fn markdown(rows: &[Row], base: Option<&Base>) -> String {
     out
 }
 
+/// The pairs that begin from other words than zeros and ones, each by its name with the reason, as a Markdown table of
+/// their own; nothing where there is none.
+pub fn own_starts<'n>(pairs: impl Iterator<Item = (&'n str, &'static str)>) -> String {
+    let rows: String = pairs
+        .map(|(name, why)| format!("| {name} | {why} |\n"))
+        .collect();
+    if rows.is_empty() {
+        return rows;
+    }
+    format!("\n| pair with a start of its own | why not zeros and ones |\n|---|---|\n{rows}")
+}
+
 #[cfg(test)]
 mod tests;

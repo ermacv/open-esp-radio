@@ -131,12 +131,12 @@ impl TxDcMeasurement {
         })
     }
 
-    /// Told of `write`: a write of the word.
+    /// Told of `write`: a write of the word. A start is the bit's rise over what the word held.
     pub fn written(&self, write: &Write) {
         if write.offset != offset!(tx_dc_measurement_control_status::OFFSET) {
             return;
         }
-        if Self::started(write.word) && !Self::started(self.control.get()) {
+        if Self::started(write.word) && !Self::started(write.before) {
             self.since_start.set(Some(0));
             self.measurements
                 .set(self.measurements.get().saturating_add(1));

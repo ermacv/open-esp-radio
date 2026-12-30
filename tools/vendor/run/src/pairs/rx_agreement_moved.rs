@@ -68,7 +68,10 @@ pub const PAIR: Pair<Moved> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fill: RUNNING,
+    starts: super::Starts::Its {
+        fills: &[RUNNING],
+        why: "the entry holds the agreement's peer, which the vendor leaves and ours writes again",
+    },
     models: super::as_written,
     run_ours,
     answered: &[],

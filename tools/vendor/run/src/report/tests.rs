@@ -209,7 +209,7 @@ fn a_side_not_run_to_its_end_is_stopped_whatever_its_planes() {
 /// 2, and every other step the vendor's.
 const NINE: crate::pairs::Standing = crate::pairs::Standing {
     name: "nine",
-    expected: |vendor| {
+    expected: crate::pairs::InRun::Call(|vendor| {
         vendor
             .iter()
             .map(|step| match step {
@@ -222,7 +222,7 @@ const NINE: crate::pairs::Standing = crate::pairs::Standing {
                 step => *step,
             })
             .collect()
-    },
+    }),
     before: None,
 };
 

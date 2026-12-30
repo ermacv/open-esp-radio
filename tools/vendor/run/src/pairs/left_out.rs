@@ -32,6 +32,13 @@ pub enum Gone {
         clears: u32,
         sets: u32,
     },
+    /// The write of a [`Self::Change`] whose read stands right ahead of it and stays: what is left out begins
+    /// with the write.
+    WriteOfAChange {
+        place: Place,
+        clears: u32,
+        sets: u32,
+    },
     /// A write of `value`, whatever the word held.
     Store { place: Place, value: u32 },
     /// The command that reads an analog register, and the wait for its host where it was busy: the byte
@@ -40,8 +47,8 @@ pub enum Gone {
 }
 
 impl Gone {
-    /// How many steps of `steps` it is, which begin with it; none where they do not.
-    fn begins(self, steps: &[Step]) -> Option<usize> {
+    /// How many steps of `steps` it is, which begin with it behind `ahead`; none where they do not.
+    fn begins(self, ahead: Option<&Step>, steps: &[Step]) -> Option<usize> {
         let access = |at: usize, place: Place, direction| match steps.get(at) {
             Some(Step::Access(access))
                 if (access.region, access.offset) == place && access.direction == direction =>
@@ -67,6 +74,14 @@ impl Gone {
                 let held = access(0, place, Direction::Read)?;
                 let written = access(1, place, Direction::Write)?;
                 (written == held & !clears | sets).then_some(2)
+            }
+            Self::WriteOfAChange {
+                place,
+                clears,
+                sets,
+            } => {
+                let held = super::found_at(ahead?, place.0, place.1)?;
+                (access(0, place, Direction::Write)? == held & !clears | sets).then_some(1)
             }
             Self::Store { place, value } => {
                 (access(0, place, Direction::Write)? == value).then_some(1)
@@ -94,6 +109,14 @@ impl Gone {
                 "Read and Write {}, clearing {clears:#010x} and setting {sets:#010x}",
                 place(at)
             ),
+            Self::WriteOfAChange {
+                place: at,
+                clears,
+                sets,
+            } => format!(
+                "Write {}, clearing {clears:#010x} and setting {sets:#010x}",
+                place(at)
+            ),
             Self::Store { place: at, value } => format!("Write {} = {value:#010x}", place(at)),
             Self::Analog(address) => {
                 format!("Read {:#04x}/{}", address.block(), address.index())
@@ -112,13 +135,15 @@ pub(super) const fn read_of(address: Address, slave: u32) -> [Gone; 4] {
     const fn place(word: Word) -> Place {
         (word.region, word.offset)
     }
-    /// The hosts that serve each block, as the ROM writes them.
+    /// The hosts that serve each block, as the ROM writes them, and the bits that it writes them into.
     const HOSTS: u32 = 0x0003_fa00;
+    const SELECTIONS: u32 = 0x0003_fff0;
     let selection = place(ANALOG_SELECTION);
     [
-        Gone::Store {
+        Gone::WriteOfAChange {
             place: selection,
-            value: HOSTS,
+            clears: SELECTIONS,
+            sets: HOSTS,
         },
         Gone::Store {
             place: place(ANALOG_SLAVES),
@@ -136,7 +161,11 @@ pub(super) fn left_out(vendor: &[Step], gone: &[Gone]) -> Vec<Step> {
     for gone in gone {
         let found = (0..rest.len()).find_map(|at| {
             let from = rest.get(at..)?;
-            let steps = gone.begins(from)?;
+            let ahead = vendor
+                .len()
+                .checked_sub(from.len())
+                .and_then(|at| vendor.get(at.checked_sub(1)?));
+            let steps = gone.begins(ahead, from)?;
             // What stays goes with what lies ahead of it.
             let kept = if matches!(gone, Gone::Stays(_)) {
                 steps

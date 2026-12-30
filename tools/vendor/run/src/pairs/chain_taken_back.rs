@@ -9,6 +9,7 @@
 //! counters) is no part of them: the instance is given without a frame.
 
 use oer_analysis_journal_run::planes::Mark;
+use oer_ip_espressif_wifi_mac_block::registers::control_n;
 use oer_ip_espressif_wifi_mac_block::with_open;
 use oer_ip_espressif_wifi_mac_model::words;
 use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Width};
@@ -41,10 +42,13 @@ pub const WAITS: Pair<Of> = Pair {
     ..BASE
 };
 
-/// A chain that the MAC has: every word zero, so VALID is clear.
+/// A chain that the MAC has: VALID is clear.
 pub const ON_AIR: Pair<Of> = Pair {
     name: "chain-on-air",
-    fill: 0,
+    starts: super::Starts::Its {
+        fills: &[0, !control_n::VALID_MASK],
+        why: "VALID is clear: a chain that waits is `chain-taken-back`'s",
+    },
     differences: &["nothing is written over a chain that is on the air"],
     expected: super::Expected::Case(on_air),
     ..BASE
@@ -63,7 +67,10 @@ const BASE: Pair<Of> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fill: u32::MAX,
+    starts: super::Starts::Its {
+        fills: &[u32::MAX],
+        why: "VALID is set, and an edge and a collision stand: a chain on the air is `chain-on-air`'s",
+    },
     models: super::as_written,
     run_ours,
     answered: &[],

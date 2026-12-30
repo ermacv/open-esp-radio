@@ -48,7 +48,7 @@ pub const PAIR: Pair<Use> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fill: 0,
+    starts: super::Starts::ZerosAndOnes,
     models,
     run_ours,
     answered: &CALLEES,

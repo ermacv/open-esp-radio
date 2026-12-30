@@ -127,7 +127,7 @@ pub const PAIR: Pair<Installed> = Pair {
     answers: super::Answers::Left,
     cases: &CASES,
     // Ones and zeros among the entries' validity, above them, and in the word that is changed by a part.
-    fill: 0xa5a5_a5a5,
+    starts: super::Starts::ZerosAndOnes,
     models: super::as_written,
     run_ours,
     answered: &[],

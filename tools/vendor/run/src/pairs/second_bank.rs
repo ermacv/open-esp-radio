@@ -74,12 +74,12 @@ pub const ADDED: Pair<Entry> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &ENTRIES,
-    fill: u32::MAX,
+    starts: super::Starts::ZerosAndOnes,
     models: super::as_written,
     run_ours: run_added,
     answered: &[],
     differences: &["every store follows a read of its word"],
-    expected: super::Expected::Call(expected),
+    expected: super::Expected::from_the_start(expected),
 };
 
 /// The pair of an agreement's end.
@@ -136,7 +136,7 @@ fn run_ended<'c>(
 /// reads himself, ours reads in its place.
 ///
 /// SOURCE: Blobray `function-records` of both on `pin:esp32s31/libpp`.
-fn expected(vendor: &[Step]) -> Vec<Step> {
+fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
     let mut expected: Vec<RawAccess> = Vec::new();
     let accesses = vendor.iter().filter_map(|step| match step {
         Step::Access(access) => Some(*access),
@@ -151,7 +151,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
                 .iter()
                 .rev()
                 .find(|made| made.offset == access.offset)
-                .map_or(ADDED.fill, |made| made.value);
+                .map_or(fill, |made| made.value);
             expected.push(RawAccess {
                 direction: Direction::Read,
                 value: held,

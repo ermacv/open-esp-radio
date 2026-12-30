@@ -4,7 +4,7 @@
 
 use oer_portable_machine_model::{Answers, JournalLog, Probe, Region, offset};
 use oer_portable_values_address_space::Offset;
-use oer_soc_espressif_esp32s31_pac::instances;
+use oer_soc_espressif_esp32s31_pac::{instances, pmu::imm_hp_ck_power_0};
 
 use crate::regions;
 
@@ -36,6 +36,11 @@ pub fn stand<A: Answers, M: Copy>(log: &JournalLog<A, M>, fill: u32) {
         // One that a part made already stands.
         log.block(region, fill);
     }
+    // The trigger word of the immediate clock ties holds nothing: it reads zero whatever was written.
+    // SOURCE: HW_S31_PMU_TIE_BB_I2C_READS_ZERO_20261212.
+    log.lend(instances::Pmu, |words| {
+        words.set(offset!(imm_hp_ck_power_0::OFFSET), 0);
+    });
 }
 
 /// The modem's register bus clock's gate, as [`modem_bus_clock`] reads it.

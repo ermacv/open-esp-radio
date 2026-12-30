@@ -35,7 +35,7 @@ pub const PAIR: Pair<Off> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &[Off],
-    fill: 0,
+    starts: super::Starts::ZerosAndOnes,
     models,
     run_ours,
     answered: &[],

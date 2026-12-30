@@ -49,7 +49,7 @@ pub const PAIR: Pair<Cold> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fill: 0,
+    starts: super::Starts::ZerosAndOnes,
     models,
     run_ours,
     answered: &[],
@@ -59,7 +59,10 @@ pub const PAIR: Pair<Cold> = Pair {
         "the readout is not opened before the power-on",
         "in a whole run, it stands before the registration",
     ],
-    expected: super::Expected::Call(expected),
+    expected: super::Expected::Start {
+        pair: expected,
+        in_run: expected,
+    },
 };
 
 /// **Ours powers the sensor before the registration and not in it**: the sensor is a device of its
@@ -82,7 +85,13 @@ pub const POWER: Pair<Cold> = Pair {
         "the override's range write is the reading's",
         "in a whole run, that of a wake stands before the wake",
     ],
-    expected: super::Expected::Call(expected_power_on),
+    expected: super::Expected::Start {
+        pair: |fill, vendor| expected_power_on(fill, words::SENSOR_CLOCK, vendor),
+        // The power-on of the registration before has pulsed the reset.
+        in_run: |fill, vendor| {
+            expected_power_on(fill, words::SENSOR_CLOCK | words::SENSOR_RESET, vendor)
+        },
+    },
     ..PAIR
 };
 
@@ -150,8 +159,8 @@ fn run_our_power_on<'c>(
 }
 
 /// The word of `region` at `offset` the steps say it holds: its last read
-/// or write, the models' reset value zero where they never reached it.
-fn last_of(steps: &[Step], region: Region, offset: Offset) -> u32 {
+/// or write, `found` where they never reached it.
+fn last_of(steps: &[Step], (region, offset): (Region, Offset), found: u32) -> u32 {
     steps
         .iter()
         .rev()
@@ -161,7 +170,7 @@ fn last_of(steps: &[Step], region: Region, offset: Offset) -> u32 {
             }
             _ => None,
         })
-        .unwrap_or(0)
+        .unwrap_or(found)
 }
 
 /// A read-modify-write of `region` at `offset`, from `word`: the read of
@@ -190,7 +199,7 @@ fn modify(
 
 /// What ESP-IDF's override `phy_set_tsens_power(true)` writes, from the
 /// words as `before` leaves them: `temperature_sensor_power_acquire`'s
-/// first user.
+/// first user. A word that `before` never reached began as `fill`, `clock_off` of the clock's word at zero.
 ///
 /// SOURCE: ESP-IDF 4d59230ddff16327812782151ef0afef202dc6d7,
 /// `components/esp_phy/src/phy_override.c` (`phy_set_tsens_power`),
@@ -205,14 +214,20 @@ fn modify(
 /// (`temperature_sensor_ll_bus_clk_enable`, `_reset_module`, `_enable`).
 /// Its last call, `temperature_sensor_hal_init`, writes the sensor's range
 /// over the analog bus: not here (see [`expected`], 2).
-fn idf_tsens_power_on(before: &[Step]) -> Vec<Step> {
+fn idf_tsens_power_on(fill: u32, clock_off: u32, before: &[Step]) -> Vec<Step> {
     let place = |word: words::Word| (word.region, word.offset);
     let pmu = place(words::SAR_POWER_WORD);
     let clock = place(words::SENSOR_CLOCK_RESET);
     let sensor = (lp_tsens::REGION, tsens::CONTROL);
-    let mut sar = last_of(before, pmu.0, pmu.1);
-    let mut clocking = last_of(before, clock.0, clock.1);
-    let mut control = last_of(before, sensor.0, sensor.1);
+    // A sensor that its owner has switched off.
+    let off = |bits: u32| fill & !bits;
+    let mut sar = last_of(
+        before,
+        pmu,
+        off(words::SAR_POWERED | words::SAR_RESET_RELEASED),
+    );
+    let mut clocking = last_of(before, clock, off(clock_off));
+    let mut control = last_of(before, sensor, off(tsens::POWER));
     let mut steps = Vec::new();
     modify(&mut steps, &mut sar, pmu, 0, words::SAR_RESET_RELEASED);
     steps.push(Step::Time(Time::Hold(RunDuration::from_micros(1))));
@@ -247,9 +262,9 @@ fn idf_tsens_power_on(before: &[Step]) -> Vec<Step> {
 ///    them (SOURCE: HW_S31_TSENS_WITHOUT_THE_READOUT_S_OPENING_20261229).
 ///
 /// Where ours powers the sensor is [`BEFORE_A_REGISTRATION`]'s.
-fn expected(vendor: &[Step]) -> Vec<Step> {
+fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
     let mut expected = left_out(vendor, &READOUT_AND_LEAF);
-    expected.extend(idf_tsens_power_on(&expected));
+    expected.extend(idf_tsens_power_on(fill, words::SENSOR_CLOCK, &expected));
     expected
 }
 
@@ -291,7 +306,7 @@ pub(super) const READOUT_AND_LEAF: [Gone; 5] = {
 /// out of the word that it read.
 ///
 /// Where ours powers the sensor is [`BEFORE_A_WAKE`]'s.
-fn expected_power_on(vendor: &[Step]) -> Vec<Step> {
+fn expected_power_on(fill: u32, clock_off: u32, vendor: &[Step]) -> Vec<Step> {
     let mut found = vendor.to_vec();
     for step in &mut found {
         if let Step::Access(access) = step {
@@ -299,6 +314,6 @@ fn expected_power_on(vendor: &[Step]) -> Vec<Step> {
         }
     }
     let mut expected = left_out(vendor, &[LEAF]);
-    expected.extend(idf_tsens_power_on(&found));
+    expected.extend(idf_tsens_power_on(fill, clock_off, &found));
     expected
 }

@@ -50,12 +50,12 @@ pub const PAIR: Pair<Asked> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fill: u32::MAX,
+    starts: super::Starts::ZerosAndOnes,
     models: super::as_written,
     run_ours,
     answered: &[],
     differences: &["each constellation has the padding that the peer asks for it"],
-    expected: super::Expected::Case(expected),
+    expected: super::Expected::CaseFrom(expected),
 };
 
 fn run_ours<'c>(
@@ -95,9 +95,9 @@ const FIELDS: [u32; 5] = [
 ///    one field has another number, and each read finds what ours stored before it. With one padding
 ///    for all, ours is the vendor's exactly. SOURCE: IEEE Std 802.11-2024, 26.12 and Table 26-13;
 ///    the owner's word, 2026-12-27.
-fn expected(Asked(asked): Asked, vendor: &[Step]) -> Vec<Step> {
+fn expected(Asked(asked): Asked, fill: u32, vendor: &[Step]) -> Vec<Step> {
     let mut stored = asked.into_iter().zip(FIELDS);
-    let mut word = PAIR.fill;
+    let mut word = fill;
     let mut ours = Vec::new();
     for step in vendor {
         ours.push(match step {

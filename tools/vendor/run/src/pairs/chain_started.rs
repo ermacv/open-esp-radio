@@ -114,7 +114,10 @@ pub const PAIR: Pair<Case> = Pair {
     stack: program::unwritten,
     answers: super::Answers::Left,
     cases: &program::CASES,
-    fill: program::FILL,
+    starts: super::Starts::Its {
+        fills: &[program::FILL],
+        why: "the clock is read, and the frame was born a time unit before it",
+    },
     models: super::as_written,
     run_ours,
     answered: &[

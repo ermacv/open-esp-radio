@@ -111,7 +111,10 @@ const BASE: Pair<Ended> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &[],
-    fill: FILL,
+    starts: super::Starts::Its {
+        fills: &[FILL],
+        why: "one queue's completion stands, a success that a BlockAck answered",
+    },
     models: super::as_written,
     run_ours,
     answered: &[

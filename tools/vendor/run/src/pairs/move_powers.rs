@@ -41,12 +41,12 @@ pub const PAIR: Pair<Quiet> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fill: u32::MAX,
+    starts: super::Starts::ZerosAndOnes,
     models: super::as_written,
     run_ours,
     answered: &[],
     differences: &["the MAC is let go behind its powers, where the vendor lets it go before them"],
-    expected: super::Expected::Call(expected),
+    expected: super::Expected::from_the_start(expected),
 };
 
 fn run_ours<'c>(
@@ -72,13 +72,17 @@ fn run_ours<'c>(
 ///    SOURCE: `BLOB_LIBPP_MAC_CHANNEL_SWITCH`; Blobray's calls of `chm_phy_change_channel` on
 ///    `pin:esp32s31/libnet80211`, `ic_mac_init` at `+0x3a` and `hal_init_tx_pwr` at `+0x42`; the
 ///    owner's word, 2026-12-24.
-fn expected(vendor: &[Step]) -> Vec<Step> {
+fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
     let mut steps = vendor.to_vec();
-    steps.extend(changed(regions::wifi_mac::REGION, CONTROL, !STOP_REQUEST));
+    steps.extend(changed(
+        regions::wifi_mac::REGION,
+        CONTROL,
+        (fill, fill & !STOP_REQUEST),
+    ));
     steps.extend(changed(
         MODEM_PWR,
         REGDMA_CONTROL,
-        !LINK | WITHOUT_POWER_SAVE,
+        (fill, fill & !LINK | WITHOUT_POWER_SAVE),
     ));
     steps
 }
@@ -92,9 +96,9 @@ const REGDMA_CONTROL: Offset = offset!(regdma_control::OFFSET);
 const LINK: u32 = regdma_control::ACTIVE_LINK_MASK;
 const WITHOUT_POWER_SAVE: u32 = 4 << regdma_control::ACTIVE_LINK_START;
 
-/// The change of the word at `offset`, every bit of it set, to `written`.
-fn changed(region: Region, offset: Offset, written: u32) -> [Step; 2] {
-    [(Direction::Read, u32::MAX), (Direction::Write, written)].map(|(direction, value)| {
+/// The change of the word at `offset` from what it `held` to what is `written`.
+fn changed(region: Region, offset: Offset, (held, written): (u32, u32)) -> [Step; 2] {
+    [(Direction::Read, held), (Direction::Write, written)].map(|(direction, value)| {
         Step::Access(RawAccess {
             region,
             offset,

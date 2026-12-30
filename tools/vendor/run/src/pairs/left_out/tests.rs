@@ -48,6 +48,21 @@ fn made(gone: &[Gone], fill: u32) -> Vec<Step> {
         };
         match *gone {
             Gone::Store { place, value } => steps.push(write(place, value)),
+            // The write that a read which goes stood before is this one.
+            Gone::WriteOfAChange { place, .. }
+                if steps.last().is_some_and(|step| {
+                    matches!(step, Step::Access(access)
+                        if access.direction == Direction::Write
+                            && (access.region, access.offset) == place)
+                }) => {}
+            Gone::WriteOfAChange {
+                place,
+                clears,
+                sets,
+            } => {
+                steps.push(access(place, Direction::Read, fill));
+                steps.push(write(place, fill & !clears | sets));
+            }
             Gone::Analog(address) => steps.push(command(address)),
             Gone::Read(place)
             | Gone::Stays(place)
@@ -125,7 +140,12 @@ fn parts_on_each(expected: impl Fn(&[Step]) -> Vec<Step>, vendor: &[Step]) {
 
 /// The expectation of `pair`'s first case.
 fn of<C: Copy>(pair: &Pair<C>) -> impl Fn(&[Step]) -> Vec<Step> {
-    of_case(pair, *pair.cases.first().expect("a pair has a case"))
+    of_from(pair, 0)
+}
+
+/// As [`of`], from words that began as `fill`.
+fn of_from<C: Copy>(pair: &Pair<C>, fill: u32) -> impl Fn(&[Step]) -> Vec<Step> {
+    of_case(pair, *pair.cases.first().expect("a pair has a case"), fill)
 }
 
 #[test]
@@ -182,8 +202,8 @@ fn the_sensor_s_two_pairs_part() {
 /// Over ones a bit that a change sets does not show, and over zeros none that it clears: each start by its own.
 #[test]
 fn the_mac_s_stop_parts() {
-    for (pair, fill) in [(mac_stop::PAIR, u32::MAX), (mac_stop::OVER_ZEROS, 1)] {
-        parts_on_each(of(&pair), &made(&mac_stop::GONE, fill));
+    for fill in [u32::MAX, 1] {
+        parts_on_each(of_from(&mac_stop::PAIR, fill), &made(&mac_stop::GONE, fill));
     }
 }
 
@@ -210,11 +230,13 @@ fn a_transaction_that_is_left_out_parts() {
 }
 
 /// `expected` of `case`.
-fn of_case<C: Copy>(pair: &Pair<C>, case: C) -> impl Fn(&[Step]) -> Vec<Step> {
+fn of_case<C: Copy>(pair: &Pair<C>, case: C, fill: u32) -> impl Fn(&[Step]) -> Vec<Step> {
     let expected = pair.expected;
     move |vendor| match expected {
-        Expected::Call(expected) | Expected::Start { pair: expected, .. } => expected(vendor),
+        Expected::Call(expected) => expected(vendor),
+        Expected::Start { pair, .. } => pair(fill, vendor),
         Expected::Case(expected) => expected(case, vendor),
+        Expected::CaseFrom(expected) => expected(case, fill, vendor),
     }
 }
 
@@ -224,7 +246,7 @@ fn the_reads_of_a_queue_s_end_part() {
         (tx_ended::SINGLE, tx_ended::Ended::Single),
         (tx_ended::ENDED_AGGREGATE, tx_ended::Ended::Aggregate),
     ] {
-        parts_on_each(of_case(&pair, ended), &made(&tx_ended::gone(ended), 0));
+        parts_on_each(of_case(&pair, ended, 0), &made(&tx_ended::gone(ended), 0));
     }
 }
 
@@ -244,7 +266,7 @@ fn the_other_banks_of_an_interrupt_part() {
     assert_eq!(looks, [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0]);
     for &case in mac_interrupt::PAIR.cases {
         let gone = mac_interrupt::gone(case);
-        parts_on_each(of_case(&mac_interrupt::PAIR, case), &made(&gone, 0));
+        parts_on_each(of_case(&mac_interrupt::PAIR, case, 0), &made(&gone, 0));
     }
 }
 
@@ -258,7 +280,9 @@ fn a_program_s_steps_that_are_left_out_part() {
     ] {
         let gone = mac_tx_program::gone(case);
         assert!(!gone.is_empty(), "{case:?}");
-        parts_on_each(of_case(&pair, case), &made(&gone, pair.fill));
+        for &fill in pair.starts.fills() {
+            parts_on_each(of_case(&pair, case, fill), &made(&gone, fill));
+        }
     }
     // The identifiers of the vendor's limit, and no other, are armed.
     let color = mac_tx_program::gone(Case::HeAlone);
@@ -270,12 +294,12 @@ fn a_program_s_steps_that_are_left_out_part() {
 
 #[test]
 fn the_mac_s_start_parts() {
-    for pair in [mac_start::PAIR, mac_start::OTHER_BITS] {
+    for &fill in mac_start::PAIR.starts.fills() {
         // The store of the bank's enable at the end is ours's too, of fewer causes.
-        let mut vendor = made(&mac_start::GONE, pair.fill);
+        let mut vendor = made(&mac_start::GONE, fill);
         let bank = (regions::wifi_mac::REGION, words::INTERRUPT_ENABLE);
         vendor.push(access(bank, Direction::Write, mac_start::VENDORS_BANK));
-        parts_on_each(of(&pair), &vendor);
+        parts_on_each(of_from(&mac_start::PAIR, fill), &vendor);
     }
 }
 
@@ -306,7 +330,14 @@ fn the_reset_of_the_sar_shows_where_it_was_released() {
     let sar = open_i2c::SAR;
     let released = open_i2c::RESET_RELEASED;
     let sample = command(open_i2c::SDM);
-    let gone = open_i2c::gone(&[access(sar, Direction::Read, released.fill), sample]);
+    let gone = open_i2c::gone(&[
+        access(
+            sar,
+            Direction::Read,
+            oer_soc_espressif_esp32s31_testing_models::words::SAR_RESET_RELEASED,
+        ),
+        sample,
+    ]);
     let expected = of(&released);
     parts_on_each(
         |steps| {
@@ -314,7 +345,10 @@ fn the_reset_of_the_sar_shows_where_it_was_released() {
             steps.push(sample);
             expected(&steps)
         },
-        &made(&gone, released.fill),
+        &made(
+            &gone,
+            oer_soc_espressif_esp32s31_testing_models::words::SAR_RESET_RELEASED,
+        ),
     );
 }
 

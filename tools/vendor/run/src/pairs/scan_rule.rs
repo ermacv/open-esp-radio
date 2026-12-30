@@ -34,8 +34,6 @@ pub enum Scans {
 }
 
 const BSSID: [u8; 6] = [0x02, 0x34, 0x56, 0x78, 0x9a, 0xbc];
-/// Each word before the rule: of the bits that it changes some stand and some do not.
-const FILL: u32 = 0x5a5a_a5a5;
 
 /// The pair.
 pub const PAIR: Pair<Scans> = Pair {
@@ -56,12 +54,12 @@ pub const PAIR: Pair<Scans> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &[Scans::Alone, Scans::OfNetwork],
-    fill: FILL,
+    starts: super::Starts::ZerosAndOnes,
     models: super::as_written,
     run_ours,
     answered: &[],
     differences: &["the BSSID of a station's network is published before its scan"],
-    expected: super::Expected::Case(expected),
+    expected: super::Expected::CaseFrom(expected),
 };
 
 fn run_ours<'c>(
@@ -114,7 +112,7 @@ const HIGH: Offset = offset!(bssid_high::OFFSET);
 /// rule before it, which with us may be none, since a rule says all that it needs. So the BSSID's high word holds
 /// the network's octets in the steps behind it. SOURCE: `BLOB_LIBPP_RX_POLICY_RUN_20261228` for the
 /// order.
-fn expected(case: Scans, vendor: &[Step]) -> Vec<Step> {
+fn expected(case: Scans, fill: u32, vendor: &[Step]) -> Vec<Step> {
     let [a, b, c, d, e, f] = BSSID;
     let octets = u32::from(u16::from_le_bytes([e, f]));
     let with_octets = |value: u32| value & !bssid_high::BSSID_HIGH_MASK | octets;
@@ -130,10 +128,10 @@ fn expected(case: Scans, vendor: &[Step]) -> Vec<Step> {
                     value,
                 })
             };
-            let off = FILL & !bssid_high::ADDRESS_CHECK_ENABLE_MASK;
+            let off = fill & !bssid_high::ADDRESS_CHECK_ENABLE_MASK;
             let on = with_octets(off) | bssid_high::ADDRESS_CHECK_ENABLE_MASK;
             [
-                access(HIGH, Direction::Read, FILL),
+                access(HIGH, Direction::Read, fill),
                 access(HIGH, Direction::Write, off),
                 access(LOW, Direction::Write, u32::from_le_bytes([a, b, c, d])),
                 access(HIGH, Direction::Read, off),

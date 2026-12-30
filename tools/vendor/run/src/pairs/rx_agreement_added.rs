@@ -76,7 +76,7 @@ pub const PAIR: Pair<Entry> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &ENTRIES,
-    fill: 0x0000_0202,
+    starts: super::Starts::ZerosAndOnes,
     models: super::as_written,
     run_ours,
     answered: &[],
@@ -85,7 +85,7 @@ pub const PAIR: Pair<Entry> = Pair {
         "nothing is read back for a log",
         "the MAC counts the TID, behind the entry",
     ],
-    expected: super::Expected::Call(expected),
+    expected: super::Expected::from_the_start(expected),
 };
 
 fn run_ours<'c>(
@@ -126,13 +126,9 @@ fn run_ours<'c>(
 ///    on `pin:esp32s31/libnet80211` and `libpp`; the owner's word, 2026-12-27.
 ///
 /// SOURCE: Blobray `function-records` of `hal_agreement_add_rx_ba` on `pin:esp32s31/libpp`.
-fn expected(vendor: &[Step]) -> Vec<Step> {
-    let mut expected = stores_behind_reads(vendor, PAIR.fill);
-    expected.extend(counts(
-        PAIR.fill,
-        status::TRIGGER_BASED_TID_5_ENABLED_MASK,
-        0,
-    ));
+fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
+    let mut expected = stores_behind_reads(vendor, fill);
+    expected.extend(counts(fill, status::TRIGGER_BASED_TID_5_ENABLED_MASK, 0));
     expected
 }
 

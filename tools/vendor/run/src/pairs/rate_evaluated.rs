@@ -201,7 +201,10 @@ pub const PAIR: Pair<Case> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
-    fill: NOW,
+    starts: super::Starts::Its {
+        fills: &[NOW],
+        why: "every word is the vendor's clock, which the case's times count from",
+    },
     models: super::as_written,
     run_ours,
     answered: &[

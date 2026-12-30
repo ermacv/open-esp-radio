@@ -172,7 +172,7 @@ const fn frame(
         answers: super::Answers::Left,
         cases: &CASES,
         // Every word is ones, the field among them: what the vendor writes back is seen.
-        fill: u32::MAX,
+        starts: super::Starts::ZerosAndOnes,
         models,
         run_ours,
         answered,
@@ -181,8 +181,9 @@ const fn frame(
             "the field is left at zero in place of the read value",
         ],
         expected: super::Expected::Start {
-            pair: expected_alone,
-            in_run: expected,
+            pair: |_, vendor| expected_alone(vendor),
+            // A run begins with the field at zero, and ours leaves it so.
+            in_run: |_, vendor| expected(vendor),
         },
     }
 }
@@ -235,8 +236,8 @@ fn held(log: &JournalLog<Devices, Mark>, limits: Limits) -> Result<super::Made, 
 }
 
 /// The RX DCO's control word, and its field, which the calibrations clear.
-pub(super) const CONTROL: Offset = offset!(control::OFFSET);
-pub(super) const FIELD: u32 = control::BITS_22_23_OPAQUE_MASK;
+pub(crate) const CONTROL: Offset = offset!(control::OFFSET);
+pub(crate) const FIELD: u32 = control::BITS_22_23_OPAQUE_MASK;
 
 /// The access `step` makes of the control word.
 fn of_control(step: &Step) -> Option<RawAccess> {
@@ -303,6 +304,23 @@ pub(super) fn expected(vendor: &[Step]) -> Vec<Step> {
         .map(|(_, step)| *step)
         .collect();
     with_the_field_at_zero(kept)
+}
+
+/// `steps`, the field zero in each read of the control word behind the first write of it, which left it so.
+pub(super) fn behind_the_first(mut steps: Vec<Step>) -> Vec<Step> {
+    let mut is_written = false;
+    for step in &mut steps {
+        let Some(direction) = of_control(step).map(|access| access.direction) else {
+            continue;
+        };
+        if let Step::Access(access) = step
+            && is_written
+        {
+            access.value &= !FIELD;
+        }
+        is_written |= direction == Direction::Write;
+    }
+    steps
 }
 
 /// `steps`, the field zero in each write of the control word (item 2 of [`expected`]).

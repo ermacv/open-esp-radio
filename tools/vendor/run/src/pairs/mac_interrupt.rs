@@ -80,7 +80,10 @@ pub const PAIR: Pair<Causes> = Pair {
         causes(FATAL | RX, 0),
         causes(0, 0),
     ],
-    fill: 0,
+    starts: super::Starts::Its {
+        fills: &[0],
+        why: "from ones the power bank's causes would stand for ever, for no model clears them, and the vendor turns until none does",
+    },
     models,
     run_ours,
     answered: &[

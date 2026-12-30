@@ -36,7 +36,7 @@ pub const PAIR: Pair<Entry> = Pair {
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &[Entry(0), Entry(7)],
-    fill: u32::MAX,
+    starts: super::Starts::ZerosAndOnes,
     models: super::as_written,
     run_ours,
     answered: &[],
@@ -45,7 +45,7 @@ pub const PAIR: Pair<Entry> = Pair {
         "every store follows a read of its word",
         "nothing is read for a log",
     ],
-    expected: super::Expected::Call(expected),
+    expected: super::Expected::from_the_start(expected),
 };
 
 fn run_ours<'c>(
@@ -75,8 +75,8 @@ fn run_ours<'c>(
 /// 3. **Nothing is read for a log**, which the vendor does before his first store.
 ///
 /// SOURCE: Blobray `function-records` of `hal_agreement_del_rx_ba` on `pin:esp32s31/libpp`.
-fn expected(vendor: &[Step]) -> Vec<Step> {
-    let mut expected = counts(PAIR.fill, 0, status::TRIGGER_BASED_TID_5_ENABLED_MASK).to_vec();
-    expected.extend(stores_behind_reads(vendor, PAIR.fill));
+fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
+    let mut expected = counts(fill, 0, status::TRIGGER_BASED_TID_5_ENABLED_MASK).to_vec();
+    expected.extend(stores_behind_reads(vendor, fill));
     expected
 }
