@@ -3,7 +3,7 @@
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Need};
 use oer_hil_services_wifi_port::{
-    AskRefusals, Join, Key, PAYLOAD, Protection, Refusals, Traffic, Word, Write, payload,
+    AskRefusals, Join, Key, PAYLOAD, Protection, Put, Refusals, Traffic, Word, Write, payload,
 };
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 
@@ -50,13 +50,24 @@ fn write(
     attempts: u8,
     mpdu: &[u8],
 ) -> Result<String, Failure> {
-    let mpdu = mpdu.iter().copied().collect();
+    for (n, part) in mpdu.chunks(32).enumerate() {
+        let mut octets = [0; 32];
+        octets[..part.len()].copy_from_slice(part);
+        cx.device(role)?.call(
+            Put {
+                at: (n * 32) as u16,
+                octets,
+            },
+            STEP,
+        )?;
+    }
+    let length = mpdu.len() as u16;
     let wrote = cx.device(role)?.call(
         Write {
             at: 0,
             as_data,
             attempts,
-            mpdu,
+            length,
         },
         STEP,
     )?;

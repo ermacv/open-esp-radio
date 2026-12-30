@@ -367,7 +367,17 @@ impl Owner {
         Ok(match command {
             Command::BringUp(_) => self.whole(command, Ask::BringUp).await?,
             Command::Stop(_) => self.whole(command, Ask::Stop).await?,
-            Command::Write(asked) => self.whole(command, Ask::Write(asked.clone())).await?,
+            Command::Write(asked) => self.whole(command, Ask::Write(*asked)).await?,
+            Command::Put(asked) => {
+                for (place, octet) in crate::role::NEXT
+                    .iter()
+                    .skip(asked.at.into())
+                    .zip(asked.octets)
+                {
+                    place.store(octet, core::sync::atomic::Ordering::SeqCst);
+                }
+                Answer::IsPut(service::IsPut {})
+            }
             Command::Word(asked) => self.whole(command, Ask::Word(*asked)).await?,
             Command::AskRefusals(_) => self.whole(command, Ask::Refusals).await?,
             Command::Reinstall(_) => self.whole(command, Ask::Reinstall).await?,
@@ -463,6 +473,7 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::SendGroup(_) => Answer::GroupSent(GroupSent::Refused(refusal)),
         Command::Probe(_) => Answer::Probed(Probed::Refused(refusal)),
         Command::Write(_) => Answer::Wrote(service::Wrote::Refused(refusal)),
+        Command::Put(_) => Answer::IsPut(service::IsPut {}),
         Command::Word(_) => Answer::WordWas(service::WordWas(0xdead_dead)),
         Command::AskRefusals(_) => Answer::Refusals(service::Refusals([u16::MAX; 17])),
         Command::Leave(_) => Answer::Left(Left::Refused(refusal)),

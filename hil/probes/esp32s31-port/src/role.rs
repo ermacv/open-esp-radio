@@ -265,6 +265,10 @@ const fn qos(asked: Traffic) -> PeerQos {
 /// How long an ADDBA Request may wait for the air.
 const ASKS: Duration = Duration::from_millis(100);
 
+/// The frame that is written next.
+pub(crate) static NEXT: [core::sync::atomic::AtomicU8; 480] =
+    [const { core::sync::atomic::AtomicU8::new(0) }; 480];
+
 /// The frame of `asked`.
 fn written(
     port: &mut ProbePort<'_, '_, '_>,
@@ -287,8 +291,10 @@ fn written(
     };
     let block = port.lend_block().map_err(|_| Refusal::StepFailed)?;
     GivenFrame::encode(block, order, |octets| {
-        let frame = octets.get_mut(..asked.mpdu.len())?;
-        frame.copy_from_slice(&asked.mpdu);
+        let frame = octets.get_mut(..asked.length.into())?;
+        for (place, octet) in frame.iter_mut().zip(&NEXT) {
+            *place = octet.load(core::sync::atomic::Ordering::SeqCst);
+        }
         Some(frame)
     })
     .map_err(|block| {

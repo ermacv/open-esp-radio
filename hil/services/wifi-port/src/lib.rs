@@ -64,6 +64,8 @@ oer_protocols_host_link_wire::messages! {
     topic GroupHeard = "port/group-heard";
     endpoint SendGroup = "port/send-group" => GroupSent;
     topic GroupSent = "port/group-sent";
+    endpoint Put = "port/put" => IsPut;
+    topic IsPut = "port/is-put";
     endpoint Write = "port/write" => Wrote;
     topic Wrote = "port/wrote";
     endpoint Word = "port/word" => WordWas;
@@ -255,13 +257,24 @@ pub enum GroupSent {
 }
 
 /// Send this MPDU, as it is written.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Write {
     pub at: u8,
     pub as_data: bool,
     pub attempts: u8,
-    pub mpdu: heapless::Vec<u8, 480>,
+    pub length: u16,
 }
+
+/// Put these octets at `at` of the frame that is written next.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Put {
+    pub at: u16,
+    pub octets: [u8; 32],
+}
+
+/// They are there.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct IsPut {}
 
 /// What became of a [`Write`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -1196,6 +1209,7 @@ oer_protocols_host_link_device::service! {
         SendGroup(SendGroup) => command send_group,
         Probe(Probe) => command probe,
         Write(Write) => command write,
+        Put(Put) => command put,
         Word(Word) => command word,
         AskRefusals(AskRefusals) => command ask_refusals,
         Listen(Listen) => command listen,
