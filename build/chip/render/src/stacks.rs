@@ -98,6 +98,21 @@ pub fn symbols(vectors: &Vectors) -> String {
     text
 }
 
+/// The marks of the guards that the runtime's code watches, for its link to check: of the harts that the image runs,
+/// each whose bit is set in `watched`, a stack and its mask.
+pub fn watched(vectors: &Vectors, watched: [(Stack, u32); 2]) -> String {
+    let mut text = String::new();
+    for hart in core::iter::once(vectors.boot_hart).chain(vectors.secondaries()) {
+        for (stack, harts) in watched {
+            if harts.checked_shr(hart).is_some_and(|harts| harts & 1 == 1) {
+                let mark = symbol(hart, Symbol::GuardWatched(stack));
+                add_line!(text, "    .global {mark}\n    .set {mark}, 1");
+            }
+        }
+    }
+    text
+}
+
 /// Exact coverage inventory plus the reviewed, handwritten ABI obligations:
 /// the stack analysis's reviews, which the image checks read in memory.
 pub fn coverage(vectors: &Vectors, symbols: &LinkSymbols) -> Result<String> {
@@ -239,6 +254,30 @@ mod tests {
         );
         assert!(without_review(template, "\"@y\"").is_err());
         assert!(without_review("symbols = [\"@x\"]", "\"@x\"").is_err());
+    }
+
+    #[test]
+    fn a_guard_is_marked_where_the_hart_runs_and_its_code_watches_it() {
+        let (facts, _) = tracked::facts("esp32s31").expect("chip facts");
+        let vectors = Vectors::of(&facts).expect("vector geometry");
+        let marked = |vectors: &Vectors, isr, task| {
+            watched(vectors, [(Stack::Isr, isr), (Stack::Main, task)])
+                .lines()
+                .filter_map(|line| line.trim().strip_prefix(".global ").map(String::from))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            marked(&vectors, 0b10, 0b01),
+            [
+                "__runtime_stack_hart0_guard_watched",
+                "__runtime_isr_stack_hart1_guard_watched"
+            ]
+        );
+        let one = vectors.used_by(0b1).expect("the boot hart alone");
+        assert_eq!(
+            marked(&one, u32::MAX, 0),
+            ["__runtime_isr_stack_hart0_guard_watched"]
+        );
     }
 
     #[test]

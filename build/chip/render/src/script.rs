@@ -26,7 +26,9 @@ use oer_build_chip_facts::sections::{
     Alignment, AtBoot, Body, Bytes, Carries, Input, Layout, Least, LinkAccess, LinkRegion,
     Output as Row, OutputPlace, Property, Section, SectionImage,
 };
-use oer_build_chip_facts::stacks::{Stack, Symbol as StackSymbol, size_variable, symbol};
+use oer_build_chip_facts::stacks::{
+    ANALYSIS_LINK, Stack, Symbol as StackSymbol, size_variable, symbol,
+};
 use oer_build_chip_facts::{
     Attributes, Facts, HeaderWord, Region as Bounds, RegionAccess, RegionKind, RegionName, Result,
     RuntimeRegion, StandardSection, Vectors, Widths,
@@ -168,6 +170,7 @@ fn taking_everything(chip: &Chip<'_>) -> Result<(Script, Script)> {
         .collect())
     };
     let data = LinkData {
+        purpose: crate::parts::Purpose::Image,
         stacks: (0..chip.vectors.harts)
             .map(|hart| HartStacks {
                 hart,
@@ -1083,7 +1086,7 @@ fn runtime_asserts(chip: &Chip<'_>) -> Result<Vec<Item>> {
                     number(1),
                     isr_bytes.clone().gt(isr_guard.clone()).and(
                         Expr::symbol(&names.isr_bottom)
-                            .modulo(isr_guard)
+                            .modulo(isr_guard.clone())
                             .eq(number(0)),
                     ),
                 ),
@@ -1092,6 +1095,26 @@ fn runtime_asserts(chip: &Chip<'_>) -> Result<Vec<Item>> {
         ));
         let task_bytes = Expr::symbol(&names.task_bytes);
         let task_guard = Expr::symbol(&names.task_guard_bytes);
+        for (stack, kind, bytes, guard) in [
+            (Stack::Isr, "interrupt", &isr_bytes, &isr_guard),
+            (Stack::Main, "task", &task_bytes, &task_guard),
+        ] {
+            items.push(assert(
+                Expr::defined(symbol(hart, StackSymbol::GuardWatched(stack)))
+                    .gt(Expr::defined(ANALYSIS_LINK))
+                    .choose(
+                    bytes.clone().gt(number(0)).and(guard.clone().ge(number(4))).and(
+                        guard
+                            .clone()
+                            .op(oer_build_link_script::Op::BitAnd, guard.clone().minus(number(1)))
+                            .eq(number(0)),
+                    ),
+                    number(1),
+                ),
+                format!("hart {hart}'s watched {kind} stack guard must be placed, a power of two of octets"),
+                source("the guard's trigger watches a naturally aligned power of two (NAPOT)"),
+            ));
+        }
         items.push(assert(
             task_bytes
                 .clone()

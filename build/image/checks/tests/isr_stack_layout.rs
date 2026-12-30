@@ -14,6 +14,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+use oer_build_chip_render::parts::Purpose;
 use oer_os_files::Memory;
 
 use object::{
@@ -58,16 +59,19 @@ fn link_stacks(
         tasks,
         guards,
         &vec![0; allocations.len()],
+        (Purpose::Image, &[]),
         origin,
     )
 }
 
-/// [`link_stacks`] with the task stacks' guards `task_guards`.
+/// [`link_stacks`] with the task stacks' guards `task_guards`, of a runtime whose code watches the guards that
+/// `watched` marks.
 fn link_guarded(
     allocations: &[u32],
     tasks: &[u32],
     guards: &[u32],
     task_guards: &[u32],
+    (purpose, watched): (Purpose, &[&str]),
     origin: u32,
 ) -> Result<Vec<u8>, String> {
     let harts = allocations.len() as u32;
@@ -85,6 +89,7 @@ fn link_guarded(
     let memory = facts.memory.as_mut().unwrap();
     memory.sram = oer_build_chip_facts::Region::new(origin, memory.sram.length()).unwrap();
     let data = oer_build_chip_render::parts::LinkData {
+        purpose,
         stacks: (0..harts)
             .map(|hart| {
                 let at = |values: &[u32]| values.get(hart as usize).copied().unwrap();
@@ -116,6 +121,18 @@ fn link_guarded(
         section: SymbolSection::Section(text),
         flags: SymbolFlags::None,
     });
+    for mark in watched {
+        object.add_symbol(Symbol {
+            name: mark.as_bytes().to_vec(),
+            value: 1,
+            size: 0,
+            kind: SymbolKind::Data,
+            scope: SymbolScope::Linkage,
+            weak: false,
+            section: SymbolSection::Absolute,
+            flags: SymbolFlags::None,
+        });
+    }
     let trap = object.add_section(Vec::new(), b".text.trap".to_vec(), SectionKind::Text);
     let alignment = facts.interrupts.as_ref().unwrap().mtvec_alignment_bytes;
     let at = object.append_section_data(trap, &0x00008067_u32.to_le_bytes(), alignment.into());
@@ -246,6 +263,37 @@ fn checks_hart_one_alignment_only_when_it_exists() {
     link(1, &[32768 + 16], 0x20000000).unwrap();
 }
 
+/// The runtime's code writes a trigger for a guard without a look at it, so its link has one that a trigger can watch.
+#[test]
+fn a_watched_guard_that_no_trigger_can_watch_is_refused() {
+    const ISR: &str = "__runtime_isr_stack_hart0_guard_watched";
+    const TASK: &str = "__runtime_stack_hart0_guard_watched";
+    // Aligned to 48 octets too, so that a guard of them lies as it asks and is refused for its size.
+    const ORIGIN: u32 = 48 * 0x00aa_aab0;
+    let linked = |origin, isr, task, watched: &[&str]| {
+        let watched = (Purpose::Image, watched);
+        link_guarded(&[32768], &[65536], &[isr], &[task], watched, origin)
+    };
+    linked(0x2000_0000, 4096, 256, &[ISR, TASK]).unwrap();
+    linked(0x2000_0000, 0, 0, &[]).unwrap();
+    linked(ORIGIN, 48, 256, &[]).unwrap();
+    // The link that the analysis alone reads has no guard yet.
+    let analysis = (Purpose::Analysis, &[ISR, TASK][..]);
+    link_guarded(&[32768], &[65536], &[0], &[0], analysis, 0x2000_0000).unwrap();
+    for (isr, task, watched, kind) in [
+        (0, 256, ISR, "interrupt"),
+        (48, 256, ISR, "interrupt"),
+        (4096, 0, TASK, "task"),
+    ] {
+        let origin = if isr == 48 { ORIGIN } else { 0x2000_0000 };
+        let error = linked(origin, isr, task, &[watched]).unwrap_err();
+        assert!(
+            error.contains(&format!("hart 0's watched {kind} stack guard")),
+            "{isr} {task}: {error}"
+        );
+    }
+}
+
 #[test]
 fn per_hart_allocations_keep_both_guard_bottoms_aligned_without_growing_other_state() {
     // The checkout's layer files, compiled in.
@@ -332,7 +380,15 @@ fn a_stack_sized_from_its_bound_is_an_exact_range_below_bss() {
 #[test]
 fn a_placed_task_guard_lies_below_the_stack_aligned_to_its_size_and_a_declined_one_takes_nothing() {
     for (task_guard, task) in [(1024, 14720), (4096, 3312), (0, 14720)] {
-        let bytes = link_guarded(&[32768], &[task], &[4096], &[task_guard], 0x20000000).unwrap();
+        let bytes = link_guarded(
+            &[32768],
+            &[task],
+            &[4096],
+            &[task_guard],
+            (Purpose::Image, &[]),
+            0x20000000,
+        )
+        .unwrap();
         let elf = object::File::parse(&*bytes).unwrap();
         let address = |name: &str| elf.symbol_by_name(name).unwrap().address();
         let guard = address("__runtime_stack_hart0_guard_start");
@@ -354,6 +410,7 @@ fn a_second_hart_s_task_guard_is_aligned_after_the_first_hart_s_stack() {
         &[14720, 2192],
         &[4096, 1024],
         &[1024, 1024],
+        (Purpose::Image, &[]),
         0x20000000,
     )
     .unwrap();

@@ -29,7 +29,7 @@
 //! for each of the bank's sources and the CLIC's lines in a constant, so no
 //! write converts a number or refuses one.
 
-use oer_portable_machine_riscv::OnHart;
+use oer_portable_machine_riscv::{HartId, OnHart};
 use oer_soc_espressif_esp32s31_pac::{
     clic::{self, Clic, ClicEnables, ClicObserver, ClicPending, ClicPendingOther},
     instances,
@@ -92,7 +92,7 @@ use oer_portable_machine_riscv::clic::{Control, LevelBits};
 use oer_portable_memory_placement::{OnceValue, Right};
 
 use core::sync::atomic::{AtomicU32, Ordering};
-use oer_portable_machine_mmio::{At, Placement, SourceNumber};
+use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
 
@@ -109,7 +109,7 @@ pub mod facts {
 /// The interrupt matrix's blocks, split from the root: hart 0's grant.
 /// Hart 1's route bank and CLIC parts belong to the root's secondary launch
 /// permit ([`LaunchPermit`](crate::system::cores::LaunchPermit)). Every hart's
-/// pending sources are published for every context ([`is_pending`]).
+/// pending sources are published for every context ([`pending`]).
 #[must_use = "dropping the interrupt grant permanently loses the routes and lines"]
 pub struct InterruptBlocks {
     /// The grant of hart 0, the hart stage two runs on.
@@ -140,13 +140,15 @@ pub(crate) struct MatrixParts {
 /// Every hart's read-only pending sources, published once at partition split.
 static PENDING: OnceValue<PendingBanks, Right<PendingSources>> = OnceValue::new();
 
-/// Whether `source` is pending at the checked hart's bank;
-/// `false` before the blocks are split or for a
-/// source the bank does not have. Never waits.
-pub fn is_pending(hart: crate::system::platform::Hart, source: SourceNumber) -> bool {
+/// The sources pending at `hart`'s bank, a bit each: source `32 * n + k` is bit `k` of word `n`.
+/// None is before the blocks are split. Never waits.
+///
+/// SOURCE: ESP-IDF 4d80c1b2 `interrupt_core0_reg.h`
+/// (`INTERRUPT_CORE0_INT_STATUS_REG_0..5`: sources 0 to 168, one bit each).
+pub fn pending(hart: crate::system::platform::Hart) -> [u32; SOURCE_WORDS] {
     PENDING
         .get()
-        .is_some_and(|pending| pending.is_pending(hart, source))
+        .map_or([0; SOURCE_WORDS], |banks| banks.pending(hart))
 }
 
 /// Each hart's enable bytes, for the entry of its lines without a row.
@@ -232,11 +234,9 @@ pub fn unserved(
     hart.at(&UNSERVED).lines()
 }
 
-/// The words of a bank's pending sources, one bit each.
-const STATUS_WORDS: usize = 6;
-
 trait PendingStatus {
-    fn word(&self, word: Index<STATUS_WORDS>) -> u32;
+    /// The bank's status words, as many as hold the matrix's sources.
+    fn words(&self) -> [u32; SOURCE_WORDS];
 }
 
 macro_rules! pending_status {
@@ -244,16 +244,15 @@ macro_rules! pending_status {
         impl<P: Placement> PendingStatus
             for oer_soc_espressif_esp32s31_pac::interrupt_core::$status<P>
         {
-            fn word(&self, word: Index<STATUS_WORDS>) -> u32 {
-                match word.get() {
-                    0 => self.read_int_status_reg_0().int_status_0(),
-                    1 => self.read_int_status_reg_1().int_status_1(),
-                    2 => self.read_int_status_reg_2().int_status_2(),
-                    3 => self.read_int_status_reg_3().int_status_3(),
-                    4 => self.read_int_status_reg_4().int_status_4(),
-                    // The index lies below six: the last word.
-                    _ => self.read_int_status_reg_5().int_status_5().get(),
-                }
+            fn words(&self) -> [u32; SOURCE_WORDS] {
+                [
+                    self.read_int_status_reg_0().int_status_0(),
+                    self.read_int_status_reg_1().int_status_1(),
+                    self.read_int_status_reg_2().int_status_2(),
+                    self.read_int_status_reg_3().int_status_3(),
+                    self.read_int_status_reg_4().int_status_4(),
+                    self.read_int_status_reg_5().int_status_5().get(),
+                ]
             }
         }
     };
@@ -263,16 +262,6 @@ include!(concat!(env!("OUT_DIR"), "/pending.rs"));
 
 #[cfg(test)]
 mod tests;
-
-/// Whether `source` is pending in `status`: source `32 * n + k` is bit `k`
-/// of the bank's status word `n`.
-///
-/// SOURCE: ESP-IDF 4d80c1b2 `interrupt_core0_reg.h`
-/// (`INTERRUPT_CORE0_INT_STATUS_REG_0..5`: sources 0 to 168, one bit each).
-fn pending_in(status: &impl PendingStatus, source: SourceNumber) -> bool {
-    let source = usize::from(source.get());
-    Index::new(source / 32).is_ok_and(|word| status.word(word) & (1 << (source % 32)) != 0)
-}
 
 impl InterruptBlocks {
     /// Split the root's partition on the boot hart, the only hart stage two
@@ -356,7 +345,7 @@ impl<M: Placement> Hart1Routes<M> {
 /// 0, [`Hart1Routes`] for hart 1. Sealed: only those banks are.
 pub trait RouteBank: sealed::Sealed {
     /// The hart whose routes the bank holds.
-    const HART: u8;
+    const HART: HartId;
     #[doc(hidden)]
     fn read_route(
         &self,
@@ -379,7 +368,7 @@ mod sealed {
 macro_rules! route_bank {
     ($routes:ident, $bank:ident, $hart:literal) => {
         impl<M: Placement> RouteBank for $routes<M> {
-            const HART: u8 = $hart;
+            const HART: HartId = HartId::new($hart);
             fn read_route(
                 &self,
                 index: Index<{ interrupt_core::route::COUNT }>,
@@ -635,7 +624,7 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> InterruptGrant<B
         bytes: P,
     ) -> Self {
         const {
-            if B::HART != H {
+            if !B::HART.is(OnHart::<H>::HART) {
                 panic!("a grant pairs a hart's bank with that hart's lines")
             }
         };
@@ -835,7 +824,7 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> Controller
     const LINES: &'static [Line] = &LINES;
     const LEVEL_BITS: LevelBits = LevelBits::constant::<{ facts::LEVEL_BITS }>();
 
-    const HART: u8 = H;
+    const HART: HartId = OnHart::<H>::HART;
 
     fn route(&mut self, source: Source, line: Line) {
         RouteBank::modify_route(&mut self.matrix, source.0, |route| {

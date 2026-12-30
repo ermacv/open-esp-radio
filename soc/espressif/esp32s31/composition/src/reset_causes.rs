@@ -8,9 +8,9 @@ use oer_soc_espressif_esp32s31_hal::system::platform::Hart;
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::reset_cause::ResetCauses, system::platform::BOOT_HART,
 };
-use oer_soc_espressif_family_platform_runtime::last::Before;
 #[cfg(any(test, target_arch = "riscv32"))]
-use oer_soc_espressif_family_platform_runtime::{diagnostics, fault_record::HartId};
+use oer_soc_espressif_family_platform_runtime::diagnostics;
+use oer_soc_espressif_family_platform_runtime::last::Before;
 
 /// What a hang of this start is ended by, from the `causes` of its reset and what came
 /// `before` it.
@@ -43,8 +43,7 @@ pub(crate) fn say(causes: ResetCauses, early: &mut crate::early::Booting<'_>) {
 /// The line of `hart`'s cause among `causes`.
 #[cfg(any(test, target_arch = "riscv32"))]
 pub(crate) fn line(causes: ResetCauses, hart: Hart) -> EarlyLine {
-    let number = u32::from(hart == Hart::H1);
-    diagnostics::reset_cause(HartId::new(number), causes.of(hart).code().get())
+    diagnostics::reset_cause(hart.id(), causes.of(hart).code().get())
 }
 
 #[cfg(test)]

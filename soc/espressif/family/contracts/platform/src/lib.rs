@@ -209,7 +209,7 @@ pub trait Platform: 'static {
 #[cfg(chip_geometry)]
 pub trait SecondaryStart: Platform {
     /// The secondary hart it starts.
-    const HART: u8;
+    const HART: oer_portable_machine_riscv::HartId;
     /// The cores' owner, on the boot hart.
     type Cores;
     /// The root's one-shot authority to launch the hart.

@@ -208,7 +208,7 @@ levels and timers are counted against every radio and both harts.
   chip without a CLIC there is one hart, and `FROM_CPU` plays both parts
   behind the chip's controller. A hart's controller proves
   its hart once, by reading `mhartid`, and the executor at each wake that carries no
-  proof, as does the one entry of the lines without a row, which both harts share; a row's
+  proof, in an image that runs more than one hart, as does the one entry of the lines without a row, which both harts share; a row's
   vector and the runtime's hand-off know theirs by construction.
 - **A signal names its raisers** at compile time, and the build checks them against the
   table: a handler of the woken executor's hart, above it as every handler is

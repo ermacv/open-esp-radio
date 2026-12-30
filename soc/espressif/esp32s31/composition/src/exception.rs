@@ -69,7 +69,7 @@ pub(crate) fn report_stack_guard(early: &mut impl EarlyLog) {
         &early_line!(
             Info,
             "hart {} guards its stack: trigger control={} address={}",
-            oer_soc_espressif_family_platform_runtime::fault_record::HartId::running().get(),
+            oer_portable_machine_riscv::HartId::running().get(),
             Hex(control as u32),
             Hex(address as u32)
         ),

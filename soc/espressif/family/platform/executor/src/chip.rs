@@ -15,8 +15,11 @@ use oer_ip_espressif_systimer_access_order as system_timer;
 #[cfg(target_arch = "riscv32")]
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_machine_riscv::clic::HartLevel;
-use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, Hart, HartLine, InvalidHart};
+use oer_soc_espressif_family_contracts_platform::{
+    BOOT_HART, ExecutorPlatform, Hart, HartLine, InvalidHart,
+};
 use oer_soc_espressif_family_interrupt_table::SourceNumber;
+use oer_soc_espressif_family_platform_runtime::{HARTS_RUN, HartsRun};
 
 use crate::software_line::{SoftwareLine, serve};
 
@@ -32,12 +35,25 @@ fn running_hart() -> Result<Hart, InvalidHart> {
     Hart::new(u32::try_from(oer_portable_machine_riscv::hart_id()).unwrap_or(u32::MAX))
 }
 
-/// Validate the architectural ID before selecting any per-hart state.
+/// The hart running the caller, for who holds nothing that says it. An image of the boot hart alone asks nothing.
 #[inline(always)]
 pub(crate) fn current_hart<B: Binding>() -> Hart {
-    match running_hart() {
-        Ok(hart) => hart,
-        Err(_fault) => invalid_hart::<B>(),
+    match HARTS_RUN {
+        HartsRun::BootAlone => BOOT_HART,
+        HartsRun::More => match running_hart() {
+            Ok(hart) => hart,
+            Err(_fault) => invalid_hart::<B>(),
+        },
+    }
+}
+
+/// The hart of executor `SWI`, which is its own by the token its run takes.
+pub(crate) const fn hart_of<const SWI: u8>() -> Hart {
+    const {
+        match Hart::new(SWI as u32) {
+            Ok(hart) => hart,
+            Err(_) => panic!("an executor's hart is one of the chip's"),
+        }
     }
 }
 
@@ -48,7 +64,9 @@ pub(crate) fn waking_hart<B: Binding>() -> WakingHart {
         if let Ok(hart) = OnHart::<0>::check() {
             return WakingHart::Hart0(hart);
         }
-        if let Ok(hart) = OnHart::<1>::check() {
+        if let HartsRun::More = HARTS_RUN
+            && let Ok(hart) = OnHart::<1>::check()
+        {
             return WakingHart::Hart1(hart);
         }
     }
@@ -74,8 +92,7 @@ fn invalid_hart<B: Binding>() -> ! {
 }
 
 /// The hart running the caller, when the architectural ID names one: the
-/// lookup of the execution contexts, which name no binding. Every executor
-/// round and pend validates the hart through [`current_hart`] first.
+/// lookup of the execution contexts, which name no binding.
 #[inline(always)]
 pub(crate) fn checked_hart() -> Option<Hart> {
     running_hart().ok()
@@ -127,7 +144,7 @@ pub(crate) const fn software_interrupt_source<P: ExecutorPlatform>(
 }
 
 pub(crate) fn wait_for_interrupt<B: Binding, const SWI: u8>() {
-    if !PortOf::<B>::debugger_connected(current_hart::<B>()) {
+    if !PortOf::<B>::debugger_connected(hart_of::<SWI>()) {
         #[cfg(any(oer_trace, oer_cpu_load))]
         let started = counted::<B>();
         oer_portable_machine_riscv::wait_for_interrupt();
@@ -135,14 +152,14 @@ pub(crate) fn wait_for_interrupt<B: Binding, const SWI: u8>() {
         let ended = counted::<B>();
         // The hart's idle account (`cpu-load`): this wait's span.
         #[cfg(oer_cpu_load)]
-        current_hart::<B>()
+        hart_of::<SWI>()
             .at(&crate::IDLE)
             .record(ended.saturating_sub(started));
         #[cfg(oer_trace)]
         {
             let observer = B::observer();
             let swi = const { SoftwareInterrupt::constant::<SWI>() };
-            let hart = current_hart::<B>().index();
+            let hart = hart_of::<SWI>().index();
             // Publish both edges after the wait, while still masked: observer
             // work is busy time, and the waking handler has not run yet.
             oer_portable_records_contracts_observer::observe!(

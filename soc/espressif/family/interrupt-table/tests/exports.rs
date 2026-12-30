@@ -209,7 +209,7 @@ impl oer_soc_espressif_family_interrupt_table::Entry for Forged {
     type Part = TimerIrq;
     const LINE: u8 = 18;
     const LEVEL: u8 = 2;
-    const HART: u8 = 0;
+    const HART: oer_portable_machine_riscv::HartId = oer_portable_machine_riscv::HartId::new(0);
     const CLASS: oer_soc_espressif_family_interrupt_table::Class = oer_soc_espressif_family_interrupt_table::Class::Hardware;
 }"#,
             "not all trait items implemented",

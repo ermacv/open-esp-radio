@@ -18,7 +18,10 @@ use oer_portable_machine_mmio::{InterruptSources, SourceNumber};
 
 use crate::{__private::Declared, Entry, Line, Placed, Table};
 
-use oer_portable_machine_riscv::clic::{Control, Level, LevelBits};
+use oer_portable_machine_riscv::{
+    HartId, OnHart,
+    clic::{Control, Level, LevelBits},
+};
 
 /// A hart's interrupt matrix bank and CLIC, as the table writes them. The
 /// chip implements it on its typed blocks; each method is a few word reads
@@ -41,7 +44,7 @@ pub trait Controller {
     const LEVEL_BITS: LevelBits;
 
     /// The hart whose bank and CLIC this controller writes.
-    const HART: u8;
+    const HART: HartId;
     /// Route `source` to `line` on this hart.
     fn route(&mut self, source: Self::Source, line: Self::Line);
     /// Route `source` nowhere on this hart.
@@ -114,7 +117,7 @@ fn bind<E: Entry<Byte = C::Byte>, C: Controller, const H: u8>(
         if E::LEVEL < 1 || E::LEVEL as u16 > C::LEVEL_BITS.levels() {
             panic!("the entry's level is no level of the controller's lines")
         }
-        if E::HART != H || C::HART != H {
+        if !E::HART.is(OnHart::<H>::HART) || !C::HART.is(OnHart::<H>::HART) {
             panic!("the entry belongs to the router's hart")
         }
     };
@@ -233,7 +236,7 @@ fn sources_of<C: Controller>(numbers: &'static [SourceNumber]) -> impl Iterator<
 /// Write entry `E`'s row to the controller of its hart, the line still closed. Another
 /// hart's row is that hart's to write.
 pub(crate) fn wire<E: Entry, C: Controller, const H: u8>(controller: &mut C) {
-    if E::HART != H {
+    if !E::HART.is(OnHart::<H>::HART) {
         return;
     }
     let line = line_of::<E, C>();
@@ -358,7 +361,7 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
     /// ```
     pub fn install(mut controller: C, _table: T) -> Self {
         const {
-            if C::HART != H {
+            if !C::HART.is(OnHart::<H>::HART) {
                 panic!("a router is of its controller's hart")
             }
             if C::LINES.len() > 64 {
@@ -452,7 +455,7 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
             if !matches!(E::CLASS, crate::Class::LevelTask) {
                 panic!("a task line is a level task's")
             }
-            if E::HART != H {
+            if !E::HART.is(OnHart::<H>::HART) {
                 panic!("the entry belongs to the router's hart")
             }
         };
@@ -461,7 +464,7 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
     }
 
     /// The hart this router writes.
-    pub const fn hart(&self) -> u8 {
-        H
+    pub const fn hart(&self) -> HartId {
+        OnHart::<H>::HART
     }
 }

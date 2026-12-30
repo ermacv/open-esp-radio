@@ -147,6 +147,7 @@ fn link(input: &str, strict: &oer_build_chip_render::parts::Strict, output: &Pat
     let part = oer_build_chip_render::parts::link(
         &rows,
         &oer_build_chip_render::parts::LinkData {
+            purpose: oer_build_chip_render::parts::Purpose::Image,
             stacks: Vec::new(),
             strict: strict.clone(),
         },

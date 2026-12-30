@@ -118,6 +118,17 @@ use oer_portable_values_address_space::{Address, Image, Offset};
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_contracts_platform::Hart;
 
+/// The chip's hart of the number `H`: a build for one that it has not fails.
+#[cfg(target_arch = "riscv32")]
+const fn chip_s<const H: u8>() -> Hart {
+    const {
+        match Hart::new(H as u32) {
+            Ok(hart) => hart,
+            Err(_) => panic!("a runtime's hart is one of the chip's"),
+        }
+    }
+}
+
 /// `hart`'s interrupt stack; none where the image gives it none.
 #[cfg(target_arch = "riscv32")]
 #[inline(always)]
@@ -155,23 +166,24 @@ fn vectors_of(hart: Hart) -> Vectors {
 /// the proof of the hart: it is made on it, cannot leave it and does not survive
 /// interrupt admission. Interrupts remain disabled.
 ///
-/// # Errors
-/// A missing allocation or an invalid guard is a boot error.
+/// Nothing is asked of the image here: its link refuses a hart that runs without its stacks.
 #[cfg(target_arch = "riscv32")]
-pub fn install_interrupt_stack<const H: u8>(
-    admission: &mut crate::PreAdmission<H>,
-) -> Result<(), crate::BootError> {
+pub fn install_interrupt_stack<const H: u8>(_admission: &mut crate::PreAdmission<H>) {
     // Safe architectural APIs can change MIE even while a token is held.
     // Mask here as well; the local token excludes an interrupt-context caller.
     oer_portable_machine_riscv::disable_interrupts();
-    let hart = Hart::new(u32::from(admission.hart().id()))
-        .map_err(|_| crate::BootError::NoInterruptStack)?;
-    let stack = interrupt_stack(hart).ok_or(crate::BootError::NoInterruptStack)?;
+    let hart = chip_s::<H>();
+    let stack = hart.at(&crate::layout::isr_stacks()).clone();
     // A hart whose guard the image declines has no arming code: its stack has
     // no guard bytes and no trigger watches it.
     #[cfg(isr_stack_guard)]
     if const { ISR_STACK_GUARDS >> H & 1 == 1 } {
-        guard_interrupt_stack(hart, stack)?;
+        // The guard is the stack's lowest octets.
+        let octets = hart.at(&crate::layout::stack_symbols()).guard;
+        watch(
+            ISR_STACK_GUARD_TRIGGER,
+            &(stack.start..stack.start.wrapping_add(octets)),
+        );
     }
     let Vectors { mtvec, mtvt } = vectors_of(hart);
     // SAFETY: `mtvec` names `_start_trap`, which the assembly aligns to
@@ -180,10 +192,7 @@ pub fn install_interrupt_stack<const H: u8>(
     // this hart's interrupt stack top, which every entry expects in
     // `mscratch`. Interrupts stay disabled, so no trap sees the registers
     // change.
-    unsafe {
-        oer_portable_machine_riscv::install_trap_stack(mtvec, mtvt, stack.end().get() as usize)
-    };
-    Ok(())
+    unsafe { oer_portable_machine_riscv::install_trap_stack(mtvec, mtvt, stack.end) };
 }
 
 /// Arm trigger 0 as a store watchpoint on the guard below hart `H`'s
@@ -194,34 +203,35 @@ pub fn install_interrupt_stack<const H: u8>(
 /// Call with local interrupts disabled; the runtime reserves trigger 0 for
 /// this guard.
 #[cfg(all(target_arch = "riscv32", stack_guard))]
-pub(crate) fn guard_stack<const H: u8>() -> Result<(), crate::BootError> {
+pub(crate) fn guard_stack<const H: u8>() {
     if const { STACK_GUARDS >> H & 1 == 0 } {
-        return Ok(());
+        return;
     }
-    let hart = Hart::new(u32::from(H)).map_err(|_| crate::BootError::NoInterruptStack)?;
-    let guard = Stretch::linked(&hart.at(&crate::layout::stack_symbols()).task_guard);
-    let data2 = guard::napot_guard(guard, WATCHED)?;
-    oer_portable_machine_riscv::arm_store_trigger(STACK_GUARD_TRIGGER, data2 as usize);
-    Ok(())
+    let hart = chip_s::<H>();
+    watch(
+        STACK_GUARD_TRIGGER,
+        &hart.at(&crate::layout::stack_symbols()).task_guard,
+    );
 }
 
-/// Make a store into the watched octets below this hart's interrupt
-/// stack raise a breakpoint exception. Interrupt handlers run with the
+/// Make a store into the watched octets of the linked `guard`, below a stack, raise a breakpoint
+/// exception, by `trigger`, which the runtime reserves for it. The link has checked the guard.
+///
+/// Interrupt handlers run with the
 /// triggers of the context they interrupted (`vectors.s`); the trap into
 /// the exception entry clears `tcontrol.mte` and the entry leaves it clear,
-/// so its own frame below the guard does not retrigger.
+/// so its own frame below an interrupt stack's guard does not retrigger.
 ///
-/// Called with local interrupts disabled; the runtime reserves trigger 2
-/// for this hart's interrupt-stack guard.
-#[cfg(all(target_arch = "riscv32", isr_stack_guard))]
-fn guard_interrupt_stack(hart: Hart, stack: Stretch) -> Result<(), crate::BootError> {
-    // The guard is the stack's lowest octets.
-    let end = Offset::of_usize(hart.at(&crate::layout::stack_symbols()).guard)
-        .and_then(|octets| stack.start().checked_add(octets));
-    let guard = end.and_then(|end| Stretch::new(stack.start(), end));
-    let data2 = guard::napot_guard(guard, WATCHED)?;
-    oer_portable_machine_riscv::arm_store_trigger(ISR_STACK_GUARD_TRIGGER, data2 as usize);
-    Ok(())
+/// Called with local interrupts disabled.
+#[cfg(all(target_arch = "riscv32", any(stack_guard, isr_stack_guard)))]
+fn watch(trigger: usize, guard: &core::ops::Range<usize>) {
+    let octets = guard.end.wrapping_sub(guard.start);
+    let data2 = guard::napot_guard(
+        Address::new(guard.end as u32),
+        Offset::new(octets as u32),
+        WATCHED,
+    );
+    oer_portable_machine_riscv::arm_store_trigger(trigger, data2 as usize);
 }
 
 /// Whether `sp` lies in `hart`'s dedicated interrupt stack. Reads no memory,

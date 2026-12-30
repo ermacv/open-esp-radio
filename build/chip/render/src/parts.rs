@@ -20,7 +20,9 @@ use oer_build_chip_facts::Result;
 use oer_build_chip_facts::sections::{
     AtBoot, Carries, Insert as Row, LEVEL, Layout, Output as Anchor, SectionImage,
 };
-use oer_build_chip_facts::stacks::{Stack, Symbol as StackSymbol, size_variable, symbol};
+use oer_build_chip_facts::stacks::{
+    ANALYSIS_LINK, Stack, Symbol as StackSymbol, size_variable, symbol,
+};
 use oer_build_link_script::{
     Contents, Entry, Expr, Insert, Item, Kind, Output, Place, Range, Script, Sections, Statement,
     Symbol, render,
@@ -73,9 +75,19 @@ pub struct Strict {
     pub zeroed: BTreeSet<Selected>,
 }
 
+/// What a runtime's link is for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Purpose {
+    /// The analysis of the stacks and the strict code, which the next link's data come from.
+    Analysis,
+    /// The image that a chip runs.
+    Image,
+}
+
 /// What a link of an image takes beside its objects.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LinkData {
+    pub purpose: Purpose,
     pub stacks: Vec<HartStacks>,
     pub strict: Strict,
 }
@@ -187,6 +199,13 @@ pub fn link(rows: &Layout, data: &LinkData) -> Result<String> {
 
 pub(crate) fn link_script(rows: &Layout, data: &LinkData) -> Result<Script> {
     let mut items = Vec::new();
+    if data.purpose == Purpose::Analysis {
+        items.push(Item::Symbol(Symbol {
+            name: ANALYSIS_LINK.into(),
+            value: Expr::Number(1),
+            source: Source::new("the first link, which no chip runs", "the image linker"),
+        }));
+    }
     for hart in &data.stacks {
         let mut symbol_of = |name: String, datum: &Datum| {
             items.push(Item::Symbol(Symbol {
@@ -294,6 +313,7 @@ mod tests {
         let text = link(
             &rows,
             &LinkData {
+                purpose: Purpose::Image,
                 stacks: vec![hart(0, Some(1)), hart(1, None)],
                 strict,
             },
@@ -327,6 +347,7 @@ mod tests {
         let both = link_script(
             &rows,
             &LinkData {
+                purpose: Purpose::Image,
                 stacks: Vec::new(),
                 strict,
             },

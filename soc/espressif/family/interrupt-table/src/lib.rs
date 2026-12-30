@@ -172,6 +172,7 @@ pub struct Binding {
     /// The line's level, 1 for the lowest.
     pub level: u8,
     pub class: Class,
+    /// The octet of its number ([`HartId::octet`](oer_portable_machine_riscv::HartId::octet)), as the tools read it.
     pub hart: u8,
     /// The function the line's vector calls; `None` (a zero word) for an
     /// entry a `cfg` leaves out of the image.
@@ -217,6 +218,7 @@ pub struct TaskBinding {
     pub line: u8,
     /// The task's level, 1 for the lowest.
     pub level: u8,
+    /// The octet of its number ([`HartId::octet`](oer_portable_machine_riscv::HartId::octet)), as the tools read it.
     pub hart: u8,
     /// The function the line's vector calls; `None` (a zero word) for a
     /// task a `cfg` leaves out of the image, as [`Binding::handler`] is for
@@ -364,7 +366,8 @@ pub trait Entry: __private::Single + Sized + 'static {
     type Table: Table;
     const LINE: u8;
     const LEVEL: u8;
-    const HART: u8;
+    /// The hart of its line.
+    const HART: oer_portable_machine_riscv::HartId;
     const CLASS: Class;
 }
 
@@ -730,7 +733,7 @@ macro_rules! interrupt_table {
                 };
                 const LINE: u8 = $line;
                 const LEVEL: u8 = contexts::$context;
-                const HART: u8 = $hart;
+                const HART: $crate::__private::HartId = $crate::__private::HartId::new($hart);
                 const CLASS: $crate::Class = $crate::__class!($class);
             }
 
@@ -764,7 +767,7 @@ macro_rules! interrupt_table {
                     line: $line,
                     level: contexts::$context,
                     class: $crate::__class!($class),
-                    hart: $hart,
+                    hart: $crate::__private::HartId::new($hart).octet(),
                     handler: {
                         #[cfg(all($($cfg),*))]
                         let handler = ::core::option::Option::Some(<$token as $crate::Entry>::PROOF.vector());
@@ -1063,7 +1066,7 @@ macro_rules! __class {
 pub mod __private {
     use crate::{Binding, Class, Lines, SourceNumber};
 
-    pub use oer_portable_machine_riscv::{OnHart, clic};
+    pub use oer_portable_machine_riscv::{HartId, OnHart, clic};
     pub use oer_portable_memory_placement::{ClaimCell, Right, Rights, Single};
 
     /// One row of a table, written by its hart's install.
@@ -1838,7 +1841,7 @@ macro_rules! __fake_controller {
             };
             const LEVEL_BITS: $crate::__private::clic::LevelBits =
                 $crate::__private::clic::LevelBits::constant::<3>();
-            const HART: u8 = H;
+            const HART: $crate::__private::HartId = $crate::__private::OnHart::<H>::HART;
             fn route(&mut self, source: u16, line: u8) {
                 self.routes[usize::from(source)] = Some(line);
                 self.writes.push(Write::Route { source, line });

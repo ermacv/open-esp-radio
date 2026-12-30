@@ -72,7 +72,7 @@ fn runtime_is_published_after_driver_arming_image_preparation_and_context() {
         |_| log.push(Op::BeforeContext),
         |_, controller| {
             log.push(Op::Context);
-            Ok(context(controller))
+            context(controller)
         },
     )
     .unwrap();
@@ -110,28 +110,7 @@ fn a_refused_adoption_never_reaches_the_context_or_the_image_callback() {
 }
 
 #[test]
-fn context_failure_returns_the_original_observation_without_replaying_initialization() {
-    let log = Log::new();
-    let failure = BootError::NoInterruptStack;
-    let result = complete::<Chip<'_>, NoBindings>(
-        log.owners(),
-        support::arm,
-        |_| {},
-        |_, _| {
-            log.push(Op::Context);
-            Err(failure)
-        },
-    );
-    assert!(matches!(result, Err(Error::Context(actual)) if actual == failure));
-    assert_eq!(
-        log.operations()
-            .iter()
-            .filter(|op| **op == Op::Finish)
-            .count(),
-        1
-    );
-    assert_eq!(log.operations().last(), Some(&Op::Context));
-    assert_eq!(Error::Context(failure).name().as_str(), "interrupt-stack");
+fn a_refused_adoption_is_told_by_its_name() {
     assert_eq!(
         Error::SlowClock(oer_soc_espressif_family_boot::adoption::NoSlowClock)
             .name()
@@ -141,7 +120,7 @@ fn context_failure_returns_the_original_observation_without_replaying_initializa
 }
 
 #[test]
-fn early_reset_and_retained_output_survives_context_admission_failure() {
+fn the_reset_and_the_retained_record_are_said_before_the_context() {
     use crate::fault_record::{Class, Domain, Head, Record};
     use core::cell::RefCell;
 
@@ -152,7 +131,7 @@ fn early_reset_and_retained_output_survives_context_admission_failure() {
         class: Class::ConfigurationBoot,
         domain: Domain::Boot,
         reason: 1,
-        hart: crate::fault_record::HartId::new(0),
+        hart: oer_portable_machine_riscv::HartId::new(0),
         context: 0,
         start: 0,
     };
@@ -169,18 +148,15 @@ fn early_reset_and_retained_output_survives_context_admission_failure() {
                 })
                 .unwrap();
         },
-        |_, _| {
+        |_, controller| {
             assert_eq!(
                 output.borrow().as_slice(),
                 b"the reset, previous boot failure"
             );
-            Err(BootError::NoInterruptStack)
+            context(controller)
         },
     );
-    assert!(matches!(
-        result,
-        Err(Error::Context(BootError::NoInterruptStack))
-    ));
+    assert!(result.is_ok());
     assert!(previous.peek().is_err());
     assert!(!output.borrow().is_empty());
 }

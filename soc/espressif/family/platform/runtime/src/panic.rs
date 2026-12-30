@@ -10,11 +10,12 @@ use oer_soc_espressif_family_contracts_platform::{EndLog, Written};
 const INVALID_HART: u32 = 2;
 #[cfg(any(test, target_arch = "riscv32"))]
 use crate::fault_record::{Class, Head};
-use crate::fault_record::{Domain, HartId, Record, ReportError, View};
+use crate::fault_record::{Domain, Record, ReportError, View};
 use crate::{
     adoption::Refused,
     trap::{PreviousException, previous_exception},
 };
+use oer_portable_machine_riscv::HartId;
 /// Bytes of the location's file path kept: its end, which names the file.
 pub const FILE_BYTES: usize = 48;
 /// Bytes of a static panic message kept: its start.

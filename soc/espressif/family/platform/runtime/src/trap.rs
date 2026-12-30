@@ -64,9 +64,10 @@ pub const VECTORS: usize = crate::interrupts::LINES.count as usize;
 
 #[cfg(any(test, all(target_arch = "riscv32", chip_vectors)))]
 use crate::fault_record::Head;
-use crate::fault_record::{Class, Domain, HartId, View};
+use crate::fault_record::{Class, Domain, View};
 use crate::panic::Kept;
 use crate::starts::Start;
+use oer_portable_machine_riscv::HartId;
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
 use oer_portable_values_address_space::Address;
 use oer_protocols_host_link_line::{Code, Hex, early_line};

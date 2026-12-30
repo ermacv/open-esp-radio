@@ -4,9 +4,9 @@
 use oer_protocols_host_link_line::{Code, EarlyLine, Hex, Octets, early_line};
 use oer_soc_espressif_family_contracts_platform::{EarlyLog, Written};
 
-use crate::fault_record::HartId;
 use crate::panic::{FILE_BYTES, Kept, MESSAGE_BYTES, PanicRecord};
 use crate::starts::Start;
+use oer_portable_machine_riscv::HartId;
 
 /// The octets of a reason, the most a name of an end has.
 pub(crate) const REASON: usize = 32;
