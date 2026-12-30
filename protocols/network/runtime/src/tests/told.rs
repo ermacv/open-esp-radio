@@ -313,7 +313,7 @@ fn played<B: Brand>(
         Mtu::ETHERNET,
         AGE,
     );
-    let owner = NetworkOwner::new(brand, interface, pool.plain(), port.clone());
+    let owner = Parts::new(brand, interface, pool.plain(), port.clone());
     let mut stop = StopLane::empty();
     let (_stop, stopping) = stop.split();
     let (makes, end) = (Makes::default(), LocalEnd::new());
@@ -321,7 +321,6 @@ fn played<B: Brand>(
         [const { core::mem::MaybeUninit::uninit() }; 2];
     let [first, second] = &mut lanes;
     let mut service: Service<
-        '_,
         '_,
         B,
         SIZE,

@@ -283,7 +283,7 @@ fn users<C: Clock>(
         boot,
         last,
         writer,
-        network: Made { service, ends },
+        network: Made { mut service, ends },
         address,
         port,
         mut speed,

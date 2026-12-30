@@ -2,6 +2,8 @@
 //! Through the core's calls a request is owed only beside the work that
 //! needs it, so the table is set here directly.
 
+extern crate std;
+
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
@@ -25,7 +27,11 @@ fn an_owed_neighbor_request_alone_keeps_the_core_from_idle() {
             Mtu::ETHERNET,
             crate::tests::AGE,
         );
-        let mut core = Core::<'_, _, 64, 1, 1, 1, 2>::new(brand, interface);
+        let mut core = Core::<'_, _, 64, 1, 1, 1, 2>::new(
+            std::boxed::Box::leak(std::boxed::Box::default()),
+            brand,
+            interface,
+        );
         let now = Instant::from_micros(0);
         assert!(core.idle());
         let _asking = core.neighbors.resolve(

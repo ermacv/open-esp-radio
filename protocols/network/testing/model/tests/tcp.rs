@@ -252,8 +252,13 @@ fn run(case: Case, seed: u64) -> (End, u64) {
             went: Rc::clone(&went),
             raised: false,
         };
-        let mut net: NetworkOwner<'_, _, SIZE, 1, 1, 1, 2, (), _, _> =
-            NetworkOwner::with_tcp(brand, interface, pool.plain(), table);
+        let mut net: NetworkOwner<'_, _, SIZE, 1, 1, 1, 2, (), _, _> = NetworkOwner::with_tcp(
+            Box::leak(Box::default()),
+            brand,
+            interface,
+            pool.plain(),
+            table,
+        );
 
         let mut chance = Chance(seed);
         let mut wire = Wire::default();

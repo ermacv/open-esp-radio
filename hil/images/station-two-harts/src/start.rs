@@ -375,7 +375,7 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) {
         mut lease,
         alarm,
     } = parts;
-    let Made { service, ends } = place::network(
+    let Made { mut service, ends } = place::network(
         network,
         NETWORK.take(memory),
         own,

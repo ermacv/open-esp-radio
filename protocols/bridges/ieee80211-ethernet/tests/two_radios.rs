@@ -40,11 +40,12 @@ use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_network_contracts_ethernet::CopyPlace;
 use oer_protocols_network_core::{
     Age, Arrival, Away, BlockStorage, Brand, CopyPlaces, Interface, Ipv4, LeaseTable, LeaseTime,
-    Link, Mtu, NetworkClaim, NetworkOwner, PrefixLength, Probe, Remote, Server, Servers, Serving,
-    ServingMtu, Terms, claim, with_local_network,
+    Link, Mtu, NetworkClaim, PrefixLength, Probe, Remote, Server, Servers, Serving, ServingMtu,
+    Terms, claim, with_local_network,
 };
 use oer_protocols_network_runtime::{
-    ConfigurationWatch, MemoryPolicy, Service, Socket, SocketLanes, StopLane, Watch,
+    ConfigurationWatch, LongestTurn, MemoryPolicy, Opening, RoomOf, Service, Socket, SocketLanes,
+    StopLane, Watch,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::ip::Dscp;
@@ -92,7 +93,6 @@ type Port<'p, C, const PEERS: usize, const LANE: usize> = bridge::Port<
     OnItsOwnHart,
 >;
 type Net<'n, B, const PEERS: usize, const LANE: usize> = Service<
-    'n,
     'n,
     B,
     SIZE,
@@ -364,8 +364,20 @@ fn network<'n, B: Brand + 'n, const PEERS: usize, const LANE: usize>(
     let (pool, brand) = claim(right, memory);
     let (pool, [group, copies]) = pool.groups([BLOCKS, COPIES]);
     let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-    let owner = NetworkOwner::new(brand, interface, pool.plain());
-    let mut service: Net<'n, B, PEERS, LANE> = Service::new(owner, MemoryPolicy::KEEP, stopping);
+    let opening = Opening {
+        brand,
+        pool: pool.plain(),
+        interface,
+        tcp: NoTcp,
+        memory: MemoryPolicy::KEEP,
+        turn: LongestTurn::CHAIN,
+        stop: stopping,
+        producer: (),
+        diagnostics: (),
+        seats: (),
+    };
+    let room: &'n mut RoomOf<Net<'n, B, PEERS, LANE>> = Box::leak(Box::default());
+    let mut service = Service::place(room, opening);
     service.copy_into(copies, PLACES);
     let watch = service.watch(Box::leak(Box::new(ConfigurationWatch::new())));
     let resting = SocketLanes::place(Box::leak(Box::new_uninit()));

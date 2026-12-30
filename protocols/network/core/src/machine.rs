@@ -4,10 +4,12 @@
 //! RFC 2131 for DHCP (`dhcp`); RFC 792 for ICMP echo (`echo`).
 
 use core::marker::PhantomData;
+use core::mem::MaybeUninit;
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::ip::IpProtocol;
 
+use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, Length, RowIndex, copy};
@@ -990,7 +992,7 @@ pub enum NetEvent {
 
 /// End every datagram that waits for `address` as `outcome`, its block home.
 fn end_waiting<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: usize, T: Copy>(
-    sockets: &mut [Socket<'m, B, SIZE, CREDITS, RECEIVED, T>],
+    sockets: &mut [Occupied<'m, Socket<'m, B, SIZE, CREDITS, RECEIVED, T>>],
     address: Ipv4Address,
     outcome: Outcome,
     pool: &mut Pool<'m, B, SIZE>,
@@ -1003,7 +1005,7 @@ fn end_waiting<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: u
 /// What data protects in the neighbor table: the neighbors of datagrams, of
 /// echo replies and of connections.
 struct DataNeeds<'s, 'm, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: usize, T, X> {
-    sockets: &'s [Socket<'m, B, SIZE, CREDITS, RECEIVED, T>],
+    sockets: &'s [Occupied<'m, Socket<'m, B, SIZE, CREDITS, RECEIVED, T>>],
     echoes: &'s Echoes<'m, B, SIZE>,
     connections: &'s X,
 }
@@ -1262,6 +1264,52 @@ struct Reply {
     address: Ipv4Address,
 }
 
+/// Where the sockets of a [`Core`] lie: each is made in its place and stays there, so no core moves one.
+#[derive(bytemuck::Zeroable)]
+#[zeroable(bound = "")]
+pub struct CoreRoom<
+    'm,
+    B,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    T = (),
+> {
+    sockets: [MaybeUninit<Socket<'m, B, SIZE, CREDITS, RECEIVED, T>>; SOCKETS],
+}
+
+impl<B, const SIZE: usize, const SOCKETS: usize, const CREDITS: usize, const RECEIVED: usize, T>
+    CoreRoom<'_, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>
+{
+    /// With nobody in it.
+    #[must_use]
+    pub const fn uninit() -> Self {
+        Self {
+            sockets: [const { MaybeUninit::uninit() }; SOCKETS],
+        }
+    }
+}
+
+impl<B, const SIZE: usize, const SOCKETS: usize, const CREDITS: usize, const RECEIVED: usize, T>
+    Default for CoreRoom<'_, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>
+{
+    fn default() -> Self {
+        Self::uninit()
+    }
+}
+
+/// The room of a core of these numbers, for its life.
+pub(crate) type RoomOf<
+    'm,
+    B,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    T,
+> = &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>;
+
 /// The owner of the network state.
 #[derive(Debug)]
 pub struct Core<
@@ -1281,7 +1329,8 @@ pub struct Core<
     /// Replies owed, oldest first. Bounded by the table: an asker past it
     /// asks again.
     replies: heapless::Vec<Reply, NEIGHBORS>,
-    sockets: [Socket<'m, B, SIZE, CREDITS, RECEIVED, T>; SOCKETS],
+    /// Each lies in its place of the [`CoreRoom`], which goes with this.
+    sockets: [Occupied<'m, Socket<'m, B, SIZE, CREDITS, RECEIVED, T>>; SOCKETS],
     /// Where the next look for a datagram starts, so sockets take turns: every
     /// end at publication, a commit or a reject, moves it past its socket.
     cursor: usize,
@@ -1320,8 +1369,12 @@ impl<
 > Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S>
 {
     /// The core of `brand` without connections: as [`Self::with_tcp`].
-    pub fn new(brand: CoreBrand<B>, interface: Interface<S>) -> Self {
-        Self::with_tcp(brand, interface, NoTcp)
+    pub fn new(
+        room: RoomOf<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>,
+        brand: CoreBrand<B>,
+        interface: Interface<S>,
+    ) -> Self {
+        Self::with_tcp(room, brand, interface, NoTcp)
     }
 }
 
@@ -1351,13 +1404,19 @@ impl<
     /// address DHCP leases has none until a server grants one, and its client
     /// starts at the first link up.
     #[inline(always)]
-    pub fn with_tcp(brand: CoreBrand<B>, interface: Interface<S>, tcp: X) -> Self {
-        Self::made(brand, interface, tcp, None)
+    pub fn with_tcp(
+        room: RoomOf<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>,
+        brand: CoreBrand<B>,
+        interface: Interface<S>,
+        tcp: X,
+    ) -> Self {
+        Self::made(room, brand, interface, tcp, None)
     }
 
     /// [`Self::with_tcp`], with a socket that is open from here on.
     #[inline(always)]
     pub(crate) fn with_first(
+        room: RoomOf<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>,
         brand: CoreBrand<B>,
         interface: Interface<S>,
         tcp: X,
@@ -1368,11 +1427,12 @@ impl<
                 panic!("a core that is made with a socket has a place for it");
             }
         };
-        Self::made(brand, interface, tcp, Some(first))
+        Self::made(room, brand, interface, tcp, Some(first))
     }
 
     #[inline(always)]
     fn made(
+        room: RoomOf<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>,
         brand: CoreBrand<B>,
         interface: Interface<S>,
         tcp: X,
@@ -1401,7 +1461,9 @@ impl<
             station,
             neighbors: Neighbors::new(),
             replies: heapless::Vec::new(),
-            sockets: core::array::from_fn(|_| first.next().map_or_else(Socket::new, Socket::born)),
+            sockets: room.sockets.each_mut().map(|place| {
+                Occupied::fill(place, first.next().map_or_else(Socket::new, Socket::born))
+            }),
             cursor: 0,
             identification: 0,
             #[cfg(test)]
@@ -1734,7 +1796,7 @@ impl<
         index: RowIndex,
         serial: Serial,
     ) -> Option<&mut Socket<'m, B, SIZE, CREDITS, RECEIVED, T>> {
-        Some(index.within().slot(&mut self.sockets))
+        Some(&mut **index.within().slot(&mut self.sockets))
             .filter(|socket| socket.serial == Opening::Last(serial))
     }
 

@@ -17,6 +17,7 @@ oer-protocols-network-wire = { path = "../../wire" }
 [dev-dependencies]
 oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 embassy-futures = "0.1.2"
+oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
 oer-portable-records-contracts-events = { path = "../../../../portable/records/contracts/events" }
 oer-portable-memory-hand-over = { path = "../../../../portable/memory/hand-over" }
 oer-portable-time-model = { path = "../../../../portable/time/model" }

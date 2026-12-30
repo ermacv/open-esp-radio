@@ -41,7 +41,7 @@ fn read(frame: &[u8]) -> ([u8; 6], (u16, u16), Dscp, Vec<u8>) {
 
 /// Send `data` from `socket` to `remote` and take its frame.
 fn sent<B: core::fmt::Debug>(
-    stack: &mut Stack<B>,
+    stack: &mut Stack<'_, B>,
     now: Instant,
     socket: &crate::SocketId<B>,
     remote: Remote,

@@ -17,7 +17,7 @@ fn probing() -> Serving {
 
 /// `message` read at `now`, and what went out: the addresses asked for, and
 /// the replies.
-fn asked<B>(access: &mut Access<B>, now: Instant, message: &Ask) -> (Vec<[u8; 4]>, Vec<Told>) {
+fn asked<B>(access: &mut Access<'_, B>, now: Instant, message: &Ask) -> (Vec<[u8; 4]>, Vec<Told>) {
     let mut events = Dropped::default();
     access.input(now, &message.frame(), &mut events);
     assert_eq!(events.0, []);
@@ -25,7 +25,7 @@ fn asked<B>(access: &mut Access<B>, now: Instant, message: &Ask) -> (Vec<[u8; 4]
 }
 
 /// What the server owes at `now`, out through the port.
-fn out<B>(access: &mut Access<B>, now: Instant) -> (Vec<[u8; 4]>, Vec<Told>) {
+fn out<B>(access: &mut Access<'_, B>, now: Instant) -> (Vec<[u8; 4]>, Vec<Told>) {
     let frames = sent(access, now);
     let requests = frames.iter().filter_map(|frame| {
         let (ethernet, payload) = EthernetHeader::parse(frame).unwrap();
@@ -43,7 +43,7 @@ fn out<B>(access: &mut Access<B>, now: Instant) -> (Vec<[u8; 4]>, Vec<Told>) {
 }
 
 /// Time comes to `now`: the events it brings.
-fn passes<B>(access: &mut Access<B>, now: Instant) -> Vec<NetEvent> {
+fn passes<B>(access: &mut Access<'_, B>, now: Instant) -> Vec<NetEvent> {
     let mut events = Dropped::default();
     access.tick(now, &mut events);
     events.0
@@ -51,7 +51,7 @@ fn passes<B>(access: &mut Access<B>, now: Instant) -> Vec<NetEvent> {
 
 /// `station` answers for `address`: the events that brings.
 fn answers<B>(
-    access: &mut Access<B>,
+    access: &mut Access<'_, B>,
     now: Instant,
     station: [u8; 6],
     address: [u8; 4],
@@ -63,7 +63,7 @@ fn answers<B>(
 }
 
 /// The one reply out at `now`, with nothing asked for.
-fn offered<B>(access: &mut Access<B>, now: Instant) -> Told {
+fn offered<B>(access: &mut Access<'_, B>, now: Instant) -> Told {
     assert_eq!(passes(access, now), []);
     let (requests, mut told) = out(access, now);
     assert!(requests.is_empty(), "{requests:?}");

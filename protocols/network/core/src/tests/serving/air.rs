@@ -111,8 +111,8 @@ trait Client {
 
 /// This core's own client, on a station that leaves, comes back and loses
 /// power at random.
-struct Own<B> {
-    stack: Option<Stack<B>>,
+struct Own<'n, B> {
+    stack: Option<Stack<'n, B>>,
     hardware: [u8; 6],
     clock: Clock,
     epoch: u64,
@@ -121,7 +121,7 @@ struct Own<B> {
     restless: Option<u32>,
 }
 
-impl<B: Brand> Own<B> {
+impl<'n, B: Brand + 'n> Own<'n, B> {
     fn new(right: NetworkClaim<B>, number: u8, clock: Clock, restless: Option<u32>) -> Self {
         let hardware = [2, 0, 0, 0, 1, number];
         let (pool, brand) = claimed(right);
@@ -153,7 +153,7 @@ impl<B: Brand> Own<B> {
     }
 }
 
-impl<B: Brand> Client for Own<B> {
+impl<'n, B: Brand + 'n> Client for Own<'n, B> {
     fn hardware(&self) -> [u8; 6] {
         self.hardware
     }
@@ -378,7 +378,12 @@ impl Net {
     }
 
     /// Run `steps` of time, looking after each.
-    fn run<B>(&mut self, access: &mut Access<B>, clients: &mut [Box<dyn Client + '_>], steps: u32) {
+    fn run<B>(
+        &mut self,
+        access: &mut Access<'_, B>,
+        clients: &mut [Box<dyn Client + '_>],
+        steps: u32,
+    ) {
         for _ in 0..steps {
             self.now += STEP;
             if let Some(times) = self.flood

@@ -13,16 +13,18 @@ use std::task::{Context, Wake, Waker};
 
 use embassy_futures::select::select;
 use oer_portable_memory_hand_over::one_context::Sender;
+use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_network_core::{
-    Block, BlockStorage, Brand, Group, Interface, Ipv4, Mtu, NetEvent, NetworkClaim, NetworkOwner,
-    Outcome, PrefixLength, Remote, claim, with_local_network,
+    Block, BlockStorage, Brand, CoreBrand, Group, Interface, Ipv4, Mtu, NetEvent, NetworkClaim,
+    NoTcp, Outcome, Pool, PrefixLength, Remote, claim, with_local_network,
 };
 use oer_protocols_network_runtime::{
-    MemoryPolicy, Observer, Sent, Service, ServiceEvent, Socket, SocketLanes, StopLane,
+    LongestTurn, MemoryPolicy, Observer, Opening, RoomOf, Sent, Service, ServiceEvent, Socket,
+    SocketLanes, StopLane,
 };
 use oer_protocols_network_testing_model::{Medium, PeerSpec};
 use oer_protocols_network_wire::ip::Dscp;
@@ -59,8 +61,9 @@ const PASSES: u64 = 50_000_000;
 
 type Stopper = Sender<'static, (), 1>;
 type Sock<'n, B> = Socket<'n, 'n, B, SIZE, RECEIVED, CREDITS>;
-type Owner<'n, B> = NetworkOwner<'n, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS>;
-type Served<'n, B> = Service<'n, 'n, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, Medium>;
+/// A brand's right to its core, and its pool.
+type Owner<'n, B> = (CoreBrand<B>, Pool<'n, B, SIZE>);
+type Served<'n, B> = Service<'n, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, Medium>;
 
 fn peer(number: u8, octet: Duration) -> PeerSpec {
     PeerSpec {
@@ -90,8 +93,7 @@ fn limited<'n, B: Brand, const N: usize>(right: NetworkClaim<B>, limit: usize) -
     let memory = Box::leak(Box::new(BlockStorage::<SIZE, N>::uninit()));
     let (pool, brand) = claim(right, memory);
     let (pool, groups) = pool.groups([limit, usize::MAX, usize::MAX]);
-    let owner = NetworkOwner::new(brand, interface(), pool.plain());
-    (owner, groups)
+    ((brand, pool.plain()), groups)
 }
 
 fn interface() -> Interface {
@@ -247,7 +249,7 @@ async fn flood<'n, B: 'n>(
 
 /// A network that runs one scenario after another.
 struct Placed<'n, B> {
-    service: Served<'n, B>,
+    service: Occupied<'n, Served<'n, B>>,
     stop: Stopper,
     groups: [Group<B>; NAMED],
 }
@@ -293,10 +295,25 @@ impl Scenario<'_> {
     }
 
     /// The network of these runs.
-    fn places<'n, B: 'n>(&self, (owner, groups): Net<'n, B>) -> Placed<'n, B> {
+    fn places<'n, B: 'n>(&self, ((brand, pool), groups): Net<'n, B>) -> Placed<'n, B> {
+        let room: &'n mut RoomOf<Served<'n, B>> = Box::leak(Box::default());
         let (stop, stopping): (Stopper, _) = Box::leak(Box::new(StopLane::empty())).split();
         Placed {
-            service: Service::new(owner, self.memory, stopping),
+            service: Service::place(
+                room,
+                Opening {
+                    brand,
+                    pool,
+                    interface: interface(),
+                    tcp: NoTcp,
+                    memory: self.memory,
+                    turn: LongestTurn::CHAIN,
+                    stop: stopping,
+                    producer: (),
+                    diagnostics: (),
+                    seats: (),
+                },
+            ),
             stop,
             groups,
         }

@@ -28,7 +28,7 @@ const MAX_BATCH: usize = 16;
 const BATCHES: usize = 64;
 
 type PacedSocket<'n, B> = Socket<'n, 'n, B, SIZE, RECEIVED, PACED_CREDITS>;
-type PacedService<'n, B> = Service<'n, 'n, B, SIZE, 1, PACED_CREDITS, RECEIVED, 2, WirePort>;
+type PacedService<'n, B> = Service<'n, B, SIZE, 1, PACED_CREDITS, RECEIVED, 2, WirePort>;
 
 /// The blocks each reservation the service took asked for, and how each
 /// turn ended; the sender reads the count of turns as they go.
@@ -87,7 +87,7 @@ fn paced<'n, B: Brand + 'n>(
         Mtu::ETHERNET,
         AGE,
     );
-    let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
+    let owner = Parts::new(brand, interface, pool, wire.clone());
     let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let mut service: PacedService<'n, B> = Service::new(owner, MemoryPolicy::KEEP, stopping);
     let mut socket: PacedSocket<'n, B> = service

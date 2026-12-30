@@ -14,9 +14,11 @@
 //! with_local_network(|first| {
 //!     with_local_network(|second| {
 //!         let (_, brand) = claim(first, a);
-//!         let mut first: Core<'_, _, 64, 1, 1, 1, 1> = Core::new(brand, interface);
+//!         let mut first: Core<'_, _, 64, 1, 1, 1, 1> =
+//!             Core::new(Box::leak(Box::default()), brand, interface);
 //!         let (_, brand) = claim(second, b);
-//!         let mut second: Core<'_, _, 64, 1, 1, 1, 1> = Core::new(brand, interface);
+//!         let mut second: Core<'_, _, 64, 1, 1, 1, 1> =
+//!             Core::new(Box::leak(Box::default()), brand, interface);
 //!         let socket = second.open(1, Dscp::default()).unwrap();
 //!         first.receive(&socket).unwrap();
 //!     });
@@ -78,10 +80,12 @@
 //!         let (pool, brand) = claim(first, a);
 //!         let (pool, [group]) = pool.groups([1]);
 //!         let mut pool = pool.plain();
-//!         let mut core: Core<'_, _, 64, 1, 1, 1, 1> = Core::new(brand, interface);
+//!         let mut core: Core<'_, _, 64, 1, 1, 1, 1> =
+//!             Core::new(Box::leak(Box::default()), brand, interface);
 //!         let (other, brand) = claim(second, b);
 //!         let mut other = other.plain();
-//!         let mut other_core: Core<'_, _, 64, 1, 1, 1, 1> = Core::new(brand, interface);
+//!         let mut other_core: Core<'_, _, 64, 1, 1, 1, 1> =
+//!             Core::new(Box::leak(Box::default()), brand, interface);
 //!         let socket = core.open(1, Dscp::default()).unwrap();
 //!         core.receive(&socket).unwrap();
 //!         let socket = other_core.open(1, Dscp::default()).unwrap();
@@ -130,7 +134,7 @@ pub use echo::{ECHO_RATE, ECHOES, IcmpDrop};
 pub use interface::{Age, Interface, Ipv4, Ipv4Refused, Mtu, PrefixLength, ServingMtu};
 pub use loans::{LENDERS, Lender, Loan, Loans, LoansRefused, NotLent};
 pub use machine::{
-    AddressState, Arrival, Class, CommandId, CommandState, Configuration, Core, Datagram,
+    AddressState, Arrival, Class, CommandId, CommandState, Configuration, Core, CoreRoom, Datagram,
     DatagramSize, Declined, Demand, Ends, Evicted, Eviction, FillFailed, FirstSocket, Flow, Grant,
     LendTo, LinkNews, NetEvent, OpenRefused, Outcome, Queued, Ready, Remote, SendRefusal,
     SendRefused, SocketId, StaleSocket, TagState, Undelivered, WhyUndelivered, WorkId,

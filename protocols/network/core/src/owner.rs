@@ -15,10 +15,10 @@ use crate::diagnostics::{Count, counted};
 use crate::interface::Interface;
 use crate::loans::{Loan, NotLent};
 use crate::machine::{
-    Arrival, CommandId, CommandState, Configuration, Core, DatagramSize, Declined, Demand, Ends,
-    Evicted, Eviction, FillFailed, FirstSocket, Flow, Grant, LinkNews, NetEvent, OpenRefused,
-    Outcome, Queued, Remote, SendRefusal, SendRefused, SocketId, StaleSocket, TagState,
-    Undelivered, WorkId,
+    Arrival, CommandId, CommandState, Configuration, Core, CoreRoom, DatagramSize, Declined,
+    Demand, Ends, Evicted, Eviction, FillFailed, FirstSocket, Flow, Grant, LinkNews, NetEvent,
+    OpenRefused, Outcome, Queued, Remote, SendRefusal, SendRefused, SocketId, StaleSocket,
+    TagState, Undelivered, WorkId,
 };
 use crate::neighbor::NeighborWrites;
 use crate::payload::Payload;
@@ -159,8 +159,13 @@ impl<
 > NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S>
 {
     /// The owner of `brand`'s core, which carries no connections.
-    pub fn new(brand: CoreBrand<B>, interface: Interface<S>, pool: Pool<'m, B, SIZE>) -> Self {
-        Self::with_tcp(brand, interface, pool, NoTcp)
+    pub fn new(
+        room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>,
+        brand: CoreBrand<B>,
+        interface: Interface<S>,
+        pool: Pool<'m, B, SIZE>,
+    ) -> Self {
+        Self::with_tcp(room, brand, interface, pool, NoTcp)
     }
 }
 
@@ -180,13 +185,14 @@ impl<
     /// The owner of `brand`'s core, whose connections are `tcp`'s.
     #[inline(always)]
     pub fn with_tcp(
+        room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>,
         brand: CoreBrand<B>,
         interface: Interface<S>,
         pool: Pool<'m, B, SIZE>,
         tcp: X,
     ) -> Self {
         Self {
-            core: Core::with_tcp(brand, interface, tcp),
+            core: Core::with_tcp(room, brand, interface, tcp),
             pool,
         }
     }
@@ -197,6 +203,7 @@ impl<
     /// port is the caller's to know ([`Serves::PORT`]).
     #[inline(always)]
     pub fn with_first(
+        room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>,
         brand: CoreBrand<B>,
         interface: Interface<S>,
         pool: Pool<'m, B, SIZE>,
@@ -204,7 +211,7 @@ impl<
         first: FirstSocket<B>,
     ) -> Self {
         Self {
-            core: Core::with_first(brand, interface, tcp, first),
+            core: Core::with_first(room, brand, interface, tcp, first),
             pool,
         }
     }

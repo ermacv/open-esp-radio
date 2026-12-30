@@ -1,63 +1,34 @@
-//! A service beside its port, as a composition has the two: each run is lent the port.
+//! A service beside its port, as a composition has the two: each run is lent the port. Its room is on the test's heap.
+
+extern crate std;
 
 use core::ops::{Deref, DerefMut};
 
+use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::Timer;
 use oer_protocols_network_contracts_ethernet::{FramePort, FrameSource};
 use oer_protocols_network_core::{
     Connections, CoreBrand, Interface, NetEvent, NoServer, NoTcp, PlaceOfBlocks, Pool, Serves,
-    Streams,
 };
+use std::boxed::Box;
 
 use crate::boundary::Receiver;
 use crate::{
-    Diagnostics, Kept, LocalEnd, MemoryPolicy, Plan, Produce, Producer, Producers, Seat,
-    SeatStorage, ServiceEvent, Tcp, WithTcp,
+    Diagnostics, Kept, LocalEnd, LongestTurn, MemoryPolicy, Opening, Plan, Produce, Producer,
+    Producers, RoomOf, Seat, SeatStorage, Seats, ServiceEvent, Tcp, WithTcp,
 };
 
-/// An owner and the port that its service will be lent.
-pub struct NetworkOwner<
-    'm,
-    B,
-    const SIZE: usize,
-    const SOCKETS: usize,
-    const CREDITS: usize,
-    const RECEIVED: usize,
-    const NEIGHBORS: usize,
-    P,
-    T = (),
-    S = NoServer,
-    X = NoTcp,
-> {
-    net: oer_protocols_network_core::NetworkOwner<
-        'm,
-        B,
-        SIZE,
-        SOCKETS,
-        CREDITS,
-        RECEIVED,
-        NEIGHBORS,
-        T,
-        S,
-        X,
-    >,
+/// What a service owns, and the port that it will be lent.
+pub struct Parts<'m, B, const SIZE: usize, P, S = NoServer, X = NoTcp> {
+    brand: CoreBrand<B>,
+    interface: Interface<S>,
+    pool: Pool<'m, B, SIZE>,
     port: P,
+    tcp: X,
 }
 
-impl<
-    'm,
-    B,
-    const SIZE: usize,
-    const SOCKETS: usize,
-    const CREDITS: usize,
-    const RECEIVED: usize,
-    const NEIGHBORS: usize,
-    P,
-    T: Copy,
-    S: Serves,
-> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, S>
-{
+impl<'m, B, const SIZE: usize, P, S> Parts<'m, B, SIZE, P, S> {
     pub fn new(
         brand: CoreBrand<B>,
         interface: Interface<S>,
@@ -68,20 +39,7 @@ impl<
     }
 }
 
-impl<
-    'm,
-    B,
-    const SIZE: usize,
-    const SOCKETS: usize,
-    const CREDITS: usize,
-    const RECEIVED: usize,
-    const NEIGHBORS: usize,
-    P,
-    T: Copy,
-    S: Serves,
-    X: Streams<'m, B, SIZE>,
-> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, S, X>
-{
+impl<'m, B, const SIZE: usize, P, S, X> Parts<'m, B, SIZE, P, S, X> {
     pub fn with_tcp(
         brand: CoreBrand<B>,
         interface: Interface<S>,
@@ -89,14 +47,18 @@ impl<
         port: P,
         tcp: X,
     ) -> Self {
-        let net = oer_protocols_network_core::NetworkOwner::with_tcp(brand, interface, pool, tcp);
-        Self { net, port }
+        Self {
+            brand,
+            interface,
+            pool,
+            port,
+            tcp,
+        }
     }
 }
 
 /// A service and its port.
 pub struct Service<
-    'a,
     'm,
     B,
     const SIZE: usize,
@@ -105,166 +67,66 @@ pub struct Service<
     const RECEIVED: usize,
     const NEIGHBORS: usize,
     P: FramePort + FrameSource,
-    T: Tcp<'a, 'm, B, SIZE> = NoTcp,
+    T: Tcp<'m, B, SIZE> = NoTcp,
     D = (),
     L: Producers<B, CREDITS> = (),
     S = NoServer,
 > {
-    net: crate::Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S>,
+    net: Occupied<
+        'm,
+        crate::Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S>,
+    >,
     pub port: P,
 }
 
 impl<
-    'a,
     'm,
-    B,
+    B: 'm,
     const SIZE: usize,
     const SOCKETS: usize,
     const CREDITS: usize,
     const RECEIVED: usize,
     const NEIGHBORS: usize,
-    P: FramePort + FrameSource,
-    S: Serves,
-> Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, NoTcp, (), (), S>
+    P: FramePort + FrameSource<Held: 'm, CopyPlace: PlaceOfBlocks<'m, B, SIZE>>,
+    T: Tcp<'m, B, SIZE> + 'm,
+    D: Diagnostics + 'm,
+    L: Producers<B, CREDITS> + 'm,
+    S: Serves + 'm,
+> Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S>
 {
-    pub fn new(
-        owner: NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, (), S>,
-        memory: MemoryPolicy,
-        stop: Receiver<'a, (), 1>,
+    fn opened(
+        parts: Parts<'m, B, SIZE, P, S, T::Table>,
+        (memory, stop): (MemoryPolicy, Receiver<'m, (), 1>),
+        (producer, diagnostics, seats): (L, D, T::Seats),
     ) -> Self {
-        let NetworkOwner { net, port } = owner;
-        Self {
-            net: crate::Service::new(net, memory, stop),
+        let Parts {
+            brand,
+            interface,
+            pool,
             port,
-        }
+            tcp,
+        } = parts;
+        let room: &'m mut RoomOf<
+            crate::Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S>,
+        > = Box::leak(Box::default());
+        let net = crate::Service::place(
+            room,
+            Opening {
+                brand,
+                pool,
+                interface,
+                tcp,
+                memory,
+                turn: LongestTurn::CHAIN,
+                stop,
+                producer,
+                diagnostics,
+                seats,
+            },
+        );
+        Self { net, port }
     }
-}
 
-impl<
-    'a,
-    'm,
-    B,
-    const SIZE: usize,
-    const SOCKETS: usize,
-    const CREDITS: usize,
-    const RECEIVED: usize,
-    const NEIGHBORS: usize,
-    P: FramePort + FrameSource,
-    Q: Produce,
-    S: Serves,
->
-    Service<
-        'a,
-        'm,
-        B,
-        SIZE,
-        SOCKETS,
-        CREDITS,
-        RECEIVED,
-        NEIGHBORS,
-        P,
-        NoTcp,
-        (),
-        Producer<'a, B, Q, CREDITS>,
-        S,
-    >
-{
-    pub fn with_producer(
-        owner: NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, Q::Tag, S>,
-        memory: MemoryPolicy,
-        stop: Receiver<'a, (), 1>,
-        producer: Q,
-        end: &'a LocalEnd,
-    ) -> Self {
-        let NetworkOwner { net, port } = owner;
-        Self {
-            net: crate::Service::with_producer(net, memory, stop, producer, end),
-            port,
-        }
-    }
-}
-
-impl<
-    'a,
-    'm: 'a,
-    B: 'a,
-    const SIZE: usize,
-    const SOCKETS: usize,
-    const CREDITS: usize,
-    const RECEIVED: usize,
-    const NEIGHBORS: usize,
-    P: FramePort + FrameSource,
-    S: Serves,
-> Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, WithTcp, (), (), S>
-{
-    pub fn with_streams<W: Plan<SEATS>, const SEATS: usize>(
-        owner: NetworkOwner<
-            'm,
-            B,
-            SIZE,
-            SOCKETS,
-            CREDITS,
-            RECEIVED,
-            NEIGHBORS,
-            P,
-            (),
-            S,
-            &'a mut Connections<'a, 'm, B, SIZE>,
-        >,
-        memory: MemoryPolicy,
-        stop: Receiver<'a, (), 1>,
-        kept: Kept<B, W, SEATS>,
-        seats: &'a mut SeatStorage<'a, 'm, B, SIZE, SEATS>,
-    ) -> (Self, [Seat<'a, 'm, B, SIZE>; SEATS]) {
-        let NetworkOwner { net, port } = owner;
-        let (net, seats) = crate::Service::with_streams(net, memory, stop, kept, seats);
-        (Self { net, port }, seats)
-    }
-}
-
-impl<
-    'a,
-    'm,
-    B,
-    const SIZE: usize,
-    const SOCKETS: usize,
-    const CREDITS: usize,
-    const RECEIVED: usize,
-    const NEIGHBORS: usize,
-    P: FramePort + FrameSource,
-    T: Tcp<'a, 'm, B, SIZE>,
-    L: Producers<B, CREDITS>,
-    S: Serves,
-> Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, (), L, S>
-{
-    pub fn with_diagnostics<D: Diagnostics>(
-        self,
-        diagnostics: D,
-    ) -> Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S> {
-        let Self { net, port } = self;
-        Service {
-            net: net.with_diagnostics(diagnostics),
-            port,
-        }
-    }
-}
-
-impl<
-    'a,
-    'm,
-    B,
-    const SIZE: usize,
-    const SOCKETS: usize,
-    const CREDITS: usize,
-    const RECEIVED: usize,
-    const NEIGHBORS: usize,
-    P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'m, B, SIZE>>,
-    T: Tcp<'a, 'm, B, SIZE>,
-    D: Diagnostics,
-    L: Producers<B, CREDITS>,
-    S: Serves,
-> Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S>
-{
     pub async fn run<C: Timer>(
         &mut self,
         clock: &C,
@@ -281,7 +143,116 @@ impl<
 }
 
 impl<
-    'a,
+    'm,
+    B: 'm,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    P: FramePort + FrameSource<Held: 'm, CopyPlace: PlaceOfBlocks<'m, B, SIZE>>,
+    D: Diagnostics + 'm,
+    S: Serves + 'm,
+> Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, NoTcp, D, (), S>
+{
+    pub fn diagnosed(
+        parts: Parts<'m, B, SIZE, P, S>,
+        memory: MemoryPolicy,
+        stop: Receiver<'m, (), 1>,
+        diagnostics: D,
+    ) -> Self {
+        Self::opened(parts, (memory, stop), ((), diagnostics, ()))
+    }
+}
+
+impl<
+    'm,
+    B: 'm,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    P: FramePort + FrameSource<Held: 'm, CopyPlace: PlaceOfBlocks<'m, B, SIZE>>,
+    S: Serves + 'm,
+> Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, NoTcp, (), (), S>
+{
+    pub fn new(
+        parts: Parts<'m, B, SIZE, P, S>,
+        memory: MemoryPolicy,
+        stop: Receiver<'m, (), 1>,
+    ) -> Self {
+        Self::diagnosed(parts, memory, stop, ())
+    }
+}
+
+impl<
+    'm,
+    B: 'm,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    P: FramePort + FrameSource<Held: 'm, CopyPlace: PlaceOfBlocks<'m, B, SIZE>>,
+    Q: Produce + 'm,
+    S: Serves + 'm,
+>
+    Service<
+        'm,
+        B,
+        SIZE,
+        SOCKETS,
+        CREDITS,
+        RECEIVED,
+        NEIGHBORS,
+        P,
+        NoTcp,
+        (),
+        Producer<'m, B, Q, CREDITS>,
+        S,
+    >
+{
+    pub fn with_producer(
+        parts: Parts<'m, B, SIZE, P, S>,
+        memory: MemoryPolicy,
+        stop: Receiver<'m, (), 1>,
+        producer: Q,
+        end: &'m LocalEnd,
+    ) -> Self {
+        Self::opened(
+            parts,
+            (memory, stop),
+            (Producer::new(producer, end), (), ()),
+        )
+    }
+}
+
+impl<
+    'm,
+    B: 'm,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    P: FramePort + FrameSource<Held: 'm, CopyPlace: PlaceOfBlocks<'m, B, SIZE>>,
+    S: Serves + 'm,
+> Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, WithTcp, (), (), S>
+{
+    pub fn with_streams<W: Plan<SEATS>, const SEATS: usize>(
+        parts: Parts<'m, B, SIZE, P, S, &'m mut Connections<'m, 'm, B, SIZE>>,
+        memory: MemoryPolicy,
+        stop: Receiver<'m, (), 1>,
+        kept: Kept<B, W, SEATS>,
+        seats: &'m mut SeatStorage<'m, 'm, B, SIZE, SEATS>,
+    ) -> (Self, [Seat<'m, 'm, B, SIZE>; SEATS]) {
+        let (seats, given) = Seats::open(kept, seats);
+        (Self::opened(parts, (memory, stop), ((), (), seats)), given)
+    }
+}
+
+impl<
     'm,
     B,
     const SIZE: usize,
@@ -290,14 +261,13 @@ impl<
     const RECEIVED: usize,
     const NEIGHBORS: usize,
     P: FramePort + FrameSource,
-    T: Tcp<'a, 'm, B, SIZE>,
+    T: Tcp<'m, B, SIZE>,
     D,
     L: Producers<B, CREDITS>,
     S,
-> Deref for Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S>
+> Deref for Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S>
 {
-    type Target =
-        crate::Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S>;
+    type Target = crate::Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S>;
 
     fn deref(&self) -> &Self::Target {
         &self.net
@@ -305,7 +275,6 @@ impl<
 }
 
 impl<
-    'a,
     'm,
     B,
     const SIZE: usize,
@@ -314,11 +283,11 @@ impl<
     const RECEIVED: usize,
     const NEIGHBORS: usize,
     P: FramePort + FrameSource,
-    T: Tcp<'a, 'm, B, SIZE>,
+    T: Tcp<'m, B, SIZE>,
     D,
     L: Producers<B, CREDITS>,
     S,
-> DerefMut for Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S>
+> DerefMut for Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S>
 {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.net

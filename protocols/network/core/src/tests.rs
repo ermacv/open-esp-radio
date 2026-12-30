@@ -40,9 +40,9 @@ const PEER_IP: [u8; 4] = [192, 0, 2, 2];
 const GATEWAY: [u8; 4] = [192, 0, 2, 254];
 
 /// A declared work's tag in these tests: a number each test chooses.
-type Stack<B> = NetworkOwner<'static, B, SIZE, 2, 2, 2, 2, Port, u32>;
-type Small<B> = NetworkOwner<'static, B, SIZE, 1, 1, 1, 2, Port, u32>;
-type Blocks<B> = Pool<'static, B, SIZE>;
+type Stack<'n, B> = NetworkOwner<'n, B, SIZE, 2, 2, 2, 2, Port, u32>;
+type Small<'n, B> = NetworkOwner<'n, B, SIZE, 1, 1, 1, 2, Port, u32>;
+type Blocks<'n, B> = Pool<'n, B, SIZE>;
 
 #[derive(Default)]
 struct Dropped(Vec<NetEvent>);
@@ -262,7 +262,7 @@ fn best_effort() -> Dscp {
 }
 
 /// The pool and the core's right of `right`'s brand, over storage of its own.
-fn claimed<B: Brand>(right: NetworkClaim<B>) -> (Blocks<B>, CoreBrand<B>) {
+fn claimed<'n, B: Brand>(right: NetworkClaim<B>) -> (Blocks<'n, B>, CoreBrand<B>) {
     let (pool, brand, []) = grouped(right, []);
     (pool, brand)
 }
@@ -273,10 +273,10 @@ fn octets(octets: usize) -> crate::DatagramSize {
 }
 
 /// [`claimed`], with a group for each of `limits`.
-fn grouped<B: Brand, const NAMED: usize>(
+fn grouped<'n, B: Brand, const NAMED: usize>(
     right: NetworkClaim<B>,
     limits: [usize; NAMED],
-) -> (Blocks<B>, CoreBrand<B>, [Group<B>; NAMED]) {
+) -> (Blocks<'n, B>, CoreBrand<B>, [Group<B>; NAMED]) {
     let (pool, brand) = claim(
         right,
         std::boxed::Box::leak(std::boxed::Box::new(BlockStorage::<SIZE, BLOCKS>::uninit())),
@@ -286,7 +286,7 @@ fn grouped<B: Brand, const NAMED: usize>(
 }
 
 /// A world of one owner, of a brand of its own, on `interface`.
-fn run(interface: Interface, test: impl for<'n> FnOnce(&mut Stack<LocalNetwork<'n>>)) {
+fn run(interface: Interface, test: impl for<'n> FnOnce(&mut Stack<'n, LocalNetwork<'n>>)) {
     run_with_group(interface, 0, |stack, _| test(stack));
 }
 
@@ -294,7 +294,7 @@ fn run(interface: Interface, test: impl for<'n> FnOnce(&mut Stack<LocalNetwork<'
 fn run_with_group(
     interface: Interface,
     limit: usize,
-    test: impl for<'n> FnOnce(&mut Stack<LocalNetwork<'n>>, Group<LocalNetwork<'n>>),
+    test: impl for<'n> FnOnce(&mut Stack<'n, LocalNetwork<'n>>, Group<LocalNetwork<'n>>),
 ) {
     with_local_network(|right| {
         let (pool, brand, [group]) = grouped(right, [limit]);
@@ -304,7 +304,7 @@ fn run_with_group(
 }
 
 /// A world of one socket, one place, one receive slot and two neighbors.
-fn run_small(test: impl for<'n> FnOnce(&mut Small<LocalNetwork<'n>>)) {
+fn run_small(test: impl for<'n> FnOnce(&mut Small<'n, LocalNetwork<'n>>)) {
     with_local_network(|right| {
         let (pool, brand) = claimed(right);
         test(&mut NetworkOwner::new(
@@ -442,7 +442,7 @@ fn udp_frame(source_port: u16, destination_port: u16, data: &[u8]) -> Vec<u8> {
     frame
 }
 
-fn filled<B>(pool: &mut Blocks<B>, data: &[u8]) -> Block<'static, B, SIZE> {
+fn filled<'n, B>(pool: &mut Blocks<'n, B>, data: &[u8]) -> Block<'n, B, SIZE> {
     let mut block = pool.take().unwrap();
     block.fill(data).unwrap();
     block
@@ -459,7 +459,7 @@ fn unproduced<T>(
 }
 
 /// Send the next ready work.
-fn send_next<B>(stack: &mut Stack<B>, now: Instant) -> Result<(), Unsent> {
+fn send_next<B>(stack: &mut Stack<'_, B>, now: Instant) -> Result<(), Unsent> {
     let demand = stack.poll_demand(now).unwrap();
     // No declared work: no producer's outcome comes with the frame.
     stack
@@ -468,7 +468,7 @@ fn send_next<B>(stack: &mut Stack<B>, now: Instant) -> Result<(), Unsent> {
 }
 
 /// Learn the peer through its own request for us.
-fn knows_peer<B>(stack: &mut Stack<B>) {
+fn knows_peer<B>(stack: &mut Stack<'_, B>) {
     let request = arp_frame(Operation::Request, (PEER, PEER_IP), OUR_IP);
     stack.input(at(0), &request, &mut ());
     send_next(stack, at(0)).unwrap();
@@ -715,7 +715,7 @@ fn what_did_not_go_is_expected_no_more_unless_no_buffer_came() {
         }
         let mut next = stack.raise(at(1), |_| true, &());
         stack.port_mut().faults.inject(PortFault::Full);
-        let mut publish = |stack: &mut Stack<_>| {
+        let mut publish = |stack: &mut Stack<'_, _>| {
             let sent = stack.publish_next(at(1), &mut next, unproduced, |_| true, &());
             (sent.map(|_| ()), next.is_some())
         };
@@ -1115,7 +1115,7 @@ fn an_ended_core_returns_its_blocks_and_the_next_run_finds_old_handles_gone() {
     with_local_network(|right| {
         let (pool, brand) = claimed(right);
         let local = interface(OUR_IP, 24, None);
-        let mut stack: Stack<_> = NetworkOwner::new(brand, local, pool, Port::default());
+        let mut stack: Stack<'_, _> = NetworkOwner::new(brand, local, pool, Port::default());
         let socket = stack.open(5000, best_effort()).unwrap();
         let block = filled(stack.pool(), b"waits");
         let command = stack.send(at(0), &socket, peer(), block).unwrap();
@@ -1144,7 +1144,7 @@ fn a_core_that_begins_again_is_as_a_new_one() {
     with_local_network(|right| {
         let (pool, brand) = claimed(right);
         let local = interface(OUR_IP, 24, Some(GATEWAY));
-        let mut stack: Stack<_> = NetworkOwner::new(brand, local, pool, Port::default());
+        let mut stack: Stack<'_, _> = NetworkOwner::new(brand, local, pool, Port::default());
         let new = std::format!("{:?}", stack.begun());
         stack.port_mut().up = Some(1);
         stack.observe_link(at(0));
@@ -1170,7 +1170,7 @@ fn a_confirmed_result_outlives_the_end_unread() {
     with_local_network(|right| {
         let (pool, brand) = claimed(right);
         let local = interface(OUR_IP, 24, Some(GATEWAY));
-        let mut stack: NetworkOwner<'static, _, SIZE, 3, 2, 2, 2, Port> =
+        let mut stack: NetworkOwner<'_, _, SIZE, 3, 2, 2, 2, Port> =
             NetworkOwner::new(brand, local, pool, Port::default());
         let request = arp_frame(Operation::Request, (PEER, PEER_IP), OUR_IP);
         stack.input(at(0), &request, &mut ());
@@ -1217,12 +1217,13 @@ fn a_confirmed_result_outlives_the_end_unread() {
 fn a_network_task_holds_its_core_across_an_await() {
     with_local_network(|right| {
         use core::task::{Context, Poll, Waker};
-        async fn service<B: Brand>(
-            pool: Blocks<B>,
+        async fn service<'n, B: Brand + 'n>(
+            pool: Blocks<'n, B>,
             brand: CoreBrand<B>,
             interface: Interface,
         ) -> bool {
-            let mut stack: Stack<B> = NetworkOwner::new(brand, interface, pool, Port::default());
+            let mut stack: Stack<'n, B> =
+                NetworkOwner::new(brand, interface, pool, Port::default());
             let socket = stack.open(5000, best_effort()).unwrap();
             embassy_futures::yield_now().await;
             stack.close(socket).is_ok()
@@ -1601,7 +1602,7 @@ fn a_time_past_a_neighbors_life_asks_again() {
 }
 
 /// The source port of each datagram the port took, in order.
-fn senders<B>(stack: &Stack<B>) -> Vec<u16> {
+fn senders<B>(stack: &Stack<'_, B>) -> Vec<u16> {
     stack
         .port()
         .sent
@@ -1781,16 +1782,16 @@ impl Walk {
 }
 
 /// What the test itself knows is out of the pool, apart from the pool's count.
-struct Ledger<B> {
+struct Ledger<'n, B> {
     /// In the application's hands, with the group each was taken for.
-    held: Vec<(Block<'static, B, SIZE>, usize)>,
+    held: Vec<(Block<'n, B, SIZE>, usize)>,
     /// Commands running, with their blocks' groups.
     running: Vec<(crate::CommandId<B>, usize)>,
     /// Datagrams waiting in each socket, by group.
     received: [Vec<usize>; 2],
 }
 
-impl<B: core::fmt::Debug> Ledger<B> {
+impl<'n, B: core::fmt::Debug + 'n> Ledger<'n, B> {
     fn count(&self, group: usize) -> usize {
         self.held.iter().filter(|(_, of)| *of == group).count()
             + self.running.iter().filter(|(_, of)| *of == group).count()
@@ -1803,7 +1804,7 @@ impl<B: core::fmt::Debug> Ledger<B> {
     }
 
     /// Commands that ended have returned their blocks.
-    fn harvest(&mut self, stack: &mut Stack<B>) {
+    fn harvest(&mut self, stack: &mut Stack<'_, B>) {
         let running = core::mem::take(&mut self.running);
         for (command, group) in running {
             if let CommandState::Running(command) = stack.take_result(command) {
@@ -1821,8 +1822,8 @@ fn walk_blocks<B: Brand>(right: NetworkClaim<B>, seed: u64) {
     let groups = [Group::shared(), first, second];
     let of_socket = [1, 2];
     let local = interface(OUR_IP, 24, None);
-    let mut stack: Stack<B> = NetworkOwner::new(brand, local, pool, Port::default());
-    let open = |stack: &mut Stack<B>, index: usize| {
+    let mut stack: Stack<'_, B> = NetworkOwner::new(brand, local, pool, Port::default());
+    let open = |stack: &mut Stack<'_, B>, index: usize| {
         let port = 5000 + u16::try_from(index).unwrap();
         let group = groups[of_socket[index]];
         stack.open_in(port, best_effort(), group).unwrap()
@@ -1946,21 +1947,25 @@ fn a_block_counts_toward_its_group_through_every_move() {
 }
 
 /// A core with a pool of `buffers` driver buffers, all of them the credit of one lender.
-fn lending<B: Brand>(
+fn lending<'n, B: Brand>(
     right: NetworkClaim<B>,
     buffers: usize,
-) -> (Blocks<B>, CoreBrand<B>, crate::Lender<B>) {
+) -> (Blocks<'n, B>, CoreBrand<B>, crate::Lender<B>) {
     let (mut pool, brand) = claimed(right);
     pool.loans().pool(buffers, 0).unwrap();
     let lender = pool.loans().grant(buffers).unwrap();
     (pool, brand, lender)
 }
 
-type LoanCore<B> = Core<'static, B, SIZE, 1, 1, 1, 1>;
+type LoanCore<'n, B> = Core<'n, B, SIZE, 1, 1, 1, 1>;
 
 /// A run of a core that ends, over `pool`.
-fn a_run<B>(pool: &mut Blocks<B>, brand: CoreBrand<B>) {
-    let mut core: LoanCore<B> = Core::new(brand, interface(OUR_IP, 24, None));
+fn a_run<'n, B: 'n>(pool: &mut Blocks<'n, B>, brand: CoreBrand<B>) {
+    let mut core: LoanCore<'n, B> = Core::new(
+        std::boxed::Box::leak(std::boxed::Box::default()),
+        brand,
+        interface(OUR_IP, 24, None),
+    );
     core.ends(pool);
 }
 
@@ -2146,7 +2151,7 @@ fn a_retired_core_s_handles_reach_nothing_of_the_next_core_s_slot() {
     with_local_network(|right| {
         let (pool, brand) = claimed(right);
         let local = interface(OUR_IP, 24, None);
-        let mut stack: Stack<_> = NetworkOwner::new(brand, local, pool, Port::default());
+        let mut stack: Stack<'_, _> = NetworkOwner::new(brand, local, pool, Port::default());
         let old = stack.open(5000, best_effort()).unwrap();
         let block = filled(stack.pool(), b"old");
         let old_command = stack.send(at(0), &old, peer(), block).unwrap();

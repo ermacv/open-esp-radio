@@ -5,10 +5,7 @@ use super::*;
 use oer_protocols_network_contracts_ethernet::CopiedFrame;
 
 /// `frame` as a port copies it into `block`.
-fn copy<B>(
-    mut block: Block<'static, B, SIZE>,
-    frame: &[u8],
-) -> CopiedFrame<Block<'static, B, SIZE>> {
+fn copy<'n, B>(mut block: Block<'n, B, SIZE>, frame: &[u8]) -> CopiedFrame<Block<'n, B, SIZE>> {
     let (ethernet, payload) = EthernetHeader::parse(frame).unwrap();
     // What lay there before is no part of the frame.
     block.space().fill(0xEE);
@@ -40,8 +37,11 @@ impl EventSink<NetEvent> for Heard {
 fn a_copied_datagram_is_its_sockets_in_the_block_it_lies_in() {
     with_local_network(|right| {
         let (mut pool, brand, [ports, sockets]) = grouped(right, [2, 1]);
-        let mut core: crate::Core<'static, _, SIZE, 2, 2, 2, 2> =
-            crate::Core::new(brand, interface(OUR_IP, 24, None));
+        let mut core: crate::Core<'_, _, SIZE, 2, 2, 2, 2> = crate::Core::new(
+            std::boxed::Box::leak(std::boxed::Box::default()),
+            brand,
+            interface(OUR_IP, 24, None),
+        );
         let socket = core.open_in(5000, best_effort(), sockets).unwrap();
         let frame = udp_frame(7, 5000, b"in place");
         let mut events = Heard::default();
@@ -82,8 +82,11 @@ fn a_copied_datagram_is_its_sockets_in_the_block_it_lies_in() {
 fn a_block_of_the_sockets_own_group_is_no_second_one() {
     with_local_network(|right| {
         let (mut pool, brand, [group]) = grouped(right, [1]);
-        let mut core: crate::Core<'static, _, SIZE, 2, 2, 2, 2> =
-            crate::Core::new(brand, interface(OUR_IP, 24, None));
+        let mut core: crate::Core<'_, _, SIZE, 2, 2, 2, 2> = crate::Core::new(
+            std::boxed::Box::leak(std::boxed::Box::default()),
+            brand,
+            interface(OUR_IP, 24, None),
+        );
         let socket = core.open_in(5000, best_effort(), group).unwrap();
         let place = pool.take_as(group).unwrap();
         let frame = copy(place, &udp_frame(7, 5000, b"in place"));
@@ -98,8 +101,11 @@ fn a_block_of_the_sockets_own_group_is_no_second_one() {
 fn a_block_of_no_sockets_goes_home() {
     with_local_network(|right| {
         let (mut pool, brand) = claimed(right);
-        let mut core: crate::Core<'static, _, SIZE, 2, 2, 2, 2> =
-            crate::Core::new(brand, interface(OUR_IP, 24, None));
+        let mut core: crate::Core<'_, _, SIZE, 2, 2, 2, 2> = crate::Core::new(
+            std::boxed::Box::leak(std::boxed::Box::default()),
+            brand,
+            interface(OUR_IP, 24, None),
+        );
         for frame in [
             arp_frame(Operation::Request, (PEER, PEER_IP), OUR_IP),
             udp_frame(7, 5000, b"to nobody"),

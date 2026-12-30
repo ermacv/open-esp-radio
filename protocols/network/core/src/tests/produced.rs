@@ -45,7 +45,7 @@ fn broadcast() -> Remote {
 /// Transmit the next ready work with `fill`: the declared work it ended,
 /// with its tag, when the port took it.
 fn produce_next<B>(
-    stack: &mut Stack<B>,
+    stack: &mut Stack<'_, B>,
     now: Instant,
     fill: impl FnOnce(WorkId, u32, &mut Payload<'_>) -> Result<(), Declined>,
 ) -> Result<Option<(WorkId, u32)>, Unsent> {
@@ -57,7 +57,7 @@ fn produce_next<B>(
 
 /// The next declared work of `ends`' socket to end, with its tag and
 /// outcome.
-fn end_of<B>(stack: &mut Stack<B>, ends: &Ends<B>) -> Option<(WorkId, u32, Outcome)> {
+fn end_of<B>(stack: &mut Stack<'_, B>, ends: &Ends<B>) -> Option<(WorkId, u32, Outcome)> {
     stack.next_declared_end(ends, &())
 }
 
@@ -462,7 +462,7 @@ fn a_close_ends_declared_work_and_its_stale_grant_fills_nothing() {
 fn a_retired_core_ends_declared_work_retired() {
     with_local_network(|right| {
         let (pool, brand) = claimed(right);
-        let mut stack: Stack<_> =
+        let mut stack: Stack<'_, _> =
             NetworkOwner::new(brand, interface(OUR_IP, 24, None), pool, Port::default());
         let socket = stack.open_local(6000, best_effort()).unwrap();
         let work = stack
@@ -485,7 +485,7 @@ fn a_retired_core_ends_declared_work_retired() {
 fn a_retired_core_keeps_only_the_works_no_publication_ended() {
     with_local_network(|right| {
         let (pool, brand) = claimed(right);
-        let mut stack: Stack<_> =
+        let mut stack: Stack<'_, _> =
             NetworkOwner::new(brand, interface(OUR_IP, 24, None), pool, Port::default());
         let socket = stack.open_local(6000, best_effort()).unwrap();
         let sent = stack
@@ -516,7 +516,7 @@ fn a_retired_core_keeps_only_the_works_no_publication_ended() {
 fn a_retired_socket_takes_no_result_of_a_later_socket_in_its_slot() {
     with_local_network(|right| {
         let (pool, brand) = claimed(right);
-        let mut first: Stack<_> =
+        let mut first: Stack<'_, _> =
             NetworkOwner::new(brand, interface(OUR_IP, 24, None), pool, Port::default());
         let old = first.open_local(6000, best_effort()).unwrap();
         let _old_work = first
@@ -587,7 +587,7 @@ fn the_neighbor_counter_moves_on_every_release_of_protection() {
         let socket = stack.open_local(6000, best_effort()).unwrap();
         let channel = stack.open(5000, best_effort()).unwrap();
         let mut seen = stack.neighbors_changed();
-        let mut moved = |stack: &mut Stack<_>, what: &str| {
+        let mut moved = |stack: &mut Stack<'_, _>, what: &str| {
             let now = stack.neighbors_changed();
             assert_ne!(now, seen, "{what}");
             seen = now;
