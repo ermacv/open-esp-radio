@@ -35,7 +35,7 @@ instrumentation = ["trace", "cpu-load", "profile"]
 
 # What it chooses of its radio's memory; the rest follows from it.
 [package.metadata.open-radio.radio]
-receive-window = 32
+receive-window = 16
 longest-chain = 32
 gathers = "beside-the-air"
 ring = 32
