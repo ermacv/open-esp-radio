@@ -415,6 +415,8 @@ pub(crate) fn configure_phy_front_end_registers(registers: &mut impl SharedPhyAc
 /// SOURCE: ROM_REV0_PHY_FE_REG_UPDATE: in the vendor's firmware `phy_rf_init`
 /// and `phy_wakeup_init` run the ROM's function; `libphy.a` has a shorter one
 /// of that name, without the DAC scale, which no firmware of ESP-IDF links.
+/// What a registration calibrates does not hang on the scale here
+/// (HW_S31_REGISTRATION_AT_DAC_SCALE_ZERO_20261230).
 pub(crate) fn configure_phy_front_end_update(registers: &mut impl SharedPhyAccess) {
     crate::registers::front_end_baseband(registers).update_front_end();
 }

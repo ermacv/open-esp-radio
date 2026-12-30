@@ -91,11 +91,10 @@ pub async fn open_i2c_xpd<T: Timer + SettleCounter + WaitTally + ?Sized>(
 ///
 /// # Its stretch
 ///
-/// The longest stretch of the wake that opens it: 10 ms of the poll's 500
-/// holds of 20 µs, each with its read, over what a wake takes with the value
-/// seen, 373 µs at most as measured (HW_S31_PHY_STRETCHES_20261222). The
-/// opening alone was not measured, nor the time of 500 reads. A read whose
-/// wait runs out ends it.
+/// 7.5 µs with the value seen at the first read, and 12.1 ms where it is never seen,
+/// 500 reads with a hold of 20 µs behind each: the longest stretch of the wake that opens it, which
+/// takes 273 µs at most with the value seen and took 12.4 ms without
+/// (HW_S31_PHY_STRETCHES_20261230). A read whose wait runs out ends it.
 ///
 /// # Errors
 ///

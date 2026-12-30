@@ -55,12 +55,14 @@ where
 /// child is a plain function and no wait leaves through the timer, so the
 /// pass is one too, and its longest stretch is the whole pass.
 ///
-/// - **With a calibration branch due**, 29.7 ms at most: the longest one
-///   measured, 19.7 ms (HW_S31_PHY_STRETCHES_20261222), and one poll at its
-///   bound, the longest a pass has: the estimator's 10 000 holds of 1 µs
+/// - **With a calibration branch due**, 8.1 ms on a quiet channel, the most
+///   measured (HW_S31_PHY_STRETCHES_20261230). Under a source that goes on where it
+///   calibrates the receiver's gain alone took up to 26.4 ms (HW_S31_BUSY_BEFORE_THE_GAIN_20261229). One poll
+///   at its bound comes on top, the longest a pass has: the estimator's 10 000 holds of 1 µs
 ///   ([`crate::calibration::estimator`]). A poll of a pass that runs out ends
 ///   it, so no second one follows.
-/// - **With none**, not measured. It has no poll but the analog bus's and the
+/// - **With none**, 563 µs, the most measured with the RFPLL's and the power's branches,
+///   and 5 µs without them (the same record). It has no poll but the analog bus's and the
 ///   PBUS's observations of 20 µs each, and one of those that runs out ends it.
 ///
 /// It holds off the tasks of its caller's level and of those below.
