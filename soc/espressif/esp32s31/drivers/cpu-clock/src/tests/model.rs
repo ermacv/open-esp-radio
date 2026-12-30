@@ -182,7 +182,7 @@ impl ClockTree {
     }
 
     fn calibration_stopped(word: u32) -> bool {
-        let mut words = vec![0; HP_SYS_CLKRST.bytes() / 4];
+        let mut words = vec![0; HP_SYS_CLKRST.words().count()];
         words[ANA_PLL_CTRL0.get() as usize / 4] = word;
         HpSysClkrstBootClock::host(&mut words)
             .expect("the copy holds the block")

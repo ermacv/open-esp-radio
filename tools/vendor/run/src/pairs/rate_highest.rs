@@ -18,27 +18,36 @@ use super::{Answers, Devices, Made, Pair, Start, Step};
 /// halves of a megabit, as the vendor is asked.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Case {
-    mcs: u8,
+    mcs: HeMcs,
     half_megabits: u32,
 }
 
-const fn case(mcs: u8, half_megabits: u32) -> Case {
-    Case { mcs, half_megabits }
-}
-
-/// Every rate that the vendor's table has.
-const CASES: [Case; 10] = [
-    case(0, 17),
-    case(1, 34),
-    case(2, 51),
-    case(3, 68),
-    case(4, 104),
-    case(5, 137),
-    case(6, 154),
-    case(7, 172),
-    case(8, 206),
-    case(9, 229),
-];
+/// Every rate that the vendor's table has, by the MCS.
+const CASES: [Case; 10] = {
+    const LOWEST: HeMcs = match HeMcs::new(0) {
+        Some(mcs) => mcs,
+        None => panic!("the table begins with an HE-MCS"),
+    };
+    let mut cases = [Case {
+        mcs: LOWEST,
+        half_megabits: 0,
+    }; 10];
+    let mut half_megabits: &[u32] = &[17, 34, 51, 68, 104, 137, 154, 172, 206, 229];
+    let mut at = 0_u8;
+    let mut rest: &mut [Case] = &mut cases;
+    while let (Some((next, left)), [rate, rates @ ..]) = (rest.split_first_mut(), half_megabits) {
+        *next = Case {
+            mcs: match HeMcs::new(at) {
+                Some(mcs) => mcs,
+                None => panic!("ten of the twelve"),
+            },
+            half_megabits: *rate,
+        };
+        at = at.saturating_add(1);
+        (rest, half_megabits) = (left, rates);
+    }
+    cases
+};
 
 /// The pair.
 pub const PAIR: Pair<Case> = Pair {
@@ -67,12 +76,13 @@ fn run_ours<'c>(
     _: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
 ) -> Result<Made, String> {
-    let mcs = HeMcs::new(case.mcs).ok_or("the table's rates are HE-MCS")?;
     let link = StaRateControlAssociation::new(StaRateControlAssociationInput {
         phy: StaRateControlPhy::He,
         link_metric: LinkMetric::new(Dbm::new(0), Dbm::new(0)),
         p2p: Peering::Infrastructure,
-        peer_highest_rate: Some(StaRateControlPeerHighestRate::he20_one_spatial_stream(mcs)),
+        peer_highest_rate: Some(StaRateControlPeerHighestRate::he20_one_spatial_stream(
+            case.mcs,
+        )),
         long_range_rates: LongRangeRates::Absent,
         he_low_metric_report: HeLowMetricReportFeatures::default(),
     });
@@ -94,7 +104,7 @@ fn expected(case: Case, vendor: &[Step]) -> Vec<Step> {
     vendor
         .iter()
         .map(|step| match step {
-            Step::Answer(record) if case.mcs == 7 => Step::Answer(record.saturating_add(1)),
+            Step::Answer(record) if case.mcs.index() == 7 => Step::Answer(record.saturating_add(1)),
             step => *step,
         })
         .collect()

@@ -273,7 +273,7 @@ pub enum Direction {
 pub struct Region {
     name: Name,
     base: Address<Image>,
-    bytes: usize,
+    bytes: Offset,
 }
 
 /// Where a region's name is from.
@@ -311,7 +311,11 @@ impl Region {
                 Some(base) => base,
                 None => panic!("an instance's base fits 32 bits"),
             };
-            match Self::new("", base, I::BYTES) {
+            let bytes = match Offset::of_usize(I::BYTES) {
+                Some(bytes) => bytes,
+                None => panic!("an instance's bytes fit 32 bits"),
+            };
+            match Self::new("", base, bytes) {
                 Some(region) => Self {
                     name: Name::OfType(core::any::type_name::<I>),
                     ..region
@@ -323,14 +327,14 @@ impl Region {
 
     /// The region of `bytes` bytes from `base`, named `name`: none where it
     /// does not end inside the 32-bit space.
-    pub const fn new(name: &'static str, base: Address<Image>, bytes: usize) -> Option<Self> {
-        match Offset::of_usize(bytes) {
-            Some(extent) if base.checked_add(extent).is_some() => Some(Self {
+    pub const fn new(name: &'static str, base: Address<Image>, bytes: Offset) -> Option<Self> {
+        match base.checked_add(bytes) {
+            Some(_) => Some(Self {
                 name: Name::Said(name),
                 base,
                 bytes,
             }),
-            _ => None,
+            None => None,
         }
     }
 
@@ -345,10 +349,9 @@ impl Region {
     /// Whether an address lies in both.
     fn overlaps(self, other: Self) -> bool {
         let last = |region: Self| {
-            let bytes = Offset::of_usize(region.bytes)?;
             region
                 .base
-                .checked_add(Offset::new(bytes.get().checked_sub(1)?))
+                .checked_add(Offset::new(region.bytes.get().checked_sub(1)?))
         };
         match (last(self), last(other)) {
             (Some(ours), Some(theirs)) => self.base <= theirs && other.base <= ours,
@@ -362,8 +365,13 @@ impl Region {
     }
 
     /// Its bytes.
-    pub const fn bytes(self) -> usize {
+    pub const fn bytes(self) -> Offset {
         self.bytes
+    }
+
+    /// The offset of each of its words, the last one's too where its bytes end inside it.
+    pub fn words(self) -> impl Iterator<Item = Offset> {
+        (0..self.bytes.get().div_ceil(4)).map(|word| Offset::new(word.saturating_mul(4)))
     }
 }
 
@@ -373,7 +381,7 @@ impl Region {
 const UNHELD: Region = Region {
     name: Name::Said("unheld"),
     base: Address::new(0),
-    bytes: 0,
+    bytes: Offset::new(0),
 };
 
 /// One access, in the order it was made. Its place and its value are no numbers to a test, which reads them by a
@@ -919,10 +927,10 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         let index = memories.len();
         let is_free = !memories.iter().any(|held| held.region.overlaps(region));
         if is_free {
-            let words = (0..region.bytes.saturating_add(3) / 4)
-                .map(|index| {
-                    let offset = Offset::of_usize(index.saturating_mul(4));
-                    let facts = facts.zip(offset).and_then(|(block, at)| block.word(at));
+            let words = region
+                .words()
+                .map(|at| {
+                    let facts = facts.and_then(|block| block.word(at));
                     Word::begins(fill, facts, self.chip.get())
                 })
                 .collect();
@@ -1130,9 +1138,7 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             .enumerate()
             .find_map(|(index, memory)| {
                 let offset = address.checked_sub(memory.region.base)?;
-                Offset::of_usize(memory.region.bytes)
-                    .is_some_and(|bytes| offset < bytes)
-                    .then_some((JournalBlock { index }, offset))
+                (offset < memory.region.bytes).then_some((JournalBlock { index }, offset))
             })
     }
 
@@ -1222,7 +1228,7 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         match self.chip.get() {
             ChipIs::Running => Some(running),
             ChipIs::BehindItsReset => {
-                let keeper = Region::new("a keeper", control.base, 4)?;
+                let keeper = Region::new("a keeper", control.base, Offset::WORD)?;
                 let word = self.answers.facts(keeper)?.at_reset(control.offset);
                 Some(word & control.mask != 0)
             }

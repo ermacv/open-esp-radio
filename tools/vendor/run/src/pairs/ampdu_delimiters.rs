@@ -402,8 +402,8 @@ fn link<'c>(
 }
 
 /// The octets of `psdu` with its own delimiter, padded to four.
-const fn subframe(psdu: PsduOctets) -> u32 {
-    psdu.get().saturating_add(4).next_multiple_of(4)
+const fn subframe(psdu: PsduOctets) -> PsduOctets {
+    PsduOctets::new(psdu.get().saturating_add(4).next_multiple_of(4))
 }
 
 /// How ours differs from the vendor's `ppProcTxSecFrame`, computed from the
@@ -430,7 +430,7 @@ const fn subframe(psdu: PsduOctets) -> u32 {
 /// Where the vendor's counts are not that reading of its halfword, ours is
 /// expected to be the vendor's and the pair parts on it.
 fn expected(case: Case, vendor: &[Step]) -> Vec<Step> {
-    let subframe = subframe(case.psdu);
+    let subframe = subframe(case.psdu).get();
     let read = u32::from(case.spacing.vendor()).saturating_sub(subframe) / 4;
     let (bits, symbol) = case.rate.symbol();
     let minimum = case

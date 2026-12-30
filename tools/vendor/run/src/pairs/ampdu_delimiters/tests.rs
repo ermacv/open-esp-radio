@@ -51,7 +51,7 @@ fn ours_counts_what_is_expected_of_the_vendors_reading() {
         stand(&log, 0);
         let counter = Counting::new(&log);
         let made = run_ours(case, &counter, &log).expect("our side runs");
-        let vendor = u32::from(case.spacing.vendor()).saturating_sub(subframe(case.psdu)) / 4;
+        let vendor = u32::from(case.spacing.vendor()).saturating_sub(subframe(case.psdu).get()) / 4;
         let vendor = counted(u8::try_from(vendor).expect("an octet"));
         assert_eq!(made.left, expected(case, &vendor), "{case:?}");
         assert_eq!(made.entries, 0, "a link writes no register");

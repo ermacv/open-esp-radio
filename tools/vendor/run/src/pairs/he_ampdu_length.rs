@@ -17,6 +17,7 @@ use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_wifi_mac_block::MacHeApepLength;
 use oer_portable_machine_model::JournalLog;
 use oer_portable_machine_model::host_idle::HostIdle;
+use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 use oer_protocols_ieee80211_wire::phy::{
     Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, Nanoseconds, PhyRate, PpduBandwidth, SpatialStreams,
 };
@@ -207,9 +208,10 @@ fn lasts(case: Case, symbols: u32) -> Nanoseconds {
 }
 
 /// The symbols that carry `octets` with SERVICE's 16 bits and the tail's 6.
-fn symbols(case: Case, octets: u32) -> Option<u32> {
+fn symbols(case: Case, octets: PsduOctets) -> Option<u32> {
     let bits = DATA_BITS.get(usize::from(case.mcs.index()))?;
-    Some(octets.saturating_mul(8).saturating_add(22).div_ceil(*bits))
+    let carried = octets.get().saturating_mul(8).saturating_add(22);
+    Some(carried.div_ceil(*bits))
 }
 
 /// How ours differs from the vendor's table, computed from the vendor's
@@ -225,7 +227,7 @@ fn symbols(case: Case, octets: u32) -> Option<u32> {
 /// this pair reads it: ours is expected to be the vendor's and the pair
 /// parts on it.
 fn expected(case: Case, vendor: &[Step]) -> Vec<Step> {
-    let ours = |octets: u32| {
+    let ours = |octets: PsduOctets| {
         let vendor = symbols(case, octets)?;
         let lasts = lasts(case, vendor).get();
         if !(3_400_000..=3_600_000).contains(&lasts) {
@@ -236,14 +238,14 @@ fn expected(case: Case, vendor: &[Step]) -> Vec<Step> {
         let bits = DATA_BITS.get(usize::from(case.mcs.index()))?;
         let free = vendor
             .checked_mul(*bits)?
-            .checked_sub(octets.checked_mul(8)?.checked_add(22)?)?;
+            .checked_sub(octets.get().checked_mul(8)?.checked_add(22)?)?;
         let fits = more.checked_mul(*bits)?.checked_add(free)? / 8;
-        Some(octets.checked_add(fits)?.min(65_535))
+        Some(octets.get().checked_add(fits)?.min(65_535))
     };
     vendor
         .iter()
         .map(|step| match *step {
-            Step::Answer(octets) => Step::Answer(ours(octets).unwrap_or(octets)),
+            Step::Answer(octets) => Step::Answer(ours(PsduOctets::new(octets)).unwrap_or(octets)),
             step => step,
         })
         .collect()
