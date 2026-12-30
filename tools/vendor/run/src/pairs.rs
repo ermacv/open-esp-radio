@@ -1288,14 +1288,12 @@ pub enum Paired {
     RtsError,
     /// `hal_init`, the MAC's cold start in one call, against our preparation.
     MacStart,
-    /// The same, from the other bits.
     /// `hal_init_tx_pwr`, the powers of the channel the MAC was moved to, against ours, which its
     /// release follows.
     MovePowers,
     /// `hal_deinit`, the words the vendor's stop takes back in the MAC's
     /// block, against what our stop writes of them.
     MacStop,
-    /// The same, of a MAC whose words are zeros.
     /// `hal_mac_tx_set_ppdu`, a queue's words of one PPDU, against the unit's
     /// program in each format.
     MacTxProgram,
