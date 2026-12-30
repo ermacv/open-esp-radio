@@ -4,6 +4,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::element::{ElementId, ElementIdExtension, Elements};
 use oer_protocols_ieee80211_wire::frame::{AddressFields, FrameType, ManagementSubtype};
 use oer_protocols_ieee80211_wire::he::HePhyCapabilities;
+use oer_protocols_ieee80211_wire::security::overriding::RsnVariant;
 use oer_protocols_ieee80211_wire::status::StatusCode;
 
 use crate::pcap::{Records, Refusal};
@@ -42,6 +43,10 @@ pub struct Joining {
     /// The first three octets of the Extended RSN Capabilities that its last Association Request had in an RSNXE,
     /// those that it had not as zeroes (IEEE Std 802.11-2024, 9.4.2.240); none of a request without one.
     pub asks: Option<[u8; 3]>,
+    /// Which element of an access point that overrides its RSN element that request names (Wi-Fi Alliance, WPA3
+    /// Specification 4.0, 15.2.2); none of a request that names none.
+    #[serde(skip)]
+    pub selection: Option<RsnVariant>,
     /// Its last Association Request, and the last response to it.
     pub request: Option<Request>,
     pub response: Option<Response>,
@@ -153,6 +158,8 @@ pub fn joining(octets: &[u8], station: Eui48) -> Result<Joining, Refusal> {
                     && addresses.transmitter() == Some(station) =>
             {
                 heard.request = Some(request(behind(ASSOCIATION_REQUEST)));
+                heard.selection = Elements::new(behind(ASSOCIATION_REQUEST))
+                    .find_map(|element| RsnVariant::selected(element.bytes));
                 heard.asks = Elements::new(behind(ASSOCIATION_REQUEST))
                     .find(|element| element.id == ElementId::RSNX)
                     .map(|element| {

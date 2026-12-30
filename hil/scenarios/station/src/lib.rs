@@ -18,12 +18,16 @@ use std::time::{Duration, Instant};
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Main, Scenario, check};
 use oer_hil_services_station::{
     Akm, Beacons, Connect, Connected, Counts, Disconnect, Disconnected, EndRadio, LinkStands,
-    Linked, Management, Protection, RadioEnded, ReadRefused, Refused, Request, Security, Why,
+    Linked, Management, Protection, RadioEnded, ReadRefused, Refused, Request, Security,
+    Transition, Why,
 };
 use oer_lab_records::laptop::SERVED_ADDRESS;
-use oer_lab_records::router::{ManagementProtection, RouterSecurity};
+use oer_lab_records::router::{
+    ManagementProtection, PersonalTransition, RouterSecurity, RsnOverriding,
+};
 use oer_protocols_host_link_wire::Service as _;
 use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee80211_wire::security::overriding::RsnVariant;
 use serde_json::json;
 
 pub use crate::beside::main as beside_others;
@@ -34,7 +38,7 @@ use crate::station::{ANSWER, DUT, joins, leases, leases_in, names, stands};
 pub use crate::turns::main as he_by_turns;
 pub use crate::two::main as he_two;
 
-const CASES: [Case; 8] = [
+const CASES: [Case; 10] = [
     Case {
         name: "wpa2",
         within: Duration::from_secs(240),
@@ -49,6 +53,16 @@ const CASES: [Case; 8] = [
         name: "a-password-with-an-identifier",
         within: Duration::from_secs(300),
         run: identified,
+    },
+    Case {
+        name: "overriding",
+        within: Duration::from_secs(300),
+        run: overriding,
+    },
+    Case {
+        name: "transition-over",
+        within: Duration::from_secs(480),
+        run: transition_over,
     },
     Case {
         name: "traffic",
@@ -218,8 +232,8 @@ pub fn main(name: &'static str, image: &'static str, judges: At40) -> Main {
         &[
             Group::built(&[("dut", &[])], &CASES).leasing(&network::NEEDS),
             Group::built(&[("dut", &[])], &life::CASES).leasing(&network::WIDE_NEEDS),
-            Group::built(&[("dut", &["speed"])], &SPEED).leasing(&network::WIDE_NEEDS),
-            Group::built(&[("dut", &["speed"])], at_40).leasing(&network::WIDE_NEEDS),
+            Group::built(&[("dut", &["speed"])], &SPEED).leasing(&network::HEARD_NEEDS),
+            Group::built(&[("dut", &["speed"])], at_40).leasing(&network::HEARD_NEEDS),
         ],
     )
 }
@@ -280,6 +294,112 @@ fn identified(cx: &mut Cx<'_>) -> Result<(), Failure> {
     leaves(cx)
 }
 
+/// A network of WPA2 and WPA3 as the next ones say it.
+const fn mixed(overriding: RsnOverriding, transition: PersonalTransition) -> RouterSecurity {
+    RouterSecurity::Wpa2AndWpa3 {
+        overriding,
+        transition,
+    }
+}
+
+/// The network's RSN element has the pre-shared key alone, and SAE lies in the elements that override it. The station joins
+/// by the one that its profile takes, and its request names which.
+fn overriding(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let security = mixed(RsnOverriding::Alone, PersonalTransition::Open);
+    let network = Network::served(cx, security)?;
+    let mut missed = Vec::new();
+    for (profile, sae, selection) in [
+        (Security::Wpa3, true, RsnVariant::RsneOverride),
+        (Security::Wpa2, false, RsnVariant::Rsne),
+    ] {
+        let name = format!("{profile:?}");
+        names(cx, &network, profile, network.passphrase())?;
+        let ear = network::Listens::to_a_joining(cx, &format!("{name}.pcap"))?;
+        let linked = joins(cx, LINK)?;
+        let own = Eui48::new(stands(cx)?.own);
+        let heard = ear.ends(own)?;
+        cx.measure(
+            &name,
+            json!({
+                "linked": format!("{linked:?}"),
+                "heard": heard,
+                "names": format!("{:?}", heard.selection),
+            }),
+        );
+        let is_sae = matches!(linked.protection, Protection::Rsn { akm: Akm::Sae, .. });
+        check(
+            is_sae == sae,
+            format!("{name} joined so: {:?}", linked.protection),
+        )?;
+        match (heard.request, heard.selection) {
+            (Some(_), said) => check(
+                said == Some(selection),
+                format!("the request of {name} says {said:?}, not {selection:?}"),
+            )?,
+            (None, _) => missed.push(name),
+        }
+        leaves(cx)?;
+    }
+    if missed.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::NotJudged(
+            Cause::Evidence,
+            format!("the ear missed the requests of {missed:?}"),
+        ))
+    }
+}
+
+/// A network of WPA2 and WPA3 says that its transition is over: the station, whose profile takes both, comes by the
+/// pre-shared key no more, where the same name offers nothing else. One that says nothing of it is joined so.
+fn transition_over(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    for (said, expected) in [
+        (PersonalTransition::Open, Transition::Unsaid),
+        (PersonalTransition::Over, Transition::Over),
+    ] {
+        let network = Network::unserved()?;
+        let of = |what: &str| format!("{said:?}-{what}").to_lowercase();
+        network.joined_by(cx, &of("both"), mixed(RsnOverriding::Without, said))?;
+        names(cx, &network, Security::Wpa2AndWpa3, network.passphrase())?;
+        let first = joins(cx, LINK)?;
+        let told = stands(cx)?.transition;
+        leaves(cx)?;
+        let alone = RouterSecurity::Wpa2(ManagementProtection::Offered);
+        network.joined_by(cx, &of("wpa2-alone"), alone)?;
+        let then = cx.device(DUT)?.call(Connect, GIVES_UP)?;
+        cx.measure(
+            of("transition"),
+            json!({ "first": format!("{first:?}"), "told": format!("{told:?}"), "then": format!("{then:?}") }),
+        );
+        check(
+            matches!(first.protection, Protection::Rsn { akm: Akm::Sae, .. }),
+            format!("a network of both is joined so: {:?}", first.protection),
+        )?;
+        check(told == expected, format!("the station heard {told:?}"))?;
+        let by_the_key = matches!(
+            then,
+            Connected::Linked(Linked {
+                protection: Protection::Rsn {
+                    akm: Akm::Psk | Akm::PskSha256,
+                    ..
+                },
+                ..
+            })
+        );
+        match expected {
+            Transition::Unsaid => {
+                check(by_the_key, format!("by WPA2 alone: {then:?}"))?;
+                leaves(cx)?;
+            }
+            Transition::Over => check(
+                then == Connected::GivenUp(Why::NotFound),
+                format!("a network that said WPA2 was over ended so: {then:?}"),
+            )?,
+        }
+    }
+    Ok(())
+}
+
 fn joined_by(
     cx: &mut Cx<'_>,
     network: RouterSecurity,
@@ -333,7 +453,9 @@ fn joined_by(
                 management: Management::Protected,
             },
         ) => true,
-        (Security::Wpa2 | Security::Wpa3 | Security::Wpa3Named(_), _) => false,
+        (Security::Wpa2 | Security::Wpa3 | Security::Wpa3Named(_) | Security::Wpa2AndWpa3, _) => {
+            false
+        }
     };
     check(
         expected,

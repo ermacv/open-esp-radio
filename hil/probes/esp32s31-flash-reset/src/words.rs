@@ -294,11 +294,11 @@ pub fn take(parts: FlashParts, caches: &mut L1Cache) -> Option<(Start, Start, Ti
     })
 }
 
-/// [`MMU_CHUNK`] entries of the flash MMU from `first`, each read through
+/// [`MMU_CHUNK`] entries of the flash MMU from `first` on, each read through
 /// `MMU_ITEM_INDEX` and `MMU_ITEM_CONTENT`; `None` past the window.
-pub fn mmu(flash: &mut FlashParts, first: u16) -> Option<[u32; MMU_CHUNK]> {
+pub fn mmu(flash: &mut FlashParts, first: EntryIndex) -> Option<[u32; MMU_CHUNK]> {
     let mut read = [0; MMU_CHUNK];
-    let mut next = EntryIndex::new(usize::from(first)).ok();
+    let mut next = Some(first);
     for slot in &mut read {
         let index = next?;
         next = index.next();

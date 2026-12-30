@@ -117,7 +117,7 @@ fn every_named_density_is_its_size_and_another_code_names_none() {
     use registers::mr2::Density;
     for (code, bytes) in [(1, 4), (3, 8), (5, 16), (7, 32), (6, 64)] {
         let density = density(code).expect("a named code");
-        assert_eq!(density_bytes(density), bytes * 1024 * 1024);
+        assert_eq!(density_bytes(density).get(), bytes * 1024 * 1024);
     }
     assert_eq!(density(0), None);
     assert_eq!(density(2), None);

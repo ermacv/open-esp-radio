@@ -492,7 +492,7 @@ impl BootLog for Heard {
 fn a_start_s_lines_have_what_each_step_found() {
     use oer_soc_espressif_family_boot::{
         bias::BiasTaken,
-        flash::FlashTiming,
+        flash::{Candidate, Candidates, FlashTiming},
         psram::{SupplyCodes, SupplyTaken},
         slow_clock::SlowClockRate,
         voltage::{CoreVoltage, LoopStarted},
@@ -529,10 +529,14 @@ fn a_start_s_lines_have_what_each_step_found() {
     ] {
         psram_supplied(&mut heard, taken);
     }
+    let candidates = |of: core::ops::RangeInclusive<usize>| {
+        of.map(|at| Candidate::new(at).expect("a candidate"))
+            .fold(Candidates::NONE, Candidates::with)
+    };
     let timing = FlashTiming {
-        index: 7,
-        direct_mask: 0x0ff0,
-        cache_mask: 0x03c0,
+        chosen: Candidate::constant::<7>(),
+        direct: candidates(4..=11),
+        cached: candidates(6..=9),
     };
     flash_tuned(&mut heard, timing);
     reached(&mut heard, BootStage::Psram, Line::Psram);

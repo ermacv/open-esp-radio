@@ -54,6 +54,8 @@ pub enum Security {
     Wpa3,
     /// The same, by the one of the network's passwords that has this identifier.
     Wpa3Named(heapless::Vec<u8, IDENTIFIER>),
+    /// By SAE where the network has it, else by the pre-shared key.
+    Wpa2AndWpa3,
 }
 
 /// The answer to [`NameNetwork`].
@@ -201,6 +203,8 @@ pub struct Read;
 /// The answer to [`Read`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Stands {
+    /// Whether the network said that each of its access points has WPA3, since the radio began.
+    pub transition: Transition,
     /// The station's own address on the air.
     pub own: [u8; 6],
     pub link: LinkStands,
@@ -225,6 +229,13 @@ pub enum LinkStands {
     /// It is over, and another is sought.
     Interrupted(Why),
     GivenUp(Why),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Transition {
+    Unsaid,
+    /// It did: the station comes by the pre-shared key no more.
+    Over,
 }
 
 /// Ask the radio what it refused of what it received, since the installation began.

@@ -7,6 +7,7 @@
 //! its IP blocks. The bootstrap prints these values and stops by the
 //! failure ([`BootFailure::Flash`](crate::BootFailure::Flash)).
 
+use oer_portable_values_bounded::Index;
 use oer_protocols_host_link_line::text;
 use oer_protocols_host_link_wire::Text;
 /// Why a flash read or the flash timing was refused.
@@ -68,9 +69,46 @@ pub struct FlashStart {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FlashTiming {
     /// The applied candidate.
-    pub index: u8,
-    /// One bit per candidate that passed the direct read.
-    pub direct_mask: u16,
-    /// One bit per candidate that also passed the cached read.
-    pub cache_mask: u16,
+    pub chosen: Candidate,
+    /// The candidates that passed the direct read.
+    pub direct: Candidates,
+    /// The candidates that also passed the cached read.
+    pub cached: Candidates,
+}
+
+/// The most timings one sweep tries.
+pub const MOST_CANDIDATES: usize = 16;
+
+/// A candidate's place in the sweep's order.
+pub type Candidate = Index<MOST_CANDIDATES>;
+
+/// A set of a sweep's candidates.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Candidates(u16);
+
+impl Candidates {
+    /// No candidate.
+    pub const NONE: Self = Self(0);
+
+    /// This set and `candidate`.
+    #[must_use]
+    pub const fn with(self, candidate: Candidate) -> Self {
+        Self(self.0 | Self::bit(candidate))
+    }
+
+    /// Whether `candidate` is of the set.
+    pub const fn holds(self, candidate: Candidate) -> bool {
+        self.0 & Self::bit(candidate) != 0
+    }
+
+    /// The set as a boot line shows it: a bit a candidate, the first one's
+    /// the lowest.
+    pub const fn shown(self) -> u32 {
+        self.0 as u32
+    }
+
+    /// `candidate`'s bit: its place is below the word's bits.
+    const fn bit(candidate: Candidate) -> u16 {
+        1_u16.wrapping_shl(candidate.to_u32())
+    }
 }
