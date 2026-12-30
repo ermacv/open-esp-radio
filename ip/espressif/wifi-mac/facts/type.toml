@@ -160,7 +160,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."BROADCAST_RU_LOW"]
-sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX"]
+sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBRFTEST_PHY_11AX_RX_SET"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "partial"
@@ -389,13 +389,13 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."BF_MODE_CONTROL.HIGH_SELECTOR_CLASS"]
-sources = ["BLOB_LIBPP_TEST_BF_SET_FEEDBACK"]
+sources = ["BLOB_LIBPP_TEST_BF_SET_FEEDBACK", "ESP_IDF_4D80C1B2_HE_SOUNDING_TYPES"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "partial"
 
 [review.entity."BF_MODE_CONTROL.HIGH_SELECTOR_PARITY"]
-sources = ["BLOB_LIBPP_TEST_BF_SET_FEEDBACK"]
+sources = ["BLOB_LIBPP_TEST_BF_SET_FEEDBACK", "ESP_IDF_4D80C1B2_HE_SOUNDING_TYPES"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "partial"
@@ -1055,7 +1055,7 @@ sources = ["BLOB_LIBPP_DBG_READ_INTERNAL_TXBA"]
 provenance = "observed"
 
 [review.entity."TRANSMITTER_ADDRESS_WORD_0"]
-sources = ["BLOB_LIBPP_DBG_READ_INTERNAL_TXBA"]
+sources = ["BLOB_LIBPP_DBG_READ_INTERNAL_TXBA", "BLOB_LIBPP_MULTI_STA_BA_CHECK"]
 provenance = "observed"
 
 [review.entity."TRANSMITTER_ADDRESS_WORD_1"]
@@ -3903,16 +3903,16 @@ provenance = "observed"
 sources = ["BLOB_LIBPP_TEST_BF_SET_FEEDBACK"]
 provenance = "observed"
 
-[review.entity."CONFIGURATION.FEEDBACK_SUBMODE_A"]
-sources = ["BLOB_LIBPP_TEST_BF_SET_FEEDBACK"]
+[review.entity."CONFIGURATION.STREAMS_LESS_ONE"]
+sources = ["BLOB_LIBPP_TEST_BF_SET_FEEDBACK", "ESP_IDF_4D80C1B2_HE_SOUNDING_TYPES"]
 provenance = "observed"
 
-[review.entity."CONFIGURATION.FEEDBACK_SELECTOR_LOW"]
-sources = ["BLOB_LIBPP_TEST_BF_SET_FEEDBACK"]
+[review.entity."CONFIGURATION.FEEDBACK_KIND"]
+sources = ["BLOB_LIBPP_TEST_BF_SET_FEEDBACK", "ESP_IDF_4D80C1B2_HE_SOUNDING_TYPES"]
 provenance = "observed"
 
-[review.entity."CONFIGURATION.FEEDBACK_SUBMODE_B"]
-sources = ["BLOB_LIBPP_TEST_BF_SET_FEEDBACK"]
+[review.entity."CONFIGURATION.COLUMNS_LESS_ONE"]
+sources = ["BLOB_LIBPP_TEST_BF_SET_FEEDBACK", "ESP_IDF_4D80C1B2_HE_SOUNDING_TYPES"]
 provenance = "observed"
 
 [review.entity."CONFIGURATION.ENABLE"]
@@ -6528,7 +6528,7 @@ description = "As in MULTI_BSSID_CONTROL."
 [[registers]]
 name = "BROADCAST_RU_LOW"
 offset = 0x38
-description = "Complete hal_he_set_bcast_ru(0x7fd,0,0) sets enable bit 22 then replaces the adjacent eleven-bit value."
+description = "The STA-IDs that the MAC takes a unit of an HE MU PPDU by: the station's own and the first of three for all (the others lie in BROADCAST_RU_HIGH). Complete hal_he_set_bcast_ru sets enable bit 22 then replaces the adjacent eleven-bit value: 2045 at the MAC's start, the index of the BSS in its set at an association. The vendor's radio test of HE reception writes this word alone (BLOB_LIBRFTEST_PHY_11AX_RX_SET)."
 
 [[registers.fields]]
 name = "ASSOCIATION_ID"
@@ -6878,13 +6878,13 @@ description = "Complete hal_init_bf clears bit two, then sets bit three through 
 name = "HIGH_SELECTOR_CLASS"
 bits = "2"
 class = "plain"
-description = "For test feedback selector values eight through fourteen, set exactly when selector is greater than nine. Complete hal_init_bf clears it."
+description = "An SU report without a Trigger is of Ng 16, not 4: of the vendor's kinds eight to fourteen (ESP_IDF_4D80C1B2_HE_SOUNDING_TYPES) those of Ng 16 set it. Complete hal_init_bf clears it."
 
 [[registers.fields]]
 name = "HIGH_SELECTOR_PARITY"
 bits = "3"
 class = "plain"
-description = "For test feedback selector values eight through fourteen, receives selector bit zero; selectors fifteen and sixteen clear it. Complete hal_init_bf sets it."
+description = "The codebook's size of an SU report without a Trigger: set by the vendor's kinds of codebook size 1, cleared by those of 0 and by the CQI (ESP_IDF_4D80C1B2_HE_SOUNDING_TYPES). Complete hal_init_bf sets it."
 
 [[registers]]
 name = "RX_POWER_SAVE_CONTROL"
@@ -7736,7 +7736,7 @@ description = "Low 32 bits of the internal transmit BlockAck acknowledgement bit
 [[registers]]
 name = "TRANSMITTER_ADDRESS_WORD_0"
 offset = 0x2a4
-description = "First WDEVTXBA TA word printed by the complete blob decoder. Byte ordering is retained as a raw word until a matching live frame qualifies it."
+description = "Of the last BlockAck to our frames, or of our part of a Multi-STA one: the vendor's check takes the entry of a Multi-STA BlockAck with our AID and asks that these words hold it (BLOB_LIBPP_MULTI_STA_BA_CHECK). First WDEVTXBA TA word printed by the complete blob decoder. Byte ordering is retained as a raw word until a matching live frame qualifies it."
 
 [[registers.fields]]
 name = "BITS_16_31_OPAQUE"
@@ -12070,7 +12070,7 @@ class = "write-only"
 [[registers]]
 name = "CONFIGURATION"
 offset = 0xe00
-description = "A zero enable argument clears ENABLE only. A nonzero argument first sets ENABLE, clears FEEDBACK_SUBMODE_B, replaces both seven-bit auxiliary arguments, then applies selector-dependent updates to the remaining submode fields. Selector sixteen replaces the complete word with ENABLE plus FEEDBACK_SUBMODE_B value one."
+description = "What a sounding report carries, set by hand. Only the vendor's test esp_test_bf_set_feedback writes it, never its driver: a zero enable argument clears ENABLE only; a nonzero one sets ENABLE, clears COLUMNS_LESS_ONE, replaces both seven-bit arguments, then the fields of the kind asked for (esp_test_he_sounding_type_t)."
 
 [[registers.fields]]
 name = "AUXILIARY_ARGUMENT_LOW"
@@ -12085,22 +12085,23 @@ class = "plain"
 description = "High seven-bit argument passed as esp_test_bf_set_feedback argument three."
 
 [[registers.fields]]
-name = "FEEDBACK_SUBMODE_A"
+name = "STREAMS_LESS_ONE"
 bits = "16:14"
 class = "plain"
-description = "Three-bit selector-dependent field. Complete branches publish one for selector thirteen and five for selector fourteen."
+description = "Project-assigned name. The kind whose name ends in NSTS_2 writes one, that of NSTS_6 five; the other kinds leave the field."
 
 [[registers.fields]]
-name = "FEEDBACK_SELECTOR_LOW"
+name = "FEEDBACK_KIND"
+values = [{ name = "SU_NG4_CODEBOOK_0", value = 0 }, { name = "SU_NG4_CODEBOOK_1", value = 1 }, { name = "SU_NG16_CODEBOOK_0", value = 2 }, { name = "SU_NG16_CODEBOOK_1", value = 3 }, { name = "MU_NG4_CODEBOOK_0", value = 4 }, { name = "MU_NG4_CODEBOOK_1", value = 5 }, { name = "CQI", value = 6 }, { name = "MU_NG16_CODEBOOK_1", value = 7 }]
 bits = "19:17"
 class = "plain"
-description = "For selectors zero through seven this field receives the three-bit selector. The higher selector classes update it only partially or clear it."
+description = "Project-assigned name. The kind of report, by the names of the vendor's kinds zero to seven, each written as its number. Of the kinds without a Trigger the CQI writes six and the SU ones clear bits 19:18 and leave bit 17."
 
 [[registers.fields]]
-name = "FEEDBACK_SUBMODE_B"
+name = "COLUMNS_LESS_ONE"
 bits = "22:20"
 class = "plain"
-description = "Three-bit selector-dependent field. The common enabled prefix clears it; selectors twelve and sixteen publish one."
+description = "Project-assigned name. Each kind clears it, and the two whose names end in NC_2 then write one."
 
 [[registers.fields]]
 name = "ENABLE"
