@@ -104,6 +104,7 @@ fn access_point(method: SaePwe) -> SaeCommit {
 const fn answer(values: SaeCommitValues) -> SaeOfferedCommit<'static> {
     SaeOfferedCommit {
         values,
+        identifier: None,
         rejected_groups: &[],
     }
 }
@@ -119,6 +120,7 @@ fn the_groups_that_an_access_point_names_are_the_keyseeds_salt() {
         let ours = *committed.values();
         let named = SaeOfferedCommit {
             values: peer.values(),
+            identifier: None,
             rejected_groups: groups,
         };
         let claim = committed.offered(named, &mut software()).unwrap();

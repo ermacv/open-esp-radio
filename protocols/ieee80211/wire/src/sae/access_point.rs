@@ -26,6 +26,8 @@ pub enum SaeCommitRefusal {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SaeReceivedCommit<'a> {
     pub values: SaeCommitValues,
+    /// The identifier of the password that the station means, where it names one.
+    pub identifier: Option<&'a [u8]>,
     /// The anti-clogging token the station echoed.
     pub token: Option<&'a [u8]>,
     /// The groups the station was refused before this one, an H2E Commit's
@@ -39,10 +41,8 @@ impl<'a> SaeReceivedCommit<'a> {
     /// scalar and element are the anti-clogging token when at least
     /// [`SAE_ANTI_CLOGGING_TOKEN_LEN`]; under H2E, a Password Identifier, a
     /// Rejected Groups element and an Anti-Clogging Token Container may follow
-    /// the element. A Password Identifier is skipped: this access point has
-    /// one password, which such a station does not name, and its Confirm
-    /// does not verify. Whether the scalar and element are valid is for the
-    /// cryptography to decide.
+    /// the element. Whether the access point has the password that is named, and whether the scalar and element are
+    /// valid, is not decided here.
     ///
     /// # Errors
     ///
@@ -66,7 +66,9 @@ impl<'a> SaeReceivedCommit<'a> {
         }
         let values = SaeCommitValues::read(&mut reader).ok_or(SaeCommitRefusal::Unspecified)?;
         let mut rest = reader.remaining();
-        if let Some((_, tail)) = element(rest, ElementIdExtension::PASSWORD_IDENTIFIER) {
+        let mut identifier = None;
+        if let Some((named, tail)) = element(rest, ElementIdExtension::PASSWORD_IDENTIFIER) {
+            identifier = Some(named);
             rest = tail;
         }
         if h2e {
@@ -88,6 +90,7 @@ impl<'a> SaeReceivedCommit<'a> {
         }
         Ok(Self {
             values,
+            identifier,
             token,
             rejected_groups,
         })
@@ -196,7 +199,10 @@ mod tests {
         let mut body = [0; SAE_COMMIT_LEN];
         assert_eq!(
             VALUES
-                .encode(None, SaePwe::HuntingAndPecking, &mut body)
+                .encode(
+                    super::super::SaeCommitBeside::nameless(SaePwe::HuntingAndPecking, None),
+                    &mut body
+                )
                 .map(|body| body.len()),
             Ok(SAE_COMMIT_LEN)
         );
@@ -231,7 +237,10 @@ mod tests {
         let mut body = [0; SAE_COMMIT_LEN + SAE_ANTI_CLOGGING_TOKEN_LEN + 3];
 
         let len = VALUES
-            .encode(None, SaePwe::HuntingAndPecking, &mut body)
+            .encode(
+                super::super::SaeCommitBeside::nameless(SaePwe::HuntingAndPecking, None),
+                &mut body,
+            )
             .unwrap()
             .len();
         let received = SaeReceivedCommit::parse(&body[..len], SaePwe::HuntingAndPecking).unwrap();
@@ -239,7 +248,10 @@ mod tests {
         assert_eq!(received.token, None);
 
         let len = VALUES
-            .encode(Some(&token), SaePwe::HuntingAndPecking, &mut body)
+            .encode(
+                super::super::SaeCommitBeside::nameless(SaePwe::HuntingAndPecking, Some(&token)),
+                &mut body,
+            )
             .unwrap()
             .len();
         let received = SaeReceivedCommit::parse(&body[..len], SaePwe::HuntingAndPecking).unwrap();
@@ -247,7 +259,10 @@ mod tests {
         assert_eq!(received.token, Some(&token[..]));
 
         let len = VALUES
-            .encode(Some(&token), SaePwe::HashToElement, &mut body)
+            .encode(
+                super::super::SaeCommitBeside::nameless(SaePwe::HashToElement, Some(&token)),
+                &mut body,
+            )
             .unwrap()
             .len();
         let received = SaeReceivedCommit::parse(&body[..len], SaePwe::HashToElement).unwrap();
@@ -288,13 +303,14 @@ mod tests {
             SaeReceivedCommit::parse(&commit[..SAE_COMMIT_LEN - 1], SaePwe::HuntingAndPecking),
             Err(SaeCommitRefusal::Unspecified)
         );
-        // A password identifier is skipped, not refused.
+        // A password identifier is told, whatever the method: who has the passwords refuses it.
         let mut named = [0; SAE_COMMIT_LEN + 4];
         named[..SAE_COMMIT_LEN].copy_from_slice(&commit);
         named[SAE_COMMIT_LEN..].copy_from_slice(&[255, 2, 33, b'x']);
         for pwe in [SaePwe::HuntingAndPecking, SaePwe::HashToElement] {
             let received = SaeReceivedCommit::parse(&named, pwe).unwrap();
             assert_eq!((received.values, received.token), (VALUES, None));
+            assert_eq!(received.identifier, Some(&b"x"[..]));
         }
     }
 

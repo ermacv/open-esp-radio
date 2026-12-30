@@ -57,8 +57,10 @@ fn hunting_and_pecking_matches_annex_j10() {
         commit
             .values()
             .encode(
-                None,
-                oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
+                oer_protocols_ieee80211_wire::sae::SaeCommitBeside::nameless(
+                    oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
+                    None
+                ),
                 &mut body
             )
             .map(|body| body.len()),
@@ -337,4 +339,16 @@ fn a_commit_secret_erases_its_octets() {
     assert_eq!(secret.0[0], 0x12);
     secret.zeroize();
     assert_eq!(secret.0, [0; 32]);
+}
+
+/// Why octets are no identifier is said where the application makes one.
+#[test]
+fn an_identifier_has_an_octet_and_no_more_than_thirty_two() {
+    let of = |octets: &[u8]| SaePasswordIdentifier::new(octets).map(|made| made.as_bytes().len());
+    assert_eq!(of(b""), Err(SaePasswordIdentifierError::Empty));
+    assert_eq!(of(&[b'a'; 32]), Ok(32));
+    assert_eq!(
+        of(&[b'a'; 33]),
+        Err(SaePasswordIdentifierError::TooLong(33))
+    );
 }

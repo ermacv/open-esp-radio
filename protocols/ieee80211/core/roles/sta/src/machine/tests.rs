@@ -646,7 +646,7 @@ fn build_station<'id, const G: usize, C: InstanceChannel<Caps = Caps>>(
 /// unrelated PMK.
 fn personal() -> StaSecurity {
     StaSecurity::Wpa2AndWpa3 {
-        credential: crate::join::sae::peer::credential(SSID, b"password"),
+        credential: crate::join::sae::peer::credential(SSID, b"password").into(),
         // Deliberately unrelated to the SAE password: a SAE handshake must
         // prove the negotiated PMK, never this provisioned PSK.
         pmk: Pmk::from_bytes(PMK),
@@ -656,7 +656,7 @@ fn personal() -> StaSecurity {
 /// A profile's security by SAE alone, of the same password.
 fn sae_alone() -> StaSecurity {
     StaSecurity::Wpa3 {
-        credential: crate::join::sae::peer::credential(SSID, b"password"),
+        credential: crate::join::sae::peer::credential(SSID, b"password").into(),
     }
 }
 
@@ -2863,7 +2863,10 @@ fn a_const_group_capacity_builds_a_station_that_takes_a_personal_profile() {
             station.set_profile(test_profile(personal())).unwrap();
             (station, credits)
         });
-        assert_eq!(world.station.policy(), Some(StaSecurityPolicy::Wpa2AndWpa3));
+        assert_eq!(
+            world.station.policy(),
+            Some(StaSecurityPolicy::Wpa2AndWpa3(SaeMethods::Either))
+        );
     });
 }
 

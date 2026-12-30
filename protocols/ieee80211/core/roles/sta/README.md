@@ -480,6 +480,13 @@ after checking its subtype and all three header addresses.
 `Wpa2AndWpa3` has it beside the SAE credential and takes SAE wherever the access point offers it, and `Wpa3` has the SAE
 credential alone and joins no access point without it.
 
+**A password may have an identifier**, by which a network with several finds it (`SaeStationCredential`; IEEE Std
+802.11-2024, 12.4.3), of 32 octets at the most. Each Commit of ours names it, and an access point's Commit that names
+another, or none, ends the exchange as `StaSaeFailure::AnotherPassword`. A network that does not know the identifier refuses with
+status 123, which is `Rejected`'s. Such a password is one for hash to element alone: an access point without that is
+no candidate by SAE, and where that leaves none the connect ends as `StaDisconnectReason::NoHashToElement`, for the
+password itself was not tried.
+
 `Station::build` makes the station in the room it is lent (`StationRoom`), where it stays, and
 its tables beside it, each cell in its place. It
 takes the station's two places with the channel arbiter (`StationResources`)

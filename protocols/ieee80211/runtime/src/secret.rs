@@ -26,7 +26,7 @@ use oer_portable_memory_placement::pinned;
 use oer_protocols_ieee80211_contracts_lower_mac::Signal;
 use oer_protocols_ieee80211_core_roles_sta::machine::StaSecurity;
 use oer_protocols_ieee80211_core_security_rsn::sae::computation::{
-    SaeCredential, SaeFailure, StoppedEngine,
+    SaeCredential, SaeFailure, SaeStationCredential, StoppedEngine,
 };
 use oer_protocols_ieee80211_core_security_rsn::sae::token::{
     SaeNetworkToken, SaeTokenDerivation, SaeTokenProgress, TokenAsker,
@@ -69,9 +69,18 @@ impl Password {
 /// The secret of a network, as a profile takes it. Whoever keeps it names the network the next time
 /// without a password.
 pub enum Secret {
-    Wpa2 { pmk: Pmk },
-    Wpa3 { credential: SaeCredential },
-    Wpa2AndWpa3 { credential: SaeCredential, pmk: Pmk },
+    Wpa2 {
+        pmk: Pmk,
+    },
+    /// With the identifier of the password, if it has one: a station says it to the network. An access point of ours has a
+    /// place for the credential alone, and none for a password with an identifier.
+    Wpa3 {
+        credential: SaeStationCredential,
+    },
+    Wpa2AndWpa3 {
+        credential: SaeStationCredential,
+        pmk: Pmk,
+    },
 }
 
 impl Secret {
@@ -392,9 +401,13 @@ impl<'d> Making<'d> {
             }
             Made::Token(token, pmk) => {
                 answer(&mut self.answers.network, |network| {
-                    let credential = SaeCredential {
-                        password: network.password.of_sae().0.duplicate(),
-                        token,
+                    let (password, identifier) = network.password.of_sae();
+                    let credential = SaeStationCredential {
+                        credential: SaeCredential {
+                            password: password.duplicate(),
+                            token,
+                        },
+                        identifier: identifier.map(SaePasswordIdentifier::duplicate),
                     };
                     Ok(match pmk {
                         Some(pmk) => Secret::Wpa2AndWpa3 { credential, pmk },

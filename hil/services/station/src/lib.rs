@@ -142,6 +142,8 @@ pub enum Why {
     Handshake,
     /// The SAE exchange failed: so a wrong password of WPA3 ends.
     Sae,
+    /// The network has no hash to element, and the password has an identifier.
+    NoHashToElement,
     Authentication,
     Association,
     /// The access point sent the station away.

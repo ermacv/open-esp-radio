@@ -1210,11 +1210,11 @@ pub fn profile(ours: bool, network: Network, talks: u8) -> StaProfile<ModelCaps>
             Network::Wpa2AndWpa3 | Network::Overridden | Network::TransitionOver => {
                 StaSecurity::Wpa2AndWpa3 {
                     pmk: Pmk::from_bytes(PMK),
-                    credential: credential(),
+                    credential: credential().into(),
                 }
             }
             Network::Wpa3 => StaSecurity::Wpa3 {
-                credential: credential(),
+                credential: credential().into(),
             },
         },
         phy: StaPhyRequest::new(format.set(), Width::Mhz20).unwrap(),

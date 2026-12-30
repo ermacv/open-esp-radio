@@ -137,7 +137,10 @@ impl Bench {
         let length = station
             .commit
             .values()
-            .encode(token, station.method, &mut body)
+            .encode(
+                oer_protocols_ieee80211_wire::sae::SaeCommitBeside::nameless(station.method, token),
+                &mut body,
+            )
             .unwrap()
             .len();
         self.commit_body(station, &body[..length])
@@ -868,6 +871,13 @@ fn a_bad_commit_costs_a_comparison_or_one_check_and_is_told_why() {
         (changed(&|body| body[0] = 20), 77, 0, 0),
         (changed(&|body| body.truncate(97)), 1, 0, 0),
         (Vec::new(), 1, 0, 0),
+        // It names a password, and ours has no name: nothing is computed, by either method.
+        (
+            changed(&|body| body.extend(b"\xff\x06\x21guest")),
+            123,
+            0,
+            0,
+        ),
         (scalar(0), 1, 0, 0),
         (scalar(1), 1, 0, 0),
         (changed(&|body| body[2..34].fill(0xff)), 1, 0, 0),
@@ -1105,7 +1115,10 @@ fn a_commit_with_one_of_our_two_values_fails_its_exchange() {
         let mut body = [0; SAE_COMMIT_LEN];
         let values = station.commit.values();
         let length = values
-            .encode(None, station.method, &mut body)
+            .encode(
+                oer_protocols_ieee80211_wire::sae::SaeCommitBeside::nameless(station.method, None),
+                &mut body,
+            )
             .unwrap()
             .len();
         let theirs = body[..length].to_vec();
@@ -1358,7 +1371,13 @@ fn never_panics(count: usize) {
     let length = station
         .commit
         .values()
-        .encode(Some(&[7; 32]), station.method, &mut commit)
+        .encode(
+            oer_protocols_ieee80211_wire::sae::SaeCommitBeside::nameless(
+                station.method,
+                Some(&[7; 32]),
+            ),
+            &mut commit,
+        )
         .unwrap()
         .len();
     let plain = SaeBody::commit(&station.commit.values());

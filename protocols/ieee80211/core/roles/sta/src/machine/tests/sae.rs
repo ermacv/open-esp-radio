@@ -471,9 +471,9 @@ fn a_network_whose_transition_is_over_is_joined_by_sae_alone_from_then_on() {
             let keys = authenticate(&mut world, SaePwe::HashToElement, 30);
             finish_handshake(&mut world, message3, Akm::Sae, &keys.pmk, 32);
             let policy = if over {
-                StaSecurityPolicy::Wpa3
+                StaSecurityPolicy::Wpa3(SaeMethods::Either)
             } else {
-                StaSecurityPolicy::Wpa2AndWpa3
+                StaSecurityPolicy::Wpa2AndWpa3(SaeMethods::Either)
             };
             assert_eq!(world.station.policy(), Some(policy));
             // Once, behind the word that it is connected.
@@ -482,6 +482,42 @@ fn a_network_whose_transition_is_over_is_joined_by_sae_alone_from_then_on() {
             assert_eq!(told_over(&mut world), 0);
             // Another access point of the name has a pre-shared key alone.
             assert_eq!(joins_again(&mut world, &wpa2_beacon(), 50), !over);
+        });
+    }
+}
+
+/// The network's SAE is without hash to element, and the password has an identifier: the station says that and sends
+/// nothing, and does not blame the password. With hash to element it joins.
+#[test]
+fn a_network_without_hash_to_element_is_named_to_a_password_with_an_identifier() {
+    for (offered, joined) in [
+        (SaePwe::HuntingAndPecking, false),
+        (SaePwe::HashToElement, true),
+    ] {
+        installed(|mint| {
+            let credential = SaeStationCredential {
+                credential: crate::join::sae::peer::credential(SSID, b"password"),
+                identifier: Some(SaePasswordIdentifier::new(b"guest").unwrap()),
+            };
+            let mut world = World::with_security(mint, 3, StaSecurity::Wpa3 { credential });
+            begin(&mut world, &advertised(Transition::SaeOnly, offered), 0, 91);
+            assert_eq!(matches!(world.station.state, State::Join(_)), joined);
+            let said = |world: &World<'_>| {
+                world.seen.iter().any(|seen| {
+                    let Seen::Notify(StaNotice::Disconnected(why)) = seen else {
+                        return false;
+                    };
+                    matches!(why, StaDisconnectReason::NoHashToElement { .. })
+                })
+            };
+            for _ in 0..16 {
+                if !joined && !said(&world) {
+                    world.advance();
+                }
+            }
+            assert_eq!(said(&world), !joined, "{:?}", world.seen);
+            // No frame of an authentication went to the one that was not joined.
+            assert!(joined || world.frames.iter().all(|frame| frame[0] != 0xb0));
         });
     }
 }
@@ -514,7 +550,10 @@ fn a_station_that_came_by_the_pre_shared_key_hears_no_end_of_the_transition() {
         let said = [&wpa2_beacon()[..], &OVER].concat();
         finish_handshake(&mut world, &said, Akm::Psk, &Pmk::from_bytes(PMK), 32);
         assert_eq!(told_over(&mut world), 0);
-        assert_eq!(world.station.policy(), Some(StaSecurityPolicy::Wpa2AndWpa3));
+        assert_eq!(
+            world.station.policy(),
+            Some(StaSecurityPolicy::Wpa2AndWpa3(SaeMethods::Either))
+        );
     });
 }
 
@@ -576,7 +615,10 @@ fn the_message3_of_a_renewal_says_it_too() {
             &protected_received(eapol_frame(message3.as_bytes()), 4),
         );
         assert_eq!(told_over(&mut world), 1);
-        assert_eq!(world.station.policy(), Some(StaSecurityPolicy::Wpa3));
+        assert_eq!(
+            world.station.policy(),
+            Some(StaSecurityPolicy::Wpa3(SaeMethods::Either))
+        );
     });
 }
 
