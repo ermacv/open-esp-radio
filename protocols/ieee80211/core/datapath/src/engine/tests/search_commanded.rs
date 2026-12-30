@@ -638,7 +638,7 @@ impl World<'_, '_> {
 
 fn replay(shape: Shape, path: &[Move]) -> Visit<Move, Fact> {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::uninit();
+        let mut slot = Ground::new();
         let (engine, mut around) = match shape.qos {
             PeerQos::Qos => protecting_over_qos(run, &mut slot),
             PeerQos::NonQos => {

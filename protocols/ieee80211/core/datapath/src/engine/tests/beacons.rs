@@ -119,7 +119,7 @@ pub(super) fn on(
     act: impl for<'e, 'id> FnOnce(&'e mut Two<'e, 'id>, Beside<'id>),
 ) {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<Two<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<Two<'_, '_>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 8);
         around.port.set_beacons(queue);
         for category in WmmAccessCategory::ALL {
@@ -521,7 +521,7 @@ fn a_bss_goes_by_its_own_rates_from_its_start() {
 #[test]
 fn a_radio_that_stopped_under_a_bss_gives_its_facts_back() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<Two<'_, '_>>>::uninit();
+        let mut slot = Ground::<RoomOf<Two<'_, '_>>>::new();
         let (engine, mut around, mut right) = super::access_point_with_radio(run, &mut slot, 8);
         around.port.set_beacons(BeaconQueue::Apart);
         for category in WmmAccessCategory::ALL {

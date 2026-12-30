@@ -206,7 +206,7 @@ pub(super) fn refusals<const LENT: usize>(engine: &mut StationEngine<'_, '_, LEN
 #[test]
 fn received_data_is_lent_to_the_network_as_an_ethernet_frame_and_the_controller_is_told_nothing() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.port.land(&data(1, IPV4, 9), meta());
         assert_eq!(engine.received(&mut around.turn()), Rest::Event);
@@ -230,7 +230,7 @@ fn received_data_is_lent_to_the_network_as_an_ethernet_frame_and_the_controller_
 #[test]
 fn a_frame_whose_header_does_not_decode_reaches_no_one() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.port.land(&data(1, IPV4, 9)[..20], meta());
         let _ = engine.received(&mut around.turn());
@@ -246,7 +246,7 @@ fn a_frame_whose_header_does_not_decode_reaches_no_one() {
 #[test]
 fn management_and_eapol_are_lent_to_the_controller() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.port.land(&beacon(1), meta());
         around.port.land(
@@ -273,7 +273,7 @@ fn management_and_eapol_are_lent_to_the_controller() {
 #[test]
 fn every_management_frame_is_read_in_its_round_and_none_waits() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         for sequence in 0..6 {
             around.port.land(&beacon(sequence), meta());
@@ -292,7 +292,7 @@ fn every_management_frame_is_read_in_its_round_and_none_waits() {
 #[test]
 fn every_staged_unit_is_routed_once() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         let mut foreign = data(2, IPV4, 2);
         foreign[10..16].copy_from_slice(&[2, 0, 0, 0, 0, 0x30]);
@@ -316,7 +316,7 @@ fn every_staged_unit_is_routed_once() {
 #[test]
 fn above_the_lend_limit_a_unit_is_copied_then_waits_from_its_own_moment() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.net.lend_limit = 1;
         around.net.copy_room = 1;
@@ -382,7 +382,7 @@ fn above_the_lend_limit_a_unit_is_copied_then_waits_from_its_own_moment() {
 #[test]
 fn a_unit_waits_in_the_last_place_and_the_ring_stands_until_the_network_takes_one() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.told.unread();
         around.net.lend_limit = 1;
@@ -413,7 +413,7 @@ fn a_unit_waits_in_the_last_place_and_the_ring_stands_until_the_network_takes_on
 #[test]
 fn a_ring_that_was_left_is_read_again_when_nobody_waits() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.told.unread();
         around.net.lend_limit = 1;
@@ -452,7 +452,7 @@ fn a_ring_that_was_left_is_read_again_when_nobody_waits() {
 #[test]
 fn one_that_waits_leaves_the_ring_to_be_read() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.net.lend_limit = 0;
         around.net.copy_room = 0;
@@ -474,7 +474,7 @@ fn one_that_waits_leaves_the_ring_to_be_read() {
 #[test]
 fn a_beacon_behind_full_places_is_read_once_the_oldest_is_late() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.net.lend_limit = 1;
         around.net.copy_room = 0;
@@ -507,7 +507,7 @@ fn a_beacon_behind_full_places_is_read_once_the_oldest_is_late() {
 #[test]
 fn a_held_clients_unit_leaves_at_the_head_and_the_others_go_in_order() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         around.net.lend_limit = 1;
         around.net.copy_room = 0;
@@ -581,7 +581,7 @@ fn lent_tag<L: Queues>(around: &Around<'_, L>) -> u8 {
 #[test]
 fn refusals_are_counted_by_reason() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         // Protected without the port's evidence.
         around.port.land(&protected(1, 1), meta());
@@ -628,7 +628,7 @@ fn refusals_are_counted_by_reason() {
 #[test]
 fn a_frame_that_does_not_decapsulate_is_refused_at_once_behind_what_waits() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.net.lend_limit = 0;
         around.net.copy_room = 0;
@@ -679,7 +679,7 @@ fn a_frame_that_does_not_decapsulate_is_refused_at_once_behind_what_waits() {
 #[test]
 fn verified_protected_data_is_delivered_after_its_ccmp_header() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         let _ = install_key(&mut *engine, &mut around, 1);
         around.port.land(&protected(1, 5), verified());
@@ -694,7 +694,7 @@ fn verified_protected_data_is_delivered_after_its_ccmp_header() {
 #[test]
 fn a_verified_frame_without_a_whole_ccmp_header_is_refused() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         let _ = install_key(&mut *engine, &mut around, 1);
         let mut legacy = ciphered(&data(1, IPV4, 1), 9);
@@ -725,7 +725,7 @@ fn a_verified_frame_without_a_whole_ccmp_header_is_refused() {
 #[test]
 fn a_protected_link_takes_unprotected_eapol_alone() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         protect(&mut *engine, &mut around);
         let eapol = oer_protocols_ieee802_wire::EtherType::EAPOL.value();
@@ -747,7 +747,7 @@ fn a_protected_link_takes_unprotected_eapol_alone() {
 fn an_a_msdu_is_one_loan_or_a_copy_of_each_in_order() {
     for (loans, copies) in [(1, 0), (0, 3), (0, 2)] {
         running::<StationModel, _>(|run| {
-            let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+            let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
             let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
             (around.net.lend_limit, around.net.copy_room) = (loans, copies);
             around.port.land(&amsdu(&[1, 2, 3]), meta());
@@ -800,7 +800,7 @@ fn a_station_takes_no_msdu_that_its_frame_may_not_carry() {
     let (copied, lent) = (each(0), each(1));
     for (loans, (receiver, second, expected)) in copied.into_iter().chain(lent) {
         running::<StationModel, _>(|run| {
-            let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+            let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
             let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
             around.net.lend_limit = loans;
             let msdus = [(receiver, SOURCE, 1), second, (receiver, SOURCE, 3)];
@@ -815,7 +815,7 @@ fn a_station_takes_no_msdu_that_its_frame_may_not_carry() {
     }
     // Nothing but its own.
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         let addresses = [ALL, ACCESS_POINT_ADDRESS, ACCESS_POINT_ADDRESS];
         around.port.land(&amsdu_of(addresses, 1, &[ours]), meta());
@@ -831,7 +831,7 @@ fn a_station_takes_no_msdu_that_its_frame_may_not_carry() {
 fn an_access_point_takes_no_msdu_in_anothers_name() {
     for (source, expected) in [(CLIENT_A, &[1, 2][..]), (CLIENT_B, &[])] {
         running::<AccessPointModel<2>, _>(|run| {
-            let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+            let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
             let (engine, mut around) = access_point(run, &mut slot, 8);
             let addresses = [ACCESS_POINT_ADDRESS, CLIENT_A, ACCESS_POINT_ADDRESS];
             let msdus = [(CLIENT_B, CLIENT_A, 1), ([0xff; 6], source, 2)];
@@ -851,7 +851,7 @@ fn an_access_point_takes_no_msdu_in_anothers_name() {
 #[test]
 fn a_stop_delivers_nothing_and_sends_back_what_waited() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.net.lend_limit = 1;
         around.net.copy_room = 0;
@@ -875,7 +875,7 @@ fn a_stop_delivers_nothing_and_sends_back_what_waited() {
 #[test]
 fn an_access_points_client_data_goes_to_the_network() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         let mut to_ds = data(1, IPV4, 6);
         to_ds[1] = 0x01;
@@ -899,7 +899,7 @@ fn an_access_points_client_data_goes_to_the_network() {
 #[test]
 fn an_access_points_management_frame_is_told_with_its_clients_peer() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         let from = |client: [u8; 6], sequence: u16| {
             let mut request = beacon(sequence);
@@ -1014,7 +1014,7 @@ pub(super) fn agreed<'id>(
 #[test]
 fn an_addba_request_adds_its_agreement_at_once_and_owes_its_response() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.port.land(&addba(100), meta());
         let rest = engine.received(&mut around.turn());
@@ -1053,7 +1053,7 @@ fn writes_of(record: &[Programmed], role: VifRole) -> Vec<(u8, bool)> {
 #[test]
 fn a_frame_held_for_reorder_is_delivered_once_the_link_carries_again() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         agreed(&mut *engine, &mut around, 100);
         around.port.land(&qos_data(102, 2), meta());
@@ -1090,7 +1090,7 @@ fn a_frame_held_for_reorder_is_delivered_once_the_link_carries_again() {
 #[test]
 fn a_frame_the_reorder_releases_while_the_link_is_held_is_refused() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         agreed(&mut *engine, &mut around, 100);
         around.port.land(&qos_data(101, 1), meta());
@@ -1115,7 +1115,7 @@ fn a_frame_the_reorder_releases_while_the_link_is_held_is_refused() {
 #[test]
 fn a_block_ack_request_releases_what_it_moves_past() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         agreed(&mut *engine, &mut around, 100);
         around.port.land(&qos_data(101, 1), meta());
@@ -1149,7 +1149,7 @@ fn the_reorder_keeps_a_place_for_the_frame_that_closes_its_hole() {
 #[test]
 fn a_frame_in_the_ring_closes_a_hole_whose_time_is_over() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         agreed(&mut *engine, &mut around, 100);
         around.port.land(&qos_data(101, 101), meta());
@@ -1175,7 +1175,7 @@ fn a_frame_in_the_ring_closes_a_hole_whose_time_is_over() {
 #[test]
 fn a_group_frame_is_no_agreements() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         agreed(&mut *engine, &mut around, 100);
         let mut group = qos_data(900, 1);
@@ -1229,7 +1229,7 @@ fn a_hole_that_gives_way_to_a_full_network_costs_no_frame() {
 #[test]
 fn the_last_joined_unit_waits_for_no_hole_and_goes_in_parts() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         agreed(&mut *engine, &mut around, 100);
         around
@@ -1279,7 +1279,7 @@ fn the_last_joined_unit_waits_for_no_hole_and_goes_in_parts() {
 #[test]
 fn the_rest_of_a_unit_that_is_late_is_counted_by_the_msdu() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.port.keep_joined();
         around.net.copy_room = 1;
@@ -1316,7 +1316,7 @@ fn the_rest_of_a_unit_that_is_late_is_counted_by_the_msdu() {
 #[test]
 fn the_last_long_place_is_given_to_the_next_that_asks_for_it() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         // One long place is with the network, which has no more to lend to and nothing to copy into.
         around.net.lend_limit = 1;
@@ -1367,7 +1367,7 @@ fn the_last_long_place_is_given_to_the_next_that_asks_for_it() {
 #[test]
 fn a_joined_frame_of_the_controllers_is_read_whole() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.port.keep_joined();
         let mut long = beacon(1);
@@ -1385,7 +1385,7 @@ fn on_last_place(
     act: impl for<'e, 'id> FnOnce(&'e mut StationEngine<'e, 'id, 8>, Around<'id, StationModel>),
 ) {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         agreed(&mut *engine, &mut around, 100);
         around.told.unread();
@@ -1407,7 +1407,7 @@ fn on_last_place(
 #[test]
 fn the_holes_frame_at_the_last_place_moves_the_window_and_waits() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         agreed(&mut *engine, &mut around, 100);
         around.net.lend_limit = 1;
@@ -1497,7 +1497,7 @@ fn a_protected_repeat_keeps_its_agreement() {
 #[test]
 fn a_control_frame_for_somebody_else_goes_back() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         let mut of_another = bar(5);
         of_another[10] ^= 4;
@@ -1517,7 +1517,7 @@ fn a_control_frame_for_somebody_else_goes_back() {
 #[test]
 fn a_stop_ends_the_agreements_and_their_places_rest_free() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around, mut right) = station_with_radio(run, &mut slot, 8, 2, HOUR);
         agreed(&mut *engine, &mut around, 100);
         around.port.land(&qos_data(101, 1), meta());
@@ -1556,7 +1556,7 @@ fn a_stop_ends_the_agreements_and_their_places_rest_free() {
 #[test]
 fn a_halt_with_an_agreement_running_rests_its_place_free_and_the_second_run_adds_as_the_first() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around, mut right) = station_with_radio(run, &mut slot, 8, 2, HOUR);
         agreed(&mut *engine, &mut around, 100);
         assert_eq!(agreement_writes(&around), [(0, true)]);
@@ -1616,7 +1616,7 @@ fn a_halt_with_an_agreement_running_rests_its_place_free_and_the_second_run_adds
 #[test]
 fn architect_eapol_of_the_agreements_tid_leaves_no_hole() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         agreed(&mut *engine, &mut around, 100);
         around.port.land(&qos_data(100, 1), meta());
@@ -1639,7 +1639,7 @@ fn architect_eapol_of_the_agreements_tid_leaves_no_hole() {
 #[test]
 fn architect_a_later_unit_does_not_overtake_one_that_waits() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.net.lend_limit = 0;
         around.net.copy_room = 1;
@@ -1655,7 +1655,7 @@ fn architect_a_later_unit_does_not_overtake_one_that_waits() {
 #[test]
 fn architect_a_released_unit_does_not_overtake_one_that_waits() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         agreed(&mut *engine, &mut around, 0);
         around.net.lend_limit = 0;
@@ -1673,7 +1673,7 @@ fn architect_a_released_unit_does_not_overtake_one_that_waits() {
 #[test]
 fn architect_a_repeated_request_adds_one_agreement() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.port.land(&addba(100), meta());
         let _ = engine.received(&mut around.turn());
@@ -1692,7 +1692,7 @@ fn architect_a_repeated_request_adds_one_agreement() {
 #[test]
 fn architect_a_peers_delba_ends_its_agreement_at_once() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         agreed(&mut *engine, &mut around, 100);
         // The peer's DELBA ends the agreement.
@@ -1727,7 +1727,7 @@ fn architect_a_peers_delba_ends_its_agreement_at_once() {
 #[test]
 fn architect_units_given_back_leave_the_reorders_room() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         agreed(&mut *engine, &mut around, 100);
         for sequence in 100..112_u16 {
@@ -1797,7 +1797,7 @@ pub(super) fn delba_frame(
 /// that protects its management frames.
 pub(super) fn protecting<'e, 'id>(
     run: Running<'id, StationModel>,
-    slot: &'e mut MaybeUninit<RoomOf<StationEngine<'e, 'id, 8>>>,
+    slot: &'e mut Ground<RoomOf<StationEngine<'e, 'id, 8>>>,
 ) -> (&'e mut StationEngine<'e, 'id, 8>, Around<'id, StationModel>) {
     let (engine, mut around) = station(run, slot, 8, 2, HOUR);
     let mut flowing = station_flowing(&mut *engine);
@@ -1817,7 +1817,7 @@ pub(super) fn protecting<'e, 'id>(
 /// The same over a link with a key, whose data is protected too.
 pub(super) fn protecting_over_qos<'e, 'id>(
     run: Running<'id, StationModel>,
-    slot: &'e mut MaybeUninit<RoomOf<StationEngine<'e, 'id, 8>>>,
+    slot: &'e mut Ground<RoomOf<StationEngine<'e, 'id, 8>>>,
 ) -> (&'e mut StationEngine<'e, 'id, 8>, Around<'id, StationModel>) {
     let (engine, mut around) = station(run, slot, 8, 2, HOUR);
     let mut flowing = station_flowing(&mut *engine);
@@ -1855,7 +1855,7 @@ pub(super) fn protected_action(number: u8, body: &[u8]) -> Vec<u8> {
 #[test]
 fn an_open_addba_request_on_a_protected_link_is_the_controllers() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = protecting(run, &mut slot);
         around.port.land(&addba(100), verified());
         let _ = engine.received(&mut around.turn());
@@ -1875,7 +1875,7 @@ fn an_open_addba_request_on_a_protected_link_is_the_controllers() {
 fn an_open_delba_on_a_protected_link_ends_no_agreement() {
     use oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator;
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = protecting(run, &mut slot);
         let _ = install_key(&mut *engine, &mut around, 1);
         around
@@ -1903,7 +1903,7 @@ fn a_protected_actions_packet_number_is_no_block_ack_category() {
     for link in [FrameProtection::Protected, FrameProtection::Unprotected] {
         for number in [[3, 0], [3, 2]] {
             running::<StationModel, _>(|run| {
-                let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+                let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
                 let (engine, mut around) = match link {
                     FrameProtection::Protected => protecting(run, &mut slot),
                     FrameProtection::Unprotected => station(run, &mut slot, 8, 2, HOUR),
@@ -1934,7 +1934,7 @@ fn a_protected_actions_packet_number_is_no_block_ack_category() {
 #[test]
 fn a_verified_action_is_taken_and_what_it_releases_is_delivered() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = protecting(run, &mut slot);
         let _ = install_key(&mut *engine, &mut around, 1);
         let asks = protected_action(1, &addba(100)[24..]);
@@ -1972,7 +1972,7 @@ fn a_verified_action_is_taken_and_what_it_releases_is_delivered() {
 #[test]
 fn a_protected_management_frame_names_the_pairwise_key() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = protecting(run, &mut slot);
         let _ = install_key(&mut *engine, &mut around, 1);
         let query = protected_action(1, &[8, 0, 1, 2]);
@@ -1996,7 +1996,7 @@ fn a_protected_management_frame_names_the_pairwise_key() {
 fn a_protected_management_frame_is_taken_once() {
     let query = |number: u8| protected_action(number, &[8, 0, 1, 2]);
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = protecting(run, &mut slot);
         around.port.land(&query(1), verified());
         let _ = engine.received(&mut around.turn());
@@ -2054,7 +2054,7 @@ fn an_action_of_a_transmit_agreement_is_the_controllers() {
     .encode();
     for body in [response.to_vec(), delba(DelbaInitiator::Recipient).to_vec()] {
         running::<StationModel, _>(|run| {
-            let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+            let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
             let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
             agreed(&mut *engine, &mut around, 100);
             let frame = action_frame(FrameProtection::Unprotected, &body);
@@ -2077,7 +2077,7 @@ pub(super) fn on_protected(
     test: impl for<'e, 'id> FnOnce(&'e mut StationEngine<'e, 'id, 8>, Around<'id, StationModel>),
 ) {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 8, HOUR);
         protect(&mut *engine, &mut around);
         test(engine, around);
@@ -2089,7 +2089,7 @@ pub(super) fn on_open(
     test: impl for<'e, 'id> FnOnce(&'e mut StationEngine<'e, 'id, 8>, Around<'id, StationModel>),
 ) {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, around) = station(run, &mut slot, 8, 8, HOUR);
         test(engine, around);
     });
@@ -2798,7 +2798,7 @@ fn a_group_key_has_one_slot_of_the_interfaces() {
 #[test]
 fn a_data_subtype_without_an_msdu_is_not_read_as_one() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         for subtype in 0..8_u8 {
             let mut frame = data(u16::from(subtype) + 1, IPV4, subtype);
@@ -3091,7 +3091,7 @@ fn an_a_msdu_flag_turned_on_delivers_nothing() {
 #[test]
 fn an_access_points_clients_are_checked_each_by_itself() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         let from = |client: [u8; 6], tag: u8| {
             let mut frame = data(7, IPV4, tag);
@@ -3130,7 +3130,7 @@ fn on_fragments(
     test: impl for<'e, 'id> FnOnce(&'e mut StationEngine<'e, 'id, 8>, Around<'id, StationModel>),
 ) {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around, _) = station_with_radio(run, &mut slot, 8, 8, HOUR);
         protect(&mut *engine, &mut around);
         test(engine, around);
@@ -3390,7 +3390,7 @@ fn an_msdu_is_of_one_keys_installation() {
 fn an_msdu_is_of_one_link() {
     for ended in [false, true] {
         running::<StationModel, _>(|run| {
-            let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+            let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
             let (engine, mut around, _) = station_with_radio(run, &mut slot, 8, 8, HOUR);
             let parts = cut(&data(7, IPV4, 5), 2);
             let _ = read_all(engine, &mut around, &parts[..1]);
@@ -3444,7 +3444,7 @@ fn a_fragment_under_an_agreement_is_refused_and_bars_nothing() {
 #[test]
 fn a_fragments_retry_is_a_duplicate() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around, _) = station_with_radio(run, &mut slot, 8, 8, HOUR);
         let parts = cut(&data(7, IPV4, 5), 3);
         let frames: Vec<Vec<u8>> = parts
@@ -3490,7 +3490,7 @@ fn eapol_in_fragments_goes_nowhere() {
 #[test]
 fn a_clients_msdu_in_fragments_is_its_own() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         let from = |client: [u8; 6], tag: u8| {
             let mut frame = data(7, IPV4, tag);
@@ -3572,7 +3572,7 @@ pub(super) fn ps_poll(association: u16, receiver: [u8; 6], transmitter: [u8; 6])
 /// round: the strangers that it told of, and how each client is then.
 fn heard_of(frames: &[Vec<u8>]) -> (Vec<[u8; 6]>, [StaPowerManagement; 2]) {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         for frame in frames {
             around.port.land(frame, meta());
@@ -3659,7 +3659,7 @@ fn a_frame_inside_an_exchange_or_for_another_says_nothing_of_power() {
 #[test]
 fn a_new_link_begins_with_a_client_that_listens() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         for anew in [false, true] {
             if anew {
@@ -3696,7 +3696,7 @@ fn a_ps_poll_asks_by_the_clients_own_identifier() {
         (2, DESTINATION, 0),
     ] {
         running::<AccessPointModel<2>, _>(|run| {
-            let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+            let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
             let (engine, mut around) = access_point(run, &mut slot, 4);
             around.port.land(&uplink(NULL | PM, CLIENT_B), meta());
             let _ = engine.received(&mut around.turn());
@@ -3730,7 +3730,7 @@ fn data_without_a_link_is_a_strangers() {
     let expected = [STRANGER; 3];
     assert_eq!(heard_of(&frames).0, expected);
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         for peer in 0..2 {
             let mut flowing = ap_flowing(&mut *engine);
@@ -3754,7 +3754,7 @@ fn data_without_a_link_is_a_strangers() {
 #[test]
 fn a_client_was_last_heard_with_its_last_frame() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         let heard = |engine: &ApEngine<'_, '_, 2, 3, 8>, client: u8| {
             let client = Client::new(client).unwrap();
@@ -3791,7 +3791,7 @@ fn a_client_was_last_heard_with_its_last_frame() {
 #[test]
 fn a_new_link_is_heard_as_it_is_made() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         around.pass(5_000_000);
         let mut flowing = ap_flowing(&mut *engine);
@@ -3888,7 +3888,7 @@ fn on_agreed_clients(
     act: impl for<'e, 'id> FnOnce(&'e mut ApEngine<'e, 'id, 2, 3, 8>, Around<'id, AccessPointModel<2>>),
 ) {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         for client in [CLIENT_A, CLIENT_B] {
             around.port.land(&asks(client, 0), meta());
@@ -4004,7 +4004,7 @@ fn what_a_delba_releases_goes_in_its_round() {
 #[test]
 fn an_idle_clients_agreement_ends_and_its_client_is_told() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         around.port.land(&asks(CLIENT_B, 1), meta());
         // TID 1 beside it, then the banks are taken.
@@ -4041,7 +4041,7 @@ fn an_idle_clients_agreement_ends_and_its_client_is_told() {
 #[test]
 fn a_client_without_qos_is_declined() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         unlink(engine, &mut around);
         let mut plain = client_link(CLIENT_A);
@@ -4145,7 +4145,7 @@ fn the_deadline_is_of_what_stands_and_not_of_the_last_section() {
 #[test]
 fn a_frame_for_the_controller_goes_up_by_what_it_proves() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         let other = |mut frame: Vec<u8>| {
             frame[10..16].copy_from_slice(&[2, 0, 0, 0, 0, 0x30]);
@@ -4255,7 +4255,7 @@ fn eapol_of_the_network_that_is_joined_comes_before_its_link() {
 #[test]
 fn a_frame_without_a_ticket_holds_nothing_up() {
     running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.told.unread();
         around.port.land(&beacon(1), meta());

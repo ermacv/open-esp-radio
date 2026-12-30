@@ -145,7 +145,7 @@ const GROUP: u8 = 1;
 impl<'w, 'id> World<'w, 'id> {
     fn new(
         run: Running<'id, StationModel>,
-        slot: &'w mut MaybeUninit<RoomOf<StationEngine<'w, 'id, 8>>>,
+        slot: &'w mut Ground<RoomOf<StationEngine<'w, 'id, 8>>>,
         all: Bounds,
     ) -> Self {
         let (engine, mut around) = station(run, slot, 8, 8, HOUR);
@@ -482,7 +482,7 @@ struct Visit {
 
 fn replay(bounds: Bounds, path: &[Move]) -> Visit {
     crate::model::running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::uninit();
+        let mut slot = Ground::new();
         let mut world = World::new(run, &mut slot, bounds);
         for (index, action) in path.iter().enumerate() {
             if index + 1 == path.len() {
@@ -507,7 +507,7 @@ const CEILING: usize = 150_000;
 /// the current link's installations alone, and every one the engine read
 /// while its key was good.
 fn delivers_its_own_installations_alone(bounds: Bounds, reach: Reach) {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = super::search_both::Seen::default();
     let mut found: Vec<(&'static str, String)> = Vec::new();
     let mut ahead = std::collections::VecDeque::from([Vec::new()]);
     let mut nodes = 0_usize;
@@ -520,7 +520,7 @@ fn delivers_its_own_installations_alone(bounds: Bounds, reach: Reach) {
                 found.push((problem, std::format!("{path:?}")));
             }
         }
-        if !seen.insert(visit.key) {
+        if !seen.insert(&visit.key) {
             continue;
         }
         nodes += 1;

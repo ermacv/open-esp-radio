@@ -81,7 +81,7 @@ fn addresses(mpdu: &[u8]) -> (&[u8], &[u8], &[u8]) {
 #[test]
 fn a_client_under_an_agreement_is_sent_an_aggregate_and_another_singles() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 8);
         agree(engine, &mut around, 0, 8);
         offer_together(engine, &mut around, (0, CLIENT_A), 1..=3);
@@ -108,7 +108,7 @@ fn a_client_under_an_agreement_is_sent_an_aggregate_and_another_singles() {
 #[test]
 fn a_clients_miss_moves_its_own_window_alone() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 8);
         agree(engine, &mut around, 0, 8);
         agree(engine, &mut around, 1, 8);
@@ -137,7 +137,7 @@ fn a_clients_miss_moves_its_own_window_alone() {
 #[test]
 fn a_client_that_leaves_takes_nothing_of_the_others_agreement() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 8);
         agree(engine, &mut around, 0, 8);
         agree(engine, &mut around, 1, 8);
@@ -159,7 +159,7 @@ fn a_client_that_leaves_takes_nothing_of_the_others_agreement() {
 #[test]
 fn a_client_whose_agreement_ended_is_sent_singles() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 8);
         agree(engine, &mut around, 0, 8);
         agree(engine, &mut around, 1, 8);
@@ -179,7 +179,7 @@ fn a_client_whose_agreement_ended_is_sent_singles() {
 #[test]
 fn a_protected_clients_data_waits_while_it_has_no_key() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 8);
         let _ = linked!(engine, 0).unlink(&mut around.turn());
         let mut protected = client_link(CLIENT_A);
@@ -208,7 +208,7 @@ fn a_protected_clients_data_waits_while_it_has_no_key() {
 #[test]
 fn clients_without_qos_and_the_group_share_one_row_of_numbers() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 8);
         for (peer, client) in [(0, CLIENT_A), (1, CLIENT_B)] {
             let _ = linked!(engine, peer).unlink(&mut around.turn());

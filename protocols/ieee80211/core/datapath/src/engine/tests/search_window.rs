@@ -240,7 +240,7 @@ impl World<'_, '_> {
 
 fn replay(path: &[Move]) -> Visit<Move, Fact> {
     running::<Layout, _>(|run| {
-        let mut slot = MaybeUninit::uninit();
+        let mut slot = Ground::new();
         let (engine, mut around, _) = both(run, &mut slot);
         around.port.set_air(VOICE, Air::Hold);
         group_before_a_sleeper(engine, &mut around);
