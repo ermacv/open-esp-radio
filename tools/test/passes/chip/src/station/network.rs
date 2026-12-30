@@ -385,6 +385,9 @@ impl alloc::task::Wake for Flag {
     }
 }
 
+/// The units that one interrupt tells of, at the most.
+const TOLD: usize = 8;
+
 /// What one go of a case is.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Way {
@@ -392,6 +395,9 @@ enum Way {
     Received(u16),
     /// As many, and as many again that land as the network takes the first of them.
     Meanwhile(u16),
+    /// So many datagrams, [`TOLD`] an interrupt, that all land before the network has its turn, and more than there
+    /// are places: until a program read them.
+    Behind(u16),
     /// So many datagrams that a program gives at once, until the air has ended each of them.
     Sent(u16),
 }
@@ -819,7 +825,7 @@ fn plays<'t, 'p: 't, B: Brand + 't, L: FnMut() + 't>(
     for go in 1..=WARM + COUNTED {
         now.set(now.get().saturating_add(Duration::from_millis(1)));
         match way {
-            Way::Received(at_once) | Way::Meanwhile(at_once) => {
+            Way::Received(at_once) | Way::Meanwhile(at_once) | Way::Behind(at_once) => {
                 let mut frames = |count| -> Vec<_> {
                     (0..count).map(|_| next(EtherType::IPV4, &text)).collect()
                 };
@@ -832,7 +838,15 @@ fn plays<'t, 'p: 't, B: Brand + 't, L: FnMut() + 't>(
                 if go > WARM {
                     mark(1);
                 }
-                arrive(&first);
+                match way {
+                    Way::Behind(_) => {
+                        for told in first.chunks(TOLD) {
+                            arrive(told);
+                            runs(level);
+                        }
+                    }
+                    Way::Received(_) | Way::Meanwhile(_) | Way::Sent(_) => arrive(&first),
+                }
                 rests!();
                 while let Some(arrival) = udp.try_receive() {
                     let Arrival::Datagram(datagram) = arrival else {
@@ -876,6 +890,7 @@ cases! {
     station_received_4_at_once: Way::Received(4), 1, 4_u16;
     station_received_8_at_once: Way::Received(8), 1, 8_u16;
     station_received_8_and_8_meanwhile: Way::Meanwhile(8), 1, 16_u16;
+    station_received_48_behind: Way::Behind(48), 1, 48_u16;
     station_sent_1: Way::Sent(1), 1, 1_u16;
     station_sent_4_at_once: Way::Sent(4), 1, 4_u16;
     station_sent_32_at_once: Way::Sent(32), 1, 32_u16;
