@@ -23,8 +23,8 @@ aes = { version = "0.8.4", default-features = false, features = ["zeroize"] }
 oer-portable-crypto-modes = { path = "../../../../portable/crypto/modes", features = ["test-support"] }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
 oer-portable-machine-model = { path = "../../../../portable/machine/model" }
+oer-portable-time-values = { path = "../../../../portable/time/values" }
 oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
-oer-portable-values-counter = { path = "../../../../portable/values/counter" }
 
 [lints]
 workspace = true
