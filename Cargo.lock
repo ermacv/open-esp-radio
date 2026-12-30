@@ -2809,6 +2809,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-ip-espressif-rtc-wdt-block"
+version = "0.1.0"
+dependencies = [
+ "oer-build-registers-shape",
+ "oer-ip-espressif-testing-words",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-values-address-space",
+ "oer-portable-values-bounded",
+]
+
+[[package]]
 name = "oer-ip-espressif-sha-block"
 version = "0.1.0"
 dependencies = [
@@ -4504,6 +4516,7 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-drivers-watchdog"
 version = "0.1.0"
 dependencies = [
+ "oer-ip-espressif-rtc-wdt-block",
  "oer-ip-espressif-timg-block",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
@@ -4514,7 +4527,7 @@ dependencies = [
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
- "oer-soc-espressif-esp32s31-ip-lp-wdt-block",
+ "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
 ]
@@ -4529,6 +4542,7 @@ dependencies = [
  "oer-ip-espressif-aes-block",
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-modem-pwr-block",
+ "oer-ip-espressif-rtc-wdt-block",
  "oer-ip-espressif-sha-block",
  "oer-ip-espressif-spi-mem-c-block",
  "oer-ip-espressif-spi-mem-s-block",
@@ -4562,7 +4576,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-lp-ana-block",
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-lp-periclkrst-block",
- "oer-soc-espressif-esp32s31-ip-lp-wdt-block",
  "oer-soc-espressif-esp32s31-ip-modem-lpcon-block",
  "oer-soc-espressif-esp32s31-ip-modem-syscon-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
@@ -4796,18 +4809,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-soc-espressif-esp32s31-ip-lp-wdt-block"
-version = "0.1.0"
-dependencies = [
- "oer-portable-machine-mmio",
- "oer-portable-machine-model",
- "oer-portable-values-address-space",
- "oer-portable-values-bounded",
- "oer-soc-espressif-esp32s31-pac",
- "oer-soc-espressif-esp32s31-testing-models",
-]
-
-[[package]]
 name = "oer-soc-espressif-esp32s31-ip-modem-lpcon-block"
 version = "0.1.0"
 dependencies = [
@@ -4884,6 +4885,7 @@ dependencies = [
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-fe-block",
  "oer-ip-espressif-modem-pwr-block",
+ "oer-ip-espressif-rtc-wdt-block",
  "oer-ip-espressif-sha-block",
  "oer-ip-espressif-spi-mem-c-block",
  "oer-ip-espressif-spi-mem-s-block",

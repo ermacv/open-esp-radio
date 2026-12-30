@@ -1,0 +1,24 @@
+# How the RTC watchdog's block divides among its owners, and what it asks of the
+# SoC around it. A chip binds the roles for its instance. The block's two
+# watchdogs have each a key of its own.
+
+[inputs]
+clocks = ["slow"]
+resets = ["block"]
+sources = ["ESP_IDF_4D59230D_S31_RTC_WDT"]
+
+[[divisions]]
+name = "Watchdog"
+registers = ["CONFIG0", "CONFIG1", "CONFIG2", "FEED", "WPROTECT"]
+description = "The RTC watchdog: its configuration, the holds of its first two stages, its feed and the key its words are written under."
+sources = ["ESP_IDF_4D59230D_S31_RTC_WDT"]
+
+[[divisions]]
+name = "SuperWatchdog"
+registers = ["SWD_CONFIG", "SWD_WPROTECT"]
+description = "The super watchdog: its configuration and the key it is written under."
+sources = ["ESP_IDF_4D59230D_S31_RTC_WDT"]
+
+[undivided]
+registers = ["CONFIG3", "CONFIG4", "INT_RAW", "INT_ST", "INT_ENA", "INT_CLR", "PAUSE_EN", "DATE"]
+reason = "No owner yet: no driver reaches these words."

@@ -169,6 +169,7 @@ pub(super) fn expand(
     let mut mux_inputs = BTreeMap::new();
     for instance in &root.instances {
         check_registers_behind(context, instance)?;
+        check_ungated(context, instance)?;
         check_conditions(context, instance)?;
         let mut roles = BTreeSet::new();
         let controls = instance
@@ -517,6 +518,13 @@ fn preflight(
     };
     let mut count = 0usize;
     for instance in &root.instances {
+        for clock in &instance.ungated {
+            let text = (instance.name.len() as u64)
+                .saturating_add(clock.role.len() as u64)
+                .saturating_add(strings(&clock.sources));
+            let records = 1u64.saturating_add(clock.sources.len() as u64);
+            budget.include(context, &instance.name, 1, records, text)?;
+        }
         for condition in &instance.conditions {
             let text = (instance.name.len() as u64)
                 .saturating_add(condition.role.len() as u64)
@@ -702,6 +710,23 @@ fn check_registers_behind(context: Context<'_>, instance: &super::Instance) -> R
             &format!("{}.{}.registers", instance.name, control.role),
             &behind.sources,
         )?;
+    }
+    Ok(())
+}
+
+/// Each clock of `instance` without a gate is a role of its own, cited, and no row of its clocks has a gate for it.
+fn check_ungated(context: Context<'_>, instance: &super::Instance) -> Result<(), Error> {
+    let mut roles: BTreeSet<&String> = instance.clocks.iter().map(|clock| &clock.role).collect();
+    for clock in &instance.ungated {
+        let entity = format!("{}.ungated.{}", instance.name, clock.role);
+        let fail = |reason: &str| refused(context, &entity, ErrorKind::Control(reason.to_owned()));
+        if !is_role(&clock.role) {
+            return Err(fail("role must be lowercase-kebab"));
+        }
+        if !roles.insert(&clock.role) {
+            return Err(fail("a clock has a gate or has none, and is said once"));
+        }
+        context.sources(&entity, &clock.sources)?;
     }
     Ok(())
 }

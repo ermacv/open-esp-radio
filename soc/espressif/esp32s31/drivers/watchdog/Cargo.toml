@@ -9,7 +9,8 @@ description = "ESP32-S31 watchdogs: the bootstrap's take-over, its RTC watchdog'
 
 [dependencies]
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
-oer-soc-espressif-esp32s31-ip-lp-wdt-block = { path = "../../ip/lp-wdt/block" }
+oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block = { path = "../../ip/lp-aon-clkrst/block" }
+oer-ip-espressif-rtc-wdt-block = { path = "../../../../../ip/espressif/rtc-wdt/block" }
 oer-ip-espressif-timg-block = { path = "../../../../../ip/espressif/timg/block" }
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }

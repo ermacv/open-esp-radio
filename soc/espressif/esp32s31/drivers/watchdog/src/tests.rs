@@ -5,13 +5,13 @@
 use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
+use oer_ip_espressif_rtc_wdt_block::registers::{
+    SuperWatchdog as SuperWords, Watchdog as RtcWords,
+};
 use oer_ip_espressif_timg_block::registers::{Watchdog, wdtwprotect::WdtWkey};
 use oer_portable_machine_mmio::{Block, Instance, hook::Hooked};
 use oer_portable_machine_model::{JournalLog, Probe};
-use oer_soc_espressif_esp32s31_pac::{
-    hp_sys_clkrst::{HpSysClkrstTimg0, HpSysClkrstTimg1},
-    rtc_wdt::{LpWdt, LpWdtSwd},
-};
+use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::{HpSysClkrstTimg0, HpSysClkrstTimg1};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 use super::*;
@@ -62,12 +62,12 @@ fn main_config<I: Instance>(at: &Probe) -> (bool, bool) {
     (word.wdt_en(), word.wdt_flashboot_mod_en())
 }
 
-fn rtc(at: &Probe) -> LpWdt<At<'_, instances::LpWdt>> {
-    LpWdt::new(Block::hooked(at))
+fn rtc(at: &Probe) -> RtcWords<At<'_, instances::LpWdt>> {
+    RtcWords::new(Block::hooked(at))
 }
 
-fn swd(at: &Probe) -> LpWdtSwd<At<'_, instances::LpWdt>> {
-    LpWdtSwd::new(Block::hooked(at))
+fn swd(at: &Probe) -> SuperWords<At<'_, instances::LpWdt>> {
+    SuperWords::new(Block::hooked(at))
 }
 
 fn steps(log: &Log) -> Vec<Step> {
@@ -170,8 +170,8 @@ fn the_bootstrap_takes_over_arms_its_own_backstop_and_hands_it_on_fed() {
                 instances::HpSysClkrst,
             ))),
             ShutWatchdog::new(Watchdog::new(Block::hooked_at(&log, instances::Timg0))),
-            RtcWatchdog::new(LpWdt::new(Block::hooked_at(&log, instances::LpWdt))),
-            SuperWatchdog::new(LpWdtSwd::new(Block::hooked_at(&log, instances::LpWdt))),
+            RtcWatchdog::new(RtcWords::new(Block::hooked_at(&log, instances::LpWdt))),
+            SuperWatchdog::new(SuperWords::new(Block::hooked_at(&log, instances::LpWdt))),
         );
         let taken = steps(&log);
         assert_eq!(
@@ -211,7 +211,7 @@ fn the_bootstrap_takes_over_arms_its_own_backstop_and_hands_it_on_fed() {
 #[test]
 fn a_reset_that_is_asked_for_is_the_wide_one_after_the_short_hold() {
     let log = journal(0);
-    let _resets = reset_all(RtcWatchdog::new(LpWdt::new(Block::hooked_at(
+    let _resets = reset_all(RtcWatchdog::new(RtcWords::new(Block::hooked_at(
         &log,
         instances::LpWdt,
     ))));
@@ -253,7 +253,7 @@ fn the_runtime_stops_each_main_watchdog_in_its_open_group_and_arms_the_rtc_watch
         )));
         let mut main0 = ShutWatchdog::new(Watchdog::new(Block::hooked_at(&log, instances::Timg0)));
         let mut main1 = ShutWatchdog::new(Watchdog::new(Block::hooked_at(&log, instances::Timg1)));
-        let rtc = RtcWatchdog::new(LpWdt::new(Block::hooked_at(&log, instances::LpWdt)));
+        let rtc = RtcWatchdog::new(RtcWords::new(Block::hooked_at(&log, instances::LpWdt)));
         let (_group1, _armed) = arm_runtime(
             &mut group0,
             group1,
@@ -284,7 +284,7 @@ fn the_armed_rtc_watchdog_is_fed_every_period_while_its_task_is_polled() {
     let log = journal(0);
     let clock = oer_portable_time_model::VirtualClock::<1>::new();
     let armed = super::arm(
-        RtcWatchdog::new(LpWdt::new(Block::hooked_at(&log, instances::LpWdt))),
+        RtcWatchdog::new(RtcWords::new(Block::hooked_at(&log, instances::LpWdt))),
         holds(),
         HangReset::Rtc,
     );

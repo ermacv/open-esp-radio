@@ -8,6 +8,7 @@ const UNITS: &[&str] = &[
     "ecc",
     "fe",
     "modem-pwr",
+    "rtc-wdt",
     "sha",
     "spi-mem-c",
     "spi-mem-s",

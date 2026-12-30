@@ -1,9 +1,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! The low-power watchdog block, `LP_WDT`: the RTC watchdog (RWDT) over the
-//! PAC's `LpWdt` part and the super watchdog (SWD) over its `LpWdtSwd`
-//! part.
+//! Espressif's RTC watchdog (RWDT), over the unit's division [`registers::Watchdog`],
+//! and the super watchdog (SWD), over [`registers::SuperWatchdog`].
 //!
 //! Each has a write-protect word; the hardware drops a store to the
 //! watchdog's other words while the word holds anything but the key. Every
@@ -27,12 +26,20 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_machine_mmio::{At, Placement};
-pub use oer_soc_espressif_esp32s31_pac::rtc_wdt::dictionaries::StageAction;
-use oer_soc_espressif_esp32s31_pac::{
-    instances,
-    rtc_wdt::{LpWdt, LpWdtSwd, swd_wprotect::SwdWkey, wprotect::WdtWkey},
-};
+use oer_portable_machine_mmio::Placement;
+
+use registers::{swd_wprotect::SwdWkey, wprotect::WdtWkey};
+
+/// The registers and the divisions, rendered from the unit's facts.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "generated, for good: the value form of a one-bit field (`assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument"
+)]
+pub mod registers {
+    include!(concat!(env!("OUT_DIR"), "/registers.rs"));
+}
+
+pub use registers::dictionaries::StageAction;
 
 #[cfg(test)]
 mod tests;
@@ -114,8 +121,8 @@ pub struct Stage1 {
 /// The RTC watchdog as found: armed or not, as the earlier stage or its
 /// own [`ArmedRtcWatchdog::disarm`] left it.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct RtcWatchdog<P: Placement = At<instances::LpWdt>> {
-    words: LpWdt<P>,
+pub struct RtcWatchdog<P: Placement> {
+    words: registers::Watchdog<P>,
 }
 
 /// The armed RTC watchdog: its stages follow the last feed. Whoever owns it
@@ -126,13 +133,13 @@ pub struct RtcWatchdog<P: Placement = At<instances::LpWdt>> {
 /// [`disarm`](Self::disarm), which its owner calls where the watchdog's
 /// work ends.
 #[must_use = "the armed RTC watchdog resets the chip unless it is fed"]
-pub struct ArmedRtcWatchdog<P: Placement = At<instances::LpWdt>> {
-    words: LpWdt<P>,
+pub struct ArmedRtcWatchdog<P: Placement> {
+    words: registers::Watchdog<P>,
 }
 
 impl<P: Placement> RtcWatchdog<P> {
     /// The device over its part, untouched.
-    pub const fn new(words: LpWdt<P>) -> Self {
+    pub const fn new(words: registers::Watchdog<P>) -> Self {
         Self { words }
     }
 
@@ -141,7 +148,7 @@ impl<P: Placement> RtcWatchdog<P> {
     /// The holds are in place before the feed and the enable comes last.
     /// Without a `second` stage, stage 1 is off, whatever it was.
     ///
-    /// SOURCE: ESP-IDF 4d80c1b2 `bootloader_init.c:92-98`
+    /// SOURCE(esp32s31): ESP-IDF 4d80c1b2 `bootloader_init.c:92-98`
     /// (`wdt_hal_config_stage(WDT_STAGE0, …)`, then `wdt_hal_enable`, which
     /// feeds and sets `WDT_EN`, `wdt_hal_iram.c`).
     pub fn arm(mut self, first: Stage0, second: Option<Stage1>) -> ArmedRtcWatchdog<P> {
@@ -214,13 +221,13 @@ impl<P: Placement> ArmedRtcWatchdog<P> {
 
 /// The super watchdog.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct SuperWatchdog<P: Placement = At<instances::LpWdt>> {
-    words: LpWdtSwd<P>,
+pub struct SuperWatchdog<P: Placement> {
+    words: registers::SuperWatchdog<P>,
 }
 
 impl<P: Placement> SuperWatchdog<P> {
     /// The device over its part, untouched.
-    pub const fn new(words: LpWdtSwd<P>) -> Self {
+    pub const fn new(words: registers::SuperWatchdog<P>) -> Self {
         Self { words }
     }
 
