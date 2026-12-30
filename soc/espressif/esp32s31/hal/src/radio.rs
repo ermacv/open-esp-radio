@@ -3,7 +3,6 @@
 //! and lifecycles belong to the crates of `soc/espressif/esp32s31/drivers/radio/`.
 
 pub mod clocks;
-pub mod ieee80211;
 #[cfg(test)]
 pub(crate) mod over_journal;
 pub mod owner;

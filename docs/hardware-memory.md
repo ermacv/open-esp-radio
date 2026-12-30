@@ -319,7 +319,7 @@ Wi-Fi DMA splits by what each part answers:
 | --- | --- | --- |
 | Format | Which bits mean what | Register model and PAC (`layouts/`) |
 | Memory | Where it lies and how long it stays | `oer-portable-memory-dma`'s placed statics and their addresses; the section and the chip's window by the HAL's `dma_static!` |
-| Ownership | Who may touch this descriptor now | the MAC's unit, `receive`, for the ring; HAL `radio::ieee80211::dma` for the transmit installation |
+| Ownership | Who may touch this descriptor now | the MAC's unit, `receive`, for the ring; the port's transmit half (`drivers/radio/ieee80211`) for the transmit installation |
 | Engine | Which registers start and steer the walker | the MAC's unit, `receive` (the ring holds the walker's registers) |
 | Driver | What to do with a frame or a buffer | `drivers/radio/ieee80211` (the ring's keeper) |
 

@@ -39,8 +39,8 @@ use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, hold};
 use oer_portable_values_bounded::bits::{U16, U32};
 use oer_portable_values_bounded::{Index, Length};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::OpenMac;
 use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiTxDmaDescriptor};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
 use service::{LaneEnds, Order, QueueRan, QueueRun};
 
 /// A frame's octets, without its FCS: as many as its buffer holds.

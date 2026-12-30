@@ -38,18 +38,11 @@ pub(crate) const HAL_SEQUENCE_REMOVAL: &[(&str, &str)] = &[("system/boot", "715/
 /// HAL files whose markers a review found to be atoms, not waits or
 /// sequences, with the exact count and what each marker is. A changed count
 /// fails like a sequence; a new file never joins without that review.
-const HAL_MARKERS_IN_ATOMS: &[(&str, usize, &str)] = &[
-    (
-        "soc/espressif/esp32s31/hal/src/system/cores.rs",
-        4,
-        "a terminal halt after the fatal path requested reset",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/radio/ieee80211/client.rs",
-        2,
-        "the scope of Wi-Fi's level: it awaits its caller's body and waits for nothing itself",
-    ),
-];
+const HAL_MARKERS_IN_ATOMS: &[(&str, usize, &str)] = &[(
+    "soc/espressif/esp32s31/hal/src/system/cores.rs",
+    4,
+    "a terminal halt after the fatal path requested reset",
+)];
 
 #[test]
 fn hal_production_code_gains_no_waits_or_sequences() {

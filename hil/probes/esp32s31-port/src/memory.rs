@@ -40,6 +40,7 @@ use oer_protocols_ieee80211_wire::{
     data::DataHeaderTemplate,
 };
 use oer_protocols_network_contracts_ethernet::CopyPlace;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     MacSeen, OwnRing, Receive, ReceiveQueues, RingRest,
     capabilities::CAPS,
@@ -51,10 +52,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     wifi::{Port, PortParts, PortTypes, ReceiveSide, RxSide, TxSide},
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
-use oer_soc_espressif_esp32s31_hal::{
-    layouts::DmaWindow, radio::ieee80211::registers::WifiRxDmaRegisters,
-    system::cycles::CycleCounter,
-};
+use oer_soc_espressif_esp32s31_hal::{layouts::DmaWindow, system::cycles::CycleCounter};
 use oer_soc_espressif_family_interrupt_table::Closed;
 use oer_soc_espressif_family_platform_runtime::{Name, name};
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, BookPlace, Chain, Room};

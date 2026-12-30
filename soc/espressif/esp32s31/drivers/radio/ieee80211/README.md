@@ -208,6 +208,24 @@ builds and is tested on the host over a scripted ring (`KeeperRing`). The
 HAL's ring implements `KeeperRing` (`HalRing`); a port publishes and releases it itself as
 `PublishedRing` (`OwnRing`, at rest `RingRest`).
 
+## Wi-Fi's level
+
+Wi-Fi's level ([`client`](src/client.rs)) is one guard over what lends the
+radio's clocks (`LendsRadio`), which the session is over the PHY's guard: `WifiOff::on` powers Wi-Fi up and holds its
+modem clocks for the length of a body, and every way out of the body takes them
+down. Behind the clocks it closes the WDEVPWR interrupt bank, whose enable lies
+outside the reset of the MAC's block. The body is given the MAC's part, whose type says what its block is, and
+gives it back off (`MacAtRest`), with no operation: a MAC whose core is open comes back only through its
+halt and its block's reset.
+
+The reset of the Wi-Fi MAC's block is that level's to ask (`WifiOn::first_reset`, and
+`WifiOn::reset_halted` after every stop): the clocks lend the line `RST_WIFIMAC`, and in the same operation whoever has words inside
+the block writes them back (`LendsRadio::write_back`, the PHY's by the HAL's `PhyPartition::write_back_in_the_mac`). The MAC at its reset is the proof: it alone is prepared
+(`ResetMac::begin_cold_start`), and the ring's release borrows it.
+
+The root hands out Wi-Fi's registers as the PAC gives them (`WifiPartition`), and `WifiOff::from_partition` puts the
+MAC together of them once. It rests so between two installations.
+
 ## Protection and what is sent again
 
 Every publication, a frame's alone and an aggregate's, carries its caller's exchange of protection:

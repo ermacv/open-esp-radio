@@ -2,21 +2,21 @@
 
 extern crate std;
 
-use crate::radio::over_journal::at_reset;
+use crate::over_journal::at_reset;
 use oer_ip_espressif_wifi_mac_block::MacAddress;
 use oer_ip_espressif_wifi_mac_block::registers;
-use oer_portable_machine_mmio::{Block, hook::Hooked};
+use oer_portable_machine_mmio::Block;
 use oer_portable_machine_model::{Access, Direction, JournalLog, Place, Probe, Unmarked};
-use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
+use oer_soc_espressif_esp32s31_testing_models::radio::AtTheMac;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use static_assertions::assert_not_impl_any;
 
 use super::*;
-use crate::radio::ieee80211::client::{
+use crate::client::{
     HaltedMac, MacAtRest, OpenMac, PreparedMac, ReadyMac, ResetMac, StartingMac, UnresetMac,
 };
-use crate::radio::over_journal::{MacParts, with_mac_parts};
+use crate::over_journal::{MacParts, with_mac_parts};
 use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled, WalkerStart};
 
 // The proof of a reset or of a preparation is the MAC itself: one more value of
@@ -57,37 +57,40 @@ enum Came {
 fn prepared(fill: u32) -> (Came, std::vec::Vec<Access>) {
     let log = Log::new(FromFacts);
     log.fill(fill);
-    let answer = with_mac_parts(&log, |parts: MacParts<'_, FromFacts, Unmarked>| {
-        let MacParts {
-            access, mut walker, ..
-        } = parts;
-        let config = MacColdStartConfig {
-            addresses: oer_ip_espressif_wifi_mac_block::Addresses {
-                station: MacAddress::new([2, 0, 0, 0, 0, 1]),
-                access_point: MacAddress::new([2, 0, 0, 0, 0, 2]),
-            },
-            slow_clock: SlowClockPeriod::of(
-                oer_portable_values_counter::Hertz::constant::<150_380>(),
-            )
-            .expect("a period"),
-        };
-        let starting = at_reset(access).begin_cold_start(&mut walker);
-        match starting.look() {
-            Started::Ready(ready) => {
-                let _prepared = ready.configure(
-                    &mut walker,
-                    &mut Sources,
-                    config,
-                    RxUnitsPerInterrupt::Eight,
-                );
-                Came::Prepared
+    let answer = with_mac_parts(
+        &log,
+        |parts: MacParts<'_, JournalLog<FromFacts, Unmarked>>| {
+            let MacParts {
+                access, mut walker, ..
+            } = parts;
+            let config = MacColdStartConfig {
+                addresses: oer_ip_espressif_wifi_mac_block::Addresses {
+                    station: MacAddress::new([2, 0, 0, 0, 0, 1]),
+                    access_point: MacAddress::new([2, 0, 0, 0, 0, 2]),
+                },
+                slow_clock: SlowClockPeriod::of(oer_portable_values_counter::Hertz::constant::<
+                    150_380,
+                >())
+                .expect("a period"),
+            };
+            let starting = at_reset(access).begin_cold_start(&mut walker);
+            match starting.look() {
+                Started::Ready(ready) => {
+                    let _prepared = ready.configure(
+                        &mut walker,
+                        &mut Sources,
+                        config,
+                        RxUnitsPerInterrupt::Eight,
+                    );
+                    Came::Prepared
+                }
+                Started::Pending(starting) => {
+                    let _halted = starting.give_up();
+                    Came::Halted
+                }
             }
-            Started::Pending(starting) => {
-                let _halted = starting.give_up();
-                Came::Halted
-            }
-        }
-    });
+        },
+    );
     let writes = log
         .accesses()
         .into_iter()
@@ -115,7 +118,7 @@ fn the_walker_is_off_before_the_mac_is_asked_to_start() {
     assert!(!writes.iter().any(is_base), "BASE is the ring's to write");
 }
 
-type Named<'p> = Hooked<'p, Probe, instances::WifiMac>;
+type Named<'p> = AtTheMac<'p, Probe>;
 
 fn walker(at: &Probe) -> registers::RxDma<Named<'_>> {
     registers::RxDma::new(Block::hooked(at))
@@ -132,7 +135,7 @@ fn handshake() -> Place {
 fn walker_off(fill: u32) -> Access {
     let log = Log::new(FromFacts);
     log.fill(fill);
-    registers::RxDma::new(Block::hooked_at(&log, instances::WifiMac)).modify_rx_control(|w| {
+    registers::RxDma::<AtTheMac<'_, Log>>::new(Block::hooked(&log)).modify_rx_control(|w| {
         w.set_walker_enable(registers::rx_control::WalkerEnable::Disabled);
     });
     let accesses = log.accesses();

@@ -16,12 +16,12 @@ use oer_portable_memory_placement::{Occupied, Right, pinned};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::Rest as PortRest;
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     self as port, HalRing, Indication, KeeperOutcome, KeeperRecord, Orders, ReceiveQueues,
     server::{KeeperParts, LevelServer},
 };
 use oer_soc_espressif_esp32s31_hal::layouts::WifiRxDmaDescriptorControl;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, TaskControl};
 use oer_soc_espressif_family_interrupt_table::Pend;
 use oer_soc_espressif_family_platform_executor::{

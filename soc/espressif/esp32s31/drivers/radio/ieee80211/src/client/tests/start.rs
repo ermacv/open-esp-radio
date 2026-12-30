@@ -8,7 +8,7 @@
 //! The fences are among the accesses; the journal holds no word of the
 //! descriptors.
 
-use crate::radio::over_journal::at_reset;
+use crate::over_journal::at_reset;
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::{MacAddress, RxUnitsPerInterrupt};
 use oer_soc_espressif_esp32s31_testing_models::regions;
@@ -31,13 +31,13 @@ use oer_portable_memory_placement::OfOneTest;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
-use crate::layouts::DmaWindow;
-use crate::radio::ieee80211::init::{MacColdStartConfig, MacDelayEntropy, Started};
-use crate::radio::over_journal::{MacParts, with_mac_parts};
+use crate::init::{MacColdStartConfig, MacDelayEntropy, Started};
+use crate::over_journal::{MacParts, with_mac_parts};
 use oer_portable_values_counter::Hertz;
+use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 
-use crate::radio::ieee80211::registers::{RadioAccess, WithMac};
-use crate::radio::places::RadioPlaces;
+use crate::places::MacPlaces;
+use crate::registers::{RadioAccess, WithMac};
 use oer_ip_espressif_modem_pwr_block::SlowClockPeriod;
 use oer_ip_espressif_wifi_bb_block::registers::dictionaries::LowRate;
 
@@ -83,14 +83,18 @@ const STATION: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const ACCESS_POINT: [u8; 6] = [2, 0, 0, 0, 0, 2];
 
 /// `run` over a MAC at its reset, every word `fill`.
-fn over(log: &mut Log, fill: u32, run: impl for<'l> FnOnce(MacParts<'l, Answer, Unmarked>)) {
+fn over(
+    log: &mut Log,
+    fill: u32,
+    run: impl for<'l> FnOnce(MacParts<'l, JournalLog<Answer, Unmarked>>),
+) {
     log.fill(fill);
     with_mac_parts(&*log, run);
 }
 
 /// The product's start, its ring of the brand `B`.
 fn product<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>, Right: OfOneTest>>(
-    parts: MacParts<'_, Answer, Unmarked>,
+    parts: MacParts<'_, JournalLog<Answer, Unmarked>>,
 ) {
     let MacParts {
         access, mut walker, ..
@@ -138,7 +142,7 @@ fn walker_enable<P: Placement>(walker: &mut RxDma<P>, enable: WalkerEnable) {
 }
 
 /// `mac_rxbuf_init`: its four words, the first two the image's DMA memory
-/// ([`DMA_MEMORY`](crate::radio::over_journal::DMA_MEMORY)), a fence, and the whole BASE, a fence behind it.
+/// ([`DMA_MEMORY`](crate::over_journal::DMA_MEMORY)), a fence, and the whole BASE, a fence behind it.
 fn walker_published<P: Reaches<DmaWindow>>(walker: &mut RxDma<P>) {
     walker.modify_rx_descriptor_upper_limit(|w| {
         w.set_offset(U32::constant::<0x1_f2ff>());
@@ -160,14 +164,14 @@ fn walker_published<P: Reaches<DmaWindow>>(walker: &mut RxDma<P>) {
 }
 
 /// What the configuration asks beside the MAC, each answer written out.
-struct Written<'c, M: RadioPlaces>(&'c mut RadioAccess<M, ()>);
+struct Written<'c, M: MacPlaces>(&'c mut RadioAccess<M, ()>);
 
 /// A priority, written out.
 const fn pti<const NUMBER: u32>() -> Pti {
     Pti::from_bits(U32::constant::<NUMBER>())
 }
 
-impl<M: RadioPlaces> Beside<M::WifiMac> for Written<'_, M> {
+impl<M: MacPlaces> Beside<M::WifiMac> for Written<'_, M> {
     /// Events 1, 3, 10 and 15 have 5, 7, 3 and 1.
     ///
     /// SOURCE: `BLOB_LIBCOEX_PTI_TABLE`.
@@ -210,7 +214,7 @@ impl<M: RadioPlaces> Beside<M::WifiMac> for Written<'_, M> {
 ///
 /// SOURCE: `BLOB_LIBPP_MAC_CHANNEL_SWITCH` for the release; the core's opening and the walker's first
 /// clear are ours.
-fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
+fn one_by_one(parts: MacParts<'_, JournalLog<Answer, Unmarked>>) {
     let MacParts {
         access, mut walker, ..
     } = parts;
@@ -248,32 +252,22 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     registers.power.opened(&()).stop_softap_tsf();
 }
 
-/// The tests' own placement: a static of the test's image, never published.
-macro_rules! test_static {
-    (static $name:ident: $ty:ty = zeroed in $section:literal, for $right:ty;) => {
-        static $name: oer_portable_memory_dma::placed::DmaStatic<$right, $ty> =
-            // SAFETY: the test publishes no address of it to any hardware.
-            unsafe { oer_portable_memory_dma::placed::DmaStatic::placed() };
-    };
-}
-
 /// One run a brand: a brand's place is claimed once.
 macro_rules! brand {
-    ($name:ident) => {
-        #[expect(unsafe_code, reason = "the tests' placement")]
+    ($name:ident, $block:literal) => {
         mod $name {
             oer_portable_memory_placement::own_series! { pub(crate) Series; }
             oer_portable_memory_dma::arena! {
-                pub(crate) Rx: window crate::layouts::DmaWindow, count 8, size 128, floor 56,
-                    placed by test_static in ".dma.bss.receive_test",
+                pub(crate) Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 8, size 128, floor 56,
+                    placed by oer_soc_espressif_esp32s31_hal::dma_static in block $block,
                         for oer_portable_memory_placement::Own<Series>;
             }
         }
     };
 }
 
-brand!(over_zeros);
-brand!(over_ones);
+brand!(over_zeros, "start_over_zeros");
+brand!(over_ones, "start_over_ones");
 
 #[test]
 fn the_start_makes_each_operation_once_in_its_order() {

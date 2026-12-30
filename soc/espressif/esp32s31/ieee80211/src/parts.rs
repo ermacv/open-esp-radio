@@ -7,14 +7,16 @@ use oer_portable_time_values::Duration;
 use oer_protocols_radio_regulatory::{Mbm, PowerLimits};
 use oer_soc_espressif_esp32s31_composition::addresses::Addresses;
 use oer_soc_espressif_esp32s31_composition::platform::Entropy;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::WifiOff;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::init::{
+    MacColdStartConfig, MacDelayEntropy,
+};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTxTargetPowerProfile;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     SensorPlacement, SensorSupply, ShutSensor,
 };
 use oer_soc_espressif_esp32s31_hal::radio::clocks::{RadioClocks, Reference};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::WifiOff;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{MacColdStartConfig, MacDelayEntropy};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_hal::radio::partitions::{RadioHardware, RadioPartitions};
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyPartition;
 use oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod;

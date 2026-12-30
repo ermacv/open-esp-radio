@@ -60,6 +60,28 @@ pub fn modem_bus_clock<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> Option<Re
     Some(part.read_modem_ctrl0().reg_modem_clk_en())
 }
 
+/// The place of the MAC's words over `H`, for a test of a layer that has no PAC.
+pub type AtTheMac<'l, H> = oer_portable_machine_mmio::hook::Hooked<'l, H, instances::WifiMac>;
+
+/// The gate of the modem's register bus as the access that `at` stands for left it.
+pub fn modem_bus_gate(at: &Probe) -> RegModemClkEn {
+    let words = oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::HpSysClkrstRadio::<
+        oer_portable_machine_mmio::hook::Hooked<'_, Probe, instances::HpSysClkrst>,
+    >::new(oer_portable_machine_mmio::Block::hooked(at));
+    words.read_modem_ctrl0().reg_modem_clk_en()
+}
+
+/// A line that holds a block in its reset, as [`mac_reset_line`] reads it.
+pub use oer_soc_espressif_esp32s31_pac::dictionaries::Reset;
+
+/// The line of the MAC's block as the access that `at` stands for left it.
+pub fn mac_reset_line(at: &Probe) -> Reset {
+    let words = oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconResets::<
+        oer_portable_machine_mmio::hook::Hooked<'_, Probe, instances::ModemSyscon>,
+    >::new(oer_portable_machine_mmio::Block::hooked(at));
+    words.read_modem_rst_conf().rst_wifimac()
+}
+
 /// The word of the modem's power bank by which a TSF is asked to take the load words.
 pub const TSF_LOAD_REQUEST: Offset =
     offset!(oer_ip_espressif_modem_pwr_block::registers::tsf_load_control::OFFSET);

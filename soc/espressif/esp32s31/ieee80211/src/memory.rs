@@ -44,6 +44,7 @@ use oer_soc_espressif_esp32s31_composition::start::{First, SystemClock};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::capabilities::CAPS;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::Link;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received::UnitMeta;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::server::TaskServer;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::staged::{LentUnit, Staging};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{TX_QUEUES, TxAir, TxLaid};
@@ -55,7 +56,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::{PhyTargets, Release};
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::EspressifRateControl;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Block, Book, BookPlace, Chain, Room};

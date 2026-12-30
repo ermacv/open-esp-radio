@@ -1,17 +1,21 @@
 //! The radio's session of these tests, and the registers of its MAC: it answers the port's
 //! questions as they are asked, from the notify itself, unless a case holds one back.
 
+use crate::over_journal::at_reset;
 use core::cell::{Cell, RefCell};
 use core::pin::pin;
 use core::task::{Context, Waker};
 use oer_soc_espressif_esp32s31_testing_models::regions;
-use oer_soc_espressif_esp32s31_testing_radio::at_reset;
 use std::boxed::Box;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::task::Wake;
 use std::vec::Vec;
 
+use crate::client::WifiOn;
+use crate::over_journal::ClocksAndPhy;
+use crate::over_journal::{MacParts, with_mac_parts};
+use crate::registers::WifiRxDmaRegisters;
 use oer_ip_espressif_wifi_mac_model::Receiver;
 use oer_ip_espressif_wifi_mac_model::activity::BusyFor;
 use oer_ip_espressif_wifi_mac_model::interrupts::MacInterruptBank;
@@ -24,12 +28,8 @@ use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::{Reading, Ticks};
 use oer_protocols_radio_regulatory::QuarterDbm;
 use oer_soc_espressif_esp32s31_hal::layouts::WifiRxDmaDescriptorControl;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::WifiOn;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_testing_models::air::Air;
-use oer_soc_espressif_esp32s31_testing_radio::ClocksAndPhy;
-use oer_soc_espressif_esp32s31_testing_radio::{MacParts, with_mac_parts};
 
 use super::asks::{Asks, Events};
 use crate::link::{Home, Link, NoRadio, PortLink, SessionLink, TuneFailed};
@@ -183,9 +183,7 @@ impl Session {
     }
 
     /// The MAC's registers, for a test's own steps.
-    pub(super) fn access(
-        &self,
-    ) -> oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::RadioAccess<Mac> {
+    pub(super) fn access(&self) -> crate::registers::RadioAccess<Mac> {
         self.parts().access
     }
 
@@ -299,10 +297,7 @@ impl Session {
 }
 
 /// The registers of a MAC that no port has, with their journal: a test's own steps.
-pub(super) fn apart() -> (
-    &'static Log,
-    oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::RadioAccess<Mac>,
-) {
+pub(super) fn apart() -> (&'static Log, crate::registers::RadioAccess<Mac>) {
     let log = registers(Rc::new(Nowhere));
     let parts = with_mac_parts(log, |parts| parts);
     (log, parts.access)

@@ -4,6 +4,9 @@
 
 extern crate std;
 
+use crate::client::{OpenMac, WifiOn};
+use crate::over_journal::running;
+use crate::over_journal::{MacParts, with_mac_parts};
 use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled};
 use oer_ip_espressif_wifi_mac_block::transmit::Silent;
 use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerIndex, TxPowerPair};
@@ -11,20 +14,17 @@ use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, MacActivityModel};
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::preempted::{Preempted, Preempts, every_moment};
 use oer_portable_machine_model::{Access, Direction, JournalLog, Place, RunDuration, Unmarked};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, WifiOn};
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
-use oer_soc_espressif_esp32s31_testing_radio::running;
-use oer_soc_espressif_esp32s31_testing_radio::{MacParts, with_mac_parts};
 use std::vec::Vec;
 
+use crate::registers::MacInterruptEventRegisters;
 use oer_ip_espressif_wifi_mac_block::events::{MacInterruptSeen, MacInterruptSeenSet};
 use oer_ip_espressif_wifi_mac_block::registers::status;
 use oer_ip_espressif_wifi_mac_model::interrupts::MacInterruptBank;
 use oer_portable_machine_mmio::hook::HookedPlaces;
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch, LatchRaise};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacInterruptEventRegisters;
 use oer_soc_espressif_family_interrupt_table::Leaves;
 use std::boxed::Box;
 use std::cell::{Cell, RefCell};

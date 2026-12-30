@@ -5,6 +5,7 @@ extern crate std;
 use super::*;
 use std::vec::Vec;
 
+use crate::over_journal::with_mac;
 use oer_ip_espressif_wifi_mac_block::registers::dictionaries::TriggerBasedTid;
 use oer_ip_espressif_wifi_mac_block::{MacKeyEntryIndex, MacRxAgreementIndex};
 use oer_portable_machine_model::JournalPlaces;
@@ -20,7 +21,6 @@ use oer_protocols_ieee80211_wire::{
 };
 use oer_soc_espressif_esp32s31_testing_models::air::Air;
 use oer_soc_espressif_esp32s31_testing_models::radio::mac_words as words;
-use oer_soc_espressif_esp32s31_testing_radio::with_mac;
 
 type Mac<'j> = OpenMac<JournalPlaces<'j, Air, Unmarked>>;
 

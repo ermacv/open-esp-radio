@@ -38,6 +38,8 @@
 
 use core::marker::PhantomData;
 
+use crate::client::{HaltedMac, OpenMac};
+use crate::places::MacPlaces;
 use oer_ip_espressif_wifi_mac_block::MacBusy;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled};
@@ -45,8 +47,6 @@ use oer_ip_espressif_wifi_mac_block::transmit::{Sends, Silent};
 use oer_portable_machine_mmio::ChipPlaces;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_protocols_ieee80211_contracts_lower_mac::ShutGate;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, OpenMac};
-use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 
 use crate::ClosedLine;
 
@@ -88,13 +88,13 @@ enum RunState {
 /// of the MAC stays as it is until the block is reset, and enters nobody, for the guard of the
 /// handler's line goes with it.
 #[must_use = "a run ends by its halt, whose part the radio's session resets"]
-pub struct MacRun<M: RadioPlaces = ChipPlaces, Q = Sends> {
+pub struct MacRun<M: MacPlaces = ChipPlaces, Q = Sends> {
     open: OpenMac<M, Q>,
     state: RunState,
 }
 
 /// The view of the state the run is in ([`MacRun::now`]).
-pub enum Run<'r, M: RadioPlaces = ChipPlaces, Q = Sends> {
+pub enum Run<'r, M: MacPlaces = ChipPlaces, Q = Sends> {
     /// The MAC runs.
     Up(RunUp<'r, M, Q>),
     /// The MAC is idle, its stop request standing.
@@ -105,17 +105,17 @@ pub enum Run<'r, M: RadioPlaces = ChipPlaces, Q = Sends> {
 
 /// The run while the MAC runs.
 #[must_use = "a view is used or let go; the state is the place's"]
-pub struct RunUp<'r, M: RadioPlaces = ChipPlaces, Q = Sends> {
+pub struct RunUp<'r, M: MacPlaces = ChipPlaces, Q = Sends> {
     run: &'r mut MacRun<M, Q>,
 }
 
 /// The run while the MAC is quiet.
 #[must_use = "a quiet MAC receives nothing until it is resumed"]
-pub struct RunQuiet<'r, M: RadioPlaces = ChipPlaces, Q = Sends> {
+pub struct RunQuiet<'r, M: MacPlaces = ChipPlaces, Q = Sends> {
     run: &'r mut MacRun<M, Q>,
 }
 
-impl<M: RadioPlaces, Q> MacRun<M, Q> {
+impl<M: MacPlaces, Q> MacRun<M, Q> {
     /// The run of an open MAC, its walker started: the MAC's interrupt
     /// banks cleared and the handler's causes enabled, then the MAC's receive released. The
     /// handler's line is closed still: what the MAC raises waits for its opening
@@ -151,7 +151,7 @@ impl<M: RadioPlaces, Q> MacRun<M, Q> {
     }
 
     /// End the run, from whatever state it is in, behind the end of its ring's service: the MAC is
-    /// halted after the walker's `edge` ([`RadioAccess::halt`](oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::RadioAccess::halt)), its timers first, and goes to the
+    /// halted after the walker's `edge` ([`RadioAccess::halt`](oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::RadioAccess::halt)), its timers first, and goes to the
     /// radio's session, which resets its block.
     ///
     /// The line of the MAC's handler is closed already, before anything else of the stop: `_line`
@@ -168,7 +168,7 @@ impl<M: RadioPlaces, Q> MacRun<M, Q> {
     }
 }
 
-impl<'r, M: RadioPlaces, Q> RunUp<'r, M, Q> {
+impl<'r, M: MacPlaces, Q> RunUp<'r, M, Q> {
     /// Ask the MAC to stop, and wait until it is idle: the PHY may tune then.
     /// `out` proves that the request cuts no chain. The walker, the ring, its
     /// keeper and both banks stay as they are.
@@ -203,7 +203,7 @@ impl<'r, M: RadioPlaces, Q> RunUp<'r, M, Q> {
     }
 }
 
-impl<'r, M: RadioPlaces> RunUp<'r, M, Silent> {
+impl<'r, M: MacPlaces> RunUp<'r, M, Silent> {
     /// [`Self::quiet`] of a run that starts no chain: its MAC gave the queues
     /// up at its opening
     /// ([`OpenMac::without_transmit`]).
@@ -219,7 +219,7 @@ impl<'r, M: RadioPlaces> RunUp<'r, M, Silent> {
     }
 }
 
-impl<'r, M: RadioPlaces, Q> RunQuiet<'r, M, Q> {
+impl<'r, M: MacPlaces, Q> RunQuiet<'r, M, Q> {
     /// Let the MAC run again, on the channel that the PHY is tuned to, whose `powers` it takes
     /// before.
     pub fn resume(self, powers: &TxPowerTable) -> RunUp<'r, M, Q> {

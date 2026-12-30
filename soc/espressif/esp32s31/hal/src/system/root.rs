@@ -56,7 +56,6 @@ use crate::{
         timer_group::{self, Group0, Group1},
         usb_serial_jtag as usb,
     },
-    radio::ieee80211::registers::MacInterruptEventRegisters,
     radio::partitions::{RadioHardware, RadioParts},
     system::boot::{
         AnalogBus, BootClockTree, Clocks, EarlyConsole, FlashParts as BootFlashParts, PsramParts,
@@ -112,6 +111,12 @@ pub struct Root {
     /// The program's rights to its own places.
     rights: ProgramRights,
 }
+
+/// The words of the first interrupt bank of the chip's Wi-Fi MAC that its handler has.
+pub type MacInterruptEventRegisters =
+    oer_ip_espressif_wifi_mac_block::events::MacInterruptEventRegisters<
+        oer_portable_machine_mmio::At<oer_soc_espressif_esp32s31_pac::instances::WifiMac>,
+    >;
 
 mod adoption;
 mod software_interrupts;
@@ -576,7 +581,7 @@ impl Root {
                         work: self.hart1_work,
                     }
                 },
-                mac_events: <MacInterruptEventRegisters>::new(wifi_mac.wifi_mac_interrupt_events),
+                mac_events: MacInterruptEventRegisters::new(wifi_mac.wifi_mac_interrupt_events),
                 flash: adoption::FlashParts {
                     clock: FlashControllerClock::new(hp_sys_clkrst_flash_clock),
                     cache_side: spi0_flash,

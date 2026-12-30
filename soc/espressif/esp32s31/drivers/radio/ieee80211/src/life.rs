@@ -7,13 +7,13 @@
 //! - [`Rights`] makes the contract's rights. The radio is said to be stopped by the proof that it is
 //!   down ([`Down`]): the MAC was at its reset, or the session had none.
 
+use crate::client::ResetMac;
+use crate::places::MacPlaces;
 use oer_ip_espressif_wifi_mac_block::events::{MacInterruptSeen, MacInterruptSeenSet};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     PortKey, Released, Retired, RetuneFailed, Retuning, RoomsHome, Running, Signal, Starting,
     StopFrom, StopRight, Stopped, Stopping, UnitsHome,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
-use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::BuffersHome;
 
@@ -155,7 +155,7 @@ impl TxIndication for Needs {
 ///
 /// ```compile_fail,E0308
 /// use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::life::Down;
-/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::HaltedMac;
+/// use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::HaltedMac;
 /// fn down(mac: &HaltedMac) -> Down {
 ///     Down::by_reset(mac)
 /// }
@@ -165,7 +165,7 @@ impl TxIndication for Needs {
 ///
 /// ```
 /// use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::life::Down;
-/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
+/// use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::ResetMac;
 /// fn down(mac: &ResetMac) -> Down {
 ///     Down::by_reset(mac)
 /// }
@@ -176,7 +176,7 @@ pub struct Down(());
 
 impl Down {
     /// The MAC is at its reset.
-    pub const fn by_reset<M: RadioPlaces>(_mac: &ResetMac<M>) -> Self {
+    pub const fn by_reset<M: MacPlaces>(_mac: &ResetMac<M>) -> Self {
         Self(())
     }
 

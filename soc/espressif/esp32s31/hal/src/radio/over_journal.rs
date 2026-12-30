@@ -3,9 +3,9 @@
 
 use crate::peripherals::temperature_sensor::{self, SensorSupply, ShutSensor};
 use crate::radio::{
-    clocks::{RadioClocks, Reference, WifiBusHeld, WithCalibration},
+    clocks::{RadioClocks, Reference, WithCalibration},
     partitions::{RadioHardware, RadioPartitions, RadioParts},
-    phy::{PhyChannelWidth, PhyHardware, PhyModule, PhyPartition, RadioPhyRegisters},
+    phy::{PhyHardware, PhyModule, PhyPartition, RadioPhyRegisters},
 };
 use oer_portable_machine_model::{Answers, InJournal, JournalLog, JournalPlaces};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
@@ -19,12 +19,7 @@ use oer_soc_espressif_esp32s31_pac::{
     },
 };
 
-use crate::radio::ieee80211::{
-    client::{LendsRadio, OpenMac, ResetMac, WifiOff},
-    registers::{RadioAccess, WifiRxDmaRegisters},
-};
 use crate::radio::places::RadioPlaces;
-use oer_ip_espressif_wifi_mac_block::{AtReset, Mac, Open, receive::Limits};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 
 /// Lend `run` the PHY's registers over `log`, every clock of theirs taken as open: whether a gate stood open in
@@ -96,9 +91,6 @@ pub(crate) fn kept_log()
     )))
 }
 
-/// The DMA memory of the image that a journal's run stands for.
-pub(crate) const DMA_MEMORY: core::ops::Range<usize> = 0x2f00_5100..0x2f01_f300;
-
 /// The radio's partitions over the memories of `log`.
 pub(crate) fn parts<A: Answers, M: Copy>(
     log: &JournalLog<A, M>,
@@ -130,16 +122,6 @@ pub(crate) struct ClocksAndPhy<P: RadioPlaces> {
     pub(crate) phy: PhyPartition<P>,
 }
 
-impl<P: RadioPlaces> LendsRadio for ClocksAndPhy<P> {
-    type Placement = P;
-    fn clocks(&mut self) -> &mut RadioClocks<P> {
-        &mut self.clocks
-    }
-    fn write_back(&mut self, width: PhyChannelWidth, wifi: &WifiBusHeld) {
-        self.phy.write_back_in_the_mac(width, wifi);
-    }
-}
-
 /// Both over `log`.
 pub(crate) fn clocks_and_phy<A: Answers, M: Copy>(
     log: &JournalLog<A, M>,
@@ -155,70 +137,4 @@ pub(crate) fn clocks_and_phy<A: Answers, M: Copy>(
         clocks: RadioClocks::new(radio_clocks, reference(log)),
         phy: PhyPartition::new(radio_phy, coexistence, shared_radio),
     }
-}
-
-/// The Wi-Fi MAC's registers over `log`, the MAC taken as open.
-fn mac<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> OpenMac<JournalPlaces<'_, A, M>> {
-    let RadioParts {
-        wifi_mac,
-        wifi_interrupts,
-        mac_local_time,
-        ..
-    } = parts(log);
-    RadioAccess::new(wifi_mac, wifi_interrupts, mac_local_time)
-        .modelled(|_off| Open::of_modelled(Mac::hooked(log)))
-}
-
-/// Lend `run` the Wi-Fi MAC's registers over `log`.
-pub(crate) fn with_mac<'l, A: Answers, M: Copy, R>(
-    log: &'l JournalLog<A, M>,
-    run: impl FnOnce(&mut OpenMac<JournalPlaces<'l, A, M>>) -> R,
-) -> R {
-    run(&mut mac(log))
-}
-
-/// What a run of the MAC holds and its stop needs, all over one journal: the
-/// radio's clocks and the PHY's words, the MAC's registers taken as clocked and the
-/// receive walker's registers.
-pub(crate) struct MacParts<'l, A: Answers, M: Copy> {
-    /// What resets the MAC's block and writes the PHY's words back in it.
-    pub(crate) radio: ClocksAndPhy<JournalPlaces<'l, A, M>>,
-    /// The MAC's registers.
-    pub(crate) access: OpenMac<JournalPlaces<'l, A, M>>,
-    /// The walker's registers.
-    pub(crate) walker: WifiRxDmaRegisters<JournalPlaces<'l, A, M>>,
-}
-
-/// Give `run` a run's [`MacParts`] over `log`.
-pub(crate) fn with_mac_parts<'l, A: Answers, M: Copy, R>(
-    log: &'l JournalLog<A, M>,
-    run: impl FnOnce(MacParts<'l, A, M>) -> R,
-) -> R {
-    run(MacParts {
-        radio: clocks_and_phy(log),
-        access: mac(log),
-        walker: WifiRxDmaRegisters::<JournalPlaces<'l, A, M>>::hooked(
-            log,
-            Limits::round(DMA_MEMORY),
-        ),
-    })
-}
-
-/// `access` taken as the MAC of a run, whose timers may run too: nothing is written for it.
-pub(crate) fn running<P: RadioPlaces>(access: OpenMac<P>) -> OpenMac<P> {
-    access.modelled_run()
-}
-
-/// `access` taken as a MAC at its reset, which no block went through: nothing is written for it.
-pub(crate) fn at_reset<P: RadioPlaces>(access: OpenMac<P>) -> ResetMac<P> {
-    access.modelled(|mac| AtReset::of_modelled(mac.into_modelled()))
-}
-
-/// Wi-Fi off, its MAC's registers over `log`.
-pub(crate) fn wifi_off<A: Answers, M: Copy>(
-    log: &JournalLog<A, M>,
-) -> WifiOff<JournalPlaces<'_, A, M>> {
-    let partitions = RadioHardware::compose(parts(log), DMA_MEMORY).split(reference(log));
-    let (wifi, _walker) = WifiOff::from_partition(partitions.wifi);
-    wifi
 }

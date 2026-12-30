@@ -13,6 +13,7 @@ oer-ip-espressif-tsens-block = { path = "../../../../../ip/espressif/tsens/block
 oer-ip-espressif-wifi-mac-block = { path = "../../../../../ip/espressif/wifi-mac/block", features = ["test-support"] }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
+oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../../drivers/radio/ieee80211", features = ["test-support"] }
 oer-soc-espressif-esp32s31-hal = { path = "../../hal", features = ["test-support"] }
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
 oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block = { path = "../../ip/i2c-ana-mst/block" }

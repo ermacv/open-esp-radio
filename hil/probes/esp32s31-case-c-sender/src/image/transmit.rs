@@ -53,12 +53,12 @@ use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::{OpenMac, ResetMac};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
     NoDenial, TX_QUEUES, TxAir, TxAnomaly, TxDevice, TxIndication, TxLaid, TxMac, TxParts, TxSent,
     entries,
 };
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, ResetMac};
 use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, BookPlace, Chain, Port};
 use service::Rate;

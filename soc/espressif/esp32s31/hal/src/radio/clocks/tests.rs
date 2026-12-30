@@ -117,11 +117,11 @@ fn under_wifi_the_pass_s_guard_writes_no_clock() {
     let log = JournalLog::new(FromFacts);
     let written = with_phy_module(&log, |mut module, _sensor| {
         module.clocked();
-        let _held = module.clocks().hold_wifi();
+        let held = module.clocks().switch_wifi_on();
         let before = log.accesses().len();
         drop(module.clocked().protecting());
         let under = log.accesses().len() - before;
-        module.clocks().wifi_held().release();
+        module.clocks().switch_wifi_off(&held);
         let before = log.accesses().len();
         drop(module.clocked().protecting());
         let alone = log.accesses().len() - before;
@@ -146,7 +146,7 @@ fn wifi_s_low_power_clock_follows_the_rtc_s() {
         log.fill(code << 23);
         let mut radio = clocks_and_phy(&log).clocks;
         let selected = {
-            let _powered = radio.hold_wifi().power_up();
+            let _held = radio.switch_wifi_on();
             let word = radio
                 .parts
                 .modem_lpcon_power
@@ -158,5 +158,32 @@ fn wifi_s_low_power_clock_follows_the_rtc_s() {
             )
         };
         assert_eq!(selected, (crystal, !crystal), "code {code}");
+    }
+}
+
+/// Wi-Fi's power-down takes back all its power-up wrote, the low-power clock's
+/// selection among it: every word of the two holds at the end what it held.
+#[test]
+fn the_power_down_leaves_every_word_as_the_power_up_found_it() {
+    use oer_portable_machine_model::{Access, Direction};
+
+    let log = JournalLog::<FromFacts, Unmarked>::new(FromFacts);
+    log.begins_at_the_reset();
+    let mut radio = clocks_and_phy(&log).clocks;
+    let mut clocked = radio.hold_wifi();
+    let from = log.accesses().len();
+    clocked.power_up();
+    let up = log.accesses().len();
+    clocked.power_down();
+    assert!(log.accesses().len() > up);
+    let made = log.accesses().split_off(from);
+    for word in &made {
+        let same = |access: &&Access| access.place() == word.place();
+        // Nothing is written unread, so the first access found the word.
+        let (Some(found), Some(left)) = (made.iter().find(same), made.iter().rfind(same)) else {
+            panic!("the word itself is among them");
+        };
+        assert_eq!(found.direction, Direction::Read, "{word:?}");
+        assert!(found.has_the_word_of(left), "{found:?} {left:?}");
     }
 }

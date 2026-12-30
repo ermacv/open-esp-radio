@@ -25,14 +25,14 @@
 
 use core::task::{Context, Poll};
 
+use crate::client::{HaltedMac, MacAtRest, ResetMac};
+use crate::places::MacPlaces;
 use oer_portable_machine_mmio::ChipPlaces;
 use oer_portable_memory_hand_over::exchange::{Answering, Asked, Asking, Exchange, LetGo};
 use oer_portable_memory_hand_over::{AtomicWaker, QueueNotify};
 use oer_portable_memory_hand_over::{Latch, LatchRaise, LatchTake};
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 use oer_protocols_radio_regulatory::QuarterDbm;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, MacAtRest, ResetMac};
-use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 
 /// The port's question for its MAC: a run is to begin.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -59,7 +59,7 @@ pub struct TuneFailed;
 
 /// The MAC at rest, home from its run, and how that run ended for the port.
 #[must_use = "the MAC goes home to the session"]
-pub enum Home<M: RadioPlaces = ChipPlaces> {
+pub enum Home<M: MacPlaces = ChipPlaces> {
     /// The run ended by its stop, or by what the session itself told the port. The PHY stays
     /// registered, unless it failed.
     Ended(MacAtRest<M>),
@@ -91,7 +91,7 @@ pub type Asks = oer_portable_values_bounded::Set<SessionAsks>;
 /// The link's places, `N` the notify of the port's task: a pend of its level's
 /// line. The session's end wakes through an ordinary waker, from above. The
 /// composition places it once and splits it once.
-pub struct Link<N, M: RadioPlaces = ChipPlaces> {
+pub struct Link<N, M: MacPlaces = ChipPlaces> {
     mac: Exchange<NeedsMac, Lent<M>, AtomicWaker, N>,
     channel: Exchange<Ghz2_4Channel, Tuned, AtomicWaker, N>,
     reset: Exchange<HaltedMac<M>, Reset<M>, AtomicWaker, N>,
@@ -100,7 +100,7 @@ pub struct Link<N, M: RadioPlaces = ChipPlaces> {
     port: N,
 }
 
-impl<N: QueueNotify, M: RadioPlaces> Link<N, M> {
+impl<N: QueueNotify, M: MacPlaces> Link<N, M> {
     /// The link, `port` making each notify of the port's task.
     pub fn new(port: impl Fn() -> N) -> Self {
         Self {
@@ -229,7 +229,7 @@ pub(crate) fn poll_served<Q, A, N: QueueNotify>(
 }
 
 /// The port's two questions of a run that goes on, each in its place.
-pub(crate) struct Questions<N: 'static, M: RadioPlaces + 'static> {
+pub(crate) struct Questions<N: 'static, M: MacPlaces + 'static> {
     pub(crate) mac: Question<NeedsMac, Lent<M>, N>,
     pub(crate) channel: Question<Ghz2_4Channel, Tuned, N>,
 }
@@ -237,12 +237,12 @@ pub(crate) struct Questions<N: 'static, M: RadioPlaces + 'static> {
 /// The way of the MAC back to the session: its two questions, nothing of them in work. Each takes the
 /// MAC with it, so the state that has the MAC has them, and the one that waits for an answer has the
 /// asked end in its place.
-pub(crate) struct WayHome<N: 'static, M: RadioPlaces + 'static> {
+pub(crate) struct WayHome<N: 'static, M: MacPlaces + 'static> {
     pub(crate) reset: Ask<HaltedMac<M>, Reset<M>, N>,
     pub(crate) home: Ask<Home<M>, (), N>,
 }
 
-impl<N: QueueNotify, M: RadioPlaces> PortLink<N, M> {
+impl<N: QueueNotify, M: MacPlaces> PortLink<N, M> {
     /// The questions in their places, the way home, and the session's word that a stop is needed.
     pub(crate) const fn questions(self) -> (Questions<N, M>, WayHome<N, M>, StopNeeded) {
         let Self {
@@ -262,7 +262,7 @@ impl<N: QueueNotify, M: RadioPlaces> PortLink<N, M> {
 
 /// The port's ends of the link.
 #[must_use = "the port asks the session through them alone"]
-pub struct PortLink<N: 'static, M: RadioPlaces + 'static = ChipPlaces> {
+pub struct PortLink<N: 'static, M: MacPlaces + 'static = ChipPlaces> {
     /// For the MAC.
     pub mac: Ask<NeedsMac, Lent<M>, N>,
     /// For a channel, the MAC quiet or its core not open yet.
@@ -303,7 +303,7 @@ impl StopNeeded {
 }
 
 /// The session's ends of the link.
-pub struct SessionLink<N: QueueNotify + 'static, M: RadioPlaces + 'static = ChipPlaces> {
+pub struct SessionLink<N: QueueNotify + 'static, M: MacPlaces + 'static = ChipPlaces> {
     /// The port's question for its MAC.
     pub mac: Answers<NeedsMac, Lent<M>, N>,
     /// What the port asks while it has it.
@@ -311,7 +311,7 @@ pub struct SessionLink<N: QueueNotify + 'static, M: RadioPlaces + 'static = Chip
 }
 
 /// The session's ends of the link for one run.
-pub struct RunLink<N: QueueNotify + 'static, M: RadioPlaces + 'static = ChipPlaces> {
+pub struct RunLink<N: QueueNotify + 'static, M: MacPlaces + 'static = ChipPlaces> {
     /// A channel.
     pub channel: Answers<Ghz2_4Channel, Tuned, N>,
     /// A halted MAC.

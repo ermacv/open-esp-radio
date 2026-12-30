@@ -27,8 +27,9 @@ use oer_soc_espressif_esp32s31_pac::{
 
 use oer_ip_espressif_tsens_block::RangeSince;
 use oer_ip_espressif_wifi_mac_block::{AtReset, Mac, Open, receive::Limits};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     client::{LendsRadio, OpenMac, ResetMac, WifiOff},
+    places::MacPlaces,
     registers::{MacInterruptEventRegisters, RadioAccess, WifiRxDmaRegisters},
 };
 use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
@@ -115,7 +116,7 @@ pub fn with_phy_module<'l, A: Answers, M: Copy, R>(
 pub const DMA_MEMORY: core::ops::Range<usize> = 0x2f00_5100..0x2f01_f300;
 
 /// The radio's partitions over the memories of `log`, a journal or what stands before one.
-fn parts<H: Hook>(log: &H) -> RadioParts<HookedPlaces<'_, H>> {
+pub fn parts<H: Hook>(log: &H) -> RadioParts<HookedPlaces<'_, H>> {
     RadioParts {
         wifi_mac: WifiMacPeripherals::hooked(log),
         wifi_rx_dma: WifiRxDmaPeripherals::hooked(log),
@@ -131,7 +132,7 @@ fn parts<H: Hook>(log: &H) -> RadioParts<HookedPlaces<'_, H>> {
 }
 
 /// The radio's share of a clock tree over the memories of `log`. No access.
-fn reference<H: Hook>(log: &H) -> Reference {
+pub fn reference<H: Hook>(log: &H) -> Reference {
     let boot = BootPeripherals::hooked(log);
     let (_trunk, shares) = BootClocks::new(boot.hp_sys_clkrst_boot_clock).share_out();
     shares.radio
@@ -143,7 +144,7 @@ pub struct ClocksAndPhy<P: RadioPlaces> {
     pub phy: PhyPartition<P>,
 }
 
-impl<P: RadioPlaces> LendsRadio for ClocksAndPhy<P> {
+impl<P: MacPlaces> LendsRadio for ClocksAndPhy<P> {
     type Placement = P;
     fn clocks(&mut self) -> &mut RadioClocks<P> {
         &mut self.clocks
@@ -170,14 +171,9 @@ fn clocks_and_phy<H: Hook>(log: &H) -> ClocksAndPhy<HookedPlaces<'_, H>> {
 
 /// The Wi-Fi MAC's registers over `log`, the MAC taken as open.
 fn mac<H: Hook>(log: &H) -> OpenMac<HookedPlaces<'_, H>> {
-    let RadioParts {
-        wifi_mac,
-        wifi_interrupts,
-        mac_local_time,
-        ..
-    } = parts(log);
-    RadioAccess::new(wifi_mac, wifi_interrupts, mac_local_time)
-        .modelled(|_off| Open::of_modelled(Mac::hooked(log)))
+    let partitions = RadioHardware::compose(parts(log), DMA_MEMORY).split(reference(log));
+    let (off, _walker) = RadioAccess::new(partitions.wifi);
+    off.modelled(|_off| Open::of_modelled(Mac::hooked(log)))
 }
 
 /// Lend `run` the Wi-Fi MAC's registers over `log`.
@@ -213,12 +209,12 @@ pub fn with_mac_parts<'l, H: Hook, R>(log: &'l H, run: impl FnOnce(MacParts<'l, 
 }
 
 /// `access` taken as the MAC of a run, whose timers may run too: nothing is written for it.
-pub fn running<P: RadioPlaces>(access: OpenMac<P>) -> OpenMac<P> {
+pub fn running<P: MacPlaces>(access: OpenMac<P>) -> OpenMac<P> {
     access.modelled_run()
 }
 
 /// `access` taken as a MAC at its reset, which no block went through: nothing is written for it.
-pub fn at_reset<P: RadioPlaces>(access: OpenMac<P>) -> ResetMac<P> {
+pub fn at_reset<P: MacPlaces>(access: OpenMac<P>) -> ResetMac<P> {
     access.modelled(|mac| AtReset::of_modelled(mac.into_modelled()))
 }
 

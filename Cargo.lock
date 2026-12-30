@@ -4296,7 +4296,9 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-drivers-radio-ieee80211"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "oer-ip-espressif-modem-pwr-block",
+ "oer-ip-espressif-wifi-bb-block",
  "oer-ip-espressif-wifi-mac-block",
  "oer-ip-espressif-wifi-mac-model",
  "oer-ip-espressif-wifi-mac-receive-order",
@@ -4329,9 +4331,11 @@ dependencies = [
  "oer-soc-espressif-esp32s31-testing-radio",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
+ "oer-soc-espressif-family-radio-coex",
  "oer-soc-espressif-family-radio-ieee80211-policy",
  "oer-soc-espressif-family-radio-ieee80211-receive-keeper",
  "oer-soc-espressif-family-radio-ieee80211-transmit-book",
+ "static_assertions",
 ]
 
 [[package]]
@@ -4357,6 +4361,7 @@ dependencies = [
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-protocols-radio-regulatory",
+ "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model",
@@ -4480,7 +4485,6 @@ dependencies = [
  "oer-soc-espressif-family-drivers-pmu",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
- "oer-soc-espressif-family-radio-coex",
  "oer-soc-espressif-family-radio-modem-clock",
  "oer-tools-test-ui-cases",
  "static_assertions",
@@ -4935,6 +4939,7 @@ dependencies = [
  "oer-ip-espressif-wifi-mac-block",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
+ "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",

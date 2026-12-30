@@ -48,9 +48,9 @@ use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::OpenMac;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::ResponseSnr;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{NoDenial, TxSent};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Block, Room};
 use service::{AmpduAir, Disturb, SingleAir, StreamCipher, StreamEnded, StreamPpdu, Streamed};
 

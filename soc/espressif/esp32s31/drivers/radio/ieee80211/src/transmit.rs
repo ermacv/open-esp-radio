@@ -51,6 +51,8 @@ use oer_ip_espressif_wifi_mac_block::{
 use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, Protection, SnrSample};
 use oer_protocols_ieee80211_wire::power::Snr;
 
+use crate::client::ResetMac;
+use crate::places::MacPlaces;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_ip_espressif_wifi_mac_block::registers::dictionaries::Interface as MacInterface;
 use oer_ip_espressif_wifi_mac_block::transmit::TxQueues;
@@ -76,8 +78,6 @@ use oer_protocols_ieee80211_wire::ampdu::{
 use oer_protocols_ieee80211_wire::phy::{LegacyRate, PhyRate};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
-use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
     AirIs, Device, DeviceTypes, Ended, Laid, Linked, Linking, Links, Next, Rests, Settled,
 };
@@ -281,7 +281,7 @@ enum TakenBack {
 }
 
 /// Who ends the chain a view of an end names.
-enum EndedBy<'d, 'a, 'm, M: RadioPlaces> {
+enum EndedBy<'d, 'a, 'm, M: MacPlaces> {
     /// The MAC: the right to what it says of the end, which it holds until
     /// the settlement takes it.
     Mac(MacTxEnd, Starts<'d, 'a, 'm, M>),
@@ -434,7 +434,7 @@ impl<C: Copy, const N: usize> TxAir<C, N> {
     /// (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`): a chain on a queue
     /// ends aborted, for its settlement; one held for the reset and an ended
     /// one keep the end they have. The MAC at its reset is the proof.
-    pub fn ended_by_reset<M: RadioPlaces>(&mut self, _mac: &ResetMac<M>) {
+    pub fn ended_by_reset<M: MacPlaces>(&mut self, _mac: &ResetMac<M>) {
         for air in &mut self.queues {
             let (chain, sent) = match *air {
                 Air::Free | Air::Settled { .. } => continue,
@@ -447,7 +447,7 @@ impl<C: Copy, const N: usize> TxAir<C, N> {
 
     /// The place's take-down at the MAC's reset. A chain not settled is let go:
     /// its records are the book's, which the engine empties.
-    pub fn retire<M: RadioPlaces>(air: Occupied<'_, Self>, _mac: &ResetMac<M>) {
+    pub fn retire<M: MacPlaces>(air: Occupied<'_, Self>, _mac: &ResetMac<M>) {
         let (Self { .. }, _) = Occupied::vacate(air);
     }
 
@@ -538,7 +538,7 @@ pub struct TxDevice<
     const N: usize,
     const BYTES: usize,
 > where
-    M: RadioPlaces,
+    M: MacPlaces,
     K: SettleCounter + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
@@ -551,7 +551,7 @@ pub struct TxDevice<
 }
 
 /// The MAC's queues, as the device has them.
-pub enum TxMac<'a, 'm, M: RadioPlaces> {
+pub enum TxMac<'a, 'm, M: MacPlaces> {
     /// Of a MAC that runs, with the powers of its channel
     /// ([`ChannelPowers`](crate::powers::ChannelPowers)).
     Runs(
@@ -676,7 +676,7 @@ where
 }
 
 /// What starts a chain: the MAC of a free queue, with the powers of its channel.
-pub struct Starts<'d, 'a, 'm, M: RadioPlaces> {
+pub struct Starts<'d, 'a, 'm, M: MacPlaces> {
     mac: &'d mut TxQueues<'m, M::WifiMac, DmaWindow>,
     powers: &'a TxPowerTable,
 }
@@ -724,7 +724,7 @@ where
 /// A chain that was ready, its queue free: with the MAC that starts it.
 pub struct TxNext<'d, 'a, 'm, M, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
 where
-    M: RadioPlaces,
+    M: MacPlaces,
     K: SettleCounter + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
@@ -749,7 +749,7 @@ pub struct TxEnded<
     const N: usize,
     const BYTES: usize,
 > where
-    M: RadioPlaces,
+    M: MacPlaces,
     K: SettleCounter + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
@@ -760,7 +760,7 @@ pub struct TxEnded<
 impl<M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize> DeviceTypes
     for TxDevice<'_, '_, M, Caps, K, R, C, B, PLACE, N, BYTES>
 where
-    M: RadioPlaces,
+    M: MacPlaces,
     K: SettleCounter + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
@@ -790,7 +790,7 @@ where
     /// The first queue whose chain `mac` ended, and what it says of it; else the first whose bound
     /// came. The MAC's two words of the queues' ends are read once, and only with a chain
     /// on the air.
-    fn ended_by_mac<M: RadioPlaces>(
+    fn ended_by_mac<M: MacPlaces>(
         &self,
         mac: &TxQueues<'_, M::WifiMac, DmaWindow>,
     ) -> Option<(Index<TX_QUEUES>, Look)>
@@ -828,7 +828,7 @@ enum Look {
 impl<M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
     TxDevice<'_, '_, M, Caps, K, R, C, B, PLACE, N, BYTES>
 where
-    M: RadioPlaces,
+    M: MacPlaces,
     K: SettleCounter + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
@@ -853,7 +853,7 @@ where
 impl<'a, 'm, M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
     Device<N, BYTES, TX_QUEUES, C, Caps> for TxDevice<'a, 'm, M, Caps, K, R, C, B, PLACE, N, BYTES>
 where
-    M: RadioPlaces,
+    M: MacPlaces,
     Caps: Ieee80211Capabilities,
     K: SettleCounter + Clock + ?Sized,
     B: Brand<Window = DmaWindow>,
@@ -1220,7 +1220,7 @@ where
 impl<'d, 'a, 'm, M, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize> Linked<C>
     for TxLinked<'d, 'a, Starts<'d, 'a, 'm, M>, K, R, C, B, PLACE, N, BYTES>
 where
-    M: RadioPlaces,
+    M: MacPlaces,
     K: SettleCounter + Clock + ?Sized,
     B: Brand<Window = DmaWindow>,
     C: Copy,
@@ -1261,7 +1261,7 @@ where
 impl<'d, 'a, 'm, M, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize> Next<C>
     for TxNext<'d, 'a, 'm, M, K, R, C, B, PLACE, N, BYTES>
 where
-    M: RadioPlaces,
+    M: MacPlaces,
     K: SettleCounter + Clock + ?Sized,
     B: Brand<Window = DmaWindow>,
     C: Copy,
@@ -1433,7 +1433,7 @@ fn aggregate_outcome(is: EndIs, completion: &MacTxBlockAckCompletion) -> TxAggre
 impl<'d, 'a, 'm, M, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize> Ended<C>
     for TxEnded<'d, 'a, 'm, M, K, R, C, B, PLACE, N, BYTES>
 where
-    M: RadioPlaces,
+    M: MacPlaces,
     K: SettleCounter + Clock + ?Sized,
     B: Brand<Window = DmaWindow>,
     R: TxIndication,

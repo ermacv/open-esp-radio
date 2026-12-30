@@ -248,4 +248,3 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "hil/images/station-two-harts/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "hil/images/station-two-harts", classes = ["unexpected-hardware"], stays = "start" }
 
 [nonterminal]
-"soc/espressif/esp32s31/hal/src/radio/ieee80211/client.rs:crate::radio::ieee80211::client::impl WifiOn <'_ , R >::reset_halted:reset-method:reset:1" = "the MAC's own reset, by the line its owner lends"

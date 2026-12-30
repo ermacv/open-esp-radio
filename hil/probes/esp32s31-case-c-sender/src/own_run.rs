@@ -3,6 +3,11 @@
 //! walker) and the stop (the walker's edge, the MAC's halt, its block's reset, the release).
 
 use core::mem::MaybeUninit;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
+    client::{HaltedMac, OpenMac, PreparedMac, ResetMac},
+    init::MacColdStartConfig,
+    registers::WifiRxDmaRegisters,
+};
 
 use oer_ip_espressif_wifi_mac_block::RxUnitsPerInterrupt;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
@@ -25,15 +30,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     start::prepare,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
+use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
-use oer_soc_espressif_esp32s31_hal::{
-    layouts::DmaWindow,
-    radio::ieee80211::{
-        client::{HaltedMac, OpenMac, PreparedMac, ResetMac},
-        init::MacColdStartConfig,
-        registers::WifiRxDmaRegisters,
-    },
-};
 
 use crate::radio::{self, Identity, READY_WITHIN, RadioTimer, Sources};
 

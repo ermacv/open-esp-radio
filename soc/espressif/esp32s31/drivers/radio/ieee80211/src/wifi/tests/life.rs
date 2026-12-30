@@ -3,11 +3,11 @@
 
 use super::session::{Question, Went, apart};
 use super::*;
+use crate::over_journal::running;
 use crate::wifi::radio::Stands;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_protocols_ieee80211_contracts_lower_mac::Station;
 use oer_protocols_ieee80211_contracts_lower_mac::life::forge;
-use oer_soc_espressif_esp32s31_testing_radio::running;
 use suite::Harness as _;
 
 /// How a run ends, or a start that makes none.

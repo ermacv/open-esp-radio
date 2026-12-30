@@ -2,8 +2,8 @@
 //! journal: what went is read where the hardware reads it, from the queue's words
 //! and its chain of descriptors.
 
+use crate::over_journal::at_reset;
 use oer_ip_espressif_wifi_mac_block::with_open;
-use oer_soc_espressif_esp32s31_testing_radio::at_reset;
 use std::vec::Vec;
 
 use oer_ip_espressif_wifi_mac_block::TX_FCS_BYTES;
@@ -120,12 +120,12 @@ pub(crate) trait Seat {
 }
 
 /// The book and the device alone.
-struct TheDevice<'a, 'm, M: RadioPlaces, B: Brand<Window = DmaWindow>> {
+struct TheDevice<'a, 'm, M: MacPlaces, B: Brand<Window = DmaWindow>> {
     port: SuitePort<'a, 'm, M, B>,
     reset: &'a ResetMac<M>,
 }
 
-impl<'a, 'm, M: RadioPlaces, B: Brand<Window = DmaWindow>> Seat for TheDevice<'a, 'm, M, B> {
+impl<'a, 'm, M: MacPlaces, B: Brand<Window = DmaWindow>> Seat for TheDevice<'a, 'm, M, B> {
     type Port = SuitePort<'a, 'm, M, B>;
     type Caps = ModelCaps;
     fn port(&mut self) -> &mut Self::Port {

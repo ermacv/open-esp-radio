@@ -27,6 +27,7 @@ oer-portable-values-bounded = { path = "../../../../../../portable/values/bounde
 oer-protocols-radio-regulatory = { path = "../../../../../../protocols/radio/regulatory" }
 
 [dev-dependencies]
+oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../ieee80211" }
 oer-portable-values-address-space = { path = "../../../../../../portable/values/address-space" }
 oer-ip-espressif-fe-model = { path = "../../../../../../ip/espressif/fe/model" }
 oer-portable-time-model = { path = "../../../../../../portable/time/model" }

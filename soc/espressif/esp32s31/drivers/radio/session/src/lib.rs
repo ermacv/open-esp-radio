@@ -40,9 +40,13 @@ use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_time_values::Instant;
 use oer_protocols_radio_regulatory::QuarterDbm;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::{
+    LendsRadio, MacAtRest, UnresetMac, WifiOff, WifiOn,
+};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{
     Answers, Home, Lent, NeedsMac, NoRadio, RunLink, SessionLink, TuneFailed, Tuned,
 };
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::places::MacPlaces;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::owner::{Tracking, tracking_due};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::PhyParamTrackingOutcome;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{WaitTally, short_settle};
@@ -53,11 +57,7 @@ use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     SAR_I2C_RESET_SETTLE, SensorSupply,
 };
 use oer_soc_espressif_esp32s31_hal::radio::clocks::{RadioClocks, WifiBusHeld};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{
-    LendsRadio, MacAtRest, UnresetMac, WifiOff, WifiOn,
-};
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
-use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 
 mod channel;
 mod policy;
@@ -77,14 +77,14 @@ pub struct Release;
 
 /// What Wi-Fi's level stands on: the registered PHY's guard, by which it comes to the radio's clocks while the
 /// PHY holds its own, and which has the PHY's words in the MAC's block. The session alone knows both.
-pub struct OnPhy<'g, 'p, 'a, T, P: RadioPlaces>(pub &'g mut Phy<'p, 'a, T, P>)
+pub struct OnPhy<'g, 'p, 'a, T, P: MacPlaces>(pub &'g mut Phy<'p, 'a, T, P>)
 where
     T: Timer + SettleCounter + WaitTally;
 
 impl<T, P> LendsRadio for OnPhy<'_, '_, '_, T, P>
 where
     T: Timer + SettleCounter + WaitTally,
-    P: RadioPlaces,
+    P: MacPlaces,
 {
     type Placement = P;
 
@@ -99,7 +99,7 @@ where
 
 /// What a run is served with: the powered sensor, the timer, the application's
 /// policy and what the PHY's operations are observed by.
-pub struct With<'w, 's, T, P: RadioPlaces, O> {
+pub struct With<'w, 's, T, P: MacPlaces, O> {
     /// The sensor, powered: RF is open, or opened by the run.
     pub sensor: &'w mut Powered<'s, SensorSupply<P>>,
     /// The application level's timer.
@@ -120,7 +120,7 @@ enum Next<H, R, C> {
 
 /// What one turn of a run did ([`Run::turn`]).
 #[must_use = "the MAC that came home is the body's to give back"]
-pub enum Turned<P: RadioPlaces> {
+pub enum Turned<P: MacPlaces> {
     /// A channel was tuned, or was not.
     Channel(Tuned),
     /// A tracking pass ran, and each child's outcome; or it failed, and the
@@ -179,7 +179,7 @@ impl Run {
     ) -> Result<Self, MacAtRest<P>>
     where
         T: Timer + SettleCounter + WaitTally,
-        P: RadioPlaces,
+        P: MacPlaces,
         N: QueueNotify,
         O: PhyObserver + Copy,
     {
@@ -210,7 +210,7 @@ impl Run {
     ) -> Turned<P>
     where
         T: Timer + SettleCounter + WaitTally,
-        P: RadioPlaces,
+        P: MacPlaces,
         N: QueueNotify,
         O: PhyObserver + Copy,
     {
@@ -315,7 +315,7 @@ pub async fn serve<T, P, N, O>(
 ) -> (MacAtRest<P>, After)
 where
     T: Timer + SettleCounter + WaitTally,
-    P: RadioPlaces,
+    P: MacPlaces,
     N: QueueNotify,
     O: PhyObserver + Copy,
 {
@@ -342,7 +342,7 @@ async fn ready<T, P, O>(
 ) -> Result<(), NoRadio>
 where
     T: Timer + SettleCounter + WaitTally,
-    P: RadioPlaces,
+    P: MacPlaces,
     O: PhyObserver + Copy,
 {
     match phy.rf() {
@@ -367,7 +367,7 @@ where
 fn next_pass<T, P, O>(phy: &Phy<'_, '_, T, P>, with: &With<'_, '_, T, P, O>) -> Instant
 where
     T: Timer + SettleCounter + WaitTally,
-    P: RadioPlaces,
+    P: MacPlaces,
 {
     let now = with.timer.now();
     match tracking_due(phy.state(), now, with.policy.tracking_period) {
@@ -387,7 +387,7 @@ async fn track<T, P, O>(
 ) -> Result<PhyParamTrackingOutcome, PhyFault>
 where
     T: Timer + SettleCounter + WaitTally,
-    P: RadioPlaces,
+    P: MacPlaces,
     O: PhyObserver + Copy,
 {
     let mut observer = with.observer;
@@ -417,7 +417,7 @@ fn tune<T, P, O>(
 ) -> Result<Option<QuarterDbm>, PhyFault>
 where
     T: Timer + SettleCounter + WaitTally,
-    P: RadioPlaces,
+    P: MacPlaces,
     O: PhyObserver + Copy,
 {
     let Rf::Open(open) = phy.rf() else {
@@ -433,7 +433,7 @@ where
 fn width<T, P>(phy: &mut Phy<'_, '_, T, P>) -> PhyChannelWidth
 where
     T: Timer + SettleCounter + WaitTally,
-    P: RadioPlaces,
+    P: MacPlaces,
 {
     match phy.rf() {
         Rf::Open(open) => open.channel().width,
@@ -464,7 +464,7 @@ enum Came<A, B> {
 }
 
 /// What the session owns for its life, each in its owner's frame, everything off.
-pub struct Radio<'r, 'a, T, P: RadioPlaces>
+pub struct Radio<'r, 'a, T, P: MacPlaces>
 where
     T: Timer + SettleCounter + WaitTally,
 {
@@ -490,7 +490,7 @@ pub async fn session<T, P, N, R, O>(
 ) -> !
 where
     T: Timer + SettleCounter + WaitTally,
-    P: RadioPlaces,
+    P: MacPlaces,
     N: QueueNotify,
     R: QueueNotify,
     O: PhyObserver + Copy,

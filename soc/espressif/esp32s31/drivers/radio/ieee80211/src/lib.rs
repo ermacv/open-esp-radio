@@ -51,14 +51,20 @@ use oer_soc_espressif_family_contracts_platform::LevelRun;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Served, Spares, Stop};
 
 pub mod capabilities;
+pub mod client;
 pub mod he;
+pub mod init;
 pub mod life;
 pub mod link;
 mod mac;
+#[cfg(test)]
+pub(crate) mod over_journal;
+pub mod places;
 mod port;
 pub mod power;
 pub mod powers;
 pub mod received;
+pub mod registers;
 mod ring;
 pub mod run;
 pub mod server;

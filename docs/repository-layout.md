@@ -294,9 +294,8 @@ is `ip/<vendor>/testing/words`, taken as a model is.
 - Two packages have a role their folder does not say
   ([the table](../tools/test/layers/README.md#roles)), each until its code is what
   the folder says.
-- HAL production files that wait or poll are listed with exact counts: modules of
-  `system::boot` and `radio::ieee80211`, until the boot's sequence and the Wi-Fi
-  engine's life leave the HAL.
+- HAL production files that wait or poll are listed with exact counts: those of
+  `system::boot`, until the boot's sequence leaves the HAL.
 
 The layer tests hold the roles and the HAL's files each in a list of its own,
 with what ends it, that only shrinks. No normal dependency is outside

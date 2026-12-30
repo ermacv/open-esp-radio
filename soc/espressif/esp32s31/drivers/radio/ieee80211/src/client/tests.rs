@@ -2,26 +2,22 @@
 //! out, and a second life as the first.
 
 use super::{LendsRadio, WifiOff, WifiOn};
-use crate::radio::clocks::{RadioClocks, WifiBusHeld};
-use crate::radio::over_journal::running;
-use crate::radio::over_journal::{ClocksAndPhy, clocks_and_phy, with_phy_module};
-use crate::radio::over_journal::{MacParts, wifi_off, with_mac_parts};
-use crate::radio::partitions::RadioHardware;
-use crate::radio::phy::{PhyChannelWidth, PhyModule};
+use crate::over_journal::running;
+use crate::over_journal::{ClocksAndPhy, clocks_and_phy, with_phy_module};
+use crate::over_journal::{MacParts, wifi_off, with_mac_parts};
 use core::future::Future as _;
 use core::task::{Context, Poll, Waker};
 use oer_ip_espressif_wifi_mac_block::Mac;
 use oer_ip_espressif_wifi_mac_block::{receive::WalkerEdge, registers::resets};
-use oer_portable_machine_mmio::{Block, ResetLine, hook::Hooked};
+use oer_portable_machine_mmio::ResetLine;
 use oer_portable_machine_model::JournalPlaces;
-use oer_portable_machine_model::{
-    Access, Direction, JournalLog, Probe, Unmarked, compare_runs, offset,
-};
-use oer_soc_espressif_esp32s31_pac::{
-    hp_sys_clkrst::{HpSysClkrstRadio, modem_ctrl0::RegModemClkEn},
-    instances,
-};
+use oer_portable_machine_model::{Access, Direction, JournalLog, Unmarked, compare_runs, offset};
+use oer_soc_espressif_esp32s31_hal::radio::clocks::{RadioClocks, WifiBusHeld};
+use oer_soc_espressif_esp32s31_hal::radio::phy::{PhyChannelWidth, PhyModule};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
+use oer_soc_espressif_esp32s31_testing_models::radio::{
+    AtTheMac, RegModemClkEn, Reset, mac_reset_line, modem_bus_gate,
+};
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 type Log = JournalLog<FromFacts, Unmarked>;
@@ -91,16 +87,6 @@ fn pulse<L: ResetLine<resets::Mac>>(line: &L) {
     line.release();
 }
 
-/// The partition round-trips through the level's owner without MMIO.
-#[test]
-fn wifi_off_returns_its_partition() {
-    let log = Log::marked(FromFacts);
-    let partitions = RadioHardware::compose(crate::radio::over_journal::parts(&log), 0..0)
-        .split(crate::radio::over_journal::reference(&log));
-    let (off, rx_dma) = WifiOff::from_partition(partitions.wifi);
-    let _partition = off.into_partition(rx_dma);
-}
-
 /// Clocks, then power; the body; the power, then the clocks: the same accesses
 /// as those made one by one.
 #[test]
@@ -116,49 +102,19 @@ fn the_level_is_clocks_then_power_and_back() {
         },
         |log| {
             over(log, |_, mut below, mut wifi| {
-                let _powered = below.clocks.hold_wifi().power_up();
+                let held = below.clocks.switch_wifi_on();
                 // Its bank, the last of the way up.
                 wifi.mac
                     .power_interrupts
                     .opened(&())
                     .mask_all_power_interrupts();
-                pulse(&below.clocks.mac_reset(&WifiBusHeld::by_a_module()));
-                below
-                    .phy
-                    .write_back_in_the_mac(WIDTH, &WifiBusHeld::by_a_module());
-                let mut clocked = below.clocks.wifi_held();
-                clocked.power_down();
-                clocked.release();
+                pulse(&below.clocks.mac_reset(held.bus()));
+                below.phy.write_back_in_the_mac(WIDTH, held.bus());
+                below.clocks.switch_wifi_off(&held);
             });
         },
     );
     assert_eq!(parted, None);
-}
-
-/// Wi-Fi's power-down takes back all its power-up wrote, the low-power clock's
-/// selection among it: every word of the two holds at the end what it held.
-#[test]
-fn the_power_down_leaves_every_word_as_the_power_up_found_it() {
-    let mut log = Log::new(FromFacts);
-    over(&mut log, |log, mut below, _| {
-        let clocked = below.clocks.hold_wifi();
-        let from = log.accesses().len();
-        let _powered = clocked.power_up();
-        let selected = writes(log).len();
-        below.clocks.wifi_held().power_down();
-        assert!(writes(log).len() > selected);
-        let made = log.accesses().split_off(from);
-        for word in &made {
-            let same = |access: &&Access| access.place() == word.place();
-            // Nothing is written unread, so the first access found the word.
-            let (Some(found), Some(left)) = (made.iter().find(same), made.iter().rfind(same))
-            else {
-                panic!("the word itself is among them");
-            };
-            assert_eq!(found.direction, Direction::Read, "{word:?}");
-            assert!(found.has_the_word_of(left), "{found:?} {left:?}");
-        }
-    });
 }
 
 /// A life let go in its middle ends as one whose body ended there.
@@ -224,19 +180,11 @@ fn a_second_life_is_as_the_first() {
     over(&mut log, |log, mut below, mut wifi| {
         let mut ends = [0; 2];
         for end in &mut ends {
-            (wifi, ()) = at_once(wifi.on(&mut below, async |on, mac| {
-                assert!(
-                    on.over()
-                        .clocks()
-                        .holds(crate::power::clock::ModemClockModule::Wifi)
-                );
+            (wifi, ()) = at_once(wifi.on(&mut below, async |_on, mac| {
+                assert!(is_open(&log.accesses()));
                 (mac.into(), ())
             }));
-            assert!(
-                !below
-                    .clocks
-                    .holds(crate::power::clock::ModemClockModule::Wifi)
-            );
+            assert!(!is_open(&log.accesses()));
             *end = writes(log).len();
         }
         let [first, second] = ends;
@@ -252,11 +200,7 @@ fn a_second_life_is_as_the_first() {
 /// Whether the modem's register bus is open behind `made`.
 fn is_open(made: &[Access]) -> bool {
     let gate = made.iter().rev().find_map(|access| {
-        let gate = access.by(|at| {
-            HpSysClkrstRadio::<Hooked<'_, Probe, instances::HpSysClkrst>>::new(Block::hooked(at))
-                .read_modem_ctrl0()
-                .reg_modem_clk_en()
-        });
+        let gate = access.by(modem_bus_gate);
         gate.filter(|_| access.direction == Direction::Write)
     });
     gate == Some(RegModemClkEn::Enabled)
@@ -270,7 +214,7 @@ fn a_start_with_rf_closed_writes_into_an_open_bus() {
     let log = Log::new(FromFacts);
     let log = &log;
     let mut wifi = wifi_off(log);
-    with_phy_module(log, |mut module, _sensor| {
+    with_phy_module(log, |mut module| {
         // The PHY's registration holds its module over the first start.
         let _registered = module.clocked();
         for _ in 0..2 {
@@ -305,7 +249,7 @@ fn a_start_with_rf_closed_writes_into_an_open_bus() {
 fn erasure(fill: u32) -> std::vec::Vec<Access> {
     let log = Log::new(FromFacts);
     log.fill(fill);
-    Mac::<Hooked<'_, Log, instances::WifiMac>>::hooked(&log).erase_key_table();
+    Mac::<AtTheMac<'_, Log>>::hooked(&log).erase_key_table();
     writes(&log)
 }
 
@@ -323,23 +267,26 @@ fn a_stop_s_reset_ends_with_the_keys_erased() {
     const FILL: u32 = 0xcfff_ffff;
     log.fill(FILL);
     let log = &log;
-    with_mac_parts(log, |parts: MacParts<'_, FromFacts, Unmarked>| {
-        let MacParts {
-            mut radio,
-            access,
-            mut walker,
-            ..
-        } = parts;
-        let edge = WalkerEdge::of_modelled_ring(&mut walker);
-        let halted = running(access).halt(edge, log);
-        let from = writes(log).len();
-        let _mac = WifiOn::opened(&mut radio, &()).reset_halted(halted, WIDTH);
-        let made = writes(log).split_off(from);
-        let erasure = erasure(FILL);
-        let (before, last) = made.split_at(made.len() - erasure.len());
-        assert!(last == erasure, "nothing is written after them");
-        assert!(!before.iter().any(|write| is_of(&erasure, write)));
-    });
+    with_mac_parts(
+        log,
+        |parts: MacParts<'_, JournalLog<FromFacts, Unmarked>>| {
+            let MacParts {
+                mut radio,
+                access,
+                mut walker,
+                ..
+            } = parts;
+            let edge = WalkerEdge::of_modelled_ring(&mut walker);
+            let halted = running(access).halt(edge, log);
+            let from = writes(log).len();
+            let _mac = WifiOn::opened(&mut radio, &()).reset_halted(halted, WIDTH);
+            let made = writes(log).split_off(from);
+            let erasure = erasure(FILL);
+            let (before, last) = made.split_at(made.len() - erasure.len());
+            assert!(last == erasure, "nothing is written after them");
+            assert!(!before.iter().any(|write| is_of(&erasure, write)));
+        },
+    );
 }
 
 /// The first reset has no key to erase.
@@ -359,8 +306,6 @@ fn a_first_reset_writes_no_word_of_a_key() {
 /// follows it, and nothing goes before it.
 #[test]
 fn the_mac_block_reset_pulses_before_it_writes_back() {
-    use oer_soc_espressif_esp32s31_pac::{dictionaries::Reset, modem_syscon::ModemSysconResets};
-
     let log = Log::new(FromFacts);
     let log = &log;
     let mut below = clocks_and_phy(log);
@@ -377,15 +322,7 @@ fn the_mac_block_reset_pulses_before_it_writes_back() {
     let resets: std::vec::Vec<_> = pulse
         .iter()
         .filter(is_write)
-        .map(|write| {
-            write.by(|at| {
-                ModemSysconResets::<Hooked<'_, Probe, instances::ModemSyscon>>::new(Block::hooked(
-                    at,
-                ))
-                .read_modem_rst_conf()
-                .rst_wifimac()
-            })
-        })
+        .map(|write| write.by(mac_reset_line))
         .collect();
     assert_eq!(resets, [Some(Reset::Asserted), Some(Reset::Released)]);
     assert!(

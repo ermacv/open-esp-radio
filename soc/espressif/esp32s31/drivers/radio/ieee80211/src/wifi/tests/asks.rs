@@ -8,9 +8,9 @@ use std::boxed::Box;
 use std::sync::{Arc, Mutex, Once, PoisonError};
 use std::task::{Wake, Waker};
 
+use crate::registers::MacInterruptEventRegisters;
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_protocols_ieee80211_testing_conformance::Asked;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacInterruptEventRegisters;
 use oer_soc_espressif_family_interrupt_table::{Entry, Here, Leaves, Router};
 
 use crate::mac::tests::{FakeController, InterruptTable, WholePart, WholeToken, tokens};
