@@ -47,7 +47,7 @@ const LINES: usize = 4096;
 #[repr(C, align(64))]
 struct Line([AtomicU32; 16]);
 static CODE: [Line; LINES] = [const { Line([const { AtomicU32::new(0) }; 16]) }; LINES];
-const CALLS: usize = 3;
+const CALLS: usize = 384;
 static LIST: [AtomicU32; CALLS] = [const { AtomicU32::new(0) }; CALLS];
 
 /// `c.jr ra`, `c.nop`, `cm.push {ra}, -16`, `cm.popret {ra}, 16`, and the two of
@@ -142,7 +142,8 @@ fn cold(cache: &mut L1Cache) {
 
 /// `asked`: the kind in 7:5 and the half at which the line is left in 4:0.
 pub(crate) fn window(counters: &mut CacheCounters, cache: &mut L1Cache, asked: u8) -> Window {
-    let (kind, h) = (asked >> 5, usize::from(asked & 31));
+    // How many lines, by doubling; each is left by its octets 60 and 61, or to 63.
+    let (kind, lines, h) = (asked >> 5, 1 << (asked & 31), 30);
     let gives = |at: usize| at as u32 * 7 & 0x7ff;
     for (at, words) in CODE.iter().enumerate() {
         // A line between two that are called is entered by nobody.
@@ -156,9 +157,10 @@ pub(crate) fn window(counters: &mut CacheCounters, cache: &mut L1Cache, asked: u
         }
     }
     let mut expected = 0_u32;
-    // One line, and two of the set that the line behind it is of: these stay if nobody asks for that one.
+    // Each line, and two of the set that the line behind it is of: these stay if nobody asks for that one.
     let mut calls = 0;
-    for (at, to) in [2, 3 + 256, 3 + 512].into_iter().zip(&LIST) {
+    let ats = (0..lines).flat_map(|n| [2 + 2 * n, 3 + 2 * n + 256, 3 + 2 * n + 512]);
+    for (at, to) in ats.zip(&LIST) {
         to.store(
             CODE[at].0.as_ptr().addr() as u32 + ENTRY as u32 * 2,
             Relaxed,
@@ -166,7 +168,7 @@ pub(crate) fn window(counters: &mut CacheCounters, cache: &mut L1Cache, asked: u
         expected += gives(at);
         calls += 1;
     }
-    let rounds = 4096;
+    let rounds = 256;
     let mut numbers = [0_u32; 10];
     interrupt_free(|| {
         cold(cache);
