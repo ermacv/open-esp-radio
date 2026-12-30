@@ -23,6 +23,7 @@ use heapless::deque::DequeView;
 
 use crate::block::{Block, Group, Pool};
 use crate::tcp::flight::FlightView;
+use crate::tcp::noted::Has;
 use crate::tcp::reno::SynWent;
 use crate::tcp::rto::Rto;
 use crate::tcp::send::Given;
@@ -350,6 +351,26 @@ impl State {
     /// An active open, whose SYN is owed.
     pub(crate) const fn open(now: Instant, number: SequenceNumber, room: Room) -> Self {
         Self::Opening(Opening::new(now, number, room, Heard::Nothing))
+    }
+
+    /// Whether [`Self::cut`] may find something.
+    pub(crate) fn has<B, const SIZE: usize>(&self, stores: &Stores<'_, '_, B, SIZE>) -> Has {
+        let open = match self {
+            Self::Opening(opening) => {
+                return match opening.owes() {
+                    Owes::Syn => Has::Something,
+                    Owes::Nothing => Has::Nothing,
+                };
+            }
+            Self::Open(open) => open,
+        };
+        if matches!(open.owed, Owed::Now(_)) || matches!(open.asked, Asked::Owes(_)) {
+            return Has::Something;
+        }
+        match &open.ours {
+            Ours::Sending(sending) => sending.has(stores.send.stream()),
+            Ours::Acknowledged(_) => Has::Nothing,
+        }
     }
 
     /// What goes now.

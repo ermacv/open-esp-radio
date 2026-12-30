@@ -8,7 +8,7 @@ The core takes values and gives values. Work is chosen before it exists:
 `demands` lists what is ready, with its peer, flow and priority, without building
 a frame. `idle` says, with no walk of the running chains, that the list is
 certainly empty: no ARP reply, echo reply or DHCP message of the client's or the
-server's owed, no connection with a segment to send, no running chain
+server's owed, no connection that has something to send, no running chain
 with a head, and no neighbor entry owing a request (a look at each of the
 table's entries); `false` says only that work may be ready. A `Grant` chooses one piece, named by a serial that never returns and
 by the station address it was chosen for, so an old grant sends neither later
@@ -119,6 +119,14 @@ goes before it, and publishing takes what is ready. `next_end(&ends)` tells a so
 nobody holds a right to a result, and a socket whose ends are not all told is not opened anew. `SocketId::ends` gives the
 socket's `Ends`, which outlive its close. A socket opened again in the same core slot has another serial, so an
 earlier socket's `Ends` tells none of its ends.
+
+**Who goes next is asked of those who have something.** The walk of `demands` asks once whether any control work may be
+there, and begins at the datagrams where there is none: a run of them has none before each of its frames. A socket has
+work if its running chain has a head. A connection has a note (`tcp/noted.rs`), and the table their number: its places
+are changed through a guard alone, and as that ends the place is asked and both follow, so nobody writes a note. It says
+that something is there: a number that never went or was lost, an acknowledgement or a question owed, a timer that sends
+again. Whether it may go is asked where the segment is cut. In the core's tests each step compares the walk with one of
+every source, which reads no note.
 
 A local producer's work is declared, not sent: `declare` takes a command place
 with `send`'s refusals and no block, keeps the producer's tag in it and returns

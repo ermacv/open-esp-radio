@@ -261,8 +261,13 @@ impl<
             let mut first = None;
             let mut nowhere = None;
             let mut demands = core.demands(now, count);
-            while let Some(demand) = demands.find(|demand| goes(demand)) {
-                let grant = demand.grant();
+            loop {
+                let mut next = None;
+                demands.step(&mut next);
+                let Some(grant) = next else { break };
+                if !goes(grant.demand()) {
+                    continue;
+                }
                 let way = raised(port, &grant);
                 if way == Way::Nowhere {
                     nowhere = Some(grant);
@@ -311,9 +316,10 @@ impl<
         count: &C,
     ) -> Result<Transmitted<T, CREDITS>, Unsent> {
         let another = |core: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
-                       asked: Asked| {
+                       asked: Asked,
+                       next: &mut Option<Grant<B>>| {
             let takes = |demand: &Demand<B>| is_for::<P>(asked, demand.goes_to()) && goes(demand);
-            core.first(now, takes, count).map(Demand::grant)
+            core.first(now, takes, count, next);
         };
         self.fill(port, now, (next, another), produce, (&goes, &behind), count)
     }
@@ -340,7 +346,9 @@ impl<
             *next = None;
             return Err(Unsent::Nowhere);
         }
-        let none = |_: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>, _| None;
+        let none = |_: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+                    _,
+                    next: &mut Option<Grant<B>>| *next = None;
         self.fill(port, now, (next, none), produce, (&goes, &|_| 0), count)
     }
 
@@ -355,7 +363,8 @@ impl<
             impl FnOnce(
                 &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
                 Asked,
-            ) -> Option<Grant<B>>,
+                &mut Option<Grant<B>>,
+            ),
         ),
         produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
         (goes, behind): (impl Fn(&Demand<B>) -> bool, impl Fn(Flow) -> usize),
@@ -370,7 +379,7 @@ impl<
                 .as_ref()
                 .is_some_and(|grant| is_for::<P>(asked, grant.goes_to()))
             {
-                *next = another(core, asked);
+                another(core, asked, next);
             }
             let Some(grant) = &*next else {
                 sent = Err(Unsent::NothingWaits);
@@ -385,7 +394,7 @@ impl<
                     sent = Ok(Transmitted { ended, dscp });
                     let takes =
                         |demand: &Demand<B>| is_for::<P>(asked, demand.goes_to()) && goes(demand);
-                    *next = core.first(now, takes, count).map(Demand::grant);
+                    core.first(now, takes, count, next);
                     let runs = next.as_ref().map_or(0, |next| core.source_of(next));
                     let of = next.as_ref().map_or(flow, Grant::flow);
                     let lies = u8::try_from(of.map_or(0, &behind)).unwrap_or(u8::MAX);
@@ -469,6 +478,12 @@ impl<
         self.core.idle()
     }
 
+    /// See [`Core::walks_alike`].
+    #[cfg(test)]
+    pub(crate) fn walks_alike(&self, now: Instant) -> bool {
+        self.core.walks_alike(now)
+    }
+
     /// See [`Core::demands`].
     pub fn demands<'s, C: Count + ?Sized>(
         &'s self,
@@ -485,7 +500,7 @@ impl<
         &'s self,
         now: Instant,
         count: &'s C,
-    ) -> impl Iterator<Item = Demand<B>> + Clone + 's {
+    ) -> impl Iterator<Item = Demand<B>> + 's {
         self.core.demands_chain(now, count)
     }
 

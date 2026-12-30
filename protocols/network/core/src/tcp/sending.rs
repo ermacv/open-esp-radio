@@ -17,6 +17,7 @@ use oer_protocols_network_wire::tcp::{
 };
 
 use crate::tcp::flight::{FlightView, How, Needs, Range, Times, Told, Went};
+use crate::tcp::noted::Has;
 use crate::tcp::rack::{Answer, COPIES, Carried, Found, Mended, Mood, Rack};
 use crate::tcp::reno::{Again, Ended, Going, Losing, Recovery, Reno, SynWent};
 use crate::tcp::rto::Rto;
@@ -392,6 +393,20 @@ impl Sending {
             .checked_div(segment)
             .unwrap_or(1);
         u8::try_from(whole).unwrap_or(u8::MAX).max(1)
+    }
+
+    /// Whether [`Self::piece`] may find something: a number that never went, one that is lost, or a timer that sends one
+    /// again whatever there is.
+    pub(crate) fn has(&self, stream: Stream<'_>) -> Has {
+        let flight = stream.flight;
+        if flight.high() == self.last(stream.end)
+            && !flight.has_lost()
+            && !matches!(self.timer, Timer::RanOut | Timer::Probes)
+        {
+            Has::Nothing
+        } else {
+            Has::Something
+        }
     }
 
     /// What may go now, if anything, with `beside` octets of options in its
