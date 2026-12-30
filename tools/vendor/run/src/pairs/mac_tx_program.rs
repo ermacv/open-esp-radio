@@ -4,7 +4,7 @@
 //!
 //! **The frame.** The vendor's function takes its queue's structure and a table
 //! of TXOPs, and reads the frame through five structures more. The pair lays
-//! them ([`given`]) with what a case needs, and zero elsewhere. SOURCE: Blobray
+//! them ([`given`]) with what a case needs; at an octet that is not stated the function would stop. SOURCE: Blobray
 //! `function-records` of `libpp[hal_mac_tx.o]::hal_mac_tx_set_ppdu` and of
 //! `mac_tx_set_plcp0`, `mac_tx_set_plcp1`, `mac_tx_set_htsig`, `mac_tx_set_hesig`,
 //! `mac_tx_set_len`, `mac_tx_set_txop_q` and `mac_tx_set_pti` on
@@ -60,7 +60,7 @@ use oer_soc_espressif_esp32s31_hal::layouts::WifiTxDmaDescriptor;
 
 use super::left_out::{Gone, left_out};
 use super::mac_start::{OPERATING_SYSTEM, operating_system};
-use super::{Datum, Devices, Made, Pair, Start, Step, Structures, Unwritten, structure};
+use super::{Datum, Devices, Made, Pair, Start, Step, Structures, Unwritten, structure, unused};
 use crate::within::Within;
 
 /// What answers a non-HT frame.
@@ -410,12 +410,13 @@ const HE_CONTROL: u32 = 0x1234_5678;
 ///   the PPDU's length at +20 and +22, its MSDU's octets at +34, its marks at +36,
 ///   the count at +38, the peer at +44, the next frame at +48, none, the flags at
 ///   +52;
-/// - the flags': [`Frame`]'s, the identifier at +4, the packet's priority at +32 and its count at +34,
+/// - the flags': [`Frame`]'s, no cipher, interface or lane behind the key at +16, the identifier at +4, the packet's priority at +32 and its count at +34,
 ///   HE's least length at +40, the counts at +42 and +46, HE Control at +60;
 /// - the peer's: HT's least length at +130;
 /// - the first TXOP's: two counts of an end of frame at +64 and +65, the length
 ///   at +68;
 /// - the last descriptor's end of a frame, bit 30 of its first word;
+/// - the buffer's: the frame's octets in the first word, and no delimiters in the second;
 /// - the configuration's: how many traffic identifiers an answer to a Trigger may
 ///   hold, at +92.
 fn given(case: Case) -> Vec<Segment> {
@@ -443,10 +444,13 @@ pub(super) fn given_with(case: Case, descriptor: Address<Space>) -> Vec<Segment>
                 (8, &descriptor.get().to_le_bytes()),
                 (20, &[0, high]),
                 (22, &[low, 0]),
+                (27, unused(1)),
                 (34, &MSDU_OCTETS.to_le_bytes()),
                 (36, &frame.marks.to_le_bytes()),
                 (38, &[frame.count]),
+                (39, unused(1)),
                 (44, &PEER.get().to_le_bytes()),
+                (48, &[0; 4]),
                 (52, &FLAGS.get().to_le_bytes()),
             ],
         ),
@@ -455,19 +459,28 @@ pub(super) fn given_with(case: Case, descriptor: Address<Space>) -> Vec<Segment>
             &[
                 (0, &frame.flags.to_le_bytes()),
                 (4, &[frame.tid]),
+                (5, unused(3)),
                 (8, &frame.width.to_le_bytes()),
                 (12, &[frame.rate]),
-                (16, &[frame.key]),
+                (16, &[frame.key, 0, 0, 0]),
                 (32, &[6]),
                 (34, &PRIORITY_COUNT.to_le_bytes()),
                 (40, &HE_LEAST.to_le_bytes()),
                 (42, &[frame.count]),
                 (46, &[frame.count, frame.gi]),
                 (48, &frame.he.to_le_bytes()),
+                (52, unused(4)),
                 (60, &frame.he_control.to_le_bytes()),
             ],
         ),
-        structure(PEER, &[(130, &HT_LEAST.to_le_bytes())]),
+        structure(
+            PEER,
+            &[
+                (130, &HT_LEAST.to_le_bytes()),
+                (134, unused(1)),
+                (148, unused(4)),
+            ],
+        ),
         structure(
             TXOPS,
             &[
@@ -482,8 +495,8 @@ pub(super) fn given_with(case: Case, descriptor: Address<Space>) -> Vec<Segment>
                 (4, &BUFFER.get().to_le_bytes()),
             ],
         ),
-        structure(CONFIGURATION, &[(92, &[3])]),
-        structure(BUFFER, &[(0, &frame.octets.to_le_bytes())]),
+        structure(CONFIGURATION, &[(0, unused(1)), (92, &[3])]),
+        structure(BUFFER, &[(0, &frame.octets.to_le_bytes()), (4, &[0; 4])]),
     ]);
     segments
 }

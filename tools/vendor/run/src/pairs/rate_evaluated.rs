@@ -275,7 +275,10 @@ pub(super) fn given(case: Case) -> Vec<Segment> {
     };
     let mut controller: Vec<(usize, Vec<u8>)> = vec![
         (1, vec![case.snr.cast_unsigned()]),
+        // The rank that a record has to be above for the controller to go up from it.
+        (4, vec![0]),
         (5, vec![LAST_RECORD]),
+        (15, super::unused(1).to_vec()),
         (16, vec![state]),
         (30, vec![case.share]),
     ];

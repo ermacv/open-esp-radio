@@ -616,7 +616,7 @@ pub enum Start {
     /// A function of the ROM's, in the library-linked image: the library's
     /// installer of its leaves into the ROM's function table
     /// ([`INSTALLER`]) run first, and the ROM's PHY state pointer
-    /// ([`STATE_POINTER`]) on a zeroed block of the pair's
+    /// ([`STATE_POINTER`]) on a block of the pair's that holds nothing yet
     /// ([`with_state_block`]).
     RomInLibrary,
     /// A function of the library, in the same image, started the same way.
@@ -708,8 +708,8 @@ fn stored(mut image: Image, name: &str, offset: Within, value: u32) -> Result<Im
     Ok(image)
 }
 
-/// `image` with `phy_param_rom` pointing at a zeroed block of the pair's:
-/// what the ROM's procedure reads through it, it has written first (each
+/// `image` with `phy_param_rom` pointing at a block of the pair's that holds nothing yet:
+/// what the ROM's procedure reads through it, it has written first, or it stops there (each
 /// pair says which fields, with its `SOURCE:`).
 ///
 /// # Errors
@@ -720,7 +720,7 @@ pub fn with_state_block(image: Image) -> Result<Image, String> {
     image
         .give(Segment::new(
             STATE_BLOCK,
-            Contents::Data(vec![0; STATE_BYTES]),
+            Contents::Stack(vec![None; STATE_BYTES]),
         ))
         .map_err(|error| format!("{error:?}"))?;
     Ok(image)
@@ -771,16 +771,40 @@ pub struct Structures<C> {
 /// The length of a structure a pair lays.
 const STRUCTURE_BYTES: usize = 256;
 
-/// A structure at `base`, zero but each of `written`, an offset and its
-/// octets.
-fn structure(base: Address<Space>, written: &[(usize, &[u8])]) -> Segment {
-    let mut bytes = vec![0; STRUCTURE_BYTES];
-    for &(offset, octets) in written {
-        for (to, from) in bytes.iter_mut().skip(offset).zip(octets) {
-            *to = *from;
+/// `segment`, a [`structure`], with `written` in it too.
+fn restated(segment: &Segment, written: &[(usize, &[u8])]) -> Segment {
+    let mut octets = match segment.contents() {
+        Contents::Stack(octets) => octets.clone(),
+        _ => Vec::new(),
+    };
+    state(&mut octets, written);
+    Segment::new(segment.base(), Contents::Stack(octets))
+}
+
+/// `written` into `octets`, each an offset and its octets.
+fn state(octets: &mut [Option<u8>], written: &[(usize, &[u8])]) {
+    for &(offset, stated) in written {
+        for (to, from) in octets.iter_mut().skip(offset).zip(stated) {
+            *to = Some(*from);
         }
     }
-    Segment::new(base, Contents::Data(bytes))
+}
+
+/// What a pair states of octets that the vendor's function reads and whose value changes nothing that is compared:
+/// neither zero nor a value that anybody would write. An octet that decides something is stated as what it is.
+const READ_AND_UNUSED: [u8; 4] = [0xa5; 4];
+
+/// `octets` of [`READ_AND_UNUSED`], four at most.
+fn unused(octets: usize) -> &'static [u8] {
+    READ_AND_UNUSED.get(..octets).unwrap_or(&READ_AND_UNUSED)
+}
+
+/// A structure at `base` that holds `written`, each an offset and its octets. Nobody has said what the rest
+/// holds: a function that reads it stops there, and its pair with it.
+fn structure(base: Address<Space>, written: &[(usize, &[u8])]) -> Segment {
+    let mut bytes = vec![None; STRUCTURE_BYTES];
+    state(&mut bytes, written);
+    Segment::new(base, Contents::Stack(bytes))
 }
 
 /// What a pointer of the vendor's data points to.
