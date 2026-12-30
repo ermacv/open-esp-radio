@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Cx, Failure, check};
 use oer_hil_services_station::{
-    Chains, Counts, DatagramsMoved, MoveDatagrams, Moved, ReadChains, Security, Way,
+    Chains, Counts, DatagramsMoved, MoveDatagrams, MoveStream, Moved, ReadChains, Security,
+    StreamMoved, StreamWay, Way,
 };
 use oer_lab_records::router::{RouterChannelWidth, RouterSecurity};
 use oer_lab_records::station_link::{Bitrate, RateFormat, StationLink};
@@ -252,6 +253,61 @@ fn ht40_stream_told_of(cx: &mut Cx<'_>) -> Result<f64, Failure> {
     cx.measure("the-routers-chains", radio(&joined.quiet, &behind));
     leaves(cx)?;
     Ok(back)
+}
+
+/// A stream that the device gives for ten seconds, as fast as it goes. Told, and judged by nothing but its wholeness.
+pub fn ht40_stream_sends(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let ms = u32::try_from(LASTS.as_millis()).unwrap_or(u32::MAX);
+    one_way(cx, StreamWay::ToTheHost { ms }, |address| {
+        traffic::read_stream(address)
+    })
+}
+
+/// One that this host gives for as long.
+pub fn ht40_stream_receives(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    one_way(cx, StreamWay::FromTheHost, |address| {
+        traffic::write_stream(address, LASTS)
+    })
+}
+
+fn one_way(
+    cx: &mut Cx<'_>,
+    way: StreamWay,
+    host: impl FnOnce(Ipv4Addr) -> Result<(u64, Duration), Failure>,
+) -> Result<(), Failure> {
+    let joined = Joined::to(cx, Wide::Mhz40)?;
+    let chains = own_chains(cx)?;
+    let posted = cx.device(DUT)?.post(MoveStream { way })?;
+    // The question is there before who connects for it.
+    std::thread::sleep(Duration::from_millis(500));
+    let (octets, whole) = host(joined.address)?;
+    let answer = cx.device(DUT)?.wait(posted, BEHIND)?;
+    let StreamMoved::Moved(moved) = answer else {
+        return Err(Failure::Fail(format!("the stream did not go: {answer:?}")));
+    };
+    let behind = Network::link(cx, "stream-ends", joined.own)?;
+    let now = own_chains(cx)?;
+    cx.measure(
+        "stream",
+        json!({
+            "octets_of_the_host": octets,
+            "octets_of_the_device": moved.octets,
+            "us": moved.us,
+            "mbit_per_s": mbit(moved.octets.into(), moved.us.into()),
+            "mbit_per_s_by_the_host": mbit(octets, whole.as_micros()),
+            "network_hart_busy_permille": moved.idle_us.map(|idle| busy(moved.us, idle)),
+            "console_hart_busy_permille": moved.beside.map(|beside| busy(beside.us, beside.idle_us)),
+            "refused": format!("{:?}", moved.refused),
+        }),
+    );
+    cx.measure("its-chains", json!(difference(&chains, &now)));
+    cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
+    cx.measure("the-routers-chains", radio(&joined.quiet, &behind));
+    leaves(cx)?;
+    check(
+        octets == u64::from(moved.octets),
+        format!("{octets} octets here and {} there", moved.octets),
+    )
 }
 
 /// Datagrams of 64 octets, as fast as this host and the router send them.

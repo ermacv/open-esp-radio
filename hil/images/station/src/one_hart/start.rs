@@ -22,7 +22,7 @@ use oer::network::runtime::{ConfigurationWatch, LongestTurn};
 use oer::station::{Engines, Pair};
 use oer::time::{Clock, Timer};
 use oer_hil_agent::{Mount, Writer};
-use oer_hil_services_station::{DatagramsMoved, MoveDatagrams, Request};
+use oer_hil_services_station::{DatagramsMoved, MoveDatagrams, MoveStream, Request, StreamMoved};
 use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
 use oer_portable_memory_hand_over::one_context::Latest;
 use oer_portable_memory_placement::{Next, Place, pinned, zeroed::zeroed};
@@ -46,7 +46,10 @@ static ADDRESS: Place<OfAddress, ConfigurationWatch> = Place::new(ConfigurationW
 type OfSpeed = Next<OfAddress>;
 /// The host's questions for datagrams, to the owner of the network's socket.
 static SPEED: Place<OfSpeed, Exchange<MoveDatagrams, DatagramsMoved>> = Place::new(Exchange::new());
-type OfLease = Next<OfSpeed>;
+type OfStreams = Next<OfSpeed>;
+/// Those for a stream, to the owner of the server's seat.
+static STREAMS: Place<OfStreams, Exchange<MoveStream, StreamMoved>> = Place::new(Exchange::new());
+type OfLease = Next<OfStreams>;
 /// The console's question for the network's address, to the network's users.
 static LEASE: Place<OfLease, Exchange<(), Address>> = Place::new(Exchange::new());
 
@@ -136,6 +139,7 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (memory, rights) = rights.next();
     let (address, rights) = rights.next();
     let (speed, rights) = rights.next();
+    let (streams, rights) = rights.next();
     let (lease, rights) = rights.next();
     #[cfg(oer_profile)]
     let (rest, mut ticks) = {
@@ -185,6 +189,7 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let lines = chip.software_interrupts;
     pinned!(curves = curve.run(clocks.ecc, curve_timer));
     let (ask_speed, speed) = SPEED.take(speed).split();
+    let (ask_streams, streams) = STREAMS.take(streams).split();
     match runs(
         (session, controller, curves),
         (&mut engines, &mut Random(entropy)),
@@ -208,12 +213,13 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
             address: ADDRESS.take(address),
             port: net,
             speed,
+            streams,
             lease: LEASE.take(lease).split(),
             sampler,
             station: Commands::over(
                 asks,
                 secrets,
-                (counted, ask_speed),
+                (counted, ask_speed, ask_streams),
                 PHY,
                 (time.clock, NothingBeside),
             ),
@@ -236,6 +242,8 @@ struct Beside<'a, C> {
     port: &'static mut NetPort,
     /// The host's questions for datagrams.
     speed: Answering<'static, MoveDatagrams, DatagramsMoved>,
+    /// And those for a stream.
+    streams: Answering<'static, MoveStream, StreamMoved>,
     /// The end that asks for the network's address, and the one that answers.
     lease: (
         Asking<'static, (), Address>,
@@ -287,6 +295,7 @@ fn users<C: Clock>(
         address,
         port,
         mut speed,
+        streams: mut asked_streams,
         lease: (ask_lease, mut leased),
         sampler,
         station: (commands, standing),
@@ -319,7 +328,7 @@ fn users<C: Clock>(
     pinned!(
         echoes = async {
             pinned!(datagrams = echo::datagrams(&mut udp, &mut speed, timer, &idles));
-            pinned!(streams = echo::streams(&mut tcp, timer));
+            pinned!(streams = echo::streams(&mut tcp, &mut asked_streams, timer, &idles));
             pinned!(addresses = echo::addresses(address, &mut leased));
             select(select(datagrams, streams), addresses).await;
         }

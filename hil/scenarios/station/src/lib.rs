@@ -92,7 +92,15 @@ const BOTH_WAYS_TOLD: [Case; 4] = [
 ];
 
 /// Those of the figures of speed, each for an image that counts.
-const SPEED: [Case; 7] = [
+const SPEED: [Case; 9] = [
+    Case {
+        name: "ht40-stream-sends",
+        run: measured::ht40_stream_sends,
+    },
+    Case {
+        name: "ht40-stream-receives",
+        run: measured::ht40_stream_receives,
+    },
     Case {
         name: "ht40-short",
         run: measured::ht40_short,

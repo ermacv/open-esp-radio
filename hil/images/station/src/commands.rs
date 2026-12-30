@@ -5,11 +5,11 @@ use oer::station::{
     Passphrase, Password, RxRefusals, SaePassword, StaPhyRequest, StaProfile, StationRefusal,
     UnitsInParts,
 };
-use oer::time::Clock;
+use oer::time::{Clock, Duration, Instant};
 use oer_hil_services_station::{
     Beside, ChainCounts, Chains, Commander, Connect, Connected, Counts, DatagramsMoved, Disconnect,
-    Disconnected, EndRadio, LostFrames, MoveDatagrams, Moved, NameNetwork, Named, RadioEnded,
-    ReadChains, ReadRefused, Refused, Security,
+    Disconnected, EndRadio, LostFrames, MoveDatagrams, MoveStream, Moved, NameNetwork, Named,
+    RadioEnded, ReadChains, ReadRefused, Refused, Security, StreamMoved, Streamed,
 };
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_hand_over::exchange::Asking;
@@ -48,6 +48,7 @@ pub struct Commands<'d, K, H: Hears, N, C, I> {
     stop: End<'d, (), (), Wakes, Wakes>,
     counted: End<'d, (), Counted<H>, N, Wakes>,
     speed: End<'d, MoveDatagrams, DatagramsMoved, Wakes, Wakes>,
+    streams: End<'d, MoveStream, StreamMoved, Wakes, Wakes>,
     secrets: Asker<'d>,
     phy: StaPhyRequest<K>,
     clock: C,
@@ -56,6 +57,9 @@ pub struct Commands<'d, K, H: Hears, N, C, I> {
 
 /// The end that asks the owner of the network's socket for datagrams.
 pub type AsksSpeed<'d> = Asking<'d, MoveDatagrams, DatagramsMoved>;
+
+/// The end that asks the owner of the server's seat for a stream.
+pub type AsksStream<'d> = Asking<'d, MoveStream, StreamMoved>;
 
 /// The end that asks where the station stands.
 pub type AsksStanding<'d> = Asking<'d, (), station::Standing>;
@@ -66,7 +70,7 @@ impl<'d, K, H: Hears, N, C, I> Commands<'d, K, H, N, C, I> {
     pub fn over(
         asks: station::Asks<'d, K>,
         secrets: Asker<'d>,
-        (counted, speed): (Asking<'d, (), Counted<H>, N>, AsksSpeed<'d>),
+        (counted, speed, streams): (Asking<'d, (), Counted<H>, N>, AsksSpeed<'d>, AsksStream<'d>),
         phy: StaPhyRequest<K>,
         (clock, beside): (C, I),
     ) -> (Self, AsksStanding<'d>) {
@@ -77,6 +81,7 @@ impl<'d, K, H: Hears, N, C, I> Commands<'d, K, H, N, C, I> {
             stop: End::Here(asks.stop),
             counted: End::Here(counted),
             speed: End::Here(speed),
+            streams: End::Here(streams),
             secrets,
             phy,
             clock,
@@ -91,6 +96,42 @@ impl<K, H: Hears, N: QueueNotify, C, I> Commands<'_, K, H, N, C, I> {
     async fn refused(&mut self) -> Option<Counts> {
         let counted = self.counted.ask(()).await?;
         Some(counts(&counted.refused?, counted.in_parts?, counted.joined))
+    }
+}
+
+/// What stood as a question for speed came: what the radio had refused, the time, and how long the console's hart had
+/// waited.
+struct Before {
+    refused: Option<Counts>,
+    begun: Instant,
+    idle: Option<Duration>,
+}
+
+impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commands<'_, K, H, N, C, I> {
+    async fn before(&mut self) -> Before {
+        Before {
+            refused: self.refused().await,
+            begun: self.clock.now(),
+            idle: self.beside.idle(),
+        }
+    }
+
+    /// The console's hart and what the radio refused since `before`.
+    async fn behind(&mut self, before: Before) -> (Option<Beside>, Option<Counts>) {
+        let us = whole(self.clock.now().saturating_duration_since(before.begun));
+        let beside = before
+            .idle
+            .zip(self.beside.idle())
+            .map(|(before, after)| Beside {
+                us,
+                idle_us: whole(after.saturating_sub(before)),
+            });
+        // At once: what comes behind the measured time is slower to read, and refused for that.
+        let refused = before
+            .refused
+            .zip(self.refused().await)
+            .map(|(earlier, now)| now.since(&earlier));
+        (beside, refused)
     }
 }
 
@@ -168,20 +209,9 @@ impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Commands<'_,
     }
 
     async fn move_datagrams(&mut self, asked: MoveDatagrams) -> DatagramsMoved {
-        let earlier = self.refused().await;
-        let (begun, before) = (self.clock.now(), self.beside.idle());
+        let before = self.before().await;
         let moved = self.speed.ask(asked).await;
-        let us = whole(self.clock.now().saturating_duration_since(begun));
-        let beside = before
-            .zip(self.beside.idle())
-            .map(|(before, after)| Beside {
-                us,
-                idle_us: whole(after.saturating_sub(before)),
-            });
-        // At once: what comes behind the measured time is slower to read, and refused for that.
-        let refused = earlier
-            .zip(self.refused().await)
-            .map(|(earlier, now)| now.since(&earlier));
+        let (beside, refused) = self.behind(before).await;
         match moved {
             Some(DatagramsMoved::Moved(moved)) => DatagramsMoved::Moved(Moved {
                 beside,
@@ -190,6 +220,21 @@ impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Commands<'_,
             }),
             Some(other) => other,
             None => DatagramsMoved::Unserved,
+        }
+    }
+
+    async fn move_stream(&mut self, asked: MoveStream) -> StreamMoved {
+        let before = self.before().await;
+        let moved = self.streams.ask(asked).await;
+        let (beside, refused) = self.behind(before).await;
+        match moved {
+            Some(StreamMoved::Moved(moved)) => StreamMoved::Moved(Streamed {
+                beside,
+                refused,
+                ..moved
+            }),
+            Some(other) => other,
+            None => StreamMoved::Unserved,
         }
     }
 

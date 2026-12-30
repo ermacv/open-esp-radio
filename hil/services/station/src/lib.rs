@@ -28,6 +28,8 @@ oer_protocols_host_link_wire::messages! {
     topic Refused = "station/refused";
     endpoint MoveDatagrams = "station/move-datagrams" => DatagramsMoved;
     topic DatagramsMoved = "station/datagrams-moved";
+    endpoint MoveStream = "station/move-stream" => StreamMoved;
+    topic StreamMoved = "station/stream-moved";
     endpoint ReadChains = "station/read-chains" => Chains;
     topic Chains = "station/chains";
 }
@@ -372,6 +374,46 @@ pub struct Beside {
     pub idle_us: u32,
 }
 
+/// The next connection to the TCP port of the echo goes one way, as fast as it goes, and echoes nothing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct MoveStream {
+    pub way: StreamWay,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum StreamWay {
+    /// The device gives whole segments for so many milliseconds, and ends its stream.
+    ToTheHost { ms: u32 },
+    /// It takes what comes until the host ends its stream.
+    FromTheHost,
+}
+
+/// The answer to [`MoveStream`], behind the connection's end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum StreamMoved {
+    Moved(Streamed),
+    /// Nobody connected.
+    NoneCame,
+    /// The connection ended before its time, behind so many octets.
+    Cut {
+        octets: u32,
+    },
+    /// The network is gone.
+    Unserved,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Streamed {
+    /// Those that the peer has, or that the device took.
+    pub octets: u32,
+    /// From the connection's beginning to the last of them.
+    pub us: u32,
+    /// As [`Moved::idle_us`] and [`Moved::beside`], and what the radio refused from the question to the answer.
+    pub idle_us: Option<u32>,
+    pub beside: Option<Beside>,
+    pub refused: Option<Counts>,
+}
+
 /// Ask how the chains ended that the station sent, since the installation began.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct ReadChains;
@@ -428,6 +470,7 @@ oer_protocols_host_link_device::service! {
         Read(Read) => observe read,
         ReadRefused(ReadRefused) => command read_refused,
         MoveDatagrams(MoveDatagrams) => command move_datagrams,
+        MoveStream(MoveStream) => command move_stream,
         ReadChains(ReadChains) => command read_chains,
     }
 }

@@ -4,11 +4,15 @@ use embassy_futures::select::{Either, select};
 use heapless::Deque;
 use oer::network::core::{Arrival, Brand, Remote};
 use oer::network::runtime::Observer;
+use oer::network::runtime::{Connection, Said};
 use oer::network::wire::address::Ipv4Address;
 use oer::time::{Duration, Instant, Timer};
-use oer_hil_services_station::{DatagramsMoved, MoveDatagrams, Moved, Way};
+use oer_hil_services_station::{
+    DatagramsMoved, MoveDatagrams, MoveStream, Moved, StreamMoved, StreamWay, Streamed, Way,
+};
 use oer_portable_memory_placement::pinned;
 
+use crate::echo::soon;
 use crate::place::{AHEAD, CREDITS, SIZE, Udp};
 
 /// The headers of a datagram in a block: IPv4's without options and UDP's.
@@ -104,6 +108,25 @@ impl<'a, I: Idles> Window<'a, I> {
         }
     }
 
+    /// It ends at `now`, with `octets` of a stream.
+    fn streamed(&self, now: Instant, octets: u32) -> Streamed {
+        Streamed {
+            octets,
+            us: whole(now.saturating_duration_since(self.begun)),
+            idle_us: self.waited(),
+            beside: None,
+            refused: None,
+        }
+    }
+
+    /// How long the hart waited since the window began.
+    fn waited(&self) -> Option<u32> {
+        let now = self.idles.idle();
+        self.idle
+            .zip(now)
+            .map(|(before, after)| whole(after.saturating_sub(before)))
+    }
+
     /// It ends at `now`, with `datagrams` of `octets` in all, the last numbered before `next`.
     fn ends(&self, now: Instant, (datagrams, octets, next): (u32, u32, u32)) -> DatagramsMoved {
         DatagramsMoved::Moved(Moved {
@@ -111,10 +134,7 @@ impl<'a, I: Idles> Window<'a, I> {
             octets,
             next,
             us: whole(now.saturating_duration_since(self.begun)),
-            idle_us: self
-                .idle
-                .zip(self.idles.idle())
-                .map(|(before, after)| whole(after.saturating_sub(before))),
+            idle_us: self.waited(),
             beside: None,
             meanwhile: None,
             refused: None,
@@ -243,6 +263,55 @@ async fn sends<B: Brand>(
         }),
         other => other,
     }
+}
+
+/// The text of a segment that fills an Ethernet's packet.
+const TEXT: usize = 1_460;
+
+/// Have `connection` go one way, as `asked`, to its end.
+pub async fn streams<B>(
+    mut connection: Connection<'_, '_, '_, B, SIZE>,
+    asked: MoveStream,
+    timer: &impl Timer,
+    idles: &impl Idles,
+) -> StreamMoved {
+    let window = Window::from(timer.now(), idles);
+    let (mut writer, mut reader) = connection.halves();
+    let mut octets = 0_u32;
+    if let StreamWay::ToTheHost { ms } = asked.way {
+        let lasts = Duration::from_millis(ms);
+        let mut last = 0_u8;
+        while timer.now().saturating_duration_since(window.begun) < lasts {
+            let Some(Ok(mut room)) = soon(timer, writer.reserve()).await else {
+                return StreamMoved::Cut { octets };
+            };
+            // Each octet is written, as an application writes its own.
+            last = last.wrapping_add(1);
+            if let Some(text) = room.space().get_mut(..TEXT) {
+                text.fill(last);
+            }
+            if room.set_length(TEXT).is_err() || room.send().is_err() {
+                return StreamMoved::Cut { octets };
+            }
+            octets = octets.saturating_add(1_460);
+        }
+    }
+    writer.finish();
+    loop {
+        match soon(timer, reader.received()).await {
+            Some(Said::Text(text)) => {
+                let more = u32::try_from(text.octets().len()).unwrap_or(u32::MAX);
+                octets = octets.saturating_add(more);
+            }
+            // The host ends its stream behind the last octet of ours.
+            Some(Said::Finished) => break,
+            Some(Said::Ended(_) | Said::Gone) | None => return StreamMoved::Cut { octets },
+        }
+    }
+    let streamed = window.streamed(timer.now(), octets);
+    // The connection ends by itself, or its peer would be reset.
+    while let Some(Said::Text(_) | Said::Finished) = soon(timer, reader.received()).await {}
+    StreamMoved::Moved(streamed)
 }
 
 /// Count what comes for `lasts` from the first datagram on.

@@ -25,7 +25,7 @@ use oer::network::runtime::{ConfigurationWatch, LongestTurn};
 use oer::station::{Engines, Pair};
 use oer::time::{Clock, Timer};
 use oer_hil_agent::{Mount, Writer};
-use oer_hil_services_station::{DatagramsMoved, MoveDatagrams, Request};
+use oer_hil_services_station::{DatagramsMoved, MoveDatagrams, MoveStream, Request, StreamMoved};
 use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
 use oer_portable_memory_hand_over::one_context::Latest;
 use oer_portable_memory_placement::{Next, Place, Right, pinned, zeroed::zeroed};
@@ -47,11 +47,14 @@ type OfAddress = Next<OfMemory>;
 /// The network's address, as it says it on hart 1.
 static ADDRESS: Place<OfAddress, ConfigurationWatch> = Place::new(ConfigurationWatch::new());
 type OfSpeed = Next<OfAddress>;
-type OfLease = Next<OfSpeed>;
+type OfStreams = Next<OfSpeed>;
+type OfLease = Next<OfStreams>;
 type OfErrand = Next<OfLease>;
 secondary::placed_static! {
     /// The host's questions for datagrams, to the owner of the network's socket.
     static SPEED: Place<OfSpeed, Exchange<MoveDatagrams, DatagramsMoved>> = Place::new(Exchange::new()), in critical_data "speed";
+    /// Those for a stream, to the owner of the server's seat.
+    static STREAMS: Place<OfStreams, Exchange<MoveStream, StreamMoved>> = Place::new(Exchange::new()), in critical_data "streams";
     /// The console's question for the network's address, to the network's users.
     static LEASE: Place<OfLease, Exchange<(), Address>> = Place::new(Exchange::new()), in critical_data "lease";
     /// What hart 1 is lent.
@@ -75,6 +78,7 @@ struct Parts {
     port: &'static mut NetPort,
     address: Right<OfAddress>,
     speed: Answering<'static, MoveDatagrams, DatagramsMoved>,
+    streams: Answering<'static, MoveStream, StreamMoved>,
     lease: Answering<'static, (), Address>,
     alarm: secondary::HartAlarm1,
 }
@@ -169,6 +173,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (memory, rights) = rights.next();
     let (address, rights) = rights.next();
     let (speed, rights) = rights.next();
+    let (streams, rights) = rights.next();
     let (lease, rights) = rights.next();
     let (errand, rights) = rights.next();
     #[cfg(oer_profile)]
@@ -195,6 +200,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         net,
     } = station;
     let (ask_speed, speed) = SPEED.take(speed).split();
+    let (ask_streams, streams) = STREAMS.take(streams).split();
     let (ask_lease, lease) = LEASE.take(lease).split();
     let alarm = hart1.alarm(time.clock, alarm1, time.alarm0);
     // The network runs there for good, so the end of the run is nobody's to wait for.
@@ -205,6 +211,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         port: net,
         address,
         speed,
+        streams,
         lease,
         alarm,
     })));
@@ -250,7 +257,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             station: Commands::over(
                 asks,
                 secrets,
-                (counted, ask_speed),
+                (counted, ask_speed, ask_streams),
                 PHY,
                 (time.clock, || idle_of(&on_hart).map(|account| account.idle)),
             ),
@@ -372,6 +379,7 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) {
         port,
         address,
         mut speed,
+        streams: mut asked_streams,
         mut lease,
         alarm,
     } = parts;
@@ -400,7 +408,7 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) {
         pinned!(
             echoes = async {
                 pinned!(datagrams = echo::datagrams(&mut udp, &mut speed, &timer, &idles));
-                pinned!(streams = echo::streams(&mut tcp, &timer));
+                pinned!(streams = echo::streams(&mut tcp, &mut asked_streams, &timer, &idles));
                 pinned!(addresses = echo::addresses(address, &mut lease));
                 select(select(datagrams, streams), addresses).await;
             }

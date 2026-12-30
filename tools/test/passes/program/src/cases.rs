@@ -47,7 +47,7 @@ use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 
-use crate::network;
+use crate::network::{self, Stream};
 const LENT: usize = 32;
 /// A whole aggregate lies in the port at once.
 const PLACES: usize = 40;
@@ -450,4 +450,9 @@ cases! {
     network_hears_1: network::hears(1), 1_u16;
     network_hears_8_at_once: network::hears(8), 8_u16;
     network_hears_32_at_once: network::hears(32), 32_u16;
+    network_streams_1: network::streams(1, Stream::Out), 1_u16;
+    network_streams_8_at_once: network::streams(8, Stream::Out), 8_u16;
+    network_is_acknowledged_2: network::streams(2, Stream::Acknowledged), 1_u16;
+    network_hears_a_stream_s_2_at_once: network::streams(2, Stream::In), 2_u16;
+    network_hears_a_stream_s_8_at_once: network::streams(8, Stream::In), 8_u16;
 }
