@@ -586,6 +586,17 @@ fn read(
     let vouched = received::frame(header, written).map_err(Why::Unvouched)?;
     let octets = vouched.octets;
     let frame = bytes.get(..octets.get()).ok_or(Why::LENGTH)?;
+    if frame.first() != Some(&0x80) {
+        let of = |at: usize| u32::from(frame.get(at).copied().unwrap_or(0));
+        let sequence = (of(22) | of(23) << 8) >> 4;
+        let retry = of(1) >> 3 & 1;
+        let kind = of(0);
+        let mine = u32::from(frame.get(9) == frame.get(21));
+        crate::log(
+            2 | retry << 4 | mine << 5 | kind << 8 | sequence << 16,
+            vouched.began().count(),
+        );
+    }
     let Staged { head, meta } = unit;
     *head = RxHead::of(frame).ok_or(Why::Unread)?;
     if reception.asks(head) == Asked::ByNone {

@@ -64,6 +64,8 @@ oer_protocols_host_link_wire::messages! {
     topic GroupHeard = "port/group-heard";
     endpoint SendGroup = "port/send-group" => GroupSent;
     topic GroupSent = "port/group-sent";
+    endpoint Log = "port/log" => Logged;
+    topic Logged = "port/logged";
     endpoint Probe = "port/probe" => Probed;
     topic Probed = "port/probed";
     endpoint Listen = "port/listen" => Listening;
@@ -246,6 +248,21 @@ pub enum GroupSent {
     Hung,
     /// Nothing was sent.
     Refused(Refusal),
+}
+
+/// A measure's log, and the power of the next start.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Log {
+    Weak(Option<i8>),
+    Begin,
+    Read(u16),
+}
+
+/// Some of it, and how many there are.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Logged {
+    pub entries: u32,
+    pub some: [[u32; 3]; 16],
 }
 
 /// Send `frames` Probe Requests of the station's to everybody, for the network [`SSID`].
@@ -1156,6 +1173,7 @@ oer_protocols_host_link_device::service! {
         HearGroup(HearGroup) => command hear_group,
         SendGroup(SendGroup) => command send_group,
         Probe(Probe) => command probe,
+        Log(Log) => command log,
         Listen(Listen) => command listen,
         SetPowerMode(SetPowerMode) => command set_power_mode,
         Agree(Agree) => command agree,

@@ -367,6 +367,36 @@ impl Owner {
         Ok(match command {
             Command::BringUp(_) => self.whole(command, Ask::BringUp).await?,
             Command::Stop(_) => self.whole(command, Ask::Stop).await?,
+            Command::Log(asked) => {
+                use core::sync::atomic::Ordering::SeqCst;
+                use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{LOG, LOG_AT};
+                match asked {
+                    service::Log::Weak(index) => {
+                        crate::memory::WEAK.store(index.map_or(i32::MAX, i32::from), SeqCst);
+                        Answer::Logged(service::Logged {
+                            entries: 0,
+                            some: [[0; 3]; 16],
+                        })
+                    }
+                    service::Log::Begin => {
+                        LOG_AT.store(0, SeqCst);
+                        Answer::Logged(service::Logged {
+                            entries: 0,
+                            some: [[0; 3]; 16],
+                        })
+                    }
+                    service::Log::Read(from) => {
+                        let mut some = [[0; 3]; 16];
+                        for (one, of) in some.iter_mut().zip(LOG.iter().skip((*from).into())) {
+                            *one = of.each_ref().map(|word| word.load(SeqCst));
+                        }
+                        Answer::Logged(service::Logged {
+                            entries: LOG_AT.load(SeqCst),
+                            some,
+                        })
+                    }
+                }
+            }
             Command::Reinstall(_) => self.whole(command, Ask::Reinstall).await?,
             Command::Join(join) => self.whole(command, Ask::Join(*join)).await?,
             Command::Renew(renew) => self.whole(command, Ask::Renew(*renew)).await?,
@@ -459,6 +489,10 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::HearGroup(_) => Answer::GroupHeard(GroupHeard::Refused(refusal)),
         Command::SendGroup(_) => Answer::GroupSent(GroupSent::Refused(refusal)),
         Command::Probe(_) => Answer::Probed(Probed::Refused(refusal)),
+        Command::Log(_) => Answer::Logged(service::Logged {
+            entries: 0,
+            some: [[0; 3]; 16],
+        }),
         Command::Leave(_) => Answer::Left(Left::Refused(refusal)),
         Command::EndInterface(_) => Answer::InterfaceEnded(InterfaceEnded::Refused(refusal)),
         Command::Send(_) => Answer::Sent(Sent::Refused(refusal)),

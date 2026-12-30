@@ -33,6 +33,10 @@ pub(crate) const CASES: Group = Group::for_role(
     &["access-point"],
     &[
         Case {
+            name: "he-causes",
+            run: he_causes,
+        },
+        Case {
             name: "he",
             run: he,
         },
@@ -224,4 +228,65 @@ fn he(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     let (_file, _report) = ear::heard(listening)?;
     check(wrong.is_empty(), wrong.join("; "))
+}
+
+/// A measure: what tells of each unit of HE, from a sender that is heard well and one that is not.
+fn he_causes(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    use oer_hil_services_wifi_port::{Agree, Log};
+    let [station, _] = STATIONS;
+    for weak in [None, Some(-44_i8), Some(-48), Some(-52)] {
+        boot(cx)?;
+        cx.device(station)?.call(Log::Weak(weak), STEP)?;
+        let ap = start(cx, AP)?.access_point;
+        let peer = start(cx, station)?.station;
+        crate::start_bss(cx, AP, Protection::Sealed(Key::Third))?;
+        for (role, peer) in [(AP, peer), (station, ap)] {
+            let link = Join {
+                at: 0,
+                peer,
+                protection: Protection::Sealed(Key::First),
+                traffic: Traffic::Qos,
+            };
+            join(cx, role, link)?;
+        }
+        for kind in ["alone", "aggregates"] {
+            if kind == "aggregates" {
+                let agreed = cx.device(station)?.call(Agree { at: 0 }, STEP)?;
+                println!("{weak:?}: {agreed:?}");
+            }
+            for mcs in [0, 3, 7, 9] {
+                for turn in 0..4 {
+                    let rate = Rate::He { mcs };
+                    cx.device(station)?.call(SetRate { rate }, STEP)?;
+                    take(cx, AP)?;
+                    cx.device(AP)?.call(Log::Begin, STEP)?;
+                    let send = Send {
+                        to: 0,
+                        first: 0,
+                        frames: 60,
+                        long: Long::Full,
+                        pace: Pace::AtOnce,
+                        category: Category::BestEffort,
+                    };
+                    let sent = cx.device(station)?.call(send, STEP)?;
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    let mut log = Vec::new();
+                    loop {
+                        let from = u16::try_from(log.len()).unwrap_or(u16::MAX);
+                        let part = cx.device(AP)?.call(Log::Read(from), STEP)?;
+                        let left = usize::try_from(part.entries.min(512)).unwrap_or(0);
+                        log.extend(part.some.into_iter().take(left.saturating_sub(log.len())));
+                        if log.len() >= left {
+                            break;
+                        }
+                    }
+                    let got = take(cx, AP)?.from[0].whole;
+                    let row = format!("causes/{weak:?}/{kind}/{mcs}/{turn}");
+                    let said = serde_json::json!({ "sent": sent, "whole": got, "log": log });
+                    cx.measure(&row, said);
+                }
+            }
+        }
+    }
+    Ok(())
 }

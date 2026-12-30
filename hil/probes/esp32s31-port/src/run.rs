@@ -123,7 +123,7 @@ pub(crate) async fn serve(
                 mac,
                 ready_within: radio::READY_WITHIN,
             },
-            PhyTargets(crate::transmit_targets()),
+            crate::memory::Weaker(PhyTargets(crate::transmit_targets())),
             radio::power_limits(),
         ),
         (seen, link),

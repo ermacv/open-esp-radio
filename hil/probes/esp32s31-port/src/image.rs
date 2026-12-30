@@ -116,6 +116,11 @@ impl MacEvents for Counted<'_> {
         if status.is_empty() {
             return status;
         }
+        let bits = status.bits();
+        let cause = bits >> 5 & 1 | (bits >> 14 & 1) << 1 | (bits >> 24 & 1) << 2;
+        if cause != 0 {
+            driver::log(1 | cause << 4, bits);
+        }
         let seen = <MacInterruptEventRegisters as MacEvents>::seen(&status);
         let ends = [
             MacInterruptSeen::TxComplete,
@@ -201,6 +206,7 @@ pub(crate) enum Answer {
     Relays(service::Relays),
     Relayed(service::Relayed),
     Probed(service::Probed),
+    Logged(service::Logged),
     Listening(service::Listening),
     PowerModeSet(service::PowerModeSet),
     Agreed(service::Agreed),
@@ -233,6 +239,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Relays(answer) => frame.write(answer),
             Self::Relayed(answer) => frame.write(answer),
             Self::Probed(answer) => frame.write(answer),
+            Self::Logged(answer) => frame.write(answer),
             Self::Listening(answer) => frame.write(answer),
             Self::PowerModeSet(answer) => frame.write(answer),
             Self::Agreed(answer) => frame.write(answer),
