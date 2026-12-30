@@ -1,6 +1,7 @@
 //! A Wi-Fi station of ours in a network of the stand's router. See the README.
 #![forbid(unsafe_code)]
 
+mod beside;
 mod measured;
 mod network;
 mod station;
@@ -19,8 +20,9 @@ use oer_protocols_host_link_wire::Service as _;
 use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
+pub use crate::beside::main as beside_others;
 use crate::network::Network;
-use crate::station::{ANSWER, joins, leases, leases_in, names, stands};
+use crate::station::{ANSWER, DUT, joins, leases, leases_in, names, stands};
 
 const CASES: [Case; 6] = [
     Case {
@@ -176,7 +178,7 @@ fn joined_by(
 ) -> Result<(), Failure> {
     let network = Network::served(cx, network)?;
     names(cx, &network, security, network.another())?;
-    let wrong = cx.call(Connect, GIVES_UP)?;
+    let wrong = cx.device(DUT)?.call(Connect, GIVES_UP)?;
     cx.measure("wrong-password", json!(format!("{wrong:?}")));
     let Connected::GivenUp(why) = wrong else {
         return Err(Failure::Fail(format!(
@@ -390,7 +392,7 @@ fn in_a_network(cx: &mut Cx<'_>) -> Result<(Network, Linked), Failure> {
 }
 
 fn leaves(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let left = cx.call(Disconnect, ANSWER)?;
+    let left = cx.device(DUT)?.call(Disconnect, ANSWER)?;
     check(
         left == Disconnected::Done,
         format!("its disconnect: {left:?}"),
@@ -399,7 +401,7 @@ fn leaves(cx: &mut Cx<'_>) -> Result<(), Failure> {
 
 fn ends(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let begun = Instant::now();
-    let ended = cx.call(EndRadio, DOWN)?;
+    let ended = cx.device(DUT)?.call(EndRadio, DOWN)?;
     cx.measure("radio-down", json!({ "ms": begun.elapsed().as_millis() }));
     check(
         ended == RadioEnded::Done,
@@ -417,7 +419,7 @@ fn none_lost(refused: &Counts) -> Result<(), Failure> {
 }
 
 fn refused(cx: &mut Cx<'_>) -> Result<Counts, Failure> {
-    match cx.call(ReadRefused, ANSWER)? {
+    match cx.device(DUT)?.call(ReadRefused, ANSWER)? {
         Refused::Counted(counts) => Ok(counts),
         other => Err(Failure::Fail(format!("the radio's counts: {other:?}"))),
     }
