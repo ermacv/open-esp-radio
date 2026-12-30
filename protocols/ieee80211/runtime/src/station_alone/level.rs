@@ -315,6 +315,7 @@ where
         reads,
     } = around;
     let mut between = Between::FIRST;
+    let mut why = 0;
     loop {
         let passed = poll_fn(|cx| {
             // Before the lanes are looked into: what is put there from here on wakes this task.
@@ -325,14 +326,7 @@ where
             let from = oer_portable_machine_riscv::instret64();
             let came = data::Came::poll(port, network, cx, now);
             #[cfg(target_arch = "riscv32")]
-            let what = {
-                use oer_protocols_ieee80211_core_datapath::engine::Reading;
-                usize::from(came.port.tx.is_raised())
-                    | usize::from(came.port.rx.is_raised()) << 1
-                    | usize::from(came.network.sends.is_raised()) << 2
-                    | usize::from(came.network.receives.is_raised()) << 3
-                    | usize::from(engine.reading() == Reading::Drains) << 4
-            };
+            let what = why + 16 * usize::from(!came.worked_on(engine.reading()).is_empty());
             let mut turn = Turn::<P, (N, V, Up<'_, OfUnits, P::Lent, P::Meta, PEERS, UNITS>, D)> {
                 port,
                 network,
@@ -359,6 +353,7 @@ where
         }
         between = passed.between;
         if between.goes_on() {
+            why = 0;
             continue;
         }
         loop {
@@ -375,7 +370,10 @@ where
             // The first `Ready` ends the wait: neither is polled after its end. What came is asked anew.
             let woken = poll_fn(|cx| {
                 let Poll::Ready(came) = came.as_mut().poll(cx) else {
-                    return moves.as_mut().poll(cx).map(|()| Woken::Pass);
+                    return moves.as_mut().poll(cx).map(|()| {
+                        why = 9;
+                        Woken::Pass
+                    });
                 };
                 // Whoever put something into a lane before this was asked is found, and who does it behind
                 // this wakes the task.
@@ -388,6 +386,27 @@ where
                     && station.commands.is_empty()
                     && up.units.read.is_empty()
                     && !reads.asked(cx).is_raised();
+                why = if quiet {
+                    1
+                } else if !came.is_empty() {
+                    2
+                } else if !deadline.is_none_or(|at| timer.now() < at) {
+                    3
+                } else if level.keeper.stands() != RadioStands::Runs {
+                    4
+                } else if !level.lane.commands.is_empty() {
+                    5
+                } else if !station.commands.is_empty() {
+                    6
+                } else if !up.units.read.is_empty() {
+                    7
+                } else {
+                    8
+                };
+                #[cfg(target_arch = "riscv32")]
+                if quiet {
+                    oer_portable_machine_riscv::passes::passed(1, 0);
+                }
                 Poll::Ready(if quiet { Woken::Nothing } else { Woken::Pass })
             })
             .await;
