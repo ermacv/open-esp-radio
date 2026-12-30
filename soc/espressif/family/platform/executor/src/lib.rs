@@ -25,6 +25,9 @@
 
 pub mod observation;
 
+#[cfg(any(feature = "chip", test))]
+pub mod account;
+
 pub mod idle;
 pub use idle::{IdleAccount, IdleReading};
 

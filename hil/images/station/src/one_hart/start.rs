@@ -30,7 +30,7 @@ use oer_portable_memory_placement::{Next, Place, pinned, zeroed::zeroed};
 use crate::commands::{AsksStanding, Commands};
 use crate::place::{self, Ends, Made, Places};
 use crate::settings::start::{PHY, SETTINGS};
-use crate::speed::NothingBeside;
+use crate::speed::Idles;
 use crate::stands::{Address, NOTHING, Reads, follow};
 use crate::{echo, services};
 
@@ -53,6 +53,8 @@ type OfLease = Next<OfStreams>;
 /// The console's question for the network's address, to the network's users.
 static LEASE: Place<OfLease, Exchange<(), Address>> = Place::new(Exchange::new());
 
+#[cfg(oer_cpu_load)]
+use oer::esp32s31::account::HartWindow;
 #[cfg(oer_profile)]
 use oer::esp32s31::sampler::{self, Harts, Memory, Opened, SAMPLES, SampleToken};
 #[cfg(oer_profile)]
@@ -184,6 +186,13 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
         aes: aes_engine(&mut blocks, clocks.aes, chip.cycles),
         hash: station::sha_engine(&mut hashes, clocks.sha, chip.cycles),
     };
+    #[cfg(oer_cpu_load)]
+    let whole = account::WholeHart::over(
+        HartWindow::over(hart.on_hart(), chip.cache_counters),
+        time.clock,
+    );
+    #[cfg(not(oer_cpu_load))]
+    let whole = crate::speed::NothingBeside;
     let console = console::device(&hart, chip.console, console_usb, shares.console);
     let (timer, curve_timer) = (own.timer(), own.timer());
     let lines = chip.software_interrupts;
@@ -221,14 +230,14 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
                 secrets,
                 (counted, ask_speed, ask_streams),
                 PHY,
-                (time.clock, NothingBeside),
+                (time.clock, whole),
             ),
         },
     ) {}
 }
 
 /// What the users of the radio have.
-struct Beside<'a, C> {
+struct Beside<'a, C, I> {
     runner: Runner<'a>,
     /// The station's address.
     own: Eui48,
@@ -252,13 +261,13 @@ struct Beside<'a, C> {
     sampler: Sampler<'a>,
     /// The host's commands, and where the station stands.
     station: (
-        Commands<'static, Caps, Heard, Level, C, NothingBeside>,
+        Commands<'static, Caps, Heard, Level, C, I>,
         AsksStanding<'static>,
     ),
 }
 
 /// The radio's futures lie here, and none of them ends.
-fn runs<C: Clock>(
+fn runs<C: Clock, I: Idles>(
     (session, controller, curves): (
         station::Session,
         station::Controller,
@@ -266,7 +275,7 @@ fn runs<C: Clock>(
     ),
     (engines, random): (&mut impl Engines, &mut Random),
     timer: &impl Timer,
-    beside: Beside<'_, C>,
+    beside: Beside<'_, C, I>,
 ) -> Infallible {
     pinned!(radio = session.run(timer));
     pinned!(control = controller.run(engines, random, timer));
@@ -274,14 +283,14 @@ fn runs<C: Clock>(
 }
 
 /// Those of its users lie here, and the executor runs all of them for good.
-fn users<C: Clock>(
+fn users<C: Clock, I: Idles>(
     (radio, control, curves): (
         Pin<&mut impl Future<Output = ()>>,
         Pin<&mut impl Future<Output = ()>>,
         Pin<&mut impl Future<Output = ()>>,
     ),
     timer: &impl Timer,
-    beside: Beside<'_, C>,
+    beside: Beside<'_, C, I>,
 ) -> Infallible {
     let Beside {
         runner,
@@ -359,4 +368,76 @@ fn users<C: Clock>(
             (Root::new(follows), Root::new(host)),
         ),
     ))
+}
+
+/// What the one hart did in a window, as the host is told it.
+#[cfg(oer_cpu_load)]
+mod account {
+    use oer::esp32s31::account::{HartWindow, Spent, Work};
+    use oer::time::{Clock, Duration, Instant};
+    use oer_hil_services_station as told;
+
+    use crate::speed::{Idles, whole};
+
+    /// The one hart, which is the console's and the network's.
+    pub struct WholeHart<C> {
+        window: HartWindow,
+        clock: C,
+        begun: Instant,
+    }
+
+    impl<C: Clock> WholeHart<C> {
+        pub fn over(window: HartWindow, clock: C) -> Self {
+            Self {
+                window,
+                begun: clock.now(),
+                clock,
+            }
+        }
+    }
+
+    impl<C: Clock> Idles for WholeHart<C> {
+        /// The hart is the network's too, whose account the answer has.
+        fn idle(&self) -> Option<Duration> {
+            None
+        }
+
+        fn begins(&mut self) {
+            self.begun = self.clock.now();
+            self.window.begins();
+        }
+
+        fn spent(&mut self) -> Option<told::Spent> {
+            let spent = self.window.spent();
+            Some(told::Spent {
+                us: whole(self.clock.now().saturating_duration_since(self.begun)),
+                idle_us: whole(spent.idle),
+                all: work(spent.all, 0),
+                level: entered(spent.level),
+                handlers: entered(spent.handlers),
+                code: told::Bus {
+                    lines_filled: spent.code.lines_filled,
+                    cycles_waited: spent.code.waited.count(),
+                    overflowed: spent.code.overflowed,
+                },
+                data: told::Bus {
+                    lines_filled: spent.data.lines_filled,
+                    cycles_waited: spent.data.waited.count(),
+                    overflowed: spent.data.overflowed,
+                },
+            })
+        }
+    }
+
+    const fn entered(spent: Spent) -> told::Work {
+        work(spent.work, spent.entries)
+    }
+
+    const fn work(work: Work, entries: u32) -> told::Work {
+        told::Work {
+            cycles: work.cycles.count(),
+            instructions: work.instructions.count(),
+            entries,
+        }
+    }
 }

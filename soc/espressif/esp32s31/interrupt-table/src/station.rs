@@ -31,6 +31,7 @@ use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, PendLines};
 use oer_soc_espressif_esp32s31_ieee80211 as radio;
 use oer_soc_espressif_family_interrupt_table::signal::{FromHandler, IrqSignal};
 use oer_soc_espressif_family_interrupt_table::{Closed, Here, Leaves, Line, Pend, WithPend};
+use oer_soc_espressif_family_platform_executor::account::in_handler;
 use oer_soc_espressif_family_platform_executor::level::{self, LevelTimer, OwnLevel};
 use oer_soc_espressif_family_platform_executor::{Executor, LevelNotify};
 
@@ -53,15 +54,17 @@ pub(crate) type EccPart = Done<EccPlacement>;
 
 /// The timer's handler: its alarm acknowledged, the radio's task pended.
 pub(crate) fn radio_alarm(alarm: &mut RadioAlarmPart, here: Here<'_, RadioAlarmToken>) -> Leaves {
-    if alarm.part.acknowledge().came() {
-        alarm.pend.from_handler(&here);
-    }
-    Leaves::Over
+    in_handler(|| {
+        if alarm.part.acknowledge().came() {
+            alarm.pend.from_handler(&here);
+        }
+        Leaves::Over
+    })
 }
 
 /// The MAC bank's handler.
 pub(crate) fn wifi_interrupt(part: &mut WifiPart, here: Here<'_, WifiToken>) -> Leaves {
-    driver::wifi_interrupt(&mut part.part, &mut part.pend, here)
+    in_handler(|| driver::wifi_interrupt(&mut part.part, &mut part.pend, here))
 }
 
 type EccSignal = IrqSignal<Executor<Esp32s31, 0>, EccFact>;

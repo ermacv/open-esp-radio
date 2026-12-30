@@ -225,6 +225,14 @@ pub fn enter<H: LevelHost>(here: Here<'_, H::Entry>) {
     level_entry::<H>(PollBoundary, here.on_hart::<0>());
 }
 
+#[cfg(feature = "chip")]
+use crate::account::in_level as counted;
+/// Without the chip nothing is counted.
+#[cfg(not(feature = "chip"))]
+fn counted<R>(run: impl FnOnce() -> R) -> R {
+    run()
+}
+
 /// The boundary between a level's entry and its task: the place's entry
 /// operation whole, the future's making, its poll and its drop in place
 /// with it. Never inlined, so each entry is one direct call, which its
@@ -242,12 +250,12 @@ fn level_entry<H: LevelHost>(_: PollBoundary, hart: OnHart<0>) {
     // the vector of `H::Entry`'s line makes, which runs only after the bind
     // (the line is disabled until a start). Should the host answer another
     // place than the bound one, that place is empty, and the call does nothing.
-    unsafe {
+    counted(|| unsafe {
         place.enter(
             |start| H::make(start, OwnLevel::new(hart)),
             |future| future.poll(&mut context),
         );
-    }
+    });
 }
 
 /// The level waker of the task whose pend slot's address is `data`, its

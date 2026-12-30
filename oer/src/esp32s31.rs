@@ -19,6 +19,13 @@ pub use oer_soc_espressif_esp32s31_composition::{
 pub use oer_soc_espressif_esp32s31_interrupt_table::{InterruptTable, Interrupts, Runner};
 /// How long a hart waited for an interrupt, in an image of the `cpu-load` class.
 pub use oer_soc_espressif_family_platform_executor::{IdleReading, idle_of};
+/// What hart 0 did by who ran it, and the counters of the cache, in an image of the `cpu-load` class.
+#[cfg(oer_cpu_load)]
+pub mod account {
+    pub use oer_soc_espressif_esp32s31_composition::account::{
+        DataBus, HartSpent, HartWindow, InstructionBus, Spent, Work,
+    };
+}
 /// One of the futures the executor runs, and the place of its tasks' deadlines.
 pub use oer_soc_espressif_family_platform_executor::{Root, Waits};
 /// The name of an end that a program or its start comes to, known where it compiles.
