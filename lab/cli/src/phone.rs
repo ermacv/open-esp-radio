@@ -16,8 +16,8 @@ use oer_lab_records::{
     phone::{PhoneEchoes, PhoneJoined, PhoneOperation, PhoneWifi},
     readiness::{LAPTOP, PHONE, ROUTER},
     router::{
-        EchoCount, ManagementProtection, PersonalTransition, RouterChannelWidth, RouterCoexistence,
-        RouterFormat, RouterOperation, RouterSecurity, RsnOverriding,
+        EchoCount, HeBasicSet, ManagementProtection, PersonalTransition, RouterChannelWidth,
+        RouterCoexistence, RouterFormat, RouterOperation, RouterSecurity, RsnOverriding,
     },
 };
 
@@ -104,6 +104,14 @@ const fn mixed(overriding: RsnOverriding, transition: PersonalTransition) -> Rou
     }
 }
 
+/// An HE network that demands what every HE station has.
+const fn of_he(width: RouterChannelWidth) -> RouterFormat {
+    RouterFormat::He {
+        width,
+        basic: HeBasicSet::To7,
+    }
+}
+
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
 pub(crate) enum FormatArg {
     NonHt,
@@ -135,8 +143,8 @@ impl FormatArg {
             Self::NonHt => RouterFormat::NonHt,
             Self::Ht20 => RouterFormat::Ht(RouterChannelWidth::Mhz20),
             Self::Ht40 => RouterFormat::Ht(wide),
-            Self::He20 => RouterFormat::He(RouterChannelWidth::Mhz20),
-            Self::He40 => RouterFormat::He(wide),
+            Self::He20 => of_he(RouterChannelWidth::Mhz20),
+            Self::He40 => of_he(wide),
         }
     }
 

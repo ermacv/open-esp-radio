@@ -18,7 +18,7 @@ pub mod radiotap;
 mod sequence;
 mod tally;
 
-pub use joining::{Joining, Ways, joining};
+pub use joining::{Joining, Request, Response, Ways, joining};
 pub use pcap::{Record, Records, Refusal};
 pub use radiotap::Fcs;
 pub use tally::{Count, End, Listened, Rate, Row, Station, Table, Touch, judge};

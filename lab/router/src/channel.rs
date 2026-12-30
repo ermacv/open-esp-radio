@@ -2,7 +2,7 @@
 
 use oer_lab_capture::channel::{ChannelWidth, Ghz2_4Channel, Tuned, iw_width};
 
-use oer_lab_records::router::{RouterChannelWidth, RouterFormat};
+use oer_lab_records::router::{HeBasicSet, RouterChannelWidth, RouterFormat};
 
 use crate::ssh::Result;
 
@@ -18,7 +18,8 @@ pub struct StationChannel {
 enum Best {
     NonHt,
     Ht,
-    He,
+    /// What the network demands of its stations.
+    He(HeBasicSet),
 }
 
 impl StationChannel {
@@ -31,7 +32,7 @@ impl StationChannel {
         let (width, best) = match format {
             RouterFormat::NonHt => (RouterChannelWidth::Mhz20, Best::NonHt),
             RouterFormat::Ht(width) => (width, Best::Ht),
-            RouterFormat::He(width) => (width, Best::He),
+            RouterFormat::He { width, basic } => (width, Best::He(basic)),
         };
         let width = match width {
             RouterChannelWidth::Mhz20 => ChannelWidth::Mhz20,
@@ -54,7 +55,7 @@ impl StationChannel {
         } else {
             ChannelWidth::Mhz40Below
         };
-        if best == Best::He && width != ChannelWidth::Mhz20 && width != openwrts {
+        if matches!(best, Best::He(_)) && width != ChannelWidth::Mhz20 && width != openwrts {
             return Err(format!(
                 "the router puts the secondary of an HE network on channel {primary} on the other \
                  side"
@@ -72,8 +73,8 @@ impl StationChannel {
         match (self.best, self.channel.width()) {
             (Best::NonHt, _) => "NOHT",
             (Best::Ht, _) => iw_width(self.channel),
-            (Best::He, ChannelWidth::Mhz20) => "HE20",
-            (Best::He, ChannelWidth::Mhz40Above | ChannelWidth::Mhz40Below) => "HE40",
+            (Best::He(_), ChannelWidth::Mhz20) => "HE20",
+            (Best::He(_), ChannelWidth::Mhz40Above | ChannelWidth::Mhz40Below) => "HE40",
         }
     }
 
@@ -86,8 +87,8 @@ impl StationChannel {
             (Best::Ht, ChannelWidth::Mhz40Above | ChannelWidth::Mhz40Below) => {
                 ("ht40", Some("HT40"))
             }
-            (Best::He, ChannelWidth::Mhz20) => ("he20", Some("HE20")),
-            (Best::He, ChannelWidth::Mhz40Above | ChannelWidth::Mhz40Below) => {
+            (Best::He(_), ChannelWidth::Mhz20) => ("he20", Some("HE20")),
+            (Best::He(_), ChannelWidth::Mhz40Above | ChannelWidth::Mhz40Below) => {
                 ("he40", Some("HE40"))
             }
         }
@@ -97,7 +98,22 @@ impl StationChannel {
     pub const fn ieee80211ax(self) -> &'static str {
         match self.best {
             Best::NonHt | Best::Ht => "0",
-            Best::He => "1",
+            Best::He(_) => "1",
+        }
+    }
+
+    /// `hostapd`'s number of the set that an HE network demands, for which OpenWrt has no setting: the
+    /// Basic HE-MCS And NSS Set field, two bits a stream, the first one's lowest, 3 where the stream is
+    /// not demanded.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.248 and 9.4.2.247.4; hostapd 2.12, `ap_config.c`, whose own is
+    /// 0xfffc.
+    pub(crate) const fn he_basic_set(self) -> Option<&'static str> {
+        match self.best {
+            Best::NonHt | Best::Ht => None,
+            Best::He(HeBasicSet::To7) => Some("65532"),
+            Best::He(HeBasicSet::To9) => Some("65533"),
+            Best::He(HeBasicSet::To11) => Some("65534"),
         }
     }
 
@@ -105,7 +121,7 @@ impl StationChannel {
     pub(crate) const fn ieee80211n(self) -> &'static str {
         match self.best {
             Best::NonHt => "0",
-            Best::Ht | Best::He => "1",
+            Best::Ht | Best::He(_) => "1",
         }
     }
 
@@ -113,7 +129,7 @@ impl StationChannel {
     pub(crate) const fn tuned(self) -> Tuned {
         match self.best {
             Best::NonHt => Tuned::NoHt(self.channel),
-            Best::Ht | Best::He => Tuned::On(self.channel),
+            Best::Ht | Best::He(_) => Tuned::On(self.channel),
         }
     }
 }
@@ -125,7 +141,11 @@ mod tests {
     #[test]
     fn a_mode_has_openwrt_s_word_and_a_place_on_the_channel() {
         use RouterChannelWidth::{Mhz20, Mhz40Above, Mhz40Below};
-        use RouterFormat::{He, Ht, NonHt};
+        use RouterFormat::{Ht, NonHt};
+        let he = |width| RouterFormat::He {
+            width,
+            basic: HeBasicSet::To7,
+        };
         let mode =
             |primary, format| StationChannel::new(primary, format).map(StationChannel::htmode);
         for (primary, format, htmode) in [
@@ -134,9 +154,9 @@ mod tests {
             (13, Ht(Mhz40Below), "HT40-"),
             (6, Ht(Mhz40Above), "HT40+"),
             (6, Ht(Mhz40Below), "HT40-"),
-            (13, He(Mhz20), "HE20"),
-            (6, He(Mhz40Above), "HE40"),
-            (7, He(Mhz40Below), "HE40"),
+            (13, he(Mhz20), "HE20"),
+            (6, he(Mhz40Above), "HE40"),
+            (7, he(Mhz40Below), "HE40"),
         ] {
             assert_eq!(mode(primary, format), Ok(htmode));
         }
@@ -144,8 +164,8 @@ mod tests {
         for (primary, format) in [
             (13, Ht(Mhz40Above)),
             (1, Ht(Mhz40Below)),
-            (6, He(Mhz40Below)),
-            (7, He(Mhz40Above)),
+            (6, he(Mhz40Below)),
+            (7, he(Mhz40Above)),
         ] {
             assert!(mode(primary, format).is_err(), "{primary} {format:?}");
         }

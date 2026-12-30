@@ -7,4 +7,4 @@ the library's, on one hart.
 It is the one image that speaks HE. An HE station owes more than runs have shown of ours (HE MU PPDUs, HE ER SU, its
 report of a sounding), so no other image says it before they have.
 
-`cargo fw build hil-station-he` builds it. No scenario runs it yet.
+The scenario [`station-he`](../../scenarios/station-he/README.md) runs it.

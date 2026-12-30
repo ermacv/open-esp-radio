@@ -27,7 +27,39 @@ pub enum RouterFormat {
     Ht(RouterChannelWidth),
     /// 802.11ax. The router's OpenWrt chooses the side of an HE network's secondary by itself:
     /// above on channels 1 to 6, below on 7 to 13.
-    He(RouterChannelWidth),
+    He {
+        width: RouterChannelWidth,
+        basic: HeBasicSet,
+    },
+}
+
+/// The HE-MCSs that an HE network demands of each station, of one spatial stream.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HeBasicSet {
+    /// 0 to 7, which every HE station has.
+    To7,
+    To9,
+    To11,
+}
+
+/// What the router knows of a station: its radio's word of the association, and its program's of the formats.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouterStation {
+    pub present: bool,
+    pub authenticated: bool,
+    pub associated: bool,
+    pub authorized: bool,
+    /// The program holds it for a station of HT, and of HE.
+    pub ht: bool,
+    pub he: bool,
+}
+
+impl RouterStation {
+    pub const fn joined(self) -> bool {
+        self.present && self.authenticated && self.associated && self.authorized
+    }
 }
 
 /// The protection of management frames that a WPA2 network has.
@@ -239,7 +271,7 @@ pub enum RouterOperation {
     VerifyObservationTools,
     /// The AP's group rekey interval, in seconds; null where it renews none.
     GroupRekeySeconds,
-    /// What the AP knows of station `mac`.
+    /// What the AP knows of station `mac`. Result: a [`RouterStation`].
     Station { mac: String },
     /// What the AP's driver reports of station `mac`'s link: its counters,
     /// the rates of its last frames each way, the AP's channel width, the
