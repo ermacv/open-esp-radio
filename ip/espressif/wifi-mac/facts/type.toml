@@ -2662,25 +2662,25 @@ sources = ["S31_MMIO_DECLARED_20104C5C", "HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_2026
 sources = ["S31_MMIO_DECLARED_20104C5C", "HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227"]
 
 [review.entity."CCA_CONTROL.BIT_15_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20104C5C", "HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227"]
+sources = ["S31_MMIO_DECLARED_20104C5C", "HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227", "HW_WIFIMAC_CCA_CONTROL_BY_PAIRS_20261230"]
 
 [review.entity."CCA_CONTROL.BITS_16_22_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20104C5C", "HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227"]
+sources = ["S31_MMIO_DECLARED_20104C5C", "HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227", "HW_WIFIMAC_CCA_CONTROL_BY_PAIRS_20261230"]
 
 [review.entity."CCA_CONTROL.BIT_23_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20104C5C", "HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227"]
+sources = ["S31_MMIO_DECLARED_20104C5C", "HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227", "HW_WIFIMAC_CCA_CONTROL_BY_PAIRS_20261230"]
 
-[review.entity."CCA_CONTROL.BIT_24_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20104C5C", "HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227"]
-
-[review.entity."CCA_CONTROL.BIT_25_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20104C5C", "HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227"]
+[review.entity."CCA_CONTROL.RECEPTION_FORCE"]
+sources = ["HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227", "HW_WIFIMAC_CCA_CONTROL_BY_PAIRS_20261230"]
+provenance = "observed"
+accuracy = "bounded"
+completeness = "partial"
 
 [review.entity."CCA_CONTROL.BITS_26_27_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20104C5C", "HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227"]
+sources = ["S31_MMIO_DECLARED_20104C5C", "HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227", "HW_WIFIMAC_CCA_CONTROL_BY_PAIRS_20261230"]
 
 [review.entity."CCA_CONTROL.PHY_AUX_FORCE"]
-sources = ["HW_WIFIMAC_SECOND_CHANNEL_NOT_SENSED_20261224", "ROM_REV0_PHY_CCA_CONTROL"]
+sources = ["HW_WIFIMAC_SECOND_CHANNEL_NOT_SENSED_20261224", "ROM_REV0_PHY_CCA_CONTROL", "HW_WIFIMAC_SECOND_CHANNEL_NOT_MINDED_BEHIND_AN_RTS_20261230"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -3063,7 +3063,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."CCA_SND20_CONTROL"]
-sources = ["BLOB_MAC_CCA_SND20_20261103"]
+sources = ["BLOB_MAC_CCA_SND20_20261103", "HW_WIFIMAC_SECOND_CHANNEL_NOT_MINDED_BEHIND_AN_RTS_20261230"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "partial"
@@ -10398,43 +10398,38 @@ description = "Each turned alone changed nothing that was seen. SOURCE: HW_WIFIM
 name = "BIT_15_OPAQUE"
 bits = "15"
 class = "plain"
-description = "Set, no chain goes, at 20 and at 40 MHz. SOURCE: HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227."
+description = "Set with bit 14 clear, no chain goes, at 20 and at 40 MHz. SOURCE: HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227, HW_WIFIMAC_CCA_CONTROL_BY_PAIRS_20261230."
 
 [[registers.fields]]
 name = "BITS_16_22_OPAQUE"
 bits = "22:16"
 class = "plain"
-description = "Bits 22:18, each turned alone, changed nothing that was seen; 17:16 were not tried. SOURCE: HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227."
+description = "Bits 22:18, each turned alone, changed nothing that was seen. 19:18 at 3: nothing goes on the air and nothing is acknowledged. 17:16 at 2: no chain goes. SOURCE: HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227, HW_WIFIMAC_CCA_CONTROL_BY_PAIRS_20261230."
 
 [[registers.fields]]
 name = "BIT_23_OPAQUE"
 bits = "23"
 class = "plain"
-description = "Set, chains go and no answer is heard. SOURCE: HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227."
+description = "Set, an RTS goes, its CTS is on the air and the sender does not have it, whatever bit 22 is. SOURCE: HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227, HW_WIFIMAC_CCA_CONTROL_BY_PAIRS_20261230."
 
 [[registers.fields]]
-name = "BIT_24_OPAQUE"
-bits = "24"
+name = "RECEPTION_FORCE"
+bits = "25:24"
 class = "plain"
-description = "Turned alone it changed nothing that was seen. SOURCE: HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227."
-
-[[registers.fields]]
-name = "BIT_25_OPAQUE"
-bits = "25"
-class = "plain"
-description = "Set, chains go and no answer is heard. SOURCE: HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227."
+write-range = { min = 0x0, max = 0x3 }
+description = "Project-assigned name, by what a sender does. Bit 25 takes the place of what the baseband tells of a reception, and bit 24 is the value: at 2 chains go and no answer is heard, at 3 no chain goes, as in a reception without an end. At 1 nothing changes. SOURCE: HW_WIFIMAC_CCA_CONTROL_BY_PAIRS_20261230."
 
 [[registers.fields]]
 name = "BITS_26_27_OPAQUE"
 bits = "27:26"
 class = "plain"
-description = "Each turned alone changed nothing that was seen. SOURCE: HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227."
+description = "No value of the two changed anything that was seen, in a sender, nor the width of a receiver's answer. SOURCE: HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227, HW_WIFIMAC_CCA_CONTROL_BY_PAIRS_20261230, HW_WIFIMAC_ANSWER_WIDTH_HAS_NO_BIT_20261230."
 
 [[registers.fields]]
 name = "PHY_AUX_FORCE"
 bits = "29:28"
 class = "plain"
-description = "Complete phy_disable_cca writes encoding two and complete phy_enable_cca writes zero in their second fresh-read edge. No value changed how a chain at 40 MHz goes, with the second channel idle or busy (HW_WIFIMAC_SECOND_CHANNEL_NOT_SENSED_20261224)."
+description = "Complete phy_disable_cca writes encoding two and complete phy_enable_cca writes zero in their second fresh-read edge. No value changed how a chain at 40 MHz goes, with the second channel idle or busy (HW_WIFIMAC_SECOND_CHANNEL_NOT_SENSED_20261224), nor behind an RTS (HW_WIFIMAC_SECOND_CHANNEL_NOT_MINDED_BEHIND_AN_RTS_20261230)."
 write-range = { min = 0x0, max = 0x3 }
 
 [[registers.fields]]
@@ -10900,7 +10895,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 [[registers]]
 name = "CCA_SND20_CONTROL"
 offset = 0xc94
-description = "Project-assigned name. CCA SND20 configuration word reached by hal_cca_set_snd20_cfg. The low byte takes 0x20 for input one, otherwise 0x17. Units, byte subfields and the electrical expansion of SND20 are unestablished. The observed images are configuration, not a hardware value dictionary."
+description = "Project-assigned name. CCA SND20 configuration word reached by hal_cca_set_snd20_cfg. The low byte takes 0x20 for input one, otherwise 0x17. Units, byte subfields and the electrical expansion of SND20 are unestablished. The observed images are configuration, not a hardware value dictionary. Of bits 31:26 the word keeps 31 alone: 30:26 read zero behind a one. Bit 31 changed nothing, in a sender behind an RTS nor in a receiver of one (HW_WIFIMAC_SECOND_CHANNEL_NOT_MINDED_BEHIND_AN_RTS_20261230)."
 
 [[registers.fields]]
 name = "CONFIGURATION"
