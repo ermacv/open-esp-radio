@@ -332,7 +332,17 @@ pub mod passes {
     #[unsafe(link_section = ".critical.data.passes")]
     static NEXT: AtomicU32 = AtomicU32::new(0);
 
-    /// A pass that found `what`: 1 an end, 2 the ring, 4 what is sent, 8 room, 16 a ring that drains.
+    #[expect(unsafe_code, reason = "a measure")]
+    #[unsafe(link_section = ".critical.data.passes")]
+    static MARKS: AtomicU32 = AtomicU32::new(0);
+    /// Who wakes the level: 1 the MAC's handler, 2 a unit that came home, 4 the word of room, 8 a queue's value.
+    pub fn mark(of: u32) {
+        MARKS.fetch_or(of, Relaxed);
+    }
+    pub fn marks() -> usize {
+        MARKS.swap(0, Relaxed) as usize
+    }
+    /// A pass with the marks `what`, 16 more where it found something.
     pub fn passed(what: usize, instructions: u64) {
         for (row, more) in ROWS.iter().zip([1, instructions as u32]) {
             if let Some(count) = row.get(what) {

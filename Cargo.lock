@@ -3454,6 +3454,7 @@ name = "oer-portable-memory-hand-over"
 version = "0.1.0"
 dependencies = [
  "loom",
+ "oer-portable-machine-riscv",
  "oer-portable-memory-placement",
  "oer-portable-memory-waker",
  "oer-portable-values-bounded",
@@ -3480,6 +3481,7 @@ name = "oer-portable-memory-waker"
 version = "0.1.0"
 dependencies = [
  "loom",
+ "oer-portable-machine-riscv",
 ]
 
 [[package]]

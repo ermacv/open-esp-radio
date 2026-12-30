@@ -14,5 +14,8 @@ loom = ["dep:loom"]
 [dependencies]
 loom = { version = "0.7", optional = true, features = ["futures"] }
 
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-portable-machine-riscv = { path = "../../machine/riscv" }
+
 [lints]
 workspace = true

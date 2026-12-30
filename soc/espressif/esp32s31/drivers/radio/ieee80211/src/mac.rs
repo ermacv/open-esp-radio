@@ -251,6 +251,8 @@ where
     P: HandlerPend<R>,
 {
     fn raise(&mut self, seen: MacInterruptSeenSet) {
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::mark(1);
         self.raise.raise(seen, &self.here);
     }
 
