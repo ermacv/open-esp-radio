@@ -152,13 +152,31 @@ pub mod measure {
     pub fn take(word: usize) -> u32 {
         with(word, |at| at.swap(0, Relaxed))
     }
+    fn now() -> u32 {
+        #[cfg(target_arch = "riscv32")]
+        return oer_portable_machine_riscv::cycle32().count();
+        #[cfg(not(target_arch = "riscv32"))]
+        0
+    }
     pub fn pass(cycles: u32) {
         add(0, 1);
         most(1, cycles);
-        for (word, us) in [(2, 256), (3, 512), (4, 1024)] {
-            add(word, u32::from(cycles >= us * 320));
-        }
         add(5, cycles / 1024);
+        // The next look is an entry's first.
+        store(14, 0);
+    }
+    /// From one look at the ring to the next of one entry.
+    pub fn round() {
+        let now = now() | 1;
+        let before = with(14, |at| at.swap(now, Relaxed));
+        if before != 0 {
+            let apart = now.wrapping_sub(before);
+            most(15, apart);
+            for (word, us) in [(2, 256), (3, 512), (4, 1024)] {
+                add(word, u32::from(apart >= us * 320));
+            }
+        }
+        add(16, 1);
     }
     /// The spares are told as their number and one, and so none is a zero.
     pub fn look(spares: usize) {

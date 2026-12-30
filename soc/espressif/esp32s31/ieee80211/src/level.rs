@@ -90,8 +90,10 @@ impl<T: Table> Reads<Engine<'_, '_, '_, '_, T>, T::Heard> for Counts<T> {
                     let cap = |count: u32| u16::try_from(count).unwrap_or(u16::MAX);
                     let mut told = flowing.refusals();
                     let (mean, most) = oer_protocols_bridges_ieee80211_ethernet::measure::take();
-                    told.fragment = cap(take(0) / 4);
-                    told.link_held = cap(take(1) / 320);
+                    told.fragment = cap(take(16) / 4);
+                    let _entries = take(0);
+                    told.link_held = cap(take(15) / 320);
+                    let _longest_entry = take(1);
                     told.unverified = cap(take(2));
                     told.no_link = cap(take(3));
                     told.foreign = cap(take(4));

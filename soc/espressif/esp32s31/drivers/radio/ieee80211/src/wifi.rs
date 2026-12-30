@@ -469,6 +469,7 @@ impl<
     #[oer_portable_memory_hot::uncached]
     fn open(&mut self) -> usize {
         let home = self.staging.open(self.receive.ends.spares);
+        crate::measure::round();
         crate::measure::home(home);
         crate::measure::look(self.receive.ends.spares.resting());
         home
