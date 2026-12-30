@@ -108,6 +108,7 @@ pub(crate) fn run(
         RouterOperation::ApplyStationProfile {
             ssid,
             passphrase,
+            password_identifier,
             channel,
             format,
             security,
@@ -129,6 +130,7 @@ pub(crate) fn run(
                 &router::Station {
                     ssid,
                     passphrase,
+                    password_identifier: password_identifier.as_deref(),
                     security: *security,
                     coexistence: *coexistence,
                 },
@@ -195,6 +197,10 @@ pub(crate) fn run(
         }
         RouterOperation::StopAccessPoint => {
             router::stop(&mut router.ssh, &router.radio, &router.interface)?;
+            Ok(serde_json::Value::Null)
+        }
+        RouterOperation::VanishAccessPoint => {
+            router::vanish(&mut router.ssh, &router.interface)?;
             Ok(serde_json::Value::Null)
         }
         RouterOperation::StartAccessPoint => {

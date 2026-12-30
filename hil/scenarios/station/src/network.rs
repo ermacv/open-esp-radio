@@ -92,6 +92,7 @@ impl Network {
                 request: RouterOperation::ApplyStationProfile {
                     ssid: network.name.clone(),
                     passphrase: network.passphrase.clone(),
+                    password_identifier: None,
                     channel: CHANNEL,
                     format,
                     security,

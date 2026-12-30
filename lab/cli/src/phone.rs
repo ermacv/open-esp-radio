@@ -271,6 +271,7 @@ fn check(client: &mut Client, channel: u8, args: &CheckArgs) -> Result<bool> {
             RouterOperation::ApplyStationProfile {
                 ssid: ssid.clone(),
                 passphrase: passphrase.clone(),
+                password_identifier: None,
                 channel,
                 format: args.format.on(channel),
                 security: args.security.is(),
