@@ -14,12 +14,14 @@ path = "src/main.rs"
 
 [dependencies]
 oer-analysis-elf = { path = "../../../../analysis/elf" }
+oer-analysis-profile = { path = "../../../../analysis/profile" }
 oer-analysis-riscv-decode = { path = "../../../../analysis/riscv-decode" }
 oer-analysis-riscv-execute = { path = "../../../../analysis/riscv-execute" }
 oer-build-chip-facts = { path = "../../../../build/chip/facts" }
 oer-build-chip-profile = { path = "../../../../build/chip/profile" }
 oer-build-image-build = { path = "../../../../build/image/build" }
 oer-build-repository-checkout = { path = "../../../../build/repository/checkout" }
+oer-build-repository-owners = { path = "../../../../build/repository/owners" }
 oer-build-repository-toolchain = { path = "../../../../build/repository/toolchain" }
 oer-os-command-line = { path = "../../../../os/command-line" }
 oer-os-files = { path = "../../../../os/files" }

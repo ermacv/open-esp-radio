@@ -23,7 +23,10 @@ use crate::Result;
 use crate::chip::Chip;
 use crate::copies::{self, Around, Copies, Copy};
 use crate::image::{self, At, Image};
-use crate::names::{Group, Writer, group, path, short, writer};
+use oer_analysis_profile::names::{path, short};
+use oer_build_repository_owners::{Group, group};
+
+use crate::names::{Writer, writer};
 
 const RUNS: Runs = Runs::base()
     .with(M)
@@ -428,9 +431,9 @@ impl Watch for Counting<'_> {
         let of = match (self.turn, group) {
             (_, Some(Group::Network)) => Some(&mut self.case.service),
             (Whose::Network, _) => Some(&mut self.case.network),
-            (Whose::Radio, Some(Group::Driver)) => Some(&mut self.case.driver),
+            (Whose::Radio, Some(Group::Driver | Group::Platform)) => Some(&mut self.case.driver),
             (Whose::Radio, Some(Group::Bridge)) => Some(&mut self.case.bridge),
-            (Whose::Radio, Some(Group::Engine) | None) => None,
+            (Whose::Radio, Some(Group::Engine | Group::Program) | None) => None,
         };
         if let Some(of) = of {
             *of = of.saturating_add(1);

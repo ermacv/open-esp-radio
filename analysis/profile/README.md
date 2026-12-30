@@ -14,6 +14,10 @@ samples in it with what was inlined into it, those of its own source, the
 chains inlined into it by DWARF, and who called it. Its `Display` is the text
 a program prints.
 
+`Table::owned` counts the samples by owner, where its caller says whose the function of a path
+is. A sample is of the innermost function that is somebody's, through what was inlined, and
+else of its caller. `names` has a function's path without generic arguments, by which it asks.
+
 **The shares are refused when more than one tick in a hundred left no sample**
 (`Table::shares`). A sample is left out when its queue is full, and a queue is
 full when the hart is busiest, so what is left out is no random part, and the

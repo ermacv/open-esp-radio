@@ -54,7 +54,7 @@ mod unserved;
 pub use build::{Build, Group, Need};
 pub use examine::CrashChain;
 pub use finish::Cleanup;
-pub use oer_analysis_profile::{Permille, Table};
+pub use oer_analysis_profile::{Owned, Permille, Table, names};
 pub use oer_build_image_bundle::BuildChoice;
 pub use oer_lab_access::laboratory::Operation;
 pub use operate::{Operated, Operating};
@@ -547,6 +547,19 @@ impl<'a> DeviceCx<'a> {
             .profile(&self.boot)
             .unwrap_or_else(|| Err("the case has no profile".to_owned()))
             .inspect(|profiled| println!("{profiled}"))
+            .map_err(|why| Failure::NotJudged(Cause::Evidence, why))
+    }
+
+    /// Have the case's profile begin here, without what came before; nothing in a run that asks for none.
+    pub fn profile_from_here(&mut self) {
+        self.dut.profile_from_here(&self.boot);
+    }
+
+    /// End the profile, as [`Self::profile`], in a run that asks for one.
+    pub fn profile_if_asked(&mut self) -> Result<Option<Profiled>, Failure> {
+        self.dut
+            .profile(&self.boot)
+            .transpose()
             .map_err(|why| Failure::NotJudged(Cause::Evidence, why))
     }
 

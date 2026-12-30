@@ -10,7 +10,7 @@ names packages of this root alone; the rules are in the
 | `registers/` | the register model, its render and its checks; `cli/` is `cargo registers` ([generation](registers/generate/README.md)) |
 | `link/` | the linker scripts' engine |
 | `image/` | the image pipeline: bundle format, build, checks, stack analysis, ESP-IDF; `linker/` is the image linker rustc runs |
-| `repository/` | the code an image is made of and the programs that make it: `checkout/` this checkout and Git, `toolchain/` the pinned toolchain's programs |
+| `repository/` | the code an image is made of and the programs that make it: `checkout/` this checkout and Git, `toolchain/` the pinned toolchain's programs, `owners/` whose work a function is by its package |
 | `regulatory/` | `cargo regdb`: the regulatory domains' data against wireless-regdb, and its render |
 | `pins/` | what comes from outside: `artifacts/` reads and fetches the vendor pins, `cli/` is `cargo pins` |
 
