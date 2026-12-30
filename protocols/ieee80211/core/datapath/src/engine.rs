@@ -2035,28 +2035,34 @@ where
         if self.gate.is() == GateIs::Closing {
             return Granting::Nothing;
         }
-        // Nobody asks, or nothing more may be lent: known before anything is worked out of either.
-        let lent = *budget != 0 && turn.port.rooms_out().get() >= LENT;
-        if lent || *self.queues.waits() == QueueSet::EMPTY {
-            #[cfg(test)]
-            assert_eq!(self.grants_among(turn, of, budget), Granting::Nothing);
+        // Nobody may be granted one, or nothing more may be lent: known before anything is worked out of
+        // either, and the first before the port walks its buffers for the second.
+        let (_, among) = &of;
+        if *among == QueueSet::EMPTY {
             return Granting::Nothing;
         }
-        self.grants_among(turn, of, budget)
+        let out = rooms_out(turn.port);
+        if *budget != 0 && out >= LENT {
+            #[cfg(test)]
+            assert_eq!(
+                self.grants_among(turn, of, (budget, out)),
+                Granting::Nothing
+            );
+            return Granting::Nothing;
+        }
+        self.grants_among(turn, of, (budget, out))
     }
 
-    /// [`Self::grants`], of queues that something waits for.
+    /// [`Self::grants`], of queues that something waits for, where `out` buffers are out.
     fn grants_among<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         turn: &mut Turn<'_, P, X>,
         of: (&Goers<PEERS>, QueueSet<PEERS>),
-        budget: &mut u8,
+        (budget, mut out): (&mut u8, usize),
     ) -> Granting {
         let (goers, asking) = of;
         let mut among = asking.clone();
         let mut done = Granting::Nothing;
-        // The port walks its buffers for this answer: asked once, and each that is lent here adds one.
-        let mut out = turn.port.rooms_out().get();
         let first = goers.first();
         while let Some(queue) = first_of(first, &among, &self.queues) {
             among.remove(queue);
@@ -2074,6 +2080,7 @@ where
                         Granting::Owed | Granting::Nothing => Granting::Owed,
                     };
                 }
+                // Counted by its caller, and each that is lent here adds one.
                 #[cfg(test)]
                 assert_eq!(out, turn.port.rooms_out().get());
                 if out >= LENT {
@@ -4115,6 +4122,16 @@ where
     pub fn key(&mut self) -> GroupTxKeyPlace<'_, 'id> {
         self.0.part_mut().key_now()
     }
+}
+
+/// How many buffers are out, by the port's walk over all of them.
+fn rooms_out<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(port: &P) -> usize
+where
+    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+{
+    #[cfg(test)]
+    tests::grants::BOOK_WALKS.with(|walks| walks.set(walks.get().wrapping_add(1)));
+    port.rooms_out().get()
 }
 
 /// The queue of `among` whose turn it is: the group's behind a DTIM beacon, before the station's

@@ -25,6 +25,8 @@ router.
 | `restarts` | The radio ends with its link up and starts again, three times in one boot, at 40 MHz by WPA2: the same link, and datagrams each time |
 | `cold-starts` | Ten boots from no power, each with three joinings at 40 MHz by WPA3, and datagrams in each |
 
+| `overlap-search` | A network of the laptop at 40 MHz that asks for reports each 10 s, and the router a neighbour without HT on its second channel, 9: the station leaves its channel to look at the others, two absences begin 400 ms apart at the least; it reports channel 9 within two searches; the network narrows, the link goes on, and a second behind the report no frame of the station goes at 40 MHz. The observer heard it |
+| `overlap-unasked` | The same, but that the network takes no report: the station stays on its channel, and the network at 40 MHz |
 | `network-stands` | This host sends more than the link carries, and the device's program computes for a second at a stretch, ten times, so its network takes nothing meanwhile: the link never falls. Between two it takes what comes for a second. Read out: what came, and what the radio refused |
 | `ht20-light` | This host sends 10 Mbit/s for as long, which every image carries, the one with the least memory too. No frame that the MAC acknowledged is lost for want of room |
 | `ht20-both-ways` | The device sends as fast as it can for ten seconds, and this host sends it 10 Mbit/s for nine of them. No more than one of a hundred of these is missing at the device, and none that the MAC acknowledged is lost for want of room: what a socket holds ready to send leaves blocks for what comes |

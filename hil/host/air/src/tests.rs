@@ -8,8 +8,8 @@ use oer_protocols_ieee80211_wire::phy::{LegacyRate, PhyRate};
 use oer_protocols_ieee80211_wire::security::overriding::RsnVariant;
 
 use crate::{
-    Count, End, Listened, Rate, Rates, Refusal, Request, Response, Row, Station, Touch, Way, Ways,
-    joining, judge, levels, radiotap, sent_by,
+    Count, End, Listened, Overlap, Rate, Rates, Refusal, Request, Response, Row, Station, Touch,
+    Way, Ways, joining, judge, levels, radiotap, sent_by,
 };
 
 const SENDER: [u8; 6] = [2, 0, 0, 0, 0, 1];
@@ -726,4 +726,54 @@ fn a_joining_tells_which_rsn_element_its_request_names() {
     let both = [&another[..], &named(1)].concat();
     assert_eq!(of(&[&named(0), &both]), Some(RsnVariant::RsneOverride));
     assert_eq!(of(&[&both, &named(0)]), Some(RsnVariant::Rsne));
+}
+
+/// A word that goes again is one absence, and so is the frame that ends it none. A report is told as it lay on the air.
+#[test]
+fn a_station_s_absences_and_its_reports_are_told() {
+    let null = |flags| between([0x48, flags], SENDER, RECEIVER, &[]);
+    let (sleeps, again, wakes) = (null(0x11), null(0x19), null(0x01));
+    let report = [4, 0, 72, 1, 0, 73, 2, 0, 9];
+    let mut file = File::new();
+    for _ in 0..3 {
+        file = file
+            .heard(Ppdu::Alone, &sleeps, 0)
+            .heard(Ppdu::Alone, &again, 0)
+            .heard(Ppdu::Alone, &wakes, 0)
+            // Another station's.
+            .heard(
+                Ppdu::Alone,
+                &between([0x48, 0x11], STRANGER, RECEIVER, &[]),
+                0,
+            );
+        file.at += Duration::from_millis(400);
+    }
+    let file = file
+        .heard(
+            Ppdu::Alone,
+            &between([0xd0, 0], SENDER, RECEIVER, &report),
+            0,
+        )
+        // Another action, and the access point's own word.
+        .heard(
+            Ppdu::Alone,
+            &between([0xd0, 0], SENDER, RECEIVER, &[4, 4]),
+            0,
+        )
+        .heard(
+            Ppdu::Alone,
+            &between([0xd0, 0], RECEIVER, SENDER, &report),
+            0,
+        )
+        .heard(
+            Ppdu::In(1),
+            &between([0x88, 1], SENDER, RECEIVER, &[0; 40]),
+            0,
+        );
+    let heard = Overlap::of(&file.octets, Eui48::new(SENDER)).unwrap();
+    assert_eq!(heard.absences.len(), 3);
+    assert_eq!(heard.pace(), Some(Duration::from_millis(404)));
+    let reports: Vec<_> = heard.reports.iter().map(|one| &one.channels[..]).collect();
+    assert_eq!(reports, [&[9][..]]);
+    assert_eq!((heard.frames, heard.wide.len()), (12, 1));
 }

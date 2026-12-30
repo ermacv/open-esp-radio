@@ -32,6 +32,9 @@ pub mod reset_cause;
 /// The placement of the chip's own block.
 pub type Placed = At<instances::LpAonClkrst>;
 
+/// The place of the RTC watchdog (`ip/espressif/rtc-wdt`), whose slow clock this block selects and whose reset it has.
+pub type WatchdogPlaced = At<instances::LpWdt>;
+
 /// The CPU PLL's divider pair (`LP_AONCLKRST_CPLL_DIV`): its rate is the
 /// 40 MHz XTAL times the feedback divider over the reference divider.
 ///

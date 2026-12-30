@@ -648,6 +648,24 @@ fn an_instance_binds_every_role_and_every_output_its_unit_asks_for() {
     }
 }
 
+/// The row by which the chip gates the clock of `PULSE1`.
+const GATED: &str = "clocks = [{ role = \"count\", field = \"RADIO1.RAD_CONFIG.RAD_ENABLE\", sources = [\"SRC_HEADER\"] }]\n";
+
+#[test]
+fn a_clock_that_no_bit_shuts_is_said_so_and_binds_its_role() {
+    let ungated =
+        |role: &str| format!("ungated = [{{ role = \"{role}\", sources = [\"SRC_HEADER\"] }}]\n");
+    rendered_with(&texts(&[(GATED, &ungated("count"))]))
+        .expect("the clock is bound without a gate");
+    let error = refusal(&[(GATED, &ungated("bus"))]);
+    assert!(
+        error.contains("binds the clock bus, which PULSE does not ask for"),
+        "{error}"
+    );
+    let error = refusal(&[(GATED, &format!("{GATED}{}", ungated("count")))]);
+    assert!(error.contains("a clock has a gate or has none"), "{error}");
+}
+
 /// The chip whose instance of `PULSE` has a mux of each of `roles`.
 fn with_muxes(roles: &[&str]) -> Result<String, String> {
     let rows: String = roles

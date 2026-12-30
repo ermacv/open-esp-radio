@@ -42,6 +42,9 @@
 #[cfg(test)]
 extern crate std;
 
+use oer_ip_espressif_rtc_wdt_block as rtc_wdt;
+pub use oer_ip_espressif_rtc_wdt_block::{SlowTicks, Stage0Hold, Stage1Hold};
+use oer_ip_espressif_rtc_wdt_block::{Stage0, Stage1, StageAction};
 pub use oer_ip_espressif_timg_block::ShutWatchdog;
 use oer_ip_espressif_timg_block::{MainWatchdog, registers::clocks};
 use oer_portable_machine_mmio::{Placement, StandsOn};
@@ -51,13 +54,17 @@ pub use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     TimerGroup0Clock, TimerGroup0Kept, TimerGroup1Clock, TimerGroup1Found,
 };
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{TimerGroup0Lent, TimerGroup1Open};
-pub use oer_soc_espressif_esp32s31_ip_lp_wdt_block::{
-    ArmedRtcWatchdog, RtcWatchdog, SlowTicks, Stage0Hold, Stage1Hold, SuperWatchdog,
-};
-use oer_soc_espressif_esp32s31_ip_lp_wdt_block::{Stage0, Stage1, StageAction};
+use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::WatchdogPlaced;
 
 #[cfg(test)]
 mod tests;
+
+/// The chip's RTC watchdog, as found.
+pub type RtcWatchdog<P = WatchdogPlaced> = rtc_wdt::RtcWatchdog<P>;
+/// The chip's RTC watchdog, armed.
+pub type ArmedRtcWatchdog<P = WatchdogPlaced> = rtc_wdt::ArmedRtcWatchdog<P>;
+/// The chip's super watchdog.
+pub type SuperWatchdog<P = WatchdogPlaced> = rtc_wdt::SuperWatchdog<P>;
 
 /// The widest reset the RTC watchdog has: the RTC domain's, and with it the
 /// whole chip's. What waits in the bootstrap waits for a clock or a supply,

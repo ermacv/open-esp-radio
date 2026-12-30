@@ -2,19 +2,28 @@
 //! block's two write protections: a store to a guarded word lands only
 //! while its write-protect word holds the key.
 
-use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
+use oer_ip_espressif_testing_words::RTC_WDT as FACTS;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{
-    Answers, BlockWords, JournalLog, Probe, Read, Unmarked, Write, offset,
+    Answers, BlockFacts, BlockWords, JournalLog, Probe, Read, Region, Unmarked, Write, offset,
 };
 use oer_portable_values_address_space::Offset;
-use oer_soc_espressif_esp32s31_pac::rtc_wdt::{
-    LpWdt, LpWdtSwd, config0, config1, config2, swd_config, swd_wprotect, wprotect,
-};
 
 use super::*;
+use crate::registers::{
+    SIZE, SuperWatchdog as SuperWords, Watchdog as Words, config0, config1, config2, swd_config,
+    swd_wprotect, wprotect,
+};
+
+/// The tests' instance of the block.
+struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = SIZE;
+}
+const REGION: Region = Region::of::<Unit>();
 
 const KEY: Offset = offset!(wprotect::OFFSET);
 const CONFIG0: Offset = offset!(config0::OFFSET);
@@ -29,11 +38,8 @@ const UNLOCK: u32 = WdtWkey::Unlock.bits().get();
 struct Protection;
 
 impl Answers for Protection {
-    fn facts(
-        &self,
-        region: oer_portable_machine_model::Region,
-    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
-        oer_soc_espressif_esp32s31_testing_models::facts::of(region)
+    fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
+        (region == REGION).then_some(&FACTS)
     }
 
     fn read(&self, _: &mut BlockWords<'_>, _: &Read) {}
@@ -57,8 +63,8 @@ fn journal(fill: u32) -> Log {
     log
 }
 
-fn rtc(log: &Log) -> LpWdt<Hooked<'_, Log, instances::LpWdt>> {
-    LpWdt::new(Block::hooked_at(log, instances::LpWdt))
+fn rtc(log: &Log) -> Words<Hooked<'_, Log, Unit>> {
+    Words::new(Block::hooked_at(log, Unit))
 }
 
 /// What a store did, word by word.
@@ -81,12 +87,12 @@ enum Step {
 }
 
 fn steps(log: &Log) -> Vec<Step> {
-    type At<'p> = Hooked<'p, Probe, instances::LpWdt>;
-    fn rtc(at: &Probe) -> LpWdt<At<'_>> {
-        LpWdt::new(Block::hooked(at))
+    type At<'p> = Hooked<'p, Probe, Unit>;
+    fn rtc(at: &Probe) -> Words<At<'_>> {
+        Words::new(Block::hooked(at))
     }
-    fn swd(at: &Probe) -> LpWdtSwd<At<'_>> {
-        LpWdtSwd::new(Block::hooked(at))
+    fn swd(at: &Probe) -> SuperWords<At<'_>> {
+        SuperWords::new(Block::hooked(at))
     }
     let told = log.told(&[
         |at| Step::Key(rtc(at).read_wprotect().wdt_wkey()),
@@ -213,8 +219,7 @@ fn a_feed_lies_between_the_key_and_the_lock() {
 #[test]
 fn the_super_watchdog_s_automatic_feed_is_set_inside_its_own_key() {
     let log = journal(0);
-    SuperWatchdog::new(LpWdtSwd::new(Block::hooked_at(&log, instances::LpWdt)))
-        .feed_automatically();
+    SuperWatchdog::new(SuperWords::new(Block::hooked_at(&log, Unit))).feed_automatically();
     assert_eq!(
         steps(&log),
         [
@@ -223,7 +228,7 @@ fn the_super_watchdog_s_automatic_feed_is_set_inside_its_own_key() {
             Step::SuperKey(0)
         ]
     );
-    let words = LpWdtSwd::new(Block::hooked_at(&log, instances::LpWdt));
+    let words = SuperWords::new(Block::hooked_at(&log, Unit));
     assert!(words.read_swd_config().swd_auto_feed_en());
 }
 
@@ -236,7 +241,7 @@ fn a_store_without_the_key_is_lost() {
     words.modify_wprotect(|w| {
         w.set_wdt_wkey(WdtWkey::Unlock);
     });
-    let mut swd = LpWdtSwd::new(Block::hooked_at(&log, instances::LpWdt));
+    let mut swd = SuperWords::new(Block::hooked_at(&log, Unit));
     swd.modify_swd_config(|w| {
         w.set_swd_auto_feed_en();
     });
