@@ -41,10 +41,10 @@ impl Counters {
         }
     }
 
-    /// What the service counts with ([`Service::with_diagnostics`]), reading
+    /// What the service counts with ([`Opening::diagnostics`]), reading
     /// `clock` while on, and what the image reads.
     ///
-    /// [`Service::with_diagnostics`]: crate::Service::with_diagnostics
+    /// [`Opening::diagnostics`]: crate::Opening::diagnostics
     ///
     /// Neither leaves the executor of both:
     ///

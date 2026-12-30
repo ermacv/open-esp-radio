@@ -5,6 +5,7 @@
 )]
 
 use core::{
+    fmt,
     mem::MaybeUninit,
     ops::{Deref, DerefMut},
     ptr,
@@ -67,6 +68,13 @@ impl<T> DerefMut for Occupied<'_, T> {
     fn deref_mut(&mut self) -> &mut T {
         // SAFETY: as `deref`, with the handle borrowed uniquely.
         unsafe { self.place.assume_init_mut() }
+    }
+}
+
+/// As its value says itself.
+impl<T: fmt::Debug> fmt::Debug for Occupied<'_, T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        (**self).fmt(formatter)
     }
 }
 

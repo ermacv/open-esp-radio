@@ -232,7 +232,7 @@ impl Plan<0> for NoSeats {
 type PlanOf<B, W> = PhantomData<(fn(B) -> B, W)>;
 
 /// The proof that a pool keeps the blocks of plan `W` for its connections.
-/// Only [`Self::of`] and [`Self::again`] make one, and [`Service::with_streams`] takes it.
+/// Only [`Self::of`] and [`Self::again`] make one, and [`Seats::open`] takes it.
 /// The plan is within what the table holds, or it does not build:
 ///
 /// ```compile_fail,E0080
@@ -267,7 +267,7 @@ type PlanOf<B, W> = PhantomData<(fn(B) -> B, W)>;
 /// # let _: fn(NewPool<'_, (), 64, 20>, Holds<(), 2, 2, 3>) = f;
 /// ```
 ///
-/// [`Service::with_streams`]: crate::Service::with_streams
+/// [`Seats::open`]: crate::Seats::open
 #[must_use = "a service with streams is made with it"]
 pub struct Kept<B, W, const SEATS: usize> {
     of: PlanOf<B, W>,

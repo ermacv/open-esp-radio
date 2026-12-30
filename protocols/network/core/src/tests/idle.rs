@@ -8,7 +8,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 
 /// The kinds of work the list holds now.
-fn listed<B>(stack: &Stack<B>, now: Instant) -> Vec<Class> {
+fn listed<B>(stack: &Stack<'_, B>, now: Instant) -> Vec<Class> {
     finite(stack.demands(now, &()))
         .map(|demand| demand.ready().class)
         .collect()

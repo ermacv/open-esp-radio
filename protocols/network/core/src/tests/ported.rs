@@ -1,4 +1,9 @@
-//! An owner beside its port, as a composition has the two: each use of the port lends it.
+//! An owner beside its port, as a composition has the two: each use of the port lends it. Its room is on the test's
+//! heap.
+
+extern crate std;
+
+use std::boxed::Box;
 
 use core::ops::{Deref, DerefMut};
 
@@ -11,8 +16,8 @@ use crate::dhcp::server::{NoServer, Serves};
 use crate::diagnostics::Count;
 use crate::tcp::table::{NoTcp, Streams};
 use crate::{
-    CoreBrand, Declined, Demand, Grant, Intake, Interface, NetEvent, Payload, Pool, Transmitted,
-    Unsent, WorkId,
+    CoreBrand, CoreRoom, Declined, Demand, Grant, Intake, Interface, NetEvent, Payload, Pool,
+    Transmitted, Unsent, WorkId,
 };
 
 /// What a frame left: the declared work that ended with it, and what goes next.
@@ -90,8 +95,10 @@ impl<
         port: P,
         tcp: X,
     ) -> Self {
+        let room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, T> =
+            Box::leak(Box::default());
         Self {
-            net: crate::NetworkOwner::with_tcp(brand, interface, pool, tcp),
+            net: crate::NetworkOwner::with_tcp(room, brand, interface, pool, tcp),
             port,
         }
     }

@@ -52,10 +52,12 @@ use oer_protocols_network_contracts_ethernet::{
     LinkState, More, PortWakes as _, Priority, Slot, Taken, Way,
 };
 use oer_protocols_network_core::{
-    Age, Arrival, Away, BlockStorage, CopyPlaces, Interface as Address, Ipv4, Mtu, NetworkOwner,
-    Outcome, PrefixLength, Remote, claim, with_local_network,
+    Age, Arrival, Away, BlockStorage, CopyPlaces, Interface as Address, Ipv4, Mtu, NoTcp, Outcome,
+    PrefixLength, Remote, claim, with_local_network,
 };
-use oer_protocols_network_runtime::{MemoryPolicy, Sent, Service, SocketLanes, StopLane};
+use oer_protocols_network_runtime::{
+    LongestTurn, MemoryPolicy, Opening, RoomOf, Sent, Service, SocketLanes, StopLane,
+};
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::checksum::Checksum;
 use oer_protocols_network_wire::ip::{Dscp, IpProtocol, Ipv4Fields, Ipv4Header};
@@ -154,7 +156,7 @@ impl CopyPlace for Place {
 
 const SIZE: usize = 1500;
 const BLOCKS: usize = 16;
-type Net<'n, 'p, B> = Service<'n, 'n, B, SIZE, 2, 4, 4, 2, Port<'p, Away<'n, B, SIZE>>>;
+type Net<'n, 'p, B> = Service<'n, B, SIZE, 2, 4, 4, 2, Port<'p, Away<'n, B, SIZE>>>;
 
 const OWN: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const ACCESS_POINT: [u8; 6] = [2, 0, 0, 0, 0, 2];
@@ -453,15 +455,15 @@ macro_rules! on_radio {
                     install.gate,
                     &mut fragments,
                 );
-                let mut lanes: Between<_> = Lanes::new(
+                let lanes: &mut Between<_> = Box::leak(Box::new(Lanes::new(
                     AtomicWaker::new(),
                     AtomicWaker::new(),
                     AtomicWaker::new(),
                     AtomicWaker::new(),
                     AtomicWaker::new(),
                     AtomicWaker::new(),
-                );
-                let mut places = (MaybeUninit::uninit(), MaybeUninit::uninit());
+                )));
+                let places = Box::leak(Box::new((MaybeUninit::uninit(), MaybeUninit::uninit())));
                 let ($radio, $port) = lanes.split(
                     Box::leak(Box::new(Marks::new())),
                     (&mut places.0, &mut places.1),
@@ -555,9 +557,23 @@ fn exchange(runs: Runs, answers: Answers, meanwhile: Meanwhile) {
                 Mtu::ETHERNET,
                 Age::new(Duration::from_secs(60)).unwrap(),
             );
-            let owner = NetworkOwner::new(brand, interface, pool);
             let (_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-            let mut service: Net<'_, '_, _> = Service::new(owner, MemoryPolicy::KEEP, stopping);
+            let room: &mut RoomOf<Net<'_, '_, _>> = Box::leak(Box::default());
+            let mut service = Service::place(
+                room,
+                Opening {
+                    brand,
+                    pool,
+                    interface,
+                    tcp: NoTcp,
+                    memory: MemoryPolicy::KEEP,
+                    turn: LongestTurn::CHAIN,
+                    stop: stopping,
+                    producer: (),
+                    diagnostics: (),
+                    seats: (),
+                },
+            );
             service.copy_into(copies, PLACES);
             let mut lanes = SocketLanes::place(Box::leak(Box::new_uninit()));
             let (radio_woken, radio_waker) = Woken::new();
@@ -1206,9 +1222,24 @@ fn a_pool_has_every_block_behind_a_recall() {
                     Mtu::ETHERNET,
                     Age::new(Duration::from_secs(60)).unwrap(),
                 );
-                let owner = NetworkOwner::new(brand, interface, pool.plain());
+                let pool = pool.plain();
                 let (_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-                let mut service: Net<'_, '_, _> = Service::new(owner, MemoryPolicy::KEEP, stopping);
+                let room: &mut RoomOf<Net<'_, '_, _>> = Box::leak(Box::default());
+                let mut service = Service::place(
+                    room,
+                    Opening {
+                        brand,
+                        pool,
+                        interface,
+                        tcp: NoTcp,
+                        memory: MemoryPolicy::KEEP,
+                        turn: LongestTurn::CHAIN,
+                        stop: stopping,
+                        producer: (),
+                        diagnostics: (),
+                        seats: (),
+                    },
+                );
                 service.copy_into(copies, PLACES);
                 macro_rules! network_turns {
                     () => {{

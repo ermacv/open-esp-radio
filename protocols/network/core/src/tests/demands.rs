@@ -6,7 +6,7 @@ use super::*;
 use oer_protocols_network_wire::address::Ipv4Address;
 
 /// The walk and the reference over the same state.
-fn same_demands<B: core::fmt::Debug>(stack: &Stack<B>, now: Instant) -> usize {
+fn same_demands<B: core::fmt::Debug>(stack: &Stack<'_, B>, now: Instant) -> usize {
     let walked: Vec<_> = finite(stack.demands(now, &())).collect();
     let chained: Vec<_> = finite(stack.demands_chain(now, &())).collect();
     assert_eq!(std::format!("{walked:?}"), std::format!("{chained:?}"));

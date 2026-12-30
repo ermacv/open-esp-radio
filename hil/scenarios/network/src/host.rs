@@ -12,9 +12,9 @@ use oer_protocols_network_contracts_ethernet::{
     Answer, Asked, FramePort, Lent, More, Priority, Slot, Way,
 };
 use oer_protocols_network_core::{
-    BlockStorage, Brand, ConnectionStorage, Connections, Interface, Ipv4, LeaseTable, LeaseTime,
-    Link, NetworkOwner, PrefixLength, Probe, Secret, Server, Servers, Serving, ServingMtu,
-    TcpTerms, Terms, claim_with_tcp, with_local_network,
+    BlockStorage, Brand, ConnectionStorage, Connections, CoreRoom, Interface, Ipv4, LeaseTable,
+    LeaseTime, Link, NetworkOwner, PrefixLength, Probe, Secret, Server, Servers, Serving,
+    ServingMtu, TcpTerms, Terms, claim_with_tcp, with_local_network,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::ip::Dscp;
@@ -204,7 +204,8 @@ pub fn with_host_of<D: Device, C: Case<D>>(
         );
         let interface = Interface::serving(STATION, ServingMtu::ETHERNET, AGE, table.server());
         let (writes, written) = channel();
-        let net = NetworkOwner::with_tcp(brand, interface, pool.plain(), tcp);
+        let mut room = CoreRoom::uninit();
+        let net = NetworkOwner::with_tcp(&mut room, brand, interface, pool.plain(), tcp);
         let mut host = Host {
             device,
             net,

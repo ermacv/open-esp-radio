@@ -10,9 +10,9 @@ use crate::{CommandId, Ends, WorkId};
 use oer_portable_values_bounded::Index;
 
 /// Four places a socket, to see an order among them.
-type Wide<B> = NetworkOwner<'static, B, SIZE, 2, 4, 2, 2, Port>;
+type Wide<'n, B> = NetworkOwner<'n, B, SIZE, 2, 4, 2, 2, Port>;
 
-fn wide(test: impl for<'n> FnOnce(&mut Wide<LocalNetwork<'n>>)) {
+fn wide(test: impl for<'n> FnOnce(&mut Wide<'n, LocalNetwork<'n>>)) {
     with_local_network(|right| {
         let (pool, brand) = claimed(right);
         let mut stack =
@@ -29,7 +29,7 @@ fn wide(test: impl for<'n> FnOnce(&mut Wide<LocalNetwork<'n>>)) {
 }
 
 fn told<B, P: FramePort, const S: usize, const C: usize>(
-    stack: &mut NetworkOwner<'static, B, SIZE, S, C, 2, 2, P>,
+    stack: &mut NetworkOwner<'_, B, SIZE, S, C, 2, 2, P>,
     ends: &Ends<B>,
 ) -> Vec<WorkId> {
     // One more than the ends there can be, so that a core that tells one for
@@ -40,7 +40,7 @@ fn told<B, P: FramePort, const S: usize, const C: usize>(
 }
 
 fn send_wide<B: core::fmt::Debug>(
-    stack: &mut Wide<B>,
+    stack: &mut Wide<'_, B>,
     socket: &crate::SocketId<B>,
     data: &[u8],
 ) -> CommandId<B> {
@@ -48,7 +48,7 @@ fn send_wide<B: core::fmt::Debug>(
     stack.send(at(1), socket, peer(), block).unwrap()
 }
 
-fn transmit_next<B>(stack: &mut Wide<B>) {
+fn transmit_next<B>(stack: &mut Wide<'_, B>) {
     let demand = stack.poll_demand(at(1)).unwrap();
     stack
         .transmit(at(1), demand.grant(), unproduced, |_| true, &())

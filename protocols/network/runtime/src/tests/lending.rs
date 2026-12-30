@@ -4,7 +4,7 @@
 extern crate std;
 
 use crate::tests::AGE;
-use crate::tests::ported::{NetworkOwner, Service};
+use crate::tests::ported::{Parts, Service};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_core::NoTcp;
 use oer_protocols_network_wire::address::Ipv4Address;
@@ -80,7 +80,7 @@ fn lending_diagnosed<'n, B: Brand + 'n, D: crate::Diagnostics>(
     reserve: usize,
     diagnostics: D,
 ) -> (
-    Service<'n, 'n, B, SIZE, 2, CREDITS, RECEIVED, 2, WirePort, NoTcp, D>,
+    Service<'n, B, SIZE, 2, CREDITS, RECEIVED, 2, WirePort, NoTcp, D>,
     TestSocket<'n, B>,
     Lending<'n, B>,
     WirePort,
@@ -108,10 +108,9 @@ fn lending_diagnosed<'n, B: Brand + 'n, D: crate::Diagnostics>(
         state.switches.on(super::WireSwitch::Answers);
         state.holding = Some(Holding::Lendable);
     }
-    let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
+    let owner = Parts::new(brand, interface, pool, wire.clone());
     let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-    let mut service =
-        Service::new(owner, MemoryPolicy::KEEP, stopping).with_diagnostics(diagnostics);
+    let mut service = Service::diagnosed(owner, MemoryPolicy::KEEP, stopping, diagnostics);
     let copying = service
         .bind(COPYING, Dscp::default(), Group::shared(), storage::<B>())
         .ok()
@@ -372,7 +371,7 @@ fn a_credit_the_account_cannot_hold_refuses_the_bind_and_returns_the_storage() {
             Mtu::ETHERNET,
             AGE,
         );
-        let owner = NetworkOwner::new(brand, interface, pool, WirePort::default());
+        let owner = Parts::new(brand, interface, pool, WirePort::default());
         let (_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut service: TestPair<'_, _, BLOCKS> =
             Service::new(owner, MemoryPolicy::KEEP, stopping);

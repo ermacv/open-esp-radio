@@ -107,7 +107,7 @@ fn a_block_counts_toward_the_group_it_was_taken_for() {
 fn a_retired_core_s_blocks_count_for_the_next_over_the_same_pool() {
     with_local_network(|right| {
         let (pool, brand) = claimed(right);
-        let mut stack: Stack<_> = NetworkOwner::new(
+        let mut stack: Stack<'_, _> = NetworkOwner::new(
             brand,
             interface([192, 0, 2, 1], 24, None),
             pool,

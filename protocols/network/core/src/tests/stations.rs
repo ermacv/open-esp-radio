@@ -7,7 +7,7 @@ use super::*;
 const NO_STATION: [[u8; 6]; 3] = [[0xFF; 6], [0x01, 0, 0x5E, 0, 0, 1], [0; 6]];
 
 /// Where the frames that went were for.
-fn went<B>(stack: &mut Stack<B>) -> Vec<Eui48> {
+fn went<B>(stack: &mut Stack<'_, B>) -> Vec<Eui48> {
     core::mem::take(&mut stack.port_mut().sent)
         .iter()
         .map(|frame| EthernetHeader::parse(frame).unwrap().0.destination)
@@ -15,7 +15,7 @@ fn went<B>(stack: &mut Stack<B>) -> Vec<Eui48> {
 }
 
 /// Every packet that says `address` is at no station, in at `now`: each is told as malformed.
-fn lies<B>(stack: &mut Stack<B>, now: Instant, address: [u8; 4]) {
+fn lies<B>(stack: &mut Stack<'_, B>, now: Instant, address: [u8; 4]) {
     for hardware in NO_STATION {
         for operation in [Operation::Request, Operation::Reply] {
             let mut events = Dropped::default();

@@ -32,10 +32,12 @@ close and its commands ended, and no observer has the right to a result of their
 old socket reaches a new one. A lending socket's are taken by `take_lending_lanes`, whatever is
 still lent. All this is between two `run`s, as a bind is.
 
-`Service::place` makes a service in such a place too, from the parts of an `Opening`, so
-that its state is built nowhere else: an image's, whose task runs it. It is made
-in the boot, before any task, and its reference is given to its task once; the types
-refuse to take it to another executor.
+`Service::place` makes a service, and nothing else does, from the parts of an `Opening`. It lies in a
+room of its own, `RoomOf<Service<…>>`: a place for each socket's two halves, the core's and the service's,
+and one for the service. Each is made in its place and the service holds them by reference, so none is
+moved. What it gives is the handle of the place (`Occupied`), whose end is the service's. An image makes
+it in the boot, before any task, and gives the handle to its task once; the types refuse to take it to
+another executor.
 
 `run` only drives the service, which keeps every owner, so cancelling it loses
 nothing: `run` may start again, or the owner calls `end` (see "The end of a network"). Dropping a
@@ -209,7 +211,7 @@ hold the executor.
 ## Streams
 
 A service with TCP is one `WithTcp`: it has the seats of the `SeatStorage` it is lent, over the table
-its core was lent, both or neither. One `NoTcp` is without, at no cost. `Service::with_streams` makes the first.
+its core was lent, both or neither. One `NoTcp` is without, at no cost. `Seats::open` gives the service's ends of the seats, for its `Opening`.
 
 The service's type does not say how many seats there are, nor how large the table is:
 those are the types of the storages alone. So the networks of one image are of one type,
@@ -320,7 +322,7 @@ nothing expires.
 
 ## Local producer
 
-`Service::with_producer` owns a `Produce` by value, and `bind_local` gives it a
+A service whose `Opening` has a `Producer` owns a `Produce` by value, and `bind_local` gives it a
 send-only socket: a datagram for its port is dropped before any block is taken,
 as `NetEvent::SendOnly`. `()` is the service without one, at no cost. The
 producer runs in the service's task; a client that is a task of its own has a
@@ -422,7 +424,7 @@ core; observers still read their results.
 
 ## Diagnostics
 
-`Service::with_diagnostics` gives the service an image's `Diagnostics`, the
+An `Opening` gives the service an image's `Diagnostics`, the
 one exception to zero-cost instrumentation (docs/architecture.md,
 "Switchable network-core diagnostics"); `()`, the default, is none, and its
 points leave no code. Each turn, and each pass of the wait that takes

@@ -3,7 +3,7 @@
 use super::*;
 
 /// The link's state at the port, then one pass of the owner: the destination and the type of each frame that went.
-fn turn<B>(stack: &mut Stack<B>, now: Instant) -> Vec<([u8; 6], EtherType)> {
+fn turn<B>(stack: &mut Stack<'_, B>, now: Instant) -> Vec<([u8; 6], EtherType)> {
     stack.observe_link(now);
     stack.tick(now, &mut ());
     let mut passes = Passes::default();
@@ -24,7 +24,7 @@ const ASKS: ([u8; 6], EtherType) = ([0xFF; 6], EtherType::ARP);
 
 /// `test` with a link, a peer that is known there, and a socket.
 fn linked(
-    test: impl for<'n> FnOnce(&mut Stack<LocalNetwork<'n>>, crate::SocketId<LocalNetwork<'n>>),
+    test: impl for<'n> FnOnce(&mut Stack<'n, LocalNetwork<'n>>, crate::SocketId<LocalNetwork<'n>>),
 ) {
     world!(|stack| {
         stack.port_mut().up = Some(1);

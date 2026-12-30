@@ -19,7 +19,7 @@ use oer_protocols_network_wire::dhcp::{
 use std::boxed::Box;
 
 /// A core whose interface serves.
-type Access<B> = NetworkOwner<'static, B, SIZE, 2, 2, 2, 2, Port, u32, Server<'static>>;
+type Access<'n, B> = NetworkOwner<'n, B, SIZE, 2, 2, 2, 2, Port, u32, Server<'static>>;
 
 const DNS: [u8; 4] = [192, 0, 2, 53];
 const FIRST: u8 = 100;
@@ -74,7 +74,7 @@ fn table<const PLACES: usize>(serving: Serving) -> &'static mut LeaseTable<PLACE
     Box::leak(Box::new(LeaseTable::new(Terms::new(serving).unwrap())))
 }
 
-fn access<B: Brand>(right: NetworkClaim<B>, server: Server<'static>) -> Access<B> {
+fn access<'n, B: Brand + 'n>(right: NetworkClaim<B>, server: Server<'static>) -> Access<'n, B> {
     let (pool, brand) = claimed(right);
     NetworkOwner::new(
         brand,
@@ -86,7 +86,7 @@ fn access<B: Brand>(right: NetworkClaim<B>, server: Server<'static>) -> Access<B
 
 fn serve<const PLACES: usize>(
     serving: Serving,
-    test: impl for<'n> FnOnce(&mut Access<LocalNetwork<'n>>),
+    test: impl for<'n> FnOnce(&mut Access<'n, LocalNetwork<'n>>),
 ) where
     Entries<PLACES>: Filled<PLACES>,
 {
@@ -294,7 +294,7 @@ impl Told {
 }
 
 /// Every frame ready now, out through the port.
-fn sent<B>(access: &mut Access<B>, now: Instant) -> Vec<Vec<u8>> {
+fn sent<B>(access: &mut Access<'_, B>, now: Instant) -> Vec<Vec<u8>> {
     let mut passes = Passes::default();
     while let Some(demand) = access.poll_demand(now) {
         passes.one();
@@ -306,7 +306,7 @@ fn sent<B>(access: &mut Access<B>, now: Instant) -> Vec<Vec<u8>> {
 }
 
 /// `ask` read at `now`: what the server told of it, and its replies.
-fn ask<B>(access: &mut Access<B>, now: Instant, ask: &Ask) -> (Vec<NetEvent>, Vec<Told>) {
+fn ask<B>(access: &mut Access<'_, B>, now: Instant, ask: &Ask) -> (Vec<NetEvent>, Vec<Told>) {
     let mut events = Dropped::default();
     access.input(now, &ask.frame(), &mut events);
     let told = sent(access, now)
@@ -317,7 +317,7 @@ fn ask<B>(access: &mut Access<B>, now: Instant, ask: &Ask) -> (Vec<NetEvent>, Ve
 }
 
 /// The one reply to `message`, with nothing dropped.
-fn reply<B>(access: &mut Access<B>, now: Instant, message: &Ask) -> Told {
+fn reply<B>(access: &mut Access<'_, B>, now: Instant, message: &Ask) -> Told {
     let (events, mut told) = ask(access, now, message);
     assert_eq!(events, []);
     assert_eq!(told.len(), 1, "{told:?}");
@@ -325,14 +325,14 @@ fn reply<B>(access: &mut Access<B>, now: Instant, message: &Ask) -> Told {
 }
 
 /// No reply to `message`, and `event` told of it.
-fn silent<B>(access: &mut Access<B>, now: Instant, message: &Ask, event: ServerEvent) {
+fn silent<B>(access: &mut Access<'_, B>, now: Instant, message: &Ask, event: ServerEvent) {
     let (events, told) = ask(access, now, message);
     assert_eq!(events, [NetEvent::Leasing(event)]);
     assert!(told.is_empty(), "{told:?}");
 }
 
 /// `client` through a whole exchange: the address it was leased.
-fn joins<B>(access: &mut Access<B>, now: Instant, client: [u8; 6]) -> [u8; 4] {
+fn joins<B>(access: &mut Access<'_, B>, now: Instant, client: [u8; 6]) -> [u8; 4] {
     let offer = reply(access, now, &Ask::discover(client));
     assert_eq!(offer.kind(), MessageType::Offer);
     let ack = reply(access, now, &Ask::select(client, offer.address()));

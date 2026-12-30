@@ -2,7 +2,7 @@
 //! counts the loans out, and return servicing counts its batches and the
 //! credits it restored, in a turn or in a pass of the wait.
 
-use super::super::probe::Probe;
+use super::super::probe::{Probe, ProbeSwitch};
 use super::*;
 use crate::{Stage, Ticks};
 
@@ -106,7 +106,9 @@ fn off_lending_diagnostics_count_nothing_and_change_nothing() {
 #[test]
 fn a_late_loan_counts_though_its_socket_is_held() {
     with_local_network(|right| {
-        let (mut service, _copying, mut lending, wire, stop) = lending(right, 2, 0);
+        let probe = Probe::default();
+        let (mut service, _copying, mut lending, wire, stop) =
+            lending_diagnosed(right, 2, 0, probe.clone());
         let clock = Box::leak(Box::new(VirtualClock::new()));
         let drive = async {
             arrive(&wire, LENDING, b"held");
@@ -115,8 +117,8 @@ fn a_late_loan_counts_though_its_socket_is_held() {
             held
         };
         let (_, held) = run_tasks(clock, service.run(clock, &mut Drops::default()), drive);
-        let probe = Probe::on();
-        let mut next = service.ended().with_diagnostics(probe.clone());
+        probe.switch(ProbeSwitch::On);
+        let mut next = service.ended();
         let drive = async {
             settle().await;
             drop(held);

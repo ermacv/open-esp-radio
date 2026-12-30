@@ -836,10 +836,6 @@ pub(crate) const OPTION_ROWS: &[(&str, &str)] = &[
     ),
     ("protocols/network/core/src/echo.rs::Echoes.owed", SET),
     (
-        "protocols/network/runtime/src/service.rs::Service.bound",
-        "correct: a socket's side by its number, absent for a number that no socket has",
-    ),
-    (
         "protocols/network/runtime/src/streams/seats.rs::SeatStorage.listeners",
         LISTENER,
     ),

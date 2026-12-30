@@ -3,7 +3,7 @@
 //! own expected count of where every block is, and checks it against what
 //! the sockets and the pool's holder see.
 
-use crate::tests::ported::{NetworkOwner, Service};
+use crate::tests::ported::{Parts, Service};
 use oer_portable_records_contracts_events::EventSink;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_core::BlockStorage;
@@ -19,7 +19,7 @@ const POOL: usize = 8;
 /// The credits of its sockets: a socket asks for no more blocks.
 const CREDITS: usize = RESERVE_AHEAD;
 
-type Svc<'n, B> = Service<'n, 'n, B, SIZE, 3, CREDITS, RECEIVED, 2, WirePort>;
+type Svc<'n, B> = Service<'n, B, SIZE, 3, CREDITS, RECEIVED, 2, WirePort>;
 type Sock<'n, B> = Socket<'n, 'n, B, SIZE, RECEIVED, CREDITS>;
 type Held<'n, B> = Vec<Block<'n, B, SIZE>>;
 
@@ -66,7 +66,7 @@ fn three<'n, B: Brand + 'n>(right: NetworkClaim<B>, limits: [usize; 2]) -> Three
         Mtu::ETHERNET,
         AGE,
     );
-    let owner = NetworkOwner::new(brand, interface, pool, WirePort::default());
+    let owner = Parts::new(brand, interface, pool, WirePort::default());
     let (_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
     let dscp = Dscp::default();

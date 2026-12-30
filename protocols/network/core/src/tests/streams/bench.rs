@@ -49,9 +49,9 @@ pub const REST: u32 = 60_000;
 pub const PATIENCE: u32 = 100_000;
 
 pub type Storage<'t, B, const SEGMENTS: usize> =
-    ConnectionStorage<'t, 'static, B, SIZE, PLACES, GIVEN, CELLS, SEGMENTS, WAITS, LISTENERS>;
-pub type Table<'t, B> = &'t mut Connections<'t, 'static, B, SIZE>;
-pub type Net<'t, B> = NetworkOwner<'static, B, SIZE, 1, 1, 1, 2, Port, u32, NoServer, Table<'t, B>>;
+    ConnectionStorage<'t, 't, B, SIZE, PLACES, GIVEN, CELLS, SEGMENTS, WAITS, LISTENERS>;
+pub type Table<'t, B> = &'t mut Connections<'t, 't, B, SIZE>;
+pub type Net<'t, B> = NetworkOwner<'t, B, SIZE, 1, 1, 1, 2, Port, u32, NoServer, Table<'t, B>>;
 pub type Here<'n> = LocalNetwork<'n>;
 
 pub const OPTIONS: ConnectionOptions = ConnectionOptions {
@@ -75,13 +75,13 @@ pub const fn terms() -> TcpTerms {
 /// The memory of one brand: its pool, the right to its core, and its table.
 pub fn claims<'t, B: Brand + 't>(
     right: NetworkClaim<B>,
-) -> ((crate::Pool<'static, B, SIZE>, CoreBrand<B>), Table<'t, B>) {
+) -> ((crate::Pool<'t, B, SIZE>, CoreBrand<B>), Table<'t, B>) {
     claims_of::<_, SEGMENTS>(right)
 }
 
 fn claims_of<'t, B: Brand + 't, const SEGMENTS: usize>(
     right: NetworkClaim<B>,
-) -> ((crate::Pool<'static, B, SIZE>, CoreBrand<B>), Table<'t, B>) {
+) -> ((crate::Pool<'t, B, SIZE>, CoreBrand<B>), Table<'t, B>) {
     let blocks = std::boxed::Box::leak(std::boxed::Box::new(BlockStorage::<SIZE, POOL>::uninit()));
     let storage: &'t mut Storage<'t, B, SEGMENTS> =
         ConnectionStorage::place(std::boxed::Box::leak(std::boxed::Box::new_uninit()));

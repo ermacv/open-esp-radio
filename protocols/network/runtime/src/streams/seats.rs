@@ -687,14 +687,14 @@ impl<'m, B, const SIZE: usize, X: Connects<'m, B, SIZE>> Seating<'m, B, SIZE, X>
 
 /// The TCP of a service: the table of its core and its seats, which are together or not at all.
 /// [`NoTcp`] is without, at no cost, and [`WithTcp`] with.
-pub trait Tcp<'a, 'm, B, const SIZE: usize> {
+pub trait Tcp<'m, B, const SIZE: usize> {
     /// What the core has: the lent table, or [`NoTcp`].
     type Table: Streams<'m, B, SIZE>;
     /// The service's ends of the seats, or `()`.
     type Seats: Seating<'m, B, SIZE, Self::Table>;
 }
 
-impl<'m, B, const SIZE: usize> Tcp<'_, 'm, B, SIZE> for NoTcp {
+impl<'m, B, const SIZE: usize> Tcp<'m, B, SIZE> for NoTcp {
     type Table = Self;
     type Seats = ();
 }
@@ -708,9 +708,9 @@ impl<'m, B, const SIZE: usize> Tcp<'_, 'm, B, SIZE> for NoTcp {
 /// without TCP.
 pub enum WithTcp {}
 
-impl<'a, 'm: 'a, B: 'a, const SIZE: usize> Tcp<'a, 'm, B, SIZE> for WithTcp {
-    type Table = &'a mut Connections<'a, 'm, B, SIZE>;
-    type Seats = Seats<'a, 'm, B, SIZE>;
+impl<'m, B: 'm, const SIZE: usize> Tcp<'m, B, SIZE> for WithTcp {
+    type Table = &'m mut Connections<'m, 'm, B, SIZE>;
+    type Seats = Seats<'m, 'm, B, SIZE>;
 }
 
 pub(crate) mod sealed {
