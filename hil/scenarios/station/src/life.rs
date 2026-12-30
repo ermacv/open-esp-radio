@@ -12,7 +12,7 @@ use oer_lab_records::station_link::RateFormat;
 use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
-use crate::measured::spread;
+use crate::measured::{channel, spread};
 use crate::network::{Listens, Network};
 use crate::station::{ANSWER, DUT, joins, leases, names, stands};
 use crate::{GIVES_UP, LINK, ends, leaves, traffic};
@@ -108,10 +108,20 @@ fn echoes(cx: &mut Cx<'_>, network: &Network) -> Result<Eui48, Failure> {
     let linked = joins(cx, LINK)?;
     let own = Eui48::new(stands(cx)?.own);
     let address = leases(cx, LINK)?;
+    // The router keeps the first frames of a link of HT until it has asked for an agreement, 27 to 55 ms by the ear and
+    // once a quarter of a second.
+    datagrams(cx, "before-the-echoes", address)?;
+    let before = Network::link(cx, "echoes-begin", own)?;
     let came = traffic::quick(address)?;
+    let behind = Network::link(cx, "echoes-end", own)?;
     cx.measure(
         "echoes",
-        json!({ "linked": format!("{linked:?}"), "round_trips": spread(&came) }),
+        json!({
+            "linked": format!("{linked:?}"),
+            "round_trips": spread(&came),
+            "in_their_order_us": came,
+            "channel": channel(&before, &behind),
+        }),
     );
     check(
         came.len() == usize::from(traffic::QUICK),
