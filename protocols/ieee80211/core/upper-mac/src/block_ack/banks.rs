@@ -346,6 +346,11 @@ fn deliver<F, const FRAMES: usize>(
     }
 }
 
+/// `kept` without the one that was taken out.
+const fn one_less<const FRAMES: usize>(kept: Length<FRAMES>) -> Length<FRAMES> {
+    Length::clamped(kept.get().saturating_sub(1))
+}
+
 /// What an operation did to the window of `lane`.
 fn reordered<const PEERS: usize>(
     lane: RxLane<PEERS>,
@@ -424,6 +429,8 @@ pub struct RxBlockAckStorage<
 /// The tables that are alike for every storage at its beginning.
 struct Tables<F, const PEERS: usize, const FRAMES: usize> {
     frames: [Cell<F>; FRAMES],
+    /// How many of them hold one: it is asked for each unit that comes and for each that leaves.
+    kept: Length<FRAMES>,
     ready: Ready,
     /// A reply's place for each peer and TID.
     replies: [[Owed; TIDS]; PEERS],
@@ -432,6 +439,7 @@ struct Tables<F, const PEERS: usize, const FRAMES: usize> {
 impl<F, const PEERS: usize, const FRAMES: usize> Tables<F, PEERS, FRAMES> {
     const EMPTY: Self = Self {
         frames: [const { Cell::Free }; FRAMES],
+        kept: Length::ZERO,
         ready: Ready::NONE,
         replies: [[Owed::Nothing; TIDS]; PEERS],
     };
@@ -615,28 +623,49 @@ impl<
 
     /// The next frame released in sequence order.
     pub fn pop_ready(&mut self) -> Option<T::Frame> {
-        let Tables { frames, ready, .. } = &mut *self.tables;
+        let Tables {
+            frames,
+            ready,
+            kept,
+            ..
+        } = &mut *self.tables;
         let turn = ready.leaves()?;
         let mut cells = frames.iter_mut();
-        cells
+        let frame = cells
             .find(|cell| matches!(cell, Cell::Released(_, of) if *of == turn))?
-            .take()
+            .take()?;
+        *kept = one_less(*kept);
+        Some(frame)
     }
 
     /// The frames the agreements retain: in a reorder window or in delivery
     /// order.
     pub fn retained(&self) -> Length<FRAMES> {
-        let cells = self.tables.frames.iter();
-        Length::clamped(cells.filter(|cell| !matches!(cell, Cell::Free)).count())
+        #[cfg(test)]
+        {
+            let cells = self.tables.frames.iter();
+            let kept = cells.filter(|cell| !matches!(cell, Cell::Free)).count();
+            assert_eq!(self.tables.kept.get(), kept);
+        }
+        self.tables.kept
     }
 
     /// The frames the agreements retain, taken out undelivered, in a reorder
     /// window or in delivery order: for the data's stop, whose agreements
     /// end with the radio's ([`Self::rest`]).
     pub fn held(&mut self) -> impl Iterator<Item = T::Frame> + '_ {
-        let Tables { frames, ready, .. } = &mut *self.tables;
+        let Tables {
+            frames,
+            ready,
+            kept,
+            ..
+        } = &mut *self.tables;
         *ready = Ready::NONE;
-        frames.iter_mut().filter_map(Cell::take)
+        frames.iter_mut().filter_map(|cell| {
+            let frame = cell.take()?;
+            *kept = one_less(*kept);
+            Some(frame)
+        })
     }
 
     /// The bank of `lane`'s running agreement.
@@ -1102,6 +1131,8 @@ impl<
         };
         // Its cell first: the taking may release it.
         *cell.slot(&mut self.tables.frames) = Cell::Retained(frame);
+        let kept = self.tables.kept.get();
+        self.tables.kept = Length::clamped(kept.saturating_add(1));
         let Tables { frames, ready, .. } = &mut *self.tables;
         let moved = admitted.take(stay, deliver(frames, ready));
         report(events, || reordered(lane, ReorderCause::Receive, &moved));

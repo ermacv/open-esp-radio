@@ -41,3 +41,15 @@ fn a_service_lists_every_place_once() {
             .eq(places)
     );
 }
+
+/// The lowest place that a set has not, up to the last one, and none of a set of all.
+#[test]
+fn the_first_place_out_of_a_set() {
+    let mut set = PlaceSet::EMPTY;
+    for place in Index::<PLACES>::every() {
+        assert_eq!(set.first_out(), Some(place));
+        set = set.with(place);
+    }
+    assert_eq!(set.first_out(), None);
+    assert_eq!(set.without(Index::FIRST).first_out(), Some(Index::FIRST));
+}

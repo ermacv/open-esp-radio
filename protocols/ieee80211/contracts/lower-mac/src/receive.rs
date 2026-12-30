@@ -391,6 +391,14 @@ impl PlaceSet {
         self.0 == 0
     }
 
+    /// The first place that is not in it; `None`: each is.
+    pub const fn first_out(self) -> Option<Index<PLACES>> {
+        match Index::new(Index::<65>::trailing_ones(self.0).get()) {
+            Ok(place) => Some(place),
+            Err(_) => None,
+        }
+    }
+
     /// Whether `place` is in it.
     pub const fn has(self, place: Index<PLACES>) -> bool {
         self.0 & bit(place) != 0

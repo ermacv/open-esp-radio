@@ -546,6 +546,38 @@ fn a_dropped_units_buffer_is_home_at_the_next_opening_and_its_place_at_the_stop(
     assert_eq!(bench.ends.spares.resting(), resting);
 }
 
+home!(Lent, LentHome, LentSeries, "staged_test_lent");
+
+/// The place of a loan that is out as the radio stops is taken yet: the next unit lies in the other one, and the one
+/// behind it stays down.
+#[test]
+fn a_loan_keeps_its_place_over_the_stop() {
+    let (mut bench, _ring) = Bench::<LentHome>::new();
+    let lands = |bench: &mut Bench<LentHome>, number| {
+        bench.lands(
+            bench.ends.spares.pick().unwrap(),
+            &data(OURS, FROM_DS, number, 8),
+            header(32, 0, 0),
+        );
+    };
+    lands(&mut bench, 1);
+    let mut round = bench.open();
+    let unit = round.staged().unwrap();
+    let loan = round.lend(lendable(unit));
+    let _ = round.close();
+    bench.staging.stop(&bench.ends);
+    lands(&mut bench, 2);
+    lands(&mut bench, 3);
+    let mut round = bench.open();
+    let unit = round.staged().unwrap();
+    assert_eq!(round.unit(&unit).bytes[NUMBER], 2);
+    assert!(round.staged().is_none());
+    round.release(unit);
+    let _ = round.close();
+    assert_eq!(bench.staging.home().err(), Some(1), "the loan's");
+    drop(loan);
+}
+
 home!(Any, AnyHome, AnySeries, "staged_test_any");
 
 /// What happens around the port.
