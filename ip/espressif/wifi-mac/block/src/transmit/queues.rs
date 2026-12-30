@@ -17,12 +17,13 @@ use oer_portable_machine_mmio::{Placement, Reaches};
 use oer_portable_memory_dma::{DmaWindow, arena::Brand};
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_values_bounded::Index;
+use oer_portable_values_counter::Reading;
 
 use super::TxInstallation;
 use crate::{
-    AtReset, Mac, MacTxAbortOutcome, MacTxBlockAckCompletion, MacTxCollided, MacTxCompleted,
-    MacTxCompletionObservation, MacTxEnds, MacTxProgram, MacTxQueueAborted, MacTxQueueIndex,
-    MacTxTimedOut, Open,
+    AtReset, ChannelBusy, Mac, MacTxAbortOutcome, MacTxBlockAckCompletion, MacTxCollided,
+    MacTxCompleted, MacTxCompletionObservation, MacTxEnds, MacTxProgram, MacTxQueueAborted,
+    MacTxQueueIndex, MacTxTimedOut, Open,
 };
 
 /// The right to the queues, as the type of an open MAC that sends names it.
@@ -116,6 +117,11 @@ impl<M: DmaWindow, P: Reaches<M>> TxQueues<'_, P, M> {
     ) {
         self.mac
             .start_chain_mac_tx(queue, installation.head(head), program);
+    }
+
+    /// [`Mac::channel_busy`], for who starts a chain: whether another sent since the last one ended.
+    pub fn channel_busy(&self) -> Reading<ChannelBusy> {
+        self.mac.channel_busy()
     }
 
     /// What ended on the queues, each of the MAC's two words read once.

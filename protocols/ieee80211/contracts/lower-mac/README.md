@@ -217,7 +217,7 @@ starts contends as its publication says, asked once before the start
 after a start that delivered nothing and kept a frame, up to ECWmax, and
 goes back to ECWmin after a delivery (IEEE Std 802.11-2024, 10.23.2.2);
 a draw behind a start that delivered nothing counts from its own start and any other from when the medium fell idle (`CountsFrom`), and a port
-whose hardware counts otherwise writes what has passed with it;
+whose hardware counts otherwise writes with it what has passed since the medium last fell idle;
 the draw is asked at each start of the source the engine's turn lends
 (`BackoffSource`). Before it the port asks once what goes ahead of the chain
 (`Publish::protection`), when the last frame has joined: every frame to which `Publish::joins`

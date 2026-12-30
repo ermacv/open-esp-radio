@@ -2,7 +2,8 @@
 //!
 //! The MAC counts it from when the medium fell idle, AIFS first, and not from the start.
 //! SOURCE(esp32s31): HW_WIFIMAC_BACKOFF_FROM_IDLE_20261229. A draw that is to count from its start is
-//! written with the slots that have passed until then ([`CountsFrom::Start`]).
+//! written with the slots that have passed until then ([`CountsFrom::Start`]), and alone where another sent meanwhile:
+//! the MAC counts it anew behind that.
 
 use core::num::NonZeroU64;
 
@@ -31,18 +32,18 @@ const SLOT_MICROS: NonZeroU64 = match NonZeroU64::new(9) {
 /// SOURCE(esp32s31): HW_WIFIMAC_TX_END_READ_20261229.
 const UNSEEN: Duration = Duration::from_micros(64);
 
-/// The number of `contention` for a start `behind` which the last end was read so long ago; none since the opening.
+/// The number of `contention` for a start before which the medium has been `idle` for so long, since the last end was
+/// read; none where somebody sent since that end, or there was none.
 ///
-/// The medium is taken to have been idle since that end. Where another station sent meanwhile the count began
-/// anew behind it, and the frame waits longer than it need, by the slots counted here at the most. A number
-/// past the field is the draw alone: such a start goes in step with nobody.
+/// Behind another's frame the MAC counts anew, so the draw is written alone: what passed before that frame would be
+/// waited for a second time. A number past the field is the draw alone too: such a start goes in step with nobody.
 pub(super) fn number<K: Ieee80211Capabilities>(
     contention: Contention<K>,
-    behind: Option<Duration>,
+    idle: Option<Duration>,
 ) -> MacBackoff {
     let draw = contention.backoff.field::<{ MacBackoff::WIDTH }>();
-    let passed = match (contention.counts, behind) {
-        (CountsFrom::Start, Some(behind)) => slots(behind, contention.aifsn.get()),
+    let passed = match (contention.counts, idle) {
+        (CountsFrom::Start, Some(idle)) => slots(idle, contention.aifsn.get()),
         (CountsFrom::Idle, _) | (CountsFrom::Start, None) => 0,
     };
     let sum = u16::try_from(passed)

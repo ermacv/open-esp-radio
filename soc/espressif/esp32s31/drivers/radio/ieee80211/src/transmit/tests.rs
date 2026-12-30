@@ -1193,7 +1193,8 @@ fn a_start_programs_the_heads_interface_its_keys_entry_and_the_publications_valu
 }
 
 /// A draw that counts from its start is written with the slots that the MAC has counted by then: 170 us behind the
-/// read of the end, 234 behind the MAC's wait for the answer, and 22 slots of 9 us without the AIFS of 37.
+/// read of the end, 234 behind the MAC's wait for the answer, and 22 slots of 9 us without the AIFS of 37. Where another
+/// sent since that end the MAC counts anew behind it, and the draw is written alone.
 #[test]
 fn a_draw_that_counts_from_its_start_is_written_with_what_has_passed() {
     let set = SupportedEdca::<ModelCaps>::new(EdcaParameterSet::WMM_DEFAULT)
@@ -1205,12 +1206,13 @@ fn a_draw_that_counts_from_its_start_is_written_with_what_has_passed() {
         ..set.contention(best_effort, window, BackoffDraw(draw))
     };
     bench!(|bench| {
-        let mut written = |contention: Contention<ModelCaps>| {
+        let mut written = |contention: Contention<ModelCaps>, other: u32| {
             bench.send::<Station>(QUEUE, FIRST, None, ACKED, 1);
             bench.queues.take_on_air(MODEL_QUEUE);
             bench.queues.end(MODEL_QUEUE);
             assert!(matches!(bench.end(), Ending::Settled(1, _)));
             bench.counter.pass(Duration::from_micros(170));
+            bench.queues.another_sends(other);
             let written = bench.written(|bench| {
                 let laid = bench.lay::<Station>(FIRST, None, Length::constant::<24>());
                 minting(|on| {
@@ -1227,10 +1229,15 @@ fn a_draw_that_counts_from_its_start_is_written_with_what_has_passed() {
             assert!(matches!(bench.end(), Ending::Settled(1, _)));
             written
         };
-        let repeat = written(drawn(failed, 5, CountsFrom::Start));
+        let repeat = written(drawn(failed, 5, CountsFrom::Start), 0);
         let wide = set.widened(best_effort, failed);
-        assert_eq!(repeat, written(drawn(wide, 22 + 5, CountsFrom::Idle)));
-        assert_ne!(repeat, written(drawn(failed, 5, CountsFrom::Idle)));
+        assert_eq!(repeat, written(drawn(wide, 22 + 5, CountsFrom::Idle), 0));
+        let alone = written(drawn(failed, 5, CountsFrom::Idle), 0);
+        assert_ne!(repeat, alone);
+        // Another's shortest frame lies between the end and the start.
+        assert_eq!(alone, written(drawn(failed, 5, CountsFrom::Start), 28));
+        // What was sent before the end is none of the next start's.
+        assert_eq!(repeat, written(drawn(failed, 5, CountsFrom::Start), 0));
     });
 }
 
