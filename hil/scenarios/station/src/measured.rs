@@ -638,8 +638,8 @@ fn received(cx: &mut Cx<'_>, wide: Wide) -> Result<Rates, Failure> {
 const ENOUGH: u64 = 1_000;
 
 /// Most of the frames with data went at MCS 7, as wide as the network and with a guard interval of which `guard` says that it
-/// is right, by the ear. Any one frame may go at another rate, as the station's answer to a new group key does, and says
-/// nothing of the way.
+/// is right, by the ear. Any one frame may go at another rate and says nothing
+/// of the way.
 fn fastest(heard: &Rates, wide: Wide, guard: impl Fn(HtRate) -> bool) -> Result<(), Failure> {
     if heard.data() < ENOUGH {
         return Err(Failure::NotJudged(
