@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 /// The longest name of a network, and the longest password.
 pub const NAME: usize = 32;
 pub const PASSWORD: usize = 63;
+/// The most octets of an identifier of a password.
+pub const IDENTIFIER: usize = 32;
 
 oer_protocols_host_link_wire::messages! {
     endpoint NameNetwork = "station/name-network" => Named;
@@ -44,12 +46,14 @@ pub struct NameNetwork {
 }
 
 /// By what the network is joined.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Security {
     /// By the pre-shared key alone.
     Wpa2,
     /// By SAE alone.
     Wpa3,
+    /// The same, by the one of the network's passwords that has this identifier.
+    Wpa3Named(heapless::Vec<u8, IDENTIFIER>),
 }
 
 /// The answer to [`NameNetwork`].
@@ -59,7 +63,7 @@ pub enum Named {
         /// How long the secret took.
         secret_us: u32,
     },
-    /// The name or the password has a length that none has.
+    /// The name, the password or its identifier has a length that none has.
     Unfit,
     /// No secret came of the password.
     NoSecret,
@@ -142,6 +146,10 @@ pub enum Why {
     Handshake,
     /// The SAE exchange failed: so a wrong password of WPA3 ends.
     Sae,
+    /// The access point refused it by this status: 123 where it has no password of the identifier.
+    SaeRefused {
+        status: u16,
+    },
     /// The network has no hash to element, and the password has an identifier.
     NoHashToElement,
     Authentication,

@@ -2,8 +2,8 @@
 
 use oer::station::{
     self, Asker, ConnectEnd, Counted, Hears, JoinedUnits, Named as Taken, Network, NetworkName,
-    Passphrase, Password, RxRefusals, SaePassword, StaPhyRequest, StaProfile, StationRefusal,
-    UnitsInParts,
+    Passphrase, Password, RxRefusals, SaePassword, SaePasswordIdentifier, StaPhyRequest,
+    StaProfile, StationRefusal, UnitsInParts,
 };
 use oer::time::{Clock, Duration, Instant};
 use oer_hil_services_station::{
@@ -142,9 +142,13 @@ impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commands<'_, K, H, N, C, I
 fn network(asked: &NameNetwork) -> Option<Network> {
     Some(Network {
         name: NetworkName::new(&asked.name)?,
-        password: match asked.security {
+        password: match &asked.security {
             Security::Wpa2 => Password::Wpa2(Passphrase::new(&asked.password)?),
             Security::Wpa3 => Password::Wpa3(SaePassword::new(&asked.password)?, None),
+            Security::Wpa3Named(identifier) => Password::Wpa3(
+                SaePassword::new(&asked.password)?,
+                Some(SaePasswordIdentifier::new(identifier).ok()?),
+            ),
         },
     })
 }

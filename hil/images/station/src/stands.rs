@@ -3,7 +3,8 @@
 use embassy_futures::select::{Either, select};
 use oer::network::Eui48;
 use oer::station::{
-    self, BeaconRefusals, BeaconsStand, Link, LinkSecurity, StaDisconnectReason, StationFailure,
+    self, BeaconRefusals, BeaconsStand, Link, LinkSecurity, StaDisconnectReason, StaSaeFailure,
+    StationFailure,
 };
 use oer::time::{Clock, Instant};
 use oer_hil_services_station::{
@@ -135,6 +136,9 @@ pub fn why(failure: StationFailure) -> Why {
         StationFailure::Station(reason) => match reason {
             StaDisconnectReason::NotFound { .. } => Why::NotFound,
             StaDisconnectReason::HandshakeFailed => Why::Handshake,
+            StaDisconnectReason::Sae(StaSaeFailure::Rejected { status_code }) => Why::SaeRefused {
+                status: status_code.value(),
+            },
             StaDisconnectReason::Sae(_) => Why::Sae,
             StaDisconnectReason::NoHashToElement { .. } => Why::NoHashToElement,
             StaDisconnectReason::AuthenticationFailed => Why::Authentication,

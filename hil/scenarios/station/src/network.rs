@@ -86,14 +86,35 @@ impl Network {
         security: RouterSecurity,
         format: RouterFormat,
     ) -> Result<Self, Failure> {
-        let network = Self::drawn()?;
+        Self::drawn()?.applied(cx, security, format, None)
+    }
+
+    /// The same at 20 MHz of HT, whose password has an identifier in SAE, which is given too.
+    pub fn identified(
+        cx: &mut Cx<'_>,
+        security: RouterSecurity,
+    ) -> Result<(Self, String), Failure> {
+        let identifier = format!("oer-{}", random(4)?);
+        let format = RouterFormat::Ht(RouterChannelWidth::Mhz20);
+        let network = Self::drawn()?.applied(cx, security, format, Some(identifier.clone()))?;
+        Ok((network, identifier))
+    }
+
+    fn applied(
+        self,
+        cx: &mut Cx<'_>,
+        security: RouterSecurity,
+        format: RouterFormat,
+        password_identifier: Option<String>,
+    ) -> Result<Self, Failure> {
+        let network = self;
         cx.operate(
             "network",
             Operation::Router {
                 request: RouterOperation::ApplyStationProfile {
                     ssid: network.name.clone(),
                     passphrase: network.passphrase.clone(),
-                    password_identifier: None,
+                    password_identifier,
                     channel: CHANNEL,
                     format,
                     security,
