@@ -8,6 +8,9 @@ use crate::events::AloneEnd;
 use crate::heard::{Class, Heard, Shares, Stranger, UnitDesk, UnitTicket};
 use crate::lent::{LentData, Msdus};
 use crate::model::{Clients, FixedDraws, Queues, Running, running};
+use crate::network::{
+    CopiesFrames, First, Gives, GivesPlaces, GrantWay, LendsUnit, Room, TakesGrant,
+};
 use crate::plane::ClientLink;
 use crate::plane::HtLimits;
 use crate::plane::{IntakeRefusal, PeerLink};
@@ -451,16 +454,13 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Net<Grant<ModelRoom, 
         raised
     }
 
-    fn grant(&mut self, grant: Grant<ModelRoom, PEERS, MSDU>) {
-        assert_eq!(
-            self.took,
-            Took::Raised,
-            "an intake asks what was raised behind the answers it took, and then grants"
-        );
-        self.held.push_back(grant);
-        if self.pace == Pace::AtOnce {
-            self.answer_oldest();
-        }
+    type Way<'n>
+        = &'n mut Self
+    where
+        Self: 'n;
+
+    fn way(&mut self, _: Peer<PEERS>) -> GrantWay<&mut Self> {
+        GrantWay::Free(self)
     }
 
     fn answer(&mut self) -> Option<Answer<ModelRoom, PEERS, MSDU>> {
@@ -471,28 +471,107 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Net<Grant<ModelRoom, 
     }
 }
 
+impl<const PEERS: usize> TakesGrant<ModelRoom, PEERS, MSDU>
+    for &mut Net<Grant<ModelRoom, PEERS, MSDU>>
+{
+    fn grant(self, grant: Grant<ModelRoom, PEERS, MSDU>) {
+        assert_eq!(
+            self.took,
+            Took::Raised,
+            "an intake asks what was raised behind the answers it took, and then grants"
+        );
+        self.held.push_back(grant);
+        if self.pace == Pace::AtOnce {
+            self.answer_oldest();
+        }
+    }
+}
+
 impl<G, const PEERS: usize> Receives<ModelLent, PEERS> for Net<G> {
     fn round_begins(&mut self) {}
 
+    type Cell<'n>
+        = &'n mut Self
+    where
+        Self: 'n;
+    type Places<'n>
+        = Copies<'n, G>
+    where
+        Self: 'n;
+
     fn room(&self, peer: Peer<PEERS>) -> Room {
-        if self.shut.contains(&peer.to_u8()) {
-            return Room::new(0, 0);
+        match self.has(peer) {
+            (0, 0) => Room::NoneYet,
+            _ => Room::Some,
         }
-        let held = u8::try_from(self.lent.len()).unwrap_or(u8::MAX);
-        Room::new(self.lend_limit.saturating_sub(held), self.copy_room)
     }
 
-    fn lent(&mut self, _permit: LendPermit, data: LentData<ModelLent, PEERS>) {
+    fn give(
+        &mut self,
+        peer: Peer<PEERS>,
+        first: First,
+        most: NonZeroU16,
+    ) -> Gives<&mut Self, Copies<'_, G>> {
+        match (first, self.has(peer)) {
+            (_, (0, 0)) => Gives::NoneYet,
+            (First::Cell, (1.., _)) | (First::Places, (_, 0)) => Gives::Cell(self),
+            (First::Cell, (0, _)) | (First::Places, _) => {
+                Gives::Places(Copies::of(self, peer.to_u8(), most))
+            }
+        }
+    }
+
+    fn places(&mut self, peer: Peer<PEERS>, most: NonZeroU16) -> GivesPlaces<Copies<'_, G>> {
+        match self.has(peer) {
+            (_, 0) => GivesPlaces::NoneYet,
+            _ => GivesPlaces::Places(Copies::of(self, peer.to_u8(), most)),
+        }
+    }
+}
+
+impl<G> Net<G> {
+    /// The cells and the places that `peer` finds.
+    fn has<const PEERS: usize>(&self, peer: Peer<PEERS>) -> (u8, u8) {
+        if self.shut.contains(&peer.to_u8()) {
+            return (0, 0);
+        }
+        let held = u8::try_from(self.lent.len()).unwrap_or(u8::MAX);
+        (self.lend_limit.saturating_sub(held), self.copy_room)
+    }
+}
+
+impl<G, const PEERS: usize> LendsUnit<ModelLent, PEERS> for &mut Net<G> {
+    fn lend(self, data: LentData<ModelLent, PEERS>) {
         self.from.push(data.peer().to_u8());
         let (unit, msdus) = data.into_parts();
         self.received.push(Got::Lent(unit.place()));
         self.lent.push((unit, msdus));
     }
+}
 
-    fn copied(&mut self, peer: Peer<PEERS>, _permit: CopyPermit, msdu: MsduParts<'_>) {
-        self.from.push(peer.to_u8());
-        self.copy_room = self.copy_room.saturating_sub(1);
-        self.received.push(Got::Copied(whole(msdu)));
+/// Places of the network's for frames of one peer.
+pub(super) struct Copies<'n, G> {
+    net: &'n mut Net<G>,
+    peer: u8,
+    count: u16,
+}
+
+impl<'n, G> Copies<'n, G> {
+    fn of(net: &'n mut Net<G>, peer: u8, most: NonZeroU16) -> Self {
+        let count = most.get().min(net.copy_room.into());
+        Self { net, peer, count }
+    }
+}
+
+impl<G> CopiesFrames for Copies<'_, G> {
+    fn count(&self) -> u16 {
+        self.count
+    }
+
+    fn copy(&mut self, msdu: MsduParts<'_>) {
+        self.net.from.push(self.peer);
+        self.net.copy_room -= 1;
+        self.net.received.push(Got::Copied(whole(msdu)));
     }
 }
 

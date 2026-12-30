@@ -9,7 +9,7 @@
 //! [`Lanes`], whose place the composition gives. [`Both`] joins the [`Radio`]s of a station and an access
 //! point on one radio. [`qos`] says which user priority a packet has.
 
-#[cfg(all(test, feature = "loom"))]
+#[cfg(test)]
 extern crate std;
 
 mod both;
@@ -25,3 +25,5 @@ pub use radio::{Counted, Radio};
 
 #[cfg(all(test, feature = "loom"))]
 mod tests;
+#[cfg(all(test, not(feature = "loom")))]
+mod tests_of_a_short_lane;

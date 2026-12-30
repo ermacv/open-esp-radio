@@ -121,7 +121,7 @@ use crate::events::{DataEvent, DataLoss};
 use crate::heard::{Heard, Stranger, Units};
 use crate::names;
 pub use crate::names::{Client, Member, PeerOf, Whose};
-use crate::network::{Holds, Partial, Said};
+use crate::network::{GrantWay, Holds, Partial, Said, TakesGrant as _};
 use crate::numbers::{Hold, LinkNumbers};
 use crate::own::{Commanding, Fate, own_blocks};
 pub use crate::plane::NewLink;
@@ -2079,6 +2079,10 @@ where
                 if out >= LENT {
                     return done;
                 }
+                // Before the buffer is taken: without a way it stays the port's, and the queue's bit stands.
+                let GrantWay::Free(way) = turn.network.way(queue.peer()) else {
+                    return done;
+                };
                 let room = if spares(turn.port, self.parts.kept_back()) {
                     turn.port.lend(queue.list(), front)
                 } else {
@@ -2096,8 +2100,7 @@ where
                 out = out.saturating_add(1);
                 *budget = budget.saturating_sub(1);
                 let left = self.queues.takes(queue, priorities);
-                turn.network
-                    .grant(Grant::new(queue.peer(), priorities, room));
+                way.grant(Grant::new(queue.peer(), priorities, room));
                 done = Granting::Granted;
                 if left == 0 {
                     break;
@@ -4591,7 +4594,7 @@ pub use permit::Permit;
 pub(crate) use radio::LiesFor;
 use radio::Stay;
 pub use radio::{Announced, Arrival, Arrived, FrameGoes, Leaves, Stays};
-pub use receive::{CopyPermit, LendPermit, Reading, Room, RxRefusal, RxRefusals, UnitsInParts};
+pub use receive::{Reading, RxRefusal, RxRefusals, UnitsInParts};
 use receive::{Receive, ReceiveRoom, Ring, Rounded};
 use room::EngineRoom;
 pub use room::{RoomOf, Roomed};

@@ -4,6 +4,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::mem::MaybeUninit;
+use core::num::NonZeroU16;
 use core::task::{Context, Poll, Waker};
 
 use oer_portable_memory_hand_over::QueueNotify;
@@ -13,14 +14,12 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, InterfaceRights, Running, Signal, TransmitGate,
 };
-use oer_protocols_ieee80211_core_datapath::engine::{CopyPermit, LendPermit, Peer, Room};
-use oer_protocols_ieee80211_core_datapath::lent::LentData;
+use oer_protocols_ieee80211_core_datapath::engine::Peer;
 use oer_protocols_ieee80211_core_datapath::network::{
-    Answer, Grant, OnItsOwnHart, Receives, Sends,
+    Answer, First, Gives, GivesPlaces, GrantWay, OnItsOwnHart, Receives, Room, Sends,
 };
 use oer_protocols_ieee80211_core_datapath::queues::QueueSet;
 use oer_protocols_ieee80211_runtime::data::{NetworkReady, NetworkWake};
-use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_network_contracts_ethernet::{
     Answer as Written, CopyPlace, FramePort as _, FrameSource as _, Keep, Lent, More,
     PortWakes as _, Priority, Taken, Way as Raises,
@@ -78,6 +77,21 @@ type Between = Lanes<
     OnItsOwnHart,
 >;
 type Both = Ends<
+    'static,
+    PortRoom,
+    PortLent,
+    Place,
+    PEERS,
+    MSDU,
+    LENT,
+    UNITS,
+    COPIES,
+    LANE,
+    OfRadio,
+    OfNetwork,
+    OnItsOwnHart,
+>;
+type OurRadio = oer_protocols_bridges_ieee80211_ethernet::Radio<
     'static,
     PortRoom,
     PortLent,
@@ -205,14 +219,28 @@ impl Receives<PortLent, PEERS> for Bridged {
     fn round_begins(&mut self) {
         self.ends.0.round_begins();
     }
+    type Cell<'n>
+        = <OurRadio as Receives<PortLent, PEERS>>::Cell<'n>
+    where
+        Self: 'n;
+    type Places<'n>
+        = <OurRadio as Receives<PortLent, PEERS>>::Places<'n>
+    where
+        Self: 'n;
+
     fn room(&self, peer: Peer<PEERS>) -> Room {
-        self.ends.0.room(peer)
+        Receives::<PortLent, PEERS>::room(&*self.ends.0, peer)
     }
-    fn lent(&mut self, permit: LendPermit, data: LentData<PortLent, PEERS>) {
-        self.ends.0.lent(permit, data);
+    fn give(
+        &mut self,
+        peer: Peer<PEERS>,
+        first: First,
+        most: NonZeroU16,
+    ) -> Gives<Self::Cell<'_>, Self::Places<'_>> {
+        Receives::<PortLent, PEERS>::give(&mut *self.ends.0, peer, first, most)
     }
-    fn copied(&mut self, peer: Peer<PEERS>, permit: CopyPermit, msdu: MsduParts<'_>) {
-        self.ends.0.copied(peer, permit, msdu);
+    fn places(&mut self, peer: Peer<PEERS>, most: NonZeroU16) -> GivesPlaces<Self::Places<'_>> {
+        Receives::<PortLent, PEERS>::places(&mut *self.ends.0, peer, most)
     }
 }
 
@@ -229,8 +257,13 @@ impl Sends<PortRoom, PEERS, MSDU> for Bridged {
     fn raised(&mut self) -> QueueSet<PEERS> {
         self.ends.0.raised()
     }
-    fn grant(&mut self, grant: Grant<PortRoom, PEERS, MSDU>) {
-        self.ends.0.grant(grant);
+    type Way<'n>
+        = <OurRadio as Sends<PortRoom, PEERS, MSDU>>::Way<'n>
+    where
+        Self: 'n;
+
+    fn way(&mut self, peer: Peer<PEERS>) -> GrantWay<Self::Way<'_>> {
+        Sends::<PortRoom, PEERS, MSDU>::way(&mut *self.ends.0, peer)
     }
     fn answer(&mut self) -> Option<Answer<PortRoom, PEERS, MSDU>> {
         self.ends.0.answer()

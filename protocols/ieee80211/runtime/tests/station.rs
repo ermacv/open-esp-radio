@@ -3,6 +3,7 @@
 
 use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
+use core::num::NonZeroU16;
 use core::pin::pin;
 use core::task::{Context, Waker};
 use oer_protocols_ieee80211_contracts_lower_mac::PhyRate;
@@ -19,15 +20,14 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     RegulatedChannel, RxMetadata, Signal, SupportedChannel, TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    CopyPermit, EndWord, EngineOfStation, FragmentContext, FrameClass, FrameEnd, FrameGoes,
-    FrameOrder, GivenFrame, InterfacePolicy, LendPermit, Peer, ReceivePolicy, Rest, Room,
-    STATION_COMMANDS, SaysHow, StationCommand, StationEnd, StationTickets, StationWord, Told, Turn,
-    Unsent,
+    EndWord, EngineOfStation, FragmentContext, FrameClass, FrameEnd, FrameGoes, FrameOrder,
+    GivenFrame, InterfacePolicy, Peer, ReceivePolicy, Rest, STATION_COMMANDS, SaysHow,
+    StationCommand, StationEnd, StationTickets, StationWord, Told, Turn, Unsent,
 };
 use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, Stranger, UnitDesk, UnitTicket};
-use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{
-    Answer, Grant, OnItsOwnHart, Receives, Sends,
+    Answer, First, Gives, GivesPlaces, GrantWay, NoWay, OnItsOwnHart, Receives, Room, Sends,
+    TakesNone,
 };
 use oer_protocols_ieee80211_core_datapath::plane::BssData;
 use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
@@ -41,7 +41,7 @@ use oer_protocols_ieee80211_testing_model::{
     ModelCaps, ModelLent, ModelPort, ModelRoom, StationModel,
 };
 use oer_protocols_ieee80211_wire::block_ack::frame::{AmsduSupport, BlockAckWindow};
-use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, MsduParts};
+use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
@@ -70,11 +70,24 @@ struct Nobody;
 
 impl Receives<ModelLent, 1> for Nobody {
     fn round_begins(&mut self) {}
-    fn room(&self, _peer: Peer<1>) -> Room {
-        Room::new(0, 0)
+    type Cell<'n>
+        = TakesNone
+    where
+        Self: 'n;
+    type Places<'n>
+        = TakesNone
+    where
+        Self: 'n;
+
+    fn room(&self, _: Peer<1>) -> Room {
+        Room::NoneYet
     }
-    fn lent(&mut self, _: LendPermit, _: LentData<ModelLent, 1>) {}
-    fn copied(&mut self, _: Peer<1>, _: CopyPermit, _: MsduParts<'_>) {}
+    fn give(&mut self, _: Peer<1>, _: First, _: NonZeroU16) -> Gives<TakesNone, TakesNone> {
+        Gives::NoneYet
+    }
+    fn places(&mut self, _: Peer<1>, _: NonZeroU16) -> GivesPlaces<TakesNone> {
+        GivesPlaces::NoneYet
+    }
 }
 
 impl Sends<ModelRoom, 1, MSDU> for Nobody {
@@ -87,8 +100,14 @@ impl Sends<ModelRoom, 1, MSDU> for Nobody {
     fn raised(&mut self) -> QueueSet<1> {
         QueueSet::EMPTY
     }
-    fn grant(&mut self, _: Grant<ModelRoom, 1, MSDU>) {
-        panic!("nothing was raised");
+    type Way<'n>
+        = NoWay
+    where
+        Self: 'n;
+
+    /// Nothing was raised.
+    fn way(&mut self, _: Peer<1>) -> GrantWay<NoWay> {
+        GrantWay::Taken
     }
     fn answer(&mut self) -> Option<Answer<ModelRoom, 1, MSDU>> {
         None

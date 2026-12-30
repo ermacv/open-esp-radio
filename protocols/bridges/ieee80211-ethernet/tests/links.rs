@@ -2,6 +2,7 @@
 //! lanes. The engine's part of a link is played by its two calls; its buffers are not here.
 
 use core::mem::MaybeUninit;
+use core::num::NonZeroU16;
 use core::task::{Context, Poll, Waker};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -12,8 +13,10 @@ use oer_portable_time_values::Duration;
 use oer_protocols_bridges_ieee80211_ethernet as bridge;
 use oer_protocols_bridges_ieee80211_ethernet::{Interface, Lanes, Marks, RadioEnd as _};
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_core_datapath::engine::{Peer, Room};
-use oer_protocols_ieee80211_core_datapath::network::{OnItsOwnHart, Receives as _, Sends as _};
+use oer_protocols_ieee80211_core_datapath::engine::Peer;
+use oer_protocols_ieee80211_core_datapath::network::{
+    First, Gives, GivesPlaces, OnItsOwnHart, Receives as _, Sends as _,
+};
 use oer_protocols_ieee80211_testing_model::{ModelLent, ModelRoom};
 use oer_protocols_network_contracts_ethernet::{
     CopyPlace, FramePort, FrameSource as _, LinkState, PortWakes as _, Priority, Reaches, Way,
@@ -286,16 +289,20 @@ fn a_network_that_looks_late_learns_the_newest_link() {
 #[test]
 fn changes_of_links_take_no_room_of_the_units() {
     let (radio, port) = ends(Interface::AccessPoint);
-    let room = Room::new(UNITS as u8, 0);
-    assert_eq!(radio.room(peer(0)), room);
+    let one = NonZeroU16::MIN;
+    let has_a_cell = |radio: &mut Radio| {
+        matches!(radio.give(peer(0), First::Places, one), Gives::Cell(_))
+            && matches!(radio.places(peer(0), one), GivesPlaces::NoneYet)
+    };
+    assert!(has_a_cell(radio));
     for number in 0..PEERS as u8 {
         radio.linked(peer(number), station(5 + number), Duration::ZERO);
-        assert_eq!(radio.room(peer(0)), room);
+        assert!(has_a_cell(radio));
     }
     assert!(look(port).is_ready());
-    assert_eq!(radio.room(peer(0)), room);
+    assert!(has_a_cell(radio));
     assert_eq!(raised(radio), []);
-    assert_eq!(radio.room(peer(0)), room);
+    assert!(has_a_cell(radio));
 }
 
 /// How long a client may sleep comes with its link, and goes with it.
@@ -378,13 +385,13 @@ fn a_place_tells_only_a_radio_that_lacked_one() {
             });
             told()
         };
-        let _ = radio.room(peer(0));
+        let _ = radio.places(peer(0), NonZeroU16::MIN);
         assert!(radio.poll_receives(&mut cx).is_pending());
         assert_eq!(give(0), 0, "none was there to give");
         assert_eq!(give(first), 1, "it lacked one, and is told of all at once");
         // It takes them, and lacks none.
         radio.round_begins();
-        let _ = radio.room(peer(0));
+        let _ = radio.places(peer(0), NonZeroU16::MIN);
         assert!(radio.poll_receives(&mut cx).is_pending());
         assert_eq!(give(second), 1, "it had one");
     }

@@ -27,8 +27,13 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU>
     fn raised(&mut self) -> QueueSet<PEERS> {
         self.0.raised()
     }
-    fn grant(&mut self, grant: Grant<ModelRoom, PEERS, MSDU>) {
-        self.0.grant(grant);
+    type Way<'n>
+        = <Net<Grant<ModelRoom, PEERS, MSDU>> as Sends<ModelRoom, PEERS, MSDU>>::Way<'n>
+    where
+        Self: 'n;
+
+    fn way(&mut self, peer: Peer<PEERS>) -> GrantWay<Self::Way<'_>> {
+        self.0.way(peer)
     }
     fn answer(&mut self) -> Option<Answer<ModelRoom, PEERS, MSDU>> {
         self.0.answer()
@@ -37,14 +42,28 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU>
 
 impl<G, const PEERS: usize> Receives<ModelLent, PEERS> for Below<'_, G> {
     fn round_begins(&mut self) {}
+    type Cell<'n>
+        = <Net<G> as Receives<ModelLent, PEERS>>::Cell<'n>
+    where
+        Self: 'n;
+    type Places<'n>
+        = <Net<G> as Receives<ModelLent, PEERS>>::Places<'n>
+    where
+        Self: 'n;
+
     fn room(&self, peer: Peer<PEERS>) -> Room {
-        self.0.room(peer)
+        Receives::<ModelLent, PEERS>::room(&*self.0, peer)
     }
-    fn lent(&mut self, permit: LendPermit, data: LentData<ModelLent, PEERS>) {
-        self.0.lent(permit, data);
+    fn give(
+        &mut self,
+        peer: Peer<PEERS>,
+        first: First,
+        most: NonZeroU16,
+    ) -> Gives<Self::Cell<'_>, Self::Places<'_>> {
+        Receives::<ModelLent, PEERS>::give(&mut *self.0, peer, first, most)
     }
-    fn copied(&mut self, peer: Peer<PEERS>, permit: CopyPermit, msdu: MsduParts<'_>) {
-        self.0.copied(peer, permit, msdu);
+    fn places(&mut self, peer: Peer<PEERS>, most: NonZeroU16) -> GivesPlaces<Self::Places<'_>> {
+        Receives::<ModelLent, PEERS>::places(&mut *self.0, peer, most)
     }
 }
 

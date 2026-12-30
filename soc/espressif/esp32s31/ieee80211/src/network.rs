@@ -1,17 +1,18 @@
 //! The network behind the station, as the radio's level sees it: the bridge's end.
 
+use core::num::NonZeroU16;
 use core::task::{Context, Poll};
 
 use oer_portable_time_values::Duration;
 use oer_protocols_bridges_ieee80211_ethernet::RadioEnd as _;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{BackoffDraw, BackoffSource, Signal};
-use oer_protocols_ieee80211_core_datapath::engine::{CopyPermit, LendPermit, Peer, Room};
-use oer_protocols_ieee80211_core_datapath::lent::LentData;
-use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
+use oer_protocols_ieee80211_core_datapath::engine::Peer;
+use oer_protocols_ieee80211_core_datapath::network::{
+    Answer, First, Gives, GivesPlaces, GrantWay, Receives, Room, Sends,
+};
 use oer_protocols_ieee80211_core_datapath::queues::QueueSet;
 use oer_protocols_ieee80211_runtime::data::{NetworkReady, NetworkWake};
-use oer_protocols_ieee80211_wire::data::MsduParts;
 
 use crate::memory::{LENT, Lendable, MSDU, NetRadio, PEERS, Table, Unit};
 
@@ -35,14 +36,28 @@ impl<T: Table> Receives<Unit, PEERS> for Net<T> {
     fn round_begins(&mut self) {
         self.0.round_begins();
     }
+    type Cell<'n>
+        = <NetRadio<T> as Receives<Unit, PEERS>>::Cell<'n>
+    where
+        Self: 'n;
+    type Places<'n>
+        = <NetRadio<T> as Receives<Unit, PEERS>>::Places<'n>
+    where
+        Self: 'n;
+
     fn room(&self, peer: Peer<PEERS>) -> Room {
-        self.0.room(peer)
+        Receives::<Unit, PEERS>::room(&*self.0, peer)
     }
-    fn lent(&mut self, permit: LendPermit, data: LentData<Unit, PEERS>) {
-        self.0.lent(permit, data);
+    fn give(
+        &mut self,
+        peer: Peer<PEERS>,
+        first: First,
+        most: NonZeroU16,
+    ) -> Gives<Self::Cell<'_>, Self::Places<'_>> {
+        Receives::<Unit, PEERS>::give(&mut *self.0, peer, first, most)
     }
-    fn copied(&mut self, peer: Peer<PEERS>, permit: CopyPermit, msdu: MsduParts<'_>) {
-        self.0.copied(peer, permit, msdu);
+    fn places(&mut self, peer: Peer<PEERS>, most: NonZeroU16) -> GivesPlaces<Self::Places<'_>> {
+        Receives::<Unit, PEERS>::places(&mut *self.0, peer, most)
     }
 }
 
@@ -59,8 +74,13 @@ impl<T: Table> Sends<Lendable, PEERS, MSDU> for Net<T> {
     fn raised(&mut self) -> QueueSet<PEERS> {
         self.0.raised()
     }
-    fn grant(&mut self, grant: Grant<Lendable, PEERS, MSDU>) {
-        self.0.grant(grant);
+    type Way<'n>
+        = <NetRadio<T> as Sends<Lendable, PEERS, MSDU>>::Way<'n>
+    where
+        Self: 'n;
+
+    fn way(&mut self, peer: Peer<PEERS>) -> GrantWay<Self::Way<'_>> {
+        Sends::<Lendable, PEERS, MSDU>::way(&mut *self.0, peer)
     }
     fn answer(&mut self) -> Option<Answer<Lendable, PEERS, MSDU>> {
         self.0.answer()

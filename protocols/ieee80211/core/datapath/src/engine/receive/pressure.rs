@@ -39,12 +39,15 @@
 //!   reaches the head; a stopping interface's line goes back
 //!   ([`Pressure::withdraw`]).
 
+use core::num::NonZeroU16;
+
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, Length};
 
 use oer_protocols_ieee80211_contracts_lower_mac::{PLACES, VifRole};
 
-use super::{Copies, CopyPermit, LendPermit, Reading, Room, RxRefusal, UnitsInParts};
+use super::{Reading, RxRefusal, UnitsInParts};
+use crate::network::{CopiesFrames, First, Gives, GivesPlaces, Room};
 
 /// A unit in a staging place, as the rule needs to know it.
 pub(super) trait Unit<const N: usize>: Slotted<N> + Sized {
@@ -94,11 +97,25 @@ pub(super) enum Need<T> {
     Unread(RxRefusal),
 }
 
+/// The network that a unit goes to, asked for that unit alone.
+pub(super) trait Takes {
+    /// A cell for the unit.
+    type Cell;
+    /// Places for some of its MSDUs.
+    type Places: CopiesFrames;
+
+    fn room(&self) -> Room;
+    /// The one or the other, for a unit of `most` MSDUs.
+    fn give(self, first: First, most: NonZeroU16) -> Gives<Self::Cell, Self::Places>;
+    /// Places alone, for `most` MSDUs.
+    fn places(self, most: NonZeroU16) -> GivesPlaces<Self::Places>;
+}
+
 /// Whether a unit's link carries its data, as the controller left it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Link<W> {
-    /// It does, for the peer `W`, whose network takes this much now.
-    Carrying(W, Room),
+    /// It does, for the peer `W`.
+    Carrying(W),
     /// The controller holds it, and has the message of this peer that lets it go, since then: its
     /// first data is kept.
     First(u8, Instant),
@@ -199,11 +216,11 @@ pub(super) struct GoesOn {
 
 /// What is copied of a unit now.
 #[derive(Debug)]
-pub(super) struct Part {
+pub(super) struct Part<P> {
     /// The MSDUs before it, which the network has.
     pub(super) skip: u16,
-    /// A permit for each of its own.
-    pub(super) copies: Copies,
+    /// Where each of its own goes.
+    pub(super) places: P,
     /// What becomes of the unit behind it.
     pub(super) then: Then,
 }
@@ -425,14 +442,14 @@ pub(super) enum Kind<U, A> {
 
 /// What the core decided, the handle with it; or that it keeps it.
 #[derive(Debug)]
-pub(super) enum Decision<L, U, A, T, W> {
+pub(super) enum Decision<L, U, A, T, W, C, P> {
     /// Lend the unit to the network, its one MSDU with it: one unit more the
     /// network of the peer `W` holds.
-    Lend(L, T, LendPermit, W),
+    Lend(L, T, C, W),
     /// Copy a part of its frames into the network's storage, or all of them.
-    Copy(U, T, Part, W),
+    Copy(U, T, Part<P>),
     /// Copy the one frame of what holds no place.
-    CopyAside(A, CopyPermit, W),
+    CopyAside(A, P),
     /// Refused, for the reason: back to where it lay, so many MSDUs of it counted.
     Refused(Kind<U, A>, RxRefusal, u16),
     /// The core keeps it: it waits (one offered), or still waits at the head, or
@@ -660,13 +677,14 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
     /// The head of `line`, decided with what `unit` or `aside` reads of it: a held link's
     /// and a late one are refused; else it is
     /// delivered while its network has room, or still waits.
-    pub(super) fn next<T, W>(
+    pub(super) fn next<T, W, R: Takes>(
         &mut self,
         line: VifRole,
         unit: impl FnOnce(&U) -> (Need<T>, Link<W>),
         aside: impl FnOnce(&A) -> Link<W>,
+        asks: impl FnOnce(&W) -> R,
         now: Instant,
-    ) -> Decision<U::Lendable, U, A, T, W> {
+    ) -> Decision<U::Lendable, U, A, T, W, R::Cell, R::Places> {
         let first = |unit: Option<u64>, aside: Option<u64>| match (unit, aside) {
             (Some(unit), Some(aside)) => unit < aside,
             (_, aside) => aside.is_none(),
@@ -685,8 +703,13 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
                 Need::Data(data, count) => {
                     let left = count.saturating_sub(head.gone);
                     match self.goes(link, head.since, now) {
-                        Ok((_, room)) if room.is_none() => return Decision::Kept,
-                        Ok((to, room)) => Ok((data, to, room, left)),
+                        Ok(to) => {
+                            let asked = asks(&to);
+                            if asked.room() == Room::NoneYet {
+                                return Decision::Kept;
+                            }
+                            Ok((data, to, asked, left))
+                        }
                         Err(reason) => Err((reason, left)),
                     }
                 }
@@ -697,7 +720,7 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
             let Some(head) = self.units.pop(line) else {
                 return Decision::Kept;
             };
-            let (data, to, mut room, count) = match goes {
+            let (data, to, asked, count) = match goes {
                 Ok(goes) => goes,
                 Err((reason, left)) => {
                     if head.gone != 0 {
@@ -720,7 +743,7 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
                 gone,
             };
             let place = (Place::Held, waits);
-            match self.delivers(handle, (data, to), (gone, count), place, &mut room) {
+            match self.delivers(handle, (data, to), (gone, count), place, asked) {
                 Ok(decision) => decision,
                 Err(unit) => {
                     self.goes_on(unit, waits(gone));
@@ -731,13 +754,13 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
             let Some(head) = self.asides.pop(line) else {
                 return Decision::Kept;
             };
-            let (to, mut room) = match self.goes(aside(&head.handle), head.since, now) {
-                Ok(goes) => goes,
+            let to = match self.goes(aside(&head.handle), head.since, now) {
+                Ok(to) => to,
                 Err(reason) => return Decision::Refused(Kind::Aside(head.handle), reason, 1),
             };
-            match room.copy() {
-                Some(permit) => Decision::CopyAside(head.handle, permit, to),
-                None => {
+            match asks(&to).places(NonZeroU16::MIN) {
+                GivesPlaces::Places(places) => Decision::CopyAside(head.handle, places),
+                GivesPlaces::NoneYet => {
                     self.asides.put(head);
                     Decision::Kept
                 }
@@ -745,23 +768,19 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
         }
     }
 
-    /// To whom the head, waiting `since`, goes and into what room.
+    /// To whom the head, waiting `since`, goes.
     ///
     /// # Errors
     ///
     /// Why it goes to nobody, whatever room there is.
-    fn goes<W>(&self, link: Link<W>, since: Instant, now: Instant) -> Result<(W, Room), RxRefusal> {
-        let Link::Carrying(to, room) = link else {
+    fn goes<W>(&self, link: Link<W>, since: Instant, now: Instant) -> Result<W, RxRefusal> {
+        let Link::Carrying(to) = link else {
             return Err(RxRefusal::LinkHeld);
         };
         let late = now
             .checked_duration_since(since)
             .is_some_and(|waited| waited >= self.late);
-        if late {
-            Err(RxRefusal::Late)
-        } else {
-            Ok((to, room))
-        }
+        if late { Err(RxRefusal::Late) } else { Ok(to) }
     }
 
     /// A unit for the network in its order: one that does not decapsulate
@@ -769,14 +788,14 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
     /// one that waits it waits too (the room has two dimensions: a
     /// later unit could be lent where the waiting one cannot be copied),
     /// else it is delivered, or waits, in the last free place too.
-    pub(super) fn offer<T, W>(
+    pub(super) fn offer<T, W, R: Takes>(
         &mut self,
         unit: U,
         line: VifRole,
-        (need, link): (Need<T>, Link<W>),
+        (need, link, asks): (Need<T>, Link<W>, impl FnOnce(&W) -> R),
         places: Places,
         now: Instant,
-    ) -> Decision<U::Lendable, U, A, T, W> {
+    ) -> Decision<U::Lendable, U, A, T, W, R::Cell, R::Places> {
         // A unit that does not decapsulate is never delivered: refused for
         // its own defect at once, whatever waits, its place and its link.
         let (data, count) = match need {
@@ -784,8 +803,8 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
             Need::Data(data, count) => (data, count),
         };
         let place = self.place(places);
-        let (to, mut room) = match link {
-            Link::Carrying(to, room) => (to, room),
+        let to = match link {
+            Link::Carrying(to) => to,
             Link::First(peer, since) => {
                 return self.keeps_first((unit, count), (peer, since), place, now);
             }
@@ -799,7 +818,8 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
             gone,
         };
         let unit = if self.none_waits(line) {
-            match self.delivers(unit, (data, to), (0, count), (place, waits), &mut room) {
+            let asked = asks(&to);
+            match self.delivers(unit, (data, to), (0, count), (place, waits), asked) {
                 Ok(decision) => return decision,
                 Err(unit) => unit,
             }
@@ -813,11 +833,11 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
     /// The port's ring stands for the place of a unit of `line` that lies in the last of its kind: it is out of
     /// the line, wherever it was there, with the MSDUs that are left of it, `count` in all. [`Decision::Kept`]:
     /// the line has none.
-    pub(super) fn gives_way<T, W>(
+    pub(super) fn gives_way<T, W, C, P>(
         &mut self,
         line: VifRole,
         count: impl FnOnce(&U) -> u16,
-    ) -> Decision<U::Lendable, U, A, T, W> {
+    ) -> Decision<U::Lendable, U, A, T, W, C, P> {
         let last = |waiting: &Waiting<U>| waiting.handle.lies() == Lies::InTheLast;
         let Some(waiting) = self.units.pop_where(Line::of(line), last) else {
             return Decision::Kept;
@@ -853,13 +873,13 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
     /// Keep `unit` of `count` MSDUs, of the first data of a client whose message came at `since`, while its client
     /// and all of them have fewer than their number, and a place stays free. One that the network is
     /// not lent is kept for no link.
-    fn keeps_first<T, W>(
+    fn keeps_first<T, W, C, P>(
         &mut self,
         (unit, count): (U, u16),
         (peer, since): (u8, Instant),
         place: Place,
         now: Instant,
-    ) -> Decision<U::Lendable, U, A, T, W> {
+    ) -> Decision<U::Lendable, U, A, T, W, C, P> {
         let line = Line::First(peer);
         let of_all = self.units.iter().filter(|waiting| waiting.line.is_first());
         let of_it = self.units.iter().filter(|waiting| waiting.line == line);
@@ -891,20 +911,20 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
     /// waiting.
     #[cold]
     #[inline(never)]
-    pub(super) fn offer_aside<T, W>(
+    pub(super) fn offer_aside<T, W, R: Takes>(
         &mut self,
         aside: A,
-        line: VifRole,
-        link: Link<W>,
+        (line, link): (VifRole, Link<W>),
+        asks: impl FnOnce(&W) -> R,
         now: Instant,
-    ) -> Decision<U::Lendable, U, A, T, W> {
-        let Link::Carrying(to, mut room) = link else {
+    ) -> Decision<U::Lendable, U, A, T, W, R::Cell, R::Places> {
+        let Link::Carrying(to) = link else {
             return Decision::Refused(Kind::Aside(aside), RxRefusal::LinkHeld, 1);
         };
         if self.none_waits(line)
-            && let Some(permit) = room.copy()
+            && let GivesPlaces::Places(places) = asks(&to).places(NonZeroU16::MIN)
         {
-            return Decision::CopyAside(aside, permit, to);
+            return Decision::CopyAside(aside, places);
         }
         let turn = self.next_turn();
         self.asides.put(Waiting {
@@ -930,54 +950,68 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
         turn
     }
 
-    /// Lend `unit` while the network has `room` to borrow (not one of which a part was copied, and at the last
-    /// `place` only what it cannot copy), else copy as far as it has
-    /// room to copy: of its MSDUs the network has `gone`, and `left`, one at least, it has not. What is
-    /// left behind the copies `waits`.
+    /// Ask for a cell for `unit`, whose network is `asked`, unless a part of it was copied, and for places to copy into
+    /// before one at the last place: of its MSDUs the network has `gone`, and `left`, one at least, it has not. What is
+    /// copied is as many of those as it gives places for, and the rest waits as `waits` says it.
     ///
     /// # Errors
     ///
-    /// The unit: the network has no room for any of it.
-    fn delivers<T, W>(
+    /// The unit: the network gives nothing for any of it.
+    #[expect(
+        clippy::type_complexity,
+        reason = "the decision's types are its unit's, its network's and its caller's"
+    )]
+    fn delivers<T, W, R: Takes>(
         &mut self,
         unit: U,
         (data, to): (T, W),
         (gone, left): (u16, u16),
         (place, waits): (Place, impl FnOnce(u16) -> GoesOn),
-        room: &mut Room,
-    ) -> Result<Decision<U::Lendable, U, A, T, W>, U> {
-        let lends = place == Place::Held || room.copy == 0;
-        let unit = if gone == 0 && lends {
-            match unit.lendable() {
-                Ok(unit) => match room.lend() {
-                    Some(permit) => {
-                        self.lent = self.lent.saturating_add(1);
-                        return Ok(Decision::Lend(unit, data, permit, to));
-                    }
-                    None => unit.into(),
-                },
-                Err(unit) => unit,
-            }
-        } else {
-            unit
-        };
-        let Some(copies) = room.copies(left) else {
+        asked: R,
+    ) -> Result<Decision<U::Lendable, U, A, T, W, R::Cell, R::Places>, U> {
+        let Some(most) = NonZeroU16::new(left) else {
             return Err(unit);
         };
-        let rest = left.saturating_sub(copies.count());
+        let whole = if gone == 0 {
+            unit.lendable()
+        } else {
+            Err(unit)
+        };
+        let (unit, places) = match whole {
+            Ok(unit) => {
+                let first = match place {
+                    Place::Held => First::Cell,
+                    Place::Last => First::Places,
+                };
+                match asked.give(first, most) {
+                    Gives::Cell(cell) => {
+                        self.lent = self.lent.saturating_add(1);
+                        return Ok(Decision::Lend(unit, data, cell, to));
+                    }
+                    Gives::Places(places) => (unit.into(), places),
+                    Gives::NoneYet => return Err(unit.into()),
+                }
+            }
+            Err(unit) => match asked.places(most) {
+                GivesPlaces::Places(places) => (unit, places),
+                GivesPlaces::NoneYet => return Err(unit),
+            },
+        };
+        let count = places.count();
+        let rest = left.saturating_sub(count);
         if rest != 0 && gone == 0 {
             self.in_parts.begun = self.in_parts.begun.saturating_add(1);
         }
         let then = match rest {
             0 => Then::Back,
-            _ => Then::Waits(waits(gone.saturating_add(copies.count()))),
+            _ => Then::Waits(waits(gone.saturating_add(count))),
         };
         let part = Part {
             skip: gone,
-            copies,
+            places,
             then,
         };
-        Ok(Decision::Copy(unit, data, part, to))
+        Ok(Decision::Copy(unit, data, part))
     }
 
     /// So many MSDUs of a unit that was begun go to nobody.

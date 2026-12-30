@@ -17,11 +17,71 @@
 
 use super::*;
 use core::cell::Cell;
+use oer_protocols_ieee80211_wire::data::MsduParts;
 use std::collections::HashSet;
 use std::collections::{BTreeMap, BTreeSet};
 use std::format;
 use std::string::String;
 use std::vec::Vec;
+
+/// What a network has for one unit, by numbers, and which it is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Has<W> {
+    lend: u8,
+    copy: u8,
+    of: W,
+}
+
+impl<W> Has<W> {
+    const fn new(lend: u8, copy: u8, of: W) -> Self {
+        Self { lend, copy, of }
+    }
+
+    fn up_to(self, most: NonZeroU16) -> Copies<W> {
+        Copies(most.get().min(self.copy.into()), self.of)
+    }
+}
+
+/// So many places of the network of this one.
+#[derive(Debug)]
+struct Copies<W>(u16, W);
+
+impl<W> CopiesFrames for Copies<W> {
+    fn count(&self) -> u16 {
+        self.0
+    }
+
+    fn copy(&mut self, _: MsduParts<'_>) {
+        unreachable!("the rule copies nothing itself");
+    }
+}
+
+impl<W> Takes for Has<W> {
+    type Cell = ();
+    type Places = Copies<W>;
+
+    fn room(&self) -> Room {
+        match (self.lend, self.copy) {
+            (0, 0) => Room::NoneYet,
+            _ => Room::Some,
+        }
+    }
+
+    fn give(self, first: First, most: NonZeroU16) -> Gives<(), Copies<W>> {
+        match (first, self.lend, self.copy) {
+            (_, 0, 0) => Gives::NoneYet,
+            (First::Cell, 1.., _) | (First::Places, _, 0) => Gives::Cell(()),
+            (First::Cell, 0, _) | (First::Places, _, _) => Gives::Places(self.up_to(most)),
+        }
+    }
+
+    fn places(self, most: NonZeroU16) -> GivesPlaces<Copies<W>> {
+        match self.copy {
+            0 => GivesPlaces::NoneYet,
+            _ => GivesPlaces::Places(self.up_to(most)),
+        }
+    }
+}
 
 /// How long a unit may wait, in the search's microseconds.
 const LATE: Duration = Duration::from_micros(2);
@@ -315,16 +375,22 @@ impl World {
         }
     }
 
-    /// The link of what is in `line`, with what its network takes now.
-    fn goes(&self, line: VifRole) -> Link<VifRole> {
+    /// The link of what is in `line`.
+    const fn goes(&self, line: VifRole) -> Link<VifRole> {
         match self.link {
             Goes::Held => Link::Held,
-            Goes::Carrying => {
-                let held = u8::try_from(self.lent.len()).unwrap_or(u8::MAX);
-                let room = Room::new(self.loans.saturating_sub(held), self.copy[copies_of(line)]);
-                Link::Carrying(line, room)
-            }
+            Goes::Carrying => Link::Carrying(line),
         }
+    }
+
+    /// What the network of `line` has now.
+    fn has(&self, line: VifRole) -> Has<VifRole> {
+        let held = u8::try_from(self.lent.len()).unwrap_or(u8::MAX);
+        Has::new(
+            self.loans.saturating_sub(held),
+            self.copy[copies_of(line)],
+            line,
+        )
     }
 
     fn places_taken(&self) -> usize {
@@ -492,7 +558,9 @@ impl World {
                 let unit = self.arrive();
                 self.aside.insert(unit);
                 let line = self.line(unit);
-                let decision = self.core.offer_aside(unit, line, self.goes(line), self.now);
+                let link = (line, self.goes(line));
+                let has = self.has(line);
+                let decision = self.core.offer_aside(unit, link, |_| has, self.now);
                 self.carried(unit, decision, Origin::Aside, problems);
             }
         }
@@ -522,7 +590,7 @@ impl World {
             loop {
                 // The head the core reads, and whether as a unit or an MSDU aside.
                 let read = Cell::new(None);
-                let goes = self.goes(line);
+                let (goes, has) = (self.goes(line), self.has(line));
                 let decision = self.core.next(
                     line,
                     |unit| {
@@ -533,6 +601,7 @@ impl World {
                         read.set(Some((*aside, true)));
                         goes
                     },
+                    |_| has,
                     self.now,
                 );
                 let head = self.head(line);
@@ -562,7 +631,8 @@ impl World {
                 Need::Data((), all) => all,
                 Need::Unread(_) => 1,
             };
-            let decision: Decision<Lent, u8, u8, (), VifRole> = self.core.gives_way(line, all);
+            let decision: Decision<Lent, u8, u8, (), VifRole, (), Copies<VifRole>> =
+                self.core.gives_way(line, all);
             match (at, decision) {
                 (None, Decision::Kept) => {}
                 (
@@ -620,7 +690,8 @@ impl World {
             staging: self.staging,
         };
         let line = self.line(unit);
-        let asks = (Self::need(unit), self.goes(line));
+        let has = self.has(line);
+        let asks = (Self::need(unit), self.goes(line), |_: &VifRole| has);
         let decision = self.core.offer(unit, line, asks, places, self.now);
         self.carried(unit, decision, Origin::Place { last }, problems);
     }
@@ -630,7 +701,7 @@ impl World {
     fn carried(
         &mut self,
         unit: u8,
-        decision: Decision<Lent, u8, u8, (), VifRole>,
+        decision: Decision<Lent, u8, u8, (), VifRole, (), Copies<VifRole>>,
         origin: Origin,
         problems: &mut Problems,
     ) {
@@ -650,9 +721,9 @@ impl World {
         };
         let handle = match &decision {
             Decision::Lend(Lent(unit), (), _, _)
-            | Decision::Copy(unit, (), _, _)
+            | Decision::Copy(unit, (), _)
             | Decision::Refused(Kind::Unit(unit), _, _) => Some((*unit, false)),
-            Decision::CopyAside(aside, _, _) | Decision::Refused(Kind::Aside(aside), _, _) => {
+            Decision::CopyAside(aside, _) | Decision::Refused(Kind::Aside(aside), _, _) => {
                 Some((*aside, true))
             }
             Decision::Kept => None,
@@ -701,20 +772,20 @@ impl World {
                 }
                 self.lent.insert(unit);
             }
-            Decision::CopyAside(aside, _, to) => {
+            Decision::CopyAside(aside, Copies(_, to)) => {
                 self.told_whose(line, to, problems);
                 self.copy[copies_of(line)] -= 1;
                 self.gone.push((aside, Gone::Copied));
             }
-            Decision::Copy(unit, (), part, to) => {
-                self.told_whose(line, to, problems);
-                let Part { skip, copies, then } = part;
+            Decision::Copy(unit, (), part) => {
+                let Part { skip, places, then } = part;
+                self.told_whose(line, places.1, problems);
                 if skip != self.begun.get(&unit).copied().unwrap_or(0) {
                     problems.push("P16 a part does not begin behind the one before it");
                 }
-                let count = copies.count();
-                if copies.each().count() != usize::from(count) || count == 0 {
-                    problems.push("P1 a unit was copied with other than its frames' permits");
+                let count = places.count();
+                if count == 0 {
+                    problems.push("P1 a unit was copied into no place");
                 }
                 self.copy[copies_of(line)] -= u8::try_from(count).unwrap();
                 let went = skip + count;
@@ -837,9 +908,10 @@ impl World {
             problems.push("P8 a unit that waited LATE from its own moment still waits");
         }
         for line in [VifRole::Station, VifRole::AccessPoint] {
-            let (Some(head), Link::Carrying(_, room)) = (self.head(line), self.goes(line)) else {
+            let (Some(head), Link::Carrying(_)) = (self.head(line), self.goes(line)) else {
                 continue;
             };
+            let room = self.has(line);
             let can = match self.needs(head) {
                 Need::Data((), _) => {
                     let lendable = head != LAST
@@ -1150,17 +1222,17 @@ fn at_the_last_place(copy: u8) -> World {
 #[test]
 fn what_waits_aside_leaves_its_places_to_units() {
     let mut core = Pressure::<u8, u8, SLOTS, SLOTS>::new(LATE);
-    let full = || Link::Carrying((), Room::new(0, 0));
+    let full = Has::new(0, 0, ());
     let line = VifRole::Station;
     let now = Instant::from_micros(1);
-    let kept = core.offer_aside::<(), _>(0, line, full(), now);
+    let kept = core.offer_aside::<(), _, _>(0, (line, Link::Carrying(())), |()| full, now);
     assert!(matches!(kept, Decision::Kept));
     let places = Places {
         outside: Length::ZERO,
         staging: 2,
     };
     assert_eq!(core.place(places), Place::Held);
-    let unit = (Need::Data((), 1), full());
+    let unit = (Need::Data((), 1), Link::Carrying(()), |_: &()| full);
     let kept = core.offer(1, line, unit, places, now);
     assert!(matches!(kept, Decision::Kept));
     // The unit holds one: the next would be in the last.
@@ -1173,7 +1245,7 @@ fn what_waits_aside_leaves_its_places_to_units() {
 fn the_bound_is_that_of_the_first_to_wait_of_either_kind() {
     for aside_first in [false, true] {
         let mut core = Pressure::<u8, u8, SLOTS, SLOTS>::new(LATE);
-        let full = || Link::Carrying((), Room::new(0, 0));
+        let full = Has::new(0, 0, ());
         let line = VifRole::Station;
         let places = Places {
             outside: Length::ZERO,
@@ -1182,9 +1254,9 @@ fn the_bound_is_that_of_the_first_to_wait_of_either_kind() {
         let since = |turn: u64| Instant::from_micros(1 + turn);
         for turn in 0..2 {
             let kept = if (turn == 0) == aside_first {
-                core.offer_aside::<(), _>(0, line, full(), since(turn))
+                core.offer_aside::<(), _, _>(0, (line, Link::Carrying(())), |()| full, since(turn))
             } else {
-                let unit = (Need::Data((), 1), full());
+                let unit = (Need::Data((), 1), Link::Carrying(()), |_: &()| full);
                 core.offer(1, line, unit, places, since(turn))
             };
             assert!(matches!(kept, Decision::Kept));
@@ -1192,7 +1264,16 @@ fn the_bound_is_that_of_the_first_to_wait_of_either_kind() {
         for turn in 0..2 {
             let bound = since(turn).checked_add(LATE);
             assert_eq!(core.bound(), bound);
-            let mut next = |now| core.next(line, |_| (Need::Data((), 1), full()), |_| full(), now);
+            let link = || Link::Carrying(());
+            let mut next = |now| {
+                core.next(
+                    line,
+                    |_| (Need::Data((), 1), link()),
+                    |_| link(),
+                    |()| full,
+                    now,
+                )
+            };
             let late = next(bound.unwrap());
             let aside = (turn == 0) == aside_first;
             assert!(match late {
@@ -1216,15 +1297,24 @@ fn a_full_network_holds_its_own_line_alone() {
         outside: Length::ZERO,
         staging: 4,
     };
-    let to = |line, copies| Link::Carrying(line, Room::new(0, copies));
-    let unit = |link| (Need::Data((), 1), link);
+    let unit = |line, copies| {
+        let asks = move |line: &VifRole| Has::new(0, copies, *line);
+        (Need::Data((), 1), Link::Carrying(line), asks)
+    };
     let (station, access_point) = (VifRole::Station, VifRole::AccessPoint);
-    let kept = core.offer(0, station, unit(to(station, 0)), places, now);
+    let kept = core.offer(0, station, unit(station, 0), places, now);
     assert!(matches!(kept, Decision::Kept));
-    let went = core.offer(1, access_point, unit(to(access_point, 1)), places, now);
+    let went = core.offer(1, access_point, unit(access_point, 1), places, now);
     assert!(matches!(
         went,
-        Decision::Copy(1, (), _, VifRole::AccessPoint)
+        Decision::Copy(
+            1,
+            (),
+            Part {
+                places: Copies(1, VifRole::AccessPoint),
+                ..
+            }
+        )
     ));
 }
 
@@ -1241,16 +1331,18 @@ fn a_unit_goes_in_parts_as_the_network_has_places() {
                 outside: Length::ZERO,
                 staging: 4,
             };
-            let link = || Link::Carrying((), Room::new(0, room));
-            let mut decision = core.offer(unit, line, (Need::Data((), 6), link()), places, now);
+            let link = || Link::Carrying(());
+            let has = |(): &()| Has::new(0, room, ());
+            let mut decision =
+                core.offer(unit, line, (Need::Data((), 6), link(), has), places, now);
             let mut went = 0;
             for round in 1..=6 {
-                let Decision::Copy(unit, (), part, ()) = decision else {
+                let Decision::Copy(unit, (), part) = decision else {
                     assert!(matches!(decision, Decision::Kept) && room == 0);
                     break;
                 };
                 assert_eq!(part.skip, went);
-                went += part.copies.count();
+                went += part.places.count();
                 match part.then {
                     Then::Back => {
                         assert_eq!((went, Some(round)), (6, rounds));
@@ -1259,18 +1351,19 @@ fn a_unit_goes_in_parts_as_the_network_has_places() {
                     Then::Waits(on) => core.goes_on(unit, on),
                 }
                 assert_eq!(core.waiting(), 1);
-                let behind = (Need::Data((), 1), Link::Carrying((), Room::new(4, 4)));
+                let behind = (Need::Data((), 1), link(), |_: &()| Has::new(4, 4, ()));
                 assert!(matches!(
                     core.clone().offer(1, line, behind, places, now),
                     Decision::Kept
                 ));
-                decision = core.next(line, |_| (Need::Data((), 6), link()), |_| link(), now);
+                decision = core.next(line, |_| (Need::Data((), 6), link()), |_| link(), has, now);
             }
             if room == 0 {
                 let late = core.next(
                     line,
                     |_| (Need::Data((), 6), link()),
                     |_| link(),
+                    has,
                     now.saturating_add(LATE),
                 );
                 assert!(matches!(
@@ -1281,18 +1374,6 @@ fn a_unit_goes_in_parts_as_the_network_has_places() {
             assert_eq!(core.waiting(), 0);
         }
     }
-}
-
-/// A copy of several frames spends room for each, as far as there is any.
-#[test]
-fn a_copy_spends_the_room_of_each_of_its_frames() {
-    let mut room = Room::new(0, 3);
-    let copies = room.copies(2).expect("room for three");
-    assert_eq!(copies.each().count(), 2, "a permit each");
-    let copies = room.copies(2).expect("one is left");
-    assert_eq!(copies.count(), 1);
-    assert!(room.copies(2).is_none());
-    assert!(room.copy().is_none());
 }
 
 /// In the last place a newcomer that could be lent is copied, and with no copy room it waits there.

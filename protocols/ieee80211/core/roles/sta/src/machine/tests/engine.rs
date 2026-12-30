@@ -4,6 +4,7 @@
 
 use super::*;
 use core::cell::RefCell;
+use core::num::NonZeroU16;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
@@ -12,15 +13,15 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{RetunePoll, Running};
 use oer_protocols_ieee80211_core_datapath::engine::{
-    CopyPermit, EmptyLinkRoom, EngineData, EngineOfStation, FlowingData, FragmentContext,
-    InterfacePolicy, LendPermit, Part, Peer as At, PeerPlace, ReceivePolicy,
-    ReceiveRule as EngineRule, Rest, Room, RxRefusals, StationCommanded, Told, Turn,
+    EmptyLinkRoom, EngineData, EngineOfStation, FlowingData, FragmentContext, InterfacePolicy,
+    Part, Peer as At, PeerPlace, ReceivePolicy, ReceiveRule as EngineRule, Rest, RxRefusals,
+    StationCommanded, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::DataEvent;
 use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, Stranger, UnitDesk, UnitTicket};
-use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{
-    Answer, Grant, More, OnItsOwnHart, Receives, Sends,
+    Answer, CopiesFrames, First, Gives, GivesPlaces, Grant, GrantWay, More, OnItsOwnHart, Receives,
+    Room, Sends, TakesGrant, TakesNone,
 };
 use oer_protocols_ieee80211_core_datapath::plane::{BssData, DataLink};
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
@@ -118,14 +119,38 @@ impl Net {
 
 impl Receives<ModelLent, 1> for Net {
     fn round_begins(&mut self) {}
-    fn room(&self, _peer: At<1>) -> Room {
-        Room::new(0, 8)
+    type Cell<'n>
+        = TakesNone
+    where
+        Self: 'n;
+    type Places<'n>
+        = Copies<'n>
+    where
+        Self: 'n;
+
+    fn room(&self, _: At<1>) -> Room {
+        Room::Some
     }
-    fn lent(&mut self, _permit: LendPermit, _data: LentData<ModelLent, 1>) {
-        unreachable!("the network takes copies");
+    fn give(&mut self, peer: At<1>, _: First, most: NonZeroU16) -> Gives<TakesNone, Copies<'_>> {
+        match self.places(peer, most) {
+            GivesPlaces::Places(places) => Gives::Places(places),
+            GivesPlaces::NoneYet => Gives::NoneYet,
+        }
     }
-    fn copied(&mut self, _peer: At<1>, _permit: CopyPermit, msdu: MsduParts<'_>) {
-        self.received.push(msdu.payload.to_vec());
+    fn places(&mut self, _: At<1>, most: NonZeroU16) -> GivesPlaces<Copies<'_>> {
+        GivesPlaces::Places(Copies(self, most.get().min(8)))
+    }
+}
+
+/// Places of the network's, eight at the most.
+struct Copies<'n>(&'n mut Net, u16);
+
+impl CopiesFrames for Copies<'_> {
+    fn count(&self) -> u16 {
+        self.1
+    }
+    fn copy(&mut self, msdu: MsduParts<'_>) {
+        self.0.received.push(msdu.payload.to_vec());
     }
 }
 
@@ -148,7 +173,21 @@ impl Sends<ModelRoom, 1, MSDU> for Net {
         }
         raised
     }
-    fn grant(&mut self, mut grant: Grant<ModelRoom, 1, MSDU>) {
+    type Way<'n>
+        = &'n mut Self
+    where
+        Self: 'n;
+
+    fn way(&mut self, _: At<1>) -> GrantWay<Self::Way<'_>> {
+        GrantWay::Free(self)
+    }
+    fn answer(&mut self) -> Option<Answer<ModelRoom, 1, MSDU>> {
+        self.answers.pop_front()
+    }
+}
+
+impl TakesGrant<ModelRoom, 1, MSDU> for &mut Net {
+    fn grant(self, mut grant: Grant<ModelRoom, 1, MSDU>) {
         let answer = match self.waiting.pop_front() {
             None => grant.unused(),
             Some(tag) => {
@@ -161,9 +200,6 @@ impl Sends<ModelRoom, 1, MSDU> for Net {
             }
         };
         self.answers.push_back(answer);
-    }
-    fn answer(&mut self) -> Option<Answer<ModelRoom, 1, MSDU>> {
-        self.answers.pop_front()
     }
 }
 
