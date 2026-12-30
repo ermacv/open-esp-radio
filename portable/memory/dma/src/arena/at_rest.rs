@@ -116,7 +116,7 @@ impl<B: Brand> HandleSet<B> {
     pub fn resting(&self) -> usize {
         self.words.iter().fold(0, |resting, word| {
             // ORDERING: Relaxed: a count, by which nobody reaches a buffer.
-            resting + word.load(Ordering::Relaxed).count_ones() as usize
+            resting.wrapping_add(word.load(Ordering::Relaxed).count_ones() as usize)
         })
     }
 }
@@ -138,7 +138,7 @@ fn place(index: u16) -> (Index<WORDS>, u32) {
 
 /// The buffer of the bit `offset` of the word `at`: [`place`] undone, below [`MAX_BUFFERS`].
 fn buffer(at: Index<WORDS>, offset: Index<BITS>) -> u16 {
-    Index::<MAX_BUFFERS>::residue(at.get() * BITS + offset.get()).to_u16()
+    Index::<MAX_BUFFERS>::residue(at.get().wrapping_mul(BITS).wrapping_add(offset.get())).to_u16()
 }
 
 #[cfg(all(test, not(feature = "loom")))]

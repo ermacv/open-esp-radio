@@ -1,4 +1,3 @@
-#![expect(clippy::cast_possible_truncation, reason = "761/6")]
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -17,7 +16,7 @@
 //! # }
 //! ```
 
-use oer_portable_values_bounded::Set;
+use oer_portable_values_bounded::{Set, bits::U8};
 use oer_portable_values_power::Dbm;
 
 /// The domains of `facts/domains.toml`, rendered by the crate's recipe.
@@ -52,37 +51,53 @@ impl Country {
     }
 }
 
-/// A span of frequencies in kHz, `low` below `high`.
+/// A frequency, or a width between two, in kHz.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct Kilohertz(u32);
+
+impl Kilohertz {
+    /// `khz` kilohertz.
+    pub const fn new(khz: u32) -> Self {
+        Self(khz)
+    }
+
+    /// Its number of kilohertz.
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+/// A span of frequencies, `low` below `high`.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct FrequencySpan {
-    low_khz: u32,
-    high_khz: u32,
+    low: Kilohertz,
+    high: Kilohertz,
 }
 
 impl FrequencySpan {
-    /// The span from `low_khz` to `high_khz`, when it is not empty.
-    pub const fn new(low_khz: u32, high_khz: u32) -> Option<Self> {
-        if low_khz < high_khz {
-            Some(Self { low_khz, high_khz })
+    /// The span from `low` to `high`, when it is not empty.
+    pub const fn new(low: Kilohertz, high: Kilohertz) -> Option<Self> {
+        if low.0 < high.0 {
+            Some(Self { low, high })
         } else {
             None
         }
     }
 
     /// The lower edge.
-    pub const fn low_khz(self) -> u32 {
-        self.low_khz
+    pub const fn low(self) -> Kilohertz {
+        self.low
     }
 
     /// The upper edge.
-    pub const fn high_khz(self) -> u32 {
-        self.high_khz
+    pub const fn high(self) -> Kilohertz {
+        self.high
     }
 
     /// The width.
-    pub const fn width_khz(self) -> u32 {
+    pub const fn width(self) -> Kilohertz {
         // Construction guarantees high > low; abs_diff is total on u32.
-        self.high_khz.abs_diff(self.low_khz)
+        Kilohertz(self.high.0.abs_diff(self.low.0))
     }
 }
 
@@ -103,23 +118,23 @@ oer_portable_values_bounded::members! {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Rule {
     span: FrequencySpan,
-    max_bandwidth_khz: u32,
+    widest: Kilohertz,
     max_eirp: Mbm,
     flags: Set<RuleFlag>,
 }
 
 impl Rule {
-    /// A rule: the widest channel `max_bandwidth_khz`, the EIRP limit
+    /// A rule: the widest channel `widest`, the EIRP limit
     /// `max_eirp`.
     pub const fn new(
         span: FrequencySpan,
-        max_bandwidth_khz: u32,
+        widest: Kilohertz,
         max_eirp: Mbm,
         flags: Set<RuleFlag>,
     ) -> Self {
         Self {
             span,
-            max_bandwidth_khz,
+            widest,
             max_eirp,
             flags,
         }
@@ -152,7 +167,7 @@ impl RegulatoryDomain {
         let mut rest = rules;
         while let [previous, tail @ ..] = rest {
             if let [next, ..] = tail
-                && next.span.low_khz < previous.span.high_khz
+                && next.span.low.0 < previous.span.high.0
             {
                 return Err(InvalidDomain::Overlapping {
                     index: rules.len().abs_diff(tail.len()),
@@ -198,7 +213,7 @@ impl RegulatoryDomain {
     ///
     /// Why it does not.
     pub fn permit<C: RadioChannel>(&self, channel: C) -> Result<Permitted<C>, Refused> {
-        self.permit_span(channel, channel.span(), channel.bandwidth_khz())
+        self.permit_span(channel, channel.span(), channel.bandwidth())
     }
 
     /// The same of a `channel` whose frequencies its caller names: a constant is made so, where
@@ -211,31 +226,31 @@ impl RegulatoryDomain {
         &self,
         channel: C,
         span: FrequencySpan,
-        bandwidth_khz: u32,
+        width: Kilohertz,
     ) -> Result<Permitted<C>, Refused> {
-        let mut covered_to = span.low_khz;
+        let mut covered_to = span.low.0;
         let mut ceiling = Mbm::new(i32::MAX);
         let mut flags = Set::EMPTY;
         let mut rules = self.rules;
         while let [rule, rest @ ..] = rules {
             rules = rest;
-            if rule.span.high_khz <= covered_to {
+            if rule.span.high.0 <= covered_to {
                 continue;
             }
-            if rule.span.low_khz > covered_to {
+            if rule.span.low.0 > covered_to {
                 break;
             }
-            if bandwidth_khz > rule.max_bandwidth_khz {
+            if width.0 > rule.widest.0 {
                 return Err(Refused::Bandwidth);
             }
             ceiling = ceiling.at_most(rule.max_eirp);
             flags = flags.union(rule.flags);
-            covered_to = rule.span.high_khz;
-            if covered_to >= span.high_khz {
+            covered_to = rule.span.high.0;
+            if covered_to >= span.high.0 {
                 break;
             }
         }
-        if covered_to < span.high_khz {
+        if covered_to < span.high.0 {
             return Err(Refused::NotAllocated);
         }
         if flags.includes(RuleFlag::Dfs.set()) {
@@ -262,20 +277,20 @@ impl RegulatoryDomain {
 pub const TEST_DOMAIN: RegulatoryDomain = {
     const RULES: &[Rule] = &[
         Rule::new(
-            match FrequencySpan::new(2_400_000, 2_500_000) {
+            match FrequencySpan::new(Kilohertz::new(2_400_000), Kilohertz::new(2_500_000)) {
                 Some(span) => span,
                 None => panic!("test span"),
             },
-            40_000,
+            Kilohertz::new(40_000),
             Mbm::new(3000),
             Set::EMPTY,
         ),
         Rule::new(
-            match FrequencySpan::new(5_100_000, 5_900_000) {
+            match FrequencySpan::new(Kilohertz::new(5_100_000), Kilohertz::new(5_900_000)) {
                 Some(span) => span,
                 None => panic!("test span"),
             },
-            160_000,
+            Kilohertz::new(160_000),
             Mbm::new(3000),
             Set::EMPTY,
         ),
@@ -294,8 +309,8 @@ pub trait RadioChannel: Copy {
     /// The width of one transmission, which a rule's bandwidth limit bounds.
     /// A channel that is one transmission wide leaves this as its span; a
     /// radio that hops over a band names the width of one hop.
-    fn bandwidth_khz(&self) -> u32 {
-        self.span().width_khz()
+    fn bandwidth(&self) -> Kilohertz {
+        self.span().width()
     }
 }
 
@@ -422,7 +437,10 @@ const fn octet(units: i32) -> i8 {
     } else if units < i8::MIN as i32 {
         i8::MIN
     } else {
-        units as i8
+        // Within an octet by the two checks above.
+        U8::<8>::field_u32::<0>(units.cast_unsigned())
+            .get()
+            .cast_signed()
     }
 }
 

@@ -1546,6 +1546,7 @@ dependencies = [
  "oer-os-files",
  "oer-os-process",
  "oer-portable-machine-isa",
+ "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-checksum",
  "oer-protocols-host-link-line",
@@ -3469,6 +3470,7 @@ dependencies = [
 name = "oer-portable-values-checksum"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-values-address-space",
  "oer-portable-values-bounded",
 ]
 
@@ -5123,6 +5125,7 @@ version = "0.1.0"
 name = "oer-soc-espressif-family-stage-two"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-values-address-space",
  "oer-portable-values-checksum",
 ]
 

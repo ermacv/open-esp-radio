@@ -5,7 +5,7 @@ extern crate std;
 use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerIndex};
 use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
 use oer_protocols_radio_regulatory::{
-    Country, FrequencySpan, Mbm, MilliBel, RegulatoryDomain, Rule,
+    Country, FrequencySpan, Kilohertz, Mbm, MilliBel, RegulatoryDomain, Rule,
 };
 use std::vec::Vec;
 
@@ -27,14 +27,14 @@ impl PowerTargets for Named {
 fn permitted(number: u8) -> Permitted<RegulatedChannel> {
     const RULES: &[Rule] = &[
         Rule::new(
-            FrequencySpan::new(2_400_000, 2_430_000).unwrap(),
-            20_000,
+            FrequencySpan::new(Kilohertz::new(2_400_000), Kilohertz::new(2_430_000)).unwrap(),
+            Kilohertz::new(20_000),
             Mbm::new(2000),
             oer_portable_values_bounded::Set::EMPTY,
         ),
         Rule::new(
-            FrequencySpan::new(2_430_000, 2_483_500).unwrap(),
-            20_000,
+            FrequencySpan::new(Kilohertz::new(2_430_000), Kilohertz::new(2_483_500)).unwrap(),
+            Kilohertz::new(20_000),
             Mbm::new(1000),
             oer_portable_values_bounded::Set::EMPTY,
         ),

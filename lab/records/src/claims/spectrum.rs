@@ -18,7 +18,7 @@
 
 use oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel;
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
-use oer_protocols_radio_regulatory::{FrequencySpan, RadioChannel as _};
+use oer_protocols_radio_regulatory::{FrequencySpan, Kilohertz, RadioChannel as _};
 
 use crate::claims::{AIR, Claim, Mode};
 
@@ -60,7 +60,7 @@ impl Spectrum {
 
     /// Whether `inner` lies in this range, whatever either needs or sends.
     pub fn holds(&self, inner: &Self) -> bool {
-        self.span.low_khz() <= inner.span.low_khz() && inner.span.high_khz() <= self.span.high_khz()
+        self.span.low() <= inner.span.low() && inner.span.high() <= self.span.high()
     }
 
     /// The claims of this range: the range and the coarse air claim.
@@ -82,8 +82,8 @@ impl Spectrum {
     fn resource(&self) -> String {
         format!(
             "{PREFIX}{}-{}:{}:{}",
-            self.span.low_khz(),
-            self.span.high_khz(),
+            self.span.low().get(),
+            self.span.high().get(),
             match self.need {
                 Need::None => "none",
                 Need::Tolerant => "tolerant",
@@ -117,14 +117,14 @@ impl Spectrum {
         };
         parts.next().is_none().then_some(())?;
         Some(Self {
-            span: FrequencySpan::new(low.parse().ok()?, high.parse().ok()?)?,
+            span: FrequencySpan::new(khz(low)?, khz(high)?)?,
             need,
             emits,
         })
     }
 
     fn overlaps(&self, other: &Self) -> bool {
-        self.span.low_khz() <= other.span.high_khz() && other.span.low_khz() <= self.span.high_khz()
+        self.span.low() <= other.span.high() && other.span.low() <= self.span.high()
     }
 
     /// Whether this range and `other` cannot be used at once.
@@ -148,8 +148,8 @@ impl std::fmt::Display for Spectrum {
         write!(
             f,
             "air {}-{} MHz ({} need, {} emission)",
-            mhz(self.span.low_khz()),
-            mhz(self.span.high_khz()),
+            mhz(self.span.low().get()),
+            mhz(self.span.high().get()),
             self.need.name(),
             self.emits.name()
         )
@@ -176,6 +176,11 @@ impl Emits {
             Self::Noisy => "Noisy",
         }
     }
+}
+
+/// The edge that a claim's text has.
+fn khz(text: &str) -> Option<Kilohertz> {
+    text.parse().ok().map(Kilohertz::new)
 }
 
 /// `khz` in MHz, exact: the whole megahertz and, where a remainder is
@@ -216,7 +221,7 @@ mod tests {
 
     fn over(low_khz: u32, high_khz: u32, need: Need, emits: Emits) -> Spectrum {
         Spectrum {
-            span: FrequencySpan::new(low_khz, high_khz).unwrap(),
+            span: FrequencySpan::new(Kilohertz::new(low_khz), Kilohertz::new(high_khz)).unwrap(),
             need,
             emits,
         }
@@ -233,7 +238,7 @@ mod tests {
     }
 
     fn edges(range: Spectrum) -> (u32, u32) {
-        (range.span.low_khz(), range.span.high_khz())
+        (range.span.low().get(), range.span.high().get())
     }
 
     #[test]

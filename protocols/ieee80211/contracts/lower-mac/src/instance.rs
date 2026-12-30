@@ -65,14 +65,14 @@
 //! /// A country that lets one begin on channels 1 and 36, and on channel 13 listen alone.
 //! const COUNTRY: RegulatoryDomain = {
 //!     const SPANS: [FrequencySpan; 3] = [
-//!         FrequencySpan::new(2_400_000, 2_460_000).unwrap(),
-//!         FrequencySpan::new(2_460_000, 2_483_000).unwrap(),
-//!         FrequencySpan::new(5_170_000, 5_190_000).unwrap(),
+//!         FrequencySpan::new(Kilohertz::new(2_400_000), Kilohertz::new(2_460_000)).unwrap(),
+//!         FrequencySpan::new(Kilohertz::new(2_460_000), Kilohertz::new(2_483_000)).unwrap(),
+//!         FrequencySpan::new(Kilohertz::new(5_170_000), Kilohertz::new(5_190_000)).unwrap(),
 //!     ];
 //!     const RULES: &[Rule] = &[
-//!         Rule::new(SPANS[0], 40_000, Mbm::new(2_000), oer_portable_values_bounded::Set::EMPTY),
-//!         Rule::new(SPANS[1], 40_000, Mbm::new(2_000), RuleFlag::NoIr.set()),
-//!         Rule::new(SPANS[2], 20_000, Mbm::new(2_000), oer_portable_values_bounded::Set::EMPTY),
+//!         Rule::new(SPANS[0], Kilohertz::new(40_000), Mbm::new(2_000), oer_portable_values_bounded::Set::EMPTY),
+//!         Rule::new(SPANS[1], Kilohertz::new(40_000), Mbm::new(2_000), RuleFlag::NoIr.set()),
+//!         Rule::new(SPANS[2], Kilohertz::new(20_000), Mbm::new(2_000), oer_portable_values_bounded::Set::EMPTY),
 //!     ];
 //!     match (Country::new(*b"XX"), RULES) {
 //!         (Ok(country), rules) => match RegulatoryDomain::new(country, rules) {
@@ -171,14 +171,14 @@
 //! /// A country that lets one begin on channels 1 and 36, and on channel 13 listen alone.
 //! const COUNTRY: RegulatoryDomain = {
 //!     const SPANS: [FrequencySpan; 3] = [
-//!         FrequencySpan::new(2_400_000, 2_460_000).unwrap(),
-//!         FrequencySpan::new(2_460_000, 2_483_000).unwrap(),
-//!         FrequencySpan::new(5_170_000, 5_190_000).unwrap(),
+//!         FrequencySpan::new(Kilohertz::new(2_400_000), Kilohertz::new(2_460_000)).unwrap(),
+//!         FrequencySpan::new(Kilohertz::new(2_460_000), Kilohertz::new(2_483_000)).unwrap(),
+//!         FrequencySpan::new(Kilohertz::new(5_170_000), Kilohertz::new(5_190_000)).unwrap(),
 //!     ];
 //!     const RULES: &[Rule] = &[
-//!         Rule::new(SPANS[0], 40_000, Mbm::new(2_000), oer_portable_values_bounded::Set::EMPTY),
-//!         Rule::new(SPANS[1], 40_000, Mbm::new(2_000), RuleFlag::NoIr.set()),
-//!         Rule::new(SPANS[2], 20_000, Mbm::new(2_000), oer_portable_values_bounded::Set::EMPTY),
+//!         Rule::new(SPANS[0], Kilohertz::new(40_000), Mbm::new(2_000), oer_portable_values_bounded::Set::EMPTY),
+//!         Rule::new(SPANS[1], Kilohertz::new(40_000), Mbm::new(2_000), RuleFlag::NoIr.set()),
+//!         Rule::new(SPANS[2], Kilohertz::new(20_000), Mbm::new(2_000), oer_portable_values_bounded::Set::EMPTY),
 //!     ];
 //!     match (Country::new(*b"XX"), RULES) {
 //!         (Ok(country), rules) => match RegulatoryDomain::new(country, rules) {
@@ -263,7 +263,7 @@ const fn supported<K: Ieee80211Capabilities>(
 ) -> Result<SupportedChannel<K>, ChannelRefused> {
     let regulated = RegulatedChannel::new(channel);
     let span = regulated.span();
-    match domain.permit_span(regulated, span, span.width_khz()) {
+    match domain.permit_span(regulated, span, span.width()) {
         Ok(permitted) => match SupportedChannel::new(permitted) {
             Some(channel) => Ok(channel),
             None => Err(ChannelRefused::Chip),

@@ -8,6 +8,9 @@ repository.workspace = true
 publish = false
 description = "The header of the stage-two image that the bootstrap of an Espressif chip loads, and the place of its checksum"
 
+[dependencies]
+oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
+
 [dev-dependencies]
 oer-portable-values-checksum = { path = "../../../../portable/values/checksum" }
 

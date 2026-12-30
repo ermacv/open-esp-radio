@@ -1,5 +1,4 @@
 #![no_std]
-#![expect(clippy::arithmetic_side_effects, reason = "761/6")]
 
 //! Where a value lies and who may enter it there.
 //!

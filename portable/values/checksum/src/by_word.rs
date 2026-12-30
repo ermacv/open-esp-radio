@@ -4,6 +4,7 @@
 //! each octet of the word that the register and the octets make together: the
 //! `n`th table has what an octet comes to with `n` octets of zero behind it.
 
+use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::Index;
 
 use crate::{STEPS, eight_steps};
@@ -40,7 +41,8 @@ pub struct RecordCrc32ByWord {
 
 impl RecordCrc32ByWord {
     /// The checksum of a record whose field begins at octet `field`.
-    pub const fn with_field_at(field: usize) -> Self {
+    pub const fn with_field_at(field: Offset) -> Self {
+        let field = field.get() as usize;
         // No record is longer, so a field from here on is behind it; and how far a place lies
         // before such a one never looks like a place within it.
         const LONGEST: usize = isize::MAX as usize;
@@ -96,8 +98,12 @@ mod tests {
     use super::*;
     use crate::{POLYNOMIAL, RecordCrc32};
 
+    /// A field that no record of the tests reaches.
+    const NOWHERE: Offset = Offset::new(u32::MAX);
+
     /// The record's checksum bit by bit, as the polynomial is defined, its field as zero.
-    fn reference(octets: &[u8], field: usize) -> u32 {
+    fn reference(octets: &[u8], field: Offset) -> u32 {
+        let field = usize::try_from(field.get()).unwrap();
         let mut register = u32::MAX;
         for (place, octet) in octets.iter().enumerate() {
             let in_field = place >= field && place < field.saturating_add(4);
@@ -110,7 +116,7 @@ mod tests {
     }
 
     /// `before` octets one by one, then words, then what is left one by one.
-    fn by_word(octets: &[u8], before: usize, field: usize) -> u32 {
+    fn by_word(octets: &[u8], before: usize, field: Offset) -> u32 {
         let mut crc = RecordCrc32ByWord::with_field_at(field);
         let (first, rest) = octets.split_at(before);
         first.iter().for_each(|octet| crc.push(*octet));
@@ -134,15 +140,15 @@ mod tests {
         let octets = octets();
         for length in 0..=octets.len() {
             let record = &octets[..length];
-            let expected = reference(record, usize::MAX);
+            let expected = reference(record, NOWHERE);
             for before in 0..=length.min(7) {
                 assert_eq!(
-                    by_word(record, before, usize::MAX),
+                    by_word(record, before, NOWHERE),
                     expected,
                     "{length} {before}"
                 );
             }
-            assert_eq!(RecordCrc32::of(record, usize::MAX), expected);
+            assert_eq!(RecordCrc32::of(record, NOWHERE), expected);
         }
     }
 
@@ -151,17 +157,20 @@ mod tests {
     #[test]
     fn the_field_counts_as_zero_wherever_it_lies_in_the_words() {
         let octets = octets();
-        for field in 0..octets.len() + 6 {
+        for field in (0..67).map(Offset::new) {
             let expected = reference(&octets, field);
             for before in 0..4 {
                 assert_eq!(
                     by_word(&octets, before, field),
                     expected,
-                    "{field} {before}"
+                    "{field:?} {before}"
                 );
             }
             assert_eq!(RecordCrc32::of(&octets, field), expected);
         }
-        assert_ne!(reference(&octets, 8), reference(&octets, 9));
+        assert_ne!(
+            reference(&octets, Offset::new(8)),
+            reference(&octets, Offset::new(9))
+        );
     }
 }

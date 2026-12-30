@@ -63,7 +63,10 @@ const _: () = {
             offset_of!(Header, payload_crc32),
             stage_two::PAYLOAD_CRC32_OFFSET,
         ),
-        (code::CRC_OFFSET, stage_two::PAYLOAD_CRC32_OFFSET),
+        (
+            code::CRC_OFFSET.get() as usize,
+            stage_two::PAYLOAD_CRC32_OFFSET,
+        ),
     ];
     let mut rest: &[(usize, usize)] = &words;
     while let [(code, stated), tail @ ..] = rest {

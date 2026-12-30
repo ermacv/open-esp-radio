@@ -1,6 +1,4 @@
-#![expect(clippy::cast_possible_truncation, reason = "761/6")]
 #![no_std]
-#![expect(clippy::arithmetic_side_effects, reason = "761/6")]
 
 //! Memory the hardware reads or writes.
 //!

@@ -24,7 +24,7 @@ impl HartId {
     #[cfg(target_arch = "riscv32")]
     #[must_use]
     pub fn running() -> Self {
-        Self(crate::hart_id() as u32)
+        Self(oer_portable_values_bounded::bits::U32::<32>::field_usize::<0>(crate::hart_id()).get())
     }
 
     #[must_use]
@@ -45,7 +45,7 @@ impl HartId {
         if self.0 > u8::MAX as u32 {
             u8::MAX
         } else {
-            self.0 as u8
+            oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(self.0).get()
         }
     }
 }

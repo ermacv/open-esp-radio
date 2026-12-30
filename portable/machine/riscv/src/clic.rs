@@ -181,9 +181,11 @@ impl LevelBits {
             });
         }
         let low = 8u8.wrapping_sub(self.0) as u32;
+        let byte =
+            counted.wrapping_sub(1).wrapping_shl(low) | 1u16.wrapping_shl(low).wrapping_sub(1);
+        // A counted level is no more than `1 << bits`, so the byte holds it and the ones below.
         Ok(Control(
-            (counted.wrapping_sub(1).wrapping_shl(low) | 1u16.wrapping_shl(low).wrapping_sub(1))
-                as u8,
+            oer_portable_values_bounded::bits::U8::<8>::field_u16::<0>(byte).get(),
         ))
     }
 }

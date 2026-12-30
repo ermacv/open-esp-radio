@@ -111,9 +111,28 @@ fn macro_call(name: &'static str, arguments: Vec<Token>) -> Vec<Token> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Mark {
     /// How much it is worth in the SRAM.
-    Hot(u8),
+    Hot(Level),
     /// That it runs without the cache.
     Uncached,
+}
+
+/// How much a function is worth in the SRAM, the first the most.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Level {
+    First,
+    Second,
+    Third,
+}
+
+impl Level {
+    /// Its number, as the attribute and the section say it.
+    const fn number(self) -> u8 {
+        match self {
+            Self::First => 1,
+            Self::Second => 2,
+            Self::Third => GREATEST_LEVEL,
+        }
+    }
 }
 
 /// A function's placement: its mark and its name.
@@ -175,7 +194,7 @@ impl Placement {
     /// module path and name.
     pub fn attributes(&self) -> Vec<Token> {
         let family = match self.mark {
-            Mark::Hot(level) => format!(".hot.{level}.text."),
+            Mark::Hot(level) => format!(".hot.{}.text.", level.number()),
             Mark::Uncached => ".uncached.text.".into(),
         };
         let mut section = vec![Token::Str(family), punct(',')];
@@ -217,18 +236,19 @@ pub fn uncached(attribute: &[Shape], item: &[Shape]) -> Result<Placement, Refusa
     })
 }
 
-fn level(attribute: &[Shape]) -> Result<u8, Refusal> {
+fn level(attribute: &[Shape]) -> Result<Level, Refusal> {
     match attribute {
         [] => Err(Refusal::NoLevel),
-        [Shape::Literal(text)] => match text.parse::<u8>() {
-            Ok(level)
-                if (1..=GREATEST_LEVEL).contains(&level)
-                    && text.bytes().all(|byte| byte.is_ascii_digit()) =>
-            {
-                Ok(level)
+        [Shape::Literal(text)] => {
+            // A decimal literal has no sign, which a number's text may have.
+            let digits = text.bytes().all(|byte| byte.is_ascii_digit());
+            match text.parse::<u8>() {
+                Ok(1) if digits => Ok(Level::First),
+                Ok(2) if digits => Ok(Level::Second),
+                Ok(GREATEST_LEVEL) if digits => Ok(Level::Third),
+                _ => Err(Refusal::Level(text.clone())),
             }
-            _ => Err(Refusal::Level(text.clone())),
-        },
+        }
         _ => Err(Refusal::Level(
             attribute.iter().map(spelling).collect::<Vec<_>>().join(" "),
         )),

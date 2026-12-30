@@ -195,7 +195,7 @@ fn image() -> [u8; 64] {
     };
     payload[..stage_two::HEADER_BYTES].copy_from_slice(&header.to_le_bytes());
     let crc = RecordCrc32::of(&payload, stage_two::CRC_OFFSET);
-    payload[stage_two::CRC_OFFSET..stage_two::CRC_OFFSET + 4].copy_from_slice(&crc.to_le_bytes());
+    payload[crc_field()].copy_from_slice(&crc.to_le_bytes());
     payload
 }
 
@@ -340,7 +340,7 @@ fn crc_reads_the_slice_and_ignores_its_stored_checksum() {
     assert_eq!(crc(b"123456789"), 0xcbf4_3926);
     let mut payload = image();
     let expected = crc(&payload);
-    payload[stage_two::CRC_OFFSET..stage_two::CRC_OFFSET + 4].fill(0xff);
+    payload[crc_field()].fill(0xff);
     assert_eq!(crc(&payload), expected);
 }
 
@@ -630,4 +630,10 @@ fn a_read_point_is_said_as_it_goes_on_and_as_it_ends_a_start() {
         assert_eq!(psram_told(Err(failure)), Some(record));
     }
     assert_eq!(psram_told(Err(BootFailure::CounterLatch)), None);
+}
+
+/// Where the payload has its checksum.
+fn crc_field() -> core::ops::Range<usize> {
+    let at = usize::try_from(stage_two::CRC_OFFSET.get()).unwrap();
+    at..at + 4
 }

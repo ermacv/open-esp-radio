@@ -8,6 +8,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::Index;
 
 pub mod by_word;
@@ -93,11 +94,11 @@ pub struct RecordCrc32 {
 
 impl RecordCrc32 {
     /// The checksum of a record whose field begins at octet `field`.
-    pub const fn with_field_at(field: usize) -> Self {
+    pub const fn with_field_at(field: Offset) -> Self {
         Self {
             crc: Crc32::new(),
             place: 0,
-            field,
+            field: field.get() as usize,
         }
     }
 
@@ -119,7 +120,7 @@ impl RecordCrc32 {
     }
 
     /// The checksum of the whole record `octets`.
-    pub fn of(octets: &[u8], field: usize) -> u32 {
+    pub fn of(octets: &[u8], field: Offset) -> u32 {
         let mut crc = Self::with_field_at(field);
         octets.iter().for_each(|octet| crc.push(*octet));
         crc.finish()
@@ -171,15 +172,18 @@ mod tests {
     #[test]
     fn the_stored_value_does_not_change_its_own_calculation() {
         let mut record = *b"record....after";
-        let sum = RecordCrc32::of(&record, 6);
+        let sum = RecordCrc32::of(&record, Offset::new(6));
         record[6..10].copy_from_slice(&sum.to_le_bytes());
-        assert_eq!(RecordCrc32::of(&record, 6), sum);
+        assert_eq!(RecordCrc32::of(&record, Offset::new(6)), sum);
         record[10] ^= 1;
-        assert_ne!(RecordCrc32::of(&record, 6), sum);
+        assert_ne!(RecordCrc32::of(&record, Offset::new(6)), sum);
     }
 
     #[test]
     fn a_field_behind_the_record_changes_nothing() {
-        assert_eq!(RecordCrc32::of(b"123456789", usize::MAX), 0xcbf4_3926);
+        assert_eq!(
+            RecordCrc32::of(b"123456789", Offset::new(u32::MAX)),
+            0xcbf4_3926
+        );
     }
 }

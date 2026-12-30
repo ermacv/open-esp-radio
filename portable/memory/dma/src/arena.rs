@@ -48,6 +48,7 @@ pub use whole::{Keeps, Whole};
 use core::{cell::UnsafeCell, marker::PhantomData};
 
 use oer_portable_memory_placement::{Placed, Right};
+use oer_portable_values_bounded::bits::U16;
 
 use crate::{
     dma_address::{DmaLayout, DmaRef, DmaWindow, DmaWindowAddress},
@@ -171,7 +172,7 @@ impl<B: Brand, const BYTES: usize> ArenaPlace<B, BYTES> {
     }
 
     fn cpu_start(&self, index: u16, span: Span<B>) -> *mut u8 {
-        let offset = buffer_offset::<B>(index) as usize + usize::from(span.start);
+        let offset = (buffer_offset::<B>(index) as usize).wrapping_add(usize::from(span.start));
         self.bytes.get().cast::<u8>().wrapping_add(offset)
     }
 }
@@ -237,7 +238,7 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
     /// Where the hardware reads a buffer that is held whole: its first byte above the floor. The
     /// buffer stays its holder's, who writes nothing in it while the hardware reads.
     pub const fn read_at(&self, whole: &Whole<B, BYTES>) -> DmaWindowAddress<B::Window> {
-        let floor = B::FLOOR as u32;
+        let floor = Span::<B>::FULL.start as u32;
         // Inside the buffer: the floor is below its size (`geometry_refusal`).
         self.at
             .byte_within(buffer_offset::<B>(whole.index()).wrapping_add(floor))
@@ -382,7 +383,13 @@ impl<B: Brand, const BYTES: usize> Floor<'_, B, BYTES> {
 /// Buffer `index`'s first byte in the place: `index < COUNT`, so below
 /// `COUNT × SIZE`, which fits `u32` (`Arena::new`).
 const fn buffer_offset<B: Brand>(index: u16) -> u32 {
-    (index as u32).wrapping_mul(B::SIZE as u32)
+    (index as u32).wrapping_mul(Span::<B>::FULL.end as u32)
+}
+
+/// `number` in 16 bits, which hold a place in a buffer and a buffer's index: no brand's size and
+/// no brand's count is larger (`geometry_refusal`).
+const fn halfword(number: usize) -> u16 {
+    U16::<16>::field_usize::<0>(number).get()
 }
 
 /// The CPU's custody of one buffer: its index and the span of its CPU bytes,
@@ -514,8 +521,8 @@ impl<B: Brand> core::fmt::Debug for Span<B> {
 impl<B: Brand> Span<B> {
     /// The whole buffer from the floor.
     pub const FULL: Self = Self {
-        start: B::FLOOR as u16,
-        end: B::SIZE as u16,
+        start: halfword(B::FLOOR),
+        end: halfword(B::SIZE),
         brand: PhantomData,
     };
 
@@ -527,8 +534,8 @@ impl<B: Brand> Span<B> {
         };
         if start >= B::FLOOR && end <= B::SIZE {
             Some(Self {
-                start: start as u16,
-                end: end as u16,
+                start: halfword(start),
+                end: halfword(end),
                 brand: PhantomData,
             })
         } else {
@@ -690,9 +697,9 @@ impl<B: Brand> Fresh<B> {
             }
         }
         // `N` is no more than the brand's count, whose every index is a `u16`.
-        let first = core::array::from_fn(|at| Handle::full(at as u16));
+        let first = core::array::from_fn(|at| Handle::full(halfword(at)));
         let left = FreshLeft {
-            next: N as u16,
+            next: halfword(N),
             brand: PhantomData,
         };
         (first, left)

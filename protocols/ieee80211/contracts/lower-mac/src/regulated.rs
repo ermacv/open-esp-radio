@@ -6,7 +6,7 @@
 //! the port's operational description.
 
 use oer_protocols_ieee80211_wire::channel::{Channel, Ghz2_4Channel};
-use oer_protocols_radio_regulatory::{FrequencySpan, RadioChannel};
+use oer_protocols_radio_regulatory::{FrequencySpan, Kilohertz, RadioChannel};
 
 /// A channel, [`Channel`] or [`Ghz2_4Channel`], as a regulatory domain sees it.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -56,7 +56,7 @@ impl RadioChannel for RegulatedChannel<Ghz2_4Channel> {
 /// SOURCE: IEEE Std 802.11-2024, Annex E (channel starting frequencies and
 /// center frequency indexes). Built and checked at compilation.
 static SPANS: [FrequencySpan; Channel::COUNT] = const {
-    let mut spans = [match FrequencySpan::new(0, 1) {
+    let mut spans = [match FrequencySpan::new(Kilohertz::new(0), Kilohertz::new(1)) {
         Some(span) => span,
         None => panic!("a placeholder span is not empty"),
     }; Channel::COUNT];
@@ -68,7 +68,10 @@ static SPANS: [FrequencySpan; Channel::COUNT] = const {
     {
         let half_khz = channel.bandwidth().khz() / 2;
         let center_khz = channel.center_frequency().khz();
-        *cell = match FrequencySpan::new(center_khz - half_khz, center_khz + half_khz) {
+        *cell = match FrequencySpan::new(
+            Kilohertz::new(center_khz - half_khz),
+            Kilohertz::new(center_khz + half_khz),
+        ) {
             Some(span) => span,
             None => panic!("a channel occupies no frequencies"),
         };
@@ -87,13 +90,19 @@ mod tests {
     fn channels_span_their_width_around_the_center() {
         let span = |channel| RegulatedChannel::new(channel).span();
         let six = span(Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap());
-        assert_eq!((six.low_khz(), six.high_khz()), (2_427_000, 2_447_000));
+        assert_eq!((six.low().get(), six.high().get()), (2_427_000, 2_447_000));
         let ht40 = span(Channel::ghz2_4(1, ChannelWidth::Mhz40Above).unwrap());
-        assert_eq!((ht40.low_khz(), ht40.high_khz()), (2_402_000, 2_442_000));
+        assert_eq!(
+            (ht40.low().get(), ht40.high().get()),
+            (2_402_000, 2_442_000)
+        );
         let fourteen = span(Channel::ghz2_4(14, ChannelWidth::Mhz20).unwrap());
-        assert_eq!(fourteen.high_khz(), 2_494_000);
+        assert_eq!(fourteen.high().get(), 2_494_000);
         let forty = span(Channel::ghz5(36, ChannelWidth::Mhz40Above).unwrap());
-        assert_eq!((forty.low_khz(), forty.high_khz()), (5_170_000, 5_210_000));
+        assert_eq!(
+            (forty.low().get(), forty.high().get()),
+            (5_170_000, 5_210_000)
+        );
     }
 
     #[test]
@@ -103,7 +112,7 @@ mod tests {
             let center = u32::from(channel.center_frequency().mhz()) * 1000;
             let half = u32::from(channel.bandwidth().mhz()) * 500;
             assert_eq!(
-                (span.low_khz(), span.high_khz()),
+                (span.low().get(), span.high().get()),
                 (center - half, center + half)
             );
             if let Some(wifi) = channel.ghz2_4_channel() {

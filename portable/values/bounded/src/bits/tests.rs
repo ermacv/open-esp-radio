@@ -284,6 +284,17 @@ fn word_of_doubleword<const WIDTH: u32, const START: u32>() {
     }
 }
 
+fn of_a_machine_word<const WIDTH: u32, const START: u32>() {
+    for (_, _, wide) in carriers() {
+        let word = usize::try_from(wide).unwrap();
+        let expected = literal_wide(wide, START, WIDTH);
+        let half = U16::<WIDTH>::field_usize::<START>(word).get();
+        assert_eq!(u64::from(half), expected);
+        let whole = U32::<WIDTH>::field_usize::<START>(word).get();
+        assert_eq!(u64::from(whole), expected);
+    }
+}
+
 /// The cut of a field out of a wider word into a narrower number equals
 /// the literal getter over the wider word: at its lowest and highest
 /// start and between, for one bit, an odd width and the whole raw width.
@@ -297,6 +308,8 @@ fn a_cut_into_a_narrower_number_equals_the_literal_getter() {
     byte_of_word::<8, 8>();
     byte_of_word::<8, 24>();
     byte_of_word::<5, 11>();
+    of_a_machine_word::<16, 0>();
+    of_a_machine_word::<11, 21>();
     byte_of_doubleword::<8, 0>();
     byte_of_doubleword::<8, 56>();
     byte_of_doubleword::<7, 33>();
