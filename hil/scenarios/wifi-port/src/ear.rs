@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use oer_hil_host_harness::{Cx, Failure, Need, Operating, Operation};
+use oer_hil_host_harness::{Cause, Cx, Failure, Need, Operating, Operation};
 use oer_lab_records::{
     claims::spectrum::{self, Emits},
     readiness::ROUTER,
@@ -49,9 +49,11 @@ pub(crate) fn listens(
 /// It listens no more: what it heard, and its own account of it.
 pub(crate) fn heard(listening: Operating) -> Result<(Vec<u8>, CaptureReport), Failure> {
     let given = listening.end(END)?;
-    let report = serde_json::from_value::<CaptureReport>(given.result)
-        .map_err(|error| Failure::Incomplete(format!("the capture's report: {error}")))?;
-    let file = std::fs::read(&given.file)
-        .map_err(|error| Failure::Incomplete(format!("{}: {error}", given.file.display())))?;
+    let report = serde_json::from_value::<CaptureReport>(given.result).map_err(|error| {
+        Failure::NotJudged(Cause::Stand, format!("the capture's report: {error}"))
+    })?;
+    let file = std::fs::read(&given.file).map_err(|error| {
+        Failure::NotJudged(Cause::Stand, format!("{}: {error}", given.file.display()))
+    })?;
     Ok((file, report))
 }

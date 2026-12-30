@@ -5,7 +5,7 @@ use std::io::{Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::time::{Duration, Instant};
 
-use oer_hil_host_harness::{Cx, Failure, Operating, Operation, check};
+use oer_hil_host_harness::{Cause, Cx, Failure, Operating, Operation, check};
 use oer_lab_records::laptop::LaptopOperation;
 use oer_lab_records::router::{EchoCount, RouterOperation};
 
@@ -51,7 +51,7 @@ fn came(pings: Operating, count: EchoCount) -> Result<Vec<u64>, Failure> {
         .result
         .get("replies")
         .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| Failure::Incomplete("the echoes name no replies".to_owned()))?;
+        .ok_or_else(|| Failure::NotJudged(Cause::Stand, "the echoes name no replies".to_owned()))?;
     Ok(replies
         .iter()
         .filter(|reply| reply.get("duplicate") != Some(&serde_json::Value::Bool(true)))
@@ -146,7 +146,7 @@ pub fn stream(address: Ipv4Addr, octets: usize) -> Result<Duration, Failure> {
         .map_err(io("the stream back"))?;
     sends
         .join()
-        .map_err(|_| Failure::Incomplete("the sending thread panicked".to_owned()))?
+        .map_err(|_| Failure::Defect("the sending thread panicked".to_owned()))?
         .map_err(io("the stream there"))?;
     check(heard == sent, "the stream came back changed")?;
     Ok(begun.elapsed())
@@ -186,7 +186,7 @@ impl Echoes {
     pub fn ended(self) -> Result<Vec<u64>, Failure> {
         self.0
             .join()
-            .map_err(|_| Failure::Incomplete("the echoes' thread ended".to_owned()))?
+            .map_err(|_| Failure::Defect("the echoes' thread ended".to_owned()))?
             .map_err(io("an echo"))
     }
 }
@@ -274,7 +274,7 @@ pub fn paced_stream(
     while stream.read(&mut heard).map_err(io("the stream back"))? != 0 {}
     let went = sends
         .join()
-        .map_err(|_| Failure::Incomplete("the sending thread panicked".to_owned()))?
+        .map_err(|_| Failure::Defect("the sending thread panicked".to_owned()))?
         .map_err(io("the stream there"))?;
     Ok((went, back))
 }

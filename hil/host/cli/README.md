@@ -12,8 +12,14 @@ cargo hil run aes --board dut --layout-seed 7
 ```
 
 `run NAME ARGUMENTS` builds and runs the scenario's program with the
-arguments that follow; its exit code is the scenario's verdict (0 pass,
-1 fail, 2 incomplete). The program runs in a process group the tool owns:
+arguments that follow. The program says first which runs the chosen cases need, one for each build that they are for,
+and **the plan is printed before anything is built or leased**: the builds, their cases and the sum of their limits. Then
+come the runs, one behind another, each with its own lease and its own record. Without `--features` that is every build
+that the scenario declares, and `--case` leaves those that hold the cases named; `--features` is one build, and
+`--features ''` the images as they are. A cancellation ends them all.
+
+The exit code is the worst verdict ([verdicts](../harness/README.md#verdicts)): 1 a case failed, 3 the scenario is wrong, 2
+one was not judged or skipped, 0 all passed. The program runs in a process group the tool owns:
 SIGINT, SIGTERM or SIGHUP to the tool gives the group 60 seconds to finish
 its session before it is killed, which the tool says on stderr; the exit
 code is the program's in every case. A tool that dies any other way takes

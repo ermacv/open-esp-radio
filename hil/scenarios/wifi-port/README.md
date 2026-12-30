@@ -48,6 +48,7 @@ open one; `relay/moved/round-…`, what each station's frames came to under a mo
 right behind the one before it, but the first, whose code is the coldest: a value's price is the
 difference of the least.
 
-Run it with `cargo hil run wifi-port --board ap=<board> --board b=<board> --board c=<board>
---features ap=access-point` under a lease. With `--features b=both` besides, `both-roles`, `probe-requests`, `scans`,
-`one-key-id` and `one-interface-ends` run too, and the other cases run over that image's station.
+Run it with `cargo hil run wifi-port --board ap=<board> --board b=<board> --board c=<board>`
+under a lease: a run with `ap=access-point`, and one behind it with `b=both` besides, for `both-roles`,
+`probe-requests`, `scans`, `one-key-id` and `one-interface-ends`. With both features named in one run the other cases run
+over that image's station.

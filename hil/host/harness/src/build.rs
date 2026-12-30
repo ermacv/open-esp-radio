@@ -1,6 +1,9 @@
 //! The build a run's images are made with, by role, and the groups of cases
 //! each build is for.
 
+use std::collections::BTreeSet;
+use std::time::Duration;
+
 use oer_lab_access::laboratory::{
     Claim,
     spectrum::{self, Emits, Spectrum},
@@ -14,12 +17,9 @@ use crate::{Case, Scenario};
 pub enum Build {
     /// Any build of the scenario's images.
     Any,
-    /// The image of `role` built with exactly `features` beside its
-    /// package's own choice: none, for the image as it is.
-    Role {
-        role: &'static str,
-        features: &'static [&'static str],
-    },
+    /// The image of each role named, built with exactly the features beside it and its package's own choice: none,
+    /// for the image as it is. Of a role that is not named nothing is said.
+    Roles(&'static [(&'static str, &'static [&'static str])]),
 }
 
 /// What a group's cases need of the stand beside the devices.
@@ -79,14 +79,13 @@ impl Group {
         }
     }
 
-    /// `cases`, for the image of `role` built with exactly `features`.
-    pub const fn for_role(
-        role: &'static str,
-        features: &'static [&'static str],
+    /// `cases`, for the images of these roles, each built with exactly the features beside it.
+    pub const fn built(
+        roles: &'static [(&'static str, &'static [&'static str])],
         cases: &'static [Case],
     ) -> Self {
         Self {
-            build: Build::Role { role, features },
+            build: Build::Roles(roles),
             cases,
             needs: &[],
             behind: &[],
@@ -110,8 +109,16 @@ impl core::fmt::Display for Build {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Any => f.write_str("any build"),
-            Self::Role { role, features: [] } => write!(f, "{role} without features"),
-            Self::Role { role, features } => write!(f, "{role}={}", features.join(",")),
+            Self::Roles(roles) => {
+                for (at, (role, features)) in roles.iter().enumerate() {
+                    let between = if at == 0 { "" } else { " " };
+                    match features {
+                        [] => write!(f, "{between}{role} without features")?,
+                        features => write!(f, "{between}{role}={}", features.join(","))?,
+                    }
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -171,19 +178,13 @@ impl RoleFeatures {
     pub(crate) fn meets(&self, scenario: &Scenario, build: Build) -> bool {
         match build {
             Build::Any => true,
-            Build::Role { role, features } => scenario
-                .roles()
-                .iter()
-                .position(|each| each.name == role)
-                .is_some_and(|at| {
-                    let mut built: Vec<&str> = self.of(at).iter().map(String::as_str).collect();
-                    let mut wanted: Vec<&str> = features.to_vec();
-                    built.sort_unstable();
-                    built.dedup();
-                    wanted.sort_unstable();
-                    wanted.dedup();
-                    built == wanted
-                }),
+            Build::Roles(roles) => roles.iter().all(|(role, features)| {
+                let at = scenario.roles().iter().position(|each| each.name == *role);
+                at.is_some_and(|at| {
+                    let built = self.of(at).iter().map(String::as_str);
+                    built.collect::<BTreeSet<_>>() == features.iter().copied().collect()
+                })
+            }),
         }
     }
 }
@@ -260,6 +261,69 @@ pub(crate) fn select<'a>(
         .flat_map(|group| group.cases)
         .filter(|case| names.is_empty() || names.iter().any(|name| name == case.name))
         .collect())
+}
+
+/// One run of a walk over the builds of a scenario.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Step {
+    /// The features of each role's image, as the command line has them; none for the images as they are.
+    pub(crate) features: Vec<String>,
+    /// Its cases, by name.
+    pub(crate) cases: Vec<String>,
+}
+
+impl Step {
+    /// How long its cases may take together, the builds and the wait for the stand apart.
+    pub(crate) fn at_the_most(&self, groups: &[Group]) -> Duration {
+        let cases = groups.iter().flat_map(|group| group.cases);
+        cases
+            .filter(|case| self.cases.iter().any(|name| name == case.name))
+            .map(|case| case.within)
+            .sum()
+    }
+}
+
+/// A run for each build that `groups` are for, in their order: of the cases `names`, or of all where none is named. The
+/// cases for any build go on the images as they are.
+///
+/// # Errors
+/// No case has one of the names.
+pub(crate) fn walk(groups: &[Group], names: &[String]) -> Result<Vec<Step>, String> {
+    let known = |name: &&String| {
+        let mut cases = groups.iter().flat_map(|group| group.cases);
+        cases.any(|case| case.name == name.as_str())
+    };
+    if let Some(name) = names.iter().find(|name| !known(name)) {
+        return Err(format!("the scenario has no case `{name}`"));
+    }
+    let mut steps = Vec::<Step>::new();
+    for group in groups {
+        let features = match group.build {
+            Build::Any => Vec::new(),
+            Build::Roles(roles) => roles
+                .iter()
+                .flat_map(|(role, features)| {
+                    features
+                        .iter()
+                        .map(move |feature| format!("{role}={feature}"))
+                })
+                .collect(),
+        };
+        let cases = group
+            .cases
+            .iter()
+            .filter(|case| names.is_empty() || names.iter().any(|name| name == case.name))
+            .map(|case| case.name.to_owned())
+            .collect::<Vec<_>>();
+        if cases.is_empty() {
+            continue;
+        }
+        match steps.iter_mut().find(|step| step.features == features) {
+            Some(step) => step.cases.extend(cases),
+            None => steps.push(Step { features, cases }),
+        }
+    }
+    Ok(steps)
 }
 
 /// What the groups of `selected` need of the stand, each once.

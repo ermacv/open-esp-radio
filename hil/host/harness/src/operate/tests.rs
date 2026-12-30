@@ -21,13 +21,18 @@ fn output(bytes: &[u8]) -> Event {
 }
 
 fn begin(equipment: &FakeEquipment) -> (Operating, Left) {
-    start(equipment, "case", "ear", operation()).unwrap()
+    start(equipment, ("case", time(equipment)), "ear", operation()).unwrap()
+}
+
+/// A minute of the equipment's own time.
+fn time(equipment: &FakeEquipment) -> CaseTime {
+    CaseTime::of(Duration::from_secs(60), &equipment.clock())
 }
 
 fn reason(failure: Failure) -> String {
     match failure {
-        Failure::Incomplete(reason) => reason,
-        Failure::Fail(reason) => panic!("the device is not at fault: {reason}"),
+        Failure::NotJudged(Cause::Stand, reason) => reason,
+        other => panic!("the stand is at fault, not {other:?}"),
     }
 }
 
@@ -125,7 +130,7 @@ fn run(equipment: &FakeEquipment, cases: &[&Case]) -> crate::run::Run {
     crate::run::cases(
         &mut dut,
         &crate::tests::SCENARIO,
-        cases,
+        (cases, None),
         equipment,
         &mut Vec::new(),
         &mut notes,
@@ -141,10 +146,12 @@ fn leaves(cx: &mut Cx<'_>) -> Result<(), Failure> {
 
 const LEAVES: Case = Case {
     name: "leaves",
+    within: Duration::from_secs(60),
     run: leaves,
 };
 const AGAIN: Case = Case {
     name: "again",
+    within: Duration::from_secs(60),
     run: leaves,
 };
 
@@ -158,7 +165,7 @@ fn what_a_case_left_running_ends_before_the_next_begins() {
         ["start", "stop", "end", "start", "stop", "end"]
     );
     // The case's own verdict stands, and its file is named.
-    let failed = crate::Verdict::Fail("the device answered wrong".to_owned());
+    let failed = crate::Verdict::Failed("the device answered wrong".to_owned());
     assert!(run.outcomes.iter().all(|outcome| outcome.verdict == failed));
     let kept = run
         .measurements
@@ -183,9 +190,22 @@ fn no_case_begins_beside_an_operation_that_does_not_end() {
         .iter()
         .map(|outcome| outcome.case)
         .collect::<Vec<_>>();
-    assert_eq!(cases, [Some("leaves"), None]);
+    assert_eq!(cases, ["leaves", "again"]);
     assert!(matches!(
-        &run.outcomes[1].verdict,
-        crate::Verdict::Incomplete(reason) if reason.contains("runs still")
+        run.outcomes[1].verdict,
+        crate::Verdict::Skipped(_)
     ));
+    let ended = run.ended.unwrap();
+    assert_eq!(ended.cause, Cause::Stand);
+    assert!(ended.reason.contains("runs still"), "{ended:?}");
+}
+
+/// A wait takes no longer than what is left of its case.
+#[test]
+fn an_operation_is_waited_for_no_longer_than_its_case_may_take() {
+    let equipment = FakeEquipment::new(vec![(Vec::new(), After::Nothing)]);
+    let time = CaseTime::of(Duration::from_secs(2), &equipment.clock());
+    let (ear, _left) = start(&equipment, ("case", time), "ear", operation()).unwrap();
+    let why = reason(ear.ready(LIMIT).unwrap_err());
+    assert!(why.contains("was not ready within 2s"), "{why}");
 }

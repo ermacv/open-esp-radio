@@ -29,70 +29,87 @@ const SCENARIO: Scenario = Scenario::new("ecc-facts", "esp32s31-ecc-facts", &[Re
 const CASES: [Case; 17] = [
     Case {
         name: "words-before-the-first-write",
+        within: Duration::from_secs(120),
         run: words_before_the_first_write,
     },
     Case {
         name: "times",
+        within: Duration::from_secs(120),
         run: times,
     },
     Case {
         name: "operands",
+        within: Duration::from_secs(120),
         run: operands,
     },
     Case {
         name: "scalars",
+        within: Duration::from_secs(120),
         run: scalars,
     },
     Case {
         name: "points",
+        within: Duration::from_secs(120),
         run: points,
     },
     Case {
         name: "borders",
+        within: Duration::from_secs(120),
         run: borders,
     },
     Case {
         name: "software",
+        within: Duration::from_secs(120),
         run: software,
     },
     Case {
         name: "root-by-multiplications",
+        within: Duration::from_secs(120),
         run: root_by_multiplications,
     },
     Case {
         name: "driver",
+        within: Duration::from_secs(120),
         run: driver,
     },
     Case {
         name: "driver-roots",
+        within: Duration::from_secs(120),
         run: driver_roots,
     },
     Case {
         name: "driver-borders",
+        within: Duration::from_secs(120),
         run: driver_borders,
     },
     Case {
         name: "driver-let-go",
+        within: Duration::from_secs(120),
         run: driver_let_go,
     },
     Case {
         name: "aes",
+        within: Duration::from_secs(120),
         run: aes,
     },
     Case {
         name: "hashes",
+        within: Duration::from_secs(120),
         run: hashes,
     },
     Case {
         name: "hashes-in-software",
+        within: Duration::from_secs(120),
         run: hashes_in_software,
     },
     Case {
         name: "rounds-of-a-key",
+        within: Duration::from_secs(120),
         run: rounds_of_a_key,
     },
     Case {
         name: "a-password-s-key",
+        within: Duration::from_secs(120),
         run: password_key,
     },
 ];

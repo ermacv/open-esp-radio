@@ -1,5 +1,7 @@
 //! The build by role, and the cases each build is for.
 
+use std::time::Duration;
+
 use super::*;
 use crate::{Failure, Role};
 
@@ -18,20 +20,23 @@ fn pass(_: &mut crate::Cx<'_>) -> Result<(), Failure> {
 const SIXTEEN: &[Case] = &[
     Case {
         name: "case-c",
+        within: Duration::from_secs(60),
         run: pass,
     },
     Case {
         name: "ring-full",
+        within: Duration::from_secs(60),
         run: pass,
     },
 ];
 const SIX: &[Case] = &[Case {
     name: "whole-list",
+    within: Duration::from_secs(60),
     run: pass,
 }];
 const GROUPS: [Group; 2] = [
-    Group::for_role("receiver", &[], SIXTEEN),
-    Group::for_role("receiver", &["small-ring"], SIX),
+    Group::built(&[("receiver", &[])], SIXTEEN),
+    Group::built(&[("receiver", &["small-ring"])], SIX),
 ];
 
 fn features(given: &[&str]) -> Result<RoleFeatures, String> {
@@ -57,7 +62,7 @@ fn a_run_without_the_feature_selects_the_plain_group_and_with_it_the_other() {
 fn a_group_for_any_build_is_in_every_run() {
     let groups = [
         Group::any(SIXTEEN),
-        Group::for_role("receiver", &["small-ring"], SIX),
+        Group::built(&[("receiver", &["small-ring"])], SIX),
     ];
     let small = features(&["receiver=small-ring"]).unwrap();
     let chosen = select(&PAIR, &groups, &small, &[]).unwrap();
@@ -82,7 +87,7 @@ fn a_case_named_for_another_build_is_refused_and_says_its_build() {
 /// A case that judges by what another one kept is not run without it; a run of every case has it.
 #[test]
 fn a_case_named_without_the_one_it_stands_behind_is_refused_and_names_it() {
-    let groups = [Group::for_role("receiver", &[], SIXTEEN).behind(&[("ring-full", "case-c")])];
+    let groups = [Group::built(&[("receiver", &[])], SIXTEEN).behind(&[("ring-full", "case-c")])];
     let plain = features(&[]).unwrap();
     let chosen = |names: &[&str]| {
         let names: Vec<_> = names.iter().map(|name| (*name).to_owned()).collect();
@@ -100,19 +105,13 @@ fn features_by_role_reach_only_their_role_s_build() {
     let built = features(&["receiver=small-ring", "sender=quiet", "receiver=trace"]).unwrap();
     assert_eq!(built.of(0), ["small-ring", "trace"]);
     assert_eq!(built.of(1), ["quiet"]);
-    assert!(!built.meets(
-        &PAIR,
-        Build::Role {
-            role: "receiver",
-            features: &["small-ring"],
-        }
-    ));
+    assert!(!built.meets(&PAIR, Build::Roles(&[("receiver", &["small-ring"])])));
     assert!(built.meets(
         &PAIR,
-        Build::Role {
-            role: "receiver",
-            features: &["trace", "small-ring"],
-        }
+        Build::Roles(&[
+            ("receiver", &["trace", "small-ring"]),
+            ("sender", &["quiet"])
+        ])
     ));
 }
 
@@ -150,11 +149,12 @@ fn a_run_whose_build_no_group_is_for_is_refused_with_the_groups_builds() {
 fn a_case_name_in_two_groups_is_refused_naming_both() {
     const AGAIN: &[Case] = &[Case {
         name: "case-c",
+        within: Duration::from_secs(60),
         run: pass,
     }];
     let groups = [
-        Group::for_role("receiver", &[], SIXTEEN),
-        Group::for_role("receiver", &["small-ring"], AGAIN),
+        Group::built(&[("receiver", &[])], SIXTEEN),
+        Group::built(&[("receiver", &["small-ring"])], AGAIN),
     ];
     let plain = features(&[]).unwrap();
     let Err(refused) = select(&PAIR, &groups, &plain, &[]) else {
@@ -170,12 +170,13 @@ fn a_case_name_in_two_groups_is_refused_naming_both() {
 fn a_run_needs_what_the_groups_of_its_cases_need() {
     const AIR: &[Case] = &[Case {
         name: "heard",
+        within: Duration::from_secs(60),
         run: pass,
     }];
     const ROUTER: Need = Need::Exclusive("router");
     let groups = [
-        Group::for_role("receiver", &[], SIXTEEN),
-        Group::for_role("receiver", &[], AIR).leasing(&[ROUTER]),
+        Group::built(&[("receiver", &[])], SIXTEEN),
+        Group::built(&[("receiver", &[])], AIR).leasing(&[ROUTER]),
     ];
     let plain = features(&[]).unwrap();
     let need = |names: &[&str]| {
@@ -188,4 +189,61 @@ fn a_run_needs_what_the_groups_of_its_cases_need() {
     assert_eq!(need(&["case-c"]), []);
     assert_eq!(need(&["heard"]), [ROUTER]);
     assert_eq!(need(&[]), [ROUTER]);
+}
+
+/// Each build once, with the cases that are for it; those for any build on the images as they are.
+#[test]
+fn a_walk_has_a_run_for_each_build_and_each_case_once() {
+    const MORE: &[Case] = &[Case {
+        name: "more",
+        within: Duration::from_secs(60),
+        run: pass,
+    }];
+    let groups = [
+        Group::built(
+            &[("receiver", &["small-ring"]), ("sender", &["quiet"])],
+            SIX,
+        ),
+        Group::any(SIXTEEN),
+        Group::built(&[("receiver", &[])], MORE),
+    ];
+    let walked = |names: &[&str]| {
+        let names = names
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect::<Vec<_>>();
+        walk(&groups, &names)
+    };
+    let steps = walked(&[]).unwrap();
+    let told = steps
+        .iter()
+        .map(|step| (step.features.join(" "), step.cases.join(" ")))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        told,
+        [
+            (
+                "receiver=small-ring sender=quiet".to_owned(),
+                "whole-list".to_owned()
+            ),
+            (String::new(), "case-c ring-full more".to_owned()),
+        ]
+    );
+    // Each step is a run that its own features meet.
+    for step in &steps {
+        let built = RoleFeatures::parse(&PAIR, &step.features).unwrap();
+        assert_eq!(
+            select(&PAIR, &groups, &built, &step.cases).unwrap().len(),
+            step.cases.len()
+        );
+    }
+    assert_eq!(steps[1].at_the_most(&groups), Duration::from_secs(180));
+    // A case that is named walks its own build alone.
+    let one = walked(&["ring-full"]).unwrap();
+    assert_eq!(one.len(), 1);
+    assert_eq!(
+        (one[0].features.len(), one[0].cases.join(" ")),
+        (0, "ring-full".to_owned())
+    );
+    assert!(walked(&["nothing"]).is_err());
 }

@@ -51,30 +51,37 @@ const GONE: Duration = Duration::from_secs(20);
 const CASES: &[Case] = &[
     Case {
         name: "each-end-is-told",
+        within: Duration::from_secs(180),
         run,
     },
     Case {
         name: "each-cut-is-answered",
+        within: Duration::from_secs(180),
         run: cuts,
     },
     Case {
         name: "the-console-comes-back",
+        within: Duration::from_secs(180),
         run: console::comes_back,
     },
     Case {
         name: "a-start-is-heard-before-its-console-is-on",
+        within: Duration::from_secs(180),
         run: console::is_heard_before_it_is_on,
     },
     Case {
         name: "a-failure-at-the-first-line-is-told",
+        within: Duration::from_secs(180),
         run: console::tells_the_first_line,
     },
     Case {
         name: "the-supply-is-watched",
+        within: Duration::from_secs(180),
         run: watched,
     },
     Case {
         name: "a-stack-s-guard-speaks",
+        within: Duration::from_secs(180),
         run: a_stack_s_guard_speaks,
     },
 ];

@@ -56,7 +56,7 @@ A scenario of several devices names each by its role
 (`Scenario::with_roles`, `Role`); its program runs with `--board
 <role>=<board>` for each, and a case reaches each through `Cx::device`.
 `Cx`'s own requests and resets serve a scenario of one device; in
-a scenario of several they leave the case incomplete. A case that works with one
+a scenario of several they are its mistake. A case that works with one
 device while another runs a long request posts it (`DeviceCx::post`) and
 takes its answer later (`DeviceCx::wait`); until then that device takes no
 other request.
@@ -78,5 +78,6 @@ released. The file opens with the source its images were built from: `tree`
 status --porcelain` names, empty for a clean checkout), both read before the
 build. An image that breaks a check of the linked image is refused before a board is leased; a
 command with `--diagnostic`, for probes alone, runs it, and the run's last line and the file
-(`diagnostic`, `broken_checks`) name the flag and each check that was broken. Then come its outcomes and measurements, the cleanup and the verdict.
+(`diagnostic`, `broken_checks`) name the flag and each check that was broken. Then come its outcomes and measurements, what ended the run early, the cleanup and the verdict
+([the words](host/harness/README.md#verdicts)).
 A dirty run is not refused; its file says so.

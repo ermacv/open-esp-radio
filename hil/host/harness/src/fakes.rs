@@ -25,7 +25,7 @@ use oer_protocols_host_link_wire::{
 };
 
 use crate::finish::Board;
-use crate::operate::{Equipment, Started};
+use crate::operate::{Equipment, Started, Watch};
 
 pub(crate) const IMAGE: u32 = 0x5eed_0002;
 
@@ -225,6 +225,53 @@ impl Equipment for NoEquipment {
     fn clock(&self) -> Arc<dyn WaitClock> {
         Arc::new(OperationTime::default())
     }
+
+    fn watch(&self, _: &'static str, _: Duration) -> Watch {
+        Watch::nobody()
+    }
+}
+
+/// A stand without equipment whose time goes on by a [`TICK`] at each look at it.
+#[derive(Default)]
+pub(crate) struct Ticking(Arc<Ticks>);
+
+#[derive(Default)]
+struct Ticks(Mutex<u32>);
+
+pub(crate) const TICK: Duration = Duration::from_millis(1);
+
+impl oer_portable_time_contracts_clock::Clock for Ticks {
+    fn now(&self) -> Instant {
+        let mut ticks = lock(&self.0);
+        *ticks += 1;
+        Instant::from_micros(0).saturating_add(oer_os_clock::span(TICK * *ticks))
+    }
+}
+
+impl WaitClock for Ticks {
+    fn wake_at(&self, _: Instant, _: &Waker) -> Duration {
+        Duration::ZERO
+    }
+
+    fn ended(&self, _: &Waker) {}
+}
+
+impl Equipment for Ticking {
+    fn start(&self, _: Operation) -> Result<Started, String> {
+        Err("the stand has no equipment".to_owned())
+    }
+
+    fn file(&self, _: &str, _: &str) -> Result<(PathBuf, Box<dyn Write + Send>), String> {
+        Err("the stand has no files".to_owned())
+    }
+
+    fn clock(&self) -> Arc<dyn WaitClock> {
+        Arc::clone(&self.0) as Arc<dyn WaitClock>
+    }
+
+    fn watch(&self, _: &'static str, _: Duration) -> Watch {
+        Watch::nobody()
+    }
 }
 
 /// What an operation does once its events are given.
@@ -367,6 +414,10 @@ impl Equipment for FakeEquipment {
 
     fn clock(&self) -> Arc<dyn WaitClock> {
         Arc::clone(&self.time) as Arc<dyn WaitClock>
+    }
+
+    fn watch(&self, _: &'static str, _: Duration) -> Watch {
+        Watch::nobody()
     }
 }
 

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::time::{Duration, Instant};
 
-use oer_hil_host_harness::{Cx, Failure, check};
+use oer_hil_host_harness::{Cause, Cx, Failure, check};
 use oer_hil_services_station::{
     Chains, Counts, DatagramsMoved, LinkStands, MoveDatagrams, MoveStream, Moved, ReadChains,
     Security, StreamMoved, StreamWay, Way,
@@ -245,7 +245,7 @@ fn ht40_stream_told_of(cx: &mut Cx<'_>) -> Result<f64, Failure> {
     let beside = to_the_station(cx, &joined.socket, (1_000_000, OCTETS), &mut Beside::Nobody)?;
     let (there, back) = stream
         .join()
-        .map_err(|_| Failure::Incomplete("the stream of this host ended".to_owned()))??;
+        .map_err(|_| Failure::Defect("the stream of this host ended".to_owned()))??;
     let behind = Network::link(cx, "stream-ends", joined.own)?;
     let now = own_chains(cx)?;
     cx.measure("its-chains", json!(difference(&chains, &now)));
@@ -497,8 +497,9 @@ pub fn one_after_the_other(cx: &mut Cx<'_>, joined: &Joined) -> Result<[Went; 2]
     let missing = told.get("missing").and_then(serde_json::Value::as_u64);
     let sent = Went {
         datagrams: moved.datagrams.into(),
-        missing: missing
-            .ok_or_else(|| Failure::Incomplete("what did not come was not told".to_owned()))?,
+        missing: missing.ok_or_else(|| {
+            Failure::NotJudged(Cause::Evidence, "what did not come was not told".to_owned())
+        })?,
         mbit_per_s: speed(&told),
         rate: between.rx_bitrate.clone(),
     };
@@ -595,7 +596,7 @@ fn both_ways(
     let (told, moved) = from_the_station(cx, socket, Goes::Both(device), beside)?;
     let (sent, unsent) = sender
         .join()
-        .map_err(|_| Failure::Incomplete("the sender of this host ended".to_owned()))?;
+        .map_err(|_| Failure::Defect("the sender of this host ended".to_owned()))?;
     let went = sent.saturating_sub(unsent);
     let missing = went.saturating_sub(moved.meanwhile.unwrap_or(0));
     let came = u64::from(moved.meanwhile.unwrap_or(0)).saturating_mul(OCTETS.into());
@@ -604,7 +605,9 @@ fn both_ways(
     let missing_from_it = told
         .get("missing")
         .and_then(serde_json::Value::as_u64)
-        .ok_or_else(|| Failure::Incomplete("what did not come was not told".to_owned()))?;
+        .ok_or_else(|| {
+            Failure::NotJudged(Cause::Evidence, "what did not come was not told".to_owned())
+        })?;
     Ok(Both {
         missing_from_it,
         told: json!({
@@ -640,7 +643,10 @@ fn from_the_station(
     let own = match socket.local_addr().map_err(io("a socket"))? {
         std::net::SocketAddr::V4(own) => own,
         std::net::SocketAddr::V6(own) => {
-            return Err(Failure::Incomplete(format!("this host is at {own}")));
+            return Err(Failure::NotJudged(
+                Cause::Stand,
+                format!("this host is at {own}"),
+            ));
         }
     };
     // The way back is open to who was asked first, and its echo is the first that comes.
@@ -934,7 +940,7 @@ fn difference(
 }
 
 fn io(what: &str) -> impl Fn(std::io::Error) -> Failure {
-    move |error| Failure::Incomplete(format!("{what}: {error}"))
+    move |error| Failure::NotJudged(Cause::Stand, format!("{what}: {error}"))
 }
 
 #[cfg(test)]

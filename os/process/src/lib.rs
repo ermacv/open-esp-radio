@@ -61,6 +61,14 @@ pub fn cancellation_requested() -> bool {
     cancellation().load(Ordering::Relaxed) && !cancellation::in_cleanup()
 }
 
+/// Cancel this process as a signal does: what waits hears of it.
+pub fn request_cancellation() {
+    // ORDERING: Relaxed: as in `cancellation_requested`; whom the notification below
+    // wakes is ordered by its own means.
+    cancellation().store(true, Ordering::Relaxed);
+    notification::notify();
+}
+
 pub struct SignalGuard {
     #[cfg(unix)]
     handle: signal_hook::iterator::Handle,
@@ -96,10 +104,7 @@ pub fn install_signal_handlers() -> Result<SignalGuard> {
                     if !foreground::cancels_now(signal) {
                         continue;
                     }
-                    // ORDERING: Relaxed: as in `cancellation_requested`; whom the notification below
-                    // wakes is ordered by its own means.
-                    cancellation().store(true, Ordering::Relaxed);
-                    notification::notify();
+                    request_cancellation();
                 }
             })?;
         Ok(SignalGuard {

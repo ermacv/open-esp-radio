@@ -10,13 +10,18 @@
 //! waits for nothing, so every way out of a case stops it. The runner awaits the end of each
 //! before the next case begins ([`Left::settle`]).
 
-use std::{io::Write, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    io::Write,
+    path::PathBuf,
+    sync::{Arc, mpsc::RecvTimeoutError},
+    time::Duration,
+};
 
 use oer_lab_access::laboratory::{Event, Operation};
 use oer_os_clock::{Mailbox, Received, Sender, Unread, WaitClock, mailbox, span};
 use oer_portable_time_values::Instant;
 
-use crate::Failure;
+use crate::{CaseTime, Cause, Failure};
 
 /// How long the runner waits for the end of what a case left running: a service that ends an
 /// operation answers with its result, and the longest of them, a capture's, is bounded by a
@@ -42,8 +47,50 @@ pub(crate) trait Equipment {
     fn start(&self, operation: Operation) -> Result<Started, String>;
     /// A new file of the run for what `name` gives in `case`.
     fn file(&self, case: &str, name: &str) -> Result<(PathBuf, Box<dyn Write + Send>), String>;
-    /// The time that the waits for an operation go by.
+    /// The time that the waits for an operation and the limits of the cases go by.
     fn clock(&self) -> Arc<dyn WaitClock>;
+    /// End the run where the case `case` still goes on some time past `within`, until what this gives is dropped.
+    fn watch(&self, case: &'static str, within: Duration) -> Watch;
+}
+
+/// What keeps an eye on a case that waits where its deadline is not heard; its drop ends that.
+#[must_use = "it watches as long as it lives"]
+pub(crate) struct Watch(
+    #[expect(dead_code, reason = "its drop is what the watching thread hears")]
+    Option<std::sync::mpsc::Sender<()>>,
+);
+
+/// How long past its limit a case may go on before its run is cancelled, and then before the program ends with
+/// whatever the case still waits for.
+const PAST: Duration = Duration::from_secs(30);
+const CANCELLED: Duration = Duration::from_secs(60);
+
+impl Watch {
+    /// Nobody watches.
+    #[cfg(test)]
+    pub(crate) const fn nobody() -> Self {
+        Self(None)
+    }
+
+    /// A thread that cancels the run, and then ends this program: the service takes the boards back of one that is
+    /// gone.
+    pub(crate) fn begins(case: &'static str, within: Duration) -> Self {
+        let (alive, gone) = std::sync::mpsc::channel::<()>();
+        let still = move |limit| gone.recv_timeout(limit) == Err(RecvTimeoutError::Timeout);
+        std::thread::spawn(move || {
+            if still(within.saturating_add(PAST)) {
+                eprintln!("hil: `{case}` is {PAST:?} past its {within:?}: the run is cancelled");
+                oer_os_process::request_cancellation();
+                if still(CANCELLED) {
+                    eprintln!(
+                        "hil: `{case}` does not hear of it: the program ends, without results"
+                    );
+                    std::process::exit(2);
+                }
+            }
+        });
+        Self(Some(alive))
+    }
 }
 
 /// What an operation gave.
@@ -70,6 +117,7 @@ pub struct Operating {
     stop: Stop,
     words: Mailbox<Word>,
     clock: Arc<dyn WaitClock>,
+    time: CaseTime,
 }
 
 /// The runner's side of an operation that a case began.
@@ -83,7 +131,7 @@ pub(crate) struct Left {
 /// Start `operation`, which the case `case` calls `name`.
 pub(crate) fn start(
     equipment: &dyn Equipment,
-    case: &str,
+    (case, time): (&str, CaseTime),
     name: &str,
     operation: Operation,
 ) -> Result<(Operating, Left), String> {
@@ -107,6 +155,7 @@ pub(crate) fn start(
             stop,
             words,
             clock: Arc::clone(&clock),
+            time,
         },
         Left {
             name,
@@ -187,19 +236,20 @@ fn next<T>(mailbox: &Mailbox<T>, clock: &dyn WaitClock, deadline: Instant) -> Re
 }
 
 impl Operating {
-    fn incomplete(&self, why: &str) -> Failure {
-        Failure::Incomplete(format!("the operation `{}` {why}", self.name))
+    fn unjudged(&self, why: &str) -> Failure {
+        Failure::NotJudged(Cause::Stand, format!("the operation `{}` {why}", self.name))
     }
 
     fn word(&self, limit: Duration, what: &str) -> Result<Word, Failure> {
+        let limit = self.time.left(limit);
         let deadline = self.clock.now().saturating_add(span(limit));
         match next(&self.words, &*self.clock, deadline) {
             Received::Message(word) => Ok(word),
             Received::Deadline if oer_os_process::cancellation_requested() => {
-                Err(self.incomplete("was left: the run is cancelled"))
+                Err(self.unjudged("was left: the run is cancelled"))
             }
-            Received::Deadline => Err(self.incomplete(&format!("{what} within {limit:?}"))),
-            Received::Closed => Err(self.incomplete("ended without a word")),
+            Received::Deadline => Err(self.unjudged(&format!("{what} within {limit:?}"))),
+            Received::Closed => Err(self.unjudged("ended without a word")),
         }
     }
 
@@ -207,19 +257,19 @@ impl Operating {
     /// count.
     ///
     /// # Errors
-    /// It ended instead, or said nothing: the case is incomplete.
+    /// It ended instead, or said nothing: the case is not judged.
     pub fn ready(&self, limit: Duration) -> Result<(), Failure> {
         match self.word(limit, "was not ready")? {
             Word::Ready => Ok(()),
-            Word::Ended(Ok(_)) => Err(self.incomplete("ended before it was ready")),
-            Word::Ended(Err(error)) => Err(self.incomplete(&format!("failed: {error}"))),
+            Word::Ended(Ok(_)) => Err(self.unjudged("ended before it was ready")),
+            Word::Ended(Err(error)) => Err(self.unjudged(&format!("failed: {error}"))),
         }
     }
 
     /// Wait up to `limit` for what an operation gave that ends by itself.
     ///
     /// # Errors
-    /// It failed, or did not end: the case is incomplete.
+    /// It failed, or did not end: the case is not judged.
     pub fn finished(self, limit: Duration) -> Result<Operated, Failure> {
         let deadline = self.clock.now().saturating_add(span(limit));
         loop {
@@ -227,7 +277,7 @@ impl Operating {
             match self.word(Duration::from_micros(left.as_micros()), "did not end")? {
                 Word::Ready => {}
                 Word::Ended(ended) => {
-                    return ended.map_err(|error| self.incomplete(&format!("failed: {error}")));
+                    return ended.map_err(|error| self.unjudged(&format!("failed: {error}")));
                 }
             }
         }
@@ -236,7 +286,7 @@ impl Operating {
     /// Stop the operation and wait up to `limit` for what it gave.
     ///
     /// # Errors
-    /// It failed, lost octets, or did not end: the case is incomplete.
+    /// It failed, lost octets, or did not end: the case is not judged.
     pub fn end(self, limit: Duration) -> Result<Operated, Failure> {
         (self.stop)();
         loop {
@@ -244,7 +294,7 @@ impl Operating {
                 // The case never asked whether it was.
                 Word::Ready => {}
                 Word::Ended(ended) => {
-                    return ended.map_err(|error| self.incomplete(&format!("failed: {error}")));
+                    return ended.map_err(|error| self.unjudged(&format!("failed: {error}")));
                 }
             }
         }

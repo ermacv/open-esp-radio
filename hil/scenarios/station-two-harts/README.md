@@ -5,6 +5,6 @@ The cases of [`station`](../station/README.md), whose library they are, against
 network and its users on hart 1. The cases of speed tell how busy each hart was.
 
 ```console
-cargo hil run station-two-harts --board <id>
+cargo hil run station-two-harts --board <id> --features ''
 cargo hil run station-two-harts --board <id> --features dut=speed
 ```

@@ -46,15 +46,17 @@ fn a_device_that_does_not_answer_as_the_built_image_is_reported() {
 fn a_cleanup_keeps_a_pass_from_passing_and_never_makes_a_failure_pass() {
     const SCENARIO: Scenario = Scenario::new("test", "test-image", &[]);
     let outcome = |verdict| Outcome {
-        case: Some("a"),
+        case: "a",
         verdict,
+        took: None,
+        within: std::time::Duration::from_secs(60),
     };
     let recovered = Cleanup::Unconfirmed;
     let mut out = Vec::new();
     let passed = run::summary(
         &SCENARIO,
         (&[], WhenBroken::Refused),
-        &[outcome(Verdict::Pass)],
+        (&[outcome(Verdict::Passed)], None),
         Some(&recovered),
         &mut out,
     );
@@ -63,19 +65,19 @@ fn a_cleanup_keeps_a_pass_from_passing_and_never_makes_a_failure_pass() {
     let failed = run::summary(
         &SCENARIO,
         (&[], WhenBroken::Refused),
-        &[outcome(Verdict::Fail("wrong".into()))],
+        (&[outcome(Verdict::Failed("wrong".into()))], None),
         Some(&recovered),
         &mut Vec::new(),
     );
-    assert_eq!(failed, Verdict::Fail("wrong".into()));
+    assert_eq!(failed, Verdict::Failed("wrong".into()));
     let clean = run::summary(
         &SCENARIO,
         (&[], WhenBroken::Refused),
-        &[outcome(Verdict::Pass)],
+        (&[outcome(Verdict::Passed)], None),
         Some(&Cleanup::Clean),
         &mut Vec::new(),
     );
-    assert_eq!(clean, Verdict::Pass);
+    assert_eq!(clean, Verdict::Passed);
 }
 
 #[test]

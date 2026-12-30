@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use oer_hil_host_air::{Request as Asked, Response};
-use oer_hil_host_harness::{Case, Cx, Failure, Group, Main, Scenario, check};
+use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Main, Scenario, check};
 use oer_hil_services_station::{Request, Security};
 use oer_lab_records::router::{
     HeBasicSet, RouterChannelWidth, RouterFormat, RouterSecurity, RouterStation,
@@ -21,18 +21,22 @@ use crate::{LINK, leaves, traffic};
 const CASES: [Case; 4] = [
     Case {
         name: "he-basic-0-7",
+        within: Duration::from_secs(240),
         run: basic_to_7,
     },
     Case {
         name: "he-basic-0-9",
+        within: Duration::from_secs(240),
         run: basic_to_9,
     },
     Case {
         name: "he-basic-0-11",
+        within: Duration::from_secs(240),
         run: basic_to_11,
     },
     Case {
         name: "ht",
+        within: Duration::from_secs(240),
         run: ht,
     },
 ];
@@ -42,7 +46,7 @@ pub fn main() -> Main {
         Scenario::new("station-he", "hil-station-he", &[Request::KEYS]).using_air_exclusively();
     oer_hil_host_harness::main(
         &scenario,
-        &[Group::for_role("dut", &["speed"], &CASES).leasing(&NEEDS)],
+        &[Group::built(&[("dut", &["speed"])], &CASES).leasing(&NEEDS)],
     )
 }
 
@@ -194,10 +198,13 @@ fn by_its_format(whose: &str, went: &Went, by: RateFormat) -> Result<(), Failure
         {
             Ok(())
         }
-        Some((RateFormat::Legacy, _)) | None => Err(Failure::Incomplete(format!(
-            "{whose} last frame went at {text}, and {} Mbit/s say no format",
-            went.mbit_per_s
-        ))),
+        Some((RateFormat::Legacy, _)) | None => Err(Failure::NotJudged(
+            Cause::Evidence,
+            format!(
+                "{whose} last frame went at {text}, and {} Mbit/s say no format",
+                went.mbit_per_s
+            ),
+        )),
         Some(_) => Err(Failure::Fail(format!("{whose} last frame went at {text}"))),
     }
 }
@@ -219,7 +226,7 @@ fn answered(heard: Option<Response>, demands: Option<u16>) -> Result<(), Failure
 }
 
 fn missed(what: &str) -> Failure {
-    Failure::Incomplete(format!("the ear missed {what}"))
+    Failure::NotJudged(Cause::Evidence, format!("the ear missed {what}"))
 }
 
 #[cfg(test)]
@@ -255,7 +262,10 @@ mod tests {
             assert!(matches!(of(format, speed, by), Err(Failure::Fail(_))));
         }
         for (speed, by) in [(72.2, He), (60.0, Ht)] {
-            assert!(matches!(of(Legacy, speed, by), Err(Failure::Incomplete(_))));
+            assert!(matches!(
+                of(Legacy, speed, by),
+                Err(Failure::NotJudged(Cause::Evidence, _))
+            ));
         }
     }
 }

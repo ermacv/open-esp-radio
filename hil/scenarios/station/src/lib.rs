@@ -11,7 +11,7 @@ mod traffic;
 
 use std::time::{Duration, Instant};
 
-use oer_hil_host_harness::{Case, Cx, Failure, Group, Main, Scenario, check};
+use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Main, Scenario, check};
 use oer_hil_services_station::{
     Akm, Beacons, Connect, Connected, Counts, Disconnect, Disconnected, EndRadio, LinkStands,
     Linked, Management, Protection, RadioEnded, ReadRefused, Refused, Request, Security, Why,
@@ -30,26 +30,32 @@ use crate::station::{ANSWER, DUT, joins, leases, leases_in, names, stands};
 const CASES: [Case; 6] = [
     Case {
         name: "wpa2",
+        within: Duration::from_secs(240),
         run: wpa2,
     },
     Case {
         name: "wpa3",
+        within: Duration::from_secs(240),
         run: wpa3,
     },
     Case {
         name: "traffic",
+        within: Duration::from_secs(240),
         run: traffic,
     },
     Case {
         name: "again",
+        within: Duration::from_secs(240),
         run: again,
     },
     Case {
         name: "five-minutes",
+        within: Duration::from_secs(480),
         run: five_minutes,
     },
     Case {
         name: "protected-beacons",
+        within: Duration::from_secs(420),
         run: protected_beacons,
     },
 ];
@@ -59,22 +65,27 @@ const CASES: [Case; 6] = [
 const AT_40: [Case; 5] = [
     Case {
         name: "ht40-receives",
+        within: Duration::from_secs(240),
         run: measured::ht40_receives,
     },
     Case {
         name: "ht40-both-ways-65",
+        within: Duration::from_secs(240),
         run: measured::ht40_both_ways_65,
     },
     Case {
         name: "ht40-both-ways",
+        within: Duration::from_secs(240),
         run: measured::ht40_both_ways,
     },
     Case {
         name: "ht40-both-ways-full",
+        within: Duration::from_secs(240),
         run: measured::ht40_both_ways_full,
     },
     Case {
         name: "ht40-stream-both-ways",
+        within: Duration::from_secs(240),
         run: measured::ht40_stream_both_ways,
     },
 ];
@@ -83,22 +94,27 @@ const AT_40: [Case; 5] = [
 const AT_40_TOLD: [Case; 5] = [
     Case {
         name: "ht40-receives",
+        within: Duration::from_secs(240),
         run: measured::ht40_receives_told,
     },
     Case {
         name: "ht40-both-ways-65",
+        within: Duration::from_secs(240),
         run: measured::ht40_both_ways_65_told,
     },
     Case {
         name: "ht40-both-ways",
+        within: Duration::from_secs(240),
         run: measured::ht40_both_ways_told,
     },
     Case {
         name: "ht40-both-ways-full",
+        within: Duration::from_secs(240),
         run: measured::ht40_both_ways_full_told,
     },
     Case {
         name: "ht40-stream-both-ways",
+        within: Duration::from_secs(240),
         run: measured::ht40_stream_both_ways_told,
     },
 ];
@@ -107,38 +123,47 @@ const AT_40_TOLD: [Case; 5] = [
 const SPEED: [Case; 9] = [
     Case {
         name: "network-stands",
+        within: Duration::from_secs(240),
         run: measured::network_stands,
     },
     Case {
         name: "ht40-stream-sends",
+        within: Duration::from_secs(240),
         run: measured::ht40_stream_sends,
     },
     Case {
         name: "ht40-stream-receives",
+        within: Duration::from_secs(240),
         run: measured::ht40_stream_receives,
     },
     Case {
         name: "ht40-short",
+        within: Duration::from_secs(240),
         run: measured::ht40_short,
     },
     Case {
         name: "ht20-both-ways",
+        within: Duration::from_secs(240),
         run: measured::ht20_both_ways,
     },
     Case {
         name: "ht20-light",
+        within: Duration::from_secs(240),
         run: measured::ht20_light,
     },
     Case {
         name: "ht20-sends",
+        within: Duration::from_secs(240),
         run: measured::ht20_sends,
     },
     Case {
         name: "ht20-receives",
+        within: Duration::from_secs(240),
         run: measured::ht20_receives,
     },
     Case {
         name: "ht40-sends",
+        within: Duration::from_secs(240),
         run: measured::ht40_sends,
     },
 ];
@@ -174,9 +199,9 @@ pub fn main(name: &'static str, image: &'static str, judges: At40) -> Main {
     oer_hil_host_harness::main(
         &scenario,
         &[
-            Group::for_role("dut", &[], &CASES).leasing(&network::NEEDS),
-            Group::for_role("dut", &["speed"], &SPEED).leasing(&network::WIDE_NEEDS),
-            Group::for_role("dut", &["speed"], at_40).leasing(&network::WIDE_NEEDS),
+            Group::built(&[("dut", &[])], &CASES).leasing(&network::NEEDS),
+            Group::built(&[("dut", &["speed"])], &SPEED).leasing(&network::WIDE_NEEDS),
+            Group::built(&[("dut", &["speed"])], at_40).leasing(&network::WIDE_NEEDS),
         ],
     )
 }
@@ -265,9 +290,10 @@ fn joined_by(
     if whole(heard.eapol) && sae {
         Ok(())
     } else {
-        Err(Failure::Incomplete(format!(
-            "the ear missed some of it: {heard:?}"
-        )))
+        Err(Failure::NotJudged(
+            Cause::Evidence,
+            format!("the ear missed some of it: {heard:?}"),
+        ))
     }
 }
 
@@ -407,7 +433,10 @@ fn protected_beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
         Some(said) => Err(Failure::Fail(format!(
             "the request does not ask for the network's name: {said:02x?}"
         ))),
-        None => Err(Failure::Incomplete("the ear missed the request".to_owned())),
+        None => Err(Failure::NotJudged(
+            Cause::Evidence,
+            "the ear missed the request".to_owned(),
+        )),
     }
 }
 

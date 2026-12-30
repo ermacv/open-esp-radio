@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use oer_hil_host_air::{Fcs, Records, Refusal, radiotap};
-use oer_hil_host_harness::{Case, Cx, Failure, Group, Need};
+use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Need};
 use oer_hil_services_wifi_port::{
     Beside, Category, GroupSent, Join, Pace, PowerMode, PowerModeSet, Protection, SendGroup,
     SetPowerMode, Traffic,
@@ -24,11 +24,11 @@ const CHANNEL: Ghz2_4Channel = match Ghz2_4Channel::new(crate::HOME, ChannelWidt
     Err(_) => panic!("the boards' channel is one of 2.4 GHz"),
 };
 /// The one case. It leases the router, whose radio listens for the boards alone.
-pub(crate) const CASES: Group = Group::for_role(
-    AP,
-    &["access-point"],
+pub(crate) const CASES: Group = Group::built(
+    &[(AP, &["access-point"])],
     &[Case {
         name: "group-behind-a-beacon",
+        within: Duration::from_secs(300),
         run: group_behind_a_beacon,
     }],
 )
@@ -155,8 +155,9 @@ fn group_behind_a_beacon(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
         let (file, report) = ear::heard(listening)?;
         keep(cx, AP, &format!("behind/{name}/sent"), &sent);
-        let heard = behind(&file, Eui48::new(ap))
-            .map_err(|error| Failure::Incomplete(format!("the capture: {error}")))?;
+        let heard = behind(&file, Eui48::new(ap)).map_err(|error| {
+            Failure::NotJudged(Cause::Evidence, format!("the capture: {error}"))
+        })?;
         keep(cx, "router", &format!("behind/{name}/heard"), &heard);
         check(
             sent.iter()
@@ -165,11 +166,14 @@ fn group_behind_a_beacon(cx: &mut Cx<'_>) -> Result<(), Failure> {
         )?;
         let groups: Vec<_> = heard.iter().filter(|one| one.group.is_some()).collect();
         if groups.len() < HEARD {
-            return Err(Failure::Incomplete(format!(
-                "{name}: the ear heard {} frames to the group behind a beacon, its kernel dropped {}",
-                groups.len(),
-                report.counts.dropped
-            )));
+            return Err(Failure::NotJudged(
+                Cause::Evidence,
+                format!(
+                    "{name}: the ear heard {} frames to the group behind a beacon, its kernel dropped {}",
+                    groups.len(),
+                    report.counts.dropped
+                ),
+            ));
         }
         let passed = groups.iter().filter(|one| one.between > 0).count();
         keep(cx, "router", &format!("behind/{name}/passed"), &passed);
