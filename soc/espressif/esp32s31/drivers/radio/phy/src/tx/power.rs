@@ -17,9 +17,8 @@ use crate::{
     fault::PhyFault,
     tx::calibration::{PhyTxCalibrationParameters, ToneAttenuation, phy_tx_power_db},
     tx::gain::GainAdjustment,
-    tx::power_detector::{REFERENCE_CONTROLS, ReferenceCodes},
+    tx::power_detector::ReferenceCodes,
 };
-use oer_ip_espressif_fe_block::power_detector::SarCode;
 use oer_ip_espressif_wifi_mac_block::{
     TX_POWER_ENTRY_COUNT, TxPowerEntry, TxPowerIndex, TxPowerPair,
 };
@@ -570,13 +569,6 @@ impl PhyTxPowerMode {
         })
     }
 }
-
-/// The four tone conversions of a reference code.
-const FOUR_SAMPLES: core::num::NonZeroU8 = match core::num::NonZeroU8::new(4) {
-    Some(samples) => samples,
-    None => panic!("four is not zero"),
-};
-
 /// The two tone conversions of each of a point's two measurements.
 const TWO_SAMPLES: core::num::NonZeroU8 = match core::num::NonZeroU8::new(2) {
     Some(samples) => samples,
@@ -637,15 +629,8 @@ pub(crate) fn power_control_point<
         );
         let mut powers = [SixteenthDb::new(0); 2];
         for power in &mut powers {
-            let sample = crate::tx::sar::tone_sar::<K>(
-                counter,
-                registers,
-                TWO_SAMPLES,
-                crate::tx::sar::ReadyPoll::Tone,
-                arm,
-                record,
-                site,
-            )?;
+            let sample =
+                crate::tx::sar::tone_sar::<K>(counter, registers, TWO_SAMPLES, arm, record, site)?;
             *power = phy_tx_power_db(sample, request.reference_codes);
         }
         let [first, second] = powers;
@@ -837,7 +822,9 @@ fn calibrate<
                 // Not known: whether the first set would serve; this one is
                 // measured under another state (the capacitance written, the
                 // first point's channel), so it stays.
-                points.reference_codes = reference_codes::<K>(counter, registers, record, site)?;
+                points.reference_codes = crate::tx::power_detector::reference_codes::<K>(
+                    counter, registers, record, site,
+                )?;
                 // SOURCE: libphy `phy_tx_pwctrl_init` calls
                 // `phy_set_channel_rfpll_freq_new` and `phy_set_txcap_reg`,
                 // then `phy_pwdet_ref_code`, then `phy_tx_pwctrl_init_cal_new`,
@@ -895,41 +882,6 @@ fn calibrate<
         channel = this.next();
     }
     Ok(points)
-}
-
-/// The SAR's two reference codes: the reference tone, then for each code
-/// its control written and four tone conversions; then the last control.
-fn reference_codes<
-    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
->(
-    counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
-    record: &mut crate::record::PhyRecord,
-    site: crate::record::WaitSite,
-) -> Result<ReferenceCodes, PhyFault> {
-    let [first, second, last] = REFERENCE_CONTROLS;
-    crate::hardware::configure_phy_power_control_tone(
-        registers,
-        crate::hardware::ToneSelector::Calibration,
-        ToneAttenuation::from_quarters(0x50),
-    );
-    let mut codes = [SarCode::new(0); 2];
-    for (code, control) in codes.iter_mut().zip([first, second]) {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-            .set_power_detector_reference(control);
-        *code = crate::tx::sar::tone_sar::<K>(
-            counter,
-            registers,
-            FOUR_SAMPLES,
-            crate::tx::sar::ReadyPoll::Tone,
-            crate::tx::calibration::TONE_ARM,
-            record,
-            site,
-        )?;
-    }
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-        .set_power_detector_reference(last);
-    Ok(ReferenceCodes::of(codes))
 }
 
 #[cfg(test)]
