@@ -93,25 +93,21 @@ count.
 Each work of a socket has one record, its command place: the data source (a
 block, or a producer's declared length), the generation (the command's
 serial, which never returns), the state (free, sending, declared,
-finished) and, for a declared work, its producer's tag (`T`, `()` for a core
-without a producer). Nothing else in the core, or in its producer, holds the
-work. Each place but the
-close's is on exactly one of three chains while it is free, running or
-ended and not yet told, and on none once its end was told and its result
-waits for its holder. The chain follows the state, and only a state
-transition moves it, so readiness, results and free places are found
+ended) and what named the work as it was accepted (`Whose`): a socket's datagram the credit of its `send`, a declared
+work its producer's tag (`T`, `()` for a core without a producer). Nothing else in the core, or in a producer, holds the
+work. Each place that was used is on exactly one of three chains, as it is free, running or ended and not yet told. The
+chain follows the state, and only a state transition moves it, so readiness, ends and free places are found
 without walking every place:
 
 | Transition | Chain change |
 | --- | --- |
 | `send` or `declare` accepts work | free (or a never-used place) → running, at its tail |
-| commit of a declared work whose frame was written | running → free: its outcome, `Accepted`, and its tag come back from `publish` |
-| commit, reject, decline, withdraw, eviction, close, `Unreachable`, `Readdressed` | running → ended, at its tail; an unobserved work frees instead |
-| `next_end` tells an end | ended → none: the result stays in the place |
-| `next_declared_end` tells a declared work's end | ended → free: its outcome and tag come back once; another work's end on the way is told and stays |
-| `take_result`, or `drop_observer` of a finished work | ended or none → free |
-| `close` | the close's place → ended, after every running end it caused |
-| `ends` | running → ended, as `Retired`; `begins` leaves an unread result for its holder |
+| commit of a datagram whose frame was written | running → free: its end, `Accepted`, comes back from `publish` with what named it (`Transmitted::ended`) |
+| reject, decline, withdraw, eviction, close, `Unreachable`, `Readdressed`, `Expired` | running → ended, at its tail |
+| `next_end` tells an end | ended → free: its outcome comes back once, with what named it |
+| `ends` | running → ended, as `Retired`; `begins` lets go what was not told |
+
+A close is no work and has no place: `next_end` tells it behind every end of its socket's works, once.
 
 So a place is never on two chains, and an end is told once: only a running
 work goes to the ended chain. A chain holds places, not owners. `demands`, the
@@ -119,12 +115,9 @@ neighbors a work protects, `queued` and eviction walk the running chain,
 oldest acceptance first. That is the order `demands` enumerates a socket's
 work in, subject to readiness and policy: it is no send order. A datagram
 whose neighbor is not yet known is not ready, so a later one that is ready
-goes before it, and publishing takes what is ready. `next_end(&ends)` tells a socket's ends, oldest first, the close's
-among them, as a `WorkId`, which is a place and its generation. It is no right
-to the result: that waits in its place for whoever holds the `CommandId`
-(`CommandId::work` is the same value), and `take_result` checks the
-generation. `SocketId::ends` gives the socket's `Ends`, which outlive its
-close. A socket opened again in the same core slot has another serial, so an
+goes before it, and publishing takes what is ready. `next_end(&ends)` tells a socket's ends, oldest first, and its close last. A place is free once its end was told, so
+nobody holds a right to a result, and a socket whose ends are not all told is not opened anew. `SocketId::ends` gives the
+socket's `Ends`, which outlive its close. A socket opened again in the same core slot has another serial, so an
 earlier socket's `Ends` tells none of its ends.
 
 A local producer's work is declared, not sent: `declare` takes a command place
@@ -671,7 +664,6 @@ is asked again, and one that does not answer ends the datagram with
 
 `NetworkOwner::ends` ends what is open, and `NetworkOwner::begins` leaves what a new core is, in the
 same place; a test compares the two. Between the two the owner of the core tells every end: a datagram
-that still ran ended `Outcome::Retired`, a connection `Ending::Retired`, and a result that is known
-does not depend on having been read in time. The core's blocks are in the pool then. Those that
+that still ran ended `Outcome::Retired`, a connection `Ending::Retired`, each told by `next_end` as any. The core's blocks are in the pool then. Those that
 applications hold stay out (`Pool::outstanding`) and return later. Serials go on across the runs,
-so an old handle finds `CommandState::Gone`.
+so an old handle finds nothing.

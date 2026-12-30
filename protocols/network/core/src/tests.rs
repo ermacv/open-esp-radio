@@ -14,12 +14,12 @@ use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header, udp_fie
 use oer_protocols_network_wire::ip::{DsField, Dscp, Ipv4Fields, Ipv4Header};
 use oer_protocols_network_wire::transport::{Ports, UdpHeader};
 
-use self::ported::NetworkOwner;
+use self::ported::{CommandState, NetworkOwner};
 use crate::{
-    Block, BlockStorage, Brand, Class, CommandState, Core, CoreBrand, Evicted, Eviction, Group,
-    Interface, Ipv4, Ipv4Refused, LoansRefused, LocalNetwork, Mtu, NetEvent, NetworkClaim,
-    NoServer, NotLent, OpenRefused, Outcome, Pool, PrefixLength, Remote, SendRefusal, Unsent,
-    claim, with_local_network,
+    Block, BlockStorage, Brand, Class, Core, CoreBrand, Evicted, Eviction, Group, Interface, Ipv4,
+    Ipv4Refused, LoansRefused, LocalNetwork, Mtu, NetEvent, NetworkClaim, NoServer, NotLent,
+    OpenRefused, Outcome, Pool, PrefixLength, Remote, SendRefusal, Unsent, claim,
+    with_local_network,
 };
 use oer_protocols_network_contracts_ethernet::{
     Answer, Asked, FramePort, Lent, More, Priority, Slot, Way,
@@ -471,14 +471,14 @@ fn knows_peer<B>(stack: &mut Stack<'_, B>) {
     stack.port_mut().sent.clear();
 }
 
-fn finished<B: core::fmt::Debug>(state: CommandState<B>) -> Outcome {
+fn finished(state: CommandState) -> Outcome {
     match state {
         CommandState::Finished(outcome) => outcome,
         other => panic!("{other:?}"),
     }
 }
 
-fn running<B: core::fmt::Debug>(state: CommandState<B>) -> crate::CommandId<B> {
+fn running(state: CommandState) -> crate::WorkId {
     match state {
         CommandState::Running(command) => command,
         other => panic!("{other:?}"),
@@ -899,7 +899,7 @@ fn every_ready_piece_of_work_is_listed_with_who_it_is_for() {
 }
 
 #[test]
-fn a_dropped_observer_keeps_a_running_commands_place() {
+fn a_datagram_that_went_frees_its_place_with_its_frame() {
     small!(|stack| {
         let request = arp_frame(Operation::Request, (PEER, PEER_IP), OUR_IP);
         stack.input(at(0), &request, &mut ());
@@ -909,8 +909,7 @@ fn a_dropped_observer_keeps_a_running_commands_place() {
             .unwrap();
         let socket = stack.open(5000, best_effort()).unwrap();
         let block = stack.pool().take().unwrap();
-        let command = stack.send(at(1), &socket, peer(), block).unwrap();
-        stack.drop_observer(command);
+        let _went = stack.send(at(1), &socket, peer(), block).unwrap();
         let second = stack.pool().take().unwrap();
         let refused = stack.send(at(1), &socket, peer(), second).unwrap_err();
         assert_eq!(refused.reason, SendRefusal::NoPlace);
@@ -939,7 +938,7 @@ fn a_close_has_its_own_place_when_every_command_place_is_taken() {
         let close = stack.close(socket).unwrap();
         assert_eq!(finished(stack.take_result(first)), Outcome::Closed);
         assert_eq!(finished(stack.take_result(second)), Outcome::Closed);
-        assert_eq!(finished(stack.take_result(close)), Outcome::SocketClosed);
+        stack.closed(close);
         assert_eq!(stack.pool().free(), BLOCKS);
     });
 }
@@ -949,15 +948,14 @@ fn a_reused_socket_waits_for_the_old_ones_results() {
     small!(|stack| {
         let socket = stack.open(5000, best_effort()).unwrap();
         let block = stack.pool().take().unwrap();
-        let old = stack.send(at(0), &socket, peer(), block).unwrap();
+        let _old = stack.send(at(0), &socket, peer(), block).unwrap();
         let close = stack.close(socket).unwrap();
         assert_eq!(
             stack.open(5000, best_effort()).err(),
             Some(OpenRefused::NoSocket),
-            "results unread"
+            "its ends are not told"
         );
-        stack.drop_observer(old);
-        assert_eq!(finished(stack.take_result(close)), Outcome::SocketClosed);
+        stack.closed(close);
         let reused = stack.open(5000, best_effort()).unwrap();
         assert_eq!(stack.pool().free(), BLOCKS);
         assert!(stack.close(reused).is_ok());
@@ -1189,18 +1187,17 @@ fn a_confirmed_result_outlives_the_end_unread() {
         let running = stack.send(at(1), &first, peer(), block).unwrap();
         let third = stack.open(5002, best_effort()).unwrap();
         let block = filled(stack.pool(), b"unobserved");
-        let unobserved = stack.send(at(1), &third, peer(), block).unwrap();
-        stack.drop_observer(unobserved);
+        let _unread = stack.send(at(1), &third, peer(), block).unwrap();
         stack.ends();
         assert_eq!(stack.pool().free(), BLOCKS);
         for (command, outcome) in [
             (unread, Outcome::Accepted),
             (cancelled, Outcome::Closed),
-            (close, Outcome::SocketClosed),
             (running, Outcome::Retired),
         ] {
             assert_eq!(finished(stack.take_result(command)), outcome);
         }
+        stack.closed(close);
     });
 }
 
@@ -1238,7 +1235,7 @@ fn a_closed_socket_leaves_no_neighbor_asked_for() {
         assert!(send_next(stack, at(0)).is_err());
         let close = stack.close(socket).unwrap();
         assert_eq!(finished(stack.take_result(gone)), Outcome::Closed);
-        assert_eq!(finished(stack.take_result(close)), Outcome::SocketClosed);
+        stack.closed(close);
         assert!(
             stack.poll_demand(at(0)).is_none(),
             "nobody needs the answer"
@@ -1821,7 +1818,7 @@ struct Ledger<'n, B> {
     /// In the application's hands, with the group each was taken for.
     held: Vec<(Block<'n, B, SIZE>, usize)>,
     /// Commands running, with their blocks' groups.
-    running: Vec<(crate::CommandId<B>, usize)>,
+    running: Vec<(crate::WorkId, usize)>,
     /// Datagrams waiting in each socket, by group.
     received: [Vec<usize>; 2],
 }
@@ -1943,7 +1940,7 @@ fn walk_blocks<B: Brand>(right: NetworkClaim<B>, seed: u64) {
                 let close = stack.close(id).unwrap();
                 ledger.received[socket].clear();
                 ledger.harvest(&mut stack);
-                stack.take_result(close);
+                stack.closed(close);
                 sockets[socket] = Some(open(&mut stack, socket));
             }
             8 => {

@@ -84,9 +84,9 @@ fn publishing_counts_its_walks_ends_and_frames() {
         // The port refuses for room before any fill, so every frame it was
         // asked to fill is one it took.
         assert_eq!(total.materialised, u32::try_from(sent.len()).unwrap());
-        // Each datagram's end is told once, by its socket's ended chain.
+        // What the port took ended with its frame, and no ended chain told it.
         assert_eq!(results.len(), 8);
-        assert_eq!(total.told, 9, "the first datagram and the eight after it");
+        assert_eq!(total.told, 0);
         // Each sent datagram was visited by the walk that chose it; a walk is
         // one a frame or a publishing's end, and none visits more than every
         // place of both sockets.
@@ -183,8 +183,8 @@ fn diagnostics_switched_on_count_from_the_next_turn() {
         assert!(on_turns > 0);
         assert_eq!(total.turns, u32::try_from(on_turns).unwrap());
         assert_eq!(
-            total.told, 8,
-            "the eight ends told while on, not the first's"
+            total.materialised, 8,
+            "the eight frames written while on, not the first's"
         );
     });
 }
@@ -238,7 +238,7 @@ fn a_reader_on_the_executor_takes_each_count_once() {
             }
             settle().await;
             let (first, taken) = (reader.take(), heard());
-            assert_eq!((first.told, first.turns), (8, turns(on, taken)));
+            assert_eq!((first.materialised, first.turns), (8, turns(on, taken)));
             assert_eq!(reader.take(), Diagnosis::NONE, "taken once");
 
             let _more = plan_send(&mut sockets[0], b"more").await;
@@ -249,7 +249,7 @@ fn a_reader_on_the_executor_takes_each_count_once() {
             let _late = plan_send(&mut sockets[0], b"late").await;
             settle().await;
             let second = reader.take();
-            assert_eq!((second.told, second.turns), (1, turns(taken, off)));
+            assert_eq!((second.materialised, second.turns), (1, turns(taken, off)));
 
             // Five stages a turn, one tick of this clock each.
             let ticks = |of: &Diagnosis| of.stage_ticks.iter().map(|t| t.count()).sum::<u64>();

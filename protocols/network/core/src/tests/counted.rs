@@ -89,7 +89,7 @@ fn send_to<B: core::fmt::Debug>(
     socket: &crate::SocketId<B>,
     remote: Remote,
     data: &[u8],
-) -> crate::CommandId<B> {
+) -> crate::WorkId {
     let block = filled(stack.pool(), data);
     stack.send(at(1), socket, remote, block).unwrap()
 }
@@ -155,12 +155,14 @@ fn ends_and_frames_count_where_they_are_told_and_built() {
         // A stale grant builds nothing.
         let stale = stack.poll_demand(at(1)).map(|demand| demand.grant());
         assert!(stale.is_none(), "the waiting one is not ready");
+        // What went ended with its frame, and the one that waits is taken back.
+        takes_back(stack);
         let told: Vec<_> =
             finite(core::iter::from_fn(|| stack.next_end(&ends, &counter))).collect();
-        assert_eq!(told.len(), 3);
+        assert_eq!(told.len(), 1);
         assert_eq!(
             counter.told.get(),
-            3,
+            1,
             "one a told end, none for the empty look"
         );
         // A short slot builds no frame either.
@@ -174,6 +176,15 @@ fn ends_and_frames_count_where_they_are_told_and_built() {
         );
         assert_eq!(counter.materialised.get(), 4);
     });
+}
+
+/// The core takes back the oldest that waits.
+fn takes_back<B: core::fmt::Debug>(stack: &mut Wide<'_, B>) {
+    let queued = stack.queued().next().unwrap();
+    assert_eq!(
+        stack.evict(queued, Eviction::MemoryPressure),
+        Evicted::TakenBack
+    );
 }
 
 /// Four works through the core: each step's answers, then the port's frames.
@@ -193,6 +204,7 @@ fn script<B: core::fmt::Debug>(
         let sent = stack.transmit(at(1), demand.grant(), unproduced, |_| true, counter);
         seen.push(std::format!("{sent:?}"));
     }
+    takes_back(stack);
     let told: Vec<_> = finite(core::iter::from_fn(|| stack.next_end(&ends, counter))).collect();
     seen.push(std::format!("{told:?}"));
     seen.push(std::format!("{:?}", stack.port_mut().sent));
@@ -209,7 +221,7 @@ fn a_count_that_is_off_hears_nothing_and_changes_nothing() {
     let mut on_seen = Vec::new();
     wide(|stack| on_seen = script(&on, stack));
     assert_eq!(on_seen, off_seen, "the same work, frames and ends");
-    assert!(on.walked.get() > 0 && on.told.get() == 3 && on.materialised.get() == 4);
+    assert!(on.walked.get() > 0 && on.told.get() == 1 && on.materialised.get() == 4);
 }
 
 #[test]

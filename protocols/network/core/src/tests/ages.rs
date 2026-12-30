@@ -138,7 +138,7 @@ fn send<B: core::fmt::Debug>(
     now: Instant,
     socket: &crate::SocketId<B>,
     to: [u8; 4],
-) -> crate::CommandId<B> {
+) -> crate::WorkId {
     let block = filled(net.pool(), b"waits");
     let remote = Remote {
         address: Ipv4Address::new(to),
@@ -241,8 +241,12 @@ fn a_declared_work_ends_by_its_age_with_its_tag() {
             .unwrap();
         net.tick(seconds(11), &mut ());
         assert_eq!(
-            net.next_declared_end(&voice.ends(), &()),
-            Some((work, 77, Outcome::Expired))
+            net.next_end(&voice.ends(), &()),
+            Some(crate::SocketEnd::Work {
+                work,
+                whose: crate::Whose::Produced(77),
+                outcome: Outcome::Expired,
+            })
         );
     });
 }

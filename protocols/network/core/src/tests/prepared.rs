@@ -124,7 +124,7 @@ fn a_socket_opened_again_sends_with_its_own_port_and_marking() {
         let first = stack.open(5000, dscp).unwrap();
         let _frame = sent(stack, at(1), &first, peer(), b"first");
         let close = stack.close(first).unwrap();
-        let _closed = finished(stack.take_result(close));
+        stack.closed(close);
         let second = stack.open(5001, best_effort()).unwrap();
         let frame = sent(stack, at(2), &second, peer(), b"second");
         assert_eq!(read(&frame).1, (5001, 7));

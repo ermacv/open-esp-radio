@@ -63,14 +63,11 @@ cancelled; `take` consumes the observer, so a result is read once and a credit's
 next command is out of its reach. Dropping an observer gives up the result, and
 the credit frees when the command has ended, whichever comes last.
 
-The service finds results only where the core tells them (`next_end`, see the
-core's README, "Work records"): a running command is never looked at to learn
-that it did not end. The service keeps, at each command's place in the core,
-the right to its result (`CommandId`) and the credit's tag it answers. A
-credit's tag and its command's place free at different times, so they need not
-be equal. A told end is matched by place and generation; one that is not this
-right's command leaves the right where it is. The result goes to its tag's
-place once, as before. A producer's works are kept and matched in the same way.
+The service finds results only where the core tells them, and keeps no table of what runs: a datagram's credit goes into
+the core with it and comes back with its end (the core's README, "Work records"). What the port took ends in the turn
+that wrote its frame, in the call that did (`Transmitted::ended`); every other end is told as the turn's last step
+(`next_end`). A producer's work ends in the same two ways, by its tag. A dropped socket's lanes come back once its close
+was told, which is behind each end of its commands, and nobody has a credit of it.
 
 **A service and all who use it are tasks of one executor.** What lies between them is
 `oer-portable-memory-hand-over`'s kind for that (`boundary.rs` names it once): no word there is
@@ -442,7 +439,7 @@ only these:
 | --- | --- |
 | `turns` | each turn counted, the stages' time is theirs |
 | `walked` | each running place a walk of the sockets' running chains visits, ready or not (`Core::demands`); a turn whose core is idle walks nothing |
-| `told` | each end an ended chain tells (`Core::next_end`), the sockets' in the delivery and the producer's |
+| `told` | each end that `Core::next_end` tells, the sockets' in the delivery and the producer's: what the port took is not among them, for its end came with its frame |
 | `return_batches`, `blocks_returned`, `credits_restored` | each return batch that took something (`returns_of`, in a turn or a pass of the wait), the blocks it brought home and the receive loans it gave back to the pool's account |
 | `no_credit`, `no_credit_loans` | each `NotLent::NoCredit` refusal in `NetworkOwner::take_frame`, and the loans out of the account at the refusal |
 | `materialised` | each frame `NetworkOwner::publish` wrote whole in the port's slot, whatever the port answers |

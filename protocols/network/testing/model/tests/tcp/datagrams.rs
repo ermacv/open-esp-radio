@@ -1,6 +1,7 @@
 //! Our datagrams against smoltcp's: what it says of a port nobody has, and what a
 //! router says of a datagram too large for its way.
 
+use oer_portable_values_bounded::Index;
 use oer_protocols_network_core::{
     Arrival, DatagramSize, Ipv4, Mtu, PrefixLength, Undelivered, WhyUndelivered,
 };
@@ -83,7 +84,9 @@ fn send(way: Way, datagrams: &[(u16, usize)]) -> (Vec<Option<Undelivered>>, Vec<
                 address: Ipv4Address::new(THEIR_IP),
                 port: *to,
             };
-            let command = net.send(at(now), &ours, remote, block).unwrap();
+            let _work = net
+                .send(at(now), &ours, remote, block, Index::FIRST)
+                .unwrap();
             // A question to the neighbor and its answer come before the datagram.
             for _ in 0..4 {
                 while let Some(demand) = net.poll_demand(at(now)) {
@@ -111,7 +114,7 @@ fn send(way: Way, datagrams: &[(u16, usize)]) -> (Vec<Option<Undelivered>>, Vec<
                     net.input(at(now), &frame, &mut ());
                 }
             }
-            net.drop_observer(command);
+            while net.next_end(&ours.ends(), &()).is_some() {}
             heard.push(net.receive(&ours).unwrap().map(|arrival| match arrival {
                 Arrival::Undelivered(word) => {
                     assert_eq!(word.remote, remote);

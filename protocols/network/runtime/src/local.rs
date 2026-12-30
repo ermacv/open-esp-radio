@@ -17,7 +17,7 @@ use oer_portable_time_values::Instant;
 use oer_protocols_network_contracts_ethernet::FramePort;
 use oer_protocols_network_core::{
     Count, DatagramSize, Declined, Ends, Flow, NetworkOwner, OpenRefused, Outcome, Payload, Remote,
-    SendRefusal, Serves, SocketId, Streams, TagState, Undelivered, WorkId,
+    SendRefusal, Serves, SocketEnd, SocketId, Streams, TagState, Undelivered, Whose, WorkId,
 };
 
 use crate::boundary::Bell;
@@ -89,8 +89,7 @@ pub trait Produce {
     fn refused(&mut self, tag: Self::Tag, reason: SendRefusal);
 
     /// `work` ended with `outcome`, its one answer. Its data leaves the
-    /// producer here; an [`Outcome::Unknown`] is never sent again by the
-    /// service.
+    /// producer here, and the service sends it no second time.
     fn ended(&mut self, work: Work<Self::Tag>, outcome: Outcome);
 
     /// A datagram this producer's socket sent did not arrive, as somebody on the way
@@ -317,6 +316,24 @@ impl<B, T: Copy> Binding<B, T> {
     }
 }
 
+/// The next that `next` gives of a declared work. A producer's socket sends no other, and nobody hears of its close.
+fn declared_end<T, const CREDITS: usize>(
+    next: impl FnMut() -> Option<SocketEnd<T, CREDITS>>,
+) -> Option<(WorkId, T, Outcome)> {
+    core::iter::from_fn(next).find_map(|end| match end {
+        SocketEnd::Work {
+            work,
+            whose: Whose::Produced(tag),
+            outcome,
+        } => Some((work, tag, outcome)),
+        SocketEnd::Work {
+            whose: Whose::Credit(_),
+            ..
+        }
+        | SocketEnd::Closed => None,
+    })
+}
+
 impl<T: Copy> Hold<T> {
     /// Whether what it waits for came.
     fn released<B>(&self, open: usize, credits: usize, owner: &impl Owner<B, T>) -> bool {
@@ -495,7 +512,7 @@ impl<
         ends: &Ends<B>,
         count: &impl Count,
     ) -> Option<(WorkId, T, Outcome)> {
-        Self::next_declared_end(self, ends, count)
+        declared_end(|| self.next_end(ends, count))
     }
 
     fn next_undelivered(&mut self, socket: &SocketId<B>) -> Option<Undelivered> {
@@ -559,7 +576,7 @@ impl<
         ends: &Ends<B>,
         count: &impl Count,
     ) -> Option<(WorkId, T, Outcome)> {
-        self.owner.next_declared_end(ends, count)
+        declared_end(|| self.owner.next_end(ends, count))
     }
 
     fn next_undelivered(&mut self, socket: &SocketId<B>) -> Option<Undelivered> {
