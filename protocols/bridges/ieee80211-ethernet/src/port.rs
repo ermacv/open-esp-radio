@@ -25,8 +25,8 @@ use oer_protocols_network_wire::ip::Dscp;
 use crate::lanes::{Down, Interface, Marking, PRIORITIES, Peers, Said, Station, Unheard, at};
 use crate::qos;
 
-/// The reading ends of what comes from the radio: the words in their order, the units, the frames
-/// that were copied, and the places that come home empty.
+/// The reading ends of what comes from the radio: the words in their order, the units, and the places that come
+/// home empty.
 type FromRadio<
     'p,
     B,
@@ -40,9 +40,8 @@ type FromRadio<
     N,
     M,
 > = (
-    WakingSpscReceiver<'p, Down<B, PEERS, MSDU>, LANE, M, Unheard>,
+    WakingSpscReceiver<'p, Down<B, C, PEERS, MSDU>, LANE, M, Unheard>,
     WakingSpscReceiver<'p, LentData<L, PEERS>, UNITS, Unheard, N>,
-    WakingSpscReceiver<'p, CopiedFrame<C>, COPIES, Unheard, Unheard>,
     WakingSpscReceiver<'p, C, COPIES, M, Unheard>,
 );
 
@@ -67,6 +66,17 @@ pub(crate) struct Link {
     station: Station,
     /// Its number among the changes that this end read: another link of the peer has another.
     number: u32,
+}
+
+impl Interface {
+    /// Whom a link to `station` reaches.
+    fn reaches(self, station: Eui48) -> Reaches {
+        match (self, station.kind()) {
+            (Self::Station, _) => Reaches::Everyone,
+            (Self::AccessPoint, Eui48Kind::Individual(_)) => Reaches::Station(station),
+            (Self::AccessPoint, Eui48Kind::Group(_)) => Reaches::Groups,
+        }
+    }
 }
 
 /// A buffer that came, with the number of the link that its peer had then ([`Link::number`]).
@@ -130,10 +140,9 @@ pub struct Port<
     M,
     H,
 > {
-    lane: WakingSpscReceiver<'p, Down<B, PEERS, MSDU>, LANE, M, Unheard>,
+    lane: WakingSpscReceiver<'p, Down<B, C, PEERS, MSDU>, LANE, M, Unheard>,
     answers: WakingSpscSender<'p, network::Answer<B, PEERS, MSDU>, BUFFERS, N, Unheard>,
     units: WakingSpscReceiver<'p, LentData<L, PEERS>, UNITS, Unheard, N>,
-    written: WakingSpscReceiver<'p, CopiedFrame<C>, COPIES, Unheard, Unheard>,
     empty: WakingSpscReceiver<'p, C, COPIES, M, Unheard>,
     places: WakingSpscSender<'p, C, COPIES, N, Unheard>,
     giving: Giving,
@@ -174,19 +183,7 @@ impl<
     /// The end, made in `place`, where it stays.
     pub(crate) fn place(
         place: &'p mut MaybeUninit<Self>,
-        (lane, units, written, empty): FromRadio<
-            'p,
-            B,
-            L,
-            C,
-            PEERS,
-            MSDU,
-            UNITS,
-            COPIES,
-            LANE,
-            N,
-            M,
-        >,
+        (lane, units, empty): FromRadio<'p, B, L, C, PEERS, MSDU, UNITS, COPIES, LANE, N, M>,
         (answers, places): ToRadio<'p, B, C, PEERS, MSDU, BUFFERS, COPIES, N>,
         (marks, marked): (Marking<'p>, &'p N),
         (interface, links): (Interface, &'p mut [Option<Link>; PEERS]),
@@ -195,7 +192,6 @@ impl<
             lane,
             answers,
             units,
-            written,
             empty,
             places,
             giving: Giving::Goes,
@@ -213,20 +209,11 @@ impl<
         })
     }
 
-    /// Whom a link to `station` reaches.
-    fn reaches(&self, station: Eui48) -> Reaches {
-        match (self.interface, station.kind()) {
-            (Interface::Station, _) => Reaches::Everyone,
-            (Interface::AccessPoint, Eui48Kind::Individual(_)) => Reaches::Station(station),
-            (Interface::AccessPoint, Eui48Kind::Group(_)) => Reaches::Groups,
-        }
-    }
-
     /// The link that the interface is up with: a station's access point, an access point's group.
     fn bearer(&self) -> Option<Link> {
         self.links.iter().flatten().copied().find(|link| {
             matches!(
-                self.reaches(link.station.address),
+                self.interface.reaches(link.station.address),
                 Reaches::Everyone | Reaches::Groups
             )
         })
@@ -248,9 +235,9 @@ impl<
     H: Stands,
 > Port<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>
 {
-    /// Take from the lane up to the next unit, which is read next.
+    /// Take from the lane up to the next unit, which is read next, and no more buffers than there is room for.
     fn pull(&mut self) {
-        while self.front.is_lane() {
+        while self.front.is_lane() && !self.came.is_full() {
             match self.lane.try_receive() {
                 None => {
                     // The network has read all there is: the radio is told of the cells once, for
@@ -269,7 +256,7 @@ impl<
                     self.keep(Came { grant, link });
                 }
                 Some(Down::Unit) => {
-                    // It lay there before its word did.
+                    // It lay there before its word did: `UnitCell` alone writes the two.
                     let Some(data) = self.units.try_receive_held() else {
                         continue;
                     };
@@ -278,11 +265,7 @@ impl<
                         next: NextMsdu::FIRST,
                     };
                 }
-                Some(Down::Copy) => {
-                    if let Some(frame) = self.written.try_receive() {
-                        self.front = Front::Copied(frame);
-                    }
-                }
+                Some(Down::Copy(frame)) => self.front = Front::Copied(frame),
                 Some(Down::Gone) => self.close(),
             }
         }
@@ -290,8 +273,11 @@ impl<
 
     /// A buffer came: it is answered in its turn, behind those before it.
     fn keep(&mut self, came: Came<B, PEERS, MSDU>) {
-        if let Err(came) = self.came.push_back(came) {
-            self.unused(came.grant);
+        if let Err(came) = self.came.push_back(came)
+            // `pull` takes none from the lane while there is no room for it here.
+            && let Some(cell) = self.answers.try_reserve()
+        {
+            cell.send(came.grant.unused());
         }
     }
 
@@ -308,17 +294,6 @@ impl<
         self.seen = Links::Changed;
         self.marks.read.raise(this);
         self.marked.notify();
-    }
-
-    /// Give a buffer back in which nothing was written.
-    fn unused(&self, grant: network::Grant<B, PEERS, MSDU>) {
-        self.answer(grant.unused());
-        self.answers.flush();
-    }
-
-    /// Answer: there is a cell for each buffer that is out.
-    fn answer(&self, answer: network::Answer<B, PEERS, MSDU>) {
-        let _sent = self.answers.try_send_held(answer);
     }
 
     /// Tell the radio that it gets no more places to copy into, once.
@@ -359,7 +334,9 @@ impl<
 
     fn raise(&mut self, destination: Eui48, priority: Priority) -> Way {
         let link = Peer::<PEERS>::every().find_map(|peer| {
-            let reaches = self.reaches(peer.index().read(self.links)?.station.address);
+            let reaches = self
+                .interface
+                .reaches(peer.index().read(self.links)?.station.address);
             reaches.has(destination).then_some((peer, reaches))
         });
         let Some((peer, reaches)) = link else {
@@ -389,40 +366,49 @@ impl<
             if self.came.is_empty() {
                 self.pull();
             }
-            let Some(Came { mut grant, link }) = self.came.pop_front() else {
+            // The cell of its answer first: there is one for each buffer that is out, and without one it stays.
+            let Self {
+                answers,
+                came,
+                links,
+                raised,
+                interface,
+                ..
+            } = self;
+            let Some(cell) = answers.try_reserve() else {
+                return Lent::None;
+            };
+            let Some(Came { mut grant, link }) = came.pop_front() else {
                 return Lent::None;
             };
             let index = grant.peer().index();
-            let Some(now) = index
-                .read(self.links)
-                .filter(|now| link == Some(now.number))
-            else {
+            let Some(now) = index.read(links).filter(|now| link == Some(now.number)) else {
                 // The link ended that it was lent for.
-                self.unused(grant);
+                cell.send(grant.unused());
                 continue;
             };
             let (this, asked) = (Peers::one(grant.peer()), grant.priorities());
             let of = Asked {
-                reaches: self.reaches(now.station.address),
+                reaches: interface.reaches(now.station.address),
                 priorities: qos::priorities(grant.priorities()),
             };
             // The buffer cleared the engine's bits, and "more" sets them again.
             for priority in asked.each() {
-                let raised = at(priority).slot(&mut self.raised);
+                let raised = at(priority).slot(raised);
                 *raised = raised.without(this);
             }
             match write(of, &mut Slot::new(grant.frame())) {
-                Answer::Unused => self.unused(grant),
+                Answer::Unused => cell.send(grant.unused()),
                 Answer::Written { frame, more } => {
                     if more != More::NONE {
                         for priority in asked.each() {
-                            let raised = at(priority).slot(&mut self.raised);
+                            let raised = at(priority).slot(raised);
                             *raised = raised.and(this);
                         }
                     }
                     let more = network::More::of(more.frames());
                     let payload = Length::clamped(frame.octets().saturating_sub(HEADER_LEN));
-                    self.answer(grant.written(payload, more));
+                    cell.send_held(grant.written(payload, more));
                 }
             }
             return Lent::One;
@@ -432,7 +418,8 @@ impl<
     /// A frame to a group goes over the group's link, which never sleeps.
     fn sleeps(&self, station: Eui48) -> Duration {
         let links = self.links.iter().flatten();
-        let mut to_it = links.filter(|link| self.reaches(link.station.address).has(station));
+        let mut to_it =
+            links.filter(|link| self.interface.reaches(link.station.address).has(station));
         to_it
             .next()
             .map_or(Duration::ZERO, |link| link.station.sleeps)
@@ -517,8 +504,11 @@ impl<
     fn poll_home(&mut self, cx: &mut Context<'_>, mut home: impl FnMut(C)) -> Poll<()> {
         self.close();
         loop {
-            while let Some(came) = self.came.pop_front() {
-                self.unused(came.grant);
+            // Without a cell the rest stays: the next look gives it back.
+            while let Some(cell) = self.answers.try_reserve()
+                && let Some(came) = self.came.pop_front()
+            {
+                cell.send(came.grant.unused());
             }
             if let Front::Copied(frame) = core::mem::replace(&mut self.front, Front::Lane) {
                 self.out = self.out.saturating_sub(1);

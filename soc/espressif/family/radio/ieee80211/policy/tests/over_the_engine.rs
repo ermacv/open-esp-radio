@@ -2,6 +2,7 @@
 //! it as an image's do, a chain at a time through the port, and none is told it by hand.
 
 use core::mem::MaybeUninit;
+use core::num::NonZeroU16;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use std::collections::VecDeque;
@@ -20,15 +21,14 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     SupportedChannel, Width,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Carrying, CopyPermit, EngineData, EngineOfStation, FragmentContext, InterfacePolicy,
-    LendPermit, NewLink, Part, Peer, PeerPlace, ReceivePolicy, ReceiveRule, Room, RoomOf,
-    StationLink, Told, Turn,
+    Carrying, EngineData, EngineOfStation, FragmentContext, InterfacePolicy, NewLink, Part, Peer,
+    PeerPlace, ReceivePolicy, ReceiveRule, RoomOf, StationLink, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::DataEvent;
 use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, Stranger, UnitDesk, UnitTicket};
-use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{
-    Answer, Grant, More, OnItsOwnHart, Receives, Sends,
+    Answer, First, Gives, GivesPlaces, Grant, GrantWay, More, OnItsOwnHart, Receives, Room, Sends,
+    TakesGrant, TakesNone,
 };
 use oer_protocols_ieee80211_core_datapath::plane::{BssData, LinkRates, PeerLink};
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
@@ -42,7 +42,7 @@ use oer_protocols_ieee80211_testing_model::{
     ModelLent, ModelPort, ModelRoom, StationModel,
 };
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
-use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, DataLinkEnds, MsduParts, PeerQos};
+use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, DataLinkEnds, PeerQos};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::ht::ht_peer_capabilities;
 use oer_protocols_ieee80211_wire::phy::DataRate;
@@ -99,14 +99,23 @@ struct Net {
 
 impl Receives<ModelLent, 1> for Net {
     fn round_begins(&mut self) {}
+    type Cell<'n>
+        = TakesNone
+    where
+        Self: 'n;
+    type Places<'n>
+        = TakesNone
+    where
+        Self: 'n;
+
     fn room(&self, _: Peer<1>) -> Room {
-        Room::new(0, 0)
+        Room::NoneYet
     }
-    fn lent(&mut self, _: LendPermit, _: LentData<ModelLent, 1>) {
-        unreachable!("nothing is received");
+    fn give(&mut self, _: Peer<1>, _: First, _: NonZeroU16) -> Gives<TakesNone, TakesNone> {
+        Gives::NoneYet
     }
-    fn copied(&mut self, _: Peer<1>, _: CopyPermit, _: MsduParts<'_>) {
-        unreachable!("nothing is received");
+    fn places(&mut self, _: Peer<1>, _: NonZeroU16) -> GivesPlaces<TakesNone> {
+        GivesPlaces::NoneYet
     }
 }
 
@@ -123,13 +132,24 @@ impl Sends<ModelRoom, 1, MSDU> for Net {
         }
         raised
     }
-    fn grant(&mut self, mut grant: Grant<ModelRoom, 1, MSDU>) {
-        grant.frame()[..ETHERNET].copy_from_slice(&[2, 0, 0, 0, 0, 9, 2, 0, 0, 0, 0, 1, 8, 0]);
-        let answer = grant.written(Length::constant::<40>(), More::of(1));
-        self.answers.push_back(answer);
+    type Way<'n>
+        = &'n mut Self
+    where
+        Self: 'n;
+
+    fn way(&mut self, _: Peer<1>) -> GrantWay<Self::Way<'_>> {
+        GrantWay::Free(self)
     }
     fn answer(&mut self) -> Option<Answer<ModelRoom, 1, MSDU>> {
         self.answers.pop_front()
+    }
+}
+
+impl TakesGrant<ModelRoom, 1, MSDU> for &mut Net {
+    fn grant(self, mut grant: Grant<ModelRoom, 1, MSDU>) {
+        grant.frame()[..ETHERNET].copy_from_slice(&[2, 0, 0, 0, 0, 9, 2, 0, 0, 0, 0, 1, 8, 0]);
+        let answer = grant.written(Length::constant::<40>(), More::of(1));
+        self.answers.push_back(answer);
     }
 }
 

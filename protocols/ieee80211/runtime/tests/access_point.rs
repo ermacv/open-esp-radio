@@ -5,6 +5,7 @@
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
+use core::num::NonZeroU16;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use oer_portable_values_power::Dbm;
@@ -30,17 +31,17 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_core_datapath::engine::{
     AccessPointCommanded as _, BSS_COMMANDS, BssCommand, BssEnd, BssEndWord, BssFacts, BssKeys,
     BssSays, BssSwitch, BssTickets, BssWord, Client, ClientCommand, ClientEnd, ClientEndWord,
-    ClientWord, CopyPermit, Done, EngineData, EngineOfAccessPoint, FragmentContext, FrameClass,
-    FrameEnd, FrameGoes, FrameOrder, FrameTo, GivenFrame, InterfacePolicy, LendPermit, Peer,
-    PeerOf, QueryCommand, QueryEnd, QueryWord, Question, ReceivePolicy, Rest, Room, SaysHow,
-    Starts, Switches, Told, Turn, WatchWord, Watched,
+    ClientWord, Done, EngineData, EngineOfAccessPoint, FragmentContext, FrameClass, FrameEnd,
+    FrameGoes, FrameOrder, FrameTo, GivenFrame, InterfacePolicy, Peer, PeerOf, QueryCommand,
+    QueryEnd, QueryWord, Question, ReceivePolicy, Rest, SaysHow, Starts, Switches, Told, Turn,
+    WatchWord, Watched,
 };
 use oer_protocols_ieee80211_core_datapath::heard::{
     Heard, Shares as UnitShares, Stranger, UnitDesk, UnitTicket,
 };
-use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{
-    Answer, Grant, OnItsOwnHart, Receives, Sends,
+    Answer, First, Gives, GivesPlaces, GrantWay, NoWay, OnItsOwnHart, Receives, Room, Sends,
+    TakesNone,
 };
 use oer_protocols_ieee80211_core_datapath::plane::{BssData, PeerLink};
 use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
@@ -80,7 +81,7 @@ use oer_protocols_ieee80211_wire::ap::profile::{Advertisement, ApChannel, Legacy
 use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
 use oer_protocols_ieee80211_wire::country::BssCountry;
-use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, DataLinkEnds, MsduParts, PeerQos};
+use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, DataLinkEnds, PeerQos};
 use oer_protocols_ieee80211_wire::eapol::{Nonce, ReplayCounter};
 use oer_protocols_ieee80211_wire::extensions::wmm::{
     TxopLimit, Uapsd, WmmAcParameters, WmmParameterSet,
@@ -137,11 +138,24 @@ struct Nobody;
 
 impl Receives<ModelLent, PEERS> for Nobody {
     fn round_begins(&mut self) {}
-    fn room(&self, _peer: Peer<PEERS>) -> Room {
-        Room::new(0, 0)
+    type Cell<'n>
+        = TakesNone
+    where
+        Self: 'n;
+    type Places<'n>
+        = TakesNone
+    where
+        Self: 'n;
+
+    fn room(&self, _: Peer<PEERS>) -> Room {
+        Room::NoneYet
     }
-    fn lent(&mut self, _: LendPermit, _: LentData<ModelLent, PEERS>) {}
-    fn copied(&mut self, _: Peer<PEERS>, _: CopyPermit, _: MsduParts<'_>) {}
+    fn give(&mut self, _: Peer<PEERS>, _: First, _: NonZeroU16) -> Gives<TakesNone, TakesNone> {
+        Gives::NoneYet
+    }
+    fn places(&mut self, _: Peer<PEERS>, _: NonZeroU16) -> GivesPlaces<TakesNone> {
+        GivesPlaces::NoneYet
+    }
 }
 
 impl Sends<ModelRoom, PEERS, MSDU> for Nobody {
@@ -154,8 +168,14 @@ impl Sends<ModelRoom, PEERS, MSDU> for Nobody {
     fn raised(&mut self) -> QueueSet<PEERS> {
         QueueSet::EMPTY
     }
-    fn grant(&mut self, _: Grant<ModelRoom, PEERS, MSDU>) {
-        panic!("nothing was raised");
+    type Way<'n>
+        = NoWay
+    where
+        Self: 'n;
+
+    /// Nothing was raised.
+    fn way(&mut self, _: Peer<PEERS>) -> GrantWay<NoWay> {
+        GrantWay::Taken
     }
     fn answer(&mut self) -> Option<Answer<ModelRoom, PEERS, MSDU>> {
         None

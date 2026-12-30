@@ -215,7 +215,7 @@ fn a_place_wakes_a_radio_that_lacked_one() {
     model.preemption_bound = Some(PREEMPTIONS);
     model.check(|| {
         let (radio, port) = ends();
-        let _ = radio.room(peer());
+        let _ = radio.places(peer(), core::num::NonZeroU16::MIN);
         // Each word once by this thread.
         port.take_places(|| None);
         let mut cx = Context::from_waker(Waker::noop());
@@ -231,7 +231,7 @@ fn a_place_wakes_a_radio_that_lacked_one() {
         assert!(radio.poll_end_copies(&mut cx).is_pending());
         let _ = port.register(&mut cx);
         assert!(radio.poll_end_copies(&mut cx).is_ready());
-        let _ = radio.room(peer());
+        let _ = radio.places(peer(), core::num::NonZeroU16::MIN);
         assert!(radio.poll_receives(&mut cx).is_pending());
         rest(radio, port);
     });

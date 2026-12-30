@@ -32,6 +32,8 @@ use oer_board_identity::DeviceId;
 use oer_build_image_bundle::ImageBundle;
 use oer_lab_client::client::{Client, Running};
 pub use oer_lab_model::ANY;
+/// The lines by which a program works with a reference peer on its board's console.
+pub use oer_lab_model::peer_line;
 
 pub use choice::Asked;
 use choice::{Choice, Laboratory, Lease};

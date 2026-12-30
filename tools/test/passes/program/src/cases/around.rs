@@ -6,17 +6,19 @@
 
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
+use core::num::NonZeroU16;
 use core::task::Context;
 
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{BackoffDraw, BackoffSource, RxMetadata, Signal};
-use oer_protocols_ieee80211_core_datapath::engine::{CopyPermit, LendPermit, Peer, Room, Told};
+use oer_protocols_ieee80211_core_datapath::engine::{Peer, Told};
 use oer_protocols_ieee80211_core_datapath::heard::{Heard, Stranger, UnitDesk, UnitTicket};
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{
-    Answer, Grant, More, OnItsOwnHart, Receives, Sends,
+    Answer, CopiesFrames, First, Gives, GivesPlaces, Grant, GrantWay, LendsUnit, More,
+    OnItsOwnHart, Receives, Room, Sends, TakesGrant,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
 use oer_protocols_ieee80211_runtime::data::{NetworkReady, NetworkWake};
@@ -162,13 +164,45 @@ impl Receives<PortLent, PEERS> for Network {
             self.takes = Takes::Now;
         }
     }
+    type Cell<'n>
+        = &'n mut Self
+    where
+        Self: 'n;
+    type Places<'n>
+        = Copies<'n>
+    where
+        Self: 'n;
+
     fn room(&self, _: Peer<PEERS>) -> Room {
         match self.takes {
-            Takes::Now | Takes::Again => Room::new(TOGETHER as u8, 4),
-            Takes::Nothing => Room::new(0, 0),
+            Takes::Now | Takes::Again => Room::Some,
+            Takes::Nothing => Room::NoneYet,
         }
     }
-    fn lent(&mut self, _: LendPermit, data: LentData<PortLent, PEERS>) {
+    fn give(
+        &mut self,
+        peer: Peer<PEERS>,
+        first: First,
+        most: NonZeroU16,
+    ) -> Gives<&mut Self, Copies<'_>> {
+        match (self.takes, first) {
+            (Takes::Now | Takes::Again, First::Cell) => Gives::Cell(self),
+            (_, First::Cell | First::Places) => match self.places(peer, most) {
+                GivesPlaces::Places(places) => Gives::Places(places),
+                GivesPlaces::NoneYet => Gives::NoneYet,
+            },
+        }
+    }
+    fn places(&mut self, _: Peer<PEERS>, most: NonZeroU16) -> GivesPlaces<Copies<'_>> {
+        match self.takes {
+            Takes::Now | Takes::Again => GivesPlaces::Places(Copies(self, most.get().min(4))),
+            Takes::Nothing => GivesPlaces::NoneYet,
+        }
+    }
+}
+
+impl LendsUnit<PortLent, PEERS> for &mut Network {
+    fn lend(self, data: LentData<PortLent, PEERS>) {
         self.heard += 1;
         if self.does == Does::Keeps {
             self.kept.push_back(data);
@@ -181,9 +215,17 @@ impl Receives<PortLent, PEERS> for Network {
             self.held.push_back((peer, data));
         }
     }
-    /// Its copy into a place of the network's is the bridge's, which is not here.
-    fn copied(&mut self, _: Peer<PEERS>, _: CopyPermit, _: MsduParts<'_>) {
-        self.heard += 1;
+}
+
+/// So many places of the network's. Its copy into one is the bridge's, which is not here.
+pub(crate) struct Copies<'n>(&'n mut Network, u16);
+
+impl CopiesFrames for Copies<'_> {
+    fn count(&self) -> u16 {
+        self.1
+    }
+    fn copy(&mut self, _: MsduParts<'_>) {
+        self.0.heard += 1;
     }
 }
 
@@ -201,7 +243,21 @@ impl Sends<PortRoom, PEERS, MSDU> for Network {
     fn raised(&mut self) -> QueueSet<PEERS> {
         core::mem::replace(&mut self.raised, QueueSet::EMPTY)
     }
-    fn grant(&mut self, mut grant: Grant<PortRoom, PEERS, MSDU>) {
+    type Way<'n>
+        = &'n mut Self
+    where
+        Self: 'n;
+
+    fn way(&mut self, _: Peer<PEERS>) -> GrantWay<Self::Way<'_>> {
+        GrantWay::Free(self)
+    }
+    fn answer(&mut self) -> Option<Answer<PortRoom, PEERS, MSDU>> {
+        self.answers.pop_front()
+    }
+}
+
+impl TakesGrant<PortRoom, PEERS, MSDU> for &mut Network {
+    fn grant(self, mut grant: Grant<PortRoom, PEERS, MSDU>) {
         let of = grant.peer();
         let mine = self.held.iter().position(|(peer, _)| *peer == of);
         let answer = match mine.and_then(|at| self.held.remove(at)) {
@@ -236,9 +292,6 @@ impl Sends<PortRoom, PEERS, MSDU> for Network {
             None => grant.unused(),
         };
         self.answers.push_back(answer);
-    }
-    fn answer(&mut self) -> Option<Answer<PortRoom, PEERS, MSDU>> {
-        self.answers.pop_front()
     }
 }
 

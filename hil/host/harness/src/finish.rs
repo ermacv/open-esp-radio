@@ -22,6 +22,10 @@ pub(crate) trait Board {
     fn examine(&self) -> Result<serde_json::Value, String>;
     /// A link on the board's console, opened without a reset.
     fn connect(&self) -> Result<Link, String>;
+    /// Write the scenario's guest and start it: its console.
+    fn takes_its_guest(&self) -> Result<Box<dyn crate::guest::Wire>, String>;
+    /// Write the scenario's own image again and start it.
+    fn takes_its_own(&self) -> Result<(), String>;
 }
 
 /// How long finishing waits for the device.

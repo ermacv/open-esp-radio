@@ -65,8 +65,12 @@
 //! - a waiting unit of a link the controller holds is refused when it
 //!   reaches the head ([`RxRefusal::LinkHeld`]).
 
-use crate::network::Receives;
+use crate::network::{
+    CopiesFrames, First, Gives, GivesPlaces, LendsUnit, Receives, Room, TakesNone,
+};
+use core::marker::PhantomData;
 use core::mem::MaybeUninit;
+use core::num::NonZeroU16;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, Length};
@@ -74,7 +78,7 @@ use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Aggregation, DataPlanePort, InterfaceRole, Lendable, PhyRate, ReceivePort, Received,
     Rest as PortRest, Round, RxCryptoStatus, RxEvidence, RxHead, RxHeader, RxMeta, RxMetadata,
-    UnitHandle, UnitRef, VifRole,
+    UnitHandle, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
 use oer_protocols_ieee80211_wire::ccmp::{
@@ -111,48 +115,9 @@ use oer_protocols_ieee80211_wire::block_ack::frame::{
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::qos::Tid;
 use pressure::{
-    Decision, Frees, Kind, Lies, Link, Need, Part, Places, Pressure, Slotted, Stands, Then, Unit,
+    Decision, Frees, Kind, Lies, Link, Need, Part, Places, Pressure, Slotted, Stands, Takes, Then,
+    Unit,
 };
-
-/// What the network takes of received frames now: units it borrows in
-/// place, and frames it copies into its own storage. A value the engine
-/// spends: each delivery takes a permit, so a delivery is never refused.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Room {
-    lend: u8,
-    copy: u8,
-}
-
-impl Room {
-    /// Room to borrow `lend` units and to copy `copy` frames.
-    pub const fn new(lend: u8, copy: u8) -> Self {
-        Self { lend, copy }
-    }
-
-    /// Whether there is none of either.
-    const fn is_none(self) -> bool {
-        self.lend == 0 && self.copy == 0
-    }
-
-    /// A permit to lend one unit, when there is room.
-    fn lend(&mut self) -> Option<LendPermit> {
-        self.lend = self.lend.checked_sub(1)?;
-        Some(LendPermit(()))
-    }
-
-    /// A permit to copy one frame, when there is room.
-    fn copy(&mut self) -> Option<CopyPermit> {
-        self.copy = self.copy.checked_sub(1)?;
-        Some(CopyPermit(()))
-    }
-
-    /// A permit for each of the first of `count` frames that there is room for; `None`: for none.
-    fn copies(&mut self, count: u16) -> Option<Copies> {
-        let copies = u8::try_from(count).unwrap_or(u8::MAX).min(self.copy);
-        self.copy = self.copy.saturating_sub(copies);
-        (copies != 0).then_some(Copies(copies))
-    }
-}
 
 /// Whether the rounds read the ring.
 ///
@@ -165,30 +130,6 @@ pub enum Reading {
     Reads,
     /// The ring is left: what waits goes first, as its network has room or its time is over.
     Drains,
-}
-
-/// A permit to lend one unit: the network's room, spent.
-#[derive(Debug)]
-pub struct LendPermit(());
-
-/// A permit to copy one frame: the network's room, spent.
-#[derive(Debug)]
-pub struct CopyPermit(());
-
-/// A permit for each of some MSDUs of one unit, one at least: the room for them was spent as this value
-/// was made ([`Room::copies`]).
-#[derive(Debug)]
-struct Copies(u8);
-
-impl Copies {
-    /// How many.
-    fn count(&self) -> u16 {
-        u16::from(self.0)
-    }
-
-    fn each(self) -> impl Iterator<Item = CopyPermit> {
-        (0..self.0).map(|_| CopyPermit(()))
-    }
 }
 
 /// Why a received unit was not delivered: the counts a controller reads
@@ -392,8 +333,8 @@ type Waiting<'r, 'id, H, const STAGING: usize> =
     Pressure<UnitHandle<'id, H>, WholeMsdu<'r>, STAGING, CONTEXTS>;
 
 /// What the rule decided of either.
-type Decided<'r, 'id, H, const PEERS: usize> =
-    Decision<Lendable<'id, H>, UnitHandle<'id, H>, WholeMsdu<'r>, Msdus, Peer<PEERS>>;
+type Decided<'r, 'id, H, C, S, const PEERS: usize> =
+    Decision<Lendable<'id, H>, UnitHandle<'id, H>, WholeMsdu<'r>, Msdus, Peer<PEERS>, C, S>;
 
 /// A unit has the slot of its place, which no other is in: a port gives places below its
 /// `STAGING`, as many as there are slots.
@@ -428,15 +369,46 @@ impl Slotted<CONTEXTS> for WholeMsdu<'_> {
     }
 }
 
-/// The line of the link that a unit came on, `sender` its peer: with what the peer's network
-/// takes now.
-fn link<L, N: Receives<L, PEERS>, const PEERS: usize>(
-    network: &N,
-    sender: Option<(Peer<PEERS>, Carrying)>,
-) -> Link<Peer<PEERS>> {
+/// The line of the link that a unit came on, `sender` its peer.
+const fn link<const PEERS: usize>(sender: Option<(Peer<PEERS>, Carrying)>) -> Link<Peer<PEERS>> {
     match sender {
-        Some((peer, Carrying::Carrying)) => Link::Carrying(peer, network.room(peer)),
+        Some((peer, Carrying::Carrying)) => Link::Carrying(peer),
         Some((_, Carrying::Held)) | None => Link::Held,
+    }
+}
+
+/// The network of a peer, asked for one unit.
+struct Of<'n, N, L, const PEERS: usize> {
+    network: &'n mut N,
+    peer: Peer<PEERS>,
+    lent: PhantomData<fn() -> L>,
+}
+
+/// How the core asks `network` for a peer's unit.
+const fn of<'n, L, N: Receives<L, PEERS>, const PEERS: usize>(
+    network: &'n mut N,
+) -> impl FnOnce(&Peer<PEERS>) -> Of<'n, N, L, PEERS> {
+    |peer| Of {
+        network,
+        peer: *peer,
+        lent: PhantomData,
+    }
+}
+
+impl<'n, L, N: Receives<L, PEERS>, const PEERS: usize> Takes for Of<'n, N, L, PEERS> {
+    type Cell = N::Cell<'n>;
+    type Places = N::Places<'n>;
+
+    fn room(&self) -> Room {
+        self.network.room(self.peer)
+    }
+
+    fn give(self, first: First, most: NonZeroU16) -> Gives<Self::Cell, Self::Places> {
+        self.network.give(self.peer, first, most)
+    }
+
+    fn places(self, most: NonZeroU16) -> GivesPlaces<Self::Places> {
+        self.network.places(self.peer, most)
     }
 }
 
@@ -787,29 +759,33 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         for line in LINES {
             let own = parts.own().of(line).map(IndividualAddress::get);
             loop {
+                let Section {
+                    round,
+                    network,
+                    now,
+                    ..
+                } = &mut *section;
                 let decision = self.delivery.pressure.next(
                     line,
                     |unit| {
-                        let view = section.round.unit(unit);
+                        let view = round.unit(unit);
                         let sender = view
                             .head
                             .header()
                             .and_then(|header| parts.sender(header.receiver, header.transmitter));
-                        (need(&view, own), link(&*section.network, sender))
+                        (need(&view, own), link(sender))
                     },
                     |msdu| {
                         let lane = msdu.lane();
-                        link(
-                            &*section.network,
-                            parts.sender(lane.receiver, lane.transmitter),
-                        )
+                        link(parts.sender(lane.receiver, lane.transmitter))
                     },
-                    section.now,
+                    of(&mut **network),
+                    *now,
                 );
                 if matches!(decision, Decision::Kept) {
                     break;
                 }
-                self.delivery.carry(section, decision);
+                self.delivery.carry(round, decision);
             }
         }
     }
@@ -829,15 +805,17 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
     {
         for line in LINES {
             let own = parts.own().of(line).map(IndividualAddress::get);
-            let decision = self.delivery.pressure.gives_way(line, |unit| {
-                match need(&section.round.unit(unit), own) {
-                    Need::Data(_, count) => count,
-                    // Its bytes stay as they were offered.
-                    Need::Unread(_) => 1,
-                }
-            });
+            let decision: Decided<'_, '_, _, TakesNone, TakesNone, PEERS> =
+                self.delivery.pressure.gives_way(line, |unit| {
+                    match need(&section.round.unit(unit), own) {
+                        Need::Data(_, count) => count,
+                        // Its bytes stay as they were offered.
+                        Need::Unread(_) => 1,
+                    }
+                });
             if !matches!(decision, Decision::Kept) {
-                self.delivery.carry(section, decision);
+                self.delivery
+                    .carry::<P, _, _, PEERS>(&mut section.round, decision);
                 return;
             }
         }
@@ -931,9 +909,10 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
                 ) {
                     Ok(None) => {}
                     Ok(Some(msdu)) => {
-                        let link = link(&*section.network, Some(from));
-                        let decision = self.delivery.pressure.offer_aside(msdu, I::ROLE, link, now);
-                        self.delivery.carry(section, decision);
+                        let asks = of(&mut *section.network);
+                        let line = (I::ROLE, link(Some(from)));
+                        let decision = self.delivery.pressure.offer_aside(msdu, line, asks, now);
+                        self.delivery.carry(&mut section.round, decision);
                     }
                     Err(reason) => self.delivery.refusals.count(reason),
                 }
@@ -1205,15 +1184,16 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         let from = (sender.from.peer.peer::<PEERS>(), sender.from.carrying);
         let link = match sender.from.held {
             HeldData::Kept(since) => Link::First(sender.from.peer.peer::<PEERS>().to_u8(), since),
-            HeldData::Refused | HeldData::Opens => link(&*section.network, Some(from)),
+            HeldData::Refused | HeldData::Opens => link(Some(from)),
         };
         let places = section.places(outside);
         let need = need(&section.round.unit(&handle), Some(sender.from.own));
+        let asks = of(&mut *section.network);
         let decision =
             self.delivery
                 .pressure
-                .offer(handle, I::ROLE, (need, link), places, section.now);
-        self.delivery.carry(section, decision);
+                .offer(handle, I::ROLE, (need, link, asks), places, section.now);
+        self.delivery.carry(&mut section.round, decision);
     }
 }
 
@@ -1247,42 +1227,38 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Delivery<'r, 'id, H, STAGING> {
         told.heard(Heard::new((of, class), what, unit, ticket));
     }
 
-    /// Carry out what the core decided.
-    fn carry<P, N, C, const PEERS: usize>(
+    /// Carry out what the core decided, in the open `round`. What the network gave is in the decision, and is the way
+    /// to it.
+    fn carry<P, C, S, const PEERS: usize>(
         &mut self,
-        section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        decision: Decided<'r, 'id, H, PEERS>,
+        round: &mut Round<'_, 'id, P>,
+        decision: Decided<'r, 'id, H, C, S, PEERS>,
     ) where
         P: DataPlanePort<'id, Held = H>,
-        N: Receives<P::Lent, PEERS>,
+        C: LendsUnit<P::Lent, PEERS>,
+        S: CopiesFrames,
     {
-        let Section { round, network, .. } = section;
         match decision {
             Decision::Kept => {}
             Decision::Refused(waiter, reason, msdus) => {
                 self.give_back(round, waiter);
                 self.refusals.count_each(reason, msdus);
             }
-            Decision::CopyAside(msdu, permit, peer) => {
-                network.copied(peer, permit, msdu.msdu());
+            Decision::CopyAside(msdu, mut places) => {
+                places.copy(msdu.msdu());
                 self.fragments.free(msdu);
             }
-            Decision::Lend(handle, msdus, permit, peer) => {
+            Decision::Lend(handle, msdus, cell, peer) => {
                 let unit = round.lend(handle);
-                network.lent(permit, LentData::new(peer, msdus, unit));
+                cell.lend(LentData::new(peer, msdus, unit));
             }
-            Decision::Copy(handle, msdus, part, peer) => {
-                let Part { skip, copies, then } = part;
-                copy(section, &handle, (msdus, skip, copies), peer);
+            Decision::Copy(handle, msdus, part) => {
+                let Part { skip, places, then } = part;
+                copy(round.unit(&handle), msdus, skip, places);
                 match then {
-                    Then::Back => section.round.release(handle),
-                    Then::Waits(on) => {
-                        self.pressure.goes_on(handle, on);
-                        // What it was given took its mark away, and what is left waits for the next
-                        // place: the network hears that as it is asked, and raises then
-                        // (`Receives::round_begins`).
-                        let _: Room = section.network.room(peer);
-                    }
+                    Then::Back => round.release(handle),
+                    // What was given was less than was asked for, so the network raises for the rest.
+                    Then::Waits(on) => self.pressure.goes_on(handle, on),
                 }
             }
         }
@@ -1304,23 +1280,12 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Delivery<'r, 'id, H, STAGING> {
     }
 }
 
-/// Copy the MSDUs of a taken unit behind the first `skip` into the storage of the network of `peer`, as
-/// many as `copies` has permits.
-fn copy<'u, 'id: 'u, P, N, C, const PEERS: usize>(
-    section: &'u mut Section<'_, '_, 'id, P, N, C, PEERS>,
-    unit: impl Into<UnitRef<'u, 'id, P::Held>>,
-    (msdus, skip, copies): (Msdus, u16, Copies),
-    peer: Peer<PEERS>,
-) where
-    P: DataPlanePort<'id>,
-    P::Held: 'u,
-    N: Receives<P::Lent, PEERS>,
-{
-    let Section { round, network, .. } = section;
-    let unit = round.unit(unit);
+/// Copy the MSDUs of the taken unit `unit` behind the first `skip` into the network's `places`, as many as they are.
+fn copy<M>(unit: Received<'_, M>, msdus: Msdus, skip: u16, mut places: impl CopiesFrames) {
+    let count = places.count();
     let next = msdus.each(unit.bytes).skip(usize::from(skip));
-    for (msdu, permit) in next.zip(copies.each()) {
-        network.copied(peer, permit, msdu);
+    for msdu in next.take(usize::from(count)) {
+        places.copy(msdu);
     }
 }
 

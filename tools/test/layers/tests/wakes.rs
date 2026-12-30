@@ -104,7 +104,7 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
         ("portable/memory/hand-over/src/exchange.rs", 13),
         ("portable/memory/hand-over/src/lib.rs", 1),
         ("portable/memory/hand-over/src/lossy.rs", 5),
-        ("portable/memory/hand-over/src/waking.rs", 15),
+        ("portable/memory/hand-over/src/waking.rs", 16),
         ("portable/memory/waker/src/lib.rs", 7),
         ("portable/memory/waker/src/model.rs", 3),
         // Its waiter may interrupt who tells it: it registers only where nobody holds the cell.

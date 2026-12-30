@@ -124,7 +124,7 @@ compared only where both say the same; what went on air is the listener's to sho
   (`su_txbf`) and sent again (`su_retry`); `mu` are frames of a PPDU for several users.
 - `@LEVEL span=run`: from the same counts, cleared as the run begins, `rx_min_rssi`, `rx_max_rssi` and `avg_rx_rssi`:
   `least<i>`, `most<i>` in dBm and `mean<i>` in tenths of one, for `i` 0 to 3. No header of the vendor's says what the
-  four are.
+  four are. With HE's frames of one user 0 and 1 went with the access point's power, a decibel apart, and 2 and 3 stayed 0.
 - `@HWRX span=window`: `esp_test_get_hw_rx_statistics`, the MAC's receive
   counter registers (`rx_fcs_err`, `rx_mpdu`, `rx_datasuc`,
   `rx_buf_fullcnt`, `rx_fifo_ovfcnt`, the PHY's `brx_err`/`nrx_err` causes,

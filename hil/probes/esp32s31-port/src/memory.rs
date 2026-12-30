@@ -312,6 +312,11 @@ pub(crate) type NetRadios = [&'static mut NetRadio; SIDES];
 /// They, as one network.
 #[cfg(not(feature = "both"))]
 pub(crate) type NetEnd = &'static mut NetRadio;
+/// What it is, where a reference may lead to it.
+#[cfg(not(feature = "both"))]
+pub(crate) type NetIs = NetRadio;
+#[cfg(feature = "both")]
+pub(crate) type NetIs = NetEnd;
 #[cfg(feature = "both")]
 pub(crate) type NetEnd = bridge::Both<'static, NetRadio, NetRadio, { crate::role::CLIENTS }>;
 

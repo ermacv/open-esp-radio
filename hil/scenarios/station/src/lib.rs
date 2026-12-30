@@ -9,6 +9,7 @@ mod measured;
 mod network;
 mod station;
 mod traffic;
+mod turns;
 
 use std::time::{Duration, Instant};
 
@@ -28,6 +29,7 @@ pub use crate::he::main as he;
 pub use crate::held::main as he_held;
 use crate::network::Network;
 use crate::station::{ANSWER, DUT, joins, leases, leases_in, names, stands};
+pub use crate::turns::main as he_by_turns;
 
 const CASES: [Case; 6] = [
     Case {

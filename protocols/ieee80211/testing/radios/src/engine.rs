@@ -1,6 +1,7 @@
 //! A radio's level as an image has it: the data engine and the installation's machine over the model of a
 //! port, a pass at a time ([`radio::pass`], with the station's lane before and behind it).
 
+use core::num::NonZeroU16;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,12 +22,12 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    CopyPermit, EngineData, EngineOfStation, FragmentContext, InterfacePolicy, LendPermit, Part,
-    Peer, PeerPlace, ReceivePolicy, Rest, Room, Turn,
+    EngineData, EngineOfStation, FragmentContext, InterfacePolicy, Part, Peer, PeerPlace,
+    ReceivePolicy, Rest, Turn,
 };
-use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{
-    Answer, Grant, More, OnItsOwnHart, Receives, Sends,
+    Answer, First, Gives, GivesPlaces, Grant, GrantWay, More, NoWay, OnItsOwnHart, Receives, Room,
+    Sends, TakesGrant, TakesNone,
 };
 use oer_protocols_ieee80211_core_datapath::plane::BssData;
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
@@ -46,7 +47,7 @@ use oer_protocols_ieee80211_testing_model::{
     Anomaly, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES,
     ModelBlock, ModelCaps, ModelLent, ModelMeta, ModelPort, ModelRoom, Programmed, StationModel,
 };
-use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, MsduParts};
+use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
@@ -93,11 +94,24 @@ pub struct Nobody;
 
 impl<const PEERS: usize> Receives<ModelLent, PEERS> for Nobody {
     fn round_begins(&mut self) {}
+    type Cell<'n>
+        = TakesNone
+    where
+        Self: 'n;
+    type Places<'n>
+        = TakesNone
+    where
+        Self: 'n;
+
     fn room(&self, _: Peer<PEERS>) -> Room {
-        Room::new(0, 0)
+        Room::NoneYet
     }
-    fn lent(&mut self, _: LendPermit, _: LentData<ModelLent, PEERS>) {}
-    fn copied(&mut self, _: Peer<PEERS>, _: CopyPermit, _: MsduParts<'_>) {}
+    fn give(&mut self, _: Peer<PEERS>, _: First, _: NonZeroU16) -> Gives<TakesNone, TakesNone> {
+        Gives::NoneYet
+    }
+    fn places(&mut self, _: Peer<PEERS>, _: NonZeroU16) -> GivesPlaces<TakesNone> {
+        GivesPlaces::NoneYet
+    }
 }
 
 impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Nobody {
@@ -110,8 +124,14 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Nobody {
     fn raised(&mut self) -> QueueSet<PEERS> {
         QueueSet::EMPTY
     }
-    fn grant(&mut self, _: Grant<ModelRoom, PEERS, MSDU>) {
-        panic!("nothing was raised");
+    type Way<'n>
+        = NoWay
+    where
+        Self: 'n;
+
+    /// Nothing was raised.
+    fn way(&mut self, _: Peer<PEERS>) -> GrantWay<NoWay> {
+        GrantWay::Taken
     }
     fn answer(&mut self) -> Option<Answer<ModelRoom, PEERS, MSDU>> {
         None
@@ -192,11 +212,24 @@ impl<const PEERS: usize> Behind<PEERS> for Talks<PEERS> {
 
 impl<const PEERS: usize> Receives<ModelLent, PEERS> for Talks<PEERS> {
     fn round_begins(&mut self) {}
+    type Cell<'n>
+        = TakesNone
+    where
+        Self: 'n;
+    type Places<'n>
+        = TakesNone
+    where
+        Self: 'n;
+
     fn room(&self, _: Peer<PEERS>) -> Room {
-        Room::new(0, 0)
+        Room::NoneYet
     }
-    fn lent(&mut self, _: LendPermit, _: LentData<ModelLent, PEERS>) {}
-    fn copied(&mut self, _: Peer<PEERS>, _: CopyPermit, _: MsduParts<'_>) {}
+    fn give(&mut self, _: Peer<PEERS>, _: First, _: NonZeroU16) -> Gives<TakesNone, TakesNone> {
+        Gives::NoneYet
+    }
+    fn places(&mut self, _: Peer<PEERS>, _: NonZeroU16) -> GivesPlaces<TakesNone> {
+        GivesPlaces::NoneYet
+    }
 }
 
 impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Talks<PEERS> {
@@ -225,8 +258,13 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Talks<PEERS> {
         }
         raised
     }
-    fn grant(&mut self, grant: Grant<ModelRoom, PEERS, MSDU>) {
-        self.lent.push_back(grant);
+    type Way<'n>
+        = &'n mut Self
+    where
+        Self: 'n;
+
+    fn way(&mut self, _: Peer<PEERS>) -> GrantWay<Self::Way<'_>> {
+        GrantWay::Free(self)
     }
     fn answer(&mut self) -> Option<Answer<ModelRoom, PEERS, MSDU>> {
         let mut grant = self.lent.pop_front()?;
@@ -239,6 +277,12 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Talks<PEERS> {
         grant.frame()[..header.len()].copy_from_slice(&header);
         let more = More::of(left);
         Some(grant.written(Length::constant::<40>(), more))
+    }
+}
+
+impl<const PEERS: usize> TakesGrant<ModelRoom, PEERS, MSDU> for &mut Talks<PEERS> {
+    fn grant(self, grant: Grant<ModelRoom, PEERS, MSDU>) {
+        self.lent.push_back(grant);
     }
 }
 

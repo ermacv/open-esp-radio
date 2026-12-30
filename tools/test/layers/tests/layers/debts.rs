@@ -524,16 +524,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "correct: a guard held to the end of its scope: it restores the interrupt enable",
     ),
     (
-        "protocols/bridges/ieee80211-ethernet/src/port.rs::_sent",
-        1,
-        "correct: the answers' lane has a cell for each buffer that the lane down can bring",
-    ),
-    (
-        "protocols/bridges/ieee80211-ethernet/src/radio.rs::_sent",
-        2,
-        "correct: the lane has a cell for each link, unit, copy and buffer, the way home one for each place, and an engine that lends more buffers does not build",
-    ),
-    (
         "protocols/network/runtime/src/service.rs::_first",
         1,
         "correct: which of the two waits ended first: what waits is read after it",
