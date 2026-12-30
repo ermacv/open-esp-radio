@@ -298,6 +298,12 @@ pub enum Raw {
         wide: bool,
         after_millis: u8,
     },
+    /// An HE NDP Announcement of `ap` to `to` for the identifier (IEEE Std 802.11-2024, 9.3.1.19): SU feedback of 20 MHz.
+    Announcement {
+        ap: [u8; 6],
+        to: [u8; 6],
+        aid: u16,
+    },
     CfEnd {
         of: [u8; 6],
     },
@@ -324,6 +330,13 @@ impl Raw {
                 put(from);
                 put(to);
                 put(&[0, 0]);
+            }
+            Self::Announcement { ap, to, aid } => {
+                put(&[0x54, 0, 0, 0]);
+                put(to);
+                put(ap);
+                put(&[0x02]);
+                put(&(u32::from(*aid) | 0x0820_0000).to_le_bytes());
             }
             Self::CfEnd { of } => {
                 put(&[0xe4, 0, 0, 0]);
@@ -364,6 +377,7 @@ impl Raw {
                 after_millis,
                 ..
             } => (976, Goes::ByRts, *after_millis as u32 * 1_000),
+            Self::Announcement { .. } => (0, Goes::Alone, 4_000),
             Self::CfEnd { .. } => (0, Goes::Alone, 0),
             Self::Trigger { after_millis, .. } => (0, Goes::Alone, *after_millis as u32 * 1_000),
         }
@@ -387,6 +401,8 @@ pub struct Cycle {
     /// From whom to whom, and whether as a duplicate of 40 MHz.
     pub reserves: Option<(Who, Who, bool)>,
     pub ended_by: Option<Who>,
+    /// An NDP Announcement to the station that the speaker is linked with, for this identifier.
+    pub announces: Option<u16>,
     /// The Trigger, where there is one: whether it asks for carrier sense.
     pub trigger: Option<bool>,
     pub after_millis: u8,
@@ -418,6 +434,14 @@ impl Cycle {
                     to: Self::address(to, third),
                     wide,
                     after_millis: self.after_millis,
+                }),
+                None => None,
+            },
+            1 if self.announces.is_some() => match self.announces {
+                Some(aid) => Some(Raw::Announcement {
+                    ap: Self::AP,
+                    to: third,
+                    aid,
                 }),
                 None => None,
             },

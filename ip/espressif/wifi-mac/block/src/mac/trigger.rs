@@ -168,12 +168,11 @@ impl<P: Placement> Mac<P> {
     /// `libpp.a[hal_mac_ctl.o]::hal_he_get_tb_qosnull_cnt`.
     pub fn he_trigger_based_statistics(&self) -> MacHeTbStatistics {
         let words = &self.words;
-        let transmission = words.read_tb_transmission();
         MacHeTbStatistics {
             rx_trigger_count: words.read_rx_trigger().count(),
-            transmission_count: transmission.count(),
-            qos_null_count: transmission.qos_null_count(),
-            withheld: words.read_tb_not_sent().tb_cca_cancel_count(),
+            transmission_count: words.read_rx_trigger().tx_bf_report_count(),
+            qos_null_count: u16::from(words.read_frequency_hop_error().bf_ndp_timeout_count()),
+            withheld: u16::from(words.read_frequency_hop_error().bf_report_error_count()),
         }
     }
 
