@@ -1193,9 +1193,17 @@ fn a_start_programs_the_heads_interface_its_keys_entry_and_the_publications_valu
 }
 
 /// A draw that counts from its start is written with the slots that the MAC has counted by then: 170 us behind the
-/// read of the end, 234 behind the MAC's wait for the answer, and 22 slots of 9 us without the AIFS of 37.
+/// read of the end, 234 behind the MAC's wait for the answer, and 22 slots of 9 us without the AIFS of 37. Where another
+/// sent since that end the MAC counts anew behind it, and the draw is written alone, and so behind the MAC's reset.
 #[test]
 fn a_draw_that_counts_from_its_start_is_written_with_what_has_passed() {
+    #[derive(Clone, Copy)]
+    enum Behind {
+        ItsEnd,
+        /// Another's shortest frame lies between the end and the start.
+        Another,
+        Reset,
+    }
     let set = SupportedEdca::<ModelCaps>::new(EdcaParameterSet::WMM_DEFAULT)
         .expect("the standard's defaults fit");
     let best_effort = WmmAccessCategory::BestEffort;
@@ -1205,12 +1213,21 @@ fn a_draw_that_counts_from_its_start_is_written_with_what_has_passed() {
         ..set.contention(best_effort, window, BackoffDraw(draw))
     };
     bench!(|bench| {
-        let mut written = |contention: Contention<ModelCaps>| {
+        let mut written = |contention: Contention<ModelCaps>, behind: Behind| {
             bench.send::<Station>(QUEUE, FIRST, None, ACKED, 1);
             bench.queues.take_on_air(MODEL_QUEUE);
-            bench.queues.end(MODEL_QUEUE);
+            match behind {
+                Behind::Reset => {
+                    bench.queues.reset();
+                    bench.air.ended_by_reset(bench.reset);
+                }
+                Behind::ItsEnd | Behind::Another => bench.queues.end(MODEL_QUEUE),
+            }
             assert!(matches!(bench.end(), Ending::Settled(1, _)));
             bench.counter.pass(Duration::from_micros(170));
+            if let Behind::Another = behind {
+                bench.queues.another_sends(28);
+            }
             let written = bench.written(|bench| {
                 let laid = bench.lay::<Station>(FIRST, None, Length::constant::<24>());
                 minting(|on| {
@@ -1227,10 +1244,22 @@ fn a_draw_that_counts_from_its_start_is_written_with_what_has_passed() {
             assert!(matches!(bench.end(), Ending::Settled(1, _)));
             written
         };
-        let repeat = written(drawn(failed, 5, CountsFrom::Start));
+        let repeat = written(drawn(failed, 5, CountsFrom::Start), Behind::ItsEnd);
         let wide = set.widened(best_effort, failed);
-        assert_eq!(repeat, written(drawn(wide, 22 + 5, CountsFrom::Idle)));
-        assert_ne!(repeat, written(drawn(failed, 5, CountsFrom::Idle)));
+        assert_eq!(
+            repeat,
+            written(drawn(wide, 22 + 5, CountsFrom::Idle), Behind::ItsEnd)
+        );
+        let alone = written(drawn(failed, 5, CountsFrom::Idle), Behind::ItsEnd);
+        assert_ne!(repeat, alone);
+        for behind in [Behind::Reset, Behind::Another] {
+            assert_eq!(alone, written(drawn(failed, 5, CountsFrom::Start), behind));
+        }
+        // What was sent before the end is none of the next start's.
+        assert_eq!(
+            repeat,
+            written(drawn(failed, 5, CountsFrom::Start), Behind::ItsEnd)
+        );
     });
 }
 

@@ -26,6 +26,8 @@
 //! - A queue that collides ([`MacTransmitQueues::collide`]) sends nothing while its bit stands, and
 //!   goes on with its chain when the bit alone is cleared
 //!   (`HW_WIFIMAC_TX_TIE_OF_TWO_QUEUES_20261225`).
+//! - The channel's busy time grows by what the test has another station send
+//!   ([`MacTransmitQueues::another_sends`]); the board's own frames, which the MAC counts too, are not in it.
 //! - A queue the test sticks ([`MacTransmitQueues::stick`]) reads ENABLE and
 //!   VALID set whatever is written.
 
@@ -36,17 +38,17 @@ use std::{vec, vec::Vec};
 
 use oer_ip_espressif_wifi_mac_block::registers::{
     MacWords, alternate, aux_c, complete_clear, complete_state, config, control_n, plcp1, primary,
-    queue_state, queue_state_clear, tx_block_ack_bitmap_high_q0, tx_block_ack_bitmap_high_q1,
-    tx_block_ack_bitmap_high_q2, tx_block_ack_bitmap_high_q3, tx_block_ack_bitmap_high_q4,
-    tx_block_ack_bitmap_low_q0, tx_block_ack_bitmap_low_q1, tx_block_ack_bitmap_low_q2,
-    tx_block_ack_bitmap_low_q3, tx_block_ack_bitmap_low_q4, tx_block_ack_control_sequence_q0,
-    tx_block_ack_control_sequence_q1, tx_block_ack_control_sequence_q2,
-    tx_block_ack_control_sequence_q3, tx_block_ack_control_sequence_q4,
-    tx_block_ack_transmitter_address_high_q0, tx_block_ack_transmitter_address_high_q1,
-    tx_block_ack_transmitter_address_high_q2, tx_block_ack_transmitter_address_high_q3,
-    tx_block_ack_transmitter_address_high_q4, tx_queue_information_q0 as information,
-    tx_queue_information_q1, tx_queue_information_q2, tx_queue_information_q3,
-    tx_queue_information_q4,
+    primary_busy_micros, queue_state, queue_state_clear, tx_block_ack_bitmap_high_q0,
+    tx_block_ack_bitmap_high_q1, tx_block_ack_bitmap_high_q2, tx_block_ack_bitmap_high_q3,
+    tx_block_ack_bitmap_high_q4, tx_block_ack_bitmap_low_q0, tx_block_ack_bitmap_low_q1,
+    tx_block_ack_bitmap_low_q2, tx_block_ack_bitmap_low_q3, tx_block_ack_bitmap_low_q4,
+    tx_block_ack_control_sequence_q0, tx_block_ack_control_sequence_q1,
+    tx_block_ack_control_sequence_q2, tx_block_ack_control_sequence_q3,
+    tx_block_ack_control_sequence_q4, tx_block_ack_transmitter_address_high_q0,
+    tx_block_ack_transmitter_address_high_q1, tx_block_ack_transmitter_address_high_q2,
+    tx_block_ack_transmitter_address_high_q3, tx_block_ack_transmitter_address_high_q4,
+    tx_queue_information_q0 as information, tx_queue_information_q1, tx_queue_information_q2,
+    tx_queue_information_q3, tx_queue_information_q4,
 };
 use oer_portable_machine_model::{Answers, BlockFacts, BlockWords, Read, Region, Write, offset};
 use oer_portable_memory_dma::DmaWindow;
@@ -189,6 +191,8 @@ pub struct MacTransmitQueues<A> {
     /// By their banks.
     queues: [Queue; control_n::COUNT],
     started: RefCell<Vec<Started>>,
+    /// How long the channel was busy, in microseconds.
+    busy: Cell<u32>,
     /// The block's region in the journal.
     region: Region,
     unrecorded: Unrecorded,
@@ -205,6 +209,7 @@ impl<A> MacTransmitQueues<A> {
             unrecorded,
             queues: Default::default(),
             started: RefCell::default(),
+            busy: Cell::default(),
             rest,
         }
     }
@@ -244,6 +249,11 @@ impl<A> MacTransmitQueues<A> {
         if queue.is.get() == QueueIs::Published && !queue.collision.get() {
             queue.is.set(QueueIs::OnAir);
         }
+    }
+
+    /// Another station keeps the channel busy for `micros`.
+    pub fn another_sends(&self, micros: u32) {
+        self.busy.set(self.busy.get().wrapping_add(micros));
     }
 
     /// `queue`'s chain on the air ends in success: its completion is
@@ -494,6 +504,10 @@ impl<A: Answers> Answers for MacTransmitQueues<A> {
     }
 
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        if read.region == self.region && read.offset == offset!(primary_busy_micros::OFFSET) {
+            block.set(read.offset, self.busy.get());
+            return;
+        }
         if read.region == self.region
             && let Some((said, word)) = self.found(read)
         {

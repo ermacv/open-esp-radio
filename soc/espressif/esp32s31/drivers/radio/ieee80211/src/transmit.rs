@@ -43,10 +43,10 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::registers::dictionaries::{RtsErrorDetail, TxErrorDetail};
 use oer_ip_espressif_wifi_mac_block::{
-    MacAckLevel, MacAifsn, MacHtLength, MacKeyEntryIndex, MacMinimumMpduLength, MacTxAbortOutcome,
-    MacTxBlockAck, MacTxBlockAckCompletion, MacTxCompletionObservation, MacTxCompletionStatus,
-    MacTxDescriptorCount, MacTxDetail, MacTxEnd, MacTxKey, MacTxPtiCount, MacTxQueueIndex,
-    MacTxQueueSettings, MacTxTimeout, Pti, TxMic, TxPsdu,
+    ChannelBusy, MacAckLevel, MacAifsn, MacHtLength, MacKeyEntryIndex, MacMinimumMpduLength,
+    MacTxAbortOutcome, MacTxBlockAck, MacTxBlockAckCompletion, MacTxCompletionObservation,
+    MacTxCompletionStatus, MacTxDescriptorCount, MacTxDetail, MacTxEnd, MacTxKey, MacTxPtiCount,
+    MacTxQueueIndex, MacTxQueueSettings, MacTxTimeout, Pti, TxMic, TxPsdu,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, Protection, SnrSample};
 use oer_protocols_ieee80211_wire::power::Snr;
@@ -66,6 +66,7 @@ use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_bounded::{Index, Length};
+use oer_portable_values_counter::{Reading, Ticks};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, AggregatePpdu, AggregateWent, BlockAckReport, ByCategory,
     ByContender, CHAIN_FRAMES, ChainKey, Contention, Ieee80211Capabilities, IndeterminateCause,
@@ -298,10 +299,13 @@ enum EndedBy<'d, 'a, 'm, M: MacPlaces> {
 /// no copy.
 #[repr(u8)]
 enum Air<C, const N: usize> {
-    /// No chain, and none ended since the opening.
+    /// No chain, and none ended since the opening or the MAC's reset.
     Free,
-    /// No chain. The last one's end was read then.
-    Settled { read: Instant },
+    /// No chain. The last one's end was read then, the channel's busy time beside it.
+    Settled {
+        read: Instant,
+        busy: Reading<ChannelBusy>,
+    },
     /// The chain is on the queue. Its end is awaited, or the MAC holds it
     /// until the settlement. It has one within its bound.
     Sending {
@@ -605,20 +609,33 @@ where
         *self.queue.slot(&mut self.parts.air.queues) = air;
     }
 
-    /// The queue's chain ended, and the port read it now.
-    fn settled(&mut self)
+    /// The queue's chain ended, and the port read it now, when the channel had been busy for `busy`.
+    fn settled(&mut self, busy: Reading<ChannelBusy>)
     where
         K: Clock,
     {
         let read = self.parts.counter.now();
-        self.becomes(Air::Settled { read });
+        self.becomes(Air::Settled { read, busy });
     }
 
-    /// How long before `now` the queue's last end was read; none since the opening.
-    fn since_the_last_end(&self, now: Instant) -> Option<Duration> {
+    /// How long before `now` the queue's last end was read, if the channel, `busy` for so long by now, was idle
+    /// all that time. None since the opening, or where anybody sent: the counter sees the shortest frame.
+    ///
+    /// SOURCE(esp32s31): HW_WIFIMAC_PRIMARY_BUSY_SEES_A_SHORT_FRAME_20261230.
+    fn idle_since_the_last_end(
+        &self,
+        now: Instant,
+        busy: Reading<ChannelBusy>,
+    ) -> Option<Duration> {
         match *self.queue.entry(&self.parts.air.queues) {
-            Air::Settled { read } => Some(now.saturating_duration_since(read)),
-            Air::Free | Air::Sending { .. } | Air::Ended { .. } | Air::UntilReset { .. } => None,
+            Air::Settled { read, busy: then } if busy.since(then) == Ticks::ZERO => {
+                Some(now.saturating_duration_since(read))
+            }
+            Air::Settled { .. }
+            | Air::Free
+            | Air::Sending { .. }
+            | Air::Ended { .. }
+            | Air::UntilReset { .. } => None,
         }
     }
 
@@ -629,6 +646,7 @@ where
         (stopped, by): (MacTxAbortOutcome<()>, TakenBack),
         (chain, ppdu, next): (C, OnQueue, Option<Ready<C, N>>),
         bound: Bound,
+        busy: Reading<ChannelBusy>,
     ) -> Option<(C, TxSent)>
     where
         K: Clock,
@@ -643,7 +661,7 @@ where
                     TakenBack::GateCloses => &mut counts.gate_closed,
                 };
                 *count = count.wrapping_add(1);
-                self.settled();
+                self.settled(busy);
                 Some((chain, withdrawn(ppdu)))
             }
             MacTxAbortOutcome::OnAir => {
@@ -1154,7 +1172,7 @@ fn settings<K: Ieee80211Capabilities>(
     lifetime: RemainingLifetime,
     interface: MacInterface,
     key: MacKeyEntryIndex,
-    behind: Option<Duration>,
+    idle: Option<Duration>,
 ) -> MacTxQueueSettings {
     MacTxQueueSettings {
         // The frames' remaining lifetime the engine gave: on its timeout
@@ -1176,7 +1194,7 @@ fn settings<K: Ieee80211Capabilities>(
         packet_priority: Pti::from_bits(U32::constant::<1>()),
         priority_count: MacTxPtiCount::from_bits(U32::constant::<1>()),
         aifsn: MacAifsn::slots(contention.aifsn),
-        backoff: backoff::number(contention, behind),
+        backoff: backoff::number(contention, idle),
         interface,
         key: MacTxKey::entry(key),
     }
@@ -1287,7 +1305,7 @@ where
             lifetime,
             interface(ready.role),
             ready.key,
-            view.since_the_last_end(now),
+            view.idle_since_the_last_end(now, mac.channel_busy()),
         );
         let protection = match ready.ppdu {
             Ppdu::Single(went) => went.protection,
@@ -1496,6 +1514,7 @@ where
                         (tx, sent)
                     }
                 };
+                let busy = mac.channel_busy();
                 if let MacTxCompletionStatus::RtsError(MacTxDetail::Unnamed(_)) = tx.status() {
                     let counts = &mut view.parts.air.counts;
                     counts.rts_unnamed = counts.rts_unnamed.wrapping_add(1);
@@ -1504,7 +1523,7 @@ where
                     view.held_until_reset(chain, aborted(ppdu), TxAnomaly::Completion(tx));
                     return None;
                 };
-                view.settled();
+                view.settled(busy);
                 // What the completion and its BlockAck say lies in `sent` by now: the next start writes
                 // over the queue's words of them.
                 Some(Settled {
@@ -1522,7 +1541,7 @@ where
                 EndedBy::Mac(MacTxEnd::Collided(collided), Starts { mac, .. }),
             ) => {
                 mac.take_collided_tx(collided);
-                view.settled();
+                view.settled(mac.channel_busy());
                 Some(alone((chain, kept_by_contention(ppdu))))
             }
             (
@@ -1535,8 +1554,14 @@ where
                 EndedBy::Mac(MacTxEnd::TimedOut(timed_out), Starts { mac, .. }),
             ) => {
                 let stopped = mac.abort_tx_queue(timed_out, view.parts.counter, |_aborted| ());
-                view.stopped((stopped, TakenBack::TimedOut), (chain, ppdu, next), bound)
-                    .map(alone)
+                let busy = mac.channel_busy();
+                view.stopped(
+                    (stopped, TakenBack::TimedOut),
+                    (chain, ppdu, next),
+                    bound,
+                    busy,
+                )
+                .map(alone)
             }
             (
                 &Air::Sending {
@@ -1557,11 +1582,12 @@ where
                     }
                 };
                 let stopped = mac.take_back_tx(queue, view.parts.counter);
-                view.stopped((stopped, by), (chain, ppdu, next), bound)
+                let busy = mac.channel_busy();
+                view.stopped((stopped, by), (chain, ppdu, next), bound, busy)
                     .map(alone)
             }
             (&Air::Ended { chain, sent }, EndedBy::Reset) => {
-                view.settled();
+                view.becomes(Air::Free);
                 Some(alone((chain, sent)))
             }
             // The view is made of these alone.
