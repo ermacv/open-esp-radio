@@ -3055,6 +3055,16 @@ kind = "unattested-hil-observation"
 description = "SOURCE: the boards and the runs of HW_WIFIMAC_KEEPS_TWO_NAVS_20261231, channel 13 with 9 below it. On a channel of 40 MHz the MAC minds an RTS in the primary channel alone and one in both, as IEEE Std 802.11-2024, 11.15.10, has it: s31-a answered 7 and 2 of 100 Triggers with carrier sense under a stranger's RTS of 8288 us in the primary channel; under one of 2028 us in both, 55 and 52, with 44 and 48 of the Triggers inside by the laptop's clock; and 99 and 100 under its own network's in both. An RTS in the second channel alone was not tried."
 
 [[sources]]
+id = "HW_WIFIMAC_NDP_ANNOUNCEMENT_TAKEN_20261231"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a, asked, and s31-b, rev v0.0, a measuring build of scenario wifi-port, channel 13 at 20 MHz, 2026-12-31. With an HE association installed the MAC takes an HE NDP Announcement that comes at 6 Mb/s and names its identifier: of 100 with no NDP behind them bits 31:24 of +0x394 rose by 100, twice; of 100 that named another identifier, and of 100 before the association, by none. No report was sent and no failure counted. A sounding with its NDP was not tried. Run wifi-port-1798673808122764550."
+
+[[sources]]
+id = "HW_WIFIMAC_NO_ANNOUNCEMENT_HEARD_IN_VHT_20261231"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a, rev v0.0, a measuring build of hil-station-he, linked with an MT7915 access point, channel 13 at 20 MHz, 2026-12-31. The access point announced 92 soundings to the station by its own identifier, each in a VHT PPDU at MCS 0 by the laptop's radio, with an HE NDP some 97 us behind the announcement's start, and the MAC counted none of them: no report (the high half of +0x3a0), no failure and no NDP that did not come (+0x394), with the reports switched on (bit 20 of +0xc78). A phone beside such a board answered 75 of 79 announcements of the same format. Whether the receiver has a setting for VHT is not known. Run station-he-held-1798673470044412526, and station-he-phone-1798672095228593175 for the phone."
+
+[[sources]]
 id = "BLOB_LIBPP_HE_STA_IDS_OF_ALL_20261231"
 description = "SOURCE: Blobray, pinned esp32s31/libpp.a sha256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, hal_mac_ctl.o hal_he_set_mmss_and_aid+0x5a to +0x7c: the AID goes to 0x20104038 bits 10:0, and hal_he_set_bcast_ru is called in every case, with the index of the BSS in its set, then 2047 where 0x20104020 bit 8 (MULTI_BSSID_ENABLE) is set and 0 where it is clear, then 0. hal_he_init+0x132 calls it with 2045, 0 and 0."
 
