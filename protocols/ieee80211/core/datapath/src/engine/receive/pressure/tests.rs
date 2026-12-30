@@ -1298,9 +1298,10 @@ fn the_first_in_an_access_points_line_is_not_the_first_to_be_over() {
         staging: 4,
     };
     let (line, at) = (VifRole::AccessPoint, Instant::from_micros);
-    let first = (Need::Data((), 1), Link::First(1, at(1)));
-    let full = (Need::Data((), 1), Link::Carrying((), Room::new(0, 0)));
-    for (unit, need, now) in [(0, first, 1), (1, full, 2)] {
+    let full = |_: &()| Has::new(0, 0, ());
+    let first = (Need::Data((), 1), Link::First(1, at(1)), full);
+    let second = (Need::Data((), 1), Link::Carrying(()), full);
+    for (unit, need, now) in [(0, first, 1), (1, second, 2)] {
         let kept = core.offer(unit, line, need, places, at(now));
         assert!(matches!(kept, Decision::Kept));
     }
