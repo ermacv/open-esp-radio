@@ -32,7 +32,7 @@ use oer_portable_machine_model::offset;
 use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Region, Width};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_counter::Hertz;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::init::{
     MacColdStartConfig, MacDelayEntropy, Started,
 };
 use oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod;
@@ -81,7 +81,7 @@ pub(super) const OPERATING_SYSTEM: [(&str, Pointee); 2] = [
 pub const PAIR: Pair<Cold> = Pair {
     name: "mac-start",
     vendor: "hal_init",
-    ours: "oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ReadyMac::configure",
+    ours: "oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::ReadyMac::configure",
     start: Start::MacInstalled,
     first: None,
     arguments: |_| Vec::new(),

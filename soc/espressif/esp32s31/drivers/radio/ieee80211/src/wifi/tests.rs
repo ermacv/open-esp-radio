@@ -20,6 +20,8 @@ use std::boxed::Box;
 use std::rc::Rc;
 use std::vec::Vec;
 
+use crate::init::MacDelayEntropy;
+use crate::registers::WifiRxDmaRegisters;
 use oer_ip_espressif_wifi_mac_block::receive::{RxRingParts, RxTable, WalkerEdge};
 use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerIndex, TxPowerPair};
 use oer_ip_espressif_wifi_mac_model::transmit::QueueIs;
@@ -53,8 +55,6 @@ use oer_protocols_ieee80211_testing_model::{
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 use oer_protocols_radio_regulatory::{Mbm, MilliBel, QuarterDbm};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MacDelayEntropy;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::Ends;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::BookPlace;
 
@@ -266,7 +266,8 @@ fn opened(octets: usize, began: Reading<MacTime>) -> [u8; HEADER] {
 
 impl<H: Dma> KeeperRing for SuiteRing<H> {
     type Enabled = crate::ring::Enabled<Mac>;
-    type Edge = WalkerEdge<<Mac as RadioPlaces>::WifiMac>;
+    type Edge =
+        WalkerEdge<<Mac as oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces>::WifiMac>;
     type Spares = HandleSet<H::Brand>;
     type Control = WifiRxDmaDescriptorControl;
     const DESCRIPTORS: usize = RING;

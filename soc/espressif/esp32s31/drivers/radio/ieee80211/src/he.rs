@@ -1,6 +1,8 @@
 //! What the MAC is told of the HE BSS that the station joins: the contract's three states over the
 //! block's three operations, the vendor's in his order.
 
+use crate::client::OpenMac;
+use crate::places::MacPlaces;
 use oer_ip_espressif_wifi_mac_block::registers::{
     ersu_and_vht_control::AutoAckAllowErsu,
     multi_bssid_control::{BssColorEnable, PartialBssColorEnable},
@@ -14,11 +16,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     BssColorScope, BssColorUse, HeAssociation, HeBssColor, StationHe,
 };
 use oer_protocols_ieee80211_wire::he::{DefaultPeDuration, HePacketPadding, HePacketPaddings};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
-use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 
 /// Write the HE state `he` of the station's interface.
-pub fn set<M: RadioPlaces>(mac: &mut OpenMac<M>, he: StationHe) {
+pub fn set<M: MacPlaces>(mac: &mut OpenMac<M>, he: StationHe) {
     match he {
         StationHe::Off => mac.mac_mut().clear_he_association(),
         StationHe::Bss(color) => {

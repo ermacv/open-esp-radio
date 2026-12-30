@@ -39,6 +39,7 @@
 
 use core::task::{Context, Poll};
 
+use crate::client::{HaltedMac, PreparedMac, ResetMac};
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     RadioPort, Released, Retired, RetuneCause, RetuneFailure, RetunePoll, Retuning, RoomsHome,
@@ -46,7 +47,6 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Stopped, Stopping, SupportedChannel, UnitsHome,
 };
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, PreparedMac, ResetMac};
 
 use super::{Port, PortTypes, ReceiveSide, TransmitSide};
 use crate::{

@@ -58,21 +58,8 @@ with exact marker counts in `oer-tools-test-layers`
 `peripherals/entropy.rs`. The list only shrinks; no
 new file joins it. The scan does not find driver code without such a marker.
 
-Wi-Fi's level (`radio::ieee80211::client`) is one guard over what lends the
-radio's clocks (`LendsRadio`), which the session is over the PHY's guard: `WifiOff::on` powers Wi-Fi up and holds its
-modem clocks for the length of a body, and every way out of the body takes them
-down. Behind the clocks it closes the WDEVPWR interrupt bank, whose enable lies
-outside the reset of the MAC's block. The body is given the MAC's part, whose type says what its block is, and
-gives it back off (`MacAtRest`), with no operation: a MAC whose core is open comes back only through its
-halt and its block's reset.
-
-The reset of the Wi-Fi MAC's block is that level's to ask (`WifiOn::first_reset`, and
-`WifiOn::reset_halted` after every stop): the clocks lend the line `RST_WIFIMAC`, and in the same operation whoever has words inside
-the block writes them back (`LendsRadio::write_back`, the PHY's by `PhyPartition::write_back_in_the_mac`). The MAC at its reset is the proof: it alone is prepared
-(`ResetMac::begin_cold_start`), and the ring's release borrows it.
-
 No owner of common power exists. Wi-Fi's power-up, written only while its
-module's clocks are held (`WifiClocked`), is its own two things:
+module's clocks are held, is its own two things:
 the clock gate of its power's block (`CLK_WIFIPWR_EN`) and its low-power clock (at its reset values after its
 power-down). The baseband is reset at its clock's first hold and the MAC by
 `WifiOn::first_reset`, each before its first use. Every
@@ -387,8 +374,8 @@ value that opens them (`radio::places` says of which blocks):
 | `WithCalibration` | the calibration guard's loan | the baseband's receive block |
 | `WithCoexistence` | the loan of a pass's guard (`Protecting`) | the PHY's timer of the arbiter |
 | `WifiBusHeld` | the calibration guard's loan, and Wi-Fi's level (`WifiOn::over_and_bus`) | the words in the MAC's block that Wi-Fi shares with the PHY, and the MAC's reset line in `MODEM_SYSCON` |
-| `WifiPowered` | Wi-Fi's level as it comes up | the MAC, by value for the length of its states |
-| `WithMac` | a MAC with its clocks on | Wi-Fi's words of `MODEM_PWR`, the receiver of the low rates |
+| `WifiHeld` | the clocks as Wi-Fi's level comes up (`RadioClocks::switch_wifi_on`), which keeps it to its end | the MAC, by value for the length of its states |
+| `WithMac`, the port's | a MAC with its clocks on | Wi-Fi's words of `MODEM_PWR`, the receiver of the low rates |
 
 A device of the PHY's is lent by value for as long as the loan is borrowed (`radio::phy::pbus` and those beside it). The
 MAC goes through its states by value: that it is at rest before its clocks go is held by its level, whose body has to

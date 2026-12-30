@@ -2,7 +2,6 @@
 //! radio root: [`RadioHardware::split`] hands every partition out at once, each to its owner;
 //! [`RadioHardware::reunite`] takes them all back and cannot refuse.
 
-use oer_ip_espressif_wifi_mac_block::receive::Limits;
 use oer_portable_machine_mmio::ChipPlaces;
 use oer_soc_espressif_esp32s31_pac::ownership::{
     AnalogBusPeripherals, CoexistencePeripherals, MacLocalTimePeripherals, RadioClockPeripherals,
@@ -12,10 +11,6 @@ use oer_soc_espressif_esp32s31_pac::ownership::{
 
 use super::{
     clocks::{ClockParts, RadioClocks, Reference},
-    ieee80211::{
-        client::MacAtRest,
-        registers::{RadioAccess, WifiRxDmaRegisters, receive_walker},
-    },
     phy::{PhyPartition, power_words},
     places::{RadioAnalogBus, RadioPlaces},
 };
@@ -111,8 +106,11 @@ impl<P: RadioPlaces> RadioHardware<P> {
             clocks: ClockParts::new(radio_clocks),
             phy: PhyPartition::new(radio_phy, coexistence, shared_radio),
             wifi: WifiPartition {
-                mac: RadioAccess::new(wifi_mac, wifi_interrupts, mac_local_time),
-                rx_dma: receive_walker(wifi_rx_dma, Limits::round(dma)),
+                mac: wifi_mac,
+                rx_dma: wifi_rx_dma,
+                interrupts: wifi_interrupts,
+                local_time: mac_local_time,
+                dma,
             },
             analog: oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(
                 analog_bus.i2c_ana_mst,
@@ -124,21 +122,15 @@ impl<P: RadioPlaces> RadioHardware<P> {
     }
 }
 
-/// The Wi-Fi MAC's partitions, taken from a concurrent split.
+/// The Wi-Fi MAC's partitions as the PAC gives them out, and the memory that its receive walker is held to. The
+/// port puts its MAC together of them, once.
 #[must_use = "dropping a radio partition permanently loses its register authority"]
 pub struct WifiPartition<P: RadioPlaces = ChipPlaces> {
-    mac: MacAtRest<P>,
-    rx_dma: WifiRxDmaRegisters<P>,
-}
-
-impl<P: RadioPlaces> WifiPartition<P> {
-    pub(crate) fn into_parts(self) -> (MacAtRest<P>, WifiRxDmaRegisters<P>) {
-        (self.mac, self.rx_dma)
-    }
-
-    pub(crate) const fn from_parts(mac: MacAtRest<P>, rx_dma: WifiRxDmaRegisters<P>) -> Self {
-        Self { mac, rx_dma }
-    }
+    pub mac: WifiMacPeripherals<P>,
+    pub rx_dma: WifiRxDmaPeripherals<P>,
+    pub interrupts: WifiInterruptPeripherals<P>,
+    pub local_time: MacLocalTimePeripherals<P>,
+    pub dma: core::ops::Range<usize>,
 }
 
 /// What a split gives, each to its owner, which passes it by itself. On the chip the clocks alone are more than

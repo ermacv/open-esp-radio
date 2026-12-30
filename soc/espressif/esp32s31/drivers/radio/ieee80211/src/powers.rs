@@ -6,7 +6,7 @@
 //! that the PHY puts on it. The first and the last are a channel's, so the table is made anew behind
 //! each tuned channel, and the MAC takes it before it runs there: its core opens and its receive
 //! comes back by the table alone
-//! ([`PreparedMac::open`](oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::PreparedMac::open),
+//! ([`PreparedMac::open`](oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::PreparedMac::open),
 //! [`RunQuiet::resume`](crate::run::RunQuiet::resume)).
 
 use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerPair, TxPowerTable};

@@ -6,7 +6,7 @@
 //! a module leaving never disables a clock another still holds. Each hold is a
 //! guard's, which holds its module as it is made and releases it at its end, so
 //! a module is held once and released once and neither can refuse: Wi-Fi's level
-//! ([`WifiOff::on`](crate::radio::ieee80211::client::WifiOff::on)), the PHY's calibration
+//! (the port's `WifiOff::on`), the PHY's calibration
 //! ([`Calibrating`](crate::radio::phy::Calibrating)) and its pass
 //! ([`Protecting`](crate::radio::phy::Protecting)). The PHY's own module is its guard's, inside
 //! which RF closes and opens again: there its clocks are a state, which
@@ -27,7 +27,7 @@ use oer_portable_machine_mmio::{ChipPlaces, Shut};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{self as tree, ModemClocks as ModemSource};
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{RtcSlowClock, SlowSource};
 use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::{LowPowerGates, LowPowerSources, WifiSource};
-use oer_soc_espressif_esp32s31_ip_modem_syscon_block::{WifiMacLine, wifi_mac_line};
+use oer_soc_espressif_esp32s31_ip_modem_syscon_block::wifi_mac_line;
 use oer_soc_espressif_esp32s31_ip_pmu_block::ModemGating;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::ClockGate,
@@ -39,6 +39,9 @@ use oer_soc_espressif_esp32s31_pac::{
 
 use crate::power::clock::{ModemClockModule, ModemClocks};
 use crate::radio::places::RadioPlaces;
+
+/// The line that holds the MAC's block in its reset, as the clocks lend it.
+pub use oer_soc_espressif_esp32s31_ip_modem_syscon_block::WifiMacLine;
 
 mod device;
 mod power_state;
@@ -158,27 +161,39 @@ impl<P: RadioPlaces> RadioClocks<P> {
 
     /// Wi-Fi's modem clock module held (`modem_clock_module_enable(PERIPH_WIFI_MODULE)`), and with
     /// it the modem's register bus open: the first step of Wi-Fi's level, which alone asks for it.
-    pub(crate) fn hold_wifi(&mut self) -> WifiClocked<'_, P> {
+    fn hold_wifi(&mut self) -> WifiClocked<'_, P> {
         self.acquire(ModemClockModule::Wifi);
         self.wifi_held()
     }
 
     /// The same view as the level ends, its module held since its first step. Writes nothing.
-    pub(crate) const fn wifi_held(&mut self) -> WifiClocked<'_, P> {
+    const fn wifi_held(&mut self) -> WifiClocked<'_, P> {
         WifiClocked {
             clocks: self,
             bus: ModemBusHeld::by_a_module(),
         }
     }
 
+    /// Wi-Fi on: its modem clock module held, which switches on only what no other module holds and opens the
+    /// modem's register bus at the first hold of anything; then the clock gate of its power's block and its
+    /// low-power clock. Wi-Fi's level alone asks for it, and keeps the answer until its end.
+    pub fn switch_wifi_on(&mut self) -> WifiHeld {
+        self.hold_wifi().power_up();
+        WifiHeld(WifiBusHeld::by_a_module())
+    }
+
+    /// Wi-Fi off, whose level ends and with it `_held`: its power down, then its module released.
+    pub fn switch_wifi_off(&mut self, _held: &WifiHeld) {
+        let mut clocked = self.wifi_held();
+        clocked.power_down();
+        clocked.release();
+    }
+
     /// The reset line of the MAC's block, lent for its pulse. It clears words of the PHY's in that block, so Wi-Fi's
     /// level alone asks for it, in the operation that has them written back
-    /// ([`LendsRadio::write_back`](crate::radio::ieee80211::client::LendsRadio::write_back)). `wifi` shows its module
+    /// (the port's `LendsRadio::write_back`). `wifi` shows its module
     /// held, and with it the modem's register bus open.
-    pub(in crate::radio) fn mac_reset<'c>(
-        &'c mut self,
-        wifi: &'c WifiBusHeld,
-    ) -> WifiMacLine<'c, P::ModemSystem> {
+    pub fn mac_reset<'c>(&'c mut self, wifi: &'c WifiBusHeld) -> WifiMacLine<'c, P::ModemSystem> {
         wifi_mac_line(self.parts.modem_syscon_resets.lent(wifi))
     }
 
@@ -204,21 +219,31 @@ impl<P: RadioPlaces> RadioClocks<P> {
 /// PHY lets its module go when RF closes: a write made without a hold is lost and says nothing of
 /// it (`HW_S31_WIFI_POWER_GATE_BEHIND_A_CLOSED_BUS_20261225`).
 ///
-/// Letting it go leaves the clocks held; [`Self::release`] switches them off.
-pub(crate) struct WifiClocked<'r, P: RadioPlaces> {
+/// Letting it go leaves the clocks held; `release` switches them off.
+struct WifiClocked<'r, P: RadioPlaces> {
     clocks: &'r mut RadioClocks<P>,
     bus: ModemBusHeld,
 }
 
-/// Wi-Fi's clocks held, the gate of its power's block (`CLK_WIFIPWR_EN`) among them: the proof by which its MAC, and Wi-Fi's words of the
-/// blocks beside it, are reached at all
-/// ([`StandsOn`](oer_portable_machine_mmio::StandsOn)). Only the clocks' owner makes one, and it
-/// borrows that owner, whose accounting keeps them.
-pub struct WifiPowered<'r, P: RadioPlaces> {
-    _clocks: &'r RadioClocks<P>,
+/// Wi-Fi's clocks held, the gate of its power's block (`CLK_WIFIPWR_EN`) among them: the proof by which its MAC, and
+/// Wi-Fi's words of the blocks beside it, are reached at all
+/// ([`StandsOn`](oer_portable_machine_mmio::StandsOn)). The clocks' owner alone gives one
+/// ([`RadioClocks::switch_wifi_on`]), and Wi-Fi's level keeps it as long as they are on.
+///
+/// ```compile_fail,E0423
+/// use oer_soc_espressif_esp32s31_hal::radio::clocks::WifiHeld;
+/// let _made = WifiHeld(());
+/// ```
+pub struct WifiHeld(WifiBusHeld);
+
+impl WifiHeld {
+    /// Its register bus is open with it.
+    pub const fn bus(&self) -> &WifiBusHeld {
+        &self.0
+    }
 }
 
-impl<'r, P: RadioPlaces> WifiClocked<'r, P> {
+impl<P: RadioPlaces> WifiClocked<'_, P> {
     /// Wi-Fi's power-up, its own two things: the clock gate of its power's block opens, then its
     /// low-power clock is selected.
     ///
@@ -229,9 +254,9 @@ impl<'r, P: RadioPlaces> WifiClocked<'r, P> {
     /// DEPARTURE: the Wi-Fi path of esp-radio pulses the resets of the baseband and of the MAC
     /// together here (SOURCE: ESP_RADIO_7F914782_S31_WIFI_CLOCKS), by the owner's word of
     /// 2026-12-25 ours does not. Each has a reset of its own before its first use: the baseband's
-    /// at its clock's first hold (`enable_wifi_baseband`), the MAC's in `WifiOn::first_reset`.
+    /// at its clock's first hold (`enable_wifi_baseband`), the MAC's in the port's `WifiOn::first_reset`.
     /// SOURCE: HW_S31_WIFI_START_WITHOUT_THE_COMMON_PULSE_20261225.
-    pub(crate) fn power_up(self) -> WifiPowered<'r, P> {
+    fn power_up(&mut self) {
         let parts = &mut self.clocks.parts;
         // SOURCE: esp-hal 1f646c5 `esp-hal/src/rtc_cntl/rtc/esp32s31.rs:670`
         // and `esp-hal/src/soc/esp32s31/regi2c.rs` (`enable_wifi_power_clock`).
@@ -245,14 +270,11 @@ impl<'r, P: RadioPlaces> WifiClocked<'r, P> {
             SlowSource::SlowOscillator | SlowSource::Invalid => WifiSource::SlowOscillator,
         };
         LowPowerSources::new(parts.modem_lpcon_power.opened(&self.bus)).select_wifi(source);
-        WifiPowered {
-            _clocks: self.clocks,
-        }
     }
 
     /// Wi-Fi's power-down: its low-power clock deselected to its reset
     /// values, and the clock gate of its power's block closes last.
-    pub(crate) fn power_down(&mut self) {
+    fn power_down(&mut self) {
         let parts = &mut self.clocks.parts;
         LowPowerSources::new(parts.modem_lpcon_power.opened(&self.bus)).deselect_wifi();
         LowPowerGates::new(parts.modem_lpcon_chip_clocks.opened(&self.bus))
@@ -261,7 +283,7 @@ impl<'r, P: RadioPlaces> WifiClocked<'r, P> {
 
     /// Release the module (`modem_clock_module_disable(PERIPH_WIFI_MODULE)`): with the last hold of
     /// anything the bus closes.
-    pub(crate) fn release(self) {
+    fn release(self) {
         self.clocks.release(ModemClockModule::Wifi);
     }
 }

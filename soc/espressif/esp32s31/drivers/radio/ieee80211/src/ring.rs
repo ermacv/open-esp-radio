@@ -2,6 +2,9 @@
 
 use core::mem::MaybeUninit;
 
+use crate::client::{OpenMac, ResetMac};
+use crate::places::MacPlaces;
+use crate::registers::WifiRxDmaRegisters;
 use oer_ip_espressif_wifi_mac_block::receive::{
     RxRing, RxRingParts, Walker, WalkerEdge, WalkerEnabled,
 };
@@ -9,8 +12,6 @@ use oer_portable_memory_dma::arena::{Brand, HandleSet};
 use oer_portable_memory_placement::{Occupied, Uncached};
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiRxDmaDescriptorControl};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, ResetMac};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::Ends;
@@ -27,7 +28,7 @@ pub trait PublishedRing:
     + Sized
 {
     /// Where the registers of the walker's MAC lie.
-    type Mac: RadioPlaces;
+    type Mac: MacPlaces;
     /// The ring while it is not published.
     type Rest;
 
@@ -127,7 +128,7 @@ pub struct RingRest<
     B: Brand<Window = DmaWindow> + 'static,
     const BYTES: usize,
     const N: usize,
-    M: RadioPlaces + 'static,
+    M: MacPlaces + 'static,
     C = CycleCounter,
 > {
     /// Its parts.
@@ -142,7 +143,7 @@ impl<
     B: Brand<Window = DmaWindow> + 'static,
     const BYTES: usize,
     const N: usize,
-    M: RadioPlaces + 'static,
+    M: MacPlaces + 'static,
     C,
 > RingRest<B, BYTES, N, M, C>
 {
@@ -166,7 +167,7 @@ pub struct OwnRing<
     B: Brand<Window = DmaWindow> + 'static,
     const BYTES: usize,
     const N: usize,
-    M: RadioPlaces + 'static,
+    M: MacPlaces + 'static,
     C = CycleCounter,
 > {
     ring: HalRing<B, BYTES, N, WifiRxDmaRegisters<M>, C>,
@@ -176,7 +177,7 @@ pub struct OwnRing<
 impl<B, const BYTES: usize, const N: usize, M, C> KeeperRing for OwnRing<B, BYTES, N, M, C>
 where
     B: Brand<Window = DmaWindow> + 'static,
-    M: RadioPlaces + 'static,
+    M: MacPlaces + 'static,
     C: SettleCounter + Copy,
 {
     type Enabled = Enabled<M>;
@@ -202,7 +203,7 @@ where
 impl<B, const BYTES: usize, const N: usize, M, C> PublishedRing for OwnRing<B, BYTES, N, M, C>
 where
     B: Brand<Window = DmaWindow> + 'static,
-    M: RadioPlaces + 'static,
+    M: MacPlaces + 'static,
     C: SettleCounter + Copy,
 {
     type Mac = M;

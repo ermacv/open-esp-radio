@@ -40,7 +40,7 @@ const NIBBLE: u32 = channel_tx_offset_control::PRIMARY_20_CHANNEL_OFFSET_MASK;
 pub const PAIR: Pair<PhyChannelWidth> = Pair {
     name: "foreign-words",
     vendor: "hal_init",
-    ours: "oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::WifiOn::first_reset",
+    ours: "oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::WifiOn::first_reset",
     start: Start::MacInstalled,
     first: None,
     arguments: |_| Vec::new(),

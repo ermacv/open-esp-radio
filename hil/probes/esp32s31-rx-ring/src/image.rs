@@ -49,6 +49,10 @@ use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
     start::{Alarm0, Chip, First, StartFault, SystemClock, Time, Timer as AppTimer, Wake0},
 };
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
+    client::{OpenMac, PreparedMac},
+    registers::{MacInterruptEventRegisters, WifiRxDmaRegisters},
+};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{link::Link, server::Ended};
 use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow,
@@ -57,10 +61,6 @@ use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
         system_timer::SystimerAlarm1,
         timer_group::{AlarmInterrupt, Group0},
-    },
-    radio::ieee80211::{
-        client::{OpenMac, PreparedMac},
-        registers::{MacInterruptEventRegisters, WifiRxDmaRegisters},
     },
 };
 use oer_soc_espressif_family_interrupt_table::{Line, Open};
@@ -966,7 +966,7 @@ fn pattern(frame: &[u8], written: usize, kind: u8) -> Seen {
 /// The recipient's Block Ack agreement with `sender` in the entry of the MAC that `request`
 /// names, opened or closed as it asks: the entry after the opening, or before the removal.
 fn agreement<Q>(
-    access: &mut oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac<
+    access: &mut oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::OpenMac<
         oer_portable_machine_mmio::ChipPlaces,
         Q,
     >,

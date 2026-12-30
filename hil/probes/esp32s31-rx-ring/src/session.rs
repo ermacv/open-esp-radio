@@ -29,6 +29,7 @@ use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_contracts_settle::SettleCounter as _;
 use oer_portable_time_values::{Duration, Instant};
 use oer_soc_espressif_esp32s31_composition::start::{SystemClock, Timer as AppTimer};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::{MacAtRest, UnresetMac, WifiOn};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{NoRadio, RunLink, SessionLink};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::WholeDb;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::record::PhyRecord;
@@ -45,7 +46,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_session::{
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     Code, Range, SAR_I2C_RESET_SETTLE, SensorSupply, TemperatureShift,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{MacAtRest, UnresetMac, WifiOn};
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 
 /// What the owner asks of the session.

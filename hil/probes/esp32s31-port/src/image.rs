@@ -9,7 +9,7 @@ use core::{
 use oer_ip_espressif_wifi_mac_block::events::{
     Behind, MacEvents, MacInterruptSeen, MacInterruptSeenSet,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacInterruptEventRegisters;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::MacInterruptEventRegisters;
 
 use oer_hil_agent::lanes::{LanePlace, Lanes, Logs};
 use oer_hil_agent::lent;

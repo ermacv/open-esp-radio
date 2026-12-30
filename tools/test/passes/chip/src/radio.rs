@@ -5,6 +5,7 @@ use core::future::Future;
 use core::mem::MaybeUninit;
 use core::pin::{Pin, pin};
 use core::task::{Context, Poll, Waker};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::LendsRadio;
 
 use oer_ip_espressif_wifi_mac_block::events::MacInterruptSeenSet;
 use oer_ip_espressif_wifi_mac_block::transmit::TxInstallation;
@@ -18,6 +19,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_radio_contracts_installation::branded;
 use oer_protocols_radio_regulatory::{Mbm, MilliBel, PowerLimits, TEST_DOMAIN};
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::WifiOff;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::init::MacColdStartConfig;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::MacInterruptEventRegisters;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     HandlerPend, MacRaise, NoHandler,
     life::Rights,
@@ -27,13 +31,9 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     wifi_interrupt as handles,
 };
 use oer_soc_espressif_esp32s31_drivers_watchdog::{HangReset, Holds, arm_runtime};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::WifiOff;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MacColdStartConfig;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacInterruptEventRegisters;
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_hal::radio::{
     clocks::{RadioClocks, WifiBusHeld},
-    ieee80211::client::LendsRadio,
     phy::PhyPartition,
 };
 use oer_soc_espressif_esp32s31_hal::system::platform::Port;
@@ -196,7 +196,7 @@ impl LendsRadio for Below {
 async fn runs<T>(
     memory: Memory,
     session: SessionLink<Nobody>,
-    mac: oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac,
+    mac: oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::ResetMac,
     cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
 ) -> T {
     let Ok(channel) = Channel::ghz2_4(1, ChannelWidth::Mhz20) else {

@@ -1,6 +1,8 @@
 //! What a held module shows of the clocks that a block stands on: each by a guard of the radio's, in the loan
 //! that it makes.
 
+use crate::radio::{phy::ShowsWifiBus, places::RadioPlaces};
+
 /// The PHY module's clocks are held: its module's loan keeps one for its length. Behind them lie the front end and the
 /// clocks' low-power side.
 ///
@@ -18,7 +20,7 @@ impl WithPhy {
 }
 
 /// A module that lists the clock of Wi-Fi's register bus is held: Wi-Fi's own, whose level lends this
-/// ([`WifiOn::over_and_bus`](crate::radio::ieee80211::client::WifiOn::over_and_bus)), or the PHY's calibration, whose
+/// (the port's `WifiOn::over_and_bus`), or the PHY's calibration, whose
 /// loan has it. Behind that clock lie the two words of the PHY's in the MAC's block, which are Wi-Fi's own: the channel's
 /// place and the rate of the analog bus. A store without it is lost.
 ///
@@ -29,6 +31,12 @@ impl WithPhy {
 pub struct WifiBusHeld(());
 
 impl WifiBusHeld {
+    /// What `shows` says: on the chip that is one of these, over a test's memories any value.
+    pub const fn shown<P: RadioPlaces>(_shows: &impl ShowsWifiBus<P>) -> &Self {
+        const SHOWN: WifiBusHeld = WifiBusHeld(());
+        &SHOWN
+    }
+
     /// Of a module that its guard holds.
     pub(in crate::radio) const fn by_a_module() -> Self {
         Self(())

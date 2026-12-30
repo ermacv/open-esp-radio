@@ -33,6 +33,9 @@ use oer_soc_espressif_esp32s31_composition::{
     start::{Alarm0, Chip, First, StartFault, SystemClock, Time, Timer as AppTimer, Wake0},
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{Link, PortLink};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
+    client::OpenMac, registers::WifiRxDmaRegisters,
+};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{PhyPlace, wait::PhyTimer};
 use oer_soc_espressif_esp32s31_drivers_radio_session::Release;
 use oer_soc_espressif_esp32s31_hal::{
@@ -42,7 +45,6 @@ use oer_soc_espressif_esp32s31_hal::{
         system_timer::SystimerAlarm1,
         timer_group::{AlarmInterrupt, Group0},
     },
-    radio::ieee80211::{client::OpenMac, registers::WifiRxDmaRegisters},
 };
 use oer_soc_espressif_family_platform_executor::{LevelLine, LevelNotify, Root, Waits};
 use oer_soc_espressif_family_platform_runtime::name;

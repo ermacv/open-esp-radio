@@ -28,7 +28,7 @@ const CASES: [Quiet; 1] = [Quiet];
 pub const PAIR: Pair<Quiet> = Pair {
     name: "move-powers",
     vendor: "hal_init_tx_pwr",
-    ours: "oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac::set_powers",
+    ours: "oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::OpenMac::set_powers",
     start: Start::MacInstalled,
     first: None,
     arguments: |_| Vec::new(),

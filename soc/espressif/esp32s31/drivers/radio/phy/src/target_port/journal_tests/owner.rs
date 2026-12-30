@@ -3,6 +3,7 @@
 //! owner has on the chip.
 
 use core::cell::Cell;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::LendsRadio;
 
 use oer_ip_espressif_fe_block::{
     pbus::{ForceTest, PbusPoint},
@@ -16,7 +17,6 @@ use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply;
 use oer_soc_espressif_esp32s31_hal::radio::{
     clocks::{RadioClocks, WifiBusHeld},
-    ieee80211::client::LendsRadio,
     phy::PhyChannelWidth,
 };
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;

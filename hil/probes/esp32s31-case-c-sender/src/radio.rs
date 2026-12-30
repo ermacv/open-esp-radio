@@ -6,6 +6,11 @@
 
 use oer_ip_espressif_wifi_mac_block::MacAddress;
 use oer_protocols_ieee802_wire::IndividualAddress;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
+    client::WifiOff,
+    init::{MacColdStartConfig, MacDelayEntropy},
+    registers::WifiRxDmaRegisters,
+};
 
 use oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel;
 use oer_protocols_ieee80211_wire::channel::{Channel, Ghz2_4Channel};
@@ -14,14 +19,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTxTargetPowerProfile;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     SensorPlacement, SensorSupply, ShutSensor,
 };
-use oer_soc_espressif_esp32s31_hal::{
-    radio::ieee80211::{
-        client::WifiOff,
-        init::{MacColdStartConfig, MacDelayEntropy},
-        registers::WifiRxDmaRegisters,
-    },
-    radio::{clocks::RadioClocks, phy::PhyPartition},
-};
+use oer_soc_espressif_esp32s31_hal::radio::{clocks::RadioClocks, phy::PhyPartition};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_soc_espressif_esp32s31_platform_board as board;
 

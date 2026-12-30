@@ -5,12 +5,12 @@ extern crate std;
 use super::*;
 use std::vec::Vec;
 
+use crate::over_journal::with_mac;
 use oer_portable_machine_model::JournalLog;
 use oer_protocols_ieee80211_wire::he::{HeOperationFields, HePeerState};
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::management::AidField;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
-use oer_soc_espressif_esp32s31_testing_radio::with_mac;
 
 /// What the MAC holds after each of `states`, written one behind another.
 fn held(states: &[StationHe]) -> Vec<Vec<u32>> {

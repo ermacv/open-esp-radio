@@ -15,6 +15,7 @@ use oer_soc_espressif_esp32s31_composition::crypto::{
 };
 use oer_soc_espressif_esp32s31_composition::level_alarm::Timg0LevelAlarm;
 use oer_soc_espressif_esp32s31_composition::start::{First, Hart0, StartFault, SystemClock};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::MacInterruptEventRegisters;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{self as driver, MacRaise, mac_hand_over};
 use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::EccClock;
 use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{
@@ -24,7 +25,6 @@ use oer_soc_espressif_esp32s31_hal::peripherals::timer_group::{
     AlarmInterrupt, AlarmParts, Group0,
 };
 use oer_soc_espressif_esp32s31_hal::radio::clocks::Reference;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacInterruptEventRegisters;
 use oer_soc_espressif_esp32s31_hal::radio::partitions::RadioHardware;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, PendLines};
