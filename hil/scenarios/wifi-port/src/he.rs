@@ -81,14 +81,32 @@ fn every_he_rate(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
     }
     let (file, _) = ear::heard(listening)?;
+    wrong.extend(the_ear_says(cx, &file, (ap, own), &rates, "alone")?);
+    check(wrong.is_empty(), wrong.join("; "))
+}
+
+/// The ear heard each of `rates` of either board, and what else it heard of them: every PPDU of the station carries the
+/// color of its network, and the access point's none.
+fn the_ear_says(
+    cx: &mut Cx<'_>,
+    file: &[u8],
+    (ap, own): (Eui48, Eui48),
+    rates: &[(u8, HeGuard)],
+    name: &str,
+) -> Result<Vec<String>, Failure> {
+    let [station, _] = STATIONS;
+    let mut others = Vec::new();
     for (role, address, color) in [(AP, ap, 0), (station, own, COLOR)] {
-        let heard = heard(&file, address).map_err(|error| {
+        let heard = heard(file, address).map_err(|error| {
             Failure::NotJudged(Cause::Evidence, format!("the capture: {error}"))
         })?;
-        keep(cx, "laptop", &format!("heard-of-{role}"), &heard);
-        for &(mcs, guard) in &rates {
-            let wanted = said(air(mcs, guard), Some(color));
-            let count = heard.get(&wanted).copied().unwrap_or(0);
+        keep(cx, "laptop", &format!("{name}/heard-of-{role}"), &heard);
+        let asked: Vec<_> = rates
+            .iter()
+            .map(|&(mcs, guard)| said(air(mcs, guard), Some(color)))
+            .collect();
+        for wanted in &asked {
+            let count = heard.get(wanted).copied().unwrap_or(0);
             if count < HEARD {
                 return Err(Failure::NotJudged(
                     Cause::Evidence,
@@ -96,18 +114,14 @@ fn every_he_rate(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 ));
             }
         }
-        let asked: Vec<_> = rates
-            .iter()
-            .map(|&(mcs, guard)| said(air(mcs, guard), Some(color)))
-            .collect();
-        wrong.extend(
+        others.extend(
             heard
                 .iter()
                 .filter(|(what, _)| !asked.contains(what))
                 .map(|(what, count)| format!("{count} frames of {role} as {what}")),
         );
     }
-    check(wrong.is_empty(), wrong.join("; "))
+    Ok(others)
 }
 
 /// Aggregates both ways at the slowest rate and at the fastest, of short frames and of full ones: open, then sealed, and
@@ -118,7 +132,9 @@ fn he_aggregates(cx: &mut Cx<'_>) -> Result<(), Failure> {
         (Protection::Open, "open"),
         (Protection::Sealed(Key::First), "sealed"),
     ] {
-        joined(cx, protection)?;
+        let boards = joined(cx, protection)?;
+        let listening =
+            ear::the_laptop_listens(cx, &format!("he-aggregates-{name}.pcap"), CHANNEL)?;
         for role in [station, AP] {
             let agreed = cx.device(role)?.call(Agree { at: 0 }, STEP)?;
             check(
@@ -142,6 +158,10 @@ fn he_aggregates(cx: &mut Cx<'_>) -> Result<(), Failure> {
             }
             both_aggregate(cx, (9, Long::Full), first, "renewed")?;
         }
+        let (file, _) = ear::heard(listening)?;
+        let rates = [0, 9].map(|mcs| (mcs, HeGuard::Ltf2xNs800));
+        let others = the_ear_says(cx, &file, boards, &rates, name)?;
+        check(others.is_empty(), others.join("; "))?;
     }
     Ok(())
 }
