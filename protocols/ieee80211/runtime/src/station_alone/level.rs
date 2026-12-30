@@ -321,7 +321,18 @@ where
             told.register(cx);
             up.take_read();
             let now = timer.now();
+            #[cfg(target_arch = "riscv32")]
+            let from = oer_portable_machine_riscv::instret64();
             let came = data::Came::poll(port, network, cx, now);
+            #[cfg(target_arch = "riscv32")]
+            let what = {
+                use oer_protocols_ieee80211_core_datapath::engine::Reading;
+                usize::from(came.port.tx.is_raised())
+                    | usize::from(came.port.rx.is_raised()) << 1
+                    | usize::from(came.network.sends.is_raised()) << 2
+                    | usize::from(came.network.receives.is_raised()) << 3
+                    | usize::from(engine.reading() == Reading::Drains) << 4
+            };
             let mut turn = Turn::<P, (N, V, Up<'_, OfUnits, P::Lent, P::Meta, PEERS, UNITS>, D)> {
                 port,
                 network,
@@ -331,6 +342,11 @@ where
                 now,
             };
             let passed = pass(level, station, engine, between, came, &mut turn, cx);
+            #[cfg(target_arch = "riscv32")]
+            oer_portable_machine_riscv::passes::passed(
+                what,
+                oer_portable_machine_riscv::instret64().wrapping_sub(from),
+            );
             reads.read(port, engine, events, cx);
             Poll::Ready(passed)
         })

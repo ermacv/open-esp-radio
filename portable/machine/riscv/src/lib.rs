@@ -306,3 +306,33 @@ mod tests {
         assert_eq!(trigger::mcontrol::DMODE, 1 << (usize::BITS - 5));
     }
 }
+
+/// MEASURE: the passes of the radio's level by what each found, and their instructions.
+#[cfg(target_arch = "riscv32")]
+pub mod passes {
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+    #[expect(unsafe_code, reason = "a measure")]
+    #[unsafe(link_section = ".critical.data.passes")]
+    static ROWS: [[AtomicU32; 32]; 2] = [const { [const { AtomicU32::new(0) }; 32] }; 2];
+    #[expect(unsafe_code, reason = "a measure")]
+    #[unsafe(link_section = ".critical.data.passes")]
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+
+    /// A pass that found `what`: 1 an end, 2 the ring, 4 what is sent, 8 room, 16 a ring that drains.
+    pub fn passed(what: usize, instructions: u64) {
+        for (row, more) in ROWS.iter().zip([1, instructions as u32]) {
+            if let Some(count) = row.get(what) {
+                count.store(count.load(Relaxed).wrapping_add(more), Relaxed);
+            }
+        }
+    }
+
+    /// The next row, and which it is.
+    pub fn next() -> (u8, [u32; 32]) {
+        let at = NEXT.load(Relaxed) & 1;
+        NEXT.store(at + 1, Relaxed);
+        let row = &ROWS[at as usize];
+        (at as u8, row.each_ref().map(|count| count.load(Relaxed)))
+    }
+}
