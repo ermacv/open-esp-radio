@@ -364,9 +364,8 @@ detector ([`tx::dc_power_detector`](src/tx/dc_power_detector.rs)). Their
 levels (the calibration environment, the PBUS debug mode, the TX DC entry,
 the detector's path) are run by [`scope::within`](src/scope.rs). Each power-detector conversion is [`tx::sar::convert`](src/tx/sar.rs),
 lent the registers and the settle counter: the tone armed, a settle of
-1 µs, the SAR triggered, a settle of 2 µs, then readiness read; a tone
-conversion reads up to forty times, a microsecond held between each two, 39 µs
-of holds; a reference conversion reads within one observation settle. The
+1 µs, the SAR triggered, a settle of 2 µs, then readiness read, up to forty times, a microsecond held between each two, 39 µs
+of holds, of a tone's conversion and of a reference's alike. The
 ROM reference (`phy_pwdet_tone_start`) supplies the 1/2 µs minima and no
 readiness deadline; the forty samples are ours, from the stand's measurement.
 A read precedes the bound's end, so a sample that reads ready succeeds,

@@ -4,12 +4,10 @@
 
 use super::*;
 use crate::record::ExhaustedWait;
-use crate::tx::sar::ReadyPoll;
 
 /// The vendor's `phy_pwdet_code_cal`: PBUS's debug mode with the entry's
 /// force tests, one that runs out ending it with the work mode alone;
-/// then the calibration path, the reference codes by reference
-/// conversions, and the environment's exit whole.
+/// then the calibration path, the reference codes, and the environment's exit whole.
 ///
 /// SOURCE: rev0 ROM `phy_pwdet_code_cal`, `phy_pwdet_ref_code`.
 fn vendor_pwdet<A: Answers>(
@@ -18,7 +16,7 @@ fn vendor_pwdet<A: Answers>(
     clear: crate::tx::sar::ToneArm,
 ) {
     if vendor_entry(counter, hardware, ENVIRONMENT) {
-        let _ended = vendor_reference_codes(counter, hardware, ReadyPoll::Reference, clear);
+        let _ended = vendor_reference_codes(counter, hardware, clear);
         vendor_exit(counter, hardware);
     } else {
         work_mode(counter, hardware);

@@ -111,6 +111,6 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
         vendor,
         fe::REGION,
         offset!(frequency_parameter_1_status::OFFSET),
-        Some(RunDuration::from_micros(1)),
+        RunDuration::from_micros(1),
     )
 }
