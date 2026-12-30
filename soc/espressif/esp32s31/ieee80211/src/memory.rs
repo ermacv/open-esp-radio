@@ -27,7 +27,6 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 use oer_protocols_ieee80211_core_datapath::network::{Partial, Stands};
 use oer_protocols_ieee80211_core_datapath::queues::TxList;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
-use oer_protocols_ieee80211_core_installation::keeper::{RADIO_TICKETS, RadioEndWord, RadioWord};
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
 use oer_protocols_ieee80211_core_security_rsn::sae::token::TokenAsker;
 use oer_protocols_ieee80211_core_upper_mac::fragmentation::LEAST_CONTEXTS;
@@ -377,7 +376,7 @@ pub(crate) type CountedAnswers<T> =
 /// The application's end that asks it.
 pub type CountedAsks<T> = Asking<'static, (), CountedOf<T>, <T as Table>::Notify, AtomicWaker>;
 
-pub(crate) type RadioLane = Circulation<RadioWord<PortOn>, RadioEndWord, RADIO_TICKETS>;
+pub(crate) type RadioLane = oer_protocols_ieee80211_runtime::radio::RadioLane<OfRadio, PortOn>;
 pub(crate) type StationLane =
     Circulation<StationWord<OwnFrame, Caps>, EndWord<OwnFrame, Caps>, STATION_COMMANDS>;
 pub(crate) type HeardLane = UnitLane<Unit, Meta, PEERS, HEARD>;

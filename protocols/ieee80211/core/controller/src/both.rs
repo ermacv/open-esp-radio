@@ -13,7 +13,7 @@ use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{BssChannel, Ieee80211Capabilities, VifRole};
 use oer_protocols_ieee80211_core_arbiter::{Arbiter, ArbiterAction, ArbiterEnd, MoveOrder};
 use oer_protocols_ieee80211_core_datapath::engine::Readers;
-use oer_protocols_ieee80211_core_installation::keeper::NotStarted;
+use oer_protocols_ieee80211_core_installation::Unreached;
 use oer_protocols_ieee80211_core_roles_ap::machine::{AccessPointTypes, ApDrop};
 use oer_protocols_ieee80211_core_roles_ap::profile::{ApProfile, ApServes};
 use oer_protocols_ieee80211_core_roles_sta::events::StaEvent;
@@ -283,7 +283,7 @@ impl<
             .min()
     }
 
-    fn not_started(&mut self, now: Instant, on: On, why: NotStarted) {
+    fn not_started(&mut self, now: Instant, on: On, why: Unreached) {
         let beside = self.station.attempts();
         self.station.not_started(now, on, why);
         self.access_point

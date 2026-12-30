@@ -1132,9 +1132,9 @@ fn the_radio_moves_with_the_bss_that_announced_it() {
         data.rest(&stopped, &mut port, &mut ());
         let (mut machine, mut mover) = (MaybeUninit::uninit(), MaybeUninit::uninit());
         let (machine, live) = MachineOf::<Port<'_>>::place(&mut machine, stopped, right);
-        let mut lane = Circulation::new();
-        let lane = &mut lane;
         let moves = pin!(generation(async |grant| {
+            let mut lane = Circulation::new();
+            let lane = &mut lane;
             let Circulating {
                 send,
                 receive,

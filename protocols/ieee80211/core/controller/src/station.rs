@@ -16,7 +16,7 @@ use oer_protocols_ieee80211_core_arbiter::{
     Arbiter, ArbiterAction, ArbiterEnd, LeaveReason, MoveOrder,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{StationCommand, StationEnd};
-use oer_protocols_ieee80211_core_installation::keeper::NotStarted;
+use oer_protocols_ieee80211_core_installation::Unreached;
 use oer_protocols_ieee80211_core_installation::mover::{Move, Window};
 use oer_protocols_ieee80211_core_roles_sta::events::StaEvent;
 use oer_protocols_ieee80211_core_roles_sta::machine::{
@@ -112,7 +112,7 @@ pub struct Link {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StationFailure {
     /// The radio did not start.
-    Radio(NotStarted),
+    Radio(Unreached),
     /// The radio failed so often that it is off; the last time so. The next Connect makes its whole start.
     RadioOff(RadioFailure),
     /// What the station's machine said. A run that ended by itself is
@@ -738,7 +738,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
             .min()
     }
 
-    fn not_started(&mut self, now: Instant, on: On, why: NotStarted) {
+    fn not_started(&mut self, now: Instant, on: On, why: Unreached) {
         self.side
             .failed(now, on, StationFailure::Radio(why), Was::Attempt);
     }

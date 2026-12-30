@@ -71,38 +71,30 @@ pub enum RadioCommand<T, C> {
     Release(T, Network),
 }
 
-/// One entry of the lane on its way down.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RadioWord<C> {
-    /// The run's ticket, in front of the run that it is for.
-    RunsTicket,
-    Run(C),
+/// One entry of the lane on its way down, with the ticket of what is asked.
+#[must_use = "a run holds its ticket"]
+#[derive(Debug, Eq, PartialEq)]
+pub enum RadioWord<T, C> {
+    /// A run and its ticket.
+    Run {
+        runs: T,
+        on: C,
+    },
     Move(Move<C>),
     Halt,
     Release(Network),
 }
 
 impl<T, C> RadioCommand<T, C> {
-    /// Its entries, in their order.
-    pub fn part(self, mut send: impl FnMut(T, RadioWord<C>)) {
+    /// Its entry, and the ticket that it goes with.
+    pub fn part(self) -> (T, RadioWord<T, C>) {
         match self {
-            Self::Run { asks, runs, on } => {
-                send(runs, RadioWord::RunsTicket);
-                send(asks, RadioWord::Run(on));
-            }
-            Self::Move(asks, order) => send(asks, RadioWord::Move(order)),
-            Self::Halt(asks) => send(asks, RadioWord::Halt),
-            Self::Release(asks, network) => send(asks, RadioWord::Release(network)),
+            Self::Run { asks, runs, on } => (asks, RadioWord::Run { runs, on }),
+            Self::Move(asks, order) => (asks, RadioWord::Move(order)),
+            Self::Halt(asks) => (asks, RadioWord::Halt),
+            Self::Release(asks, network) => (asks, RadioWord::Release(network)),
         }
     }
-}
-
-/// Why the radio does not run.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum NotStarted {
-    Unreached(Unreached),
-    /// The end of the run before was not heard yet: the run's ticket is not with this one.
-    LastNotOver,
 }
 
 /// Why a move did not come to its end.
@@ -121,7 +113,8 @@ pub enum NotMoved {
 pub enum RadioAnswer {
     /// The radio runs, its data flows and its gate is open.
     Started,
-    NotStarted(NotStarted),
+    /// The radio is stopped, and why.
+    NotStarted(Unreached),
     /// The radio stands where the move ends, an absence's at home. The next target time of a BSS that
     /// runs.
     Moved {
@@ -195,8 +188,6 @@ pub enum Does<'id, C> {
 enum AtRest<'id, C, T> {
     /// Stopped, the run's ticket with the controller.
     Stopped(LiveStopped<'id>),
-    /// Stopped, the run's ticket here: its run follows.
-    Ready(LiveStopped<'id>, T),
     Runs(Stands<'id, C>, T),
 }
 
@@ -250,7 +241,7 @@ impl<'id, C: Copy, T> Keeper<'id, C, T> {
     /// nothing is there. What lies in the lane meanwhile waits for the end of what is under way.
     pub fn take(
         &mut self,
-        next: impl FnOnce() -> Option<(T, RadioWord<C>)>,
+        next: impl FnOnce() -> Option<(T, RadioWord<T, C>)>,
         up: &mut impl FnMut(T, RadioEndWord),
     ) -> Option<Does<'id, C>> {
         let At::Rest(_) = &self.at else {
@@ -275,20 +266,12 @@ impl<'id, C: Copy, T> Keeper<'id, C, T> {
         &mut self,
         rest: AtRest<'id, C, T>,
         ticket: T,
-        word: RadioWord<C>,
+        word: RadioWord<T, C>,
         up: &mut impl FnMut(T, RadioEndWord),
     ) -> Does<'id, C> {
         let answers = RadioEndWord::Answer;
         match (word, rest) {
-            (RadioWord::RunsTicket, AtRest::Stopped(permit)) => {
-                self.at = At::Rest(AtRest::Ready(permit, ticket));
-            }
-            // A second one would be of a run that never was.
-            (RadioWord::RunsTicket, rest @ (AtRest::Ready(..) | AtRest::Runs(..))) => {
-                up(ticket, RadioEndWord::RunOver);
-                self.at = At::Rest(rest);
-            }
-            (RadioWord::Run(on), AtRest::Ready(permit, runs)) => {
+            (RadioWord::Run { runs, on }, AtRest::Stopped(permit)) => {
                 self.at = At::Starts {
                     asks: ticket,
                     runs,
@@ -296,16 +279,18 @@ impl<'id, C: Copy, T> Keeper<'id, C, T> {
                 };
                 return Does::Ask(Request::run(permit, on, None));
             }
-            (RadioWord::Run(_), rest @ (AtRest::Stopped(_) | AtRest::Runs(..))) => {
-                let why = NotStarted::LastNotOver;
-                up(ticket, answers(RadioAnswer::NotStarted(why)));
-                self.at = At::Rest(rest);
+            // A run has one ticket, so no controller asks this. The types do not say it: the run that stands
+            // ends too, so that both sides know of none.
+            (RadioWord::Run { runs: second, .. }, AtRest::Runs(Stands { permit, .. }, runs)) => {
+                up(second, RadioEndWord::RunOver);
+                let then = Some((ticket, RadioAnswer::NotStarted(Unreached::Interrupted)));
+                return self.falls(runs, then, running(permit), up);
             }
             (RadioWord::Move(order), AtRest::Runs(stands, runs)) => {
                 self.at = At::Moves { asks: ticket, runs };
                 return Does::Walk(mover::Input::Order(order, stands));
             }
-            (RadioWord::Move(_), rest @ (AtRest::Stopped(_) | AtRest::Ready(..))) => {
+            (RadioWord::Move(_), rest @ AtRest::Stopped(_)) => {
                 up(ticket, answers(RadioAnswer::NotMoved(NotMoved::NoRun)));
                 self.at = At::Rest(rest);
             }
@@ -313,14 +298,13 @@ impl<'id, C: Copy, T> Keeper<'id, C, T> {
                 let then = Some((ticket, RadioAnswer::Halted));
                 return self.falls(runs, then, running(permit), up);
             }
-            (RadioWord::Halt, rest @ (AtRest::Stopped(_) | AtRest::Ready(..))) => {
+            (RadioWord::Halt, rest @ AtRest::Stopped(_)) => {
                 up(ticket, answers(RadioAnswer::Halted));
                 self.at = At::Rest(rest);
             }
             (RadioWord::Release(network), rest) => {
                 let (live, runs) = match rest {
                     AtRest::Stopped(permit) => (Live::Stopped(permit), None),
-                    AtRest::Ready(permit, runs) => (Live::Stopped(permit), Some(runs)),
                     AtRest::Runs(Stands { permit, .. }, runs) => {
                         (Live::Running(permit), Some(runs))
                     }
@@ -379,7 +363,7 @@ impl<'id, C: Copy, T> Keeper<'id, C, T> {
                 Does::Walk(mover::Input::GiveUp)
             }
             // No run is told of twice.
-            at @ (At::Rest(AtRest::Stopped(_) | AtRest::Ready(..))
+            at @ (At::Rest(AtRest::Stopped(_))
             | At::Starts { .. }
             | At::Falls { .. }
             | At::Releases { .. }
@@ -410,7 +394,7 @@ impl<'id, C: Copy, T> Keeper<'id, C, T> {
                     // It ran, and does not.
                     Ok(_) => Unreached::Interrupted,
                 };
-                let answer = RadioAnswer::NotStarted(NotStarted::Unreached(why));
+                let answer = RadioAnswer::NotStarted(why);
                 self.falls(runs, Some((asks, answer)), permit, up)
             }
             (At::Falls { runs, then }, _, permit) => self.falls(runs, then, permit, up),

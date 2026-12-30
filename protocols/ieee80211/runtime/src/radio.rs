@@ -15,7 +15,7 @@
 use core::task::Context;
 
 use oer_portable_memory_hand_over::{
-    CirculationRaise, CirculationReceive, CirculationSend, CirculationTake, Ticket,
+    Circulation, CirculationRaise, CirculationReceive, CirculationSend, CirculationTake, Ticket,
 };
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::life::Released;
@@ -39,26 +39,45 @@ use crate::mover::walk;
 /// A ticket of the radio's lane.
 pub type RadioTicket<Lane> = Ticket<Lane, RADIO_TICKETS>;
 
+/// The radio's lane of the brand `Lane`, over channels `C`: a run's word brings the run's ticket.
+pub type RadioLane<Lane, C> =
+    Circulation<RadioWord<RadioTicket<Lane>, C>, RadioEndWord, RADIO_TICKETS>;
+
 /// The radio's two ends of its lane of the brand `Lane`, over channels `C`.
 pub struct RadioEnd<'place, Lane, C> {
     /// The commands.
-    pub commands: CirculationReceive<'place, Lane, RadioWord<C>, RadioEndWord, RADIO_TICKETS>,
+    pub commands: CirculationReceive<
+        'place,
+        Lane,
+        RadioWord<RadioTicket<Lane>, C>,
+        RadioEndWord,
+        RADIO_TICKETS,
+    >,
     /// Their ends, and the runs'.
-    pub ends: CirculationRaise<'place, Lane, RadioWord<C>, RadioEndWord, RADIO_TICKETS>,
+    pub ends: CirculationRaise<
+        'place,
+        Lane,
+        RadioWord<RadioTicket<Lane>, C>,
+        RadioEndWord,
+        RADIO_TICKETS,
+    >,
 }
 
 /// The controller's two ends of the radio's lane, over channels `C`.
 pub struct ControllerEnd<'place, Lane, C> {
     /// The commands.
-    pub commands: CirculationSend<'place, Lane, RadioWord<C>, RadioEndWord, RADIO_TICKETS>,
+    pub commands:
+        CirculationSend<'place, Lane, RadioWord<RadioTicket<Lane>, C>, RadioEndWord, RADIO_TICKETS>,
     /// Their ends, and the runs'.
-    pub ends: CirculationTake<'place, Lane, RadioWord<C>, RadioEndWord, RADIO_TICKETS>,
+    pub ends:
+        CirculationTake<'place, Lane, RadioWord<RadioTicket<Lane>, C>, RadioEndWord, RADIO_TICKETS>,
 }
 
 impl<Lane, C> ControllerEnd<'_, Lane, C> {
     /// Give `command` to the radio.
     pub fn send(&mut self, command: RadioCommand<RadioTicket<Lane>, C>) {
-        command.part(|ticket, word| self.commands.send(ticket, word));
+        let (ticket, word) = command.part();
+        self.commands.send(ticket, word);
     }
 
     /// The next end that the radio gave. A controller reads all that lies here before it looks into

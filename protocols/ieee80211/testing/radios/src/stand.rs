@@ -41,9 +41,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     EndWord, LinkFacts, STATION_COMMANDS, StationCommand, StationEnd, StationTickets, StationWord,
 };
 use oer_protocols_ieee80211_core_datapath::heard::{Shares, UnitDesk};
-use oer_protocols_ieee80211_core_installation::keeper::{
-    RADIO_TICKETS, RadioCommand, RadioEndWord, RadioEnded, RadioTickets, RadioWord,
-};
+use oer_protocols_ieee80211_core_installation::keeper::{RadioCommand, RadioEnded, RadioTickets};
 use oer_protocols_ieee80211_core_roles_sta::association::{StaHePower, StaPhyRequest};
 use oer_protocols_ieee80211_core_roles_sta::join::association::StaAssociationPolicy;
 use oer_protocols_ieee80211_core_roles_sta::join::sae::StaSaePolicy;
@@ -925,19 +923,19 @@ where
 
 /// Run `plan` over the level that `by` makes, from a stopped radio on, and say what it showed. Each lane is whole behind a shutdown.
 fn shows_over<X: Radio>(by: X, plan: &Plan<'_>) -> Shown {
-    let mut radio_lane = Circulation::<RadioWord<PortOn>, RadioEndWord, RADIO_TICKETS>::new();
     let mut station_lane = Circulation::<
         StationWord<X::Block, ModelCaps>,
         EndWord<X::Block, ModelCaps>,
         STATION_COMMANDS,
     >::new();
     let mut unit_lane = UnitLane::<X::Unit, ModelMeta, 1, UNITS>::new();
-    let (radio_lane, station_lane, unit_lane) =
-        (&mut radio_lane, &mut station_lane, &mut unit_lane);
+    let (station_lane, unit_lane) = (&mut station_lane, &mut unit_lane);
     let test = pin!(branded::<Pools, _>(async |mint, _grant| {
         let shown = generation(async |for_radio| {
             generation(async |for_station| {
                 generation(async |for_units| {
+                    let mut radio_lane = radio::RadioLane::new();
+                    let radio_lane = &mut radio_lane;
                     let radio = radio_lane.split(for_radio);
                     let station = station_lane.split(for_station);
                     let units = unit_lane.split(for_units);

@@ -134,8 +134,10 @@ it asks, and each thing that it asks ends. The lane has two tickets (`RadioTicke
   a run before.
 - **A command is taken while the radio is at rest**, stopped or running. Behind one that is under way the next lies
   in the lane.
-- **A command without a run ends**: a move did not begin (`NoRun`), a halt is `Halted`, a release goes. A run asked
-  before the last one's end was read is refused (`LastNotOver`).
+- **A command without a run ends**: a move did not begin (`NoRun`), a halt is `Halted`, a release goes.
+- **A run brings its ticket in its word**, so one that comes while a run stands is no controller's. It ends both:
+  the second ticket comes home by `RunOver`, the run that stands falls as by a halt, and the end is `NotStarted`
+  (`Interrupted`). The radio is stopped then, and the next run is a run.
 - **A run that ends in the middle of a move** finds the permit in the mover, which is given up
   (`mover::Input::GiveUp`); the halt is asked by the permit of its end.
 - **A halt waits for one move at the most**, and so does a release: for the time until the move's window, an absence, and the

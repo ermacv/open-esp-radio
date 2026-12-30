@@ -22,9 +22,8 @@ use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{InstanceChannel, SupportedChannel};
 use oer_protocols_ieee80211_core_arbiter::{Arbiter, ArbiterAction, ArbiterEnd, MoveDone};
-use oer_protocols_ieee80211_core_installation::keeper::{
-    NotStarted, RadioCommand, RadioEnded, RadioTickets,
-};
+use oer_protocols_ieee80211_core_installation::Unreached;
+use oer_protocols_ieee80211_core_installation::keeper::{RadioCommand, RadioEnded, RadioTickets};
 use oer_protocols_ieee80211_core_installation::mover::{Move, Window};
 use oer_protocols_radio_contracts_installation::PoolPath;
 
@@ -179,7 +178,7 @@ pub trait Roles<'id>: Sealed {
     #[doc(hidden)]
     fn deadline(&self) -> Option<Instant>;
     #[doc(hidden)]
-    fn not_started(&mut self, now: Instant, on: On, why: NotStarted);
+    fn not_started(&mut self, now: Instant, on: On, why: Unreached);
     /// The radio failed for the last time: each role that is wanted is given up, before it hears of that failure.
     #[doc(hidden)]
     fn radio_off(&mut self, why: RadioFailure);
