@@ -160,6 +160,18 @@ pub struct Join {
     pub protection: Protection,
     /// Whether they name a priority.
     pub traffic: Traffic,
+    /// What a station knows its network to ask of its HE PPDUs. An access point's link has none of it.
+    pub reserves: Reserves,
+}
+
+/// What goes before an HE PPDU of a station.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Reserves {
+    /// Nothing that the network asks for.
+    #[default]
+    Nothing,
+    /// An RTS before every one: the network's TXOP Duration RTS Threshold is its least (IEEE Std 802.11-2024, 26.2.1).
+    ByRts,
 }
 
 /// Whether the data of a link has the QoS Control field.
@@ -323,12 +335,14 @@ pub enum Probed {
 }
 
 /// Begin an agreement on blocks of frames with peer `at`, whose link has QoS: the board asks for it
-/// by an ADDBA Request, and its frames of best effort go in aggregates once the peer has granted it.
-/// An access point's BSS has to run.
+/// by an ADDBA Request, and its frames of the category go in aggregates once the peer has granted it.
+/// An access point's BSS has to run. A board grants one agreement a link.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Agree {
     /// The peer's number.
     pub at: u8,
+    /// Whose frames.
+    pub category: Category,
 }
 
 /// What became of an [`Agree`].

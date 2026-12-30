@@ -10,7 +10,7 @@ use oer_hil_host_harness::{
 use oer_hil_services_station::Request;
 use oer_hil_services_wifi_port::{
     BringUp, BroughtUp, Category, Join, Joined, Long, Move, Moved, Pace, Protection, Rate, RateSet,
-    Request as PairRequest, Send, Sent, SetRate, Stay, Traffic, Width,
+    Request as PairRequest, Reserves, Send, Sent, SetRate, Stay, Traffic, Width,
 };
 use oer_lab_records::laptop::LaptopOperation;
 use oer_lab_records::readiness::LAPTOP;
@@ -111,6 +111,7 @@ impl Beside {
                 peer,
                 protection: Protection::Open,
                 traffic: Traffic::Qos,
+                reserves: Reserves::Nothing,
             };
             let joined = cx.device(role)?.call(link, STEP)?;
             check(joined == Joined::Joined, format!("{role}: {joined:?}"))?;

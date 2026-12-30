@@ -10,6 +10,7 @@ macro_rules! commands {
             KeyPlace, NamePlace, Peer, PeerPlace, ReceiveRule, Rest,
         };
         use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
+        use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
         use oer_protocols_ieee80211_wire::security::Spp;
         use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
@@ -55,7 +56,7 @@ macro_rules! commands {
                 return Err(Refusal::Linked);
             };
             let mut turn = on.ends.turn(on.port, on.now);
-            let owed = link(free, (own, other), join.traffic, &mut turn).ok_or(Refusal::Address)?;
+            let owed = link(free, (own, other), join, &mut turn).ok_or(Refusal::Address)?;
             let Protection::Sealed(octets) = join.protection else {
                 return Ok(owed);
             };
@@ -99,7 +100,11 @@ macro_rules! commands {
 
         /// Name the TID of the frames to peer `at`, for the number of the next: they wait until the
         /// name's hold ends.
-        pub(crate) fn names(on: On<'_, '_, '_, '_, '_>, at: u8) -> Result<Rest, Refusal> {
+        pub(crate) fn names(
+            on: On<'_, '_, '_, '_, '_>,
+            at: u8,
+            priority: WmmUserPriority,
+        ) -> Result<Rest, Refusal> {
             let name = named(at)?;
             let mut data = flowing(on.engine).ok_or(Refusal::NotUp)?;
             let PeerPlace::Linked(mut linked) = peer(&mut data, name) else {
@@ -110,7 +115,7 @@ macro_rules! commands {
             };
             let mut turn = on.ends.turn(on.port, on.now);
             unnamed
-                .name(crate::ends::PRIORITY, &mut turn)
+                .name(priority, &mut turn)
                 .map_err(|_| Refusal::StepFailed)
         }
 

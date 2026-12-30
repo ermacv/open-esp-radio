@@ -8,7 +8,7 @@ use std::time::Duration;
 use oer_hil_host_air::{Fcs, Records, Refusal, radiotap};
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Need};
 use oer_hil_services_wifi_port::{
-    Agree, Agreed, Join, Key, Long, Protection, RateSet, SetRate, Traffic,
+    Agree, Agreed, Category, Join, Key, Long, Protection, RateSet, Reserves, SetRate, Traffic,
 };
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::{
@@ -85,11 +85,18 @@ fn goes(cx: &mut Cx<'_>, traffic: Traffic, name: &str) -> Result<Eui48, Failure>
             peer,
             protection: Protection::Sealed(Key::First),
             traffic,
+            reserves: Reserves::Nothing,
         };
         join(cx, role, link)?;
     }
     one_way(cx, ((station, 0), (AP, 0)), 0, &format!("{name}/alone"))?;
-    let agreed = cx.device(station)?.call(Agree { at: 0 }, STEP)?;
+    let agreed = cx.device(station)?.call(
+        Agree {
+            at: 0,
+            category: Category::BestEffort,
+        },
+        STEP,
+    )?;
     check(
         matches!(agreed, Agreed::Agreed { window } if window > 1),
         format!("{name}: {agreed:?}"),
@@ -99,7 +106,7 @@ fn goes(cx: &mut Cx<'_>, traffic: Traffic, name: &str) -> Result<Eui48, Failure>
     aggregated(
         cx,
         (station, AP),
-        (FRAMES, Long::Short),
+        (FRAMES, Long::Short, Category::BestEffort),
         &format!("{name}/aggregates"),
     )?;
     Ok(Eui48::new(own))

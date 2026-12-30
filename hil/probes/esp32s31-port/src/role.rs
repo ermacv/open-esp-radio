@@ -59,13 +59,14 @@ use oer_protocols_ieee80211_wire::{
     ht::MinimumMpduStartSpacing,
     management::{DialogToken, MANAGEMENT_HEADER_LEN},
     phy::LegacyRate,
+    qos::WmmUserPriority,
     sequence::SequenceNumber,
 };
 
 use core::num::NonZeroU8;
 
-use crate::ends::{Ends, PRIORITY, Steady};
-use crate::memory::{Caps, MPDU, ProbePort};
+use crate::ends::{Ends, Steady};
+use crate::memory::{Caps, MANY, MPDU, ProbePort};
 use crate::radio::Identity;
 
 /// The clients that an access point has places for: the most that a network of ours serves, so that the
@@ -105,8 +106,9 @@ pub(crate) fn peers_of(of: Interface) -> core::ops::Range<u8> {
 
 /// The buffers that are out at once.
 pub(crate) const LENT: usize = 4;
-/// The receive window of an agreement: it leaves staging places free.
-pub(crate) const WINDOW: usize = 16;
+/// The receive window of an agreement: it leaves staging places free, of which a port has 64 at the most, and a
+/// controller holds four.
+pub(crate) const WINDOW: usize = if MANY { 59 } else { 16 };
 /// The longest payload behind an Ethernet header.
 pub(crate) const MSDU: usize = MPDU - DataHeaderTemplate::MAX_PREFIX_LEN;
 /// The buffers that a section grants at the most.
@@ -266,11 +268,11 @@ const fn qos(asked: Traffic) -> PeerQos {
 const ASKS: Duration = Duration::from_millis(100);
 
 /// The ADDBA Request of `own` to `peer` in the network `bssid`: an agreement of [`WINDOW`] frames of
-/// best effort, whose first one is `first`.
+/// `priority`, whose first one is `first`.
 fn addba(
     port: &mut ProbePort<'_, '_, '_>,
     (own, peer, bssid): ([u8; 6], [u8; 6], [u8; 6]),
-    first: SequenceNumber,
+    (priority, first): (WmmUserPriority, SequenceNumber),
     now: Instant,
 ) -> Result<GivenFrame<Block>, Refusal> {
     const ACTION: FrameControlFields =
@@ -279,7 +281,11 @@ fn addba(
             None => panic!("an Action is a management frame"),
         };
     const ASKED: BlockAckWindow = {
-        let window = BlockAckWindow::constant::<16>();
+        let window = if MANY {
+            BlockAckWindow::constant::<59>()
+        } else {
+            BlockAckWindow::constant::<16>()
+        };
         if window.get() as usize != WINDOW {
             panic!("the window asked for is the one that a board of ours grants");
         }
@@ -294,7 +300,7 @@ fn addba(
     };
     let body = encode_addba_request(
         DialogToken::new(1),
-        PRIORITY.tid(),
+        priority.tid(),
         ASKED,
         BlockAckTimeout::from_bytes([0; 2]),
         AmsduSupport::NotSupported,

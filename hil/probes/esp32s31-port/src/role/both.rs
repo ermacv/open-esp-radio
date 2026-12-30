@@ -13,7 +13,9 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     AccessPointRoom, BothAddresses, BothLayout, EitherEnd, EngineOfBoth, FrameEnd, Peer, Rest,
     RoomOf, RxRefusals,
 };
-use oer_protocols_ieee80211_wire::{block_ack::frame::BlockAckWindow, sequence::SequenceNumber};
+use oer_protocols_ieee80211_wire::{
+    block_ack::frame::BlockAckWindow, qos::WmmUserPriority, sequence::SequenceNumber,
+};
 
 use super::{
     BUDGET, CLIENTS, InterfaceNow, LENT, MSDU, On, RECEIVE, WINDOW, as_access_point,
@@ -150,10 +152,14 @@ pub(crate) fn unlink(on: On<'_, '_, '_, '_, '_>, at: u8) -> Result<Rest, Refusal
     }
 }
 
-pub(crate) fn names(on: On<'_, '_, '_, '_, '_>, at: u8) -> Result<Rest, Refusal> {
+pub(crate) fn names(
+    on: On<'_, '_, '_, '_, '_>,
+    at: u8,
+    priority: WmmUserPriority,
+) -> Result<Rest, Refusal> {
     match at.checked_sub(1) {
-        None => as_station::names(on, at),
-        Some(at) => as_access_point::names(on, at),
+        None => as_station::names(on, at, priority),
+        Some(at) => as_access_point::names(on, at, priority),
     }
 }
 
@@ -179,11 +185,11 @@ pub(crate) fn asks(
     on: On<'_, '_, '_, '_, '_>,
     at: u8,
     between: ([u8; 6], [u8; 6]),
-    first: SequenceNumber,
+    asked: (WmmUserPriority, SequenceNumber),
 ) -> Result<Rest, Refusal> {
     match at.checked_sub(1) {
-        None => as_station::asks(on, at, between, first),
-        Some(at) => as_access_point::asks(on, at, between, first),
+        None => as_station::asks(on, at, between, asked),
+        Some(at) => as_access_point::asks(on, at, between, asked),
     }
 }
 
