@@ -31,9 +31,12 @@ clients as it can have and with fifteen.
 | network sends 1, 4, 8, 32 | So many datagrams of 1 472 octets that a program gives at once, until the service waits, by the datagram |
 | network sends 60 by 4 a turn | The same where the port has four buffers a turn of the service, so most of them wait in the core meanwhile |
 | network hears 1, 8, 32 | So many datagrams of 1 472 octets that lie at the port at once, each copied into a block, read by a program and let go, by the datagram |
+| network streams 1, 8 | So many whole segments of a program's over TCP, until the service waits, by the segment. What acknowledges them comes behind the go |
+| network is acknowledged 2 | The one acknowledgement of two segments |
+| network hears a stream's 2, 8 | So many whole segments that lie at the port at once, read by a program and let go, by the segment. The network acknowledges every other one |
 
 The network is the station image's: a socket of 64 datagrams beside two
-connections of TCP and a server's seat that nobody uses. Its port is a wire that
+connections of TCP and a server's seat, which the cases of a stream use. Its port is a wire that
 answers as the bridge to the radio does: a buffer is for one priority. But for the last case it
 lends as many buffers as it is asked for, so how many go in a turn is the
 service's own bound. The executor, the bridge to a radio and DHCP are not in it.
@@ -79,14 +82,33 @@ wake is counted and wakes nobody: a wake's own price is the executor's.
 It is a program of its own beside the one above. Two networks in one program are two engines, which the compiler
 makes otherwise than the one that an image has: the cases above cost 1 to 4 % more so.
 
+### A station whole, on one hart
+
+The names of these begin with `station`: a program with a socket, the network's service, both ends of the bridge, the
+engine of a station and the chip's port, with the numbers of the station's image. `station received 4` is some of what
+`port`, `bridge` and `network` count apart, and the wakes and turns between them, which those cases choose and this one
+does not.
+
+| Case | What one is |
+|---|---|
+| received 1, 4, 8 at once | So many datagrams that one interrupt tells of, from their landing until a program read them |
+| received 8 and 8 meanwhile | Eight, and eight more that land as the network takes the first |
+| sent 1, 4, 32 at once | So many datagrams that a program gives at once, until the air has ended each |
+
+**The order is one hart's.** The radio's level lies above the network. Whatever makes it due, the MAC's interrupt or the
+network's end of the bridge, has it run behind that very call of the network's port, in the middle of the network's turn.
+A chain goes as the bridge of a network below the level lets it
+([`BelowTheLevel`](../../../protocols/ieee80211/core/datapath/src/network.rs)). What the hart's entries and the executor
+cost is not in it.
+
 ## What is counted
 
 An instruction is the engine's, or in its cases the network's, if the innermost
 function around it that is no library's is of it or of what it stands on. The model of the port and
 the network of the case are apart: their numbers say nothing of the chip's.
 
-Over the chip's port a second table parts the engine from the driver and from the bridge, whose network's end stands
-apart: it runs on the network's hart. What several use, a queue or a number's type, is of
+Over the chip's port a second table parts the engine from the driver, from the bridge, whose network's end stands
+apart, for it runs on the network's hart where there are two, and in the station's cases from the network. What several use, a queue or a number's type, is of
 whoever called it. Beside them stand the rounds of the level, and the loads and stores of registers: **they are a
 number and no time**, for each waits for a bus.
 

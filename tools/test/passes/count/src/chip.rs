@@ -263,7 +263,11 @@ impl Chip<'_> {
         let started = mac.started();
         for chain in &started {
             if let Some(start) = self.first_number(chain.head) {
-                let bitmap = u64::from(u32::MAX);
+                // The numbers that went, and no other: an acknowledgement of one that never went has the engine
+                // send what follows alone.
+                let bitmap = u64::MAX
+                    .checked_shr(u64::BITS.saturating_sub(self.frames(chain.head)))
+                    .unwrap_or(0);
                 mac.capture(chain.queue, Captured { start, bitmap });
             }
             mac.take_on_air(chain.queue);
@@ -275,11 +279,30 @@ impl Chip<'_> {
         Ok(())
     }
 
+    /// The descriptor whose address has the low bits `low`.
+    fn descriptor_at(&self, low: u32) -> u32 {
+        (self.dma.base & !0xf_ffff) | (low & 0xf_ffff)
+    }
+
+    /// The frames of the chain that begins at `head`: its descriptors up to the one that names no next.
+    fn frames(&self, head: u32) -> u32 {
+        let next = |at: &u32| {
+            let next = self.dma.load(at.checked_add(8)?, 4)?;
+            (next & 0xf_ffff != 0).then(|| self.descriptor_at(next))
+        };
+        let chain = core::iter::successors(Some(self.descriptor_at(head)), next);
+        // No chain is longer than the window of an agreement.
+        chain
+            .take(u64::BITS as usize)
+            .zip(1..)
+            .last()
+            .map_or(0, |(_, count)| count)
+    }
+
     /// The sequence number of the frame whose descriptor's address has the low bits `head`; none where it is no data
     /// with a number of its TID.
     fn first_number(&self, head: u32) -> Option<u16> {
-        let window = self.dma.base & !0xf_ffff;
-        let buffer = self.dma.load((window | head).checked_add(4)?, 4)?;
+        let buffer = self.dma.load(self.descriptor_at(head).checked_add(4)?, 4)?;
         // QoS Data.
         let first = self.dma.load(buffer.checked_add(MPDU_AT)?, 1)?;
         if first != 0x88 {

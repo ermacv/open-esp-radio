@@ -19,6 +19,7 @@ emballoc = "0.3"
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
 oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
+oer-portable-values-wire = { path = "../../../../portable/values/wire" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-protocols-ieee802-wire = { path = "../../../../protocols/ieee802/wire" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../../protocols/ieee80211/contracts/lower-mac" }

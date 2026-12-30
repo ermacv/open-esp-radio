@@ -99,18 +99,22 @@ impl Image {
                 .map(|function| function.begins)
                 .ok_or_else(|| format!("the program has no function {name}"))
         };
-        let mark = begins("::cases::mark")?;
+        // What a program says to the evaluator lies with its cases, or in a module of its own.
+        let says = |name: &str| {
+            begins(&format!("::says::{name}")).or_else(|_| begins(&format!("::cases::{name}")))
+        };
+        let mark = says("mark")?;
         // A program that cannot panic has none.
         let fails = begins("::rust_begin_unwind").ok();
         let enters = match of {
             Of::Model => None,
-            Of::Chip | Of::Bridge => Some(Enters {
+            Of::Chip | Of::Bridge | Of::Station => Some(Enters {
                 at: At::new(begins("runtime_main")?),
-                chosen: begins("::cases::chosen")?,
-                over: begins("::cases::over")?,
-                lands: begins("::cases::lands")?,
-                airs: begins("::cases::airs")?,
-                interrupts: begins("::cases::interrupts")?,
+                chosen: says("chosen")?,
+                over: says("over")?,
+                lands: says("lands")?,
+                airs: says("airs")?,
+                interrupts: says("interrupts")?,
                 interrupt: At::new(begins(MAC_INTERRUPT)?),
             }),
         };

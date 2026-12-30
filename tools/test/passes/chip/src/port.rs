@@ -1,5 +1,5 @@
-//! The chip's port of an access point, with the product's ring and staging: its memory, the types that
-//! it is of, and its parts put together.
+//! The chip's port, with the product's ring and staging: its memory, the types that it is of, and its parts put
+//! together. How many of each there are, and whose port it is, a program says in its `numbers`.
 
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
@@ -22,7 +22,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AmpduCapabilities, ChainLength, FormatWidths, Ieee80211Capabilities, LowerMacCapabilities,
     MpduOctets, PhyFormat, RateSupport,
 };
-use oer_protocols_ieee80211_core_datapath::engine::{AccessPointLayout, Frame};
+use oer_protocols_ieee80211_core_datapath::engine::Frame;
 use oer_protocols_ieee80211_core_datapath::queues::TxList;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::init::MacDelayEntropy;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::WifiRxDmaRegisters;
@@ -41,31 +41,16 @@ use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, BookPlace, Chain, Room};
 
 use crate::cases::PEERS;
+use crate::numbers::{BUFFERS, LONG, LONG_OCTETS, Layout, RECEIVED, RING, STAGING, WINDOW};
 use crate::radio::OfPort;
 
-/// The ring's descriptors, the staging places and a reserve of three: the product's.
-const RING: usize = 32;
-pub(crate) const STAGING: usize = 21;
-/// The group's keys and the receive agreements, the bank's.
-pub(crate) const GROUPS: usize = 1;
-pub(crate) const AGREEMENTS: usize = 8;
-const RECEIVED: usize = 56;
-/// Two aggregates and the engine's own.
-pub(crate) const BUFFERS: usize = 72;
 pub(crate) const PLACE: usize = PortBuffers::COUNT * PortBuffers::SIZE;
-const _: () = {
-    if PortBuffers::COUNT != RECEIVED + BUFFERS {
-        panic!("every buffer is one of a side's");
-    }
-};
-const LONG: usize = 2;
-const LONG_OCTETS: usize = 3_328;
 const DOWN: usize = RECEIVED - RING + LONG;
 pub(crate) const MPDU: usize = longest_mpdu(PortBuffers::SIZE);
 
 oer_portable_memory_dma::arena! {
     /// The port's buffers, of both sides.
-    pub(crate) PortBuffers: window DmaWindow, count 128, size 1_664, floor 56,
+    pub(crate) PortBuffers: window DmaWindow, count RECEIVED + BUFFERS, size 1_664, floor 56,
         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "passes_buffers", for OfBuffers;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
@@ -106,7 +91,7 @@ pub(crate) type PortRoom = Room<TxBuffer, BUFFERS>;
 pub(crate) struct Types(PhantomData<()>);
 impl PortTypes for Types {
     type Caps = Caps;
-    type Layout = AccessPointLayout<{ PEERS - 1 }, GROUPS, AGREEMENTS>;
+    type Layout = Layout;
     type Counter = CycleCounter;
     type Clock = Stands;
     type Mac = ChipPlaces;
@@ -114,8 +99,7 @@ impl PortTypes for Types {
     type Notify = Nobody;
     type Platform = Sources;
     type Targets = Ceiling;
-    const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt =
-        units_per_interrupt::<RING, { crate::cases::WINDOW }>();
+    const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt = units_per_interrupt::<RING, WINDOW>();
 }
 
 /// Of the port's, no HE and aggregates of its own buffers.
