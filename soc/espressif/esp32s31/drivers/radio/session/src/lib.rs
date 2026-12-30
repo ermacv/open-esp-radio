@@ -401,14 +401,20 @@ where
         open.measure_temperature(with.sensor.settled(with.timer).await, &mut observer)?;
     let inputs = open.state().tracking_inputs(&measured, with.timer.now());
     let mut decision = with.policy.decide(&inputs);
-    // Measure branch: every pass calibrates while it is asked.
-    if oer_soc_espressif_esp32s31_drivers_radio_phy::measure::get(
+    // Measure branch: the branches that are asked run in every pass.
+    let asked = oer_soc_espressif_esp32s31_drivers_radio_phy::measure::get(
         oer_soc_espressif_esp32s31_drivers_radio_phy::measure::ASK_CALIBRATES,
-    ) != 0
+    );
     {
         use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking as phy;
-        decision.common = phy::Common::Run(phy::Busy::GoOn);
-        decision.transmit = phy::Branch::Run;
+        if asked & 1 != 0 {
+            decision.common = phy::Common::Run(phy::Busy::GoOn);
+            decision.transmit = phy::Branch::Run;
+        }
+        if asked & 2 != 0 {
+            decision.rfpll = phy::Branch::Run;
+            decision.tx_power = phy::Branch::Run;
+        }
     }
     let decided = measured.decide(decision);
     let (_open, outcome) = open.track(

@@ -1420,8 +1420,27 @@ fn phy_hot(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let _own = links(cx)?;
     let mut all = Vec::new();
     registered(cx, "cold", &mut all)?;
+    stretches(cx, "cold", &mut all)?;
+    for traffic in [false, true] {
+        for asked in [2, 3] {
+            measure(cx, 47, Some(asked))?;
+            let heard = beside(cx, traffic, 20)?;
+            measure(cx, 47, Some(0))?;
+            let what = if asked == 2 {
+                "RFPLL and power"
+            } else {
+                "all four branches"
+            };
+            stretches(
+                cx,
+                &format!("traffic {traffic}, {what}, {heard} heard"),
+                &mut all,
+            )?;
+        }
+    }
     let heard = beside(cx, true, 600)?;
     println!("{heard} heard");
+    stretches(cx, "ten minutes of traffic", &mut all)?;
     for n in 0..10 {
         again(cx, true)?;
         registered(cx, &format!("hot {n}"), &mut all)?;
