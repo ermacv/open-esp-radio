@@ -99,19 +99,15 @@ pub(super) trait Slotted<const N: usize> {
 }
 
 /// What one waits for, and with whom.
-///
-/// No line is nought, so an empty slot is octets of nought: a table in which nothing waits is a
-/// clear of its place, and no copy of constant memory.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u8)]
 enum Line {
     /// The station's network.
-    Station = 1,
+    Station,
     /// The access point's.
-    AccessPoint = 2,
+    AccessPoint,
     /// The link of this client of the access point, whose first data it is: in no line of the
     /// interface, where it would stop the others.
-    First(u8) = 3,
+    First(u8),
 }
 
 impl Line {
@@ -199,43 +195,19 @@ pub(super) enum Then {
     Waits(GoesOn),
 }
 
-/// What is behind one that waits, in its row.
-///
-/// Neither is nought, as of [`Line`]: this is the slot's tag too, and an empty slot is octets of
-/// nought by it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u8)]
-enum Behind<const N: usize> {
-    /// Nothing: it is the last.
-    Nothing = 1,
-    /// The one in this slot.
-    Next(Index<N>) = 2,
-}
-
-impl<const N: usize> Behind<N> {
-    const fn of(next: Option<Index<N>>) -> Self {
-        match next {
-            Some(next) => Self::Next(next),
-            None => Self::Nothing,
-        }
-    }
-
-    const fn next(self) -> Option<Index<N>> {
-        match self {
-            Self::Next(next) => Some(next),
-            Self::Nothing => None,
-        }
-    }
-}
-
 /// A slot of what may wait.
+///
+/// Its tag is its own and nought for a free one, so that a table in which nothing waits is a clear of its
+/// place, and no copy of constant memory.
 #[derive(Clone, Debug)]
+#[repr(u8)]
 enum Slot<H, const N: usize> {
     Free,
     /// One waits.
     Waits {
         waiting: Waiting<H>,
-        behind: Behind<N>,
+        /// The next of its row; `None`: it is the last.
+        behind: Option<Index<N>>,
     },
 }
 
@@ -294,7 +266,7 @@ impl<H: Slotted<N>, const N: usize> Slots<H, N> {
         }
         *own.slot(&mut self.at) = Slot::Waits {
             waiting,
-            behind: Behind::of(next),
+            behind: next,
         };
         if let Some(before) = before {
             self.follow(before, Some(own));
@@ -328,7 +300,7 @@ impl<H: Slotted<N>, const N: usize> Slots<H, N> {
     /// The next of its row behind the one in the slot at `at`.
     fn behind(&self, at: Index<N>) -> Option<Index<N>> {
         match at.entry(&self.at) {
-            Slot::Waits { behind, .. } => behind.next(),
+            Slot::Waits { behind, .. } => *behind,
             Slot::Free => None,
         }
     }
@@ -336,7 +308,7 @@ impl<H: Slotted<N>, const N: usize> Slots<H, N> {
     /// `next` is behind the one in the slot at `at` from now on.
     fn follow(&mut self, at: Index<N>, next: Option<Index<N>>) {
         if let Slot::Waits { behind, .. } = at.slot(&mut self.at) {
-            *behind = Behind::of(next);
+            *behind = next;
         }
     }
 
@@ -389,11 +361,13 @@ impl<H: Slotted<N>, const N: usize> Slots<H, N> {
             }
             found
         })?;
-        let Slot::Waits { waiting, behind } = core::mem::replace(at.slot(&mut self.at), Slot::Free)
+        let Slot::Waits {
+            waiting,
+            behind: next,
+        } = core::mem::replace(at.slot(&mut self.at), Slot::Free)
         else {
             return None;
         };
-        let next = behind.next();
         if let Some(before) = before {
             self.follow(before, next);
         }
