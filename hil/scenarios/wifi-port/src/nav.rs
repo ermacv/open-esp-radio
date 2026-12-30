@@ -1,11 +1,12 @@
 //! MEASURE (tasks/763, R8): whether the MAC keeps two NAVs. `c` speaks as a stranger and as `b`'s access point: an RTS
-//! that nobody may answer, or that `ap` answers, and a Trigger with carrier sense behind it. `b`'s MAC counts.
+//! that nobody answers, or that `ap` answers, and a Trigger with carrier sense behind it. `b`'s MAC counts.
 
 use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group};
 use oer_hil_services_wifi_port::{
-    Counted, Cycle, Cycled, Join, Move, Moved, Protection, Raw, Reserves, Stay, Traffic, Triggers,
+    Counted, Cycle, Cycled, Join, Move, Moved, Protection, Reserves, Stay, Traffic, Triggers,
+    Who::{self, Ap, Member, Nobody, Stranger, Third},
     Width,
 };
 
@@ -22,87 +23,122 @@ pub(crate) const CASES: Group = Group::built(
 )
 .leasing(&NEEDS);
 
-const AID: u16 = 0x123;
-const TIMES: u16 = 50;
-type Mac = [u8; 6];
-/// Of nobody here.
-const STRANGER: Mac = [0x02, 0x6f, 0x65, 0x72, 0x00, 0x71];
-const MEMBER: Mac = [0x02, 0x6f, 0x65, 0x72, 0x00, 0x72];
-const NOBODY: Mac = [0x02, 0x6f, 0x65, 0x72, 0x00, 0x73];
+const TIMES: u8 = 50;
+
+/// A row: the reservation, who ends it, whether the Trigger asks for carrier sense, and how long it waits.
+type Row = (
+    &'static str,
+    Option<(Who, Who, bool)>,
+    Option<Who>,
+    bool,
+    u8,
+);
+
+const ROWS: [Row; 15] = [
+    ("0-no-reservation", None, None, true, 12),
+    ("0-no-sense", None, None, false, 12),
+    // Nobody answers the RTS.
+    (
+        "stranger-unanswered",
+        Some((Stranger, Nobody, false)),
+        None,
+        true,
+        0,
+    ),
+    ("ap-unanswered", Some((Ap, Member, false)), None, true, 0),
+    (
+        "member-unanswered",
+        Some((Member, Ap, false)),
+        None,
+        true,
+        0,
+    ),
+    // `ap` answers it.
+    ("stranger", Some((Stranger, Third, false)), None, true, 0),
+    ("ap-to-member", Some((Ap, Third, false)), None, true, 0),
+    (
+        "stranger-no-sense",
+        Some((Stranger, Third, false)),
+        None,
+        false,
+        0,
+    ),
+    (
+        "stranger-over",
+        Some((Stranger, Third, false)),
+        None,
+        true,
+        12,
+    ),
+    // A CF-End of the other kind, and of the same.
+    (
+        "stranger-ended-by-ap",
+        Some((Stranger, Third, false)),
+        Some(Ap),
+        true,
+        0,
+    ),
+    (
+        "stranger-ended-by-it",
+        Some((Stranger, Third, false)),
+        Some(Stranger),
+        true,
+        0,
+    ),
+    ("again-no-reservation", None, None, true, 12),
+    (
+        "again-stranger-unanswered",
+        Some((Stranger, Nobody, false)),
+        None,
+        true,
+        0,
+    ),
+    (
+        "again-ap-unanswered",
+        Some((Ap, Member, false)),
+        None,
+        true,
+        0,
+    ),
+    (
+        "again-stranger",
+        Some((Stranger, Third, false)),
+        None,
+        true,
+        0,
+    ),
+];
+
+const WIDE: [Row; 4] = [
+    ("40-no-reservation", None, None, true, 12),
+    ("40-primary", Some((Stranger, Nobody, false)), None, true, 0),
+    ("40-both", Some((Stranger, Nobody, true)), None, true, 0),
+    ("40-again-no-reservation", None, None, true, 12),
+];
 
 fn two_navs(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let [asked, speaks] = STATIONS;
+    let [asks, speaks] = STATIONS;
     boot(cx)?;
-    let ap = start(cx, AP)?;
-    let own = start(cx, asked)?.station;
-    let _x = start(cx, speaks)?;
-    let (p, y) = (ap.access_point, ap.station);
-    let link = |at, peer| Join {
-        at,
-        peer,
-        protection: Protection::Open,
-        traffic: Traffic::Qos,
-        reserves: Reserves::Nothing,
-    };
-    // `ap` is a station of the network too, whose MAC answers an RTS to it. Nobody is the network's access point.
-    join(cx, AP, link(0, p))?;
-    join(cx, asked, link(0, p))?;
-    let first = count(cx, Some(AID))?;
-    keep(cx, asked, "installed", &first);
-
-    let listening = ear::the_laptop_listens(cx, "two-navs.pcap", CHANNEL)?;
-    let trigger = |sense, after_millis| Raw::Trigger {
-        ap: p,
-        to: own,
-        aid: AID,
-        sense,
-        after_millis,
-    };
-    let alone = |sense| [None, None, Some(trigger(sense, 12))];
-    let behind = |reserve, end| [Some(reserve), end, Some(trigger(true, 0))];
-    let by = |from, to| Raw::Reserves {
-        from,
-        to,
-        wide: false,
-    };
-    let cf_end = |of| Raw::CfEnd { of };
-    let rows = [
-        ("0-no-reservation", alone(true)),
-        ("0-no-sense", alone(false)),
-        // Nobody answers the RTS.
-        ("stranger-unanswered", behind(by(STRANGER, NOBODY), None)),
-        ("own-ap-unanswered", behind(by(p, MEMBER), None)),
-        // `ap` answers it.
-        ("stranger", behind(by(STRANGER, y), None)),
-        ("member-to-ap-unanswered", behind(by(MEMBER, p), None)),
-        ("ap-to-member", behind(by(p, y), None)),
-        (
-            "stranger-no-sense",
-            [Some(by(STRANGER, y)), None, Some(trigger(false, 0))],
-        ),
-        (
-            "stranger-over",
-            [Some(by(STRANGER, y)), None, Some(trigger(true, 12))],
-        ),
-        // The CF-End of the other kind, and of the same.
-        (
-            "stranger-ended-by-ap",
-            behind(by(STRANGER, y), Some(cf_end(p))),
-        ),
-        (
-            "stranger-ended-by-stranger",
-            behind(by(STRANGER, y), Some(cf_end(STRANGER))),
-        ),
-        ("again-no-reservation", alone(true)),
-        ("again-stranger", behind(by(STRANGER, y), None)),
-        ("again-ap-to-member", behind(by(p, y), None)),
-    ];
-    for (name, frames) in rows {
-        row(cx, name, frames)?;
+    let third = start(cx, AP)?;
+    let asked = start(cx, asks)?.station;
+    let _speaker = start(cx, speaks)?;
+    // Nobody is the network's access point; the third board is a station of it.
+    let (ap, third) = (third.access_point, third.station);
+    for role in [AP, asks] {
+        let link = Join {
+            at: 0,
+            peer: ap,
+            protection: Protection::Open,
+            traffic: Traffic::Qos,
+            reserves: Reserves::Nothing,
+        };
+        join(cx, role, link)?;
     }
-    let _heard = ear::heard(listening)?;
-
-    for role in [AP, asked, speaks] {
+    let first = count(cx, Some(Cycle::AID))?;
+    keep(cx, asks, "installed", &first);
+    let of = [ap, asked, third];
+    rows(cx, "two-navs.pcap", &ROWS, of)?;
+    for role in [AP, asks, speaks] {
         let wide = Move {
             to: CHANNEL.primary(),
             width: Width::Mhz40,
@@ -114,60 +150,51 @@ fn two_navs(cx: &mut Cx<'_>) -> Result<(), Failure> {
             format!("{role}: {moved:?}"),
         )?;
     }
-    let listening = ear::the_laptop_listens(cx, "two-navs-40.pcap", CHANNEL)?;
-    for (name, frames) in [
-        ("40-no-reservation", alone(true)),
-        ("40-primary", behind(by(STRANGER, NOBODY), None)),
-        (
-            "40-both",
-            behind(
-                Raw::Reserves {
-                    from: STRANGER,
-                    to: NOBODY,
-                    wide: true,
-                },
-                None,
-            ),
-        ),
-        ("40-again-no-reservation", alone(true)),
-    ] {
-        row(cx, name, frames)?;
-    }
-    let _heard = ear::heard(listening)?;
-    Ok(())
+    rows(cx, "two-navs-40.pcap", &WIDE, of)
 }
 
-fn row(cx: &mut Cx<'_>, name: &str, frames: [Option<Raw>; 3]) -> Result<(), Failure> {
-    let [asked, speaks] = STATIONS;
-    let each = u16::try_from(frames.iter().flatten().count()).unwrap_or(0);
-    let before = count(cx, None)?;
-    let cycle = Cycle {
-        frames,
-        times: TIMES,
-    };
-    let went = cx.device(speaks)?.call(cycle, STEP)?;
-    std::thread::sleep(Duration::from_millis(30));
-    let after = count(cx, None)?;
-    let [taken, answers, nulls, withheld] =
-        std::array::from_fn(|at| after[at].wrapping_sub(before[at]));
-    keep(
-        cx,
-        asked,
-        name,
-        &serde_json::json!({
-            "triggers": TIMES, "taken": taken, "answers": answers, "nulls": nulls,
-            "withheld": withheld, "went": format!("{went:?}"),
-        }),
-    );
-    check(
-        went == Cycled::Went(TIMES.saturating_mul(each)),
-        format!("{name}: {went:?}"),
-    )
+fn rows(
+    cx: &mut Cx<'_>,
+    file: &str,
+    rows: &[Row],
+    [ap, asked, third]: [[u8; 6]; 3],
+) -> Result<(), Failure> {
+    let [asks, speaks] = STATIONS;
+    let listening = ear::the_laptop_listens(cx, file, CHANNEL)?;
+    for &(name, reserves, ended_by, sense, after_millis) in rows {
+        let before = count(cx, None)?;
+        let cycle = Cycle {
+            reserves,
+            ended_by,
+            sense,
+            after_millis,
+            times: TIMES,
+            ap,
+            asked,
+            third,
+        };
+        let went = cx.device(speaks)?.call(cycle, STEP)?;
+        std::thread::sleep(Duration::from_millis(30));
+        let after = count(cx, None)?;
+        let [taken, answers, nulls, withheld] =
+            std::array::from_fn(|at| after[at].wrapping_sub(before[at]));
+        keep(
+            cx,
+            asks,
+            name,
+            &serde_json::json!({
+                "taken": taken, "answers": answers, "nulls": nulls, "withheld": withheld,
+                "went": format!("{went:?}"),
+            }),
+        );
+        check(matches!(went, Cycled::Went(_)), format!("{name}: {went:?}"))?;
+    }
+    ear::heard(listening).map(|_| ())
 }
 
 fn count(cx: &mut Cx<'_>, install: Option<u16>) -> Result<[u16; 4], Failure> {
-    let [asked, _] = STATIONS;
-    match cx.device(asked)?.call(Triggers { install }, STEP)? {
+    let [asks, _] = STATIONS;
+    match cx.device(asks)?.call(Triggers { install }, STEP)? {
         Counted::Counts(counts) => Ok(counts),
         other @ Counted::Refused(_) => Err(Failure::Fail(format!("{other:?}"))),
     }

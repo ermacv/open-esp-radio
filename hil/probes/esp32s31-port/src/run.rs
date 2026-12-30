@@ -765,8 +765,10 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     async fn cycles(&mut self, asked: &service::Cycle, timer: &RadioTimer<'_>) -> service::Cycled {
         let mut went = 0_u16;
         for _ in 0..asked.times {
-            for frame in asked.frames.iter().flatten() {
-                let (_, _, after_micros) = frame.goes();
+            for at in 0..3 {
+                let Some(after_micros) = asked.frame(at).map(|frame| frame.goes().2) else {
+                    continue;
+                };
                 if after_micros > 0 {
                     let until = timer
                         .now()
@@ -780,7 +782,10 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 let Some(bound) = timer.now().checked_add(BOUND) else {
                     return service::Cycled::Hung(went);
                 };
-                match role::raw(self.on(timer.now()), frame) {
+                let Some(frame) = asked.frame(at) else {
+                    continue;
+                };
+                match role::raw(self.on(timer.now()), &frame) {
                     Ok(owed) => self.owed = self.owed.and(owed),
                     Err(refusal) => return service::Cycled::Refused(refusal),
                 }

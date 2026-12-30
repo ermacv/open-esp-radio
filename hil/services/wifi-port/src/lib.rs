@@ -364,11 +364,71 @@ impl Raw {
     }
 }
 
-/// MEASURE: send the frames in their order, so many times.
+/// MEASURE: whose address.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Who {
+    Stranger,
+    Member,
+    Nobody,
+    Ap,
+    /// The board that answers.
+    Third,
+}
+
+/// MEASURE: a reservation, a CF-End and a Trigger, each where it is named, so many times.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Cycle {
-    pub frames: [Option<Raw>; 3],
-    pub times: u16,
+    /// From whom to whom, and whether as a duplicate of 40 MHz.
+    pub reserves: Option<(Who, Who, bool)>,
+    pub ended_by: Option<Who>,
+    pub sense: bool,
+    pub after_millis: u8,
+    pub times: u8,
+    pub ap: [u8; 6],
+    pub asked: [u8; 6],
+    pub third: [u8; 6],
+}
+
+impl Cycle {
+    /// The identifier of the station that is asked.
+    pub const AID: u16 = 0x123;
+
+    const fn address(&self, who: Who) -> [u8; 6] {
+        match who {
+            Who::Stranger => [0x02, 0x6f, 0x65, 0x72, 0x00, 0x71],
+            Who::Member => [0x02, 0x6f, 0x65, 0x72, 0x00, 0x72],
+            Who::Nobody => [0x02, 0x6f, 0x65, 0x72, 0x00, 0x73],
+            Who::Ap => self.ap,
+            Who::Third => self.third,
+        }
+    }
+
+    /// Its frame `at` of three.
+    pub const fn frame(&self, at: u8) -> Option<Raw> {
+        match at {
+            0 => match self.reserves {
+                Some((from, to, wide)) => Some(Raw::Reserves {
+                    from: self.address(from),
+                    to: self.address(to),
+                    wide,
+                }),
+                None => None,
+            },
+            1 => match self.ended_by {
+                Some(of) => Some(Raw::CfEnd {
+                    of: self.address(of),
+                }),
+                None => None,
+            },
+            _ => Some(Raw::Trigger {
+                ap: self.ap,
+                to: self.asked,
+                aid: Self::AID,
+                sense: self.sense,
+                after_millis: self.after_millis,
+            }),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
