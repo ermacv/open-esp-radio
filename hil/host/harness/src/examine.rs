@@ -194,12 +194,12 @@ mod tests {
             functions: vec![
                 Function {
                     start: Address::new(0x4200_0000),
-                    size: 0x40,
+                    size: oer_portable_values_address_space::Offset::new(0x40),
                     name: String::from("app::main"),
                 },
                 Function {
                     start: Address::new(0x4200_0040),
-                    size: 0x40,
+                    size: oer_portable_values_address_space::Offset::new(0x40),
                     name: String::from("app::wait"),
                 },
             ],

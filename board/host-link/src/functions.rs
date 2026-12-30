@@ -2,7 +2,7 @@
 //! looked up.
 
 use oer_analysis_elf::{Executable, SymbolKind};
-use oer_portable_values_address_space::{Address, Image, Wider};
+use oer_portable_values_address_space::{Address, Image, Offset, Wider};
 use oer_protocols_host_link_line::Code;
 
 use crate::chain::Instructions;
@@ -11,7 +11,7 @@ use crate::chain::Instructions;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Function {
     pub start: Address<Image>,
-    pub size: u64,
+    pub size: Offset,
     pub name: String,
 }
 
@@ -59,7 +59,7 @@ impl Functions {
             .map(|symbol| {
                 Ok(Function {
                     start: Address::of_field("symbol address", symbol.address)?,
-                    size: symbol.size,
+                    size: Offset::of_field("symbol size", symbol.size)?,
                     name: symbol.demangled(),
                 })
             })
@@ -76,7 +76,7 @@ impl Functions {
         self.functions.iter().find(|function| {
             address
                 .checked_sub(function.start)
-                .is_some_and(|into| u64::from(into.get()) < function.size)
+                .is_some_and(|into| into < function.size)
         })
     }
 }
@@ -107,7 +107,7 @@ mod tests {
     fn function(start: u32, name: &str) -> Function {
         Function {
             start: Address::new(start),
-            size: 0x40,
+            size: Offset::new(0x40),
             name: name.to_owned(),
         }
     }

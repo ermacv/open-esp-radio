@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::{Device, Dut, RECONNECT, Reconnect};
+use super::{Device, Dut, NoBoot, RECONNECT, Reconnect};
 use crate::fakes::{FakeBoard, IMAGE, rts, unmoved};
 use crate::finish::Board;
 
@@ -33,7 +33,7 @@ fn a_reset_counts_only_when_another_boot_answers() {
     assert!(
         refused
             .as_ref()
-            .is_err_and(|reason| reason.contains("did not restart")),
+            .is_err_and(|why| matches!(why, NoBoot::SameBoot(_))),
         "{refused:?}"
     );
     // The device runs on, and its link serves the cases that follow.
@@ -70,7 +70,7 @@ fn a_failed_reset_keeps_the_boot_a_later_reset_must_leave() {
     assert!(
         refused
             .as_ref()
-            .is_err_and(|reason| reason.contains("did not restart")),
+            .is_err_and(|why| matches!(why, NoBoot::SameBoot(_))),
         "{refused:?}"
     );
 }
@@ -92,7 +92,7 @@ fn a_boot_seen_without_its_hello_is_the_one_a_later_reset_must_leave() {
     assert!(
         refused
             .as_ref()
-            .is_err_and(|reason| reason.contains("did not restart")),
+            .is_err_and(|why| matches!(why, NoBoot::SameBoot(_))),
         "{refused:?}"
     );
 }
@@ -192,7 +192,7 @@ fn a_device_that_did_not_restart_keeps_its_boot_and_link() {
     assert!(
         refused
             .as_ref()
-            .is_err_and(|reason| reason.contains("did not restart")),
+            .is_err_and(|why| matches!(why, NoBoot::SameBoot(_))),
         "{refused:?}"
     );
     assert_eq!(
@@ -243,7 +243,7 @@ fn a_console_that_comes_back_continues_on_the_same_boot_alone() {
     assert!(
         other
             .as_ref()
-            .is_err_and(|reason| reason.contains("another boot answered")),
+            .is_err_and(|why| matches!(why, NoBoot::AnotherBoot(_))),
         "{other:?}"
     );
     assert_eq!(dut.last_boot(), Some(101));
@@ -317,7 +317,7 @@ fn a_restart_no_console_answers_is_refused_at_the_bound() {
     let refused = dut.follow_restart(100, Duration::ZERO);
     assert!(
         refused.as_ref().is_err_and(
-            |reason| reason.contains("within 3 reopenings") && reason.contains("not on USB")
+            |why| matches!(why, NoBoot::NotReached(why) if why.contains("within 3 reopenings") && why.contains("not on USB"))
         ),
         "{refused:?}"
     );
@@ -355,7 +355,7 @@ fn images() -> Vec<oer_board_host_link::Functions> {
                 crate::fakes::EXAMINED_PC - 4,
             )
             .unwrap(),
-            size: 8,
+            size: oer_portable_values_address_space::Offset::new(8),
             name: String::from("app::wait"),
         }],
     }]
@@ -417,7 +417,7 @@ fn a_boot_that_says_no_hello_is_examined_before_anything_resets_it() {
     assert!(
         refused
             .as_ref()
-            .is_err_and(|reason| reason.contains("no Hello") && reason.contains("record")),
+            .is_err_and(|why| matches!(why, NoBoot::NotReached(why) if why.contains("no Hello") && why.contains("record"))),
         "{refused:?}"
     );
     assert_eq!((board.resets.get(), board.examined.get()), (1, 1));

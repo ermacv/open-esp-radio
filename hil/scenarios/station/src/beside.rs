@@ -60,27 +60,27 @@ enum Place {
 }
 
 /// A full frame at MCS 0 with its answer and the wait before it: 2.1 ms at 20 MHz and 1.1 at 40. How often one goes for 40
-/// and for 70 parts of a hundred of the air, in microseconds.
+/// and for 70 parts of a hundred of the air.
 #[derive(Clone, Copy)]
 enum Share {
     Forty,
     Seventy,
 }
 
-const fn every(place: Place, share: Share) -> u16 {
-    match (place, share) {
+const fn every(place: Place, share: Share) -> Duration {
+    Duration::from_micros(match (place, share) {
         (Place::Primary | Place::Secondary, Share::Forty) => 5_250,
         (Place::Primary | Place::Secondary, Share::Seventy) => 3_000,
         (Place::Wide, Share::Forty) => 2_750,
         (Place::Wide, Share::Seventy) => 1_570,
-    }
+    })
 }
 
 /// Who holds the air beside the station.
 pub enum Beside {
     Nobody,
     Pair {
-        micros: u16,
+        every: Duration,
         first: u16,
         frames: u32,
         acknowledged: u32,
@@ -132,7 +132,7 @@ impl Beside {
         let set = cx.device(SENDS)?.call(SetRate { rate }, STEP)?;
         check(set == RateSet::Set, format!("{SENDS}: {set:?}"))?;
         Ok(Self::Pair {
-            micros: every(place, share),
+            every: every(place, share),
             first: 0,
             frames: 0,
             acknowledged: 0,
@@ -142,7 +142,7 @@ impl Beside {
     /// The next frames of the pair, until they went.
     fn goes(&mut self, cx: &mut Cx<'_>) -> Result<(), Failure> {
         let Self::Pair {
-            micros,
+            every,
             first,
             frames,
             acknowledged,
@@ -151,12 +151,14 @@ impl Beside {
             std::thread::sleep(Duration::from_millis(20));
             return Ok(());
         };
+        let micros = u16::try_from(every.as_micros())
+            .map_err(|_| Failure::Defect(format!("no request sends every {every:?}")))?;
         let asked = Send {
             to: 0,
             first: *first,
             frames: FRAMES,
             long: Long::Full,
-            pace: Pace::Every { micros: *micros },
+            pace: Pace::Every { micros },
             category: Category::BestEffort,
         };
         // One that the air holds back for longer than the probe's patience is hung, and the next question goes on.

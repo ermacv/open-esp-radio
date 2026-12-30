@@ -230,7 +230,7 @@ fn a_reboot_prints_how_the_previous_boot_ended() {
         instructions: None,
         functions: vec![oer_board_host_link::Function {
             start: oer_portable_values_address_space::Address::new(0x4200_0040),
-            size: 0x40,
+            size: oer_portable_values_address_space::Offset::new(0x40),
             name: String::from("app::wait"),
         }],
     }];
@@ -1395,4 +1395,54 @@ fn a_session_without_an_account_is_said_and_gives_no_table() {
     let gap = "no table: 1 frames did not come in the midst of a stream";
     assert!(out.contains(gap), "{out}");
     assert!(!out.contains(" samples"), "{out}");
+}
+
+/// What the device did refutes its case, and what nobody could see of it judges nothing.
+#[test]
+fn a_boot_that_stays_or_comes_instead_fails_its_case_and_one_not_reached_is_not_judged() {
+    use crate::finish::Board as _;
+    fn restarts(cx: &mut Cx<'_>) -> Result<(), Failure> {
+        cx.follow_restart().map(drop)
+    }
+    fn goes_on(cx: &mut Cx<'_>) -> Result<(), Failure> {
+        cx.console_returned()
+    }
+    // Which boot answers behind the case's, or nobody.
+    let verdict = |run, answers: Option<u64>| {
+        let mut board = crate::fakes::FakeBoard::new(Vec::new());
+        (board.hello, board.serve) = (hello, answer);
+        board.image_up.set(true);
+        let mut duts = [dut(board.connect().unwrap(), &board)];
+        match answers {
+            Some(boot) => board.boots.set(boot),
+            None => board.image_up.set(false),
+        }
+        let case = Case {
+            name: "case",
+            within: Duration::from_secs(60),
+            run,
+        };
+        let ran = run::cases(
+            &mut duts,
+            &SCENARIO,
+            (&[&case], None),
+            &NO_EQUIPMENT,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        );
+        ran.outcomes.into_iter().next().unwrap().verdict
+    };
+    assert_eq!(verdict(restarts, Some(101)), Verdict::Passed);
+    assert_eq!(verdict(goes_on, Some(100)), Verdict::Passed);
+    for (run, answers) in [(restarts as fn(&mut Cx<'_>) -> _, 100), (goes_on, 101)] {
+        let verdict = verdict(run, Some(answers));
+        assert!(matches!(verdict, Verdict::Failed(_)), "{verdict:?}");
+    }
+    for run in [restarts as fn(&mut Cx<'_>) -> _, goes_on] {
+        let verdict = verdict(run, None);
+        assert!(
+            matches!(verdict, Verdict::NotJudged(crate::Cause::Link, _)),
+            "{verdict:?}"
+        );
+    }
 }

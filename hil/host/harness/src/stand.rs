@@ -280,9 +280,12 @@ impl Session {
         })?;
         let run = run_folder(&root, scenario);
         let mut bundles = Vec::with_capacity(boards.len());
-        for (at, role) in scenario.roles().iter().enumerate() {
-            let (bundle, broken, bounds) =
-                build(parent, &root, role.image, choice.features.of(at), choice)?;
+        for role in scenario.roles() {
+            let features = choice
+                .features
+                .of(role.name)
+                .ok_or_else(|| format!("the run's features have no role `{}`", role.name))?;
+            let (bundle, broken, bounds) = build(parent, &root, role.image, features, choice)?;
             let built = package_choice(&bundle.build)?;
             let image_crc32 = bundle
                 .staged

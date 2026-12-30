@@ -40,7 +40,9 @@ fn image(named: &[(&str, &[u32])]) -> Functions {
             .enumerate()
             .map(|(index, (name, code))| Function {
                 start: at(start(index)),
-                size: u64::try_from(code.len() * 4).unwrap(),
+                size: oer_portable_values_address_space::Offset::new(
+                    u32::try_from(code.len() * 4).unwrap(),
+                ),
                 name: (*name).to_owned(),
             })
             .collect(),

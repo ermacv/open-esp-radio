@@ -103,16 +103,16 @@ fn a_case_named_without_the_one_it_stands_behind_is_refused_and_names_it() {
 #[test]
 fn features_by_role_reach_only_their_role_s_build() {
     let built = features(&["receiver=small-ring", "sender=quiet", "receiver=trace"]).unwrap();
-    assert_eq!(built.of(0), ["small-ring", "trace"]);
-    assert_eq!(built.of(1), ["quiet"]);
-    assert!(!built.meets(&PAIR, Build::Roles(&[("receiver", &["small-ring"])])));
-    assert!(built.meets(
-        &PAIR,
-        Build::Roles(&[
-            ("receiver", &["trace", "small-ring"]),
-            ("sender", &["quiet"])
-        ])
-    ));
+    let of = |role| built.of(role).map(|features| features.join(","));
+    assert_eq!(of("receiver").as_deref(), Some("small-ring,trace"));
+    assert_eq!(of("sender").as_deref(), Some("quiet"));
+    // A role that the scenario has not is no role without features.
+    assert_eq!(of("listener"), None);
+    assert!(!built.meets(Build::Roles(&[("receiver", &["small-ring"])])));
+    assert!(built.meets(Build::Roles(&[
+        ("receiver", &["trace", "small-ring"]),
+        ("sender", &["quiet"])
+    ])));
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn a_bare_feature_is_refused_for_several_devices_and_kept_for_one() {
     );
     assert!(refused.contains("receiver, sender"), "{refused}");
     let one = RoleFeatures::parse(&ONE, &["small-ring".to_owned()]).unwrap();
-    assert_eq!(one.of(0), ["small-ring"]);
+    assert_eq!(one.of("dut"), Some(&["small-ring".to_owned()][..]));
 }
 
 #[test]
