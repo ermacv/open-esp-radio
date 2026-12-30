@@ -7,9 +7,9 @@ use heapless::Vec;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::Instant;
 use oer_protocols_network_core::{
-    Accepted, Block, ConnectRefused, ConnectionId, ConnectionOptions, Connects, End, Group,
-    ListenOptions, ListenRefused, ListenerId, NetEvent, NetworkOwner, NotEnded, Progress, Read,
-    Remote, Serves, Stored, Streams, WindowBlocks,
+    Accepted, Block, ConnectRefused, ConnectionId, ConnectionOptions, Connections, Connects, End,
+    Group, ListenOptions, ListenRefused, ListenerId, NetEvent, NetworkOwner, NoTcp, NotEnded,
+    Progress, Read, Remote, Serves, Stored, Streams, WindowBlocks,
 };
 
 use super::connection::Acknowledged;
@@ -676,13 +676,41 @@ impl<'a, 'm, B, const SIZE: usize> Seats<'a, 'm, B, SIZE> {
 }
 
 /// The seats of a service: none, `()`, at no cost, or a [`Seats`].
-pub trait Seating<'m, B, const SIZE: usize, X>: sealed::Seating<'m, B, SIZE, X> {}
+pub trait Seating<'m, B, const SIZE: usize, X>: sealed::Sits<'m, B, SIZE, X> {}
 
 impl<'m, B, const SIZE: usize, X: Streams<'m, B, SIZE>> Seating<'m, B, SIZE, X> for () {}
 
 impl<'m, B, const SIZE: usize, X: Connects<'m, B, SIZE>> Seating<'m, B, SIZE, X>
     for Seats<'_, 'm, B, SIZE>
 {
+}
+
+/// The TCP of a service: the table of its core and its seats, which are together or not at all.
+/// [`NoTcp`] is without, at no cost, and [`WithTcp`] with.
+pub trait Tcp<'a, 'm, B, const SIZE: usize> {
+    /// What the core has: the lent table, or [`NoTcp`].
+    type Table: Streams<'m, B, SIZE>;
+    /// The service's ends of the seats, or `()`.
+    type Seats: Seating<'m, B, SIZE, Self::Table>;
+}
+
+impl<'m, B, const SIZE: usize> Tcp<'_, 'm, B, SIZE> for NoTcp {
+    type Table = Self;
+    type Seats = ();
+}
+
+/// A service with connections: a table that it is lent, and [`Seats`] over it.
+///
+/// The type says nothing of how many there are, so an image's networks
+/// are of one, and its code there once: with
+/// [`NoSeats`](crate::NoSeats) over
+/// [`NoConnections`](oer_protocols_network_core::NoConnections) one is
+/// without TCP.
+pub enum WithTcp {}
+
+impl<'a, 'm: 'a, B: 'a, const SIZE: usize> Tcp<'a, 'm, B, SIZE> for WithTcp {
+    type Table = &'a mut Connections<'a, 'm, B, SIZE>;
+    type Seats = Seats<'a, 'm, B, SIZE>;
 }
 
 pub(crate) mod sealed {
@@ -698,7 +726,7 @@ pub(crate) mod sealed {
     use super::{Seats, Stands, Words, either};
 
     /// What a turn of the service asks of its seats.
-    pub trait Seating<'m, B, const SIZE: usize, X> {
+    pub trait Sits<'m, B, const SIZE: usize, X> {
         /// Whether a seat said something that no turn has taken.
         fn said(&self) -> Words;
         /// Whether something is there; `cx` hears the next.
@@ -745,7 +773,7 @@ pub(crate) mod sealed {
         fn poll_rests(&mut self, cx: &mut Context<'_>) -> Poll<()>;
     }
 
-    impl<'m, B, const SIZE: usize, X: Streams<'m, B, SIZE>> Seating<'m, B, SIZE, X> for () {
+    impl<'m, B, const SIZE: usize, X: Streams<'m, B, SIZE>> Sits<'m, B, SIZE, X> for () {
         fn said(&self) -> Words {
             Words::None
         }
@@ -800,7 +828,7 @@ pub(crate) mod sealed {
         }
     }
 
-    impl<'a, 'm, B, const SIZE: usize, X: Connects<'m, B, SIZE>> Seating<'m, B, SIZE, X>
+    impl<'a, 'm, B, const SIZE: usize, X: Connects<'m, B, SIZE>> Sits<'m, B, SIZE, X>
         for Seats<'a, 'm, B, SIZE>
     {
         fn said(&self) -> Words {

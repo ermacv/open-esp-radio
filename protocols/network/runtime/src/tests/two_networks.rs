@@ -6,6 +6,7 @@ use crate::{ConfigurationWatch, StopLane};
 use embassy_futures::join::join;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::Duration;
+use oer_protocols_network_core::NoTcp;
 use oer_protocols_network_core::PrefixLength;
 use oer_protocols_network_core::{
     Ipv4, LeaseTable, LeaseTime, Link, Mtu, Probe, Server, Servers, Serving, ServingMtu, Terms,
@@ -16,7 +17,8 @@ const FIRST: [u8; 4] = [192, 0, 2, 100];
 
 /// Either network: the server is a variant of its interface, not a type of
 /// its own, so an image with both holds this code once.
-type Board<'n, B> = Service<'n, 'n, B, SIZE, 1, CREDITS, RECEIVED, 2, WirePort, (), (), Server<'n>>;
+type Board<'n, B> =
+    Service<'n, 'n, B, SIZE, 1, CREDITS, RECEIVED, 2, WirePort, NoTcp, (), (), Server<'n>>;
 
 fn network<'n, B: Brand + 'n>(
     right: NetworkClaim<B>,

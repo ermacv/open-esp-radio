@@ -1,6 +1,7 @@
 //! An image's two networks: each places its storage under a brand of a right of
 //! its own, makes its service there, and gives the application its ends.
 
+use crate::WithTcp;
 use core::mem::MaybeUninit;
 
 use bytemuck::Zeroable;
@@ -12,22 +13,7 @@ use super::*;
 use crate::{Opening, Service, Watch};
 
 /// A network's service, whose port the image has beside it.
-pub type Placed<'n, B> = Service<
-    'n,
-    'n,
-    B,
-    SIZE,
-    2,
-    CREDITS,
-    RECEIVED,
-    3,
-    WirePort,
-    (),
-    (),
-    NoServer,
-    &'n mut Table<'n, B>,
-    Seats<'n, 'n, B, SIZE>,
->;
+pub type Placed<'n, B> = Service<'n, 'n, B, SIZE, 2, CREDITS, RECEIVED, 3, WirePort, WithTcp>;
 
 /// Who the rights of these tests are of.
 struct ThisImage;

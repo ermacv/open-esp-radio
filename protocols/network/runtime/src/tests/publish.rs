@@ -8,6 +8,7 @@ use core::cell::Cell;
 use core::future::poll_fn;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_core::BlockStorage;
+use oer_protocols_network_core::NoTcp;
 use oer_protocols_network_core::{Ipv4, Mtu, PrefixLength};
 use oer_protocols_network_wire::address::Ipv4Address;
 
@@ -19,7 +20,7 @@ const PLAN_CREDITS: usize = 8;
 
 type PlanSocket<'n, B> = Socket<'n, 'n, B, SIZE, RECEIVED, PLAN_CREDITS>;
 type PlanService<'n, B, D = ()> =
-    Service<'n, 'n, B, SIZE, 2, PLAN_CREDITS, RECEIVED, 2, WirePort, (), D>;
+    Service<'n, 'n, B, SIZE, 2, PLAN_CREDITS, RECEIVED, 2, WirePort, NoTcp, D>;
 
 /// What the service's sink heard of its publishing, in order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

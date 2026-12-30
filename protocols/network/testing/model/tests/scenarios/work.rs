@@ -11,6 +11,7 @@
 use super::*;
 use core::task::Poll;
 use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_network_core::NoTcp;
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use oer_protocols_network_core::{
@@ -276,8 +277,9 @@ fn load_on<B: Brand>(right: NetworkClaim<B>, each: Duration) -> Account {
         LOAD_RECEIVED,
         LOAD_NEIGHBORS,
         Medium,
-        _,
+        NoTcp,
         Counted,
+        _,
     > = Service::with_producer(owner, MemoryPolicy::KEEP, stopping, producer, end)
         .with_diagnostics(counted.clone());
     service.bind_local(LOAD_PORT, Dscp::default()).unwrap();

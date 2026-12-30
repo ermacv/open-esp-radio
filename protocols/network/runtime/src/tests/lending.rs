@@ -6,6 +6,7 @@ extern crate std;
 use crate::tests::AGE;
 use crate::tests::ported::{NetworkOwner, Service};
 use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_network_core::NoTcp;
 use oer_protocols_network_wire::address::Ipv4Address;
 use std::boxed::Box;
 use std::vec::Vec;
@@ -79,7 +80,7 @@ fn lending_diagnosed<'n, B: Brand + 'n, D: crate::Diagnostics>(
     reserve: usize,
     diagnostics: D,
 ) -> (
-    Service<'n, 'n, B, SIZE, 2, CREDITS, RECEIVED, 2, WirePort, (), D>,
+    Service<'n, 'n, B, SIZE, 2, CREDITS, RECEIVED, 2, WirePort, NoTcp, D>,
     TestSocket<'n, B>,
     Lending<'n, B>,
     WirePort,

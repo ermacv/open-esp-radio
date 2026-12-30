@@ -42,8 +42,8 @@ pub use socket::{
 pub use streams::{
     Acknowledged, Birth, Born, BornSeats, Client, Connection, Datagrams, Kept, Listen, Listens,
     NoListener, NoSeats, NotListening, NotOpened, NotSent, Over, Plan, Reader, Room, Said, Seat,
-    SeatStorage, Seating, Seats, Server, ServiceGone, Share, Sizes, Text, Unsendable, Waiting,
-    Writer, born,
+    SeatStorage, Seating, Seats, Server, ServiceGone, Share, Sizes, Tcp, Text, Unsendable, Waiting,
+    WithTcp, Writer, born,
 };
 pub use watch::{ConfigurationWatch, Watch};
 

@@ -50,5 +50,7 @@ pub use connection::{
 };
 pub use plan::{Kept, NoSeats, Plan, Share, Sizes, Waiting};
 pub use seat::{Client, NotOpened, Seat, Server, ServiceGone};
-pub(crate) use seats::Words;
-pub use seats::{Listen, Listens, NoListener, NotListening, SeatStorage, Seating, Seats};
+pub use seats::{
+    Listen, Listens, NoListener, NotListening, SeatStorage, Seating, Seats, Tcp, WithTcp,
+};
+pub(crate) use seats::{Words, sealed::Sits};

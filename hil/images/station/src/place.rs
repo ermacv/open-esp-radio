@@ -5,14 +5,13 @@ use core::mem::MaybeUninit;
 use bytemuck::Zeroable;
 use oer::network::Eui48;
 use oer::network::core::{
-    BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, Connections,
-    CopyPlaces, Group, Interface, KeepAlive, Mtu, NetworkClaim, NoServer, PlaceOfBlocks, Secret,
-    TcpTerms,
+    BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, CopyPlaces,
+    Group, Interface, KeepAlive, Mtu, NetworkClaim, PlaceOfBlocks, Secret, TcpTerms,
 };
 use oer::network::ethernet::{FramePort, FrameSource};
 use oer::network::runtime::{
-    Birth, Born, Datagrams, Listen, LongestTurn, MemoryPolicy, Opening, Plan, SeatStorage, Seats,
-    Server, Service, Share, Sizes, Socket, SocketLanes, StopLane, Waiting, born,
+    Birth, Born, Datagrams, Listen, LongestTurn, MemoryPolicy, Opening, Plan, SeatStorage, Server,
+    Service, Share, Sizes, Socket, SocketLanes, StopLane, Waiting, WithTcp, born,
 };
 use oer::network::wire::ip::Dscp;
 use oer_portable_time_values::Duration;
@@ -95,7 +94,6 @@ impl Birth<1> for Shares {
     };
 }
 
-type Table<B> = Connections<'static, 'static, B, SIZE>;
 type Storage<B> = ConnectionStorage<
     'static,
     'static,
@@ -110,22 +108,8 @@ type Storage<B> = ConnectionStorage<
 >;
 type Lanes<B> = SocketLanes<'static, 'static, B, SIZE, DATAGRAMS, CREDITS>;
 /// The network's service, over port `P`.
-pub type Net<B, P> = Service<
-    'static,
-    'static,
-    B,
-    SIZE,
-    1,
-    CREDITS,
-    DATAGRAMS,
-    NEIGHBORS,
-    P,
-    (),
-    (),
-    NoServer,
-    &'static mut Table<B>,
-    Seats<'static, 'static, B, SIZE>,
->;
+pub type Net<B, P> =
+    Service<'static, 'static, B, SIZE, 1, CREDITS, DATAGRAMS, NEIGHBORS, P, WithTcp>;
 /// The echo's sockets.
 pub type Udp<B> = Socket<'static, 'static, B, SIZE, DATAGRAMS, CREDITS>;
 pub type Tcp<B> = Server<'static, 'static, B, SIZE>;
