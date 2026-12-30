@@ -238,33 +238,38 @@ impl ClockTree {
             self.note(Seen::CpllGate);
         } else if write.region == PMU && write.offset == IMM_HP_CK_POWER_1 {
             use imm_hp_ck_power_1::{
-                TIE_HIGH_GLOBAL_PLL_ICG_START, TIE_HIGH_GLOBAL_PLL_ICG_WIDTH,
-                TIE_HIGH_XPD_PLL_I2C_START, TIE_HIGH_XPD_PLL_I2C_WIDTH, TIE_HIGH_XPD_PLL_START,
-                TIE_HIGH_XPD_PLL_WIDTH,
+                TIE_HIGH_GLOBAL_APLL_ICG_MASK, TIE_HIGH_GLOBAL_BBPLL_ICG_MASK,
+                TIE_HIGH_GLOBAL_CPLL_ICG_MASK, TIE_HIGH_GLOBAL_MPLL_ICG_MASK,
+                TIE_HIGH_XPD_APLL_I2C_MASK, TIE_HIGH_XPD_APLL_MASK, TIE_HIGH_XPD_BBPLL_I2C_MASK,
+                TIE_HIGH_XPD_BBPLL_MASK, TIE_HIGH_XPD_CPLL_I2C_MASK, TIE_HIGH_XPD_CPLL_MASK,
+                TIE_HIGH_XPD_MPLL_I2C_MASK, TIE_HIGH_XPD_MPLL_MASK,
             };
-            for (lanes, tie) in [
+            // Of each tie the CPU PLL's bit, and the three others'.
+            for (own, others, tie) in [
                 (
-                    U32::<TIE_HIGH_XPD_PLL_WIDTH>::field::<TIE_HIGH_XPD_PLL_START>(write.value),
+                    TIE_HIGH_XPD_CPLL_MASK,
+                    TIE_HIGH_XPD_BBPLL_MASK | TIE_HIGH_XPD_APLL_MASK | TIE_HIGH_XPD_MPLL_MASK,
                     Tie::Power,
                 ),
                 (
-                    U32::<TIE_HIGH_XPD_PLL_I2C_WIDTH>::field::<TIE_HIGH_XPD_PLL_I2C_START>(
-                        write.value,
-                    ),
+                    TIE_HIGH_XPD_CPLL_I2C_MASK,
+                    TIE_HIGH_XPD_BBPLL_I2C_MASK
+                        | TIE_HIGH_XPD_APLL_I2C_MASK
+                        | TIE_HIGH_XPD_MPLL_I2C_MASK,
                     Tie::AnalogI2c,
                 ),
                 (
-                    U32::<TIE_HIGH_GLOBAL_PLL_ICG_WIDTH>::field::<TIE_HIGH_GLOBAL_PLL_ICG_START>(
-                        write.value,
-                    ),
+                    TIE_HIGH_GLOBAL_CPLL_ICG_MASK,
+                    TIE_HIGH_GLOBAL_BBPLL_ICG_MASK
+                        | TIE_HIGH_GLOBAL_APLL_ICG_MASK
+                        | TIE_HIGH_GLOBAL_MPLL_ICG_MASK,
                     Tie::ClockGate,
                 ),
             ] {
-                // Lane zero is the CPU's; a lane above it another's.
-                if U32::<1>::field::<0>(lanes.get()).get() != 0 {
+                if write.value & own != 0 {
                     self.note(Seen::CpuTie(tie));
                 }
-                if lanes.get() > 1 {
+                if write.value & others != 0 {
                     self.note(Seen::OtherTie);
                 }
             }

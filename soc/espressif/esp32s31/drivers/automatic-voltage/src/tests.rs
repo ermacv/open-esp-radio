@@ -344,8 +344,8 @@ fn a_start_that_the_deadline_ends_is_taken_down() {
     }
 }
 
-/// The record begins with the hold, and the hold is these writes in this order: the PLL's ties on the lane of
-/// the baseband's, its 480 MHz gate, its power in the active state, and last the gate of its reference. So the
+/// The record begins with the hold, and the hold is these writes in this order: the baseband
+/// PLL's ties, its 480 MHz gate, its power in the active state, and last the gate of its reference. So the
 /// reference opens behind the PLL, and who runs from it starts behind both.
 #[test]
 fn the_baseband_pll_is_held_before_its_reference_opens_and_before_who_runs_from_it() {
@@ -353,10 +353,9 @@ fn the_baseband_pll_is_held_before_its_reference_opens_and_before_who_runs_from_
     let expected = Log::new(FromFacts);
     expected.begins_at_the_reset();
     let mut ties = PmuBootClock::new(Block::hooked_at(&expected, instances::Pmu));
-    let baseband = U32::constant::<0b0010>();
-    ties.trigger_imm_hp_ck_power_1_tie_high_xpd_pll(baseband);
-    ties.trigger_imm_hp_ck_power_1_tie_high_xpd_pll_i2c(baseband);
-    ties.trigger_imm_hp_ck_power_1_tie_high_global_pll_icg(baseband);
+    ties.trigger_imm_hp_ck_power_1_tie_high_xpd_bbpll();
+    ties.trigger_imm_hp_ck_power_1_tie_high_xpd_bbpll_i2c();
+    ties.trigger_imm_hp_ck_power_1_tie_high_global_bbpll_icg();
     HpAliveSysPllClock::new(Block::hooked_at(&expected, instances::HpAliveSys)).modify_hp_clk_ctrl(
         |w| {
             w.set_hp_spll_480m_clk_en();

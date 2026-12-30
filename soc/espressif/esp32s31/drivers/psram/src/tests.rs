@@ -223,18 +223,12 @@ impl Pads {
     }
 }
 
-/// The memory PLL's lane of the PMU's ties.
-///
-/// SOURCE: ESP-IDF 4d80c1b2 `components/soc/esp32s31/register/soc/pmu_reg.h:1964-2133` (a bit a PLL, the
-/// memory's the highest of each field).
-const MEMORY_LANE: u32 = 0b1000;
-
 impl Timed {
     /// Whether `write` makes the memory PLL calibrate: its power, as it comes; or, of one that does not do
     /// it from the cold, its divider's second write, behind the vendor's values.
     fn calibrates(&self, write: &Write) -> bool {
         use oer_soc_espressif_esp32s31_pac::pmu::imm_hp_ck_power_1::{
-            OFFSET, TIE_HIGH_XPD_PLL_START, TIE_HIGH_XPD_PLL_WIDTH,
+            OFFSET, TIE_HIGH_XPD_MPLL_MASK,
         };
         let is = |region, offset| (write.region, write.offset) == (region, offset);
         match self.stuck {
@@ -247,9 +241,8 @@ impl Timed {
                 is(divider.0, divider.1) && earlier.count() == 1
             }
             Stuck::Nothing | Stuck::Calibration | Stuck::AnalogHosts | Stuck::CacheSync => {
-                let powered =
-                    U32::<TIE_HIGH_XPD_PLL_WIDTH>::field::<TIE_HIGH_XPD_PLL_START>(write.value);
-                is(regions::pmu::REGION, offset!(OFFSET)) && powered.get() & MEMORY_LANE != 0
+                is(regions::pmu::REGION, offset!(OFFSET))
+                    && write.value & TIE_HIGH_XPD_MPLL_MASK != 0
             }
         }
     }
