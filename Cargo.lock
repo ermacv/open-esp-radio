@@ -1981,6 +1981,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "embassy-futures",
+ "heapless",
  "oer",
  "oer-build-image-radio",
  "oer-hil-agent",
