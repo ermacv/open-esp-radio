@@ -28,6 +28,10 @@ pub(crate) const KEPT: Group = Group::for_role(
             run: fewer_rules,
         },
         Case {
+            name: "one-interface",
+            run: one_interface,
+        },
+        Case {
             name: "rules-behind-a-cipher",
             run: rules_behind_a_cipher,
         },
@@ -741,6 +745,68 @@ fn fewer_rules(cx: &mut Cx<'_>) -> Result<(), Failure> {
     Ok(())
 }
 
+/// A rule that is on for one interface alone, and rules alone.
+fn one_interface(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [b, _] = STATIONS;
+    let (ap, own) = linked(cx, Protection::Open)?;
+    let who = (b, ap, own);
+    let rate = Rate::Ofdm24M;
+    cx.device(b)?.call(SetRate { rate }, STEP)?;
+    let control = word(cx, AP, 0x120, None)? & !0x3fff;
+    let six: &[u16] = &[0, 1, 2, 3, 4, 5];
+    let (mut all, mut at, mut n) = (Vec::new(), 0, 0);
+    let rows: [(&str, &[u16], u32, u32, &[&'static str]); 9] = [
+        (
+            "I all",
+            six,
+            3,
+            3,
+            &["arp", "eapol", "dhcp-67-68", "deauth"],
+        ),
+        (
+            "I 3 of station",
+            six,
+            1,
+            3,
+            &["arp", "eapol", "dhcp-67-68", "dhcp-68-67", "deauth"],
+        ),
+        (
+            "I 4 of station",
+            six,
+            3,
+            1,
+            &["arp", "eapol", "dhcp-67-68", "dhcp-68-67", "deauth"],
+        ),
+        (
+            "I 3 of access point",
+            six,
+            2,
+            3,
+            &["arp", "eapol", "dhcp-67-68", "deauth"],
+        ),
+        ("J", &[1], 3, 3, &["0808", "deauth", "udp"]),
+        ("J", &[3], 3, 3, &["dhcp-67-68", "deauth"]),
+        ("J", &[4], 3, 3, &["dhcp-68-67", "deauth"]),
+        ("J", &[2, 3], 3, 3, &["eapol", "dhcp-67-68", "deauth"]),
+        ("K", six, 3, 3, &["probe-all"]),
+    ];
+    for (name, set, three, four, kinds) in rows {
+        word(cx, AP, 0x120, Some(control | bits_of(set)))?;
+        word(cx, AP, 0x130, Some(0x2_001c | three << 12))?;
+        word(cx, AP, 0x134, Some(0x2_001c | four << 12))?;
+        for kind in kinds {
+            for _ in 0..3 {
+                let said = ask(cx, who, kind, false, (&mut n, &mut at))?;
+                let line = format!("{name} {set:?} {kind:<10} {said}");
+                println!("{line}");
+                all.push(line);
+            }
+        }
+    }
+    keep(cx, AP, "written/one-interface", &all);
+    Ok(())
+}
+
 /// The same rules for frames under a pairwise key, whose body begins behind the header of the cipher.
 fn rules_behind_a_cipher(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let [b, _] = STATIONS;
@@ -896,6 +962,7 @@ fn one_go(
                 let (as_data, mut frame) = match kind {
                     "deauth" => (false, header([0xc0, 0], [own, ap, bss], number)),
                     "probe" => (false, header([0x40, 0], [own, ap, bss], number)),
+                    "probe-all" => (false, header([0x40, 0], [ALL, ap, ALL], number)),
                     "to-another" => (true, header([0x88, way.flags], [own, ap, FOREIGN], number)),
                     "group-88b5" | "group-arp" => {
                         (true, header([0x88, way.flags], [ALL, ap, ap], number))
@@ -911,7 +978,7 @@ fn one_go(
                 }
                 frame.extend(match kind {
                     "deauth" => vec![7, 0],
-                    "probe" => vec![0, 0, 1, 2, 0x8c, 0x98],
+                    "probe" | "probe-all" => vec![0, 0, 1, 2, 0x8c, 0x98],
                     "to-another" | "group-88b5" => {
                         let mut body = vec![0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0xb5];
                         body.extend([0; 60]);
