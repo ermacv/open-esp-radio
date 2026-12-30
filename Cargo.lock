@@ -2083,6 +2083,7 @@ dependencies = [
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
+ "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-protocols-hil-agent",
@@ -2323,6 +2324,8 @@ dependencies = [
  "oer-hil-host-harness",
  "oer-hil-services-flash-reset",
  "oer-os-files",
+ "oer-portable-values-address-space",
+ "oer-portable-values-bounded",
  "oer-protocols-host-link-wire",
  "serde_json",
 ]
@@ -2657,6 +2660,7 @@ dependencies = [
  "oer-build-registers-shape",
  "oer-portable-bus-byte-registers",
  "oer-portable-bus-contracts-command-port",
+ "oer-portable-values-address-space",
  "oer-portable-values-bounded",
 ]
 
@@ -4124,6 +4128,7 @@ dependencies = [
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
+ "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-protocols-host-link-line",
@@ -4950,6 +4955,7 @@ dependencies = [
  "oer-portable-time-contracts-settle",
  "oer-portable-time-model",
  "oer-portable-time-values",
+ "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-protocols-host-link-line",
@@ -5043,6 +5049,7 @@ dependencies = [
  "oer-portable-time-contracts-clock",
  "oer-portable-time-model",
  "oer-portable-time-values",
+ "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-checksum",
  "oer-portable-values-counter",

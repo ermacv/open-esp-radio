@@ -9,6 +9,9 @@ router.
 | --- | --- |
 | `wpa2` | A wrong password ends as one: a failed handshake, or the access point's farewell with reason 2 or 15. The right one links, by a pre-shared key, with management frames protected. The ear heard an open handshake |
 | `wpa3` | The same by SAE, whose wrong password ends the SAE exchange |
+| `a-password-with-an-identifier` | The network's password has an identifier in SAE. A station that names another is refused with status 123, and its host is told so; one that names it joins by SAE, and 9 of 10 pings come back |
+| `overriding` | The network's RSN element has the pre-shared key alone, and SAE lies in the elements of RSN overriding. A station of WPA3 joins by SAE and one of WPA2 by the key, each naming the element in its request, which the ear heard |
+| `transition-over` | A station whose profile takes WPA2 and WPA3 joins a network of both by SAE. Where that says that its transition is over, the station does not join the same name with WPA2 alone; where it says nothing, it does |
 | `traffic` | An address; 9 of 10 pings of the router and 9 of 10 datagrams of this host come back; 64 KiB go over TCP and come back whole. No frame that the MAC acknowledged was lost for want of room |
 | `again` | A disconnect and a connect give the same link, and the same behind the radio's end and its second start, with the same address |
 | `five-minutes` | The router renews its group key every 30 s, which a station has to answer to keep its link. Ten datagrams a second go to the device and come back: the link never falls, no more than 30 of 3 000 are missing, and at the end the radio is down within 5 s, which it is once every buffer is home |
@@ -31,15 +34,16 @@ router.
 | `ht40-stream-both-ways` | A stream of 30 Mbit/s over TCP, which the device sends back as it comes: 25 and more each way |
 | `ht40-stream-sends`, `ht40-stream-receives` | A stream of whole segments over TCP one way for ten seconds, as fast as it goes. Told alone; every octet comes |
 | `ht40-short` | Datagrams of 64 octets to the device, as fast as this host and the router send them. Told alone |
-| `ht20-sends`, `ht40-sends` | In a network of that width the device sends datagrams of 1 472 octets to this host for ten seconds. Its last frame went at MCS 7, as wide as the network, with the short guard interval |
-| `ht20-receives`, `ht40-receives` | This host sends a little more than the link carries for as long. The router's last frame went at MCS 7, as wide as the network; the guard interval is the router's choice |
+| `ht20-sends`, `ht40-sends` | In a network of that width the device sends datagrams of 1 472 octets to this host for ten seconds. Most of its frames with data went at MCS 7, as wide as the network, with the short guard interval, as the observer heard them |
+| `ht20-receives`, `ht40-receives` | This host sends a little more than the link carries for as long. Most of the router's frames with data went at MCS 7, as wide as the network, as the observer heard them; the guard interval is the router's choice |
 
 Behind every run of datagrams both ways each of the device's that did not come is in a count of its radio's: given up,
 by its reason, or not taken. One in none fails the case, whatever the speed.
 
 `ht40-receives` and the four of both ways at 40 MHz are judged where the network has a hart of its own
 (`station-two-harts`), and told elsewhere: one hart is slower than the air, and what it does not take it does not acknowledge,
-so the router's last rate there is no word on the link. The last fourteen are of an image built with `speed`, and need both channels of 40 MHz. **Beside each figure stands how busy
+so the router lowers its rate, which is no word on the link. The groups of an image built with `speed` hold the stand's
+observer too: by its ear the cases of one way tell each rate that frames went at, with what kind they were of. The last fourteen are of an image built with `speed`, and need both channels of 40 MHz. **Beside each figure stands how busy
 the channel was**, by the router's survey, for three seconds before and while the datagrams went: a figure without it
 says nothing. Read out with it: what was missing, the busy share of the network's hart and of the console's where they are two, what one hart did for a frame (its cycles and instructions by who ran it, and what its fetches and its data waited for behind the cache), the length of the chains (the device counts
 its own, the router's radio those that it sent), and what the radio refused while the datagrams went. With `--profile=1000` the run names the

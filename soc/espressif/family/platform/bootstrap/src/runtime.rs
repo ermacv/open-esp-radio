@@ -352,9 +352,9 @@ pub fn flash_tuned(
         &early_line!(
             Info,
             "flash timing {}, direct reads {} cached reads {}",
-            timing.index,
-            Hex(timing.direct_mask.into()),
-            Hex(timing.cache_mask.into())
+            timing.chosen.to_u8(),
+            Hex(timing.direct.shown()),
+            Hex(timing.cached.shown())
         ),
     );
 }

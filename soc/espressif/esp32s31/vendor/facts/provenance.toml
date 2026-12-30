@@ -3996,6 +3996,12 @@ code = "9bd55079c70c9a4e861cb078d08b92888b8373adcca40b43a6023e3a1bca7ace"
 [[function]]
 artifact = "libpp"
 member = "hal_debug.o"
+symbol = "dbg_dump_rx_ba"
+code = "2def8f3451237a80674b1c0f6731e48d9ab0f322f761d219be4f8138a058b7d5"
+
+[[function]]
+artifact = "libpp"
+member = "hal_debug.o"
 symbol = "dbg_dump_rx_errors"
 code = "508085223fc23808c3236d35c31a716cbbaedd28e352364aea39cce48678295a"
 
@@ -4592,6 +4598,12 @@ artifact = "libpp"
 member = "hal_mac_ctl.o"
 symbol = "hal_he_enable_dump_complete_hesigb"
 code = "5ad38b81722b676f17c6eeadfc628e8bc6d0ab12e7646b97ac137d06234f3196"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac_ctl.o"
+symbol = "hal_he_get_aid"
+code = "f49cfdac1eb8cd63cd45fb16a5a3e2e5b232138cfb5ca82bba0b4954424124b1"
 
 [[function]]
 artifact = "libpp"
@@ -6864,6 +6876,12 @@ code = "0bf1c35a0917a6b3ae36121f1151786bd0afb62c17f8907a01990cdfadd2eaf3"
 [[function]]
 artifact = "librftest"
 member = "phy_test.o"
+symbol = "phy_11ax_rx_set"
+code = "74a28e9a2ab0fa1fe32f0e0835b01d8bfcac57b6cccc7995f696a3423fa46ad6"
+
+[[function]]
+artifact = "librftest"
+member = "phy_test.o"
 symbol = "phy_11ax_tx_mode"
 code = "7f763ff37757b036e969676d3f31c12baf6f9631934c53fde46fdc73bb546747"
 
@@ -7172,6 +7190,12 @@ artifact = "rom"
 member = ""
 symbol = "esp_rom_spi_set_rd_cmd_bit_len"
 code = "452bb6040d3261bfbebb99667e6d0589126450f35a008f9b498d6fb5b3f24bc3"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "esp_rom_spiflash_cache_mode_config"
+code = "87b7a7e80064de86fa96da9406bc5047b7546920d2e039f33267d50f42ba0617"
 
 [[function]]
 artifact = "rom"
@@ -8780,6 +8804,12 @@ artifact = "rom"
 member = ""
 symbol = "spi_cache_mode_switch"
 code = "dd09aec65e78a10ca5bb0f141fffa996360462981932fb84e66c70b50e80799b"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "spi_common_set_flash_cs_timing"
+code = "c39e889c4cd2361a00e6a97e9aa6a1cf09d0e279df9171a2352844b9c461de30"
 
 [[function]]
 artifact = "rom"

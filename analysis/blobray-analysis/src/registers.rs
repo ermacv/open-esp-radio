@@ -2022,8 +2022,49 @@ fn exact_address(value: &AbstractValue) -> Option<u32> {
     }
 }
 
-fn same_word(loaded: &AbstractValue, loaded_width: u8, address: &AbstractValue, width: u8) -> bool {
-    loaded == address && loaded_width == width
+/// Whether an access of `width` octets at `address` reaches the word that one of `loaded_width` at `loaded` read.
+fn same_word(
+    facts: &Expressions<'_>,
+    loaded: &AbstractValue,
+    loaded_width: u8,
+    address: &AbstractValue,
+    width: u8,
+) -> bool {
+    loaded_width == width && same_value(facts, loaded, address, SAME_VALUE_DEPTH)
+}
+
+/// How many operations deep two values are compared: a block's base, its index scaled and a word's offset take four.
+const SAME_VALUE_DEPTH: u8 = 8;
+
+/// Whether two values are one: the same value, or the same operation over values that are one, as an instruction that
+/// computes a block's address again makes. Two loads and two calls are never one, for each may answer something else.
+fn same_value(
+    facts: &Expressions<'_>,
+    one: &AbstractValue,
+    other: &AbstractValue,
+    depth: u8,
+) -> bool {
+    if one == other {
+        return true;
+    }
+    let Some(depth) = depth.checked_sub(1) else {
+        return false;
+    };
+    match (facts.value_expression(one), facts.value_expression(other)) {
+        (
+            Some(Expression::Integer { op, left, right }),
+            Some(Expression::Integer {
+                op: other_op,
+                left: other_left,
+                right: other_right,
+            }),
+        ) => {
+            op == other_op
+                && same_value(facts, left, other_left, depth)
+                && same_value(facts, right, other_right, depth)
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -2145,6 +2186,52 @@ mod tests {
     }
     fn argument(register: u8) -> Expression {
         Expression::EntryRegister { register }
+    }
+
+    /// A block's address made of its number is the same word where it is computed again; another number, another
+    /// block's base, another width and an address read twice are not.
+    #[test]
+    fn a_block_address_computed_again_reaches_the_same_word() {
+        let block = |argument: u32, base: u32| {
+            [
+                integer(IntegerOp::Add, value(argument), number(base)),
+                integer(IntegerOp::Shl, value(0), number(12)),
+            ]
+        };
+        let mut nodes = vec![argument(10), argument(11)];
+        let mut ends = Vec::new();
+        for (number, base) in [(0, 0x20500), (0, 0x20500), (1, 0x20500), (0, 0x20600)] {
+            let [base, mut shifted] = block(number, base);
+            nodes.push(base);
+            let sum = value(nodes.len() as u32 - 1);
+            if let Expression::Integer { left, .. } = &mut shifted {
+                *left = sum;
+            }
+            nodes.push(shifted);
+            ends.push(value(nodes.len() as u32 - 1));
+        }
+        for _ in 0..2 {
+            nodes.push(Expression::Load {
+                address: number(0x1000),
+                width: 4,
+                signed: false,
+            });
+            ends.push(value(nodes.len() as u32 - 1));
+        }
+        let records = records(nodes);
+        let facts = Facts::<oer_portable_values_address_space::Section>::new(
+            &records,
+            &mut Work::new(u64::MAX),
+        )
+        .unwrap();
+        let same = |one: usize, other: usize, width| {
+            same_word(facts.expressions(), &ends[one], 4, &ends[other], width)
+        };
+        assert!(same(0, 1, 4));
+        assert!(!same(0, 1, 2));
+        assert!(!same(0, 2, 4));
+        assert!(!same(0, 3, 4));
+        assert!(!same(4, 5, 4));
     }
 
     #[test]

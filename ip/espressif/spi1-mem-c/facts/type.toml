@@ -30,6 +30,26 @@ provenance = "derived"
 sources = ["ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_SPIMEM_FLASH_LL_H_L551", "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_SPIMEM_FLASH_LL_H_L759", "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_SPIMEM_FLASH_LL_H_L763", "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_SPI_FLASH_LL_H_L24", "ESP_IDF_4D59230D_ESP_HAL_MSPI_ESP32S31_INCLUDE_HAL_SPI_FLASH_LL_H_L91", "ESP_IDF_4D59230D_ESP_HAL_MSPI_SPI_FLASH_HAL_COMMON_INC_L53", "ESP_IDF_4D59230D_ESP_HAL_MSPI_SPI_FLASH_HAL_C_L127", "ESP_IDF_4D59230D_ESP_HAL_MSPI_SPI_FLASH_HAL_C_L60", "ESP_IDF_4D59230D_ESP_HAL_MSPI_SPI_FLASH_HAL_C_L61", "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H", "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H_L379", "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_STRUCT_H_L415"]
 provenance = "derived"
 
+[review.entity."SPI_MEM_CTRL2.SPI_MEM_CS_SETUP_TIME"]
+sources = ["ROM_REV0_FLASH_CS_TIMING"]
+provenance = "observed"
+completeness = "partial"
+
+[review.entity."SPI_MEM_CTRL2.SPI_MEM_CS_HOLD_TIME"]
+sources = ["ROM_REV0_FLASH_CS_TIMING"]
+provenance = "observed"
+completeness = "partial"
+
+[review.entity."SPI_MEM_USER.SPI_MEM_CS_HOLD"]
+sources = ["ROM_REV0_FLASH_CS_TIMING"]
+provenance = "observed"
+completeness = "partial"
+
+[review.entity."SPI_MEM_USER.SPI_MEM_CS_SETUP"]
+sources = ["ROM_REV0_FLASH_CS_TIMING"]
+provenance = "observed"
+completeness = "partial"
+
 [[registers]]
 name = "SPI_MEM_CMD"
 offset = 0x0
@@ -302,7 +322,19 @@ name = "SPI_MEM_CTRL2"
 offset = 0x10
 description = "SPI1 control2 register."
 reset = { value = 0x0 }
-reserved = { mask = 0x7fffffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H"] }
+reserved = { mask = 0x7ffffc00, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H"] }
+
+[[registers.fields]]
+name = "SPI_MEM_CS_SETUP_TIME"
+bits = "4:0"
+class = "read-only"
+description = "The setup time of the chip select, by the name the same place has on SPI0; the ROM writes 1. The vendor's header of this block reserves it, so no writer is offered."
+
+[[registers.fields]]
+name = "SPI_MEM_CS_HOLD_TIME"
+bits = "9:5"
+class = "read-only"
+description = "The hold time of the chip select, by the name the same place has on SPI0; the ROM writes 2. The vendor's header of this block reserves it, so no writer is offered."
 
 [[registers.fields]]
 name = "SPI_MEM_SYNC_RESET"
@@ -346,7 +378,19 @@ name = "SPI_MEM_USER"
 offset = 0x18
 description = "SPI1 user register."
 reset = { value = 0x80000000 }
-reserved = { mask = 0xff0dff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H"] }
+reserved = { mask = 0xff0d3f, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H"] }
+
+[[registers.fields]]
+name = "SPI_MEM_CS_HOLD"
+bits = "6"
+class = "read-only"
+description = "The chip select's hold, by the name the same place has on SPI0; the ROM sets it. The vendor's header of this block reserves it, so no writer is offered."
+
+[[registers.fields]]
+name = "SPI_MEM_CS_SETUP"
+bits = "7"
+class = "read-only"
+description = "The chip select's setup, by the name the same place has on SPI0; the ROM sets it. The vendor's header of this block reserves it, so no writer is offered."
 
 [[registers.fields]]
 name = "SPI_MEM_CK_OUT_EDGE"

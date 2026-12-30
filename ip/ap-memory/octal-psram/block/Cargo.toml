@@ -10,6 +10,7 @@ description = "The AP Memory octal PSRAM die: its mode registers and commands, a
 readme = "README.md"
 
 [dependencies]
+oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-portable-bus-byte-registers = { path = "../../../../portable/bus/byte-registers" }
 oer-portable-bus-contracts-command-port = { path = "../../../../portable/bus/contracts/command-port" }

@@ -27,7 +27,7 @@ impl ReadSearch {
     /// refuses a window of fewer than `least` points; none for a zero, a
     /// width past the walk, or more blocks than the smallest die has that MR2 names.
     pub const fn new(least: u32, blocks: u32) -> Option<Self> {
-        const MOST: u32 = density_bytes(Density::Mib4) / BLOCK_BYTES;
+        const MOST: u32 = density_bytes(Density::Mib4).get() / BLOCK_BYTES;
         match (NonZeroU32::new(least), NonZeroU32::new(blocks)) {
             (Some(least), Some(blocks))
                 if least.get() as usize <= READ_POINTS && blocks.get() <= MOST =>

@@ -27,8 +27,7 @@ fn memory() -> Vec<u32> {
 /// The S31's set-up: the DIO read, both chip-select times 0, 64-KiB pages.
 const DIO: SetUp = SetUp {
     access: mapped::dual_io_read(),
-    chip_select_setup: Index::constant::<0>(),
-    chip_select_hold: Index::constant::<0>(),
+    chip_select: ChipSelectAround::constant::<1, 1>(),
     page: FlashMmuPage::Kib64,
 };
 
@@ -302,11 +301,11 @@ fn each_field_of_the_set_up_alone_read_otherwise_makes_the_compare_differ() {
     set_up(&mut words, &DIO);
     for other in [
         SetUp {
-            chip_select_setup: Index::constant::<1>(),
+            chip_select: ChipSelectAround::constant::<2, 1>(),
             ..DIO
         },
         SetUp {
-            chip_select_hold: Index::constant::<1>(),
+            chip_select: ChipSelectAround::constant::<1, 2>(),
             ..DIO
         },
         SetUp {
@@ -447,8 +446,7 @@ fn each_read_of_the_flash_sets_its_line_bit_alone_its_command_and_its_lengths() 
 fn the_set_up_writes_its_own_chip_select_times_each_to_its_place() {
     let mut words = memory();
     let wanted = SetUp {
-        chip_select_setup: Index::constant::<1>(),
-        chip_select_hold: Index::constant::<2>(),
+        chip_select: ChipSelectAround::constant::<2, 3>(),
         ..DIO
     };
     set_up(&mut words, &wanted);

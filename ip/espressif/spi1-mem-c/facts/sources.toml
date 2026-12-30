@@ -64,3 +64,7 @@ description = "Vendor SVD pinned in artifacts.toml: https://github.com/ermacv/es
 [[sources]]
 id = "S31_FLASH_RESET_PROBE_WORDS"
 description = "tasks/711, Q-C3: the flash reset probe (hil/probes/esp32s31-flash-reset) reads the flash controllers' words and the flash MMU's entries before and after the flash controller's reset (HP_SYS_CLKRST FLASH_CTRL0 AXI and APB) to learn what the reset clears; the vendor never resets the flash controller after the ROM (ESP-IDF 4d80c1b2: no writer of REG_FLASH_AXI_RST_EN or REG_FLASH_APB_RST_EN in the tree), so the words' state after it is known only from a stand run."
+
+[[sources]]
+id = "ROM_REV0_FLASH_CS_TIMING"
+description = "SOURCE: Blobray, the complete ESP32-S31 rev0 ROM ELF sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, spi_common_set_flash_cs_timing at 0x2f80ea94: it makes the same three writes to SPI0's words and then to SPI1's: at 0x20501018 it sets bits 7:6 (store 0x2f80eac0), at 0x20501010 it writes 2 to bits 9:5 (store 0x2f80eacc) and 1 to bits 4:0 (store 0x2f80ead6), each keeping the word's other bits as read. The vendor's SPI0 header names these places in SPI0's words CS_SETUP, CS_HOLD, CS_HOLD_TIME and CS_SETUP_TIME; its SPI1 header (spi1_mem_c_reg.h) declares none of them. Whether SPI1 takes the writes is not known."

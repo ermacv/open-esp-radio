@@ -1067,6 +1067,51 @@ sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_C_REG_H", "HW_S31
 [review.entity."SPI_SMEM_PMS%s_ADDR"]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_C_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
 
+[review.entity."SPI_MEM_USER.SPI_MEM_USR_MOSI"]
+sources = ["ROM_REV0_SPI0_USER_PHASES"]
+provenance = "observed"
+completeness = "partial"
+
+[review.entity."SPI_MEM_USER.SPI_MEM_USR_MISO"]
+sources = ["ROM_REV0_SPI0_USER_PHASES"]
+provenance = "observed"
+completeness = "partial"
+
+[review.entity."SPI_MEM_USER.SPI_MEM_USR_ADDR"]
+sources = ["ROM_REV0_SPI0_USER_PHASES"]
+provenance = "observed"
+completeness = "partial"
+
+[review.entity."SPI_MEM_USER.SPI_MEM_FWRITE_DUAL"]
+sources = ["ROM_REV0_SPI0_USER_WRITE_LINES"]
+provenance = "observed"
+completeness = "partial"
+
+[review.entity."SPI_MEM_USER.SPI_MEM_FWRITE_QUAD"]
+sources = ["ROM_REV0_SPI0_USER_WRITE_LINES"]
+provenance = "observed"
+completeness = "partial"
+
+[review.entity."SPI_MEM_USER.SPI_MEM_FWRITE_DIO"]
+sources = ["ROM_REV0_SPI0_USER_WRITE_LINES"]
+provenance = "observed"
+completeness = "partial"
+
+[review.entity."SPI_MEM_USER.SPI_MEM_FWRITE_QIO"]
+sources = ["ROM_REV0_SPI0_USER_WRITE_LINES"]
+provenance = "observed"
+completeness = "partial"
+
+[review.entity."SPI_MEM_MISC.SPI_MEM_CS0_DIS"]
+sources = ["ROM_REV0_SPI_INIT_CHIP_SELECTS"]
+provenance = "observed"
+completeness = "partial"
+
+[review.entity."SPI_MEM_MISC.SPI_MEM_CS1_DIS"]
+sources = ["ROM_REV0_SPI_INIT_CHIP_SELECTS"]
+provenance = "observed"
+completeness = "partial"
+
 [[registers]]
 name = "SPI_MEM_CMD"
 offset = 0x0
@@ -1390,7 +1435,7 @@ name = "SPI_MEM_USER"
 offset = 0x18
 description = "SPI0 user register."
 reset = { value = 0x0 }
-reserved = { mask = 0xdbfffd3f, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_C_REG_H"] }
+reserved = { mask = 0x83ff0d3f, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_C_REG_H"] }
 
 [[registers.fields]]
 name = "SPI_MEM_CS_HOLD"
@@ -1411,16 +1456,58 @@ class = "plain"
 description = "The bit combined with SPI_MEM_CK_IDLE_EDGE bit to control SPI clock mode 0~3."
 
 [[registers.fields]]
+name = "SPI_MEM_FWRITE_DUAL"
+bits = "12"
+class = "read-only"
+description = "Written data on two lines, by the name the same place has on SPI1; the ROM changes it with the operation's mode. The vendor's header of this block reserves it, so no writer is offered."
+
+[[registers.fields]]
+name = "SPI_MEM_FWRITE_QUAD"
+bits = "13"
+class = "read-only"
+description = "Written data on four lines, by the name the same place has on SPI1; the ROM changes it with the operation's mode. The vendor's header of this block reserves it, so no writer is offered."
+
+[[registers.fields]]
+name = "SPI_MEM_FWRITE_DIO"
+bits = "14"
+class = "read-only"
+description = "Written data on two lines, the address too, by the name the same place has on SPI1; the ROM changes it with the operation's mode. The vendor's header of this block reserves it, so no writer is offered."
+
+[[registers.fields]]
+name = "SPI_MEM_FWRITE_QIO"
+bits = "15"
+class = "read-only"
+description = "Written data on four lines, the address too, by the name the same place has on SPI1; the ROM changes it with the operation's mode. The vendor's header of this block reserves it, so no writer is offered."
+
+[[registers.fields]]
 name = "SPI_MEM_USR_DUMMY_IDLE"
 bits = "26"
 class = "plain"
 description = "spi clock is disable in dummy phase when the bit is enable."
 
 [[registers.fields]]
+name = "SPI_MEM_USR_MOSI"
+bits = "27"
+class = "read-only"
+description = "The phase of data written, by the name the same place has on SPI1; the ROM clears it. The vendor's header of this block reserves it, so no writer is offered."
+
+[[registers.fields]]
+name = "SPI_MEM_USR_MISO"
+bits = "28"
+class = "read-only"
+description = "The phase of data read, by the name the same place has on SPI1; the ROM sets it. The vendor's header of this block reserves it, so no writer is offered."
+
+[[registers.fields]]
 name = "SPI_MEM_USR_DUMMY"
 bits = "29"
 class = "plain"
 description = "This bit enable the dummy phase of an operation."
+
+[[registers.fields]]
+name = "SPI_MEM_USR_ADDR"
+bits = "30"
+class = "read-only"
+description = "The phase of the address, by the name the same place has on SPI1; the ROM sets it. The vendor's header of this block reserves it, so no writer is offered."
 
 [[registers]]
 name = "SPI_MEM_USER1"
@@ -1518,7 +1605,19 @@ name = "SPI_MEM_MISC"
 offset = 0x34
 description = "SPI0 misc register"
 reset = { value = 0x70 }
-reserved = { mask = 0xfffff80f, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_C_REG_H"] }
+reserved = { mask = 0xfffff80c, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_C_REG_H"] }
+
+[[registers.fields]]
+name = "SPI_MEM_CS0_DIS"
+bits = "0"
+class = "read-only"
+description = "The first chip select off, by the name the same place has on SPI1; the ROM clears it. The vendor's header of this block reserves it, so no writer is offered."
+
+[[registers.fields]]
+name = "SPI_MEM_CS1_DIS"
+bits = "1"
+class = "read-only"
+description = "The second chip select off, by the name the same place has on SPI1; the ROM sets it. The vendor's header of this block reserves it, so no writer is offered."
 
 [[registers.fields]]
 name = "SPI_MEM_DQ_OE_CTRL"
