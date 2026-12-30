@@ -223,6 +223,27 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
     ) {}
 }
 
+/// MEASURE: a future whose polls are timed.
+struct Timed<F>(F);
+
+impl<F: core::future::Future + Unpin> core::future::Future for Timed<F> {
+    type Output = F::Output;
+
+    fn poll(
+        mut self: core::pin::Pin<&mut Self>,
+        cx: &mut core::task::Context<'_>,
+    ) -> core::task::Poll<F::Output> {
+        let from = oer_portable_machine_riscv::cycle64().count();
+        let polled = core::pin::Pin::new(&mut self.0).poll(cx);
+        oer_portable_machine_riscv::passes::program_polled(
+            oer_portable_machine_riscv::cycle64()
+                .count()
+                .wrapping_sub(from) as u32,
+        );
+        polled
+    }
+}
+
 /// MEASURE: what the hart counts of a window.
 struct Counts<I> {
     idles: I,
@@ -396,7 +417,7 @@ fn users<C: Clock>(
     runner.run((
         (Root::new(radio), (Root::new(control), Root::new(curves))),
         (
-            (Root::new(net), Root::new(echoes)),
+            (Root::new(net), Root::new(core::pin::pin!(Timed(echoes)))),
             (Root::new(follows), Root::new(host)),
         ),
     ))

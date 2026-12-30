@@ -349,7 +349,11 @@ pub mod passes {
         let at = ROWS.load(Relaxed) & 3;
         ROWS.store(at.wrapping_add(1), Relaxed);
         let row = WORDS.get(at as usize).unwrap_or(&WORDS[0]);
-        (at as u8, row.each_ref().map(|count| count.load(Relaxed)))
+        let told = row.each_ref().map(|count| count.load(Relaxed));
+        if at == 3 {
+            WORDS[3][26].store(0, Relaxed);
+        }
+        (at as u8, told)
     }
 
     #[expect(unsafe_code, reason = "a measure")]
@@ -415,6 +419,14 @@ pub mod passes {
             _ => 3,
         };
         add(3, 16 + 4 * with + long, 1);
+    }
+
+    /// The longest poll of the program, of 26, and the sum of them, of 27: both in 16 cycles.
+    pub fn program_polled(cycles: u32) {
+        let took = cycles / 16;
+        add(3, 27, took);
+        let most = &WORDS[3][26];
+        most.store(most.load(Relaxed).max(took), Relaxed);
     }
 
     /// The network was given a received frame: 28 lent, 29 copied.

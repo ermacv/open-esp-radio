@@ -182,7 +182,11 @@ fn both_ways_in(
     let joined = Joined::to(cx, wide)?;
     let echoes = traffic::Echoes::begin(joined.address)?;
     let chains = own_chains(cx)?;
+    let passes = own_passes(cx)?;
     let both = both_ways(cx, &joined.socket, (offered, device), &mut Beside::Nobody)?;
+    let passed = own_passes(cx)?;
+    cx.measure("passes", json!(since(&passes, &passed)));
+    cx.measure("passes-as-read", json!(passed));
     let now = own_chains(cx)?;
     let echoes = echoes.ended()?;
     let behind = Network::link(cx, "both-end", joined.own)?;
@@ -366,6 +370,7 @@ fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     let (sent, _) = from_the_station(cx, &joined.socket, Goes::One, &mut Beside::Nobody)?;
     let passed = own_passes(cx)?;
     cx.measure("passes", json!(since(&passes, &passed)));
+    cx.measure("passes-as-read", json!(passed));
     let behind = Network::link(cx, "sent-ends", joined.own)?;
     let now = own_chains(cx)?;
     cx.measure("sent", sent);
@@ -404,6 +409,7 @@ fn receives(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     )?;
     let passed = own_passes(cx)?;
     cx.measure("passes", json!(since(&passes, &passed)));
+    cx.measure("passes-as-read", json!(passed));
     let behind = Network::link(cx, "received-ends", joined.own)?;
     cx.measure("received", taken.told);
     cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
