@@ -2896,7 +2896,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."ERSU_AND_VHT_CONTROL.TB_CARE_CCA_AND_NAV"]
-sources = ["BLOB_LIBPP_HAL_HE_BSR_DEBUG"]
+sources = ["BLOB_LIBPP_HAL_HE_BSR_DEBUG", "HW_WIFIMAC_KEEPS_TWO_NAVS_20261231"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
