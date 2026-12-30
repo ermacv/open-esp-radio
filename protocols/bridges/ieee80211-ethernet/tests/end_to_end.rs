@@ -940,6 +940,62 @@ fn a_lane_that_was_read_wakes_a_radio_whose_units_wait() {
     });
 }
 
+/// A network that sleeps is told once of all that a pass put down, as the radio's task asks it behind the
+/// pass; and a second question tells it of nothing, though it waits.
+#[test]
+fn a_pass_tells_the_network_once_and_behind_its_end() {
+    on_radio!(|engine, radio, port, model| {
+        let mut cx = Context::from_waker(Waker::noop());
+        links!(engine, radio, model);
+        assert!(look(port).is_ready(), "the link's news");
+        pass!(engine, radio, model, &mut cx);
+        let (woken, waker) = Woken::new();
+        let mut network = Context::from_waker(&waker);
+        assert!(port.register(&mut network).is_pending());
+        woken.take();
+        for number in 1..=2_u8 {
+            let unit = from_the_air(number.into(), 0x0806, &[vec![number; 40]]);
+            model.land(&unit, RxMeta::unavailable(channel()));
+        }
+        let came = Came::poll(&mut model, &mut Wakes(&mut *radio), &mut cx, NOW);
+        let _ = data::turn(&mut engine, Rest::Event, came, &mut turn!(radio, model));
+        assert!(!woken.take(), "the pass goes on");
+        let _ = Came::poll(&mut model, &mut Wakes(&mut *radio), &mut cx, NOW);
+        assert!(woken.take(), "it is over");
+        assert!(port.register(&mut network).is_ready());
+        let _ = Came::poll(&mut model, &mut Wakes(&mut *radio), &mut cx, NOW);
+        assert!(!woken.take(), "nothing was put down since");
+        assert_eq!([take(port).unwrap().0, take(port).unwrap().0], [1, 2]);
+    });
+}
+
+/// What the last pass before a stop put down is told of, though the radio's task asks the network nothing
+/// behind it: the link ends in that pass.
+#[test]
+fn a_link_s_end_tells_of_what_was_put_down_before_it() {
+    on_radio!(|engine, radio, port, model| {
+        let mut cx = Context::from_waker(Waker::noop());
+        links!(engine, radio, model);
+        assert!(look(port).is_ready(), "the link's news");
+        pass!(engine, radio, model, &mut cx);
+        let (woken, waker) = Woken::new();
+        assert!(port.register(&mut Context::from_waker(&waker)).is_pending());
+        woken.take();
+        model.land(
+            &from_the_air(1, 0x0806, &[vec![1; 40]]),
+            RxMeta::unavailable(channel()),
+        );
+        let came = Came::poll(&mut model, &mut Wakes(&mut *radio), &mut cx, NOW);
+        let _ = data::turn(&mut engine, Rest::Event, came, &mut turn!(radio, model));
+        assert!(!woken.take());
+        unlinks!(engine, radio, model);
+        assert!(woken.take());
+        assert_eq!(take(port).unwrap().0, 1);
+        assert!(take(port).is_none());
+        assert_eq!(port.link().state, LinkState::Down);
+    });
+}
+
 /// The engine is told what was read: a buffer is lent on behind every unit that came before it,
 /// and before none that came later.
 #[test]
