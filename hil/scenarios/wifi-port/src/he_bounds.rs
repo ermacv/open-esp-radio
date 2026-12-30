@@ -70,7 +70,7 @@ fn he_behind_an_rts(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )
 }
 
-/// The rows of the bounds: how the frames go, and the most of them in one PPDU of the station's.
+/// The rows of the bounds: how the frames go, and the most of them in one PPDU.
 const ROWS: [(&str, u8, Long, Category, u16); 4] = [
     // The whole window: 3.4 ms.
     ("window", MCS, Long::Short, Category::BestEffort, WINDOW),
@@ -89,7 +89,7 @@ fn he_to_the_bound(cx: &mut Cx<'_>) -> Result<(), Failure> {
             agrees(cx, from, category)?;
             goes_at(cx, from, mcs, HeGuard::Ltf2xNs800)?;
             let settled = aggregated(cx, (from, to), (0, long, category), name)?;
-            if from == station && settled.longest != most {
+            if settled.longest != most {
                 wrong.push(format!(
                     "{name}: {} frames went in one PPDU of {from}, not {most}",
                     settled.longest
