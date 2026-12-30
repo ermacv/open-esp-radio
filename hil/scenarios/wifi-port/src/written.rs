@@ -487,6 +487,8 @@ fn wide_pair(cx: &mut Cx<'_>) -> Result<(), Failure> {
     for role in [AP, b] {
         moved(cx, role, crate::HOME, Width::Mhz40, Stay::Home)?;
     }
+    // A station that moved is silent until it hears its access point.
+    full(cx, AP, 5, "speaks")?;
     Ok(())
 }
 
@@ -525,11 +527,14 @@ fn bits_row(
         };
         ends.push(match cx.device(b)?.call(send, STEP)? {
             oer_hil_services_wifi_port::Sent::Sent(settled) => settled.acknowledged.to_string(),
-            other => format!("{other:?}"),
+            _ => "hung".to_owned(),
         });
     }
     for (role, at, was) in were.into_iter().rev() {
         word(cx, role, at, Some(was))?;
+    }
+    if puts.is_empty() && ends.first().is_none_or(|end| end.parse().unwrap_or(0) < 25) {
+        return Err(Failure::Fail(format!("{name}: {ends:?}")));
     }
     let row = format!("{name}: acknowledged {ends:?}; {}", said.join(", "));
     println!("{row}");
@@ -554,7 +559,7 @@ fn second_channel(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let answers: [(&str, Puts<'_>); 7] = [
         ("nothing", &[]),
         ("c5c 27:26", &[(AP, 0xc5c, 3 << 26, 3 << 26)]),
-        ("c8c 25", &[(AP, 0xc8c, 1 << 25, 1 << 25)]),
+        ("c8c 25 down", &[(AP, 0xc8c, 1 << 25, 0)]),
         ("c7c 18", &[(AP, 0xc7c, 1 << 18, 1 << 18)]),
         ("44c 21", &[(AP, 0x44c, 0xff << 16, 0x29 << 16)]),
         (
@@ -567,35 +572,24 @@ fn second_channel(cx: &mut Cx<'_>) -> Result<(), Failure> {
         ("nothing again", &[]),
     ];
     const BUSY: u32 = 3 << 28;
-    let minds: [(&str, Puts<'_>); 11] = [
+    let minds: [(&str, Puts<'_>); 9] = [
         ("nothing", &[]),
         ("sender c5c 29:28", &[(b, 0xc5c, BUSY, BUSY)]),
         (
-            "sender c5c, c94 27",
-            &[(b, 0xc5c, BUSY, BUSY), (b, 0xc94, 1 << 27, 1 << 27)],
+            "sender c5c, c94 30:26",
+            &[(b, 0xc5c, BUSY, BUSY), (b, 0xc94, 0x1f << 26, 0x1f << 26)],
         ),
         (
-            "sender c5c, c94 26",
-            &[(b, 0xc5c, BUSY, BUSY), (b, 0xc94, 1 << 26, 1 << 26)],
+            "sender c5c, c94 31",
+            &[(b, 0xc5c, BUSY, BUSY), (b, 0xc94, 1 << 31, 1 << 31)],
         ),
-        (
-            "sender c5c, c94 29",
-            &[(b, 0xc5c, BUSY, BUSY), (b, 0xc94, 1 << 29, 1 << 29)],
-        ),
-        (
-            "sender c5c, c94 28",
-            &[(b, 0xc5c, BUSY, BUSY), (b, 0xc94, 1 << 28, 1 << 28)],
-        ),
-        ("sender c94 27", &[(b, 0xc94, 1 << 27, 1 << 27)]),
+        ("sender c94 31", &[(b, 0xc94, 1 << 31, 1 << 31)]),
         ("receiver c5c 29:28", &[(AP, 0xc5c, BUSY, BUSY)]),
         (
             "receiver c5c, c94 31",
             &[(AP, 0xc5c, BUSY, BUSY), (AP, 0xc94, 1 << 31, 1 << 31)],
         ),
-        (
-            "receiver c5c, c94 30",
-            &[(AP, 0xc5c, BUSY, BUSY), (AP, 0xc94, 1 << 30, 1 << 30)],
-        ),
+        ("receiver c94 31", &[(AP, 0xc94, 1 << 31, 1 << 31)]),
         ("nothing again", &[]),
     ];
     for (name, on, rows) in [
