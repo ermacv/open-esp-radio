@@ -15,8 +15,8 @@ use crate::registers::{
     rx_csi_control::RxUnitsPerInterrupt,
 };
 use crate::{
-    ColdPriorities, DelaySlot, MAC_STOP_HOLD, Mac, MacAddress, Pti, TX_POWER_ENTRY_COUNT,
-    TxPowerIndex, TxPowerPair, TxPowerTable,
+    ColdPriorities, DelaySlot, LastBufferRule, LastBufferRules, MAC_STOP_HOLD, Mac, MacAddress,
+    Pti, TX_POWER_ENTRY_COUNT, TxPowerIndex, TxPowerPair, TxPowerTable,
 };
 
 /// What stands among the accesses: the line's two steps, and what a configuration asks of what lies
@@ -104,6 +104,10 @@ struct Asked<'l>(&'l Log);
 
 const DELAY: DelaySlot = DelaySlot::from_random(14);
 
+/// A table of one rule.
+const LAST_BUFFER: LastBufferRules =
+    LastBufferRules::new(&[LastBufferRule::in_body::<6, 2>([0x08, 0x06])]);
+
 /// The priorities, no two that stand beside each other the same.
 const PRIORITIES: ColdPriorities = ColdPriorities {
     receive_ack: pti::<1>(),
@@ -127,6 +131,7 @@ const fn pti<const NUMBER: u32>() -> Pti {
 
 impl<P: Placement> Beside<P> for Asked<'_> {
     const PRIORITIES: ColdPriorities = PRIORITIES;
+    const LAST_BUFFER: LastBufferRules = LAST_BUFFER;
 
     fn delay(&mut self) -> DelaySlot {
         self.0.mark(Line::Delay);
@@ -175,7 +180,7 @@ fn a_configuration_makes_each_operation_once_in_its_order() {
             mac.init_receive_policies();
             mac.init_he_prefix();
             mac.init_he_suffix();
-            mac.init_last_rx_buffer();
+            mac.init_last_rx_buffer(LAST_BUFFER);
             log.mark(Line::LowRateOff);
             mac.set_bb_rx_hang_time();
             mac.initialize_crypto_bypass();

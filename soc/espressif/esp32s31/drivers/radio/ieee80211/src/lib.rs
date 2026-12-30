@@ -34,6 +34,7 @@ pub mod capabilities;
 pub mod client;
 pub mod he;
 pub mod init;
+mod last_buffer;
 pub mod life;
 pub mod link;
 mod mac;

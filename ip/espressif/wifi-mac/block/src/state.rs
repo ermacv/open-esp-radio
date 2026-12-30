@@ -33,7 +33,10 @@ use crate::registers::{
     self, clocks, dictionaries::Interface, resets, rx_csi_control::RxUnitsPerInterrupt,
 };
 use crate::transmit::{Sends, Silent};
-use crate::{ColdPriorities, DelaySlot, MAC_STOP_HOLD, Mac, MacActivity, MacAddress, TxPowerTable};
+use crate::{
+    ColdPriorities, DelaySlot, LastBufferRules, MAC_STOP_HOLD, Mac, MacActivity, MacAddress,
+    TxPowerTable,
+};
 
 /// A MAC whose clocks are off, or are let go: nothing of it is read or written, for behind a closed
 /// clock a write is lost and says nothing of it.
@@ -159,6 +162,8 @@ pub trait Beside<P: Placement> {
     /// The coexistence's priorities, which the vendor asks of its system: entries of a table that
     /// no code changes.
     const PRIORITIES: ColdPriorities;
+    /// The data frames that the ring's last buffer is kept for.
+    const LAST_BUFFER: LastBufferRules;
 
     /// The slot of the MAC's delay, by a random number: the vendor has it of its system's `_random`,
     /// in the on-chip branch of `hal_he_set_mac_delay`.
@@ -370,8 +375,8 @@ impl<P: Placement> Ready<P> {
         // owns; ours would compute and drop, so it is not made.
         mac.init_he_suffix();
 
-        // Complete `mac_last_rxbuf_init`, including its three separate enable RMWs.
-        mac.init_last_rx_buffer();
+        // Complete `mac_last_rxbuf_init`, including its three separate enable RMWs, over its caller's rules.
+        mac.init_last_rx_buffer(B::LAST_BUFFER);
 
         beside.low_rate_off(&mac);
         // REDUNDANT: the baseband's hang time again: the three callbacks above
