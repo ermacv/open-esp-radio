@@ -21,6 +21,5 @@ channel and counts the BlockAcks that the router sent to the station: one that t
 chains, was lost on its way. It counts so many at the least, for it misses frames too.
 
 ```console
-cargo hil run station-beside-others --board dut=<id> --board ap=<id> --board b=<id> \
-    --features dut=speed --features ap=access-point
+cargo hil run station-beside-others --board dut=<id> --board ap=<id> --board b=<id>
 ```

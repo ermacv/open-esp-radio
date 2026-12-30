@@ -26,7 +26,7 @@ pub fn names(
     security: Security,
     password: &str,
 ) -> Result<u32, Failure> {
-    let long = |_| Failure::Incomplete("a name or a password is too long".to_owned());
+    let long = |_| Failure::Defect("a name or a password is too long".to_owned());
     let asked = NameNetwork {
         name: heapless::Vec::from_slice(network.name().as_bytes()).map_err(long)?,
         password: heapless::Vec::from_slice(password.as_bytes()).map_err(long)?,

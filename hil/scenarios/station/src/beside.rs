@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use oer_hil_host_air::{Fcs, Records, radiotap};
 use oer_hil_host_harness::{
-    Case, Cx, Failure, Group, Main, Need, Operating, Operation, Role, Scenario, check,
+    Case, Cause, Cx, Failure, Group, Main, Need, Operating, Operation, Role, Scenario, check,
 };
 use oer_hil_services_station::Request;
 use oer_hil_services_wifi_port::{
@@ -94,10 +94,16 @@ impl Beside {
             cx.device(role)?.reset()?;
         }
         let BroughtUp::Up { access_point, .. } = up(cx, SENDS)? else {
-            return Err(Failure::Incomplete(format!("{SENDS} is not up")));
+            return Err(Failure::NotJudged(
+                Cause::Stand,
+                format!("{SENDS} is not up"),
+            ));
         };
         let BroughtUp::Up { station, .. } = up(cx, ANSWERS)? else {
-            return Err(Failure::Incomplete(format!("{ANSWERS} is not up")));
+            return Err(Failure::NotJudged(
+                Cause::Stand,
+                format!("{ANSWERS} is not up"),
+            ));
         };
         for (role, peer) in [(SENDS, station), (ANSWERS, access_point)] {
             let link = Join {
@@ -156,7 +162,12 @@ impl Beside {
         // One that the air holds back for longer than the probe's patience is hung, and the next question goes on.
         let settled = match cx.device(SENDS)?.call(asked, STEP)? {
             Sent::Sent(settled) | Sent::Hung(settled) => settled,
-            other => return Err(Failure::Incomplete(format!("{SENDS}: {other:?}"))),
+            other => {
+                return Err(Failure::NotJudged(
+                    Cause::Stand,
+                    format!("{SENDS}: {other:?}"),
+                ));
+            }
         };
         *first = first.wrapping_add(FRAMES);
         *frames = frames.saturating_add(FRAMES.into());
@@ -197,7 +208,7 @@ pub fn while_it_goes<T: core::marker::Send>(
         }
         works
             .join()
-            .map_err(|_| Failure::Incomplete("the case's own thread ended".to_owned()))
+            .map_err(|_| Failure::Defect("the case's own thread ended".to_owned()))
     })
 }
 
@@ -222,14 +233,17 @@ impl Ear {
     /// It ends: the BlockAcks for `station` that it heard, so many at the least.
     pub fn ends(self, station: Eui48) -> Result<u64, Failure> {
         let given = self.0.end(END)?;
-        let file = std::fs::read(&given.file)
-            .map_err(|error| Failure::Incomplete(format!("{}: {error}", given.file.display())))?;
-        let records = Records::new(&file)
-            .map_err(|error| Failure::Incomplete(format!("the capture: {error}")))?;
+        let file = std::fs::read(&given.file).map_err(|error| {
+            Failure::NotJudged(Cause::Stand, format!("{}: {error}", given.file.display()))
+        })?;
+        let records = Records::new(&file).map_err(|error| {
+            Failure::NotJudged(Cause::Evidence, format!("the capture: {error}"))
+        })?;
         let mut heard = 0_u64;
         for record in records {
-            let record =
-                record.map_err(|error| Failure::Incomplete(format!("the capture: {error}")))?;
+            let record = record.map_err(|error| {
+                Failure::NotJudged(Cause::Evidence, format!("the capture: {error}"))
+            })?;
             let Some(received) = radiotap::read(record.octets) else {
                 continue;
             };
@@ -252,7 +266,7 @@ macro_rules! rows {
         $(fn $of(cx: &mut Cx<'_>) -> Result<(), Failure> {
             beside_a_pair(cx, Ways::$ways, $beside)
         })*
-        const CASES: &[Case] = &[$(Case { name: $name, run: $of }),*];
+        const CASES: &[Case] = &[$(Case { name: $name, within: Duration::from_secs(120), run: $of }),*];
     };
 }
 
@@ -286,7 +300,8 @@ rows! {
 
 /// The program of the scenario `station-beside-others`.
 pub fn main() -> Main {
-    let group = Group::for_role(DUT, &["speed"], CASES).leasing(&NEEDS);
+    let group =
+        Group::built(&[(DUT, &["speed"]), (SENDS, &["access-point"])], CASES).leasing(&NEEDS);
     oer_hil_host_harness::main(&SCENARIO, &[group])
 }
 

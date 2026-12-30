@@ -46,10 +46,10 @@ is lost where fewer are free than it has MSDUs.
 and [`station-small`](../station-small/README.md) against the one with the least memory. [`station-he`](../station-he/README.md) has cases
 of its own, in networks of HE.
 
-The laptop's ear shows that a frame was sent, and never that none was: a handshake that it missed leaves the case
-incomplete.
+The laptop's ear shows that a frame was sent, and never that none was: a case whose handshake it missed is not judged.
 
 ```console
-cargo hil run station --board <id>
+cargo hil run station --board <id> --features ''
 cargo hil run station --board <id> --features dut=speed --profile=1000
+cargo hil run station --board <id>    # both, one behind the other
 ```

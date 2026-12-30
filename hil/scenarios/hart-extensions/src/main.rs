@@ -12,7 +12,7 @@ mod misaligned;
 
 use std::time::Duration;
 
-use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
+use oer_hil_host_harness::{Case, Cause, Cx, Failure, Scenario};
 use oer_hil_services_hart_extensions::{
     CALLEE_A0, Case as Instruction, End, LBU_WORD, MSTATUS_MIE, RA_MARK, REGISTERS, Ran,
     ReadRegister, Record, Request, RunCase, S0_MARK, S1_MARK, S2_MARK, Which,
@@ -46,11 +46,11 @@ macro_rules! cases {
             }
         )*
         const CASES: &[Case] = &[
-            $(Case { name: $name, run: $function },)*
-            Case { name: "registers-hart-0", run: |cx| registers(cx, Which::Hart0) },
-            Case { name: "registers-hart-1", run: |cx| registers(cx, Which::Hart1) },
-            Case { name: "misaligned-hart-0", run: |cx| misaligned::run(cx, Which::Hart0) },
-            Case { name: "misaligned-hart-1", run: |cx| misaligned::run(cx, Which::Hart1) },
+            $(Case { name: $name, within: Duration::from_secs(60), run: $function },)*
+            Case { name: "registers-hart-0", within: Duration::from_secs(60), run: |cx| registers(cx, Which::Hart0) },
+            Case { name: "registers-hart-1", within: Duration::from_secs(60), run: |cx| registers(cx, Which::Hart1) },
+            Case { name: "misaligned-hart-0", within: Duration::from_secs(60), run: |cx| misaligned::run(cx, Which::Hart0) },
+            Case { name: "misaligned-hart-1", within: Duration::from_secs(60), run: |cx| misaligned::run(cx, Which::Hart1) },
         ];
     };
 }
@@ -121,7 +121,10 @@ fn registers(cx: &mut Cx<'_>, hart: Which) -> Result<(), Failure> {
         match cx.call(ReadRegister { hart, at }, ANSWER)? {
             Ran::Done(record) => read.push((*name, seen(&record))),
             Ran::Refused(refusal) => {
-                return Err(Failure::Incomplete(format!("{name}: refused {refusal:?}")));
+                return Err(Failure::NotJudged(
+                    Cause::Evidence,
+                    format!("{name}: refused {refusal:?}"),
+                ));
             }
         }
     }
@@ -227,7 +230,10 @@ fn run(name: &str, instruction: Instruction, cx: &mut Cx<'_>) -> Result<(), Fail
     let record = match cx.call(RunCase { case: instruction }, ANSWER)? {
         Ran::Done(record) => record,
         Ran::Refused(refusal) => {
-            return Err(Failure::Incomplete(format!("{name}: refused {refusal:?}")));
+            return Err(Failure::NotJudged(
+                Cause::Evidence,
+                format!("{name}: refused {refusal:?}"),
+            ));
         }
     };
     let verdict = verdict(instruction, &record);

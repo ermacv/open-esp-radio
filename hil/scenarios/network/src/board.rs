@@ -12,22 +12,27 @@ use serde_json::json;
 const CASES: [oer_hil_host_harness::Case; 5] = [
     oer_hil_host_harness::Case {
         name: "leases-an-address",
+        within: Duration::from_secs(60),
         run: leases,
     },
     oer_hil_host_harness::Case {
         name: "echoes-datagrams",
+        within: Duration::from_secs(60),
         run: datagrams,
     },
     oer_hil_host_harness::Case {
         name: "keeps-a-burst",
+        within: Duration::from_secs(60),
         run: burst,
     },
     oer_hil_host_harness::Case {
         name: "answers-pings",
+        within: Duration::from_secs(60),
         run: pings,
     },
     oer_hil_host_harness::Case {
         name: "echoes-a-stream",
+        within: Duration::from_secs(60),
         run: stream,
     },
 ];

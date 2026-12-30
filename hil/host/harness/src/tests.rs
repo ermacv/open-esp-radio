@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dut::RECONNECT;
 use crate::fakes::NO_EQUIPMENT;
-use crate::{Case, Cleanup, Cx, Failure, Outcome, Scenario, Verdict, check, run};
+use crate::{Case, Cause, Cleanup, Cx, Ended, Failure, Outcome, Scenario, Verdict, check, run};
 
 /// The timeout of a case's request: virtual, the link's clock moves only
 /// when its device lets a request go unanswered.
@@ -42,7 +42,7 @@ const SERVICE: &[Key] = &[Ask::KEY, Told::KEY];
 pub(crate) const SCENARIO: Scenario = Scenario::new("test", "test-image", &[SERVICE]);
 
 /// Run `cases` on the device behind `link`.
-fn run_cases(link: oer_board_host_link::Link, cases: &[&Case]) -> Vec<Outcome> {
+fn run_cases(link: oer_board_host_link::Link, cases: &[&Case]) -> run::Run {
     let board = crate::fakes::FakeBoard::new(Vec::new());
     let mut dut = [crate::dut::Dut::new(
         Some(link),
@@ -54,12 +54,11 @@ fn run_cases(link: oer_board_host_link::Link, cases: &[&Case]) -> Vec<Outcome> {
     run::cases(
         &mut dut,
         &SCENARIO,
-        cases,
+        (cases, None),
         &NO_EQUIPMENT,
         &mut Vec::new(),
         &mut Vec::new(),
     )
-    .outcomes
 }
 
 /// The device behind `link` of `board`, which runs the tests' image.
@@ -172,7 +171,7 @@ fn ask(value: u8) -> impl Fn(&mut Cx<'_>) -> Result<(), Failure> {
     }
 }
 
-fn verdicts(outcomes: &[Outcome]) -> Vec<(Option<&'static str>, u8)> {
+fn verdicts(outcomes: &[Outcome]) -> Vec<(&'static str, u8)> {
     outcomes
         .iter()
         .map(|outcome| (outcome.case, outcome.verdict.exit_code()))
@@ -186,18 +185,22 @@ fn cases_pass_fail_and_a_reboot_fails_its_case_but_not_the_next() {
     let cases = [
         Case {
             name: "answers",
+            within: Duration::from_secs(60),
             run: |cx| ask(7)(cx),
         },
         Case {
             name: "refused",
+            within: Duration::from_secs(60),
             run: |cx| ask(0)(cx),
         },
         Case {
             name: "reboots",
+            within: Duration::from_secs(60),
             run: |cx| ask(2)(cx),
         },
         Case {
             name: "after-reboot",
+            within: Duration::from_secs(60),
             run: |cx| {
                 check(cx.boot()?.boot_id == 11, "the case runs on the new boot")?;
                 ask(9)(cx)
@@ -205,14 +208,15 @@ fn cases_pass_fail_and_a_reboot_fails_its_case_but_not_the_next() {
         },
     ];
     let selected = cases.iter().collect::<Vec<_>>();
-    let outcomes = run_cases(link, &selected);
+    let run = run_cases(link, &selected);
+    let outcomes = &run.outcomes;
     assert_eq!(
-        verdicts(&outcomes),
+        verdicts(outcomes),
         [
-            (Some("answers"), 0),
-            (Some("refused"), 1),
-            (Some("reboots"), 1),
-            (Some("after-reboot"), 0)
+            ("answers", 0),
+            ("refused", 1),
+            ("reboots", 1),
+            ("after-reboot", 0)
         ],
         "{outcomes:?}"
     );
@@ -234,6 +238,7 @@ fn a_reboot_prints_how_the_previous_boot_ended() {
     let server = thread::spawn(move || serve(device));
     let cases = [Case {
         name: "reboots",
+        within: Duration::from_secs(60),
         run: |cx| ask(2)(cx),
     }];
     let selected = cases.iter().collect::<Vec<_>>();
@@ -245,7 +250,7 @@ fn a_reboot_prints_how_the_previous_boot_ended() {
     run::cases(
         &mut dut,
         &SCENARIO,
-        &selected,
+        (&selected, None),
         &NO_EQUIPMENT,
         &mut out,
         &mut Vec::new(),
@@ -260,26 +265,36 @@ fn a_reboot_prints_how_the_previous_boot_ended() {
 }
 
 #[test]
-fn an_unconfirmed_request_leaves_the_rest_of_its_boot_incomplete() {
+fn an_unconfirmed_request_skips_the_rest_of_its_boot() {
     let (device, link) = Device::new(20);
     let server = thread::spawn(move || serve(device));
     let cases = [
         Case {
             name: "silent",
+            within: Duration::from_secs(60),
             run: |cx| ask(1)(cx),
         },
         Case {
             name: "next",
+            within: Duration::from_secs(60),
             run: |cx| ask(7)(cx),
         },
     ];
     let selected = cases.iter().collect::<Vec<_>>();
-    let outcomes = run_cases(link, &selected);
+    let run = run_cases(link, &selected);
+    let outcomes = &run.outcomes;
     assert_eq!(
-        verdicts(&outcomes),
-        [(Some("silent"), 2), (Some("next"), 2)],
+        verdicts(outcomes),
+        [("silent", 2), ("next", 2)],
         "{outcomes:?}"
     );
+    assert!(matches!(
+        &outcomes[0].verdict,
+        Verdict::NotJudged(Cause::Link, _)
+    ));
+    // It never began.
+    assert!(matches!(&outcomes[1].verdict, Verdict::Skipped(_)));
+    assert_eq!((outcomes[0].took.is_some(), outcomes[1].took), (true, None));
     server.join().unwrap();
 }
 
@@ -348,18 +363,19 @@ fn another_image_than_the_built_one_runs_no_case() {
     });
     let cases = [Case {
         name: "answers",
+        within: Duration::from_secs(60),
         run: |cx| ask(7)(cx),
     }];
     let selected = cases.iter().collect::<Vec<_>>();
-    let outcomes = run_cases(link, &selected);
-    let [
-        Outcome {
-            case: None,
-            verdict: Verdict::Incomplete(reason),
-        },
-    ] = outcomes.as_slice()
+    let run = run_cases(link, &selected);
+    let outcomes = &run.outcomes;
+    assert!(matches!(&outcomes[..], [one] if matches!(one.verdict, Verdict::Skipped(_))));
+    let Some(Ended {
+        cause: Cause::Link,
+        reason,
+    }) = &run.ended
     else {
-        panic!("{outcomes:?}");
+        panic!("{:?}", run.ended);
     };
     assert!(
         reason.contains("5eed0002") && reason.contains("5eed0001"),
@@ -386,14 +402,14 @@ fn an_image_without_the_scenarios_service_runs_no_case() {
     });
     let cases = [Case {
         name: "answers",
+        within: Duration::from_secs(60),
         run: |cx| ask(7)(cx),
     }];
     let selected = cases.iter().collect::<Vec<_>>();
-    let outcomes = run_cases(link, &selected);
-    assert_eq!(verdicts(&outcomes), [(None, 2)], "{outcomes:?}");
-    let Verdict::Incomplete(reason) = &outcomes[0].verdict else {
-        panic!("{outcomes:?}");
-    };
+    let run = run_cases(link, &selected);
+    let outcomes = &run.outcomes;
+    assert_eq!(verdicts(outcomes), [("answers", 2)], "{outcomes:?}");
+    let reason = &run.ended.as_ref().unwrap().reason;
     assert!(reason.contains(&Ask::KEY.to_string()), "{reason}");
     server.join().unwrap();
 }
@@ -467,51 +483,157 @@ fn key_pages_other_than_the_announced_set_run_no_case() {
         });
         let cases = [Case {
             name: "answers",
+            within: Duration::from_secs(60),
             run: |cx| ask(7)(cx),
         }];
         let selected = cases.iter().collect::<Vec<_>>();
-        let outcomes = run_cases(link, &selected);
-        assert_eq!(verdicts(&outcomes), [(None, 2)], "{what}: {outcomes:?}");
+        let run = run_cases(link, &selected);
+        let outcomes = &run.outcomes;
+        assert_eq!(verdicts(outcomes), [("answers", 2)], "{what}: {outcomes:?}");
+        assert!(run.ended.is_some(), "{what}");
         assert!(!server.join().unwrap(), "{what}: a case ran");
     }
 }
 
-#[test]
-fn a_failure_outranks_an_incomplete_case_and_no_case_is_no_pass() {
-    let outcome = |case, verdict| Outcome {
-        case: Some(case),
+fn outcome(case: &'static str, verdict: Verdict) -> Outcome {
+    Outcome {
+        case,
         verdict,
+        took: None,
+        within: Duration::from_secs(60),
+    }
+}
+
+/// What outranks what in a run, and its exit code: a failure, the scenario's own mistake, what was not judged and what
+/// never began. Only a run whose every case passed is a pass.
+#[test]
+fn the_worst_case_is_the_run_s_and_a_case_that_never_began_is_no_pass() {
+    let failed = Verdict::Failed("wrong".into());
+    let defect = Verdict::Defect("no role".into());
+    let unjudged = Verdict::NotJudged(Cause::Link, "link".into());
+    let skipped = Verdict::Skipped("no time".into());
+    let of = |verdicts: &[&Verdict]| {
+        let outcomes = verdicts
+            .iter()
+            .map(|verdict| outcome("a", (*verdict).clone()))
+            .collect::<Vec<_>>();
+        let mut out = Vec::new();
+        let clean = Some(&Cleanup::Clean);
+        let verdict = run::summary(&SCENARIO, NONE, (&outcomes, None), clean, &mut out);
+        (verdict, String::from_utf8(out).unwrap())
     };
-    let mut out = Vec::new();
+    let passed = Verdict::Passed;
+    for (verdicts, worst, code) in [
+        (&[&passed, &passed][..], &passed, 0),
+        (&[&skipped, &passed], &skipped, 2),
+        (&[&skipped, &unjudged, &passed], &unjudged, 2),
+        (&[&defect, &unjudged, &skipped], &defect, 3),
+        (&[&defect, &failed, &unjudged], &failed, 1),
+    ] {
+        let (verdict, _) = of(verdicts);
+        assert_eq!((&verdict, verdict.exit_code()), (worst, code));
+    }
+    let (_, text) = of(&[&unjudged, &failed, &passed, &skipped]);
+    assert_eq!(
+        text,
+        "cleanup: clean\nscenario test: 1 passed, 1 failed, 1 not judged, 1 skipped\n"
+    );
+    let none = |ended| run::summary(&SCENARIO, NONE, (&[], ended), None, &mut Vec::new());
+    assert_eq!(none(None).exit_code(), 2, "no case ran");
+    // What ended the run early keeps it from a pass whatever its cases said.
+    let ended = Ended::by(Cause::Cancelled, "a signal");
     let verdict = run::summary(
         &SCENARIO,
         NONE,
-        &[
-            outcome("a", Verdict::Incomplete("link".into())),
-            outcome("b", Verdict::Fail("wrong".into())),
-            outcome("c", Verdict::Pass),
-        ],
-        Some(&Cleanup::Clean),
-        &mut out,
-    );
-    assert_eq!(verdict, Verdict::Fail("wrong".into()));
-    let text = String::from_utf8(out).unwrap();
-    assert_eq!(
-        text,
-        "cleanup: clean\nscenario test: 1 pass, 1 fail, 1 incomplete\n"
-    );
-    let incomplete = run::summary(
-        &SCENARIO,
-        NONE,
-        &[outcome("a", Verdict::Incomplete("x".into()))],
+        (&[outcome("a", Verdict::Passed)], Some(&ended)),
         None,
         &mut Vec::new(),
     );
-    assert_eq!(incomplete.exit_code(), 2);
-    assert_eq!(
-        run::summary(&SCENARIO, NONE, &[], None, &mut Vec::new()).exit_code(),
-        2
+    assert!(matches!(verdict, Verdict::NotJudged(Cause::Cancelled, _)));
+}
+
+/// Past its limit a case is not judged, whatever it says, but for a failure; and a wait of it ends with it. Its next
+/// one asks the device for nothing.
+#[test]
+fn a_case_ends_with_its_time_and_a_run_begins_none_that_does_not_fit() {
+    use crate::fakes::{TICK, Ticking};
+    let (device, link) = Device::new(10);
+    let server = thread::spawn(move || serve(device));
+    let case = |name, ticks: u32, run| Case {
+        name,
+        within: TICK * ticks,
+        run,
+    };
+    let cases = [
+        case("late", 1, |_| Ok(())),
+        case("late-and-wrong", 1, |_| check(false, "it is wrong")),
+        case("asks-for-good", 9, |cx| {
+            loop {
+                ask(7)(cx)?;
+            }
+        }),
+        case("in-time", 100, |cx| ask(7)(cx)),
+        case("does-not-fit", 2_000, |_| Ok(())),
+    ];
+    let selected = cases.iter().collect::<Vec<_>>();
+    let board = crate::fakes::FakeBoard::new(Vec::new());
+    let mut dut = [dut(link, &board)];
+    let run = run::cases(
+        &mut dut,
+        &SCENARIO,
+        (&selected, Some(TICK * 1_000)),
+        &Ticking::default(),
+        &mut Vec::new(),
+        &mut Vec::new(),
     );
+    drop(dut);
+    server.join().unwrap();
+    let said = run
+        .outcomes
+        .iter()
+        .map(|outcome| {
+            (
+                outcome.case,
+                outcome.verdict.word(),
+                outcome.verdict.cause(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        said,
+        [
+            ("late", "not-judged", Some(Cause::Time)),
+            ("late-and-wrong", "failed", None),
+            ("asks-for-good", "not-judged", Some(Cause::Time)),
+            ("in-time", "passed", None),
+            ("does-not-fit", "skipped", None),
+        ],
+        "{:?}",
+        run.outcomes
+    );
+    assert_eq!(run.ended, None, "a skipped case ends no run");
+}
+
+/// A case that panics is the scenario's mistake, and the next one runs.
+#[test]
+fn a_case_that_panics_is_a_defect_of_the_scenario() {
+    let (device, link) = Device::new(10);
+    let server = thread::spawn(move || serve(device));
+    let cases = [
+        Case {
+            name: "panics",
+            within: Duration::from_secs(60),
+            run: |_| panic!("the scenario's own"),
+        },
+        Case {
+            name: "next",
+            within: Duration::from_secs(60),
+            run: |cx| ask(7)(cx),
+        },
+    ];
+    let run = run_cases(link, &cases.iter().collect::<Vec<_>>());
+    assert_eq!(verdicts(&run.outcomes), [("panics", 3), ("next", 0)]);
+    server.join().unwrap();
 }
 
 /// No device: nothing was built.
@@ -536,32 +658,29 @@ fn the_last_line_names_the_flag_and_each_check_that_the_image_broke() {
         elfs: Vec::new(),
         broken,
     };
-    let passed = [Outcome {
-        case: Some("a"),
-        verdict: Verdict::Pass,
-    }];
+    let passed = [outcome("a", Verdict::Passed)];
     let line = |checks, when| {
         let mut out = Vec::new();
         let verdict = run::summary(
             &SCENARIO,
             (&[device(checks)], when),
-            &passed,
+            (&passed, None),
             None,
             &mut out,
         );
-        assert_eq!(verdict, Verdict::Pass);
+        assert_eq!(verdict, Verdict::Passed);
         String::from_utf8(out).unwrap()
     };
     assert_eq!(
         line(Vec::new(), WhenBroken::Refused),
-        "scenario test: 1 pass, 0 fail, 0 incomplete\n"
+        "scenario test: 1 passed\n"
     );
     assert_eq!(
         line(
             vec![broken("futures (Runtime)"), broken("polls (Runtime)")],
             WhenBroken::Named
         ),
-        "scenario test: 1 pass, 0 fail, 0 incomplete; --diagnostic: test-image broke futures (Runtime), polls (Runtime)\n"
+        "scenario test: 1 passed; --diagnostic: test-image broke futures (Runtime), polls (Runtime)\n"
     );
 }
 
@@ -570,10 +689,12 @@ fn a_case_filter_keeps_the_scenarios_order_and_refuses_an_unknown_name() {
     const CASES: &[Case] = &[
         Case {
             name: "a",
+            within: Duration::from_secs(60),
             run: |_| Ok(()),
         },
         Case {
             name: "b",
+            within: Duration::from_secs(60),
             run: |_| Ok(()),
         },
     ];
@@ -593,21 +714,24 @@ fn a_case_filter_keeps_the_scenarios_order_and_refuses_an_unknown_name() {
 fn the_results_of_a_run_name_no_case_left_out_by_its_build() {
     const PLAIN: &[Case] = &[Case {
         name: "plain",
+        within: Duration::from_secs(60),
         run: |_| Ok(()),
     }];
     const SMALL: &[Case] = &[Case {
         name: "small",
+        within: Duration::from_secs(60),
         run: |_| Ok(()),
     }];
     let groups = [
-        crate::Group::for_role("dut", &[], PLAIN),
-        crate::Group::for_role("dut", &["small-ring"], SMALL),
+        crate::Group::built(&[("dut", &[])], PLAIN),
+        crate::Group::built(&[("dut", &["small-ring"])], SMALL),
     ];
     let built = crate::build::RoleFeatures::parse(&SCENARIO, &["small-ring".to_owned()]).unwrap();
     let selected = crate::build::select(&SCENARIO, &groups, &built, &[]).unwrap();
     let (device, link) = Device::new(7);
     thread::spawn(move || serve(device));
-    let outcomes = run_cases(link, &selected);
+    let run = run_cases(link, &selected);
+    let outcomes = &run.outcomes;
     let source = crate::source::Source {
         tree: "0123abcd".to_owned(),
         dirty: Vec::new(),
@@ -623,7 +747,7 @@ fn the_results_of_a_run_name_no_case_left_out_by_its_build() {
             elfs: Vec::new(),
             broken: Vec::new(),
         }],
-        &outcomes,
+        outcomes,
         &[],
     );
     let text = serde_json::to_string(&file).expect("the file renders");
@@ -657,12 +781,13 @@ fn a_case_s_measurements_reach_the_results_with_its_name_and_never_decide_it() {
     )];
     let case = Case {
         name: "load",
+        within: Duration::from_secs(60),
         run: measured,
     };
     let ran = run::cases(
         &mut dut,
         &SCENARIO,
-        &[&case],
+        (&[&case], None),
         &NO_EQUIPMENT,
         &mut Vec::new(),
         &mut Vec::new(),
@@ -718,7 +843,10 @@ fn a_case_s_measurements_reach_the_results_with_its_name_and_never_decide_it() {
         results["devices"][0]["broken_checks"],
         serde_json::json!([{ "check": "futures (Runtime)", "found": "failed: too large" }])
     );
-    assert_eq!(results["outcomes"][0]["verdict"], "fail");
+    assert_eq!(results["outcomes"][0]["verdict"], "failed");
+    assert_eq!(results["outcomes"][0]["within"], 60);
+    assert!(results["outcomes"][0]["seconds"].is_f64());
+    assert!(results["outcomes"][0].get("cause").is_none());
     assert_eq!(results["measurements"][0]["case"], "load");
     assert_eq!(results["measurements"][0]["value"]["mbps"], 42.5);
 }
@@ -737,7 +865,7 @@ fn a_scenario_s_image_is_a_package_build_and_a_catalog_build_is_refused() {
 }
 
 #[test]
-fn a_case_reaches_each_device_by_its_role_and_an_unknown_or_unnamed_one_is_incomplete() {
+fn a_case_reaches_each_device_by_its_role_and_an_unknown_or_unnamed_one_is_a_defect() {
     const ROLES: &[crate::Role] = &[
         crate::Role::new("receiver", "test-image", &[SERVICE]),
         crate::Role::new("sender", "test-image", &[SERVICE]),
@@ -758,9 +886,7 @@ fn a_case_reaches_each_device_by_its_role_and_an_unknown_or_unnamed_one_is_incom
     }
     fn unnamed(cx: &mut Cx<'_>) -> Result<(), Failure> {
         match cx.call(Ask(1), TIMEOUT) {
-            Err(Failure::Incomplete(reason)) if reason.contains("Cx::device") => {
-                cx.boot().map(drop)
-            }
+            Err(Failure::Defect(reason)) if reason.contains("Cx::device") => cx.boot().map(drop),
             other => Err(Failure::Fail(format!("an unnamed call answered {other:?}"))),
         }
     }
@@ -776,14 +902,17 @@ fn a_case_reaches_each_device_by_its_role_and_an_unknown_or_unnamed_one_is_incom
     let cases = [
         Case {
             name: "both",
+            within: Duration::from_secs(60),
             run: both,
         },
         Case {
             name: "unknown",
+            within: Duration::from_secs(60),
             run: unknown,
         },
         Case {
             name: "unnamed",
+            within: Duration::from_secs(60),
             run: unnamed,
         },
     ];
@@ -791,19 +920,15 @@ fn a_case_reaches_each_device_by_its_role_and_an_unknown_or_unnamed_one_is_incom
     let ran = run::cases(
         &mut duts,
         &PAIR,
-        &selected,
+        (&selected, None),
         &NO_EQUIPMENT,
         &mut Vec::new(),
         &mut Vec::new(),
     );
     assert_eq!(
         verdicts(&ran.outcomes),
-        [
-            (Some("both"), 0),
-            (Some("unknown"), 2),
-            (Some("unnamed"), 2)
-        ],
-        "a call or a boot without a role is incomplete in a pair"
+        [("both", 0), ("unknown", 3), ("unnamed", 3)],
+        "a call or a boot without a role is the scenario's mistake in a pair"
     );
     assert_eq!(ran.endings.len(), 2);
 }
@@ -827,26 +952,29 @@ fn a_stand_that_gives_another_count_of_devices_runs_no_case() {
     )];
     let case = Case {
         name: "never",
+        within: Duration::from_secs(60),
         run: |cx| ask(4)(cx),
     };
     let ran = run::cases(
         &mut duts,
         &PAIR,
-        &[&case],
+        (&[&case], None),
         &NO_EQUIPMENT,
         &mut Vec::new(),
         &mut Vec::new(),
     );
-    assert_eq!(verdicts(&ran.outcomes), [(None, 2)]);
+    assert_eq!(verdicts(&ran.outcomes), [("never", 2)]);
+    assert_eq!(ran.ended.unwrap().cause, Cause::Stand);
 }
 
 /// Run the one case `ask(value)` on a fresh device of boot `boot_id`: its
 /// verdict and what the run printed.
-fn run_one(boot_id: u64, value: u8) -> (Vec<(Option<&'static str>, u8)>, String) {
+fn run_one(boot_id: u64, value: u8) -> (Vec<(&'static str, u8)>, String) {
     let (device, link) = Device::new(boot_id);
     let server = thread::spawn(move || serve(device));
     let case = Case {
         name: "asks",
+        within: Duration::from_secs(60),
         run: match value {
             UNASKED => |cx| ask(UNASKED)(cx),
             GAP => |cx| ask(GAP)(cx),
@@ -866,7 +994,7 @@ fn run_one(boot_id: u64, value: u8) -> (Vec<(Option<&'static str>, u8)>, String)
     let outcomes = run::cases(
         &mut dut,
         &SCENARIO,
-        &[&case],
+        (&[&case], None),
         &NO_EQUIPMENT,
         &mut out,
         &mut Vec::new(),
@@ -880,37 +1008,37 @@ fn run_one(boot_id: u64, value: u8) -> (Vec<(Option<&'static str>, u8)>, String)
 #[test]
 fn a_clean_run_prints_no_link_counters() {
     let (verdicts, out) = run_one(30, 7);
-    assert_eq!(verdicts, [(Some("asks"), 0)]);
-    assert_eq!(out, "case asks: pass\n");
+    assert_eq!(verdicts, [("asks", 0)]);
+    assert_eq!(out, "case asks: passed\n");
 }
 
 #[test]
 fn an_unasked_message_is_printed_at_the_end_and_decides_nothing() {
     let (verdicts, out) = run_one(31, UNASKED);
-    assert_eq!(verdicts, [(Some("asks"), 0)]);
+    assert_eq!(verdicts, [("asks", 0)]);
     assert_eq!(
         out,
-        "case asks: pass\ndevice: boot 000000000000001f: 0 messages missing, 1 unawaited\n"
+        "case asks: passed\ndevice: boot 000000000000001f: 0 messages missing, 1 unawaited\n"
     );
 }
 
 #[test]
 fn a_gap_in_the_sequence_is_printed_at_the_end_and_decides_nothing() {
     let (verdicts, out) = run_one(32, GAP);
-    assert_eq!(verdicts, [(Some("asks"), 0)]);
+    assert_eq!(verdicts, [("asks", 0)]);
     assert_eq!(
         out,
-        "case asks: pass\ndevice: boot 0000000000000020: 2 messages missing, 0 unawaited\n"
+        "case asks: passed\ndevice: boot 0000000000000020: 2 messages missing, 0 unawaited\n"
     );
 }
 
 #[test]
 fn a_torn_frame_is_printed_as_the_link_s_loss_and_decides_nothing() {
     let (verdicts, out) = run_one(33, TORN);
-    assert_eq!(verdicts, [(Some("asks"), 0)]);
+    assert_eq!(verdicts, [("asks", 0)]);
     assert_eq!(
         out,
-        "case asks: pass\ndevice: frames the link discarded: torn 1\n"
+        "case asks: passed\ndevice: frames the link discarded: torn 1\n"
     );
 }
 
@@ -983,7 +1111,7 @@ fn the_counts_name_every_boot_with_a_loss_or_an_asked_hello_once_and_only_the_de
 /// Run `case` on the fake board's device, which runs the test image on
 /// boot 50 and whose reset restarts it into boot 101: the verdicts, what the
 /// run printed and the device's diagnostic lines it printed.
-fn run_resetting(case: Case) -> (Vec<(Option<&'static str>, u8)>, String, String) {
+fn run_resetting(case: Case) -> (Vec<(&'static str, u8)>, String, String) {
     let (device, link) = Device::new(50);
     let server = thread::spawn(move || serve(device));
     let mut board = crate::fakes::FakeBoard::new(vec![crate::fakes::rts(true)]);
@@ -1001,7 +1129,7 @@ fn run_resetting(case: Case) -> (Vec<(Option<&'static str>, u8)>, String, String
     let outcomes = run::cases(
         &mut dut,
         &SCENARIO,
-        &[&case],
+        (&[&case], None),
         &NO_EQUIPMENT,
         &mut out,
         &mut notes,
@@ -1020,16 +1148,17 @@ fn run_resetting(case: Case) -> (Vec<(Option<&'static str>, u8)>, String, String
 fn what_a_link_counted_before_a_reset_is_printed_beside_the_last_link_s() {
     let (verdicts, out, notes) = run_resetting(Case {
         name: "resets",
+        within: Duration::from_secs(60),
         run: |cx| {
             ask(UNASKED)(cx)?;
             check(cx.reset()?.boot_id == 101, "the reset's boot")?;
             ask(UNASKED)(cx)
         },
     });
-    assert_eq!(verdicts, [(Some("resets"), 0)]);
+    assert_eq!(verdicts, [("resets", 0)]);
     assert_eq!(
         out,
-        "case resets: pass\n\
+        "case resets: passed\n\
          device: boot 0000000000000032: 0 messages missing, 1 unawaited\n\
          device: boot 0000000000000065: 0 messages missing, 1 unawaited\n"
     );
@@ -1040,13 +1169,14 @@ fn what_a_link_counted_before_a_reset_is_printed_beside_the_last_link_s() {
 fn a_diagnostic_line_written_before_a_reset_is_printed() {
     let (verdicts, out, notes) = run_resetting(Case {
         name: "resets",
+        within: Duration::from_secs(60),
         run: |cx| {
             ask(NOTE)(cx)?;
             cx.reset().map(drop)
         },
     });
-    assert_eq!(verdicts, [(Some("resets"), 0)]);
-    assert_eq!(out, "case resets: pass\n");
+    assert_eq!(verdicts, [("resets", 0)]);
+    assert_eq!(out, "case resets: passed\n");
     assert_eq!(notes, "device: written before the reset\n");
 }
 
@@ -1054,19 +1184,20 @@ fn a_diagnostic_line_written_before_a_reset_is_printed() {
 fn a_clean_run_with_a_reset_prints_no_counters_and_no_notes() {
     let (verdicts, out, notes) = run_resetting(Case {
         name: "resets",
+        within: Duration::from_secs(60),
         run: |cx| {
             ask(7)(cx)?;
             cx.reset()?;
             ask(7)(cx)
         },
     });
-    assert_eq!(verdicts, [(Some("resets"), 0)]);
-    assert_eq!(out, "case resets: pass\n");
+    assert_eq!(verdicts, [("resets", 0)]);
+    assert_eq!(out, "case resets: passed\n");
     assert_eq!(notes, "");
 }
 
 /// A reset whose boot says no Hello, nor on a console opened anew: the case
-/// is incomplete, and the run's result keeps the board's examination
+/// is not judged, and the run's result keeps the board's examination
 /// beside it, under the case's name.
 #[test]
 fn the_examination_of_a_board_that_said_no_hello_is_kept_beside_the_case() {
@@ -1085,13 +1216,14 @@ fn the_examination_of_a_board_that_said_no_hello_is_kept_beside_the_case() {
     )];
     let case = Case {
         name: "silent",
+        within: Duration::from_secs(60),
         run: |cx| cx.reset().map(drop),
     };
     let (mut out, mut notes) = (Vec::new(), Vec::new());
     let run = run::cases(
         &mut dut,
         &SCENARIO,
-        &[&case],
+        (&[&case], None),
         &NO_EQUIPMENT,
         &mut out,
         &mut notes,
@@ -1100,7 +1232,7 @@ fn the_examination_of_a_board_that_said_no_hello_is_kept_beside_the_case() {
     server.join().unwrap();
     assert_eq!(board.examined.get(), 1);
     assert!(
-        matches!(&run.outcomes[0].verdict, run::Verdict::Incomplete(reason) if reason.contains("record")),
+        matches!(&run.outcomes[0].verdict, run::Verdict::NotJudged(_, reason) if reason.contains("record")),
         "{:?}",
         run.outcomes
     );
@@ -1195,7 +1327,7 @@ const ENDED: sampler::Session = sampler::Session::Ended(sampler::Account {
 fn run_profiled(
     started: sampler::Started,
     last: sampler::Session,
-) -> (Vec<(Option<&'static str>, u8)>, String) {
+) -> (Vec<(&'static str, u8)>, String) {
     let (device, link) = Device::new(60);
     let server = thread::spawn(move || serve_sampled(device, started, last));
     let board = crate::fakes::FakeBoard::new(Vec::new());
@@ -1206,6 +1338,7 @@ fn run_profiled(
     ];
     let case = Case {
         name: "asks",
+        within: Duration::from_secs(60),
         run: |cx| {
             check(cx.call(Ask(9), TIMEOUT)? == Told(10), "the first answer")?;
             check(cx.call(Ask(4), TIMEOUT)? == Told(5), "the second answer")
@@ -1215,7 +1348,7 @@ fn run_profiled(
     let ran = run::cases(
         &mut dut,
         &SCENARIO,
-        &[&case],
+        (&[&case], None),
         &NO_EQUIPMENT,
         &mut out,
         &mut Vec::new(),
@@ -1228,7 +1361,7 @@ fn run_profiled(
 #[test]
 fn a_profile_has_the_ticks_told_beside_the_case_s_requests_and_to_its_account() {
     let (verdicts, out) = run_profiled(sampler::Started::Started, ENDED);
-    assert_eq!(verdicts, [(Some("asks"), 0)]);
+    assert_eq!(verdicts, [("asks", 0)]);
     // Seven samples in four events: four of `f0`, two of `f1`, one of `f2`.
     for line in [
         "profile of asks, device:",
@@ -1238,7 +1371,7 @@ fn a_profile_has_the_ticks_told_beside_the_case_s_requests_and_to_its_account() 
         " 14.3 %   14.3 %  f2",
         "hart 1: 100 ticks, 1 missed, 7 samples",
         "    -  100.0 %  100.0 %  f5",
-        "case asks: pass",
+        "case asks: passed",
     ] {
         assert!(out.contains(line), "{line}: {out}");
     }
@@ -1247,7 +1380,7 @@ fn a_profile_has_the_ticks_told_beside_the_case_s_requests_and_to_its_account() 
 #[test]
 fn a_sampler_that_does_not_start_is_said_and_decides_nothing() {
     let (verdicts, out) = run_profiled(sampler::Started::PeriodRefused, ENDED);
-    assert_eq!(verdicts, [(Some("asks"), 0)]);
+    assert_eq!(verdicts, [("asks", 0)]);
     assert!(
         out.contains("no table: the sampler takes no period of 250 us"),
         "{out}"
@@ -1258,7 +1391,7 @@ fn a_sampler_that_does_not_start_is_said_and_decides_nothing() {
 #[test]
 fn a_session_without_an_account_is_said_and_gives_no_table() {
     let (verdicts, out) = run_profiled(sampler::Started::Started, sampler::Session::Runs);
-    assert_eq!(verdicts, [(Some("asks"), 0)]);
+    assert_eq!(verdicts, [("asks", 0)]);
     let gap = "no table: 1 frames did not come in the midst of a stream";
     assert!(out.contains(gap), "{out}");
     assert!(!out.contains(" samples"), "{out}");

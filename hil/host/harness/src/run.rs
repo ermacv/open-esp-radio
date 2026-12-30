@@ -2,18 +2,20 @@
 
 use std::{
     io::Write,
+    panic::{AssertUnwindSafe, catch_unwind},
     time::{Duration, Instant},
 };
 
 use oer_board_host_link::{Boot, BootStats, Counters, Health, Link, LinkError};
 use oer_build_image_build::images::WhenBroken;
+use oer_os_clock::span;
 use oer_protocols_hil_protocol::{End, GetBootStatus, GetCrashStack};
 use oer_protocols_host_link_wire::base::GetLinkHealth;
 
 use crate::dut::{Device, Dut};
 use crate::finish::{Cleanup, Ending};
 use crate::operate::Equipment;
-use crate::{Case, Cx, DeviceCx, Failure, Role, Scenario, keys};
+use crate::{Case, CaseTime, Cx, DeviceCx, Failure, Role, Scenario, keys};
 
 /// How long the running boot may take to say Hello.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -21,29 +23,73 @@ const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the link may take to answer after a request got no response.
 const LINK_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// What one case, or the stand before any case, came to.
+/// What one case came to.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Outcome {
-    /// The case's name; `None` for the stand and the device's readiness.
-    pub case: Option<&'static str>,
+    pub case: &'static str,
     pub verdict: Verdict,
+    /// How long it took; none for one that never began.
+    pub took: Option<Duration>,
+    /// How long it might.
+    pub within: Duration,
 }
 
-impl Outcome {
-    /// The stand, the image or the link failed before the cases.
-    pub fn stand(reason: String) -> Self {
+/// What ended a run before its last case, or kept it from beginning.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Ended {
+    pub cause: Cause,
+    pub reason: String,
+}
+
+impl Ended {
+    pub(crate) fn by(cause: Cause, reason: impl Into<String>) -> Self {
         Self {
-            case: None,
-            verdict: Verdict::Incomplete(reason),
+            cause,
+            reason: reason.into(),
         }
     }
 }
 
+/// Why a case that ran, or a run, says nothing of the device.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Cause {
+    /// The stand: its boards, its equipment, or this host beside them.
+    Stand,
+    /// The console: a request without an answer, a start that said nothing.
+    Link,
+    /// All worked, and what the case judges by did not come: a frame that an ear missed, a stack that was not
+    /// compared.
+    Evidence,
+    /// Its time was over.
+    Time,
+    Cancelled,
+}
+
+impl std::fmt::Display for Cause {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Stand => "stand",
+            Self::Link => "link",
+            Self::Evidence => "evidence",
+            Self::Time => "time",
+            Self::Cancelled => "cancelled",
+        })
+    }
+}
+
+/// What a case, or a run, says. The later ones outrank those before them in a run.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Verdict {
-    Pass,
-    Fail(String),
-    Incomplete(String),
+    Passed,
+    /// It never began. That is no pass.
+    Skipped(String),
+    /// It ran, and says nothing of the device.
+    NotJudged(Cause, String),
+    /// The scenario itself is wrong.
+    Defect(String),
+    /// The device refuted it.
+    Failed(String),
 }
 
 impl Verdict {
@@ -58,28 +104,96 @@ impl Verdict {
                 .collect::<Vec<_>>()
                 .join("; ")
         };
+        if !judged.broken.is_empty() {
+            let broken = say(&judged.broken);
+            return Self::Failed(match self {
+                Self::Passed => broken,
+                Self::Failed(own) => format!("{own}; {broken}"),
+                Self::Skipped(own) | Self::NotJudged(_, own) | Self::Defect(own) => {
+                    format!("{broken}; {own}")
+                }
+            });
+        }
         match self {
-            Self::Fail(own) if !judged.broken.is_empty() => {
-                Self::Fail(format!("{own}; {}", say(&judged.broken)))
-            }
-            Self::Incomplete(own) if !judged.broken.is_empty() => {
-                Self::Fail(format!("{}; {own}", say(&judged.broken)))
-            }
-            Self::Pass if !judged.broken.is_empty() => Self::Fail(say(&judged.broken)),
-            Self::Pass if !judged.uncompared.is_empty() => Self::Incomplete(format!(
-                "the stacks were not compared: {}",
-                say(&judged.uncompared)
-            )),
+            Self::Passed if !judged.uncompared.is_empty() => Self::NotJudged(
+                Cause::Evidence,
+                format!("the stacks were not compared: {}", say(&judged.uncompared)),
+            ),
             own => own,
         }
     }
 
-    /// The process exit code of a scenario whose worst outcome is this.
-    pub fn exit_code(&self) -> u8 {
+    /// This verdict of a case that took `took` of `within`: past it nothing is judged but a failure and a defect.
+    fn in_time(self, took: Duration, within: Duration) -> Self {
+        if took < within {
+            return self;
+        }
+        let late = format!("{took:.1?} are past its {within:?}");
         match self {
-            Self::Pass => 0,
-            Self::Fail(_) => 1,
-            Self::Incomplete(_) => 2,
+            Self::Passed => Self::NotJudged(Cause::Time, format!("it passed, and {late}")),
+            Self::NotJudged(_, own) => Self::NotJudged(Cause::Time, format!("{late}: {own}")),
+            own => own,
+        }
+    }
+
+    /// Of a run: what outranks what.
+    const fn rank(&self) -> u8 {
+        match self {
+            Self::Passed => 0,
+            Self::Skipped(_) => 1,
+            Self::NotJudged(..) => 2,
+            Self::Defect(_) => 3,
+            Self::Failed(_) => 4,
+        }
+    }
+
+    /// The process exit code of a scenario whose worst outcome is this.
+    pub const fn exit_code(&self) -> u8 {
+        match self {
+            Self::Passed => 0,
+            Self::Failed(_) => 1,
+            Self::Skipped(_) | Self::NotJudged(..) => 2,
+            Self::Defect(_) => 3,
+        }
+    }
+
+    /// Its word in the results file.
+    pub(crate) const fn word(&self) -> &'static str {
+        match self {
+            Self::Passed => "passed",
+            Self::Skipped(_) => "skipped",
+            Self::NotJudged(..) => "not-judged",
+            Self::Defect(_) => "defect",
+            Self::Failed(_) => "failed",
+        }
+    }
+
+    pub(crate) const fn cause(&self) -> Option<Cause> {
+        match self {
+            Self::NotJudged(cause, _) => Some(*cause),
+            Self::Passed | Self::Skipped(_) | Self::Defect(_) | Self::Failed(_) => None,
+        }
+    }
+
+    pub(crate) fn reason(&self) -> Option<&str> {
+        match self {
+            Self::Passed => None,
+            Self::Skipped(reason)
+            | Self::NotJudged(_, reason)
+            | Self::Defect(reason)
+            | Self::Failed(reason) => Some(reason),
+        }
+    }
+}
+
+impl std::fmt::Display for Verdict {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Passed => formatter.write_str("passed"),
+            Self::Skipped(reason) => write!(formatter, "skipped: {reason}"),
+            Self::NotJudged(cause, reason) => write!(formatter, "not judged ({cause}): {reason}"),
+            Self::Defect(reason) => write!(formatter, "the scenario is wrong: {reason}"),
+            Self::Failed(reason) => write!(formatter, "failed: {reason}"),
         }
     }
 }
@@ -94,7 +208,10 @@ pub(crate) struct Measurement {
 
 /// What running the cases came to.
 pub(crate) struct Run {
+    /// One for each case that was chosen, in their order.
     pub outcomes: Vec<Outcome>,
+    /// What ended it before its last case.
+    pub ended: Option<Ended>,
     pub measurements: Vec<Measurement>,
     /// How the cases left each device, in the scenario's order of roles,
     /// for finishing.
@@ -105,19 +222,28 @@ pub(crate) struct Run {
 /// checking that each runs its built image and that the image serves every
 /// service of its role, printing each outcome to `out` as it is known and
 /// each device's diagnostic lines to `notes` after each case. A case that
-/// sees a reboot fails and the next one runs on the new boot; a request
-/// without a response leaves the remaining cases incomplete. At the end each
+/// sees a reboot fails and the next one runs on the new boot; behind a request
+/// without a response, and behind what ends the run, the cases are skipped. One that does
+/// not fit into what is left of `within`, the run's, is skipped too. At the end each
 /// device's lines not printed yet go to `notes`, and what its links counted
 /// that tells of a loss to `out` ([`Counts::lines`]); they decide no verdict.
 pub(crate) fn cases(
     duts: &mut [Dut<'_>],
     scenario: &Scenario,
-    cases: &[&Case],
+    (cases, within): (&[&Case], Option<Duration>),
     equipment: &dyn Equipment,
     out: &mut impl Write,
     notes: &mut impl Write,
 ) -> Run {
-    let run = run_cases(duts, scenario, cases, equipment, out, notes);
+    let mut run = run_cases(duts, scenario, (cases, within), equipment, out, notes);
+    if let Some(Ended { cause, reason }) = &run.ended {
+        let _ = writeln!(out, "the run ended ({cause}): {reason}");
+    }
+    for case in cases.iter().skip(run.outcomes.len()) {
+        let outcome = skipped(case, "the run ended before it");
+        print(&outcome, out);
+        run.outcomes.push(outcome);
+    }
     let roles = scenario.roles();
     for (dut, role) in duts.iter_mut().zip(roles) {
         print_notes(dut, roles, role, notes);
@@ -127,6 +253,16 @@ pub(crate) fn cases(
     }
     let _ = out.flush();
     run
+}
+
+/// The outcome of a `case` that never began.
+pub(crate) fn skipped(case: &Case, why: &str) -> Outcome {
+    Outcome {
+        case: case.name,
+        verdict: Verdict::Skipped(why.to_owned()),
+        took: None,
+        within: case.within,
+    }
 }
 
 /// What the links of a device counted that tells of a loss: each boot with a
@@ -221,39 +357,34 @@ impl Counts {
 fn run_cases(
     duts: &mut [Dut<'_>],
     scenario: &Scenario,
-    cases: &[&Case],
+    (cases, within): (&[&Case], Option<Duration>),
     equipment: &dyn Equipment,
     out: &mut impl Write,
     notes: &mut impl Write,
 ) -> Run {
     let roles = scenario.roles();
+    let clock = equipment.clock();
+    let run_ends = within.map(|within| clock.now().saturating_add(span(within)));
+    let mut ended = None;
     let mut outcomes = Vec::new();
     let mut measurements = Vec::new();
     let mut record = |outcome: Outcome, out: &mut dyn Write| {
         print(&outcome, out);
         outcomes.push(outcome);
     };
-    let unready =
-        |record: &mut dyn FnMut(Outcome, &mut dyn Write), reason: String, out: &mut dyn Write| {
-            record(Outcome::stand(reason), out);
-        };
-    let endings = |duts: &[Dut<'_>]| vec![Ending { unconfirmed: false }; duts.len()];
+    let unready = |duts: &[Dut<'_>], cause, reason: String| Run {
+        outcomes: Vec::new(),
+        ended: Some(Ended::by(cause, reason)),
+        measurements: Vec::new(),
+        endings: vec![Ending { unconfirmed: false }; duts.len()],
+    };
     if roles.is_empty() || roles.len() != duts.len() {
-        unready(
-            &mut record,
-            format!(
-                "the scenario has {} devices under test and the stand gave {}",
-                roles.len(),
-                duts.len()
-            ),
-            out,
+        let reason = format!(
+            "the scenario has {} devices under test and the stand gave {}",
+            roles.len(),
+            duts.len()
         );
-        let endings = endings(duts);
-        return Run {
-            outcomes,
-            measurements,
-            endings,
-        };
+        return unready(duts, Cause::Stand, reason);
     }
     let mut boots = Vec::with_capacity(duts.len());
     for (dut, role) in duts.iter_mut().zip(roles) {
@@ -264,18 +395,23 @@ fn run_cases(
         match ready {
             Ok(boot) => boots.push(boot),
             Err(reason) => {
-                unready(&mut record, device_reason(roles, role, reason), out);
-                let endings = endings(duts);
-                return Run {
-                    outcomes,
-                    measurements,
-                    endings,
-                };
+                return unready(duts, Cause::Link, device_reason(roles, role, reason));
             }
         }
     }
     let mut unconfirmed: Vec<Option<u16>> = vec![None; duts.len()];
     'cases: for case in cases {
+        let began_at = clock.now();
+        if let Some(run_ends) = run_ends
+            && began_at.saturating_add(span(case.within)) > run_ends
+        {
+            let left = whole(run_ends.saturating_duration_since(began_at));
+            record(
+                skipped(case, &format!("{left:.0?} are left of the run's time")),
+                out,
+            );
+            continue;
+        }
         let mut lost: Vec<Option<u16>> = vec![None; duts.len()];
         let mut unsettled = None;
         let pending = roles
@@ -283,34 +419,39 @@ fn run_cases(
             .zip(&unconfirmed)
             .zip(&boots)
             .find_map(|((role, unconfirmed), boot)| unconfirmed.map(|id| (role, id, boot)));
-        let verdict = if let Some((role, request_id, boot)) = pending {
-            Verdict::Incomplete(device_reason(
-                roles,
-                role,
-                format!(
-                    "request {request_id} of boot {:016x} is unconfirmed",
-                    boot.boot_id
-                ),
-            ))
-        } else {
+        if let Some((role, request_id, boot)) = pending {
+            let why = format!(
+                "request {request_id} of boot {:016x} has no answer yet",
+                boot.boot_id
+            );
+            record(skipped(case, &device_reason(roles, role, why)), out);
+            continue;
+        }
+        let mut verdict = {
             for (dut, boot) in duts.iter_mut().zip(&boots) {
                 dut.begin_profile(boot);
             }
             // A profile is of the boot its case began on.
             let began = boots.clone();
+            let time = CaseTime::of(case.within, &clock);
+            // A case that waits outside its devices does not hear its deadline.
+            let watch = equipment.watch(case.name, case.within);
             let mut devices = duts
                 .iter_mut()
                 .zip(roles)
                 .zip(boots.iter().cloned())
-                .map(|((dut, role), boot)| DeviceCx::new(role.name, dut, boot));
+                .map(|((dut, role), boot)| DeviceCx::new(role.name, dut, boot, time.clone()));
             let (Some(first), others) = (devices.next(), devices.collect::<Vec<_>>()) else {
                 break 'cases;
             };
-            let mut cx = Cx::new(case.name, first, others, equipment);
-            let verdict = match (case.run)(&mut cx) {
-                Ok(()) => Verdict::Pass,
-                Err(Failure::Fail(reason)) => Verdict::Fail(reason),
-                Err(Failure::Incomplete(reason)) => Verdict::Incomplete(reason),
+            let mut cx = Cx::new(case.name, first, others, (equipment, time));
+            let ran = catch_unwind(AssertUnwindSafe(|| (case.run)(&mut cx)));
+            let verdict = match ran {
+                Ok(Ok(())) => Verdict::Passed,
+                Ok(Err(Failure::Fail(reason))) => Verdict::Failed(reason),
+                Ok(Err(Failure::NotJudged(cause, reason))) => Verdict::NotJudged(cause, reason),
+                Ok(Err(Failure::Defect(reason))) => Verdict::Defect(reason),
+                Err(_) => Verdict::Defect("its code panicked: see above".to_owned()),
             };
             // What the case left running ends before anything else begins.
             for left in cx.left.drain(..) {
@@ -357,9 +498,9 @@ fn run_cases(
                     });
                 }
             }
+            drop(watch);
             verdict
         };
-        let mut verdict = verdict;
         for (index, (dut, role)) in duts.iter_mut().zip(roles).enumerate() {
             // A request without an answer leaves the case without a pass already.
             if let (Some(None), Some(boot)) = (unconfirmed.get(index), boots.get(index)) {
@@ -393,40 +534,42 @@ fn run_cases(
         for (index, (dut, role)) in duts.iter_mut().zip(roles).enumerate() {
             print_notes(dut, roles, role, notes);
             let Some(link) = dut.link() else {
-                record(
-                    Outcome {
-                        case: Some(case.name),
-                        verdict: verdict.clone(),
-                    },
-                    out,
-                );
-                record(
-                    Outcome::stand(device_reason(
-                        roles,
-                        role,
-                        "the device under test has no link".to_owned(),
-                    )),
-                    out,
-                );
-                break 'cases;
+                ended = Some(Ended::by(
+                    Cause::Link,
+                    device_reason(roles, role, "the device under test has no link".to_owned()),
+                ));
+                continue;
             };
             if let (Some(Some(request_id)), Some(boot)) = (lost.get(index), boots.get(index)) {
                 print_link_probe(link, boot, *request_id, LINK_PROBE_TIMEOUT, out);
             }
         }
+        let took = whole(clock.now().saturating_duration_since(began_at));
+        let cancelled = oer_os_process::cancellation_requested();
+        let verdict = match verdict.in_time(took, case.within) {
+            Verdict::NotJudged(cause, reason) if cancelled && cause != Cause::Time => {
+                Verdict::NotJudged(Cause::Cancelled, reason)
+            }
+            verdict => verdict,
+        };
         record(
             Outcome {
-                case: Some(case.name),
+                case: case.name,
                 verdict,
+                took: Some(took),
+                within: case.within,
             },
             out,
         );
-        if let Some(reason) = unsettled {
-            record(Outcome::stand(reason), out);
-            break;
-        }
-        if oer_os_process::cancellation_requested() {
-            record(Outcome::stand(LinkError::Cancelled.to_string()), out);
+        ended = match unsettled {
+            Some(reason) => Some(Ended::by(Cause::Stand, reason)),
+            None if cancelled => Some(Ended::by(
+                Cause::Cancelled,
+                LinkError::Cancelled.to_string(),
+            )),
+            None => ended,
+        };
+        if ended.is_some() {
             break;
         }
         for (index, (dut, role)) in duts.iter().zip(roles).enumerate() {
@@ -436,18 +579,12 @@ fn run_cases(
             match link.boot(HELLO_TIMEOUT) {
                 Ok(next) if next.boot_id != boot.boot_id => {
                     if next.hello.image != dut.image_crc32() {
-                        record(
-                            Outcome::stand(device_reason(
-                                roles,
-                                role,
-                                format!(
-                                    "the board rebooted into image {:08x}, not the built {:08x}",
-                                    next.hello.image,
-                                    dut.image_crc32()
-                                ),
-                            )),
-                            out,
+                        let reason = format!(
+                            "the board rebooted into image {:08x}, not the built {:08x}",
+                            next.hello.image,
+                            dut.image_crc32()
                         );
+                        ended = Some(Ended::by(Cause::Link, device_reason(roles, role, reason)));
                         break 'cases;
                     }
                     print_previous_boot(link, &next, (dut.images(), dut.texts()), out);
@@ -458,10 +595,10 @@ fn run_cases(
                 }
                 Ok(_) => {}
                 Err(error) => {
-                    record(
-                        Outcome::stand(device_reason(roles, role, error.to_string())),
-                        out,
-                    );
+                    ended = Some(Ended::by(
+                        Cause::Link,
+                        device_reason(roles, role, error.to_string()),
+                    ));
                     break 'cases;
                 }
             }
@@ -469,6 +606,7 @@ fn run_cases(
     }
     Run {
         outcomes,
+        ended,
         measurements,
         endings: unconfirmed
             .iter()
@@ -477,6 +615,11 @@ fn run_cases(
             })
             .collect(),
     }
+}
+
+/// `duration` of the time contract as the standard library's.
+const fn whole(duration: oer_portable_time_values::Duration) -> Duration {
+    Duration::from_micros(duration.as_micros())
 }
 
 /// `reason`, named by `role` when the scenario has several devices.
@@ -592,16 +735,17 @@ fn run_results(
     let outcomes = outcomes
         .iter()
         .map(|outcome| {
-            let (verdict, reason) = match &outcome.verdict {
-                Verdict::Pass => ("pass", None),
-                Verdict::Fail(reason) => ("fail", Some(reason)),
-                Verdict::Incomplete(reason) => ("incomplete", Some(reason)),
-            };
-            serde_json::json!({
-                "case": outcome.case.unwrap_or("stand"),
-                "verdict": verdict,
-                "reason": reason,
-            })
+            let mut told = serde_json::json!({
+                "case": outcome.case,
+                "verdict": outcome.verdict.word(),
+                "reason": outcome.verdict.reason(),
+                "seconds": outcome.took.map(|took| took.as_secs_f64()),
+                "within": outcome.within.as_secs(),
+            });
+            if let (Some(cause), Some(told)) = (outcome.verdict.cause(), told.as_object_mut()) {
+                told.insert("cause".to_owned(), serde_json::json!(cause));
+            }
+            told
         })
         .collect::<Vec<_>>();
     let measurements = measurements
@@ -720,13 +864,7 @@ fn print_previous_boot(
 
 /// Print one outcome as a line of `out`.
 pub(crate) fn print(outcome: &Outcome, out: &mut dyn Write) {
-    let name = outcome.case.unwrap_or("stand");
-    let line = match &outcome.verdict {
-        Verdict::Pass => format!("case {name}: pass"),
-        Verdict::Fail(reason) => format!("case {name}: fail: {reason}"),
-        Verdict::Incomplete(reason) => format!("case {name}: incomplete: {reason}"),
-    };
-    let _ = writeln!(out, "{line}");
+    let _ = writeln!(out, "case {}: {}", outcome.case, outcome.verdict);
     let _ = out.flush();
 }
 
@@ -754,30 +892,24 @@ fn ready(link: &Link, boot: Boot, role: &Role, image_crc32: u32) -> Result<Boot,
 
 /// Print the cleanup and the summary of `outcomes` to `out`, with the checks
 /// that the images of `devices` broke and whether the run let them, which decide nothing; the
-/// scenario's verdict: a failure over an incomplete case over a pass, and a
-/// passing scenario whose `cleanup` was not clean is incomplete.
+/// scenario's verdict: the one that outranks the others ([`Verdict`]). A run that `ended` early, and a
+/// passing one whose `cleanup` was not clean, is not judged.
 pub fn summary(
     scenario: &Scenario,
     (devices, broken): (&[Ran], WhenBroken),
-    outcomes: &[Outcome],
+    (outcomes, ended): (&[Outcome], Option<&Ended>),
     cleanup: Option<&Cleanup>,
     out: &mut impl Write,
 ) -> Verdict {
-    let mut counts = [0_usize; 3];
-    let mut worst = Verdict::Pass;
+    let mut worst = match ended {
+        Some(Ended { cause, reason }) => Verdict::NotJudged(*cause, reason.clone()),
+        None if outcomes.is_empty() => Verdict::Skipped("no case ran".to_owned()),
+        None => Verdict::Passed,
+    };
     for outcome in outcomes {
-        let index = usize::from(outcome.verdict.exit_code());
-        if let Some(count) = counts.get_mut(index) {
-            *count += 1;
-        }
-        if outcome.verdict.exit_code() == 1
-            || (outcome.verdict.exit_code() == 2 && worst == Verdict::Pass)
-        {
+        if outcome.verdict.rank() > worst.rank() {
             worst = outcome.verdict.clone();
         }
-    }
-    if outcomes.is_empty() {
-        worst = Verdict::Incomplete("no case ran".to_owned());
     }
     let problem = cleanup.and_then(Cleanup::problem);
     match (cleanup, &problem) {
@@ -789,14 +921,24 @@ pub fn summary(
         }
         (None, _) => {}
     }
-    if let (Verdict::Pass, Some(problem)) = (&worst, &problem) {
-        worst = Verdict::Incomplete(format!("cleanup: {problem}"));
+    if let (Verdict::Passed, Some(problem)) = (&worst, &problem) {
+        worst = Verdict::NotJudged(Cause::Stand, format!("cleanup: {problem}"));
     }
-    let [passed, failed, incomplete] = counts;
+    // Those that passed are said also where there are none.
+    let counts = ["passed", "failed", "defect", "not-judged", "skipped"]
+        .into_iter()
+        .map(|word| {
+            let of_it = outcomes.iter().filter(|one| one.verdict.word() == word);
+            (word, of_it.count())
+        })
+        .filter(|(word, count)| *count != 0 || *word == "passed")
+        .map(|(word, count)| format!("{count} {}", word.replace('-', " ")))
+        .collect::<Vec<_>>();
     let _ = writeln!(
         out,
-        "scenario {}: {passed} pass, {failed} fail, {incomplete} incomplete{}",
+        "scenario {}: {}{}",
         scenario.name,
+        counts.join(", "),
         told(scenario, devices, broken)
     );
     worst

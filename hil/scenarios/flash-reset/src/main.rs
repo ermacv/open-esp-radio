@@ -20,7 +20,7 @@
 use std::time::Duration;
 
 use oer_board_host_link::CallError;
-use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
+use oer_hil_host_harness::{Case, Cause, Cx, Failure, Scenario};
 use oer_hil_services_flash_reset::{
     Bus, Controller, Ctrl1, Ctrl2, FlashRead, Found, MMU_CHUNK, MmuEntries, Opening, PageRead,
     Pulse, Pulsed, Read, ReadFlash, ReadMmu, ReadPage, ReadRecord, ReadShut, ReadShutRecord,
@@ -68,14 +68,17 @@ const _: () = {
 const CASES: &[Case] = &[
     Case {
         name: "flash-reset",
+        within: Duration::from_secs(300),
         run,
     },
     Case {
         name: "take-after-reset",
+        within: Duration::from_secs(300),
         run: take_after_reset,
     },
     Case {
         name: "load-with-the-bus-shut",
+        within: Duration::from_secs(300),
         run: load_with_the_bus_shut,
     },
 ];
@@ -158,7 +161,10 @@ fn ask<E: Whole>(cx: &mut Cx<'_>, step: Step, request: E) -> Result<E::Response<
                 cx.measure("verdict", serde_json::json!(verdict));
                 return Err(Failure::Fail(format!("{verdict}: {error}")));
             }
-            Err(Failure::Incomplete(format!("{step:?}: {error}")))
+            Err(Failure::NotJudged(
+                Cause::Link,
+                format!("{step:?}: {error}"),
+            ))
         }
     }
 }
@@ -242,8 +248,7 @@ fn read_record(
 ) -> Result<Vec<u32>, Failure> {
     let mut values = Vec::with_capacity(names.len());
     while values.len() < names.len() {
-        let first =
-            u16::try_from(values.len()).map_err(|_| Failure::Incomplete("record".into()))?;
+        let first = u16::try_from(values.len()).map_err(|_| Failure::Defect("record".into()))?;
         match ask(cx, step, ReadRecord { controller, first })? {
             RecordRead::Read { values: read, .. } => values.extend_from_slice(&read),
             RecordRead::OutOfList => {
@@ -361,7 +366,7 @@ fn mmu(entries: &[u32]) -> serde_json::Value {
 
 /// Every entry of the MMU, chunk by chunk.
 fn read_mmu(cx: &mut Cx<'_>, step: Step) -> Result<Vec<u32>, Failure> {
-    let chunk = u16::try_from(MMU_CHUNK).map_err(|_| Failure::Incomplete("chunk".into()))?;
+    let chunk = u16::try_from(MMU_CHUNK).map_err(|_| Failure::Defect("chunk".into()))?;
     let mut entries = Vec::with_capacity(usize::from(ENTRIES));
     let mut first = 0;
     while first < ENTRIES {
@@ -392,7 +397,7 @@ fn flash(read: FlashRead) -> serde_json::Value {
 }
 
 fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let facts = Facts::read().map_err(Failure::Incomplete)?;
+    let facts = Facts::read().map_err(|why| Failure::NotJudged(Cause::Stand, why))?;
     let before = read_words(cx, Step::WordsBefore)?;
     cx.measure("before.words", words(&before));
     let records = Records::read(cx, Step::RecordBefore)?;
@@ -495,7 +500,10 @@ fn faults(cx: &mut Cx<'_>, entry: u16, address: u32) -> Result<(), Failure> {
         }
         Err(error) => {
             let Some(verdict) = missing(Step::FlashAfter, &error) else {
-                return Err(Failure::Incomplete(format!("the flash: {error}")));
+                return Err(Failure::NotJudged(
+                    Cause::Link,
+                    format!("the flash: {error}"),
+                ));
             };
             (verdict, Err(error.to_string()))
         }
@@ -764,7 +772,10 @@ fn ask_shut(cx: &mut Cx<'_>, request: ReadShut) -> Result<Ending, Failure> {
             cx.reset()?;
             Ok(Ending::Stalled)
         }
-        Err(error) => Err(Failure::Incomplete(format!("the shut read: {error}"))),
+        Err(error) => Err(Failure::NotJudged(
+            Cause::Link,
+            format!("the shut read: {error}"),
+        )),
     }
 }
 

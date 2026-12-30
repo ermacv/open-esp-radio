@@ -38,14 +38,17 @@ const SCENARIO: Scenario = Scenario::new(
 const CASES: [Case; 3] = [
     Case {
         name: "known-shares",
+        within: Duration::from_secs(60),
         run: known_shares,
     },
     Case {
         name: "hart-1",
+        within: Duration::from_secs(60),
         run: hart_1,
     },
     Case {
         name: "cost",
+        within: Duration::from_secs(60),
         run: cost,
     },
 ];
