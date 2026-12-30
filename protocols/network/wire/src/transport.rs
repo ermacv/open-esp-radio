@@ -84,6 +84,16 @@ impl UdpHeader {
         })
     }
 
+    /// Its four fields, the numbers of 16 bits that a checksum over the datagram begins with.
+    pub const fn numbers(&self) -> [u16; 4] {
+        [
+            self.ports.source,
+            self.ports.destination,
+            self.length,
+            self.checksum,
+        ]
+    }
+
     /// The header's octets.
     pub const fn to_bytes(&self) -> [u8; UDP_HEADER_LEN] {
         let [source_high, source_low, destination_high, destination_low] = self.ports.to_bytes();

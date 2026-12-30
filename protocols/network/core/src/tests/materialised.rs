@@ -27,19 +27,8 @@ fn segment(frame: &[u8]) -> (UdpHeader, Vec<u8>, u16) {
         udp.length,
     );
     let unfilled = UdpHeader { checksum: 0, ..udp };
-    let expected = udp_field(
-        Checksum::new()
-            .with(&pseudo)
-            .with(&unfilled.to_bytes())
-            .with(data)
-            .finish(),
-    );
-    assert!(
-        Checksum::new()
-            .with(&pseudo)
-            .with(packet.payload())
-            .verifies()
-    );
+    let expected = udp_field(pseudo.with(&unfilled.to_bytes()).with(data).finish());
+    assert!(pseudo.with(packet.payload()).verifies());
     (udp, data.to_vec(), expected)
 }
 

@@ -10,7 +10,7 @@ use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::Operation;
-use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
+use oer_protocols_network_wire::checksum::ipv4_pseudo_header;
 use oer_protocols_network_wire::dhcp::MessageType;
 use oer_protocols_network_wire::ip::{DsField, Dscp, IpProtocol, Ipv4Fields, Ipv4Header};
 use oer_protocols_network_wire::tcp::{
@@ -207,14 +207,7 @@ pub fn frame_from(source: [u8; 4], header: &Header, text: &[u8]) -> Vec<u8> {
     segment.extend_from_slice(text);
     let length = u16::try_from(segment.len()).unwrap();
     let (source, destination) = (Ipv4Address::new(source), Ipv4Address::new(OUR_IP));
-    let sum = Checksum::new()
-        .with(&ipv4_pseudo_header(
-            source,
-            destination,
-            IpProtocol::TCP,
-            length,
-        ))
-        .with(&segment);
+    let sum = ipv4_pseudo_header(source, destination, IpProtocol::TCP, length).with(&segment);
     fill_checksum(&mut segment, sum).unwrap();
     let mut frame = EthernetHeader {
         destination: Eui48::new(LOCAL),
@@ -253,7 +246,7 @@ pub fn seen(frame: &[u8]) -> Option<Seen> {
     assert_eq!(ethernet.destination, Eui48::new(PEER));
     let length = u16::try_from(ip.payload().len()).unwrap();
     let pseudo = ipv4_pseudo_header(ip.source(), ip.destination(), IpProtocol::TCP, length);
-    let sum = Checksum::new().with(&pseudo).with(ip.payload());
+    let sum = pseudo.with(ip.payload());
     assert!(sum.verifies(), "our checksum is right");
     let segment = Segment::parse(ip.payload()).unwrap();
     Some(Seen {
