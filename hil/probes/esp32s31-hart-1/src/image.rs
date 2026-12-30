@@ -346,11 +346,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         },
         ends,
     ) = SHARED.take(shared).split();
-    // The level's task runs for the program's life: its line stays here with it.
-    let (mut level, resting, _bound) =
-        executor::level::bind::<LevelTask, _, 0, _>(hart.router(), level);
+    // The level's task runs for the program's life.
+    let (level, _bound) = executor::level::bind::<LevelTask, _, 0, _>(hart.router(), level);
     let start = Occupied::fill(LEVEL_START.take(level_start), (end, time.clock));
-    level.start(resting, start, &on_hart);
+    level.start_for_good(start, &on_hart);
 
     let lines = chip.software_interrupts;
     let alarm = hart1.alarm(time.clock, alarm1, time.alarm1);

@@ -50,7 +50,7 @@ started timer gives to be read (`Time::enables`): `CONF`'s and `INT_ENA`'s.
 | `timer-facts/far` | g′: one target far ahead, over a target still ahead |
 | `timer-facts/concurrent` | f: hart 1's loop started or stopped, its counts |
 | `timer-facts/level-wait` | up to 8 waits of the level's task by its own timer, each with its times and alarms |
-| `timer-facts/level-restart` | the level's task ended, retired and started again, its polls behind a late pend and behind the start |
+| `timer-facts/level-restart` | the level's task ended, stopped and started again, its polls behind a late pend and behind the start |
 | `timer-facts/words` | the enables, read at the end |
 
 Run it with `cargo hil run timer-facts --board <board>` under a lease.
