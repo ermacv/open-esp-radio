@@ -270,6 +270,7 @@ impl<
                 }
                 Some(Down::Unit) => {
                     // It lay there before its word did.
+                    oer_portable_machine_riscv::probe::taken();
                     let Some(data) = self.units.try_receive_held() else {
                         continue;
                     };

@@ -360,6 +360,7 @@ pub struct Moved {
     /// What the radio refused from the host's question to its answer; `None` where no data flowed.
     pub refused: Option<Counts>,
     pub measured: [u16; 32],
+    pub lost: [u16; 32],
 }
 
 /// The console's hart, from the host's question to its answer.

@@ -375,6 +375,16 @@ pub mod probe {
         mark(9);
         let now = cycles() | 1;
         let before = get(&AT, 2);
+        set(
+            &NET,
+            3,
+            if before == 0 {
+                0
+            } else {
+                now.wrapping_sub(before)
+            },
+        );
+        network(now);
         if before != 0 {
             keep(0, now.wrapping_sub(before));
         }
@@ -387,6 +397,64 @@ pub mod probe {
         }
         entry();
         set(&AT, 2, now);
+    }
+    /// Units that the network took, by it; what the level saw of that, and when; the gap before this look.
+    static NET: [AtomicU32; 4] = [ZERO; 4];
+    /// Refusals: all, episodes, when the last was; the oldest unit's age; then of each of six episodes how many wait,
+    /// the gap before the look, since the network took, those lent, and its refusals.
+    static LOST: [AtomicU32; 36] = [ZERO; 36];
+    pub fn taken() {
+        if let Some(word) = NET.first() {
+            word.fetch_add(1, Relaxed);
+        }
+    }
+    fn network(now: u32) {
+        let took = get(&NET, 0);
+        if took != get(&NET, 1) {
+            set(&NET, 1, took);
+            set(&NET, 2, now);
+        }
+    }
+    pub fn aged(us: u32) {
+        if us > get(&LOST, 3) {
+            set(&LOST, 3, us);
+        }
+    }
+    pub fn refused(waits: usize, lent: usize) {
+        let now = cycles();
+        set(&LOST, 0, get(&LOST, 0) + 1);
+        let last = get(&LOST, 2);
+        set(&LOST, 2, now);
+        if last == 0 || now.wrapping_sub(last) > 5_000 * 320 {
+            let nth = get(&LOST, 1) as usize;
+            set(&LOST, 1, nth as u32 + 1);
+            if nth < 6 {
+                let at = 4 + nth * 5;
+                set(&LOST, at, waits as u32);
+                set(&LOST, at + 1, get(&NET, 3) / 320);
+                set(&LOST, at + 2, now.wrapping_sub(get(&NET, 2)) / 320);
+                set(&LOST, at + 3, lent as u32);
+            }
+        }
+        let nth = get(&LOST, 1) as usize;
+        if nth <= 6 {
+            let at = 4 + nth * 5 - 1;
+            set(&LOST, at, get(&LOST, at) + 1);
+        }
+    }
+    /// All, episodes, the oldest, then the episodes.
+    pub fn take_lost() -> [u16; 32] {
+        let told = core::array::from_fn(|at| {
+            let at = match at {
+                0 | 1 => at,
+                _ => at + 1,
+            };
+            u16::try_from(get(&LOST, at)).unwrap_or(u16::MAX)
+        });
+        for at in 0..36 {
+            set(&LOST, at, 0);
+        }
+        told
     }
     /// In microseconds, and the counts as they are.
     pub fn take() -> [u16; 32] {

@@ -744,6 +744,7 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
             unit
         };
         if place == Place::Last {
+            oer_portable_machine_riscv::probe::refused(self.units.count(), self.lent.into());
             return Decision::Refused(Kind::Unit(unit), RxRefusal::NoPlaceToWait, count);
         }
         self.goes_on(unit, waits(0));
