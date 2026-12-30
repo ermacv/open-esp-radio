@@ -17,7 +17,8 @@ table at its offset (the application in its application partition), which
 `cargo fw idf build` renders into a fragment the projects' `CMakeLists.txt`
 list after `sdkconfig.defaults`; the fragment and the table take part in the
 build recipes. They share `sdkconfig.defaults` and the source
-`main/udp_rx.c` and differ only in how the load is consumed:
+`main/udp_rx.c`. They differ in how the load is consumed, and in that the fast one links the
+library's PHY with nothing around its procedures:
 
 | Image | Project | Consumer |
 | --- | --- | --- |
@@ -43,9 +44,9 @@ scenario at the tag `legacy-unbuilt-2026-12-08`. The network's name and passphra
 never printed, stored or put in an argument.
 
 `sdkconfig.defaults` sets the open station's receive conditions: AMPDU RX
-on with a 16-MPDU Block Ack window, 32 static RX buffers (the open
-station's large receive slots), power save off, HT only, 40 MHz, country
-`DE` (channels 1 to 13). The IP stack's UDP and TCP/IP mailboxes hold 64
+on with a 32-MPDU Block Ack window, power save off, country
+`DE` (channels 1 to 13). The receive buffers are 48 static and 72 dynamic, as
+ESP-IDF's iperf example has them for the ESP32-S31. The IP stack's UDP and TCP/IP mailboxes hold 64
 like ESP-IDF's iperf example for the ESP32-S31, and its statistics are on.
 The vendor's reception statistics (`CONFIG_ESP_WIFI_ENABLE_WIFI_RX_STATS`)
 are compiled in and enabled at `JOIN`.
@@ -74,21 +75,34 @@ in 64 bits.
 
 Lines end with `\n`. Every protocol line from the peer starts with `@`; the
 host ignores any other output. At start the peer prints
-`@READY protocol=3 target=esp32s31 app=wifi-udp-rx variant=socket|fast` and
+`@READY protocol=4 target=esp32s31 app=wifi-udp-rx variant=socket|fast` and
 `@ADDR <its station address>`. Each command is answered by `@OK <command>` or `@ERR <command>
 <reason>`; a refused vendor call is named with its `esp_err_t`.
 
 | Command | Effect |
 | --- | --- |
 | `SYNC` | Print `@READY` and `@ADDR` again. |
-| `JOIN <channel> <ssid> <passphrase>` | Once per boot: join the WPA2 network on channel 1–13, HT40, power save off, and wait up to 30 s for the link to be up, connecting again after a disconnection meanwhile. Prints `@JOINED channel=<n> second=<n> rssi=<dBm> phymode=<n> ip=<a.b.c.d> disconnects=<n>` with the vendor's codes. A failed vendor call, or a failed read of the joined access point, mode or address, refuses the join. A later end of the link prints `@LOST state=<state> reason=<code> disconnects=<n>` and is not rejoined. |
+| `JOIN <channel> <format> <ssid> <passphrase>` | Once per boot: join the network of WPA2 or WPA3 on channel 1–13 by `format` (below), power save off, and wait up to 30 s for the link to be up, connecting again after a disconnection meanwhile. Prints `@JOINED format=<format> channel=<n> second=<n> rssi=<dBm> phymode=<n> ip=<a.b.c.d> disconnects=<n>` with the vendor's codes. An unknown format is refused as `format`. A failed vendor call, or a failed read of the joined access point, mode or address, refuses the join. A later end of the link prints `@LOST state=<state> reason=<code> disconnects=<n>` and is not rejoined. |
 | `RX <run> <port> <delay_ms> <window_ms> <drain_ms>` | Once the last run's end is confirmed, start counting run `run`'s load datagrams on UDP `port` for `delay_ms + window_ms + drain_ms`, those within the window apart, echo every probe (an echo request of any run) to its source as an echo reply, and answer. A run task takes the vendor's counters at the run's start, the window's start and end and the run's end (the MAC's hardware counters are cleared at the window's start and read at its end), then confirms that the counter stopped and completes the run with its id. Refused while a run is active (`running`), and for good once a counter did not confirm its stop (`counter-unconfirmed`). |
 | `REPORT <run>` | Wait for run `run`'s completion, which must name it and confirm its stop, then print its counts and counters (below); `unknown-run` for another run. |
 | `START <channel> <width>` | Once per boot instead of `JOIN`: start the station with no network, HT only, power save off, on `channel` at `width` MHz: 20 (channel 1–13, no secondary) or 40 (channel 5–13, the secondary channel below). For `REGS` and `TRACK` beside a running radio. |
 | `REGS` | Print `@REGS started=<0/1> channel_tx_offset=<word> i2c_tx_rate=<word> radio_init=<word>`: the three words inside the Wi-Fi MAC block that the open driver's register model gives to the PHY and the shared radio (`WIFI_MAC` `0x400`, `0x48c`, `0xc24`), read now. |
 | `CAL` | After `START`: read the calibration the vendor's registration stored (NVS namespace `phy`: `cal_version` and the `cal_data` blob, `esp_phy_calibration_data_t`), print it as one `@CAL` line, then erase it with `esp_phy_erase_cal_data_in_nvs()`, so that the next boot calibrates in full and stores again. `@CAL state=stored version=<v> data=<hex>` carries the blob's bytes 12..507 (the library's calibration state and its sum); a blob that is absent, of another length or of another version is `state=absent error=<code>`, `state=length length=<n> expected=<n>` or `state=version stored=<v> expected=<v>`, never data. |
-| `TRACK forced\|light` | After `START`: one tracking pass of the vendor's (`phy_param_track_tot`, Wi-Fi's), under the PHY's lock as the library's timer runs it. `forced` sets the calibration tracking's debug threshold to 0 (bit 1 of `phy_param+0x1b0`, the threshold byte `+0x1b1`; SOURCE: `phy_cal_param_track`), so that its common and transmit branches are due; `light` leaves the vendor's 30. The bit is cleared after the pass either way. The pass skips every child while the RF is closed or the temperature sensor is in use (`phy_param+0x17`, `+0x195`; SOURCE: `phy_param_track_tot`); when no modem holds the PHY, as for the station without a network, the command opens the RF with `esp_phy_enable(PHY_MODEM_WIFI)` before the pass and closes it with `esp_phy_disable` after it, and leaves a held PHY as it is. Prints `@TRACK kind=<kind> opened=<0/1> modem=<flag> rf_closed=<byte> tsens=<byte> cycles=<n> micros=<n> rfpll=<0/1> power=<0/1> common=<0/1> transmit=<0/1> temperature=<n>`: whether it opened the RF, the modem flag and the gate's two bytes as the pass found them, the pass's CPU cycles and microseconds, the children the library's record of the pass names (`phy_debug_get_track_result`), and the temperature it read. Then one `@SPLIT` line: the pass by the procedures the link wraps (`main/split.c`, `-Wl,--wrap` in `main/CMakeLists.txt`): `<procedure>=<calls>/<cycles>` for `dcode` (`phy_dcode_cal_init`), `rx_gain` (`phy_set_rx_gain_table`), `tx_dc` (`phy_txdc_cal_pwdet_init`) and `tx_gain` (`phy_wifi_set_tx_gain_new`), each procedure's time including the procedures it calls; and `<procedure>.<leaf>=<calls>/<cycles>/<least>/<most>` (the least and most cycles of one call; a leaf with no call is not printed) for `force` (`phy_pbus_force_test`), `rxdc_min` (`phy_rxdc_est_min`), `bus` (`phy_i2c_readReg`, `phy_i2c_writeReg` and their `_Mask` forms) and `gain_mem` (`phy_write_gain_mem`), each under the innermost procedure running or `outside` all four. A wrap reaches only the calls the link resolves: from one object of the image to a symbol another object or the ROM's linker script defines; the ROM's calls inside itself (its force tests, `phy_dc_iq_est`, the SAR's reads) are not counted. |
+| `TRACK forced\|light` | After `START`: one tracking pass of the vendor's (`phy_param_track_tot`, Wi-Fi's), under the PHY's lock as the library's timer runs it. `forced` sets the calibration tracking's debug threshold to 0 (bit 1 of `phy_param+0x1b0`, the threshold byte `+0x1b1`; SOURCE: `phy_cal_param_track`), so that its common and transmit branches are due; `light` leaves the vendor's 30. The bit is cleared after the pass either way. The pass skips every child while the RF is closed or the temperature sensor is in use (`phy_param+0x17`, `+0x195`; SOURCE: `phy_param_track_tot`); when no modem holds the PHY, as for the station without a network, the command opens the RF with `esp_phy_enable(PHY_MODEM_WIFI)` before the pass and closes it with `esp_phy_disable` after it, and leaves a held PHY as it is. Prints `@TRACK kind=<kind> opened=<0/1> modem=<flag> rf_closed=<byte> tsens=<byte> cycles=<n> micros=<n> rfpll=<0/1> power=<0/1> common=<0/1> transmit=<0/1> temperature=<n>`: whether it opened the RF, the modem flag and the gate's two bytes as the pass found them, the pass's CPU cycles and microseconds, the children the library's record of the pass names (`phy_debug_get_track_result`), and the temperature it read. Then, from the `socket` variant alone, one `@SPLIT` line: the pass by the procedures the link wraps (`main/split.c`, `-Wl,--wrap` in `main/CMakeLists.txt`): `<procedure>=<calls>/<cycles>` for `dcode` (`phy_dcode_cal_init`), `rx_gain` (`phy_set_rx_gain_table`), `tx_dc` (`phy_txdc_cal_pwdet_init`) and `tx_gain` (`phy_wifi_set_tx_gain_new`), each procedure's time including the procedures it calls; and `<procedure>.<leaf>=<calls>/<cycles>/<least>/<most>` (the least and most cycles of one call; a leaf with no call is not printed) for `force` (`phy_pbus_force_test`), `rxdc_min` (`phy_rxdc_est_min`), `bus` (`phy_i2c_readReg`, `phy_i2c_writeReg` and their `_Mask` forms) and `gain_mem` (`phy_write_gain_mem`), each under the innermost procedure running or `outside` all four. A wrap reaches only the calls the link resolves: from one object of the image to a symbol another object or the ROM's linker script defines; the ROM's calls inside itself (its force tests, `phy_dc_iq_est`, the SAR's reads) are not counted. |
 | `DUMP` | `esp_wifi_statis_dump(WIFI_STATIS_ALL)` with INFO logging around it, between `@DUMP begin` and `@DUMP end error=<code>`: counts since boot, read after the drain. |
+
+A format is what the station says of itself in its request:
+
+| Format | Up to | Width | HE-MCS | Reception of STBC in HE |
+| --- | --- | --- | --- | --- |
+| `ht40` | HT | 40 MHz | | |
+| `ht20` | HT | 20 MHz | | |
+| `he20` | HE | 20 MHz | 0 to 9 | not said |
+| `he20-stbc` | HE | 20 MHz | 0 to 9 | said |
+
+`he20` is what the open station says. Left to itself the vendor's station says neither: HE-MCS 0 to 7 alone
+(`he_mcs9_enabled` is 0) and the reception of STBC. An access point sends by what it was told, so two receivers are
+compared only where both say the same; what went on air is the listener's to show.
 
 `REPORT` prints, every line with `run=<run>`:
 
@@ -106,6 +120,11 @@ host ignores any other output. At start the peer prints
 - `@WIFIRX span=window|run`: `esp_wifi_get_rx_statistics` for TID 0
   (`legacy`, `ht`, `ht_noeb` — MPDUs the driver had no buffer for —,
   `ht_retry`, `rx_isr`, `rx_nblks`, …) over the window and over the run.
+  Of HE's single-user frames `su`, those without a buffer (`su_noeb`), with STBC (`su_stbc`), by a steered beam
+  (`su_txbf`) and sent again (`su_retry`); `mu` are frames of a PPDU for several users.
+- `@LEVEL span=run`: from the same counts, cleared as the run begins, `rx_min_rssi`, `rx_max_rssi` and `avg_rx_rssi`:
+  `least<i>`, `most<i>` in dBm and `mean<i>` in tenths of one, for `i` 0 to 3. No header of the vendor's says what the
+  four are.
 - `@HWRX span=window`: `esp_test_get_hw_rx_statistics`, the MAC's receive
   counter registers (`rx_fcs_err`, `rx_mpdu`, `rx_datasuc`,
   `rx_buf_fullcnt`, `rx_fifo_ovfcnt`, the PHY's `brx_err`/`nrx_err` causes,

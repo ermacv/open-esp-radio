@@ -45,7 +45,6 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "link.h"
-#include "split.h"
 #include "lwip/priv/tcpip_priv.h"
 #include "lwip/sockets.h"
 #include "lwip/stats.h"
@@ -58,11 +57,15 @@
 #include "lwip/pbuf.h"
 #include "lwip/udp.h"
 #define VARIANT "fast"
+/* The library's PHY is linked as it is, with nothing around its procedures: no split of a pass. */
+#define split_clear() ((void)0)
+#define split_print() ((void)0)
 #else
+#include "split.h"
 #define VARIANT "socket"
 #endif
 
-#define PROTOCOL_VERSION 3
+#define PROTOCOL_VERSION 4
 #define LINE_CAPACITY 192
 #define JOIN_TIMEOUT_MS 30000
 /* The load header: run and sequence, big-endian. */
@@ -679,8 +682,38 @@ static bool take_completion(TickType_t ticks)
     return true;
 }
 
-/* `JOIN <channel> <ssid> <passphrase>`: join the run's WPA2 network HT40,
- * power save off, and wait for its DHCP address. */
+/* What the station says of itself in its request, by the name a JOIN gives it. */
+typedef struct {
+    const char *name;
+    uint8_t protocols;
+    wifi_bandwidth_t width;
+    /* HE-MCS 8 and 9, which the vendor leaves out unless it is asked. */
+    bool he_mcs9;
+    /* The reception of STBC in HE, which the vendor says unless it is told not to. */
+    bool he_stbc;
+} format_t;
+
+#define UP_TO_HT (WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N)
+static const format_t FORMATS[] = {
+    { .name = "ht40", .protocols = UP_TO_HT, .width = WIFI_BW40, .he_stbc = true },
+    { .name = "ht20", .protocols = UP_TO_HT, .width = WIFI_BW20, .he_stbc = true },
+    /* As the open station says it: HE-MCS 0 to 9 and no STBC. */
+    { .name = "he20", .protocols = UP_TO_HT | WIFI_PROTOCOL_11AX, .width = WIFI_BW20,
+      .he_mcs9 = true, .he_stbc = false },
+    { .name = "he20-stbc", .protocols = UP_TO_HT | WIFI_PROTOCOL_11AX, .width = WIFI_BW20,
+      .he_mcs9 = true, .he_stbc = true },
+};
+
+static const format_t *format_named(const char *name)
+{
+    for (size_t index = 0; index < sizeof(FORMATS) / sizeof(FORMATS[0]); index++) {
+        if (strcmp(FORMATS[index].name, name) == 0) {
+            return &FORMATS[index];
+        }
+    }
+    return NULL;
+}
+
 /* The joined link's facts, read while confirming the join. */
 typedef struct {
     wifi_ap_record_t ap;
@@ -714,15 +747,20 @@ static void join_failed(const char *call, esp_err_t error)
     reply_esp_error("JOIN", call, error);
 }
 
-/* `JOIN <channel> <ssid> <passphrase>`: join the run's WPA2 network HT40,
- * power save off, and wait for the link to be up: associated, addressed and
+/* `JOIN <channel> <format> <ssid> <passphrase>`: join the run's network of WPA2 or
+ * WPA3 by `format`, power save off, and wait for the link to be up: associated, addressed and
  * read back, with no later event taking either. */
 static void command_join(char **argv, int argc)
 {
     unsigned long channel;
-    if (argc != 4 || !parse_unsigned(argv[1], 13, &channel) || channel == 0 ||
-        strlen(argv[2]) > 32 || strlen(argv[3]) < 8 || strlen(argv[3]) > 63) {
+    if (argc != 5 || !parse_unsigned(argv[1], 13, &channel) || channel == 0 ||
+        strlen(argv[3]) > 32 || strlen(argv[4]) < 8 || strlen(argv[4]) > 63) {
         reply_error("JOIN", "invalid");
+        return;
+    }
+    const format_t *format = format_named(argv[2]);
+    if (format == NULL) {
+        reply_error("JOIN", "format");
         return;
     }
     drain_link();
@@ -731,11 +769,15 @@ static void command_join(char **argv, int argc)
         return;
     }
     wifi_config_t config = { 0 };
-    memcpy(config.sta.ssid, argv[2], strlen(argv[2]));
-    memcpy(config.sta.password, argv[3], strlen(argv[3]));
+    memcpy(config.sta.ssid, argv[3], strlen(argv[3]));
+    memcpy(config.sta.password, argv[4], strlen(argv[4]));
     config.sta.channel = (uint8_t)channel;
     config.sta.scan_method = WIFI_FAST_SCAN;
+    /* The least: a network of WPA3 is joined by SAE, whichever way it makes its element. */
     config.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    config.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
+    config.sta.he_mcs9_enabled = format->he_mcs9;
+    esp_wifi_enable_rx_stbc(format->he_stbc);
     esp_err_t error = esp_wifi_set_config(WIFI_IF_STA, &config);
     memset(&config, 0, sizeof(config));
     if (error != ESP_OK) {
@@ -747,13 +789,11 @@ static void command_join(char **argv, int argc)
         return;
     }
     s_started = true;
-    /* HT only, as the open station: the access point runs HE off. */
-    if ((error = esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G |
-                                                        WIFI_PROTOCOL_11N)) != ESP_OK) {
+    if ((error = esp_wifi_set_protocol(WIFI_IF_STA, format->protocols)) != ESP_OK) {
         join_failed("set_protocol", error);
         return;
     }
-    if ((error = esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW40)) != ESP_OK) {
+    if ((error = esp_wifi_set_bandwidth(WIFI_IF_STA, format->width)) != ESP_OK) {
         join_failed("set_bandwidth", error);
         return;
     }
@@ -810,9 +850,9 @@ static void command_join(char **argv, int argc)
             }
         }
     }
-    printf("@JOINED channel=%u second=%d rssi=%d phymode=%d ip=" IPSTR " disconnects=%" PRIu32
-           "\n",
-           facts.ap.primary, (int)facts.ap.second, facts.ap.rssi, (int)facts.phymode,
+    printf("@JOINED format=%s channel=%u second=%d rssi=%d phymode=%d ip=" IPSTR
+           " disconnects=%" PRIu32 "\n",
+           format->name, facts.ap.primary, (int)facts.ap.second, facts.ap.rssi, (int)facts.phymode,
            IP2STR(&facts.ip.ip), s_link.disconnects);
     reply_ok("JOIN");
 }
@@ -908,13 +948,33 @@ static void print_wifi_rx(const char *span, const snapshot_t *from, const snapsh
     const esp_test_rx_statistics_t *a = &from->rx, *b = &to->rx;
     printf("@WIFIRX run=%" PRIu32 " span=%s tid=0 legacy=%" PRIu32 " legacy_noeb=%" PRIu32
            " ht=%" PRIu32 " ht_noeb=%" PRIu32 " ht_stbc=%" PRIu32 " ht_retry=%" PRIu32
-           " su=%" PRIu32 " su_retry=%" PRIu32 " rx_isr=%" PRIu32 " rx_nblks=%" PRIu32
+           " su=%" PRIu32 " su_noeb=%" PRIu32 " su_stbc=%" PRIu32 " su_txbf=%" PRIu32
+           " su_retry=%" PRIu32 " mu=%" PRIu32 " rx_isr=%" PRIu32 " rx_nblks=%" PRIu32
            " rx_reset_rxbase_cnt=%" PRIu32 " rx_base_null_cnt=%" PRIu32 "\n",
            s_run, span, b->legacy - a->legacy, b->legacy_noeb - a->legacy_noeb, b->ht - a->ht,
            b->ht_noeb - a->ht_noeb, b->ht_stbc - a->ht_stbc, b->ht_retry - a->ht_retry,
-           b->su - a->su, b->su_retry - a->su_retry, b->rx_isr - a->rx_isr,
+           b->su - a->su, b->su_noeb - a->su_noeb, b->su_stbc - a->su_stbc,
+           b->su_txbf - a->su_txbf, b->su_retry - a->su_retry, b->mu - a->mu, b->rx_isr - a->rx_isr,
            b->rx_nblks - a->rx_nblks, b->rx_reset_rxbase_cnt - a->rx_reset_rxbase_cnt,
            b->rx_base_null_cnt - a->rx_base_null_cnt);
+}
+
+/* The levels of what was received since the run began, which cleared them: the vendor's four of
+ * each, whose meaning no header states. The means are in tenths of a dBm. */
+static void print_levels(const snapshot_t *at)
+{
+    if (at->rx_error != ESP_OK) {
+        printf("@LEVEL run=%" PRIu32 " span=run error=0x%x\n", s_run, (unsigned)at->rx_error);
+        return;
+    }
+    const esp_test_rx_statistics_t *rx = &at->rx;
+    printf("@LEVEL run=%" PRIu32 " span=run tid=0", s_run);
+    for (size_t index = 0; index < sizeof(rx->rx_min_rssi); index++) {
+        printf(" least%u=%d most%u=%d mean%u=%d", (unsigned)index, rx->rx_min_rssi[index],
+               (unsigned)index, rx->rx_max_rssi[index], (unsigned)index,
+               (int)(rx->avg_rx_rssi[index] * 10));
+    }
+    printf("\n");
 }
 
 static void print_hw_statistics(void)
@@ -997,6 +1057,7 @@ static void command_report(char **argv, int argc)
     print_lwip("run", &s_snaps[SNAP_RUN_START], &s_snaps[SNAP_RUN_END]);
     print_wifi_rx("window", &s_snaps[SNAP_WINDOW_START], &s_snaps[SNAP_WINDOW_END]);
     print_wifi_rx("run", &s_snaps[SNAP_RUN_START], &s_snaps[SNAP_RUN_END]);
+    print_levels(&s_snaps[SNAP_RUN_END]);
     print_hw_statistics();
     drain_link();
     wifi_ap_record_t ap = { 0 };
