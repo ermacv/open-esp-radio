@@ -588,7 +588,7 @@ impl BlockFacts {
 }
 
 /// What the facts say of one word.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct WordFacts {
     /// The byte offset of the word in its block.
     pub offset: Offset,
@@ -634,13 +634,14 @@ struct Word {
     value: Cell<u32>,
     /// The bits that nobody has said yet.
     unknown: Cell<u32>,
-    facts: Option<&'static WordFacts>,
+    /// A copy: a reference a word into the chip's table, thousands of them, is what Miri would look through at each read.
+    facts: Option<WordFacts>,
 }
 
 impl Word {
     /// A word that begins at `fill`, or by its `facts` where the test says no fill, on a chip that stands as
     /// `chip` says.
-    fn begins(fill: Option<u32>, facts: Option<&'static WordFacts>, chip: ChipIs) -> Self {
+    fn begins(fill: Option<u32>, facts: Option<WordFacts>, chip: ChipIs) -> Self {
         let (value, unknown) = match (fill, facts) {
             (Some(fill), _) => (fill, 0),
             (None, Some(facts)) => {
@@ -927,10 +928,15 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         let index = memories.len();
         let is_free = !memories.iter().any(|held| held.region.overlaps(region));
         if is_free {
+            // Both go by their offsets, so one walk finds each word's facts: with a search a word a test of the MAC takes
+            // Miri an hour.
+            let of_words = facts.map_or(&[][..], |block| block.words);
+            let mut of_words = of_words.iter().copied().peekable();
             let words = region
                 .words()
                 .map(|at| {
-                    let facts = facts.and_then(|block| block.word(at));
+                    while of_words.next_if(|word| word.offset < at).is_some() {}
+                    let facts = of_words.next_if(|word| word.offset == at);
                     Word::begins(fill, facts, self.chip.get())
                 })
                 .collect();
