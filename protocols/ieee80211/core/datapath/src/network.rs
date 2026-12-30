@@ -183,6 +183,17 @@ impl CopiesFrames for TakesNone {
 pub trait Stands: sealed::Stands + 'static {
     /// What a chain that is not whole does on a free air while the network holds buffers of its queue.
     const PARTIAL: Partial;
+    /// When its lane has room for units that were waited for.
+    const ROOM_AGAIN: RoomAgain;
+}
+
+/// When a lane that was full has room for units again ([`Stands::ROOM_AGAIN`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RoomAgain {
+    /// Once it is empty: whoever brings units finds room for a whole portion.
+    Empty,
+    /// With the first free cell.
+    ACell,
 }
 
 /// What a chain of best effort or background that is not whole does on a free air while the network holds buffers of
@@ -213,10 +224,15 @@ pub struct OnItsOwnHart(());
 
 impl Stands for BelowTheLevel {
     const PARTIAL: Partial = Partial::Waits;
+    /// The level breaks into the network's reading for whatever wakes it. A pass for the one cell that is free by
+    /// then costs as much as one for them all, and what it brings is read no sooner.
+    const ROOM_AGAIN: RoomAgain = RoomAgain::Empty;
 }
 
 impl Stands for OnItsOwnHart {
     const PARTIAL: Partial = Partial::Goes;
+    /// It reads while the level brings the next.
+    const ROOM_AGAIN: RoomAgain = RoomAgain::ACell;
 }
 
 mod sealed {

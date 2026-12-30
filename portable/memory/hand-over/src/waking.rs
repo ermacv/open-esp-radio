@@ -261,6 +261,23 @@ impl<'a, T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
         }
     }
 
+    /// The same for a queue that is empty: ready while nothing is in it. A queue of which the consumer took a part
+    /// leaves the wait armed, so whoever takes the rest wakes it: [`Self::poll_room`], which is ready with the first
+    /// free cell, waits no more from there on, and what is taken behind that tells nobody.
+    ///
+    /// A consumer that tells of each cell wakes it for each, and it waits again.
+    pub fn poll_empty(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        // As in `poll_room`.
+        self.producer.register(cx);
+        self.producer_waits.raise();
+        if self.sender.free_capacity() == DEPTH {
+            self.producer_waits.was_raised();
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    }
+
     /// Wait for capacity while retaining the sole producer wake registration.
     /// The returned permit keeps the exclusive sender borrow and publishes
     /// without another capacity check. The caller owns its value until send;

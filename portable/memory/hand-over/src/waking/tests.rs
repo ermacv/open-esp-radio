@@ -444,6 +444,32 @@ fn a_burst_of_takes_tells_of_its_room_once() {
     assert_eq!([sender.free_capacity(), receiver.len()], [2, 0]);
 }
 
+/// A consumer that takes a part and stops wakes nobody, and the wait stands: who takes the rest wakes it, once.
+#[test]
+fn a_wait_for_an_empty_queue_stands_over_a_part_that_is_taken() {
+    let mut queue = WakingSpscQueue::<u8, 3>::new();
+    let (mut sender, receiver) = queue.split();
+    let wakes = Arc::new(Wakes(AtomicUsize::new(0)));
+    let waker = Waker::from(Arc::clone(&wakes));
+    let mut cx = Context::from_waker(&waker);
+    let told = || wakes.0.load(Ordering::Relaxed);
+    assert!(sender.poll_empty(&mut cx).is_ready());
+    for value in 1..=3 {
+        sender.try_send(value).unwrap();
+    }
+    assert!(sender.poll_empty(&mut cx).is_pending());
+    assert_eq!(receiver.try_receive_held(), Some(1));
+    // Somebody else woke the producer, and it asks again.
+    assert!(sender.poll_empty(&mut cx).is_pending());
+    assert_eq!(receiver.try_receive_held(), Some(2));
+    assert_eq!(receiver.try_receive_held(), Some(3));
+    assert_eq!(told(), 0, "the burst goes on");
+    receiver.tell_room();
+    receiver.tell_room();
+    assert_eq!(told(), 1);
+    assert!(sender.poll_empty(&mut cx).is_ready());
+}
+
 #[test]
 fn room_freed_while_the_wait_is_armed_is_found_by_its_check() {
     let barrier = std::sync::Barrier::new(2);

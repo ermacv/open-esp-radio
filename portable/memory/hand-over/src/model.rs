@@ -220,6 +220,32 @@ fn no_wait_for_a_burst_s_room_is_forgotten() {
     });
 }
 
+/// A wait for an empty queue outlives a part that is taken, and a look by the producer between the two: it hears of the
+/// rest.
+#[test]
+fn no_wait_for_an_empty_queue_is_forgotten() {
+    check(|| {
+        let queue = placed(WakingSpscQueue::<usize, 2>::new());
+        let (mut sender, receiver) = queue.split();
+        // Each word of the place is made by its first use, which is this thread's.
+        run(poll_fn(|cx| sender.poll_empty(cx)));
+        for value in 1..=2 {
+            sender.try_send(value).unwrap();
+        }
+        assert_eq!(receiver.try_receive_held(), Some(1));
+        let other = thread::spawn(move || {
+            assert_eq!(receiver.try_receive_held(), Some(2));
+            receiver.tell_room();
+            receiver
+        });
+        run(poll_fn(|cx| sender.poll_empty(cx)));
+        assert_eq!(sender.free_capacity(), 2);
+        let _receiver = other.join().unwrap();
+        sender.try_send(3).unwrap();
+        leave_none(poll_fn(|cx| sender.poll_empty(cx)));
+    });
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Bits(u32);
 
