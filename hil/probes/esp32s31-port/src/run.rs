@@ -822,7 +822,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                     FrameEnd::NotSent(_) => service::Wrote::NotSent,
                 };
             }
-            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
+            if self.pass(timer, timer.wait_until(until)).await.ends() {
                 return service::Wrote::Hung;
             }
         }
