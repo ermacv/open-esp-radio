@@ -1,7 +1,7 @@
 //! What a capture heard of a station's joining, before its keys are there.
 
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_wire::element::{ElementId, Elements};
+use oer_protocols_ieee80211_wire::element::{ElementId, ElementIdExtension, Elements};
 use oer_protocols_ieee80211_wire::frame::{AddressFields, FrameType, ManagementSubtype};
 
 use crate::pcap::{Records, Refusal};
@@ -14,6 +14,10 @@ const HEADERS: [usize; 2] = [24, 26];
 /// The octets before the elements of an Association Request: its header, its capabilities and its listen interval
 /// (IEEE Std 802.11-2024, 9.3.3.5).
 const ASSOCIATION_REQUEST: usize = HEADERS[0] + 4;
+/// The octets before the status of an Association Response: its header and its capabilities (9.3.3.6).
+const RESPONSE_STATUS: usize = HEADERS[0] + 2;
+/// Those of an Association Response: its header, its capabilities, its status and its identifier (9.3.3.6).
+const ASSOCIATION_RESPONSE: usize = HEADERS[0] + 6;
 /// SAE's Authentication Algorithm Number (IEEE Std 802.11-2024, 9.4.1.1).
 const SAE: [u8; 2] = 3_u16.to_le_bytes();
 
@@ -36,6 +40,65 @@ pub struct Joining {
     /// The first three octets of the Extended RSN Capabilities that its last Association Request had in an RSNXE,
     /// those that it had not as zeroes (IEEE Std 802.11-2024, 9.4.2.240); none of a request without one.
     pub asks: Option<[u8; 3]>,
+    /// Its last Association Request, and the last response to it.
+    pub request: Option<Request>,
+    pub response: Option<Response>,
+}
+
+/// What an Association Request says of HE and of the station's powers, each as its octets lie on the air, and none where
+/// the request has no such element.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize)]
+pub struct Request {
+    /// The HE-MCS maps of HE Capabilities at 80 MHz and less: what it receives, and what it sends
+    /// (IEEE Std 802.11-2024, 9.4.2.247.4).
+    pub he_mcs: Option<[u8; 4]>,
+    /// Power Capability: the least and the most, in dBm (9.4.2.13).
+    pub power: Option<[u8; 2]>,
+    /// UL MU Power Capabilities: how far the power at HE-MCS 1 to 11 lies below that at HE-MCS 0, in dB (9.4.2.263).
+    pub ul_mu_power: Option<[u8; 11]>,
+}
+
+/// What the response says.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize)]
+pub struct Response {
+    pub status: u16,
+    /// The Basic HE-MCS And NSS Set of the network's HE Operation (9.4.2.248). An access point may tell it to a
+    /// station without HE too.
+    pub basic_he: Option<u16>,
+}
+
+/// The octets of HE Capabilities before its maps, and of HE Operation before its basic set, the identifier's
+/// extension first.
+const BEFORE_THE_MAPS: usize = 1 + 6 + 11;
+const BEFORE_THE_BASIC_SET: usize = 1 + 3 + 1;
+
+fn request(elements: &[u8]) -> Request {
+    let mut said = Request::default();
+    for element in Elements::new(elements) {
+        if element.id == ElementId::POWER_CAPABILITY {
+            said.power = element.body.first_chunk().copied();
+        }
+        let behind = |octets: usize| element.body.get(octets..).unwrap_or_default();
+        match ElementIdExtension::read(element.bytes) {
+            Some(ElementIdExtension::HE_CAPABILITIES) => {
+                said.he_mcs = behind(BEFORE_THE_MAPS).first_chunk().copied();
+            }
+            Some(ElementIdExtension::UL_MU_POWER_CAPABILITIES) => {
+                said.ul_mu_power = behind(1).first_chunk().copied();
+            }
+            Some(_) | None => {}
+        }
+    }
+    said
+}
+
+fn basic_he(elements: &[u8]) -> Option<u16> {
+    Elements::new(elements)
+        .find(|element| {
+            ElementIdExtension::read(element.bytes) == Some(ElementIdExtension::HE_OPERATION)
+        })
+        .and_then(|element| element.body.get(BEFORE_THE_BASIC_SET..)?.first_chunk())
+        .map(|set| u16::from_le_bytes(*set))
 }
 
 /// The joinings of `station` in the capture `octets`.
@@ -75,11 +138,23 @@ pub fn joining(octets: &[u8], station: Eui48) -> Result<Joining, Refusal> {
                 if control.management_subtype() == ManagementSubtype::AssociationRequest
                     && addresses.transmitter() == Some(station) =>
             {
+                heard.request = Some(request(behind(ASSOCIATION_REQUEST)));
                 heard.asks = Elements::new(behind(ASSOCIATION_REQUEST))
                     .find(|element| element.id == ElementId::RSNX)
                     .map(|element| {
                         let mut octets = element.body.iter().copied();
                         core::array::from_fn(|_| octets.next().unwrap_or(0))
+                    });
+            }
+            FrameType::Management
+                if control.management_subtype() == ManagementSubtype::AssociationResponse
+                    && addresses.receiver() == station =>
+            {
+                heard.response = behind(RESPONSE_STATUS)
+                    .first_chunk()
+                    .map(|status| Response {
+                        status: u16::from_le_bytes(*status),
+                        basic_he: basic_he(behind(ASSOCIATION_RESPONSE)),
                     });
             }
             FrameType::Data

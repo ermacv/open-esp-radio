@@ -401,7 +401,7 @@ impl Profile {
                 steps.push(set(&self.ap_section, "ieee80211r", "0")?);
                 steps.push(set(&self.ap_section, "ieee80211w", words.protection)?);
                 steps.push(set(&self.ap_section, "rsn_override", words.overriding)?);
-                let options = quote(&SCANS.option(&self.radio))?;
+                let options = quote(&RADIO.option(&self.radio))?;
                 // Only a line of ours can lie there: `admit` refused any other.
                 steps.push(format!("{{ uci -q delete {options} || true; }}"));
                 let (heeds, forced) = coexisting(*coexistence);
@@ -412,7 +412,7 @@ impl Profile {
                         "uci add_list {}",
                         quote(&format!(
                             "{}={SCAN_INTERVAL}={scan_seconds}",
-                            SCANS.option(&self.radio)
+                            RADIO.option(&self.radio)
                         ))?
                     ));
                 }
@@ -424,6 +424,15 @@ impl Profile {
                         quote(&format!(
                             "{}={TRANSITION_DISABLE}={PERSONAL_OVER}",
                             TRANSITION.option(&self.ap_section)
+                        ))?
+                    ));
+                }
+                if let Some(basic) = self.channel.he_basic_set() {
+                    steps.push(format!(
+                        "uci add_list {}",
+                        quote(&format!(
+                            "wireless.{}.hostapd_options={HE_BASIC_SET}={basic}",
+                            self.radio
                         ))?
                     ));
                 }
@@ -477,6 +486,8 @@ impl Profile {
 
 /// `hostapd`'s word for the seconds between two scans, for which OpenWrt has no setting.
 const SCAN_INTERVAL: &str = "obss_interval";
+/// Its word for the HE-MCSs that a network demands, for which OpenWrt has none either.
+const HE_BASIC_SET: &str = "he_basic_mcs_nss_set";
 
 /// `hostapd`'s word for the bits of the Transition Disable KDE, for which this OpenWrt has no setting, and the bit of a
 /// personal network's.
@@ -503,14 +514,14 @@ struct OwnLines {
     ours: &'static str,
 }
 
-/// Where [`SCAN_INTERVAL`] goes, and [`TRANSITION_DISABLE`].
+/// Where [`SCAN_INTERVAL`] and [`HE_BASIC_SET`] go, and [`TRANSITION_DISABLE`].
 ///
 /// SOURCE: OpenWrt 25.12.5, `/usr/share/ucode/wifi/ap.uc:541`, read on the router 2026-12-28: each string of
 /// `hostapd_bss_options` goes into the network's section of the program's file, behind all that OpenWrt writes.
-const SCANS: OwnLines = OwnLines {
+const RADIO: OwnLines = OwnLines {
     list: "hostapd_options",
-    alike: "obss_interval=|obss_interval=*[!0-9]*",
-    ours: "obss_interval=*",
+    alike: "obss_interval=|obss_interval=*[!0-9]*|he_basic_mcs_nss_set=|he_basic_mcs_nss_set=*[!0-9]*",
+    ours: "obss_interval=*|he_basic_mcs_nss_set=*",
 };
 const TRANSITION: OwnLines = OwnLines {
     list: "hostapd_bss_options",
@@ -577,13 +588,13 @@ pub fn admit(
     let answer = remote
         .run(&format!(
             "set -e\n{}echo \"$whose\"\n{}echo \"$whose\"\nubus call iwinfo info {} | jsonfilter -e '@.htmodes[*]'\n",
-            SCANS.whose(radio)?,
+            RADIO.whose(radio)?,
             TRANSITION.whose(ap_section)?,
             quote(&format!("{{\"device\":\"{radio}\"}}"))?
         ))
         .map_err(|_| "the router did not say what its radio offers".to_owned())?;
     let mut lines = answer.lines().map(str::trim);
-    for (section, own) in [(radio, &SCANS), (ap_section, &TRANSITION)] {
+    for (section, own) in [(radio, &RADIO), (ap_section, &TRANSITION)] {
         match lines.next() {
             Some("nobody" | "us") => {}
             Some("another") => {
@@ -618,8 +629,8 @@ pub fn park_script(radio: &str, ap_section: &str) -> Result<String> {
         "set -e\n{}if test \"$whose\" = us; then uci delete {}; fi\n\
          {}if test \"$whose\" = us; then uci delete {}; fi\n\
          uci set {}\nuci commit wireless\nwifi reload\n",
-        SCANS.whose(radio)?,
-        quote(&SCANS.option(radio))?,
+        RADIO.whose(radio)?,
+        quote(&RADIO.option(radio))?,
         TRANSITION.whose(ap_section)?,
         quote(&TRANSITION.option(ap_section))?,
         quote(&format!("wireless.{ap_section}.disabled=1"))?
@@ -628,13 +639,14 @@ pub fn park_script(radio: &str, ap_section: &str) -> Result<String> {
 
 /// The lines of the running program's file that say what the network is; each is ours to see, and the
 /// others, credentials among them, stay on the router.
-const RADIO_LINES: [&str; 6] = [
+const RADIO_LINES: [&str; 7] = [
     "ieee80211n",
     "ieee80211ax",
     "ht_capab",
     "ht_coex",
     "noscan",
     SCAN_INTERVAL,
+    HE_BASIC_SET,
 ];
 const NETWORK_LINES: [&str; 6] = [
     "wpa",
@@ -706,6 +718,7 @@ pub fn runs(remote: &mut dyn Remote, profile: &Profile) -> Result<()> {
         ("ht_coex", heeds),
         ("noscan", forced),
         (SCAN_INTERVAL, interval.as_str()),
+        (HE_BASIC_SET, profile.channel.he_basic_set().unwrap_or("0")),
         ("wpa", "2"),
         ("wpa_pairwise", "CCMP"),
         ("ieee80211w", words.protection),

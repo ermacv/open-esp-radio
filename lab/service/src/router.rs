@@ -459,7 +459,7 @@ fn wait(io: &OperationIo) {
 const AP_DOWN: Duration = Duration::from_secs(20);
 
 /// Park the router: its end state after a lease is the stand's AP section
-/// disabled, no client of ours with its rules, no `obss_interval` of ours on its radio, the rest of its configuration kept, and no wireless interface
+/// disabled, no client of ours with its rules, no `hostapd_options` line of ours on its radio, the rest of its configuration kept, and no wireless interface
 /// on its radio's PHY, so it does not radiate between leases: one netifd
 /// does not own, as a monitor a run added, is removed. A run's profile
 /// enables the section again. Its radio's airtime limits return to

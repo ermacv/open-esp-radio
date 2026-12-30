@@ -3,6 +3,7 @@
 
 mod beside;
 mod hart;
+mod he;
 mod measured;
 mod network;
 mod station;
@@ -22,6 +23,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
 pub use crate::beside::main as beside_others;
+pub use crate::he::main as he;
 use crate::network::Network;
 use crate::station::{ANSWER, DUT, joins, leases, leases_in, names, stands};
 

@@ -38,7 +38,10 @@ pub enum MacCcmpKeyIdentity {
 pub enum MacInterfaceCipher {
     /// Nothing: the state of the cold start.
     Bypass,
-    /// CCMP, with this authentication of the A-MSDU-present bit.
+    /// CCMP, with this authentication of the A-MSDU-present bit. The second octet of a sealed frame's QoS Control may
+    /// hold anything: the MAC masks it out of the AAD.
+    ///
+    /// SOURCE(esp32s31): HW_S31_QOS_OCTET_OUT_OF_THE_AAD_20261230.
     Ccmp(SppAmsdu),
 }
 
