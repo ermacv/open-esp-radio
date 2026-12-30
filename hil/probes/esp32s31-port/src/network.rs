@@ -105,6 +105,8 @@ pub(crate) struct Came {
     /// The frames that were read where the hardware wrote them, and those that were copied.
     pub(crate) lent: u16,
     pub(crate) copied: u16,
+    /// MEASURE: what a frame that was due a second ago found: 1, a buffer that lay there; 2, none.
+    pub(crate) stall: u16,
 }
 
 /// The answering end of the network's orders.
@@ -502,11 +504,25 @@ impl Network {
                     }
                     Work::Offers(_) | Work::Nothing => {}
                 }
-                while side
-                    .port
-                    .lend(|asked, slot| work.write(ways, (own, asked), slot, now))
-                    == Lent::One
-                {}
+                let overdue = match work {
+                    Work::Offers(offers) if offers.side == at && offers.left > 0 => {
+                        offers.due.saturating_add(Duration::from_secs(1)) < now
+                    }
+                    _ => false,
+                };
+                let mut first = true;
+                loop {
+                    let lent = side
+                        .port
+                        .lend(|asked, slot| work.write(ways, (own, asked), slot, now));
+                    if overdue && first && came.stall == 0 {
+                        came.stall = if lent == Lent::One { 1 } else { 2 };
+                    }
+                    first = false;
+                    if lent != Lent::One {
+                        break;
+                    }
+                }
                 side.port.flush();
                 if late.is_some() || side.port.register(cx).is_pending() {
                     break;

@@ -288,7 +288,9 @@ fn beside(cx: &mut Cx<'_>) -> Result<(), Failure> {
     join(cx, CLIENT, 0, own.1, Protection::Open)?;
     let mut next = Next::default();
     let mut bad = Vec::new();
-    for every in [0, 0, 15_000, 15_000, 0] {
+    for every in [
+        15_000, 15_000, 15_000, 15_000, 15_000, 15_000, 15_000, 15_000, 0, 0, 0, 0,
+    ] {
         reads(cx, every)?;
         let began = std::time::Instant::now();
         let mut calls = Vec::new();
@@ -308,12 +310,16 @@ fn beside(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
         let sent = cx.device(CLIENT)?.wait(posted, STEP)?;
         let client_ms = began.elapsed().as_millis();
+        let port::Taken::Taken(client) = cx.device(CLIENT)?.call(port::Take {}, STEP)? else {
+            return fail("the client's counts".into());
+        };
+        let stall = client.stall;
         std::thread::sleep(Duration::from_millis(150));
         let received = take(cx)?;
         let now = received.units;
         let lost = now.late - before.late + now.no_place - before.no_place;
         let row = format!(
-            "read {every}: calls (retried, by ms) {calls:?}, client done by {client_ms} ms: units acknowledged {acknowledged}, came {:?}, lost {lost}, in parts {}, gave way {}; the client sent {sent:?}, came {:?}",
+            "read {every}: calls (retried, by ms) {calls:?}, client done by {client_ms} ms, stall {stall}: units acknowledged {acknowledged}, came {:?}, lost {lost}, in parts {}, gave way {}; the client sent {sent:?}, came {:?}",
             received.from[0],
             now.in_parts - before.in_parts,
             now.gave_way - before.gave_way,

@@ -824,6 +824,7 @@ pub struct Received {
     pub lent: u16,
     /// Those that it gave to be copied.
     pub copied: u16,
+    pub stall: u16,
     /// The data frames that it refused as an earlier key's.
     pub earlier_key: u16,
     /// Those that it refused for another reason.

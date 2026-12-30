@@ -275,6 +275,7 @@ impl Owner {
             group,
             lent,
             copied,
+            stall,
         }) = self.network(Order::Take).await?
         else {
             return Ok(Taken::Refused(Refusal::StepFailed));
@@ -285,6 +286,7 @@ impl Owner {
                 group,
                 lent,
                 copied,
+                stall,
                 ..*took
             }),
             other => Taken::Refused(other.refusal()),
