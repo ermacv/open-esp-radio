@@ -288,11 +288,15 @@ fn a_fault_of_the_rf_init_takes_down_the_three_levels_in_order() {
 /// SOURCE: BLOB_LIBPHY_REGISTER_CHIPV7_PHY.
 #[test]
 fn the_registration_s_steps_are_the_vendor_s_in_its_order() {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{prelude, registers::analog_master};
+    use oer_soc_espressif_esp32s31_hal::{
+        radio::phy::{prelude, registers::analog_master},
+        types::PhyWifiEnable,
+    };
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as bus;
     let vendor = |log: &JournalLog<Devices>, hardware: &mut Hardware<'_, '_, Devices>| {
         let mut state = PhyState::new(PhyConfig::production());
-        oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(hardware).clear_cold_start();
+        oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(hardware)
+            .set_wifi(PhyWifiEnable::Disabled);
         force_txrx::<_>(log, hardware, ForceTxRx::Hold);
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware).reset_module();
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)

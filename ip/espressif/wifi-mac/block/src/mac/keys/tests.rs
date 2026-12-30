@@ -223,7 +223,7 @@ fn a_key_s_installation_writes_the_decision_it_is_given() {
                 .into_iter()
                 .chain(rest)
                 .chain(entry([0xb3a2_9102, 0x096c_d5c4, k0, k1, k2, k3]))
-                .chain([whole!(read_key_valid_bitmap(), 0x01ff_ffff)])
+                .chain([whole!(read_key_valid_bitmap(), u32::MAX)])
                 .chain(ccmp(MacCryptoInterface::AccessPoint, word)),
         );
     }

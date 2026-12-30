@@ -304,14 +304,6 @@ fn the_analog_master_s_source_is_a_field() {
 /// neighbour both states clear).
 #[test]
 fn the_wifi_baseband_s_settings_change_what_each_operation_names() {
-    same(
-        |r| BasebandConfig::new(r.radio).clear_cold_start(),
-        |mut r| {
-            r.radio.modify_wifi_bb_cfg(|w| {
-                w.clear_bit_0_opaque().set_wifi_enable(WifiEnable::Disabled);
-            });
-        },
-    );
     for state in [WifiEnable::Disabled, WifiEnable::Enabled] {
         same(
             |r| BasebandConfig::new(r.radio).set_wifi(state),
@@ -386,15 +378,7 @@ fn the_gain_control_s_updates_are_the_rom_s_and_keep_the_rest() {
 fn the_baseband_s_settings_are_written_field_by_field() {
     type Operation = fn(&mut BasebandConfig<Placed<'_>>);
     type Expected = fn(&mut ModemSysconRadio<Placed<'_>>);
-    let settings: [(Operation, Expected); 6] = [
-        (
-            |config| config.clear_cold_start(),
-            |radio| {
-                radio.modify_wifi_bb_cfg(|w| {
-                    w.clear_bit_0_opaque().set_wifi_enable(WifiEnable::Disabled);
-                });
-            },
-        ),
+    let settings: [(Operation, Expected); 5] = [
         (
             |config| config.set_wifi(WifiEnable::Enabled),
             |radio| {
