@@ -20,6 +20,19 @@ pub struct Instances {
 #[serde(deny_unknown_fields)]
 pub struct Generics {
     pub functions: BTreeMap<String, Instances>,
+    /// The [`LARGEST`] definitions with the most code, generic or not, the largest first.
+    pub largest: Vec<Definition>,
+}
+
+/// So many definitions stand in [`Generics::largest`].
+pub const LARGEST: usize = 12;
+
+/// A definition, and the code of all its instances.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Definition {
+    pub name: String,
+    pub code: Instances,
 }
 
 /// The definition that the function `name` (demangled) is an instance of: the
@@ -64,13 +77,32 @@ pub fn definition(name: &str) -> Option<String> {
 }
 
 impl Generics {
-    /// Count the function `name` (demangled) of `bytes` octets, where it is an
-    /// instance of a generic definition.
-    pub fn count(&mut self, name: &str, bytes: u64) {
-        if let Some(definition) = definition(name) {
-            let found = self.functions.entry(definition).or_default();
+    /// The report of the image's functions, each by its name (demangled) and its octets.
+    pub fn of<'n>(functions: impl IntoIterator<Item = (&'n str, u64)>) -> Self {
+        let mut generic = BTreeMap::new();
+        let mut plain = BTreeMap::new();
+        for (name, bytes) in functions {
+            let (known, name) = match definition(name) {
+                Some(definition) => (&mut generic, definition),
+                None => (&mut plain, name.to_owned()),
+            };
+            let found: &mut Instances = known.entry(name).or_default();
             found.instances = found.instances.saturating_add(1);
             found.bytes = found.bytes.saturating_add(bytes);
+        }
+        let mut largest: Vec<_> = generic
+            .iter()
+            .chain(&plain)
+            .map(|(name, code)| Definition {
+                name: name.clone(),
+                code: code.clone(),
+            })
+            .collect();
+        largest.sort_by(|a, b| b.code.bytes.cmp(&a.code.bytes).then(a.name.cmp(&b.name)));
+        largest.truncate(LARGEST);
+        Self {
+            functions: generic,
+            largest,
         }
     }
 
@@ -136,11 +168,21 @@ mod tests {
 
     #[test]
     fn the_instances_of_one_definition_are_counted_together_the_largest_first() {
-        let mut generics = Generics::default();
-        generics.count("a::one::<u8>", 40);
-        generics.count("b::two::<u8>", 30);
-        generics.count("b::two::<u16>", 20);
-        generics.count("c::plain", 900);
+        let generics = Generics::of([
+            ("a::one::<u8>", 40),
+            ("b::two::<u8>", 30),
+            ("b::two::<u16>", 20),
+            ("c::plain", 900),
+        ]);
+        let largest: Vec<_> = generics
+            .largest
+            .iter()
+            .map(|found| (found.name.as_str(), found.code.bytes, found.code.instances))
+            .collect();
+        assert_eq!(
+            largest,
+            [("c::plain", 900, 1), ("b::two", 50, 2), ("a::one", 40, 1)]
+        );
         assert_eq!(
             generics.functions.get("b::two"),
             Some(&Instances {

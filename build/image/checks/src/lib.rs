@@ -527,16 +527,12 @@ fn cores(context: Context<'_>, piece: &mut CheckOutcome) -> Result<()> {
     Ok(())
 }
 
-/// The generic functions by the code of their instances: a report that decides
-/// nothing.
+/// The functions by the code of their definitions: a report that decides nothing.
 fn generics(image: &crate::stack::Image) -> oer_build_image_report::generics::Generics {
-    let mut generics = oer_build_image_report::generics::Generics::default();
-    for function in &image.functions {
-        if let Some(name) = image.names.label(function.address) {
-            generics.count(name, u64::from(function.size.get()));
-        }
-    }
-    generics
+    oer_build_image_report::generics::Generics::of(image.functions.iter().filter_map(|function| {
+        let name = image.names.label(function.address)?;
+        Some((name, u64::from(function.size.get())))
+    }))
 }
 
 /// The instructions that mask interrupts and the longest stretches: reports
@@ -847,9 +843,6 @@ impl Gates {
         })
         .map_err(|error| format!("image analysis failed: {error}"))?;
         laps.lap("runtime: image analysis");
-        outcome
-            .warnings
-            .extend(image.not_decoded_warning("runtime"));
         // What several checks read, computed once before any runs: the
         // interrupt stacks (a prerequisite of every runtime image), what the
         // image linker placed, the task stacks' audit and the roots.
@@ -1179,9 +1172,6 @@ impl Gates {
             sizes: Some(sizes::measure(&image, input.profile)?),
             ..CheckOutcome::default()
         };
-        outcome
-            .warnings
-            .extend(image.not_decoded_warning("bootstrap"));
         laps.lap("bootstrap: sizes");
         if self.frames {
             frames_of(&image, input.policy, CheckedElf::Bootstrap, &mut outcome);

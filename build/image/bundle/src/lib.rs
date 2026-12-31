@@ -76,6 +76,16 @@ pub enum CheckedElf {
     Bootstrap,
 }
 
+impl CheckedElf {
+    /// Its name in the reports.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Runtime => "runtime",
+            Self::Bootstrap => "bootstrap",
+        }
+    }
+}
+
 /// The result of one requested check. Only [`CheckResult::Passed`] and
 /// [`CheckResult::NotApplicable`] pass it.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

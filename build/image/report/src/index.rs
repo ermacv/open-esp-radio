@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use crate::memory::{Memory, Totals};
-use crate::page::{document, escape, kib, short};
-use crate::{Gate, Verdict};
+use crate::page::{Cell, Column, Table, document, escape, kib, short};
+use crate::{Gate, Report, Verdict, attention};
 
 /// The page's file name, above the images' directories.
 pub const FILE: &str = "index.html";
@@ -24,6 +24,10 @@ pub struct Summary {
     provenance: Origin,
     memory: Sizes,
     analysis: Checked,
+    /// How many rows its page has to mend, and near their limit; none for a record of another
+    /// revision, which this one does not read whole.
+    #[serde(skip)]
+    calls: Option<[usize; 2]>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -70,11 +74,16 @@ pub struct Level {
 ///
 /// It is no record, or has not what the page shows.
 pub fn summary(bytes: &[u8]) -> Result<Summary, String> {
-    serde_json::from_slice(bytes).map_err(|error| error.to_string())
+    let mut summary: Summary = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    summary.calls = Report::from_bytes(bytes).ok().map(|report| {
+        let [to_mend, near_limit, _] = attention::of(&report);
+        [to_mend.rows.len(), near_limit.rows.len()]
+    });
+    Ok(summary)
 }
 
 /// The gates that passed, of all, and those that did not by their names.
-fn gates(gates: &[Gate]) -> String {
+fn gates(gates: &[Gate]) -> Cell {
     let not_passed = |refused: bool| {
         let names: Vec<_> = gates
             .iter()
@@ -89,9 +98,9 @@ fn gates(gates: &[Gate]) -> String {
     };
     let (refused, told) = (not_passed(true), not_passed(false));
     match (refused.is_empty(), told.is_empty()) {
-        (false, _) => format!("<td class=\"bad\">refused: {refused}</td>"),
-        (true, false) => format!("<td class=\"warn\">reports: {told}</td>"),
-        (true, true) => format!("<td class=\"good\">all {} passed</td>", gates.len()),
+        (false, _) => Cell::of(format!("refused: {refused}")).state("bad"),
+        (true, false) => Cell::of(format!("reports: {told}")).state("warn"),
+        (true, true) => Cell::of(format!("all {} passed", gates.len())).state("good"),
     }
 }
 
@@ -109,7 +118,16 @@ fn used(summary: &Summary, memory: Memory) -> String {
         })
 }
 
-fn row(out: &mut String, built: &Built) {
+/// `count` rows of a page's first two kinds, in the colour of `state` where there is one.
+fn told(count: Option<usize>, state: &'static str) -> Cell {
+    match count {
+        None => Cell::of("—"),
+        Some(0) => Cell::of("0").state("good"),
+        Some(count) => Cell::of(count.to_string()).state(state),
+    }
+}
+
+fn row(table: &mut Table, built: &Built) {
     let link = format!(
         "<a href=\"{}/{}\">{}</a>",
         escape(&built.directory),
@@ -117,25 +135,28 @@ fn row(out: &mut String, built: &Built) {
         escape(&built.image)
     );
     match &built.record {
-        Err(error) => out.push_str(&format!(
-            "<tr><td>{link}</td><td class=\"warn\" colspan=\"5\">its record does not read: {}</td></tr>",
-            escape(&short(error, 160))
-        )),
+        Err(error) => {
+            let why = format!("its record does not read: {}", escape(&short(error, 160)));
+            table.row([link.into(), Cell::of(why).state("warn").over(7)]);
+        }
         Ok(summary) => {
             let origin = &summary.provenance;
-            out.push_str(&format!(
-                "<tr><td>{link}</td><td class=\"n\">{}</td><td class=\"n\">{}</td><td class=\"n\">{}</td>{}<td><code>{}</code>{}</td></tr>",
-                summary
-                    .memory
-                    .image_files
-                    .get("runtime.bin")
-                    .map_or_else(String::new, |bytes| kib(*bytes)),
-                used(summary, Memory::Sram),
-                used(summary, Memory::Psram),
+            let runtime = summary.memory.image_files.get("runtime.bin");
+            table.row([
+                link.into(),
+                told(summary.calls.map(|[to_mend, _]| to_mend), "bad"),
+                told(summary.calls.map(|[_, near_limit]| near_limit), "warn"),
                 gates(&summary.analysis.gates),
-                escape(origin.commit.get(..9).unwrap_or(&origin.commit)),
-                if origin.dirty { " (dirty)" } else { "" },
-            ));
+                runtime.map_or_else(String::new, |bytes| kib(*bytes)).into(),
+                used(summary, Memory::Sram).into(),
+                used(summary, Memory::Psram).into(),
+                format!(
+                    "<code>{}</code>{}",
+                    escape(origin.commit.get(..9).unwrap_or(&origin.commit)),
+                    if origin.dirty { " (dirty)" } else { "" }
+                )
+                .into(),
+            ]);
         }
     }
 }
@@ -149,18 +170,26 @@ pub fn render(levels: &[Level], has_passes: bool) -> String {
         ));
     }
     for level in levels.iter().filter(|level| !level.images.is_empty()) {
-        out.push_str(&format!("<h2>Built for {}</h2><table><thead><tr><th>image</th><th class=\"n\">runtime.bin</th><th class=\"n\">SRAM</th><th class=\"n\">PSRAM</th><th>gates</th><th>commit</th></tr></thead><tbody>",
-            escape(&level.name)
-        ));
+        out.push_str(&format!("<h2>Built for {}</h2>", escape(&level.name)));
+        let mut table = Table::new([
+            ("image", Column::Name),
+            ("to mend", Column::Number),
+            ("near its limit", Column::Number),
+            ("gates", Column::Text),
+            ("runtime.bin", Column::Number),
+            ("SRAM", Column::Number),
+            ("PSRAM", Column::Number),
+            ("commit", Column::Text),
+        ]);
         for built in &level.images {
-            row(&mut out, built);
+            row(&mut table, built);
         }
-        out.push_str("</tbody></table>");
+        out.push_str(&table.html());
     }
     document(
         "Images",
         "Images",
-        "Each image as its last build left it. The memory is the program's, code and data together, the stacks in it.",
+        "Each image as its last build left it, with how much of it calls for attention: its page begins with that. The memory is the program's, code and data together, the stacks in it.",
         &out,
     )
 }
@@ -223,10 +252,11 @@ mod tests {
             false,
         );
         for part in [
-            "<a href=\"speed/station/report.html\">station</a></td><td class=\"n\">609.4 KB</td>",
-            "<td class=\"good\">all 1 passed</td>",
-            "<td class=\"bad\">refused: copies</td>",
-            "<td class=\"warn\">reports: copies</td>",
+            "<a href=\"speed/station/report.html\">station</a></td><td class=\"n bad\" data-head=\"to mend\">",
+            "<td class=\"n\" data-head=\"runtime.bin\">609.4 KB</td>",
+            "<td class=\"good\" data-head=\"gates\">all 1 passed</td>",
+            "<td class=\"bad\" data-head=\"gates\">refused: copies</td>",
+            "<td class=\"warn\" data-head=\"gates\">reports: copies</td>",
             "its record does not read: missing field `gates`",
             "&lt;b&gt;",
             "<h2>Built for speed</h2>",
@@ -242,5 +272,16 @@ mod tests {
     #[test]
     fn a_record_without_what_is_shown_is_refused() {
         assert!(summary(b"{}").is_err());
+    }
+
+    /// A record that has more or less than this revision's still has its row, without the counts.
+    #[test]
+    fn a_record_of_another_revision_is_not_counted() {
+        assert!(record().calls.is_some());
+        let mut other: serde_json::Value =
+            serde_json::from_slice(include_bytes!("page/record.json")).expect("a record");
+        other["of another revision"] = 1.into();
+        let read = summary(other.to_string().as_bytes()).expect("it has what is shown");
+        assert_eq!(read.calls, None);
     }
 }

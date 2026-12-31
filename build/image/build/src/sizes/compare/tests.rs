@@ -771,9 +771,10 @@ fn analysed(site: u32, line: &str, passes: u64, bytes: u64) -> Report {
         generics::Generics,
     };
     let mut report = summary();
-    let mut generics = Generics::default();
-    generics.count("net::poll::<u8>", bytes / 2);
-    generics.count("net::poll::<u16>", bytes - bytes / 2);
+    let generics = Generics::of([
+        ("net::poll::<u8>", bytes / 2),
+        ("net::poll::<u16>", bytes - bytes / 2),
+    ]);
     report.analysis.parts = vec![
         Part::Copies {
             copies: Copies {

@@ -617,10 +617,15 @@ wrapper preserves Cargo artifact hashes and the image compiler flags.
 CI uploads the `*.txt` and `*.json` reports of every image it builds as its
 run's `image-reports` artifact, also when a later build fails, with their pages.
 
-Each image has its record as a page too, `report.html`: no script, nothing loaded. It has every copy of
-128 octets and more with its line, and every function marked `#[hot]` with its place. `cargo fw` writes
-the page to begin with, `target/fw/index.html`, over the images that lie there at both levels, with
-the size, the memory, the gates and the commit of each, and the page of the passes.
+Each image has its record as a page too, `report.html`: no script, nothing loaded. It begins with
+what calls for attention, computed from the record alone (`build/image/report/src/attention.rs`): what is
+to be mended (a gate that does not pass, a panic by its function, a warning), what stands at nine tenths
+of its limit or more, and the three largest copies in a loop of a level's task, frames, futures and
+functions. It has every copy of 128 octets and more with its line, and every function marked `#[hot]`
+with its place. `cargo fw` writes the page to begin with, `target/fw/index.html`, over the images that
+lie there at both levels, with how much of each is to be mended and near its limit, the size, the memory,
+the gates and the commit, and the page of the passes. Each page fits a screen of 360 px: a row of a table
+is a block there, and a name that is shortened is whole under a touch.
 
 Compiler facts are an input of the link. The wrapper writes each crate's
 taken sidecar before code generation and, beside the output of a crate

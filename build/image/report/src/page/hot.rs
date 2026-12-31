@@ -1,7 +1,7 @@
 //! The hot code of the image: each marked function, what they take of the SRAM and what they
 //! reach outside it.
 
-use super::{escape, grouped, named};
+use super::{Cell, Column, Table, escape, grouped, hint, named, short};
 use crate::hot::{HotReach, Place};
 
 /// The marked functions, and those outside the SRAM that they reach.
@@ -22,45 +22,56 @@ pub(super) fn table(out: &mut String, reach: &HotReach) {
         .len()
         .saturating_sub(reach.taken().count());
     out.push_str(&format!(
-        "<div class=\"meta\">{} functions are marked <code>#[hot]</code>. Those of the levels that the image takes have {} octets of the SRAM; {left} are of other levels and lie with the ordinary code.</div><table><thead><tr><th>function</th><th class=\"n\">octets</th><th>lies in</th><th>section</th></tr></thead><tbody>",
+        "<div class=\"meta\">{} functions are marked <code>#[hot]</code>. Those of the levels that the image takes have {} octets of the SRAM; {left} are of other levels and lie with the ordinary code.</div>",
         reach.hot_functions.len(),
         grouped(taken),
     ));
+    let mut table = Table::new([
+        ("function", Column::Name),
+        ("octets", Column::Number),
+        ("lies in", Column::Text),
+        ("section", Column::Name),
+    ]);
     for hot in &reach.hot_functions {
-        out.push_str(&format!(
-            "<tr><td>{}</td><td class=\"n\">{}</td><td class=\"{}\">{}</td><td>{}</td></tr>",
-            named(&hot.function, 80),
-            grouped(hot.size.into()),
-            match (&hot.section, hot.place) {
+        table.row([
+            named(&hot.function, 80).into(),
+            grouped(hot.size.into()).into(),
+            Cell::of(hot.place.name()).state(match (&hot.section, hot.place) {
                 (Some(_), Place::Sram) => "good",
                 (Some(_), _) => "warn",
                 (None, _) => "",
-            },
-            hot.place.name(),
-            hot.section.as_deref().map_or_else(
-                || "a level that the image does not take".to_owned(),
-                |section| format!("<code>{}</code>", escape(section)),
-            ),
-        ));
+            }),
+            hot.section
+                .as_deref()
+                .map_or_else(
+                    || "a level that the image does not take".to_owned(),
+                    |section| format!("<code>{}</code>", escape(section)),
+                )
+                .into(),
+        ]);
     }
-    out.push_str("</tbody></table>");
+    out.push_str(&table.html());
     if reach.hot_code.is_empty() {
         return;
     }
-    out.push_str("<h3>What the hot code reaches outside the SRAM</h3><table><thead><tr><th>function</th><th>lies in</th><th>by</th></tr></thead><tbody>");
+    out.push_str("<h3>What the hot code reaches outside the SRAM</h3>");
+    let mut table = Table::new([
+        ("function", Column::Name),
+        ("lies in", Column::Text),
+        ("by", Column::Name),
+    ]);
     for reached in &reach.hot_code {
-        out.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td title=\"{}\">{}</td></tr>",
-            named(&reached.function, 64),
-            reached.place.name(),
-            escape(&reached.chain.join(" -> ")),
-            escape(&super::short(
-                reached.chain.first().map_or("", String::as_str),
-                48
-            )),
-        ));
+        table.row([
+            named(&reached.function, 64).into(),
+            reached.place.name().into(),
+            hint(
+                &short(reached.chain.first().map_or("", String::as_str), 48),
+                &reached.chain.join(" -> "),
+            )
+            .into(),
+        ]);
     }
-    out.push_str("</tbody></table>");
+    out.push_str(&table.html());
 }
 
 #[cfg(test)]
@@ -110,11 +121,11 @@ mod tests {
         );
         assert!(page.contains("3 functions are marked"), "{page}");
         assert!(page.contains("have 1\u{202f}200 octets of the SRAM; 1 are of other levels"));
-        assert!(page.contains("<td class=\"good\">SRAM</td><td><code>.hot.1.text</code></td>"));
+        assert!(page.contains("<td class=\"good\" data-head=\"lies in\">SRAM</td><td class=\"long\" data-head=\"section\"><code>.hot.1.text</code></td>"));
         assert!(
-            page.contains("<td class=\"\">PSRAM</td><td>a level that the image does not take</td>")
+            page.contains("<td data-head=\"lies in\">PSRAM</td><td class=\"long\" data-head=\"section\">a level that the image does not take</td>")
         );
-        assert!(page.contains("<td title=\"a::walk -&gt; a::cold\">a::walk</td>"));
+        assert!(page.contains(">a::walk<span>a::walk -&gt; a::cold</span></span></td>"));
     }
 
     #[test]
@@ -122,6 +133,6 @@ mod tests {
         let mut page = String::new();
         table(&mut page, &reach(Vec::new(), Vec::new()));
         assert!(page.contains("No function of the image is marked"));
-        assert!(!page.contains("<table>"));
+        assert!(!page.contains("<table"));
     }
 }

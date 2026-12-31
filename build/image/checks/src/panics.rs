@@ -497,10 +497,7 @@ impl Report<'_> {
 
     /// Report differences from the budget without rejecting any site count.
     pub fn warnings(&self, contract: &Contract) -> Vec<String> {
-        let elf = match self.elf {
-            CheckedElf::Runtime => "runtime",
-            CheckedElf::Bootstrap => "bootstrap",
-        };
+        let elf = self.elf.name();
         let counts = self.counts(contract);
         let mut warnings = Vec::new();
         let mut hold = |count: usize, budget: usize, what: String, key: &str| {
