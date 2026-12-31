@@ -611,6 +611,10 @@ pub enum Rate {
     },
     /// DSSS at 1 Mb/s, the slowest: a frame of [`PAYLOAD`] octets takes 2 ms.
     Dsss1M,
+    /// MEASURE: the others of 802.11b, with the long preamble.
+    Dsss2M,
+    Cck5M5,
+    Cck11M,
     /// HE SU, 20 MHz wide, one stream by BCC. Refused by a build without HE.
     He {
         /// The HE-MCS, 0 to 9.

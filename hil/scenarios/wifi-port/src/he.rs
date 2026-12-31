@@ -321,15 +321,19 @@ fn heard(octets: &[u8], sender: Eui48) -> Result<BTreeMap<String, u64>, Refusal>
 fn dsss_by_states(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let [station, _] = STATIONS;
     joined(cx, Protection::Open, Reserves::Nothing)?;
-    let rate = Rate::Dsss1M;
-    let set = cx.device(station)?.call(SetRate { rate }, STEP)?;
-    check(set == RateSet::Set, format!("{set:?}"))?;
-    for (row, state) in [0_u32, 1, 2, 0, 0, 2, 1, 0].into_iter().enumerate() {
-        let watched = oer_hil_services_wifi_port::WatchChannel {
-            micros: state << 24 | 1_000,
-        };
-        cx.device(AP)?.call(watched, STEP)?;
-        let _wrong = at_a_rate(cx, (station, AP), &format!("dsss-{row}-state{state}"))?;
+    let rates = [Rate::Dsss1M, Rate::Dsss2M, Rate::Cck5M5, Rate::Cck11M];
+    let listening = ear::the_laptop_listens(cx, "dsss-by-states.pcap", CHANNEL)?;
+    for rate in rates {
+        let set = cx.device(station)?.call(SetRate { rate }, STEP)?;
+        check(set == RateSet::Set, format!("{set:?}"))?;
+        for (row, state) in [0_u32, 4, 4, 0].into_iter().enumerate() {
+            let watched = oer_hil_services_wifi_port::WatchChannel {
+                micros: state << 24 | 1_000,
+            };
+            cx.device(AP)?.call(watched, STEP)?;
+            let _wrong = at_a_rate(cx, (station, AP), &format!("{rate:?}-{row}-state{state}"))?;
+        }
     }
+    ear::heard(listening)?;
     Ok(())
 }

@@ -48,8 +48,8 @@ use oer_protocols_ieee80211_wire::{
     frame::ManagementSubtype,
     management::MANAGEMENT_HEADER_LEN,
     phy::{
-        Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, HtGuardInterval, HtMcs, HtRate, LegacyRate,
-        PpduBandwidth, SpatialStreams,
+        Dcm, DsssPreamble, FecCoding, HeGiLtf, HeMcs, HeRate, HtGuardInterval, HtMcs, HtRate,
+        LegacyRate, PpduBandwidth, SpatialStreams,
     },
     qos::WmmUserPriority,
     tsf::TimestampField,
@@ -371,6 +371,9 @@ impl Steady {
         self.at.set(match rate {
             service::Rate::Ofdm24M => Goes::Ofdm24M,
             service::Rate::Dsss1M => Goes::Dsss1M,
+            service::Rate::Dsss2M => Goes::Dsss(LegacyRate::Dsss2M(DsssPreamble::Long)),
+            service::Rate::Cck5M5 => Goes::Dsss(LegacyRate::Cck5M5(DsssPreamble::Long)),
+            service::Rate::Cck11M => Goes::Dsss(LegacyRate::Cck11M(DsssPreamble::Long)),
             service::Rate::Ht { mcs, width } => Goes::Ht(
                 HtMcs::new(mcs).ok_or(service::Refusal::Rate)?,
                 match width {
@@ -471,6 +474,7 @@ impl RateControl for Steadily {
             rate: match self.0.at.get() {
                 Goes::Ofdm24M => PhyRate::Legacy(LegacyRate::Ofdm24M),
                 Goes::Dsss1M => PhyRate::Legacy(LegacyRate::Dsss1M),
+                Goes::Dsss(rate) => PhyRate::Legacy(rate),
                 Goes::Ht(mcs, wide) => ht(mcs, wide, width),
                 Goes::He(rate) => PhyRate::He(rate),
             },
@@ -484,7 +488,7 @@ impl RateControl for Steadily {
         match self.0.at.get() {
             Goes::Ht(mcs, wide) => ht(mcs, wide, width),
             Goes::He(rate) => PhyRate::He(rate),
-            Goes::Ofdm24M | Goes::Dsss1M => {
+            Goes::Ofdm24M | Goes::Dsss1M | Goes::Dsss(_) => {
                 ht(const { HtMcs::new(7).unwrap() }, Width::Mhz20, width)
             }
         }
@@ -520,6 +524,8 @@ enum Goes {
     Ofdm24M,
     /// DSSS at 1 Mb/s.
     Dsss1M,
+    /// MEASURE: another of 802.11b.
+    Dsss(LegacyRate),
     /// HT, so wide where the channel is.
     Ht(HtMcs, Width),
     /// HE, 20 MHz wide.
