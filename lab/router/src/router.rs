@@ -459,13 +459,6 @@ impl Profile {
                         ))?
                     ));
                 }
-                // MEASURE (tasks/763, H2): the network manages the spectrum, 10 dB below its country's maximum.
-                for line in ["local_pwr_constraint=10", "spectrum_mgmt_required=1"] {
-                    steps.push(format!(
-                        "uci add_list {}",
-                        quote(&format!("wireless.{}.hostapd_options={line}", self.radio))?
-                    ));
-                }
                 if let Some(basic) = self.channel.he_basic_set() {
                     steps.push(format!(
                         "uci add_list {}",
@@ -586,7 +579,7 @@ struct OwnLines {
 const RADIO: OwnLines = OwnLines {
     list: "hostapd_options",
     alike: "obss_interval=|obss_interval=*[!0-9]*|he_basic_mcs_nss_set=|he_basic_mcs_nss_set=*[!0-9]*",
-    ours: "obss_interval=*|he_basic_mcs_nss_set=*|local_pwr_constraint=10|spectrum_mgmt_required=1",
+    ours: "obss_interval=*|he_basic_mcs_nss_set=*",
 };
 const NETWORK: OwnLines = OwnLines {
     list: "hostapd_bss_options",
