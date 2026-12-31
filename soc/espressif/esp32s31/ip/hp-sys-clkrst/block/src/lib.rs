@@ -404,6 +404,32 @@ impl<P: Placement> BootClocks<P> {
         });
     }
 
+    /// Let the 480 MHz PLL's calibration run: `BBPLL_CAL_STOP` cleared.
+    ///
+    /// SOURCE: ESP_IDF_4D59230D_S31_BBPLL_CALIBRATION.
+    pub fn start_baseband_pll_calibration(&mut self) {
+        self.part.modify_ana_pll_ctrl0(|w| {
+            w.clear_reg_bbpll_cal_stop();
+        });
+    }
+
+    /// Whether the 480 MHz PLL's calibration has ended (`BBPLL_CAL_END`).
+    pub fn baseband_pll_calibrated(&self) -> bool {
+        self.part.read_ana_pll_ctrl0().reg_bbpll_cal_end()
+    }
+
+    /// Whether it is held stopped (`BBPLL_CAL_STOP`), for a diagnostic record.
+    pub fn baseband_pll_calibration_is_stopped(&self) -> bool {
+        self.part.read_ana_pll_ctrl0().reg_bbpll_cal_stop()
+    }
+
+    /// Stop the 480 MHz PLL's calibration: `BBPLL_CAL_STOP` set.
+    pub fn stop_baseband_pll_calibration(&mut self) {
+        self.part.modify_ana_pll_ctrl0(|w| {
+            w.set_reg_bbpll_cal_stop();
+        });
+    }
+
     /// Let the memory PLL's calibration run: `MSPI_CAL_STOP` cleared.
     ///
     /// SOURCE: ESP-IDF b30ad8ba

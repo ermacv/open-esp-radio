@@ -1,22 +1,20 @@
 //! The loop's start and its stop on the journal of register accesses: their order, their
 //! settles, and a start that the boot's deadline ends half way.
 
-use super::{AutomaticVoltage, Devices, LoopDistance, Waits, hold_baseband_pll, start};
+use super::{AutomaticVoltage, Devices, LoopDistance, Waits, start};
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{Direction, Entry, EntryIndex, JournalLog, Probe, Unmarked};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, Trunk, VoltageMonitorClock};
-use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, CoreSupply, Plls};
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Trunk, VoltageMonitorClock};
+use oer_soc_espressif_esp32s31_ip_pmu_block::CoreSupply;
 use oer_soc_espressif_esp32s31_ip_pvt_block::VoltageMonitor;
 use oer_soc_espressif_esp32s31_knowledge::supply::CodeDistance;
 use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
 use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_pac::{
-    hp_alive_sys::HpAliveSysPllClock,
     hp_sys_clkrst::{HpSysClkrstBootClock, HpSysClkrstPvt},
-    pmu::{PmuActiveCkPower, PmuBootClock, PmuCoreSupply},
+    pmu::PmuCoreSupply,
     pvt::PvtLoop,
 };
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
@@ -147,21 +145,10 @@ fn run_to(budget: u64, end: impl FnOnce(&Log, Running<'_, '_>)) -> (Log, Result<
             log,
             instances::HpSysClkrst,
         )));
-        let (_trunk, mut shares) = hold_baseband_pll(
-            BootClocks::new(HpSysClkrstBootClock::new(Block::hooked_at(
-                log,
-                instances::HpSysClkrst,
-            ))),
-            &mut BootPower::new(PmuBootClock::new(Block::hooked_at(log, instances::Pmu))),
-            &mut PllGates::new(HpAliveSysPllClock::new(Block::hooked_at(
-                log,
-                instances::HpAliveSys,
-            ))),
-            &mut ActivePower::<Plls, _>::new(PmuActiveCkPower::new(Block::hooked_at(
-                log,
-                instances::Pmu,
-            ))),
-        );
+        let (_trunk, mut shares) = Trunk::handed_over(HpSysClkrstBootClock::new(Block::hooked_at(
+            log,
+            instances::HpSysClkrst,
+        )));
         // As the CPU clock's set-up leaves it.
         supply.supply_harts();
         let time = log.read_time();
@@ -379,50 +366,4 @@ fn a_start_that_the_deadline_ends_is_taken_down() {
             .collect();
         assert_eq!(told[reached..], stopped, "{budget}");
     }
-}
-
-/// The record begins with the hold, and the hold is these writes in this order: the baseband
-/// PLL's ties, its 480 MHz gate, its power in the active state, and last the gate of its reference. So the
-/// reference opens behind the PLL, and who runs from it starts behind both.
-#[test]
-fn the_baseband_pll_is_held_before_its_reference_opens_and_before_who_runs_from_it() {
-    let (log, _) = run(10_000);
-    let expected = Log::new(FromFacts);
-    expected.begins_at_the_reset();
-    let mut ties = PmuBootClock::new(Block::hooked_at(&expected, instances::Pmu));
-    ties.trigger_imm_hp_ck_power_1_tie_high_xpd_bbpll();
-    ties.trigger_imm_hp_ck_power_1_tie_high_xpd_bbpll_i2c();
-    ties.trigger_imm_hp_ck_power_1_tie_high_global_bbpll_icg();
-    HpAliveSysPllClock::new(Block::hooked_at(&expected, instances::HpAliveSys)).modify_hp_clk_ctrl(
-        |w| {
-            w.set_hp_spll_480m_clk_en();
-        },
-    );
-    PmuActiveCkPower::new(Block::hooked_at(&expected, instances::Pmu))
-        .modify_hp_active_hp_ck_power(|w| {
-            w.set_hp_active_xpd_bbpll().set_hp_active_xpd_bbpll_i2c();
-        });
-    HpSysClkrstBootClock::new(Block::hooked_at(&expected, instances::HpSysClkrst))
-        .modify_ref_160m_ctrl0(|w| {
-            w.set_reg_ref_160m_clk_en(ClockGate::Enabled);
-        });
-    let writes = |log: &Log| {
-        let accesses = log.accesses().into_iter();
-        let writes = accesses.filter(|access| access.direction == Direction::Write);
-        writes.collect::<Vec<_>>()
-    };
-    let hold = writes(&expected);
-    assert_eq!(writes(&log)[..hold.len()], hold);
-    let opened = log.writes_of(|at| {
-        HpSysClkrstBootClock::new(Block::hooked_at(at, instances::HpSysClkrst))
-            .read_ref_160m_ctrl0()
-            .reg_ref_160m_clk_en()
-    });
-    let [(opened, ClockGate::Enabled)] = opened[..] else {
-        panic!("the reference is opened once: {opened:?}");
-    };
-    assert!(
-        opened < placed(&log)[0].0,
-        "the loop starts behind the hold"
-    );
 }

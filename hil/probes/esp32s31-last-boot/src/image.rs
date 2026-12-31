@@ -7,9 +7,10 @@ use core::convert::Infallible;
 use embassy_futures::select::{Either, select};
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_last_boot::{
-    self as service, AskBrownout, AskConsole, AskGates, AskHarts, AskStart, CAUSES, End, Ending,
-    FAULT, Failure, Gate, Gates, HartsClock, LOAD_ANSWERED, LeaveUsb, Leaving, REFUSED, Request,
-    SayWell, Shut, Shutting, Started, Way,
+    self as service, AskBaseband, AskBrownout, AskConsole, AskGates, AskHarts, AskStart,
+    BasebandRecord, CAUSES, End, Ending, FAULT, Failure, Gate, Gates, HartsClock, LOAD_ANSWERED,
+    LeaveUsb, Leaving, REFUSED, Request, SayWell, Shut, Shutting, Started, TurnBaseband, Turning,
+    Way,
 };
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
@@ -19,7 +20,7 @@ use oer_portable_memory_placement::{Next, Place, pinned};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _, counted_at};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::brownout::{self, BrownoutDetector, BrownoutOn};
-use oer_soc_espressif_esp32s31_composition::console::{self, Device};
+use oer_soc_espressif_esp32s31_composition::console::{self, ConsoleClock, Device};
 use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
     start::{
@@ -83,11 +84,23 @@ static ASKS: Place<Next<First>, Asks> = Place::new(WakingSpscQueue::new());
 type LeaveAsks = WakingSpscQueue<Leave, 1, Notify, Notify>;
 static LEAVES_USB: Place<Next<Next<First>>, LeaveAsks> = Place::new(WakingSpscQueue::new());
 
-/// The gate that the host asked to be shut, on its way to the future that owns the gates.
-type GateAsks = WakingSpscQueue<Gate, 1, Notify, Notify>;
+/// What the host asked of the clocks, on its way to the future that owns the gates.
+type GateAsks = WakingSpscQueue<Turn, 1, Notify, Notify>;
 static GATES: Place<Next<Next<Next<First>>>, GateAsks> = Place::new(WakingSpscQueue::new());
 /// The right to the place of what that future and the console's tell each other.
 pub type OfTold = Next<Next<Next<Next<First>>>>;
+/// The console's share of its PLL, on its way to that future while the console is off, and on its way back.
+type Lends = WakingSpscQueue<ConsoleClock, 1, Notify, Notify>;
+static LENT: Place<Next<OfTold>, Lends> = Place::new(WakingSpscQueue::new());
+static GIVEN_BACK: Place<Next<Next<OfTold>>, Lends> = Place::new(WakingSpscQueue::new());
+
+/// What the future with the gates is asked for.
+#[derive(Clone, Copy)]
+enum Turn {
+    Shut(Gate),
+    /// The 480 MHz PLL off and back.
+    Baseband,
+}
 
 /// How long the console is off USB.
 #[derive(Clone, Copy)]
@@ -96,6 +109,8 @@ enum Leave {
     ComeBack,
     /// For the rest of the program.
     ForGood,
+    /// Until its PLL was off and is back.
+    WithThePll,
 }
 
 oer_soc_espressif_family_platform_runtime::entry!(entered, Port, ends = crate::ends::Twice);
@@ -138,12 +153,16 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     };
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     let (clocks, shares) = chip.clocks.running();
-    let mut device = console::device(hart.router(), chip.console, console_usb, shares.console);
+    let device = console::device(hart.router(), chip.console, console_usb, shares.console);
     let (writer, rights) = chip.rights.next();
     let (asks, rights) = rights.next();
     let (leaves, rights) = rights.next();
     let (gates, rights) = rights.next();
-    let (told, _rights) = rights.next();
+    let (told, rights) = rights.next();
+    let (lent, rights) = rights.next();
+    let (given_back, _rights) = rights.next();
+    let (lend, mut lent) = LENT.take(lent).split();
+    let (mut give_back, given_back) = GIVEN_BACK.take(given_back).split();
     let told: &Told = TOLD.take(told);
     let (shut, mut to_shut) = GATES.take(gates).split();
     let (ask, asked) = ASKS.take(asks).split();
@@ -171,6 +190,9 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         crypto: chip.crypto_clocks.sharing(shares.crypto),
         monitor: chip.monitor_clock,
         parts: chip.radio,
+        flash_share: shares.flash,
+        flash: crate::flash::driver(chip.flash),
+        cache: chip.cache,
     };
     pinned!(
         gates = async {
@@ -178,9 +200,21 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             owners.tell(told, None);
             owners.tell_harts(told, None, &gates_timer);
             loop {
-                let gate = received(&mut to_shut).await;
-                settled(&gates_timer).await;
-                owners = owners.shut(gate, told, &gates_timer).await;
+                match received(&mut to_shut).await {
+                    Turn::Shut(gate) => {
+                        settled(&gates_timer).await;
+                        owners = owners.shut(gate, told, &gates_timer).await;
+                    }
+                    Turn::Baseband => {
+                        let console;
+                        (owners, console) = owners
+                            .turn_baseband(received(&mut lent), told, &gates_timer)
+                            .await;
+                        give_back.ready().await.send(console);
+                        crate::gates::alone(told, &gates_timer).await;
+                        crate::baseband::heard();
+                    }
+                }
             }
         }
     );
@@ -192,7 +226,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         asking,
     };
     pinned!(
-        host = async { match served(&mut device, &on_hart, &mut host, &mut left, &timer).await {} }
+        host = async {
+            let pll = PllAway { lend, given_back };
+            match served(device, &on_hart, &mut host, &mut left, pll, &timer).await {}
+        }
     );
     let lines = chip.software_interrupts;
     // Its word outlives a software reset (`HW_S31_SOFTWARE_LINE_OUTLIVES_RESET_20261224`):
@@ -239,13 +276,20 @@ struct Host {
     asking: Asking,
 }
 
+/// The console's ends of the way by which its share of the PLL goes and comes back.
+struct PllAway {
+    lend: WakingSpscSender<'static, ConsoleClock, 1, Notify, Notify>,
+    given_back: WakingSpscReceiver<'static, ConsoleClock, 1, Notify, Notify>,
+}
+
 /// Serve the host over the console, which is taken off USB and put back as the host asks: its
 /// guard's end is the one, and the next [`Device::on`] the other.
 async fn served(
-    device: &mut Device<ConsoleUsb>,
+    mut device: Device<ConsoleUsb>,
     hart: &OnHart<0>,
     host: &mut Host,
     left: &mut WakingSpscReceiver<'static, Leave, 1, Notify, Notify>,
+    mut pll: PllAway,
     timer: &Timer<'_>,
 ) -> ! {
     loop {
@@ -288,12 +332,17 @@ async fn served(
         match leave {
             Leave::ComeBack => {}
             Leave::ForGood => core::future::pending().await,
+            Leave::WithThePll => {
+                let (rest, clock) = device.rest();
+                pll.lend.ready().await.send(clock);
+                device = rest.sharing(received(&mut pll.given_back).await);
+            }
         }
     }
 }
 
 /// The next of what was asked.
-async fn received<T: Copy>(asked: &mut WakingSpscReceiver<'static, T, 1, Notify, Notify>) -> T {
+async fn received<T>(asked: &mut WakingSpscReceiver<'static, T, 1, Notify, Notify>) -> T {
     loop {
         if let Some(asked) = asked.try_receive() {
             return asked;
@@ -377,7 +426,7 @@ impl service::Observer for Observing {}
 struct Asking {
     ask: WakingSpscSender<'static, Way, 1, Notify, Notify>,
     leave: WakingSpscSender<'static, Leave, 1, Notify, Notify>,
-    shut: WakingSpscSender<'static, Gate, 1, Notify, Notify>,
+    shut: WakingSpscSender<'static, Turn, 1, Notify, Notify>,
     told: &'static Told,
     well: Well,
     started: Started,
@@ -412,7 +461,7 @@ impl service::Commander for Asking {
     }
 
     async fn shut(&mut self, Shut(gate): Shut) -> Shutting {
-        self.shut.ready().await.send(gate);
+        self.shut.ready().await.send(Turn::Shut(gate));
         Shutting
     }
 
@@ -422,6 +471,17 @@ impl service::Commander for Asking {
 
     async fn ask_harts(&mut self, _: AskHarts) -> HartsClock {
         self.told.harts.read()
+    }
+
+    async fn turn_baseband(&mut self, _: TurnBaseband) -> Turning {
+        self.shut.ready().await.send(Turn::Baseband);
+        self.leave.ready().await.send(Leave::WithThePll);
+        Turning
+    }
+
+    async fn ask_baseband(&mut self, _: AskBaseband) -> BasebandRecord {
+        self.told.heard();
+        crate::baseband::record()
     }
 
     async fn say_well(&mut self, _: SayWell) -> service::Well {

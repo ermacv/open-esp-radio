@@ -5,6 +5,7 @@ use oer_portable_values_address_space::{Address, Offset};
 use oer_protocols_host_link_line::text;
 use oer_protocols_host_link_wire::Text;
 use oer_soc_espressif_esp32s31_drivers_automatic_voltage as automatic_voltage;
+use oer_soc_espressif_esp32s31_drivers_baseband_pll as baseband_pll;
 use oer_soc_espressif_esp32s31_drivers_bias_reference as bias_reference;
 use oer_soc_espressif_esp32s31_drivers_cache as cache;
 use oer_soc_espressif_esp32s31_drivers_cpu_clock as cpu_clock;
@@ -198,26 +199,17 @@ pub(crate) fn cpu_clock(
 /// `active`, whatever stage left it running and whatever this chip carries. Known values alone, no wait and no failure.
 /// It gives the tree as it is once somebody runs from it, and the loop's right to.
 pub(crate) fn hold_shared_pll(
-    clock: boot::BootClockTree,
+    mut clock: boot::BootClockTree,
     active: &mut Active,
 ) -> (boot::SharedClockTree, VoltagesPll) {
-    let boot::BootClockTree {
-        clocks,
-        divider,
-        memory_divider,
-        mut gates,
-        mut power,
-    } = clock;
+    let last = baseband_pll::hold(baseband_pll::Devices {
+        clocks: &mut clock.clocks,
+        gates: &mut clock.gates,
+        power: &mut clock.power,
+        active,
+    });
     // The other holders are the next program's: it gives the same shares out anew.
-    let (trunk, Shares { voltage, .. }) =
-        automatic_voltage::hold_baseband_pll(clocks, &mut power, &mut gates, active);
-    let shared = boot::SharedClockTree {
-        trunk,
-        divider,
-        memory_divider,
-        gates,
-        power,
-    };
+    let (shared, Shares { voltage, .. }) = clock.share_out(last);
     (shared, voltage)
 }
 

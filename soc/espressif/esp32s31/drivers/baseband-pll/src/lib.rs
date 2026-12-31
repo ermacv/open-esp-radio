@@ -1,0 +1,124 @@
+#![no_std]
+#![forbid(unsafe_code)]
+
+//! The BBPLL, 480 MHz, and the gate of its 160 MHz reference. The flash behind its tuning, the
+//! USB console, the radio, the voltage's loop and the crypto blocks run from it, each by its share
+//! ([`Shares`](oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::Shares)).
+//!
+//! - [`hold`]: a start holds it on. An earlier stage left it running, so it is not calibrated.
+//! - [`take_down`]: it goes off. The tree's words are nobody's trunk by then, which every share is given
+//!   back for ([`Trunk::rejoin`](oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::Trunk::rejoin)).
+//! - [`bring_up`]: it comes back, calibrated.
+
+#[cfg(test)]
+extern crate std;
+
+use oer_portable_machine_mmio::Placement;
+use oer_portable_time_contracts_clock::Clock;
+use oer_portable_time_values::{Deadlines, Duration};
+use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, Reference160Open};
+use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls};
+use oer_soc_espressif_family_boot::wait::{BootDeadline, BootWait, WaitFailure};
+
+#[cfg(test)]
+mod tests;
+
+/// The devices that switch the PLL.
+pub struct Devices<'a, P: Placement, Q: Placement, R: Placement, S: Placement> {
+    /// The keeper's words: the PLL's calibration and its reference's gate.
+    pub clocks: &'a mut BootClocks<P>,
+    /// The PLL's 480 MHz gate.
+    pub gates: &'a mut PllGates<Q>,
+    /// The PLL's immediate ties.
+    pub power: &'a mut BootPower<R>,
+    /// The PLL's power in the active state.
+    pub active: &'a mut ActivePower<Plls, S>,
+}
+
+impl<P: Placement, Q: Placement, R: Placement, S: Placement> Devices<'_, P, Q, R, S> {
+    /// The PLL's ties, its clock's gate and its power in the active state, to which a wake returns.
+    ///
+    /// SOURCE: ESP_IDF_B30AD8BA_S31_BBPLL_ENABLE.
+    fn power_on(&mut self) {
+        self.power.tie_baseband_pll();
+        self.gates.open_bbpll_480m();
+        self.active.keep_baseband_pll();
+    }
+}
+
+/// The wait for the calibration's end. The vendor waits for it without a limit; the bound is that of the CPU
+/// PLL's, which ends within 12 us (HW_S31_CPU_PLL_CALIBRATION_20261230). How long this one takes is
+/// not known.
+pub const CALIBRATION: BootWait = const {
+    match BootWait::new("bbpll-calibration", Duration::from_millis(1)) {
+        Ok(wait) => wait,
+        Err(_) => panic!("a boot wait has a nonzero bound"),
+    }
+};
+
+/// Hold the PLL on, as an earlier stage left it running, and open the gate of its 160 MHz reference: the
+/// proof by which the tree's shares are given out.
+///
+/// SOURCE: ESP_IDF_B30AD8BA_S31_BBPLL_ENABLE; HW_S31_BBPLL_HELD_20261225 (what a chip reads
+/// without it).
+pub fn hold<P: Placement, Q: Placement, R: Placement, S: Placement>(
+    mut devices: Devices<'_, P, Q, R, S>,
+) -> Reference160Open {
+    devices.power_on();
+    devices.clocks.open_reference_160m()
+}
+
+/// Switch the PLL off: its ties low, its 480 MHz gate shut, its power out of the active state, so that a wake
+/// leaves it off. Nobody runs from it: its shares came back for `clocks`, and with them the
+/// 160 MHz reference's gate was shut.
+///
+/// SOURCE: ESP-IDF 4d59230d
+/// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:169-175` (`clk_ll_bbpll_disable`).
+pub fn take_down<P: Placement, Q: Placement, R: Placement, S: Placement>(
+    devices: Devices<'_, P, Q, R, S>,
+) {
+    let Devices {
+        clocks: _,
+        gates,
+        power,
+        active,
+    } = devices;
+    power.untie_baseband_pll();
+    gates.close_bbpll_480m();
+    active.release_baseband_pll();
+}
+
+/// Bring the PLL back behind [`take_down`]: on as [`hold`] has it, then its calibration run to its end and
+/// stopped, and last the gate of the 160 MHz reference.
+///
+/// The vendor's clock tree switches it on without a calibration and notes that one is due; what restores
+/// it behind a sleep runs one, and this is that order. The clock of the LP system's analog-I2C master,
+/// which that code opens too, stands open from the reset on and nobody shuts it.
+///
+/// SOURCE: ESP_IDF_4D59230D_S31_BBPLL_CALIBRATION.
+///
+/// # Errors
+/// The calibration did not end within [`CALIBRATION`] or `deadline`: the PLL is on and not calibrated, the
+/// reference's gate shut, and nobody has a share.
+pub fn bring_up<P, Q, R, S, C, D>(
+    mut devices: Devices<'_, P, Q, R, S>,
+    deadline: &BootDeadline<'_, C, D>,
+) -> Result<Reference160Open, WaitFailure>
+where
+    P: Placement,
+    Q: Placement,
+    R: Placement,
+    S: Placement,
+    C: Clock<D> + ?Sized,
+    D: Deadlines,
+{
+    devices.power_on();
+    let clocks = devices.clocks;
+    clocks.start_baseband_pll_calibration();
+    deadline.poll(CALIBRATION, || {
+        clocks.baseband_pll_calibrated().then_some(())
+    })?;
+    clocks.stop_baseband_pll_calibration();
+    Ok(clocks.open_reference_160m())
+}

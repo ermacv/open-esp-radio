@@ -17,6 +17,8 @@ oer_protocols_host_link_wire::messages! {
     endpoint Shut = "last-boot/shut" => Shutting;
     endpoint AskGates = "last-boot/gates" => Gates;
     endpoint AskHarts = "last-boot/harts" => HartsClock;
+    endpoint TurnBaseband = "last-boot/baseband" => Turning;
+    endpoint AskBaseband = "last-boot/baseband-record" => BasebandRecord;
     topic Ending = "last-boot/ending";
     topic Well = "last-boot/said-well";
     topic Started = "last-boot/started";
@@ -26,6 +28,8 @@ oer_protocols_host_link_wire::messages! {
     topic Shutting = "last-boot/shutting";
     topic Gates = "last-boot/gates-are";
     topic HartsClock = "last-boot/harts-clock";
+    topic Turning = "last-boot/turning";
+    topic BasebandRecord = "last-boot/baseband-was";
 }
 
 /// End the program.
@@ -284,6 +288,83 @@ pub enum Trouble {
     Voltage,
 }
 
+/// Switch the 480 MHz PLL off for [`OFF_FOR_MS`] and bring it back, the console taken off USB before. What
+/// runs from the PLL is at rest meanwhile: the voltage's loop, the crypto clocks, both references, and the
+/// flash, which stays on the crystal for the rest of the program.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct TurnBaseband;
+
+/// The console leaves once this answer had its time to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Turning;
+
+/// How long the PLL is off, in milliseconds.
+pub const OFF_FOR_MS: u32 = 3_000;
+
+/// Ask for the record of the last turn, of this start or of one before it: the memory that holds it outlives a
+/// reset, and not a cut of the power.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskBaseband;
+
+/// How far a turn came, and what the PLL's words were.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct BasebandRecord {
+    /// None where the memory holds no record.
+    pub reached: Option<Reached>,
+    /// Before anything was taken down.
+    pub before: Baseband,
+    /// While the PLL was off: its switches alone, since the analog bus runs from it.
+    pub off: u8,
+    /// Behind the way back.
+    pub back: Baseband,
+    /// From the first tie to the calibration's end, in microseconds; zero for one that did not end.
+    pub calibrated_us: u32,
+}
+
+/// The last step that a turn ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Reached {
+    /// The words before are kept.
+    Kept,
+    /// The console is off USB, and its clocks closed.
+    ConsoleOff,
+    /// The flash runs from the crystal.
+    FlashOnTheCrystal,
+    /// The PLL is off.
+    Off,
+    /// The PLL is on and calibrated.
+    On,
+    /// All of it but the flash runs from the PLL again; the console is asked back.
+    Back,
+    /// The host was heard behind it.
+    Heard,
+}
+
+/// The words of the PLL.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Baseband {
+    /// By [`GATE_480M`] and the others behind it.
+    pub switches: u8,
+    /// The registers of its analog block at [`ANALOG`]; none where a transaction of the bus did not end.
+    pub analog: Option<[u8; ANALOG.len()]>,
+}
+
+/// The bits of [`Baseband::switches`]: the 480 MHz gate, the two power bits of the active state, the gate of the
+/// 160 MHz reference, and the calibration's end and its stop.
+pub const GATE_480M: u8 = 1;
+pub const POWER: u8 = 2;
+pub const POWER_I2C: u8 = 4;
+pub const REFERENCE_160M: u8 = 8;
+pub const CALIBRATED: u8 = 16;
+pub const CALIBRATION_STOPPED: u8 = 32;
+
+/// The registers of the analog block `BBPLL` that are kept: all that the register model has.
+pub const ANALOG: [u8; 10] = [0, 1, 2, 3, 4, 5, 6, 8, 9, 0xa];
+/// The one of them that the hardware writes: the calibration's flags and the PLL's lock, bit 7.
+pub const ANALOG_FLAGS: u8 = 8;
+/// The lock's bit there.
+pub const LOCKED: u8 = 1 << 7;
+
 oer_protocols_host_link_device::service! {
     /// The requests of the last-boot service.
     pub enum Request (observer = Observer, commands = Command, commander = Commander) {
@@ -296,5 +377,7 @@ oer_protocols_host_link_device::service! {
         Shut(Shut) => command shut,
         AskGates(AskGates) => command ask_gates,
         AskHarts(AskHarts) => command ask_harts,
+        TurnBaseband(TurnBaseband) => command turn_baseband,
+        AskBaseband(AskBaseband) => command ask_baseband,
     }
 }

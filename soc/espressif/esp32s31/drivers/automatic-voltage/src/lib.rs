@@ -13,12 +13,12 @@
 //!
 //! The loop's clocks come from the BBPLL, which stays on while it runs. The flash, the
 //! console and the radio run from it too, so the bootstrap holds it on every chip, whether
-//! the loop starts or not ([`hold_baseband_pll`]), and [`start`] asks for the loop's
+//! the loop starts or not (`drivers/baseband-pll`), and [`start`] asks for the loop's
 //! share of it.
 //!
 //! **While the harts run from a PLL.** The vendor stops the loop when the CPU goes to the
-//! crystal, as it does before a sleep, and starts it after. No code here changes the CPU's clock
-//! behind the bootstrap; the light sleep does not take the loop down yet, and keeps the
+//! crystal, as it does before a sleep, and starts it after. So does who takes the CPU's clock down
+//! (`drivers/cpu-clock`); the light sleep does not take the loop down yet, and keeps the
 //! PLLs and every domain on.
 //!
 //! **It holds the count at rest.** Under a load of both harts the count dips below the lower
@@ -34,15 +34,10 @@ extern crate std;
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::{Deadlines, Duration};
-use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block as clkrst;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
-    BootClocks, Share, Shares, Trunk, VoltageMonitorClock, holder, node,
-};
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Share, VoltageMonitorClock, holder, node};
 use oer_soc_espressif_esp32s31_ip_pmu_block as pmu;
-use oer_soc_espressif_esp32s31_ip_pmu_block::{
-    ActivePower, BootPower, CoreSupply, Drive, LoopCodes, Plls,
-};
+use oer_soc_espressif_esp32s31_ip_pmu_block::{CoreSupply, Drive, LoopCodes};
 use oer_soc_espressif_esp32s31_ip_pvt_block as pvt;
 use oer_soc_espressif_esp32s31_ip_pvt_block::VoltageMonitor;
 pub use oer_soc_espressif_esp32s31_ip_pvt_block::{DelayCells, LoopDistance};
@@ -50,32 +45,6 @@ use oer_soc_espressif_family_boot::wait::{BootDeadline, BootWait, WaitFailure};
 
 #[cfg(test)]
 mod tests;
-
-/// Hold the BBPLL on: its ties, its clock's gate, its power in the active state, to
-/// which a wake returns, and the gate of its 160 MHz reference. An earlier stage left it running, and the flash's and the console's
-/// clocks come from it too, so it is opened and never taken down. From here on it has
-/// holders: each has its share, and `clocks` is the tree's trunk.
-///
-/// SOURCE: ESP_IDF_B30AD8BA_S31_BBPLL_ENABLE; HW_S31_BBPLL_HELD_20261225 (what a chip reads
-/// without it).
-pub fn hold_baseband_pll<P, Q, R, S>(
-    mut clocks: BootClocks<S>,
-    power: &mut BootPower<P>,
-    gates: &mut PllGates<Q>,
-    active: &mut ActivePower<Plls, R>,
-) -> (Trunk<S>, Shares)
-where
-    P: Placement,
-    Q: Placement,
-    R: Placement,
-    S: Placement,
-{
-    power.tie_baseband_pll();
-    gates.open_bbpll_480m();
-    active.keep_baseband_pll();
-    let last = clocks.open_reference_160m();
-    clocks.share_out(last)
-}
 
 /// The devices the loop works through, lent as long as it runs.
 pub struct Devices<

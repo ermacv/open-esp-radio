@@ -62,6 +62,22 @@ impl<P: Placement> PllGates<P> {
         });
     }
 
+    /// Close it.
+    ///
+    /// SOURCE: ESP-IDF 4d59230d
+    /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:169-175`
+    /// (`clk_ll_bbpll_disable`).
+    pub fn close_bbpll_480m(&mut self) {
+        self.part.modify_hp_clk_ctrl(|w| {
+            w.clear_hp_spll_480m_clk_en();
+        });
+    }
+
+    /// Whether it is open, for a diagnostic record.
+    pub fn bbpll_480m_is_open(&self) -> bool {
+        self.part.read_hp_clk_ctrl().hp_spll_480m_clk_en()
+    }
+
     /// Open the memory PLL's 500-MHz clock (`HP_MPLL_500M_CLK_EN`).
     ///
     /// SOURCE: ESP-IDF 4d80c1b2

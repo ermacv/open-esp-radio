@@ -19,6 +19,11 @@ back by itself.
 In the same way it takes the harts to the crystal, switches the CPU PLL off, and brings them back by the
 driver's set-up that the bootstrap runs, with the voltage's loop stopped before and started again behind.
 
+It switches the 480 MHz PLL off and brings it back in the same way, with its console off USB, since the console
+runs from it. The record of that turn, the PLL's words before and behind it among them, lies in memory that a reset keeps. The
+flash goes to the crystal by its driver's own take, whose code runs from SRAM, and stays there: the sweep of its timings is
+the bootstrap's.
+
 A second future has the owner of the cores: by it a program restarts the chip or ends by a
 fault, and nothing else in the image can.
 

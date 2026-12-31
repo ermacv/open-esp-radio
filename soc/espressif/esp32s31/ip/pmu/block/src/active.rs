@@ -250,6 +250,25 @@ impl<P: Placement> ActivePower<Plls, P> {
         });
     }
 
+    /// Leave the BBPLL and its analog-I²C interface without power in the active state: a wake
+    /// does not bring them back.
+    ///
+    /// SOURCE: as [`BootPower::untie_baseband_pll`](crate::BootPower::untie_baseband_pll).
+    pub fn release_baseband_pll(&mut self) {
+        self.set_pll_power(PllPower {
+            bbpll: Power::Off,
+            bbpll_i2c: Power::Off,
+            ..self.pll_power()
+        });
+    }
+
+    /// Whether the active state gives the BBPLL and its analog-I²C interface power, for a
+    /// diagnostic record.
+    pub fn keeps_baseband_pll(&self) -> [bool; 2] {
+        let power = self.pll_power();
+        [power.bbpll.on(), power.bbpll_i2c.on()]
+    }
+
     /// Keep the memory PLL and its analog-I²C interface powered in the
     /// active state.
     pub fn keep_memory_pll(&mut self) {

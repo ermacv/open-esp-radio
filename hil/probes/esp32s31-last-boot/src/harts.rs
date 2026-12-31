@@ -147,8 +147,8 @@ impl Owners {
         words.cycles.store(cycles_per_ms(timer), SeqCst);
     }
 
-    /// The voltage's loop stopped, then the harts to the crystal and their PLL off.
-    pub fn rest_on_crystal(&mut self, timer: &Timer<'_>) -> Option<Trouble> {
+    /// The voltage's loop stopped, where one runs.
+    pub fn stop_loop(&mut self) {
         let CoreVoltageParts {
             supply,
             monitor,
@@ -163,6 +163,11 @@ impl Owners {
             },
             &mut self.voltage,
         ));
+    }
+
+    /// The voltage's loop stopped, then the harts to the crystal and their PLL off.
+    pub fn rest_on_crystal(&mut self, timer: &Timer<'_>) -> Option<Trouble> {
+        self.stop_loop();
         let Lent {
             clocks,
             divider,
@@ -213,6 +218,12 @@ impl Owners {
         if up.is_err() {
             return Some(Trouble::Up);
         }
+        self.start_loop(timer)
+    }
+
+    /// The voltage's loop started again, on a chip that carries its calibration.
+    pub fn start_loop(&mut self, timer: &Timer<'_>) -> Option<Trouble> {
+        let deadline = BootDeadline::start(timer, BOOT_BUDGET);
         let CoreVoltageParts {
             supply,
             monitor,

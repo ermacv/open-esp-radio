@@ -46,7 +46,58 @@ pub struct Device<I: Entry> {
     hears: Hears<'static, HandlerNotify<Esp32s31>>,
     /// What the link goes on from, which the first stream is given.
     before: Before,
-    _runs_from: ConsoleClock,
+    runs_from: ConsoleClock,
+}
+
+/// The console off, without its share of the PLL, which may go off now. It goes back into
+/// a [`Device`] by the share alone.
+#[must_use = "the console's block goes back to nobody"]
+pub struct AtRest<I: Entry> {
+    block: hw::UsbConsole,
+    line: Line<I>,
+    hears: Hears<'static, HandlerNotify<Esp32s31>>,
+    before: Before,
+}
+
+impl<I: Entry> AtRest<I> {
+    /// The console with its share of the PLL again. Writes nothing.
+    pub fn sharing(self, clock: ConsoleClock) -> Device<I> {
+        let Self {
+            block,
+            line,
+            hears,
+            before,
+        } = self;
+        Device {
+            block,
+            line,
+            hears,
+            before,
+            runs_from: clock,
+        }
+    }
+}
+
+impl<I: Entry> Device<I> {
+    /// Give the console's share of the PLL back. It is off by then: its last guard ([`On`]) took it off the
+    /// host's bus and closed its clocks. A console no guard of this program had is on, as the
+    /// boot handed it over, and goes with the PLL without a leave.
+    pub fn rest(self) -> (AtRest<I>, ConsoleClock) {
+        let Self {
+            block,
+            line,
+            hears,
+            before,
+            runs_from,
+        } = self;
+        let rest = AtRest {
+            block,
+            line,
+            hears,
+            before,
+        };
+        (rest, runs_from)
+    }
 }
 
 impl<I: Entry<Byte: LineByte<0>>> Device<I> {
@@ -122,6 +173,6 @@ where
         line: router.bind(token, part),
         hears,
         before,
-        _runs_from: clock,
+        runs_from: clock,
     }
 }

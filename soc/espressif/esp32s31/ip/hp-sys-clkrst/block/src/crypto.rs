@@ -133,10 +133,7 @@ impl<P: Placement> CryptoClockWords<P> {
         self,
         share: Share<node::Reference240, holder::Crypto>,
     ) -> CryptoClocks<P> {
-        CryptoClocks {
-            words: self,
-            _share: share,
-        }
+        CryptoClocks { words: self, share }
     }
 }
 
@@ -145,7 +142,7 @@ impl<P: Placement> CryptoClockWords<P> {
 pub struct CryptoClocks<P: Placement = At<instances::HpSysClkrst>> {
     words: CryptoClockWords<P>,
     /// The right to run from the reference: who changes it takes the group first.
-    _share: Share<node::Reference240, holder::Crypto>,
+    share: Share<node::Reference240, holder::Crypto>,
 }
 
 /// The crypto blocks' clocks, on from one source. Its destructor switches them off.
@@ -156,6 +153,16 @@ pub struct CryptoClocksOn<'c, P: Placement = At<instances::HpSysClkrst>> {
 }
 
 impl<P: Placement> CryptoClocks<P> {
+    /// The words and the share again: the group is off, as its last guard left it.
+    pub fn into_parts(
+        self,
+    ) -> (
+        CryptoClockWords<P>,
+        Share<node::Reference240, holder::Crypto>,
+    ) {
+        (self.words, self.share)
+    }
+
     /// The group's word, as it lies.
     pub fn read(&self) -> crypto_ctrl0::R {
         self.words.word.read_crypto_ctrl0()

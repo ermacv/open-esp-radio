@@ -127,8 +127,7 @@ impl<P: Placement> BootPower<P> {
     }
 
     /// Tie the BBPLL high: its power and its analog-I²C power, then its clock
-    /// gate. No boot user ties it low: the console's clock comes from it too, and an
-    /// earlier stage left it running.
+    /// gate.
     ///
     /// SOURCE: ESP_IDF_B30AD8BA_S31_BBPLL_ENABLE;
     /// HW_S31_VOLTAGE_MONITOR_20261224 (it runs at our program's start).
@@ -137,6 +136,19 @@ impl<P: Placement> BootPower<P> {
         self.part.trigger_imm_hp_ck_power_1_tie_high_xpd_bbpll_i2c();
         self.part
             .trigger_imm_hp_ck_power_1_tie_high_global_bbpll_icg();
+    }
+
+    /// Tie the BBPLL low: its clock gate, then its power and its analog-I²C power. Nothing runs
+    /// from it.
+    ///
+    /// SOURCE: ESP-IDF 4d59230d
+    /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:169-175`
+    /// (`clk_ll_bbpll_disable`).
+    pub fn untie_baseband_pll(&mut self) {
+        self.part
+            .trigger_imm_hp_ck_power_1_tie_low_global_bbpll_icg();
+        self.part.trigger_imm_hp_ck_power_1_tie_low_xpd_bbpll();
+        self.part.trigger_imm_hp_ck_power_1_tie_low_xpd_bbpll_i2c();
     }
 
     /// Tie the memory PLL high: its clock gate, its power, then its
