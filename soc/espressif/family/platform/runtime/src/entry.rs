@@ -203,6 +203,9 @@ _runtime_secondary_report_h\hart:
     li a1, 11
     csrr t1, 0xbcb
     bne t1, t0, _runtime_secondary_report_h\hart
+    li a1, 12
+    csrr t1, 0xbcc
+    bne t1, t0, _runtime_secondary_report_h\hart
     PMA_PROGRAM
     fence.i
     .option push
