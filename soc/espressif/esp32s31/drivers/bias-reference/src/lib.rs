@@ -34,10 +34,10 @@ use oer_ip_espressif_i2c_ana_mst_block::{
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_values_bounded::Length;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
-use oer_soc_espressif_esp32s31_ip_lp_ana_block::bias::{
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::bias::{
     BG_O_DONE_FLAG, CODE, EXT_CODE, IR_FORCE_CODE, IR_RESETB, O_DONE_FLAG,
 };
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
 pub use oer_soc_espressif_esp32s31_knowledge::bias::BiasCode;
 use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline, BootWait, WaitFailure};
 

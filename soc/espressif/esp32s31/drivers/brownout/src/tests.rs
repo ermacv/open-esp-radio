@@ -5,17 +5,16 @@
 
 use oer_ip_espressif_i2c_ana_mst_block::registers::{Transport, dictionaries::ReadWrite};
 use oer_ip_espressif_i2c_ana_mst_model::{AnalogAsWritten, Command, HostScript, OnTheBus};
+use oer_ip_espressif_lp_ana_block::registers::Brownout;
 use oer_portable_machine_mmio::Block;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{
     Access, Direction, Entry, JournalLog, RunDuration, RunInstant, Unmarked,
 };
 use oer_portable_time_values::Duration;
+use oer_portable_values_bounded::bits::U32;
+use oer_soc_espressif_esp32s31_pac::analog_i2c::{Address, Host};
 use oer_soc_espressif_esp32s31_pac::instances;
-use oer_soc_espressif_esp32s31_pac::{
-    analog_i2c::{Address, Host},
-    lp_ana::LpAnaBrownout,
-};
 use oer_soc_espressif_esp32s31_testing_models::analog::bus_view;
 use oer_soc_espressif_esp32s31_testing_models::bus_alone::BusAlone;
 use oer_soc_espressif_esp32s31_testing_models::regions;
@@ -67,10 +66,8 @@ fn run_profile(
     ));
     let outcome = {
         let log = &log;
-        let mut detector = BrownoutDetector::new(LpAnaBrownout::new(Block::hooked_at(
-            log,
-            instances::LpAnaPeri,
-        )));
+        let mut detector =
+            BrownoutDetector::new(Brownout::new(Block::hooked_at(log, instances::LpAnaPeri)));
         let mut bus = Transport::new(Block::hooked_at(log, instances::I2cAnaMst));
         let clock = log.read_time();
         let deadline =
@@ -93,7 +90,7 @@ fn detector_words(log: &Log) -> Vec<u32> {
 /// Whether the run left mode 0's event armed.
 fn armed(log: &Log) -> bool {
     let mut words = detector_words(log);
-    LpAnaBrownout::host(&mut words)
+    Brownout::host(&mut words)
         .expect("memory holds the part")
         .read_bod_mode0_cntl()
         .bod_mode0_intr_ena()
@@ -144,20 +141,20 @@ fn the_series_then_the_threshold_then_the_enable_and_nothing_read_back() {
     assert_eq!(accesses[last_detector].direction, Direction::Write);
     assert!(armed(&log));
     let mut words = detector_words(&log);
-    let view = LpAnaBrownout::host(&mut words).expect("memory holds the part");
+    let view = Brownout::host(&mut words).expect("memory holds the part");
     let mode0 = view.read_bod_mode0_cntl();
     assert_eq!(
         (
-            mode0.bod_mode0_intr_wait(),
-            mode0.bod_mode0_reset_wait(),
+            mode0.bod_mode0_intr_wait().get(),
+            mode0.bod_mode0_reset_wait().get(),
             mode0.bod_mode0_close_flash_ena(),
             mode0.bod_mode0_pd_rf_ena(),
             mode0.bod_mode0_reset_ena(),
             mode0.bod_mode0_reset_sel(),
         ),
         (
-            PROFILE.settings.interrupt_wait,
-            PROFILE.settings.reset_wait,
+            2,
+            0x3ff,
             FlashAction::FlashSuspended,
             RfAction::RfPoweredDown,
             ResetAction::Reset,
@@ -282,7 +279,7 @@ fn the_boot_s_deadline_ends_the_threshold_by_its_wait_s_name() {
 /// What `drive` does to a detector whose words the bootstrap left, but for the reset's own bits:
 /// `before` changes them first. The journal, and the accesses of `drive` alone.
 fn driven(
-    before: impl FnOnce(&mut LpAnaBrownout<At<'_>>),
+    before: impl FnOnce(&mut Brownout<At<'_>>),
     drive: impl FnOnce(BrownoutDetector<At<'_>>),
 ) -> (Log, Vec<Access>) {
     let log = JournalLog::new(BusAlone::new(
@@ -290,7 +287,7 @@ fn driven(
         AnalogAsWritten::new(ANSWERED),
     ));
     let begun = {
-        let part = || LpAnaBrownout::new(Block::hooked(&log));
+        let part = || Brownout::new(Block::hooked(&log));
         let mut detector = BrownoutDetector::new(part());
         detector.configure_mode0(SETTINGS);
         detector.enable_event();
@@ -329,7 +326,7 @@ fn a_detector_that_stands_as_wanted_is_taken_without_a_write() {
 /// bus is left alone.
 #[test]
 fn a_detector_that_differs_is_set_up_anew_and_armed_last() {
-    let changes: [fn(&mut LpAnaBrownout<At<'_>>); 5] = [
+    let changes: [fn(&mut Brownout<At<'_>>); 5] = [
         |part| {
             part.modify_bod_mode0_cntl(|w| {
                 w.set_bod_mode0_reset_ena(ResetAction::NoReset);
@@ -405,7 +402,7 @@ fn the_switch_off_is_the_vendor_s_but_for_the_threshold() {
     );
     let (vendor, _) = driven(|_| {}, |_| {});
     let begun = vendor.accesses().len();
-    let mut part = LpAnaBrownout::new(Block::hooked(&vendor));
+    let mut part = Brownout::new(Block::hooked(&vendor));
     // brownout_ll_ana_reset_enable(false)
     part.modify_fib_enable(|w| {
         w.clear_bod_mode1_fib();
@@ -413,7 +410,7 @@ fn the_switch_off_is_the_vendor_s_but_for_the_threshold() {
     part.modify_bod_mode1_cntl(|w| {
         w.clear_bod_mode1_reset_ena();
     });
-    let mode0: [fn(&mut LpAnaBrownout<At<'_>>); 9] = [
+    let mode0: [fn(&mut Brownout<At<'_>>); 9] = [
         // brownout_ll_set_intr_wait_cycles(2)
         |part| {
             part.modify_bod_mode0_cntl(|w| {

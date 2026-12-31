@@ -10,7 +10,6 @@ description = "ESP32-S31 bias reference: the chip's own code from its maker, or 
 [dependencies]
 oer-ip-espressif-i2c-ana-mst-block = { path = "../../../../../ip/espressif/i2c-ana-mst/block" }
 oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block = { path = "../../../../../soc/espressif/esp32s31/ip/i2c-ana-mst-mem/block" }
-oer-soc-espressif-esp32s31-ip-lp-ana-block = { path = "../../ip/lp-ana/block" }
 oer-soc-espressif-family-boot = { path = "../../../family/boot" }
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }

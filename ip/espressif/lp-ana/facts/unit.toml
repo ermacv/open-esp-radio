@@ -1,0 +1,16 @@
+# How the LP analog peripheral's block divides among its owners. It asks for no clock: the
+# header of the ESP32-S31 names none for the detector's counts, and that of the ESP32-C5
+# says LP_FAST_CLK (ESP_IDF_4D59230D_C5_LP_ANALOG_PERI).
+
+[inputs]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_ANALOG_PERI_REG_H"]
+
+[[divisions]]
+name = "Brownout"
+registers = ["LP_ANA_BOD_MODE0_CNTL", "LP_ANA_BOD_MODE1_CNTL", "LP_ANA_FIB_ENABLE"]
+description = "The brownout detector: the control words of its two modes, and the enables that give mode 1 to the analog hardware or to software."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_ANALOG_PERI_REG_H"]
+
+[undivided]
+registers = ["LP_ANA_VDD_SOURCE_CNTL", "LP_ANA_PG_GLITCH_CNTL", "LP_ANA_INT_RAW", "LP_ANA_INT_ST", "LP_ANA_INT_ENA", "LP_ANA_INT_CLR", "LP_ANA_LP_INT_RAW", "LP_ANA_LP_INT_ST", "LP_ANA_LP_INT_ENA", "LP_ANA_LP_INT_CLR", "LP_ANA_DATE"]
+reason = "No owner yet: the bootstrap reaches only its boot part's words."

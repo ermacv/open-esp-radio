@@ -71,6 +71,11 @@ use crate::{
 pub type MainWatchdog0 = ShutWatchdog<At<instances::Timg0>>;
 /// Timer group one's main watchdog.
 pub type MainWatchdog1 = ShutWatchdog<At<instances::Timg1>>;
+/// The brownout detector, off or being set up.
+pub type BrownoutDetector =
+    oer_ip_espressif_lp_ana_block::BrownoutDetector<At<instances::LpAnaPeri>>;
+/// The brownout detector while it watches the supply.
+pub type BrownoutOn = oer_ip_espressif_lp_ana_block::BrownoutOn<At<instances::LpAnaPeri>>;
 /// The words of timer group zero's frequency counter, which measures the slow clocks.
 pub type FrequencyCounter0 = Shut<Calibration<At<instances::Timg0>>, clocks::Bus>;
 
@@ -274,9 +279,7 @@ impl Root {
                     radio_clocks.pmu_modem_gating,
                 ),
             },
-            brownout: oer_soc_espressif_esp32s31_ip_lp_ana_block::BrownoutDetector::new(
-                lp_ana_brownout,
-            ),
+            brownout: oer_ip_espressif_lp_ana_block::BrownoutDetector::new(lp_ana_brownout),
             analog: AnalogBus::new(
                 crate::peripherals::analog_bus::AnalogBus::new(
                     analog_bus.i2c_ana_mst,
@@ -514,10 +517,8 @@ impl Root {
                 console_events: self.console_events,
                 table: self.table,
                 // Running since the bootstrap set it up (`drivers/brownout`).
-                brownout: oer_soc_espressif_esp32s31_ip_lp_ana_block::BrownoutOn::handed_over(
-                    oer_soc_espressif_esp32s31_ip_lp_ana_block::BrownoutDetector::new(
-                        lp_ana_brownout,
-                    ),
+                brownout: oer_ip_espressif_lp_ana_block::BrownoutOn::handed_over(
+                    oer_ip_espressif_lp_ana_block::BrownoutDetector::new(lp_ana_brownout),
                 ),
                 aes: crate::peripherals::aes::AesParts::new(aes),
                 crypto_clocks: crate::peripherals::crypto_clocks::CryptoClockWords::new(
@@ -714,7 +715,7 @@ pub struct Bootstrap {
     /// The PMU's radio words, put at rest before any program runs.
     pub radio_power: RadioPower,
     /// The brownout detector's IP device.
-    pub brownout: oer_soc_espressif_esp32s31_ip_lp_ana_block::BrownoutDetector,
+    pub brownout: BrownoutDetector,
     /// The analog bus with its master's clock, off, for the bootstrap's
     /// users of the analog registers.
     pub analog: AnalogBus,

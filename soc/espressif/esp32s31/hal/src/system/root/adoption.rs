@@ -1,9 +1,9 @@
 //! Owned adapters of the family adoption driver. Startup order is not HAL policy.
 use super::rights::{ClockCounter, ConsoleEvents, Cpu1Line, Hart1Mail, Hart1Work};
 use super::{
-    AddressFuseRegisters, CacheCounters, CoreControlRegisters, EntropyRegisters, Group0, Group1,
-    InterruptBlocks, MacInterruptEventRegisters, MainWatchdog0, MainWatchdog1, RadioParts,
-    ResetCauseRegisters, SoftwareInterrupts, SystemTimer, Uart0ClockRegisters,
+    AddressFuseRegisters, BrownoutOn, CacheCounters, CoreControlRegisters, EntropyRegisters,
+    Group0, Group1, InterruptBlocks, MacInterruptEventRegisters, MainWatchdog0, MainWatchdog1,
+    RadioParts, ResetCauseRegisters, SoftwareInterrupts, SystemTimer, Uart0ClockRegisters,
 };
 use crate::peripherals::entropy::Generator;
 use crate::peripherals::software_interrupt::{FromCpu1, FromCpu1Irq, WakeLine};
@@ -90,7 +90,7 @@ pub struct RuntimeResources {
     pub(super) rights: super::ProgramRights,
     pub(super) console_events: Right<ConsoleEvents>,
     pub(super) table: Right<TableRight>,
-    pub(super) brownout: oer_soc_espressif_esp32s31_ip_lp_ana_block::BrownoutOn,
+    pub(super) brownout: BrownoutOn,
     pub(super) aes: crate::peripherals::aes::AesParts,
     pub(super) crypto_clocks: crate::peripherals::crypto_clocks::CryptoClockWords,
     pub(super) ecc: crate::peripherals::ecc::EccParts,
@@ -194,7 +194,7 @@ pub struct Hardware {
     pub cores: Cores,
     /// The brownout detector, which watches the supply since the bootstrap set it up. Its driver
     /// switches it off and on (`drivers/brownout`); let go, it watches on.
-    pub brownout: oer_soc_espressif_esp32s31_ip_lp_ana_block::BrownoutOn,
+    pub brownout: BrownoutOn,
     /// The CPU AES block.
     pub aes: crate::peripherals::aes::AesParts,
     /// The gates, the resets and the sources of the crypto blocks, whose group is made with the
