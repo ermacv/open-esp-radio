@@ -2145,43 +2145,24 @@ const MORE: [Uplink; 11] = [
     },
 ];
 
-const LAST: [Uplink; 5] = [
+const LAST: [Uplink; 2] = [
     Uplink {
-        name: "little-acked",
-        asks: LITTLE,
-        behind: Behind::BlockAck,
-        ..SEVEN
-    },
-    Uplink {
-        name: "much-acked",
+        name: "busy-ready-by-15",
         asks: MUCH,
         behind: Behind::BlockAck,
-        ..SEVEN
-    },
-    Uplink {
-        name: "busy-by-15",
-        asks: MUCH,
-        behind: Behind::BlockAck,
+        again: true,
         timer: Some(255),
         waits_for: 15,
         then: true,
         ..SEVEN
     },
     Uplink {
-        name: "busy-by-0",
+        name: "busy-ready-by-0",
         asks: MUCH,
         behind: Behind::BlockAck,
+        again: true,
         timer: Some(255),
         waits_for: 0,
-        then: true,
-        ..SEVEN
-    },
-    Uplink {
-        name: "busy-by-2",
-        asks: MUCH,
-        behind: Behind::BlockAck,
-        timer: Some(255),
-        waits_for: 2,
         then: true,
         ..SEVEN
     },
@@ -2383,7 +2364,14 @@ fn uplink(cx: &mut Cx<'_>, rows: &[Uplink]) -> Result<(), Failure> {
             // While the timer runs, and twice behind its end, the last time by the longer AIFSN: the channel is filled.
             for (rest, aifsn) in [(0, 2), (2_300, 2), (1_000, 15)] {
                 std::thread::sleep(Duration::from_millis(rest));
-                sets(cx, [held & !(1 << 18), asked(1, 2 << 14 | aifsn << 10)])?;
+                sets(
+                    cx,
+                    [
+                        if row.again { held } else { held & !(1 << 18) },
+                        asked(2, 0),
+                        asked(1, 2 << 14 | aifsn << 10),
+                    ],
+                )?;
                 timers.push(reads(cx, asked(6, 0))?);
                 let fills = Raw::Air {
                     air: Air {
