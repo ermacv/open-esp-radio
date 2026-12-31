@@ -8,7 +8,7 @@ use oer_hil_host_air::{Fcs, Records, Refusal, radiotap};
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Need};
 use oer_hil_services_wifi_port::{
     Agree, Agreed, COLOR, Category, HeCarriers, HeGuard, Join, Key, Long, Pace, Protection, Rate,
-    RateSet, Reserves, Send, SetRate, Traffic,
+    RateSet, Reserves, Send, SetRate, Traffic, Width,
 };
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::{
