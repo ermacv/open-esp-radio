@@ -200,14 +200,14 @@ impl Claimed {
         self.element.ask((), by).into_operation()
     }
 
-    /// The check ended: the peer's Commit, its element a point.
-    pub fn completed<A>(self, completion: Completion<A>) -> Result<PeerCommit, SaeFailure> {
+    /// The check ended: the peer's Commit, its element a point, for the place that comes behind this one's.
+    pub fn completed<A>(&self, completion: Completion<A>) -> Result<PeerCommit, SaeFailure> {
         Ok(PeerCommit {
             point: completion
                 .answer(&self.element)?
                 .ok_or(SaeFailure::PointOffCurve)?,
-            salt: self.salt,
-            scalar: self.scalar,
+            salt: self.salt.duplicate(),
+            scalar: self.scalar.duplicate(),
         })
     }
 }
@@ -217,6 +217,17 @@ pub(super) struct PeerCommit {
     salt: KeyseedSalt,
     scalar: curve::Scalar,
     point: Point,
+}
+
+impl PeerCommit {
+    /// Another owner of the same, which erases itself too: for the place that comes behind this one's.
+    pub fn duplicate(&self) -> Self {
+        Self {
+            salt: self.salt.duplicate(),
+            scalar: self.scalar.duplicate(),
+            point: self.point.duplicate(),
+        }
+    }
 }
 
 /// What a Commit of `scalar` and `element` says.
@@ -287,29 +298,29 @@ impl Hunt {
         })
     }
 
-    /// The round's x has the point `candidate`, or none: the next round, the
-    /// password element, or none within the method's limit.
+    /// The round's x has the point `candidate`, or none: the password element, `None` as this is the next
+    /// round, or a failure where there is none within the method's limit.
     fn completed<E: Engines>(
-        self,
+        &mut self,
         candidate: &Candidate,
         key: &[u8; 12],
         password: &SaePassword,
         engines: &mut E,
-    ) -> Result<Progress<ElementPart, Point>, SaeFailure> {
-        let Self {
-            counter, mut found, ..
-        } = self;
-        found.or(candidate);
+    ) -> Result<Option<Point>, SaeFailure> {
+        self.found.or(candidate);
         // Read from the last of the rounds that always run on.
-        if counter >= MINIMUM_PWE_ITERATIONS
-            && let Some(point) = found.point()
+        if self.counter >= MINIMUM_PWE_ITERATIONS
+            && let Some(point) = self.found.point()
         {
-            return Ok(Progress::Done(point));
+            return Ok(Some(point));
         }
-        match counter.checked_add(1) {
-            Some(next) if next <= MAXIMUM_PWE_ITERATIONS => Ok(Progress::Next(
-                ElementPart::Hunting(Self::round(key, password, next, found, engines)?),
-            )),
+        match self.counter.checked_add(1) {
+            Some(next) if next <= MAXIMUM_PWE_ITERATIONS => {
+                self.round =
+                    Round::new(key, password.as_bytes(), next, engines).map_err(hash_stopped)?;
+                self.counter = next;
+                Ok(None)
+            }
             Some(_) | None => Err(SaeFailure::NoPasswordElement),
         }
     }
@@ -349,17 +360,18 @@ impl ElementPart {
         }
     }
 
+    /// Its operation ended: the password element, or `None` as another one is owed.
     fn completed<A, E: Engines>(
-        self,
+        &mut self,
         completion: Completion<A>,
         credential: &SaeCredential,
         (local, peer): (Eui48, Eui48),
         engines: &mut E,
-    ) -> Result<Progress<Self, Point>, SaeFailure> {
+    ) -> Result<Option<Point>, SaeFailure> {
         match self {
-            Self::Token(times) => Ok(Progress::Done(completion.answer(&times)?)),
+            Self::Token(times) => Ok(Some(completion.answer(times)?)),
             Self::Hunting(hunt) => {
-                let candidate = completion.answer(&hunt)?;
+                let candidate = completion.answer(hunt)?;
                 hunt.completed(
                     &candidate,
                     &max_min(local, peer),
@@ -402,6 +414,18 @@ pub(super) struct OwnCommit {
     pub values: SaeCommitValues,
 }
 
+impl OwnCommit {
+    /// Another owner of the same, which erases itself too: for the place that comes behind this one's.
+    pub fn duplicate(&self) -> Self {
+        Self {
+            pwe: self.pwe.duplicate(),
+            rand: self.rand.duplicate(),
+            scalar: self.scalar.duplicate(),
+            values: self.values,
+        }
+    }
+}
+
 impl OwnPart {
     pub fn operation<'a, A>(&'a self, by: &A, credential: &'a SaeCredential) -> Operation<'a, A> {
         match self {
@@ -410,33 +434,29 @@ impl OwnPart {
         }
     }
 
-    /// Its operation ended. The random numbers are drawn once the password
-    /// element is there.
+    /// Its operation ended: the Commit, or `None` as another one is owed. The random numbers are drawn once the
+    /// password element is there.
     pub fn completed<A, E: Engines, R: RandomSource>(
-        self,
+        &mut self,
         completion: Completion<A>,
         credential: &SaeCredential,
         between: (Eui48, Eui48),
         (engines, random): (&mut E, &mut R),
-    ) -> Result<Progress<Self, OwnCommit>, SaeFailure> {
+    ) -> Result<Option<OwnCommit>, SaeFailure> {
         match self {
-            Self::Element(element) => Ok(Progress::Next(
-                match element.completed(completion, credential, between, engines)? {
-                    Progress::Next(element) => Self::Element(element),
-                    Progress::Done(pwe) => Self::masked(pwe, random)?,
-                },
-            )),
+            Self::Element(element) => {
+                if let Some(pwe) = element.completed(completion, credential, between, engines)? {
+                    *self = Self::masked(pwe, random)?;
+                }
+                Ok(None)
+            }
             Self::Mask(masking) => {
-                let element = completion.answer(&masking)?.negated();
-                let Masking {
-                    pwe, rand, scalar, ..
-                } = masking;
-                let values = commit_values(&scalar, &element);
-                Ok(Progress::Done(OwnCommit {
-                    pwe,
-                    rand,
-                    scalar,
-                    values,
+                let element = completion.answer(masking)?.negated();
+                Ok(Some(OwnCommit {
+                    pwe: masking.pwe.duplicate(),
+                    rand: masking.rand.duplicate(),
+                    scalar: masking.scalar.duplicate(),
+                    values: commit_values(&masking.scalar, &element),
                 }))
             }
         }
@@ -530,31 +550,30 @@ impl KeysPart {
         }
     }
 
+    /// Its operation ended: the keys, or `None` as another one is owed.
     pub fn completed<A, E: Engines>(
-        self,
+        &mut self,
         completion: Completion<A>,
         Commits { own, peer }: Commits<'_>,
         engines: &mut E,
-    ) -> Result<Progress<Self, SaeKeys>, SaeFailure> {
-        Ok(match self {
-            Self::Product(step) => {
-                Progress::Next(Self::Sum(PlusPeerElement(completion.answer(&step)?)))
-            }
-            Self::Sum(step) => Progress::Next(Self::Secret(TimesOwnNumber(
-                completion
-                    .answer(&step)?
-                    .ok_or(SaeFailure::InfiniteSecret)?,
-            ))),
-            Self::Secret(step) => Progress::Done(
-                SaeKeys::derive(
+    ) -> Result<Option<SaeKeys>, SaeFailure> {
+        *self = match self {
+            Self::Product(step) => Self::Sum(PlusPeerElement(completion.answer(step)?)),
+            Self::Sum(step) => Self::Secret(TimesOwnNumber(
+                completion.answer(step)?.ok_or(SaeFailure::InfiniteSecret)?,
+            )),
+            Self::Secret(step) => {
+                return SaeKeys::derive(
                     &peer.salt,
-                    completion.answer(&step)?.x().octets(),
+                    completion.answer(step)?.x().octets(),
                     (&own.scalar, &peer.scalar),
                     (own.values, commit_values(&peer.scalar, &peer.point)),
                     engines,
                 )
-                .map_err(hash_stopped)?,
-            ),
-        })
+                .map(Some)
+                .map_err(hash_stopped);
+            }
+        };
+        Ok(None)
     }
 }

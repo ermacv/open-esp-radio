@@ -73,8 +73,8 @@ use oer_protocols_ieee80211_wire::status::StatusCode;
 
 use super::anti_clogging::{SaeTokenKey, SaeTokenPeriod, SaeTokenRefused};
 use super::computation::{
-    Asking, Claimed, Commits, ElementPart, KeysPart, OwnCommit, OwnPart, PeerCommit, Progress,
-    SaeCredential, SaeFailure,
+    Asking, Claimed, Commits, ElementPart, KeysPart, OwnCommit, OwnPart, PeerCommit, SaeCredential,
+    SaeFailure,
 };
 use super::{
     Eui48, Likeness, Pmk, Pmkid, SAE_CONFIRM_LEN, SAE_PRIME_LEN, SaeError, SaeKeys, SaeUnread,
@@ -658,15 +658,15 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
         };
         let exchange = place.slot(&mut self.exchanges);
         // Our Commit stands on the password element of its method.
-        let sent = match core::mem::replace(exchange, Exchange::Free) {
+        let sent = match &*exchange {
             Exchange::Committed {
                 method: earlier,
                 own,
                 peer: answered,
                 ..
-            } if earlier == method && answered == peer => Some(own),
+            } if *earlier == method && *answered == peer => Some(own.duplicate()),
             Exchange::Checking(earlier, _) if earlier.method == method => {
-                earlier.sent.map(|sent| sent.own)
+                earlier.sent.as_ref().map(|sent| sent.own.duplicate())
             }
             Exchange::Free
             | Exchange::Checking(..)
@@ -1046,27 +1046,26 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
         let local = self.local.get();
         for exchange in self.exchanges.iter_mut() {
             let peer = exchange.peer();
-            let next = match core::mem::replace(exchange, Exchange::Free) {
-                Exchange::Checking(admitted, Turn::Out) => {
-                    admitted.completed(completion, local, lent.credential, lent.engines)
+            let ended = match exchange {
+                Exchange::Checking(_, Turn::Out) => {
+                    exchange.checked(completion, local, lent.credential, lent.engines)
                 }
-                Exchange::Computing(computing, Asking::Out) => {
-                    computing.completed(completion, local, until, lent)
+                Exchange::Computing(_, Asking::Out) => {
+                    exchange.computed(completion, local, until, lent)
                 }
-                other => {
-                    *exchange = other;
-                    continue;
-                }
+                Exchange::Free
+                | Exchange::Checking(..)
+                | Exchange::Computing(..)
+                | Exchange::Committed { .. }
+                | Exchange::Accepted { .. }
+                | Exchange::Refused(..) => continue,
             };
-            *exchange = match next {
-                Ok(next) => next,
-                Err(failure) => {
-                    self.counts.count(failure);
-                    peer.map_or(Exchange::Free, |peer| {
-                        Exchange::Refused(peer, Refused::Failed)
-                    })
-                }
-            };
+            if let Err(failure) = ended {
+                self.counts.count(failure);
+                *exchange = peer.map_or(Exchange::Free, |peer| {
+                    Exchange::Refused(peer, Refused::Failed)
+                });
+            }
             return;
         }
     }
@@ -1168,130 +1167,116 @@ impl SaeCounts {
     }
 }
 
-impl Admitted {
-    /// The check of its element ended: our Commit is next, or the keys when
-    /// the station has it already.
-    fn completed<E: Engines>(
-        self,
+/// What an exchange is behind an operation of its own. It stays in its place: what goes on from one of its states to the
+/// next is written there by its parts, and the state that is left erases its own.
+impl Exchange {
+    /// The check of the station's element ended: our Commit is next, or the keys when the station has it already.
+    fn checked<E: Engines>(
+        &mut self,
         completion: Completion<ResponderAsker>,
         local: Eui48,
         credential: &SaeCredential,
         engines: &mut E,
-    ) -> Result<Exchange, SaeFailure> {
-        let Self {
-            peer,
-            method,
-            commit,
-            sent,
-        } = self;
-        let commit = commit.completed(completion)?;
-        Ok(Exchange::Computing(
-            match sent {
-                Some(Sent { own, confirm }) => Computing::Keys {
-                    peer,
-                    method,
-                    commit,
-                    own,
-                    early: confirm.map_or(Early::Awaited, Early::Came),
-                    part: KeysPart::new(),
-                },
-                None => Computing::Own {
-                    peer,
-                    method,
-                    commit,
-                    part: OwnPart::Element(ElementPart::new(
-                        method,
-                        credential,
-                        local,
-                        peer.get(),
-                        engines,
-                    )?),
-                },
+    ) -> Result<(), SaeFailure> {
+        let Self::Checking(
+            Admitted {
+                peer,
+                method,
+                commit,
+                sent,
             },
-            Asking::Owed,
-        ))
+            _,
+        ) = &*self
+        else {
+            return Ok(());
+        };
+        let (peer, method) = (*peer, *method);
+        let commit = commit.completed(completion)?;
+        let next = match sent {
+            Some(Sent { own, confirm }) => Computing::Keys {
+                peer,
+                method,
+                commit,
+                own: own.duplicate(),
+                early: confirm.map_or(Early::Awaited, Early::Came),
+                part: KeysPart::new(),
+            },
+            None => Computing::Own {
+                peer,
+                method,
+                commit,
+                part: OwnPart::Element(ElementPart::new(
+                    method,
+                    credential,
+                    local,
+                    peer.get(),
+                    engines,
+                )?),
+            },
+        };
+        *self = Self::Computing(next, Asking::Owed);
+        Ok(())
     }
-}
 
-impl Computing {
-    /// Its operation ended: what the exchange is then. `until` bounds the
-    /// wait for the Confirm.
-    fn completed<E: Engines, R: RandomSource>(
-        self,
+    /// An operation of our Commit or of the keys ended. `until` bounds the wait for the Confirm.
+    fn computed<E: Engines, R: RandomSource>(
+        &mut self,
         completion: Completion<ResponderAsker>,
         local: Eui48,
         until: Instant,
         lent: SaeLent<'_, E, R>,
-    ) -> Result<Exchange, SaeFailure> {
-        let next = match self {
-            Self::Own {
+    ) -> Result<(), SaeFailure> {
+        let Self::Computing(computing, asking) = self else {
+            return Ok(());
+        };
+        *asking = Asking::Owed;
+        match computing {
+            Computing::Own {
                 peer,
                 method,
                 commit,
                 part,
             } => {
-                match part.completed(
-                    completion,
-                    lent.credential,
-                    (local, peer.get()),
-                    (lent.engines, lent.random),
-                )? {
-                    Progress::Next(part) => Self::Own {
-                        peer,
-                        method,
-                        commit,
-                        part,
-                    },
-                    Progress::Done(own) => Self::Keys {
-                        peer,
-                        method,
-                        commit,
+                let between = (local, peer.get());
+                let numbers = (lent.engines, lent.random);
+                if let Some(own) = part.completed(completion, lent.credential, between, numbers)? {
+                    *computing = Computing::Keys {
+                        peer: *peer,
+                        method: *method,
+                        commit: commit.duplicate(),
                         own,
                         early: Early::Never,
                         part: KeysPart::new(),
-                    },
+                    };
                 }
             }
-            Self::Keys {
+            Computing::Keys {
                 peer,
                 method,
                 commit,
                 own,
                 early,
                 part,
-            } => match part.completed(
-                completion,
-                Commits {
-                    own: &own,
-                    peer: &commit,
-                },
-                lent.engines,
-            )? {
-                Progress::Next(part) => Self::Keys {
-                    peer,
-                    method,
-                    commit,
-                    own,
-                    early,
-                    part,
-                },
-                Progress::Done(keys) => {
-                    return Ok(Exchange::Committed {
-                        peer,
-                        method,
-                        own,
+            } => {
+                let commits = Commits { own, peer: commit };
+                if let Some(keys) = part.completed(completion, commits, lent.engines)? {
+                    let confirms = match early {
+                        Early::Never | Early::Awaited => Confirms::Awaited,
+                        Early::Came(confirm) => Confirms::Early(*confirm),
+                    };
+                    *self = Self::Committed {
+                        peer: *peer,
+                        method: *method,
+                        own: own.duplicate(),
                         keys,
                         say: Say::Owed,
-                        confirms: match early {
-                            Early::Never | Early::Awaited => Confirms::Awaited,
-                            Early::Came(confirm) => Confirms::Early(confirm),
-                        },
+                        confirms,
                         until,
-                    });
+                    };
                 }
-            },
-        };
-        Ok(Exchange::Computing(next, Asking::Owed))
+            }
+        }
+        Ok(())
     }
 }
 

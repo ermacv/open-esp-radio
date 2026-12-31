@@ -101,20 +101,20 @@ impl SaeCommitting {
         let Self {
             local,
             peer,
-            part,
+            mut part,
             asker,
             ..
         } = self;
         Ok(
             match part.completed(completion, credential, (local, peer), lent)? {
-                Progress::Next(part) => Progress::Next(Self {
+                None => Progress::Next(Self {
                     local,
                     peer,
                     part,
                     asking: Asking::Owed,
                     asker,
                 }),
-                Progress::Done(own) => Progress::Done(SaeCommitted { own, asker }),
+                Some(own) => Progress::Done(SaeCommitted { own, asker }),
             },
         )
     }
@@ -213,16 +213,21 @@ impl SaeKeying {
         completion: Completion<StationAsker>,
         engines: &mut E,
     ) -> Result<Option<SaeKeys>, SaeFailure> {
-        self.step = match core::mem::replace(&mut self.step, Step::Over) {
-            Step::Check(claimed) => Step::Keys(claimed.completed(completion)?, KeysPart::new()),
-            Step::Keys(peer, part) => {
-                match part.completed(completion, Commits { own, peer: &peer }, engines)? {
-                    Progress::Next(part) => Step::Keys(peer, part),
-                    Progress::Done(keys) => return Ok(Some(keys)),
+        let ended = match &mut self.step {
+            Step::Check(claimed) => match claimed.completed(completion) {
+                Ok(peer) => {
+                    self.step = Step::Keys(peer, KeysPart::new());
+                    Ok(None)
                 }
-            }
+                Err(failure) => Err(failure),
+            },
+            Step::Keys(peer, part) => part.completed(completion, Commits { own, peer }, engines),
             Step::Over => return Ok(None),
         };
+        if !matches!(ended, Ok(None)) {
+            self.step = Step::Over;
+            return ended;
+        }
         self.asking = Asking::Owed;
         Ok(None)
     }
