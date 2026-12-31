@@ -27,11 +27,9 @@ pub struct Pma {
     pub entries: Vec<PmaEntry>,
 }
 
-/// A write the entry makes and reads back: a CSR and its value.
+/// A write the entry makes: a CSR and its value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PmaWrite {
-    /// The reported index: the entry number, plus 0x100 for an address CSR.
-    pub index: u32,
     pub csr: u16,
     pub value: u32,
 }
@@ -71,9 +69,6 @@ impl PmaWindow {
             .collect()
     }
 }
-
-/// The reported index of an address CSR write is the entry plus this.
-pub const PMA_ADDRESS_INDEX: u32 = 0x100;
 
 impl Pma {
     /// The chain of `facts`: each range ascending and disjoint from the last,
@@ -180,14 +175,12 @@ impl Pma {
         let mut writes = Vec::new();
         for entry in 0..self.csrs.entries {
             writes.push(PmaWrite {
-                index: u32::from(entry),
                 csr: self.csrs.cfg_csr.saturating_add(entry),
                 value: self.csrs.disabled,
             });
         }
         for (entry, programmed) in (0_u16..).zip(&self.entries) {
             writes.push(PmaWrite {
-                index: u32::from(entry) | PMA_ADDRESS_INDEX,
                 csr: self.csrs.addr_csr.saturating_add(entry),
                 value: programmed
                     .end
@@ -195,7 +188,6 @@ impl Pma {
                     .unwrap_or(0),
             });
             writes.push(PmaWrite {
-                index: u32::from(entry),
                 csr: self.csrs.cfg_csr.saturating_add(entry),
                 value: programmed.config,
             });
@@ -264,13 +256,12 @@ mod tests {
     }
 
     #[test]
-    fn the_chain_disables_every_entry_first_then_ascends_with_read_back() {
+    fn the_chain_disables_every_entry_first_then_ascends() {
         let pma = Pma::of(&tracked("esp32s31")).expect("S31 PMA chain");
         let writes = pma.writes();
         let entries = usize::from(pma.csrs.entries);
         // Every entry disabled before any is programmed.
         for (entry, write) in writes.iter().take(entries).enumerate() {
-            assert_eq!(write.index, u32::try_from(entry).unwrap());
             assert_eq!(write.csr, pma.csrs.cfg_csr + u16::try_from(entry).unwrap());
             assert_eq!(write.value, pma.csrs.disabled);
         }

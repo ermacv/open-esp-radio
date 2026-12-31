@@ -25,16 +25,9 @@ _start:
     csrw mtvec, t0
     BOOTSTRAP_CLEAR
     call _bootstrap_enable_fpu
-    // The chip's PMA chain, each write read back, before the first PSRAM
-    // access: the ROM's entries leave PSRAM unwritable. Its outcome goes to
-    // `bootstrap_main` (`a0` zero, or the failed kind with `a1` the write's
-    // index, `a2` the value written, `a3` the value read), which reports it
-    // once the console is up.
-    PMA_PROGRAM 8f, {pma_failed}
-    li a0, 0
-8:
-    mv a2, t0
-    mv a3, t1
+    // The chip's PMA chain, before the first PSRAM access: the ROM's entries
+    // leave PSRAM unwritable.
+    PMA_PROGRAM
     fence.i
     tail bootstrap_main
 9:
@@ -57,7 +50,6 @@ _bootstrap_trap:
 "#,
     mie = const oer_portable_machine_riscv::machine::status::MIE,
     boot_hart = const oer_soc_espressif_family_contracts_layout::boot::BOOT_HART,
-    pma_failed = const crate::startup::PMA_FAILED,
 );
 
 #[cfg(target_feature = "f")]

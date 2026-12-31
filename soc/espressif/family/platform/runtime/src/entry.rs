@@ -91,7 +91,7 @@ _runtime_enable_fpu:
 // fault stub, aligned as `mtvec` in CLIC mode needs (keeping the inherited vector mode), reports
 // ENTERED and waits for the boot hart's ACK, which follows the boot word's
 // retirement. It then refuses any PMP entry, disables every PMA entry and
-// programs the chip's chain with a read-back of each write, synchronizes its
+// programs the chip's chain, synchronizes its
 // instruction fetch, installs `gp`, its PSRAM task stack and the FPU, and
 // tail-calls its Rust root. It never initializes data or BSS: the boot hart
 // did. Any fault stores its kind and observations, then FAULT, and waits.
@@ -159,7 +159,7 @@ _runtime_secondary_report_h\hart:
     li a1, 3
     csrr t1, pmpcfg3
     bne t1, t0, _runtime_secondary_report_h\hart
-    PMA_PROGRAM _runtime_secondary_report_h\hart, {kind_pma}
+    PMA_PROGRAM
     fence.i
     .option push
     .option norelax
@@ -189,7 +189,6 @@ _runtime_secondary_report_h\hart:
     fault = const crate::secondary::FAULT,
     kind_exception = const crate::secondary::EarlyKind::Exception as u32,
     kind_pmp = const crate::secondary::EarlyKind::Pmp as u32,
-    kind_pma = const crate::secondary::EarlyKind::Pma as u32,
 );
 
 // Each secondary hart's entry marker, its one `SecondaryEntry` mint and its

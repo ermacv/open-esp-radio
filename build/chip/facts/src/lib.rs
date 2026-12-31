@@ -42,7 +42,7 @@ mod vectors;
 pub use isr_stack::{IsrStackAllocation, isr_stack_with_margin};
 pub use layers::{Layers, Source, chain, resolve};
 pub use model::*;
-pub use pma::{PMA_ADDRESS_INDEX, Pma, PmaEntry, PmaWindow, PmaWrite};
+pub use pma::{Pma, PmaEntry, PmaWindow, PmaWrite};
 pub use vectors::Vectors;
 
 /// The keys of a chip layer that hold the image registry, not facts

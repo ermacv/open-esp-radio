@@ -16,9 +16,7 @@ use oer_soc_espressif_esp32s31_hal::system::{
     boot,
     root::{Bootstrap, Root},
 };
-use oer_soc_espressif_family_boot::{
-    BootFailure, PmaReadback, boot_clock::BootClock, mmu, wait::BootDeadline,
-};
+use oer_soc_espressif_family_boot::{BootFailure, boot_clock::BootClock, mmu, wait::BootDeadline};
 use oer_soc_espressif_family_drivers_usb_serial_jtag::early::Speaks;
 use oer_soc_espressif_family_memory_map::Layout;
 use oer_soc_espressif_family_platform_bootstrap::{
@@ -49,9 +47,6 @@ pub struct Resources<'a> {
     /// place in flash, which the image pipeline places linearly.
     pub flash_image: Address<mmu::Flash>,
     pub flash_capacity: Offset,
-    /// What the entry's PMA program left: the chain, or the write that did
-    /// not read back.
-    pub pma: Result<(), PmaReadback>,
 }
 
 /// Run the cold start through publication and the feed of the RTC watchdog, which
@@ -136,7 +131,6 @@ pub unsafe fn run<const ENTRY: usize>(resources: Resources<'_>) -> ! {
         let found = checked(console, text!("console"), found);
         staged::console_taken(console, found);
     }
-    checked(console, text!("pma"), resources.pma.map_err(Into::into));
     let (deadline, held) = checked(console, text!("clock"), timed);
     let deadline = &deadline;
     checked(console, text!("lp-core"), held.map_err(Into::into));
