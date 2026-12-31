@@ -253,6 +253,50 @@ static void command_mode(char **argv, int argc)
     reply_ok("MODE");
 }
 
+#if CONFIG_IDF_TARGET_ESP32C5
+/* MEASURE (tasks/772, 24): `LOOK <channel>`: tune to a channel of either band, then read three words of the baseband
+ * twice, 200 ms apart. Nothing is written and nothing is sent. */
+static void command_look(char **argv, int argc)
+{
+    unsigned long channel;
+    if (argc != 2 || !parse_unsigned(argv[1], 177, &channel) || channel == 0) {
+        reply_error("LOOK", "invalid");
+        return;
+    }
+    esp_err_t error;
+    if (!s_started) {
+        if ((error = esp_wifi_start()) != ESP_OK) {
+            reply_esp_error("LOOK", "start", error);
+            return;
+        }
+        s_started = true;
+        keep_rom_i2c_master_clock_map();
+        if ((error = esp_wifi_set_ps(WIFI_PS_NONE)) != ESP_OK) {
+            reply_esp_error("LOOK", "set_ps", error);
+            return;
+        }
+    }
+    if ((error = esp_wifi_set_band_mode(channel > 14 ? WIFI_BAND_MODE_5G_ONLY : WIFI_BAND_MODE_2G_ONLY)) != ESP_OK) {
+        reply_esp_error("LOOK", "band_mode", error);
+        return;
+    }
+    if ((error = esp_wifi_set_channel((uint8_t)channel, WIFI_SECOND_CHAN_NONE)) != ESP_OK) {
+        reply_esp_error("LOOK", "set_channel", error);
+        return;
+    }
+    uint8_t primary = 0;
+    wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE;
+    (void)esp_wifi_get_channel(&primary, &second);
+    for (int turn = 0; turn < 2; turn++) {
+        vTaskDelay(pdMS_TO_TICKS(200));
+        printf("@LOOK channel=%u turn=%d 600a7858=%08lx 600a7ce4=%08lx 600a7030=%08lx\n", primary, turn,
+               (unsigned long)*(volatile uint32_t *)0x600A7858, (unsigned long)*(volatile uint32_t *)0x600A7CE4,
+               (unsigned long)*(volatile uint32_t *)0x600A7030);
+    }
+    reply_ok("LOOK");
+}
+#endif
+
 /* `TX <ms> <interval_us> <length> <addr1> <addr2> <addr3> <ds>`: send
  * non-QoS data frames of `length` bytes (header included, FCS excluded) every
  * `interval_us` for `ms` milliseconds, at most MAX_IN_FLIGHT unfinished. The
@@ -349,6 +393,10 @@ static void dispatch(char *line)
     }
     if (strcmp(argv[0], "MODE") == 0) {
         command_mode(argv, argc);
+#if CONFIG_IDF_TARGET_ESP32C5
+    } else if (strcmp(argv[0], "LOOK") == 0) {
+        command_look(argv, argc);
+#endif
     } else if (strcmp(argv[0], "TX") == 0) {
         command_tx(argv, argc);
     } else if (strcmp(argv[0], "SYNC") == 0 && argc == 1) {
