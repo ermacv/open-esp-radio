@@ -120,10 +120,12 @@ use crate::security_policy::{ApSecurityPolicy, LONGEST_ELEMENTS};
 
 mod admission;
 mod courier;
+#[cfg(feature = "test-support")]
+pub use courier::Apart;
 mod run;
 
 use admission::{Admission, SaeAdmission, admit, admit_proven, place_for_newcomer};
-pub use courier::{AccessPointPermits, AccessPointTypes, ClientPermits};
+pub use courier::{AccessPointPermits, AccessPointTypes, BssPermits, ClientRooms, ClientTickets};
 use courier::{BssTicket, ClientTicket, Courier, Made, NotMade, QueryTicket, TxTag, WatchTicket};
 use run::{Air, Cleared, Goes, MayStart, NetworkKeys, Phase, Run, RunStep, Security};
 
@@ -258,14 +260,15 @@ enum Say {
 ///
 /// ```compile_fail,E0080
 /// # use core::mem::MaybeUninit;
+/// # use oer_portable_memory_placement::Occupied;
 /// # use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
 /// # use oer_protocols_ieee80211_core_roles_ap::machine::{
 /// #     AccessPoint, AccessPointPermits, AccessPointRoom, AccessPointTypes, ApConfig,
 /// # };
-/// fn none<'r, T: AccessPointTypes, K: Ieee80211Capabilities>(
-///     room: &'r mut MaybeUninit<AccessPointRoom<'r, T, K, 0, 1>>,
+/// fn none<'r, 'p, T: AccessPointTypes, K: Ieee80211Capabilities>(
+///     room: &'r mut MaybeUninit<AccessPointRoom<'r, 'p, T, K, 0, 1>>,
 ///     config: ApConfig<K>,
-///     permits: AccessPointPermits<T, K, 0>,
+///     permits: Occupied<'p, AccessPointPermits<T, K, 0>>,
 /// ) {
 ///     let _access_point = AccessPoint::build(room, config, permits);
 /// }
@@ -276,12 +279,13 @@ enum Say {
 /// #     type Block = ModelBlock;
 /// #     type Curve = ();
 /// # }
-/// # let _built: fn(&'static mut MaybeUninit<AccessPointRoom<'static, Types, ModelCaps, 0, 1>>, ApConfig<ModelCaps>, AccessPointPermits<Types, ModelCaps, 0>) = none;
+/// # let _built: fn(&'static mut MaybeUninit<AccessPointRoom<'static, 'static, Types, ModelCaps, 0, 1>>, ApConfig<ModelCaps>, Occupied<'static, AccessPointPermits<Types, ModelCaps, 0>>) = none;
 /// ```
 ///
 /// Its tables lie in the room it was built in ([`AccessPointRoom`]), and it holds them.
 pub struct AccessPoint<
     'r,
+    'p,
     T: AccessPointTypes,
     K: 'static,
     const CLIENTS: usize,
@@ -290,7 +294,7 @@ pub struct AccessPoint<
     config: ApConfig<K>,
     life: Life<CLIENTS>,
     /// What its commands to the engine wait on, and so what is on its way.
-    courier: Courier<T, K, CLIENTS>,
+    courier: Courier<'p, T, K, CLIENTS>,
     /// What the engine was told last that the members ask of every transmitter.
     protection: ApBssProtection,
     moves: Moves,
@@ -312,19 +316,20 @@ pub struct AccessPoint<
 /// not there yet, so each table has a place of its own.
 pub struct AccessPointRoom<
     'r,
+    'p,
     T: AccessPointTypes,
     K: 'static,
     const CLIENTS: usize,
     const EXCHANGES: usize,
 > {
-    access_point: MaybeUninit<AccessPoint<'r, T, K, CLIENTS, EXCHANGES>>,
+    access_point: MaybeUninit<AccessPoint<'r, 'p, T, K, CLIENTS, EXCHANGES>>,
     places: [MaybeUninit<Place>; CLIENTS],
     exchanges: SaeRoom<EXCHANGES>,
     pmksa: MaybeUninit<PmksaCache<IndividualAddress, SaePwe>>,
 }
 
 impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
-    AccessPointRoom<'_, T, K, CLIENTS, EXCHANGES>
+    AccessPointRoom<'_, '_, T, K, CLIENTS, EXCHANGES>
 {
     /// The room with nothing in it.
     const EMPTY: Self = Self {
@@ -443,14 +448,14 @@ pub struct ApNotServing;
 
 /// Where a frame is made: the access point's own part of it, and the tickets and blocks it goes
 /// with. A view of a client borrows the client's place, so this is what is left to the encoder.
-struct Desk<'a, T: AccessPointTypes, K: 'static, const CLIENTS: usize> {
+struct Desk<'a, 'p, T: AccessPointTypes, K: 'static, const CLIENTS: usize> {
     config: &'a ApConfig<K>,
     rate: LegacyRate,
     now: Instant,
-    courier: &'a mut Courier<T, K, CLIENTS>,
+    courier: &'a mut Courier<'p, T, K, CLIENTS>,
 }
 
-impl<T: AccessPointTypes, K, const CLIENTS: usize> Desk<'_, T, K, CLIENTS> {
+impl<T: AccessPointTypes, K, const CLIENTS: usize> Desk<'_, '_, T, K, CLIENTS> {
     const fn access_point(&self) -> Eui48 {
         self.config.address.get()
     }
@@ -731,9 +736,17 @@ impl ResponseFacts {
 }
 
 /// What a received frame of a serving network may change.
-struct Door<'m, 'r, T: AccessPointTypes, K: 'static, const CLIENTS: usize, const EXCHANGES: usize> {
+struct Door<
+    'm,
+    'r,
+    'p,
+    T: AccessPointTypes,
+    K: 'static,
+    const CLIENTS: usize,
+    const EXCHANGES: usize,
+> {
     config: &'m ApConfig<K>,
-    courier: &'m Courier<T, K, CLIENTS>,
+    courier: &'m Courier<'p, T, K, CLIENTS>,
     network: &'m Network<CLIENTS>,
     air: Air,
     admission: Admission<'m, 'r, EXCHANGES>,
@@ -743,11 +756,12 @@ struct Door<'m, 'r, T: AccessPointTypes, K: 'static, const CLIENTS: usize, const
 
 impl<
     'r,
+    'p,
     T: AccessPointTypes,
     K: Ieee80211Capabilities,
     const CLIENTS: usize,
     const EXCHANGES: usize,
-> AccessPoint<'r, T, K, CLIENTS, EXCHANGES>
+> AccessPoint<'r, 'p, T, K, CLIENTS, EXCHANGES>
 {
     const PLACES: () = {
         if CLIENTS == 0 || CLIENTS > 1 << 8 {
@@ -762,9 +776,9 @@ impl<
     /// network, with the `permits` of its lanes. Its secrets are erased as its handle is let go, and those of a run at
     /// the run's end ([`Self::finish`]).
     pub fn build(
-        room: &'r mut MaybeUninit<AccessPointRoom<'r, T, K, CLIENTS, EXCHANGES>>,
+        room: &'r mut MaybeUninit<AccessPointRoom<'r, 'p, T, K, CLIENTS, EXCHANGES>>,
         config: ApConfig<K>,
-        permits: AccessPointPermits<T, K, CLIENTS>,
+        permits: Occupied<'p, AccessPointPermits<T, K, CLIENTS>>,
     ) -> Occupied<'r, Self> {
         const { Self::PLACES };
         let AccessPointRoom {
@@ -779,7 +793,7 @@ impl<
                 exchanges: SaeResponder::new(exchanges, config.address, config.policy.values().sae),
                 config,
                 life: Life::Bare,
-                courier: Courier::new(permits),
+                courier: Courier::Holds(permits),
                 protection: ApBssProtection::default(),
                 moves: Moves::Nothing,
                 switched: Switched::Nothing,
@@ -794,7 +808,7 @@ impl<
 
     /// The permits again, for the lanes' reunion: nothing is started any more. `None` until the
     /// access point is idle and every command of it ended.
-    pub fn give(&mut self) -> Option<AccessPointPermits<T, K, CLIENTS>> {
+    pub fn give(&mut self) -> Option<Occupied<'p, AccessPointPermits<T, K, CLIENTS>>> {
         match self.phase() {
             Phase::Idle => self.courier.give(),
             Phase::Starting | Phase::Serving | Phase::Stopping | Phase::Ended => None,
@@ -893,7 +907,7 @@ impl<
     /// # use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
     /// # use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
     /// fn starts<T: AccessPointTypes, K: Ieee80211Capabilities, R: RandomSource>(
-    ///     access_point: &mut AccessPoint<'_, T, K, 4, 1>,
+    ///     access_point: &mut AccessPoint<'_, '_, T, K, 4, 1>,
     ///     (channel, interval, random): (SupportedChannel<K>, BeaconInterval, &mut R),
     /// ) {
     ///     let _started = access_point.start(channel, interval, random);
@@ -906,7 +920,7 @@ impl<
     /// # use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
     /// # use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
     /// fn starts<T: AccessPointTypes, K: Ieee80211Capabilities, R: RandomSource>(
-    ///     access_point: &mut AccessPoint<'_, T, K, 4, 1>,
+    ///     access_point: &mut AccessPoint<'_, '_, T, K, 4, 1>,
     ///     (channel, interval, random): (BssChannel<K>, BeaconInterval, &mut R),
     /// ) {
     ///     let _started = access_point.start(channel, interval, random);
@@ -1166,7 +1180,7 @@ impl<
     }
 
     /// What a received frame may change, while the network serves.
-    fn door(&mut self) -> Option<Door<'_, 'r, T, K, CLIENTS, EXCHANGES>> {
+    fn door(&mut self) -> Option<Door<'_, 'r, 'p, T, K, CLIENTS, EXCHANGES>> {
         let Life::Given(network, security) = &self.life else {
             return None;
         };
@@ -1495,7 +1509,7 @@ impl<
             }
         }
         // What is not a client's is one frame of a kind at a time.
-        let may_send = |desk: &Desk<'_, T, K, CLIENTS>, tag| {
+        let may_send = |desk: &Desk<'_, '_, T, K, CLIENTS>, tag| {
             desk.courier.has_block() && !desk.courier.is_out(tag)
         };
         if may_send(&desk, TxTag::Reply)
@@ -1643,7 +1657,7 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
     /// The step, handed out.
     fn carry_out<T: AccessPointTypes, K, E: Engines>(
         self,
-        desk: &mut Desk<'_, T, K, CLIENTS>,
+        desk: &mut Desk<'_, '_, T, K, CLIENTS>,
         engines: &mut E,
     ) -> Owed<T, K, CLIENTS> {
         let Self {
@@ -1789,7 +1803,7 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
                         .now
                         .saturating_add(desk.config.policy.values().frame.get()),
                 };
-                let ask = |courier: &mut Courier<T, K, CLIENTS>, question| {
+                let ask = |courier: &mut Courier<'_, T, K, CLIENTS>, question| {
                     Owed::question(courier.ask(client, QueryWord { question, how }))
                 };
                 match settles {
@@ -1833,7 +1847,7 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
 
 /// A message of the handshake that was `made`, or was not: then its window opens.
 fn sent<T: AccessPointTypes, K, const CLIENTS: usize>(
-    desk: &Desk<'_, T, K, CLIENTS>,
+    desk: &Desk<'_, '_, T, K, CLIENTS>,
     made: Result<Made<T, CLIENTS>, NotMade>,
     sending: Sending<'_>,
 ) -> Owed<T, K, CLIENTS> {
@@ -1859,7 +1873,7 @@ fn client_of<const CLIENTS: usize>(
 }
 
 impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
-    Door<'_, '_, T, K, CLIENTS, EXCHANGES>
+    Door<'_, '_, '_, T, K, CLIENTS, EXCHANGES>
 {
     /// See [`place_for_newcomer`].
     fn place_for_newcomer(&self, proof: Proof) -> Option<Index<CLIENTS>> {

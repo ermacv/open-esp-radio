@@ -105,8 +105,8 @@ const RSN3: [u8; 28] = [
 const RSNXE3: [u8; 3] = [244, 1, 0x20];
 const PASSWORD: &[u8] = b"mekmitasdigoat";
 
-type Ap<'r> = AccessPoint<'r, Types, ModelCaps, CLIENTS, EXCHANGES>;
-type ApRoom<'r> = AccessPointRoom<'r, Types, ModelCaps, CLIENTS, EXCHANGES>;
+type Ap<'r> = AccessPoint<'r, 'static, Types, ModelCaps, CLIENTS, EXCHANGES>;
+type ApRoom<'r> = AccessPointRoom<'r, 'static, Types, ModelCaps, CLIENTS, EXCHANGES>;
 
 /// What the access point under test shares with its engine, which is the bench.
 enum Types {}
@@ -148,22 +148,27 @@ fn leaked<V>() -> &'static mut MaybeUninit<V> {
     Box::leak(Box::new(MaybeUninit::uninit()))
 }
 
+type Permits = Occupied<'static, AccessPointPermits<Types, ModelCaps, CLIENTS>>;
+
 /// The permits of an access point whose blocks have `octets` octets.
-fn permits(octets: usize) -> AccessPointPermits<Types, ModelCaps, CLIENTS> {
-    AccessPointPermits {
+fn permits(octets: usize) -> Permits {
+    let of_the_bss = BssPermits {
         tickets: BssTickets::of([(); BSS_COMMANDS]),
         blocks: core::array::from_fn(|_| Block(vec![0xa5; octets])),
         bss: leaked(),
         key: leaked(),
-        clients: core::array::from_fn(|_| ClientPermits {
-            word: (),
-            query: (),
-            watch: (),
-            link: leaked(),
-            key: leaked(),
-        }),
         curve: MayAsk,
-    }
+    };
+    let tickets = ClientTickets {
+        words: [(); CLIENTS],
+        queries: [(); CLIENTS],
+        watches: [(); CLIENTS],
+    };
+    let rooms = ClientRooms {
+        links: core::array::from_fn(|_| leaked()),
+        keys: core::array::from_fn(|_| leaked()),
+    };
+    AccessPointPermits::place(leaked(), of_the_bss, tickets, rooms)
 }
 
 const POLICY: ApPolicyValues = ApPolicyValues {
@@ -389,10 +394,7 @@ impl<'p> Bench<'p> {
     }
 
     /// The same with `permits`.
-    fn with(
-        place: &'p mut MaybeUninit<ApRoom<'p>>,
-        permits: AccessPointPermits<Types, ModelCaps, CLIENTS>,
-    ) -> Self {
+    fn with(place: &'p mut MaybeUninit<ApRoom<'p>>, permits: Permits) -> Self {
         Self::by(place, config(), permits)
     }
 
@@ -400,7 +402,7 @@ impl<'p> Bench<'p> {
     fn by(
         place: &'p mut MaybeUninit<ApRoom<'p>>,
         config: ApConfig<ModelCaps>,
-        permits: AccessPointPermits<Types, ModelCaps, CLIENTS>,
+        permits: Permits,
     ) -> Self {
         Self {
             ap: AccessPoint::build(place, config, permits),

@@ -17,7 +17,9 @@ It speaks to the data engine (`oer-protocols-ieee80211-core-datapath`) by the
 commands of its four lanes alone, each of which has one end, and asks it nothing
 between them. The composition gives it the tickets of the lanes, four blocks of the
 port, one a frame, and the places in which the BSS's facts, a client's link and its
-key cross (`AccessPointPermits`); an idle access point gives them back (`give`).
+key cross. They lie in one place for the program's life (`AccessPointPermits`), as large as the clients
+make it, and what crosses is its handle: an access point has it from its making on, and gives it back
+(`give`) once it is idle and every one of them is home.
 
 - **What is out says what is on its way.** The tickets are the record: the machine
   keeps no second one, and a place is given to another client only when every ticket

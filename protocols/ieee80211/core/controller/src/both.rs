@@ -66,6 +66,7 @@ pub enum BothDropped<S> {
 /// A radio with a station and an access point.
 pub struct Both<
     'r,
+    'p,
     'id,
     S: StaTypes,
     T: AccessPointTypes,
@@ -74,12 +75,14 @@ pub struct Both<
     const EXCHANGES: usize,
 > {
     station: StationAlone<'r, 'id, S, BssChannel<K>>,
-    access_point: AccessPointAlone<'r, 'id, T, K, S::RxMeta, S::ArbiterPath, CLIENTS, EXCHANGES>,
+    access_point:
+        AccessPointAlone<'r, 'p, 'id, T, K, S::RxMeta, S::ArbiterPath, CLIENTS, EXCHANGES>,
 }
 
 type Sta<'r, 'id, S, K> = StationAlone<'r, 'id, S, BssChannel<K>>;
-type Ap<'r, 'id, S, T, K, const CLIENTS: usize, const EXCHANGES: usize> = AccessPointAlone<
+type Ap<'r, 'p, 'id, S, T, K, const CLIENTS: usize, const EXCHANGES: usize> = AccessPointAlone<
     'r,
+    'p,
     'id,
     T,
     K,
@@ -95,68 +98,69 @@ impl<
     K: Ieee80211Capabilities,
     const CLIENTS: usize,
     const EXCHANGES: usize,
-> Sealed for Both<'_, '_, S, T, K, CLIENTS, EXCHANGES>
+> Sealed for Both<'_, '_, '_, S, T, K, CLIENTS, EXCHANGES>
 {
 }
 
 impl<
     'r,
+    'p,
     'id,
     S: StaTypes,
     T: AccessPointTypes,
     K: Ieee80211Capabilities,
     const CLIENTS: usize,
     const EXCHANGES: usize,
-> Roles<'id> for Both<'r, 'id, S, T, K, CLIENTS, EXCHANGES>
+> Roles<'id> for Both<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES>
 {
     type Parts = Each<
         <Sta<'r, 'id, S, K> as Roles<'id>>::Parts,
-        <Ap<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Parts,
+        <Ap<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Parts,
     >;
     type Channel = BssChannel<K>;
     type ArbiterPath = S::ArbiterPath;
     type Ask = Of<
         <Sta<'r, 'id, S, K> as Roles<'id>>::Ask,
-        <Ap<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Ask,
+        <Ap<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Ask,
     >;
     type Refused = Of<
         <Sta<'r, 'id, S, K> as Roles<'id>>::Refused,
-        <Ap<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Refused,
+        <Ap<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Refused,
     >;
     type Permissions = Each<
         <Sta<'r, 'id, S, K> as Roles<'id>>::Permissions,
-        <Ap<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Permissions,
+        <Ap<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Permissions,
     >;
     type Told = Of<
         <Sta<'r, 'id, S, K> as Roles<'id>>::Told,
-        <Ap<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Told,
+        <Ap<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Told,
     >;
     type Order = Of<
         <Sta<'r, 'id, S, K> as Roles<'id>>::Order,
-        <Ap<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Order,
+        <Ap<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Order,
     >;
     type Ended = Of<
         <Sta<'r, 'id, S, K> as Roles<'id>>::Ended,
-        <Ap<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Ended,
+        <Ap<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Ended,
     >;
     type Unit<'u> = BothUnit<'u, S::RxMeta>;
     type Dropped<E> = BothDropped<E>;
     type Operation<'a>
         = Of<
         <Sta<'r, 'id, S, K> as Roles<'id>>::Operation<'a>,
-        <Ap<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Operation<'a>,
+        <Ap<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Operation<'a>,
     >
     where
         Self: 'a;
     type Completion = Of<
         <Sta<'r, 'id, S, K> as Roles<'id>>::Completion,
-        <Ap<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Completion,
+        <Ap<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Completion,
     >;
     /// The access point has none.
     type Event = StaEvent;
     type Permits = Each<
         <Sta<'r, 'id, S, K> as Roles<'id>>::Permits,
-        <Ap<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Permits,
+        <Ap<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Permits,
     >;
 
     fn of(parts: Self::Parts) -> Self {
@@ -382,7 +386,7 @@ impl<
     D,
     const CLIENTS: usize,
     const EXCHANGES: usize,
-> Controller<'_, 'id, Both<'_, 'id, S, T, K, CLIENTS, EXCHANGES>, L, D>
+> Controller<'_, 'id, Both<'_, '_, 'id, S, T, K, CLIENTS, EXCHANGES>, L, D>
 {
     /// Name the network that the station joins next.
     ///
