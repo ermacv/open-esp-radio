@@ -658,7 +658,7 @@ impl<'r, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'id, C, T, W> {
 }
 
 /// MEASURE: 0, the baseband as the start leaves it; 1, its VHT bit set; 2, bit 5 of 0x7030 cleared too; 4, that one
-/// cleared alone.
+/// cleared alone; 5, as 2, and bits 18:17 of 0x7ce4 cleared.
 pub static VHT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 /// MEASURE: the two words, as they stand behind the write.
@@ -669,27 +669,29 @@ fn vht() -> (u32, u32) {
     const CONTROL: usize = 0x2010_7ce4;
     const AGC: usize = 0x2010_7030;
     const BIT: u32 = 1 << 5;
+    const TWO: u32 = 0b11 << 17;
     /// The two bits as they were found, 0x100 beside them.
     static FOUND: AtomicU32 = AtomicU32::new(0);
     let state = VHT.load(Ordering::SeqCst);
     let [control, agc] = [CONTROL, AGC].map(measured_word);
     let mut found = FOUND.load(Ordering::SeqCst);
     if found == 0 {
-        found = 0x100 | (control & BIT) | (agc & BIT) >> 1;
+        found = 0x100 | (control & BIT) | (agc & BIT) >> 1 | control & TWO;
         FOUND.store(found, Ordering::SeqCst);
     }
-    let wanted_control = if matches!(state, 1 | 2) {
+    let wanted_control = if matches!(state, 1 | 2 | 5) {
         BIT
     } else {
         found & BIT
     };
-    let wanted_agc = if matches!(state, 2 | 4) {
+    let wanted_agc = if matches!(state, 2 | 4 | 5) {
         0
     } else {
         (found << 1) & BIT
     };
-    if control & BIT != wanted_control {
-        measure_word(CONTROL, control & !BIT | wanted_control);
+    let wanted_control = wanted_control | if state == 5 { 0 } else { found & TWO };
+    if control & (BIT | TWO) != wanted_control {
+        measure_word(CONTROL, control & !(BIT | TWO) | wanted_control);
     }
     if agc & BIT != wanted_agc {
         measure_word(AGC, agc & !BIT | wanted_agc);

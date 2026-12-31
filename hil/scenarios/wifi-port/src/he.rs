@@ -321,12 +321,23 @@ fn heard(octets: &[u8], sender: Eui48) -> Result<BTreeMap<String, u64>, Refusal>
 fn dsss_by_states(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let [station, _] = STATIONS;
     joined(cx, Protection::Open, Reserves::Nothing)?;
-    let rates = [Rate::Dsss1M, Rate::Dsss2M, Rate::Cck5M5, Rate::Cck11M];
+    let rates = [
+        Rate::Dsss1M,
+        Rate::Ofdm24M,
+        Rate::Ht {
+            mcs: 7,
+            width: oer_hil_services_wifi_port::Width::Mhz20,
+        },
+        Rate::He {
+            mcs: 7,
+            guard: HeGuard::Ltf2xNs800,
+        },
+    ];
     let listening = ear::the_laptop_listens(cx, "dsss-by-states.pcap", CHANNEL)?;
     for rate in rates {
         let set = cx.device(station)?.call(SetRate { rate }, STEP)?;
         check(set == RateSet::Set, format!("{set:?}"))?;
-        for (row, state) in [0_u32, 4, 4, 0].into_iter().enumerate() {
+        for (row, state) in [0_u32, 5, 5, 0].into_iter().enumerate() {
             let watched = oer_hil_services_wifi_port::WatchChannel {
                 micros: state << 24 | 1_000,
             };

@@ -75,7 +75,7 @@ pub const fn below(row: Row, dbm: u8) -> Row {
 
 pub fn he(cx: &mut Cx<'_>) -> Result<(), Failure> {
     // MEASURE: the sounding, by the counts of the MAC at each row's end.
-    let rows = [OWN; 1];
+    let rows = [OWN; 4];
     forth_and_back(cx, demanding(HeBasicSet::To7), &rows)
 }
 
@@ -153,9 +153,9 @@ pub fn go<'a>(
     rows: &[Row],
 ) -> Result<Vec<serde_json::Value>, Failure> {
     let mut all = Vec::new();
-    for (number, row) in rows.iter().chain(rows.iter().rev()).enumerate() {
+    for (number, row) in rows.iter().chain(rows.iter().rev()).take(5).enumerate() {
         // MEASURE (tasks/772, 24): the baseband's states, forth and back.
-        const STATES: [u32; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
+        const STATES: [u32; 8] = [0, 5, 0, 5, 0, 0, 0, 0];
         crate::measured::STATE.store(
             STATES.get(number).copied().unwrap_or(0),
             std::sync::atomic::Ordering::SeqCst,
