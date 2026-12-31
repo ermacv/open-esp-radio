@@ -34,10 +34,25 @@ pub(crate) fn interrupts() {
     core::hint::black_box(());
 }
 
-/// The air takes what is published, and it is acknowledged: the evaluator has the MAC end it.
+/// How many chains the air took and acknowledged. The evaluator has the MAC end them and answers in its place.
 #[inline(never)]
-pub(crate) fn airs() {
-    core::hint::black_box(());
+pub(crate) fn aired() -> u32 {
+    core::hint::black_box(0)
+}
+
+/// Whether the air had something to take.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum Air {
+    Ended,
+    Nothing,
+}
+
+/// The air takes what is published, and it is acknowledged.
+pub(crate) fn airs() -> Air {
+    match aired() {
+        0 => Air::Nothing,
+        _ => Air::Ended,
+    }
 }
 
 /// The case that the evaluator asks for, of `ways`.

@@ -1,23 +1,19 @@
 //! The network that is called and answers at once, and its cases.
 
-use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, InterfaceRights, Running, TransmitGate,
-};
+use oer_protocols_ieee80211_contracts_lower_mac::SupportedChannel;
 
-use crate::cases::around::{CLIENTS, Does, Network, Takes};
-use crate::cases::{Played, Way, play};
-use crate::numbers::{AGREEMENTS, GROUPS};
-use crate::port::ChipPort;
+use crate::cases::around::{Does, Network, Takes};
+use crate::cases::{OfTheLife, Played, Way, play};
+use crate::port::{Caps, ChipPort};
+use crate::radio::Session;
 use crate::says::{asked, cases};
 
 /// The case that the evaluator asks for.
 pub(crate) fn run<'id>(
     port: &mut ChipPort<'_, 'id>,
-    rights: (
-        InterfaceRights<'id, AccessPoint, CLIENTS, GROUPS, AGREEMENTS>,
-        TransmitGate<'id>,
-    ),
-    running: Running<'id>,
+    life: OfTheLife<'id>,
+    session: Session<'_>,
+    channel: SupportedChannel<Caps>,
 ) -> ! {
     let (way, linked) = asked(&WAYS);
     let does = match way {
@@ -28,7 +24,7 @@ pub(crate) fn run<'id>(
         }
     };
     let network = &mut Network::new(does, way.octets());
-    play(port, rights, running, network, (way, linked))
+    play(port, life, (session, channel), network, (way, linked))
 }
 
 impl Played for Network {

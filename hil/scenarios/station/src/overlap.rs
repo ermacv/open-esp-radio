@@ -15,9 +15,9 @@ use serde_json::json;
 
 use crate::network::{Listens, Network, SECONDARY};
 use crate::station::{joins, leases_in, names, stands};
-use crate::{LINK, leaves, traffic};
+use crate::{LINK, leaves, refused, traffic};
 
-pub const CASES: [Case; 3] = [
+pub const CASES: [Case; 4] = [
     Case {
         name: "overlap-search",
         within: Duration::from_secs(480),
@@ -32,6 +32,11 @@ pub const CASES: [Case; 3] = [
         name: "width-follows",
         within: Duration::from_secs(720),
         run: width_follows,
+    },
+    Case {
+        name: "absences-lose-nothing",
+        within: Duration::from_secs(400),
+        run: absences_lose_nothing,
     },
 ];
 
@@ -446,4 +451,53 @@ impl Watched {
             format!("the link followed {took:?} behind the word"),
         )
     }
+}
+
+/// The milliseconds from one echo to the next, and how many go: 40 s of each pace. The least absences that the listener has of each.
+const PACES: [(u64, u32); 2] = [(3, 13_333), (10, 4_000)];
+const LEFT: usize = 50;
+
+/// The station looks for overlapping networks for as long as its link stands, some 400 ms from one absence to the next, and
+/// echoes go to it meanwhile. What the access point sent before it heard that the station sleeps was acknowledged, so all of
+/// it is to come to the network. Echoes each 3 ms have such a frame ahead of most absences; of those each 10 ms fewer do, and
+/// one that is missing holds the next ones back for the 300 ms of the reorder.
+fn absences_lose_nothing(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let coexistence = LaptopCoexistence::HeededUnscanned {
+        scan_seconds: INTERVAL,
+    };
+    let (network, serves) = Network::of_the_laptop_among_others(cx, "network", coexistence)?;
+    names(cx, &network, Security::Wpa2, network.passphrase())?;
+    joins(cx, LINK)?;
+    let own = Eui48::new(stands(cx)?.own);
+    let address = leases_in(cx, LINK, SERVED_ADDRESS)?;
+    for (ms, count) in PACES {
+        let ear = Listens::whole_by_the_router(cx, &format!("each-{ms}-ms.pcap"))?;
+        let before = refused(cx)?;
+        let lost = traffic::each(address, count, Duration::from_millis(ms))?.len();
+        let after = refused(cx)?;
+        let heard = ear.ends_with_overlap(own)?;
+        let refused = after.link_held.saturating_sub(before.link_held);
+        cx.measure(
+            format!("each-{ms}-ms"),
+            json!({
+                "echoes": count,
+                "lost": lost,
+                "refused_of_a_held_link": refused,
+                "absences_heard": heard.absences.len(),
+            }),
+        );
+        check(
+            refused == 0,
+            format!("{refused} frames of echoes each {ms} ms were refused as the station left"),
+        )?;
+        if heard.absences.len() < LEFT {
+            return Err(Failure::NotJudged(
+                Cause::Evidence,
+                format!("{} absences were heard", heard.absences.len()),
+            ));
+        }
+    }
+    leaves(cx)?;
+    serves.end(ENDS)?;
+    Ok(())
 }
