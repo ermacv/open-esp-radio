@@ -134,7 +134,15 @@ pub(super) fn single<K: Ieee80211Capabilities, const BYTES: usize>(
             minimum: NO_NEXT,
         },
         SinglePhy::He(HeSu { rate, color }) => Vector::He {
-            rate: HeRates::<K>::mac(rate),
+            // MEASURE (tasks/772, 25): frames of these lengths go at HE-MCS 0.
+            rate: if matches!(psdu.octets(), 242..=265) {
+                MacHeRate {
+                    mcs: MacHeMcs::Mcs0,
+                    ..HeRates::<K>::mac(rate)
+                }
+            } else {
+                HeRates::<K>::mac(rate)
+            },
             color,
             format: MacHeTxFormat::Smpdu,
             length: MacHeApepLength::of_smpdu(psdu),

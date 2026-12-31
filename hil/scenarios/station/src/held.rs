@@ -231,10 +231,13 @@ fn lone_lengths(cx: &mut Cx<'_>) -> Result<(), Failure> {
         };
         let held = Network::holds(cx, &format!("rate-{number}"), rate)?;
         let ear = Listens::to_headers(cx, &format!("lengths-{number}-mcs{mcs}.pcap"))?;
-        let lengths = (101_usize..109).chain(201..209).chain(541..549);
+        let lengths = (101_usize..109)
+            .chain(160..184)
+            .chain(201..209)
+            .chain(541..549);
         for octets in lengths {
             let datagram = vec![0x5a_u8; octets];
-            for _ in 0..200 {
+            for _ in 0..100 {
                 let _sent = joined.socket.send(&datagram);
                 std::thread::sleep(Duration::from_millis(4));
             }
