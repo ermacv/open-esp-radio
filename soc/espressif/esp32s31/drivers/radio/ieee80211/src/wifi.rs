@@ -110,7 +110,7 @@ pub struct TxSide<
     /// The buffers' descriptors.
     pub installation: &'p mut TxInstallation<B, PLACE, N, BYTES>,
     /// What each queue carries.
-    pub air: Occupied<'p, TxAir<Chain<Q>, N>>,
+    pub air: Occupied<'p, TxAir<Chain<Q, N>, N>>,
 }
 
 /// The receive side's parts: `STAGING` places over the arena of `H`'s brand, and the port's ends of what lies
@@ -971,7 +971,7 @@ type Device<'a, 'm, C, Q, B, const PLACE: usize, const N: usize, const BYTES: us
     <C as PortTypes>::Caps,
     TxTime<'a, <C as PortTypes>::Counter, <C as PortTypes>::Clock>,
     Needs,
-    Chain<Q>,
+    Chain<Q, N>,
     B,
     PLACE,
     N,

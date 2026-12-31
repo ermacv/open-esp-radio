@@ -3,10 +3,11 @@
 The port holds the transmit buffers for the installation's life, but for the blocks that a role has for good; this
 crate is the order kept over them, as `receive-list` is for the receive
 ring. Its state is plain data: the engine's record a buffer and the
-device's answer to its lay (both carried, never read), a link a buffer, a list for each logical queue
+device's answer to its lay (both carried, never read), a list for each logical queue
 of the engine (a type of its own that names its place, `TxQueuePlace`, and its
-access category), how many buffers are lent for each, the free list, and where each
-buffer's memory is: `Here`, `Lent` for a queue, or `Disowned`. The memory is the device's type (`DeviceTypes::Memory`),
+access category), how many buffers are lent for each, and the free list. A buffer is free, has a
+frame, or is out: for a queue, for a block, or for nobody. That is the list it is on, with the next one there
+in it, and one function writes both (`Buffers::becomes`). The memory is the device's type (`DeviceTypes::Memory`),
 which the device gives to the book once, as it is claimed (`Book::give`). An access category has one of the
 device's hardware queues, fixed where the book is placed; several
 categories may share one, and the queues of a category share its. A queue costs
@@ -35,7 +36,7 @@ The book implements the engine's side of the port contract
   joins. A chain is of one seal: the book compares it, once for every device, and a frame of
   another ends the chain unasked. A sealed chain's key is asked of the head's record as it
   starts; an open chain starts without one. The device links the frames by index as they come and starts the
-  chain with the book's value of it (`Chain`: its queue and its count),
+  chain with the book's value of it (`Chain`: its queue, its count and its last frame),
   which it carries as a generic parameter it cannot make, and with the protection, the contention and the lifetime the publication gives
   once before the start (`Publish::protection`, `Publish::contention`, `Publish::lifetime` of
   the frames the device linked);

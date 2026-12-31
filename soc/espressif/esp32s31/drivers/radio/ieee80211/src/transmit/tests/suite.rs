@@ -41,7 +41,7 @@ pub(crate) type SuiteBookPlace<B, const PLACE: usize> =
 /// The suite's installation.
 pub(crate) type SuiteInstallation<B, const PLACE: usize> = TxInstallation<B, PLACE, FRAMES, BYTES>;
 type SuiteDevice<'a, 'm, M, B> =
-    TxDevice<'a, 'm, M, ModelCaps, Ticking, Raised, Chain<Queue>, B, PLACE, FRAMES, BYTES>;
+    TxDevice<'a, 'm, M, ModelCaps, Ticking, Raised, Chain<Queue, FRAMES>, B, PLACE, FRAMES, BYTES>;
 type SuitePort<'a, 'm, M, B> =
     Port<'a, Queue, Record, SuiteDevice<'a, 'm, M, B>, FRAMES, TX_QUEUES, 4>;
 

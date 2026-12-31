@@ -1470,11 +1470,15 @@ where
         let queue = view.mac_queue();
         match (view.queue.entry(&view.parts.air.queues), by) {
             (
-                &Air::Sending {
+                Air::Sending {
                     chain, ppdu, next, ..
                 },
                 EndedBy::Mac(MacTxEnd::Completed(completed), starts),
             ) => {
+                let (chain, ppdu) = (*chain, *ppdu);
+                // Read where it lies: it goes out of the queue's state only where there is one, and the state is
+                // written over below.
+                let next = next.as_ref().map(|ready| *ready);
                 let mac = &mut *starts.mac;
                 let (tx, sent) = match ppdu {
                     Ppdu::Single(went) => {

@@ -331,7 +331,7 @@ trait Dma: Home<Brand: Brand<Window = DmaWindow>> {}
 impl<H: Home<Brand: Brand<Window = DmaWindow>>> Dma for H {}
 
 /// The place of what each queue carries.
-type OnAir = TxAir<Chain<Queue>, FRAMES>;
+type OnAir = TxAir<Chain<Queue, FRAMES>, FRAMES>;
 
 /// What outlives an installation: the port's parts, the buffers' side of its transmit path, and the
 /// hardware under them.
