@@ -397,3 +397,58 @@ fn a_bound_from_before_the_loop_ends_it_only_where_it_is_known_and_reached() {
         assert_eq!(found, expected, "register {register}");
     }
 }
+
+/// A walk of a list by its links, which looks at one word at every turn: what the list says moves it on.
+#[test]
+fn a_walk_of_a_list_counts_by_its_links() {
+    let walk = [
+        load(A2, 0, S1),
+        load(A0, 0, A1),
+        copy(S1, A2),
+        branch(NOT_EQUAL, S1, 0, 3, 0),
+    ];
+    assert_eq!(polls_of(&walk), [(1, LoadAddress::Unread, Turns::Count)]);
+}
+
+/// The transmit book's walk of a queue, whose link lies in two octets: whether there is a next one, and which. The link
+/// is read only where there is one, and only then the loop goes round, so no turn stands still.
+fn by_an_optional_link(asks: u32, meanwhile: u32) -> [u32; 7] {
+    [
+        copy(S1, A2),
+        load(A3, 0, S1),
+        branch(EQUAL, A3, 0, 2, 4),
+        load(A2, 4, S1),
+        load(A0, 0, A1),
+        meanwhile,
+        branch(asks, A3, 0, 6, 0),
+    ]
+}
+
+#[test]
+fn a_link_that_is_read_where_the_loop_goes_round_alone_moves_it() {
+    let walk = by_an_optional_link(NOT_EQUAL, NOP);
+    assert_eq!(polls_of(&walk), [(4, LoadAddress::Unread, Turns::Count)]);
+}
+
+/// The same loop that goes round where there is no next one waits for one to come, and one whose register was written
+/// since it was asked says nothing.
+#[test]
+fn a_loop_that_goes_round_where_no_link_was_read_waits() {
+    for walk in [
+        by_an_optional_link(EQUAL, NOP),
+        by_an_optional_link(NOT_EQUAL, load(A3, 8, A1)),
+    ] {
+        let found = polls_of(&walk);
+        assert!(
+            found.contains(&(4, LoadAddress::Unread, Turns::Wait)),
+            "{found:?}"
+        );
+    }
+}
+
+/// What lies where a word points is awaited as the word is: neither place is made of what it gives.
+#[test]
+fn a_word_behind_a_pointer_is_awaited() {
+    let pointed = [load(A2, 0, A1), load(A0, 0, A2), branch(EQUAL, A0, 0, 2, 0)];
+    assert_eq!(polls_of(&pointed), [(0, LoadAddress::Unread, Turns::Wait)]);
+}

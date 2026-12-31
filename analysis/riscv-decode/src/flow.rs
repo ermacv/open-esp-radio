@@ -68,6 +68,19 @@ impl Comparison {
             Self::GreaterOrEqualUnsigned => left >= right,
         }
     }
+
+    /// What two registers satisfy where they do not satisfy this.
+    #[must_use]
+    pub const fn opposite(self) -> Self {
+        match self {
+            Self::Equal => Self::NotEqual,
+            Self::NotEqual => Self::Equal,
+            Self::Less => Self::GreaterOrEqual,
+            Self::GreaterOrEqual => Self::Less,
+            Self::LessUnsigned => Self::GreaterOrEqualUnsigned,
+            Self::GreaterOrEqualUnsigned => Self::LessUnsigned,
+        }
+    }
 }
 
 /// A jump's target.
@@ -118,4 +131,37 @@ pub enum Trap {
     EnvironmentCall,
     /// `ebreak`.
     Breakpoint,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Comparison;
+
+    #[test]
+    fn of_two_registers_a_comparison_holds_or_its_opposite() {
+        use Comparison::{
+            Equal, GreaterOrEqual, GreaterOrEqualUnsigned, Less, LessUnsigned, NotEqual,
+        };
+        let words = [0, 1, 2, u32::MAX];
+        for comparison in [
+            Equal,
+            NotEqual,
+            Less,
+            GreaterOrEqual,
+            LessUnsigned,
+            GreaterOrEqualUnsigned,
+        ] {
+            for (left, right) in words
+                .into_iter()
+                .flat_map(|left| words.map(|right| (left, right)))
+            {
+                let holds = comparison.evaluate(left, right);
+                assert_eq!(
+                    comparison.opposite().evaluate(left, right),
+                    !holds,
+                    "{comparison:?}"
+                );
+            }
+        }
+    }
 }
