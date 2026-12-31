@@ -194,9 +194,10 @@ impl Frame<'_> {
     }
 }
 
-/// MEASURE: of each format, the units, and HE-SIG-A1 and -A2 of the last.
-pub static TOLD: [[core::sync::atomic::AtomicU32; 3]; 8] =
-    [const { [const { core::sync::atomic::AtomicU32::new(0) }; 3] }; 8];
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE: of each format, the units, and HE-SIG-A1 and -A2 of the last.
+    pub static TOLD: [[core::sync::atomic::AtomicU32; 3]; 8] = zeroed in critical_bss "told";
+}
 
 fn told(header: &[u8; WifiRxControlPrefix::SIZE]) {
     use core::sync::atomic::Ordering::SeqCst;

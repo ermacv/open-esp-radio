@@ -591,9 +591,11 @@ impl MacHeRate {
     }
 }
 
-/// MEASURE (tasks/772, 11): 1, 1x HE-LTF; 2, LDPC; 3, LDPC with no extra symbol segment told; 4, HE ER SU; 6, HE ER SU of
-/// 106 tones.
-pub static SHAPE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE (tasks/772, 11): 1, 1x HE-LTF; 2, LDPC; 3, LDPC with no extra symbol segment told; 4, HE ER SU; 6, HE ER SU
+    /// of 106 tones.
+    pub static SHAPE: core::sync::atomic::AtomicU32 = zeroed in critical_bss "shape";
+}
 
 /// The PPDU's MPDUs: one, or an aggregate of its count.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
