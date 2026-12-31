@@ -310,6 +310,7 @@ payload-crc32 = "__runtime_payload_crc32"
 # images. The image pipeline writes it behind the link
 # (`build/image/build/src/texts.rs`), and the image says it to its host.
 texts-name = "__texts_name"
+flash-end = "__bootstrap_flash_end"
 # The ends of each span of the runtime's code, in SRAM for the fatal path: that path compares a
 # word with them and may not name the PSRAM itself, which it would if the compiler knew them
 # (soc/espressif/family/platform/runtime `layout.rs`).
@@ -956,6 +957,15 @@ name = ".metadata"
 region = "flash-xip"
 requires = "constants"
 inputs = [[".esp.metadata", ".esp.metadata.*"]]
+
+# The last of the window: the chain of the memory attributes gives the bootstrap what lies
+# below this end, and nothing above it (`oer_build_chip_facts::Pma::bootstrap`).
+[[link.outputs]]
+image = "bootstrap"
+name = ".flash.end"
+region = "flash-xip"
+requires = "constants"
+body = "flash-end"
 
 
 # The staged runtime's placement contract (its link: `runtime.x`):

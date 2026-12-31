@@ -24,7 +24,7 @@ many starts came in a row. The board's hub port has to cut its power.
 | nothing feeds the watchdog | nothing recorded, the reset of the harts' system | 2 |
 | a fault of the program's own | the fault, by its reason, the software's reset | 3 |
 | another, in the third start of its row | the fault, the reset of the whole chip: failures are counted, and not starts | 4 |
-| well, then a load from an unmapped page of the flash's window | the load gave a word | 1 |
+| well, then a load from an unmapped page of the flash's window | a load access fault at that address: the window is closed to the program | 1 |
 | a load from the PSRAM's window past the memory | a load access fault at that address | 2 |
 | well, then a load where no device is | a load access fault at that address, with the load's own instruction, which lies before `mepc` | 1 |
 | well, then an illegal instruction inside an interrupt's handler | the exception as above, on the interrupt stack, and the whole chain of its calls | 1 |

@@ -24,6 +24,7 @@ fn a_key_that_nobody_knows_is_refused_with_the_keys_that_there_are() {
         "hot",
         "installed-trap",
         "cached-polls",
+        "flash-window",
         "stack-reviews",
         "radio",
         "panic-budget",

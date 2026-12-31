@@ -209,6 +209,27 @@ fn the_texts_lie_in_the_elf_alone_and_each_has_a_number_of_its_own() {
     assert!(sram.contains_range(name, name + 4));
 }
 
+/// The chain of the memory attributes ends the bootstrap's window at the symbol: every octet of the
+/// image there lies below it, the last of them are its own filling, and it is a bound that an
+/// address CSR keeps.
+#[test]
+fn the_image_ends_in_the_flash_s_window_on_a_bound_of_the_memory_attributes() {
+    let bytes = linked("flash-end", None);
+    let elf = oer_analysis_riscv_program::rv32::executable(&bytes).unwrap();
+    let (_, flash) = regions();
+    let end = elf.address("__bootstrap_flash_end").unwrap();
+    let ends = elf
+        .sections()
+        .filter(|section| {
+            section.allocated && flash.contains_range(section.address, section.address)
+        })
+        .map(|section| section.address + u64::try_from(section.data.len()).unwrap())
+        .max();
+    assert_eq!(ends, Some(end));
+    let (facts, _) = oer_build_chip_facts::tracked::facts("esp32s31").unwrap();
+    assert!(end.is_multiple_of(facts.pma.unwrap().granule.into()));
+}
+
 #[test]
 fn flash_data_requires_an_exact_allowlisted_section_and_never_allows_code_or_writes() {
     for (case, (name, kind, allowed)) in [

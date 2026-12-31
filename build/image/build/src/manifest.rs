@@ -16,8 +16,8 @@ use oer_build_image_checks::{
 use serde_json::Value;
 
 use crate::{
-    Result, cached_polls, console, harts, hot, installed_trap, instrumentation, panic_budget,
-    radio, sections, stack_reviews,
+    Result, cached_polls, console, flash_window, harts, hot, installed_trap, instrumentation,
+    panic_budget, radio, sections, stack_reviews,
 };
 
 /// The table's name in a manifest.
@@ -92,6 +92,7 @@ pub(crate) struct Declared {
     pub(crate) hot: Option<Level>,
     pub(crate) installed: Vec<InstalledTrap>,
     pub(crate) cached_polls: Vec<String>,
+    pub(crate) flash_window: oer_build_chip_facts::FlashWindow,
     pub(crate) reviews: Vec<CoverageReview>,
     pub(crate) radio: Option<oer_build_image_radio::Numbers>,
     /// None where the package declares none, which an image's build refuses.
@@ -114,6 +115,7 @@ impl Declared {
         let hot = table.take(hot::KEY);
         let installed = table.take(installed_trap::KEY);
         let cached_polls = table.take(cached_polls::KEY);
+        let flash_window = table.take(flash_window::KEY);
         let reviews = table.take(stack_reviews::KEY);
         let radio = table.take(radio::KEY);
         let budget = table.take(panic_budget::KEY);
@@ -131,6 +133,7 @@ impl Declared {
             hot: hot::read(package, hot)?,
             installed: installed_trap::read(package, installed)?,
             cached_polls: cached_polls::read(package, cached_polls)?,
+            flash_window: flash_window::read(package, flash_window)?,
             reviews: stack_reviews::read(package, reviews)?,
             radio: radio::read(package, radio)?,
             budget: budget

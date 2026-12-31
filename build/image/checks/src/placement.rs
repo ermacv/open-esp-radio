@@ -58,6 +58,7 @@ pub fn bootstrap(sram: Region, flash: Region, elf: &[u8]) -> Result<BootstrapPla
                     | ".eh_frame"
                     | ".eh_frame_hdr"
                     | ".metadata"
+                    | ".flash.end"
             );
         if section.executable {
             code_bytes = code_bytes
