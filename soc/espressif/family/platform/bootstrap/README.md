@@ -140,7 +140,7 @@ of a start are a closed list (`Line::ALL`), and the chip's profile checks where 
 that all of them, each at the longest wait, and the bring-up itself fit the boot's budget.
 
 The S31 brownout is the chip's driver (`drivers/brownout` on the detector's
-IP block, `esp32s31/ip/lp-ana`), called by the binding's `BootProfile::brownout` with
+unit, `ip/espressif/lp-ana`), called by the binding's `BootProfile::brownout` with
 the binding's mode 0, threshold 7, reset and flash/RF power-down profile; its
 failure is the boot's (`BootFailure`). No handler is installed and runtime
 does not reconfigure the detector.

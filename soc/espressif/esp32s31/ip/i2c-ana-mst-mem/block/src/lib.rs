@@ -2,7 +2,9 @@
 #![forbid(unsafe_code)]
 
 //! What this chip has beside its analog I2C master (the unit `ip/espressif/i2c-ana-mst`): the memory of the commands
-//! that the hardware sends by itself (`I2C_ANA_MST_MEM`), and the routes to the analog blocks.
+//! that the hardware sends by itself (`I2C_ANA_MST_MEM`), and the routes to the analog blocks,
+//! with the fields there of a driver that names no register model: the [`brownout`]'s threshold and the [`bias`]
+//! reference's.
 //!
 //! The master and the memory together are the HAL's bus (`peripherals::analog_bus`).
 //!
@@ -20,6 +22,37 @@ use oer_soc_espressif_esp32s31_pac::{
     i2c_ana_mst_mem::{PhyI2cCommandRam, command_memory},
     instances,
 };
+
+/// The brownout detector's threshold, unrouted: the detector's driver routes it and writes a level placed on it.
+pub mod brownout {
+    /// The threshold's field (`I2C_BOD_THRESHOLD`, ULP_BOD's byte 5, bits 2..0); its values are the [`Level`]s.
+    pub use oer_soc_espressif_esp32s31_pac::analog_i2c::ulp_bod::i2c_bod_threshold::I2C_BOD_THRESHOLD as THRESHOLD;
+    /// The supply voltage below which the detector trips: the threshold's
+    /// named levels.
+    pub use oer_soc_espressif_esp32s31_pac::analog_i2c::ulp_bod::i2c_bod_threshold::I2cBodThreshold as Level;
+}
+
+/// The fields of the LP system's bias reference (the ULP bandgap), which lie in the analog
+/// register space beside the detector's threshold, unrouted: the driver of the reference
+/// routes them as the detector's does.
+///
+/// SOURCE: ESP_IDF_B30AD8BA_S31_OCODE; HW_S31_BIAS_REFERENCE_20261225 ([`CODE`](bias::CODE)).
+pub mod bias {
+    use oer_soc_espressif_esp32s31_pac::analog_i2c::ulp_bod;
+
+    /// The code that the reference's own calibration came to.
+    pub use ulp_bod::bias_reference_code::CODE;
+    /// The external code.
+    pub use ulp_bod::bias_reference_external_code::EXT_CODE;
+    /// The bandgap's part of the calibration ended.
+    pub use ulp_bod::bias_reference_flags::BG_O_DONE_FLAG;
+    /// The calibration ended.
+    pub use ulp_bod::bias_reference_flags::O_DONE_FLAG;
+    /// The calibration's reset, active low.
+    pub use ulp_bod::bias_reference_reset::IR_RESETB;
+    /// The external code drives the reference.
+    pub use ulp_bod::i2c_bod_threshold::IR_FORCE_CODE;
+}
 
 /// The analog bus's master's place in the chip: its instance's base.
 pub type Placed = At<instances::I2cAnaMst>;

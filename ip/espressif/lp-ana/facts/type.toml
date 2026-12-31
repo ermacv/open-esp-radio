@@ -1,5 +1,6 @@
-# Imported by `cargo registers import` from the pinned vendor SVD and
-# ESP-IDF headers (registers/import.toml).
+# The registers of the LP analog peripheral: imported from the pinned vendor SVD and
+# ESP-IDF headers, with the curated refinements merged in. This file is the
+# source of truth; what it cites is in sources.toml.
 
 [type]
 name = "LP_ANA"
@@ -24,6 +25,21 @@ sources = ["ESP_IDF_4D59230D_S31_BROWNOUT_LL"]
 
 [review.entity."LP_ANA_FIB_ENABLE.LP_ANA_ANA_FIB_PWR_GLITCH_ENA"]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_ANALOG_PERI_REG_H"]
+
+[review.entity."LP_ANA_BOD_MODE0_CNTL.LP_ANA_BOD_MODE0_INTR_WAIT"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_ANALOG_PERI_REG_H", "ESP_IDF_4D59230D_C5_LP_ANALOG_PERI"]
+
+[review.entity."LP_ANA_BOD_MODE0_CNTL.LP_ANA_BOD_MODE0_RESET_WAIT"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_ANALOG_PERI_REG_H", "ESP_IDF_4D59230D_C5_LP_ANALOG_PERI"]
+
+[review.entity."LP_ANA_BOD_MODE0_CNTL.LP_ANA_BOD_MODE0_CNT_CLR"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_ANALOG_PERI_REG_H", "ESP_IDF_4D59230D_C5_LP_ANALOG_PERI"]
+
+[review.entity."LP_ANA_BOD_MODE0_CNTL.LP_ANA_BOD_MODE0_INTR_ENA"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_ANALOG_PERI_REG_H", "ESP_IDF_4D59230D_C5_LP_ANALOG_PERI"]
+
+[review.entity."LP_ANA_BOD_MODE1_CNTL.LP_ANA_BOD_MODE1_RESET_ENA"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_ANALOG_PERI_REG_H", "ESP_IDF_4D59230D_C5_LP_ANALOG_PERI"]
 
 [[registers]]
 name = "LP_ANA_BOD_MODE0_CNTL"
@@ -50,25 +66,25 @@ values = [{ name = "RF_LEFT_ON", value = 0x0, description = "The brownout does n
 name = "LP_ANA_BOD_MODE0_INTR_WAIT"
 bits = "17:8"
 class = "plain"
-description = "need_des"
+description = "The time from the brownout signal to mode 0's event, in cycles; LP_FAST_CLK's by the ESP32-C5's header, unnamed by the ESP32-S31's."
 
 [[registers.fields]]
 name = "LP_ANA_BOD_MODE0_RESET_WAIT"
 bits = "27:18"
 class = "plain"
-description = "need_des"
+description = "The time from the brownout signal to mode 0's reset, in cycles; LP_FAST_CLK's by the ESP32-C5's header, unnamed by the ESP32-S31's."
 
 [[registers.fields]]
 name = "LP_ANA_BOD_MODE0_CNT_CLR"
 bits = "28"
 class = "plain"
-description = "need_des"
+description = "Set: the detector's count is cleared."
 
 [[registers.fields]]
 name = "LP_ANA_BOD_MODE0_INTR_ENA"
 bits = "29"
 class = "plain"
-description = "need_des"
+description = "Mode 0's event is enabled; the raw interrupts are valid only while it is."
 
 [[registers.fields]]
 name = "LP_ANA_BOD_MODE0_RESET_SEL"
@@ -95,7 +111,7 @@ reserved = { mask = 0x7fffffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 name = "LP_ANA_BOD_MODE1_RESET_ENA"
 bits = "31"
 class = "plain"
-description = "need_des"
+description = "Mode 1 resets."
 
 [[registers]]
 name = "LP_ANA_VDD_SOURCE_CNTL"

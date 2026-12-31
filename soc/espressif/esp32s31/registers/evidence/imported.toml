@@ -747,10 +747,6 @@ id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_IOMUX_MSPI_PIN_REG_H"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/iomux_mspi_pin_reg.h, sha256 9b3f1521b862d738893b8af97627b2e40c784f788466933c5f528a94649cd084: the register header whose definitions, field bit positions, access classes, defaults and descriptions the imported registers and fields take."
 
 [[sources]]
-id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_ANALOG_PERI_REG_H"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/lp_analog_peri_reg.h, sha256 b7d26237d800f039bbc3bcb30a4f854d4b4dcb7baaf532c61fa79bb89334595c: the register header whose definitions, field bit positions, access classes, defaults and descriptions the imported registers and fields take."
-
-[[sources]]
 id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_CLKRST_REG_H"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/lp_clkrst_reg.h, sha256 0f545692ddb5bc4fd5fee64752871425cd0012090ee203701978bb654874f211: the register header whose definitions, field bit positions, access classes, defaults and descriptions the imported registers and fields take."
 

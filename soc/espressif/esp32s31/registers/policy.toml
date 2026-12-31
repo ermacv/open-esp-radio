@@ -1118,7 +1118,7 @@ registers = ["PSRAM_D_PIN0", "PSRAM_Q_PIN0", "PSRAM_WP_PIN0", "PSRAM_HOLD_PIN0",
 [[partitions.parts]]
 name = "LpAnaBrownout"
 instance = "LP_ANA_PERI"
-registers = ["LP_ANA_BOD_MODE0_CNTL", "LP_ANA_BOD_MODE1_CNTL", "LP_ANA_FIB_ENABLE"]
+division = "Brownout"
 
 [[partitions]]
 name = "TemperatureSensorPeripherals"
@@ -1505,11 +1505,6 @@ reason = "No owner yet: the bootstrap reaches only its boot part's words."
 [[unclaimed]]
 instance = "IOMUX_MSPI_PIN"
 registers = ["CLK_EN0"]
-reason = "No owner yet: the bootstrap reaches only its boot part's words."
-
-[[unclaimed]]
-instance = "LP_ANA_PERI"
-registers = ["LP_ANA_VDD_SOURCE_CNTL", "LP_ANA_PG_GLITCH_CNTL", "LP_ANA_INT_RAW", "LP_ANA_INT_ST", "LP_ANA_INT_ENA", "LP_ANA_INT_CLR", "LP_ANA_LP_INT_RAW", "LP_ANA_LP_INT_ST", "LP_ANA_LP_INT_ENA", "LP_ANA_LP_INT_CLR", "LP_ANA_DATE"]
 reason = "No owner yet: the bootstrap reaches only its boot part's words."
 
 [[unclaimed]]
