@@ -1,7 +1,8 @@
 //! The network behind a radio: its numbers, by the longest chain that the image's radio sends.
 
 use oer::network::core::{
-    Asking, Brand, CopyPlaces, Group, Interface, KeepAlive, Mtu, NetworkClaim, PlaceOfBlocks,
+    Asking, Brand, CopyPlaces, Group, Interface, KeepAlive, Mtu, NetworkClaim, NoServer,
+    PlaceOfBlocks, Serves,
 };
 use oer::network::ethernet::{FramePort, FrameSource};
 use oer::network::runtime::{Birth, Datagrams, Listen, Plan, Share, Sizes, Socket, Waiting};
@@ -63,11 +64,12 @@ impl Birth<1> for Shares {
     const SOCKET: Datagrams = SOCKET;
 }
 
-/// All that the network has, over port `P`.
-pub type Places<B, P> = place::Places<
+/// All that the network has, over port `P`; `S` is its DHCP server, if it has one.
+pub type Places<B, P, S = NoServer> = place::Places<
     B,
     P,
     (),
+    S,
     SIZE,
     CREDITS,
     DATAGRAMS,
@@ -77,20 +79,24 @@ pub type Places<B, P> = place::Places<
     { Shares::SEGMENTS },
 >;
 /// The network, made.
-pub type Made<B, P> = place::Made<B, P, (), SIZE, CREDITS, DATAGRAMS>;
+pub type Made<B, P, S = NoServer> = place::Made<B, P, (), S, SIZE, CREDITS, DATAGRAMS>;
 /// The echo's sockets.
 pub type Udp<B> = Socket<'static, 'static, B, SIZE, DATAGRAMS, CREDITS>;
 pub type Tcp<B> = place::Tcp<B, SIZE>;
 
 /// Make the network of `right` in `places` ([`place::network`]), which is `interface` behind the radio and whose port copies into blocks
 /// of its.
-pub fn network<B: Brand, P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'static, B, SIZE>>>(
+pub fn network<
+    B: Brand,
+    P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'static, B, SIZE>>,
+    S: Serves,
+>(
     right: NetworkClaim<B>,
-    places: &'static mut Places<B, P>,
-    interface: Interface,
+    places: &'static mut Places<B, P, S>,
+    interface: Interface<S>,
     seed: u64,
-) -> Made<B, P> {
-    let mut made = place::network::<Shares, B, P, (), SIZE, CREDITS, DATAGRAMS, _, _, _, _>(
+) -> Made<B, P, S> {
+    let mut made = place::network::<Shares, B, P, (), S, SIZE, CREDITS, DATAGRAMS, _, _, _, _>(
         right,
         places,
         interface,
