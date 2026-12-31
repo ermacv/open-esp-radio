@@ -67,27 +67,27 @@ impl Lockup {
         Self {
             first: Exception {
                 cause: words
-                    .read_trace_lockup_cause_1(hart)
-                    .trace_lockup_recording_cause_1()
+                    .read_core_trace_lockup_cause_1(hart)
+                    .core_trace_lockup_recording_cause_1()
                     .get(),
                 value: words
-                    .read_trace_lockup_tval_1(hart)
-                    .trace_lockup_recording_tval_1(),
+                    .read_core_trace_lockup_tval_1(hart)
+                    .core_trace_lockup_recording_tval_1(),
                 address: words
-                    .read_trace_lockup_iaddr_1(hart)
-                    .trace_lockup_recording_iaddr_1(),
+                    .read_core_trace_lockup_iaddr_1(hart)
+                    .core_trace_lockup_recording_iaddr_1(),
             },
             later: Exception {
                 cause: words
-                    .read_trace_lockup_cause_0(hart)
-                    .trace_lockup_recording_cause_0()
+                    .read_core_trace_lockup_cause_0(hart)
+                    .core_trace_lockup_recording_cause_0()
                     .get(),
                 value: words
-                    .read_trace_lockup_tval_0(hart)
-                    .trace_lockup_recording_tval_0(),
+                    .read_core_trace_lockup_tval_0(hart)
+                    .core_trace_lockup_recording_tval_0(),
                 address: words
-                    .read_trace_lockup_iaddr_0(hart)
-                    .trace_lockup_recording_iaddr_0(),
+                    .read_core_trace_lockup_iaddr_0(hart)
+                    .core_trace_lockup_recording_iaddr_0(),
             },
         }
     }
@@ -114,11 +114,11 @@ impl<P: Placement> BusMonitor<P> {
     /// reset takes its recorder down, so a hart that is started is asked for after its last
     /// reset. It is on for as long as the hart runs: what it keeps is for the next start.
     pub fn record(&mut self, hart: Hart) {
-        self.words.modify_montr_ena(hart.index(), |word| {
-            word.set_trace_lockup_ena();
+        self.words.modify_core_montr_ena(hart.index(), |word| {
+            word.set_core_trace_lockup_ena();
         });
-        self.words.modify_rcd_en(hart.index(), |word| {
-            word.set_rcd_pdebugen().set_rcd_recorden();
+        self.words.modify_core_rcd_en(hart.index(), |word| {
+            word.set_core_rcd_pdebugen().set_core_rcd_recorden();
         });
     }
 }
@@ -138,7 +138,9 @@ impl<P: Placement> Counters<P> {
     /// The program counter of `hart`, once it is recorded ([`BusMonitor::record`]). A read
     /// disturbs nothing of it.
     pub fn of(&self, hart: Hart) -> u32 {
-        self.words.read_rcd_pdebugpc(hart.index()).rcd_pdebugpc()
+        self.words
+            .read_core_rcd_pdebugpc(hart.index())
+            .core_rcd_pdebugpc()
     }
 }
 
@@ -161,6 +163,8 @@ impl<P: Placement> Debugger<P> {
     /// `components/soc/esp32s31/include/soc/assist_debug_reg.h:11-14`.
     #[inline(always)]
     pub fn attached(&self, hart: Hart) -> bool {
-        self.0.read_debug_mode(hart.index()).debug_module_active()
+        self.0
+            .read_core_debug_mode(hart.index())
+            .core_debug_module_active()
     }
 }

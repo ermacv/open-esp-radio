@@ -13,6 +13,18 @@ accuracy = "exact"
 completeness = "partial"
 naming = "vendor"
 
+[review.entity."LP_SYSTEM_REG_LP_STORE4"]
+sources = ["ESP_IDF_4D59230D_S31_LP_SYSTEM_REG", "ESP_IDF_4D80C1B2_S31_ROM_STORE_WORDS"]
+
+[review.entity."LP_SYSTEM_REG_LP_STORE5"]
+sources = ["ESP_IDF_4D59230D_S31_LP_SYSTEM_REG", "ESP_IDF_4D80C1B2_S31_ROM_STORE_WORDS"]
+
+[review.entity."LP_SYSTEM_REG_LP_STORE6"]
+sources = ["ESP_IDF_4D59230D_S31_LP_SYSTEM_REG", "ESP_IDF_4D80C1B2_S31_ROM_STORE_WORDS"]
+
+[review.entity."LP_SYSTEM_REG_LP_STORE7"]
+sources = ["ESP_IDF_4D59230D_S31_LP_SYSTEM_REG", "ESP_IDF_4D80C1B2_S31_ROM_STORE_WORDS"]
+
 [[registers]]
 name = "LP_SYSTEM_REG_SYS_CTRL"
 offset = 0x8
@@ -68,6 +80,50 @@ class = "write-one-to-clear"
 [[registers.fields]]
 name = "LP_SYSTEM_REG_SYSTIMER_STALL_SEL"
 bits = "31"
+class = "plain"
+
+[[registers]]
+name = "LP_SYSTEM_REG_LP_STORE4"
+offset = 0x3c
+description = "A word kept over a reset, by the ROM: bit 0 stops the ROM's own log."
+reset = { value = 0x0 }
+
+[[registers.fields]]
+name = "LP_SYSTEM_REG_LP_SCRATCH4"
+bits = "31:0"
+class = "plain"
+
+[[registers]]
+name = "LP_SYSTEM_REG_LP_STORE5"
+offset = 0x40
+description = "A word kept over a reset, by the ROM: the length of the code in the fast RTC memory that the ROM checks before it enters it."
+reset = { value = 0x0 }
+
+[[registers.fields]]
+name = "LP_SYSTEM_REG_LP_SCRATCH5"
+bits = "31:0"
+class = "plain"
+
+[[registers]]
+name = "LP_SYSTEM_REG_LP_STORE6"
+offset = 0x44
+description = "A word kept over a reset, by the ROM: the entry into the fast RTC memory, its low two bits not of the address. With bit 0 set the ROM checks that code by STORE5 and STORE7 before it answers the entry."
+reset = { value = 0x0 }
+
+[[registers.fields]]
+name = "LP_SYSTEM_REG_LP_SCRATCH6"
+bits = "31:0"
+class = "plain"
+
+[[registers]]
+name = "LP_SYSTEM_REG_LP_STORE7"
+offset = 0x48
+description = "A word kept over a reset, by the ROM: the CRC-32 of that code."
+reset = { value = 0x0 }
+
+[[registers.fields]]
+name = "LP_SYSTEM_REG_LP_SCRATCH7"
+bits = "31:0"
 class = "plain"
 
 [[registers]]

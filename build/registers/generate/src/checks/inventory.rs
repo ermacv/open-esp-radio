@@ -154,11 +154,10 @@ pub enum Target {
     Indexed(IndexedAddress),
 }
 
-/// Index values of a bounded progression enumerated word by word. A bound
+/// Index values of a bounded progression told word by word. A bound
 /// from a mask (`& 7`) is this small; one from a type (a byte-wide queue
-/// number reaches 256) is not, and enumerating it would list words far beyond
-/// any register the vendor reaches, so a longer bound is matched against the
-/// declared arrays like an unbounded index.
+/// number reaches 256) is not, and telling each would list words far beyond
+/// any register the vendor reaches, so of a longer bound the declared words alone are told, as of an unbounded index.
 const MAX_ENUMERATED_INDICES: u32 = 64;
 
 /// The addresses of one progression.
@@ -170,12 +169,13 @@ struct Reached {
     beyond: Vec<u32>,
 }
 
-/// The addresses of the progression. Proven are each index of a bound up to
-/// [`MAX_ENUMERATED_INDICES`]; otherwise, inside the bound when there is
+/// The addresses of the progression. Proven are, inside the bound when there is
 /// one, the elements of each declared array whose stride is the
-/// progression's and that has its base as an element. Beyond them lies the run of
+/// progression's and that has its base as an element. A bound says where the index does not come, and not where it
+/// does: a queue's number taken under a mask of four bits is no proof of sixteen queues. So beyond the array lies each other
+/// word of a bound up to [`MAX_ENUMERATED_INDICES`]; else the run of
 /// declared words that the progression meets from its base on until the first
-/// word no register declares: an index that nothing bounds may reach any of them or none.
+/// word no register declares.
 fn addresses(
     indexed: IndexedAddress,
     arrays: &[Vec<u32>],
@@ -183,15 +183,6 @@ fn addresses(
 ) -> Reached {
     let stride = i64::from(indexed.stride);
     let at = |index: i64| (i64::from(indexed.base) + stride * index) as u32;
-    if let Some(count) = indexed
-        .count
-        .filter(|count| *count <= MAX_ENUMERATED_INDICES)
-    {
-        return Reached {
-            proven: (0..i64::from(count)).map(at).collect(),
-            beyond: Vec::new(),
-        };
-    }
     let inside = |index: i64| {
         indexed
             .count
@@ -213,8 +204,14 @@ fn addresses(
     } else {
         &[1]
     };
+    let small = indexed
+        .count
+        .filter(|count| *count <= MAX_ENUMERATED_INDICES);
     let mut run = BTreeSet::new();
-    if is_declared(indexed.base) {
+    if let Some(count) = small {
+        run.extend((0..i64::from(count)).map(at));
+    }
+    if small.is_none() && is_declared(indexed.base) {
         run.insert(indexed.base);
         for direction in directions {
             let mut index = *direction;

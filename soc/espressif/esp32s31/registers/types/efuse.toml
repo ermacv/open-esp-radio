@@ -1040,6 +1040,27 @@ sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_EFUSE_REG_H", "ESP_PACS_A
 [review.entity."RD_MAC_SYS3"]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_EFUSE_REG_H", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD", "ESP_IDF_4D59230D_S31_EFUSE_MAC"]
 
+[review.entity."RD_WR_DIS.WR_DIS_29"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_EFUSE_REG_H", "S31_EFUSE_RESERVED_BITS_THAT_CODE_READS_20261231"]
+
+[review.entity."RD_WR_DIS.WR_DIS_30"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_EFUSE_REG_H", "S31_EFUSE_RESERVED_BITS_THAT_CODE_READS_20261231"]
+
+[review.entity."RD_REPEAT_DATA0.RD_DIS_6"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_EFUSE_REG_H", "S31_EFUSE_RESERVED_BITS_THAT_CODE_READS_20261231"]
+
+[review.entity."RD_MAC_SYS2.PHY_CHIP_VERSION_LOW"]
+sources = ["S31_EFUSE_RESERVED_BITS_THAT_CODE_READS_20261231"]
+naming = "descriptive"
+
+[review.entity."RD_MAC_SYS2.PHY_CHIP_VERSION_HIGH_BIT0"]
+sources = ["S31_EFUSE_RESERVED_BITS_THAT_CODE_READS_20261231"]
+naming = "descriptive"
+
+[review.entity."RD_MAC_SYS2.PHY_CHIP_VERSION_HIGH_BIT2"]
+sources = ["S31_EFUSE_RESERVED_BITS_THAT_CODE_READS_20261231"]
+naming = "descriptive"
+
 [[registers]]
 name = "PGM_DATA%s"
 offset = 0x0
@@ -1071,7 +1092,7 @@ name = "RD_WR_DIS"
 offset = 0x2c
 description = "Represents rd_wr_dis"
 reset = { value = 0x0 }
-reserved = { mask = 0x60022000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_EFUSE_REG_H"] }
+reserved = { mask = 0x22000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_EFUSE_REG_H"] }
 
 [[registers.fields]]
 name = "WR_DIS_RD_DIS"
@@ -1241,12 +1262,24 @@ bits = "31"
 class = "read-only"
 description = "Write disable bit 31 for EFUSE_SOFT_DIS_JTAG"
 
+[[registers.fields]]
+name = "WR_DIS_29"
+bits = "29"
+class = "read-only"
+description = "Reserved, by the header. The ROM's test of a key block for a write disable takes the bits from 23 on."
+
+[[registers.fields]]
+name = "WR_DIS_30"
+bits = "30"
+class = "read-only"
+description = "Reserved, by the header. The ROM's test of a key block for a write disable takes the bits from 23 on."
+
 [[registers]]
 name = "RD_REPEAT_DATA0"
 offset = 0x30
 description = "Represents rd_repeat_data"
 reset = { value = 0x0 }
-reserved = { mask = 0xf02003c0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_EFUSE_REG_H"] }
+reserved = { mask = 0xf0200380, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_EFUSE_REG_H"] }
 
 [[registers.fields]]
 name = "RD_DIS_BLOCK4"
@@ -1349,6 +1382,12 @@ name = "HUK_GEN_STATE"
 bits = "27:23"
 class = "read-only"
 description = "Represents the control of validation of HUK generate mode. Odd of 1 is invalid, even of 1 is valid."
+
+[[registers.fields]]
+name = "RD_DIS_6"
+bits = "6"
+class = "read-only"
+description = "Reserved, by the header. The ROM reads the read disables of the key blocks as seven bits, this one the last."
 
 [[registers]]
 name = "RD_REPEAT_DATA1"
@@ -1800,7 +1839,25 @@ name = "RD_MAC_SYS2"
 offset = 0x58
 description = "Represents rd_mac_sys"
 reset = { value = 0x0 }
-reserved = { mask = 0xffffffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_EFUSE_REG_H"] }
+reserved = { mask = 0xffffffac, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_EFUSE_REG_H"] }
+
+[[registers.fields]]
+name = "PHY_CHIP_VERSION_LOW"
+bits = "1:0"
+class = "read-only"
+description = "Project-assigned name: a part of the version that libphy takes the chip for. The header reserves it."
+
+[[registers.fields]]
+name = "PHY_CHIP_VERSION_HIGH_BIT0"
+bits = "4"
+class = "read-only"
+description = "Project-assigned name: a part of the version that libphy takes the chip for. The header reserves it."
+
+[[registers.fields]]
+name = "PHY_CHIP_VERSION_HIGH_BIT2"
+bits = "6"
+class = "read-only"
+description = "Project-assigned name: a part of the version that libphy takes the chip for. The header reserves it."
 
 [[registers]]
 name = "RD_MAC_SYS3"

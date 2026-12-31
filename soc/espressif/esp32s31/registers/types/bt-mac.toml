@@ -1895,6 +1895,9 @@ sources = ["VENDOR_BLE_CRC_DIAGNOSTIC_STATE"]
 provenance = "derived"
 accuracy = "positional"
 
+[review.entity."WORD_0908_OPAQUE"]
+sources = ["BLOB_LIBBLE_MAC_WORD_0908_20261231"]
+
 [[registers]]
 name = "SCHEDULER_CONTROL"
 offset = 0x0
@@ -4647,6 +4650,17 @@ name = "LINK_STATE_CONTROL"
 bits = "1"
 class = "plain"
 description = "The complete connection link-state refresh clears this bit when its second private control flag is set, independently of the first flag, and sets it otherwise. The field selects the connection opcode-abort path; software-authenticated control PDUs require it cleared before RX publication."
+
+[[registers]]
+name = "WORD_0908_OPAQUE"
+offset = 0x908
+description = "One bit that the BLE library clears as it makes an object of its own and sets where it lets it go."
+
+[[registers.fields]]
+name = "BIT_19_OPAQUE"
+bits = "19"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown."
 
 [[registers]]
 name = "WORD_0940_OPAQUE"

@@ -109,10 +109,11 @@ or establish absence. The reports retain input hashes, assumptions, ranges,
 partial/blocked/gap counts and causes, and unresolved/indexed address limits.
 Access counts and the provenance registry's cited-function priority are retained;
 a citation alone is not evidence that any particular bit is used.
-Small bounded indices compare every candidate. A larger or an unbounded progression is compared with the declared array
-of its stride that holds its base, and retains a coverage limit. It is shown to reach no other word: the declared words
-that it meets from its base on are no violation, and where the access would use a bit of them that has no field the report
-lists it under `UNBOUND INDEX` (`unbound_indices`), with its function, its site, its progression and those words and bits.
+An access by an index that is not known, bounded or not, is compared with the declared array of its stride that holds its
+base, inside its bound. It is shown to reach no other word: a bound says where the index does not come, and not where it
+does. The other words on its way (each of a small bound, else the declared ones that it meets from its base on) are no
+violation, and where the access would use a bit of them that has no field the report lists it under `UNBOUND INDEX`
+(`unbound_indices`), with its function, its site, its progression and those words and bits.
 Where the index is a parameter of the function, the check asks Blobray's `library::origins_of_parameters` what its callers
 give it: the word of each value is proven and compared, a parameter whose every origin is a value leaves the list, and of
 one that has others the row names where each chain of callers stops and why. The report

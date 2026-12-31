@@ -3,15 +3,63 @@
 
 [type]
 name = "CNNT_SYS"
-description = "The connectivity subsystem's system registers (ESP-IDF's CNNT_SYS_REG): the clocks and resets of the USB, SDMMC and Ethernet blocks. The USB Serial/JTAG's word is modeled."
-sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE"]
+description = "The connectivity subsystem's system registers (ESP-IDF's CNNT_SYS_REG): the clocks and resets of the USB, SDMMC and Ethernet blocks. Modeled are the USB Serial/JTAG's word, the high-speed USB's, and those of the Ethernet MAC's clocks."
+sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE", "ESP_IDF_4D80C1B2_S31_CNNT_SYS_CONNECTIVITY"]
 
 [review]
-sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE"]
+sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE", "ESP_IDF_4D80C1B2_S31_CNNT_SYS_CONNECTIVITY"]
 provenance = "imported"
 accuracy = "exact"
 completeness = "partial"
 naming = "vendor"
+
+[[registers]]
+name = "USB_OTG20_CTRL"
+offset = 0x30
+reset = { value = 0xe0800000 }
+reserved = { mask = 0x107fffff, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_CONNECTIVITY"] }
+
+[[registers.fields]]
+name = "USB_OTG20_UTMIFS_CLK_EN"
+bits = "23"
+class = "plain"
+description = "usb otg20 utmifs clk enable."
+
+[[registers.fields]]
+name = "USB_OTG20_ULPI_CLK_EN"
+bits = "24"
+class = "plain"
+description = "usb otg20 ulpi clk enable."
+
+[[registers.fields]]
+name = "USB_OTG20_PHYREF_CLK_SRC_SEL"
+bits = "26:25"
+class = "plain"
+description = "usb otg20 hs phy src sel. 2''d0: 12m, 2''d1: 25m, 2''d2: pad_hsphy_refclk.'"
+
+[[registers.fields]]
+name = "USB_OTG20_PHYREF_CLK_EN"
+bits = "27"
+class = "plain"
+description = "usb otg20 hs phy refclk enable."
+
+[[registers.fields]]
+name = "USB_OTG20_PHY_RST_EN"
+bits = "29"
+class = "plain"
+description = "usb otg20 phy reset en"
+
+[[registers.fields]]
+name = "USB_OTG20_AHB_RST_EN"
+bits = "30"
+class = "plain"
+description = "usb otg20 ahb reset en"
+
+[[registers.fields]]
+name = "USB_OTG20_APB_RST_EN"
+bits = "31"
+class = "plain"
+description = "usb otg20 apb reset en"
 
 [[registers]]
 name = "SYS_HP_USB_DEVICE_CTRL"
@@ -33,3 +81,165 @@ bits = "31"
 class = "plain"
 description = "The USB Serial/JTAG's reset: one holds the block in reset."
 values = { dictionary = "RESET" }
+
+[[registers]]
+name = "HP_EMAC_CTRL"
+offset = 0x3c
+reset = { value = 0x0 }
+reserved = { mask = 0xfffffff8, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_CONNECTIVITY"] }
+
+[[registers.fields]]
+name = "EMAC_USELESS_CLK_EN"
+bits = "0"
+class = "plain"
+
+[[registers.fields]]
+name = "EMAC_RST_EN"
+bits = "1"
+class = "plain"
+
+[[registers.fields]]
+name = "EMAC_FORCE_NORST"
+bits = "2"
+class = "plain"
+
+[[registers]]
+name = "HP_EMAC_REF_CTRL"
+offset = 0x40
+reset = { value = 0x0 }
+reserved = { mask = 0xffff00f0, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_CONNECTIVITY"] }
+
+[[registers.fields]]
+name = "EMAC_REF_CLK_SEL"
+bits = "1:0"
+class = "plain"
+description = "select emac reference clock source. 0: mpll 500MHz, 1: cpll 300MHz."
+
+[[registers.fields]]
+name = "EMAC_REF_CLK_EN"
+bits = "2"
+class = "plain"
+description = "Set as 1 to enable emac reference clock source selection"
+
+[[registers.fields]]
+name = "EMAC_REF_50M_PAD_OUT_CLK_EN"
+bits = "3"
+class = "plain"
+
+[[registers.fields]]
+name = "EMAC_REF_CLK_DIV_NUM"
+bits = "15:8"
+class = "plain"
+description = "Divide number of the divider which is used to divide reference clock source."
+
+[[registers]]
+name = "HP_EMAC_RMII_PAD_CTRL"
+offset = 0x44
+reset = { value = 0x0 }
+reserved = { mask = 0xfffffff9, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_CONNECTIVITY"] }
+
+[[registers.fields]]
+name = "EMAC_RMII_PAD_CLK_EN"
+bits = "1"
+class = "plain"
+
+[[registers.fields]]
+name = "EMAC_RMII_PAD_CLK_INV_EN"
+bits = "2"
+class = "plain"
+
+[[registers]]
+name = "HP_EMAC_RMII_CTRL"
+offset = 0x48
+reset = { value = 0x0 }
+reserved = { mask = 0xffffe0f8, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_CONNECTIVITY"] }
+
+[[registers.fields]]
+name = "EMAC_RMII_CLK_SEL"
+bits = "0"
+class = "plain"
+
+[[registers.fields]]
+name = "EMAC_RMII_CLK_EN"
+bits = "1"
+class = "plain"
+
+[[registers.fields]]
+name = "EMAC_RMII_PAD_OUT_CLK_EN"
+bits = "2"
+class = "plain"
+
+[[registers.fields]]
+name = "EMAC_RXTX_CLK_DIV_NUM"
+bits = "12:8"
+class = "plain"
+
+[[registers]]
+name = "HP_EMAC_RX_CTRL"
+offset = 0x4c
+reset = { value = 0x0 }
+reserved = { mask = 0xfffffff0, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_CONNECTIVITY"] }
+
+[[registers.fields]]
+name = "EMAC_RX_PAD_CLK_EN"
+bits = "0"
+class = "plain"
+
+[[registers.fields]]
+name = "EMAC_RX_PAD_CLK_INV_EN"
+bits = "1"
+class = "plain"
+
+[[registers.fields]]
+name = "EMAC_RX_CLK_SEL"
+bits = "2"
+class = "plain"
+
+[[registers.fields]]
+name = "EMAC_RX_180_CLK_EN"
+bits = "3"
+class = "plain"
+
+[[registers]]
+name = "HP_EMAC_TX_CTRL"
+offset = 0x50
+reset = { value = 0x0 }
+reserved = { mask = 0xfffffff0, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_CONNECTIVITY"] }
+
+[[registers.fields]]
+name = "EMAC_TX_PAD_CLK_EN"
+bits = "0"
+class = "plain"
+
+[[registers.fields]]
+name = "EMAC_TX_PAD_CLK_INV_EN"
+bits = "1"
+class = "plain"
+
+[[registers.fields]]
+name = "EMAC_TX_CLK_SEL"
+bits = "2"
+class = "plain"
+
+[[registers.fields]]
+name = "EMAC_TX_180_CLK_EN"
+bits = "3"
+class = "plain"
+
+[[registers]]
+name = "HP_EMAC_PTP_CTRL"
+offset = 0x54
+reset = { value = 0x0 }
+reserved = { mask = 0xfffffffc, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_CONNECTIVITY"] }
+
+[[registers.fields]]
+name = "EMAC_PTP_REF_CLK_EN"
+bits = "0"
+class = "plain"
+description = "Set as 1 to enable emac PTP clock source selection."
+
+[[registers.fields]]
+name = "EMAC_PTP_REF_CLK_SEL"
+bits = "1"
+class = "plain"
+description = "select emac PTP clock source. 0: xtal clock, 1: 80MHz internal clock."

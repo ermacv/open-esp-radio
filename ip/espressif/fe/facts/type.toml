@@ -1207,6 +1207,12 @@ sources = ["S31_MMIO_DECLARED_20100C20"]
 accuracy = "unknown"
 completeness = "unknown"
 
+[review.entity."WORD_0024_OPAQUE.BITS_3_31_OPAQUE"]
+sources = ["BLOB_BX16_ROM_FREQUENCY_IMAGES_20261027"]
+
+[review.entity."FREQUENCY_PARAMETER_1_STATUS.BITS_2_7_OPAQUE"]
+sources = ["BLOB_BX16_ROM_FREQUENCY_IMAGES_20261027"]
+
 [[registers]]
 name = "BT_COEX_PTI_CONFIG"
 offset = 0x10
@@ -1309,7 +1315,7 @@ description = "Set and then cleared by complete phy_read_rf_freq_mem for one syn
 [[registers]]
 name = "WORD_0024_OPAQUE"
 offset = 0x24
-description = "Complete phy_freq_reg_init writes the full constant 0x19800249; no constituent electrical fields are public. rom[]::phy_freq_reg_init+0x52 stores 0x19800249 at 0x20100024. Its positioned ones inside unassigned bits 31:3 are 0x19800248; all other bits of that range are zero in this image. The image does not identify constituent fields or reset values."
+description = "Complete phy_freq_reg_init writes the full constant 0x19800249; no constituent electrical fields are public. rom[]::phy_freq_reg_init+0x52 stores 0x19800249 at 0x20100024. Its positioned ones inside bits 31:3 are 0x19800248; all other bits of that range are zero in this image. The image does not identify constituent fields or reset values."
 reset = { value = 0x0 }
 
 [[registers.fields]]
@@ -1318,10 +1324,16 @@ bits = "2:0"
 class = "write-only"
 description = "Observed source use; the individual hardware meaning is unknown."
 
+[[registers.fields]]
+name = "BITS_3_31_OPAQUE"
+bits = "31:3"
+class = "write-only"
+description = "Observed source use; the individual hardware meaning is unknown."
+
 [[registers]]
 name = "FREQUENCY_PARAMETER_1_STATUS"
 offset = 0x28
-description = "Complete phy_freq_reg_init writes 0x25824e58; phy_bb_init replaces the low baseband-mode field, and the open channel state machine samples bit 8 for the evidenced ready edge. rom[]::phy_freq_reg_init+0x5c stores 0x25824e58: unassigned bits 7:2 receive 0x16 and bits 22:21 receive zero. The getter at phy_get_freq_mem_param+0x16 excludes both ranges from its consumed mask. Their meaning and reset values remain unknown."
+description = "Complete phy_freq_reg_init writes 0x25824e58; phy_bb_init replaces the low baseband-mode field, and the open channel state machine samples bit 8 for the evidenced ready edge. rom[]::phy_freq_reg_init+0x5c stores 0x25824e58: bits 7:2 receive 0x16 and the unassigned bits 22:21 zero. The getter at phy_get_freq_mem_param+0x16 excludes both ranges from its consumed mask. Their meaning and reset values remain unknown."
 reset = { value = 0x0, mask = 0xfffffeff }
 
 [[registers.fields]]
@@ -1331,6 +1343,12 @@ bits = "1:0"
 class = "plain"
 description = "Complete phy_bb_init writes encoding two before calibration and zero after the initial channel setup."
 values = [{ name = "IDLE", value = 0, sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL"] }, { name = "CALIBRATION", value = 2, sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL"] }]
+
+[[registers.fields]]
+name = "BITS_2_7_OPAQUE"
+bits = "7:2"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown."
 
 [[registers.fields]]
 name = "FREQUENCY_READY"

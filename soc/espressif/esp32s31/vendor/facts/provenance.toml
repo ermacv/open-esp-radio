@@ -95,6 +95,12 @@ code = "ac7c65f6b080d02b4e64ed3c828a035835e49695c4da52955d4379a592e9272f"
 
 [[function]]
 artifact = "libble_app"
+member = "ble_27.o"
+symbol = "r_sym_ble_LzeNwDhhRrjYsgnETUHv"
+code = "1053fa5a5551d9f1ebdaacef8fdbb3650685a1e6911ca70b691374630ea58ecc"
+
+[[function]]
+artifact = "libble_app"
 member = "ble_3.o"
 symbol = "r_sym_ble_NlrFwOoukimT9ZVi9DE9"
 code = "82b83f88935dbf8f8885086728d0624fd42377b690bc7a24f0a8aa40181ca309"
@@ -3368,6 +3374,12 @@ artifact = "libphy"
 member = "phy_init.o"
 symbol = "phy_close_rf"
 code = "b3cc0ee522993b472db7e20083550103658eeb71a15e4d87ae555f9d129855c4"
+
+[[function]]
+artifact = "libphy"
+member = "phy_init.o"
+symbol = "phy_get_chip_version"
+code = "973783dda526df0340ee65fbee463062718f62e32b885ecb969375f5b4e4fca6"
 
 [[function]]
 artifact = "libphy"
@@ -7236,6 +7248,18 @@ code = "42536fdbd1d2457de1a25fb840f8fee290d39654cd69400de5160af7a2db6cdd"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "chip_usb_dw_init"
+code = "29eb80e38217e618595aa11440366150491d46575ef71bd105364458074aae12"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "esp_rom_get_rtc_wake_addr"
+code = "852ad66c90a5ca7db8ca5b6cd5f3b31d233649abaacf209478141de680c0e6db"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "esp_rom_spi_cmd_config"
 code = "31706fea8d84d63c8d72aeaef0b6cc3dd9d67c67c3ff4f26d83ad3d5a811589b"
 
@@ -7284,14 +7308,32 @@ code = "c38bef07baedb7cd199bcf6b4892c54e251fb38bdbbe6ccd35cfd0926a54975b"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "ets_clk_assist_debug_clock_enable"
+code = "1fccc692bac76fd16b9d1944fae5404ad99fb7c59db7cb848867ad2e08aed725"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "ets_delay_us"
 code = "100a799cbf6f15b71881c936159a3706a9fd05515b9f84e26eb9e2944cc944ea"
 
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "ets_efuse_key_block_unused"
+code = "bde31bc6b7b8d0e1b209ca2e5926315487f7ccac41ac4acc673d71801a5b4d1d"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "ets_set_appcpu_boot_addr"
 code = "9a70ca547814948cd2d2dafdc3d18269556588728051ddae5ea3cbf70032f1d7"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "ets_wdt_reset_cpu"
+code = "65a13b8b87bc3a7e9a7b5e40e5d7fe9af2bb94847ee64ec35d55ea135a567c02"
 
 [[function]]
 artifact = "rom"
@@ -7466,6 +7508,12 @@ artifact = "rom"
 member = ""
 symbol = "mac_tx_set_txop_q"
 code = "b378c9ed3987451861b19f10bd500a3fc26246ac62125e84fd5649e14aca8cdc"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "main"
+code = "868ba32c2d4efe49a459bca6b89e6ceb8d38a8658787bab3bc91ea4147ef0904"
 
 [[function]]
 artifact = "rom"
@@ -8984,6 +9032,12 @@ artifact = "rom"
 member = ""
 symbol = "wdt_hal_enable"
 code = "264154afbfbf5a2fdb838a9fecf1bb5d3ba772381cff85047e2dc679f1098a1f"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "wdt_hal_init"
+code = "bb56e9f5006852457f64842a954378330b86f329d8c7c8722362537101adab25"
 
 [[function]]
 artifact = "rom"

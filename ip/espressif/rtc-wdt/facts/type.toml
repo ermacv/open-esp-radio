@@ -90,12 +90,29 @@ width = 3
 values = [{ name = "OFF", value = 0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"] }, { name = "INTERRUPT", value = 1, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"] }, { name = "RESET_CPU", value = 2, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"] }, { name = "RESET_SYSTEM", value = 3, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"] }, { name = "RESET_RTC", value = 4, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"] }]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"]
 
+[review.entity."CONFIG0.WDT_CHIP_RESET_WIDTH"]
+sources = ["ROM_REV0_RTC_WDT_CHIP_RESET_20261231"]
+
+[review.entity."CONFIG0.WDT_CHIP_RESET_EN"]
+sources = ["ROM_REV0_RTC_WDT_CHIP_RESET_20261231"]
+
 [[registers]]
 name = "CONFIG0"
 offset = 0x0
 description = "RTC watchdog enable, stage actions and reset lengths; written only while unlocked."
 reset = { value = 0x13214 }
-reserved = { mask = 0x1ff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H", "ESP_IDF_4D59230D_S31_RTC_WDT"] }
+
+[[registers.fields]]
+name = "WDT_CHIP_RESET_WIDTH"
+bits = "7:0"
+class = "read-only"
+description = "How long a stage's reset of the whole chip is, by the name that the same place has on the ESP32-C5 and C6. The ROM clears it. The ESP32-S31's header reserves it, so no writer is offered."
+
+[[registers.fields]]
+name = "WDT_CHIP_RESET_EN"
+bits = "8"
+class = "read-only"
+description = "A stage resets the whole chip, by the name that the same place has on the ESP32-C5 and C6. The ROM clears it as it sets the watchdog up, and sets it where it lets the watchdog reset the chip. The ESP32-S31's header reserves it, so no writer is offered."
 
 [[registers.fields]]
 name = "WDT_PAUSE_IN_SLP"

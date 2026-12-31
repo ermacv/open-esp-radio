@@ -571,7 +571,7 @@ mod launch {
                 &mut permit.monitor,
             )
             .expect("host words");
-            let records = |hart: Hart| monitor.read_rcd_en(hart.index()).rcd_recorden();
+            let records = |hart: Hart| monitor.read_core_rcd_en(hart.index()).core_rcd_recorden();
             assert_eq!(
                 Hart::ALL.map(records),
                 [false, true],
