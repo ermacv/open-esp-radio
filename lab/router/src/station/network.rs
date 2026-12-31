@@ -186,6 +186,7 @@ pub fn render(host: Option<Ipv4Addr>) -> Result<String> {
              uci reorder firewall.oer_station_host_in=0\n",
         );
     }
+    script.push_str(&forget_script());
     script.push_str(
         "fw4 check >/dev/null\n\
         uci commit firewall\n/etc/init.d/firewall reload >/dev/null\n\
@@ -376,6 +377,72 @@ pub fn serve_dhcp(remote: &mut dyn Remote, serve: bool) -> Result<bool> {
     }
 }
 
+/// The table of the rules that drop what goes to a station and from it.
+const UNREACHED: &str = "oer_station_unreached";
+/// The longest that a station may be unreached.
+const LONGEST: Duration = Duration::from_secs(120);
+
+fn forget_script() -> String {
+    format!("nft delete table inet {UNREACHED} 2>/dev/null || :\n")
+}
+
+fn unreach_script(address: Ipv4Addr, lasts: Duration) -> String {
+    let seconds = lasts.as_secs();
+    // The address leaves the set by the kernel's own time: nobody has to come back for it.
+    format!(
+        "set -e\n{}\
+         nft -f - <<'OER_RULES'\n\
+         table inet {UNREACHED} {{\n\
+         set station {{\n\
+         type ipv4_addr\n\
+         flags timeout\n\
+         elements = {{ {address} timeout {seconds}s }}\n\
+         }}\n\
+         chain drops {{\n\
+         type filter hook forward priority -1; policy accept;\n\
+         ip saddr @station drop\n\
+         ip daddr @station drop\n\
+         }}\n\
+         }}\n\
+         OER_RULES\n\
+         nft list set inet {UNREACHED} station | grep -qF '{address} timeout'\n\
+         printf 'unreached\\n'\n",
+        forget_script()
+    )
+}
+
+fn reach_script() -> String {
+    format!(
+        "{}if nft list table inet {UNREACHED} >/dev/null 2>&1; then printf 'left\\n'; else printf 'reached\\n'; fi\n",
+        forget_script()
+    )
+}
+
+/// Drop without a word what the router would carry to the station at `address` and from it, for `lasts` from now. The
+/// rules are a table of their own, and the address leaves it by the router's own time, whatever becomes of the one who
+/// asked; the table, empty then, goes with [`reach`] or the next profile.
+pub fn unreach(remote: &mut dyn Remote, address: Ipv4Addr, lasts: Duration) -> Result<()> {
+    let [a, b, c, host] = address.octets();
+    if [a, b, c] != [10, 231, 0] || !(2..255).contains(&host) {
+        return Err("no address of a station of the network".into());
+    }
+    if lasts.is_zero() || lasts > LONGEST {
+        return Err("a station is unreached for two minutes at the most".into());
+    }
+    match remote.run(&unreach_script(address, lasts))?.trim() {
+        "unreached" => Ok(()),
+        _ => Err("the station is reached yet".into()),
+    }
+}
+
+/// Take away what [`unreach`] left, and read back that the router has nothing of it.
+pub fn reach(remote: &mut dyn Remote) -> Result<()> {
+    match remote.run(&reach_script())?.trim() {
+        "reached" => Ok(()),
+        _ => Err("the rules that drop what is a station's are left".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -549,6 +616,41 @@ mod tests {
             );
             assert!(script.contains("uci get dhcp.oer_station.ignore"));
         }
+    }
+
+    #[test]
+    fn a_station_is_unreached_for_its_time_and_by_its_address_alone() {
+        let answered = |reply: &str| Fake {
+            replies: [reply.into()].into(),
+            scripts: vec![],
+        };
+        let station = Ipv4Addr::new(10, 231, 0, 100);
+        let lasts = Duration::from_secs(35);
+        let mut remote = answered("unreached\n");
+        unreach(&mut remote, station, lasts).unwrap();
+        let [script] = remote.scripts.as_slice() else {
+            panic!("one script");
+        };
+        assert!(script.contains("elements = { 10.231.0.100 timeout 35s }"));
+        // None of the router's own chains is touched, and a second one replaces the first.
+        assert!(!script.contains("fw4"));
+        assert!(script.find("nft delete table").unwrap() < script.find("nft -f -").unwrap());
+        assert!(unreach(&mut answered(""), station, lasts).is_err());
+        for (address, lasts) in [
+            (Ipv4Addr::new(10, 231, 0, 1), lasts),
+            (Ipv4Addr::new(192, 168, 1, 100), lasts),
+            (station, Duration::ZERO),
+            (station, Duration::from_secs(121)),
+        ] {
+            let mut remote = answered("unreached\n");
+            assert!(unreach(&mut remote, address, lasts).is_err());
+            assert!(remote.scripts.is_empty(), "nothing goes to the router");
+        }
+        reach(&mut answered("reached\n")).unwrap();
+        for reply in ["left\n", ""] {
+            assert!(reach(&mut answered(reply)).is_err(), "{reply:?}");
+        }
+        assert!(render(None).unwrap().contains(&forget_script()));
     }
 
     #[test]

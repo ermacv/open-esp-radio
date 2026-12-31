@@ -245,6 +245,15 @@ pub(crate) fn run(
         RouterOperation::StationDhcp { serve } => Ok(serde_json::json!({
             "serving": station::network::serve_dhcp(&mut router.ssh, *serve)?,
         })),
+        RouterOperation::StationUnreached { address, seconds } => {
+            let lasts = Duration::from_secs((*seconds).into());
+            station::network::unreach(&mut router.ssh, *address, lasts)?;
+            Ok(serde_json::Value::Null)
+        }
+        RouterOperation::StationReached => {
+            station::network::reach(&mut router.ssh)?;
+            Ok(serde_json::Value::Null)
+        }
         RouterOperation::PrepareNetwork => json(station::network::prepare(&mut router.ssh)?),
         RouterOperation::VerifyNetwork { before } => {
             station::network::verify(&mut router.ssh, &router.interface, before, None)?;

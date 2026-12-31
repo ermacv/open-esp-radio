@@ -212,6 +212,29 @@ pub fn stream(address: Ipv4Addr, octets: usize) -> Result<Duration, Failure> {
     Ok(begun.elapsed())
 }
 
+/// A connection to the TCP echo that says something now and then.
+pub struct Talk(TcpStream);
+
+impl Talk {
+    pub fn begin(address: Ipv4Addr) -> Result<Self, Failure> {
+        let stream = TcpStream::connect_timeout(&SocketAddr::from((address, ECHO)), STEP)
+            .map_err(io("the connection"))?;
+        stream
+            .set_nodelay(true)
+            .and_then(|()| stream.set_read_timeout(Some(STEP)))
+            .map_err(io("the connection"))?;
+        Ok(Self(stream))
+    }
+
+    /// How long an echo of a few octets took.
+    pub fn echoes(&mut self) -> std::io::Result<Duration> {
+        let sent = Instant::now();
+        self.0.write_all(&[7; 16])?;
+        self.0.read_exact(&mut [0; 16])?;
+        Ok(sent.elapsed())
+    }
+}
+
 /// The lone echoes of [`Echoes`], one each tenth of a second.
 pub const ECHOES: usize = 100;
 
