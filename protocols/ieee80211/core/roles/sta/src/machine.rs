@@ -1651,10 +1651,15 @@ impl<C: InstanceChannel> Moves<C> {
 
     /// The port went to `to` from a channel of this primary number.
     fn went(&mut self, to: C, from: Channel) {
-        if to.channel().primary() != from.primary() {
-            *self = Self::Arrived;
-        } else if matches!(self, Self::Widens { target, .. } if *target == to) {
-            *self = Self::Stays;
+        match self {
+            _ if to.channel().primary() != from.primary() => *self = Self::Arrived,
+            Self::Widens { target, .. } if *target == to => *self = Self::Stays,
+            // What was heard since is still to be done.
+            Self::Stays
+            | Self::Arrived
+            | Self::Announced { .. }
+            | Self::Told(_)
+            | Self::Widens { .. } => {}
         }
     }
 }
