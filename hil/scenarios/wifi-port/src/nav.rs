@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group};
 use oer_hil_services_wifi_port::{
-    Cycle, Join, Measure, Probe, Probed, Protection, Reserves, Traffic,
+    Cycle, HeGuard, Join, Measure, Probe, Probed, Protection, Rate, Reserves, SetRate, Traffic,
 };
 
 use crate::he::{CHANNEL, NEEDS};
@@ -42,6 +42,7 @@ fn headroom(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     let _none = measured(cx, asked, Measure::Count(Some(Cycle::AID)))?;
     let listening = ear::the_laptop_listens(cx, "headroom.pcap", CHANNEL)?;
+    ordinary(cx, "ordinary-before")?;
     for (row, target) in TARGETS.into_iter().enumerate() {
         let before = measured(cx, asked, Measure::Count(None))?;
         let cycle = Cycle {
@@ -85,7 +86,30 @@ fn headroom(cx: &mut Cx<'_>) -> Result<(), Failure> {
             }),
         );
     }
+    ordinary(cx, "ordinary-behind")?;
     ear::heard(listening).map(|_| ())
+}
+
+/// The control: what the access point counts of 200 frames in HE SU.
+fn ordinary(cx: &mut Cx<'_>, name: &str) -> Result<(), Failure> {
+    let [asked, _] = STATIONS;
+    let rate = Rate::He {
+        mcs: 0,
+        guard: HeGuard::Ltf2xNs800,
+    };
+    let _set = cx.device(asked)?.call(SetRate { rate }, STEP)?;
+    let _wrong = crate::he::at_a_rate(cx, (asked, AP), name)?;
+    let mut formats = Vec::new();
+    for at in 32..40 {
+        formats.push(measured(cx, AP, Measure::Heard(at))?);
+    }
+    keep(
+        cx,
+        asked,
+        &format!("{name}-formats"),
+        &serde_json::json!({ "formats": formats }),
+    );
+    Ok(())
 }
 
 fn measured(cx: &mut Cx<'_>, role: &str, measure: Measure) -> Result<[u16; 4], Failure> {
