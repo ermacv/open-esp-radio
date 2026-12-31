@@ -298,7 +298,7 @@ impl TakesGrant<PortRoom, PEERS, MSDU> for &mut Network {
 impl NetworkWake for Network {
     fn poll_ready(&mut self, _: &mut Context<'_>) -> NetworkReady {
         NetworkReady {
-            sends: if self.raised == QueueSet::EMPTY && self.answers.is_empty() {
+            sends: if self.raised.is_empty() && self.answers.is_empty() {
                 Signal::Quiet
             } else {
                 Signal::Raised

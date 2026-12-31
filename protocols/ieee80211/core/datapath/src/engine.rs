@@ -126,8 +126,8 @@ use crate::numbers::{Hold, LinkNumbers};
 use crate::own::{Commanding, Fate, own_blocks};
 pub use crate::plane::NewLink;
 use crate::plane::{
-    BssData, ClientLink, DataPlane, Form, LinkRates, Linked, NotRenumbered, Publishing, TxWindow,
-    Withdrawn, rest_chains, withdraw_queue,
+    BssData, ClientLink, DataPlane, Form, LinkRates, Linked, NotRenumbered, Publishing, Rival,
+    TxWindow, Withdrawn, rest_chains, withdraw_queue,
 };
 use crate::queues::{CONTENDERS, QueueId, QueueSet, TxList, TxQueues, precedence};
 use crate::record::{Attempt, Settled, What, publish_chosen};
@@ -1981,28 +1981,35 @@ where
         &self,
         port: &P,
         (goers, asking): (&Goers<PEERS>, &QueueSet<PEERS>),
-        queue: QueueId<PEERS>,
+        (queue, beside): (QueueId<PEERS>, Beside),
     ) -> Option<FrontLength> {
+        #[cfg(test)]
+        assert!(beside == Beside::Others || Beside::of(port, goers, queue) == Beside::Nobody);
         // The one frame that the group has ahead waits behind nobody's.
         if [goers.ahead(), goers.first()].contains(&Some(queue)) {
-            return self.parts.may_lend(port, &QueueSet::EMPTY, queue);
+            return self.parts.may_lend(port, Rival::Quiet, queue);
         }
         let first = goers.first();
         let left = usize::from(self.lending.left_free);
         let spares = port.buffers_free().get() > left.saturating_add(S::OWN_BLOCKS);
-        let mut rivals = QueueSet::EMPTY;
-        // One that holds nothing bars nobody ([`engaged`]).
-        for other in port.held().data.each_of_both(&goers.now, queue.category()) {
-            // Behind a DTIM beacon the group's frame goes first whatever is laid beside it, so
-            // what is laid meanwhile is ready for the moment that the group has none here.
-            if first != Some(other) && !(spares && self.queues.had_less(queue, other)) {
-                rivals.insert(other);
-            }
-        }
+        // Behind a DTIM beacon the group's frame goes first whatever is laid beside it, so
+        // what is laid meanwhile is ready for the moment that the group has none here.
+        let bars = |other: &QueueId<PEERS>| {
+            first != Some(*other) && !(spares && self.queues.had_less(queue, *other))
+        };
         if self.second_share_waits(port, asking, queue) {
             return None;
         }
-        self.parts.may_lend(port, &rivals, queue)
+        let rival = match beside {
+            Beside::Nobody => Rival::Quiet,
+            // One that holds nothing bars nobody ([`engaged`]).
+            Beside::Others => {
+                let held = port.held();
+                let others = held.data.each_of_both(&goers.now, queue.category());
+                Rival::among(port, others.filter(bars), queue)
+            }
+        };
+        self.parts.may_lend(port, rival, queue)
     }
 
     /// Whether `queue` has a chain on the air, and what it would gather behind it is a higher
@@ -2038,7 +2045,7 @@ where
         // Nobody may be granted one, or nothing more may be lent: known before anything is worked out of
         // either, and the first before the port walks its buffers for the second.
         let (_, among) = &of;
-        if *among == QueueSet::EMPTY {
+        if among.is_empty() {
             return Granting::Nothing;
         }
         let out = rooms_out(turn.port);
@@ -2070,9 +2077,11 @@ where
             // As many as are known to wait, one of a queue that only asked. A held client gives a
             // buffer up for the first alone: for a chain it would lose a chain.
             let mut first_of_it = true;
+            // Asked once: what is lent here is this queue's, and what is given up is no more there.
+            let beside = Beside::of(turn.port, goers, queue);
             // Each turn of it lends a buffer or gives a held client's up; the queue's next
             // publication bounds it.
-            while let Some(front) = self.grantable(turn.port, (goers, &asking), queue) {
+            while let Some(front) = self.grantable(turn.port, (goers, &asking), (queue, beside)) {
                 if *budget == 0 {
                     // What is left of a run that began is marked, and the next look finds it owed.
                     return match done {
@@ -2306,8 +2315,6 @@ where
     ) {
         for category in WmmAccessCategory::ALL {
             let contender = TxContender::Category(category);
-            let port = &*turn.port;
-            let held = || port.held().data.each_of(category);
             // It is whole when frames of it wait, no buffer is out for more, and none is to be lent.
             let gathered = |queue: QueueId<PEERS>| {
                 let now = turn.port.queue(queue.list());
@@ -2315,7 +2322,7 @@ where
             };
             if turn.port.air(contender) == HardwareIs::Free
                 || turn.port.ready(contender).is_some()
-                || !held().any(gathered)
+                || !turn.port.held().data.each_of(category).any(gathered)
             {
                 continue;
             }
@@ -2328,8 +2335,9 @@ where
             for queue in asking.each_of(category) {
                 among.insert(queue);
             }
-            let mut out = held().filter(|queue| turn.port.queue(queue.list()).out.get() != 0);
-            let next = match out.next() {
+            let goes_now = |queue: &QueueId<PEERS>| turn.port.queue(queue.list()).out.get() != 0;
+            let out = turn.port.held().data.each_of(category).find(goes_now);
+            let next = match out {
                 Some(out) if among.each().nth(1).is_some() => {
                     self.queues.level(&asking);
                     let cost = self.parts.costs(out);
@@ -2342,7 +2350,7 @@ where
                     && self.parts.goes(queue.peer()) == Goes::All
                     && self
                         .parts
-                        .may_lend(turn.port, &QueueSet::EMPTY, *queue)
+                        .may_lend(turn.port, Rival::Quiet, *queue)
                         .is_none()
             }) else {
                 continue;
@@ -4121,6 +4129,32 @@ where
     /// The place of the group's key.
     pub fn key(&mut self) -> GroupTxKeyPlace<'_, 'id> {
         self.0.part_mut().key_now()
+    }
+}
+
+/// Whether another queue of a category holds anything in the port beside one of it, and may go.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Beside {
+    Nobody,
+    Others,
+}
+
+impl Beside {
+    fn of<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        port: &P,
+        goers: &Goers<PEERS>,
+        queue: QueueId<PEERS>,
+    ) -> Self
+    where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+    {
+        let held = port.held();
+        let mut all = held.data.each_of_both(&goers.now, queue.category());
+        if all.any(|other| other != queue) {
+            Self::Others
+        } else {
+            Self::Nobody
+        }
     }
 }
 

@@ -186,6 +186,7 @@ impl<const COUNT: usize> PeerSet<COUNT> {
     };
 
     /// Every place of the table.
+    #[cfg(test)]
     pub(crate) const ALL: Self = {
         let Self(none) = Self::EMPTY;
         // The table has a place, or no index of it is made.

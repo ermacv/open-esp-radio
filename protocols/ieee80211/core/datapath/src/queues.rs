@@ -63,8 +63,8 @@ impl<const PEERS: usize> QueueId<PEERS> {
         peer: Peer<PEERS>,
         category: WmmAccessCategory,
     ) -> impl Iterator<Item = Self> {
-        tids(category)
-            .into_iter()
+        Priorities::of(category)
+            .each()
             .map(move |tid| Self { peer, tid })
     }
 
@@ -172,7 +172,7 @@ impl<const PEERS: usize> TxList<PEERS> {
     }
 }
 
-/// The lists of a port that hold something: the peers of each TID, and those of each interface's own.
+/// The lists of a port that hold something: the TIDs of each peer, and those of each interface's own.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TxHeld<const PEERS: usize> {
     /// Those of the peers' data.
@@ -286,90 +286,105 @@ impl<const PEERS: usize, const LISTS: usize> TxQueuePlace<LISTS> for TxList<PEER
     }
 }
 
-/// A set of queues: the peers of each TID.
+/// A set of queues: the TIDs of each peer, an octet a peer that the radio may have. So a station's, which has
+/// one, is an octet, and a walk goes over the octets of the peers.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct QueueSet<const PEERS: usize>([PeerSet<PEERS>; TIDS]);
+pub struct QueueSet<const PEERS: usize>([Priorities; PEERS]);
 
 impl<const PEERS: usize> QueueSet<PEERS> {
-    pub const EMPTY: Self = Self([PeerSet::EMPTY; TIDS]);
+    pub const EMPTY: Self = Self([Priorities::EMPTY; PEERS]);
 
     /// Every queue of every peer.
-    pub const ALL: Self = Self([PeerSet::ALL; TIDS]);
+    pub const ALL: Self = Self([Priorities::ALL; PEERS]);
 
     pub fn insert(&mut self, queue: QueueId<PEERS>) {
-        queue
-            .tid_index()
-            .slot(&mut self.0)
-            .insert(queue.peer.index());
+        let tids = queue.peer.index().slot(&mut self.0);
+        *tids = tids.with(queue.tid);
     }
 
     /// Every queue of `peer`.
     pub(crate) fn insert_all(&mut self, peer: Peer<PEERS>) {
-        for peers in &mut self.0 {
-            peers.insert(peer.index());
-        }
+        *peer.index().slot(&mut self.0) = Priorities::ALL;
     }
 
     pub fn remove(&mut self, queue: QueueId<PEERS>) {
-        queue
-            .tid_index()
-            .slot(&mut self.0)
-            .remove(queue.peer.index());
+        let tids = queue.peer.index().slot(&mut self.0);
+        *tids = tids.without(queue.tid);
     }
 
     /// The set without the queues of `other`.
     #[must_use]
     pub(crate) fn less(mut self, other: &Self) -> Self {
-        for (peers, others) in self.0.iter_mut().zip(&other.0) {
-            *peers = peers.less(*others);
+        for (tids, others) in self.0.iter_mut().zip(&other.0) {
+            *tids = tids.less(*others);
         }
         self
     }
 
     /// Every queue of `peer` leaves.
     pub(crate) fn remove_all(&mut self, peer: Peer<PEERS>) {
-        for peers in &mut self.0 {
-            peers.remove(peer.index());
-        }
+        *peer.index().slot(&mut self.0) = Priorities::EMPTY;
     }
 
     /// Whether `queue` is of the set.
     pub fn has(&self, queue: QueueId<PEERS>) -> bool {
-        self.of_tid(queue.tid).has(queue.peer.index())
+        self.of_peer(queue.peer).has(queue.tid)
     }
 
     /// Whether any queue of `peer` is of the set.
     pub fn of(&self, peer: Peer<PEERS>) -> bool {
-        self.0.iter().any(|peers| peers.has(peer.index()))
+        !self.of_peer(peer).is_empty()
     }
 
-    /// The peers whose queue of `tid` is of the set.
-    fn of_tid(&self, tid: WmmUserPriority) -> PeerSet<PEERS> {
-        *tid.select(&self.0)
+    /// Whether it has none.
+    pub fn is_empty(&self) -> bool {
+        self.of_any().is_empty()
     }
 
-    /// The peers with any queue of `category` in the set.
-    fn in_category(&self, category: WmmAccessCategory) -> PeerSet<PEERS> {
-        let [one, other] = tids(category);
-        self.of_tid(one).or(self.of_tid(other))
+    /// The TIDs whose queue of `peer` is of the set.
+    fn of_peer(&self, peer: Peer<PEERS>) -> Priorities {
+        *peer.index().entry(&self.0)
+    }
+
+    /// The TIDs of which any peer has a queue in the set.
+    fn of_any(&self) -> Priorities {
+        let tids = self.0.iter().copied();
+        tids.fold(Priorities::EMPTY, Priorities::either)
+    }
+
+    /// Of each category the peers with any queue of it in the set.
+    fn by_category(&self) -> [PeerSet<PEERS>; 4] {
+        let mut peers = [PeerSet::EMPTY; 4];
+        for (peer, tids) in Index::every().zip(&self.0) {
+            if tids.is_empty() {
+                continue;
+            }
+            for category in WmmAccessCategory::ALL {
+                if !tids.both(Priorities::of(category)).is_empty() {
+                    category.select_mut(&mut peers).insert(peer);
+                }
+            }
+        }
+        peers
     }
 
     /// Whether one of a higher category than `category` is there.
     pub(crate) fn has_higher(&self, category: WmmAccessCategory) -> bool {
-        let mut higher = CATEGORIES
+        let higher = CATEGORIES
             .into_iter()
-            .take_while(|other| *other != category);
-        higher.any(|other| !self.in_category(other).is_empty())
+            .take_while(|other| *other != category)
+            .map(Priorities::of)
+            .fold(Priorities::EMPTY, Priorities::either);
+        !self.of_any().both(higher).is_empty()
     }
 
     /// Its queues of `category`, by peer and TID.
     pub(crate) fn each_of(
         &self,
         category: WmmAccessCategory,
-    ) -> impl Iterator<Item = QueueId<PEERS>> + use<PEERS> {
-        let tids = tids(category);
-        let mut left = tids.map(|tid| self.of_tid(tid));
-        core::iter::from_fn(move || taken(&mut left, &tids))
+    ) -> impl Iterator<Item = QueueId<PEERS>> {
+        let named = Priorities::of(category);
+        by_peer(self.0.iter().map(move |tids| tids.both(named)))
     }
 
     /// The queues of `category` that both have, by peer and TID. None of the other categories is worked
@@ -378,28 +393,21 @@ impl<const PEERS: usize> QueueSet<PEERS> {
         &self,
         other: &Self,
         category: WmmAccessCategory,
-    ) -> impl Iterator<Item = QueueId<PEERS>> + use<PEERS> {
-        let tids = tids(category);
-        let mut left = tids.map(|tid| self.of_tid(tid).and(other.of_tid(tid)));
-        core::iter::from_fn(move || taken(&mut left, &tids))
+    ) -> impl Iterator<Item = QueueId<PEERS>> {
+        let named = Priorities::of(category);
+        let both = self.0.iter().zip(&other.0);
+        by_peer(both.map(move |(tids, others)| tids.both(*others).both(named)))
     }
 
     /// Its queues, by peer and TID.
-    pub fn each(&self) -> impl Iterator<Item = QueueId<PEERS>> + use<PEERS> {
-        let mut left = self.0;
-        core::iter::from_fn(move || taken(&mut left, &WmmUserPriority::ALL))
+    pub fn each(&self) -> impl Iterator<Item = QueueId<PEERS>> {
+        by_peer(self.0.iter().copied())
     }
 
     /// The queues that both have, by peer and TID.
-    pub(crate) fn each_both(
-        &self,
-        other: &Self,
-    ) -> impl Iterator<Item = QueueId<PEERS>> + use<PEERS> {
-        let mut left = self.0;
-        for (peers, others) in left.iter_mut().zip(&other.0) {
-            *peers = peers.and(*others);
-        }
-        core::iter::from_fn(move || taken(&mut left, &WmmUserPriority::ALL))
+    pub(crate) fn each_both(&self, other: &Self) -> impl Iterator<Item = QueueId<PEERS>> {
+        let both = self.0.iter().zip(&other.0);
+        by_peer(both.map(|(tids, others)| tids.both(*others)))
     }
 
     /// The first of them by peer and TID.
@@ -408,30 +416,14 @@ impl<const PEERS: usize> QueueSet<PEERS> {
     }
 }
 
-/// The first queue by peer and TID of `left`, the peers of each of `tids`, taken out of it.
-fn taken<const PEERS: usize, const N: usize>(
-    left: &mut [PeerSet<PEERS>; N],
-    tids: &[WmmUserPriority; N],
-) -> Option<QueueId<PEERS>> {
-    let any = left.iter().copied().fold(PeerSet::EMPTY, PeerSet::or);
-    let (peer, alone) = (any.first()?, any.lowest());
-    let (peers, tid) = left
-        .iter_mut()
-        .zip(tids)
-        .find(|(peers, _)| !peers.and(alone).is_empty())?;
-    *peers = peers.less(alone);
-    Some(QueueId::new(Peer::of_index(peer), *tid))
-}
-
-/// The TIDs of `category`, the lower first.
-const fn tids(category: WmmAccessCategory) -> [WmmUserPriority; 2] {
-    use WmmUserPriority as Up;
-    match category {
-        WmmAccessCategory::BestEffort => [Up::UP0, Up::UP3],
-        WmmAccessCategory::Background => [Up::UP1, Up::UP2],
-        WmmAccessCategory::Video => [Up::UP4, Up::UP5],
-        WmmAccessCategory::Voice => [Up::UP6, Up::UP7],
-    }
+/// The queues of `tids`, which are each peer's in the peers' order.
+fn by_peer<const PEERS: usize>(
+    tids: impl Iterator<Item = Priorities>,
+) -> impl Iterator<Item = QueueId<PEERS>> {
+    Index::every().zip(tids).flat_map(|(peer, tids)| {
+        let peer = Peer::of_index(peer);
+        tids.each().map(move |tid| QueueId::new(peer, tid))
+    })
 }
 
 impl QueueId<1> {
@@ -570,11 +562,10 @@ impl<const PEERS: usize> TxQueues<PEERS> {
     ///
     /// Longest run: the peers that owe and those that ask, whatever places there are.
     pub fn level(&mut self, asking: &QueueSet<PEERS>) {
+        let (asked, asks) = (self.asked.by_category(), asking.by_category());
+        let owing_now = self.owing.by_category();
         for category in WmmAccessCategory::ALL {
-            let stayed = self
-                .asked
-                .in_category(category)
-                .and(asking.in_category(category));
+            let stayed = category.select(&asked).and(*category.select(&asks));
             let least = stayed
                 .each()
                 .map(|peer| *category.select(peer.entry(&self.peer_served)))
@@ -586,7 +577,7 @@ impl<const PEERS: usize> TxQueues<PEERS> {
                     owing.remove(peer);
                 }
             }
-            for peer in self.owing.in_category(category).each() {
+            for peer in category.select(&owing_now).each() {
                 let queues = || QueueId::of_category(Peer::of_index(peer), category);
                 let least = queues()
                     .filter(|queue| self.asked.has(*queue) && asking.has(*queue))
@@ -620,9 +611,10 @@ impl<const PEERS: usize> TxQueues<PEERS> {
     /// one that had the least.
     pub fn least_air(&self, among: &QueueSet<PEERS>) -> Option<QueueId<PEERS>> {
         // The highest category any ready queue holds.
+        let any = among.of_any();
         let highest = CATEGORIES
             .into_iter()
-            .find(|category| !among.in_category(*category).is_empty())?;
+            .find(|category| !any.both(Priorities::of(*category)).is_empty())?;
         among
             .each_of(highest)
             .min_by_key(|queue| self.taken(*queue))

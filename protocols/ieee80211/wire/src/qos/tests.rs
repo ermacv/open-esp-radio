@@ -67,3 +67,24 @@ fn a_set_of_priorities_has_what_it_was_made_with() {
     );
     assert!(set.both(other).each().eq([WmmUserPriority::UP3]));
 }
+
+/// A set is walked in TID order and gives what was put in, each once; a category's are those whose
+/// priorities name it.
+#[test]
+fn a_set_of_priorities_gives_its_members_in_tid_order() {
+    for bits in 0..=u8::MAX {
+        let named = |at: &WmmUserPriority| bits & (1 << at.value()) != 0;
+        let members = || WmmUserPriority::ALL.into_iter().filter(named);
+        let set = members().fold(Priorities::EMPTY, Priorities::with);
+        assert!(set.each().eq(members()));
+        assert_eq!(set.is_empty(), bits == 0);
+        assert_eq!(Priorities::ALL.less(set).either(set), Priorities::ALL);
+        assert!(Priorities::ALL.less(set).both(set).is_empty());
+    }
+    for category in WmmAccessCategory::ALL {
+        let its = WmmUserPriority::ALL
+            .into_iter()
+            .filter(|priority| priority.access_category() == category);
+        assert!(Priorities::of(category).each().eq(its));
+    }
+}
