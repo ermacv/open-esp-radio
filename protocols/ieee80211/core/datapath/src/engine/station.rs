@@ -940,7 +940,7 @@ where
                 Some(linked) if flows => {
                     let says = match is {
                         StationIs::Away => {
-                            linked.kept.carriage.hold(turn.now);
+                            linked.kept.carriage.leaves(turn.now);
                             StaPowerManagement::PowerSave
                         }
                         StationIs::Home => {
