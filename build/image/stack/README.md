@@ -208,7 +208,7 @@ failed:
   function, the same for every word;
 - every relocation that makes an address inside the table (not a hint,
   nor the low part completing a high part, nor one that names a bound of the
-  image's layout, whose region may begin with the table) lies in that function;
+  image's layout at its own address, whose region may begin with the table) lies in that function;
 - the sweep read every instruction of that function: no encoding it does
   not decode, none outside the image's set.
 
