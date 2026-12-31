@@ -31,7 +31,6 @@ extern crate self as oer_soc_espressif_family_boot;
 #[cfg(test)]
 extern crate std;
 
-pub mod adoption;
 pub mod bias;
 pub mod boot_clock;
 pub mod cache;

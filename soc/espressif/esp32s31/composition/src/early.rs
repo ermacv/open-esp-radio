@@ -51,7 +51,7 @@ pub struct Booting<'h> {
 }
 
 impl<'h> Booting<'h> {
-    pub(crate) const fn of(hardware: &'h mut Hardware) -> Self {
+    pub const fn of(hardware: &'h mut Hardware) -> Self {
         Self {
             console: &mut hardware.console.early,
             counter: &hardware.system_timer.timer.counter,

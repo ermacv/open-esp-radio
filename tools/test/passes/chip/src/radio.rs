@@ -19,7 +19,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_radio_contracts_installation::branded;
 use oer_protocols_radio_regulatory::{Mbm, MilliBel, PowerLimits, TEST_DOMAIN};
-use oer_soc_espressif_esp32s31_composition::Esp32s31;
+use oer_soc_espressif_esp32s31_composition::early;
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::{RadioClocks, WifiBusHeld};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::WifiOff;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::init::MacColdStartConfig;
@@ -37,12 +37,12 @@ use oer_soc_espressif_esp32s31_drivers_radio_session::parts::split;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{HangReset, Holds, arm_runtime};
 use oer_soc_espressif_esp32s31_hal::system::platform::Port;
 use oer_soc_espressif_esp32s31_hal::system::root::{
-    Armed, ProgramRight, Root, WatchdogParts, Watchdogs,
+    Armed, PlatformParts, ProgramRight, Root, WatchdogParts, Watchdogs,
 };
 use oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::early::Speaks;
 use oer_soc_espressif_family_interrupt_table::{Entry, Here, Leaves, Table as _, WithPend};
-use oer_soc_espressif_family_platform_runtime::{Handoff, adoption};
+use oer_soc_espressif_family_platform_runtime::Handoff;
 
 use crate::numbers::{self, WIDTH};
 use crate::port::{Air, Caps, Ceiling, ChipPort, Memory, Nobody, Parts, Sources, Stands, Types};
@@ -143,17 +143,24 @@ fn at_once<T>(future: Pin<&mut impl Future<Output = T>>) -> T {
 
 fn entered(handoff: Handoff<Port>) -> ! {
     let (rights, hart) = handoff.into_parts();
-    let owners = Root::take(rights).into_runtime(Speaks::alone(0), DMA);
-    let Ok(runtime) = adoption::run::<Esp32s31, _>(
-        hart,
-        owners,
-        |parts| Ok(armed(parts)),
-        InterruptTable,
-        |_| {},
-    ) else {
+    let Ok(PlatformParts {
+        mut hardware,
+        interrupts,
+        table: right,
+        ..
+    }) = Root::take(rights)
+        .into_runtime(Speaks::alone(0), DMA)
+        .adopt(|parts, _| Ok(armed(parts)))
+    else {
         panic!("the ground is taken over");
     };
-    let ((hardware, right, ..), adopted) = runtime.into_parts();
+    let adopted = hart.adopt(
+        InterruptTable,
+        interrupts.grant,
+        |grant, hart| grant.into_controller(hart),
+        &mut early::Booting::of(&mut hardware),
+        |_, _, _| Ok(()),
+    );
     let Interrupts { wifi: token } = InterruptTable.tokens(right).0;
     let (link, rights) = hardware.rights.next();
     let (seen, rights) = rights.next();

@@ -74,12 +74,12 @@ module holds the same clock, neither its hold nor its release writes.
 `Root::into_bootstrap` returns unstarted owners without setting up the console,
 opening the timer clock or checking its latch. The family cold-start runner
 performs those steps through the S31 boot binding. `into_runtime` also returns
-unstarted owners without register access or installation. Its `RuntimePort`
-implements the family boot adoption driver's owned adapters. That driver owns
-installation order and watchdog arming; the runtime binding
-connects its `PlatformParts` to the staged runner. `PlatformParts` also serves
-isolated verifier sessions, without a staged handoff or runtime dependency.
-A ready staged `Runtime` exists only after driver arming and board/context adoption.
+unstarted owners (`Unadopted`) without register access or installation. `Unadopted::adopt`
+installs the core-control words, has the caller's step arm the watchdogs, publishes the debug
+status and gives the devices (`PlatformParts`): it shows that step the cores' owner, so the
+words that a refusal's reset goes by are installed first, and the boot hart's interrupt grant
+is in what it gives alone, so no interrupt context is made before the program's watchdog runs.
+A verifier's session takes the same parts without a staged hand-over.
 `Hardware::clocks` is the clock tree a program is entered with (`Clocks`): its own bootstrap
 switched it on, so a program reads none of its words back, and the harts' rate is a constant
 (`Clocks::HARTS`). `Clocks::running` gives the tree's shares out, one a holder: the flash, the

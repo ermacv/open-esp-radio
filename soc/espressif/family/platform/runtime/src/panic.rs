@@ -12,7 +12,7 @@ const INVALID_HART: u32 = 2;
 use crate::fault_record::{Class, Head};
 use crate::fault_record::{Domain, Record, ReportError, View};
 use crate::{
-    adoption::Refused,
+    Refused,
     trap::{PreviousException, previous_exception},
 };
 use oer_portable_machine_riscv::HartId;
@@ -165,7 +165,7 @@ pub struct PreviousFault {
 
 /// Read the previous boot's named runtime fault, if the retained slot holds
 /// one, without writing or clearing anything: the runtime still reports it
-/// once the console exists (`adoption::run`).
+/// once the console exists (`Entered::adopt`).
 pub fn peek_previous_fault() -> Option<PreviousFault> {
     previous_fault(&retained_fault::peek(&SLOT)?.peek().ok()?)
 }

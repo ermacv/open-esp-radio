@@ -46,26 +46,21 @@ them again, for a hart that rests between two. Each hart has
 one grant, so one controller and one router.
 `entry!` supplies that entry, the image's single panic handler and the common
 CPU-exception handler. The image
-passes the HAL reset root's unstarted runtime partition to `adoption::run`,
-with its composition binding, the chip's arming of its watchdogs, its interrupt table and its
-previous-fault reporter. The runner calls `oer-soc-espressif-family-boot::adoption::initialize`
-for CPU-rate/clock adoption, core/debug installation, runtime watchdog
-arming and interrupt-owner publication. Isolated verifiers call that same driver
-without linking the runtime. The HAL split performs no startup effects.
+takes the ground over with its chip's HAL (on the S31 `Unadopted::adopt`: the core-control words
+installed, the program's watchdogs armed), says how the last start ended, and then gives the
+boot hart its interrupt context by `Entered::adopt`, with its interrupt table, the hart's grant,
+the early console writer and what the chip says beside an exception. The order is the
+composition's own (`soc/espressif/esp32s31/composition/src/start.rs`), and types hold what matters
+of it: the grant is in what the HAL gives behind the arming alone.
 
-The image's callback is lent the hardware after watchdog arming, before the
-interrupt context. It reports raw causes for every hart and the image's retained
+Between the two the composition reports raw causes for every hart and the image's retained
 records by the early console writer (`EndLog`), which lies in the hardware with its clock
-(`Binding::early`) and passes through to the program. Each is a line of the host link whose text
+and passes through to the program. Each is a line of the host link whose text
 is in the program's ELF; what a panic said, and a reason's name, go as text, since the image that
 wrote them may be another ([`diagnostics`](src/diagnostics.rs)). HIL also keeps the reset-cause
-value snapshot for later boot evidence. The runner reports the runtime's named,
+value snapshot for later boot evidence. `Entered::adopt` reports the runtime's named,
 boot and CPU-exception records, then
-installs the interrupt context. Only a successful arm/adopt path constructs
-`adoption::Runtime`; its constructor and fields are private. `into_parts`
-returns the projected hardware and interrupt context together.
-HIL reports reset/retained evidence in that callback and emits its startup banner
-and layout checks after successful adoption.
+installs the interrupt context (`Adopted`), whose fields are private.
 Adoption writes no CPU clock, PSRAM, cache or MMU register and repeats no cold boot.
 It reads none of them back either: the bootstrap of the same image brought the CPU to its
 profile, or ended the start. The HAL's `CycleCounter`, made of that profile's rate, counts
@@ -73,7 +68,7 @@ every settle of the image: it samples `mcycle` and rounds a limit up to whole cy
 lower rate makes a settle longer and never shorter.
 
 Adoption makes the boot hart's controller from its grant
-(`adoption::Binding::controller`, on the boot hart), installs the SRAM
+(the caller's `controller`, on the boot hart), installs the SRAM
 interrupt stack and vectors, silences sources, closes lines and writes the hart's rows of
 the table through that controller. The returned `Adopted` lends its router and
 affine hart token for executor setup. `enable_interrupts` reads back
@@ -142,7 +137,7 @@ exception bound plus the largest reached frame fits it (the guard table of
 `interrupt-stack.txt`). The handler (`trap::handle`) commits `mcause`,
 `mepc` and `mtval` as the retained CPU-exception record (`Domain::CpuException`)
 and resets through the platform's reset (`fatal`); the next
-boot's `adoption::run` reports the record. `mtval`
+boot's `Entered::adopt` reports the record. `mtval`
 is the address of the store. A store
 that lowers `sp` past the guard in one frame, or a write that skips it, is
 not caught.
@@ -190,7 +185,7 @@ to publish. The stack of a task is not read: it lies in the PSRAM, which this pa
 A panic leaves none.
 
 `panic::peek_previous` only reads: it returns a retained panic and writes or
-clears nothing. Every other retained fault is reported by `adoption::run`
+clears nothing. Every other retained fault is reported by `Entered::adopt`
 by the early writer it is lent, an exception with what the chip read beside it in
 one report: a line that is refused, of either, keeps both. The diagnostics renderers clear an
 ordinary panic only after whole output of its exact snapshot; named faults and

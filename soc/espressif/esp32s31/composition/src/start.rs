@@ -53,12 +53,13 @@ use oer_soc_espressif_esp32s31_hal::{
         cores::Cores,
         platform::{BOOT_HART, HARTS, Hart, InterruptController, LineEnable, Port},
         root::{
-            Cpu0Line, Gate, HandedOver, Hardware, Hart1Parts, ProgramMemory, Root as ChipRoot,
-            SystemTimerParts,
+            Cpu0Line, Gate, HandedOver, Hardware, Hart1Parts, PlatformParts, ProgramMemory,
+            Root as ChipRoot, SystemTimerParts,
         },
     },
 };
 use oer_soc_espressif_family_boot::boot_clock::BootClock;
+use oer_soc_espressif_family_boot::slow_clock::NoSlowClock;
 use oer_soc_espressif_family_contracts_platform::{EarlyLog as _, HartLine};
 use oer_soc_espressif_family_interrupt_table::{Entry, Router, Table};
 use oer_soc_espressif_family_platform_executor::{
@@ -66,8 +67,7 @@ use oer_soc_espressif_family_platform_executor::{
     publish_counter,
 };
 use oer_soc_espressif_family_platform_runtime::{
-    Adopted, Entered, Handoff, adoption, diagnostics, fatal, last, panic, stacks::isr_stack_bytes,
-    starts,
+    Adopted, Entered, Handoff, diagnostics, fatal, last, panic, stacks::isr_stack_bytes, starts,
 };
 use oer_soc_espressif_family_platform_runtime::{Name, name};
 
@@ -291,17 +291,28 @@ impl Chip {
         // Before the adoption prints the records and lets them go.
         let hang = reset_causes::hang_reset(self.causes, Before::of(&last::end(), self.starts));
         let stood = self.stood();
-        let ((mut hardware, right, mut hart1, memory), adopted) = adoption::run::<Esp32s31, _>(
-            self.entered,
-            self.root.into_runtime(
+        let PlatformParts {
+            mut hardware,
+            interrupts,
+            table: right,
+            mut hart1,
+            psram: memory,
+        } = self
+            .root
+            .into_runtime(
                 early::speaks(),
                 oer_soc_espressif_family_platform_runtime::layout::sections().dma,
-            ),
-            |parts| crate::arm_watchdogs(parts, hang),
+            )
+            .adopt(|parts, _| crate::arm_watchdogs(parts, hang))?;
+        // How the last start ended, before this one has an interrupt.
+        say_the_last(early::Booting::of(&mut hardware), self.causes, &stood);
+        let adopted = self.entered.adopt(
             table,
-            |(hardware, ..)| say_the_last(early::Booting::of(hardware), self.causes, &stood),
-        )?
-        .into_parts();
+            interrupts.grant,
+            |grant, hart| grant.into_controller(hart),
+            &mut early::Booting::of(&mut hardware),
+            exception::report_beside,
+        );
         // From here on a hart that locks stands there, and the watchdog ends it: its own reset
         // would leave the other hart and the devices running into a start.
         hardware
@@ -547,15 +558,9 @@ impl From<Name<32>> for StartFault {
     }
 }
 
-impl From<adoption::Error> for StartFault {
-    fn from(error: adoption::Error) -> Self {
-        Self::Named(error.name())
-    }
-}
-
-impl From<oer_soc_espressif_family_boot::adoption::NoSlowClock> for StartFault {
-    fn from(refused: oer_soc_espressif_family_boot::adoption::NoSlowClock) -> Self {
-        adoption::Error::SlowClock(refused).into()
+impl From<NoSlowClock> for StartFault {
+    fn from(NoSlowClock: NoSlowClock) -> Self {
+        Self::Named(name!("slow-clock-rate-unknown"; 32))
     }
 }
 

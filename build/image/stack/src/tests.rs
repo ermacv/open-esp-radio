@@ -1515,7 +1515,7 @@ fn a_shift_add_jump_table_without_a_bound_stays_unknown() {
 #[test]
 fn a_labelled_table_indexed_by_shift_add_is_read_from_its_relocations() {
     // The compiler's table at any index, as `hil-aes` built with Zba
-    // indexes `adoption::Error::name`'s.
+    // indexed the name of a start's error.
     let image = labelled(
         &[indexed_dispatch(false, SHIFT_ADD_2)],
         &[TEXT + 24, TEXT + 28],

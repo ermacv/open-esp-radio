@@ -63,51 +63,6 @@ oer_soc_espressif_family_platform_executor::bind!(
     level pend oer_soc_espressif_esp32s31_hal::system::platform::TaskPend
 );
 
-#[cfg(target_arch = "riscv32")]
-impl oer_soc_espressif_family_platform_runtime::adoption::Binding for Esp32s31 {
-    type Platform = oer_soc_espressif_esp32s31_hal::system::platform::Port;
-    type Early<'h> = early::Booting<'h>;
-    type Driver = oer_soc_espressif_esp32s31_hal::system::root::RuntimePort;
-    /// The devices, the right to the tokens of the program's table, what hart 1 is
-    /// brought up with, and the memory the program runs from.
-    type Hardware = (
-        oer_soc_espressif_esp32s31_hal::system::root::Hardware,
-        oer_portable_memory_placement::Right<oer_soc_espressif_family_interrupt_table::TableRight>,
-        oer_soc_espressif_esp32s31_hal::system::root::Hart1Parts,
-        oer_soc_espressif_esp32s31_hal::system::root::ProgramMemory,
-    );
-    type Interrupts = oer_soc_espressif_esp32s31_hal::system::platform::Hart0Grant;
-    type Controller = oer_soc_espressif_esp32s31_hal::system::platform::InterruptController;
-
-    fn split(
-        parts: oer_soc_espressif_esp32s31_hal::system::root::PlatformParts,
-    ) -> (Self::Hardware, Self::Interrupts) {
-        (
-            (parts.hardware, parts.table, parts.hart1, parts.psram),
-            parts.interrupts.grant,
-        )
-    }
-
-    fn early((hardware, ..): &mut Self::Hardware) -> Self::Early<'_> {
-        early::Booting::of(hardware)
-    }
-
-    fn controller(
-        interrupts: Self::Interrupts,
-        hart: oer_portable_machine_riscv::OnHart<0>,
-    ) -> Self::Controller {
-        interrupts.into_controller(hart)
-    }
-
-    fn report_beside(
-        early: &mut Self::Early<'_>,
-        exception: &oer_soc_espressif_family_platform_runtime::trap::PreviousException,
-        read: &[u8],
-    ) -> Result<(), oer_soc_espressif_family_platform_runtime::adoption::Refused> {
-        exception::report_beside(early, exception, read)
-    }
-}
-
 /// The slow clock's period for the MAC's cold start, by its rate as the bootstrap of this start
 /// measured it.
 ///
@@ -116,11 +71,11 @@ impl oer_soc_espressif_family_platform_runtime::adoption::Binding for Esp32s31 {
 #[cfg(target_arch = "riscv32")]
 pub fn slow_clock_period() -> Result<
     oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod,
-    oer_soc_espressif_family_boot::adoption::NoSlowClock,
+    oer_soc_espressif_family_boot::slow_clock::NoSlowClock,
 > {
     oer_soc_espressif_family_platform_runtime::starts::slow_clock()
         .and_then(oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod::of)
-        .ok_or(oer_soc_espressif_family_boot::adoption::NoSlowClock)
+        .ok_or(oer_soc_espressif_family_boot::slow_clock::NoSlowClock)
 }
 
 /// The runtime's arming by the watchdogs' driver, in the adoption's order:
@@ -135,11 +90,11 @@ pub fn arm_watchdogs(
     hang: oer_soc_espressif_esp32s31_drivers_watchdog::HangReset,
 ) -> Result<
     oer_soc_espressif_esp32s31_hal::system::root::Armed,
-    oer_soc_espressif_family_boot::adoption::NoSlowClock,
+    oer_soc_espressif_family_boot::slow_clock::NoSlowClock,
 > {
     let holds = oer_soc_espressif_family_platform_runtime::starts::slow_clock()
         .and_then(oer_soc_espressif_esp32s31_drivers_watchdog::Holds::at)
-        .ok_or(oer_soc_espressif_family_boot::adoption::NoSlowClock)?;
+        .ok_or(oer_soc_espressif_family_boot::slow_clock::NoSlowClock)?;
     let oer_soc_espressif_esp32s31_hal::system::root::WatchdogParts {
         mut main0,
         mut main1,
