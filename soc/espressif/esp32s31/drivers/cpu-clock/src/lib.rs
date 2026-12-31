@@ -226,7 +226,8 @@ where
 /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:104-110` (`clk_ll_cpll_disable`);
 /// `components/esp_hw_support/port/esp32s31/rtc_clk.c` (`rtc_clk_cpu_freq_set_config`: the
 /// switch, then the PLL's release); HW_S31_CPU_PLL_CALIBRATION_20261230 (the PLL off and on again
-/// from the crystal, a hundred times).
+/// from the crystal, a hundred times); HW_S31_HARTS_TO_THE_CRYSTAL_AND_BACK_20270101 (this
+/// call and the way back under a running program).
 ///
 /// # Errors
 /// [`CpuClockFailure::Wait`] when the update does not end within its wait;
