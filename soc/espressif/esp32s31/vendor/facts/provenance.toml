@@ -8424,6 +8424,18 @@ code = "17b7b5fe00795857fb0f44d61951cae7cbea96cbd374a1645573fc097e242926"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_rfpll_cap_correct"
+code = "3b56ef2d61400a8895e03ce4838c97bb51ced4cac8ef7b9afae6559b8abe8c2a"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_rfpll_cap_init_cal"
+code = "c33da51f68269528fa1a16fddda7f3668d4c4bf29ec5261c4bd3104624ac1baf"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_rfpll_chgp_cal"
 code = "b9ac496464b0d5b7e29cd369b0f6a6f0a72a9a607196f8679ed98a30b1ac9276"
 
@@ -8558,6 +8570,12 @@ artifact = "rom"
 member = ""
 symbol = "phy_set_pbus_reg"
 code = "afd5812c7dba2b3b389233c1db4455dae09f041a15bb337825aca2b7b7439112"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_set_rfpll_freq"
+code = "3cef7c88dbfdcc25d541afc1814b4809947391d3a0aa324a133160119612fadd"
 
 [[function]]
 artifact = "rom"

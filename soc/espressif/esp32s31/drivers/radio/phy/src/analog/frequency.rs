@@ -461,7 +461,7 @@ const fn frequency_i2c_descriptors(
             placed!(update_enable::UPDATE_ENABLE, 1).apply(sdm_register_0),
         ),
         single::<2>(
-            analog_i2c::rfpll::capacitor_search_enable::ADDRESS,
+            analog_i2c::rfpll::capacitor_override::ADDRESS,
             rfpll_register_0b,
         ),
         recorded::<6>(analog_i2c::ulp_bod::xtal_duty_candidate::ADDRESS),

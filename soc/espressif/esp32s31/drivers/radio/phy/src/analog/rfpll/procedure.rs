@@ -122,10 +122,7 @@ pub(crate) const FREQUENCY_READY: BoundedPoll =
     BoundedPoll::constant::<10_000>(SETTLE_ONE_MICRO, Holds::Between);
 
 const INITIAL: [FieldValue; 3] = [
-    routed!(
-        analog_i2c::rfpll::capacitor_search_enable::CAPACITOR_SEARCH_ENABLE,
-        0
-    ),
+    routed!(analog_i2c::rfpll::capacitor_override::CAPACITOR_OVERRIDE, 0),
     routed!(
         analog_i2c::rfpll::capacitor_high::INITIAL_CONFIGURATION_HIGH,
         1
@@ -151,10 +148,8 @@ const LOCK_STATUS: RoutedField = routed_field!(analog_i2c::rfpll::lock_status::L
 const CALIBRATED_LOW: Byte = routed_byte!(analog_i2c::rfpll::calibrated_capacitor_low::ADDRESS);
 const CALIBRATED_HIGH: RoutedField =
     routed_field!(analog_i2c::rfpll::lock_status::CALIBRATED_CAPACITOR_HIGH);
-const SEARCH_ENABLE: FieldValue = routed!(
-    analog_i2c::rfpll::capacitor_search_enable::CAPACITOR_SEARCH_ENABLE,
-    1
-);
+const CAPACITOR_FROM_REGISTERS: FieldValue =
+    routed!(analog_i2c::rfpll::capacitor_override::CAPACITOR_OVERRIDE, 1);
 const CAP_LOW: Byte = routed_byte!(analog_i2c::rfpll::capacitor_low::ADDRESS);
 const CAP_HIGH: [FieldValue; 2] = [
     routed!(analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH, 0),
@@ -190,8 +185,8 @@ impl Direction {
     /// The status whose second reading ends the direction.
     const fn end(self) -> CapacitorSearchStatus {
         match self {
-            Self::Down => CapacitorSearchStatus::EndsDescent,
-            Self::Up => CapacitorSearchStatus::EndsAscent,
+            Self::Down => CapacitorSearchStatus::TooSmall,
+            Self::Up => CapacitorSearchStatus::TooLarge,
         }
     }
 }
@@ -330,14 +325,14 @@ impl CapSearch {
 }
 
 /// The capacitor search both procedures run: the calibrated code read, the
-/// search enabled, down then up, and the selected code written. The
+/// program's code put in force, down then up, and the selected code written. The
 /// registration's form settles after its last write; the tracking's does
 /// not (`phy_rfpll_cap_init_cal_track` returns after it).
 fn cap_search<K: SettleCounter + crate::wait::WaitTally + ?Sized, R: SharedPhyAccess>(
     bus: &mut Bus<'_, K, R>,
 ) -> Result<CapSearch, PhyFault> {
     let initial = calibrated_cap(bus)?;
-    bus.write_field(SEARCH_ENABLE)?;
+    bus.write_field(CAPACITOR_FROM_REGISTERS)?;
     let mut accepted = Accepted::default();
     for direction in [Direction::Down, Direction::Up] {
         search::<_, _>(bus, initial, direction, &mut accepted)?;
@@ -394,7 +389,7 @@ pub(crate) fn read_calibrated_cap<K: SettleCounter + crate::wait::WaitTally + ?S
 ///
 /// SOURCE: libphy `phy_rfpll_cap_init_cal_track` (Blobray
 /// `function-records`, pin `esp32s31/libphy`): `phy_read_pll_cap`, the
-/// search's enable, each candidate's `phy_write_pll_cap` and its
+/// capacitor's override, each candidate's `phy_write_pll_cap` and its
 /// `ets_delay_us(5)` and status read, then the selected code's
 /// `phy_write_pll_cap` and the return.
 ///

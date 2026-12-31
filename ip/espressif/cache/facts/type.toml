@@ -115,6 +115,9 @@ sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WOR
 [review.entity."SYNC_CTRL.WRITEBACK_INVALIDATE_ENA"]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WRITEBACK_INVALIDATE_DROPS_FLASH_LINES_20261231"]
 
+[review.entity."TRACE_ENA.L1_CACHE_TRACE_ENA"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "S31_CACHE_FAIL_TRACER_IS_FOR_THE_INTERRUPT_20261231"]
+
 [[registers]]
 name = "L1_ICACHE_CTRL"
 offset = 0x0
@@ -5064,7 +5067,7 @@ reserved = { mask = 0xfffffffc, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 name = "L1_CACHE_TRACE_ENA"
 bits = "0"
 class = "plain"
-description = "Configures L1-Cache trace for the performance counter and fail tracer"
+description = "Switches on the L1 caches' trace, for their performance counters and their fail tracer. ESP-IDF sets it before it enables the interrupt of a failed access."
 
 [[registers.fields]]
 name = "L2_CACHE_TRACE_ENA"

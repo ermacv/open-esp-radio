@@ -765,14 +765,14 @@ const OBSERVATION: Duration = Duration::from_micros(20);
 /// 0x1fe, the initial code, none being accepted.
 ///
 /// SOURCE: the pinned archive's `phy_set_rf_freq_offset_new` over rev0 ROM
-/// `phy_rfpll_set_freq` (the search's enable cleared, the initial
+/// `phy_rfpll_set_freq` (the capacitor's override cleared, the initial
 /// configuration's high bit set and its low field 0x3f),
 /// `phy_write_rfpll_sdm` (the update off, the most significant, upper and
 /// lower middle bytes, the low field, the update on), `phy_restart_cal`
 /// (the restart's high bit cleared, its low bit cleared then set, its high
 /// bit set), `phy_wait_rfpll_cal_end` (20 µs before each lock read),
 /// `phy_read_pll_cap` (the low byte, then the ninth bit from the lock's
-/// byte) and `phy_rfpll_cap_init_cal_new` (the search's enable set; each
+/// byte) and `phy_rfpll_cap_init_cal_new` (the capacitor's override set; each
 /// candidate's low byte and ninth bit, 5 µs, its status; the final code,
 /// 5 µs).
 fn vendor_direct<S: AnalogSpace>(
@@ -806,7 +806,7 @@ pub(crate) fn vendor_direct_frequency<A: oer_portable_machine_model::Answers>(
                 CAPACITOR_HIGH, INITIAL_CONFIGURATION_HIGH, INITIAL_CONFIGURATION_LOW,
             },
             capacitor_low,
-            capacitor_search_enable::CAPACITOR_SEARCH_ENABLE,
+            capacitor_override::CAPACITOR_OVERRIDE,
             lock_status::{CALIBRATED_CAPACITOR_HIGH, LOCK_STATUS},
             restart_high::{RESTART_HIGH, RESTART_LOW},
         },
@@ -847,7 +847,7 @@ pub(crate) fn vendor_direct_frequency<A: oer_portable_machine_model::Answers>(
         .expect("the bus is idle");
     };
     counter.label("phy_rfpll_set_freq: the initial writes");
-    field(hardware, CAPACITOR_SEARCH_ENABLE, 0);
+    field(hardware, CAPACITOR_OVERRIDE, 0);
     field(hardware, INITIAL_CONFIGURATION_HIGH, 1);
     field(hardware, INITIAL_CONFIGURATION_LOW, 0x3f);
     counter.label("phy_write_rfpll_sdm");
@@ -875,7 +875,7 @@ pub(crate) fn vendor_direct_frequency<A: oer_portable_machine_model::Answers>(
     .expect("the bus is idle");
     read(hardware, CALIBRATED_CAPACITOR_HIGH);
     counter.label("phy_rfpll_cap_init_cal_new: the search");
-    field(hardware, CAPACITOR_SEARCH_ENABLE, 1);
+    field(hardware, CAPACITOR_OVERRIDE, 1);
     for candidate in short_candidates() {
         let [low, high] = candidate.to_le_bytes();
         byte(hardware, capacitor_low::ADDRESS, low);
@@ -931,7 +931,7 @@ fn vendor_track<A: oer_portable_machine_model::Answers>(
     use crate::registers::partition::analog_master;
     use analog_i2c::rfpll::{
         calibrated_capacitor_low, capacitor_high::CAPACITOR_HIGH, capacitor_low,
-        capacitor_search_enable::CAPACITOR_SEARCH_ENABLE, lock_status::CALIBRATED_CAPACITOR_HIGH,
+        capacitor_override::CAPACITOR_OVERRIDE, lock_status::CALIBRATED_CAPACITOR_HIGH,
     };
     use oer_ip_espressif_i2c_ana_mst_block as analog_bus;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed;
@@ -973,7 +973,7 @@ fn vendor_track<A: oer_portable_machine_model::Answers>(
     .expect("the bus is idle");
     read(hardware, CALIBRATED_CAPACITOR_HIGH);
     counter.label("phy_rfpll_cap_init_cal_track: the search");
-    field(hardware, CAPACITOR_SEARCH_ENABLE, 1);
+    field(hardware, CAPACITOR_OVERRIDE, 1);
     for candidate in short_candidates() {
         let [candidate_low, high] = candidate.to_le_bytes();
         low(hardware, candidate_low);

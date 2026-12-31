@@ -106,8 +106,8 @@ description = "phy_agc_reg_init and phy_set_rx_gain_table store the low seven bi
 sources = ["ROM_REV0_PHY_AGC", "BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE"]
 
 [[narrowings]]
-name = "set_rx_initial_gain_index_low_bits"
-field = "RX_GAIN_LIMIT_CONTROL.INITIAL_GAIN_INDEX"
+name = "set_rx_gain_index_ceiling_low_bits"
+field = "RX_GAIN_LIMIT_CONTROL.GAIN_INDEX_CEILING"
 value = "u8"
 arithmetic = "low-bits"
 description = "phy_agc_reg_init and phy_set_rx_gain_table store the low seven bits of the parameter byte (`& 0x7f`)."
