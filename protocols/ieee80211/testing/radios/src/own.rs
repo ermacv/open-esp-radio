@@ -52,6 +52,7 @@ use oer_protocols_ieee80211_runtime::controller::{Above, AccessPointLanes};
 use oer_protocols_ieee80211_runtime::data::Came;
 use oer_protocols_ieee80211_runtime::heard::{ControllerUnits, RadioUnits, UnitLane};
 use oer_protocols_ieee80211_runtime::installation::MachineOf;
+use oer_protocols_ieee80211_runtime::level::RolesLanes as _;
 use oer_protocols_ieee80211_runtime::radio::{self, Others};
 use oer_protocols_ieee80211_testing_model::{
     AccessPointModel, Anomaly, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS,
@@ -201,12 +202,7 @@ passes! {
     impl ['e, 'p, 'b, 'c, 'q, 'w, 'id] over
         Occupied<'e, Engine<'e, 'id, 'b, 'c, 'q, 'w>>,
         access_point::RadioEnd<'p, Scope<'b>, Scope<'c>, Scope<'q>, Scope<'w>, ModelBlock, ModelCaps, CLIENTS>;
-    takes |engine, lanes, owed, turn| access_point::take_commands(engine, lanes, owed, turn);
-    gives |owed| {
-        let own = access_point::give_ends(engine, lanes, owed, turn);
-        (own.data, own.access_point)
-    };
-    linked {
+    linked |engine| {
         let _ = engine;
         false
     }

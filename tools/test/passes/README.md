@@ -92,7 +92,7 @@ makes otherwise than the one that an image has: the cases above cost 1 to 4 % mo
 The names of these begin with `station`: a program with a socket, the network's service, both ends of the bridge, the
 engine of a station and the chip's port, with the numbers of the station's image. `station received 4` is some of what
 `port`, `bridge` and `network` count apart, and the wakes and turns between them, which those cases choose and this one
-does not. **The data's level is the product's own**, [`level::serve`](../../../protocols/ieee80211/runtime/src/station_alone/level.rs):
+does not. **The data's level is the product's own**, [`level::serve`](../../../protocols/ieee80211/runtime/src/level.rs):
 beside the data's turn a pass has the wait, the look at what came, the commands and their ends, and the installation's
 machine. The machine starts the port. One rate stands for the family's rate control, and the timer's registers are not in it.
 

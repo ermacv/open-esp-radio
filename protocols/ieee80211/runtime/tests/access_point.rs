@@ -68,10 +68,11 @@ use oer_protocols_ieee80211_core_security_rsn::{EapolKeyFrame, Pmk, Ptk, PtkCont
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_runtime::access_point::{
-    self, ControllerEnd, LaneTickets, OfClient, RadioEnd, give_ends, take_commands,
+    self, ControllerEnd, LaneTickets, OfClient, RadioEnd,
 };
 use oer_protocols_ieee80211_runtime::data::{self, Came, NetworkReady};
 use oer_protocols_ieee80211_runtime::installation::MachineOf;
+use oer_protocols_ieee80211_runtime::level::RolesLanes as _;
 use oer_protocols_ieee80211_runtime::radio;
 use oer_protocols_ieee80211_testing_model::{
     AccessPointModel, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS,
@@ -264,9 +265,9 @@ macro_rules! pass {
             draws: &mut Nobody,
             now: NOW,
         };
-        let owed = take_commands($engine, $radio, Rest::Event, &mut turn);
+        let owed = $radio.take_commands($engine, Rest::Event, &mut turn);
         let owed = data::turn($engine, owed, came, &mut turn);
-        give_ends($engine, $radio, owed, &mut turn).access_point
+        $radio.give_ends($engine, owed, &mut turn).controller
     }};
 }
 

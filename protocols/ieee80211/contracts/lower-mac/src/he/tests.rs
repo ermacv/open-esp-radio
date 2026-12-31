@@ -63,7 +63,7 @@ fn an_association_keeps_the_peer_values_it_was_made_of() {
 }
 
 #[test]
-fn a_bss_color_is_the_scan_s_and_a_disabled_one_is_transmitted_as_zero() {
+fn a_bss_color_is_the_scan_s_and_a_disabled_one_is_transmitted_all_the_same() {
     let mut operation = HeOperation {
         fields: operation_fields().with_partial_bss_color(false),
     };
@@ -78,7 +78,9 @@ fn a_bss_color_is_the_scan_s_and_a_disabled_one_is_transmitted_as_zero() {
     );
     assert_eq!(color.transmit_color().get(), 42);
     operation.fields = operation.fields.with_bss_color_disabled(true);
-    assert_eq!(HeBssColor::of(&operation).transmit_color(), BssColor::ZERO);
+    let disabled = HeBssColor::of(&operation);
+    assert_eq!(disabled.get().1, BssColorUse::Disabled);
+    assert_eq!(disabled.transmit_color().get(), 42);
 }
 
 #[test]

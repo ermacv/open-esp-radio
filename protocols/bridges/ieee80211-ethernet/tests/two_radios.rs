@@ -650,12 +650,11 @@ fn a_station_lives_from_its_start_until_its_keys_are_erased() {
             | Network::TransitionOver
             | Network::Wpa3 => &[1, 0, 1, 0, 1, 0, 1, 0],
         };
-        let mut said = handshakes(went);
+        let said = handshakes(went);
         if network != Network::Open {
             // Both protect their management frames, by WPA2 too. The access point says that the old link is gone,
-            // takes the station and begins the handshake, all at once. The desk has two tickets for frames of strangers, so its Message 1 is said twice.
-            assert_eq!(station.unheard, 1);
-            said.dedup();
+            // takes the station and begins the handshake, all at once, and the station hears all three.
+            assert_eq!(station.unheard, 0);
         }
         assert_eq!(said, messages, "{network:?}");
         let sealed = |went: &&Went| went.frame[0] == QOS_DATA && went.frame[1] & PROTECTED != 0;

@@ -1081,7 +1081,8 @@ fn an_ht_publication_carries_its_guard_interval_its_width_and_its_minimum() {
 }
 
 /// An HE SU publication carries HE-SIG-A1's format and direction and the
-/// rate's and the program's fields into A1 and A2, for two sets of values.
+/// rate's and the program's fields into A1 and A2, for two sets of values, a
+/// station's to its access point and an access point's from one.
 #[test]
 fn an_he_su_publication_carries_its_signal_a_fields() {
     use crate::registers::{he_su_signal_a1, he_su_signal_a1::GiLtf};
@@ -1111,59 +1112,67 @@ fn an_he_su_publication_carries_its_signal_a_fields() {
             U32::constant::<0xa>(),
         ),
     ] {
-        let dma = head();
-        let program = MacHeTxProgram::new(MacHeTxParameters {
-            control: MacTxControlFrame {
-                protection: MacTxProtection::None,
-                rate: MacLegacyRate::Ofdm6M,
-                power_primary: TxPowerIndex::of_code(0x21),
-                power_alternate: TxPowerIndex::of_code(0x22),
-            },
-            rate: MacHeRate {
-                mcs,
-                guard_interval_and_ltf: gi_ltf,
-                fec_coding,
-                dcm,
-            },
-            format,
-            apep_length: MacHeApepLength::octets(NonZeroU16::new(1000).expect("not zero")),
-            bss_color: MacHeBssColor::from_bits(bss_color),
-            spatial_reuse: MacHeSpatialReuse::code(spatial_reuse),
-            software_he_control: None,
-            data_power_primary: TxPowerIndex::of_code(0x31),
-            data_power_alternate: TxPowerIndex::of_code(0x32),
-            minimum_mpdu_length: MacMinimumMpduLength::octets(U32::ZERO),
-            queue: queue_settings(),
-        });
-        // Every word reads ones before: each field is written, not kept.
-        read(u32::MAX, |mac| {
-            mac.program_he_mac_tx_ppdu(MacTxQueueIndex::constant::<0>(), dma, program);
-            let bank = MacTxQueueIndex::constant::<0>().bank();
-            let a1 = mac.words.read_he_su_signal_a1(bank);
-            assert_eq!(a1.format(), he_su_signal_a1::Format::HeSu);
-            assert_eq!(a1.uplink(), he_su_signal_a1::Uplink::Uplink);
-            assert_eq!(a1.mcs(), signal_mcs.into());
-            assert_eq!(a1.dcm(), matches!(dcm, MacHeDcm::On));
-            assert_eq!(a1.bss_color(), bss_color);
-            assert_eq!(a1.spatial_reuse(), spatial_reuse);
-            assert_eq!(a1.bandwidth(), he_su_signal_a1::Bandwidth::Mhz20.into());
-            assert_eq!(a1.gi_ltf(), gi_ltf);
-            assert_eq!(
-                a1.nsts_and_midamble_periodicity(),
-                he_su_signal_a1::NstsAndMidamblePeriodicity::OneStreamNoMidamble.into()
-            );
-            let a2 = mac.words.read_he_su_signal_a2_length(bank);
-            assert_eq!(a2.fec_coding(), fec_coding);
-            assert_eq!(a2.apep_length().get(), 1000);
-            assert_eq!(
-                a2.ampdu_length_valid(),
-                matches!(format, MacHeTxFormat::Ampdu(_))
-            );
-            let counts = mac.words.read_ht_descriptor_counts(bank);
-            assert_eq!(counts.descriptor_count_a().get(), count);
-            assert_eq!(counts.descriptor_count_b().get(), count);
-            assert_eq!(counts.descriptor_count_a_copy().get(), count);
-        });
+        for (interface, uplink) in [
+            (Interface::Station, he_su_signal_a1::Uplink::Uplink),
+            (Interface::AccessPoint, he_su_signal_a1::Uplink::Downlink),
+        ] {
+            let dma = head();
+            let program = MacHeTxProgram::new(MacHeTxParameters {
+                control: MacTxControlFrame {
+                    protection: MacTxProtection::None,
+                    rate: MacLegacyRate::Ofdm6M,
+                    power_primary: TxPowerIndex::of_code(0x21),
+                    power_alternate: TxPowerIndex::of_code(0x22),
+                },
+                rate: MacHeRate {
+                    mcs,
+                    guard_interval_and_ltf: gi_ltf,
+                    fec_coding,
+                    dcm,
+                },
+                format,
+                apep_length: MacHeApepLength::octets(NonZeroU16::new(1000).expect("not zero")),
+                bss_color: MacHeBssColor::from_bits(bss_color),
+                spatial_reuse: MacHeSpatialReuse::code(spatial_reuse),
+                software_he_control: None,
+                data_power_primary: TxPowerIndex::of_code(0x31),
+                data_power_alternate: TxPowerIndex::of_code(0x32),
+                minimum_mpdu_length: MacMinimumMpduLength::octets(U32::ZERO),
+                queue: MacTxQueueSettings {
+                    interface,
+                    ..queue_settings()
+                },
+            });
+            // Every word reads ones before: each field is written, not kept.
+            read(u32::MAX, |mac| {
+                mac.program_he_mac_tx_ppdu(MacTxQueueIndex::constant::<0>(), dma, program);
+                let bank = MacTxQueueIndex::constant::<0>().bank();
+                let a1 = mac.words.read_he_su_signal_a1(bank);
+                assert_eq!(a1.format(), he_su_signal_a1::Format::HeSu);
+                assert_eq!(a1.uplink(), uplink);
+                assert_eq!(a1.mcs(), signal_mcs.into());
+                assert_eq!(a1.dcm(), matches!(dcm, MacHeDcm::On));
+                assert_eq!(a1.bss_color(), bss_color);
+                assert_eq!(a1.spatial_reuse(), spatial_reuse);
+                assert_eq!(a1.bandwidth(), he_su_signal_a1::Bandwidth::Mhz20.into());
+                assert_eq!(a1.gi_ltf(), gi_ltf);
+                assert_eq!(
+                    a1.nsts_and_midamble_periodicity(),
+                    he_su_signal_a1::NstsAndMidamblePeriodicity::OneStreamNoMidamble.into()
+                );
+                let a2 = mac.words.read_he_su_signal_a2_length(bank);
+                assert_eq!(a2.fec_coding(), fec_coding);
+                assert_eq!(a2.apep_length().get(), 1000);
+                assert_eq!(
+                    a2.ampdu_length_valid(),
+                    matches!(format, MacHeTxFormat::Ampdu(_))
+                );
+                let counts = mac.words.read_ht_descriptor_counts(bank);
+                assert_eq!(counts.descriptor_count_a().get(), count);
+                assert_eq!(counts.descriptor_count_b().get(), count);
+                assert_eq!(counts.descriptor_count_a_copy().get(), count);
+            });
+        }
     }
 }
 

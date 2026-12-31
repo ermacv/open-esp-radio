@@ -38,8 +38,8 @@ use oer_protocols_ieee80211_core_controller::{Command, Controller, Permissions, 
 use oer_protocols_ieee80211_core_datapath::engine::{
     BSS_COMMANDS, BothAddresses, BssEndWord, BssTickets, BssWord, ClientEndWord, ClientWord,
     EndWord, EngineData, EngineOfBoth, FragmentContext, FrameEnd, GroupWindow, InterfacePolicy,
-    Part, PeerPlace, QueryWord, ReceivePolicy, Rest, STATION_COMMANDS, StationWord, Turn,
-    WatchWord, Watched,
+    Part, PeerPlace, QueryWord, ReceivePolicy, Rest, STATION_COMMANDS, StationWord, Surrounds,
+    Turn, WatchWord, Watched,
 };
 use oer_protocols_ieee80211_core_datapath::heard::{Shares, UnitDesk};
 use oer_protocols_ieee80211_core_datapath::plane::BssData;
@@ -68,6 +68,7 @@ use oer_protocols_ieee80211_runtime::controller::{Above, BothLanes};
 use oer_protocols_ieee80211_runtime::data::Came;
 use oer_protocols_ieee80211_runtime::heard::{ControllerUnits, RadioUnits, UnitLane};
 use oer_protocols_ieee80211_runtime::installation::MachineOf;
+use oer_protocols_ieee80211_runtime::level::{EndsGiven, RolesLanes};
 use oer_protocols_ieee80211_runtime::radio::{self, Others};
 use oer_protocols_ieee80211_runtime::station::{self, StationTicket};
 use oer_protocols_ieee80211_testing_model::{
@@ -492,22 +493,43 @@ struct Ours<'p, 's, 'b, 'c, 'q, 'w> {
     >,
 }
 
+impl<'e, 'id, 's, 'b, 'c, 'q, 'w, X> RolesLanes<Engine<'e, 'id, 's, 'b, 'c, 'q, 'w>, Port<'id>, X>
+    for Ours<'_, 's, 'b, 'c, 'q, 'w>
+where
+    X: Surrounds<'id, Port<'id>, PEERS, MSDU>,
+{
+    fn take_commands(
+        &mut self,
+        engine: &mut Engine<'e, 'id, 's, 'b, 'c, 'q, 'w>,
+        owed: Rest,
+        turn: &mut Turn<'_, Port<'id>, X>,
+    ) -> Rest {
+        let owed = self.station.take_commands(engine, owed, turn);
+        self.access_point.take_commands(engine, owed, turn)
+    }
+
+    fn give_ends(
+        &mut self,
+        engine: &mut Engine<'e, 'id, 's, 'b, 'c, 'q, 'w>,
+        owed: Rest,
+        turn: &mut Turn<'_, Port<'id>, X>,
+    ) -> EndsGiven {
+        let station = self.station.give_ends(engine, owed, turn);
+        let own = self.access_point.give_ends(engine, station.data, turn);
+        EndsGiven {
+            data: own.data,
+            controller: match station.controller {
+                Signal::Raised => Signal::Raised,
+                Signal::Quiet => own.controller,
+            },
+        }
+    }
+}
+
 passes! {
     impl ['e, 'p, 's, 'b, 'c, 'q, 'w, 'id] over
         Occupied<'e, Engine<'e, 'id, 's, 'b, 'c, 'q, 'w>>, Ours<'p, 's, 'b, 'c, 'q, 'w>;
-    takes |engine, lanes, owed, turn| {
-        let owed = station::take_commands(engine, &mut lanes.station, owed, turn);
-        access_point::take_commands(engine, &mut lanes.access_point, owed, turn)
-    };
-    gives |owed| {
-        let station = station::give_ends(engine, &mut lanes.station, owed, turn);
-        let own = access_point::give_ends(engine, &mut lanes.access_point, station.data, turn);
-        (own.data, match station.station {
-            Signal::Raised => Signal::Raised,
-            Signal::Quiet => own.access_point,
-        })
-    };
-    linked engine.interface::<StationPart<'_, '_>>().is_some_and(|mut part| {
+    linked |engine| engine.interface::<StationPart<'_, '_>>().is_some_and(|mut part| {
         matches!(part.access_point(), PeerPlace::Linked(_))
     })
 }

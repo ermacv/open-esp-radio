@@ -33,9 +33,11 @@ waits. The installation machine's inputs are not in it:
 its caller joins them.
 
 `station` is a station's lane, a `Circulation` of a ticket a kind of command, and its two ends. The
-radio's (`RadioEnd`): `take_commands` gives the engine what lies in it, and `give_ends`, behind each
+radio's (`RadioEnd`) has the two operations by which a level serves the lanes of whatever roles its engine has
+(`level::RolesLanes`): `take_commands` gives the engine what lies in it, and `give_ends`, behind each
 section, lets it do what follows a frame that ended and
-gives each end up with its ticket. The station's (`ControllerEnd`), whose
+gives each end up with its ticket. An access point's (`access_point`) has them over four lanes, and who has both roles
+is made of the two. The station's (`ControllerEnd`), whose
 composition names every ticket of the lane by its kind (`StationTickets`). A command goes through
 the lane parted from its ticket, and only here are the two joined
 again. What wakes either side is the composition's.
@@ -55,7 +57,7 @@ a pass of the level that serves it: the port's indication, the sections of the d
 behind them the installation's machine and a move under way have their turn. Then it takes the commands, as the [keeper](../core/installation/README.md#the-radios-end-of-the-controllers-lane)
 decides, and gives the ends up. It is the party of the engine to `installation::drive`: at a start's end it
 lets the data flow and opens the gate, and only then the controller is told. The network, the binding and
-who takes what the engine gives back at its end are its caller's (`Others`). No image serves one yet.
+who takes what the engine gives back at its end are its caller's (`Others`).
 
 `controller::turn` is the turn of the application's level: what lies in the lanes of the [radio's
 controller](../core/controller/README.md) goes to it one input at a time, and each of its steps is carried out before the
@@ -67,16 +69,22 @@ and with whoever takes down what is under the port of a radio that [keeps failin
 A turn gives a lane as many commands at the most as it has tickets, since none comes back but
 by the reads that a turn begins with.
 
-`station_alone` is a radio with a station alone, as the two tasks of a program that has one. `level::serve` is the
-data's level for one installation: a `pass` over the lanes, the port and the engine, and the wait for the next one,
-until the installation is released. `application::serve` is the task that has the controller, for good: it answers the
+`level::serve` is the data's level of a program for one installation, whatever its roles are: a `pass` over their lanes, the
+port and the engine, and the wait for the next one, until the installation is released.
+
+`station_alone` is what a program with a station alone has beside it. `application::serve` is the task that has the controller, for good: it answers the
 application, which has an exchange a kind of question (`Asks`: name the network, connect, disconnect, stop, where the
 station stands), and hands the curve's operations to their owner. The controller has the asking end of that owner's exchange, and of
 the one's of all under the port: each goes out with a question and back with its answer, so nothing is asked twice. **The lanes outlive an installation**: their places
 are split once in the program's life. A stop brings every ticket home, all under the port is taken down, and the next
 installation begins with the same ends, all the tickets and the station's block, which is the program's one (`AtRest`). The
-controller waits for nothing of the level's: what it commands before the next port is there lies in its lane. `tests/station_alone.rs` runs both, each task polled for its own waker alone, over a start,
+controller waits for nothing of the level's: what it commands before the next port is there lies in its lane. `tests/station_alone.rs` runs both tasks, each polled for its own waker alone, over a start,
 a stop and a second start.
+
+`access_point_alone` is the same for a program with an access point alone: name the network, serve, halt, stop, where the network
+stands, and its clients. **The table of the clients is written where the asker has it** (`Clients`): the question lends its place
+and the answer gives it back, once somebody came or went since the last answer, with the counts of both, by which a reader sees
+that somebody did both in between. How many clients there are places for is the composition's constant. What the two tasks share is in `asks`.
 
 `chains` is what a program hears of the engine's decisions (`Hears`): a type that its composition names. `Chains` counts
 how many chains the station sent, how long each was and how it ended, and each frame of the network's that did not go,

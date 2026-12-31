@@ -33,9 +33,8 @@ use oer_protocols_ieee80211_core_datapath::plane::BssData;
 use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, BankShare};
-use oer_protocols_ieee80211_runtime::station::{
-    ControllerEnd, Given, RadioEnd, StationTicket, give_ends, take_commands,
-};
+use oer_protocols_ieee80211_runtime::level::{EndsGiven, RolesLanes as _};
+use oer_protocols_ieee80211_runtime::station::{ControllerEnd, RadioEnd, StationTicket};
 use oer_protocols_ieee80211_testing_model::{
     MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelBlock,
     ModelCaps, ModelLent, ModelPort, ModelRoom, StationModel,
@@ -256,17 +255,17 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                     draws: &mut Nobody,
                     now: Instant::from_micros(1),
                 };
-                let given = |station| Given {
+                let given = |controller| EndsGiven {
                     data: Rest::Event,
-                    station,
+                    controller,
                 };
-                let ends = give_ends(&mut engine, &mut radio, Rest::Event, &mut turn);
+                let ends = radio.give_ends(&mut *engine, Rest::Event, &mut turn);
                 assert_eq!(ends, given(Signal::Quiet));
-                let rest = take_commands(&mut engine, &mut radio, Rest::Event, &mut turn);
+                let rest = radio.take_commands(&mut *engine, Rest::Event, &mut turn);
                 assert_eq!(rest, Rest::Event);
-                let ends = give_ends(&mut engine, &mut radio, rest, &mut turn);
+                let ends = radio.give_ends(&mut *engine, rest, &mut turn);
                 assert_eq!(ends, given(Signal::Raised));
-                let ends = give_ends(&mut engine, &mut radio, rest, &mut turn);
+                let ends = radio.give_ends(&mut *engine, rest, &mut turn);
                 assert_eq!(ends, given(Signal::Quiet));
                 let Some(StationEnd::Asked(ask, FrameEnd::NotSent(Unsent::Stopped))) =
                     station.take()
