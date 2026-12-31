@@ -1873,9 +1873,8 @@ fn uplink(asked: u32) -> [service::Window; service::WINDOWS] {
             change(1 << 27, (value >> 6 & 1) << 27);
             change(0x3f << 21, (value & 0x3f) << 21);
             change(1 << 28, 0);
-            if let [first, ..] = &mut told {
-                first.lasted = measured_word(WORD);
-            }
+            let [first, ..] = &mut told;
+            first.lasted = measured_word(WORD);
         }
         _ => {
             let mut words = [
