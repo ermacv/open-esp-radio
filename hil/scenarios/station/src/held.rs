@@ -224,17 +224,17 @@ fn lone_lengths(cx: &mut Cx<'_>) -> Result<(), Failure> {
     joins(cx, LINK)?;
     let address = leases(cx, LINK)?;
     let joined = Joined::at(cx, "", address, 20)?;
-    for (number, mcs) in [0_u8, 0, 4].into_iter().enumerate() {
+    for (number, mcs) in [9_u8, 9].into_iter().enumerate() {
         let rate = HeldRate::He {
             mcs,
             guard: HeGuard::Ns800,
         };
         let held = Network::holds(cx, &format!("rate-{number}"), rate)?;
         let ear = Listens::to_headers(cx, &format!("lengths-{number}-mcs{mcs}.pcap"))?;
-        let lengths = 160_usize..184;
+        let lengths = (101_usize..109).chain(201..209).chain(541..549);
         for octets in lengths {
             let datagram = vec![0x5a_u8; octets];
-            for _ in 0..100 {
+            for _ in 0..200 {
                 let _sent = joined.socket.send(&datagram);
                 std::thread::sleep(Duration::from_millis(4));
             }
