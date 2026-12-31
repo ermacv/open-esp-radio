@@ -1062,12 +1062,12 @@ pub(crate) mod tests {
         }
     }
 
-    /// The image owns the whole internal SRAM; the ROM keeps its data at
-    /// the top until stage two starts.
+    /// The image owns the whole internal SRAM; the ROM keeps the stack that hart 1 waits on and
+    /// its data at the top until stage two starts.
     #[test]
-    fn the_image_owns_the_internal_sram_and_the_rom_keeps_its_data_at_the_top() {
+    fn the_image_owns_the_internal_sram_and_the_rom_keeps_hart_1_and_its_data_at_the_top() {
         {
-            let (id, data) = ("esp32s31", 0x2f07_e600);
+            let (id, stack_of_hart_1, data) = ("esp32s31", 0x2f07_c600, 0x2f07_e600);
             let facts = tracked(id);
             let memory = facts.memory.as_ref().expect("memory");
             assert_eq!(memory.sram, memory.internal_sram, "{id}");
@@ -1077,9 +1077,12 @@ pub(crate) mod tests {
                 .iter()
                 .filter(|range| range.kept == Kept::Bootstrap)
                 .collect();
-            assert_eq!(running.len(), 1, "{id}");
+            let [stack, last] = running[..] else {
+                panic!("{id}: hart 1's stack and the ROM's data");
+            };
+            assert_eq!((stack.start, stack.end), (stack_of_hart_1, data), "{id}");
             assert_eq!(
-                (running[0].start, running[0].end),
+                (last.start, last.end),
                 (data, memory.internal_sram.end()),
                 "{id}"
             );
