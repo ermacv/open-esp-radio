@@ -11,6 +11,7 @@ use oer_protocols_ieee80211_core_security_rsn::{
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_wire::bip::{IgtkKeyId, MANAGEMENT_MIC_ELEMENT_LEN};
 use oer_protocols_ieee80211_wire::channel_switch::{ChannelSwitch, parse_channel_switch_action};
+use oer_protocols_ieee80211_wire::color_change::ColorChange;
 use oer_protocols_ieee80211_wire::management::ReasonCodeField;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
 use oer_protocols_ieee80211_wire::{
@@ -68,6 +69,8 @@ pub(super) enum ManagementEvent {
     BlockAck(oer_protocols_ieee80211_wire::block_ack::frame::BlockAckAction),
     /// The network goes to another channel.
     Switch(ChannelSwitch),
+    /// It goes to another color.
+    Color(ColorChange),
 }
 
 pub(super) struct ManagementProtection {
@@ -148,6 +151,9 @@ impl ManagementProtection {
         // It goes to everybody (IEEE Std 802.11-2024, 11.8.8.1 and 11.9.1).
         if let Ok(Some(switch)) = parse_channel_switch_action(body) {
             return Some(ManagementEvent::Switch(switch));
+        }
+        if let Some(change) = ColorChange::of_action(body) {
+            return Some(ManagementEvent::Color(change));
         }
         // The other Actions that the station takes are of one station.
         if group {

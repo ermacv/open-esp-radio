@@ -101,6 +101,17 @@ impl HeBssColor {
         }
     }
 
+    /// This BSS's color once an announced change to `color` is there: in use, and partial as the one before
+    /// (IEEE Std 802.11-2024, 26.17.3.4). The announcement says nothing of either; the next HE Operation does.
+    #[must_use]
+    pub const fn changed_to(self, color: BssColor) -> Self {
+        Self {
+            color,
+            used: BssColorUse::Enabled,
+            scope: self.scope,
+        }
+    }
+
     /// The color, whether it is in use and whether it is partial.
     pub const fn get(&self) -> (BssColor, BssColorUse, BssColorScope) {
         (self.color, self.used, self.scope)

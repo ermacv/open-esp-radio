@@ -24,6 +24,10 @@ octet_code! { "oer_protocols_ieee80211_wire::action";
         ///
         /// SOURCE: Linux v6.1 `include/linux/ieee80211.h`.
         S1G = 22,
+        /// Protected HE.
+        ///
+        /// SOURCE: IEEE Std 802.11-2024, Table 9-81 (Category values).
+        PROTECTED_HE = 31,
         /// Vendor-specific.
         VENDOR_SPECIFIC = 127,
     }
@@ -104,5 +108,15 @@ octet_code! { "oer_protocols_ieee80211_wire::action";
         TWT_SETUP = 6,
         /// TWT Teardown.
         TWT_TEARDOWN = 7,
+    }
+}
+
+octet_code! { "oer_protocols_ieee80211_wire::action";
+    /// An action of the Protected HE category.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, 9.6.32.1 (Protected HE Action field values).
+    ProtectedHeAction {
+        /// HE BSS Color Change Announcement.
+        BSS_COLOR_CHANGE_ANNOUNCEMENT = 0,
     }
 }
