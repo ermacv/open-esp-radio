@@ -1,9 +1,12 @@
-//! The report: Markdown, as a run of CI shows it.
+//! The report: what the counts say, as blocks that are written as Markdown or as a page.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use oer_build_image_report::page;
+
 use crate::copies::{Copies, Moved, largest, total};
 use crate::count::{Case, Of, STEPS};
+use crate::document::{Block, Column, Table, html, markdown};
 
 /// What a packet of an aggregate may cost in cycles, both harts together and everything on them
 /// counted: the condition of the throughput that is asked for, 112 Mb/s received.
@@ -13,9 +16,19 @@ const CONDITIONS: [(&str, u64); 2] = [("received together", 26_900), ("sent toge
 /// passes of the engine, the waits for lines among them.
 const PRICES: [u64; 2] = [210, 370];
 
-/// The engine's part of [`CONDITIONS`].
-fn conditions(now: &[Case]) -> String {
-    let mut text = String::new();
+/// The functions of each list on the page.
+const PAGE_FUNCTIONS: usize = 60;
+
+fn heads<const N: usize>(heads: [(&str, Column); N]) -> Vec<(String, Column)> {
+    heads
+        .into_iter()
+        .map(|(head, column)| (head.to_owned(), column))
+        .collect()
+}
+
+/// The engine's part of [`CONDITIONS`]; nothing where no case is under one.
+fn conditions(now: &[Case]) -> Vec<Block> {
+    let mut rows = Vec::new();
     for case in now {
         let Some((_, most)) = CONDITIONS
             .iter()
@@ -25,18 +38,33 @@ fn conditions(now: &[Case]) -> String {
         };
         let instructions = each(case.engine.instructions, case.frames);
         let [cached, seen] = PRICES.map(|price| instructions.saturating_mul(price) / 100);
-        text.push_str(&format!("| {} | {cached} | {seen} | {most} |\n", case.name));
+        rows.push(vec![
+            case.name.clone(),
+            cached.to_string(),
+            seen.to_string(),
+            most.to_string(),
+        ]);
     }
-    if text.is_empty() {
-        return text;
+    if rows.is_empty() {
+        return Vec::new();
     }
-    format!(
-        "\nThe same in cycles a packet, beside what one may cost on both harts together, with the \
-         port, the network's stack and the application in it. An instruction is 2.1 cycles with its \
-         code in the cache, and 3.7 as a board ran whole passes.\n\n\
-         | case | the engine, cached | the engine, as on the board | may cost, all of it |\n\
-         |---|---:|---:|---:|\n{text}"
-    )
+    vec![
+        Block::Says(
+            "The same in cycles a packet, beside what one may cost on both harts together, with the \
+             port, the network's stack and the application in it. An instruction is 2.1 cycles with its \
+             code in the cache, and 3.7 as a board ran whole passes."
+                .to_owned(),
+        ),
+        Block::Table(Table {
+            heads: heads([
+                ("case", Column::Text),
+                ("the engine, cached", Column::Number),
+                ("the engine, as on the board", Column::Number),
+                ("may cost, all of it", Column::Number),
+            ]),
+            rows,
+        }),
+    ]
 }
 
 /// `total` over `count`, to the nearest.
@@ -48,27 +76,32 @@ fn each(total: u64, count: u64) -> u64 {
 }
 
 /// `now` beside `before`: the two and the difference; `now` alone without another checkout.
-fn beside(now: u64, before: Option<u64>) -> String {
+fn beside(now: u64, before: Option<u64>) -> Vec<String> {
     let Some(before) = before else {
-        return format!("{now} |");
+        return vec![now.to_string()];
     };
     let more = i128::from(now).saturating_sub(i128::from(before));
     let part = match more.saturating_mul(100).checked_div(i128::from(before)) {
         Some(part) => format!("{part:+} %"),
         None => String::from("new"),
     };
-    match more {
-        0 => format!("{before} | {now} | |"),
-        _ => format!("{before} | {now} | {more:+} ({part}) |"),
-    }
+    let difference = match more {
+        0 => String::new(),
+        _ => format!("{more:+} ({part})"),
+    };
+    vec![before.to_string(), now.to_string(), difference]
 }
 
-/// The heads of [`beside`]'s cells.
-const fn heads(compared: bool) -> (&'static str, &'static str) {
-    if compared {
-        (" before | now | |", "---:|---:|---:|")
+/// The heads of [`beside`]'s cells, `alone` that of the one where nothing is compared.
+fn compared(is_compared: bool, before: &str, alone: &str) -> Vec<(String, Column)> {
+    if is_compared {
+        heads([
+            (before, Column::Number),
+            ("now", Column::Number),
+            ("", Column::Difference),
+        ])
     } else {
-        (" instructions |", "---:|")
+        heads([(alone, Column::Number)])
     }
 }
 
@@ -79,17 +112,19 @@ fn hundredths(count: u64, frames: u64) -> String {
 }
 
 /// What each case copies a frame, the program's state apart from the frames' octets.
-fn copied(now: &[Case], before: Option<&[Case]>) -> String {
-    let (head, line) = match before {
-        Some(_) => (" state, before | now | |", "---:|---:|---:|"),
-        None => (" state, octets |", "---:|"),
+fn copied(now: &[Case], before: Option<&[Case]>) -> [Block; 2] {
+    let mut table = Table {
+        heads: heads([("case", Column::Text)]),
+        rows: Vec::new(),
     };
-    let mut text = format!(
-        "\nWhat is copied a frame by calls of `memcpy` and `memmove`. State is a value of the program's that moves; the \
-         frames' are octets copied as a slice, the headers written into them too. A copy that the compiler makes in place \
-         is not among them. Who asked for each stands in the case.\n\n\
-         | case |{head} copies | the frames', octets | copies |\n|---|{line}---:|---:|---:|\n"
-    );
+    table
+        .heads
+        .extend(compared(before.is_some(), "state, before", "state, octets"));
+    table.heads.extend(heads([
+        ("copies", Column::Number),
+        ("the frames', octets", Column::Number),
+        ("copies", Column::Number),
+    ]));
     for case in now {
         let of = |copies: &Copies, frames, moved| {
             let (octets, times) = total(copies, moved);
@@ -103,17 +138,25 @@ fn copied(now: &[Case], before: Option<&[Case]>) -> String {
                 .find(|was| was.name == case.name)
                 .map_or(0, |was| of(&was.copies, was.frames, Moved::State).0)
         });
-        text.push_str(&format!(
-            "| {} | {} {times} | {frame} | {of_frame} |\n",
-            case.name,
-            beside(state, was)
-        ));
+        let mut row = vec![case.name.clone()];
+        row.extend(beside(state, was));
+        row.extend([times, frame.to_string(), of_frame]);
+        table.rows.push(row);
     }
-    text
+    [
+        Block::Says(
+            "What is copied a frame by calls of `memcpy` and `memmove`. State is a value of the program's that moves; the \
+             frames' are octets copied as a slice, the headers written into them too. A copy that the compiler makes in place \
+             is not among them. Who asked for each stands in the case."
+                .to_owned(),
+        ),
+        Block::Table(table),
+    ]
 }
 
 /// Who copied in a case, `most` of each kind, those that move the most first.
-fn copiers(text: &mut String, case: &Case, most: usize) {
+fn copiers(case: &Case, most: usize) -> Vec<Block> {
+    let mut blocks = Vec::new();
     for (moved, title) in [
         (Moved::State, "State that is copied"),
         (Moved::Frame, "Octets of frames that are copied"),
@@ -122,28 +165,37 @@ fn copiers(text: &mut String, case: &Case, most: usize) {
         if rows.is_empty() {
             continue;
         }
-        text.push_str(&format!(
-            "\n{title}, by who asked for it, a frame.\n\n| who | octets of one | copies | octets | instructions |\n|---|---:|---:|---:|---:|\n"
-        ));
-        for (copy, copied) in rows.into_iter().take(most) {
-            text.push_str(&format!(
-                "| {} | {} | {} | {} | {} |\n",
-                copy.by,
-                copy.octets,
+        blocks.push(Block::Says(format!(
+            "{title}, by who asked for it, a frame."
+        )));
+        let rows = rows.into_iter().take(most).map(|(copy, copied)| {
+            vec![
+                copy.by.clone(),
+                copy.octets.to_string(),
                 hundredths(copied.times, case.frames),
-                each(copied.times.saturating_mul(copy.octets.into()), case.frames),
-                each(copied.instructions, case.frames),
-            ));
-        }
+                each(copied.times.saturating_mul(copy.octets.into()), case.frames).to_string(),
+                each(copied.instructions, case.frames).to_string(),
+            ]
+        });
+        blocks.push(Block::Table(Table {
+            heads: heads([
+                ("who", Column::Text),
+                ("octets of one", Column::Number),
+                ("copies", Column::Number),
+                ("octets", Column::Number),
+                ("instructions", Column::Number),
+            ]),
+            rows: rows.collect(),
+        }));
     }
+    blocks
 }
 
 fn functions(
-    text: &mut String,
     (now, goes, frames): (&BTreeMap<String, Of>, u64, u64),
     before: Option<(&BTreeMap<String, Of>, u64)>,
     most: usize,
-) {
+) -> Table {
     let names: BTreeSet<&String> = now
         .keys()
         .chain(before.iter().flat_map(|(before, _)| before.keys()))
@@ -160,124 +212,224 @@ fn functions(
         .collect();
     rows.sort_by_key(|(now, before, _)| core::cmp::Reverse((*now).max(before.unwrap_or(0))));
     let sized = now.values().any(|of| of.octets != 0);
-    let (head, line) = heads(before.is_some());
-    let (octets, under) = if sized {
-        (" octets |", "---:|")
-    } else {
-        ("", "")
+    let mut table = Table {
+        heads: heads([("function", Column::Text)]),
+        rows: Vec::new(),
     };
-    text.push_str(&format!(
-        "| function |{head} lines |{octets}\n|---|{line}---:|{under}\n"
-    ));
+    table
+        .heads
+        .extend(compared(before.is_some(), "before", "instructions"));
+    table.heads.extend(heads([("lines", Column::Number)]));
+    if sized {
+        table.heads.extend(heads([("octets", Column::Number)]));
+    }
     for (instructions, before, name) in rows.into_iter().take(most) {
         let of = now.get(name).cloned().unwrap_or_default();
-        text.push_str(&format!(
-            "| `{name}` | {} {} |",
-            beside(instructions, before),
-            each(of.lines, goes)
-        ));
+        let mut row = vec![format!("`{name}`")];
+        row.extend(beside(instructions, before));
+        row.push(each(of.lines, goes).to_string());
         if sized {
-            text.push_str(&format!(" {} |", of.octets));
+            row.push(of.octets.to_string());
         }
-        text.push('\n');
+        table.rows.push(row);
     }
+    table
+}
+
+/// The instructions a frame of `case` by whose they are: the engine's, the driver's, the bridge's
+/// two ends and the network's.
+fn parts(case: &Case) -> [u64; 5] {
+    let others = [case.driver, case.bridge, case.network, case.service];
+    let engine = others.iter().fold(case.engine.instructions, |left, of| {
+        left.saturating_sub(*of)
+    });
+    let [driver, bridge, network, service] = others;
+    [engine, driver, bridge, network, service].map(|of| each(of, case.frames))
+}
+
+/// The cases over the chip's own port, by whose the instructions are, with their accesses and wakes.
+fn over_the_port(now: &[Case]) -> Vec<Block> {
+    if now.iter().all(|case| case.driver == 0) {
+        return Vec::new();
+    }
+    let rows = now.iter().filter(|case| case.driver != 0).map(|case| {
+        let a_frame = |count: u64| hundredths(count, case.frames);
+        let mut row = vec![case.name.clone()];
+        row.extend(parts(case).map(|of| of.to_string()));
+        row.push(a_frame(case.rounds));
+        row.extend(case.accesses.map(a_frame));
+        row.extend(case.wakes.map(a_frame));
+        row
+    });
+    vec![
+        Block::Says(
+            "Of them, over the chip's own port. A round is a turn of the data's level. An access of a register waits for \
+             a bus, and is given no price here. The bridge has two ends: the radio's runs in its rounds, and the \
+             network's in a turn of its own, on another hart where the image has two. A wake tells the end that it names. \
+             The station's cases have the network's service too, and one hart's order."
+                .to_owned(),
+        ),
+        Block::Table(Table {
+            heads: heads([
+                ("case", Column::Text),
+                ("the engine", Column::Number),
+                ("the driver", Column::Number),
+                ("the bridge, the radio's end", Column::Number),
+                ("the network's end", Column::Number),
+                ("the network", Column::Number),
+                ("rounds", Column::Number),
+                ("loads", Column::Number),
+                ("stores", Column::Number),
+                ("wakes of the radio", Column::Number),
+                ("of the network", Column::Number),
+            ]),
+            rows: rows.collect(),
+        }),
+    ]
+}
+
+/// The case of `name` among `before`.
+fn named<'c>(before: Option<&'c [Case]>, name: &str) -> Option<&'c Case> {
+    before.and_then(|before| before.iter().find(|case| case.name == name))
+}
+
+/// The steps, the functions and the copies of `case`, beside those of its namesake among `before`,
+/// `most` functions of each list. One that `before` has not is counted there as nothing.
+fn of_case(case: &Case, before: Option<&[Case]>, most: usize) -> Block {
+    let was = named(before, &case.name);
+    let mut steps = Table {
+        heads: heads([("step", Column::Text)]),
+        rows: Vec::new(),
+    };
+    steps
+        .heads
+        .extend(compared(before.is_some(), "before", "instructions"));
+    for (at, step) in STEPS.iter().enumerate() {
+        let of = |case: &Case| {
+            let total = case.steps.get(at).copied().unwrap_or(0);
+            each(total, case.frames)
+        };
+        let was = before.map(|_| was.map_or(0, of));
+        if (of(case), was.unwrap_or(0)) != (0, 0) {
+            let mut row = vec![format!("`{step}`")];
+            row.extend(beside(of(case), was));
+            steps.rows.push(row);
+        }
+    }
+    let mut blocks = vec![
+        Block::Says("Steps; one lies in another.".to_owned()),
+        Block::Table(steps),
+    ];
+    for (title, now, was) in [
+        (
+            "Functions as they were written, wherever they are inlined.",
+            &case.written,
+            was.map(|was| (&was.written, was.frames)),
+        ),
+        (
+            "Functions of the image, with what is inlined in each: what `#[hot]` can move.",
+            &case.placed,
+            was.map(|was| (&was.placed, was.frames)),
+        ),
+    ] {
+        blocks.push(Block::Says(title.to_owned()));
+        blocks.push(Block::Table(functions(
+            (now, case.goes, case.frames),
+            was,
+            most,
+        )));
+    }
+    blocks.extend(copiers(case, most));
+    Block::Folds(case.name.clone(), blocks)
 }
 
 /// The whole report of `now`, beside `before` where there is one, `most` functions of each list.
-pub(crate) fn text(now: &[Case], before: Option<&[Case]>, most: usize) -> String {
-    let mut text = String::from(
-        "Instructions a frame of the data engine, or of the network's service in its own cases, \
-         the model of the port and the network of a case apart. Lines are those of 64 octets of code that one pass of the case runs through.\n\n",
-    );
-    let of = |name: &str| before.and_then(|before| before.iter().find(|case| case.name == name));
-    let (head, line) = heads(before.is_some());
-    text.push_str(&format!(
-        "| case |{head} lines | port and network |\n|---|{line}---:|---:|\n"
-    ));
+fn blocks(now: &[Case], before: Option<&[Case]>, most: usize) -> Vec<Block> {
+    let of = |name: &str| named(before, name);
+    let mut cases = Table {
+        heads: heads([("case", Column::Text)]),
+        rows: Vec::new(),
+    };
+    cases
+        .heads
+        .extend(compared(before.is_some(), "before", "instructions"));
+    cases.heads.extend(heads([
+        ("lines", Column::Number),
+        ("port and network", Column::Number),
+    ]));
     for case in now {
         let was = before
             .map(|_| of(&case.name).map_or(0, |was| each(was.engine.instructions, was.frames)));
-        text.push_str(&format!(
-            "| {} | {} {} | {} |\n",
-            case.name,
-            beside(each(case.engine.instructions, case.frames), was),
-            each(case.engine.lines, case.goes),
-            match of(&case.name) {
-                Some(was) => format!(
-                    "{} (before {})",
-                    each(case.around, case.frames),
-                    each(was.around, was.frames)
-                ),
-                None => each(case.around, case.frames).to_string(),
-            }
-        ));
+        let mut row = vec![case.name.clone()];
+        row.extend(beside(each(case.engine.instructions, case.frames), was));
+        row.push(each(case.engine.lines, case.goes).to_string());
+        row.push(match of(&case.name) {
+            Some(was) => format!(
+                "{} (before {})",
+                each(case.around, case.frames),
+                each(was.around, was.frames)
+            ),
+            None => each(case.around, case.frames).to_string(),
+        });
+        cases.rows.push(row);
     }
-    if now.iter().any(|case| case.driver != 0) {
-        text.push_str(
-            "\nOf them, over the chip's own port. A round is a turn of the data's level. An access of a register waits for \
-             a bus, and is given no price here. The bridge has two ends: the radio's runs in its rounds, and the \
-             network's in a turn of its own, on another hart where the image has two. A wake tells the end that it names. \
-             The station's cases have the network's service too, and one hart's order.\n\n\
-             | case | the engine | the driver | the bridge, the radio's end | the network's end | the network | rounds | loads | stores | \
-             wakes of the radio | of the network |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n",
-        );
-        for case in now.iter().filter(|case| case.driver != 0) {
-            let a_frame = |count: u64| hundredths(count, case.frames);
-            let [loads, stores] = case.accesses.map(a_frame);
-            let [radio, network] = case.wakes.map(a_frame);
-            let others = [case.driver, case.bridge, case.network, case.service];
-            text.push_str(&format!(
-                "| {} | {} | {} | {} | {} | {} | {} | {loads} | {stores} | {radio} | {network} |\n",
-                case.name,
-                each(
-                    others.iter().fold(case.engine.instructions, |left, of| left
-                        .saturating_sub(*of)),
-                    case.frames
-                ),
-                each(case.driver, case.frames),
-                each(case.bridge, case.frames),
-                each(case.network, case.frames),
-                each(case.service, case.frames),
-                a_frame(case.rounds),
-            ));
-        }
-    }
-    text.push_str(&copied(now, before));
-    text.push_str(&conditions(now));
+    let mut blocks = vec![
+        Block::Says(
+            "Instructions a frame of the data engine, or of the network's service in its own cases, \
+             the model of the port and the network of a case apart. Lines are those of 64 octets of code that one pass of the case runs through."
+                .to_owned(),
+        ),
+        Block::Table(cases),
+    ];
+    blocks.extend(over_the_port(now));
+    blocks.extend(copied(now, before));
+    blocks.extend(conditions(now));
+    blocks.extend(now.iter().map(|case| of_case(case, before, most)));
+    blocks
+}
+
+/// The report as Markdown, `most` functions of each list.
+pub(crate) fn text(now: &[Case], before: Option<&[Case]>, most: usize) -> String {
+    markdown(&blocks(now, before, most))
+}
+
+/// The report as a page, whose heading says of which revisions it is.
+pub(crate) fn page(now: &[Case], before: Option<&[Case]>, of: &str) -> String {
+    const PARTS: [(&str, &str); 5] = [
+        ("s1", "the engine"),
+        ("s2", "the driver"),
+        ("s3", "the bridge, the radio's end"),
+        ("s4", "the bridge, the network's end"),
+        ("s5", "the network"),
+    ];
+    let most = now
+        .iter()
+        .map(|case| each(case.engine.instructions, case.frames))
+        .max()
+        .unwrap_or(0);
+    let mut body = page::legend(&PARTS);
+    body.push_str("<table class=\"bars\"><tbody>");
     for case in now {
-        let was = of(&case.name);
-        text.push_str(&format!("\n<details><summary>{}</summary>\n\nSteps; one lies in another.\n\n| step |{head}\n|---|{line}\n",
-            case.name
+        let parts: Vec<_> = PARTS
+            .iter()
+            .zip(parts(case))
+            .map(|((class, name), of)| (of, *class, *name))
+            .collect();
+        body.push_str(&format!(
+            "<tr><th>{}</th><td>{}</td><td class=\"n\">{}</td></tr>",
+            page::escape(&case.name),
+            page::stacked(&parts, most, "instructions a frame"),
+            page::grouped(each(case.engine.instructions, case.frames)),
         ));
-        for (at, step) in STEPS.iter().enumerate() {
-            let of = |case: &Case| {
-                let total = case.steps.get(at).copied().unwrap_or(0);
-                each(total, case.frames)
-            };
-            let was = before.map(|_| was.map_or(0, of));
-            if (of(case), was.unwrap_or(0)) != (0, 0) {
-                text.push_str(&format!("| `{step}` | {}\n", beside(of(case), was)));
-            }
-        }
-        for (title, now, was) in [
-            (
-                "Functions as they were written, wherever they are inlined.",
-                &case.written,
-                was.map(|was| (&was.written, was.frames)),
-            ),
-            (
-                "Functions of the image, with what is inlined in each: what `#[hot]` can move.",
-                &case.placed,
-                was.map(|was| (&was.placed, was.frames)),
-            ),
-        ] {
-            text.push_str(&format!("\n{title}\n\n"));
-            functions(&mut text, (now, case.goes, case.frames), was, most);
-        }
-        copiers(&mut text, case, most);
-        text.push_str("\n</details>\n");
     }
-    text
+    body.push_str("</tbody></table>");
+    body.push_str(&html(&blocks(now, before, PAGE_FUNCTIONS)));
+    page::document(
+        "What a pass costs",
+        "What a pass of the data engine and a turn of the network cost",
+        &page::escape(of),
+        &body,
+    )
 }
 
 #[cfg(test)]
@@ -397,5 +549,29 @@ mod tests {
         ] {
             assert!(text.contains(row), "{row}\n{text}");
         }
+    }
+
+    /// The page has each case's parts as a bar whose hovers name them, and what the text has.
+    #[test]
+    fn the_page_has_a_bar_of_each_case_s_parts_and_the_text_s_tables() {
+        let port = Case {
+            name: String::from("port <sent>"),
+            driver: 100,
+            ..case(&[("a", 400)])
+        };
+        let before = case(&[("a", 800)]);
+        let page = page(&[port, case(&[("a", 400)])], Some(&[before]), "a beside b");
+        for part in [
+            "<th>port &lt;sent&gt;</th>",
+            "<title>the engine: 75 instructions a frame</title>",
+            "<title>the driver: 25 instructions a frame</title>",
+            "<div class=\"meta\">a beside b</div>",
+            "<td class=\"n good\">-100 (-50 %)</td>",
+            "<details><summary>sent</summary>",
+        ] {
+            assert!(page.contains(part), "{part}\n{page}");
+        }
+        assert!(!page.contains("<script"));
+        assert!(!page.contains("the driver: 0"));
     }
 }

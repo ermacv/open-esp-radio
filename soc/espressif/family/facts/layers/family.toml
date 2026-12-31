@@ -310,6 +310,9 @@ payload-crc32 = "__runtime_payload_crc32"
 # images. The image pipeline writes it behind the link
 # (`build/image/build/src/texts.rs`), and the image says it to its host.
 texts-name = "__texts_name"
+# The marks round the marked hot functions that an image leaves with its ordinary code (`.text`'s
+# inputs), for the report of hot code.
+hot-left = ["__runtime_hot_left_start", "__runtime_hot_left_end"]
 # The ends of each span of the runtime's code, in SRAM for the fatal path: that path compares a
 # word with them and may not name the PSRAM itself, which it would if the compiler knew them
 # (soc/espressif/family/platform/runtime `layout.rs`).
@@ -709,7 +712,11 @@ inputs = [
     [".text.runtime_trap"],
     [".text.instruction_stream"],
     [".text", ".text.*"],
+    # The marked functions of the levels that the image does not take, between two marks by
+    # which the report finds them (`hot-left`).
+    { mark = "__runtime_hot_left_start" },
     [".hot.*.text.*"],
+    { mark = "__runtime_hot_left_end" },
     [".init", ".init.*"],
 ]
 

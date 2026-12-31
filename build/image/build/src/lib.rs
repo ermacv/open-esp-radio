@@ -39,6 +39,7 @@ pub mod exclusion;
 mod harts;
 mod hot;
 pub mod images;
+pub mod index;
 mod installed_trap;
 pub mod instrumentation;
 mod large_values;

@@ -13,6 +13,39 @@ pub fn hot_code(elf: &oer_analysis_elf::Executable<'_>) -> Vec<Range> {
     ranges(elf, hot_section)
 }
 
+/// The hot section of `elf` that holds `address`, by its name.
+pub fn hot_section_of(
+    elf: &oer_analysis_elf::Executable<'_>,
+    address: Address<Image>,
+) -> Option<String> {
+    elf.sections()
+        .filter(|section| hot_section(section.name))
+        .find(|section| within(&ranges(elf, |name| name == section.name), address))
+        .map(|section| section.name.to_owned())
+}
+
+/// The addresses of the marked hot functions that the image leaves with its ordinary code, between
+/// the two marks that the runtime's script places round them (`[link.symbols] hot-left`).
+///
+/// # Errors
+///
+/// The family's link rows do not load, or `elf` has not the two marks.
+pub fn hot_left(elf: &oer_analysis_elf::Executable<'_>) -> crate::Result<Range> {
+    let marks = oer_build_chip_facts::sections::family()?
+        .link
+        .symbols
+        .hot_left;
+    let [start, end] = marks.map(|name| {
+        elf.symbols()
+            .find(|symbol| symbol.name == name)
+            .ok_or_else(|| format!("the image has no mark `{name}`"))
+            .and_then(|symbol| {
+                Address::of_field("a mark", symbol.address).map_err(|error| error.to_string())
+            })
+    });
+    Ok((start?, end?))
+}
+
 /// The address ranges of `elf`'s interrupt code: its executable section
 /// `.isr.text`.
 pub fn isr_code(elf: &oer_analysis_elf::Executable<'_>) -> Vec<Range> {

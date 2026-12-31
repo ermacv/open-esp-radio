@@ -341,6 +341,8 @@ pub struct LinkSymbols {
     pub payload_crc32: String,
     /// The word of the name of an image's table of texts.
     pub texts_name: String,
+    /// The two marks round the marked hot functions of the levels that an image does not take.
+    pub hot_left: [String; 2],
     /// The table of the ends of each span of the runtime's code.
     pub code_spans: String,
     /// A secondary hart's fault stub, followed by the hart's number.

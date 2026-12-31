@@ -5333,6 +5333,7 @@ dependencies = [
  "oer-build-chip-facts",
  "oer-build-chip-profile",
  "oer-build-image-build",
+ "oer-build-image-report",
  "oer-build-repository-checkout",
  "oer-build-repository-owners",
  "oer-build-repository-toolchain",

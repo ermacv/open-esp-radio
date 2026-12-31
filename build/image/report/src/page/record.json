@@ -1645,7 +1645,20 @@
        ]
       ]
      },
-     "hot_functions": 1,
+     "hot_functions": [
+      {
+       "function": "oer_a::walk",
+       "size": 180,
+       "place": "sram",
+       "section": ".hot.1.text"
+      },
+      {
+       "function": "oer_a::seldom",
+       "size": 64,
+       "place": "psram",
+       "section": null
+      }
+     ],
      "hot_code": [
       {
        "place": "psram",
@@ -3392,6 +3405,7 @@
       "T1",
       "T2"
      ],
+     "limit": 512,
      "sites": [
       {
        "site": 788572206,

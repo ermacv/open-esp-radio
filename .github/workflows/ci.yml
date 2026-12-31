@@ -360,16 +360,20 @@ jobs:
       - name: Image reports
         # The text and JSON reports beside each image's ELFs (stack bounds,
         # unresolved sites, reachability, panics, sizes), also when a later
-        # build fails, so a hole's site is read from the run.
+        # build fails, so a hole's site is read from the run. And their pages, with the page of
+        # the passes and `index.html`, which links them all.
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: image-reports
           path: |
+            target/fw/*.html
             target/fw/*/*.txt
             target/fw/*/*.json
+            target/fw/*/*.html
             target/fw/speed/*/*.txt
             target/fw/speed/*/*.json
+            target/fw/speed/*/*.html
             target/fw/probes/*/*.txt
             target/fw/probes/*/*.json
           if-no-files-found: warn

@@ -95,7 +95,7 @@ fn constant_and_variable_copies_are_reported_by_size_and_caller() {
             ("oer_net::copy_payload".to_owned(), None),
         ]
     );
-    let report = copies(&image, &sites, &Nowhere, Path::new("/root"), None)
+    let report = copies(&image, &sites, &Nowhere, Path::new("/root"), None, 512)
         .unwrap()
         .render();
     assert!(
@@ -152,9 +152,16 @@ fn each_site_and_each_root_s_totals_name_the_roots_that_reach_it() {
     let (image, roots) = two_roots();
     let sites = sites(&image, &[], Some(&roots));
     assert_eq!(sites.len(), 3);
-    let report = copies(&image, &sites, &Nowhere, Path::new("/root"), Some(&roots))
-        .unwrap()
-        .render();
+    let report = copies(
+        &image,
+        &sites,
+        &Nowhere,
+        Path::new("/root"),
+        Some(&roots),
+        512,
+    )
+    .unwrap()
+    .render();
     assert!(
         report.contains("\t0x0000103c\toer_station::poll_action\thart0-P2\t"),
         "{report}"
@@ -176,7 +183,15 @@ fn each_site_and_each_root_s_totals_name_the_roots_that_reach_it() {
 fn a_root_s_longest_path_names_its_copies_and_how_often_it_passes_them() {
     let (image, roots) = two_roots();
     let sites = sites(&image, &[], Some(&roots));
-    let mut found = copies(&image, &sites, &Nowhere, Path::new("/root"), Some(&roots)).unwrap();
+    let mut found = copies(
+        &image,
+        &sites,
+        &Nowhere,
+        Path::new("/root"),
+        Some(&roots),
+        512,
+    )
+    .unwrap();
     let entry = |name: &str| image.symbol(name).unwrap();
     found.paths = paths(
         &image,
@@ -218,7 +233,15 @@ fn a_root_s_longest_path_names_its_copies_and_how_often_it_passes_them() {
 fn the_machine_readable_sites_hold_return_addresses_code_ranges_and_roots() {
     let (image, roots) = two_roots();
     let sites = sites(&image, &[], Some(&roots));
-    let copies = copies(&image, &sites, &Nowhere, Path::new("/root"), Some(&roots)).unwrap();
+    let copies = copies(
+        &image,
+        &sites,
+        &Nowhere,
+        Path::new("/root"),
+        Some(&roots),
+        512,
+    )
+    .unwrap();
     assert_eq!(
         copies.roots.as_deref(),
         Some(&["hart0-P2".to_owned(), "hart0 task".to_owned()][..])
@@ -499,14 +522,14 @@ fn the_report_lists_the_copies_one_call_below_a_loop_whatever_their_size_from_64
     ];
     let image = image(&program, &[]);
     let sites = sites(&image, &[], None);
-    let report = copies(&image, &sites, &Nowhere, Path::new("/root"), None)
+    let report = copies(&image, &sites, &Nowhere, Path::new("/root"), None, 512)
         .unwrap()
         .render();
     assert!(
         report.contains("300\t0x00001028\tsmall_book\tloop wait@0x00001008 +1\t-\t?\t"),
         "{report}"
     );
-    let copies = copies(&image, &sites, &Nowhere, Path::new("/root"), None).unwrap();
+    let copies = copies(&image, &sites, &Nowhere, Path::new("/root"), None, 512).unwrap();
     let json = serde_json::to_value(&copies.sites[0]).unwrap();
     assert_eq!(
         (&json["repeated"], &json["hot"]),
@@ -543,13 +566,13 @@ fn a_copy_two_calls_below_its_nearest_loop_is_marked_but_not_listed() {
             ..
         }]
     ));
-    let report = copies(&image, &cold, &Nowhere, Path::new("/root"), None)
+    let report = copies(&image, &cold, &Nowhere, Path::new("/root"), None, 512)
         .unwrap()
         .render();
     assert!(!report.contains("\tbook\tloop"), "{report}");
     // Hot one call above: listed.
     let hot = sites(&image, &[(Address::new(POLL), Address::new(BOOK))], None);
-    let report = copies(&image, &hot, &Nowhere, Path::new("/root"), None)
+    let report = copies(&image, &hot, &Nowhere, Path::new("/root"), None, 512)
         .unwrap()
         .render();
     assert!(
@@ -609,15 +632,13 @@ fn recorded_site(caller: &str, bytes: Option<u32>, roots: &[&str]) -> recorded::
 
 /// Held to 512 octets.
 fn held_to_the_limit(sites: Vec<recorded::CopySite>) -> Result<()> {
-    held(
-        &recorded::Copies {
-            entries: Vec::new(),
-            roots: Some(vec!["CPU0".into()]),
-            sites,
-            paths: Vec::new(),
-        },
-        512,
-    )
+    held(&recorded::Copies {
+        entries: Vec::new(),
+        roots: Some(vec!["CPU0".into()]),
+        limit: 512,
+        sites,
+        paths: Vec::new(),
+    })
 }
 
 #[test]

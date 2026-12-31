@@ -44,6 +44,7 @@ pub fn build(
     for warning in built.report.warnings() {
         eprintln!("warning: {warning}");
     }
+    oer_build_image_build::index::write(&Host, root)?;
     Ok(built)
 }
 
