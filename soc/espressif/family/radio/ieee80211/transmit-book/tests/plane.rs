@@ -32,7 +32,7 @@ use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent}
 use oer_protocols_ieee80211_core_datapath::names::QueueOf;
 use oer_protocols_ieee80211_core_datapath::plane::{
     AggregateRates, BssData, DataPlan, DataPlane, Form, HtLimits, NewLink, Order, PeerLink,
-    PlanRates, PlaneRoom, PpduPlan, Publishing, Starting, TxWindow,
+    PlanRates, PlaneRoom, PpduPlan, Publishing, Rival, Starting, TxWindow,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxHeld, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
@@ -621,7 +621,7 @@ impl Bench<'_, '_, '_> {
     fn lay(&mut self, tag: u8, now: Instant) {
         let front = self
             .plane
-            .may_lend(&self.tx, &QueueSet::ALL, OF_PEER, RULE)
+            .may_lend(&self.tx, Rival::Quiet, OF_PEER, RULE)
             .unwrap();
         let mut room = self.tx.lend(QUEUE, front).unwrap();
         assert_eq!(self.tx.rooms_out().get(), 1);

@@ -613,7 +613,7 @@ impl<X> Linked<X> {
     pub(crate) fn may_lend<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &self,
         port: &P,
-        rivals: &QueueSet<PEERS>,
+        rival: Rival,
         queue: QueueId<PEERS>,
         rule: RuleIs,
     ) -> Result<FrontLength, Waits>
@@ -632,11 +632,9 @@ impl<X> Linked<X> {
         // 802.11-2024, 10.25.6.7), and a frame that lies is not: so a whole publication is gathered
         // while a chain as long as the window is out, and the publication holds the window. A number
         // lies one publication past its end at the most, far from half of the number space.
-        let mut others = rivals.each_of(queue.category());
-        let barred = others.any(|other| other != queue && engaged(port, other));
         let now = port.queue(queue.list());
         let lent = now.lent.get();
-        if barred
+        if rival == Rival::Engaged
             || now.waiting().get().saturating_add(lent) >= self.publication_size::<P::Caps>(tid)
         {
             return Err(Waits::Queue);
@@ -1274,6 +1272,33 @@ pub enum IntakeRefusal {
     PacketNumberExhausted,
 }
 
+/// Whether another queue of a category holds back what is lent for one of it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Rival {
+    /// None does.
+    Quiet,
+    /// One does: a frame of it waits, or is being written.
+    Engaged,
+}
+
+impl Rival {
+    /// Of `queue` among `others`, which are of its category; it is none of its own.
+    pub fn among<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        port: &P,
+        mut others: impl Iterator<Item = QueueId<PEERS>>,
+        queue: QueueId<PEERS>,
+    ) -> Self
+    where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+    {
+        if others.any(|other| other != queue && engaged(port, other)) {
+            Self::Engaged
+        } else {
+            Self::Quiet
+        }
+    }
+}
+
 /// Why no buffer is lent for a queue's next frame now, and so what frees it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Waits {
@@ -1797,7 +1822,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     /// Whether a buffer may be lent for the next frame of `queue`, and how long its
     /// front is: `queue`'s link has it, and one publication of an access category is laid
     /// behind the chain it has out, past its TID's window too: the publication holds that. What is lent counts as what is laid: it comes back as
-    /// frames, in their order. A queue of `rivals`, another of the category, holds it back
+    /// frames, in their order. A `rival`, another queue of the category, holds it back
     /// while a frame of it waits or is being written.
     ///
     /// # Errors
@@ -1806,7 +1831,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     pub fn may_lend<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &self,
         port: &P,
-        rivals: &QueueSet<PEERS>,
+        rival: Rival,
         queue: QueueOf<I, COUNT>,
         rule: RuleIs,
     ) -> Result<FrontLength, Waits>
@@ -1814,7 +1839,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
     {
         let linked = self.linked(queue.peer()).ok_or(Waits::Link)?;
-        linked.may_lend(port, rivals, queue.id(), rule)
+        linked.may_lend(port, rival, queue.id(), rule)
     }
 
     /// Lay the frame the network wrote in `room`, of `payload` octets behind its
