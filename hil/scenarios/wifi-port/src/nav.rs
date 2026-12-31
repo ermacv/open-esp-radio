@@ -24,11 +24,6 @@ pub(crate) const CASES: Group = Group::built(
             run: two_navs,
         },
         Case {
-            name: "uplink",
-            within: Duration::from_secs(200),
-            run: uplink,
-        },
-        Case {
             name: "answers-read",
             within: Duration::from_secs(150),
             run: answers_read,
@@ -89,6 +84,21 @@ pub(crate) const CASES: Group = Group::built(
             run: navs_whole,
         },
     ],
+)
+.leasing(&NEEDS);
+
+/// MEASURE (tasks/772, 3): the asked board has an access point.
+pub(crate) const WITH_AN_ACCESS_POINT: Group = Group::built(
+    &[
+        (AP, &["access-point", "he"]),
+        ("b", &["he"]),
+        ("c", &["he"]),
+    ],
+    &[Case {
+        name: "uplink",
+        within: Duration::from_secs(200),
+        run: uplink,
+    }],
 )
 .leasing(&NEEDS);
 

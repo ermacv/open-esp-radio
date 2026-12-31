@@ -259,6 +259,7 @@ fn main() -> oer_hil_host_harness::Main {
             he_bounds::CASES,
             nav::CASES,
             nav::ON_BOTH,
+            nav::WITH_AN_ACCESS_POINT,
             nav::BESIDE_THE_VENDORS,
             Group::built(&[(AP, &["access-point"]), ("b", &["both"])], &BOTH),
         ],
