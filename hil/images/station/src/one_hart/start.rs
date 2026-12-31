@@ -175,7 +175,9 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
     );
 
     let mut clocks = chip.crypto_clocks.sharing(shares.crypto);
-    let mut clocks = clocks.on(CryptoSource::Reference240);
+    // Its end shuts the reference's gate, for the program's life.
+    drop(clocks.on(CryptoSource::Reference240));
+    let mut clocks = clocks.on(CryptoSource::Crystal);
     let clocks = clocks.lend();
     let (mut blocks, mut hashes) = (chip.aes.into_polled(), chip.sha.into_polled());
     let mut engines = Pair {
