@@ -74,7 +74,8 @@ fn of_type(name: &str) -> Option<(&str, &str)> {
 }
 
 /// A symbol's name for the eye: a method by its type, generic arguments folded to `<…>`, the
-/// tree's crate prefixes dropped, and at most `width` characters.
+/// tree's crate prefixes dropped, and at most `width` characters, of which the last parts of the
+/// path stay.
 pub fn short(name: &str, width: usize) -> String {
     let method = of_type(name).map(|(of, rest)| format!("{of}{rest}"));
     let name = method.as_deref().unwrap_or(name);
@@ -107,11 +108,21 @@ pub fn short(name: &str, width: usize) -> String {
         .replace("oer_soc_espressif_", "")
         .replace("oer_", "");
     if out.chars().count() <= width {
-        out
-    } else {
-        let mut cut: String = out.chars().take(width.saturating_sub(1)).collect();
-        cut.push('…');
-        cut
+        return out;
+    }
+    // The end tells more than the way to it: the first parts of the path go.
+    let room = width.saturating_sub(1);
+    let tail = out
+        .match_indices("::")
+        .filter_map(|(at, parts)| out.get(at.checked_add(parts.len())?..))
+        .find(|tail| tail.chars().count() <= room);
+    match tail {
+        Some(tail) => format!("…{tail}"),
+        None => {
+            let mut cut: String = out.chars().take(room).collect();
+            cut.push('…');
+            cut
+        }
     }
 }
 

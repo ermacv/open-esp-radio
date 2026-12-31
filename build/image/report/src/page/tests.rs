@@ -154,6 +154,11 @@ fn a_name_is_short_for_the_eye_and_whole_in_its_hover() {
         "family_platform_executor::task::poll_task::<…>"
     );
     assert_eq!(short("abcdef", 4), "abc…");
+    // Of a long path the end stays.
+    assert_eq!(
+        short("oer_a::machine::Link<P>::begins", 16),
+        "…Link<…>::begins"
+    );
     let html = named(name, 80);
     assert!(html.contains(&format!("title=\"{}\"", escape(name))));
 }

@@ -235,6 +235,18 @@ fn the_hot_levels_an_image_takes_load_in_sram_and_the_others_with_ordinary_code(
     let text = section(".text");
     assert!((text.address()..text.address() + text.size()).contains(&address("not_taken")));
     assert!(elf.section_by_name(".hot.2.text").is_none());
+    // Of the ordinary code the marks hold that function alone, and the report finds both.
+    let read = oer_analysis_elf::Executable::read(&bytes).unwrap();
+    let left = [oer_build_image_checks::sections::hot_left(&read).unwrap()];
+    let at = |name: &str| {
+        oer_portable_values_address_space::Address::of_field("a function", address(name)).unwrap()
+    };
+    let within = |name: &str| oer_build_image_checks::sections::within(&left, at(name));
+    assert!(within("not_taken"));
+    assert!(!within("taken") && !within("_runtime_start"));
+    let of = |name: &str| oer_build_image_checks::sections::hot_section_of(&read, at(name));
+    assert_eq!(of("taken").as_deref(), Some(".hot.1.text"));
+    assert_eq!(of("not_taken"), None);
     // One copy at start: the levels load at the hot code's offset (the
     // script asserts it), so the load image is as long as the code.
     assert_eq!(
