@@ -5,6 +5,7 @@
 //! nothing heard while a gate was shut, or behind that, it keeps the hart to itself and the RTC
 //! watchdog resets the chip.
 
+use crate::harts::Harts;
 use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
 
 use oer_hil_services_last_boot::{Drives, Gate, Gates, SHUT_FOR_MS, Stands};
@@ -18,14 +19,14 @@ use oer_soc_espressif_esp32s31_hal::{
         bus_monitor::BusMonitorClock,
         crypto_clocks::{CryptoClocks, CryptoSource},
     },
-    system::{boot::RunningClocks, root::CoreVoltageParts},
+    system::{boot::RunningClocks, radio_parts::RadioParts, root::CoreVoltageParts},
 };
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{ClockGate, Share, holder, node};
 use oer_soc_espressif_esp32s31_ip_pmu_block::Drive;
 
 /// Who may run from the 160 MHz reference: nobody does here but the loop.
 type Radio = Share<node::Reference160, holder::Radio>;
-type Voltage = Share<node::Reference160, holder::Voltage>;
+pub type Voltage = Share<node::Reference160, holder::Voltage>;
 
 /// The time of a shut gate.
 const SHUT_FOR: Duration = Duration::from_millis(SHUT_FOR_MS);
@@ -36,16 +37,18 @@ pub struct Told {
     heard: AtomicU32,
     /// What [`Gates`] has, a bit each.
     flags: AtomicU32,
+    pub harts: Harts,
 }
 
 const MONITOR: [u32; 2] = [1, 2];
 const LOOP: u32 = 4;
 const REFERENCE_160: u32 = 64;
 const REFERENCE_240: u32 = 128;
-const SHUT: [(Gate, u32); 3] = [
+const SHUT: [(Gate, u32); 4] = [
     (Gate::Reference160, 8),
     (Gate::Reference240, 16),
     (Gate::BusMonitor, 32),
+    (Gate::CpuPll, 256),
 ];
 
 impl Told {
@@ -53,6 +56,7 @@ impl Told {
         Self {
             heard: AtomicU32::new(0),
             flags: AtomicU32::new(0),
+            harts: Harts::new(),
         }
     }
 
@@ -118,6 +122,8 @@ pub struct Owners {
     pub core_voltage: CoreVoltageParts,
     pub crypto: CryptoClocks,
     pub monitor: BusMonitorClock,
+    /// The radio's parts, at rest: no radio runs in this image.
+    pub parts: RadioParts,
 }
 
 impl Owners {
@@ -166,6 +172,14 @@ impl Owners {
                 drop(owners.crypto.on(CryptoSource::Reference240));
                 owners.tell(told, Some(gate));
                 alone(told, timer).await;
+            }
+            Gate::CpuPll => {
+                let trouble = owners.rest_on_crystal(timer);
+                owners.tell_harts(told, trouble, timer);
+                owners.tell(told, Some(gate));
+                alone(told, timer).await;
+                let trouble = trouble.or(owners.return_to_pll(timer));
+                owners.tell_harts(told, trouble, timer);
             }
             Gate::BusMonitor => {
                 owners.monitor.close();

@@ -113,6 +113,19 @@ impl<P: Placement> BootPower<P> {
             .trigger_imm_hp_ck_power_1_tie_high_global_cpll_icg();
     }
 
+    /// Tie the CPU PLL low: its clock gate, then its power and its analog-I²C power. Nothing runs
+    /// from it.
+    ///
+    /// SOURCE: ESP-IDF 4d59230d
+    /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:104-110`
+    /// (`clk_ll_cpll_disable`).
+    pub fn untie_cpu_pll(&mut self) {
+        self.part
+            .trigger_imm_hp_ck_power_1_tie_low_global_cpll_icg();
+        self.part.trigger_imm_hp_ck_power_1_tie_low_xpd_cpll();
+        self.part.trigger_imm_hp_ck_power_1_tie_low_xpd_cpll_i2c();
+    }
+
     /// Tie the BBPLL high: its power and its analog-I²C power, then its clock
     /// gate. No boot user ties it low: the console's clock comes from it too, and an
     /// earlier stage left it running.

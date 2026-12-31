@@ -78,9 +78,11 @@ pub enum Selector {
     /// It reads the crystal whatever is written: the update never takes
     /// another root.
     StuckAtCrystal,
+    /// It reads the CPU PLL whatever is written.
+    StuckAtPll,
 }
 
-/// A PLL power tie of `IMM_HP_CK_POWER_1`, tied high.
+/// A PLL power tie of `IMM_HP_CK_POWER_1`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Tie {
     Power,
@@ -97,12 +99,18 @@ pub enum Seen {
     Pair(Pair),
     /// One of the CPU PLL's ties raised.
     CpuTie(Tie),
-    /// One of another PLL's ties raised.
+    /// One of the CPU PLL's ties lowered, with the root of the last update then.
+    CpuUntied(Tie, Option<RegSocClkSel>),
+    /// One of another PLL's ties raised or lowered.
     OtherTie,
     /// The CPU PLL's 300-MHz gate written open, which a reset leaves open too.
     CpllGate,
+    /// The same gate written shut.
+    CpllGateShut,
     /// The CPU PLL powered in the active state.
     CpllActive,
+    /// The CPU PLL no longer powered in it.
+    CpllReleased,
     /// The calibration was let run (a write that leaves its stop bit
     /// clear), with the CPU on this root then.
     CalibrationStarted(RegSocClkSel),
@@ -120,6 +128,8 @@ pub struct ClockTree {
     selector: Selector,
     /// When the last update started; none before the first.
     updated: Cell<Option<RunInstant>>,
+    /// The root that the last update staged; none before the first.
+    root: Cell<Option<RegSocClkSel>>,
     /// When the calibration's end was first read.
     ended_at: Cell<Option<RunInstant>>,
     seen: RefCell<Vec<Seen>>,
@@ -134,6 +144,7 @@ impl ClockTree {
             calibration: PllCalibration::new(Pll::Cpu, calibration),
             selector,
             updated: Cell::new(None),
+            root: Cell::new(None),
             ended_at: Cell::new(None),
             seen: RefCell::new(Vec::new()),
         }
@@ -207,16 +218,20 @@ impl ClockTree {
     }
 
     fn told(&self, block: &BlockWords<'_>, write: &Write) {
-        // Whether the write is what makes `holds` true of the block's words.
-        let rises = |holds: fn(Vec<u32>) -> bool| {
+        // What `holds` was of the block's words before the write, and is behind it.
+        let turns = |holds: fn(Vec<u32>) -> bool| {
             let mut before = block.image();
             before[write.offset.get() as usize / 4] = write.before;
-            holds(block.image()) && !holds(before)
+            (holds(before), holds(block.image()))
         };
+        let rises = |holds| turns(holds) == (false, true);
+        let falls = |holds| turns(holds) == (true, false);
         if write.region == HP_SYS_CLKRST && write.offset == ROOT_CLK_CTRL0 {
             if update_bit(write.value) {
                 self.updated.set(Some(write.now));
-                self.note(Seen::Update(Self::staged(block.image())));
+                let staged = Self::staged(block.image());
+                self.root.set(Some(staged.root));
+                self.note(Seen::Update(staged));
             }
         } else if write.region == HP_SYS_CLKRST && write.offset == ANA_PLL_CTRL0 {
             if self.calibration.lets_run(write) {
@@ -234,47 +249,69 @@ impl ClockTree {
             }
         } else if write.region == LP_AON_CLKRST {
             self.note(Seen::Pair(Self::pair(block.image())));
-        } else if write.region == HP_ALIVE_SYS && Self::cpll_gate(block.image()) {
-            self.note(Seen::CpllGate);
+        } else if write.region == HP_ALIVE_SYS {
+            self.note(if Self::cpll_gate(block.image()) {
+                Seen::CpllGate
+            } else {
+                Seen::CpllGateShut
+            });
         } else if write.region == PMU && write.offset == IMM_HP_CK_POWER_1 {
             use imm_hp_ck_power_1::{
                 TIE_HIGH_GLOBAL_APLL_ICG_MASK, TIE_HIGH_GLOBAL_BBPLL_ICG_MASK,
                 TIE_HIGH_GLOBAL_CPLL_ICG_MASK, TIE_HIGH_GLOBAL_MPLL_ICG_MASK,
                 TIE_HIGH_XPD_APLL_I2C_MASK, TIE_HIGH_XPD_APLL_MASK, TIE_HIGH_XPD_BBPLL_I2C_MASK,
                 TIE_HIGH_XPD_BBPLL_MASK, TIE_HIGH_XPD_CPLL_I2C_MASK, TIE_HIGH_XPD_CPLL_MASK,
-                TIE_HIGH_XPD_MPLL_I2C_MASK, TIE_HIGH_XPD_MPLL_MASK,
+                TIE_HIGH_XPD_MPLL_I2C_MASK, TIE_HIGH_XPD_MPLL_MASK, TIE_LOW_GLOBAL_APLL_ICG_MASK,
+                TIE_LOW_GLOBAL_BBPLL_ICG_MASK, TIE_LOW_GLOBAL_CPLL_ICG_MASK,
+                TIE_LOW_GLOBAL_MPLL_ICG_MASK, TIE_LOW_XPD_APLL_I2C_MASK, TIE_LOW_XPD_APLL_MASK,
+                TIE_LOW_XPD_BBPLL_I2C_MASK, TIE_LOW_XPD_BBPLL_MASK, TIE_LOW_XPD_CPLL_I2C_MASK,
+                TIE_LOW_XPD_CPLL_MASK, TIE_LOW_XPD_MPLL_I2C_MASK, TIE_LOW_XPD_MPLL_MASK,
             };
-            // Of each tie the CPU PLL's bit, and the three others'.
-            for (own, others, tie) in [
-                (
-                    TIE_HIGH_XPD_CPLL_MASK,
-                    TIE_HIGH_XPD_BBPLL_MASK | TIE_HIGH_XPD_APLL_MASK | TIE_HIGH_XPD_MPLL_MASK,
-                    Tie::Power,
-                ),
+            const OTHERS: u32 = TIE_HIGH_XPD_BBPLL_MASK
+                | TIE_HIGH_XPD_APLL_MASK
+                | TIE_HIGH_XPD_MPLL_MASK
+                | TIE_HIGH_XPD_BBPLL_I2C_MASK
+                | TIE_HIGH_XPD_APLL_I2C_MASK
+                | TIE_HIGH_XPD_MPLL_I2C_MASK
+                | TIE_HIGH_GLOBAL_BBPLL_ICG_MASK
+                | TIE_HIGH_GLOBAL_APLL_ICG_MASK
+                | TIE_HIGH_GLOBAL_MPLL_ICG_MASK
+                | TIE_LOW_XPD_BBPLL_MASK
+                | TIE_LOW_XPD_APLL_MASK
+                | TIE_LOW_XPD_MPLL_MASK
+                | TIE_LOW_XPD_BBPLL_I2C_MASK
+                | TIE_LOW_XPD_APLL_I2C_MASK
+                | TIE_LOW_XPD_MPLL_I2C_MASK
+                | TIE_LOW_GLOBAL_BBPLL_ICG_MASK
+                | TIE_LOW_GLOBAL_APLL_ICG_MASK
+                | TIE_LOW_GLOBAL_MPLL_ICG_MASK;
+            for (high, low, tie) in [
+                (TIE_HIGH_XPD_CPLL_MASK, TIE_LOW_XPD_CPLL_MASK, Tie::Power),
                 (
                     TIE_HIGH_XPD_CPLL_I2C_MASK,
-                    TIE_HIGH_XPD_BBPLL_I2C_MASK
-                        | TIE_HIGH_XPD_APLL_I2C_MASK
-                        | TIE_HIGH_XPD_MPLL_I2C_MASK,
+                    TIE_LOW_XPD_CPLL_I2C_MASK,
                     Tie::AnalogI2c,
                 ),
                 (
                     TIE_HIGH_GLOBAL_CPLL_ICG_MASK,
-                    TIE_HIGH_GLOBAL_BBPLL_ICG_MASK
-                        | TIE_HIGH_GLOBAL_APLL_ICG_MASK
-                        | TIE_HIGH_GLOBAL_MPLL_ICG_MASK,
+                    TIE_LOW_GLOBAL_CPLL_ICG_MASK,
                     Tie::ClockGate,
                 ),
             ] {
-                if write.value & own != 0 {
+                if write.value & high != 0 {
                     self.note(Seen::CpuTie(tie));
                 }
-                if write.value & others != 0 {
-                    self.note(Seen::OtherTie);
+                if write.value & low != 0 {
+                    self.note(Seen::CpuUntied(tie, self.root.get()));
                 }
+            }
+            if write.value & OTHERS != 0 {
+                self.note(Seen::OtherTie);
             }
         } else if write.region == PMU && rises(Self::cpll_active) {
             self.note(Seen::CpllActive);
+        } else if write.region == PMU && falls(Self::cpll_active) {
+            self.note(Seen::CpllReleased);
         } else {
             // Every other write changes nothing the tests look at.
         }
@@ -329,8 +366,13 @@ impl Answers for ClockTree {
                 }
                 return self.calibration.read(block, read);
             }
-            offset if offset == SOC_CLK_SEL && self.selector == Selector::StuckAtCrystal => {
-                U32::<{ soc_clk_sel::REG_SOC_CLK_SEL_WIDTH }>::ZERO
+            offset if offset == SOC_CLK_SEL => {
+                let root = match self.selector {
+                    Selector::Follows => return,
+                    Selector::StuckAtCrystal => RegSocClkSel::Xtal,
+                    Selector::StuckAtPll => RegSocClkSel::Cpll,
+                };
+                root.bits()
                     .place::<{ soc_clk_sel::REG_SOC_CLK_SEL_START }>(read.word)
             }
             _ => return,

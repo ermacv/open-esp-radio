@@ -8,6 +8,7 @@
 
 mod console;
 mod gates;
+mod harts;
 
 use std::time::{Duration, Instant};
 
@@ -85,6 +86,11 @@ const CASES: &[Case] = &[
         name: "the-gates-are-shut-alone",
         within: Duration::from_secs(180),
         run: gates::are_shut_alone,
+    },
+    Case {
+        name: "the-harts-go-to-the-crystal-and-back",
+        within: Duration::from_secs(180),
+        run: harts::go_to_the_crystal_and_back,
     },
     Case {
         name: "a-stack-s-guard-speaks",

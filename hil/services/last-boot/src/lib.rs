@@ -16,6 +16,7 @@ oer_protocols_host_link_wire::messages! {
     endpoint AskBrownout = "last-boot/brownout" => Brownout;
     endpoint Shut = "last-boot/shut" => Shutting;
     endpoint AskGates = "last-boot/gates" => Gates;
+    endpoint AskHarts = "last-boot/harts" => HartsClock;
     topic Ending = "last-boot/ending";
     topic Well = "last-boot/said-well";
     topic Started = "last-boot/started";
@@ -24,6 +25,7 @@ oer_protocols_host_link_wire::messages! {
     topic Brownout = "last-boot/brownout-is";
     topic Shutting = "last-boot/shutting";
     topic Gates = "last-boot/gates-are";
+    topic HartsClock = "last-boot/harts-clock";
 }
 
 /// End the program.
@@ -197,6 +199,9 @@ pub enum Gate {
     Reference240,
     /// The bus monitor's two.
     BusMonitor,
+    /// The CPU PLL whole, the harts on the crystal meanwhile. The voltage's loop is stopped before and
+    /// started again behind.
+    CpuPll,
 }
 
 /// How long a gate is shut, in milliseconds: the console leaves the bus and comes back in it.
@@ -240,6 +245,45 @@ pub struct Gates {
     pub voltage: Drives,
 }
 
+/// Ask how the harts' clock stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskHarts;
+
+/// The harts' clock behind the program's last write of it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct HartsClock {
+    /// What the hart counts in a millisecond of the system timer, which runs from the crystal.
+    pub cycles_per_ms: u32,
+    pub root: Root,
+    /// By how much each branch divides, less one: the CPU's, the memory's, the system's, the APB's.
+    pub dividers: [u8; 4],
+    /// The PLL's feedback and its reference.
+    pub pair: [u8; 2],
+    /// The PLL's 300 MHz gate, its power in the active state and that of its analog-I2C interface.
+    pub pll: [Stands; 3],
+    /// What went wrong on the way, if anything did.
+    pub trouble: Option<Trouble>,
+}
+
+/// What feeds the harts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Root {
+    Crystal,
+    CpuPll,
+    Another,
+}
+
+/// Which step of the harts' way did not end as it should.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Trouble {
+    /// To the crystal: the PLL is on.
+    Down,
+    /// Back to the PLL.
+    Up,
+    /// The start of the voltage's loop: the register drives.
+    Voltage,
+}
+
 oer_protocols_host_link_device::service! {
     /// The requests of the last-boot service.
     pub enum Request (observer = Observer, commands = Command, commander = Commander) {
@@ -251,5 +295,6 @@ oer_protocols_host_link_device::service! {
         AskBrownout(AskBrownout) => command ask_brownout,
         Shut(Shut) => command shut,
         AskGates(AskGates) => command ask_gates,
+        AskHarts(AskHarts) => command ask_harts,
     }
 }

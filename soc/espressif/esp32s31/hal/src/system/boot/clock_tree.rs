@@ -45,8 +45,7 @@ pub struct SharedClockTree {
 }
 
 /// The clock tree a program is entered with: its own bootstrap switched it on. It gives its
-/// shares out ([`Self::running`]) and has no operation else, so no code of a program reaches
-/// the words that move the harts' clock or a PLL.
+/// shares out ([`Self::running`]) and has no operation else.
 #[must_use = "without the tree's shares nothing says that it runs from the tree"]
 pub struct Clocks {
     tree: SharedClockTree,
@@ -77,7 +76,38 @@ pub struct RunningClocks {
     tree: SharedClockTree,
 }
 
+/// The words of the harts' clock and of the CPU PLL, lent.
+pub struct HartsClock<'a> {
+    pub clocks: &'a mut BootClocks,
+    pub divider: &'a mut CpllDivider,
+    pub gates: &'a mut PllGates,
+    pub power: &'a mut BootPower,
+}
+
 impl RunningClocks {
+    /// The harts' clock, which every code of the program runs from and which nobody holds a share of:
+    /// the CPU clock's driver takes it down to the crystal and brings it back. It asks for the PLLs'
+    /// power too, which a program has while its radio is at rest ([`RadioParts::pll_power`]). A
+    /// settle counted in cycles is longer meanwhile and never shorter
+    /// ([`CycleCounter`](crate::system::cycles::CycleCounter)).
+    ///
+    /// [`RadioParts::pll_power`]: crate::system::radio_parts::RadioParts::pll_power
+    pub const fn harts(&mut self) -> HartsClock<'_> {
+        let SharedClockTree {
+            trunk,
+            divider,
+            memory_divider: _,
+            gates,
+            power,
+        } = &mut self.tree;
+        HartsClock {
+            clocks: trunk.clocks(),
+            divider,
+            gates,
+            power,
+        }
+    }
+
     /// [`Trunk::shut_reference_160m`].
     pub fn shut_reference_160m(
         &mut self,

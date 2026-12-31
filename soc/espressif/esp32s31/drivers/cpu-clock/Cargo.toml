@@ -14,6 +14,7 @@ oer-soc-espressif-esp32s31-ip-hp-alive-sys-block = { path = "../../ip/hp-alive-s
 oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../../ip/pmu/block" }
 oer-soc-espressif-family-boot = { path = "../../../family/boot" }
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
+oer-portable-time-values = { path = "../../../../../portable/time/values" }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 
 [dev-dependencies]
@@ -21,7 +22,6 @@ oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-portable-values-address-space = { path = "../../../../../portable/values/address-space" }
 oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
-oer-portable-time-values = { path = "../../../../../portable/time/values" }
 oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
 
 [lints]
