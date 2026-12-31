@@ -59,7 +59,7 @@ use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 use std::collections::VecDeque;
-use std::vec::Vec;
+use std::{vec, vec::Vec};
 
 mod air;
 mod beacons;
@@ -1971,6 +1971,108 @@ fn an_aggregate_of_an_ended_link_sends_what_it_missed_home() {
         assert_eq!(home, [1, 2]);
         assert_eq!(around.port.published().len(), 1);
     });
+}
+
+/// What was told of the MSDUs `ids`, whose link ended as their chain was on the air and which `air` then ended, of whose
+/// frames the first `heard` were acknowledged: the losses, the settlement of a chain, and the end of a frame alone.
+fn told_of_an_ended_link(
+    msdus: u32,
+    (air, heard): (Air, FrameSet),
+) -> (
+    Vec<DataLoss>,
+    Vec<crate::events::AggregateSettled>,
+    Vec<AloneEnd>,
+) {
+    let mut told = None;
+    running::<StationModel, _>(|run| {
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        linked(&mut *engine, |peer| {
+            agree(peer, WmmUserPriority::UP0, 8, &mut around);
+        });
+        for id in 1..=msdus {
+            around.net.offer(id, WmmUserPriority::UP0, DESTINATION);
+        }
+        let _ = engine.offered(&mut around.turn());
+        {
+            let mut data = station_flowing(&mut *engine);
+            let PeerPlace::Linked(peer) = data.access_point() else {
+                panic!("the access point is linked");
+            };
+            let _ = peer.unlink(&mut around.turn());
+        }
+        assert!(around.seen.0.is_empty(), "the chain is on the air yet");
+        let before = lessons(engine);
+        around.port.set_air(BEST_EFFORT, air);
+        if air == Air::Ack {
+            around.port.acknowledge(heard);
+        }
+        let _ = engine.transmitted(&mut around.turn());
+        assert_eq!(lessons(engine), before, "an ended link teaches nothing");
+        let losses = around.seen.0.iter().filter_map(|event| match event {
+            Event::Lost(loss) => Some(*loss),
+            _ => None,
+        });
+        let settled = around.seen.0.iter().filter_map(|event| match event {
+            Event::Settled(settled) => Some(*settled),
+            _ => None,
+        });
+        told = Some((losses.collect(), settled.collect(), around.seen.1.clone()));
+    });
+    told.expect("it ran")
+}
+
+/// Each MSDU of a chain whose link ended has one end: the peer acknowledged it, or it is lost, by its reason.
+#[test]
+fn each_msdu_of_a_chain_whose_link_ended_is_told_of_once() {
+    use DataLoss::{Indeterminate, LeftBehind};
+    let first = FrameSet::prefix(ChainLength::constant::<1>());
+    let all = FrameSet::prefix(ChainLength::constant::<3>());
+    for (air, heard, acknowledged, losses) in [
+        (Air::Ack, all, 3, vec![]),
+        (Air::Ack, first, 1, vec![LeftBehind; 2]),
+        (Air::NoAck, first, 0, vec![LeftBehind; 3]),
+        (Air::Collides, first, 0, vec![LeftBehind; 3]),
+        (Air::RefusesKey, first, 0, vec![Indeterminate; 3]),
+    ] {
+        let (lost, settled, alone) = told_of_an_ended_link(3, (air, heard));
+        let [settled] = settled[..] else {
+            panic!("one chain settled by {air:?}: {settled:?}");
+        };
+        assert_eq!(lost, losses, "{air:?}");
+        let dropped = u8::try_from(losses.len()).unwrap();
+        assert_eq!(
+            (
+                settled.members,
+                settled.acknowledged,
+                settled.dropped,
+                settled.retried
+            ),
+            (3, acknowledged, dropped, 0),
+            "{air:?}"
+        );
+        assert_eq!(settled.answered, air == Air::Ack);
+        assert!(alone.is_empty());
+    }
+}
+
+/// A frame that went alone as its link ended, too.
+#[test]
+fn an_msdu_alone_whose_link_ended_is_told_of_once() {
+    let all = FrameSet::prefix(ChainLength::constant::<1>());
+    for (air, end, losses) in [
+        (Air::Ack, AloneEnd::Acknowledged, vec![]),
+        (Air::NoAck, AloneEnd::Unanswered, vec![DataLoss::LeftBehind]),
+        (
+            Air::RefusesKey,
+            AloneEnd::Unknown,
+            vec![DataLoss::Indeterminate],
+        ),
+    ] {
+        let (lost, settled, alone) = told_of_an_ended_link(1, (air, all));
+        assert_eq!((lost, alone), (losses, vec![end]), "{air:?}");
+        assert!(settled.is_empty());
+    }
 }
 
 /// A missed aggregate's retry holds only its missed frames, and its answer
