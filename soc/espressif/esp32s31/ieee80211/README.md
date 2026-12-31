@@ -26,12 +26,11 @@ the data's level is told, and the closed line of the MAC's handler.
 | --- | --- |
 | `memory`, `numbers` | what follows from the image's choice of its radio's memory, whoever uses it, and `Table` |
 | `parts`, `session` | what the start has of the chip, the radio's session, and who asks the curve's engine |
-| `port` | **the radio of a role, written once** (`radio_of_a_role!`): the buffers and the types of the port over them, the way to the network, the data's level, and the laying of all of it |
+| `port` | the radio of a role over its numbers, which are constant parameters: the types of the port, the way to the network, the laying of all of it, and what the data's level begins with. `radio_of_a_role!` has what no parameter says: a role's statics, the names of those types over its numbers, and the data's level |
 | `station` | what is a station's alone: its numbers in one call of that macro, its engine and its machine's places, the application's settings, the task of its controller |
 | `access_point` (`access-point`) | the same of an access point: its clients, and what it announces, one constant made of what the port does |
 
-How many buffers there are, how many peers, and what the port keeps of them differ by the role, and an array's length is no
-constant of a type parameter's. So what hangs on them is a macro's: no operation of it stands twice.
+The data's level is the macro's because the type of its engine has the brand of an installation, which begins and ends in it.
 
 ## An installation
 
@@ -82,7 +81,7 @@ could, no set refused a frame that it had acknowledged. **One hart is slower tha
 whatever the set.
 
 The two sizes that hang on the image's table, the engine's and the port's, are constants of its own
-(`engine_octets`, `parts_octets`).
+(`engine_octets`, `Parts`).
 
 ## How long each queue lasts
 

@@ -94,9 +94,9 @@ impl shared::Table for Table {
     type Heard = Heard;
 }
 
-const _: () = role::checks_the_network_s_place::<Table>();
+const _: () = shared::checks_the_network_s_place::<Table, role::NetPort<Table>>();
 const ENGINE: usize = role::engine_octets::<Table>();
-const PORT: usize = role::parts_octets::<Table>();
+const PORT: usize = size_of::<role::Parts<'static, Table>>();
 type Places = role::Places<Table, ENGINE>;
 
 type OfPlaces = role::OfPlaces;
@@ -208,7 +208,7 @@ pub struct Parts {
     /// The application's end for the secret of a network.
     pub secrets: shared::Asker<'static>,
     /// The application's end for what the data's level counted.
-    pub counted: role::CountedAsks<Table>,
+    pub counted: shared::CountedAsks<Table>,
     /// The right to make the network behind the radio.
     pub network: NetworkClaim<NetworkBrand>,
     /// The port that it has.
@@ -274,7 +274,7 @@ pub fn start(
     let pend = || DataPend::of_task(&bound, pend_lines.line::<DATA_LINE>());
     let from_wifi = || DataFromWifi::of_task(&bound, pend_lines.line::<DATA_LINE>());
 
-    let (dma, rights) = role::Dma::take(rights);
+    let (dma, rights) = role::dma(rights);
     let (rights, places) = role::lanes(rights);
     let (at, rights) = rights.next();
     let (ring, rights) = rights.next();

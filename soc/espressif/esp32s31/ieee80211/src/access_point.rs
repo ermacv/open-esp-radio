@@ -1,8 +1,18 @@
 //! A radio with an access point alone: its memory, what is made of it as the program starts, and the task of the access
 //! point's controller.
 
+use crate::memory::{Caps, HEARD, LENT, MPDU, MSDU, STAGING};
+use crate::numbers::WINDOW;
+use crate::parts::Identity;
+use crate::port::{CountedAsks, Laid, Laying, Meta, laid};
+use crate::session::{Found, RfPolicy, Session};
+use oer_portable_crypto_contracts_engine::curve::{Completion, Question};
 use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
+use oer_portable_memory_hand_over::exchange::Exchange;
+use oer_portable_memory_hand_over::{AtomicWaker, Circulation, Grant, Ticket};
+use oer_portable_memory_placement::{Ground, Single};
+use oer_protocols_bridges_ieee80211_ethernet::Interface;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BssChannel, Channel, ChannelRefused, SupportedEdca,
 };
@@ -32,10 +42,13 @@ use oer_protocols_ieee80211_runtime::access_point_alone::{
     self as application, ArbiterOf, AtRest, Book as Told, Composed, ControllerOf, Desk, Ends,
     ExchangesAtOnce, Grounds, Lent as ControllerLent, MachineOf, PermitsOf, Policies, Program,
 };
+use oer_protocols_ieee80211_runtime::secret::Asker;
 use oer_protocols_ieee80211_wire::ap::profile::Advertisement;
 use oer_protocols_ieee80211_wire::country::BssCountry;
-use oer_protocols_radio_regulatory::RegulatoryDomain;
+use oer_protocols_radio_regulatory::{Mbm, RegulatoryDomain};
+use oer_soc_espressif_esp32s31_drivers_radio_session::Release;
 use oer_soc_espressif_family_radio_ieee80211_policy::access_point::advertisement;
+use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::EspressifRateControl;
 
 use crate::memory::{LONGEST_RECEIVED, RECEIVE_BUFFERS};
 use crate::numbers;
@@ -92,10 +105,9 @@ radio_of_a_role! {
     peers: CLIENTS + 1,
     // A beacon and a Probe Response have one each.
     engine_s_own: 3,
-    blocks: [0 => first, 1 => second, 2 => third, 3 => fourth],
+    given: 4,
     engine: Engine,
     lanes: LaneEnd,
-    network: bridge::Interface::AccessPoint,
     address: access_point,
     agreements: AGREED,
 }
@@ -336,22 +348,30 @@ pub struct Controller<T: Table> {
     identity: Identity,
 }
 
-/// The two ends of a lane of the access point's, and its tickets.
-macro_rules! ends {
-    ($lane:expr, $of:expr) => {{
-        let whole = $lane.split(Grant::of($of));
-        (
-            LaneReceives {
-                commands: whole.receive,
-                ends: whole.raise,
-            },
-            LaneSends {
-                commands: whole.send,
-                ends: whole.take,
-            },
-            whole.tickets,
-        )
-    }};
+/// The radio's ends of a lane of the access point's, the controller's, and its tickets.
+type EndsOf<G, W, E, const CELLS: usize> = (
+    LaneReceives<'static, G, W, E, CELLS>,
+    LaneSends<'static, G, W, E, CELLS>,
+    [Ticket<G, CELLS>; CELLS],
+);
+
+/// The two ends of `lane`, for its one right.
+fn ends<G: Single + 'static, W, E, const CELLS: usize>(
+    lane: &'static mut Circulation<W, E, CELLS>,
+    right: G,
+) -> EndsOf<G, W, E, CELLS> {
+    let whole = lane.split(Grant::of(right));
+    (
+        LaneReceives {
+            commands: whole.receive,
+            ends: whole.raise,
+        },
+        LaneSends {
+            commands: whole.send,
+            ends: whole.take,
+        },
+        whole.tickets,
+    )
 }
 
 /// Put the radio together in `places` and `uncached`, over `dma`: nothing of it runs. `notify` pends the
@@ -374,10 +394,10 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
 ) -> Made<T, ENGINE, PORT> {
     let identity = found.identity;
     let lane = places.radio_lane.split(Grant::of(of_radio));
-    let (bss, bss_up, bss_tickets) = ends!(places.bss_lane, of_bss);
-    let (clients, clients_up, words) = ends!(places.client_lane, of_clients);
-    let (queries, queries_up, questions) = ends!(places.query_lane, of_queries);
-    let (watches, watches_up, sees) = ends!(places.watch_lane, of_watches);
+    let (bss, bss_up, bss_tickets) = ends(&mut places.bss_lane, of_bss);
+    let (clients, clients_up, words) = ends(&mut places.client_lane, of_clients);
+    let (queries, queries_up, questions) = ends(&mut places.query_lane, of_queries);
+    let (watches, watches_up, sees) = ends(&mut places.watch_lane, of_watches);
     let Laid {
         level,
         session,
@@ -410,6 +430,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
                 queries,
                 watches,
             },
+            network: Interface::AccessPoint,
             rf: settings.rf,
             cap: settings.serving.cap,
             first: settings.serving.on.supported(),

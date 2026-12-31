@@ -1,10 +1,21 @@
 //! A radio with a station alone: its memory, what is made of it as the program starts, and the task of the station's
 //! controller.
 
+use crate::memory::{Caps, HEARD, LENT, MPDU, MSDU, STAGING};
+use crate::numbers::WINDOW;
+use crate::parts::Identity;
+use crate::port::{CountedAsks, Laid, Laying, Meta, laid};
+use crate::session::{Found, RfPolicy, Session};
+use oer_portable_crypto_contracts_engine::curve::{Completion, Question};
 use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
+use oer_portable_memory_hand_over::exchange::Exchange;
+use oer_portable_memory_hand_over::{AtomicWaker, Circulation, Grant};
+use oer_portable_memory_placement::Ground;
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Set;
 use oer_portable_values_power::Decibels;
+use oer_protocols_bridges_ieee80211_ethernet::Interface;
 use oer_protocols_ieee80211_contracts_lower_mac::StationChannel;
 use oer_protocols_ieee80211_core_arbiter::CheckedArbiterPolicy;
 use oer_protocols_ieee80211_core_controller::failing::RadioPolicy;
@@ -19,6 +30,7 @@ use oer_protocols_ieee80211_core_roles_sta::policy::StaPolicy;
 use oer_protocols_ieee80211_core_roles_sta::request::StationListenInterval;
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{BankShare, TxBlockAckPolicy};
+use oer_protocols_ieee80211_runtime::secret::Asker;
 use oer_protocols_ieee80211_runtime::station::{self, StationTicket};
 use oer_protocols_ieee80211_runtime::station_alone::application::{
     self, ArbiterOf, AtRest, Composed, ControllerOf, Desk, Ends, Grounds, Lent as ControllerLent,
@@ -27,6 +39,8 @@ use oer_protocols_ieee80211_runtime::station_alone::application::{
 use oer_protocols_ieee80211_wire::address::OwnAddress;
 use oer_protocols_ieee80211_wire::rates::SupportedRate;
 use oer_protocols_ieee80211_wire::station::AssociationCapabilities;
+use oer_soc_espressif_esp32s31_drivers_radio_session::Release;
+use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::EspressifRateControl;
 use oer_soc_espressif_family_radio_ieee80211_policy::station::association;
 
 use crate::memory::{LONGEST_RECEIVED, RECEIVE_BUFFERS};
@@ -72,10 +86,9 @@ radio_of_a_role! {
     layout: StationLayout<GROUPS, AGREEMENTS>,
     peers: 1,
     engine_s_own: 1,
-    blocks: [0 => block],
+    given: 1,
     engine: Engine,
     lanes: station::RadioEnd<'static, OfStation, OwnFrame, Caps>,
-    network: bridge::Interface::Station,
     address: station,
     agreements: BankShare::new(RECEIVE_AGREEMENTS),
 }
@@ -328,6 +341,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
                 commands: of_the_station.receive,
                 ends: of_the_station.raise,
             },
+            network: Interface::Station,
             rf: settings.rf,
             cap: settings.scan.cap,
             first: settings.first.supported(),

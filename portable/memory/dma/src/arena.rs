@@ -704,6 +704,26 @@ impl<B: Brand> Fresh<B> {
         };
         (first, left)
     }
+
+    /// The first `N` handles, the `M` behind them, and the others.
+    pub fn first_two<const N: usize, const M: usize>(
+        self,
+    ) -> ([Handle<B>; N], [Handle<B>; M], FreshLeft<B>) {
+        const {
+            match N.checked_add(M) {
+                Some(both) if both <= B::COUNT => {}
+                Some(_) | None => panic!("the arena has fewer buffers"),
+            }
+        }
+        // `N` and `M` together are no more than the brand's count, whose every index is a `u16`.
+        let first = core::array::from_fn(|at| Handle::full(halfword(at)));
+        let second = core::array::from_fn(|at| Handle::full(halfword(N.wrapping_add(at))));
+        let left = FreshLeft {
+            next: halfword(N.wrapping_add(M)),
+            brand: PhantomData,
+        };
+        (first, second, left)
+    }
 }
 
 impl<B: Brand> IntoIterator for Fresh<B> {

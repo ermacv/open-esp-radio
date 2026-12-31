@@ -1,144 +1,890 @@
-//! The radio of a role, written once: the memory of its port, the way to its network, and the task of the data's level.
+//! The radio of a role: the memory of its port, the way to its network, and what the data's level begins with.
 //!
-//! How many peers there are, how many buffers and what the port keeps of them are the role's numbers, and an array's length
-//! is no constant of a type parameter's. So the types and the operations over them are a macro's, and each role has them
-//! in its own module by one call.
+//! How many peers there are, how many buffers and what the port keeps of them are the role's numbers. They are constant
+//! parameters here, by one name each:
+//!
+//! | | |
+//! | --- | --- |
+//! | `PEERS` | the peers of the engine |
+//! | `GIVEN` | the blocks that the controller has for good |
+//! | `BUFFERS` | the transmit side's buffers |
+//! | `PLACE` | the octets of the buffers of both sides |
+//! | `QUEUES` | the queues of the engine, [`TxList::COUNT`] of the peers |
+//! | `LANE` | the cells of the lane down from the network |
+//!
+//! A role gives them once, by [`radio_of_a_role`]: its statics, and the names of these types over its numbers.
 
-/// The radio of a role: of what its port keeps ([`Layout`](oer_protocols_ieee80211_contracts_lower_mac::Layout)), its
-/// peers, the buffers of the engine's own frames, the places and the names of the blocks that its controller has for good,
-/// its engine, the radio's ends of its lanes, whose network the bridge has, which of the chip's addresses it is, and
-/// the receive agreements that a peer may have.
+use crate::memory::{
+    COPIES, Caps, DOWN, Fragments, HEARD, LENT, MPDU, MSDU, PortOn, STAGING, TOLD, Table, UNITS,
+};
+use crate::numbers::{LONG, RING, WINDOW};
+use crate::parts::{self, Identity, Sources};
+use crate::session::{CurveAnswer, Found, RfPolicy, Session};
+use core::marker::PhantomData;
+use core::mem::MaybeUninit;
+use core::num::NonZeroU16;
+use core::task::{Context, Poll};
+use oer_ip_espressif_wifi_mac_block::RxUnitsPerInterrupt;
+use oer_ip_espressif_wifi_mac_block::receive::{RxDescriptors, RxRing, RxRingParts, RxTable};
+use oer_ip_espressif_wifi_mac_block::transmit::{TxRoom, TxTable};
+use oer_portable_crypto_contracts_engine::curve::{Completion, Question};
+use oer_portable_machine_mmio::ChipPlaces;
+use oer_portable_memory_dma::arena::{Arena, ArenaPlace, Brand, Fresh, HandleSet, Home};
+use oer_portable_memory_dma::placed::{DmaStatic, Placed};
+use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
+use oer_portable_memory_hand_over::{AtomicWaker, Circulation, Grant};
+use oer_portable_memory_placement::{
+    Ground, Next, Occupied, Placed as OfSeries, Rights as ProgramRights, Single, Uncached as Lies,
+};
+use oer_portable_time_values::Duration;
+use oer_portable_values_bounded::Index;
+use oer_protocols_bridges_ieee80211_ethernet as bridge;
+use oer_protocols_bridges_ieee80211_ethernet::{Marks, RadioEnd as _};
+use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee80211_contracts_lower_mac::{Layout, Signal};
+use oer_protocols_ieee80211_core_datapath::engine::{
+    FragmentContext, Peer, RxRefusals, UnitsInParts,
+};
+use oer_protocols_ieee80211_core_datapath::heard::{Shares, UnitDesk};
+use oer_protocols_ieee80211_core_datapath::network::{
+    Answer, First, Gives, GivesPlaces, GrantWay, Partial, Receives, Room as HasRoom, Sends, Stands,
+};
+use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
+use oer_protocols_ieee80211_core_datapath::record::Frame;
+use oer_protocols_ieee80211_core_security_rsn::sae::token::TokenAsker;
+use oer_protocols_ieee80211_core_upper_mac::fragmentation::LEAST_CONTEXTS;
+use oer_protocols_ieee80211_runtime::data::{NetworkReady, NetworkWake};
+use oer_protocols_ieee80211_runtime::heard::{ControllerUnits, RadioUnits, UnitLane};
+use oer_protocols_ieee80211_runtime::level::Up;
+use oer_protocols_ieee80211_runtime::secret;
+use oer_protocols_ieee80211_runtime::secret::Asker;
+use oer_protocols_ieee80211_runtime::station_alone::chains::{Counted, Hears as _};
+use oer_protocols_network_contracts_ethernet::{Bringer, FrameSource};
+use oer_protocols_radio_regulatory::Mbm;
+use oer_soc_espressif_esp32s31_composition::start::SystemClock;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{Link, PortLink};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received::{LONG_PLACE, UnitMeta};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::WifiRxDmaRegisters;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::staged::{LentUnit, Staging};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
+    CONTENDER_QUEUES, TX_QUEUES, TxAir, TxLaid,
+};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::{
+    Port, PortTypes, ReceiveSide, RxSide, TxSide,
+};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
+    MacSeen, OwnRing, ReceiveQueues, RingRest,
+};
+use oer_soc_espressif_esp32s31_drivers_radio_session::{PhyTargets, Release};
+use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
+use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
+use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Block, Book, BookPlace, Chain, Room};
+
+/// Where a received unit of a role's buffers comes home: the buffers lie in the chip's window.
+pub trait Lends: Home<Brand: Brand<Window = DmaWindow>> {}
+impl<H: Home<Brand: Brand<Window = DmaWindow>>> Lends for H {}
+
+/// The ring, where its order lies.
+pub type Ring<H, const PLACE: usize> = RxRing<<H as Home>::Brand, PLACE, RING, WifiRxDmaRegisters>;
+type Served<H, const PLACE: usize> = OwnRing<<H as Home>::Brand, PLACE, RING, ChipPlaces>;
+/// The port's own task serves the ring.
+pub type RxParts<H, const PLACE: usize> =
+    RxSide<'static, H, Served<H, PLACE>, PLACE, LONG_PLACE, DOWN, LONG, STAGING>;
+type RingParts<H, const PLACE: usize> =
+    RxRingParts<<H as Home>::Brand, PLACE, RING, WifiRxDmaRegisters>;
+type RingAtRest<H, const PLACE: usize> = RingRest<<H as Home>::Brand, PLACE, RING, ChipPlaces>;
+type ServerAtRest<H, const PLACE: usize> = <RxParts<H, PLACE> as ReceiveSide>::Resting;
+/// Where staged units lie, and what lies between the ring's server and the port.
+pub type Stages<H> = Staging<H, LONG_PLACE, STAGING>;
+pub type Between<H> = ReceiveQueues<HandleSet<<H as Home>::Brand>, LONG_PLACE, DOWN, LONG>;
+
+type TxBuffer<H, const PLACE: usize> = TxRoom<<H as Home>::Brand, PLACE, MPDU>;
+pub(crate) type TxParts<
+    'p,
+    H,
+    const PEERS: usize,
+    const PLACE: usize,
+    const BUFFERS: usize,
+    const QUEUES: usize,
+> = TxSide<'p, TxList<PEERS>, Frame, <H as Home>::Brand, PLACE, BUFFERS, MPDU, QUEUES>;
+pub(crate) type Air<const PEERS: usize, const BUFFERS: usize> =
+    TxAir<Chain<TxList<PEERS>, BUFFERS>, BUFFERS>;
+type TxBook<H, const PEERS: usize, const PLACE: usize, const BUFFERS: usize, const QUEUES: usize> =
+    Book<TxList<PEERS>, Frame, TxBuffer<H, PLACE>, TxLaid<MPDU>, BUFFERS, TX_QUEUES, QUEUES>;
+type TxBookPlace<
+    H,
+    const PEERS: usize,
+    const PLACE: usize,
+    const BUFFERS: usize,
+    const QUEUES: usize,
+> = BookPlace<TxList<PEERS>, Frame, TxBuffer<H, PLACE>, TxLaid<MPDU>, BUFFERS, TX_QUEUES, QUEUES>;
+
+/// What the port of the layout `L` is made over.
+pub struct PortOf<'h, T, L>(PhantomData<&'h ()>, PhantomData<fn() -> (T, L)>);
+impl<'h, T: Table, L: Layout> PortTypes for PortOf<'h, T, L> {
+    type Caps = Caps;
+    type Layout = L;
+    type Counter = CycleCounter;
+    type Clock = SystemClock;
+    type Mac = ChipPlaces;
+    type Line = T::Line<'h>;
+    type Notify = T::Notify;
+    type Platform = Sources;
+    type Targets = PhyTargets;
+    const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt = TOLD;
+}
+
+/// A frame's room as it is lent, and a received unit.
+pub(crate) type Lendable<H, const PLACE: usize, const BUFFERS: usize> =
+    Room<TxBuffer<H, PLACE>, BUFFERS>;
+/// The room of a frame of a controller's own, encoded whole.
+pub(crate) type OwnFrame<H, const PLACE: usize, const BUFFERS: usize> =
+    Block<TxBuffer<H, PLACE>, BUFFERS>;
+pub(crate) type Unit<H, const PLACE: usize> = LentUnit<H, PLACE, LONG_PLACE>;
+pub(crate) type Meta = UnitMeta;
+
+type NetLanes<
+    T,
+    H,
+    const PEERS: usize,
+    const PLACE: usize,
+    const BUFFERS: usize,
+    const LANE: usize,
+> = bridge::Lanes<
+    Lendable<H, PLACE, BUFFERS>,
+    Unit<H, PLACE>,
+    <T as Table>::Copied,
+    PEERS,
+    MSDU,
+    LENT,
+    UNITS,
+    COPIES,
+    LANE,
+    <T as Table>::Notify,
+    AtomicWaker,
+    <T as Table>::Network,
+>;
+pub(crate) type NetRadio<
+    T,
+    H,
+    const PEERS: usize,
+    const PLACE: usize,
+    const BUFFERS: usize,
+    const LANE: usize,
+> = bridge::Radio<
+    'static,
+    Lendable<H, PLACE, BUFFERS>,
+    Unit<H, PLACE>,
+    <T as Table>::Copied,
+    PEERS,
+    MSDU,
+    LENT,
+    UNITS,
+    COPIES,
+    LANE,
+    <T as Table>::Notify,
+    AtomicWaker,
+    <T as Table>::Network,
+>;
+/// The port that the network behind the radio has.
+pub type NetPort<
+    T,
+    H,
+    const PEERS: usize,
+    const PLACE: usize,
+    const BUFFERS: usize,
+    const LANE: usize,
+> = bridge::Port<
+    'static,
+    Lendable<H, PLACE, BUFFERS>,
+    Unit<H, PLACE>,
+    <T as Table>::Copied,
+    PEERS,
+    MSDU,
+    LENT,
+    UNITS,
+    COPIES,
+    LANE,
+    <T as Table>::Notify,
+    AtomicWaker,
+    <T as Table>::Network,
+>;
+
+/// The port `N` of a network says of its hart what the engine of the table `T` is told ([`Table::Network`]): for a
+/// constant of the table's.
+pub const fn checks_the_network_s_place<T: Table, N: FrameSource>() {
+    const {
+        match (N::BRINGER, T::Network::PARTIAL) {
+            (Bringer::TakesTheHart, Partial::Waits) | (Bringer::WorksBeside, Partial::Goes) => {}
+            _ => panic!("the network's port and the radio's engine name one place of the network"),
+        }
+    }
+}
+
+/// What the data's level and the network write between them: the lanes, and what is said without one. The network
+/// may run on another hart, so it lies in memory that no cache serves, in a static of the image's.
+pub struct Bridge<
+    T: Table,
+    H: Lends,
+    const PEERS: usize,
+    const PLACE: usize,
+    const BUFFERS: usize,
+    const LANE: usize,
+> {
+    pub(crate) lanes: MaybeUninit<NetLanes<T, H, PEERS, PLACE, BUFFERS, LANE>>,
+    pub(crate) marks: Marks<PEERS>,
+}
+
+impl<
+    T: Table,
+    H: Lends,
+    const PEERS: usize,
+    const PLACE: usize,
+    const BUFFERS: usize,
+    const LANE: usize,
+> Bridge<T, H, PEERS, PLACE, BUFFERS, LANE>
+{
+    /// The place, empty.
+    pub const fn new() -> Self {
+        Self {
+            lanes: MaybeUninit::uninit(),
+            marks: Marks::new(),
+        }
+    }
+}
+
+impl<
+    T: Table,
+    H: Lends,
+    const PEERS: usize,
+    const PLACE: usize,
+    const BUFFERS: usize,
+    const LANE: usize,
+> Default for Bridge<T, H, PEERS, PLACE, BUFFERS, LANE>
+{
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+type CountedOf<T> = Counted<<T as Table>::Heard>;
+type CountedDesk<T> = Exchange<(), CountedOf<T>, <T as Table>::Notify, AtomicWaker>;
+pub(crate) type CountedAnswers<T> =
+    Answering<'static, (), CountedOf<T>, <T as Table>::Notify, AtomicWaker>;
+/// The application's end that asks it.
+pub type CountedAsks<T> = Asking<'static, (), CountedOf<T>, <T as Table>::Notify, AtomicWaker>;
+
+pub(crate) type HeardLane<H, const PEERS: usize, const PLACE: usize> =
+    UnitLane<Unit<H, PLACE>, Meta, PEERS, HEARD>;
+
+type BehindThree<N> = Next<Next<Next<N>>>;
+
+/// The memory that the hardware reads and writes, of the buffers `B`.
+pub struct Dma<B: Brand<Window = DmaWindow>, const PLACE: usize, const BUFFERS: usize> {
+    pub(crate) arena: Arena<B, PLACE>,
+    pub(crate) fresh: Fresh<B>,
+    pub(crate) rx: RxTable<DmaWindow, RING>,
+    pub(crate) tx: Placed<TxTable<DmaWindow, BUFFERS>>,
+}
+
+impl<
+    B: Brand<Window = DmaWindow, Place = ArenaPlace<B, PLACE>, Right: OfSeries>,
+    const PLACE: usize,
+    const BUFFERS: usize,
+> Dma<B, PLACE, BUFFERS>
+{
+    /// It, for three of the program's `rights`, the buffers' first, and those behind them.
+    pub(crate) fn claim(
+        rights: ProgramRights<B::Right>,
+        rx_table: &'static DmaStatic<Next<B::Right>, RxDescriptors<DmaWindow, RING>>,
+        tx_table: &'static DmaStatic<Next<Next<B::Right>>, TxTable<DmaWindow, BUFFERS>>,
+    ) -> (Self, ProgramRights<BehindThree<B::Right>>) {
+        let (buffers, rights) = rights.next();
+        let (rx, rights) = rights.next();
+        let (tx, rights) = rights.next();
+        let (arena, fresh) = Arena::claim(buffers);
+        let dma = Self {
+            arena,
+            fresh,
+            rx: RxTable::new(rx_table.share(rx)),
+            tx: tx_table.take(tx),
+        };
+        (dma, rights)
+    }
+}
+
+/// The radio's end of the bridge, for the program's life.
+pub struct Net<
+    T: Table,
+    H: Lends,
+    const PEERS: usize,
+    const PLACE: usize,
+    const BUFFERS: usize,
+    const LANE: usize,
+>(&'static mut NetRadio<T, H, PEERS, PLACE, BUFFERS, LANE>);
+
+impl<
+    T: Table,
+    H: Lends,
+    const PEERS: usize,
+    const PLACE: usize,
+    const BUFFERS: usize,
+    const LANE: usize,
+> NetworkWake for Net<T, H, PEERS, PLACE, BUFFERS, LANE>
+{
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> NetworkReady {
+        let signal = |ready: Poll<()>| match ready {
+            Poll::Ready(()) => Signal::Raised,
+            Poll::Pending => Signal::Quiet,
+        };
+        NetworkReady {
+            sends: signal(self.0.poll_sends(cx)),
+            receives: signal(self.0.poll_receives(cx)),
+        }
+    }
+}
+
+impl<
+    T: Table,
+    H: Lends,
+    const PEERS: usize,
+    const PLACE: usize,
+    const BUFFERS: usize,
+    const LANE: usize,
+> Receives<Unit<H, PLACE>, PEERS> for Net<T, H, PEERS, PLACE, BUFFERS, LANE>
+{
+    fn round_begins(&mut self) {
+        self.0.round_begins();
+    }
+    type Cell<'n>
+        = <NetRadio<T, H, PEERS, PLACE, BUFFERS, LANE> as Receives<Unit<H, PLACE>, PEERS>>::Cell<'n>
+    where
+        Self: 'n;
+    type Places<'n>
+        =
+        <NetRadio<T, H, PEERS, PLACE, BUFFERS, LANE> as Receives<Unit<H, PLACE>, PEERS>>::Places<'n>
+    where
+        Self: 'n;
+
+    fn room(&self, peer: Peer<PEERS>) -> HasRoom {
+        Receives::<Unit<H, PLACE>, PEERS>::room(&*self.0, peer)
+    }
+    fn give(
+        &mut self,
+        peer: Peer<PEERS>,
+        first: First,
+        most: NonZeroU16,
+    ) -> Gives<Self::Cell<'_>, Self::Places<'_>> {
+        Receives::<Unit<H, PLACE>, PEERS>::give(&mut *self.0, peer, first, most)
+    }
+    fn places(&mut self, peer: Peer<PEERS>, most: NonZeroU16) -> GivesPlaces<Self::Places<'_>> {
+        Receives::<Unit<H, PLACE>, PEERS>::places(&mut *self.0, peer, most)
+    }
+}
+
+impl<
+    T: Table,
+    H: Lends,
+    const PEERS: usize,
+    const PLACE: usize,
+    const BUFFERS: usize,
+    const LANE: usize,
+> Sends<Lendable<H, PLACE, BUFFERS>, PEERS, MSDU> for Net<T, H, PEERS, PLACE, BUFFERS, LANE>
+{
+    const BUFFERS: usize = LENT;
+    type Stands = <T as Table>::Network;
+
+    fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, sleeps: Duration) {
+        self.0.linked(peer, station, sleeps);
+    }
+    fn left(&mut self, peer: Peer<PEERS>) {
+        self.0.left(peer);
+    }
+    fn raised(&mut self) -> QueueSet<PEERS> {
+        self.0.raised()
+    }
+    type Way<'n>
+        = <NetRadio<T, H, PEERS, PLACE, BUFFERS, LANE> as Sends<
+        Lendable<H, PLACE, BUFFERS>,
+        PEERS,
+        MSDU,
+    >>::Way<'n>
+    where
+        Self: 'n;
+
+    fn way(&mut self, peer: Peer<PEERS>) -> GrantWay<Self::Way<'_>> {
+        Sends::<Lendable<H, PLACE, BUFFERS>, PEERS, MSDU>::way(&mut *self.0, peer)
+    }
+    fn answer(&mut self) -> Option<Answer<Lendable<H, PLACE, BUFFERS>, PEERS, MSDU>> {
+        self.0.answer()
+    }
+}
+
+/// Where the port and the network behind it lie: what of a role's places is the radio's.
+pub(crate) struct RadioPlaces<
+    T: Table,
+    H: Lends,
+    const PEERS: usize,
+    const PLACE: usize,
+    const BUFFERS: usize,
+    const QUEUES: usize,
+    const LANE: usize,
+> {
+    link: MaybeUninit<Link<T::Notify>>,
+    ring: MaybeUninit<RingParts<H, PLACE>>,
+    long: [[u8; LONG_PLACE]; LONG],
+    book: TxBookPlace<H, PEERS, PLACE, BUFFERS, QUEUES>,
+    air: MaybeUninit<Air<PEERS, BUFFERS>>,
+    fragments: Fragments,
+    counted: MaybeUninit<CountedDesk<T>>,
+    net_radio: MaybeUninit<NetRadio<T, H, PEERS, PLACE, BUFFERS, LANE>>,
+    net_port: MaybeUninit<NetPort<T, H, PEERS, PLACE, BUFFERS, LANE>>,
+    unit_lane: HeardLane<H, PEERS, PLACE>,
+    secret: secret::Desk,
+    making: MaybeUninit<secret::Making<'static>>,
+    token: Exchange<Question<TokenAsker>, Completion<TokenAsker>>,
+    down: Exchange<Release, ()>,
+    /// Tells the controller's task of what goes up its lanes.
+    told: AtomicWaker,
+}
+
+impl<
+    T: Table,
+    H: Lends,
+    const PEERS: usize,
+    const PLACE: usize,
+    const BUFFERS: usize,
+    const QUEUES: usize,
+    const LANE: usize,
+> RadioPlaces<T, H, PEERS, PLACE, BUFFERS, QUEUES, LANE>
+{
+    /// The places, empty.
+    pub(crate) const fn new() -> Self {
+        Self {
+            link: MaybeUninit::uninit(),
+            ring: MaybeUninit::uninit(),
+            long: [[0; LONG_PLACE]; LONG],
+            book: BookPlace::EMPTY,
+            air: MaybeUninit::uninit(),
+            fragments: [const { FragmentContext::new() }; LEAST_CONTEXTS],
+            counted: MaybeUninit::uninit(),
+            net_radio: MaybeUninit::uninit(),
+            net_port: MaybeUninit::uninit(),
+            unit_lane: Circulation::new(),
+            secret: secret::Desk::new(),
+            making: MaybeUninit::uninit(),
+            token: Exchange::new(),
+            down: Exchange::new(),
+            told: AtomicWaker::new(),
+        }
+    }
+}
+
+/// The state that the receive path and the bridge to the network read and write without the cache, each in a static of the image's.
+pub struct Uncached<
+    T: Table,
+    H: Lends,
+    const PEERS: usize,
+    const PLACE: usize,
+    const BUFFERS: usize,
+    const LANE: usize,
+    const PORT: usize,
+> {
+    pub ring: Lies<'static, MaybeUninit<Ring<H, PLACE>>>,
+    pub stages: Lies<'static, Stages<H>>,
+    pub between: Lies<'static, Between<H>>,
+    pub port: Lies<'static, Ground<PORT>>,
+    pub bridge: Lies<'static, Bridge<T, H, PEERS, PLACE, BUFFERS, LANE>>,
+}
+
+/// The radio's ends of the lanes of the data's level: those of its own, `R`, and of the role, `E`.
+pub(crate) struct LevelLanes<R, E, U> {
+    pub(crate) radio: R,
+    pub(crate) role: E,
+    /// What goes up to the controller.
+    pub(crate) up: U,
+    /// Tells the controller's task.
+    pub(crate) told: &'static AtomicWaker,
+}
+
+/// What of the radio is no level's yet: for whoever makes its controller.
+pub(crate) struct Laid<
+    T: Table,
+    H: Lends,
+    const PEERS: usize,
+    const PLACE: usize,
+    const BUFFERS: usize,
+    const QUEUES: usize,
+    const LANE: usize,
+    R,
+    E,
+    O,
+    const ENGINE: usize,
+    const PORT: usize,
+    const GIVEN: usize,
+> {
+    pub(crate) level: Start<T, H, PEERS, PLACE, BUFFERS, QUEUES, LANE, R, E, O, ENGINE, PORT>,
+    pub(crate) session: Session<T>,
+    /// The controller's end of the received frames.
+    pub(crate) units: ControllerUnits<'static, O, Unit<H, PLACE>, Meta, PEERS, HEARD>,
+    /// The blocks of its own frames, for good.
+    pub(crate) blocks: [OwnFrame<H, PLACE, BUFFERS>; GIVEN],
+    pub(crate) told: &'static AtomicWaker,
+    pub(crate) under_the_port: Asking<'static, Release, ()>,
+    /// The secret of a network: the application's end, the task's, its right to ask the curve's engine, that one's
+    /// questions, and the place of what is made.
+    pub(crate) secrets: Asker<'static>,
+    pub(crate) secret_answers: secret::Answers<'static>,
+    pub(crate) ask_token: secret::Curve<'static>,
+    pub(crate) token: CurveAnswer<TokenAsker>,
+    pub(crate) making: &'static mut MaybeUninit<secret::Making<'static>>,
+    pub(crate) counted: CountedAsks<T>,
+    pub(crate) net: &'static mut NetPort<T, H, PEERS, PLACE, BUFFERS, LANE>,
+}
+
+/// What the radio is laid by, beside its places.
+pub(crate) struct Laying<
+    T: Table,
+    H: Lends,
+    const PEERS: usize,
+    const PLACE: usize,
+    const BUFFERS: usize,
+    const LANE: usize,
+    R,
+    E,
+    O,
+    const ENGINE: usize,
+    const PORT: usize,
+> {
+    pub(crate) uncached: Uncached<T, H, PEERS, PLACE, BUFFERS, LANE, PORT>,
+    pub(crate) engine: &'static mut Ground<ENGINE>,
+    pub(crate) dma: Dma<H::Brand, PLACE, BUFFERS>,
+    pub(crate) found: Found,
+    pub(crate) of_units: O,
+    /// The radio's ends of the lanes, but for the received frames'.
+    pub(crate) radio: R,
+    pub(crate) role: E,
+    /// Whose network it is.
+    pub(crate) network: bridge::Interface,
+    /// What the application says of the radio.
+    pub(crate) rf: RfPolicy,
+    pub(crate) cap: Option<Mbm>,
+    pub(crate) first: PortOn,
+}
+
+/// Lay the radio in `places`: its buffers, the receive side, the bridge to the network, and the lanes that hang on no role.
+/// Nothing of it runs. `notify` pends the data's level.
 ///
-/// The module that calls it has the brands `OfRadio` and `OfUnits` of the lanes, and the engine's type over them.
+/// In its one caller's frame: the program starts by it, on the stack that is the application's behind that.
+#[inline(always)]
+pub(crate) fn laid<
+    T: Table,
+    H: Lends,
+    const PEERS: usize,
+    const PLACE: usize,
+    const BUFFERS: usize,
+    const QUEUES: usize,
+    const LANE: usize,
+    R,
+    E,
+    O: Single + 'static,
+    const ENGINE: usize,
+    const PORT: usize,
+    const GIVEN: usize,
+>(
+    places: &'static mut RadioPlaces<T, H, PEERS, PLACE, BUFFERS, QUEUES, LANE>,
+    laying: Laying<T, H, PEERS, PLACE, BUFFERS, LANE, R, E, O, ENGINE, PORT>,
+    notify: impl Fn() -> T::Notify,
+) -> Laid<T, H, PEERS, PLACE, BUFFERS, QUEUES, LANE, R, E, O, ENGINE, PORT, GIVEN> {
+    let Laying {
+        uncached,
+        engine,
+        dma,
+        found:
+            Found {
+                radio,
+                reference,
+                seen,
+                identity,
+                cycles,
+                clock,
+            },
+        of_units,
+        radio: radio_end,
+        role,
+        network,
+        rf,
+        cap,
+        first,
+    } = laying;
+    let (parts, walker) = parts::split(radio, reference);
+    let (link, session_link) = places.link.write(Link::new(&notify)).split();
+
+    // The receive side: the ring's buffers first, then the blocks of the controller, then the transmit side's, and the
+    // rest are spares.
+    let Dma {
+        arena,
+        fresh,
+        rx,
+        tx,
+    } = dma;
+    let (handles, own, mut fresh) = fresh.first_two::<RING, GIVEN>();
+    let book = Book::place(&mut places.book, CONTENDER_QUEUES);
+    // The first are the controller's own for good, and the others are the port's to lend.
+    const {
+        if GIVEN > BUFFERS {
+            panic!("the controller's blocks are buffers of the transmit side");
+        }
+    }
+    let mut at = Index::<BUFFERS>::constant::<0>();
+    let blocks = own.map(|room| {
+        let block = book.block(at, TxRoom::of(arena.whole(room)));
+        at = at.advance(1);
+        block
+    });
+    for (at, room) in Index::<BUFFERS>::every().skip(GIVEN).zip(fresh.by_ref()) {
+        book.give(at, TxRoom::of(arena.whole(room)));
+    }
+    let (at, down) = ReceiveQueues::open(uncached.between, places.long.each_mut(), fresh);
+    let ring = RingRest::new(
+        Occupied::fill(
+            &mut places.ring,
+            RxRingParts {
+                table: rx,
+                walker,
+                arena,
+                ring: handles,
+            },
+        ),
+        uncached.ring,
+        cycles,
+    );
+    let rx = RxSide::new::<BUFFERS>(arena, uncached.stages, down);
+
+    // The bridge to the network.
+    let between = uncached.bridge.into_mut();
+    let lanes = between.lanes.write(bridge::Lanes::new(
+        AtomicWaker::new(),
+        AtomicWaker::new(),
+        notify(),
+        notify(),
+        notify(),
+        notify(),
+    ));
+    let (net_radio, net) = lanes.split(
+        &mut between.marks,
+        (&mut places.net_radio, &mut places.net_port),
+        network,
+    );
+
+    let whole = places.unit_lane.split(Grant::of(of_units));
+    let up = Up::new(RadioUnits {
+        desk: UnitDesk::new::<WINDOW, STAGING>(whole.tickets, Shares::constant::<2, 3, 4>()),
+        units: whole.send,
+        read: whole.take,
+    });
+    let units = ControllerUnits {
+        units: whole.receive,
+        read: whole.raise,
+    };
+    let (secrets, secret_answers) = places.secret.split();
+    let (ask_token, token) = places.token.split();
+    let (under_the_port, release) = places.down.split();
+    let told: &'static AtomicWaker = &places.told;
+    let desk = places
+        .counted
+        .write(Exchange::with_notifies(notify(), AtomicWaker::new()));
+    let (counted, counts) = desk.split();
+    Laid {
+        level: Start {
+            seen,
+            link,
+            ring,
+            at,
+            rx,
+            book,
+            arena,
+            table: tx,
+            engine,
+            port: uncached.port,
+            air: &mut places.air,
+            fragments: &mut places.fragments,
+            net: Net(net_radio),
+            lanes: LevelLanes {
+                radio: radio_end,
+                role,
+                up,
+                told,
+            },
+            counts: Counts(counts),
+            notify: notify(),
+            identity,
+            cap,
+            first,
+            cycles,
+            clock,
+        },
+        session: Session {
+            parts,
+            link: session_link,
+            release,
+            policy: rf,
+            cycles,
+        },
+        units,
+        blocks,
+        told,
+        under_the_port,
+        secrets,
+        secret_answers,
+        ask_token,
+        token,
+        making: &mut places.making,
+        counted,
+        net,
+    }
+}
+
+/// The end by which the level says what was counted in it.
+pub(crate) struct Counts<T: Table>(CountedAnswers<T>);
+
+impl<T: Table> Counts<T> {
+    /// Answer the question that lies there, and else have `cx` woken by one: with what `port` and `heard` counted, and what
+    /// the engine did, `flowing` as its data flows.
+    pub(crate) fn answer<C: PortTypes, X, W: ReceiveSide>(
+        &mut self,
+        port: &Port<'_, '_, C, X, W>,
+        flowing: impl FnOnce() -> Option<(RxRefusals, UnitsInParts)>,
+        heard: &mut T::Heard,
+        cx: &mut Context<'_>,
+    ) {
+        if self.0.poll_arrived(cx).is_ready()
+            && let Some(reply) = self.0.try_next()
+        {
+            let (refused, in_parts) = flowing().unzip();
+            reply.give(Counted {
+                refused,
+                in_parts,
+                joined: port.joined_units(),
+                mac: port.mac_counts(),
+                heard: heard.word(),
+            });
+        }
+    }
+}
+
+/// What the level's task is started with, `ENGINE` octets for its engine and `PORT` for the port's parts.
+pub struct Start<
+    T: Table,
+    H: Lends,
+    const PEERS: usize,
+    const PLACE: usize,
+    const BUFFERS: usize,
+    const QUEUES: usize,
+    const LANE: usize,
+    R,
+    E,
+    O,
+    const ENGINE: usize,
+    const PORT: usize,
+> {
+    pub(crate) seen: MacSeen,
+    pub(crate) link: PortLink<T::Notify>,
+    pub(crate) ring: RingAtRest<H, PLACE>,
+    pub(crate) at: ServerAtRest<H, PLACE>,
+    pub(crate) rx: RxParts<H, PLACE>,
+    pub(crate) book: &'static mut TxBook<H, PEERS, PLACE, BUFFERS, QUEUES>,
+    pub(crate) arena: Arena<H::Brand, PLACE>,
+    pub(crate) table: Placed<TxTable<DmaWindow, BUFFERS>>,
+    pub(crate) engine: &'static mut Ground<ENGINE>,
+    pub(crate) port: Lies<'static, Ground<PORT>>,
+    pub(crate) air: &'static mut MaybeUninit<Air<PEERS, BUFFERS>>,
+    pub(crate) fragments: &'static mut Fragments,
+    pub(crate) net: Net<T, H, PEERS, PLACE, BUFFERS, LANE>,
+    pub(crate) lanes: LevelLanes<R, E, Up<'static, O, Unit<H, PLACE>, Meta, PEERS, HEARD>>,
+    pub(crate) counts: Counts<T>,
+    /// This task is pended by it: of the controller's commands, and of a frame that it read.
+    pub(crate) notify: T::Notify,
+    pub(crate) identity: Identity,
+    pub(crate) cap: Option<Mbm>,
+    pub(crate) first: PortOn,
+    pub(crate) cycles: CycleCounter,
+    pub(crate) clock: SystemClock,
+}
+
+/// The statics of a role's radio and the types of this module over its numbers: of what its port keeps
+/// ([`Layout`]), its peers, the buffers of the engine's own frames, the blocks that its controller has for good, its engine,
+/// the radio's ends of its lanes, which of the chip's addresses it is, and the receive agreements that a peer may have.
+///
+/// A static takes its type's numbers as constants, so they are here. The module that calls it has the brands `OfRadio` and
+/// `OfUnits` of the lanes, and the engine's type over them.
 macro_rules! radio_of_a_role {
     (
         layout: $Layout:ty,
         peers: $peers:expr,
         engine_s_own: $own:expr,
-        blocks: [$($at:literal => $block:ident),+],
+        given: $given:expr,
         engine: $Engine:ident,
         lanes: $RoleEnd:ty,
-        network: $interface:expr,
         address: $address:ident,
         agreements: $agreements:expr,
     ) => {
         use core::convert::Infallible;
-        use core::marker::PhantomData;
         use core::mem::MaybeUninit;
-        use core::num::NonZeroU16;
-        use core::task::{Context, Poll};
-        use oer_ip_espressif_wifi_mac_block::RxUnitsPerInterrupt;
-        use oer_ip_espressif_wifi_mac_block::receive::{
-            RxDescriptors, RxRing, RxRingParts, RxTable,
-        };
-        use oer_ip_espressif_wifi_mac_block::transmit::{TxInstallation, TxRoom, TxTable};
-        use oer_portable_crypto_contracts_engine::curve::{Completion, Question};
-        use oer_portable_machine_mmio::ChipPlaces;
-        use oer_portable_memory_dma::arena::{Arena, Brand, Fresh, HandleSet, Home};
-        use oer_portable_memory_dma::placed::Placed;
-        use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
-        use oer_portable_memory_hand_over::{AtomicWaker, Circulation, Grant};
-        use oer_portable_memory_placement::{
-            Ground, Next, Occupied, UncachedRef, pinned, zeroed::zeroed,
-        };
+        use core::task::Context;
+        use crate::draws::Draws;
+        use crate::memory::{LENDING, PortOn, RECEIVE, Table};
+        use crate::numbers::{Gathering as _, Gathers};
+        use crate::{parts, port};
+        use oer_ip_espressif_wifi_mac_block::receive::RxDescriptors;
+        use oer_ip_espressif_wifi_mac_block::transmit::{TxInstallation, TxTable};
+        use oer_portable_memory_dma::arena::{Brand, HandleSet, Home};
+        use oer_portable_memory_placement::{Next, Rights as ProgramRights, UncachedRef, pinned};
+        use oer_portable_memory_placement::zeroed::zeroed;
         use oer_portable_time_contracts_clock::Timer;
-        use oer_portable_time_values::Duration;
-        use oer_portable_values_bounded::Index;
-        use oer_protocols_bridges_ieee80211_ethernet::Marks;
-        use oer_protocols_ieee802_wire::Eui48;
-        use oer_protocols_ieee80211_contracts_lower_mac::{Install, PortPools, Signal};
-        use oer_protocols_ieee80211_core_datapath::engine::{
-            FragmentContext, InterfacePolicy, Peer,
-        };
-        use oer_protocols_ieee80211_core_datapath::heard::{Shares, UnitDesk};
-        use oer_protocols_ieee80211_core_datapath::network::{
-            Answer, First, Gives, GivesPlaces, GrantWay, Partial, Receives, Sends, Stands,
-        };
+        use oer_protocols_ieee80211_contracts_lower_mac::{Install, PortPools};
+        use oer_protocols_ieee80211_core_datapath::engine::InterfacePolicy;
         use oer_protocols_ieee80211_core_datapath::plane::BssData;
-        use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
-        use oer_protocols_ieee80211_core_datapath::record::Frame;
+        use oer_protocols_ieee80211_core_datapath::queues::TxList;
         use oer_protocols_ieee80211_core_installation::keeper::Keeper;
         use oer_protocols_ieee80211_core_installation::mover::Mover;
-        use oer_protocols_ieee80211_core_security_rsn::sae::token::TokenAsker;
-        use oer_protocols_ieee80211_core_upper_mac::fragmentation::LEAST_CONTEXTS;
         use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
-        use oer_protocols_ieee80211_runtime::data::{NetworkReady, NetworkWake};
-        use oer_protocols_ieee80211_runtime::heard::{
-            ControllerUnits, RadioUnits, UnitLane,
-        };
-        use oer_protocols_ieee80211_runtime::level::{self, Around, Reads, Up};
         use oer_protocols_ieee80211_runtime::radio;
-        use oer_protocols_ieee80211_runtime::secret::{self, Asker};
-        use oer_protocols_ieee80211_runtime::station_alone::chains::Counted;
-        use oer_protocols_network_contracts_ethernet::{Bringer, FrameSource};
-        use oer_protocols_radio_contracts_installation::branded;
-        use oer_protocols_radio_regulatory::Mbm;
-        use oer_soc_espressif_esp32s31_composition::start::SystemClock;
-        use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::life::Rights;
-        use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{Link, PortLink};
-        use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received::{
-            LONG_PLACE, UnitMeta,
-        };
-        use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::WifiRxDmaRegisters;
-        use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::staged::{
-            LentUnit, Staging,
-        };
-        use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
-            CONTENDER_QUEUES, TX_QUEUES, TxAir, TxLaid,
-        };
-        use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::{
-            Cold, Port, PortParts, PortTypes, ReceiveSide, RxSide, TxSide, radio::RestParts,
-        };
-        use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
-            MacSeen, OwnRing, ReceiveQueues, RingRest,
-        };
-        use oer_soc_espressif_esp32s31_drivers_radio_session::{PhyTargets, Release};
-        use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-        use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
-        use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::EspressifRateControl;
-        use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
-            Block, Book, BookPlace, Chain, Room,
-        };
-
-        use crate::draws::Draws;
-        use crate::memory::{
-            COPIES, Caps, DOWN, Fragments, HEARD, IN_CHAINS, LENDING, LENT, MPDU, MSDU, PortOn,
-            RECEIVE, RECEIVED, STAGING, TOLD, Table, UNITS,
-        };
-        use crate::numbers::{Gathering, Gathers, LONG, RING, WINDOW};
-        use crate::parts::{self, Identity, Sources};
-        use crate::session::{CurveAnswer, Found, RfPolicy, Session};
-        use oer_portable_memory_placement::{Rights as ProgramRights, Uncached as Lies};
-        use oer_protocols_bridges_ieee80211_ethernet::{self as bridge, RadioEnd as _};
-        use oer_protocols_ieee80211_core_datapath::network::Room as HasRoom;
         use oer_protocols_ieee80211_runtime::installation::MachineOf as InstallationOf;
+        use oer_protocols_ieee80211_runtime::level::{self, Around, Reads};
         use oer_protocols_ieee80211_runtime::station_alone::chains::Hears as _;
-        use oer_soc_espressif_esp32s31_composition::start::First as FirstRight;
+        use oer_protocols_radio_contracts_installation::branded;
+        use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::life::Rights;
+        use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::TxAir;
+        use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::{Cold, Port, PortParts, TxSide};
+        use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::radio::RestParts;
+        use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
+        use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 
         /// The peers of the engine.
         pub const PEERS: usize = $peers;
         /// The blocks that its controller has for good.
-        const GIVEN: usize = [$($at),+].len();
+        const GIVEN: usize = $given;
         /// The transmit side's buffers: a chain on the air, one that is gathered meanwhile where it is, the frames of the
         /// engine's own, and those of the controller.
-        pub const BUFFERS: usize = IN_CHAINS + $own + GIVEN;
-        /// The octets of all of them.
-        pub(crate) const PLACE: usize = Buffers::COUNT * Buffers::SIZE;
-        const LANE: usize = LENT + PEERS + UNITS + COPIES + 1;
-        type Layout = $Layout;
+        pub const BUFFERS: usize = crate::memory::IN_CHAINS + $own + GIVEN;
+        /// The octets of all of them, of both sides.
+        const PLACE: usize = <Buffers as Brand>::COUNT * <Buffers as Brand>::SIZE;
+        const LANE: usize = crate::memory::LENT + PEERS + crate::memory::UNITS + crate::memory::COPIES + 1;
+        const QUEUES: usize = TxList::<PEERS>::COUNT;
 
         oer_portable_memory_dma::arena! {
             /// The port's buffers, of both sides.
-            pub Buffers: window DmaWindow, count RECEIVED + BUFFERS, size 1_664, floor 56,
+            pub Buffers: window DmaWindow, count crate::memory::RECEIVED + BUFFERS, size 1_664, floor 56,
                 placed by oer_soc_espressif_esp32s31_hal::dma_static in block "wifi_buffers", for OfBuffers;
         }
         oer_soc_espressif_esp32s31_hal::dma_static! {
-            static RX_TABLE: RxDescriptors<DmaWindow, RING> = zeroed in block "wifi_rx_table", for OfRxTable;
+            static RX_TABLE: RxDescriptors<DmaWindow, { crate::numbers::RING }> = zeroed in block "wifi_rx_table", for OfRxTable;
         }
         oer_soc_espressif_esp32s31_hal::dma_static! {
             static TX_TABLE: TxTable<DmaWindow, BUFFERS> = zeroed in block "wifi_tx_table", for OfTxTable;
         }
-        type OfBuffers = FirstRight;
+        type OfBuffers = oer_soc_espressif_esp32s31_composition::start::First;
         type OfRxTable = Next<OfBuffers>;
         type OfTxTable = Next<OfRxTable>;
         /// The program's rights behind this package's own.
@@ -154,494 +900,56 @@ macro_rules! radio_of_a_role {
             const SET: UncachedRef<HandleSet<Buffers>> = HOME.shared();
         }
 
-        /// The ring, where its order lies.
-        pub type Ring = RxRing<Buffers, PLACE, RING, WifiRxDmaRegisters>;
-        type Served = OwnRing<Buffers, PLACE, RING, ChipPlaces>;
-        /// The port's own task serves the ring.
-        pub(crate) type RxParts = RxSide<'static, Lent, Served, PLACE, LONG_PLACE, DOWN, LONG, STAGING>;
-        pub(crate) type RingParts = RxRingParts<Buffers, PLACE, RING, WifiRxDmaRegisters>;
-        pub(crate) type RingAtRest = RingRest<Buffers, PLACE, RING, ChipPlaces>;
-        pub(crate) type ServerAtRest = <RxParts as ReceiveSide>::Resting;
-        /// Where staged units lie, and what lies between the ring's server and the port.
-        pub type Stages = Staging<Lent, LONG_PLACE, STAGING>;
-        pub type Between = ReceiveQueues<HandleSet<Buffers>, LONG_PLACE, DOWN, LONG>;
-
-        type Queue = TxList<PEERS>;
-        const QUEUES: usize = Queue::COUNT;
-        pub(crate) type TxParts<'p> = TxSide<'p, Queue, Frame, Buffers, PLACE, BUFFERS, MPDU, QUEUES>;
-        pub(crate) type Air = TxAir<Chain<Queue, BUFFERS>, BUFFERS>;
-        type TxBuffer = TxRoom<Buffers, PLACE, MPDU>;
-        pub(crate) type TxBook = Book<Queue, Frame, TxBuffer, TxLaid<MPDU>, BUFFERS, TX_QUEUES, QUEUES>;
-        type TxBookPlace = BookPlace<Queue, Frame, TxBuffer, TxLaid<MPDU>, BUFFERS, TX_QUEUES, QUEUES>;
-
-        /// What the port is made over.
-        pub struct PortOf<'h, T>(PhantomData<fn() -> (&'h (), T)>);
-        impl<'h, T: Table> PortTypes for PortOf<'h, T> {
-            type Caps = Caps;
-            type Layout = Layout;
-            type Counter = CycleCounter;
-            type Clock = SystemClock;
-            type Mac = ChipPlaces;
-            type Line = T::Line<'h>;
-            type Notify = T::Notify;
-            type Platform = Sources;
-            type Targets = PhyTargets;
-            const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt = TOLD;
-        }
-
-        /// The port's parts, which every installation's port borrows.
-        pub type Parts<'h, T> = PortParts<PortOf<'h, T>, RxParts>;
-        pub(crate) type RolePort<'h, 'p, 'id, T> = Port<'p, 'id, PortOf<'h, T>, TxParts<'p>, RxParts>;
-
-        /// Those of the port's parts, whose type names the lines that the program lends.
-        pub const fn parts_octets<T: Table>() -> usize {
-            size_of::<Parts<'static, T>>()
-        }
-
-        /// A frame's room as it is lent, and a received unit.
-        pub(crate) type Lendable = Room<TxBuffer, BUFFERS>;
-        /// The room of a frame of a controller's own, encoded whole.
-        pub(crate) type OwnFrame = Block<TxBuffer, BUFFERS>;
-        pub(crate) type Unit = LentUnit<Lent, PLACE, LONG_PLACE>;
-        pub(crate) type Meta = UnitMeta;
-
-        type NetLanes<T> = bridge::Lanes<
-            Lendable,
-            Unit,
-            <T as Table>::Copied,
-            PEERS,
-            MSDU,
-            LENT,
-            UNITS,
-            COPIES,
-            LANE,
-            <T as Table>::Notify,
-            AtomicWaker,
-            <T as Table>::Network,
-        >;
-        pub(crate) type NetRadio<T> = bridge::Radio<
-            'static,
-            Lendable,
-            Unit,
-            <T as Table>::Copied,
-            PEERS,
-            MSDU,
-            LENT,
-            UNITS,
-            COPIES,
-            LANE,
-            <T as Table>::Notify,
-            AtomicWaker,
-            <T as Table>::Network,
-        >;
-        /// The port that the network behind the radio has.
-        pub type NetPort<T> = bridge::Port<
-            'static,
-            Lendable,
-            Unit,
-            <T as Table>::Copied,
-            PEERS,
-            MSDU,
-            LENT,
-            UNITS,
-            COPIES,
-            LANE,
-            <T as Table>::Notify,
-            AtomicWaker,
-            <T as Table>::Network,
-        >;
-
-        /// The port of the table `T` says of the network's hart what its engine is told ([`Table::Network`]): for a constant of
-        /// the table's.
-        pub const fn checks_the_network_s_place<T: Table>() {
-            const {
-                match (<NetPort<T> as FrameSource>::BRINGER, T::Network::PARTIAL) {
-                    (Bringer::TakesTheHart, Partial::Waits) | (Bringer::WorksBeside, Partial::Goes) => {}
-                    _ => panic!("the network's port and the radio's engine name one place of the network"),
-                }
-            }
-        }
-
-        /// What the data's level and the network write between them: the lanes, and what is said without one. The network
-        /// may run on another hart, so it lies in memory that no cache serves, in a static of the image's.
-        pub struct Bridge<T: Table> {
-            pub(crate) lanes: MaybeUninit<NetLanes<T>>,
-            pub(crate) marks: Marks<PEERS>,
-        }
-
-        impl<T: Table> Bridge<T> {
-            /// The place, empty.
-            pub const fn new() -> Self {
-                Self {
-                    lanes: MaybeUninit::uninit(),
-                    marks: Marks::new(),
-                }
-            }
-        }
-
-        impl<T: Table> Default for Bridge<T> {
-            fn default() -> Self {
-                Self::new()
-            }
-        }
-
-        type CountedOf<T> = Counted<<T as Table>::Heard>;
-        type CountedDesk<T> = Exchange<(), CountedOf<T>, <T as Table>::Notify, AtomicWaker>;
-        pub(crate) type CountedAnswers<T> =
-            Answering<'static, (), CountedOf<T>, <T as Table>::Notify, AtomicWaker>;
-        /// The application's end that asks it.
-        pub type CountedAsks<T> = Asking<'static, (), CountedOf<T>, <T as Table>::Notify, AtomicWaker>;
-
-        pub(crate) type HeardLane = UnitLane<Unit, Meta, PEERS, HEARD>;
-        const AIR: usize = size_of::<Air>();
-
         /// The memory that the hardware reads and writes.
-        pub struct Dma {
-            pub(crate) arena: Arena<Buffers, PLACE>,
-            pub(crate) fresh: Fresh<Buffers>,
-            pub(crate) rx: RxTable<DmaWindow, RING>,
-            pub(crate) tx: Placed<TxTable<DmaWindow, BUFFERS>>,
+        pub type Dma = port::Dma<Buffers, PLACE, BUFFERS>;
+        /// It, for the first of the program's rights, and those behind them.
+        pub fn dma(rights: ProgramRights<OfBuffers>) -> (Dma, ProgramRights<OfImage>) {
+            Dma::claim(rights, &RX_TABLE, &TX_TABLE)
         }
 
-        impl Dma {
-            /// It, for the first of the program's rights, and those behind them.
-            pub fn take(rights: ProgramRights<FirstRight>) -> (Self, ProgramRights<OfImage>) {
-                let (buffers, rights) = rights.next();
-                let (rx, rights) = rights.next();
-                let (tx, rights) = rights.next();
-                let (arena, fresh) = Arena::claim(buffers);
-                let dma = Self {
-                    arena,
-                    fresh,
-                    rx: RxTable::new(RX_TABLE.share(rx)),
-                    tx: TX_TABLE.take(tx),
-                };
-                (dma, rights)
-            }
-        }
+        pub type Ring = port::Ring<Lent, PLACE>;
+        pub type Stages = port::Stages<Lent>;
+        pub type Between = port::Between<Lent>;
+        pub type Bridge<T> = port::Bridge<T, Lent, PEERS, PLACE, BUFFERS, LANE>;
+        pub type Uncached<T, const PORT: usize> =
+            port::Uncached<T, Lent, PEERS, PLACE, BUFFERS, LANE, PORT>;
+        /// The port that the network behind the radio has.
+        pub type NetPort<T> = port::NetPort<T, Lent, PEERS, PLACE, BUFFERS, LANE>;
+        type RadioPlaces<T> = port::RadioPlaces<T, Lent, PEERS, PLACE, BUFFERS, QUEUES, LANE>;
+        type RxParts = port::RxParts<Lent, PLACE>;
+        type PortOf<'h, T> = port::PortOf<'h, T, $Layout>;
+        /// The port's parts, which every installation's port borrows. Their type names the lines that the program lends.
+        pub type Parts<'h, T> = PortParts<PortOf<'h, T>, RxParts>;
+        type RolePort<'h, 'p, 'id, T> = Port<
+            'p,
+            'id,
+            PortOf<'h, T>,
+            port::TxParts<'p, Lent, PEERS, PLACE, BUFFERS, QUEUES>,
+            RxParts,
+        >;
+        type OwnFrame = port::OwnFrame<Lent, PLACE, BUFFERS>;
+        type Unit = port::Unit<Lent, PLACE>;
+        /// What the level's task is started with, `ENGINE` octets for its engine and `PORT` for the port's parts.
+        pub type Start<T, const ENGINE: usize, const PORT: usize> = port::Start<
+            T,
+            Lent,
+            PEERS,
+            PLACE,
+            BUFFERS,
+            QUEUES,
+            LANE,
+            radio::RadioEnd<'static, OfRadio, PortOn>,
+            $RoleEnd,
+            OfUnits,
+            ENGINE,
+            PORT,
+        >;
 
-        /// The radio's end of the bridge, for the program's life.
-        pub struct Net<T: Table>(pub(crate) &'static mut NetRadio<T>);
-
-        impl<T: Table> NetworkWake for Net<T> {
-            fn poll_ready(&mut self, cx: &mut Context<'_>) -> NetworkReady {
-                let signal = |ready: Poll<()>| match ready {
-                    Poll::Ready(()) => Signal::Raised,
-                    Poll::Pending => Signal::Quiet,
-                };
-                NetworkReady {
-                    sends: signal(self.0.poll_sends(cx)),
-                    receives: signal(self.0.poll_receives(cx)),
-                }
-            }
-        }
-
-        impl<T: Table> Receives<Unit, PEERS> for Net<T> {
-            fn round_begins(&mut self) {
-                self.0.round_begins();
-            }
-            type Cell<'n>
-                = <NetRadio<T> as Receives<Unit, PEERS>>::Cell<'n>
-            where
-                Self: 'n;
-            type Places<'n>
-                = <NetRadio<T> as Receives<Unit, PEERS>>::Places<'n>
-            where
-                Self: 'n;
-
-            fn room(&self, peer: Peer<PEERS>) -> HasRoom {
-                Receives::<Unit, PEERS>::room(&*self.0, peer)
-            }
-            fn give(
-                &mut self,
-                peer: Peer<PEERS>,
-                first: First,
-                most: NonZeroU16,
-            ) -> Gives<Self::Cell<'_>, Self::Places<'_>> {
-                Receives::<Unit, PEERS>::give(&mut *self.0, peer, first, most)
-            }
-            fn places(&mut self, peer: Peer<PEERS>, most: NonZeroU16) -> GivesPlaces<Self::Places<'_>> {
-                Receives::<Unit, PEERS>::places(&mut *self.0, peer, most)
-            }
-        }
-
-        impl<T: Table> Sends<Lendable, PEERS, MSDU> for Net<T> {
-            const BUFFERS: usize = LENT;
-            type Stands = <T as Table>::Network;
-
-            fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, sleeps: Duration) {
-                self.0.linked(peer, station, sleeps);
-            }
-            fn left(&mut self, peer: Peer<PEERS>) {
-                self.0.left(peer);
-            }
-            fn raised(&mut self) -> QueueSet<PEERS> {
-                self.0.raised()
-            }
-            type Way<'n>
-                = <NetRadio<T> as Sends<Lendable, PEERS, MSDU>>::Way<'n>
-            where
-                Self: 'n;
-
-            fn way(&mut self, peer: Peer<PEERS>) -> GrantWay<Self::Way<'_>> {
-                Sends::<Lendable, PEERS, MSDU>::way(&mut *self.0, peer)
-            }
-            fn answer(&mut self) -> Option<Answer<Lendable, PEERS, MSDU>> {
-                self.0.answer()
-            }
-        }
-
-        /// Where the port and the network behind it lie: what of a role's places is the radio's.
-        pub(crate) struct RadioPlaces<T: Table> {
-            link: MaybeUninit<Link<T::Notify>>,
-            ring: MaybeUninit<RingParts>,
-            long: [[u8; LONG_PLACE]; LONG],
-            book: TxBookPlace,
-            air: Ground<AIR>,
-            fragments: Fragments,
-            counted: MaybeUninit<CountedDesk<T>>,
-            net_radio: MaybeUninit<NetRadio<T>>,
-            net_port: MaybeUninit<NetPort<T>>,
-            unit_lane: HeardLane,
-            secret: secret::Desk,
-            making: MaybeUninit<secret::Making<'static>>,
-            token: Exchange<Question<TokenAsker>, Completion<TokenAsker>>,
-            down: Exchange<Release, ()>,
-            /// Tells the controller's task of what goes up its lanes.
-            told: AtomicWaker,
-        }
-
-        impl<T: Table> RadioPlaces<T> {
-            /// The places, empty.
-            pub(crate) const fn new() -> Self {
-                Self {
-                    link: MaybeUninit::uninit(),
-                    ring: MaybeUninit::uninit(),
-                    long: [[0; LONG_PLACE]; LONG],
-                    book: BookPlace::EMPTY,
-                    air: zeroed(),
-                    fragments: [const { FragmentContext::new() }; LEAST_CONTEXTS],
-                    counted: MaybeUninit::uninit(),
-                    net_radio: MaybeUninit::uninit(),
-                    net_port: MaybeUninit::uninit(),
-                    unit_lane: Circulation::new(),
-                    secret: secret::Desk::new(),
-                    making: MaybeUninit::uninit(),
-                    token: Exchange::new(),
-                    down: Exchange::new(),
-                    told: AtomicWaker::new(),
-                }
-            }
-        }
-
-        /// The state that the receive path and the bridge to the network read and write without the cache, each in a static of the image's.
-        pub struct Uncached<T: Table, const PORT: usize> {
-            pub ring: Lies<'static, MaybeUninit<Ring>>,
-            pub stages: Lies<'static, Stages>,
-            pub between: Lies<'static, Between>,
-            pub port: Lies<'static, Ground<PORT>>,
-            pub bridge: Lies<'static, Bridge<T>>,
-        }
-
-        /// The radio's ends of the lanes of the data's level.
-        pub(crate) struct LevelLanes {
-            pub(crate) radio: radio::RadioEnd<'static, OfRadio, PortOn>,
-            pub(crate) role: $RoleEnd,
-            pub(crate) up: Up<'static, OfUnits, Unit, Meta, PEERS, HEARD>,
-            /// Tells the controller's task.
-            pub(crate) told: &'static AtomicWaker,
-        }
-
-        /// What of the radio is no level's yet: for whoever makes its controller.
-        pub(crate) struct Laid<T: Table, const ENGINE: usize, const PORT: usize> {
-            pub(crate) level: Start<T, ENGINE, PORT>,
-            pub(crate) session: Session<T>,
-            /// The controller's end of the received frames.
-            pub(crate) units: ControllerUnits<'static, OfUnits, Unit, Meta, PEERS, HEARD>,
-            /// The blocks of its own frames, for good.
-            pub(crate) blocks: [OwnFrame; GIVEN],
-            pub(crate) told: &'static AtomicWaker,
-            pub(crate) under_the_port: Asking<'static, Release, ()>,
-            /// The secret of a network: the application's end, the task's, its right to ask the curve's engine, that one's
-            /// questions, and the place of what is made.
-            pub(crate) secrets: Asker<'static>,
-            pub(crate) secret_answers: secret::Answers<'static>,
-            pub(crate) ask_token: secret::Curve<'static>,
-            pub(crate) token: CurveAnswer<TokenAsker>,
-            pub(crate) making: &'static mut MaybeUninit<secret::Making<'static>>,
-            pub(crate) counted: CountedAsks<T>,
-            pub(crate) net: &'static mut NetPort<T>,
-        }
-
-        /// What the radio is laid by, beside its places.
-        pub(crate) struct Laying<T: Table, const ENGINE: usize, const PORT: usize> {
-            pub(crate) uncached: Uncached<T, PORT>,
-            pub(crate) engine: &'static mut Ground<ENGINE>,
-            pub(crate) dma: Dma,
-            pub(crate) found: Found,
-            pub(crate) of_units: OfUnits,
-            /// The radio's ends of the lanes, but for the received frames'.
-            pub(crate) radio: radio::RadioEnd<'static, OfRadio, PortOn>,
-            pub(crate) role: $RoleEnd,
-            /// What the application says of the radio.
-            pub(crate) rf: RfPolicy,
-            pub(crate) cap: Option<Mbm>,
-            pub(crate) first: PortOn,
-        }
-
-        /// Lay the radio in `places`: its buffers, the receive side, the bridge to the network, and the lanes that hang on no role.
-        /// Nothing of it runs. `notify` pends the data's level.
-        ///
-        /// In its one caller's frame: the program starts by it, on the stack that is the application's behind that.
-        #[inline(always)]
-        pub(crate) fn laid<T: Table, const ENGINE: usize, const PORT: usize>(
-            places: &'static mut RadioPlaces<T>,
-            laying: Laying<T, ENGINE, PORT>,
-            notify: impl Fn() -> T::Notify,
-        ) -> Laid<T, ENGINE, PORT> {
-            let Laying {
-                uncached,
-                engine,
-                dma,
-                found:
-                    Found {
-                        radio,
-                        reference,
-                        seen,
-                        identity,
-                        cycles,
-                        clock,
-                    },
-                of_units,
-                radio: radio_end,
-                role,
-                rf,
-                cap,
-                first,
-            } = laying;
-            let (parts, walker) = parts::split(radio, reference);
-            let (link, session_link) = places.link.write(Link::new(&notify)).split();
-
-            // The receive side: the ring's buffers first, then the blocks of the controller, then the transmit side's, and the
-            // rest are spares.
-            let Dma {
-                arena,
-                fresh,
-                rx,
-                tx,
-            } = dma;
-            let ([handles @ .., $($block),+], mut fresh) = fresh.first::<{ RING + GIVEN }>();
-            let book = Book::place(&mut places.book, CONTENDER_QUEUES);
-            // The first are the controller's own for good, and the others are the port's to lend.
-            let blocks = [$(book.block(Index::constant::<$at>(), TxRoom::of(arena.whole($block)))),+];
-            for (at, room) in Index::<BUFFERS>::every().skip(GIVEN).zip(fresh.by_ref()) {
-                book.give(at, TxRoom::of(arena.whole(room)));
-            }
-            let (at, down) = ReceiveQueues::open(uncached.between, places.long.each_mut(), fresh);
-            let ring = RingRest::new(
-                Occupied::fill(
-                    &mut places.ring,
-                    RxRingParts {
-                        table: rx,
-                        walker,
-                        arena,
-                        ring: handles,
-                    },
-                ),
-                uncached.ring,
-                cycles,
-            );
-            let rx = RxSide::new::<BUFFERS>(arena, uncached.stages, down);
-
-            // The bridge to the network.
-            let bridge = uncached.bridge.into_mut();
-            let lanes = bridge.lanes.write(bridge::Lanes::new(
-                AtomicWaker::new(),
-                AtomicWaker::new(),
-                notify(),
-                notify(),
-                notify(),
-                notify(),
-            ));
-            let (net_radio, net) = lanes.split(
-                &mut bridge.marks,
-                (&mut places.net_radio, &mut places.net_port),
-                $interface,
-            );
-
-            let whole = places.unit_lane.split(Grant::of(of_units));
-            let up = Up::new(RadioUnits {
-                desk: UnitDesk::new::<WINDOW, STAGING>(whole.tickets, Shares::constant::<2, 3, 4>()),
-                units: whole.send,
-                read: whole.take,
-            });
-            let units = ControllerUnits {
-                units: whole.receive,
-                read: whole.raise,
-            };
-            let (secrets, secret_answers) = places.secret.split();
-            let (ask_token, token) = places.token.split();
-            let (under_the_port, release) = places.down.split();
-            let told: &'static AtomicWaker = &places.told;
-            let desk = places
-                .counted
-                .write(Exchange::with_notifies(notify(), AtomicWaker::new()));
-            let (counted, counts) = desk.split();
-            Laid {
-                level: Start {
-                    seen,
-                    link,
-                    ring,
-                    at,
-                    rx,
-                    book,
-                    arena,
-                    table: tx,
-                    engine,
-                    port: uncached.port,
-                    air: &mut places.air,
-                    fragments: &mut places.fragments,
-                    net: Net(net_radio),
-                    lanes: LevelLanes {
-                        radio: radio_end,
-                        role,
-                        up,
-                        told,
-                    },
-                    counts: Counts(counts),
-                    notify: notify(),
-                    identity,
-                    cap,
-                    first,
-                    cycles,
-                    clock,
-                },
-                session: Session {
-                    parts,
-                    link: session_link,
-                    release,
-                    policy: rf,
-                    cycles,
-                },
-                units,
-                blocks,
-                told,
-                under_the_port,
-                secrets,
-                secret_answers,
-                ask_token,
-                token,
-                making: &mut places.making,
-                counted,
-                net,
-            }
-        }
-
-        /// The end by which the level says what was counted in it.
-        pub(crate) struct Counts<T: Table>(pub(crate) CountedAnswers<T>);
-
+        // The two operations below are the macro's: the type of an engine has the brand of its installation, which is
+        // made in the second and none before, and the parts of the role over it. No parameter of a function says that of
+        // the engine that `level::serve` takes, whatever its role is.
         impl<T: Table> Reads<RolePort<'_, '_, '_, T>, $Engine<'_, '_, '_, '_, T>, T::Heard>
-            for Counts<T>
+            for port::Counts<T>
         {
             fn read(
                 &mut self,
@@ -650,44 +958,13 @@ macro_rules! radio_of_a_role {
                 heard: &mut T::Heard,
                 cx: &mut Context<'_>,
             ) {
-                if self.0.poll_arrived(cx).is_ready()
-                    && let Some(reply) = self.0.try_next()
-                {
-                    reply.give(Counted {
-                        refused: engine.interface().map(|flowing| flowing.refusals()),
-                        in_parts: engine.interface().map(|flowing| flowing.units_in_parts()),
-                        joined: port.joined_units(),
-                        mac: port.mac_counts(),
-                        heard: heard.word(),
-                    });
-                }
+                let flowing = || {
+                    engine
+                        .interface()
+                        .map(|flowing| (flowing.refusals(), flowing.units_in_parts()))
+                };
+                self.answer(port, flowing, heard, cx);
             }
-        }
-
-        /// What the level's task is started with, `ENGINE` octets for its engine and `PORT` for the port's parts.
-        pub struct Start<T: Table, const ENGINE: usize, const PORT: usize> {
-            pub(crate) seen: MacSeen,
-            pub(crate) link: PortLink<T::Notify>,
-            pub(crate) ring: RingAtRest,
-            pub(crate) at: ServerAtRest,
-            pub(crate) rx: RxParts,
-            pub(crate) book: &'static mut TxBook,
-            pub(crate) arena: Arena<Buffers, PLACE>,
-            pub(crate) table: Placed<TxTable<DmaWindow, BUFFERS>>,
-            pub(crate) engine: &'static mut Ground<ENGINE>,
-            pub(crate) port: Lies<'static, Ground<PORT>>,
-            pub(crate) air: &'static mut Ground<{ size_of::<Air>() }>,
-            pub(crate) fragments: &'static mut Fragments,
-            pub(crate) net: Net<T>,
-            pub(crate) lanes: LevelLanes,
-            pub(crate) counts: Counts<T>,
-            /// This task is pended by it: of the controller's commands, and of a frame that it read.
-            pub(crate) notify: T::Notify,
-            pub(crate) identity: Identity,
-            pub(crate) cap: Option<Mbm>,
-            pub(crate) first: PortOn,
-            pub(crate) cycles: CycleCounter,
-            pub(crate) clock: SystemClock,
         }
 
         /// The data's level: an installation of the port, served until the controller has it released, and then the
@@ -747,7 +1024,7 @@ macro_rules! radio_of_a_role {
                 let mut installation = MaybeUninit::uninit();
                 let mut installation = TxInstallation::claim(&mut installation, arena, table);
                 let mut draws = Draws::of(identity.seed);
-                let LevelLanes {
+                let port::LevelLanes {
                     mut radio,
                     mut role,
                     mut up,
@@ -761,7 +1038,7 @@ macro_rules! radio_of_a_role {
                     let (identity, notify) = (&identity, &notify);
                     let counts = &mut counts;
                     pinned!(
-                        installed = branded::<PortPools<Layout>, _>(async move |mint, _grant| {
+                        installed = branded::<PortPools<$Layout>, _>(async move |mint, _grant| {
                             let Install {
                                 key,
                                 stopped,
@@ -772,7 +1049,7 @@ macro_rules! radio_of_a_role {
                             let tx = TxSide {
                                 book,
                                 installation,
-                                air: Air::build(air.lay()),
+                                air: TxAir::build(air),
                             };
                             let mut port = RolePort::<'_, '_, '_, T>::over(Rights::new(key), tx, parts);
                             let mut engine = $Engine::<'_, '_, '_, '_, T>::place(
