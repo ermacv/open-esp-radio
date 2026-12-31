@@ -20,7 +20,12 @@ use crate::station::{joins, leases, names, stands};
 use crate::{LINK, leaves};
 
 /// The rows that are told and not judged, for the question what the router's rates are to the station.
-const CASES: [Case; 3] = [
+const CASES: [Case; 4] = [
+    Case {
+        name: "lone-lengths",
+        within: Duration::from_secs(300),
+        run: lone_lengths,
+    },
     Case {
         name: "he-held",
         within: Duration::from_secs(600),
@@ -210,3 +215,32 @@ fn held_to<'a>(
 
 /// How long the router may take to give back what it held.
 const END: Duration = Duration::from_secs(40);
+
+/// MEASURE (tasks/772, 25): datagrams one by one at HE-MCS 0, a hundred of each length; the ear tells which the station
+/// answers.
+fn lone_lengths(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let network = Network::of(cx, RouterSecurity::Wpa3, demanding(HeBasicSet::To7))?;
+    names(cx, &network, Security::Wpa3, network.passphrase())?;
+    joins(cx, LINK)?;
+    let address = leases(cx, LINK)?;
+    let joined = Joined::at(cx, "", address, 20)?;
+    for (number, mcs) in [0_u8, 0, 4].into_iter().enumerate() {
+        let rate = HeldRate::He {
+            mcs,
+            guard: HeGuard::Ns800,
+        };
+        let held = Network::holds(cx, &format!("rate-{number}"), rate)?;
+        let ear = Listens::to_headers(cx, &format!("lengths-{number}-mcs{mcs}.pcap"))?;
+        let lengths = 160_usize..184;
+        for octets in lengths {
+            let datagram = vec![0x5a_u8; octets];
+            for _ in 0..100 {
+                let _sent = joined.socket.send(&datagram);
+                std::thread::sleep(Duration::from_millis(4));
+            }
+        }
+        let _heard = ear.ends_with_levels(joined.own)?;
+        held.end(END)?;
+    }
+    leaves(cx)
+}
