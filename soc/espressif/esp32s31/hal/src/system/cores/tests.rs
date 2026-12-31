@@ -17,9 +17,7 @@ use super::{
     restore_uart0_with, stop_with,
 };
 
-use oer_soc_espressif_family_boot::drivers::cores::{
-    CoreState, Stopped, park, prepare_reset, state,
-};
+use super::steps::{CoreState, Stopped};
 
 type HostRegisters<'a> = CoreControlRegisters<Host<'a>, Host<'a>, Host<'a>, Host<'a>, Host<'a>>;
 
@@ -95,15 +93,15 @@ fn the_owner_s_operations_borrow_the_words_until_a_fatal_path_holds_them() {
     let mut memory = Memory::new(0);
     let cell = memory.cell();
     assert_eq!(
-        operate(&cell, |words| state(words, Hart::SECONDARIES[0])),
+        operate(&cell, |words| words.state(Hart::SECONDARIES[0])),
         Ok(CoreState::Released)
     );
     assert_eq!(
-        operate(&cell, |words| park(words, Hart::SECONDARIES[0])),
+        operate(&cell, |words| words.park(Hart::SECONDARIES[0])),
         Ok(())
     );
     assert_eq!(
-        operate(&cell, |words| state(words, Hart::SECONDARIES[0])),
+        operate(&cell, |words| words.state(Hart::SECONDARIES[0])),
         Ok(CoreState::Held)
     );
     assert_eq!(
@@ -111,7 +109,7 @@ fn the_owner_s_operations_borrow_the_words_until_a_fatal_path_holds_them() {
         Ok([None, Some(Stopped::Held)])
     );
     assert_eq!(
-        operate(&cell, |words| state(words, Hart::SECONDARIES[0])),
+        operate(&cell, |words| words.state(Hart::SECONDARIES[0])),
         Err(CoresError::Stopped),
         "the fatal path keeps the words"
     );
@@ -267,7 +265,9 @@ fn a_lost_or_busy_election_touches_no_word() {
 #[test]
 fn the_reset_clears_the_boot_address_and_resets_and_stalls_the_other_hart() {
     let mut memory = Memory::new(0);
-    prepare_reset(&mut memory.registers(), crate::system::platform::BOOT_HART);
+    memory
+        .registers()
+        .prepare_reset(crate::system::platform::BOOT_HART);
     assert_eq!(memory.0[4][boot_addr_hp_core::OFFSET / 4], 0);
     let registers = memory.registers();
     assert!(registers.stall_requested(Hart::SECONDARIES[0].hart()));
@@ -536,7 +536,7 @@ mod launch {
         let mut memory = Memory::new(0);
         memory.0[4].fill(0);
         let mut words = memory.registers();
-        park(&mut words, HART);
+        words.park(HART);
         memory
     }
 
@@ -545,7 +545,7 @@ mod launch {
     }
 
     fn hart_state(cell: &ClaimCell<HostRegisters<'_>, ()>) -> CoreState {
-        operate(cell, |words| state(words, HART)).expect("installed words")
+        operate(cell, |words| words.state(HART)).expect("installed words")
     }
 
     #[test]
@@ -630,7 +630,7 @@ mod launch {
 fn a_reset_from_hart_one_lets_the_boot_hart_run_after_its_pulse() {
     let mut memory = Memory::new(0);
     let secondary = Hart::SECONDARIES[0].hart();
-    prepare_reset(&mut memory.registers(), secondary);
+    memory.registers().prepare_reset(secondary);
     assert_eq!(memory.0[4][boot_addr_hp_core::OFFSET / 4], 0);
     let registers = memory.registers();
     // A stall request for the boot hart would survive the system reset.

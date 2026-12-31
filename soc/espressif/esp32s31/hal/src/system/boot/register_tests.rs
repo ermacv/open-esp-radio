@@ -14,7 +14,6 @@ fn the_entropy_start_asserts_then_releases_the_generator_s_reset() {
         dictionaries::Reset, lp_peri_clkrst::LpPericlkrstRngInit,
     };
     use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
-    use oer_soc_espressif_family_boot::drivers::entropy;
 
     for fill in [0, u32::MAX] {
         let log = JournalLog::new(FromFacts);
@@ -30,16 +29,13 @@ fn the_entropy_start_asserts_then_releases_the_generator_s_reset() {
                 ),
                 LpPericlkrstRngInit::new(Block::hooked_at(&log, instances::LpPericlkrst)),
             );
-            entropy::start(
-                &mut generator,
-                &entropy::Profile {
-                    noise_source: U32::constant::<1>(),
-                    noise_position: U32::constant::<2>(),
-                    repetition_cutoff: U32::constant::<3>(),
-                    adaptive_cutoff: U32::constant::<4>(),
-                    startup_samples: 5,
-                },
-            );
+            generator.start(&crate::peripherals::entropy::Profile {
+                noise_source: U32::constant::<1>(),
+                noise_position: U32::constant::<2>(),
+                repetition_cutoff: U32::constant::<3>(),
+                adaptive_cutoff: U32::constant::<4>(),
+                startup_samples: 5,
+            });
         }
         let resets: Vec<Reset> = log
             .writes_of(|at| {

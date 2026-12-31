@@ -14,7 +14,6 @@ use oer_soc_espressif_esp32s31_pac::{
     lp_peri_clkrst::LpPericlkrstRngInit,
     trng::{Trng, TrngInit, clocks, debug_conf::HealthTestBypass},
 };
-use oer_soc_espressif_family_boot::drivers::entropy;
 
 use super::system_timer::Gate;
 
@@ -27,12 +26,21 @@ pub type TrngPlacement = At<instances::Trng>;
 /// Where the device's `RNG_CTRL` word lies.
 pub type RngClockPlacement = At<instances::LpPericlkrst>;
 
+/// What the generator is set up with.
+pub struct Profile {
+    pub noise_source: U32<5>,
+    pub noise_position: U32<5>,
+    pub repetition_cutoff: U32<9>,
+    pub adaptive_cutoff: U32<9>,
+    pub startup_samples: u16,
+}
+
 /// The generator's one set-up, the bootstrap's and the program's.
 ///
 /// SOURCE: ESP-IDF 4d80c1b2 `hal/esp32s31/include/hal/rng_ll.h:163-178`:
 /// noise source/position 0x10, repetition/adaptive cutoffs 0x1f/0x12,
 /// 1024 startup health-test samples.
-pub const PROFILE: entropy::Profile<U32<5>, U32<9>> = entropy::Profile {
+pub const PROFILE: Profile = Profile {
     noise_source: U32::constant::<0x10>(),
     noise_position: U32::constant::<0x10>(),
     repetition_cutoff: U32::constant::<0x1f>(),
@@ -70,12 +78,44 @@ impl<P: Placement, Q: Placement> Generator<P, Q> {
     }
 }
 
-impl<P: Placement + StandsOn<clocks::Peripheral, RngOpen>, Q: Placement> entropy::Registers
-    for Generator<P, Q>
-{
-    type Noise = U32<5>;
-    type Cutoff = U32<9>;
-    type Open = RngOpen;
+/// The generator's noise source and its health tests, started and stopped: the boot starts it, and the
+/// program's owner stops it at a failed health test and starts it again, by the one set-up that is
+/// here.
+///
+/// SOURCE: ESP-IDF 4d80c1b2 `hal/esp32s31/include/hal/rng_ll.h:163-193` (`rng_ll_enable`,
+/// `rng_ll_disable`).
+///
+/// No clock but these is its owner's to open: the vendor's loader keeps the fast RC oscillator on for it ("RNG always
+/// needs it", ESP-IDF 4d80c1b2 `rtc_clk_init.c`), and the generator starts and runs with that oscillator off
+/// (HW_S31_RANDOM_WORDS_WITHOUT_RC_FAST_20261230).
+impl<P: Placement + StandsOn<clocks::Peripheral, RngOpen>, Q: Placement> Generator<P, Q> {
+    /// Start the noise source and its health tests, from any state: the reset is a part of it.
+    /// Nothing waits for the startup test. The bus clock is open behind it, as the result shows.
+    pub(crate) fn start(&mut self, profile: &Profile) -> RngOpen {
+        let open = self.open_bus_clock();
+        // REDUNDANT: the block's own clock bit, set before the block's reset. The reset below
+        // clears it: behind this set-up it reads zero, and the words change with it at zero and
+        // at one alike (HW_S31_TRNG_CLOCK_BIT_LOST_TO_RESET_20261227). Not known: what the bit
+        // gates, and whether the reset's pulse needs it, and so it stays.
+        self.open_clock(&open);
+        self.assert_reset();
+        self.release_reset();
+        self.configure_noise(&open, profile);
+        self.configure_health_test(&open, profile.startup_samples);
+        self.enable_sampling(&open);
+        self.start_health_test(&open);
+        open
+    }
+
+    /// Stop the health tests and the noise source, and close the clocks: `open` ends with them, so that no word
+    /// of the generator is read until its next [`start`](Self::start).
+    fn stop(&mut self, open: RngOpen) {
+        self.end_health_tests(&open);
+        self.disable_sampling(&open);
+        self.close_clock(&open);
+        self.close_bus_clock(open);
+    }
+
     fn open_bus_clock(&mut self) -> RngOpen {
         self.clock.modify_rng_ctrl(|w| {
             w.set_lp_rng_clk_en(ClockGate::Enabled);
@@ -97,11 +137,7 @@ impl<P: Placement + StandsOn<clocks::Peripheral, RngOpen>, Q: Placement> entropy
             w.set_lp_rng_rst_en(Reset::Released);
         });
     }
-    fn configure_noise(
-        &mut self,
-        open: &RngOpen,
-        profile: &entropy::Profile<Self::Noise, Self::Cutoff>,
-    ) {
+    fn configure_noise(&mut self, open: &RngOpen, profile: &Profile) {
         self.words.opened(open).modify_conf(|w| {
             w.set_noise_source_sel(profile.noise_source)
                 .set_noise_pos_sel(profile.noise_position)
@@ -130,6 +166,7 @@ impl<P: Placement + StandsOn<clocks::Peripheral, RngOpen>, Q: Placement> entropy
     fn end_health_tests(&mut self, open: &RngOpen) {
         self.words.opened(open).trigger_debug_conf_health_test_end();
     }
+    /// Take sampling, the conditioner and the output mode off.
     fn disable_sampling(&mut self, open: &RngOpen) {
         self.words.opened(open).modify_conf(|w| {
             w.clear_random_output_mode()
@@ -142,6 +179,7 @@ impl<P: Placement + StandsOn<clocks::Peripheral, RngOpen>, Q: Placement> entropy
             w.clear_clk_en();
         });
     }
+    /// `open` shows nothing any more.
     fn close_bus_clock(&mut self, _open: RngOpen) {
         self.clock.modify_rng_ctrl(|w| {
             w.set_lp_rng_clk_en(ClockGate::Disabled);
@@ -348,7 +386,7 @@ impl<K: SettleCounter, P: Placement + StandsOn<clocks::Peripheral, RngOpen>, Q: 
     /// Start the stopped generator and give its startup test the time to fail: a flag that rises
     /// ends the wait, and the read behind it sees the flag.
     fn start_again(&mut self) -> RngOpen {
-        let open = entropy::start(&mut self.generator, &PROFILE);
+        let open = self.generator.start(&PROFILE);
         let trng = self.trng.opened(&open);
         for _ in 0..STARTUP_LOOKS {
             let look = settle(Settle::new(STARTUP_LOOK, &self.counter), || {
@@ -363,7 +401,7 @@ impl<K: SettleCounter, P: Placement + StandsOn<clocks::Peripheral, RngOpen>, Q: 
 
     /// Stop the generator at a failed test, whose state is [`State::Stopped`] already: what the draw answers.
     fn stop(&mut self, open: RngOpen) -> EntropyError {
-        entropy::stop(&mut self.generator, open);
+        self.generator.stop(open);
         EntropyError::HealthTest
     }
 

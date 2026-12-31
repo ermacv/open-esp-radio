@@ -83,12 +83,8 @@ impl BootProfile for S31 {
     type ArmedWatchdogs = ArmedWatchdogs;
     type SlowClock = super::SlowClockDevices;
 
-    const BUDGET: boot::BootBudget = boot::BOOT_BUDGET;
-    const LP_CORE_SLEEP: boot::BootWait = super::LP_CORE_SLEEP;
-    const ENTROPY: oer_soc_espressif_family_boot::drivers::entropy::Profile<
-        oer_portable_values_bounded::bits::U32<5>,
-        oer_portable_values_bounded::bits::U32<9>,
-    > = oer_soc_espressif_esp32s31_hal::peripherals::entropy::PROFILE;
+    const BUDGET: oer_soc_espressif_family_boot::wait::BootBudget = boot::BOOT_BUDGET;
+    const LP_CORE_SLEEP: oer_soc_espressif_family_boot::wait::BootWait = super::LP_CORE_SLEEP;
 
     fn claim(rights: Rights<Program>) -> Root {
         Root::take(rights)
@@ -154,7 +150,7 @@ impl BootProfile for S31 {
     }
     fn set_up_console(
         console: &mut Self::Console,
-        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+        deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<Text, oer_soc_espressif_family_boot::BootFailure> {
         match console.device.compare() {
             device::Found::AsWanted => Ok(text!("kept")),
@@ -170,12 +166,15 @@ impl BootProfile for S31 {
     fn start_timer(timer: Self::Timer) -> Result<Self::Monotonic, LatchStuck> {
         BootClock::start_initial_latch_check(timer.open_clock())
     }
+    fn initialize_soc(soc: &mut Self::Soc) {
+        soc.initialize();
+    }
     fn hold_lp_core(core: &mut Self::LpCore) {
         core.hold();
     }
     fn select_lp_fast(
         clock: &mut Self::LpFast,
-        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+        deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<(), oer_soc_espressif_family_boot::BootFailure> {
         Ok(fast::select(clock, &super::LP_FAST, deadline)?)
     }
@@ -219,7 +218,7 @@ impl BootProfile for S31 {
     fn take_flash(
         flash: &mut Self::Flash,
         caches: &mut Self::Caches,
-        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+        deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<
         oer_soc_espressif_family_boot::flash::FlashStart,
         oer_soc_espressif_family_boot::BootFailure,
@@ -252,7 +251,7 @@ impl BootProfile for S31 {
         flash: &mut Self::Flash,
         caches: &mut Self::Caches,
         tuning: Tuning<Self::TuningPages>,
-        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+        deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<
         oer_soc_espressif_family_boot::flash::FlashTiming,
         oer_soc_espressif_family_boot::BootFailure,
@@ -273,7 +272,7 @@ impl BootProfile for S31 {
                 flash: flash::FlashGeometry {
                     capacity: tuning.capacity,
                 },
-                timings: &boot::FLASH_TIMING_CANDIDATES,
+                timings: &flash::TIMING_CANDIDATES,
                 waits: super::TUNING_WAITS,
             },
             deadline,
@@ -283,7 +282,7 @@ impl BootProfile for S31 {
         clock: &mut Self::Clock,
         active: &mut Self::Active,
         voltage: &mut Self::CoreVoltage,
-        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+        deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<Text, oer_soc_espressif_family_boot::BootFailure> {
         let profile = boot::CpuProfile::DEFAULT.clock();
         let start = cpu_clock::bring_up(
@@ -333,7 +332,7 @@ impl BootProfile for S31 {
     fn automatic_voltage<'a>(
         voltage: &'a mut Self::CoreVoltage,
         pll: Self::SharedPll,
-        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+        deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<
         (
             Self::VoltageKept<'a>,
@@ -379,7 +378,7 @@ impl BootProfile for S31 {
     fn slow_clock(
         owner: &mut Self::SlowClock,
         watchdogs: &Self::Watchdogs,
-        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+        deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<
         oer_soc_espressif_family_boot::slow_clock::SlowClockRate,
         oer_soc_espressif_family_boot::BootFailure,
@@ -390,7 +389,7 @@ impl BootProfile for S31 {
         caches: &mut Self::Caches,
         start: u32,
         bytes: u32,
-        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+        deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<(), oer_soc_espressif_family_boot::BootFailure> {
         let lines = cache::Lines::cover(start, bytes).map_err(super::lines_refused)?;
         Ok(cache::publish(
@@ -403,7 +402,7 @@ impl BootProfile for S31 {
     fn open_secondary_fetch(
         caches: &mut Self::Caches,
         harts: u32,
-        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+        deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<(), oer_soc_espressif_family_boot::BootFailure> {
         if super::uses_second_core(harts) {
             cache::open_second_core(&mut caches.device, &cache::SUSPEND, deadline)?;
@@ -413,7 +412,7 @@ impl BootProfile for S31 {
     fn bias_reference(
         voltage: &Self::CoreVoltage,
         bus: &mut boot::AnalogBusOn<'_>,
-        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+        deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<
         oer_soc_espressif_family_boot::bias::BiasTaken,
         oer_soc_espressif_family_boot::BootFailure,
@@ -434,7 +433,7 @@ impl BootProfile for S31 {
     fn brownout(
         owner: &mut Self::Brownout,
         bus: &mut boot::AnalogBusOn<'_>,
-        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+        deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<(), oer_soc_espressif_family_boot::BootFailure> {
         super::apply_brownout(owner, bus, deadline)
     }
@@ -453,7 +452,7 @@ impl BootProfile for S31 {
         analog: &mut Self::AnalogBusOn<'_>,
         active: &mut Self::Active,
         caches: &mut Self::Caches,
-        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+        deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<
         (
             &'static mut [u8],
@@ -505,7 +504,10 @@ impl BootProfile for S31 {
         .map_err(|not_mapped| not_mapped.failure());
         let mut code = || {
             let mut sensor = sensor.settled_by(deadline.clock(), |left| {
-                deadline.hold(boot::BootWait::new("temperature-sensor", left)?)
+                deadline.hold(oer_soc_espressif_family_boot::wait::BootWait::new(
+                    "temperature-sensor",
+                    left,
+                )?)
             })?;
             Ok::<_, oer_soc_espressif_family_boot::wait::WaitFailure>(SensorCode(
                 sensor.reader().code().get(),

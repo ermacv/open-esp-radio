@@ -114,8 +114,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ),
     ("ExecutorPlatform::debugger_connected", SAMPLED_BIT),
     ("Registers::rtc_wake_pending", SAMPLED_BIT),
-    ("RuntimeRegisters::held", SAMPLED_BIT),
-    ("RuntimeRegisters::is_stalled", SAMPLED_BIT),
     (
         "SequenceSpace::precedes",
         "predicate: sequence-number order (IEEE 802.11 modulo arithmetic)",

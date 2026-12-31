@@ -42,10 +42,11 @@ impl SlowClockRate {
         let Some(hertz) = product.checked_div(crystal_cycles.get() as u64) else {
             return Err(SlowClockFailure::NoCount);
         };
-        if hertz > u32::MAX as u64 {
+        // A rate that fits 32 bits has a zero upper half.
+        let [a, b, c, d, 0, 0, 0, 0] = hertz.to_le_bytes() else {
             return Err(SlowClockFailure::RateOutOfRange);
-        }
-        match Hertz::new(hertz as u32) {
+        };
+        match Hertz::new(u32::from_le_bytes([a, b, c, d])) {
             Some(rate) => Ok(Self {
                 slow_cycles,
                 crystal_cycles,

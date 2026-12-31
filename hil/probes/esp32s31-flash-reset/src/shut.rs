@@ -26,7 +26,6 @@ use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache};
 use oer_soc_espressif_esp32s31_drivers_flash::{self as flash, FlashGeometry, WINDOW};
-use oer_soc_espressif_esp32s31_hal::system::boot::COMMAND_WAIT;
 use oer_soc_espressif_esp32s31_hal::system::root::FlashParts;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{FlashControllerPlaced, FlashPortPlaced};
 use oer_soc_espressif_family_boot::mmu::Flash as FlashMemory;
@@ -456,7 +455,7 @@ fn reads(
                 .ok_or(ShutFailure::Command)?,
         };
         for half in words {
-            flash::read(port, flash, from, half, COMMAND_WAIT, &deadline)
+            flash::read(port, flash, from, half, flash::COMMAND_WAIT, &deadline)
                 .map_err(|_| ShutFailure::Command)?;
             from = from.checked_add(HALF_BYTES).ok_or(ShutFailure::Command)?;
         }

@@ -17,7 +17,6 @@ use oer_soc_espressif_esp32s31_pac::{
     trng::{self, crc_sync_data, debug_conf, int_raw},
 };
 use oer_soc_espressif_esp32s31_testing_models::regions;
-use oer_soc_espressif_family_boot::drivers::entropy;
 
 use super::super::{
     Entropy, EntropyError, EntropyRegisters, EntropyStatus, Gate, Generator, PROFILE, RngOpen,
@@ -197,10 +196,47 @@ fn a_refused_draw_stops_the_generator() {
         let refused = stores(log);
         // The stop alone, of a generator that runs.
         over(Chip::new(false, 0, Duration::ZERO), |log, mut entropy| {
-            entropy::stop(&mut entropy.generator, RngOpen(()));
+            entropy.generator.stop(RngOpen(()));
             assert_eq!(refused, stores(log), "the stop, whole, and nothing else");
         });
     });
+}
+
+/// The start and the stop against the atoms that each is made of. The stop ends the tests before it
+/// takes what feeds them, and the bus clock, by which the other words are reached, last.
+#[test]
+fn the_generator_starts_behind_its_reset_and_its_stop_closes_the_bus_clock_last() {
+    let made = |step: fn(&mut Generator<Hooked<'_, Log, _>, Hooked<'_, Log, _>>)| {
+        over(Chip::new(false, 0, Duration::ZERO), |log, mut entropy| {
+            let before = stores(log).len();
+            step(&mut entropy.generator);
+            stores(log).split_off(before)
+        })
+    };
+    let started = made(|generator| {
+        let open = generator.open_bus_clock();
+        generator.open_clock(&open);
+        generator.assert_reset();
+        generator.release_reset();
+        generator.configure_noise(&open, &PROFILE);
+        generator.configure_health_test(&open, PROFILE.startup_samples);
+        generator.enable_sampling(&open);
+        generator.start_health_test(&open);
+    });
+    assert_eq!(
+        made(|generator| {
+            let _: RngOpen = generator.start(&PROFILE);
+        }),
+        started
+    );
+    let stopped = made(|generator| {
+        let open = RngOpen(());
+        generator.end_health_tests(&open);
+        generator.disable_sampling(&open);
+        generator.close_clock(&open);
+        generator.close_bus_clock(open);
+    });
+    assert_eq!(made(|generator| generator.stop(RngOpen(()))), stopped);
 }
 
 /// The draw's start is the bootstrap's: the same stores in the same order.
@@ -211,9 +247,9 @@ fn the_next_draw_starts_by_the_bootstrap_s_set_up() {
         let before = stores(log).len();
         assert_eq!(entropy.random(), Ok(WORD));
         let drawn = stores(log).split_off(before);
-        entropy::stop(&mut entropy.generator, RngOpen(()));
+        entropy.generator.stop(RngOpen(()));
         let before = stores(log).len();
-        entropy::start(&mut entropy.generator, &PROFILE);
+        entropy.generator.start(&PROFILE);
         assert_eq!(drawn, stores(log).split_off(before));
     });
 }

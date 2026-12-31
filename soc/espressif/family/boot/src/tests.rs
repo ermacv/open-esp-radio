@@ -1,6 +1,4 @@
-//! The sequences over recording fakes of the register traits, timed on
-//! virtual time: each test checks which operations run in which order and
-//! how a wait ends, never a word's address.
+//! The waits, the mapping and what is reported, timed on virtual time.
 
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_model::VirtualClock;
@@ -9,7 +7,6 @@ use oer_portable_time_values::Duration;
 mod flash;
 mod mmu;
 mod slow_clock;
-mod soc_drivers;
 mod wait;
 
 /// Virtual time that moves `step` at every read, as a busy-polling boot

@@ -179,7 +179,6 @@ is gone both fail, so every list only shrinks:
   family onto a chip, from portable support onto a protocol or chip;
 - `FIRMWARE_SOURCES_INCLUDED`: `#[path]` inclusions of an image's sources
   (`hil/images`, `hil/probes`, `examples`) from any other root;
-- `HAL_SEQUENCES`: HAL files that wait;
 - `WAITING_DEVIATIONS`: files of a protocol package that must not wait and
   still does;
 - `HAL_DECISIONS`: HAL files and directories that decide, by production
@@ -228,12 +227,6 @@ is gone both fail, so every list only shrinks:
 - A state is a sum (`CLAUDE.md`). Clippy's `struct_excessive_bools` and
   `fn_params_excessive_bools` are errors in an image's code, at
   `max-struct-bools = 1` and `max-fn-params-bools = 0`.
-  The packages outside the Wi-Fi path not yet clean, by the list
-  `DEFERRED_BOOL_LINTS`, each with its two counts (a record) and what
-  cleans it, expect the lints at their crate root with that step as the
-  reason; the list only shrinks, each package emptied by the request that
-  writes its code last, and a row whose root expects neither lint fails
-  (`every_deferred_package_still_expects_a_bool_lint`).
   The PAC alone, whose generated value forms of a one-bit field
   (`assign_`, `retain_…_if`, `with_…_assigned`, `store_assign_`) take the
   bit's value as a `bool` (a literal has the pair without an argument),
@@ -457,9 +450,8 @@ roots, as the HAL scan below does, and compares what it finds with its list:
 modules of `oer-soc-espressif-esp32s31-hal` from its crate root and counts, per file, the
 identifiers `async`, `await`, `Poll`, `Waker`, `poll_fn`, `loop`,
 `spin_loop`, `Instant`, `BootWait` and any identifier containing
-`deadline`. Each file with markers is listed with its exact count:
-`HAL_SEQUENCES` with the module change that removes it
-(`HAL_SEQUENCE_REMOVAL`), or `HAL_MARKERS_IN_ATOMS` with what a review found
+`deadline`. Each file with markers is listed with its exact count in
+`HAL_MARKERS_IN_ATOMS`, with what a review found
 each marker to be (a terminal halt, a scope that awaits its caller's body and waits for
 nothing itself). A new file, a higher count, a lower
 count and a stale entry all fail.

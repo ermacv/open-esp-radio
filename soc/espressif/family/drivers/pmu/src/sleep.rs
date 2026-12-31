@@ -117,12 +117,16 @@ pub enum SleepError {
 }
 
 /// The PMU's raw sleep outcome, read without acknowledgement.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct RawOutcome {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RawOutcome {
+    /// Neither status is raised: the PMU is not through with the request.
+    Pending,
     /// A wake source woke the HP system.
-    pub woke: bool,
+    Woke,
     /// A reject source refused the request.
-    pub rejected: bool,
+    Rejected,
+    /// Both statuses are raised.
+    WokeAndRejected,
 }
 
 /// Outcome polls between two readings of the LP timer.
@@ -285,16 +289,18 @@ pub fn sleep_until<R: Registers>(
 fn poll<R: Registers>(registers: &mut R, give_up_after: Count) -> Result<Outcome, SleepError> {
     let mut polls: u32 = 0;
     loop {
-        let raw = registers.outcome(Access::new());
-        if raw.rejected {
-            return Ok(Outcome::Rejected {
-                causes: registers.reject_causes(Access::new()),
-            });
-        }
-        if raw.woke {
-            return Ok(Outcome::Woke {
-                causes: registers.wake_causes(Access::new()),
-            });
+        match registers.outcome(Access::new()) {
+            RawOutcome::Rejected | RawOutcome::WokeAndRejected => {
+                return Ok(Outcome::Rejected {
+                    causes: registers.reject_causes(Access::new()),
+                });
+            }
+            RawOutcome::Woke => {
+                return Ok(Outcome::Woke {
+                    causes: registers.wake_causes(Access::new()),
+                });
+            }
+            RawOutcome::Pending => {}
         }
         polls = polls.wrapping_add(1);
         if polls.is_multiple_of(POLLS_PER_TIMER_READ) {

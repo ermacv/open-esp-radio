@@ -3,7 +3,7 @@ use oer_portable_values_counter::Hertz;
 
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{ClockRates, MAX_MEM, MemDivider};
 
-use super::{BOOT_BUDGET, BOOTLOADER_RTC_WATCHDOG, CpuProfile, CpuRoot, FLASH_TIMING_CANDIDATES};
+use super::{BOOT_BUDGET, BOOTLOADER_RTC_WATCHDOG, CpuProfile, CpuRoot};
 
 #[test]
 fn the_default_profile_is_the_fast_one() {
@@ -47,10 +47,4 @@ fn both_profiles_share_the_cpll_so_switching_never_recalibrates_it() {
 fn the_boot_leaves_the_bootloader_most_of_its_rtc_watchdog() {
     let left = BOOTLOADER_RTC_WATCHDOG.saturating_sub(BOOT_BUDGET.duration());
     assert!(left >= Duration::from_secs(5), "{left:?}");
-}
-
-#[test]
-fn the_sweep_has_a_candidate_per_mask_bit() {
-    assert!(FLASH_TIMING_CANDIDATES.len() <= 16);
-    assert_eq!(FLASH_TIMING_CANDIDATES[1].extra_dummy.get(), 0);
 }
