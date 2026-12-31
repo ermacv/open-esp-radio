@@ -224,7 +224,8 @@ impl<P: Placement> Mac<P> {
     /// goes by contention from there. A PPDU with software's HE Control is none
     /// that the vendor prepares (`libpp[hal_mac_tx.o]::mac_tx_set_hesig`).
     /// Nothing calls this: no chain of the port goes as an answer, and without
-    /// it the MAC answers a Trigger with a QoS Null.
+    /// it the MAC answers a Trigger with a QoS Null. An aggregate of such a queue that goes by contention carries the queue's
+    /// buffer status, where its frames have the place for an HE Control: `HW_WIFIMAC_BSR_CONTROL_OF_A_PREPARED_QUEUE_20261231`.
     ///
     /// The queue's word is read once, before all: of it the vendor keeps one
     /// bit. The validity bit is the last edge and its publication. No read
