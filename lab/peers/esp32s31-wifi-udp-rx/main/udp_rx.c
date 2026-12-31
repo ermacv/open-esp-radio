@@ -1356,6 +1356,50 @@ static void command_track(char **argv, int argc)
     reply_ok("TRACK");
 }
 
+/* MEASURE: `SPEAK <ms>`: datagrams of 200 octets to the gateway's port 9, one always waiting, for so long. */
+static void speaker(void *argument)
+{
+    static uint8_t octets[200];
+    uint32_t sent = 0;
+    uint32_t refused = 0;
+    int64_t until = esp_timer_get_time() + (int64_t)(uintptr_t)argument * 1000;
+    esp_netif_ip_info_t info = { 0 };
+    int handle = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (handle >= 0 && esp_netif_get_ip_info(s_netif, &info) == ESP_OK) {
+        struct sockaddr_in to = { 0 };
+        to.sin_family = AF_INET;
+        to.sin_port = htons(9);
+        to.sin_addr.s_addr = info.gw.addr;
+        while (esp_timer_get_time() < until) {
+            if (sendto(handle, octets, sizeof(octets), 0, (struct sockaddr *)&to, sizeof(to)) < 0) {
+                refused++;
+                vTaskDelay(1);
+            } else {
+                sent++;
+            }
+        }
+    }
+    if (handle >= 0) {
+        close(handle);
+    }
+    printf("@SPOKE sent=%" PRIu32 " refused=%" PRIu32 "\n", sent, refused);
+    vTaskDelete(NULL);
+}
+
+static void command_speak(char **argv, int argc)
+{
+    unsigned long millis = 0;
+    if (argc != 2 || !parse_unsigned(argv[1], 600000, &millis)) {
+        reply_error("SPEAK", "invalid");
+        return;
+    }
+    if (xTaskCreate(speaker, "speaker", 4096, (void *)(uintptr_t)millis, 3, NULL) != pdPASS) {
+        reply_error("SPEAK", "task");
+        return;
+    }
+    reply_ok("SPEAK");
+}
+
 static void dispatch(char *line)
 {
     char *argv[7];
@@ -1370,6 +1414,8 @@ static void dispatch(char *line)
         command_join(argv, argc);
     } else if (strcmp(argv[0], "LEVEL") == 0 && argc == 1) {
         command_level();
+    } else if (strcmp(argv[0], "SPEAK") == 0) {
+        command_speak(argv, argc);
     } else if (strcmp(argv[0], "RX") == 0) {
         command_rx(argv, argc);
     } else if (strcmp(argv[0], "REPORT") == 0) {

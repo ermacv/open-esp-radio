@@ -2523,6 +2523,7 @@ version = "0.1.0"
 dependencies = [
  "oer-hil-host-air",
  "oer-hil-host-harness",
+ "oer-hil-scenarios-station",
  "oer-hil-services-wifi-port",
  "oer-lab-records",
  "oer-protocols-hil-protocol",

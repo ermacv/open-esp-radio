@@ -4,15 +4,15 @@
 mod beside;
 mod foreign;
 mod hart;
-mod he;
+pub mod he;
 mod held;
 mod life;
-mod measured;
-mod network;
+pub mod measured;
+pub mod network;
 mod overlap;
 mod station;
 mod traffic;
-mod turns;
+pub mod turns;
 mod two;
 
 use std::time::{Duration, Instant};

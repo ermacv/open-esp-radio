@@ -36,7 +36,9 @@ const ROLES: &[Role] = &[
     Role::new("b", IMAGE, &[Request::KEYS]),
     Role::new("c", IMAGE, &[Request::KEYS]),
 ];
-const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
+const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES)
+    .using_air_exclusively()
+    .visited_by(oer_hil_scenarios_station::turns::VENDORS);
 
 const CASES: [Case; 20] = [
     Case {
@@ -257,6 +259,7 @@ fn main() -> oer_hil_host_harness::Main {
             he_bounds::CASES,
             nav::CASES,
             nav::ON_BOTH,
+            nav::BESIDE_THE_VENDORS,
             Group::built(&[(AP, &["access-point"]), ("b", &["both"])], &BOTH),
         ],
     )

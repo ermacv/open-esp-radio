@@ -1048,3 +1048,142 @@ fn status(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     ear::heard(listening).map(|_| ())
 }
+
+/// MEASURE (tasks/772, 23): the vendor's station is a guest on `b`, in the stand's router's network.
+pub(crate) const BESIDE_THE_VENDORS: Group = Group::built(
+    &[(AP, &["he"]), ("b", &["he"]), ("c", &["he"])],
+    &[Case {
+        name: "the-vendors-nav",
+        within: Duration::from_secs(300),
+        run: the_vendors_nav,
+    }],
+)
+.leasing(&oer_hil_scenarios_station::network::NEEDS);
+
+/// The color of the network whose beacon has the HE Operation element in `heard` (IEEE Std 802.11-2024, 9.4.2.249).
+fn color_of(heard: &[u8], bssid: [u8; 6]) -> Option<u8> {
+    let at = heard
+        .windows(6)
+        .enumerate()
+        .filter(|(_, six)| **six == bssid);
+    at.filter_map(|(at, _)| heard.get(at..at.checked_add(400)?))
+        .find_map(|beacon| {
+            beacon.windows(7).find_map(|element| match *element {
+                [0xff, 7..=17, 36, _, _, _, color] if color >> 7 == 0 => Some(color & 0x3f),
+                _ => None,
+            })
+        })
+}
+
+/// MEASURE (tasks/772, 23): the vendor's station has a frame waiting always; when its next goes behind a PPDU that breaks and
+/// says by its signal field for how long the medium is taken, by the laptop's clock. The RTS that is answered is the
+/// control: a reservation that every station keeps.
+fn the_vendors_nav(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    use oer_hil_scenarios_station::{he, network::Network, turns};
+    use oer_lab_records::router::{HeBasicSet, RouterSecurity};
+    let [asks, speaks] = STATIONS;
+    boot(cx)?;
+    let third = start(cx, AP)?.station;
+    let _speaker = start(cx, speaks)?;
+    for (role, peer) in [(AP, Cycle::AP), (speaks, third)] {
+        let link = Join {
+            at: 0,
+            peer,
+            protection: Protection::Open,
+            traffic: Traffic::Qos,
+            reserves: Reserves::Nothing,
+        };
+        join(cx, role, link)?;
+    }
+    let network = Network::of(cx, RouterSecurity::Wpa3, he::demanding(HeBasicSet::To7))?;
+    let mut guest = cx.guest(asks, turns::PROTOCOL)?;
+    let joined = turns::comes(&mut guest, "vendors-", &network, "he20")?;
+    let own = joined.own.octets();
+    guest.case().measure("vendors/own", serde_json::json!(own));
+    guest.ask("SPEAK 60000", STEP)?;
+    let none = Cycle {
+        reserves: None,
+        ended_by: None,
+        end_after_millis: 0,
+        airs: [None; 2],
+        rest_millis: 12,
+        holds: [None; 2],
+        trigger: None,
+        after_millis: 0,
+        times: 100,
+    };
+    let row = |cx: &mut Cx<'_>, name: &str, cycle: Cycle| -> Result<Vec<u8>, Failure> {
+        let listening = ear::the_laptop_listens(cx, &format!("vendors-{name}.pcap"), CHANNEL)?;
+        let went = cx.device(speaks)?.call(cycles(cycle), STEP)?;
+        std::thread::sleep(Duration::from_millis(300));
+        let (heard, _) = ear::heard(listening)?;
+        cx.measure(
+            format!("vendors/{name}"),
+            serde_json::json!(format!("{went:?}")),
+        );
+        Ok(heard)
+    };
+    let first = row(
+        guest.case(),
+        "foreign-untold",
+        Cycle {
+            airs: [air(FOREIGN, 127, true), None],
+            ..none
+        },
+    )?;
+    // The access point of the station's own frames: their first address.
+    let bssid = first
+        .windows(12)
+        .find(|part| part.get(6..) == Some(own.as_slice()))
+        .and_then(|part| <[u8; 6]>::try_from(part.get(..6)?).ok());
+    let color = bssid.and_then(|bssid| color_of(&first, bssid));
+    guest
+        .case()
+        .measure("vendors/color", serde_json::json!(color));
+    for (name, cycle) in [
+        (
+            "foreign-4096",
+            Cycle {
+                airs: [air(FOREIGN, LONG, true), None],
+                ..none
+            },
+        ),
+        (
+            "own-4096",
+            Cycle {
+                airs: [air(color.unwrap_or(0), LONG, true), None],
+                ..none
+            },
+        ),
+        (
+            "colorless-4096",
+            Cycle {
+                airs: [air(0, LONG, true), None],
+                ..none
+            },
+        ),
+        (
+            "rts-8288",
+            Cycle {
+                reserves: Some((Stranger, Third, false)),
+                rest_millis: 0,
+                after_millis: 12,
+                ..none
+            },
+        ),
+        (
+            "foreign-4096-again",
+            Cycle {
+                airs: [air(FOREIGN, LONG, true), None],
+                ..none
+            },
+        ),
+    ] {
+        let _heard = row(guest.case(), name, cycle)?;
+    }
+    let level = guest.ask("LEVEL", STEP)?;
+    guest
+        .case()
+        .measure("vendors/level", serde_json::json!(format!("{level:?}")));
+    guest.ends()
+}
