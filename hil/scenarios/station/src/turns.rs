@@ -26,7 +26,12 @@ pub const PROTOCOL: u32 = 5;
 /// The next is 18, which with the antenna's gain goes over the rule.
 const POWER: u8 = 66;
 
-const CASES: [Case; 4] = [
+const CASES: [Case; 5] = [
+    Case {
+        name: "the-vendors-lone-lengths",
+        within: Duration::from_secs(400),
+        run: lone_lengths,
+    },
     Case {
         name: "by-turns",
         within: Duration::from_secs(1_800),
@@ -99,6 +104,24 @@ fn with_stbc(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let network = Network::of(cx, RouterSecurity::Wpa3, demanding(HeBasicSet::To7))?;
     let rows = [OWN, below(OWN, 9)];
     the_vendors(cx, "vendors-", &network, ("he20-stbc", &rows)).map(drop)
+}
+
+/// MEASURE (tasks/772, 25): the vendor's answers to pings of 100 to 339 octets, twenty of each: by the ear, which of its
+/// lone frames the router takes.
+fn lone_lengths(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let network = Network::of(cx, RouterSecurity::Wpa3, demanding(HeBasicSet::To7))?;
+    let mut guest = cx.guest(DUT, PROTOCOL)?;
+    let joined = comes(&mut guest, "vendors-", &network, "he20")?;
+    let ear = Listens::to_headers(guest.case(), "vendors-lengths.pcap")?;
+    for octets in 100..340 {
+        let _said = std::process::Command::new("ping")
+            .args(["-n", "-q", "-i", "0.01", "-c", "20", "-W", "1", "-s"])
+            .arg(octets.to_string())
+            .arg(joined.address.to_string())
+            .output();
+    }
+    let _heard = ear.ends_with_levels(joined.own)?;
+    guest.ends()
 }
 
 /// Which frames of the two are compared: both answer the router's chains by them, some 350 a second.
