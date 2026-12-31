@@ -960,6 +960,51 @@ fn one_peer_takes_no_more_than_its_share() {
     assert_eq!(none.replies(0), [(0, Said::Declined(5))]);
 }
 
+/// Whatever is asked in whatever order: a TID 0 is declined for want of a bank alone, another TID has one a peer and
+/// leaves the banks that are kept.
+#[test]
+fn best_effort_has_an_agreement_whoever_asked_first() {
+    const KEPT: usize = 2;
+    const TIDS: [u8; 3] = [0, 6, 7];
+    let asks_of = |at: usize| (u8::try_from(at / 3).unwrap(), TIDS[at % 3]);
+    let mut declined = [0; 2];
+    for order in 0..9_usize.pow(4) {
+        let mut bench = Bench::<4, 16, 8>::shared(BankShare::best_effort_first(2));
+        let mut has: Vec<(u8, u8)> = Vec::new();
+        for turn in 0..4 {
+            let (of, tid) = asks_of(order / 9_usize.pow(turn) % 9);
+            let _ = bench.offer(client(of), asks(5, tid, 8, 0));
+            let free = 4 - has.len();
+            let runs = has.contains(&(of, tid));
+            let may = runs
+                || if tid == 0 {
+                    free > 0
+                } else {
+                    free > KEPT && !has.iter().any(|(whose, other)| *whose == of && *other != 0)
+                };
+            let said = if may {
+                Said::Accepted(5)
+            } else {
+                declined[usize::from(tid == 0)] += 1;
+                Said::Declined(5)
+            };
+            let answer = bench.replies(of);
+            assert!(
+                answer.contains(&(tid, said)),
+                "{order}: {has:?}, {of} {tid}: {answer:?}"
+            );
+            if may && !runs {
+                has.push((of, tid));
+            }
+        }
+    }
+    assert!(declined[0] > 0, "another TID was declined somewhere");
+    assert_eq!(
+        declined[1], 0,
+        "three peers have a TID 0 each of four banks"
+    );
+}
+
 /// A frame retained in the last place makes the oldest hole give way,
 /// whoever has it: what waited behind it goes, and the newcomer stays.
 #[test]
