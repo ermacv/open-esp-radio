@@ -327,6 +327,8 @@ pub enum Raw {
         control: bool,
         data: bool,
         row: u8,
+        /// The queue prepared for a Trigger too, with so much waiting, in steps of sixteen octets.
+        armed: Option<u16>,
     },
     /// A Trigger of the kind (0, Basic; 4, BSRP) of `ap` for the identifier (IEEE Std 802.11ax-2021, 9.3.1.22), as tasks/750 had it.
     Trigger {
@@ -380,6 +382,7 @@ impl Raw {
                 control,
                 data,
                 row,
+                ..
             } => {
                 put(&[
                     if *data { 0x88 } else { 0xc8 },

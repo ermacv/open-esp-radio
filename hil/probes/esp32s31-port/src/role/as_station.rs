@@ -260,6 +260,23 @@ pub(crate) fn raw(
         let word = measured_word(0x2010_4c80);
         measure_word(0x2010_4c80, word & !(1 << 12) | (air >> 16 & 1) << 12);
     }
+    oer_ip_espressif_wifi_mac_block::ARMED.store(
+        match *asked {
+            oer_hil_services_wifi_port::Raw::Status {
+                armed: Some(waits),
+                tid,
+                control,
+                data,
+                ..
+            } => {
+                // The header, the FCS, the HE Control and the body.
+                let length = 30 + u32::from(control) * 4 + u32::from(data) * 100;
+                1 << 31 | u32::from(tid & 7) << 26 | length << 13 | u32::from(waits & 0x1fff)
+            }
+            _ => 0,
+        },
+        core::sync::atomic::Ordering::SeqCst,
+    );
     oer_ip_espressif_wifi_mac_block::AIR.store(
         if let Goes::ByAir(air) = goes { air } else { 0 },
         core::sync::atomic::Ordering::SeqCst,

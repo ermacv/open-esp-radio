@@ -598,6 +598,12 @@ oer_soc_espressif_family_contracts_layout::zeroed_static! {
 }
 
 oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE (tasks/772, 19): the next HE queue is prepared for a Trigger too: what waits in 12:0, sixteen octets a step,
+    /// the MPDU's length in 25:13, the TID in 28:26, and 31 set.
+    pub static ARMED: core::sync::atomic::AtomicU32 = zeroed in critical_bss "armed";
+}
+
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
     /// MEASURE (tasks/772, 23): the reservation that an HE PPDU makes by its signal field.
     pub static AIR: core::sync::atomic::AtomicU32 = zeroed in critical_bss "air";
 }
@@ -1525,6 +1531,32 @@ impl<P: Placement> Mac<P> {
         self.words.modify_he_control_config(bank, |w| {
             w.assign_software_he_control_enable(software_he_control_enabled);
         });
+        // MEASURE (tasks/772, 19): as `mac_tx_set_tb` does beside the queue's own turn.
+        let armed = ARMED.load(core::sync::atomic::Ordering::SeqCst);
+        if armed >> 31 == 1 {
+            use super::trigger_queue::{
+                MacHeMpduLength, MacHeTbProgram, MacHeTbQueue, MacHeTbTidLimit,
+            };
+            let of = MacHeTbQueue::ALL
+                .into_iter()
+                .find(|of| of.queue().number() == queue.number());
+            let length = MacHeMpduLength::new(U32::field::<13>(armed));
+            if let Some((of, length)) = of.zip(length) {
+                let tid = super::MacHeTid::every().find(|tid| tid.get() as u32 == armed >> 26 & 7);
+                let program = tid.map(|tid| {
+                    MacHeTbProgram::new(
+                        MacHeTbTidLimit::Four,
+                        of,
+                        tid,
+                        (length, &[]),
+                        U32::field::<0>((armed & 0x1fff) << 4),
+                    )
+                });
+                if let Some(Ok(program)) = program {
+                    self.prepare_he_trigger_based_queue(program);
+                }
+            }
+        }
         // The complete parent selects and publishes the data/RTS power pair
         // only after the HE-Control leaf returns.
         self.publish_power(

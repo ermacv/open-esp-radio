@@ -860,7 +860,7 @@ fn count(cx: &mut Cx<'_>, install: Option<u16>) -> Result<[u16; 4], Failure> {
 }
 
 /// MEASURE (tasks/772, 19): the words of a row, and what they are for.
-type Words = (&'static str, &'static [u32]);
+type Words = (&'static str, &'static [u32], Option<u16>);
 /// Sixteen octets a step.
 const fn software(queue: u32, octets: u32) -> u32 {
     0xf600_0000 | queue << 17 | octets >> 4
@@ -908,72 +908,64 @@ const PLAIN: [u32; 20] = [
     empty(0),
     update(1),
 ];
-const S0: u32 = software(0, 1_600);
 const S1: u32 = software(1, 3_200);
 const S2: u32 = software(2, 6_400);
 const S3: u32 = software(3, 12_800);
-const E4: u32 = software(4, 25_600);
-const E5: u32 = software(5, 51_200);
-const E6: u32 = software(6, 102_400);
-const E7: u32 = software(7, 204_800);
-const STATUS: [Words; 24] = [
-    ("empty", &[]),
-    ("software-0", &[S0]),
-    ("software-0-valid", &[S0, valid(1, 0)]),
-    ("software-1-valid", &[S1, valid(2, 0)]),
-    ("software-2-valid", &[S2, valid(4, 0)]),
-    ("software-3-valid", &[S3, valid(8, 0)]),
-    ("software-four", &[S0, S1, S2, S3]),
-    ("software-four-valid", &[S0, S1, S2, S3, valid(15, 0)]),
+const STATUS: [Words; 22] = [
+    ("not-armed", &[], None),
+    ("not-armed-others", &[S1, S2, S3, valid(14, 0)], None),
+    ("armed-nothing", &[], Some(0)),
+    ("armed-48", &[], Some(3)),
+    ("armed-1600", &[], Some(100)),
+    ("armed-4064", &[], Some(254)),
+    ("armed-4096", &[], Some(256)),
+    ("armed-5000", &[], Some(313)),
+    ("armed-64k", &[], Some(4_064)),
+    ("armed-128k", &[], Some(8_000)),
+    ("armed-one-other", &[S1, valid(2, 0)], Some(100)),
+    ("armed-others", &[S1, S2, S3, valid(14, 0)], Some(100)),
+    ("armed-others-not-valid", &[S1, S2, S3], Some(100)),
     (
-        "software-four-valid-tids",
-        &[S0, S1, S2, S3, valid(15, 0xff)],
+        "armed-others-minds-valid",
+        &[S1, S2, S3, valid(2, 0), options(0x041, 1)],
+        Some(100),
     ),
     (
-        "software-eight-valid",
-        &[S0, S1, S2, S3, E4, E5, E6, E7, valid(255, 0)],
-    ),
-    ("hardware-0", &[hardware(0, 1_600)]),
-    ("hardware-0-valid", &[hardware(0, 1_600), valid(1, 0)]),
-    (
-        "hardware-four-valid",
-        &[
-            hardware(0, 1_600),
-            hardware(1, 3_200),
-            hardware(2, 6_400),
-            hardware(3, 12_800),
-            valid(15, 0),
-        ],
-    ),
-    ("both-0-valid", &[S0, hardware(0, 6_400), valid(1, 0)]),
-    (
-        "minds-valid",
-        &[S0, S1, S2, S3, valid(1, 0), options(0x041, 1)],
+        "armed-others-method-0",
+        &[S1, S2, S3, valid(14, 0), options(0x1c0, 1)],
+        Some(100),
     ),
     (
-        "no-qos-update",
-        &[S0, S1, S2, S3, valid(15, 0), options(0x181, 1)],
+        "armed-others-method-2",
+        &[S1, S2, S3, valid(14, 0), options(0x1c2, 1)],
+        Some(100),
     ),
     (
-        "no-method",
-        &[S0, S1, S2, S3, valid(15, 0), options(0x1c0, 1)],
+        "armed-others-method-3",
+        &[S1, S2, S3, valid(14, 0), options(0x1c3, 1)],
+        Some(100),
     ),
     (
-        "method-2",
-        &[S0, S1, S2, S3, valid(15, 0), options(0x1c2, 1)],
+        "armed-others-no-qos",
+        &[S1, S2, S3, valid(14, 0), options(0x181, 1)],
+        Some(100),
     ),
     (
-        "method-3",
-        &[S0, S1, S2, S3, valid(15, 0), options(0x1c3, 1)],
+        "armed-others-disabled",
+        &[S1, S2, S3, valid(14, 0), options(AS_RUN, 0)],
+        Some(100),
     ),
-    ("single", &[S0, S1, S2, S3, valid(15, 0), options(0x1d1, 1)]),
     (
-        "disabled",
-        &[S0, S1, S2, S3, valid(15, 0), options(AS_RUN, 0)],
+        "armed-others-no-update",
+        &[S1, S2, S3, valid(14, 0), update(0)],
+        Some(100),
     ),
-    ("no-update", &[S0, S1, S2, S3, valid(15, 0), update(0)]),
-    ("empty-tid-5", &[empty(0x15)]),
-    ("again-empty", &[]),
+    (
+        "armed-others-single",
+        &[S1, S2, S3, valid(14, 0), options(0x1d1, 1)],
+        Some(100),
+    ),
+    ("again-not-armed", &[], None),
 ];
 
 /// MEASURE (tasks/772, 19): what the asked board's MAC writes of its queues: into the QoS Control and the HE Control of its
@@ -984,7 +976,7 @@ fn status(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let found = cx.device(asks)?.call(READ, STEP)?;
     keep(cx, asks, "status/found", &found);
     let listening = ear::the_laptop_listens(cx, "status.pcap", CHANNEL)?;
-    for (row, (name, words)) in (0_u8..).zip(STATUS) {
+    for (row, (name, words, armed)) in (0_u8..).zip(STATUS) {
         for (shape, tid, data, control) in [
             ("null-with", 0_u8, false, true),
             ("null-without", 0, false, false),
@@ -1004,6 +996,7 @@ fn status(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 control,
                 data,
                 row,
+                armed,
             };
             let went = cx.device(asks)?.call(
                 Probe {
@@ -1021,7 +1014,7 @@ fn status(cx: &mut Cx<'_>) -> Result<(), Failure> {
             );
         }
     }
-    for (name, words) in [STATUS[0], STATUS[7], STATUS[8], STATUS[12]] {
+    for (name, words, _) in [STATUS[0], STATUS[1]] {
         for (kind, of) in [(4_u8, "bsrp"), (0, "basic")] {
             for micros in PLAIN.iter().chain(words) {
                 let _set = cx
