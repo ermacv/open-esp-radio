@@ -13,12 +13,21 @@ accuracy = "exact"
 completeness = "complete"
 naming = "vendor"
 
+[review.entity."HP_CLK_CTRL.HP_SDIO_PLL2_CLK_EN"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_ALIVE_SYS_REG_H", "ESP_IDF_4D80C1B2_S31_SDIO_PLL_GATES"]
+
+[review.entity."HP_CLK_CTRL.HP_SDIO_PLL1_CLK_EN"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_ALIVE_SYS_REG_H", "ESP_IDF_4D80C1B2_S31_SDIO_PLL_GATES"]
+
+[review.entity."HP_CLK_CTRL.HP_SDIO_PLL0_CLK_EN"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_ALIVE_SYS_REG_H", "ESP_IDF_4D80C1B2_S31_SDIO_PLL_GATES"]
+
 [[registers]]
 name = "HP_CLK_CTRL"
 offset = 0x0
 description = "HP Clock Control Register."
 reset = { value = 0xfffe0000 }
-reserved = { mask = 0x701ffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_ALIVE_SYS_REG_H"] }
+reserved = { mask = 0x1ffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_ALIVE_SYS_REG_H"] }
 
 [[registers.fields]]
 name = "HP_XTALX2_80M_CLK_EN"
@@ -91,6 +100,24 @@ name = "HP_MPLL_500M_CLK_EN"
 bits = "31"
 class = "plain"
 description = "MPLL 500M Clock Enable."
+
+[[registers.fields]]
+name = "HP_SDIO_PLL2_CLK_EN"
+bits = "24"
+class = "plain"
+description = "The header calls it reserved. By its name the gate of the SDIO PLL's clock 2. ESP-IDF closes it at a cold start."
+
+[[registers.fields]]
+name = "HP_SDIO_PLL1_CLK_EN"
+bits = "25"
+class = "plain"
+description = "The header calls it reserved. By its name the gate of the SDIO PLL's clock 1. ESP-IDF closes it at a cold start."
+
+[[registers.fields]]
+name = "HP_SDIO_PLL0_CLK_EN"
+bits = "26"
+class = "plain"
+description = "The header calls it reserved. By its name the gate of the SDIO PLL's clock 0. ESP-IDF closes it at a cold start."
 
 [[registers]]
 name = "HP_PAD_PARLIO_CTRL"

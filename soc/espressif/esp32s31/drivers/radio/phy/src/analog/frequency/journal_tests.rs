@@ -309,9 +309,9 @@ fn an_entry_whose_corrected_code_leaves_nine_bits_is_not_written_and_is_counted(
 fn snapshot(address: Address) -> Option<u8> {
     use analog_i2c::{
         bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE,
-        rfpll::capacitor_search_enable::CAPACITOR_SEARCH_ENABLE, sdm::update_enable::UPDATE_ENABLE,
+        rfpll::capacitor_override::CAPACITOR_OVERRIDE, sdm::update_enable::UPDATE_ENABLE,
     };
-    if address == CAPACITOR_SEARCH_ENABLE.address() {
+    if address == CAPACITOR_OVERRIDE.address() {
         Some(0x5a)
     } else if address == UPDATE_ENABLE.address() {
         Some(0x8f)
@@ -752,7 +752,7 @@ const OBSERVATION: Duration = Duration::from_micros(20);
 /// parameter bit set (`phy_param[0x1af]` = 1), as the HAL's operations.
 ///
 /// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_freq_i2c_mem_write`: the
-/// search's enable set, the three bytes read, the eleven descriptors'
+/// capacitor's override set, the three bytes read, the eleven descriptors'
 /// command words written in their order, the last in three copies;
 /// `phy_freq_i2c_num_addr`: the eleven number addresses).
 fn vendor_publication<S: AnalogSpace>(
@@ -761,10 +761,10 @@ fn vendor_publication<S: AnalogSpace>(
 ) {
     use analog_i2c::{
         bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE,
-        rfpll::capacitor_search_enable::CAPACITOR_SEARCH_ENABLE, sdm::update_enable::UPDATE_ENABLE,
+        rfpll::capacitor_override::CAPACITOR_OVERRIDE, sdm::update_enable::UPDATE_ENABLE,
     };
-    let search = routed_field(CAPACITOR_SEARCH_ENABLE).expect("a host serves the block");
-    counter.label("phy_freq_i2c_mem_write: the search's enable set");
+    let search = routed_field(CAPACITOR_OVERRIDE).expect("a host serves the block");
+    counter.label("phy_freq_i2c_mem_write: the capacitor's override set");
     analog_bus::write_field(
         analog_master(hardware),
         search.place(1).expect("one bit"),
@@ -772,10 +772,7 @@ fn vendor_publication<S: AnalogSpace>(
     )
     .expect("the bus is idle");
     for (label, address) in [
-        (
-            "the RFPLL's byte 0x0b read",
-            CAPACITOR_SEARCH_ENABLE.address(),
-        ),
+        ("the RFPLL's byte 0x0b read", CAPACITOR_OVERRIDE.address()),
         ("the SDM's byte 0 read", UPDATE_ENABLE.address()),
         (
             "the front end's byte 3 read",

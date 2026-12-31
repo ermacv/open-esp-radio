@@ -474,8 +474,8 @@ sources = ["S31_MMIO_DECLARED_20107128"]
 sources = ["ROM_REV0_PHY_AGC", "BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE"]
 completeness = "unknown"
 
-[review.entity."RX_GAIN_LIMIT_CONTROL.INITIAL_GAIN_INDEX"]
-sources = ["ROM_REV0_PHY_AGC", "BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE", "BLOB_LIBRFTEST_RX_INIT_GAIN"]
+[review.entity."RX_GAIN_LIMIT_CONTROL.GAIN_INDEX_CEILING"]
+sources = ["ROM_REV0_PHY_AGC", "BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE", "BLOB_LIBRFTEST_RX_INIT_GAIN", "S31_AGC_GAIN_CEILING_20261231"]
 completeness = "unknown"
 
 [review.entity."RX_GAIN_LIMIT_CONTROL.BIT_25_OPAQUE"]
@@ -1883,7 +1883,7 @@ description = "Holds the seven-bit AGC initial receive-gain index INITIAL_GAIN_I
 name = "INITIAL_GAIN_INDEX"
 bits = "8:2"
 class = "plain"
-description = "AGC initial receive-gain index: librftest rx_init_gain writes its gain argument here and into RX_GAIN_LIMIT_CONTROL.INITIAL_GAIN_INDEX. Complete phy_agc_reg_init writes the low seven bits of parameter byte 0x121 minus one."
+description = "AGC initial receive-gain index: librftest rx_init_gain writes its gain argument here and into RX_GAIN_LIMIT_CONTROL.GAIN_INDEX_CEILING. Complete phy_agc_reg_init writes the low seven bits of parameter byte 0x121 minus one."
 
 [[registers.fields]]
 name = "BITS_0_1_OPAQUE"
@@ -2151,13 +2151,13 @@ write-range = { min = 0x0, max = 0xff }
 [[registers]]
 name = "RX_GAIN_LIMIT_CONTROL"
 offset = 0x13c
-description = "Holds the seven-bit AGC initial receive-gain index INITIAL_GAIN_INDEX, written by phy_agc_reg_init, the final phy_set_rx_gain_table tail and librftest rx_init_gain together with AGC_GAIN_LIMIT_LOW."
+description = "Holds the ceiling of the AGC's receive-gain index, written by phy_agc_reg_init, the final phy_set_rx_gain_table tail and librftest rx_init_gain together with AGC_GAIN_LIMIT_LOW."
 
 [[registers.fields]]
-name = "INITIAL_GAIN_INDEX"
+name = "GAIN_INDEX_CEILING"
 bits = "24:18"
 class = "plain"
-description = "AGC initial receive-gain index: librftest rx_init_gain writes its gain argument here and into AGC_GAIN_LIMIT_LOW.INITIAL_GAIN_INDEX. Bits 24:18 receive parameter byte 0x121 minus one during initialization and the final Wi-Fi index capped at 0x4c after table publication."
+description = "The highest receive-gain index that the AGC takes, for which it is taken: phy_agc_reg_init writes parameter byte 0x121 minus one, and the publication of a gain table the index of its last entry, capped at 0x4c. librftest rx_init_gain writes one index here and into AGC_GAIN_LIMIT_LOW.INITIAL_GAIN_INDEX, which holds the gain at that index."
 
 [[registers.fields]]
 name = "BIT_25_OPAQUE"

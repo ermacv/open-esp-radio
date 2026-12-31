@@ -23,12 +23,10 @@ use crate::{
 };
 use oer_ip_espressif_fe_block::frequency::{FrequencyMemoryPayload, MemoryWriteMode};
 
-const SEARCH_ENABLE: FieldValue = routed!(
-    analog_i2c::rfpll::capacitor_search_enable::CAPACITOR_SEARCH_ENABLE,
-    1
-);
+const CAPACITOR_FROM_REGISTERS: FieldValue =
+    routed!(analog_i2c::rfpll::capacitor_override::CAPACITOR_OVERRIDE, 1);
 const RFPLL_REGISTER_0B: Byte =
-    routed_byte!(analog_i2c::rfpll::capacitor_search_enable::CAPACITOR_SEARCH_ENABLE.address());
+    routed_byte!(analog_i2c::rfpll::capacitor_override::CAPACITOR_OVERRIDE.address());
 const SDM_REGISTER_0: Byte = routed_byte!(analog_i2c::sdm::update_enable::UPDATE_ENABLE.address());
 const FRONT_END_REGISTER_3: Byte = routed_byte!(
     analog_i2c::bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE
@@ -96,8 +94,8 @@ pub(crate) fn cap_memory(
     }
 }
 
-/// `phy_freq_i2c_data_write`, whole: the capacitor search's snapshot
-/// enabled, the three bytes read, the command memory published for a cold
+/// `phy_freq_i2c_data_write`, whole: the capacitor taken from the program's
+/// registers, the three bytes read, the command memory published for a cold
 /// publication, and the number-address table.
 ///
 /// # Errors
@@ -111,7 +109,7 @@ pub(crate) fn frequency_i2c<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<PhyFrequencyI2cOutcome, PhyFault> {
-    write_field(counter, registers, SEARCH_ENABLE, record, site)?;
+    write_field(counter, registers, CAPACITOR_FROM_REGISTERS, record, site)?;
     let rfpll_register_0b = read_byte(counter, registers, RFPLL_REGISTER_0B, record, site)?;
     let sdm_register_0 = read_byte(counter, registers, SDM_REGISTER_0, record, site)?;
     let front_end_register_3 = read_byte(counter, registers, FRONT_END_REGISTER_3, record, site)?;

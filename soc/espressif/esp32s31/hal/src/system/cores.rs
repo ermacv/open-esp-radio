@@ -42,7 +42,10 @@
 //!
 //! UART0's function clock, which the boot ROM prints through, has its own
 //! cell: the reset restores it even when it cannot hold the core-control
-//! words.
+//! words. UART0's own words stay as the ROM's console set them (115 200 baud,
+//! an interrupt at the first octet): no image routes that source, and the ROM
+//! needs them again after a reset.
+//! SOURCE: HW_S31_WORDS_AT_BOOT_20261224.
 //!
 //! A fatal path that cannot hold the core-control words resets through the
 //! watchdog: [`software_reset`] returns [`AwaitWatchdog`] after the console's

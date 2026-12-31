@@ -338,3 +338,16 @@ description = "Bits of the eFuse's read words that the header of the ESP32-S31 (
 [[sources]]
 id = "BLOB_LIBBLE_MAC_WORD_0908_20261231"
 description = "Pinned libble_app.a, read with Blobray: libble_app[ble_27.o]::r_sym_ble_LzeNwDhhRrjYsgnETUHv asks for 12 octets of memory, starts an object there, and once that is done clears bit 19 of 0x20101908; where the start fails it frees the memory and sets the bit. The vendor's names of these functions are scrambled. What the bit does is not known, and no other bit of the word is touched there."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_SDIO_PLL_GATES"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hw_support/port/esp32s31/esp_clk_tree.c:398-401 sha256 f6e0484cd913324842e188e2b70ba1328ef185559f58e8645b94b4f54c795252 clears hp_audio_pll_clk_en, hp_sdio_pll2_clk_en, hp_sdio_pll1_clk_en and hp_sdio_pll0_clk_en of HP_ALIVE_SYS.hp_clk_ctrl as it starts the clock tree, but not after a reset of the CPU alone (a cold boot, by its comment). hp_alive_sys_reg.h places the three at bits 24, 25 and 26, R/W, default 1, and calls them reserved."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_SDIO_HOST_CLOCK"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_sd/esp32s31/include/hal/sdmmc_ll.h:264-300 sha256 4bc05379f3bbbc4b9bbd0695db64ac76badd8772e45e6ab996ea2aad67d24e3d: sdmmc_ll_select_clk_source writes reg_sdio_ls_clk_src_sel of HP_SYS_CLKRST.sdio_host_ctrl0, with 0 for SDMMC_CLK_SRC_MPLL, its one source; sdmmc_ll_set_clock_div sets reg_sdio_hs_mode for a divider of one. hp_sys_clkrst_reg.h places them at bits 2 and 1, R/W, default 0, and calls them reserved."
+
+[[sources]]
+id = "HW_S31_PLL_WORDS_WITHOUT_A_WRITER_20261224"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c and s31-b rev0, 2026-12-24, the runs of HW_S31_WORDS_AT_BOOT_20261224 and, on s31-c, two starts each of an image of the vendor's and of ours. At every stop, from the first halt in the ROM on, LP_AON_CLKRST read alike on both: CPLL_CFG 0x240, MSPI_DIV 0x2c1, APLL_DIV 0, APLL_SDM 0x80000, where the header says 0, 0xc1, 0x85 and 0. The image in the flash had run once since the power came, and the reset of the harts keeps these words, so a value could be a program's. Searched for one that writes them: no access of the sixteen pinned vendor binaries with a known address reaches the four; in ESP-IDF 4d80c1b2 components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h (sha256 606a1206ace38f81a00a498255841ae7547b4811f779913650935e84ae7996ac) nothing names CPLL_CFG, MSPI_DIV is written in its feedback divider alone, 7:3, and the audio PLL's two words by the function that sets that PLL; our code writes that divider and none of the rest. So CPLL_CFG and the analog bit 9 of MSPI_DIV are taken for the hardware's own, and the audio PLL's words too, for no image that ran sets that PLL. A read at the first instruction behind a power cut was not made."

@@ -62,6 +62,18 @@ sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_CLKRST_REG_H", "ESP_PA
 [review.entity."LP_AONCLKRST_HPCORE%s_RESET_CTRL.LP_AONCLKRST_HPCORE_SW_RESET"]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_CLKRST_REG_H", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD", "ESP_IDF_4D59230D_S31_CORE_CONTROL"]
 
+[review.entity."LP_AONCLKRST_CPLL_CFG"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_CLKRST_REG_H", "HW_S31_PLL_WORDS_WITHOUT_A_WRITER_20261224"]
+
+[review.entity."LP_AONCLKRST_MSPI_DIV"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_CLKRST_REG_H", "HW_S31_PLL_WORDS_WITHOUT_A_WRITER_20261224"]
+
+[review.entity."LP_AONCLKRST_APLL_DIV"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_CLKRST_REG_H", "HW_S31_PLL_WORDS_WITHOUT_A_WRITER_20261224"]
+
+[review.entity."LP_AONCLKRST_APLL_SDM"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_CLKRST_REG_H", "HW_S31_PLL_WORDS_WITHOUT_A_WRITER_20261224"]
+
 [[registers]]
 name = "LP_AONCLKRST_ROOT_CLK_CONF"
 offset = 0x0
@@ -513,8 +525,8 @@ description = "cpll fb div value"
 [[registers]]
 name = "LP_AONCLKRST_APLL_DIV"
 offset = 0x50
-description = "need_des"
-reset = { value = 0x85 }
+description = "The audio PLL's dividers."
+reset = { value = 0x0 }
 reserved = { mask = 0xffffff00, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_CLKRST_REG_H"] }
 
 [[registers.fields]]
@@ -532,8 +544,8 @@ description = "apll out div value"
 [[registers]]
 name = "LP_AONCLKRST_MSPI_DIV"
 offset = 0x54
-description = "need_des"
-reset = { value = 0xc1 }
+description = "The memory's PLL: its dividers and two analog settings."
+reset = { value = 0x2c1 }
 reserved = { mask = 0xfffffc00, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_CLKRST_REG_H"] }
 
 [[registers.fields]]
@@ -595,8 +607,8 @@ description = "lp peri clock divide num"
 [[registers]]
 name = "LP_AONCLKRST_CPLL_CFG"
 offset = 0x60
-description = "need_des"
-reset = { value = 0x0 }
+description = "The CPU PLL's analog settings. No code of the vendor's was found to write them."
+reset = { value = 0x240 }
 reserved = { mask = 0xfffff000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_CLKRST_REG_H"] }
 
 [[registers.fields]]
@@ -626,8 +638,8 @@ description = "cpll dr3 value"
 [[registers]]
 name = "LP_AONCLKRST_APLL_SDM"
 offset = 0x64
-description = "need_des"
-reset = { value = 0x0 }
+description = "The audio PLL's fraction."
+reset = { value = 0x80000 }
 reserved = { mask = 0xffc00000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_CLKRST_REG_H"] }
 
 [[registers.fields]]
