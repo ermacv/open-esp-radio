@@ -87,6 +87,19 @@ pub(crate) const CASES: Group = Group::built(
 )
 .leasing(&NEEDS);
 
+/// MEASURE: the case with the router as the ear.
+pub(crate) const BY_THE_ROUTER: Group = Group::built(
+    &[(AP, &["access-point", "he"]), ("b", &["he"])],
+    &[Case {
+        name: "to-the-router",
+        within: Duration::from_secs(90),
+        run: to_the_router,
+    }],
+)
+.leasing(&ROUTERS);
+
+const ROUTERS: [Need; 2] = ear::needs(CHANNEL);
+
 /// What the cases lease.
 pub(crate) const NEEDS: [Need; 2] = ear::needs_the_laptop(CHANNEL);
 
@@ -519,9 +532,8 @@ fn receiver_words(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     for round in 0..2 {
         for from in STATIONS {
-            for weaker in [0_u32, 24, 48] {
-                let steps = asks(0xf080_0000 | 7 << 17 | weaker);
-                let _set = cx.device(from)?.call(steps, STEP)?;
+            for weaker in [0_u32, 24] {
+                weaker_by(cx, from, weaker)?;
                 for (what, rate) in [
                     ("dsss", Rate::Dsss1M),
                     ("ofdm24", Rate::Ofdm24M),
@@ -580,6 +592,54 @@ fn receiver_words(cx: &mut Cx<'_>) -> Result<(), Failure> {
         reads(cx, format!("words-silence/behind-{at:02}"))?;
     }
     Ok(())
+}
+
+/// The board's data goes so many steps of the gain table weaker; the board refuses one below the table's beginning.
+fn weaker_by(cx: &mut Cx<'_>, role: &str, steps: u32) -> Result<(), Failure> {
+    use oer_hil_services_wifi_port::ChannelWatched;
+    let told = cx
+        .device(role)?
+        .call(asks(0xf080_0000 | 7 << 17 | steps), STEP)?;
+    keep(cx, role, &format!("weaker-by-{steps}"), &told);
+    let ChannelWatched::Watched([first, ..]) = told else {
+        return Err(Failure::Defect(format!("{told:?}")));
+    };
+    check(
+        first.lasted == 1,
+        format!("{steps} steps are more than {}", first.busy),
+    )
+}
+
+/// MEASURE (tasks/772, 26): what the stand's router, which announces 1x HE-LTF, LDPC and 106 tones, receives of them.
+fn to_the_router(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    joined(cx, Protection::Open, Reserves::Nothing)?;
+    // One more than the table has is refused, and what goes stays as it was.
+    let refused = weaker_by(cx, station, 200);
+    check(refused.is_err(), "200 steps were taken".to_owned())?;
+    let listening = ear::listens(cx, "router.pcap", CHANNEL)?;
+    for (row, (shape, code, mcs)) in [
+        ("su", 0, 0),
+        ("ltf1x", 1, 0),
+        ("ltf1x", 1, 4),
+        ("ltf1x", 1, 9),
+        ("er", 4, 0),
+        ("er106", 6, 0),
+        ("ldpc", 2, 0),
+        ("ldpc", 2, 9),
+        ("su", 0, 9),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        goes_at(cx, station, mcs, HeGuard::Ltf2xNs800)?;
+        for long in [Long::Full, Long::Short] {
+            let _shape = cx.device(station)?.call(asks(code << 24 | 10), STEP)?;
+            let name = format!("router-{row}-{shape}-mcs{mcs}-{long:?}");
+            let _wrong = alone(cx, (station, AP), long, &name)?;
+        }
+    }
+    ear::heard(listening).map(|_| ())
 }
 
 const HT0: Rate = Rate::Ht {

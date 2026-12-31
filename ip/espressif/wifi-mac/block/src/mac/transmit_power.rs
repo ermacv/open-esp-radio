@@ -142,10 +142,26 @@ pub struct TxPowerTable {
     entries: [TxPowerPair; TX_POWER_ENTRY_COUNT],
 }
 
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE: the most steps that a frame of any rate may go weaker by: the gain table begins there.
+    pub static LEAST: core::sync::atomic::AtomicU32 = zeroed in critical_bss "least";
+}
+
 impl TxPowerTable {
     /// The table of `entries`, in the order of [`TxPowerEntry::every`].
     pub const fn new(entries: [TxPowerPair; TX_POWER_ENTRY_COUNT]) -> Self {
         Self { entries }
+    }
+
+    /// MEASURE: the least index of the table, none below zero.
+    fn least(&self) -> u32 {
+        let each = self
+            .entries
+            .iter()
+            .flat_map(|pair| [pair.primary, pair.alternate]);
+        each.map(|index| u32::try_from(index.get()).unwrap_or(0))
+            .min()
+            .unwrap_or(0)
     }
 
     /// The pair at `entry`.
@@ -206,6 +222,7 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): the complete functions of the pinned `libpp.a` that
     /// `BLOB_LIBPP_HAL_TX_POWER_INIT` records: 56 fresh-read edges, one a field.
     pub fn init_transmit_power(&mut self, table: &TxPowerTable) {
+        LEAST.store(table.least(), core::sync::atomic::Ordering::SeqCst);
         self.init_trigger_based_power(table);
         self.init_response_power(table);
         self.init_partial_ru_power(table);

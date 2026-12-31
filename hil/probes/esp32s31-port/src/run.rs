@@ -1045,7 +1045,15 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             return told;
         }
         if kind == 7 {
-            oer_ip_espressif_wifi_mac_block::WEAKER.store(asked & 0xff, SeqCst);
+            use oer_ip_espressif_wifi_mac_block::{LEAST, WEAKER};
+            // Below the table's beginning the index goes round to the strongest: such a step is refused, and nothing changes.
+            let (steps, least) = (asked & 0xff, LEAST.load(SeqCst));
+            let taken = steps <= least;
+            if taken {
+                WEAKER.store(steps, SeqCst);
+            }
+            let [first, ..] = &mut told;
+            (first.lasted, first.busy) = (u32::from(taken), least);
             return told;
         }
         if kind == 5 {

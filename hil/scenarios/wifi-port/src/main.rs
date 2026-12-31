@@ -252,6 +252,7 @@ fn main() -> oer_hil_host_harness::Main {
             rates::CASES,
             queue_octet::CASES,
             he::CASES,
+            he::BY_THE_ROUTER,
             he_bounds::CASES,
             Group::built(&[(AP, &["access-point"]), ("b", &["both"])], &BOTH),
         ],

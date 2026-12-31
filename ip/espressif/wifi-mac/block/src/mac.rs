@@ -68,7 +68,7 @@ pub use transmit::{
     MacTxTimedOut, MacTxTimeout, SHAPE, TX_TAIL_BYTES, TxMic, TxPsdu, WEAKER,
 };
 pub use transmit_power::{
-    PartialRu, TX_POWER_ENTRY_COUNT, TxPowerEntry, TxPowerIndex, TxPowerPair, TxPowerTable,
+    LEAST, PartialRu, TX_POWER_ENTRY_COUNT, TxPowerEntry, TxPowerIndex, TxPowerPair, TxPowerTable,
 };
 pub use transmit_statistics::TransmitStatistics;
 pub use trigger::{MacHeTbStatistics, MacHeTbTxDiagnostics, MacHeTid};

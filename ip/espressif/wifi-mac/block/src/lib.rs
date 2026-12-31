@@ -42,7 +42,7 @@ pub use registers::rx_csi_control::RxUnitsPerInterrupt;
 
 pub use mac::{
     CCMP_MIC_BYTES, CHANNEL_BUSY_RATE, ChannelBusy, ColdPriorities, DecodeErrorStatistics,
-    DelaySlot, FCS_BYTES, HangStatistics, LastBufferRule, LastBufferRules, MAC_STOP_HOLD,
+    DelaySlot, FCS_BYTES, HangStatistics, LEAST, LastBufferRule, LastBufferRules, MAC_STOP_HOLD,
     MAC_TX_ABORT_SETTLE, MINIMUM_TX_POWER, MINIMUM_TX_POWER_HIGH, MINIMUM_TX_POWER_LOW, Mac,
     MacAckLevel, MacActivity, MacAddress, MacAifsn, MacAssociationId, MacBackoff,
     MacBeamformingReportRate, MacBssid, MacBssidSet, MacCcmpKeyIdentity, MacCryptoInterface,
