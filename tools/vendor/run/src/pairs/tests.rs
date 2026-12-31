@@ -283,6 +283,31 @@ fn ran(ours_end: Result<(), String>, vendor_end: run::Ended, ours: u32) -> Ran {
     }
 }
 
+/// A pair states a difference that some case of it shows: where the vendor's steps are the
+/// expectation in all of them, the vendor does itself what ours was to do in his place.
+#[test]
+fn a_pair_parts_where_the_vendor_departs_from_its_expectation_in_no_case() {
+    let returned = || run::Ended::Returned { steps: 3 };
+    let same = ran(Ok(()), returned(), 1);
+    let mut seen = ran(Ok(()), returned(), 1);
+    seen.vendor.clear();
+    let of = |ran: &Ran| (ran.outcome(), ran.departs());
+    let stated = ["a write is left out"];
+    assert!(none_is_left(&stated, &[of(&same), of(&same)]));
+    // One case that shows it is enough.
+    assert!(!none_is_left(&stated, &[of(&same), of(&seen)]));
+    // A pair that states nothing says that ours is the vendor's.
+    assert!(!none_is_left(&[], &[of(&same)]));
+    // A case that parts or stopped is told as that.
+    for other in [
+        ran(Ok(()), returned(), 2),
+        ran(Err("busy".to_owned()), returned(), 1),
+    ] {
+        assert!(!none_is_left(&stated, &[of(&same), of(&other)]));
+    }
+    assert!(!none_is_left(&stated, &[]));
+}
+
 /// The same steps are no agreement where a side did not end well.
 #[test]
 fn a_case_holds_only_where_both_sides_ended_well() {
