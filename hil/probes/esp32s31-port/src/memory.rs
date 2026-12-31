@@ -145,7 +145,7 @@ type Queue = TxList<PEERS>;
 /// The port's lists: the engine's.
 const QUEUES: usize = Queue::COUNT;
 pub(crate) type TxParts<'p> = TxSide<'p, Queue, Frame, PortBuffers, PLACE, BUFFERS, MPDU, QUEUES>;
-pub(crate) type Air = TxAir<Chain<Queue>, BUFFERS>;
+pub(crate) type Air = TxAir<Chain<Queue, BUFFERS>, BUFFERS>;
 /// A frame's room.
 pub(crate) type TxBuffer = TxRoom<PortBuffers, PLACE, MPDU>;
 pub(crate) type TxBook = Book<Queue, Frame, TxBuffer, TxLaid<MPDU>, BUFFERS, TX_QUEUES, QUEUES>;

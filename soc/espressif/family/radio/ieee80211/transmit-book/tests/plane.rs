@@ -414,7 +414,7 @@ impl<'d, C: Copy> ChainEnded<C> for EndedView<'d, C> {
 }
 
 /// The device's model carrying the book's value of a chain.
-type Chips = Model<Chain<TxList<1>>>;
+type Chips = Model<Chain<TxList<1>, BUFFERS>>;
 
 /// The plane's transmit side: the book and the device lent together, with
 /// the capabilities and the layout of the model's installation.

@@ -4,7 +4,7 @@
 use super::*;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, BlockAckReport, ByCategory, GroupAt, PhyRate, SingleEnd,
-    SingleResponse, Station, TxOutcome, TxQueue,
+    SingleResponse, Station, TxOutcome, TxQueue, TxQueueSet,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateWent, Channel, ChannelWidth, OnChannel, Protection, Single, SingleAt, SingleWent,
@@ -110,7 +110,14 @@ impl<T> ByQueue<T> {
 }
 
 /// `book` with the device's memory: buffers of `B` octets, none of them a frame's.
-fn with_memory<Q: TxQueue, R, const N: usize, const H: usize, const QUEUES: usize, const B: usize>(
+fn with_memory<
+    Q: TxQueuePlace<QUEUES>,
+    R,
+    const N: usize,
+    const H: usize,
+    const QUEUES: usize,
+    const B: usize,
+>(
     book: &mut Book<Q, R, Memory<B>, Stamp, N, H, QUEUES>,
 ) -> &mut Book<Q, R, Memory<B>, Stamp, N, H, QUEUES>
 where
@@ -779,7 +786,7 @@ impl<'d, const N: usize, const H: usize, C: Copy, const B: usize> Ended<C>
 }
 
 /// The device of the tests: it carries the book's chain value.
-type M<const N: usize, const H: usize> = Model<N, H, Chain<Queue>>;
+type M<const N: usize, const H: usize> = Model<N, H, Chain<Queue, N>>;
 
 /// A frame of the engine's: a front of the MSDU in two bytes and the byte of the
 /// model's Retry bit, clear; no payload.
@@ -1043,20 +1050,9 @@ fn records<const N: usize, const H: usize>(
     book: &Book<Queue, Rec, Memory, Stamp, N, H, QUEUES>,
     queue: Queue,
 ) -> Vec<u16> {
-    book.frames(queue.place()).map(|(_, r)| r.msdu).collect()
-}
-
-fn walk<const N: usize, const H: usize>(
-    book: &Book<Queue, Rec, Memory, Stamp, N, H, QUEUES>,
-    list: List<N>,
-) -> Vec<Index<N>> {
-    let mut at = list.head;
-    (0..list.length)
-        .map(|_| {
-            let here = at.at();
-            at = here.read(&book.links);
-            here
-        })
+    book.buffers
+        .frames(queue)
+        .map(|(_, lies)| lies.record.msdu)
         .collect()
 }
 
@@ -1064,39 +1060,7 @@ fn walk<const N: usize, const H: usize>(
 fn each_in_one_list<const N: usize, const H: usize>(
     book: &Book<Queue, Rec, Memory, Stamp, N, H, QUEUES>,
 ) -> ByQueue<usize> {
-    let mut seen = [0_u8; N];
-    let lengths = book.queues.map(|Line { list, .. }| {
-        let buffers = walk(book, list);
-        for at in &buffers {
-            *at.slot(&mut seen) += 1;
-        }
-        buffers.len()
-    });
-    for at in walk(book, book.free) {
-        *at.slot(&mut seen) += 1;
-    }
-    let mut out = [0; QUEUES];
-    for (seen, buffer) in seen.iter_mut().zip(&book.buffers) {
-        match buffer {
-            Buffer::Free(_) | Buffer::Lies(_) => {}
-            Buffer::Lent(queue) => {
-                *seen += 1;
-                *queue.place().slot(&mut out) += 1;
-            }
-            Buffer::Disowned | Buffer::Block => *seen += 1,
-        }
-    }
-    assert_eq!(seen, [1; N], "every buffer is in exactly one list or lent");
-    assert_eq!(book.queues.map(|line| line.lent), out, "each queue's lent");
-    let holds = Queue::all().fold(Held::EMPTY, |mut holds, queue| {
-        let place = queue.place();
-        if place.read(&lengths) != 0 || place.read(&out) != 0 {
-            holds.insert(queue);
-        }
-        holds
-    });
-    assert_eq!(*book.held(), holds, "the queues that hold something");
-    ByQueue(lengths)
+    ByQueue(book.buffers.check(Queue::all()))
 }
 
 const ONE: Index<1> = Index::FIRST;
@@ -2117,13 +2081,19 @@ impl<'b, const H: usize> World<'b, H> {
             assert_eq!(ready, self.ready.as_ref().map(|(queue, _)| *queue));
         }
         let lengths = each_in_one_list(self.book);
-        let out = self.book.buffers.iter();
-        let out = out.filter(|buffer| !matches!(buffer, Buffer::Free(_) | Buffer::Lies(_)));
-        assert_eq!(out.count(), self.rooms.len());
+        let port = self.port();
+        for queue in Queue::all() {
+            let Some(chain) = port.out::<Caps, BYTES>(queue) else {
+                continue;
+            };
+            let mut frames = port.book.buffers.frames(queue).map(|(at, _)| at);
+            let last = frames.nth(chain.count().get() - 1);
+            assert_eq!(last, Some(chain.last()), "its last is where its count ends");
+        }
         for queue in Queue::all() {
             let lent = self.rooms.iter().filter(|(_, of)| *of == Some(queue));
-            let line = queue.place().read(&self.book.queues);
-            assert_eq!(usize::from(line.lent), lent.count());
+            let (_, out) = self.book.buffers.counts(queue);
+            assert_eq!(out.get(), lent.count());
             let frames: Vec<u16> = self.expected.at(queue).iter().copied().collect();
             assert_eq!(records(self.book, queue), frames);
             assert_eq!(*lengths.at(queue), frames.len());
@@ -2287,39 +2257,11 @@ fn a_chain_is_of_one_seal_and_an_open_one_is_asked_for_no_key() {
     each_in_one_list(port.book);
 }
 
-/// A free list that holds a buffer which is out lends nothing by it, and lends the next.
+/// A buffer lent is two words.
 #[test]
-fn a_free_buffer_that_is_out_is_not_lent() {
-    let mut place = BookPlace::EMPTY;
-    let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 2, 1, QUEUES>::place(
-        &mut place,
-        all_on(ONE),
-    ));
-    let mut model = M::<2, 1>::new();
-    let head = book.free.head.at();
-    *head.slot(&mut book.buffers) = Buffer::Disowned;
-    let mut port = Port {
-        book: &mut *book,
-        device: &mut model,
-    };
-    let mut lend = || TxPort::<Queue, Rec, Caps, BYTES, 2>::lend(&mut port, A, FRONT).is_ok();
-    assert_eq!([lend(), lend(), lend()], [false, true, false]);
-}
-
-/// A buffer costs its frame, which its memory, its record and what its lay answered are of, a word
-/// that says what it is and an octet of its list; a queue of the engine's four octets: 544 for an access point of sixteen clients
-/// and its group, of eight TIDs each. A buffer lent is two words.
-#[test]
-fn a_queue_costs_four_octets_and_a_room_two_words() {
-    use core::mem::size_of;
+fn a_room_costs_two_words() {
     type Octets = &'static mut [u8; BYTES];
-    assert_eq!(size_of::<Place<32>>(), 1);
-    assert_eq!(size_of::<[Line<32>; 17 * 8]>(), 544);
     assert_eq!(size_of::<Room<Octets, 32>>(), 2 * size_of::<usize>());
-    assert_eq!(
-        size_of::<Buffer<Queue, Rec, Octets, Stamp>>(),
-        size_of::<Lies<Rec, Octets, Stamp>>() + size_of::<usize>(),
-    );
 }
 
 /// A stop ends the chain on the air as aborted and leaves every frame in
@@ -2411,7 +2353,7 @@ mod suite {
     const SUITE_BYTES: usize = 64;
 
     type SuiteModel<const H: usize> =
-        Model<SUITE_BUFFERS, H, Chain<WmmAccessCategory>, SUITE_BYTES>;
+        Model<SUITE_BUFFERS, H, Chain<WmmAccessCategory, SUITE_BUFFERS>, SUITE_BYTES>;
 
     /// Every frame of a chain.
     const EVERY: FrameSet = FrameSet::from_bits(ALL);
