@@ -272,7 +272,11 @@ fn the_next_links_frames_wait_behind_the_ended_links_chain_and_go() {
         around.port.set_air(BEST_EFFORT, Air::NoAck);
         let _ = engine.transmitted(&mut around.turn());
         assert_eq!(went(&around)[..2], [1, 3], "1 is not sent again");
-        assert_eq!(lost(&around, DataLoss::LeftBehind), 1);
+        assert_eq!(
+            lost(&around, DataLoss::LeftBehind),
+            2,
+            "2 as it waited, and 1"
+        );
     });
 }
 
