@@ -120,3 +120,18 @@ fn a_link_that_is_lost_for_good_is_asked_for_again() {
         assert_eq!(station.answers(Connected::Replaced), 0);
     });
 }
+
+/// A wrong password is told as one, by whichever side saw it. An access point that ends a link for another reason has not
+/// refused the password.
+#[test]
+fn a_wrong_password_is_told_as_one() {
+    let ended = |reason_code| StationFailure::Station(StaDisconnectReason::Peer { reason_code });
+    let password = text!("the password was not taken");
+    let handshake = StationFailure::Station(StaDisconnectReason::HandshakeFailed);
+    assert_eq!(word(handshake), password);
+    assert_eq!(
+        word(ended(ReasonCode::FOUR_WAY_HANDSHAKE_TIMEOUT)),
+        password
+    );
+    assert_ne!(word(ended(ReasonCode::DEAUTH_LEAVING)), password);
+}
