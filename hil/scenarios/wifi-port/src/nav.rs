@@ -24,6 +24,11 @@ pub(crate) const CASES: Group = Group::built(
             run: two_navs,
         },
         Case {
+            name: "doze-behind",
+            within: Duration::from_secs(90),
+            run: doze_behind,
+        },
+        Case {
             name: "doze",
             within: Duration::from_secs(120),
             run: doze,
@@ -217,6 +222,59 @@ const HELD: [Held; 18] = [
     ("again-their", [THEIR_9, None], None, true),
     ("again-none", [None; 2], None, true),
 ];
+
+/// MEASURE (tasks/772, 14): one board sends the long PPDU and the Trigger behind it, so that nothing collides: a thousand of
+/// each row, of which every one is to come.
+fn doze_behind(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    use oer_hil_services_wifi_port::WatchChannel;
+    let [asks, speaks] = STATIONS;
+    meet(cx, Width::Mhz20)?;
+    let listening = ear::the_laptop_listens(cx, "doze-behind.pcap", CHANNEL)?;
+    for (how, bits) in [
+        ("off", 0b000_u32),
+        ("all", 0b111),
+        ("as-it-runs", 0b110),
+        ("again-off", 0b000),
+        ("again-all", 0b111),
+    ] {
+        let set = WatchChannel {
+            micros: 0xf480_0000 | bits,
+        };
+        let set = cx.device(asks)?.call(set, STEP)?;
+        keep(cx, asks, &format!("doze/{how}/set"), &set);
+        for (whose, color) in [("own", COLOR), ("foreign", FOREIGN)] {
+            let asked = Cycle {
+                reserves: None,
+                ended_by: None,
+                end_after_millis: 0,
+                airs: [air(color, 127, false), None],
+                rest_millis: 0,
+                holds: [None; 2],
+                trigger: Some(false),
+                after_millis: 0,
+                times: 250,
+            };
+            let before = count(cx, None)?;
+            let mut went = Vec::new();
+            for _ in 0..4 {
+                went.push(format!(
+                    "{:?}",
+                    cx.device(speaks)?.call(cycles(asked), STEP)?
+                ));
+            }
+            let after = count(cx, None)?;
+            let [taken, answers, _, withheld] =
+                std::array::from_fn(|at| after[at].wrapping_sub(before[at]));
+            keep(
+                cx,
+                asks,
+                &format!("behind/{how}/{whose}"),
+                &serde_json::json!({ "went": went, "taken": taken, "answers": answers, "withheld": withheld }),
+            );
+        }
+    }
+    ear::heard(listening).map(|_| ())
+}
 
 /// MEASURE (tasks/772, 14): whether the asked board's receiver rests within a long PPDU of its network's color to another
 /// station, by its own words; and whether the access point's Triggers, which go right behind those PPDUs, come to it.
