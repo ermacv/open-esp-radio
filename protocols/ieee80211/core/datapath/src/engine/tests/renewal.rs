@@ -414,7 +414,7 @@ fn a_frame_that_waits_for_a_buffer_draws_no_packet_number() {
         let held: Vec<_> = (0..MODEL_TX_BUFFERS)
             .map(|_| {
                 let queue = QueueId::of_tid(WmmUserPriority::UP1);
-                let lent = around.port.lend(queue.list(), FrontLength::ZERO);
+                let lent = around.port.lend(queue, FrontLength::ETHERNET);
                 lent.expect("a buffer is free")
             })
             .collect();

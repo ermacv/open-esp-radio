@@ -24,7 +24,7 @@ use super::{
     Agreements, AgreementsRoom, BackoffSource, Beaten, BufferedTraffic, Carriage, Carrying,
     DataEvent, DataPlane, EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace,
     Instant, InterfacePolicy, InterfaceRights, Kept, KeyIs, KeyWritten, LastHeard, LinkProtection,
-    NotLaid, NotRenumbered, OwnFrames, OwnTurn, Peer, PolicyOf, Query, Question, QueueId,
+    NotRenumbered, OwnFrames, OwnTurn, Peer, PolicyOf, Query, Question, QueueId,
     RX_BLOCK_ACK_WINDOW, Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage,
     Silence, Sleep, Told, VifRole, Watch, WmmUserPriority, either, here, more_than, withdraw_own,
     withdraw_queue,
@@ -37,8 +37,8 @@ use crate::own::{
     Names, Owed, OwnEnded, OwnId, OwnKind, PeerAt,
 };
 use crate::plane::{
-    Form, Given, IntakeRefusal, Linked, Order, PeerLink, PlaneRoom, Publishing, RateLesson, Rival,
-    Starting,
+    Form, Given, Linked, NotTaken, Order, PeerLink, PlaneRoom, Publishing, RateLesson, Rival,
+    Seals, Starting,
 };
 use crate::queues::{AirTime, OwnList, QueueSet, TxList, TxQueues};
 use crate::record::{
@@ -514,7 +514,7 @@ pub trait Parts<
         room: P::Room,
         payload: Length<MSDU>,
         now: Instant,
-    ) -> Result<(), NotLaid<IntakeRefusal>>;
+    ) -> Result<(), NotTaken>;
 
     /// The oldest frame of `queue`, whose record this is, was withdrawn for its buffer
     /// ([`DataPlane::gave_up`]).
@@ -935,7 +935,7 @@ macro_rules! of_one_part {
             room: P::Room,
             payload: Length<MSDU>,
             now: Instant,
-        ) -> Result<(), NotLaid<IntakeRefusal>> {
+        ) -> Result<(), NotTaken> {
             $at!(
                 self,
                 peer,
@@ -945,14 +945,8 @@ macro_rules! of_one_part {
                     } = &mut **part;
                     let key = own.index().slot(keys);
                     let place = key.at();
-                    plane.lay(
-                        port,
-                        own,
-                        room,
-                        payload,
-                        now,
-                        (place, rule.is(), || key.transmit()),
-                    )
+                    let seals = Seals::of(rule.is(), || key.transmit());
+                    plane.lay(port, own, room, payload, now, (place, seals))
                 },
                 |ap, group| {
                     let rule = ap.rule.is();
@@ -3942,7 +3936,7 @@ pub(super) fn disown<'id, P, const PEERS: usize, const BYTES: usize, const FRAME
     P: EngineTx<'id, PEERS, BYTES, FRAMES>,
 {
     for tid in WmmUserPriority::ALL {
-        port.disown(QueueId::new(peer, tid).list());
+        port.disown(QueueId::new(peer, tid));
     }
 }
 

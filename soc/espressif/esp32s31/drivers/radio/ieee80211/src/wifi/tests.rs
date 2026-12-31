@@ -776,7 +776,7 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
     fn send<I: InterfaceRole>(&mut self, category: WmmAccessCategory) {
         let room = self
             .port
-            .lend(category, FrontLength::ZERO)
+            .lend(category, FrontLength::ETHERNET)
             .unwrap_or_else(|_| panic!("a buffer is free"));
         let laid = self.port.lay::<I, ()>(room, |_, _| {
             Ok(Laying {
@@ -823,7 +823,9 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
     fn lend(&mut self, what: suite::Lent) {
         match what {
             suite::Lent::Room => {
-                let room = self.port.lend(WmmAccessCategory::Voice, FrontLength::ZERO);
+                let room = self
+                    .port
+                    .lend(WmmAccessCategory::Voice, FrontLength::ETHERNET);
                 self.rooms
                     .push(room.unwrap_or_else(|_| panic!("a buffer is free")));
             }
@@ -1557,7 +1559,7 @@ cases! {
             let mut unit: oer_portable_memory_dma::arena::Loan<AtHome, PLACE> = arena.loan(arena.hold(came));
             // As the engine lends it: from the frame on.
             unit.advance(8).expect("the room of an entry");
-            let front = Length::constant::<FRONT>();
+            let front = FrontLength::constant::<FRONT>();
             let queue = WmmAccessCategory::BestEffort;
             let mut room = port.lend(queue, front).unwrap_or_else(|_| panic!("a buffer is free"));
             room.octets().fill(3);

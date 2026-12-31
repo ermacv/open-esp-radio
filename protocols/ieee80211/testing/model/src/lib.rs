@@ -63,21 +63,21 @@ use oer_protocols_ieee80211_contracts_lower_mac::PLACES as PORT_PLACES;
 use oer_protocols_ieee80211_contracts_lower_mac::data::Sealed;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AggregateEnd, AggregateOutcome, AggregateWent, Agreement, AgreementAt,
-    AgreementSlot, AmpduCapabilities, AmpduLengthTable, AmpduPhy, Behind, BlockAckReport,
-    ByCategory, ByContender, CHAIN_FRAMES, ChainKey, ChainLength, Channel, Contention,
-    ControlCommands, Delivery, Facts, FrameRoom, FrameSet, Frames, FrontLength, GatePort, GroupAt,
-    GroupSlot, HardwareIs, HeSu, Ieee80211Capabilities, IndeterminateCause, InstalledGroup,
-    InstalledPairwise, InterfaceCounts, InterfaceLayout, InterfaceProtection, InterfaceRole, Joins,
-    Laying, LayingBlock, Layout, LayoutRights, LinkCommands, LongestAmpdu, LowerMacCapabilities,
-    NoBuffer, NotLaid, PairwiseAt, PairwiseSlot, PlaceSet, PortBase, PortKey, PortRates, PortWake,
-    Ppdu, Prepared, Protection, Publish, Published, QueueNow, RadioLayout, RadioPort, RateSupport,
-    ReceiveOff, ReceivePort, Receiving, Released, Rest, Retired, RetuneCause, RetuneFailure,
-    RetunePoll, Retuning, RingUnits, RoomsHome, Running, RxHead, RxMeta, Seal, Sent, SentOf,
-    Settlement, Signal, Single, SingleEnd, SingleOutcome, SinglePhy, SingleResponse, SingleWent,
-    SoundingReport, Staged, StagedPlaces, Start, StartFailed, StartFailure, StartPoll, Starting,
-    Station, StationHe, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck,
-    SupportedChannel, Taken, TsfIs, TsfRunning, TsfStopped, TxContender, TxOutcome, TxPort,
-    TxQueue, TxQueueSet, TxTypes, UnitsHome, ValueCommand, VifRole,
+    AgreementSlot, AmpduCapabilities, AmpduLengthTable, AmpduPhy, BeforePayload, Behind,
+    BlockAckReport, ByCategory, ByContender, CHAIN_FRAMES, ChainKey, ChainLength, Channel,
+    Contention, ControlCommands, Delivery, Facts, FrameRoom, FrameSet, Frames, Front, FrontLength,
+    GatePort, GroupAt, GroupSlot, HardwareIs, HeSu, Ieee80211Capabilities, IndeterminateCause,
+    InstalledGroup, InstalledPairwise, InterfaceCounts, InterfaceLayout, InterfaceProtection,
+    InterfaceRole, Joins, Laying, LayingBlock, Layout, LayoutRights, LinkCommands, LongestAmpdu,
+    LowerMacCapabilities, NoBuffer, NotLaid, PairwiseAt, PairwiseSlot, PlaceSet, PortBase, PortKey,
+    PortRates, PortWake, Ppdu, Prepared, Protection, Publish, Published, QueueNow, RadioLayout,
+    RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving, Released, Rest, Retired,
+    RetuneCause, RetuneFailure, RetunePoll, Retuning, RingUnits, RoomsHome, Running, RxHead,
+    RxMeta, Seal, Sent, SentOf, Settlement, Signal, Single, SingleEnd, SingleOutcome, SinglePhy,
+    SingleResponse, SingleWent, SoundingReport, Staged, StagedPlaces, Start, StartFailed,
+    StartFailure, StartPoll, Starting, Station, StationHe, StopFrom, StopPoll, StopRight, Stopped,
+    Stopping, SupportedBlockAck, SupportedChannel, Taken, TsfIs, TsfRunning, TsfStopped,
+    TxContender, TxOutcome, TxPort, TxQueue, TxQueueSet, TxTypes, UnitsHome, ValueCommand, VifRole,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{Elsewhere, Exchange, UnitOffset};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
@@ -741,8 +741,8 @@ pub struct ModelRoom {
 }
 
 impl FrameRoom for ModelRoom {
-    fn front(&self) -> FrontLength {
-        self.front
+    fn front(&self) -> BeforePayload {
+        self.front.length()
     }
 
     fn octets(&mut self) -> &mut [u8] {
@@ -775,14 +775,15 @@ impl ModelBlock {
         Self(ModelRoom {
             serial: u32::MAX,
             octets: alloc::vec![LEFT_OCTET; MODEL_TX_BYTES],
-            front: FrontLength::ZERO,
+            front: FrontLength::ETHERNET,
         })
     }
 }
 
 impl FrameRoom for ModelBlock {
-    fn front(&self) -> FrontLength {
-        self.0.front()
+    /// It is encoded whole, from its first octet.
+    fn front(&self) -> BeforePayload {
+        Length::ZERO
     }
 
     fn octets(&mut self) -> &mut [u8] {
@@ -799,6 +800,20 @@ enum LentFor<Q> {
     Nobody,
     /// A frame that somebody encodes whole.
     Block,
+}
+
+impl<W: Copy> LentFor<W> {
+    /// The same, by the engine's name of the queue.
+    fn named<Q>(self) -> LentFor<Q>
+    where
+        W: Into<Q>,
+    {
+        match self {
+            Self::Queue(queue) => LentFor::Queue(queue.into()),
+            Self::Nobody => LentFor::Nobody,
+            Self::Block => LentFor::Block,
+        }
+    }
 }
 
 /// The buffers lent, each with its lending's serial.
@@ -1249,7 +1264,7 @@ pub struct ModelPort<
     L: Layout,
     const PLACES: usize = MODEL_PLACES,
     R = (),
-    Q = WmmAccessCategory,
+    Q: TxQueue = WmmAccessCategory,
     const BUFFERS: usize = MODEL_TX_BUFFERS,
 > {
     key: PortKey<'id>,
@@ -1273,7 +1288,7 @@ pub struct ModelPort<
     /// frames.
     lists: Lists<Q, R>,
     /// The buffers lent.
-    lent: Lent<Q>,
+    lent: Lent<Q::Lent>,
     /// The chains on the hardware queues, in the order they went.
     chains: Vec<Chain<Q>>,
     /// The chain that is ready behind the one on each hardware queue, where one is.
@@ -1846,7 +1861,11 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize>
             (&self.seen, self.due),
             lists,
             // Which lending is history.
-            self.lent.out.iter().map(|(_, of)| of).collect::<Vec<_>>(),
+            self.lent
+                .out
+                .iter()
+                .map(|(_, of)| of.named::<Q>())
+                .collect::<Vec<_>>(),
             self.chains
                 .iter()
                 .map(|chain| (
@@ -2860,7 +2879,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
 impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: usize>
     TxPort<Q, R, ModelCaps, MODEL_TX_BYTES, BUFFERS> for ModelPort<'id, L, PLACES, R, Q, BUFFERS>
 {
-    fn lend(&mut self, queue: Q, front: FrontLength) -> Result<ModelRoom, NoBuffer> {
+    fn lend(&mut self, queue: Q::Lent, front: FrontLength) -> Result<ModelRoom, NoBuffer> {
         self.call();
         if self.buffers_free() == Length::ZERO {
             return Err(NoBuffer);
@@ -2873,7 +2892,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
         if self.buffers_free() == Length::ZERO {
             return Err(NoBuffer);
         }
-        let room = self.lent.lend(LentFor::Block, FrontLength::ZERO);
+        let room = self.lent.lend(LentFor::Block, FrontLength::ETHERNET);
         Ok(ModelBlock(room))
     }
 
@@ -2885,7 +2904,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
         write: impl FnOnce(&mut [u8]) -> Result<LayingBlock<R>, T>,
     ) -> Result<(), T> {
         self.call();
-        let _: Option<Q> = self.lent.back(&room);
+        let _: Option<Q::Lent> = self.lent.back(&room);
         room.octets.truncate(length.get());
         let LayingBlock { seal, record } = write(&mut room.octets)?;
         self.lies::<I>(queue, room.octets, (seal, record));
@@ -2894,25 +2913,24 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
 
     fn block_unused(&mut self, ModelBlock(room): ModelBlock) {
         self.call();
-        let _: Option<Q> = self.lent.back(&room);
+        let _: Option<Q::Lent> = self.lent.back(&room);
     }
 
     fn lay<I: InterfaceRole, T>(
         &mut self,
         mut room: ModelRoom,
-        write: impl FnOnce(Q, &mut [u8]) -> Result<Laying<R, MODEL_TX_BYTES>, T>,
+        write: impl FnOnce(Q::Lent, Front<'_>) -> Result<Laying<R, MODEL_TX_BYTES>, T>,
     ) -> Result<(), NotLaid<T>> {
         self.call();
         let queue = self.lent.back(&room).ok_or(NotLaid::Disowned)?;
-        let front = room.front.get();
+        let front = Front::of(&mut room.octets, room.front);
         let Laying {
             seal,
             record,
             length,
-        } = write(queue, room.octets.get_mut(..front).unwrap_or_default())
-            .map_err(NotLaid::Refused)?;
+        } = write(queue, front).map_err(NotLaid::Refused)?;
         room.octets.truncate(length.get());
-        self.lies::<I>(queue, room.octets, (seal, record));
+        self.lies::<I>(queue.into(), room.octets, (seal, record));
         Ok(())
     }
 
@@ -2921,7 +2939,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
         if self.has(Fault::UnusedKeepsBuffer) {
             return;
         }
-        let _: Option<Q> = self.lent.back(&room);
+        let _: Option<Q::Lent> = self.lent.back(&room);
     }
 
     fn rooms_out(&self) -> Length<BUFFERS> {
@@ -2940,7 +2958,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
         Length::clamped(BUFFERS.saturating_sub(taken))
     }
 
-    fn disown(&mut self, queue: Q) {
+    fn disown(&mut self, queue: Q::Lent) {
         self.call();
         if self.has(Fault::DisownForgotten) {
             return;
@@ -3094,7 +3112,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
         }
         if self.has(Fault::SettledKeepsBuffer) {
             for _ in 0..left {
-                drop(self.lent.lend(LentFor::Nobody, FrontLength::ZERO));
+                drop(self.lent.lend(LentFor::Nobody, FrontLength::ETHERNET));
             }
         }
         Some(settlement)
@@ -3102,8 +3120,8 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
 
     fn held(&self) -> impl Deref<Target = Q::Set> {
         let laid = self.lists.0.iter().filter(|(_, list)| !list.is_empty());
-        let lent = self.lent.out.iter().filter_map(|(_, of)| match of {
-            LentFor::Queue(queue) => Some(*queue),
+        let lent = self.lent.out.iter().filter_map(|(_, of)| match of.named() {
+            LentFor::Queue(queue) => Some(queue),
             LentFor::Nobody | LentFor::Block => None,
         });
         let mut held = Q::Set::EMPTY;
@@ -3127,7 +3145,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
                 .lent
                 .out
                 .iter()
-                .filter(|(_, of)| *of == LentFor::Queue(queue))
+                .filter(|(_, of)| of.named() == LentFor::Queue(queue))
                 .fold(Length::ZERO, |lent, _| lent.increment()),
             out: chain.map_or(ChainLength::ZERO, |chain| chain.count),
         }

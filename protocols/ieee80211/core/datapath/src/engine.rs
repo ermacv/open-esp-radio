@@ -89,7 +89,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint as AccessPointRole, BackoffSource, ChainLength, ClosingGate, ControlCommands,
     DataPlanePort, FrontLength, GateIs, GateNow, GroupPlace, GroupSlot, HardwareIs,
     Ieee80211Capabilities, InterfaceLayout, InterfaceProtection, InterfaceRights, InterfaceRole,
-    KeyStays, KeyWritten, MpduOctets, NoBuffer, NotLaid, OpenGate, PLACES, RadioLayout,
+    KeyStays, KeyWritten, MpduOctets, NoBuffer, OpenGate, PLACES, RadioLayout,
     Receives as ReceivesOf, RingUnits, RuleNow, RuleOff, RulePlace, RuleSet, Running, ShutGate,
     Station as StationRole, StationReceive, Stopped, TransmitGate, TxContender, UnitHandle,
     VifRole,
@@ -126,8 +126,8 @@ use crate::numbers::{Hold, LinkNumbers};
 use crate::own::{Commanding, Fate, own_blocks};
 pub use crate::plane::NewLink;
 use crate::plane::{
-    BssData, ClientLink, DataPlane, Form, LinkRates, Linked, NotRenumbered, Publishing, Rival,
-    TxWindow, Withdrawn, rest_chains, withdraw_queue,
+    BssData, ClientLink, DataPlane, Form, LinkRates, Linked, NotRenumbered, NotTaken, Publishing,
+    Rival, TxWindow, Withdrawn, rest_chains, withdraw_queue,
 };
 use crate::queues::{CONTENDERS, QueueId, QueueSet, TxList, TxQueues, precedence};
 use crate::record::{Attempt, Settled, What, publish_chosen};
@@ -1566,10 +1566,10 @@ where
                 .lay::<MSDU>(turn.port, peer, room, payload, turn.now)
             {
                 Ok(()) => answered = Answered::Laid,
-                Err(NotLaid::Refused(reason)) => {
+                Err(NotTaken::Refused(reason)) => {
                     report(turn.events, || DataEvent::MsduRefused(reason));
                 }
-                Err(NotLaid::Disowned) => {
+                Err(NotTaken::LeftBehind) => {
                     report(turn.events, || DataEvent::DataLost(DataLoss::LeftBehind));
                 }
             }
@@ -2100,7 +2100,7 @@ where
                     return done;
                 };
                 let room = if spares(turn.port, self.parts.kept_back()) {
-                    turn.port.lend(queue.list(), front)
+                    turn.port.lend(queue, front)
                 } else {
                     Err(NoBuffer)
                 };

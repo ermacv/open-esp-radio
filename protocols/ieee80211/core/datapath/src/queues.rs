@@ -252,8 +252,15 @@ const _: () = {
     }
 };
 
+impl<const PEERS: usize> From<QueueId<PEERS>> for TxList<PEERS> {
+    fn from(queue: QueueId<PEERS>) -> Self {
+        queue.list()
+    }
+}
+
 impl<const PEERS: usize> TxQueue for TxList<PEERS> {
     type Set = TxHeld<PEERS>;
+    type Lent = QueueId<PEERS>;
 
     fn contender(self) -> TxContender {
         match self {

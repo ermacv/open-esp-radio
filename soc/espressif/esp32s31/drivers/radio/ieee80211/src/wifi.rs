@@ -56,8 +56,8 @@ use oer_portable_values_counter::Reading;
 use oer_portable_values_power::Dbm;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Agreement, AgreementSlot, Behind, ChainKey, ControlCommands, Facts, FrontLength, GatePort,
-    GroupSlot, HardwareIs, Ieee80211Capabilities, InstalledGroup, InstalledPairwise,
+    Agreement, AgreementSlot, Behind, ChainKey, ControlCommands, Facts, Front, FrontLength,
+    GatePort, GroupSlot, HardwareIs, Ieee80211Capabilities, InstalledGroup, InstalledPairwise,
     InterfaceProtection, InterfaceRole, JoinedUnits, Laying, LayingBlock, Layout, LinkCommands,
     NoBuffer, NotLaid, PLACES, PairwiseSlot, PlaceSet, PortBase, PortRates, PortWake, Prepared,
     Publish, Published, QueueNow, ReceiveOff, ReceivePort, Receiving, Rest, RingUnits,
@@ -900,7 +900,9 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
     }
 
     fn round_service(&mut self, _: &Sealed, staged: &mut StagedPlaces) {
-        // An installation has no round of a radio that does not run, which receives nothing.
+        // A round is opened without a run too, and rightly: the network and the controller let units go when they like,
+        // behind the radio's stop as well, and the installation's release waits for them, which `round_open` takes
+        // home. The ring is not there then, and that nothing was staged is its true answer, as of an empty one.
         let Some(runs) = self.parts.radio.runs() else {
             return;
         };
@@ -1087,14 +1089,14 @@ where
     Q: TxQueuePlace<QUEUES>,
     R: Copy,
 {
-    fn lend(&mut self, queue: Q, front: FrontLength) -> Result<Self::Room, NoBuffer> {
+    fn lend(&mut self, queue: Q::Lent, front: FrontLength) -> Result<Self::Room, NoBuffer> {
         self.transmit(|port| port.lend(queue, front))
     }
 
     fn lay<I: InterfaceRole, E>(
         &mut self,
         room: Self::Room,
-        write: impl FnOnce(Q, &mut [u8]) -> Result<Laying<R, BYTES>, E>,
+        write: impl FnOnce(Q::Lent, Front<'_>) -> Result<Laying<R, BYTES>, E>,
     ) -> Result<(), NotLaid<E>> {
         self.transmit(|port| port.lay::<I, E>(room, write))
     }
@@ -1111,7 +1113,7 @@ where
         self.tx.book.buffers_free()
     }
 
-    fn disown(&mut self, queue: Q) {
+    fn disown(&mut self, queue: Q::Lent) {
         self.transmit(|port| port.disown(queue));
     }
 

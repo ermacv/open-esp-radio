@@ -12,7 +12,7 @@ use crate::security_policy::RsnOverriding;
 use oer_portable_crypto_contracts_engine::random::RandomRefused;
 use oer_portable_time_values::{Duration, NonZeroDuration};
 use oer_protocols_ieee80211_contracts_lower_mac::BssChannel;
-use oer_protocols_ieee80211_contracts_lower_mac::{EdcaParameterSet, FrameRoom, FrontLength};
+use oer_protocols_ieee80211_contracts_lower_mac::{BeforePayload, EdcaParameterSet, FrameRoom};
 use oer_protocols_ieee80211_core_datapath::engine::Watched;
 use oer_protocols_ieee80211_core_datapath::engine::{
     BSS_COMMANDS, BssKeys, BssTickets, ClientEndWord, ClientReading, ClientWord, Done, EmptyRooms,
@@ -132,8 +132,8 @@ type Computed = (Completion<ResponderAsker>, MayAsk);
 struct Block(Vec<u8>);
 
 impl FrameRoom for Block {
-    fn front(&self) -> FrontLength {
-        FrontLength::ZERO
+    fn front(&self) -> BeforePayload {
+        BeforePayload::ZERO
     }
     fn octets(&mut self) -> &mut [u8] {
         &mut self.0

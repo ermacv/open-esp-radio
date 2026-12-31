@@ -306,7 +306,9 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
     fn lend(&mut self, what: suite::Lent) {
         match what {
             suite::Lent::Room => {
-                let lent = self.port.lend(WmmAccessCategory::Voice, FrontLength::ZERO);
+                let lent = self
+                    .port
+                    .lend(WmmAccessCategory::Voice, FrontLength::ETHERNET);
                 self.lent.push(lent.expect("a buffer is free"));
             }
             suite::Lent::Block => {
@@ -1182,9 +1184,10 @@ fn lay_one<I: InterfaceRole, L: Served, R: Copy>(
     seal: Seal,
     record: R,
 ) {
-    let front = Length::constant::<{ suite::QOS_DATA.len() }>();
+    let front = FrontLength::constant::<{ suite::QOS_DATA.len() }>();
     let room = port.lend(category, front).expect("a buffer is free");
-    let laid = port.lay::<I, ()>(room, |_, octets| {
+    let laid = port.lay::<I, ()>(room, |_, mut front| {
+        let octets = front.octets();
         octets.copy_from_slice(&suite::QOS_DATA);
         if seal != Seal::Open {
             octets[1] |= 0x40;
@@ -1314,12 +1317,13 @@ fn a_frame_whose_header_says_another_seal_is_counted() {
             (Seal::Ccmp128, 0, 1),
             (Seal::Open, 0x40, 2),
         ] {
-            let front = Length::constant::<{ suite::QOS_DATA.len() }>();
+            let front = FrontLength::constant::<{ suite::QOS_DATA.len() }>();
             let room = model.port.lend(WmmAccessCategory::Voice, front);
             let laid =
                 model
                     .port
-                    .lay::<Station, ()>(room.expect("a buffer is free"), |_, octets| {
+                    .lay::<Station, ()>(room.expect("a buffer is free"), |_, mut front| {
+                        let octets = front.octets();
                         octets.copy_from_slice(&suite::QOS_DATA);
                         octets[1] |= bit;
                         Ok(Laying {
@@ -1430,12 +1434,13 @@ fn a_packet_number_of_two_frames_is_counted() {
         install_first_key(model, pairwise);
         // The Sequence Number and the packet number of each, and the count behind it.
         for (sequence, number, twice) in [(1, 1, 0), (1, 1, 0), (2, 2, 0), (3, 2, 1), (3, 3, 1)] {
-            let front = Length::constant::<{ suite::QOS_DATA.len() + 8 }>();
+            let front = FrontLength::constant::<{ suite::QOS_DATA.len() + 8 }>();
             let room = model.port.lend(WmmAccessCategory::Voice, front);
             let laid =
                 model
                     .port
-                    .lay::<Station, ()>(room.expect("a buffer is free"), |_, octets| {
+                    .lay::<Station, ()>(room.expect("a buffer is free"), |_, mut front| {
+                        let octets = front.octets();
                         let (header, ccmp) = octets.split_at_mut(suite::QOS_DATA.len());
                         header.copy_from_slice(&suite::QOS_DATA);
                         header[1] |= 0x40;

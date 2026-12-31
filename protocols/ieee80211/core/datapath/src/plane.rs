@@ -57,7 +57,7 @@ use crate::events::{DataEvent, DataLoss, Overstated};
 use crate::names::{PeerOf, PeerSet, QueueOf};
 use crate::numbers::{Drawn, KeyNumbers, KeySerial, LinkNumbers};
 use crate::own::{self, Came, Fate, Going, OwnId};
-use crate::queues::{AirTime, QueueId, QueueSet, TxList};
+use crate::queues::{AirTime, QueueId, QueueSet};
 use crate::record::{
     Attempt, Believes, Ended, EngineTx, Frame, GivenUp, Holds, LinkSerial, Miss, NextWindow,
     OwnReads, PacketNumberOf, Settled, Settling, Tries, Under, WasOnAir, What, engaged, expired,
@@ -70,7 +70,7 @@ use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, Length};
-use oer_protocols_ieee802_wire::ethernet::{EthernetHeader, HEADER_LEN as ETHERNET_HEADER_LEN};
+use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateOutcome, AggregatePpdu, AmpduRate, BackoffSource, ByCategory, ChainKey, Contention,
@@ -661,7 +661,7 @@ impl<X> Linked<X> {
     ///
     /// # Errors
     ///
-    /// [`NotLaid`]: the frame is lost.
+    /// [`NotTaken`]: the frame is lost.
     pub(crate) fn lay<
         'id,
         I: InterfaceRole,
@@ -677,15 +677,12 @@ impl<X> Linked<X> {
         room: P::Room,
         payload: Length<MSDU>,
         now: Instant,
-        (place, rule, number): (
+        (place, protection, number): (
             ChainKey,
-            RuleIs,
-            impl FnOnce(
-                &DataHeaderTemplate<'_>,
-                &EthernetHeader,
-            ) -> Result<Option<Drawn>, IntakeRefusal>,
+            LinkProtection,
+            impl FnOnce(&EthernetHeader) -> Result<Option<Drawn>, IntakeRefusal>,
         ),
-    ) -> Result<(), NotLaid<IntakeRefusal>>
+    ) -> Result<(), NotTaken>
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
     {
@@ -695,23 +692,11 @@ impl<X> Linked<X> {
                 _ => panic!("the longest front and payload fit a buffer and what the port sends"),
             }
         }
-        port.lay::<I, _>(room, move |queue, octets| {
-            // What the engine writes itself is of nobody's TID.
-            let TxList::Data(queue) = queue else {
-                return Err(IntakeRefusal::NoLink);
-            };
+        let laid = port.lay::<I, _>(room, move |queue: QueueId<PEERS>, mut front| {
             let tid = queue.tid();
-            // Without a rule nobody said how the interface's data is protected, and none of it is written: as
-            // that of a protected link without its key.
-            let header = match rule {
-                RuleIs::Off => return Err(IntakeRefusal::NoKey),
-                RuleIs::Set(_) => self.link.ends.under(rule.protection()),
-            };
-            // The Ethernet header lies at the end of the front's octets.
-            let Some(ethernet) = octets.last_chunk::<ETHERNET_HEADER_LEN>() else {
-                return Err(IntakeRefusal::ShortFront);
-            };
-            let ethernet = EthernetHeader::from_bytes(ethernet);
+            let header = self.link.ends.under(protection);
+            let ethernet = front.ethernet();
+            let octets = front.octets();
             if I::ROLE == VifRole::AccessPoint && ethernet.ether_type == EtherType::EAPOL {
                 return Err(IntakeRefusal::ForwardedEapol);
             }
@@ -719,7 +704,7 @@ impl<X> Linked<X> {
                 LinkProtection::Open => 0,
                 LinkProtection::Ccmp => CCMP_MIC_LEN,
             };
-            let drawn = number(&header, &ethernet)?;
+            let drawn = number(&ethernet)?;
             let ccmp = drawn.map(|drawn| drawn.ccmp.encode());
             let sequence = self.numbers.counter(tid, own).take();
             if tid.select(&self.link.windows).is_none() {
@@ -730,15 +715,15 @@ impl<X> Linked<X> {
                 sequence_number: sequence,
                 priority: tid,
             };
-            let mut front = [0_u8; FRONT];
+            let mut written = [0_u8; FRONT];
             // An open link's has no place for it.
             let ccmp = ccmp.unwrap_or([0; CCMP_HEADER_LEN]);
-            header.write_before(fields, ccmp, &mut front);
+            header.write_before(fields, ccmp, &mut written);
             // The front is flush against the end of its array, and ends with the
             // octets it was lent.
-            let lent = front.len().saturating_sub(octets.len());
-            if let Some(front) = front.get(lent..) {
-                oer_portable_values_bounded::copy(octets, front);
+            let lent = written.len().saturating_sub(octets.len());
+            if let Some(written) = written.get(lent..) {
+                oer_portable_values_bounded::copy(octets, written);
             }
             let mpdu = octets.len().saturating_add(payload.get());
             let psdu = mpdu.saturating_add(mic).saturating_add(FCS_LEN);
@@ -759,7 +744,8 @@ impl<X> Linked<X> {
                 },
                 length: Length::clamped(mpdu),
             })
-        })
+        });
+        laid.map_err(NotTaken::from)
     }
 
     /// Publish the frames at the head of `queue`, which is the link's, as `order` says, in the
@@ -1248,19 +1234,56 @@ pub(crate) struct Air<'a, K> {
     window: ContentionWindow<K>,
 }
 
-/// Why a frame the network wrote was not laid: it is lost, and its buffer is free.
+/// What the frames of a link to one device are sealed with, once its interface's rule says how: nothing, or the
+/// numbers of its key.
+pub enum Seals<'k> {
+    Open,
+    Ccmp(&'k mut KeyNumbers),
+}
+
+impl<'k> Seals<'k> {
+    /// By the interface's `rule`, with the link's `key` where it has one installed: `None` where nobody said how, or a
+    /// protected link has no key.
+    pub fn of(rule: RuleIs, key: impl FnOnce() -> Option<&'k mut KeyNumbers>) -> Option<Self> {
+        match (rule, rule.protection()) {
+            (RuleIs::Off, _) => None,
+            (RuleIs::Set(_), LinkProtection::Open) => Some(Self::Open),
+            (RuleIs::Set(_), LinkProtection::Ccmp) => key().map(Self::Ccmp),
+        }
+    }
+
+    /// How the link's data is protected by it.
+    const fn protection(&self) -> LinkProtection {
+        match self {
+            Self::Open => LinkProtection::Open,
+            Self::Ccmp(_) => LinkProtection::Ccmp,
+        }
+    }
+}
+
+/// Why a frame that the network wrote was not laid: it is lost, and its buffer is free.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NotTaken {
+    /// Its link, its link's key or its interface's rule left while the network wrote it
+    /// ([`DataLoss::LeftBehind`]). One that came since is not the buffer's: the port says so of that
+    /// ([`NotLaid::Disowned`]).
+    LeftBehind,
+    /// It is refused for what it is.
+    Refused(IntakeRefusal),
+}
+
+impl From<NotLaid<IntakeRefusal>> for NotTaken {
+    fn from(why: NotLaid<IntakeRefusal>) -> Self {
+        match why {
+            NotLaid::Disowned => Self::LeftBehind,
+            NotLaid::Refused(refusal) => Self::Refused(refusal),
+        }
+    }
+}
+
+/// Why a frame of the network's is refused.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IntakeRefusal {
-    /// The plane holds no link of its peer, which the engine's order excludes: a link's
-    /// end disowns its buffers.
-    NoLink,
-    /// The buffer was lent with a front shorter than an Ethernet header, which no link
-    /// has.
-    ShortFront,
-    /// The protected link holds no key: a buffer is lent only while it does, and a key's
-    /// removal disowns them. So it is of an interface whose receive rule is not set, which nobody
-    /// said the protection of.
-    NoKey,
     /// An EAPOL frame from an access point's network: what a client is sent
     /// of EAPOL is the controller's alone (Wi-Fi Alliance WPA3 Specification
     /// 4.0, 14.9).
@@ -1845,17 +1868,16 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     /// Lay the frame the network wrote in `room`, of `payload` octets behind its
     /// Ethernet header, as one MPDU of the queue the buffer was lent for: the front goes
     /// over the header, with the next sequence number of the TID and, on a protected
-    /// link, the CCMP header of the next packet number of the key `keyed` gives of the
-    /// link, which lies in `place`. Both are drawn here, so none is drawn for a buffer that
-    /// comes back unused.
+    /// link, the CCMP header of the next packet number of its key, which lies in `place`. Both are drawn
+    /// here, so none is drawn for a buffer that comes back unused. `seals` is what the link seals with, none where
+    /// its key or its interface's rule left.
     ///
     /// # Errors
     ///
-    /// [`NotLaid`]: the frame is lost. No number was drawn but the packet number of a
+    /// [`NotTaken`]: the frame is lost. No number was drawn but the packet number of a
     /// frame that finds none left.
     pub fn lay<
         'id,
-        'k,
         P,
         const MSDU: usize,
         const PEERS: usize,
@@ -1868,32 +1890,34 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         room: P::Room,
         payload: Length<MSDU>,
         now: Instant,
-        (place, rule, keyed): (
-            ChainKey,
-            RuleIs,
-            impl FnOnce() -> Option<&'k mut KeyNumbers>,
-        ),
-    ) -> Result<(), NotLaid<IntakeRefusal>>
+        (place, seals): (ChainKey, Option<Seals<'_>>),
+    ) -> Result<(), NotTaken>
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
     {
         let Self { peers, own, .. } = self;
-        let Linkage::Linked(linked) = peer.index().slot(peers) else {
-            // The room is the port's again.
-            return port.lay::<I, _>(room, |_, _| Err(IntakeRefusal::NoLink));
+        let (Linkage::Linked(linked), Some(seals)) = (peer.index().slot(peers), seals) else {
+            port.unused(room);
+            return Err(NotTaken::LeftBehind);
         };
-        let number = |header: &DataHeaderTemplate<'_>, _: &EthernetHeader| match header.protection()
-        {
-            LinkProtection::Open => Ok(None),
-            LinkProtection::Ccmp => {
-                let key = keyed().ok_or(IntakeRefusal::NoKey)?;
+        let protection = seals.protection();
+        let number = |_: &EthernetHeader| match seals {
+            Seals::Open => Ok(None),
+            Seals::Ccmp(key) => {
                 let drawn = key.draw(CcmpKeyId::PAIRWISE);
                 drawn
                     .map(Some)
                     .map_err(|_| IntakeRefusal::PacketNumberExhausted)
             }
         };
-        linked.lay::<I, _, MSDU, _, _, _>(port, own, room, payload, now, (place, rule, number))
+        linked.lay::<I, _, MSDU, _, _, _>(
+            port,
+            own,
+            room,
+            payload,
+            now,
+            (place, protection, number),
+        )
     }
 
     /// Publish the frames at the head of `queue` as `order` says, behind the open gate, or

@@ -56,11 +56,12 @@ pub use chain::Chain;
 use oer_portable_memory_dma::arena::{Home, Keeps, Loan};
 use oer_portable_values_bounded::{Index, IndexOctet, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregatePpdu, Behind, ByCategory, ByContender, CHAIN_FRAMES, ChainKey, ChainLength,
-    Contention, Delivery, Elsewhere, Exchange, FrameRoom, Frames, FrontLength, HardwareIs,
-    Ieee80211Capabilities, InterfaceRole, Joins, Laying, LayingBlock, NoBuffer, NotLaid, Ppdu,
-    Prepared, Protection, Publish, Published, QueueNow, RemainingLifetime, Seal, Sent, SentOf,
-    Settlement, SinglePpdu, Start, TxContender, TxPort, TxQueue, TxQueuePlace, TxTypes, UnitOffset,
+    AggregatePpdu, BeforePayload, Behind, ByCategory, ByContender, CHAIN_FRAMES, ChainKey,
+    ChainLength, Contention, Delivery, Elsewhere, Exchange, FrameRoom, Frames, Front, FrontLength,
+    HardwareIs, Ieee80211Capabilities, InterfaceRole, Joins, Laying, LayingBlock, NoBuffer,
+    NotLaid, Ppdu, Prepared, Protection, Publish, Published, QueueNow, RemainingLifetime, Seal,
+    Sent, SentOf, Settlement, SinglePpdu, Start, TxContender, TxPort, TxQueue, TxQueuePlace,
+    TxTypes, UnitOffset,
 };
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 
@@ -281,12 +282,12 @@ pub trait Ended<C>: Sized {
 pub struct Room<M, const N: usize> {
     memory: M,
     at: IndexOctet<N>,
-    front: u8,
+    front: FrontLength,
 }
 
 impl<M: AsMut<[u8]>, const N: usize> FrameRoom for Room<M, N> {
-    fn front(&self) -> FrontLength {
-        Length::clamped(usize::from(self.front))
+    fn front(&self) -> BeforePayload {
+        self.front.length()
     }
 
     fn octets(&mut self) -> &mut [u8] {
@@ -313,7 +314,7 @@ where
         held: &mut Loan<H, BYTES>,
         payload: UnitOffset,
     ) -> Result<(), Elsewhere> {
-        let ours = M::FROM.saturating_add(self.front().get());
+        let ours = M::FROM.saturating_add(self.front.get());
         if held.begins().saturating_add(payload.get()) != ours {
             return Err(Elsewhere);
         }
@@ -323,7 +324,7 @@ where
 }
 
 impl<M: AsMut<[u8]>, const N: usize> FrameRoom for Block<M, N> {
-    fn front(&self) -> FrontLength {
+    fn front(&self) -> BeforePayload {
         Length::ZERO
     }
 
@@ -730,14 +731,10 @@ where
     K: Ieee80211Capabilities,
     D: Device<N, BYTES, H, Chain<Q, N>, K>,
 {
-    fn lend(&mut self, queue: Q, front: FrontLength) -> Result<Self::Room, NoBuffer> {
+    fn lend(&mut self, queue: Q::Lent, front: FrontLength) -> Result<Self::Room, NoBuffer> {
         let taken = self.book.buffers.take(Out::For(queue));
         let (memory, at) = taken.ok_or(NoBuffer)?;
-        Ok(Room {
-            memory,
-            at,
-            front: front.to_u8(),
-        })
+        Ok(Room { memory, at, front })
     }
 
     fn lend_block(&mut self) -> Result<Self::Block, NoBuffer> {
@@ -775,26 +772,28 @@ where
     fn lay<I: InterfaceRole, T>(
         &mut self,
         room: Self::Room,
-        write: impl FnOnce(Q, &mut [u8]) -> Result<Laying<R, BYTES>, T>,
+        write: impl FnOnce(Q::Lent, Front<'_>) -> Result<Laying<R, BYTES>, T>,
     ) -> Result<(), NotLaid<T>> {
         const {
             if BYTES < DataHeaderTemplate::MAX_PREFIX_LEN {
                 panic!("a buffer holds the longest front");
             }
         }
-        let front = room.front().get();
-        let Room { mut memory, at, .. } = room;
+        let Room {
+            mut memory,
+            at,
+            front,
+        } = room;
         let at = at.at();
         let Some(queue) = self.book.buffers.came_back(at) else {
             self.book.give(at, memory);
             return Err(NotLaid::Disowned);
         };
-        let octets = first(memory.as_mut(), front);
         let Laying {
             seal,
             record,
             length,
-        } = match write(queue, octets) {
+        } = match write(queue, Front::of(memory.as_mut(), front)) {
             Ok(laying) => laying,
             Err(refused) => {
                 self.book.give(at, memory);
@@ -803,13 +802,13 @@ where
         };
         let laid = self.device.lay::<I>(at, &mut memory, seal, length);
         let buffers = &mut self.book.buffers;
-        buffers.lies(queue, at, memory, (laid, seal), record);
+        buffers.lies(queue.into(), at, memory, (laid, seal), record);
         Ok(())
     }
 
     fn unused(&mut self, room: Self::Room) {
         let Room { memory, at, .. } = room;
-        let _: Option<Q> = self.book.buffers.came_back(at.at());
+        let _: Option<Q::Lent> = self.book.buffers.came_back(at.at());
         self.book.give(at.at(), memory);
     }
 
@@ -821,7 +820,7 @@ where
         self.book.buffers_free()
     }
 
-    fn disown(&mut self, queue: Q) {
+    fn disown(&mut self, queue: Q::Lent) {
         self.book.buffers.disown(queue);
     }
 
