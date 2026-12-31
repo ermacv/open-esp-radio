@@ -15,7 +15,7 @@ completeness = "complete"
 naming = "vendor"
 
 [review.entity."I2C0_CTRL"]
-sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_I2C_ANA_MST_REG_H", "S31_ESP_PACS_SVD"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_I2C_ANA_MST_REG_H", "S31_ESP_PACS_SVD", "S31_PHY_I2C_HOST_NUMBER_20261231"]
 
 [review.entity."I2C0_CTRL.SLAVE_ADDR"]
 sources = ["S31_ESP_PACS_SVD"]
@@ -51,7 +51,7 @@ completeness = "partial"
 naming = "descriptive"
 
 [review.entity."I2C1_CTRL"]
-sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_I2C_ANA_MST_REG_H", "S31_ESP_PACS_SVD"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_I2C_ANA_MST_REG_H", "S31_ESP_PACS_SVD", "S31_PHY_I2C_HOST_NUMBER_20261231"]
 
 [review.entity."I2C1_CTRL.SLAVE_ADDR"]
 sources = ["S31_ESP_PACS_SVD"]
@@ -273,7 +273,7 @@ completeness = "partial"
 [[registers]]
 name = "I2C0_CTRL"
 offset = 0x0
-description = "Analog-register I2C host-0 command and completion word. The ESP-IDF header declares bits 24:0 as one field I2C0_CTRL; the cited sources subdivide it."
+description = "Analog-register I2C host-0 command and completion word. The vendor's code reaches the two hosts' words by a number that is 0 or 1. The ESP-IDF header declares bits 24:0 as one field I2C0_CTRL; the cited sources subdivide it."
 reset = { value = 0x0, mask = 0x3ffffff }
 reserved = { mask = 0xf8000000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_I2C_ANA_MST_REG_H"] }
 
@@ -316,7 +316,7 @@ description = "Bit included in ordinary ROM host-command publications and writte
 [[registers]]
 name = "I2C1_CTRL"
 offset = 0x4
-description = "Analog-register I2C host-1 command and completion word. The ESP-IDF header declares bits 24:0 as one field I2C1_CTRL; the cited sources subdivide it."
+description = "Analog-register I2C host-1 command and completion word. The vendor's code reaches the two hosts' words by a number that is 0 or 1. The ESP-IDF header declares bits 24:0 as one field I2C1_CTRL; the cited sources subdivide it."
 reset = { value = 0x0, mask = 0x3ffffff }
 
 [[registers.fields]]

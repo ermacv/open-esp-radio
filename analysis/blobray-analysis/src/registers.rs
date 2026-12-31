@@ -2243,6 +2243,17 @@ mod tests {
     }
 
     #[test]
+    fn a_comparison_is_zero_or_one_wherever_it_is_shifted() {
+        let unknown = ReadKnown::default();
+        for op in [IntegerOp::Lt, IntegerOp::Ltu] {
+            let answer = ReadKnown::integer(op, unknown, unknown);
+            assert_eq!((answer.zero, answer.one), (!1, 0));
+            let placed = ReadKnown::integer(IntegerOp::Shl, answer, ReadKnown::constant(30));
+            assert_eq!((placed.zero, placed.one), (!(1 << 30), 0));
+        }
+    }
+
+    #[test]
     fn an_address_of_one_scaled_index_is_an_indexed_progression() {
         // A shifted index: `(index + 0x2010f40) << 4`.
         assert_eq!(
@@ -2256,7 +2267,7 @@ mod tests {
                 base: 0x2010_f404,
                 stride: 0x10,
                 count: None,
-                parameter: None,
+                parameter: Some(0),
             })
         );
         // A descending vector: `index * -0x7c + base`.
@@ -2270,7 +2281,7 @@ mod tests {
                 base: 0x2010_54fc,
                 stride: -0x7c,
                 count: None,
-                parameter: None,
+                parameter: Some(1),
             })
         );
         // A masked index bounds the progression; `sh2add` scales it.
