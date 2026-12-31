@@ -56,18 +56,21 @@ pub fn main() -> Main {
 }
 
 /// The cases with a phone as the second station, and one board.
-const WITH_A_PHONE: [Case; 2] = [
-    Case {
-        name: "the-router-to-a-phone-too",
-        within: Duration::from_secs(480),
-        run: to_a_phone_too,
-    },
-    Case {
-        name: "a-phone-is-the-access-point",
-        within: Duration::from_secs(240),
-        run: of_a_phone,
-    },
-];
+const WITH_A_PHONE: [Case; 1] = [Case {
+    name: "the-router-to-a-phone-too",
+    within: Duration::from_secs(480),
+    run: to_a_phone_too,
+}];
+
+/// MEASURE: the phone's lease.
+pub const THE_PHONE: &str = PHONE;
+
+/// MEASURE: the case of the phone's own network.
+const OF_A_PHONE: [Case; 1] = [Case {
+    name: "a-phone-is-the-access-point",
+    within: Duration::from_secs(150),
+    run: of_a_phone,
+}];
 
 const PHONE_NEEDS: [Need; 4] = {
     let [router, laptop, air] = NEEDS;
@@ -77,7 +80,11 @@ const PHONE_NEEDS: [Need; 4] = {
 pub fn with_a_phone() -> Main {
     oer_hil_host_harness::main(
         &Scenario::new("station-he-phone", IMAGE, &[Request::KEYS]).using_air_exclusively(),
-        &[Group::built(&[(DUT, &["speed"])], &WITH_A_PHONE).leasing(&PHONE_NEEDS)],
+        &[
+            Group::built(&[(DUT, &["speed"])], &WITH_A_PHONE).leasing(&PHONE_NEEDS),
+            Group::built(&[(DUT, &["speed"])], &OF_A_PHONE)
+                .leasing(crate::network::needs_the_phones_air()),
+        ],
     )
 }
 
@@ -461,18 +468,29 @@ fn the_phone(script: &str) -> Result<String, Failure> {
     Ok(String::from_utf8_lossy(&said.stdout).into_owned())
 }
 
+/// MEASURE: the phone's address in the network of `own`, told nowhere.
+fn phones_address([a, b, c, _]: [u8; 4]) -> Result<Option<[u8; 4]>, Failure> {
+    let said = the_phone("ip -o -4 addr show </dev/null\n")?;
+    Ok(said
+        .split_whitespace()
+        .filter_map(|word| word.split('/').next()?.parse::<Ipv4Addr>().ok())
+        .map(|address| address.octets())
+        .find(|[x, y, z, last]| [x, y, z] == [&a, &b, &c] && *last != 255))
+}
+
 /// MEASURE: a network of a phone's own, and what it does with a station that says it is an SU beamformee. No address and no
 /// name of the phone's is told.
 fn of_a_phone(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    use oer_hil_services_station::{Connect, NameNetwork, Named, Read, ReadRefused};
-    // The owner opens the network by hand, with a name and a password for this alone; they come by the environment and are
-    // told nowhere.
+    use oer_hil_services_station::{
+        Connect, DatagramsMoved, MoveDatagrams, NameNetwork, Named, Read, ReadRefused, Way,
+    };
+    // The name and the password are the phone's owner's: they come by the environment and are told nowhere.
     let given = |name: &str| {
         std::env::var(name)
             .map_err(|_| Failure::NotJudged(Cause::Stand, format!("{name} is not given")))
     };
     let (name, password) = (given("OER_PHONE_NAME")?, given("OER_PHONE_PASSWORD")?);
-    let ear = Listens::to_a_joining(cx, "phone.pcap")?;
+    let ear = Listens::on(cx, "phone.pcap", crate::network::phone_channel())?;
     let long = |_| Failure::Defect("a name is too long".to_owned());
     let named = NameNetwork {
         name: heapless::Vec::from_slice(name.as_bytes()).map_err(long)?,
@@ -484,11 +502,22 @@ fn of_a_phone(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let connected = cx.device(DUT)?.call(Connect, Duration::from_secs(40))?;
     cx.measure("connected", json!(format!("{connected:?}")));
     for second in 0..3 {
-        // The phone sends to the board, where it gave it an address.
-        if let Some([a, b, c, e]) = cx.device(DUT)?.call(Read, Duration::from_secs(5))?.address {
-            let _said = the_phone(&format!(
-                "ping -q -c 900 -i 0.01 -s 1400 -w 12 {a}.{b}.{c}.{e} </dev/null >/dev/null 2>&1\nexit 0\n"
-            ))?;
+        // The board asks the phone for echoes, where it has an address, and the phone's answers come to it.
+        let own = cx.device(DUT)?.call(Read, Duration::from_secs(5))?.address;
+        let gateway = own.map(phones_address).transpose()?.flatten();
+        if let Some(address) = gateway {
+            let asked = MoveDatagrams {
+                way: Way::ToTheHost { address, port: 7 },
+                octets: 1_400,
+                ms: 12_000,
+                kbit_per_s: Some(4_000),
+            };
+            let moved = cx.device(DUT)?.call(asked, Duration::from_secs(20))?;
+            let told = match moved {
+                DatagramsMoved::Moved(moved) => json!(moved.datagrams),
+                other => json!(format!("{other:?}")),
+            };
+            cx.measure(format!("asked-{second}"), told);
         } else {
             std::thread::sleep(Duration::from_secs(12));
         }

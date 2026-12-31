@@ -41,6 +41,31 @@ pub const NEEDS: [Need; 3] = [
     },
 ];
 
+/// MEASURE: the same on the channel that the phone chose, by the environment.
+pub fn phone_channel() -> u8 {
+    std::env::var("OER_PHONE_CHANNEL")
+        .ok()
+        .and_then(|channel| channel.parse().ok())
+        .unwrap_or(CHANNEL)
+}
+
+/// MEASURE: what the case with the phone's network leases.
+pub fn needs_the_phones_air() -> &'static [Need] {
+    let channel = Ghz2_4Channel::new(phone_channel(), ChannelWidth::Mhz20).unwrap_or(ON);
+    let [router, laptop, _] = NEEDS;
+    let air = Need::Air {
+        channel,
+        need: spectrum::Need::Strict,
+        emits: Emits::Normal,
+    };
+    Box::leak(Box::new([
+        router,
+        laptop,
+        air,
+        Need::Exclusive(crate::two::THE_PHONE),
+    ]))
+}
+
 /// The same with the second channel below, for the networks of 40 MHz.
 const WIDE_ON: Ghz2_4Channel = match Ghz2_4Channel::new(CHANNEL, ChannelWidth::Mhz40Below) {
     Ok(channel) => channel,
@@ -418,6 +443,22 @@ impl Listens {
             Operation::Laptop {
                 request: LaptopOperation::Listen {
                     channel: CHANNEL,
+                    width: CaptureWidth::Ht20,
+                    octets: WHOLE_REQUEST,
+                },
+            },
+        )?;
+        listening.ready(READY)?;
+        Ok(Self(listening))
+    }
+
+    /// MEASURE: the laptop on another channel.
+    pub fn on(cx: &mut Cx<'_>, name: &str, channel: u8) -> Result<Self, Failure> {
+        let listening = cx.operate(
+            name,
+            Operation::Laptop {
+                request: LaptopOperation::Listen {
+                    channel,
                     width: CaptureWidth::Ht20,
                     octets: WHOLE_REQUEST,
                 },

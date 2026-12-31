@@ -64,6 +64,21 @@ impl UdpFrameTemplate {
         put::<0, _>(&mut octets, ethernet.to_bytes());
         put::<IP_AT, _>(&mut octets, ip_octets);
         put::<UDP_AT, _>(&mut octets, udp_octets);
+        // MEASURE: what goes to the port of the echo goes as an ICMP echo request.
+        if ports.destination == ECHO {
+            let ip_octets = Ipv4Fields {
+                protocol: IpProtocol::ICMP,
+                ..ip
+            }
+            .with_checksum(0);
+            put::<IP_AT, _>(&mut octets, ip_octets);
+            put::<UDP_AT, _>(&mut octets, [8, 0, 0, 0, 0, 0, 0, 0]);
+            return Self {
+                octets,
+                ip: Checksum::new().with(&ip_octets),
+                udp: Checksum::new().with(&[8, 0]),
+            };
+        }
         Self {
             octets,
             ip: Checksum::new().with(&ip_octets),
@@ -105,6 +120,9 @@ impl UdpFrameTemplate {
         // Its checksum is zero until `close`, and adds nothing to the sum.
         let udp = UdpNumbers::from_bytes([0; 4]).with_length(udp_length);
         put::<UDP_NUMBERS_AT, _>(head, udp.to_bytes());
+        if is_an_echo(head) {
+            return Ok(self.udp.numbers([udp_length, 0]));
+        }
         // The length is in the pseudo header and the header both.
         Ok(self.udp.numbers([udp_length, udp_length]))
     }
@@ -112,8 +130,18 @@ impl UdpFrameTemplate {
     /// Write the UDP checksum `sum` finishes into `head`, once the data it
     /// covers is summed.
     pub fn close(head: &mut [u8; UDP_FRAME_HEADERS], sum: Checksum) {
+        if is_an_echo(head) {
+            return put::<{ UDP_AT + 2 }, _>(head, checksum_octets(sum.finish()));
+        }
         put::<UDP_CHECKSUM_AT, _>(head, checksum_octets(udp_field(sum.finish())));
     }
+}
+
+/// MEASURE: the port whose datagrams go as ICMP echo requests.
+const ECHO: u16 = 7;
+
+fn is_an_echo(head: &[u8; UDP_FRAME_HEADERS]) -> bool {
+    head.get(IP_AT + 9) == Some(&1)
 }
 
 /// A checksum field's octets.
