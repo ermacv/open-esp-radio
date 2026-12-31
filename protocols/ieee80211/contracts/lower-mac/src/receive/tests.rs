@@ -53,3 +53,19 @@ fn the_first_place_out_of_a_set() {
     assert_eq!(set.first_out(), None);
     assert_eq!(set.without(Index::FIRST).first_out(), Some(Index::FIRST));
 }
+
+/// A frame that is neither leaves the record as it was: its reader refuses the unit by the answer.
+#[test]
+fn a_head_that_is_not_read_says_what_it_said() {
+    let request = [0x84, 0];
+    let mut head = RxHead::of(&request).unwrap();
+    let before = head;
+    for frame in [&[][..], &[0x84], &[0x08, 0x02, 0, 0], &[0x85, 0]] {
+        assert_eq!(head.read(frame), None);
+        assert_eq!(head, before);
+    }
+    let mut data = [0; 30];
+    data[..2].copy_from_slice(&[0x08, 0x02]);
+    assert_eq!(head.read(&data), Some(()));
+    assert_eq!(head.header().map(|header| header.body), Some(24));
+}

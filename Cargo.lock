@@ -1861,6 +1861,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-examples-station"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "embassy-futures",
+ "heapless",
+ "oer",
+ "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
+ "oer-portable-time-model",
+]
+
+[[package]]
 name = "oer-hil-agent"
 version = "0.1.0"
 dependencies = [

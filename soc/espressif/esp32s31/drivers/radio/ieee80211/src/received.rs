@@ -92,18 +92,6 @@ impl UnitMeta {
             metric: LinkMetric::new(nothing, nothing),
         }
     }
-
-    /// The same with what the port says of the frame's key.
-    #[must_use]
-    pub fn with_crypto(self, crypto: RxEvidence<RxCryptoStatus>) -> Self {
-        Self {
-            common: RxMeta {
-                crypto,
-                ..self.common
-            },
-            ..self
-        }
-    }
 }
 
 impl RxMetadata for UnitMeta {
@@ -180,10 +168,15 @@ impl Frame<'_> {
     }
 
     /// What its header says of its reception on `channel`, over a floor of `noise`: the RSSI, the
-    /// rate, and how it was carried. What of its key is the port's to add ([`UnitMeta::with_crypto`]);
-    /// its time is the port's alone ([`Self::began`]).
+    /// rate, and how it was carried, with what the port says of its key, `crypto`. Its time is the port's
+    /// alone ([`Self::began`]).
     #[must_use]
-    pub fn meta(&self, channel: Channel, noise: Dbm) -> UnitMeta {
+    pub fn meta(
+        &self,
+        channel: Channel,
+        noise: Dbm,
+        crypto: RxEvidence<RxCryptoStatus>,
+    ) -> UnitMeta {
         let rssi = WifiRxControlPrefix::new(self.prefix).rssi().value();
         let rssi = Dbm::new(rssi.cast_signed());
         UnitMeta {
@@ -192,6 +185,7 @@ impl Frame<'_> {
                 noise_floor_dbm: RxEvidence::HardwareObserved(noise),
                 rate: rate(self.prefix),
                 aggregation: aggregation(self.prefix),
+                crypto,
                 ..RxMeta::unavailable(channel)
             },
             metric: LinkMetric::new(rssi, noise),

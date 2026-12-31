@@ -257,7 +257,7 @@ fn a_frame_has_its_level_the_noise_and_the_one_over_the_other() {
             .value()
             .cast_signed();
         for noise in [-96, -89] {
-            let meta = told.meta(channel, Dbm::new(noise));
+            let meta = told.meta(channel, Dbm::new(noise), RxEvidence::Unavailable);
             assert_eq!(
                 meta.common().rssi_dbm,
                 RxEvidence::HardwareObserved(Dbm::new(level))
@@ -395,7 +395,7 @@ fn no_octet_that_the_mac_writes_late_is_read() {
             octets,
             mic,
             frame.began(),
-            frame.meta(channel, Dbm::new(-91)),
+            frame.meta(channel, Dbm::new(-91), RxEvidence::Unavailable),
         )
     };
     // Of every format, for each says its rate and its aggregation by fields of its own.

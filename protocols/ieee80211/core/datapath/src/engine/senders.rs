@@ -402,6 +402,8 @@ where
         receiver: Eui48,
         transmitter: Eui48,
     ) -> Option<Sender<'_, 'r, 'id, I, COUNT, GROUPS>> {
+        #[cfg(test)]
+        super::tests::receive::LOOKED_UP.with(|times| times.set(times.get().wrapping_add(1)));
         let at = self.at;
         if !self.at.addressed::<I>(receiver) {
             return None;

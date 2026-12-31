@@ -213,6 +213,10 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "examples/log/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "examples/log", classes = ["rust-panic"], stays = "language" }
 "examples/log/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "examples/log", classes = ["unexpected-hardware"], stays = "start" }
 
+# examples/station/src/start.rs
+"examples/station/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "examples/station", classes = ["rust-panic"], stays = "language" }
+"examples/station/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "examples/station", classes = ["unexpected-hardware"], stays = "start" }
+
 # hil/images/aes/src/start.rs
 "hil/images/aes/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/aes", classes = ["rust-panic"], stays = "language" }
 "hil/images/aes/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "hil/images/aes", classes = ["unexpected-hardware"], stays = "start" }
