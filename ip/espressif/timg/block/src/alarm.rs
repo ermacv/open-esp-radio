@@ -121,6 +121,16 @@ impl<P: Placement> AlarmParts<P> {
             interrupt: AlarmInterrupt(events),
         }
     }
+
+    /// The group's divisions again, of both parts. The alarm is off: what switches it on borrows
+    /// it. This performs no MMIO.
+    pub fn into_words(self) -> (Timer0<P>, InterruptEnable<P>, InterruptEvents<P>) {
+        let Self {
+            alarm,
+            interrupt: AlarmInterrupt(events),
+        } = self;
+        (alarm.timer, alarm.enable, events)
+    }
 }
 
 /// The alarm, off: T0's configuration, alarm and load words, the group's whole

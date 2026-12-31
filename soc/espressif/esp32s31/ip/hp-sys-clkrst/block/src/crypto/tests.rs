@@ -17,7 +17,7 @@ type Log = JournalLog<FromFacts>;
 /// The word a store left, by the fields these tests ask for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Step {
-    ReferenceOpen,
+    Reference(ClockGate),
     System(ClockGate),
     Bus(ClockGate),
     Source(RegCryptoClkSrcSel),
@@ -74,8 +74,7 @@ fn steps(
     for (_, stored) in told {
         found.push(match stored {
             Stored::Reference(gate) => {
-                assert_eq!(gate, ClockGate::Enabled, "the reference is only opened");
-                std::vec![Step::ReferenceOpen]
+                std::vec![Step::Reference(gate)]
             }
             Stored::Crypto(is) => changes(core::mem::replace(&mut was, is), is),
         });
@@ -175,9 +174,9 @@ fn off() -> [Vec<Step>; 3] {
 }
 
 /// The clocks go on from the reference, behind its gate, and off at the guard's end, the
-/// source before the gates; the reference stays open. What is on behind that is as the first.
+/// source before the gates and the reference last. What is on behind that is as the first.
 #[test]
-fn a_guard_opens_the_reference_before_it_is_the_source_and_its_end_leaves_it_open() {
+fn a_guard_opens_the_reference_before_it_is_the_source_and_shuts_it_last() {
     let on = [
         std::vec![Step::System(Enabled)],
         std::vec![Step::Bus(Enabled)],
@@ -190,13 +189,12 @@ fn a_guard_opens_the_reference_before_it_is_the_source_and_its_end_leaves_it_ope
             drop(clocks.on(CryptoSource::Reference240));
         }
     });
-    let [first, second] = [0, 8].map(|from| &steps[from..from + 8]);
-    assert_eq!(
-        (steps.len(), &first[0]),
-        (16, &std::vec![Step::ReferenceOpen])
-    );
+    let [first, second] = [0, 9].map(|from| &steps[from..from + 9]);
+    assert_eq!(steps.len(), 18);
     for steps in [first, second] {
-        assert_eq!((&steps[1..5], &steps[5..]), (&on[..], &off()[..]));
+        assert_eq!(steps[0], [Step::Reference(Enabled)]);
+        assert_eq!((&steps[1..5], &steps[5..8]), (&on[..], &off()[..]));
+        assert_eq!(steps[8], [Step::Reference(Disabled)]);
     }
 }
 

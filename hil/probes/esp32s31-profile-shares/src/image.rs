@@ -78,20 +78,23 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, alarm, time.alarm0);
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
-    let AlarmParts {
-        mut alarm,
-        interrupt,
-    } = chip.timg0_alarm.take();
+    let (
+        AlarmParts {
+            mut alarm,
+            interrupt,
+        },
+        _spinning,
+    ) = chip.timg0_alarm.take();
     let mut spin = hart.router().bind(spin, interrupt);
     let on_hart = hart.on_hart();
     let alarm = alarm.on();
     let _spins = spin.open(&on_hart);
     let (writer, rights) = chip.rights.next();
     let (right, _rights) = rights.next();
-    let (sampler, ticks) = SAMPLER.take(right).split(
-        chip.timg1_alarm.take(),
-        Harts::Both(hart1.counter(chip.counters)),
-    );
+    let (ticking, _ticks) = chip.timg1_alarm.take();
+    let (sampler, ticks) = SAMPLER
+        .take(right)
+        .split(ticking, Harts::Both(hart1.counter(chip.counters)));
     let mut ticks = hart.router().bind(sample, ticks);
     let sampler = sampler.on(&mut ticks, &on_hart);
     // Let go, its run goes on for the program's life.

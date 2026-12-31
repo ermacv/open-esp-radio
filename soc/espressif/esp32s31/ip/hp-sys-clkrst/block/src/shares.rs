@@ -41,6 +41,7 @@
 //! ```
 
 use core::marker::PhantomData;
+use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
 
 use oer_portable_machine_mmio::Placement;
 use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::HpSysClkrstBootClock;
@@ -139,14 +140,45 @@ impl<P: Placement> Trunk<P> {
     }
 }
 
+/// The 160 MHz reference with its gate shut, and the shares of who ran from it.
+#[must_use = "it opens the gate again"]
+pub struct Reference160Shut {
+    radio: Share<node::Reference160, holder::Radio>,
+    voltage: Share<node::Reference160, holder::Voltage>,
+}
+
 impl<P: Placement> Trunk<P> {
+    /// Shut the gate of the 160 MHz reference: its two holders gave their shares back, so nobody
+    /// runs from it. The 480 MHz PLL behind it runs on, and the console with it, which has its
+    /// share of that PLL and none here (HW_S31_REFERENCES_SHUT_ALONE_TODO).
+    pub fn shut_reference_160m(
+        &mut self,
+        radio: Share<node::Reference160, holder::Radio>,
+        voltage: Share<node::Reference160, holder::Voltage>,
+    ) -> Reference160Shut {
+        self.clocks.gate_reference_160m(ClockGate::Disabled);
+        Reference160Shut { radio, voltage }
+    }
+
+    /// Open it again: both have their shares.
+    pub fn open_reference_160m(
+        &mut self,
+        shut: Reference160Shut,
+    ) -> (
+        Share<node::Reference160, holder::Radio>,
+        Share<node::Reference160, holder::Voltage>,
+    ) {
+        self.clocks.gate_reference_160m(ClockGate::Enabled);
+        (shut.radio, shut.voltage)
+    }
+
     /// The words, for the set-up of what nobody runs from yet: the memory PLL.
     pub const fn clocks(&mut self) -> &mut BootClocks<P> {
         &mut self.clocks
     }
 
-    /// The word of the 160 MHz reference as it stands, for a diagnostic record. Writes nothing.
-    pub fn observe_reference_160m(&self) -> u32 {
-        self.clocks.part.read_ref_160m_ctrl0().record_word()
+    /// The gate of the 160 MHz reference as it stands, for a diagnostic record. Writes nothing.
+    pub fn observe_reference_160m(&self) -> ClockGate {
+        self.clocks.part.read_ref_160m_ctrl0().reg_ref_160m_clk_en()
     }
 }

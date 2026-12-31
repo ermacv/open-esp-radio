@@ -5,7 +5,9 @@ use super::CpuProfile;
 use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, Shares, Trunk};
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
+    BootClocks, ClockGate, Reference160Shut, Share, Shares, Trunk, holder, node,
+};
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, MemoryPllDivider};
 use oer_soc_espressif_esp32s31_ip_pmu_block::BootPower;
 use oer_soc_espressif_esp32s31_pac::instances;
@@ -76,8 +78,28 @@ pub struct RunningClocks {
 }
 
 impl RunningClocks {
-    /// The word of the 160 MHz reference as it stands, for a diagnostic record. Writes nothing.
-    pub fn observe_reference_160m(&self) -> u32 {
+    /// [`Trunk::shut_reference_160m`].
+    pub fn shut_reference_160m(
+        &mut self,
+        radio: Share<node::Reference160, holder::Radio>,
+        voltage: Share<node::Reference160, holder::Voltage>,
+    ) -> Reference160Shut {
+        self.tree.trunk.shut_reference_160m(radio, voltage)
+    }
+
+    /// [`Trunk::open_reference_160m`].
+    pub fn open_reference_160m(
+        &mut self,
+        shut: Reference160Shut,
+    ) -> (
+        Share<node::Reference160, holder::Radio>,
+        Share<node::Reference160, holder::Voltage>,
+    ) {
+        self.tree.trunk.open_reference_160m(shut)
+    }
+
+    /// The gate of the 160 MHz reference as it stands, for a diagnostic record. Writes nothing.
+    pub fn observe_reference_160m(&self) -> ClockGate {
         self.tree.trunk.observe_reference_160m()
     }
 }

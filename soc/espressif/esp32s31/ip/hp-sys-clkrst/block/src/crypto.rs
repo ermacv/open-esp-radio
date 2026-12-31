@@ -84,12 +84,12 @@ mod tests;
 /// The 240 MHz reference. It comes from the BBPLL.
 ///
 /// Its one holder is the group of the crypto clocks, which opens its gate when it is
-/// their source. Nobody closes it: it is open behind a reset, and the vendor, who
-/// switches the reference by its counted sources, has the close of the gate itself
-/// commented out.
+/// their source and shuts it at its end. It is open behind a reset, for nobody.
 ///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/esp_hal_clock/esp32s31/include/hal/clk_gate_ll.h:379-385`.
+/// SOURCE: HW_S31_REFERENCES_SHUT_ALONE_TODO (nothing else that a program has runs from it).
+/// The vendor's revisions differ: in ESP-IDF 4d59230d a cold start shuts the gate where the harts
+/// do not run from it (`esp_clk_tree.c`, `esp_clk_tree_initialize`), and in v6.1 the same line is
+/// commented out.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct Reference240<P: Placement = At<instances::HpSysClkrst>> {
     word: Reference240Word<P>,
@@ -233,11 +233,11 @@ impl<P: Placement> CryptoClocksOn<'_, P> {
 
 impl<P: Placement> Drop for CryptoClocksOn<'_, P> {
     /// Switch the group's clocks off: the source back to the crystal, then the
-    /// common gates. The reference's gate stays open ([`Reference240`]).
+    /// common gates, and last the reference's gate, where it was the source.
     ///
-    /// SOURCE: as [`CryptoClocks::on`], its other branch.
+    /// SOURCE: as [`CryptoClocks::on`], its other branch; [`Reference240`] for its gate.
     fn drop(&mut self) {
-        let word = &mut self.group.words.word;
+        let CryptoClockWords { word, reference } = &mut self.group.words;
         word.modify_crypto_ctrl0(|w| {
             w.set_reg_crypto_clk_src_sel(crypto_ctrl0::RegCryptoClkSrcSel::Xtal);
         });
@@ -247,6 +247,12 @@ impl<P: Placement> Drop for CryptoClocksOn<'_, P> {
         word.modify_crypto_ctrl0(|w| {
             w.clear_reg_crypto_sec_clk_en();
         });
+        match self.source {
+            CryptoSource::Crystal => {}
+            CryptoSource::Reference240 => reference.word.modify_ref_240m_ctrl0(|w| {
+                w.set_reg_ref_240m_clk_en(ClockGate::Disabled);
+            }),
+        }
     }
 }
 

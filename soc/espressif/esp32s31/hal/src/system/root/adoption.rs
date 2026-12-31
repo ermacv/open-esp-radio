@@ -107,6 +107,7 @@ pub(super) struct RuntimeResources {
     pub(super) system_timer: ShutSystemTimer,
     pub(super) timg0_alarm: ShutAlarm<Group0, ()>,
     pub(super) timg1_alarm: ShutAlarm<Group1, ()>,
+    pub(super) monitor_clock: crate::peripherals::bus_monitor::BusMonitorClock,
     pub(super) counters: crate::peripherals::bus_monitor::Counters,
     pub(super) cache_counters: CacheCounters,
     pub(super) software_interrupts: SoftwareInterrupts,
@@ -175,8 +176,6 @@ pub struct Hart1Parts {
     pub line: HartLine<WakeLine<FromCpu1>, Right<Cpu1Line>>,
     /// That line's part for its handler.
     pub irq: FromCpu1Irq,
-    /// The gate of the bus monitor, which the permit holds.
-    pub monitor_clock: crate::peripherals::bus_monitor::BusMonitorClock,
     /// The place of what the hart is handed at its bring-up.
     pub mail: Right<Hart1Mail>,
     /// The place of what crosses between a program and the hart.
@@ -221,6 +220,8 @@ pub struct Hardware {
     pub timg0_alarm: ShutAlarm0,
     /// The alarm of timer group one, the group shut.
     pub timg1_alarm: ShutAlarm1,
+    /// The bus monitor's clocks, open as the program has them: the monitor records each hart that runs.
+    pub monitor_clock: crate::peripherals::bus_monitor::BusMonitorClock,
     /// Where each hart is while it runs: a HIL image's sampler sees hart 1 by it.
     pub counters: crate::peripherals::bus_monitor::Counters,
     /// The L1 cache's access counters and geometry; no product owner
@@ -301,6 +302,7 @@ impl Unadopted {
             system_timer,
             timg0_alarm,
             timg1_alarm,
+            monitor_clock,
             counters,
             cache_counters,
             software_interrupts,
@@ -351,6 +353,7 @@ impl Unadopted {
                 },
                 timg0_alarm: timg0_alarm.beside(group0),
                 timg1_alarm: timg1_alarm.beside(group1),
+                monitor_clock,
                 counters,
                 cache_counters,
                 software_interrupts,

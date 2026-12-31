@@ -126,7 +126,9 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (writer, rights) = chip.rights.next();
     let (line, bound) = level::bind::<crate::level::Level, _, 0, _>(hart.router(), level_task);
     let pend = || LevelPend::of_task(&bound, chip.pend_lines.line::<17>());
-    let timg0 = chip.timg0_alarm.take();
+    // Taken, shut again and taken anew: every case of the level stands on the second.
+    let (timg0, group) = chip.timg0_alarm.take();
+    let (timg0, _group) = group.shut(timg0).take();
     let alarm = hart.router().bind(
         level_alarm,
         AlarmPart {

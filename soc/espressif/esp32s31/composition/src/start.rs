@@ -354,7 +354,7 @@ impl Chip {
         }
         // What the next start is told of this hart, by the loader's word already; what is
         // relied on is written here.
-        hart1.monitor_clock.open();
+        hardware.monitor_clock.open();
         hart1.permit.monitor().record(BOOT_HART);
         exception::report_stack_guard(&mut early::Booting::of(&mut hardware));
         Ok((
