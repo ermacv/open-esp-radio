@@ -96,14 +96,14 @@ impl HeBssColor {
         (self.color, self.used, self.scope)
     }
 
-    /// The color the station's HE transmissions carry: the BSS color while
-    /// it is enabled, else zero.
+    /// The color that the station's HE PPDUs carry: the one that the access point names, while its use is
+    /// disabled too (IEEE Std 802.11-2024, 26.11.4, NOTE 5). Disabled, it tells nobody any more whose a
+    /// PPDU is.
+    ///
+    /// SOURCE(esp32s31): the vendor sends zero then: complete `libpp[hal_mac_ctl.o]::hal_he_get_bss_color`
+    /// returns zero where the color's enable is clear.
     pub const fn transmit_color(&self) -> BssColor {
-        if matches!(self.used, BssColorUse::Enabled) {
-            self.color
-        } else {
-            BssColor::ZERO
-        }
+        self.color
     }
 }
 
