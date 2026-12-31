@@ -6,6 +6,7 @@
 //! elects, keeps a record or resets the chip.
 
 use oer_portable_machine_mmio::Placement;
+use oer_soc_espressif_family_contracts_platform::SecondaryEntry;
 
 use crate::system::platform::{
     BOOT_HART, HARTS, Hart, SecondaryHart, core_control::CoreControlRegisters,
@@ -14,13 +15,24 @@ use crate::system::platform::{
 #[cfg(test)]
 mod tests;
 
+/// How often a status is read, at the most, before its request stands unconfirmed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Polls(u32);
+
+impl Polls {
+    /// `reads` completed reads.
+    pub const fn new(reads: u32) -> Self {
+        Self(reads)
+    }
+}
+
 /// Completed stall-status reads per request. This counts reads, not elapsed
 /// time: ESP-IDF stalls without waiting and waits unboundedly for a run. No
 /// source states hardware latency, and a read that never completes is not
 /// bounded by this budget. A hart in `wfi` is not reported within it, though it runs no
 /// instruction and takes no interrupt from the request on
 /// (SOURCE: `HW_S31_STALL_OF_A_HART_IN_WFI_20261229`).
-pub const STALL_POLLS: u32 = 10_000;
+pub const STALL_POLLS: Polls = Polls::new(10_000);
 
 /// The hardware did not report what was requested within the reads given.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -58,7 +70,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
     pub(crate) fn contain_secondaries(&mut self) {
         for hart in Hart::SECONDARIES {
             self.park(hart);
-            self.set_boot_address(hart, 0);
+            self.clear_boot_address(hart);
         }
     }
 
@@ -70,9 +82,9 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
 
     /// Wait for exactly the requested status, with fences before sampling and
     /// after confirmation. A failure has no final fence.
-    fn confirm(&self, hart: Hart, wanted: Reported, polls: u32) -> Result<(), Unconfirmed> {
+    fn confirm(&self, hart: Hart, wanted: Reported, polls: Polls) -> Result<(), Unconfirmed> {
         self.order_accesses();
-        for _ in 0..polls {
+        for _ in 0..polls.0 {
             let is_reported = match wanted {
                 Reported::Stalled => self.is_stalled(hart),
                 Reported::Running => !self.is_stalled(hart),
@@ -89,7 +101,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
     ///
     /// # Errors
     /// [`Unconfirmed`]: the request stands.
-    pub(crate) fn stall(&mut self, hart: Hart, polls: u32) -> Result<(), Unconfirmed> {
+    pub(crate) fn stall(&mut self, hart: Hart, polls: Polls) -> Result<(), Unconfirmed> {
         self.request_stall(hart);
         self.confirm(hart, Reported::Stalled, polls)
     }
@@ -99,7 +111,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
     ///
     /// # Errors
     /// [`Unconfirmed`]: the request stands.
-    pub(crate) fn run(&mut self, hart: Hart, polls: u32) -> Result<(), Unconfirmed> {
+    pub(crate) fn run(&mut self, hart: Hart, polls: Polls) -> Result<(), Unconfirmed> {
         self.request_run(hart);
         self.confirm(hart, Reported::Running, polls)
     }
@@ -124,7 +136,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
     pub(crate) fn stop_others(
         &mut self,
         this: Hart,
-        polls: u32,
+        polls: Polls,
     ) -> Result<[Option<Stopped>; HARTS], Unconfirmed> {
         let mut stopped = [None; HARTS];
         for hart in Hart::ALL {
@@ -171,7 +183,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
     /// this alone before the system's reset.
     pub(crate) fn clear_boot_addresses(&mut self) {
         for hart in Hart::SECONDARIES {
-            self.set_boot_address(hart, 0);
+            self.clear_boot_address(hart);
         }
     }
 
@@ -196,8 +208,8 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
     pub(crate) fn release_into(
         &mut self,
         hart: SecondaryHart,
-        entry: u32,
-        polls: u32,
+        entry: SecondaryEntry,
+        polls: Polls,
         after_reset: impl FnOnce(),
     ) -> Result<(), Unconfirmed> {
         self.run(hart.hart(), polls)?;
@@ -214,7 +226,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
     /// Clear a released hart's boot word and fence, so the ROM cannot hand the hart its entry
     /// a second time.
     pub(crate) fn retire_boot_address(&mut self, hart: SecondaryHart) {
-        self.set_boot_address(hart, 0);
+        self.clear_boot_address(hart);
         self.order_accesses();
     }
 }

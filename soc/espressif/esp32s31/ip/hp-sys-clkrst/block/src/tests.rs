@@ -18,10 +18,10 @@ fn a_staged_root_and_dividers_read_back_each_from_its_own_field() {
     let mut memory = words(0);
     let mut clocks = device(&mut memory);
     let dividers = BusDividers {
-        cpu: 3,
+        cpu: Divider::by::<4>(),
         mem: MemDivider::Half,
-        sys: 5,
-        apb: 7,
+        sys: Divider::by::<6>(),
+        apb: Divider::by::<8>(),
     };
     for root in [
         CpuRoot::Cpll,
@@ -61,8 +61,8 @@ fn a_divider_with_a_fractional_part_is_none_and_a_stage_clears_it() {
 fn the_memory_pll_s_references_are_divided_and_fed_from_it() {
     let mut memory = words(0);
     device(&mut memory).set_memory_pll_references(ReferenceDividers {
-        reference_25m: ReferenceDivider::from_code(19),
-        reference_50m: ReferenceDivider::from_code(9),
+        reference_25m: Divider::by::<20>(),
+        reference_50m: Divider::by::<10>(),
     });
     let view = HpSysClkrstBootClock::host(&mut memory).expect("host memory holds it");
     assert_eq!(view.read_ref_25m_ctrl0().reg_ref_25m_clk_div_num(), 19);

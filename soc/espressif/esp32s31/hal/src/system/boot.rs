@@ -56,8 +56,9 @@ pub struct FlashParts {
 }
 
 use oer_portable_time_values::Duration;
+use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
-    BusDividers, ClockRates, CpuRoot, MAX_MEM, MemDivider, rates,
+    BusDividers, ClockRates, CpuRoot, Divider, MAX_MEM, MemDivider, rates,
 };
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CPLL, CPLL_320, CpllDividers};
 use oer_soc_espressif_family_boot::wait::BootBudget;
@@ -99,16 +100,16 @@ impl CpuProfile {
     /// clock bring-up bypass).
     pub const DEFAULT: Self = Self::Mhz320;
 
-    /// Every profile, in the order of [`position`](Self::position).
+    /// Every profile, in the order of their places.
     pub const ALL: [Self; 2] = [Self::Mhz160, Self::Mhz320];
 
     /// The profile's place in [`ALL`](Self::ALL). A new profile does not
     /// compile until it has a place here, and the check below refuses a
     /// place that [`ALL`](Self::ALL) does not hold.
-    pub const fn position(self) -> usize {
+    const fn position(self) -> Index<{ Self::ALL.len() }> {
         match self {
-            Self::Mhz160 => 0,
-            Self::Mhz320 => 1,
+            Self::Mhz160 => Index::constant::<0>(),
+            Self::Mhz320 => Index::constant::<1>(),
         }
     }
 
@@ -121,16 +122,16 @@ impl CpuProfile {
     /// (`components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:664-750`).
     pub const fn clock(self) -> CpuClockProfile {
         const SLOW: BusDividers = BusDividers {
-            cpu: 1,
+            cpu: Divider::by::<2>(),
             mem: MemDivider::Same,
-            sys: 1,
-            apb: 1,
+            sys: Divider::by::<2>(),
+            apb: Divider::by::<2>(),
         };
         const FAST: BusDividers = BusDividers {
-            cpu: 0,
+            cpu: Divider::by::<1>(),
             mem: MemDivider::Half,
-            sys: 2,
-            apb: 1,
+            sys: Divider::by::<3>(),
+            apb: Divider::by::<2>(),
         };
         /// The rates of each behind the CPU PLL.
         const RATES: (ClockRates, ClockRates) = match (rates(CPLL, SLOW), rates(CPLL, FAST)) {
@@ -170,7 +171,7 @@ const _: () = {
     let mut index = 0;
     let mut left: &[CpuProfile] = &CpuProfile::ALL;
     while let [profile, rest @ ..] = left {
-        if profile.position() != index {
+        if profile.position().get() != index {
             panic!("CpuProfile::ALL holds every profile at its position");
         }
         index += 1;

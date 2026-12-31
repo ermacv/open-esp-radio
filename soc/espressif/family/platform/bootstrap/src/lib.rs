@@ -15,6 +15,7 @@ pub mod line;
 mod runtime;
 pub mod stage_word;
 pub mod startup;
+pub use oer_soc_espressif_family_stage_two::UsedHarts;
 pub use runtime::*;
 
 #[doc(hidden)]

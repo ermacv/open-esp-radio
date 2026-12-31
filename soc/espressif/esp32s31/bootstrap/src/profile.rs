@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 use oer_portable_memory_placement::Place;
 use oer_portable_time_values::{CounterRate, Duration};
+use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::{Hertz, Ticks};
 use oer_soc_espressif_esp32s31_drivers_bias_reference as bias_reference;
@@ -487,10 +488,10 @@ const BRING_UP: Duration = Duration::from_millis(240);
 /// SOURCE: the register evidence `HW_S31_STAGING_ONE_CHECKSUM_20261227`.
 const STAGING_OF_A_KIB: Duration = Duration::from_micros(85);
 
-/// Whether a start whose image has `payload` octets, and `zeroed` more that it finds zero,
+/// Whether a start whose image takes `staged` octets, copied and zeroed,
 /// passes the boot's deadline where nobody reads its lines: each waits as long as a record may,
 /// at the slowest rate of the CPU before the boot sets its clock up and at that clock after.
-pub const fn is_in_time_unread(payload: usize, zeroed: usize) -> bool {
+pub const fn is_in_time_unread(staged: Offset) -> bool {
     use oer_soc_espressif_esp32s31_hal::{
         system::boot::{BOOT_BUDGET, CpuProfile},
         system::boot::{EARLY_RECORD_LONGEST, early_record_at},
@@ -499,7 +500,7 @@ pub const fn is_in_time_unread(payload: usize, zeroed: usize) -> bool {
     let slow = Line::CpuClock.before();
     let rest = Line::ALL.len().saturating_sub(slow);
     // One more at the most than they fill.
-    let kibs = (payload.saturating_add(zeroed) / 1_024).saturating_add(1);
+    let kibs = (staged.get() / 1_024).saturating_add(1);
     BRING_UP
         .saturating_add(EARLY_RECORD_LONGEST.saturating_mul(slow as u64))
         .saturating_add(
@@ -614,12 +615,6 @@ pub const fn lines_refused(
         cache::LinesRefused::Overflow => CacheFailure::RangeOverflow,
         cache::LinesRefused::TooLarge => CacheFailure::RangeTooLarge,
     })
-}
-
-/// Whether `harts`, the runtime's mask of the harts it uses, holds the
-/// second core.
-pub const fn uses_second_core(harts: u32) -> bool {
-    harts & (1 << cache::CORE_1) != 0
 }
 
 /// Apply the chip's brownout profile with its driver, the threshold over

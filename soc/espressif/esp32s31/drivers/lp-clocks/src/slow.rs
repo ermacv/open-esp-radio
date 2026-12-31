@@ -27,7 +27,7 @@ use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::Hertz;
 pub use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CalibrationClock;
 use oer_soc_espressif_family_boot::{
-    slow_clock::{SlowClockFailure, SlowClockRate},
+    slow_clock::{Counted, SlowClockFailure, SlowClockRate},
     wait::{Boot, BootDeadline, BootWait, WaitFailure},
 };
 
@@ -141,8 +141,14 @@ pub fn measure<P: Placement, Q: Placement, C: Clock<Boot> + ?Sized>(
     let crystal_cycles = counted
         .map_err(MeasureFailure::Wait)?
         .map_err(MeasureFailure::Count)?;
-    let rate = SlowClockRate::counted(profile.crystal, profile.cycles.0, crystal_cycles.0)
-        .map_err(MeasureFailure::Count)?;
+    let rate = SlowClockRate::counted(
+        profile.crystal,
+        Counted {
+            slow: profile.cycles.0,
+            crystal: crystal_cycles.0,
+        },
+    )
+    .map_err(MeasureFailure::Count)?;
     if rate.rate() > profile.highest {
         return Err(MeasureFailure::Count(SlowClockFailure::RateOutOfRange));
     }

@@ -2,13 +2,14 @@
 //! [`FlashControllerClock`], which goes with the controllers to their driver.
 
 use oer_portable_machine_mmio::Placement;
-use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{ClockGate, Reset},
     hp_sys_clkrst::HpSysClkrstFlashClock,
 };
 
-use crate::Placed;
+pub use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::flash_ctrl0::RegFlashClkSrcSel as FlashClockSource;
+
+use crate::{Divider, Placed};
 
 #[cfg(test)]
 mod tests;
@@ -24,13 +25,9 @@ pub struct FlashClock {
     /// `FLASH_CORE_CLK_EN`.
     pub core: ClockGate,
     /// `FLASH_CLK_SRC_SEL`.
-    ///
-    /// SOURCE: ESP-IDF 4d80c1b2
-    /// `components/esp_hal_mspi/esp32s31/include/hal/mspi_ll.h:256-265`
-    /// (0 XTAL, 1 BBPLL, 2 CPLL).
-    pub source: U32<2>,
-    /// `FLASH_CORE_CLK_DIV_NUM`: the divisor minus one.
-    pub divider: u8,
+    pub source: FlashClockSource,
+    /// `FLASH_CORE_CLK_DIV_NUM`.
+    pub divider: Divider,
 }
 
 /// The flash controller's two resets (`FLASH_CTRL0`).
@@ -60,16 +57,16 @@ impl<P: Placement> FlashControllerClock<P> {
         Self { part }
     }
 
-    /// The flash clock word's fields, one read.
-    pub fn read(&self) -> FlashClock {
+    /// The flash clock word's fields, one read; none where the source's code is no source.
+    pub fn read(&self) -> Option<FlashClock> {
         let word = self.part.read_flash_ctrl0();
-        FlashClock {
+        Some(FlashClock {
             system: word.reg_flash_sys_clk_en(),
             pll: word.reg_flash_pll_clk_en(),
             core: word.reg_flash_core_clk_en(),
-            source: word.reg_flash_clk_src_sel(),
-            divider: word.reg_flash_core_clk_div_num(),
-        }
+            source: word.reg_flash_clk_src_sel_variant()?,
+            divider: Divider::from_code(word.reg_flash_core_clk_div_num()),
+        })
     }
 
     /// Write the flash clock word's fields in one read-modify-write; every
@@ -79,8 +76,8 @@ impl<P: Placement> FlashControllerClock<P> {
             w.set_reg_flash_sys_clk_en(clock.system)
                 .set_reg_flash_pll_clk_en(clock.pll)
                 .set_reg_flash_core_clk_en(clock.core)
-                .set_reg_flash_clk_src_sel(clock.source)
-                .set_reg_flash_core_clk_div_num(clock.divider);
+                .set_reg_flash_clk_src_sel(clock.source.into())
+                .set_reg_flash_core_clk_div_num(clock.divider.code());
         });
     }
 

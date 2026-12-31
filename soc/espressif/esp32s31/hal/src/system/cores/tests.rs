@@ -17,7 +17,7 @@ use super::{
     restore_uart0_with, stop_with,
 };
 
-use super::steps::{CoreState, Stopped};
+use super::steps::{CoreState, Polls, Stopped};
 
 type HostRegisters<'a> = CoreControlRegisters<Host<'a>, Host<'a>, Host<'a>, Host<'a>, Host<'a>>;
 
@@ -105,7 +105,7 @@ fn the_owner_s_operations_borrow_the_words_until_a_fatal_path_holds_them() {
         Ok(CoreState::Held)
     );
     assert_eq!(
-        stop_with(&cell, crate::system::platform::BOOT_HART, 4),
+        stop_with(&cell, crate::system::platform::BOOT_HART, Polls::new(4)),
         Ok([None, Some(Stopped::Held)])
     );
     assert_eq!(
@@ -142,15 +142,15 @@ fn the_first_fatal_hart_wins_and_the_other_hart_loses() {
     let mut memory = Memory::new(u32::MAX);
     let cell = memory.cell();
     assert_eq!(
-        stop_with(&cell, Hart::SECONDARIES[0].hart(), 4),
+        stop_with(&cell, Hart::SECONDARIES[0].hart(), Polls::new(4)),
         Ok([Some(Stopped::Stalled), None])
     );
     assert_eq!(
-        stop_with(&cell, crate::system::platform::BOOT_HART, 4),
+        stop_with(&cell, crate::system::platform::BOOT_HART, Polls::new(4)),
         Err(StopError::Lost)
     );
     assert_eq!(
-        stop_with(&cell, Hart::SECONDARIES[0].hart(), 4),
+        stop_with(&cell, Hart::SECONDARIES[0].hart(), Polls::new(4)),
         Err(StopError::Reentered)
     );
 }
@@ -160,11 +160,11 @@ fn a_fatal_path_never_takes_the_words_from_an_operation() {
     let mut memory = Memory::new(u32::MAX);
     let cell = memory.cell();
     let during = operate(&cell, |_| {
-        stop_with(&cell, crate::system::platform::BOOT_HART, 4)
+        stop_with(&cell, crate::system::platform::BOOT_HART, Polls::new(4))
     });
     assert_eq!(during, Ok(Err(StopError::Busy)));
     assert_eq!(
-        stop_with(&cell, crate::system::platform::BOOT_HART, 4),
+        stop_with(&cell, crate::system::platform::BOOT_HART, Polls::new(4)),
         Ok([None, Some(Stopped::Stalled)])
     );
 }
@@ -175,7 +175,7 @@ fn a_held_hart_1_is_stopped_without_a_stall_request() {
     memory.registers().hold(Hart::SECONDARIES[0]);
     let cell = memory.cell();
     assert_eq!(
-        stop_with(&cell, crate::system::platform::BOOT_HART, 4),
+        stop_with(&cell, crate::system::platform::BOOT_HART, Polls::new(4)),
         Ok([None, Some(Stopped::Held)])
     );
     drop(cell);
@@ -191,7 +191,7 @@ fn a_running_other_hart_is_stopped_once_the_hardware_reports_it_stalled() {
     let mut memory = Memory::new(u32::MAX);
     let cell = memory.cell();
     assert_eq!(
-        stop_with(&cell, crate::system::platform::BOOT_HART, 4),
+        stop_with(&cell, crate::system::platform::BOOT_HART, Polls::new(4)),
         Ok([None, Some(Stopped::Stalled)])
     );
     drop(cell);
@@ -208,7 +208,7 @@ fn hart_1_s_fatal_path_stalls_hart_0() {
     let mut memory = Memory::new(u32::MAX);
     let cell = memory.cell();
     assert_eq!(
-        stop_with(&cell, Hart::SECONDARIES[0].hart(), 4),
+        stop_with(&cell, Hart::SECONDARIES[0].hart(), Polls::new(4)),
         Ok([Some(Stopped::Stalled), None])
     );
     drop(cell);
@@ -222,7 +222,7 @@ fn a_stall_the_hardware_never_reports_is_unconfirmed_and_the_reset_still_holds_t
     let mut memory = Memory::new(0);
     let cell = memory.cell();
     assert_eq!(
-        stop_with(&cell, crate::system::platform::BOOT_HART, 4),
+        stop_with(&cell, crate::system::platform::BOOT_HART, Polls::new(4)),
         Err(StopError::Unconfirmed)
     );
     // The words stay the fatal path's: its reset still prepares the ROM.
@@ -239,7 +239,7 @@ fn a_stall_the_hardware_never_reports_is_unconfirmed_and_the_reset_still_holds_t
 fn a_lost_or_busy_election_touches_no_word() {
     let mut memory = Memory::new(u32::MAX);
     let cell = memory.cell();
-    assert!(stop_with(&cell, Hart::SECONDARIES[0].hart(), 4).is_ok());
+    assert!(stop_with(&cell, Hart::SECONDARIES[0].hart(), Polls::new(4)).is_ok());
     assert_eq!(
         reset_with(&cell, crate::system::platform::BOOT_HART),
         Err(StopError::Lost)
@@ -285,7 +285,7 @@ fn the_reset_clears_the_boot_address_and_resets_and_stalls_the_other_hart() {
 fn a_reset_after_the_stop_keeps_its_words_and_one_without_them_touches_nothing() {
     let mut memory = Memory::new(u32::MAX);
     let cell = memory.cell();
-    assert!(stop_with(&cell, Hart::SECONDARIES[0].hart(), 4).is_ok());
+    assert!(stop_with(&cell, Hart::SECONDARIES[0].hart(), Polls::new(4)).is_ok());
     assert_eq!(reset_with(&cell, Hart::SECONDARIES[0].hart()), Ok(()));
     assert_eq!(
         reset_with(&cell, crate::system::platform::BOOT_HART),
@@ -443,7 +443,7 @@ fn invalid_hart_reset_never_takes_over_a_borrowed_owner() {
     assert_eq!(memory.0, before);
 }
 
-mod launch {
+pub(in crate::system) mod launch {
     use super::*;
     use crate::system::cores::launch::{LaunchPermit, retire_with, start_with};
     use crate::system::cores::{SecondaryEntry, SecondaryHart};
@@ -455,7 +455,8 @@ mod launch {
     const HART: SecondaryHart = Hart::SECONDARIES[0];
     const ENTRY: u32 = 0x2f00_1000;
 
-    fn entry() -> SecondaryEntry {
+    /// The entry that every test of the core-control words writes.
+    pub(in crate::system) fn entry() -> SecondaryEntry {
         #[expect(unsafe_code, reason = "a host test's entry is never executed")]
         // SAFETY: host memory only; no hart is released into this address.
         unsafe {

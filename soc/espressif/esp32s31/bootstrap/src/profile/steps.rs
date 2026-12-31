@@ -269,18 +269,17 @@ pub(crate) fn automatic_voltage<'a>(
     Ok((Some(driven), CoreVoltage::Automatic(started)))
 }
 
-/// Publish the code of the `bytes` bytes from `start`, written through
-/// the data cache, to instruction fetch with the chip's cache driver.
+/// Publish `code`, written through the data cache, to instruction fetch with the chip's cache driver.
 ///
 /// # Errors
 /// A range the caches' engine does not take, or the driver's failure.
 pub(crate) fn publish(
     caches: &mut super::Caches,
-    start: u32,
-    bytes: u32,
+    code: &[u8],
     deadline: &Deadline<'_>,
 ) -> Result<(), BootFailure> {
-    let lines = cache::Lines::cover(start, bytes).map_err(super::lines_refused)?;
+    let lines = cache::Lines::cover(code.as_ptr() as u32, code.len() as u32)
+        .map_err(super::lines_refused)?;
     Ok(cache::publish(
         &mut caches.device,
         lines,
@@ -296,10 +295,10 @@ pub(crate) fn publish(
 /// The driver's failure, as the bootstrap reports it.
 pub(crate) fn open_secondary_fetch(
     caches: &mut super::Caches,
-    harts: u32,
+    harts: oer_soc_espressif_family_platform_bootstrap::UsedHarts,
     deadline: &Deadline<'_>,
 ) -> Result<(), BootFailure> {
-    if super::uses_second_core(harts) {
+    if harts.uses(cache::CORE_1 as u32) {
         cache::open_second_core(&mut caches.device, &cache::SUSPEND, deadline)?;
     }
     Ok(())

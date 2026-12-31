@@ -351,3 +351,11 @@ description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_h
 id = "HW_S31_PLL_WORDS_WITHOUT_A_WRITER_20261224"
 kind = "unattested-hil-observation"
 description = "SOURCE: s31-c and s31-b rev0, 2026-12-24, the runs of HW_S31_WORDS_AT_BOOT_20261224 and, on s31-c, two starts each of an image of the vendor's and of ours. At every stop, from the first halt in the ROM on, LP_AON_CLKRST read alike on both: CPLL_CFG 0x240, MSPI_DIV 0x2c1, APLL_DIV 0, APLL_SDM 0x80000, where the header says 0, 0xc1, 0x85 and 0. The image in the flash had run once since the power came, and the reset of the harts keeps these words, so a value could be a program's. Searched for one that writes them: no access of the sixteen pinned vendor binaries with a known address reaches the four; in ESP-IDF 4d80c1b2 components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h (sha256 606a1206ace38f81a00a498255841ae7547b4811f779913650935e84ae7996ac) nothing names CPLL_CFG, MSPI_DIV is written in its feedback divider alone, 7:3, and the audio PLL's two words by the function that sets that PLL; our code writes that divider and none of the rest. So CPLL_CFG and the analog bit 9 of MSPI_DIV are taken for the hardware's own, and the audio PLL's words too, for no image that ran sets that PLL. A read at the first instruction behind a power cut was not made."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_FLASH_CLOCK_SOURCE"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_mspi/esp32s31/include/hal/mspi_ll.h:200-219 (file sha256 ffe848974b19517e2ab48927df6c0d0816c5fb52d7bed75f336ae5eb287bcfc2): the flash's clock is the crystal at code 0, the BBPLL at 1 and the CPLL at 2; any other code is refused there. spimem_flash_ll.h:725-740 beside it reads the same three back."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_PSRAM_CLOCK_SOURCE"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:413-434 (file sha256 6b8511c9c7660d59324223eac87c34ce35628ca4a8a4cf15a6f8716546b7d591): the PSRAM's clock is the crystal at code 0, the MPLL at 1 and the CPLL at 2; any other code is refused there."
