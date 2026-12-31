@@ -133,7 +133,7 @@ pub fn grouped_owner_at<
     );
     let terms = TcpTerms::new(Duration::from_millis(40), REST).unwrap();
     let storage: &'n mut ConnectionStorage<'n, 'n, B, SIZE, PLACES, GIVEN, CELLS, 8, 4, 2> =
-        ConnectionStorage::place(Box::leak(Box::new_uninit()));
+        Box::leak(Box::new(ConnectionStorage::uninit()));
     let ((pool, brand), (table, holds)) =
         claim_with_tcp(right, memory, storage, terms, Secret::new([3, 5]));
     let (pool, groups) = pool.groups(limits);

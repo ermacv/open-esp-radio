@@ -704,7 +704,7 @@ fn plays<'t, 'p: 't, B: Brand + 't, L: FnMut() + 't>(
     (now, rounds): (&Cell<Instant>, &Cell<u32>),
     way: Way,
 ) {
-    let table = ConnectionStorage::place(Box::leak(Box::<Storage<'t, B>>::new_uninit()));
+    let table = Box::leak(Box::new(Storage::<'t, B>::uninit()));
     let Ok(terms) = TcpTerms::new(Duration::from_millis(40), Duration::from_secs(60)) else {
         panic!("an acknowledgement waits less than half a second");
     };

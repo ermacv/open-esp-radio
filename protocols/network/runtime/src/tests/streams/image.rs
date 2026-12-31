@@ -29,7 +29,7 @@ type Udp<B> = Socket<'static, 'static, B, SIZE, RECEIVED, CREDITS>;
 #[zeroable(bound = "")]
 struct Places<B: Brand + 'static> {
     blocks: BlockStorage<'static, SIZE, POOL>,
-    table: MaybeUninit<ConnectionStorage<'static, 'static, B, SIZE, PLACES, GIVEN, CELLS, 8, 4, 2>>,
+    table: ConnectionStorage<'static, 'static, B, SIZE, PLACES, GIVEN, CELLS, 8, 4, 2>,
     seats: MaybeUninit<Storage<'static, B, SEATS>>,
     lanes: MaybeUninit<Lanes<B>>,
     stop: MaybeUninit<StopLane>,
@@ -63,7 +63,7 @@ fn open<B: Brand + 'static>(
     let ((pool, brand), (table, holds)) = claim_with_tcp(
         right,
         &mut places.blocks,
-        ConnectionStorage::place(&mut places.table),
+        &mut places.table,
         terms,
         Secret::new([3, 5]),
     );

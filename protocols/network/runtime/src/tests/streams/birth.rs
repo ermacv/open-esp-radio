@@ -17,7 +17,7 @@ fn a_network_serves_from_its_birth_and_its_next_run_opens_the_same_again() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new(BlockStorage::<SIZE, POOL>::uninit()));
         let storage: &mut ConnectionStorage<'_, '_, _, SIZE, PLACES, GIVEN, CELLS, 8, 4, 2> =
-            ConnectionStorage::place(Box::leak(Box::new_uninit()));
+            Box::leak(Box::new(ConnectionStorage::uninit()));
         let terms = TcpTerms::new(Duration::from_millis(40), REST).unwrap();
         let Born {
             brand,

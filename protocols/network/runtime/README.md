@@ -17,8 +17,7 @@ turn: it needs no queue and no block.
 socket exists only once its service holds the other end. A refused bind changes
 nothing and returns the lanes.
 
-Storage with lanes (`SocketLanes`, `LendingLanes`, `SeatStorage`, the core's
-`ConnectionStorage`) is made where it stays, by its `place`. It will hold ends of its
+Storage with lanes (`SocketLanes`, `LendingLanes`, `SeatStorage`) is made where it stays, by its `place`. It will hold ends of its
 own lanes, which never leave their executor, so it is no value to move into a
 static: its place is a `ZeroedStatic<MaybeUninit<_>>`, which asks nothing of its type and
 leaves nothing in the flash. Its type names the network's brand, and an image's is
