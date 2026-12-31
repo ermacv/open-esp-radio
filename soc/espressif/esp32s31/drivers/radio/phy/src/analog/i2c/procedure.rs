@@ -385,7 +385,7 @@ pub(crate) fn i2c_init1<K: SettleCounter + WaitTally + ?Sized>(
     site: WaitSite,
 ) -> Result<(), PhyFault> {
     let stage = settings::STAGE_ONE
-        .into_iter()
+        .iter()
         .map(|setting| setting.held(parameters));
     write_settings(counter, registers, stage, record, site)
 }

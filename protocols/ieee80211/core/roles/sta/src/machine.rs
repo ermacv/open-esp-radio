@@ -70,7 +70,7 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
-use oer_protocols_ieee80211_contracts_lower_mac::SignalMetadata;
+use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, SignalMetadata};
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::management::AidField;
 use oer_protocols_ieee80211_wire::management::ReasonCodeField;
@@ -143,7 +143,7 @@ use {
         data::DataLinkEnds,
         management::{MANAGEMENT_HEADER_LEN, MAX_SSID_LEN, ProbeRequest},
         rates::MembershipSelector,
-        scan::ScanRecord,
+        scan::JoinRecord,
         security::{AssociationAkm, AssociationSecurity, LinkSecurity, RsnAssociation, SaePwe},
         sequence::SequenceNumber,
         station::{
@@ -360,7 +360,7 @@ pub enum StaAction<'a, 'id, T: StaTypes, C: InstanceChannel> {
     /// The station associated with `Peer`: the rates of its frames start
     /// from what the association made known, the handshake's EAPOL
     /// included. A [`StaNotice::Disconnected`] ends it.
-    Associated(Peer<T::RxMeta>),
+    Associated(Peer),
     /// Tell the application what happened.
     Notify(StaNotice),
     /// Return one accepted application's request and its final outcome.
@@ -855,7 +855,7 @@ impl<K: Ieee80211Capabilities> Rules<K> {
 pub struct Station<'r, 'id, T: StaTypes, C: InstanceChannel> {
     config: Occupied<'r, StaConfig<C>>,
     profile: Option<StaProfile<C::Caps>>,
-    state: State<T, C>,
+    state: State<C>,
     keys: Keys,
     /// The tickets of its commands to the engine, and its frame's block.
     courier: Courier<T, C::Caps>,
@@ -901,14 +901,10 @@ impl<T: StaTypes, C: InstanceChannel> StationRoom<'_, '_, T, C> {
 }
 
 /// Where the station's link with its access point is.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "a station has one, and a link is made and given to the engine from its place"
-)]
 enum LinkCustody<K> {
+    /// The engine has none. While the station is associated it is to be told of the link, which the
+    /// association makes ([`link_data`]).
     None,
-    /// The station associated: the engine is to be told of the link.
-    Made(oer_protocols_ieee80211_core_datapath::plane::DataLink<K>),
     /// The engine has it.
     Lent {
         data: DataGoes,
@@ -1066,22 +1062,13 @@ enum Change<C: InstanceChannel> {
     Report(StaDisconnectReason),
 }
 
-impl<T: StaTypes, C: InstanceChannel> State<T, C> {
+impl<C: InstanceChannel> State<C> {
     /// The access point took the station, as `member` says. The link is open: a protected network's handshake
-    /// is written behind it into its field. Part by part, as [`Self::join`] says: a link made elsewhere would be
-    /// copied whole, its empty room with it.
-    #[inline(never)]
-    fn associated(&mut self, member: Membership<T, C>) {
+    /// is written behind it into its field.
+    #[inline(always)]
+    fn associated(&mut self, member: impl FnOnce() -> Membership<C>) {
         *self = Self::Associated(Associated {
-            member: Membership {
-                bssid: member.bssid,
-                channel: member.channel,
-                rate: member.rate,
-                association_id: member.association_id,
-                qos: member.qos,
-                peer: member.peer,
-                bss: member.bss,
-            },
+            member: member(),
             link: Link::Connected(Connected::new(Standing::Tells)),
         });
     }
@@ -1107,11 +1094,8 @@ impl<T: StaTypes, C: InstanceChannel> State<T, C> {
             Change::Leave { reason, step } => self.leave(reason, step),
         }
     }
-    /// The join of the access point that `observation` heard.
-    ///
-    /// An assignment drops the state before it by a call, behind which the compiler copies from the stack
-    /// what it made before. So the variant is written with nothing large in it, and what is large goes to its
-    /// field from where it lies.
+    /// The join of the access point that `observation` heard. It keeps of the scan's record what it reads
+    /// ([`JoinRecord`]).
     #[inline(never)]
     fn join(
         &mut self,
@@ -1120,21 +1104,15 @@ impl<T: StaTypes, C: InstanceChannel> State<T, C> {
         channel: C,
         phy: NegotiatedPhy,
     ) {
-        let heard = &observation.record;
         *self = Self::Join(Join {
-            access_point: ScanRecord::new(heard.bssid, heard.beacon_interval),
+            access_point: JoinRecord::of(&observation.record),
             erp: observation.erp,
-            overriding: Overriding::Nothing,
-            rsn: SelectedRsn::OPEN,
+            overriding: observation.overriding,
+            rsn,
             channel,
             phy,
             step: JoinStep::NeedLease,
         });
-        if let Self::Join(join) = self {
-            join.access_point = *heard;
-            join.overriding = observation.overriding;
-            join.rsn = rsn;
-        }
     }
 
     #[inline(never)]
@@ -1145,8 +1123,8 @@ impl<T: StaTypes, C: InstanceChannel> State<T, C> {
 
 /// The connection attempt that `state` is of, the last of `epochs`: the end of a frame of any other
 /// changes nothing.
-const fn connection<T: StaTypes, C: InstanceChannel>(
-    state: &State<T, C>,
+const fn connection<C: InstanceChannel>(
+    state: &State<C>,
     epochs: &LinkEpochs,
 ) -> Option<LinkEpoch> {
     match state {
@@ -1163,15 +1141,15 @@ const fn connection<T: StaTypes, C: InstanceChannel>(
     clippy::large_enum_variant,
     reason = "phase payloads stay resident and are never passed through transitions by value"
 )]
-enum State<T: StaTypes, C: InstanceChannel> {
+enum State<C: InstanceChannel> {
     /// Not connected and not trying.
     Idle,
     /// Visiting the scan list.
     Scan(Scan<C>),
     /// Joining the chosen access point.
-    Join(Join<T, C>),
+    Join(Join<C>),
     /// The access point took the station.
-    Associated(Associated<T, C>),
+    Associated(Associated<C>),
     /// Leaving the network.
     Leave(Leave),
     /// Telling the application why it is not connected, then idle.
@@ -1350,8 +1328,8 @@ struct Candidate<'s, C: InstanceChannel> {
     phy: NegotiatedPhy,
 }
 
-struct Join<T: StaTypes, C: InstanceChannel> {
-    access_point: ScanRecord,
+struct Join<C: InstanceChannel> {
+    access_point: JoinRecord,
     /// The ERP protection the access point's ERP elements ask for.
     erp: oer_protocols_ieee80211_wire::protection::ErpProtection,
     overriding: Overriding,
@@ -1360,14 +1338,14 @@ struct Join<T: StaTypes, C: InstanceChannel> {
     /// The PHY the join associates with, on `channel`, decided once from the
     /// access point's scan record with what its request carries.
     phy: NegotiatedPhy,
-    step: JoinStep<T::RxMeta, C>,
+    step: JoinStep<C>,
 }
 
 #[expect(
     clippy::large_enum_variant,
     reason = "an SAE exchange changes in the join's place, sized for it; the station has no allocator"
 )]
-enum JoinStep<M, C: InstanceChannel> {
+enum JoinStep<C: InstanceChannel> {
     NeedLease,
     /// The access point beside the station followed a join too recently:
     /// the station asks again at this instant.
@@ -1384,13 +1362,13 @@ enum JoinStep<M, C: InstanceChannel> {
     Sae(StaSaeAuthentication),
     Associate(StaAssociationRuntime, AssociationKey),
     /// The access point took the station.
-    Associated(Association<M, C>, AssociationOwes),
+    Associated(Association<C>, AssociationOwes),
 }
 
 /// An association that was granted, its EDCA set checked where it entered.
-struct Association<M, C: InstanceChannel> {
+struct Association<C: InstanceChannel> {
     association_id: AidField,
-    peer: Peer<M>,
+    peer: Peer,
     edca: SupportedEdca<C::Caps>,
     key: AssociationKey,
 }
@@ -1407,15 +1385,14 @@ enum AssociationOwes {
 }
 
 /// The access point as the association made it: what it negotiated, and
-/// the metadata its Association Response arrived with, whose type is the
-/// port's: rate selection starts from the Association Response, and one that needs a
-/// signal measurement requires a port whose metadata carries one.
+/// the signal of its Association Response, from which rate selection starts: the port measures one
+/// ([`StaTypes::RxMeta`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Peer<M> {
+pub struct Peer {
     /// What the association negotiated.
     pub associated: StaAssociatedPeer,
-    /// The Association Response's metadata.
-    pub response: M,
+    /// The Association Response's signal.
+    pub metric: LinkMetric,
 }
 
 enum AssociationKey {
@@ -1434,13 +1411,13 @@ impl AssociationKey {
 }
 
 /// An association: what it made, which stays here for as long as it lasts, and how far its link is.
-struct Associated<T: StaTypes, C: InstanceChannel> {
-    member: Membership<T, C>,
+struct Associated<C: InstanceChannel> {
+    member: Membership<C>,
     link: Link<C>,
 }
 
 /// What the association made.
-struct Membership<T: StaTypes, C: InstanceChannel> {
+struct Membership<C: InstanceChannel> {
     bssid: Bssid,
     channel: C,
     /// The rate of the station's own frames, which every station of the BSS receives.
@@ -1449,7 +1426,7 @@ struct Membership<T: StaTypes, C: InstanceChannel> {
     /// The access point's BSS is a QoS BSS (it advertised WMM).
     qos: PeerQos,
     /// The access point as the association made it.
-    peer: Peer<T::RxMeta>,
+    peer: Peer,
     /// The network's rules of the air: the association's, and what its beacons announced since the link
     /// stands. The engine is told each change ([`StationCommand::Link`]).
     bss: BssData<C::Caps>,
@@ -1474,6 +1451,22 @@ impl<C: InstanceChannel> Link<C> {
         match self {
             Self::Handshake(_) => false,
             Self::Connected(connected) => connected.stands(),
+        }
+    }
+
+    /// How its management frames go: under its keys, once they are there, where both ends agreed on it.
+    const fn management(&self) -> FrameProtection {
+        let protected = match self {
+            Self::Handshake(handshake) => handshake.supplicant.group_management().is_some(),
+            Self::Connected(connected) => match &connected.protected {
+                Protected::Open => false,
+                Protected::Rsn(rsn) => matches!(rsn.management, ManagementFrames::Protected(_)),
+            },
+        };
+        if protected {
+            FrameProtection::Protected
+        } else {
+            FrameProtection::Unprotected
         }
     }
 
@@ -1755,7 +1748,7 @@ enum Sending {
 }
 
 /// Whether the association of `peer` admits Block Ack agreements.
-fn block_ack_admission<M: SignalMetadata>(qos: PeerQos, peer: &Peer<M>) -> BlockAckAdmission {
+fn block_ack_admission(qos: PeerQos, peer: &Peer) -> BlockAckAdmission {
     if qos == PeerQos::Qos && peer.associated.format.ht().is_some() {
         BlockAckAdmission::Admitted
     } else {
@@ -1801,8 +1794,8 @@ fn data_link_up<P: PoolPath, C: InstanceChannel>(
 
 /// The network's rules of the air on `channel` as the association of `peer` found them, with the EDCA set in
 /// force and the rate of the station's own frames.
-fn bss_data<M: SignalMetadata, K: Ieee80211Capabilities>(
-    peer: &Peer<M>,
+fn bss_data<K: Ieee80211Capabilities>(
+    peer: &Peer,
     channel: Channel,
     (edca, rate): (SupportedEdca<K>, LegacyRate),
 ) -> BssData<K> {
@@ -1851,21 +1844,27 @@ fn ruled<C: InstanceChannel>(
     next
 }
 
-/// The data plane's state of a link, all known at the association: its
-/// header template, what its rate controller is made of, the EDCA set in force, the rate of the station's own frames, the retry of the transmit
+/// The data plane's state of the link of the station `own` to the access point that it is associated `of`: its
+/// header template, what its rate controller is made of, the network's rules of the air, the retry of the transmit
 /// agreements `tx` and the access point's A-MPDU limits; no agreement is
 /// operational yet.
-fn link_data<M: SignalMetadata, K: Ieee80211Capabilities>(
-    ends: oer_protocols_ieee80211_wire::data::DataLinkEnds,
-    peer: &Peer<M>,
-    channel: Channel,
-    (edca, rate): (SupportedEdca<K>, LegacyRate),
-    management: FrameProtection,
+fn link_data<C: InstanceChannel>(
+    own: OwnAddress,
+    of: &Associated<C>,
     tx: Option<&Negotiator>,
-) -> oer_protocols_ieee80211_core_datapath::plane::DataLink<K> {
+) -> oer_protocols_ieee80211_core_datapath::plane::DataLink<C::Caps> {
+    let member = &of.member;
+    let peer = &member.peer;
     let associated = &peer.associated;
+    // How its data is protected is the interface's to say, by the receive rule that the join set before
+    // its Authentication: open data has no way through a protected one before its key.
+    let ends = if associated.format.he().is_some() {
+        DataLinkEnds::to_he_access_point(own, member.bssid, member.qos)
+    } else {
+        DataLinkEnds::to_access_point(own, member.bssid, member.qos)
+    };
     oer_protocols_ieee80211_core_datapath::plane::DataLink {
-        bss: bss_data(peer, channel, (edca, rate)),
+        bss: member.bss,
         peer: oer_protocols_ieee80211_core_datapath::plane::PeerLink {
             ends,
             retry: tx.map(|tx| oer_protocols_ieee80211_core_datapath::AggregateRetry {
@@ -1879,12 +1878,12 @@ fn link_data<M: SignalMetadata, K: Ieee80211Capabilities>(
                 }
             }),
             windows: [None; 8],
-            management,
+            management: of.link.management(),
             sleeps: Duration::ZERO,
         },
         rates: oer_protocols_ieee80211_core_datapath::plane::LinkRates {
             peer: associated.rate_peer(),
-            metric: peer.response.link_metric(),
+            metric: peer.metric,
         },
     }
 }
@@ -1972,18 +1971,16 @@ struct ConnectedRsn {
 
 impl ConnectedRsn {
     #[inline(never)]
-    fn complete_install(
-        &mut self,
-        request: RsnGroupKeyInstallRequest,
-        protection: EapolProtection,
-        group: Option<GroupWord>,
-    ) {
+    fn complete_install(&mut self, group: Option<GroupWord>) {
+        let Rekey::Install(request, protection) = &self.rekey else {
+            return;
+        };
         if let ManagementFrames::Protected(management) = &mut self.management {
             management.install(request.igtk(), request.bigtk());
         }
         self.rekey = Rekey::Send(EapolResponse {
             answer: request.response(),
-            protection,
+            protection: *protection,
         });
         // One that is told already keeps what was to go before the last answer.
         if group.is_some() {
@@ -2085,40 +2082,35 @@ impl ConnectedRsn {
     /// The renewal's Message 4 ended as `outcome` says. One of a renewal that
     /// a newer one replaced changes nothing.
     ///
-    /// The group keys of a delivered one, which the engine installed: the access point has it and
-    /// changes its keys, and so did the station.
-    fn renewal_answered(&mut self, outcome: NullOutcome) -> Option<Renewed> {
-        if !matches!(self.rekey, Rekey::Renewal(_)) {
-            return None;
-        }
-        let Rekey::Renewal(mut renewal) = core::mem::replace(&mut self.rekey, Rekey::None) else {
+    /// A delivered one's keys are the engine's: the access point has it and changes its keys, and so
+    /// did the station. The renewal stays in its place until [`TransitionContext::renewed`] has read them.
+    fn renewal_answered(&mut self, outcome: NullOutcome) -> Option<Delivered> {
+        let Rekey::Renewal(renewal) = &mut self.rekey else {
             return None;
         };
-        let newer = match (outcome, renewal.answer) {
-            (_, RenewalAnswer::Owed) => {
+        let newer = match core::mem::replace(&mut renewal.answer, RenewalAnswer::Unheard) {
+            RenewalAnswer::Owed => {
                 renewal.answer = RenewalAnswer::Owed;
-                self.rekey = Rekey::Renewal(renewal);
                 return None;
             }
-            (NullOutcome::Unconfirmed, RenewalAnswer::OutAndOwed(newer)) => {
+            RenewalAnswer::OutAndOwed(newer) => Some(newer),
+            RenewalAnswer::Out | RenewalAnswer::Unheard => None,
+        };
+        match (outcome, newer) {
+            (NullOutcome::Delivered, newer) => {
+                let went = &renewal.keys.group;
+                if let ManagementFrames::Protected(management) = &mut self.management {
+                    management.install(went.igtk(), went.bigtk());
+                }
+                Some(Delivered { newer })
+            }
+            (NullOutcome::Unconfirmed, Some(newer)) => {
                 renewal.keys.group = newer;
                 renewal.answer = RenewalAnswer::Owed;
-                self.rekey = Rekey::Renewal(renewal);
-                return None;
+                None
             }
-            (NullOutcome::Unconfirmed, RenewalAnswer::Out | RenewalAnswer::Unheard) => {
-                renewal.answer = RenewalAnswer::Unheard;
-                self.rekey = Rekey::Renewal(renewal);
-                return None;
-            }
-            (NullOutcome::Delivered, RenewalAnswer::OutAndOwed(newer)) => Some(newer),
-            (NullOutcome::Delivered, RenewalAnswer::Out | RenewalAnswer::Unheard) => None,
-        };
-        let went = renewal.keys.group;
-        if let ManagementFrames::Protected(management) = &mut self.management {
-            management.install(went.igtk(), went.bigtk());
+            (NullOutcome::Unconfirmed, None) => None,
         }
-        Some(Renewed { went, newer })
     }
 
     /// Take the next waiting keys to install, once no answer of theirs is out.
@@ -2255,11 +2247,9 @@ enum RenewalAnswer {
     Unheard,
 }
 
-/// The group keys of a renewal whose Message 4 was delivered.
-struct Renewed {
-    /// They went with it: the engine has them.
-    went: RsnGroupKeyInstallRequest,
-    /// Those of a Message 3 that came again meanwhile.
+/// A renewal's Message 4 was delivered.
+struct Delivered {
+    /// The group keys of a Message 3 that came again meanwhile.
     newer: Option<RsnGroupKeyInstallRequest>,
 }
 
@@ -2470,7 +2460,7 @@ enum Done {
 /// An action a state owes.
 enum Owed<T: StaTypes, C: InstanceChannel> {
     Command(Command<T, C::Caps>),
-    Associated(Peer<T::RxMeta>),
+    Associated(Peer),
     Notify(StaNotice),
 }
 
@@ -2738,7 +2728,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
 
     /// The access point of the associated station, as its association made
     /// it: during the handshake and once connected.
-    pub const fn peer(&self) -> Option<&Peer<T::RxMeta>> {
+    pub const fn peer(&self) -> Option<&Peer> {
         match &self.state {
             State::Associated(associated) => Some(&associated.member.peer),
             State::Idle
@@ -2754,12 +2744,8 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
     /// associated; that its data goes, on an open network, where no message says so; other rules of the
     /// air; and its end, once the station left. Each waits for the ticket of its kind.
     fn owe_link(&mut self) -> Option<Command<T, C::Caps>> {
-        let (used, connected) = match &self.state {
-            State::Associated(Associated {
-                member,
-                link: Link::Connected(connected),
-            }) => (true, Some((member, connected))),
-            State::Associated(_) => (true, None),
+        let (used, associated) = match &self.state {
+            State::Associated(associated) => (true, Some(associated)),
             State::Leave(leave) => (leave.step.uses_link(), None),
             State::Idle
             | State::Scan(_)
@@ -2768,9 +2754,12 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
             | State::Finished(_) => (false, None),
         };
         match &mut self.link {
-            LinkCustody::Made(link) => {
-                let bss = link.bss;
-                let command = self.courier.link(LinkFacts::Made(*link))?;
+            LinkCustody::None => {
+                let associated = associated?;
+                let (own, tx) = (self.config.address, self.tx_agreements.as_deref());
+                let facts = || LinkFacts::Made(link_data(own, associated, tx));
+                let bss = associated.member.bss;
+                let command = self.courier.link(facts)?;
                 self.link = LinkCustody::Lent {
                     data: DataGoes::NotYet,
                     bss,
@@ -2783,7 +2772,13 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                 Some(command)
             }
             LinkCustody::Lent { data, bss, .. } => {
-                let (member, connected) = connected?;
+                let Some(Associated {
+                    member,
+                    link: Link::Connected(connected),
+                }) = associated
+                else {
+                    return None;
+                };
                 if *data == DataGoes::NotYet
                     && let Some(when) = connected.lets_go()
                 {
@@ -2795,11 +2790,11 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                     return None;
                 }
                 // What the engine starts from now on goes by what the access point announced.
-                let command = self.courier.link(LinkFacts::Follows(member.bss))?;
+                let command = self.courier.link(|| LinkFacts::Follows(member.bss))?;
                 *bss = member.bss;
                 Some(command)
             }
-            LinkCustody::None | LinkCustody::Ending => None,
+            LinkCustody::Ending => None,
         }
     }
 
@@ -3336,7 +3331,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
 }
 
 /// The station's state, and what a step of it is lent.
-type Transition<'s, 'r, 'id, T, C> = (TransitionContext<'s, 'r, 'id, T, C>, &'s mut State<T, C>);
+type Transition<'s, 'r, 'id, T, C> = (TransitionContext<'s, 'r, 'id, T, C>, &'s mut State<C>);
 
 /// Disjoint resource loans used while the resident phase is mutably borrowed.
 struct TransitionContext<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> {
@@ -3364,7 +3359,7 @@ struct TransitionContext<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> {
 
 impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id, T, C> {
     /// Apply `change` to `state`, the one way a state gives way to another.
-    fn change(&mut self, state: &mut State<T, C>, change: Change<C>) {
+    fn change(&mut self, state: &mut State<C>, change: Change<C>) {
         if let Change::Leave { reason, .. } = &change
             && reason.forgets_the_key()
             && let Some(bssid) = state.joined()
@@ -3391,12 +3386,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
 
     /// Report `state`'s step of a connect at `now`.
     #[inline(always)]
-    fn report_step(
-        &self,
-        state: &State<T, C>,
-        now: Instant,
-        events: &mut impl EventSink<StaEvent>,
-    ) {
+    fn report_step(&self, state: &State<C>, now: Instant, events: &mut impl EventSink<StaEvent>) {
         report(events, || {
             let (step, channel) = self.connect_step(state);
             StaEvent::ConnectStep {
@@ -3408,7 +3398,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     }
 
     /// `state`'s step of a connect and the channel it is on.
-    fn connect_step(&self, state: &State<T, C>) -> (ConnectStep, Option<Channel>) {
+    fn connect_step(&self, state: &State<C>) -> (ConnectStep, Option<Channel>) {
         match state {
             State::Scan(scan) => (
                 match scan.step {
@@ -3453,7 +3443,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     #[inline(never)]
     fn input_event(
         &mut self,
-        state: &mut State<T, C>,
+        state: &mut State<C>,
         now: Instant,
         input: StaInput<'id, T, C>,
         events: &mut impl EventSink<StaEvent>,
@@ -3533,7 +3523,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
 
     /// The background scan's step after its absence ended (`end`), cancelled or
     /// not.
-    fn absence_over(&mut self, state: &mut State<T, C>, end: LeaseEnd) {
+    fn absence_over(&mut self, state: &mut State<C>, end: LeaseEnd) {
         let limit = self.config.skipped_absences;
         let connected = match state {
             State::Associated(Associated {
@@ -3577,7 +3567,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     #[inline(never)]
     fn noticed(
         &mut self,
-        state: &mut State<T, C>,
+        state: &mut State<C>,
         now: Instant,
         notice: StationNotice<'id, C, T::ArbiterPath>,
     ) {
@@ -3705,7 +3695,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     }
 
     /// The state after the lease ended (`end`): at its own end or cancelled.
-    fn lease_ended(&mut self, state: &mut State<T, C>, end: LeaseEnd) -> Change<C> {
+    fn lease_ended(&mut self, state: &mut State<C>, end: LeaseEnd) -> Change<C> {
         let lost = StaDisconnectReason::Arbiter(LeaveReason::PortFailed);
         match state {
             // A skipped absence: the same channel again, until too many in
@@ -3750,7 +3740,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
 
     /// The state after `done` in `state`.
     #[inline(never)]
-    fn step(&mut self, state: &mut State<T, C>, now: Instant, done: Done) -> Change<C> {
+    fn step(&mut self, state: &mut State<C>, now: Instant, done: Done) -> Change<C> {
         if let Done::Frame {
             purpose,
             end: FrameEnd::NotSent(why),
@@ -3882,7 +3872,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     #[inline(never)]
     fn unsent(
         &mut self,
-        state: &mut State<T, C>,
+        state: &mut State<C>,
         now: Instant,
         purpose: TxPurpose,
         reason: TxRefusal,
@@ -3960,7 +3950,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     #[inline(never)]
     fn confirming_step(
         &mut self,
-        member: &Membership<T, C>,
+        member: &Membership<C>,
         connected: &mut Connected<C>,
         now: Instant,
         done: Done,
@@ -4013,7 +4003,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// The connected state after `done`.
     fn connected_step(
         &mut self,
-        member: &Membership<T, C>,
+        member: &Membership<C>,
         connected: &mut Connected<C>,
         now: Instant,
         done: Done,
@@ -4078,9 +4068,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 }
                 Sending::RenewalMessage4 => {
                     if let Some(rsn) = connected.protected.rsn_mut()
-                        && let Some(renewed) = rsn.renewal_answered(outcome)
+                        && let Some(delivered) = rsn.renewal_answered(outcome)
                     {
-                        self.renewed(rsn, renewed)?;
+                        self.renewed(rsn, delivered)?;
                     }
                 }
                 Sending::Probe
@@ -4193,7 +4183,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// the next channel.
     fn visited(
         &mut self,
-        state: &mut State<T, C>,
+        state: &mut State<C>,
         visit: ScanVisit<C>,
         access_point: Option<C>,
     ) -> Change<C> {
@@ -4205,7 +4195,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
 
     /// `state` is the join of the best candidate that the scan found ([`Self::best`]), written from where
     /// that lies in the scan's table. `None`: there is none, and nothing changed.
-    fn joins(&mut self, state: &mut State<T, C>, access_point: Option<C>) -> Option<()> {
+    fn joins(&mut self, state: &mut State<C>, access_point: Option<C>) -> Option<()> {
         let best = self.best(access_point)?;
         state.join(best.observation, best.rsn, best.channel, best.phy);
         self.past.last_join = LastJoin::NoLink;
@@ -4228,7 +4218,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// The scan's visit of a channel, or its end behind the last.
     fn visit(
         &mut self,
-        state: &mut State<T, C>,
+        state: &mut State<C>,
         visit: Option<ScanVisit<C>>,
         skipped: u8,
         access_point: Option<C>,
@@ -4312,7 +4302,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// The join of the best candidate that the scan found ([`Self::best`]), or why there is none.
     fn select(
         &mut self,
-        state: &mut State<T, C>,
+        state: &mut State<C>,
         scan: ScanCoverage,
         access_point_channel: Option<C>,
     ) -> Change<C> {
@@ -4343,7 +4333,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
 
     /// The join's authentication, which is made in the join's place: a cached key's by the Open System, else an SAE
     /// exchange.
-    fn begin_authentication(&mut self, join: &mut Join<T, C>) -> Change<C> {
+    fn begin_authentication(&mut self, join: &mut Join<C>) -> Change<C> {
         let bssid = join.access_point.bssid;
         let profile = self.profile;
         let sae = match join.rsn.security() {
@@ -4408,13 +4398,13 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// at the same access point with a whole SAE exchange, whose association names none (IEEE Std 802.11-2024,
     /// 12.6.8.3: the refusal "allows the non-AP STA to fall back to full SAE authentication"). `None` where the join named
     /// none, so a refusal behind that exchange ends the join.
-    fn exchanges_anew(&mut self, join: &mut Join<T, C>) -> Option<Change<C>> {
+    fn exchanges_anew(&mut self, join: &mut Join<C>) -> Option<Change<C>> {
         join.rsn = join.rsn.without_pmkid()?;
         self.pmksa.remove(join.access_point.bssid);
         Some(self.begin_authentication(join))
     }
 
-    fn sae_event(&mut self, join: &mut Join<T, C>, event: StaSaeEvent, now: Instant) -> Change<C> {
+    fn sae_event(&mut self, join: &mut Join<C>, event: StaSaeEvent, now: Instant) -> Change<C> {
         match event {
             StaSaeEvent::Going => Change::Keep,
             StaSaeEvent::Authenticated(keys) => {
@@ -4432,7 +4422,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     }
 
     /// The join goes on with its association, under `key`.
-    fn associates(&self, join: &mut Join<T, C>, key: AssociationKey, now: Instant) -> Change<C> {
+    fn associates(&self, join: &mut Join<C>, key: AssociationKey, now: Instant) -> Change<C> {
         let protection = match &key {
             AssociationKey::Open => oer_protocols_ieee80211_wire::security::LinkProtection::Open,
             AssociationKey::Protected(_) => {
@@ -4454,7 +4444,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// The join behind what its Open System authentication came to.
     fn authentication_event(
         &mut self,
-        join: &mut Join<T, C>,
+        join: &mut Join<C>,
         event: StaAuthenticationEvent,
         now: Instant,
     ) -> Change<C> {
@@ -4483,7 +4473,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     }
 
     /// The join behind `done`. Each step changes where it lies.
-    fn join_step(&mut self, join: &mut Join<T, C>, now: Instant, done: Done) -> Change<C> {
+    fn join_step(&mut self, join: &mut Join<C>, now: Instant, done: Done) -> Change<C> {
         match (&mut join.step, done) {
             (JoinStep::Sae(authentication), Done::Tick) => {
                 let event = authentication.on_deadline(now);
@@ -4515,7 +4505,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     #[inline(never)]
     fn receive_frame<E: Engines, R: RandomSource>(
         &mut self,
-        state: &mut State<T, C>,
+        state: &mut State<C>,
         now: Instant,
         frame: &[u8],
         meta: T::RxMeta,
@@ -4567,7 +4557,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// Take one EAPOL packet of the access point's.
     fn receive_eapol<E: Engines, R: RandomSource>(
         &mut self,
-        state: &mut State<T, C>,
+        state: &mut State<C>,
         now: Instant,
         packet: EapolKeyFrame<'_>,
         protection: EapolProtection,
@@ -4612,7 +4602,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     #[inline(never)]
     fn received_management<E: Engines, R: RandomSource>(
         &mut self,
-        state: &mut State<T, C>,
+        state: &mut State<C>,
         now: Instant,
         management: Management<'_>,
         meta: T::RxMeta,
@@ -4688,7 +4678,13 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                                 let key = key.duplicate();
                                 let formats = self.profile.phy.formats();
                                 let unmet = self.config.policy.unmet_he;
-                                associated(join, (formats, unmet), &response, meta, key)
+                                associated(
+                                    join,
+                                    (formats, unmet),
+                                    &response,
+                                    meta.link_metric(),
+                                    key,
+                                )
                             }
                         }
                     }
@@ -4740,7 +4736,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     #[inline(never)]
     fn connected_received<E: Engines, R: RandomSource>(
         &mut self,
-        (member, connected): (&mut Membership<T, C>, &mut Connected<C>),
+        (member, connected): (&mut Membership<C>, &mut Connected<C>),
         now: Instant,
         management: Management<'_>,
         meta: &T::RxMeta,
@@ -4958,10 +4954,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             // Another set enters here as the association's does; a refused
             // one leaves the set in force.
             if let Some(edca) = beacon.observation.edca
-                && edca != member.peer.associated.edca
+                && edca != member.bss.edca.get().wmm()
                 && let Some(supported) = SupportedEdca::received(edca)
             {
-                member.peer.associated.edca = edca;
                 member.bss.edca = supported;
             }
             let associated = &mut member.peer.associated;
@@ -4993,7 +4988,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// for its caller.
     fn overlap_heard(
         &self,
-        member: &Membership<T, C>,
+        member: &Membership<C>,
         connected: &mut Connected<C>,
         management: Management<'_>,
         meta: &T::RxMeta,
@@ -5051,7 +5046,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     #[inline(never)]
     fn owe<E: Engines, R: RandomSource>(
         &mut self,
-        state: &mut State<T, C>,
+        state: &mut State<C>,
         now: Instant,
         arbiter: &mut Arbiter<'id, C, T::ArbiterPath>,
         lent: &mut StaLent<'_, E, R>,
@@ -5281,7 +5276,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     #[inline(never)]
     fn handshake_eapol<E: Engines>(
         &mut self,
-        state: &mut State<T, C>,
+        state: &mut State<C>,
         now: Instant,
         eapol: EapolKeyFrame<'_>,
         protection: EapolProtection,
@@ -5332,7 +5327,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     #[inline(never)]
     fn owe_handshake<E: Engines>(
         &mut self,
-        member: &Membership<T, C>,
+        member: &Membership<C>,
         handshake: &mut Handshake,
         engines: &mut E,
     ) -> ActionStep<T, C> {
@@ -5341,7 +5336,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         };
         let sent = self.encode_eapol(
             (member.bssid, member.qos),
-            AcAdmission::from_edca(member.peer.associated.edca),
+            AcAdmission::from_edca(member.bss.edca.get().wmm()),
             (EapolProtection::Open, &owed.message()),
             (member.rate, handshake.deadline.deadline()),
             TxPurpose::HandshakeResponse,
@@ -5383,7 +5378,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     #[inline(never)]
     fn install_first(
         &mut self,
-        state: &mut State<T, C>,
+        state: &mut State<C>,
         supplicant: RsnConnectedSupplicant,
         keys: RsnPairwiseKeys,
         protection: EapolProtection,
@@ -5506,7 +5501,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     #[inline(never)]
     fn owe_connected<E: Engines, R: RandomSource>(
         &mut self,
-        member: &Membership<T, C>,
+        member: &Membership<C>,
         connected: &mut Connected<C>,
         now: Instant,
         arbiter: &mut Arbiter<'id, C, T::ArbiterPath>,
@@ -5630,7 +5625,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// not go it stays, and the silence there ends the link: no open word ends one by itself.
     fn switches(
         &self,
-        member: &Membership<T, C>,
+        member: &Membership<C>,
         connected: &mut Connected<C>,
         switch: ChannelSwitch,
         now: Instant,
@@ -5673,7 +5668,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// What the watch over the link asks for: a probe, once one can go, or the end of the link.
     fn owe_link_probe<R: RandomSource>(
         &mut self,
-        member: &Membership<T, C>,
+        member: &Membership<C>,
         connected: &mut Connected<C>,
         now: Instant,
         random: &mut R,
@@ -5748,7 +5743,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
 
     fn owe_sa_query(
         &mut self,
-        member: &Membership<T, C>,
+        member: &Membership<C>,
         connected: &mut Connected<C>,
         now: Instant,
     ) -> Option<Result<Owed<T, C>, StaDisconnectReason>> {
@@ -5785,7 +5780,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// The ask for an agreement or the DELBA that the station's transmit agreements owe.
     fn owe_tx_block_ack(
         &mut self,
-        member: &Membership<T, C>,
+        member: &Membership<C>,
         connected: &mut Connected<C>,
         now: Instant,
     ) -> Option<Result<Owed<T, C>, StaDisconnectReason>> {
@@ -5829,7 +5824,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
 
     fn owe_pairwise_response<E: Engines>(
         &mut self,
-        member: &Membership<T, C>,
+        member: &Membership<C>,
         connected: &mut Connected<C>,
         until: Instant,
         purpose: TxPurpose,
@@ -5847,7 +5842,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             }
             PairwiseResponse::None | PairwiseResponse::AwaitSent => return None,
         };
-        let admission = AcAdmission::from_edca(member.peer.associated.edca);
+        let admission = AcAdmission::from_edca(member.bss.edca.get().wmm());
         match self.encode_eapol(
             (member.bssid, member.qos),
             admission,
@@ -5900,11 +5895,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     fn renewed(
         &mut self,
         rsn: &mut ConnectedRsn,
-        Renewed { went, newer }: Renewed,
+        Delivered { newer }: Delivered,
     ) -> Result<(), StaDisconnectReason> {
-        if let Some(word) = self.group_word(went.group())? {
+        if let Rekey::Renewal(renewal) = &rsn.rekey
+            && let Some(word) = self.group_word(renewal.keys.group.group())?
+        {
             self.keys.groups.told(&word);
         }
+        rsn.rekey = Rekey::None;
         if let Some(newer) = newer {
             if self.group_word(newer.group())?.is_some() {
                 rsn.rekey = Rekey::Install(newer, EapolProtection::Pairwise);
@@ -5931,19 +5929,16 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     #[inline(never)]
     fn owe_rekey<E: Engines>(
         &mut self,
-        member: &Membership<T, C>,
+        member: &Membership<C>,
         connected: &mut Connected<C>,
         until: Instant,
         pairwise_purpose: TxPurpose,
         engines: &mut E,
     ) -> Option<Result<Owed<T, C>, StaDisconnectReason>> {
         let rsn = connected.protected.rsn_mut()?;
-        if matches!(rsn.rekey, Rekey::Install(..))
-            && let Rekey::Install(request, protection) =
-                core::mem::replace(&mut rsn.rekey, Rekey::None)
-        {
+        if let Rekey::Install(request, _) = &rsn.rekey {
             match self.group_word(request.group()) {
-                Ok(group) => rsn.complete_install(request, protection, group),
+                Ok(group) => rsn.complete_install(group),
                 Err(NoGroupKey) => return Some(Err(StaDisconnectReason::HandshakeFailed)),
             }
         }
@@ -5958,7 +5953,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             RsnStaAnswer::Message4(_) => pairwise_purpose,
             RsnStaAnswer::GroupMessage2(_) => TxPurpose::Connected(Sending::GroupResponse),
         };
-        let admission = AcAdmission::from_edca(member.peer.associated.edca);
+        let admission = AcAdmission::from_edca(member.bss.edca.get().wmm());
         match self.encode_eapol(
             (member.bssid, member.qos),
             admission,
@@ -5989,7 +5984,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     #[inline(never)]
     fn owe_renewal<E: Engines>(
         &mut self,
-        member: &Membership<T, C>,
+        member: &Membership<C>,
         connected: &mut Connected<C>,
         until: Instant,
         engines: &mut E,
@@ -6010,7 +6005,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         let message = rsn.supplicant.answer(keys.group.response());
         let message = self.encode_eapol(
             (member.bssid, member.qos),
-            AcAdmission::from_edca(member.peer.associated.edca),
+            AcAdmission::from_edca(member.bss.edca.get().wmm()),
             (EapolProtection::Pairwise, &message),
             (member.rate, until),
             TxPurpose::Connected(Sending::RenewalMessage4),
@@ -6039,7 +6034,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// The report of the overlapping networks, or the beginning of the search's next visit.
     fn owe_overlaps(
         &mut self,
-        member: &Membership<T, C>,
+        member: &Membership<C>,
         connected: &mut Connected<C>,
         now: Instant,
         arbiter: &Arbiter<'id, C, T::ArbiterPath>,
@@ -6101,7 +6096,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// The background scan's action, or a Null the access point is owed.
     fn owe_background(
         &mut self,
-        member: &Membership<T, C>,
+        member: &Membership<C>,
         connected: &mut Connected<C>,
         now: Instant,
         arbiter: &mut Arbiter<'id, C, T::ArbiterPath>,
@@ -6262,7 +6257,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// of the station's goes until its end.
     fn says(
         &mut self,
-        member: &Membership<T, C>,
+        member: &Membership<C>,
         connected: &mut Connected<C>,
         is: StationIs,
         now: Instant,
@@ -6310,7 +6305,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     #[inline(never)]
     fn owe_sae<E: Engines>(
         &mut self,
-        join: &mut Join<T, C>,
+        join: &mut Join<C>,
         now: Instant,
         engines: &mut E,
     ) -> ActionStep<T, C> {
@@ -6371,7 +6366,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// is no more and the completion says nothing.
     fn computed<E: Engines, R: RandomSource>(
         &mut self,
-        state: &mut State<T, C>,
+        state: &mut State<C>,
         now: Instant,
         completion: Completion<StationAsker>,
         lent: StaLent<'_, E, R>,
@@ -6389,7 +6384,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     #[inline(never)]
     fn owe_join<E: Engines, R: RandomSource>(
         &mut self,
-        state: &mut State<T, C>,
+        state: &mut State<C>,
         now: Instant,
         arbiter: &mut Arbiter<'id, C, T::ArbiterPath>,
         lent: &mut StaLent<'_, E, R>,
@@ -6527,6 +6522,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         let address = self.config.address;
                         let listen_interval = self.config.listen_interval.interval();
                         let access_point = &join.access_point;
+                        let name = self.profile.ssid.as_ref();
                         let rsn = &join.rsn;
                         let selection = match join.overriding {
                             Overriding::Nothing => None,
@@ -6543,6 +6539,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         let given = self.encode(TxPurpose::Association, order, |frame| {
                             AssociationRequest {
                                 source: address,
+                                ssid: name,
                                 access_point,
                                 sequence_number: UNNUMBERED,
                                 listen_interval,
@@ -6612,7 +6609,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     #[inline(never)]
     fn joined<R: RandomSource>(
         &mut self,
-        state: &mut State<T, C>,
+        state: &mut State<C>,
         now: Instant,
         random: &mut R,
     ) -> Change<C> {
@@ -6649,29 +6646,13 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             peer,
             bss: bss_data(&peer, channel.channel(), (edca, rate)),
         };
-        // How its data is protected is the interface's to say, by the receive rule that the join set before
-        // its Authentication: open data has no way through a protected one before its key.
-        let ends = if peer.associated.format.he().is_some() {
-            DataLinkEnds::to_he_access_point(self.config.address, bssid, qos)
-        } else {
-            DataLinkEnds::to_access_point(self.config.address, bssid, qos)
-        };
         if let Some(tx) = self.tx_agreements.as_deref_mut() {
             tx.associate(block_ack_admission(qos, &peer));
         }
-        let tx = self.tx_agreements.as_deref();
         let pmk = match key {
             AssociationKey::Protected(pmk) => pmk.duplicate(),
             AssociationKey::Open => {
-                *self.link = LinkCustody::Made(link_data(
-                    ends,
-                    &peer,
-                    channel.channel(),
-                    (edca, rate),
-                    FrameProtection::Unprotected,
-                    tx,
-                ));
-                state.associated(member());
+                state.associated(member);
                 return Change::Keep;
             }
         };
@@ -6716,25 +6697,13 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         };
         match RsnStaHandshake::new(association, nonce) {
             Ok(supplicant) => {
-                let management = match supplicant.group_management() {
-                    Some(_) => FrameProtection::Protected,
-                    None => FrameProtection::Unprotected,
-                };
-                *self.link = LinkCustody::Made(link_data(
-                    ends,
-                    &peer,
-                    channel.channel(),
-                    (edca, rate),
-                    management,
-                    tx,
-                ));
                 let handshake = Handshake {
                     supplicant,
                     spp: rsn.spp,
                     pmk,
                     deadline,
                 };
-                state.associated(member());
+                state.associated(member);
                 if let State::Associated(associated) = state {
                     associated.link.begins(handshake);
                 }
@@ -7039,21 +7008,21 @@ fn leave_keyed<C: InstanceChannel>(
     }
 }
 /// Leave a handshake that failed, deauthenticating with `reason_code`.
-fn leave_handshake<T: StaTypes, C: InstanceChannel>(
-    member: &Membership<T, C>,
+fn leave_handshake<C: InstanceChannel>(
+    member: &Membership<C>,
     reason_code: ReasonCode,
 ) -> Change<C> {
     leave_handshake_because(member, StaDisconnectReason::HandshakeFailed, reason_code)
 }
 /// The join of a station whose request admits `formats`, whose access point took it with `response`, which came with `meta`.
-fn associated<T: StaTypes, C: InstanceChannel>(
-    join: &mut Join<T, C>,
+fn associated<C: InstanceChannel>(
+    join: &mut Join<C>,
     (formats, unmet): (
         Set<oer_protocols_ieee80211_contracts_lower_mac::PhyFormat>,
         UnmetHe,
     ),
     response: &oer_protocols_ieee80211_wire::station::AssociationResponse,
-    meta: T::RxMeta,
+    metric: LinkMetric,
     key: AssociationKey,
 ) -> Change<C> {
     let associated = match StaAssociatedPeer::derive(
@@ -7074,17 +7043,17 @@ fn associated<T: StaTypes, C: InstanceChannel>(
     };
     // The access point's EDCA set enters here, its windows limited to the interface's, and is
     // refused here: the interface contends by no other.
-    let Some(edca) = SupportedEdca::received(associated.edca) else {
+    let Some(edca) = SupportedEdca::received(StaAssociatedPeer::granted_edca(
+        &join.access_point,
+        response,
+    )) else {
         return leave_unkeyed(StaDisconnectReason::UnsupportedEdca);
     };
     join.step = JoinStep::Associated(
         Association {
             association_id: response.association_id,
             // The rate selection starts from the response's metadata.
-            peer: Peer {
-                associated,
-                response: meta,
-            },
+            peer: Peer { associated, metric },
             edca,
             key,
         },
@@ -7094,8 +7063,8 @@ fn associated<T: StaTypes, C: InstanceChannel>(
 }
 
 /// Leave a handshake for `reason`, deauthenticating with `reason_code`.
-fn leave_handshake_because<T: StaTypes, C: InstanceChannel>(
-    member: &Membership<T, C>,
+fn leave_handshake_because<C: InstanceChannel>(
+    member: &Membership<C>,
     reason: StaDisconnectReason,
     reason_code: ReasonCode,
 ) -> Change<C> {
@@ -7110,8 +7079,8 @@ fn leave_handshake_because<T: StaTypes, C: InstanceChannel>(
         }),
     )
 }
-fn leave_connected<T: StaTypes, C: InstanceChannel>(
-    member: &Membership<T, C>,
+fn leave_connected<C: InstanceChannel>(
+    member: &Membership<C>,
     connected: &Connected<C>,
     reason: StaDisconnectReason,
     reason_code: Option<ReasonCode>,
@@ -7130,10 +7099,7 @@ fn leave_connected<T: StaTypes, C: InstanceChannel>(
 }
 
 /// The access point of the link was heard no more, and answered nothing.
-fn lost<T: StaTypes, C: InstanceChannel>(
-    member: &Membership<T, C>,
-    connected: &Connected<C>,
-) -> Change<C> {
+fn lost<C: InstanceChannel>(member: &Membership<C>, connected: &Connected<C>) -> Change<C> {
     let reason = match refused_beacons(connected) {
         BeaconRefusals::NONE => StaDisconnectReason::Lost,
         refused => StaDisconnectReason::BeaconsRefused(refused),

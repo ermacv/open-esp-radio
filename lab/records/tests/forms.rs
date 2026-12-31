@@ -439,6 +439,17 @@ fn a_router_operation_is_tagged_by_its_name() {
             r#"{"router":"station-dhcp","serve":false}"#,
         ),
         (
+            RouterOperation::StationUnreached {
+                address,
+                seconds: 35,
+            },
+            r#"{"router":"station-unreached","address":"10.0.0.1","seconds":35}"#,
+        ),
+        (
+            RouterOperation::StationReached,
+            r#"{"router":"station-reached"}"#,
+        ),
+        (
             RouterOperation::PrepareNetwork,
             r#"{"router":"prepare-network"}"#,
         ),

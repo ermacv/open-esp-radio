@@ -431,11 +431,6 @@ pub struct StaAssociatedPeer {
     pub legacy_rates: oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates,
     /// The protection facts of the BSS as the association found them; its beacons change them.
     pub protection: oer_protocols_ieee80211_core_upper_mac::protection::BssProtection,
-    /// The EDCA parameters the station's interface contends with: those
-    /// of the Association Response's WMM Parameter element, else those the
-    /// scan heard, else the standard defaults of a QoS BSS, or the DCF's
-    /// in a BSS without WMM.
-    pub edca: oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet,
     /// How far its beacons are apart, as the scan found them; the last of them says it anew.
     pub beacons: oer_protocols_ieee80211_wire::tsf::BeaconInterval,
     /// What it said last of the network's width.
@@ -574,15 +569,13 @@ impl StaAssociatedPeer {
     ///
     /// What the association lacks: a rate both sides have among it.
     pub fn derive<C: InstanceChannel>(
-        access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
+        access_point: &oer_protocols_ieee80211_wire::scan::JoinRecord,
         erp: oer_protocols_ieee80211_wire::protection::ErpProtection,
         response: &oer_protocols_ieee80211_wire::station::AssociationResponse,
         (formats, phy, unmet): (Set<PhyFormat>, NegotiatedPhy, UnmetHe),
         channel: C,
     ) -> Result<Self, StaAssociatedPeerError> {
-        use oer_protocols_ieee80211_wire::{
-            extensions::wmm::WmmParameterSet, he::parse_he_peer_state, protection::HtProtectionMode,
-        };
+        use oer_protocols_ieee80211_wire::{he::parse_he_peer_state, protection::HtProtectionMode};
         if response.status_code != StatusCode::SUCCESS {
             return Err(StaAssociatedPeerError::Rejected(response.status_code));
         }
@@ -631,14 +624,6 @@ impl StaAssociatedPeer {
             }
         };
         let he_peer_state = format.he().map(|he| he.state);
-        let edca = match response
-            .wmm_parameters
-            .or_else(|| access_point.wmm_parameters())
-        {
-            Some(parameters) => parameters,
-            None if access_point.wmm_ie_bytes().is_empty() => WmmParameterSet::DCF,
-            None => WmmParameterSet::WMM_DEFAULT,
-        };
         // In a 40 MHz BSS DSSS and CCK go only where its access point allows them
         // (IEEE Std 802.11-2024, 11.15.8).
         let ofdm_alone = matches!(
@@ -650,7 +635,7 @@ impl StaAssociatedPeer {
                 && C::Caps::CAPS.supports_rate(PhyRate::Legacy(rate), channel.channel())
         };
         let operation = match response.ht_operation {
-            HtOperationSaid::Nothing => access_point.ht_operation(),
+            HtOperationSaid::Nothing => access_point.ht_operation,
             said @ HtOperationSaid::Operates { .. } => said,
         };
         let mut width = NetworkWidth {
@@ -686,8 +671,24 @@ impl StaAssociatedPeer {
                 short_preamble: access_point.capability_info
                 .short_preamble(),
             },
-            edca,
         })
+    }
+
+    /// The EDCA parameters the station's interface contends with: those
+    /// of the Association Response's WMM Parameter element, else those the
+    /// scan heard, else the standard defaults of a QoS BSS, or the DCF's
+    /// in a BSS without WMM.
+    pub fn granted_edca(
+        access_point: &oer_protocols_ieee80211_wire::scan::JoinRecord,
+        response: &oer_protocols_ieee80211_wire::station::AssociationResponse,
+    ) -> oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet {
+        use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
+        let said = response.wmm_parameters;
+        match said.or_else(|| access_point.wmm_parameters()) {
+            Some(parameters) => parameters,
+            None if access_point.wmm_ie_bytes().is_empty() => WmmParameterSet::DCF,
+            None => WmmParameterSet::WMM_DEFAULT,
+        }
     }
 }
 

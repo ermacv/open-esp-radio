@@ -139,8 +139,9 @@ pub use life::{
     Stopping, UnitsHome,
 };
 pub use receive::{
-    JoinedUnits, Last, Lendable, PLACES, PlaceSet, ReceivePort, Received, Rest, RingUnits, Round,
-    RxHead, RxHeader, Staged, StagedPlaces, Taken, UnitHandle, UnitRef,
+    FramesWithoutABuffer, JoinedUnits, Last, Lendable, MacCounts, PLACES, PlaceSet, ReceivePort,
+    Received, Rest, RingUnits, Round, RxHead, RxHeader, SpoiledFrames, Staged, StagedPlaces,
+    StoreOverflows, Taken, UnitHandle, UnitRef,
 };
 pub use transmit::{
     BeforePayload, Behind, ByContender, ChainKey, Delivery, Elsewhere, Exchange, FrameRoom, Frames,

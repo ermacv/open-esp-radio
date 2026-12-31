@@ -227,6 +227,14 @@ impl<P: Placement> Mac<P> {
     /// it the MAC answers a Trigger with a QoS Null. An aggregate of such a queue that goes by contention carries the queue's
     /// buffer status, where its frames have the place for an HE Control: `HW_WIFIMAC_BSR_CONTROL_OF_A_PREPARED_QUEUE_20261231`.
     ///
+    /// Of a chain so prepared as many whole frames as have room, from the first on, go in the answer to a Basic
+    /// Trigger, and the rest by the next one or by contention (`HW_WIFIMAC_A_TRIGGER_ANSWERED_WITH_DATA_20261231`). The
+    /// queue ends once: as the last frame went, or as an answer had no acknowledgment
+    /// (`HW_WIFIMAC_ENDS_OF_AN_ANSWER_WITH_DATA_20261231`). The octets that wait are told with this chain's among them
+    /// (`HW_WIFIMAC_QUEUE_SIZE_IN_AN_ANSWER_WITH_DATA_20261231`). While the timer runs, which this enables and an
+    /// acknowledged answer starts, the queue waits by the timer's AIFSN
+    /// (`HW_WIFIMAC_MU_EDCA_TIMER_AND_AIFSN_20261231`).
+    ///
     /// The queue's word is read once, before all: of it the vendor keeps one
     /// bit. The validity bit is the last edge and its publication. No read
     /// stands between the buffer status and it: the hardware changes that word

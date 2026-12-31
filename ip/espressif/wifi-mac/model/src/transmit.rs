@@ -148,7 +148,7 @@ impl Unrecorded {
 /// The bits of a queue's information word that the hardware writes.
 const INFORMATION_BITS: u32 = information::TRIGGER_BASED_PACKET_COUNT_MASK
     | information::LAST_TX_WAS_TRIGGER_BASED_MASK
-    | information::BITS_25_31_OPAQUE_MASK;
+    | information::TRIGGER_BASED_PPDU_COUNT_MASK;
 /// The same of `PRIMARY` but its status and detail.
 const PRIMARY_BITS: u32 = primary::ACK_LEVEL_MASK
     | primary::MATCH_MASK

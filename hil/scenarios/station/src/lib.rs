@@ -40,7 +40,7 @@ use crate::station::{ANSWER, DUT, joins, leases, leases_in, names, stands};
 pub use crate::turns::main as he_by_turns;
 pub use crate::two::{main as he_two, of_the_vendors as he_two_vendors, with_a_phone as he_phone};
 
-const CASES: [Case; 10] = [
+const CASES: [Case; 11] = [
     Case {
         name: "wpa2",
         within: Duration::from_secs(240),
@@ -70,6 +70,11 @@ const CASES: [Case; 10] = [
         name: "traffic",
         within: Duration::from_secs(240),
         run: traffic,
+    },
+    Case {
+        name: "a-silent-peer",
+        within: Duration::from_secs(300),
+        run: a_silent_peer,
     },
     Case {
         name: "again",
@@ -542,6 +547,51 @@ fn traffic(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )?;
     leaves(cx)?;
     none_lost(&lost)
+}
+
+/// How long the peer of a connection says nothing: longer than the image takes to find one gone, 25 s, and shorter than
+/// it waits for one to speak, 60 s.
+const SAYS_NOTHING: Duration = Duration::from_secs(40);
+/// How long the router drops what is the device's: the end comes by the router's own time, before the next connection.
+const UNREACHED: Duration = Duration::from_secs(35);
+/// How long the echo of a connection may take whose seat is free: the device's server has one.
+const HAS_A_SEAT: Duration = Duration::from_secs(5);
+
+/// The device asks this host's TCP whether it lives (RFC 9293, 3.8.4). One that answers keeps its connection, however
+/// long nobody says anything; one that has gone without a word loses it, and the next has its seat.
+fn a_silent_peer(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (network, _) = in_a_network(cx)?;
+    let address = leases(cx, LINK)?;
+    let mut talk = traffic::Talk::begin(address)?;
+    let ms = |took: std::io::Result<Duration>| match took {
+        Ok(took) => json!(took.as_millis()),
+        Err(error) => json!(format!("{:?}", error.kind())),
+    };
+    let first = talk.echoes();
+    std::thread::sleep(SAYS_NOTHING);
+    let still = talk.echoes();
+    network.unreaches(cx, address, UNREACHED)?;
+    std::thread::sleep(SAYS_NOTHING);
+    let next = traffic::Talk::begin(address)?.echoes();
+    let gone = talk.echoes();
+    network.reaches(cx)?;
+    let (kept, seated, ended) = (
+        still.is_ok(),
+        next.as_ref().is_ok_and(|took| *took < HAS_A_SEAT),
+        gone.as_ref()
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::ConnectionReset),
+    );
+    cx.measure(
+        "a-silent-peer",
+        json!({
+            "first_ms": ms(first), "after_silence_ms": ms(still),
+            "next_connection_ms": ms(next), "the_one_that_went": ms(gone),
+        }),
+    );
+    check(kept, "a peer that answers lost its connection")?;
+    check(seated, "the connection of a peer that went kept its seat")?;
+    check(ended, "the connection of a peer that went lives yet")?;
+    leaves(cx)
 }
 
 /// A link that ends and is made again; then the radio's end, and its second start.

@@ -340,6 +340,12 @@ pub enum RouterOperation {
     /// network. A later station profile serves again. Result:
     /// `{ "serving": bool }`, as read back from the router.
     StationDhcp { serve: bool },
+    /// Have the router drop, without a word, all that it would carry to the station at `address` or from it, for
+    /// `seconds` from now: for the others it has gone. The router itself still answers it. The router ends it by its own
+    /// time, whoever asked for it. Refused for an address outside the station network and for more than two minutes.
+    StationUnreached { address: Ipv4Addr, seconds: u16 },
+    /// Take away what [`Self::StationUnreached`] left, its time over or not, and read back that nothing is left.
+    StationReached,
     /// Prepare the routed network's check. Result: the state before.
     PrepareNetwork,
     /// Check the routed network against its state `before`.

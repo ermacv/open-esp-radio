@@ -5,8 +5,8 @@ use core::mem::MaybeUninit;
 use bytemuck::Zeroable;
 use oer::network::Eui48;
 use oer::network::core::{
-    BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, CopyPlaces,
-    Group, Interface, KeepAlive, Mtu, NetworkClaim, PlaceOfBlocks, Secret, TcpTerms,
+    Asking, BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage,
+    CopyPlaces, Group, Interface, KeepAlive, Mtu, NetworkClaim, PlaceOfBlocks, Secret, TcpTerms,
 };
 use oer::network::ethernet::{FramePort, FrameSource};
 use oer::network::runtime::{
@@ -83,6 +83,13 @@ const TERMS: TcpTerms = match TcpTerms::new(Duration::from_millis(40), Duration:
     Err(_) => panic!("an acknowledgement waits for less than half a second"),
 };
 
+/// A silent peer is asked after 10 s, again each 5 s, and is gone 5 s behind the third question: 25 s, well before
+/// [`IDLE`](crate::echo::IDLE).
+const ASKS: KeepAlive = match Asking::new(Duration::from_secs(10), Duration::from_secs(5), 3) {
+    Some(asking) => KeepAlive::Asks(asking),
+    None => panic!("a peer is asked twice at least"),
+};
+
 /// The echoes' two ports, which the network has open from its birth.
 impl Birth<1> for Shares {
     const LISTEN: Listen = Listen {
@@ -93,7 +100,7 @@ impl Birth<1> for Shares {
             coalesce: Coalesce::Never,
             user_timeout: Duration::from_secs(60),
             closed_window: ClosedWindow::Forever,
-            keep_alive: KeepAlive::Never,
+            keep_alive: ASKS,
         },
     };
     const SOCKET: Datagrams = Datagrams {

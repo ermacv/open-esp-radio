@@ -716,10 +716,6 @@ pub(crate) const OPTION_ROWS: &[(&str, &str)] = &[
         WINDOW,
     ),
     (
-        "protocols/ieee80211/core/datapath/src/own.rs::Publication.going",
-        "correct: how the frame of a line goes now, absent for a line whose frame does not; read alone",
-    ),
-    (
         "protocols/ieee80211/core/datapath/src/plane.rs::PeerLink.windows",
         WINDOW,
     ),

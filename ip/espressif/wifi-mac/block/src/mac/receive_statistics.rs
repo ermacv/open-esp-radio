@@ -77,6 +77,14 @@ pub struct HangStatistics {
     pub rx_tx_panic: u32,
 }
 
+/// Of [`PrimaryStatistics`] what was received and not given.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReceiveLosses {
+    pub fcs_error: u16,
+    pub buffer_full: u16,
+    pub fifo_overflow: u16,
+}
+
 /// One allocation-free view of every field printed by `dbg_read_rx_count`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReceiveStatistics {
@@ -99,15 +107,14 @@ impl<P: Placement> Mac<P> {
         }
     }
 
-    /// Read only the receive-buffer starvation counter.
-    ///
-    /// Unlike [`Self::receive_statistics`], this single-register accessor
-    /// is cheap enough to sample at an RX service boundary. It exists so the
-    /// live owner can correlate a newly observed starvation event with its
-    /// descriptor frontier and software credits without decoding the complete
-    /// diagnostic register bank on every wake.
-    pub fn receive_buffer_full_count(&self) -> u16 {
-        self.words.read_buffer_full().count()
+    /// The three counters of [`PrimaryStatistics`] that say what was received and not given, each word read once.
+    pub fn receive_losses(&self) -> ReceiveLosses {
+        let words = &self.words;
+        ReceiveLosses {
+            fcs_error: words.read_fcs_error().count(),
+            buffer_full: words.read_buffer_full().count(),
+            fifo_overflow: words.read_fifo_overflow().count(),
+        }
     }
 
     /// How long the primary channel was busy, this MAC's own frames among it, counted without end:

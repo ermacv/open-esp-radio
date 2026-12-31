@@ -6,7 +6,7 @@ mod associated_peer {
         channel_switch::OperatingClassSaid,
         ht::{HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN},
         protection::{ErpProtection, HtProtectionMode},
-        scan::ScanRecord,
+        scan::{JoinRecord, ScanRecord},
         station::AssociationResponse,
         station_beacon::HtOperationSaid,
     };
@@ -105,7 +105,7 @@ mod associated_peer {
     #[test]
     fn an_he_association_keeps_the_peer_s_he_state() {
         let peer = StaAssociatedPeer::derive(
-            &he_access_point(),
+            &JoinRecord::of(&he_access_point()),
             oer_protocols_ieee80211_wire::protection::ErpProtection::NONE,
             &response(0),
             (ANY, he_mode(), UnmetHe::Binding),
@@ -129,7 +129,7 @@ mod associated_peer {
         );
         // An HT association with the same access point has nothing of HE.
         let ht = StaAssociatedPeer::derive(
-            &he_access_point(),
+            &JoinRecord::of(&he_access_point()),
             oer_protocols_ieee80211_wire::protection::ErpProtection::NONE,
             &response(0),
             (ANY, ht_mode(), UnmetHe::Binding),
@@ -277,7 +277,7 @@ mod associated_peer {
             )
             .unwrap();
             let derived = StaAssociatedPeer::derive(
-                &he_access_point(),
+                &JoinRecord::of(&he_access_point()),
                 ErpProtection::NONE,
                 &response,
                 (ANY, he_mode(), unmet),
@@ -341,7 +341,7 @@ mod associated_peer {
             )
             .unwrap();
             let derived = StaAssociatedPeer::derive(
-                &he_access_point(),
+                &JoinRecord::of(&he_access_point()),
                 ErpProtection::NONE,
                 &response,
                 (ANY, he_mode(), UnmetHe::Binding),
@@ -357,15 +357,7 @@ mod associated_peer {
     fn an_unreadable_wmm_element_is_no_missing_one() {
         use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
         let edca = |access_point: &ScanRecord| {
-            StaAssociatedPeer::derive(
-                access_point,
-                ErpProtection::NONE,
-                &response(0),
-                (ANY, ht_mode(), UnmetHe::Binding),
-                channel_6(),
-            )
-            .unwrap()
-            .edca
+            StaAssociatedPeer::granted_edca(&JoinRecord::of(access_point), &response(0))
         };
         let mut access_point = he_access_point();
         assert_eq!(edca(&access_point), WmmParameterSet::DCF);
@@ -394,7 +386,7 @@ mod associated_peer {
         response.ht_peer = ht_peer_capabilities(&element);
         let derive = |response: &AssociationResponse, phy| {
             StaAssociatedPeer::derive(
-                &access_point,
+                &JoinRecord::of(&access_point),
                 ErpProtection::NONE,
                 response,
                 (ANY, phy, UnmetHe::Binding),
@@ -427,7 +419,7 @@ mod associated_peer {
         response.ht_peer = None;
         let derive = |formats, phy| {
             StaAssociatedPeer::derive(
-                &he_access_point(),
+                &JoinRecord::of(&he_access_point()),
                 ErpProtection::NONE,
                 &response,
                 (formats, phy, UnmetHe::Binding),
@@ -473,7 +465,7 @@ mod associated_peer {
             let channel = Channel::ghz2_4(6, stands).unwrap();
             let width = Width::Mhz40;
             let link = StaAssociatedPeer::derive(
-                &he_access_point(),
+                &JoinRecord::of(&he_access_point()),
                 ErpProtection::NONE,
                 &response,
                 (ANY, NegotiatedPhy::Ht { width, peer }, UnmetHe::Binding),
@@ -524,7 +516,7 @@ mod associated_peer {
             let mut response = response(0);
             response.ht_peer = Some(peer);
             let link = StaAssociatedPeer::derive(
-                &access_point,
+                &JoinRecord::of(&access_point),
                 ErpProtection::NONE,
                 &response,
                 (ANY, NegotiatedPhy::Ht { width, peer }, UnmetHe::Binding),
@@ -543,7 +535,7 @@ mod associated_peer {
     fn an_association_has_a_rate_that_the_channel_carries() {
         let derive = |access_point: &ScanRecord, channel| {
             StaAssociatedPeer::derive(
-                access_point,
+                &JoinRecord::of(access_point),
                 ErpProtection::NONE,
                 &response(0),
                 (ANY, ht_mode(), UnmetHe::Binding),
@@ -591,7 +583,7 @@ mod associated_peer {
         )
         .unwrap();
         StaAssociatedPeer::derive(
-            &access_point,
+            &JoinRecord::of(&access_point),
             ErpProtection::NONE,
             &response,
             (ANY, phy, UnmetHe::Binding),
@@ -640,7 +632,7 @@ mod associated_peer {
     fn a_refused_association_has_no_peer() {
         assert_eq!(
             StaAssociatedPeer::derive(
-                &he_access_point(),
+                &JoinRecord::of(&he_access_point()),
                 oer_protocols_ieee80211_wire::protection::ErpProtection::NONE,
                 &response(17),
                 (ANY, he_mode(), UnmetHe::Binding),
@@ -677,7 +669,7 @@ mod associated_peer {
         ht_operation[4] = 0x03;
         access_point.set_ht_operation_ie(Some(ht_operation));
         let peer = StaAssociatedPeer::derive(
-            &access_point,
+            &JoinRecord::of(&access_point),
             oer_protocols_ieee80211_wire::protection::ErpProtection::new(
                 oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0x07]),
             ),

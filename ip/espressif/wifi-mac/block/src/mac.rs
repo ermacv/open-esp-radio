@@ -50,7 +50,7 @@ pub use receive_agreements::{
 pub use receive_policy::{ReceivePolicy, StationAccessPointPlan, StationPolicyMode};
 pub use receive_statistics::{
     CHANNEL_BUSY_RATE, ChannelBusy, DecodeErrorStatistics, HangStatistics, PrimaryStatistics,
-    ReceiveStatistics,
+    ReceiveLosses, ReceiveStatistics,
 };
 pub use stop::{MAC_STOP_HOLD, MacActivity};
 pub use taken_back::{MacTakenBackBit, MacTakenBackWords};
