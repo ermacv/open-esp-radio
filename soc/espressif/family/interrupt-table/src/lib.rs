@@ -500,8 +500,8 @@ pub struct Lines {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
 ///     byte: [FakeByte];
-///     contexts { radio_executor: 2; keeper: 3; radio: 4; }
-///     radio: RadioToken = RadioIrq => on_executor, line 17, context radio_executor, hart 0, Hardware;
+///     contexts { data_plane: 2; keeper: 3; radio: 4; }
+///     radio: RadioToken = RadioIrq => on_executor, line 17, context data_plane, hart 0, Hardware;
 ///     timer: TimerToken = TimerIrq => on_timer, line 21, context radio, hart 0, Hardware;
 ///     keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
 ///     keeper1: Keeper1Token = Keeper1Part => on_keeper1, line 34, context keeper, hart 1, LevelTask;
@@ -670,9 +670,9 @@ pub struct Lines {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
 ///     byte: [FakeByte];
-///     contexts { radio_executor: 2; radio: 3; }
-///     radio: RadioToken = RadioIrq => on_executor, line 16, context radio_executor, hart 0, Hardware;
-///     timer: TimerToken = TimerIrq => on_timer, line 16, context radio_executor, hart 1, Hardware;
+///     contexts { data_plane: 2; radio: 3; }
+///     radio: RadioToken = RadioIrq => on_executor, line 16, context data_plane, hart 0, Hardware;
+///     timer: TimerToken = TimerIrq => on_timer, line 16, context data_plane, hart 1, Hardware;
 ///     pair: PairToken = PairIrq => on_pair, line 17, context radio, hart 1, Hardware;
 ///     absent: AbsentToken = AbsentIrq => on_absent, line 47, context radio, hart 0, Hardware;
 ///     wide: WideToken = Wide => on_wide, line 18, context radio, hart 1, Hardware, words 3;
@@ -1886,8 +1886,7 @@ macro_rules! __fake_pend {
                 PENDS.fetch_add(1, ::core::sync::atomic::Ordering::Relaxed);
             }
         }
-        /// The keeper's pend: by the timer's handler and the radio
-        /// executor's tasks.
+        /// The keeper's pend: by the timer's handler and the data level's tasks.
         pub type KeeperPend = $crate::Pend<KeeperToken, TimerToken, RadioToken, FakePendLine, 0>;
         /// The keeper's pend, once set.
         pub static PEND: ::std::sync::OnceLock<KeeperPend> = ::std::sync::OnceLock::new();
@@ -1903,8 +1902,8 @@ macro_rules! __fake_pend {
             lines: FAKE_LINES,
             handler_attributes: [];
             byte: [FakeByte];
-            contexts { radio_executor: $executor; keeper: $keeper; radio: $handler; }
-            radio: RadioToken = RadioIrq => on_executor, line 17, context radio_executor, hart 0, Hardware;
+            contexts { data_plane: $executor; keeper: $keeper; radio: $handler; }
+            radio: RadioToken = RadioIrq => on_executor, line 17, context data_plane, hart 0, Hardware;
             timer: TimerToken = TimerIrq => on_timer, with here, line 21, context radio, hart 0, Hardware;
             keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
         }
@@ -1943,11 +1942,11 @@ macro_rules! __fake_table {
             lines: FAKE_LINES,
             handler_attributes: [];
             byte: [FakeByte];
-            contexts { app_wake: 1; radio_executor: 2; keeper: 3; }
+            contexts { app_wake: 1; data_plane: 2; keeper: 3; }
             timer: TimerToken = TimerIrq => on_timer, line 16, context app_wake, hart 0, Hardware;
-            radio: RadioToken = RadioIrq => on_executor, line 17, context radio_executor, hart 1, Hardware;
+            radio: RadioToken = RadioIrq => on_executor, line 17, context data_plane, hart 1, Hardware;
             pair: PairToken = PairIrq => on_pair, line 18, context app_wake, hart 0, Hardware;
-            /// A level task on hart 0, between the radio's executor and the
+            /// A level task on hart 0, between the data's level and the
             /// handlers above it.
             keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
             #[cfg(any())]

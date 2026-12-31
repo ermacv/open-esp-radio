@@ -1,7 +1,7 @@
 # oer-protocols-ieee80211-testing-radios
 
 Whole radios of ours for a host test: the [controller](../../core/controller/README.md) with its roles, the real
-lanes, and at their other end the radio's level over the [model](../model) of a port. A testing package: no
+lanes, and at their other end the data's level over the [model](../model) of a port. A testing package: no
 product package depends on it (`oer-tools-test-layers`). The tests of the [runtime](../../runtime/README.md) run it, and one of the
 [bridge](../../../bridges/ieee80211-ethernet/README.md) with a network of ours behind each engine.
 
@@ -9,7 +9,7 @@ product package depends on it (`oer-tools-test-layers`). The tests of the [runti
 | --- | --- |
 | `stand` | The plan of a run (`Plan`), what the application asks (`Do`), what a run showed (`Shown`), and a radio with a station |
 | `own`, `both` | A radio with an access point, and one with both roles |
-| `scripted` | The radio's level that a test cuts, one thing at a time |
+| `scripted` | The data's level that a test cuts, one thing at a time |
 | `engine` | The level of an image: the data engine and the installation's machine over the model, a pass at a time |
 | `network` | The network and the clients that a test speaks for |
 | `ether` | One air for two radios, trouble with one of its frames, and the frames that went (`Went`) |

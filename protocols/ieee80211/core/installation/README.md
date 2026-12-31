@@ -122,7 +122,7 @@ and a BSS's move over the engine and the model port.
 
 ## The radio's end of the controller's lane
 
-`keeper::Keeper` holds the permit of the run on the radio's level, so the controller, on the application's, has none:
+`keeper::Keeper` holds the permit of the run on the data's level, so the controller, on the application's, has none:
 it asks, and each thing that it asks ends. The lane has two tickets (`RadioTickets`):
 
 | Ticket | Goes down with | Comes home with |

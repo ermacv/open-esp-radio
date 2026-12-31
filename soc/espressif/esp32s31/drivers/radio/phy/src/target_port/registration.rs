@@ -183,7 +183,7 @@ where
 ///   sender (`register-micros`, the pair's run of `1d5010803`, leases
 ///   #2549–#2552; 42 720 and 40 185 at `fb6c39916`), its waits included.
 /// - **Instructions:** the stretches' report gives roots, not procedures.
-///   The radio level's root in the pair's receiver (`hart0-P2`, line 17) is at least
+///   The data level's root in the pair's receiver (`hart0-P2`, line 17) is at least
 ///   294 280 instructions at `1d5010803`, and its longest path enters the
 ///   registration twice (a turn's take-down and its cold start), so one
 ///   registration is a part of that figure the report does not separate.

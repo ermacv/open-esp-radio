@@ -33,7 +33,7 @@ enum Act {
     Move,
     Halt,
     Release,
-    /// The radio's level looks into its lane once.
+    /// The data's level looks into its lane once.
     Take,
     /// What is out comes to its end as asked.
     Goes,

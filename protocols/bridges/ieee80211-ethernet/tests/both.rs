@@ -176,7 +176,7 @@ fn channel() -> Channel {
     Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap()
 }
 
-/// What wakes the radio's level for its networks, as a composition joins the two.
+/// What wakes the data's level for its networks, as a composition joins the two.
 struct Wakes<'a, 'b, 'p>(&'a mut Both<'b, 'p>);
 
 impl NetworkWake for Wakes<'_, '_, '_> {
@@ -222,7 +222,7 @@ impl<'id, L: AsRef<[u8]>, M: RxMetadata> Told<'id, L, M, PEERS> for Controller {
     }
 }
 
-/// Whether the radio's task was woken.
+/// Whether the data's task was woken.
 struct Woken(AtomicBool);
 
 impl Wake for Woken {
@@ -258,7 +258,7 @@ macro_rules! turn {
     };
 }
 
-/// The radio's level works until nothing is left, and hears of what comes by `$cx`.
+/// The data's level works until nothing is left, and hears of what comes by `$cx`.
 macro_rules! pass {
     ($engine:expr, $both:expr, $port:expr, $cx:expr) => {{
         let mut owed = Rest::Event;

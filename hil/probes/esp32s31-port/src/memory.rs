@@ -163,7 +163,7 @@ impl<'e> PortTypes for Types<'e> {
     type Clock = crate::LevelClock;
     type Mac = ChipPlaces;
     type Line = Closed<'e, crate::image::WifiIrq, 0>;
-    type Notify = crate::image::RadioNotify;
+    type Notify = crate::image::DataNotify;
     type Platform = crate::radio::Sources;
     type Targets = PhyTargets;
     const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt =
@@ -278,7 +278,7 @@ type Lendable = Room<TxBuffer, BUFFERS>;
 pub(crate) type Unit = LentUnit<Lent, PLACE, LONG_OCTETS>;
 /// How the network's task is told, and the radio's.
 type Told = AtomicWaker;
-type Radio = crate::image::RadioNotify;
+type Radio = crate::image::DataNotify;
 /// What lies between the engine and one interface's network, and the two ends of it.
 type NetLanes = Lanes<
     Lendable,
@@ -418,7 +418,7 @@ pub(crate) type ServerAtRest = <RxParts as ReceiveSide>::Resting;
 /// What the port is built over, taken at the program's start, so that nothing behind it can miss a place.
 pub(crate) struct Memory {
     pub(crate) seen: MacSeen,
-    pub(crate) link: PortLink<crate::image::RadioNotify>,
+    pub(crate) link: PortLink<crate::image::DataNotify>,
     /// The ring at rest, and its server.
     pub(crate) ring: RingAtRest,
     pub(crate) at: ServerAtRest,
@@ -449,7 +449,7 @@ impl Memory {
         rights: Places<OfPort>,
         walker: WifiRxDmaRegisters,
         seen: MacSeen,
-        link: PortLink<crate::image::RadioNotify>,
+        link: PortLink<crate::image::DataNotify>,
         cycles: CycleCounter,
         notify: impl Fn() -> Radio,
         (network, identity): (&'static mut MaybeUninit<Network>, &Identity),

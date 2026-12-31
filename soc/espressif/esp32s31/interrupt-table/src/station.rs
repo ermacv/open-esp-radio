@@ -1,4 +1,4 @@
-//! A Wi-Fi station on the table's rows: the radio's level and its alarm, the MAC's handler, the curve's
+//! A Wi-Fi station on the table's rows: the data's level and its alarm, the MAC's handler, the curve's
 //! engine, and the statics of all of it.
 
 use core::convert::Infallible;
@@ -34,25 +34,25 @@ use oer_soc_espressif_family_platform_executor::account::in_handler;
 use oer_soc_espressif_family_platform_executor::level::{self, LevelTimer, OwnLevel};
 use oer_soc_espressif_family_platform_executor::{HandlerNotify, LevelNotify};
 
-use crate::{EccToken, InterruptTable, RadioAlarmToken, RadioTask, WakeToken, WifiToken};
+use crate::{DataAlarmToken, DataTask, EccToken, InterruptTable, WakeToken, WifiToken};
 
-/// The radio level's line.
-const RADIO_LINE: u8 = 17;
-type RadioLinePend = LinePend<'static, RADIO_LINE>;
-/// A pend of the radio's level by its timer's handler, or by a task below it.
-type RadioPend = Pend<RadioTask, RadioAlarmToken, WakeToken, RadioLinePend, 0>;
+/// The data level's line.
+const DATA_LINE: u8 = 17;
+type DataLinePend = LinePend<'static, DATA_LINE>;
+/// A pend of the data's level by its timer's handler, or by a task below it.
+type DataPend = Pend<DataTask, DataAlarmToken, WakeToken, DataLinePend, 0>;
 /// The curve engine's end, with what tells it.
 pub(crate) type EccPart = crypto::EccPart<HandlerNotify<Esp32s31>>;
 /// The timer's interrupt with the pend that it raises.
-pub(crate) type RadioAlarmPart = WithPend<AlarmInterrupt<Group0>, RadioPend>;
-/// A pend of the radio's level by the MAC's handler.
-type RadioFromWifi = Pend<RadioTask, WifiToken, WakeToken, RadioLinePend, 0>;
+pub(crate) type DataAlarmPart = WithPend<AlarmInterrupt<Group0>, DataPend>;
+/// A pend of the data's level by the MAC's handler.
+type DataFromWifi = Pend<DataTask, WifiToken, WakeToken, DataLinePend, 0>;
 /// The MAC bank's events with what their handler raises.
 pub(crate) type WifiPart =
-    WithPend<MacInterruptEventRegisters, MacRaise<RadioFromWifi, RadioFromWifi>>;
+    WithPend<MacInterruptEventRegisters, MacRaise<DataFromWifi, DataFromWifi>>;
 
-/// The timer's handler: its alarm acknowledged, the radio's task pended.
-pub(crate) fn radio_alarm(alarm: &mut RadioAlarmPart, here: Here<'_, RadioAlarmToken>) -> Leaves {
+/// The timer's handler: its alarm acknowledged, the data's task pended.
+pub(crate) fn data_alarm(alarm: &mut DataAlarmPart, here: Here<'_, DataAlarmToken>) -> Leaves {
     in_handler(|| {
         if alarm.part.acknowledge().came() {
             alarm.pend.from_handler(&here);
@@ -76,7 +76,7 @@ pub type Heard = ();
 pub struct Table;
 
 impl radio::Table for Table {
-    type Notify = LevelNotify<Esp32s31, RadioTask, RadioAlarmToken, WakeToken, RadioLinePend>;
+    type Notify = LevelNotify<Esp32s31, DataTask, DataAlarmToken, WakeToken, DataLinePend>;
     type Line<'h> = Closed<'h, WifiToken, 0>;
     #[cfg(not(feature = "network-on-hart-1"))]
     type Network = radio::BelowTheLevel;
@@ -105,7 +105,7 @@ type OfNetwork = Next<OfCurve>;
 /// The program's rights behind the station's.
 pub type OfProgram = Next<OfNetwork>;
 
-/// The network behind the station: the radio's level has places of its blocks to copy into.
+/// The network behind the station: the data's level has places of its blocks to copy into.
 pub type NetworkBrand = ImageNetwork<OfNetwork>;
 /// The octets of its blocks: a whole packet of an Ethernet's.
 pub const BLOCK: usize = LONGEST_PAYLOAD;
@@ -122,11 +122,11 @@ oer_soc_espressif_family_contracts_layout::uncached_static! {
     static FATAL: AffineSpscQueue<u32, 1> = AffineSpscQueue::new(), for OfFatal, in "wifi_fatal";
 }
 
-/// What the radio's level is started with. It never ends.
+/// What the data's level is started with. It never ends.
 pub(crate) struct RadioStart {
     start: radio::Start<Table, ENGINE, PORT>,
     line: Line<WifiToken>,
-    alarm: Timg0LevelAlarm<RadioAlarmToken>,
+    alarm: Timg0LevelAlarm<DataAlarmToken>,
     clock: SystemClock,
 }
 oer_soc_espressif_family_platform_runtime::placed_static! {
@@ -140,12 +140,12 @@ static START: Place<OfStart, core::mem::MaybeUninit<RadioStart>> =
 pub(crate) type RadioRun = impl core::future::Future<Output = Infallible>;
 
 oer_soc_espressif_family_platform_executor::level_task! {
-    pub(crate) RadioLevel: RadioTask, Esp32s31 {
+    pub(crate) DataLevel: DataTask, Esp32s31 {
         start: Occupied<'static, RadioStart>, future: RadioRun, output: Infallible,
     } = radio_run;
 }
 
-/// The radio level's one task, under its timer's driver.
+/// The data level's one task, under its timer's driver.
 #[define_opaque(RadioRun)]
 fn radio_run(start: Occupied<'static, RadioStart>, own: OwnLevel) -> RadioRun {
     async move {
@@ -159,7 +159,7 @@ fn radio_run(start: Occupied<'static, RadioStart>, own: OwnLevel) -> RadioRun {
         let timer = LevelTimer::new(clock);
         pinned!(
             body = async {
-                pinned!(served = radio::radio_level(start, line.closed(own.hart()), &timer));
+                pinned!(served = radio::data_level(start, line.closed(own.hart()), &timer));
                 served.await
             }
         );
@@ -170,8 +170,8 @@ fn radio_run(start: Occupied<'static, RadioStart>, own: OwnLevel) -> RadioRun {
 
 /// The rows' tokens.
 pub struct Rows {
-    pub radio: RadioTask,
-    pub radio_alarm: RadioAlarmToken,
+    pub data: DataTask,
+    pub data_alarm: DataAlarmToken,
     pub wifi: WifiToken,
     pub ecc: EccToken,
 }
@@ -182,14 +182,14 @@ pub struct Devices {
     /// The radio's share of the clock tree (`Shares::radio`).
     pub reference: Reference,
     pub mac_events: MacInterruptEventRegisters,
-    /// The timer of the radio's level.
+    /// The timer of the data's level.
     pub alarm: AlarmParts<Group0>,
     pub ecc: EccParts,
     pub pend_lines: PendLines<'static>,
     pub cycles: CycleCounter,
 }
 
-/// The station, each part for its task. The radio's level runs already, and has nothing to do until the
+/// The station, each part for its task. The data's level runs already, and has nothing to do until the
 /// controller asks.
 pub struct Station {
     pub session: radio::Session<Table>,
@@ -199,7 +199,7 @@ pub struct Station {
     pub asks: radio::Asks,
     /// The application's end for the secret of a network.
     pub secrets: radio::Asker<'static>,
-    /// The application's end for what the radio's level counted.
+    /// The application's end for what the data's level counted.
     pub counted: radio::CountedAsks<Table>,
     /// The right to make the network behind the station.
     pub network: NetworkClaim<NetworkBrand>,
@@ -238,7 +238,7 @@ impl Curve {
     }
 }
 
-/// Bind the rows, put the station together in its places and start the radio's level. No register of the
+/// Bind the rows, put the station together in its places and start the data's level. No register of the
 /// radio is written.
 ///
 /// # Errors
@@ -262,9 +262,9 @@ pub fn start(
         cycles,
     } = devices;
     let router = hart.router();
-    let (radio_line, bound) = level::bind::<RadioLevel, _, 0, _>(router, rows.radio);
-    let pend = || RadioPend::of_task(&bound, pend_lines.line::<RADIO_LINE>());
-    let from_wifi = || RadioFromWifi::of_task(&bound, pend_lines.line::<RADIO_LINE>());
+    let (data_line, bound) = level::bind::<DataLevel, _, 0, _>(router, rows.data);
+    let pend = || DataPend::of_task(&bound, pend_lines.line::<DATA_LINE>());
+    let from_wifi = || DataFromWifi::of_task(&bound, pend_lines.line::<DATA_LINE>());
 
     let (dma, rights) = radio::Dma::take(rights);
     let (rights, places) = radio::lanes(rights);
@@ -294,8 +294,8 @@ pub fn start(
         },
     );
     let alarm_line = router.bind(
-        rows.radio_alarm,
-        RadioAlarmPart {
+        rows.data_alarm,
+        DataAlarmPart {
             part: alarm.interrupt,
             pend: pend(),
         },
@@ -347,8 +347,8 @@ pub fn start(
         pend: ends,
     };
     let right = EccRight::new(router.bind(rows.ecc, done), hart.on_hart());
-    // Nobody stops the radio's level: it lives as long as the program, and this returns.
-    radio_line.start_for_good(
+    // Nobody stops the data's level: it lives as long as the program, and this returns.
+    data_line.start_for_good(
         Occupied::fill(
             START.take(level_start),
             RadioStart {

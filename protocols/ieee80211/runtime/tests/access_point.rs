@@ -244,7 +244,7 @@ type ClientLane =
 type WatchLane = Circulation<OfClient<WatchWord, CLIENTS>, OfClient<Watched, CLIENTS>, CLIENTS>;
 type QueryLane = Circulation<OfClient<QueryWord, CLIENTS>, OfClient<FrameEnd, CLIENTS>, CLIENTS>;
 
-/// One pass of the radio's level: the commands, a turn over the data, and the ends. The answer is
+/// One pass of the data's level: the commands, a turn over the data, and the ends. The answer is
 /// whether the access point is to be woken.
 macro_rules! pass {
     ($engine:expr, $radio:expr, $port:expr) => {

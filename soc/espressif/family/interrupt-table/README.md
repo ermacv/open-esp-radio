@@ -18,7 +18,7 @@ to one CPU line at a level on a hart:
 
 ```text
 byte: [LineEnable];
-contexts { app_wake: 1; radio_executor: 2; radio: 3; }
+contexts { app_wake: 1; data_plane: 2; radio: 3; }
 field: Token = Part => handler, line LINE, context radio, hart HART, CLASS;
 ```
 
@@ -109,7 +109,7 @@ type: entry `R` above it, a handler, whose raise its witness proves
 is `X`, which raises with its hart's proof (`Pend::from_task(&OnHart<H>)`,
 from the runtime's `Hart<H>::on_hart`).
 A line with two raisers above has a pend for each, both of
-its line (the radio task's: the alarm's handler's and the MAC's). `Pend::new` takes the right to `T`'s line and the chip's handle of `T`'s line
+its line (the data task's: the alarm's handler's and the MAC's). `Pend::new` takes the right to `T`'s line and the chip's handle of `T`'s line
 (`PendLine<H>`, its line fixed at build), and the build checks that `T` is
 a level task of hart `H` on that line, `R` strictly above it and `X`
 strictly below it, all on hart `H`. A raiser holds the pend, never the

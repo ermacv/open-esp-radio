@@ -95,8 +95,8 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
         console_usb,
         wake,
         ecc,
-        radio,
-        radio_alarm,
+        data,
+        data_alarm,
         wifi,
         #[cfg(oer_profile)]
         sample,
@@ -113,8 +113,8 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
         &hart,
         chip.rights,
         station::Rows {
-            radio,
-            radio_alarm,
+            data,
+            data_alarm,
             wifi,
             ecc,
         },

@@ -113,17 +113,17 @@ const AN_INSTRUCTION: u64 = 1_973;
 /// Where a tick found the hart, by the level that it interrupted.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Place {
-    /// The radio's level: its one task.
+    /// The data's level: its one task.
     Level,
     /// The network, the program, the console and the handlers of the application's level.
     Below,
-    /// The handlers of the radio's level.
+    /// The handlers of the data's level.
     Handlers,
 }
 
 impl Place {
     /// By the raw level of a tick, whose upper three bits are the level.
-    /// The image's table has them so: the application's handlers 1, the radio's task 2, its handlers 4.
+    /// The image's table has them so: the application's handlers 1, the data's task 2, its handlers 4.
     const fn of(raw: u8) -> Self {
         match raw.div_ceil(32) {
             0 | 1 => Self::Below,
@@ -274,7 +274,7 @@ impl fmt::Display for Table {
         )?;
         for (place, name, part) in &self.owners {
             let place = match place {
-                Place::Level => "the radio's level",
+                Place::Level => "the data's level",
                 Place::Below => "below it",
                 Place::Handlers => "its handlers",
             };
@@ -316,7 +316,7 @@ impl fmt::Display for Table {
     }
 }
 
-/// The hart's work below the radio's level: the network, the program and the console, and the wait where its cycles count.
+/// The hart's work below the data's level: the network, the program and the console, and the wait where its cycles count.
 const fn below(spent: &Spent) -> Work {
     let Spent {
         all,

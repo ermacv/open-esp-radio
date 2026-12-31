@@ -56,7 +56,7 @@ functions that took the hart's time. The device keeps 8 192 ticks until the cons
 
 **Where one hart's time goes** is a table that such a run prints behind each case of datagrams or of a stream one way or both,
 where the network has no hart of its own. A frame's cycles without the wait for interrupts stand in it twice: by who had
-the hart (the engine, the driver, the bridge, the network, the program, the executor), at the radio's level, in its
+the hart (the engine, the driver, the bridge, the network, the program, the executor), at the data's level, in its
 handlers and below, told by the ticks; and by what they went for: the instructions, at one price for all, the wait for
 code and for data as the cache counted them, and what is left, which is over 5 % where the table does not hold. An
 owner's instructions are its place's, parted by the ticks, so they are marked `~`. In the results

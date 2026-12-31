@@ -98,7 +98,7 @@ does not.
 | sent 1, 4, 32 at once | So many datagrams that a program gives at once, until the air has ended each |
 | sent 32 more | So many of a program that gives all that it can: the air ends a chain only as no more can be given, so the network waits for room all the while, as beside a stream |
 
-**The order is one hart's.** The radio's level lies above the network. Whatever makes it due, the MAC's interrupt or the
+**The order is one hart's.** The data's level lies above the network. Whatever makes it due, the MAC's interrupt or the
 network's end of the bridge, has it run behind that very call of the network's port, in the middle of the network's turn.
 A chain goes as the bridge of a network below the level lets it
 ([`BelowTheLevel`](../../../protocols/ieee80211/core/datapath/src/network.rs)). What the hart's entries and the executor
@@ -162,5 +162,5 @@ The board has several passes a frame when frames wait, and fewer when they do
 not; the program has always the same.
 
 **On a board a turn of the network may begin with none of its lines in the cache**,
-where a radio's level ran before it. The cases of the network have the lines of
+where a data level ran before it. The cases of the network have the lines of
 one go in their column, which such a turn waits for whatever it brings.

@@ -3,7 +3,7 @@
 //!
 //! The lane is a [`Circulation`](oer_portable_memory_hand_over::Circulation) of a ticket a kind of
 //! command, split by its composition: the station holds the tickets, the free block of its frames
-//! beside one of them, and its two ends of the lane ([`ControllerEnd`]); the radio's level holds
+//! beside one of them, and its two ends of the lane ([`ControllerEnd`]); the data's level holds
 //! [`RadioEnd`]. So no end of the lane can refuse, and the radio waits for nobody here. A command
 //! goes through the lane parted from its ticket, and only here are the two joined again.
 //!

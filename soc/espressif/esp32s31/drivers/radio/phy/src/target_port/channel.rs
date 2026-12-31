@@ -24,7 +24,7 @@
 //! bound, 9 999 µs of holds. That poll is the channel's longest, and one
 //! that runs out ends the channel, so no second one follows it. The stretch holds off
 //! every task of the level the program runs on and every level below it:
-//! on the pair's receiver the radio's level task (P2) and the
+//! on the pair's receiver the data's level task (P2) and the
 //! application's executor (P1), which has no deadline; the tracking's
 //! restore cut it into 8-entry atoms of about 50 µs before (the
 //! owner's word). The handlers, at P4,

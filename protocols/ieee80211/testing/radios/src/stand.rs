@@ -316,7 +316,7 @@ pub struct Plan<'p> {
     pub talks: u8,
 }
 
-/// Whose the radio's level is.
+/// Whose the data's level is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum By {
     /// The test's own.
@@ -372,7 +372,7 @@ pub(crate) const fn did(acted: bool) -> Signal {
     if acted { Signal::Raised } else { Signal::Quiet }
 }
 
-/// The radio's level, as the test drives it.
+/// The data's level, as the test drives it.
 pub trait Level {
     /// It does `act` between two reads of a turn.
     fn acts(&mut self, act: Act);
@@ -773,7 +773,7 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
 /// Where the time of a run begins.
 const BEGINS: Instant = Instant::from_micros(1);
 
-/// The radio's level alone over `late` from `now` on: what comes in it waits for the application's.
+/// The data's level alone over `late` from `now` on: what comes in it waits for the application's.
 fn passes(level: &mut dyn Level, now: Instant, late: Duration) -> Instant {
     let end = now.saturating_add(late);
     let mut now = now;

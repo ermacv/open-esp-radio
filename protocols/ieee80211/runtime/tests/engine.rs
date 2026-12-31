@@ -1119,7 +1119,7 @@ impl Beside for Idle {
 
 type LaneChannel = SupportedChannel<ModelCaps>;
 
-/// A radio's level that serves its lane, and the controller at the other end of it.
+/// A data level that serves its lane, and the controller at the other end of it.
 struct Lane<'a, 'e, 'place, 'lane, 'id> {
     level: Level<'a, 'place, 'id, Scope<'lane>, Port<'id>>,
     controller: ControllerEnd<'place, Scope<'lane>, LaneChannel>,

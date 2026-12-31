@@ -1,4 +1,4 @@
-//! The host's commands on the application's level: the console's task asks the radio's level and the network
+//! The host's commands on the application's level: the console's task asks the data's level and the network
 //! for what each has of an answer, and puts the answer together.
 
 use oer_hil_agent::{
@@ -14,13 +14,13 @@ use oer_hil_services_wifi_port::{
 use oer_portable_memory_hand_over::{AtomicWaker, WakingSpscSender, exchange::LetGo};
 
 use crate::ask::{Ask, Reply, Settling, To};
-use crate::image::{Answer, RadioNotify};
+use crate::image::{Answer, DataNotify};
 use crate::network::{Came, Offer, Order, Said};
 
 /// The console's end of the port and of the network, one command at a time, and its word to the future that
 /// ends the program.
 pub(crate) struct Owner {
-    pub(crate) radio: lent::Line<'static, 'static, Ask, Reply, RadioNotify>,
+    pub(crate) radio: lent::Line<'static, 'static, Ask, Reply, DataNotify>,
     pub(crate) network: lent::Line<'static, 'static, Order, Said>,
     /// Where the host's answer lies until the next one's.
     pub(crate) answer: &'static mut Answer,
@@ -345,7 +345,7 @@ impl Owner {
         })
     }
 
-    /// The answer of what the radio's level does alone, and the network is told of a link.
+    /// The answer of what the data's level does alone, and the network is told of a link.
     async fn whole(&mut self, command: &Command, ask: Ask) -> Result<Answer, Unanswered> {
         let answer = match self.radio(ask).await? {
             Reply::Host(answer) => answer.clone(),

@@ -758,7 +758,7 @@ pub enum Relayed {
     Refused(Refusal),
 }
 
-/// Take what the lines of the log cost the radio's task, which begins anew.
+/// Take what the lines of the log cost the data's task, which begins anew.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct AskLines {}
 
@@ -772,7 +772,7 @@ pub struct Cost {
     pub all: u32,
 }
 
-/// What a line cost its writer, the radio's task at a pass with work, by what came of it.
+/// What a line cost its writer, the data's task at a pass with work, by what came of it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Lines {
     /// One without a value, queued. It is the first of its pass, so its code is the coldest.
@@ -1151,7 +1151,7 @@ pub enum Way {
     Restart,
     /// By a CPU exception: an instruction that is none.
     Trapped,
-    /// By the same in the radio's level: as the engine hands the network the next frame that the port took.
+    /// By the same in the data's level: as the engine hands the network the next frame that the port took.
     TrappedInTheLevel,
 }
 
@@ -1206,7 +1206,7 @@ pub enum Refusal {
 }
 
 oer_protocols_host_link_device::service! {
-    /// The requests: the radio's level answers each.
+    /// The requests: the data's level answers each.
     pub enum Request (observer = Observer, commands = Command) {
         BringUp(BringUp) => command bring_up,
         Join(Join) => command join,

@@ -322,8 +322,8 @@ pub(crate) fn wake_level<W: Wakes>(data: *const ()) {
 /// It reads the hart at run time (`Wakes::waking_hart`) because it is a
 /// queue end's notify (`QueueNotify::notify(&self)`), made before the level
 /// task and carried to it in its start, so it holds no proof. It lives with
-/// the owner's hand-over to the radio level's task in the pair
-/// (`oer_portable_memory_hand_over::exchange::Exchange`, the probes' `RadioNotify`).
+/// the owner's hand-over to the data level's task in the pair
+/// (`oer_portable_memory_hand_over::exchange::Exchange`, the probes' `DataNotify`).
 pub struct LevelNotify<B, T, R, X, L> {
     pend: oer_soc_espressif_family_interrupt_table::Pend<T, R, X, L, 0>,
     _binding: PhantomData<fn() -> B>,
@@ -454,7 +454,7 @@ pub async fn drive<C: Clock, A: LevelAlarm, F: Future>(
 ///
 /// ```ignore
 /// oer_soc_espressif_family_platform_executor::level_task! {
-///     pub RadioLevel: RadioTask, Esp32s31 {
+///     pub DataLevel: DataTask, Esp32s31 {
 ///         start: RadioStart, future: RadioRun, output: RadioEnd,
 ///     } = radio_run;
 /// }

@@ -64,7 +64,7 @@ own touches the radio.
 ## Memory
 
 Every place is taken by a right of the program, the DMA memory among them, all before the
-radio's level starts. The engine lies in a `Ground`, since its type names an
+data's level starts. The engine lies in a `Ground`, since its type names an
 installation, and so does what each queue carries; the port's parts name none, and outlive each. So
 does everybody beside the engine, made once on the port's task and begun anew by each installation. The
 host asks for the next installation of a stopped radio (`Reinstall`): the last is retired and

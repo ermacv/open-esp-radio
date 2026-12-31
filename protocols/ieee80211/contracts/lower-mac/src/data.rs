@@ -556,7 +556,7 @@ pub trait ControlCommands<'id>: PortBase<'id> {
     fn set_values(&mut self, values: ValueCommand);
 }
 
-/// What the radio's level task runs for: the port's facts, and the instant at
+/// What the data's level task runs for: the port's facts, and the instant at
 /// which it reads them though nothing asked it to.
 pub trait PortWake<'id>: PortBase<'id> {
     /// The port's facts at `now`. The poll takes nothing ([`Facts`]). As a fact that is quiet

@@ -1,4 +1,4 @@
-//! The task of the radio's level: one installation of the port behind the other, for the program's life.
+//! The task of the data's level: one installation of the port behind the other, for the program's life.
 
 use core::convert::Infallible;
 use core::mem::MaybeUninit;
@@ -44,7 +44,7 @@ use crate::numbers::{Gathering, Gathers};
 use crate::parts::{self, Identity};
 
 /// How the engine lends its buffers. A section lends half a chain: a grant is some 3 300 cycles and the
-/// answer to one 6 700, so with as many answers it holds the radio's level for 0.5 ms, while the ring
+/// answer to one 6 700, so with as many answers it holds the data's level for 0.5 ms, while the ring
 /// takes 32 full frames in 2.9 ms at HT40.
 const LENDING: Lending = Lending {
     section: 16,
@@ -123,14 +123,14 @@ pub struct Start<T: Table, const ENGINE: usize, const PORT: usize> {
     pub(crate) clock: SystemClock,
 }
 
-/// The radio's level: an installation of the port, served until the controller has it released, and then the
+/// The data's level: an installation of the port, served until the controller has it released, and then the
 /// next, for good. `line` is that of the MAC's handler, closed.
 ///
 /// **What makes an installation touches no register of the radio.** The last one's release has the MAC back at
 /// the session, and the port of the next one is over the parts of a radio that rests: it reaches a register
 /// behind the MAC alone, which its first start asks the session for. So it may be made while the session takes
 /// the PHY down.
-pub fn radio_level<T: Table, const ENGINE: usize, const PORT: usize>(
+pub fn data_level<T: Table, const ENGINE: usize, const PORT: usize>(
     start: Start<T, ENGINE, PORT>,
     line: T::Line<'_>,
     timer: &impl Timer,

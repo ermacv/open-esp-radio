@@ -17,7 +17,7 @@ mod parts;
 mod station;
 
 pub use channels::{Scan, ScanRefused, Scanning, scanned, wide};
-pub use level::{Start, radio_level};
+pub use level::{Start, data_level};
 pub use memory::*;
 pub use network::Net;
 pub use numbers::*;

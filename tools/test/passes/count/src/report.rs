@@ -214,7 +214,7 @@ pub(crate) fn text(now: &[Case], before: Option<&[Case]>, most: usize) -> String
     }
     if now.iter().any(|case| case.driver != 0) {
         text.push_str(
-            "\nOf them, over the chip's own port. A round is a turn of the radio's level. An access of a register waits for \
+            "\nOf them, over the chip's own port. A round is a turn of the data's level. An access of a register waits for \
              a bus, and is given no price here. The bridge has two ends: the radio's runs in its rounds, and the \
              network's in a turn of its own, on another hart where the image has two. A wake tells the end that it names. \
              The station's cases have the network's service too, and one hart's order.\n\n\

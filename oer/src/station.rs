@@ -58,7 +58,7 @@ pub use oer_protocols_ieee80211_runtime::secret::{Asker, Network, NoSecret, Pass
 pub use oer_protocols_ieee80211_runtime::station_alone::application::{
     Asks, ConnectEnd, LinkStands, Named, Standing, Transition,
 };
-/// What the radio's level counted, and in an image of the `trace` class the chains that the station sent.
+/// What the data's level counted, and in an image of the `trace` class the chains that the station sent.
 pub use oer_protocols_ieee80211_runtime::station_alone::chains::{
     Chains, Counted, FRAMES_A_BIN, Hears, Lost,
 };

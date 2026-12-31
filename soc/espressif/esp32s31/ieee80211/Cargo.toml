@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "A radio with a Wi-Fi station on the ESP32-S31: its memory, the port under the data engine on the radio's level, and the controller on the application's"
+description = "A radio with a Wi-Fi station on the ESP32-S31: its memory, the port under the data engine on the data's level, and the controller on the application's"
 
 # The radio is the chip target's only.
 [target.'cfg(target_arch = "riscv32")'.dependencies]
