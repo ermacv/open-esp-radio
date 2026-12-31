@@ -9,12 +9,11 @@ use crate::{
     record::{PhyRecord, Transaction},
 };
 use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_ip_espressif_i2c_ana_mst_model::{AnalogAsWritten, HostScript, OnTheBus, ReadWrite};
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Entry, JournalLog};
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
-    AnalogAsWritten, AnalogMaster, HostScript, OnTheBus, ReadWrite, bus_view,
-};
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::analog::{AnalogMaster, bus_view};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 
@@ -63,7 +62,7 @@ fn run(
     let mut record = PhyRecord::CLEAN;
     let outcomes = with_sensed_hardware(log, |hardware| {
         for &(register, value) in seeded {
-            let byte = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed(register)
+            let byte = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed(register)
                 .expect("a host serves the block");
             crate::analog::i2c::write_byte(log, hardware, byte, value, &mut record, SITE)
                 .expect("the seed's bus is idle");

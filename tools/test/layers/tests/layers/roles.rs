@@ -196,8 +196,6 @@ pub(crate) fn role(path: &str) -> Option<Role> {
         ["ip", _, "testing", "words"] | ["ip", _, _, "model"] => Role::UnitModel,
         ["soc", _, _, "ip", _, "block"] => Role::ChipBlock,
         ["soc", _, _, "ip", _, "model"] => Role::BlockModel,
-        // What every chip of a vendor's family shares.
-        ["soc", _, "family", "registers", _] => Role::Facts,
         // What separate programs read: the words a start leaves, the staged image's header, the address map's type.
         ["soc", _, "family", "starts" | "stage-two" | "memory-map"] => Role::Facts,
         ["soc", _, "family", "boot"] | ["soc", _, "family", "drivers", _] => Role::HardwareDriver,
@@ -320,8 +318,6 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         // A unit's driver knows its block alone.
         Role::UnitDriver => matches!(to, Role::Portable | Role::HardwareAccess | Role::Unit),
         // A block stands on its PAC partitions alone: no other block, no HAL.
-        // A block's device, and the family's register vocabulary its
-        // transactions are typed by (the analog bus's fields).
         Role::ChipBlock => matches!(
             to,
             Role::Pac | Role::Facts | Role::Portable | Role::HardwareAccess
@@ -839,11 +835,6 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
     assert_role_cases(
         Role::Facts,
         &[
-            (
-                Role::Facts,
-                "soc/espressif/family/registers/analog-i2c",
-                true,
-            ),
             (Role::SharedVocabulary, "protocols/radio/regulatory", true),
             (Role::Portable, "portable/memory/placement", true),
             (Role::Hal, "soc/espressif/esp32s31/hal", false),

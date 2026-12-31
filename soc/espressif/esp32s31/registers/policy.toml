@@ -1148,9 +1148,7 @@ description = "The analog-I2C master and its command memory: the one writer of t
 [[partitions.parts]]
 name = "I2cAnaMst"
 instance = "I2C_ANA_MST"
-registers = ["I2C0_CTRL", "I2C1_CTRL", "I2C0_CONF", "I2C1_CONF", "I2C_BURST_CONF", "I2C_BURST_STATUS", "ANA_CONF0", "ANA_CONF1", "ANA_CONF2", "I2C0_CTRL1", "I2C1_CTRL1", "HW_I2C_CTRL"]
-description = "Analog-I2C host commands, host configuration/status and burst control/status under their existing transport owner. SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_I2C_ANA_MST_REG_H. Status observations establish no interrupt-source binding."
-sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_I2C_ANA_MST_REG_H"]
+division = "Transport"
 
 [[partitions.parts]]
 name = "PhyI2cCommandRam"
@@ -1260,11 +1258,6 @@ registers = ["RST_CONF"]
 reason = "Each line is its own block's (chip.toml, the instances' resets), and no owner of ours pulses one: nothing is known that a use of these blocks leaves and the next use does not write or find reset. RST_I2C_MST is taken by the analog master's owner once a registration finds the master busy behind the radio's whole stop, before its own first command: the PHY's record says so (record::MasterFound, at RegistrationMasterReset). No board has shown it (HW_S31_MASTER_IDLE_BEHIND_A_STOP_20261229: idle behind 30 stops)."
 
 [[unclaimed]]
-instance = "I2C_ANA_MST"
-registers = ["I2C_MST_NOUSE", "EXT_I2C_MASK", "I2C_MASK", "DATE"]
-reason = "No owner yet: no driver reaches these words."
-
-[[unclaimed]]
 instance = "INTERRUPT_CORE0"
 registers = ["SIG_IDX_ASSERT_IN_SEC", "SRC_PASS_IN_S_STATUS_0", "SRC_PASS_IN_S_STATUS_1", "SRC_PASS_IN_S_STATUS_2", "SRC_PASS_IN_S_STATUS_3", "SRC_PASS_IN_S_STATUS_4", "SRC_PASS_IN_S_STATUS_5", "SRC_PASS_IN_M_STATUS_0", "SRC_PASS_IN_M_STATUS_1", "SRC_PASS_IN_M_STATUS_2", "SRC_PASS_IN_M_STATUS_3", "SRC_PASS_IN_M_STATUS_4", "SRC_PASS_IN_M_STATUS_5", "CONFIG_STATE", "S_STATUS", "M_STATUS", "CLOCK_GATE", "INTERRUPT_DATE"]
 reason = "No owner yet: no driver reaches these words."
@@ -1334,12 +1327,6 @@ sources = ["BLOB_LIBBTDM_CONTROLLER_IRQ"]
 name = "bluetooth_primary_interrupt_bank_1"
 status = "BT_MAC.IRQ_STATUS_1"
 sources = ["BLOB_LIBBTDM_CONTROLLER_IRQ"]
-
-[[zero-based-field-writes]]
-name = "publish_phy_i2c_read_mask"
-fields = ["I2C_ANA_MST.ANA_CONF1.ANA_CONF1"]
-whole-word-bits = { value = 0xff000000, sources = ["ROM_REV0_PHY_I2C"] }
-sources = ["ROM_REV0_PHY_I2C", "S31_ESP_PACS_SVD"]
 
 # A line's pending byte stored whole as 0x01: run 241 stored exactly this
 # byte (one volatile byte write, no read of the word), which entered the

@@ -23,10 +23,10 @@ use Selector::{Bb, Rfrx, RftxA, RftxB};
 use oer_ip_espressif_fe_block::iq_correction::IqCorrection;
 use oer_ip_espressif_fe_block::pbus::PhyClockPair;
 use oer_ip_espressif_fe_block::tones::TxIqMismatchPolarity;
+use oer_ip_espressif_i2c_ana_mst_block as analog_bus;
+use oer_ip_espressif_i2c_ana_mst_model::AnalogSpace;
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogSpace;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::pbus_of;
 use std::vec::Vec;
 
@@ -184,7 +184,9 @@ pub(in crate::target_port::journal_tests) fn vendor_loopback<A: Answers>(
     state: PhyClockPair,
 ) -> bool {
     use crate::analog::i2c::analog_i2c::bbtop::tx_iq_loopback_enable::TX_IQ_LOOPBACK_ENABLE;
-    let enable = analog_bus::routed_field(TX_IQ_LOOPBACK_ENABLE).expect("a host serves the block");
+    let enable =
+        oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field(TX_IQ_LOOPBACK_ENABLE)
+            .expect("a host serves the block");
     let enable = match state {
         PhyClockPair::Enabled => enable.place(1),
         PhyClockPair::Disabled => enable.place(0),
@@ -626,9 +628,8 @@ fn the_calibration_aims_at_0x40_and_covers_at_the_attenuation_found() {
 /// conversion never ready.
 #[test]
 fn every_fault_of_the_calibration_takes_its_levels_down() {
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
-        AnalogAsWritten, AnalogMaster, HostScript,
-    };
+    use oer_ip_espressif_i2c_ana_mst_model::HostScript;
+    use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
     const STOPPED: Measured = Measured {
         tones: &[0x40],
         cover: [0x34, 0x40],
@@ -676,7 +677,7 @@ fn every_fault_of_the_calibration_takes_its_levels_down() {
                     let mut devices = on_target();
                     devices.analog = AnalogMaster::new(
                         HostScript::StuckFrom(stuck),
-                        AnalogAsWritten::behind_the_sensor_s_power_on(),
+                        oer_soc_espressif_esp32s31_testing_models::analog::behind_the_sensor_s_power_on(),
                     );
                     devices
                 },
@@ -746,9 +747,8 @@ fn the_loopback_s_gain_force_fault_keeps_the_tx_iq_s_site() {
 /// record.
 #[test]
 fn the_exit_s_fault_answers_before_the_loopback_s() {
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
-        AnalogAsWritten, AnalogMaster, HostScript,
-    };
+    use oer_ip_espressif_i2c_ana_mst_model::HostScript;
+    use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
     let (result, record) = calibrated(
         || {
             let mut devices = models(found_at_once_then_moving());
@@ -757,7 +757,7 @@ fn the_exit_s_fault_answers_before_the_loopback_s() {
             devices.fe.pbus = pbus_of(PbusScript::StuckFrom(7));
             devices.analog = AnalogMaster::new(
                 HostScript::StuckFrom(2),
-                AnalogAsWritten::behind_the_sensor_s_power_on(),
+                oer_soc_espressif_esp32s31_testing_models::analog::behind_the_sensor_s_power_on(),
             );
             devices
         },
@@ -812,7 +812,8 @@ fn vendor_read<A: Answers, V>(
 ) -> Option<u8> {
     analog_bus::read_field(
         analog_master(hardware),
-        analog_bus::routed_field(field).expect("a host serves the block"),
+        oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field(field)
+            .expect("a host serves the block"),
         runs::poll(counter, Duration::from_micros(20)),
     )
     .ok()
@@ -828,7 +829,8 @@ pub(in crate::target_port::journal_tests) fn vendor_write<A: Answers>(
 ) -> bool {
     analog_bus::write_byte(
         analog_master(hardware),
-        analog_bus::routed(address).expect("a host serves the block"),
+        oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed(address)
+            .expect("a host serves the block"),
         value,
         runs::poll(counter, Duration::from_micros(20)),
     )

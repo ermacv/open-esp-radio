@@ -28,12 +28,13 @@ extern crate std;
 
 use core::ops::RangeInclusive;
 
+use oer_ip_espressif_i2c_ana_mst_block::{
+    Fault, FieldValue, Master, read_field, space::Request, write_field,
+};
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_values_bounded::Length;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{
-    Fault, FieldValue, Master, Request, read_field, routed_field, write_field,
-};
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
 use oer_soc_espressif_esp32s31_ip_lp_ana_block::bias::{
     BG_O_DONE_FLAG, CODE, EXT_CODE, IR_FORCE_CODE, IR_RESETB, O_DONE_FLAG,
 };

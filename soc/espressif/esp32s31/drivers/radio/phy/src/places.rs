@@ -2,6 +2,7 @@
 
 use oer_ip_espressif_coex_block::registers::clocks as coex;
 use oer_ip_espressif_fe_block::registers::clocks as front_end;
+use oer_ip_espressif_i2c_ana_mst_block::clocks as analog_master;
 use oer_ip_espressif_wifi_bb_block::registers::{clocks as baseband, conditions::Published};
 use oer_ip_espressif_wifi_mac_block::registers::clocks as mac;
 use oer_portable_machine_mmio::{Places, StandsOn};
@@ -9,9 +10,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_clocks::{
     WifiBusHeld, WithCalibration, WithCoexistence, WithPhy, places::ClockPlaces,
 };
 use oer_soc_espressif_esp32s31_hal::{instances, peripherals::temperature_sensor::SensorPlaces};
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{
-    self as analog_bus, clocks as analog_master,
-};
 
 /// The places that the PHY's operations are written over, the clocks' among them: the chip's by default, or a
 /// journal's in a test, over which the same code runs.
@@ -58,13 +56,13 @@ where
 }
 
 /// The analog bus at the places `P`: its master and the memory of its commands.
-pub type AnalogBus<P> = analog_bus::AnalogBus<
+pub type AnalogBus<P> = oer_soc_espressif_esp32s31_hal::peripherals::analog_bus::AnalogBus<
     <P as PhyPlaces>::AnalogMaster,
     <P as Places>::At<instances::I2cAnaMstMem>,
 >;
 
 /// The analog bus at the places `P` with its master's clock on.
-pub type OpenAnalogBus<'c, P> = analog_bus::OpenBus<
+pub type OpenAnalogBus<'c, P> = oer_soc_espressif_esp32s31_hal::peripherals::analog_bus::OpenBus<
     'c,
     <P as PhyPlaces>::AnalogMaster,
     <P as Places>::At<instances::I2cAnaMstMem>,

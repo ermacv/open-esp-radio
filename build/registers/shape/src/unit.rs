@@ -26,7 +26,7 @@ use crate::{
     mmio::{
         BlockType, DMA_REGION, Definitions, ExpansionBudget, FieldClass, InterruptOutput, ONE_BIT,
         Register, Space, VendorNarrowing, bytes,
-        forms::{self, FixedRegisterSequence, InterruptSnapshot, Site},
+        forms::{self, FixedRegisterSequence, InterruptSnapshot, Site, ZeroBasedFieldWrite},
         owner::{self, Division, Held, Owner, Reached},
         parse_bits,
         render::{Addressed, TypePlan, clean, render_type},
@@ -57,6 +57,8 @@ struct UnitFile {
     #[serde(default)]
     narrowings: Vec<VendorNarrowing>,
     #[serde(default)]
+    zero_based_field_writes: Vec<ZeroBasedFieldWrite>,
+    #[serde(default)]
     record_words: Vec<RecordWord>,
 }
 
@@ -80,6 +82,7 @@ pub struct Forms {
     pub snapshots: Vec<InterruptSnapshot>,
     pub sequences: Vec<FixedRegisterSequence>,
     pub narrowings: Vec<VendorNarrowing>,
+    pub zero_based_field_writes: Vec<ZeroBasedFieldWrite>,
 }
 
 /// What the block asks of the SoC around it, by role: a chip binds each
@@ -614,6 +617,7 @@ impl Unit {
             snapshots: std::mem::take(&mut file.snapshots),
             sequences: std::mem::take(&mut file.sequences),
             narrowings: std::mem::take(&mut file.narrowings),
+            zero_based_field_writes: std::mem::take(&mut file.zero_based_field_writes),
         };
         for snapshot in &mut forms.snapshots {
             snapshot.clear = block
@@ -625,7 +629,16 @@ impl Unit {
         record_words(&block, &file.record_words, &reached, &cite)?;
         // A shared division reads, strobes, stores one field whole and
         // acknowledges a sample: another form writes a word others write.
-        for form in forms.sequences.iter().map(|sequence| &sequence.name) {
+        let writes = forms
+            .zero_based_field_writes
+            .iter()
+            .map(|write| &write.name);
+        for form in forms
+            .sequences
+            .iter()
+            .map(|sequence| &sequence.name)
+            .chain(writes)
+        {
             if holders
                 .get(form)
                 .and_then(|position| file.divisions.get(*position))
@@ -795,6 +808,11 @@ impl Unit {
             for sequence in self.held(position, &forms.sequences, |sequence| &sequence.name) {
                 forms::render_sequence(&mut body, &site, sequence)?;
             }
+            for write in self.held(position, &forms.zero_based_field_writes, |write| {
+                &write.name
+            }) {
+                forms::render_zero_based_write(&mut body, &site, write)?;
+            }
             for snapshot in self.held(position, &forms.snapshots, |snapshot| &snapshot.name) {
                 forms::render_snapshot(&mut body, &mut output, &site, snapshot)?;
             }
@@ -886,6 +904,20 @@ fn hold(
     for snapshot in &forms.snapshots {
         begin(&snapshot.name, &snapshot.sources)?;
         place(&snapshot.name, &[&snapshot.status, &snapshot.clear])?;
+    }
+    for write in &forms.zero_based_field_writes {
+        begin(&write.name, &write.sources)?;
+        cite(&write.name, &write.whole_word_bits.sources)?;
+        let registers = write
+            .fields
+            .iter()
+            .map(|field| {
+                field
+                    .rsplit_once('.')
+                    .map_or(field.as_str(), |(register, _)| register)
+            })
+            .collect::<Vec<_>>();
+        place(&write.name, &registers)?;
     }
     for narrowing in &forms.narrowings {
         begin(&narrowing.name, &narrowing.sources)?;

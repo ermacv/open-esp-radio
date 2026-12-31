@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "ESP32-S31 device models for the register journal that more than one crate's tests read: the router of the models of the PHY's blocks, the regions, the PSRAM die on its command port (the composition of the die's and the port's models), a host's busy script and a counter that jumps"
+description = "ESP32-S31 device models for the register journal that more than one crate's tests read: the router of the models of the PHY's blocks, the regions, the PSRAM die on its command port (the composition of the die's and the port's models), and the analog I2C master with what answers behind it"
 
 [dependencies]
 oer-ip-espressif-fe-block = { path = "../../../../../ip/espressif/fe/block" }
@@ -19,16 +19,15 @@ oer-ip-espressif-tsens-model = { path = "../../../../../ip/espressif/tsens/model
 oer-ip-espressif-wifi-bb-block = { path = "../../../../../ip/espressif/wifi-bb/block" }
 oer-ip-espressif-wifi-mac-block = { path = "../../../../../ip/espressif/wifi-mac/block" }
 oer-ip-espressif-wifi-bb-model = { path = "../../../../../ip/espressif/wifi-bb/model" }
-oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model = { path = "../../ip/i2c-ana-mst/model" }
+oer-ip-espressif-i2c-ana-mst-model = { path = "../../../../../ip/espressif/i2c-ana-mst/model" }
+oer-ip-espressif-i2c-ana-mst-block = { path = "../../../../../ip/espressif/i2c-ana-mst/block" }
 oer-soc-espressif-esp32s31-ip-modem-syscon-model = { path = "../../ip/modem-syscon/model" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-ip-ap-memory-octal-psram-model = { path = "../../../../../ip/ap-memory/octal-psram/model" }
 oer-portable-values-address-space = { path = "../../../../../portable/values/address-space" }
 oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
-oer-portable-time-contracts-settle = { path = "../../../../../portable/time/contracts/settle" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
-oer-portable-values-counter = { path = "../../../../../portable/values/counter" }
 oer-portable-bus-contracts-command-port = { path = "../../../../../portable/bus/contracts/command-port" }
 oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
 

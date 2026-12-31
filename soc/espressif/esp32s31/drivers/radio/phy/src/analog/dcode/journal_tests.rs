@@ -8,13 +8,13 @@ use crate::registers::SensedHardware;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_fe_model::readiness::Readiness;
+use oer_ip_espressif_i2c_ana_mst_model::HostScript;
 use oer_portable_machine_model::JournalLog;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 
@@ -123,8 +123,8 @@ fn vendor_dcode(counter: &RunCounter<'_, Devices>, hardware: &mut JournalHardwar
         internal_dcode_0::INTERNAL_DCODE_0,
         internal_dcode_1::INTERNAL_DCODE_1,
     };
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
+    use oer_ip_espressif_i2c_ana_mst_block as analog_bus;
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
     for (label, index, mhz) in [
         ("channel 1", 12, 2_412),
         ("channel 5", 32, 2_432),
@@ -169,7 +169,7 @@ fn vendor_dcode(counter: &RunCounter<'_, Devices>, hardware: &mut JournalHardwar
 #[test]
 fn the_dcode_s_order_is_the_vendor_s() {
     use oer_portable_machine_model::compare_runs_by;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::bus_view;
+    use oer_soc_espressif_esp32s31_testing_models::analog::bus_view;
     fn journalled(
         log: &mut JournalLog<Devices>,
         body: impl FnOnce(&RunCounter<'_, Devices>, &mut JournalHardware<'_, '_>),

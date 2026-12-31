@@ -4,12 +4,12 @@
 use core::marker::PhantomData;
 
 use oer_ip_espressif_fe_block::registers::clocks as front_end;
+use oer_ip_espressif_i2c_ana_mst_block::clocks as analog_master;
 use oer_ip_espressif_wifi_bb_block::registers::{clocks as baseband, conditions::Published};
 use oer_ip_espressif_wifi_mac_block::registers::clocks as mac;
 use oer_portable_machine_mmio::Places;
 use oer_portable_machine_mmio::StandsOn;
 use oer_soc_espressif_esp32s31_hal::instances;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::clocks as analog_master;
 use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::clocks as low_power;
 
 mod sealed {

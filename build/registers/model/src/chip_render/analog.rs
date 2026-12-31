@@ -23,7 +23,7 @@ pub(super) fn render(model: &ChipModel) -> Result<String, Error> {
          /// register bytes and their fields. These values perform no hardware\n\
          /// access.\n\
          pub mod analog_i2c {\n\
-         pub use oer_soc_espressif_family_registers_analog_i2c::{BlockCode as Block, ByteAddress as Address, CaptureRegister, Host, Route};\n\
+         pub use oer_ip_espressif_i2c_ana_mst_block::space::{Address, BlockCode as Block, CaptureRegister, Host, Request, Route};\n\
          /// One field of an analog-I2C byte, whose values are `V`: a code, or\n\
          /// the dictionary of its named values.\n\
          pub type Field<V = u8> = oer_portable_bus_byte_registers::ByteField<Address, V>;\n\
@@ -155,25 +155,11 @@ fn render_routes(output: &mut String, model: &ChipModel) -> Result<(), Error> {
     }
     output.push_str("_ => None,\n}\n}\n\n");
     output.push_str(
-        "/// A request the profile routes: its original code is kept apart from\n\
-         /// the byte it reaches, including an alias on another host.\n\
-         #[derive(Clone, Copy, Debug, Eq, PartialEq)]\n\
-         pub struct Request {\nroute: Route,\nindex: u8,\n}\n\n\
-         impl Request {\n\
-         /// The request `code` for byte `index`, if the profile routes it.\n\
-         pub const fn new(profile: Profile, code: u8, index: u8) -> Option<Self> {\n\
-         match route(profile, code) {\nSome(route) => Some(Self { route, index }),\nNone => None,\n}\n}\n\n\
-         /// The request reaching `address` under its own command code.\n\
-         pub const fn from_address(profile: Profile, address: Address) -> Option<Self> {\n\
+        "/// The request that reaches `address` under its own command code, where the profile routes its block.\n\
+         pub const fn request(profile: Profile, address: Address) -> Option<Request> {\n\
          match route(profile, address.block()) {\n\
-         Some(route) if route.command_code == address.block() => Some(Self { route, index: address.index() }),\n\
-         _ => None,\n}\n}\n\n\
-         /// The request's route, with its original request code.\n\
-         pub const fn route(self) -> Route {\nself.route\n}\n\n\
-         /// The byte the request reaches.\n\
-         pub const fn address(self) -> Address {\nself.route().address(self.index)\n}\n\n\
-         /// The byte's index in its block.\n\
-         pub const fn index(self) -> u8 {\nself.index\n}\n}\n\n",
+         Some(route) if route.command_code == address.block() => Some(Request::new(route, address.index())),\n\
+         _ => None,\n}\n}\n\n",
     );
     Ok(())
 }

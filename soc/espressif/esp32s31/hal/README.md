@@ -5,9 +5,10 @@ Owners and hardware atoms over the thin PAC (docs/architecture.md,
 fixed sourced vendor write series, interrupt routing, implementations of the
 family drivers' register ports and of the platform contracts, and the typed
 DMA addresses with the placement of statics in their window. A sequence that waits, polls, retries or decides on a read value
-is driver code. The analog bus is the IP block
-`oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block`: its device (the master and the
-command memory) and its whole transactions. Each transaction is a plain
+is driver code. The analog bus is the unit
+`oer-ip-espressif-i2c-ana-mst-block`, the master with its whole transactions, and
+`oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block`, the command memory and the chip's routes;
+`peripherals::analog_bus` is the device of the two. Each transaction is a plain
 function lent the master by `&mut` and given its caller's wait by value; each of its waits (an idle
 host before a command's start, the command's completion) is a copy of it,
 counted from its own start, so a byte takes two and a field write four. The
@@ -55,8 +56,8 @@ with exact marker counts in `oer-tools-test-layers`
 new file joins it. The scan does not find driver code without such a marker.
 
 The analog bus's whole
-transactions, the retained wake's parallel pairs among them, are the
-analog bus's IP block (`oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block`): each byte is routed at compile time, a byte of a
+transactions, the retained wake's parallel pairs among them, are its master's unit's
+(`oer-ip-espressif-i2c-ana-mst-block`): each byte is routed at compile time, a byte of a
 block no host serves failing the build. PHY calibration
 configuration/restore machines and other cross-block calibration operations
 remain here; the no-wait scan does not classify them as atoms.

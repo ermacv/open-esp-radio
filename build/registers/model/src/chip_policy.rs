@@ -21,7 +21,7 @@ use crate::{
 };
 use oer_build_registers_shape::mmio::{
     Field, FieldClass, Register, Value, WriteRange, bits,
-    forms::{InterruptSnapshot, SequenceStep},
+    forms::{InterruptSnapshot, SequenceStep, WholeWordBits},
 };
 use oer_portable_values_bounded::Length;
 
@@ -33,7 +33,7 @@ mod transactions;
 pub use error::{Error, ErrorKind};
 pub use source::{
     Elements, FieldOrModify, FixedRegisterImage, Part, Partition, PolicyFile, RecordWord, Triggers,
-    Unclaimed, WholeWordBits, ZeroBasedFieldWrite,
+    Unclaimed,
 };
 
 /// One part: its partition's position in the file and its own in the
@@ -358,11 +358,21 @@ fn check_unit_forms(
             interrupt_snapshots: forms.snapshots.clone(),
             fixed_register_sequences: forms.sequences.clone(),
             vendor_narrowings: forms.narrowings.clone(),
+            zero_based_field_writes: forms.zero_based_field_writes.clone(),
             ..PolicyFile::default()
         };
         file.interrupt_snapshots.retain(|form| taken(&form.name));
         file.fixed_register_sequences
             .retain(|form| taken(&form.name));
+        file.zero_based_field_writes
+            .retain(|form| taken(&form.name));
+        for field in file
+            .zero_based_field_writes
+            .iter_mut()
+            .flat_map(|write| &mut write.fields)
+        {
+            *field = at(field);
+        }
         for snapshot in &mut file.interrupt_snapshots {
             for reference in std::iter::once(&mut snapshot.status)
                 .chain(std::iter::once(&mut snapshot.clear))
@@ -393,6 +403,11 @@ fn check_unit_forms(
                     .map(|form| &form.sources),
             )
             .chain(file.vendor_narrowings.iter().map(|form| &form.sources))
+            .chain(
+                file.zero_based_field_writes
+                    .iter()
+                    .flat_map(|form| [&form.sources, &form.whole_word_bits.sources]),
+            )
             .flatten()
             .cloned()
             .collect::<Vec<_>>();

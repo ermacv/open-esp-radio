@@ -45,7 +45,7 @@ use oer_ip_espressif_fe_block::registers::{
     frequency_control::HardwareFrequencyDisable as PhyFrequencyControl,
     frequency_parameter_1_status::BasebandMode,
 };
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::BbpllCalMode;
+use oer_ip_espressif_i2c_ana_mst_block::BbpllCalMode;
 
 use crate::scope::Level;
 

@@ -3,6 +3,7 @@
 use super::{SensedHardware, SensorAccess, placed};
 use crate::hooked::with_hardware_and_sensor;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_ip_espressif_i2c_ana_mst_model::{AnalogAsWritten, HostScript};
 use oer_ip_espressif_tsens_block::RangeSince;
 use oer_ip_espressif_tsens_model::{SensorOutput, TemperatureSensor};
 use oer_portable_machine_model::JournalPlaces;
@@ -12,8 +13,8 @@ use oer_portable_time_contracts_settle::{Settle, SettleLimit};
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     Code, Range, Reader, Sensor,
 };
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{AnalogAsWritten, AnalogMaster, HostScript};
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 
@@ -27,7 +28,7 @@ fn log(hosts: HostIdle, output: SensorOutput) -> Log {
         WifiBaseband::Enabled,
         AnalogMaster::new(
             HostScript::Idle(hosts),
-            AnalogAsWritten::behind_the_sensor_s_power_on(),
+            oer_soc_espressif_esp32s31_testing_models::analog::behind_the_sensor_s_power_on(),
         ),
         FromFacts,
     );

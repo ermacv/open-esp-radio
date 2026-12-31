@@ -2,18 +2,17 @@
 //! device whose calibrations come to the codes a test gives.
 
 use core::cell::{Cell, RefCell};
-use oer_portable_machine_mmio::{Block, Shut};
+use oer_ip_espressif_i2c_ana_mst_block::registers::Transport;
+use oer_ip_espressif_i2c_ana_mst_model::{
+    AnalogAsWritten, AnalogSpace, Command, HostScript, OnTheBus, ReadWrite,
+};
+use oer_portable_machine_mmio::Block;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Entry, JournalLog, RunInstant, Unmarked};
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
-    AnalogAsWritten, AnalogSpace, Command, HostScript, OnTheBus, ReadWrite, bus_view,
-};
+use oer_soc_espressif_esp32s31_pac::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_pac::instances;
-use oer_soc_espressif_esp32s31_pac::{
-    analog_i2c::Address, i2c_ana_mst::I2cAnaMst, i2c_ana_mst_mem::PhyI2cCommandRam,
-};
+use oer_soc_espressif_esp32s31_testing_models::analog::bus_view;
 use oer_soc_espressif_esp32s31_testing_models::bus_alone::BusAlone;
 use oer_soc_espressif_family_boot::wait::BootBudget;
 use std::{collections::VecDeque, rc::Rc, vec::Vec};
@@ -122,18 +121,12 @@ fn over<T>(
     ));
     let answered = {
         let log = &log;
-        let mut bus = AnalogBus::new(
-            Shut::new(I2cAnaMst::new(Block::hooked_at(log, instances::I2cAnaMst))),
-            PhyI2cCommandRam::new(Block::hooked_at(log, instances::I2cAnaMstMem)),
-        );
+        let mut bus = Transport::new(Block::hooked_at(log, instances::I2cAnaMst));
         let clock = log.read_time();
         let clock: &dyn Clock<Boot> = &clock;
         let budget = BootBudget::below(Duration::from_millis(100), Duration::from_secs(9))
             .expect("below the watchdog");
-        steps(
-            bus.opened(&()).master(),
-            &BootDeadline::start(clock, budget),
-        )
+        steps(Master::new(&mut bus), &BootDeadline::start(clock, budget))
     };
     let commands = bus_view(&log.entries())
         .into_iter()

@@ -8,7 +8,8 @@ repository.workspace = true
 description = "ESP32-S31 bias reference: the chip's own code from its maker, or its calibration made anew where it failed, set by the bootstrap over the analog bus"
 
 [dependencies]
-oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block = { path = "../../ip/i2c-ana-mst/block" }
+oer-ip-espressif-i2c-ana-mst-block = { path = "../../../../../ip/espressif/i2c-ana-mst/block" }
+oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block = { path = "../../../../../soc/espressif/esp32s31/ip/i2c-ana-mst-mem/block" }
 oer-soc-espressif-esp32s31-ip-lp-ana-block = { path = "../../ip/lp-ana/block" }
 oer-soc-espressif-family-boot = { path = "../../../family/boot" }
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
@@ -19,7 +20,7 @@ oer-soc-espressif-esp32s31-knowledge = { path = "../../knowledge" }
 [dev-dependencies]
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
-oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model = { path = "../../ip/i2c-ana-mst/model" }
+oer-ip-espressif-i2c-ana-mst-model = { path = "../../../../../ip/espressif/i2c-ana-mst/model" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
 oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
 

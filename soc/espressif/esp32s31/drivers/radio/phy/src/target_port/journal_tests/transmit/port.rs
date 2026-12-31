@@ -246,13 +246,12 @@ fn bluetooth_s_tx_power_is_the_vendor_s_text_with_its_level_s_end() {
 /// record keeps both, the control's site and the byte the last stopped at.
 #[test]
 fn a_bus_wait_of_the_bluetooth_control_that_runs_out_is_kept_in_the_record() {
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
-        AnalogAsWritten, AnalogMaster, HostScript,
-    };
+    use oer_ip_espressif_i2c_ana_mst_model::HostScript;
+    use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
     let mut models = devices(Readiness::AtFirstRead, IDLE);
     models.analog = AnalogMaster::new(
         HostScript::StuckFrom(0),
-        AnalogAsWritten::behind_the_sensor_s_power_on(),
+        oer_soc_espressif_esp32s31_testing_models::analog::behind_the_sensor_s_power_on(),
     );
     let mut log = JournalLog::new(models);
     let (answer, record) = on(&mut log, |timer, registers, record| {
@@ -287,13 +286,15 @@ fn a_bus_wait_of_the_bluetooth_control_that_runs_out_is_kept_in_the_record() {
 fn the_power_level_s_take_down_runs_the_exit_after_the_control_s_fault() {
     use super::super::super::bluetooth::BluetoothTxPowerLevel;
     use crate::scope::Level as _;
+    use oer_ip_espressif_i2c_ana_mst_model::HostScript;
     use oer_portable_machine_model::host_idle::HostIdle;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
-        AnalogAsWritten, AnalogMaster, HostScript,
-    };
+    use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
     let take_down = |control: HostScript, pbus: PbusScript| {
         let mut models = devices(Readiness::AtFirstRead, pbus);
-        models.analog = AnalogMaster::new(control, AnalogAsWritten::behind_the_sensor_s_power_on());
+        models.analog = AnalogMaster::new(
+            control,
+            oer_soc_espressif_esp32s31_testing_models::analog::behind_the_sensor_s_power_on(),
+        );
         let mut log = JournalLog::new(models);
         on(&mut log, |timer, registers, record| {
             let mut level = BluetoothTxPowerLevel::<_, _> {

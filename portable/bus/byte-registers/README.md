@@ -15,7 +15,7 @@ field with named values as such a field and its dictionary as an enum
 whose every value's code is built in a const block.
 
 A field's address type is its transport's: the analog I2C blocks'
-`ByteAddress` (`oer-soc-espressif-family-registers-analog-i2c`), or `ByteIndex`, a
+`Address` of the analog space (`oer-ip-espressif-i2c-ana-mst-block`), or `ByteIndex`, a
 register's index in a device that a memory controller's command port
 reaches. A chip's PAC
 writes its generated dictionaries of both in these types, so the crate

@@ -14,7 +14,7 @@
 //! - [`bus_view`], the bus's level of a record: a pure function of the
 //!   journal's entries.
 //!
-//! The master reads a command through the PAC's host placement over a copy
+//! The master reads a command through the registers' host placement over a copy
 //! of the word, never by a mask.
 #![no_std]
 #![forbid(unsafe_code)]
@@ -22,33 +22,29 @@
 extern crate alloc;
 
 use alloc::{collections::BTreeMap, vec::Vec};
-use core::cell::Cell;
+use core::{cell::Cell, marker::PhantomData};
 
-use oer_portable_machine_mmio::{Block, Placement, hook::Hooked};
+/// A [`Command`]'s direction, the registers' name, for the readers of the
+/// bus's view.
+pub use oer_ip_espressif_i2c_ana_mst_block::registers::dictionaries::ReadWrite;
+use oer_ip_espressif_i2c_ana_mst_block::{
+    registers::{SIZE, Transport, i2c0_ctrl, i2c1_ctrl},
+    space::{Address, Host},
+};
+use oer_portable_machine_mmio::{Block, Instance, Placement, hook::Hooked};
 use oer_portable_machine_model::{
     Access, BlockWords, Direction, Entry, EntryIndex, Probe, Read, Region, RunInstant, Width,
     Write, offset,
 };
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
-/// A [`Command`]'s direction, the PAC's name, for the readers of the
-/// bus's view.
-pub use oer_soc_espressif_esp32s31_pac::i2c_ana_mst::dictionaries::ReadWrite;
-use oer_soc_espressif_esp32s31_pac::{
-    analog_i2c::{self, Address, Host},
-    i2c_ana_mst::{I2cAnaMst, i2c0_ctrl, i2c1_ctrl},
-    instances,
-};
 
 use oer_portable_time_values::Duration;
 
 use oer_portable_machine_model::host_idle::HostIdle;
 
-/// The master's region.
-const I2C_ANA_MST: Region = Region::of::<instances::I2cAnaMst>();
-
 /// The words of the master a copy holds: its block's window.
-const WORDS: usize = instances::i2c_ana_mst::SIZE / 4;
+const WORDS: usize = SIZE / 4;
 
 /// The devices behind the bus, as the master meets them: a write command
 /// leaves a byte at an address, a read command is answered a byte, each at
@@ -67,10 +63,12 @@ pub trait AnalogSpace {
 }
 
 /// The analog registers as a register file alone: each reads the byte its
-/// last write left, and before the first write the fill.
+/// last write left, and before the first write the fill, or the byte given
+/// for it.
 pub struct AnalogAsWritten {
     fill: u8,
-    sensor: u8,
+    /// The one register that reads another byte before its first write.
+    but: Option<(Address, u8)>,
     bytes: Cell<BTreeMap<Address, u8>>,
 }
 
@@ -87,26 +85,16 @@ impl AnalogAsWritten {
     pub const fn new(fill: u8) -> Self {
         Self {
             fill,
-            sensor: fill,
+            but: None,
             bytes: Cell::new(BTreeMap::new()),
         }
     }
 
-    /// Every register unwritten, reading zero, but the temperature sensor's
-    /// range, which reads what the reset of its analog side leaves: the
-    /// range of DAC 15 and the bit above it.
-    /// SOURCE: HW_S31_TSENS_RANGE_BEHIND_POWER_ON_20261225.
-    pub const fn behind_the_sensor_s_power_on() -> Self {
-        Self::with_the_sensor_at(0x2f)
-    }
-
-    /// Every register unwritten, reading zero, but the temperature sensor's
-    /// range, which reads `byte`: a sensor that an earlier reading left in
-    /// another range.
-    pub const fn with_the_sensor_at(byte: u8) -> Self {
+    /// Every register unwritten, reading `fill`, but the one at `address`, which reads `byte`.
+    pub const fn but_for(address: Address, byte: u8, fill: u8) -> Self {
         Self {
-            fill: 0,
-            sensor: byte,
+            fill,
+            but: Some((address, byte)),
             bytes: Cell::new(BTreeMap::new()),
         }
     }
@@ -140,151 +128,10 @@ impl AnalogSpace for AnalogAsWritten {
     }
 
     fn answer(&self, address: Address, _: RunInstant) -> u8 {
-        self.byte(address).unwrap_or_else(|| {
-            if address == analog_i2c::saradc::i2c_saradc_tsens_dac::I2C_SARADC_TSENS_DAC.address() {
-                self.sensor
-            } else {
-                self.fill
-            }
+        self.byte(address).unwrap_or_else(|| match self.but {
+            Some((but, byte)) if but == address => byte,
+            _ => self.fill,
         })
-    }
-}
-
-/// What the SDM's sample reads once the analog supply has settled, by the reading of the ROM that waits
-/// for it and not of the driver.
-///
-/// SOURCE: ROM_REV0_PHY_WAIT_I2C_SDM_STABLE.
-pub const SDM_STABLE: u8 = 0x5b;
-
-/// The registers of `space` behind the analog supply: the SDM's sample reads stable once the supply has
-/// settled, and another value before; every other register is `space`'s.
-///
-/// Its command is the supply switched on ([`AnalogSpace::supplied`]). No source says how long it takes to
-/// settle, so every length is made up for a test; the ROM gives up behind 9 999 us.
-#[derive(Debug)]
-pub struct BehindTheSupply<S> {
-    space: S,
-    settled: HostIdle,
-    /// When the supply was last switched on; none before the first.
-    since: Cell<Option<RunInstant>>,
-    /// The reads of the sample.
-    samples: Cell<u32>,
-}
-
-impl<S> BehindTheSupply<S> {
-    /// `space`, the supply settled as `settled` says.
-    pub const fn new(settled: HostIdle, space: S) -> Self {
-        Self {
-            space,
-            settled,
-            since: Cell::new(None),
-            samples: Cell::new(0),
-        }
-    }
-
-    /// `space` behind a supply that settled before the run.
-    pub const fn settled(space: S) -> Self {
-        Self::new(HostIdle::AtFirstRead, space)
-    }
-
-    /// The registers behind the supply.
-    pub const fn space(&self) -> &S {
-        &self.space
-    }
-
-    /// The reads of the SDM's sample.
-    pub fn samples(&self) -> u32 {
-        self.samples.get()
-    }
-}
-
-impl<S: AnalogSpace> AnalogSpace for BehindTheSupply<S> {
-    fn written(&self, address: Address, byte: u8, now: RunInstant) {
-        self.space.written(address, byte, now);
-    }
-
-    fn answer(&self, address: Address, now: RunInstant) -> u8 {
-        if address != analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
-            return self.space.answer(address, now);
-        }
-        self.samples.set(self.samples.get().saturating_add(1));
-        if self.settled.idle(now, self.since.get()) {
-            SDM_STABLE
-        } else {
-            !SDM_STABLE
-        }
-    }
-
-    fn supplied(&self, now: RunInstant) {
-        self.since.set(Some(now));
-        self.space.supplied(now);
-    }
-}
-
-/// The registers of `space` with the RFPLL's charge pump among them: the status's lock bit reads as
-/// `lock` says, a command being a write of the calibration's byte, whose last one before the lock's poll
-/// is the pulse's rise; every other bit and register is `space`'s.
-///
-/// No source says how long a calibration takes, so every length is made up for a test; the ROM looks a
-/// hundred times, 20 us apart, and goes on without the lock.
-///
-/// SOURCE: rev0 ROM `phy_rfpll_chgp_cal`.
-#[derive(Debug)]
-pub struct ChargePump<S> {
-    space: S,
-    lock: HostIdle,
-    /// When the calibration's byte was last written; none before the first.
-    pulsed: Cell<Option<RunInstant>>,
-    /// The reads of the status.
-    status_reads: Cell<u32>,
-}
-
-impl<S> ChargePump<S> {
-    /// `space`, the pump locked as `lock` says.
-    pub const fn new(lock: HostIdle, space: S) -> Self {
-        Self {
-            space,
-            lock,
-            pulsed: Cell::new(None),
-            status_reads: Cell::new(0),
-        }
-    }
-
-    /// The registers with the pump among them.
-    pub const fn space(&self) -> &S {
-        &self.space
-    }
-
-    /// The reads of the status.
-    pub fn status_reads(&self) -> u32 {
-        self.status_reads.get()
-    }
-}
-
-impl<S: AnalogSpace> AnalogSpace for ChargePump<S> {
-    fn written(&self, address: Address, byte: u8, now: RunInstant) {
-        if address == analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS {
-            self.pulsed.set(Some(now));
-        }
-        self.space.written(address, byte, now);
-    }
-
-    fn answer(&self, address: Address, now: RunInstant) -> u8 {
-        use analog_i2c::rfpll::charge_pump_lock_status::{ADDRESS, CHARGE_PUMP_LOCK_STATUS};
-        let byte = self.space.answer(address, now);
-        if address != ADDRESS {
-            return byte;
-        }
-        self.status_reads
-            .set(self.status_reads.get().saturating_add(1));
-        let locked = self.lock.idle(now, self.pulsed.get());
-        CHARGE_PUMP_LOCK_STATUS
-            .place(u8::from(locked))
-            .map_or(byte, |lock| lock.apply(byte))
-    }
-
-    fn supplied(&self, now: RunInstant) {
-        self.space.supplied(now);
     }
 }
 
@@ -320,7 +167,7 @@ struct HostState {
     read: Option<u8>,
 }
 
-/// The analog I2C master, the transport: two hosts, each publishing a
+/// The analog I2C master at the instance `I`, the transport: two hosts, each publishing a
 /// command at a write of its control word, over the devices of `S`.
 ///
 /// - A write of a host's control word publishes a command: a write tells
@@ -337,12 +184,12 @@ struct HostState {
 /// (a block is served by one host, and the code under test waits for the
 /// host's idle before its next command).
 ///
-/// SOURCE: ROM_REV0_PHY_I2C (`phy_chip_i2c_readReg_org` at 0x2f829ffa, the
+/// SOURCE(esp32s31): ROM_REV0_PHY_I2C (`phy_chip_i2c_readReg_org` at 0x2f829ffa, the
 /// command and its busy poll and data; `phy_chip_i2c_writeReg` at
 /// 0x2f82a30e), BX12_S31_I2C_HOST_PUBLICATION_20261027
-/// (`soc/espressif/esp32s31/registers/evidence/bx-irq-123-131.toml`).
-#[derive(Debug)]
-pub struct AnalogMaster<S> {
+/// (`../facts/sources.toml`).
+pub struct AnalogMaster<I, S> {
+    instance: PhantomData<I>,
     script: HostScript,
     space: S,
     hosts: Cell<[HostState; 2]>,
@@ -355,23 +202,21 @@ pub struct AnalogMaster<S> {
     busy_at_last_read: Cell<Option<bool>>,
 }
 
-impl AnalogMaster<AnalogAsWritten> {
-    /// A master whose hosts read idle at once over registers that read as
-    /// written, zero before: the model of a run that does not script the
-    /// bus.
-    pub const fn idle() -> Self {
-        Self::new(
-            HostScript::Idle(HostIdle::AtFirstRead),
-            AnalogAsWritten::behind_the_sensor_s_power_on(),
-        )
+impl<I, S: core::fmt::Debug> core::fmt::Debug for AnalogMaster<I, S> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("AnalogMaster")
+            .field("script", &self.script)
+            .field("space", &self.space)
+            .finish_non_exhaustive()
     }
 }
 
-impl<S: AnalogSpace> AnalogMaster<S> {
+impl<I: Instance, S: AnalogSpace> AnalogMaster<I, S> {
     /// The master with no command published, its hosts as `script` says,
     /// over `space`.
     pub const fn new(script: HostScript, space: S) -> Self {
         Self {
+            instance: PhantomData,
             script,
             space,
             hosts: Cell::new(
@@ -411,10 +256,10 @@ impl<S: AnalogSpace> AnalogMaster<S> {
     /// command. One of the start-or-reset bit alone is the host's own reset and no command: nothing
     /// is asked of a register, and the host is busy as after a command.
     ///
-    /// SOURCE: ROM_REV0_PHY_I2C (`phy_i2c_master_reset` stores that bit alone and spins on the busy
+    /// SOURCE(esp32s31): ROM_REV0_PHY_I2C (`phy_i2c_master_reset` stores that bit alone and spins on the busy
     /// bit behind it). How long it is busy the script makes up.
     pub fn written(&self, write: &Write) {
-        let Some(host) = host_of(write.region, write.offset) else {
+        let Some(host) = host_of::<I>(write.region, write.offset) else {
             return;
         };
         if is_reset(write.word, host) {
@@ -444,7 +289,7 @@ impl<S: AnalogSpace> AnalogMaster<S> {
     /// as written, busy as the script says, and idle after a read command
     /// the space's byte in its data field.
     pub fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
-        let Some(host) = host_of(read.region, read.offset) else {
+        let Some(host) = host_of::<I>(read.region, read.offset) else {
             return;
         };
         let state = self.state(host);
@@ -513,8 +358,8 @@ pub struct Command {
 /// write's as written, a read's byte as the word was found (a busy poll's
 /// data field too); `None` for every other access. The order of a
 /// record's accesses is [`bus_view`]'s.
-pub fn command_of(access: &Access) -> Option<Command> {
-    let (host, control) = control_of(access)?;
+pub fn command_of<I: Instance>(access: &Access) -> Option<Command> {
+    let (host, control) = control_of::<I>(access)?;
     Some(control.command(host))
 }
 
@@ -535,7 +380,9 @@ pub enum OnTheBus<M> {
 /// the view comes with the index of the record's entry it stands for (a
 /// command's is its write), so a comparison by the view
 /// (`compare_runs_by`) names the step a difference lies in.
-pub fn bus_view<M: Copy>(entries: &[Entry<M>]) -> Vec<(EntryIndex, Entry<OnTheBus<M>>)> {
+pub fn bus_view<I: Instance, M: Copy>(
+    entries: &[Entry<M>],
+) -> Vec<(EntryIndex, Entry<OnTheBus<M>>)> {
     let mut view = Vec::with_capacity(entries.len());
     // The view's index of each host's last read command.
     let mut reading: [Option<usize>; 2] = [None, None];
@@ -560,7 +407,7 @@ pub fn bus_view<M: Copy>(entries: &[Entry<M>]) -> Vec<(EntryIndex, Entry<OnTheBu
             }
             Entry::Access(access) => access,
         };
-        let Some((host, control)) = control_of(&access) else {
+        let Some((host, control)) = control_of::<I>(&access) else {
             view.push((at, Entry::Access(access)));
             continue;
         };
@@ -599,8 +446,8 @@ struct Control {
 }
 
 impl Control {
-    /// Of `host`'s word, read once by the PAC's accessors.
-    fn of<P: Placement>(master: &I2cAnaMst<P>, host: Host) -> Self {
+    /// Of `host`'s word, read once by the registers' accessors.
+    fn of<P: Placement>(master: &Transport<P>, host: Host) -> Self {
         match host {
             Host::Host0 => {
                 let word = master.read_i2c0_ctrl();
@@ -634,14 +481,13 @@ impl Control {
 }
 
 /// The host whose control word `access` reaches, a whole word, and what the word says.
-fn control_of(access: &Access) -> Option<(Host, Control)> {
+fn control_of<I: Instance>(access: &Access) -> Option<(Host, Control)> {
     if access.width != Width::Word {
         return None;
     }
     [Host::Host0, Host::Host1].into_iter().find_map(|host| {
         let control = access.by(|at| {
-            let master: I2cAnaMst<Hooked<'_, Probe, instances::I2cAnaMst>> =
-                I2cAnaMst::new(Block::hooked(at));
+            let master: Transport<Hooked<'_, Probe, I>> = Transport::new(Block::hooked(at));
             Control::of(&master, host)
         })?;
         Some((host, control))
@@ -649,8 +495,8 @@ fn control_of(access: &Access) -> Option<(Host, Control)> {
 }
 
 /// The host whose control word is at `offset` of `region`.
-fn host_of(region: Region, offset: Offset) -> Option<Host> {
-    if region != I2C_ANA_MST {
+fn host_of<I: Instance>(region: Region, offset: Offset) -> Option<Host> {
+    if region != Region::of::<I>() {
         return None;
     }
     match offset.get() / 4 {
@@ -695,17 +541,17 @@ fn is_reset(written: u32, host: Host) -> bool {
     written == bit
 }
 
-/// The command a host's control word holds, read by the PAC's accessors
+/// The command a host's control word holds, read by the registers' accessors
 /// over a copy of the master: its direction, its register and its data.
 fn command(written: u32, host: Host) -> Option<(ReadWrite, Address, u8)> {
     let mut words = copy(written, host);
-    let master = I2cAnaMst::host(&mut words).ok()?;
+    let master = Transport::host(&mut words).ok()?;
     let control = Control::of(&master, host);
     Some((control.direction, control.address, control.byte))
 }
 
 /// `word` with a host's busy bit set in its control word. The bit is
-/// read-only, so the PAC gives it no setter: a busy read is placed at its
+/// read-only, so it has no setter: a busy read is placed at its
 /// generated start.
 const fn with_busy(host: Host, word: u32) -> u32 {
     match host {
@@ -717,10 +563,10 @@ const fn with_busy(host: Host, word: u32) -> u32 {
 }
 
 /// A host's control word as an idle read finds it: the command's fields
-/// written by the PAC's accessors over a copy of the master.
+/// written by the registers' accessors over a copy of the master.
 fn word(host: Host, direction: ReadWrite, address: Address, data: u8) -> u32 {
     let mut words = [0; WORDS];
-    if let Ok(mut master) = I2cAnaMst::host(&mut words) {
+    if let Ok(mut master) = Transport::host(&mut words) {
         match host {
             Host::Host0 => master.write_i2c0_ctrl(|w| {
                 w.set_slave_addr(address.block())

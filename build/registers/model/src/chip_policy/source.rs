@@ -2,7 +2,7 @@
 
 use oer_build_registers_shape::mmio::{
     VendorNarrowing,
-    forms::{FixedRegisterSequence, InterruptSnapshot},
+    forms::{FixedRegisterSequence, InterruptSnapshot, ZeroBasedFieldWrite},
 };
 use serde::Deserialize;
 
@@ -157,29 +157,6 @@ pub struct RecordWord {
     pub register: String,
     /// Which record keeps the word, and why the fields do not suffice.
     pub reason: String,
-    pub sources: Vec<String>,
-}
-
-/// A write from zero of `fields` of one register beside the vendor's fixed
-/// ones, which no field accessor stores.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub struct ZeroBasedFieldWrite {
-    pub name: String,
-    /// `INSTANCE.REGISTER.FIELD`, all of one register.
-    pub fields: Vec<String>,
-    /// Ones the source stores beside the fields: bits of `read-only`
-    /// fields or of no field.
-    pub whole_word_bits: WholeWordBits,
-    pub sources: Vec<String>,
-}
-
-/// The fixed ones a write from zero stores outside its fields, with the
-/// sources that show the store.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub struct WholeWordBits {
-    pub value: u32,
     pub sources: Vec<String>,
 }
 

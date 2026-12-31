@@ -433,20 +433,11 @@ fn the_esp32s31_policy_loads_over_the_root() {
         class("SYSTIMER.UNIT0_OP.TIMER_UNIT0_VALUE_VALID"),
         FieldClass::WriteOneToClear
     );
-    // The ROM stores the read mask whole; the header's read-only high byte
-    // takes the fixed ones of that store and no setter.
+    // The header's read-only high byte of the read mask's word has no setter.
     assert_eq!(
         class("I2C_ANA_MST.ANA_CONF1.ANA_STATUS1"),
         FieldClass::ReadOnly
     );
-    let file = policy.file();
-    let mask = file
-        .zero_based_field_writes
-        .iter()
-        .find(|write| write.name == "publish_phy_i2c_read_mask")
-        .expect("the read-mask publication exists");
-    assert_eq!(mask.fields, ["I2C_ANA_MST.ANA_CONF1.ANA_CONF1"]);
-    assert_eq!(mask.whole_word_bits.value, 0xff00_0000);
     // Words no transaction reaches are unclaimed, not an owner's.
     assert!(matches!(
         policy.claim("MODEM_ETM.WORD_0144_OPAQUE"),
@@ -691,10 +682,7 @@ fn the_thin_renderer_renders_the_esp32s31_root_and_policy() {
     // The irreducible acknowledgements render; ordinary transactions do not.
     assert!(rendered.contains("pub fn clear_bluetooth_primary_baseline_bank_0(&mut self)"));
     assert!(!rendered.contains("fn configure_bluetooth_cte_six_buffer_limit"));
-    // The hardware facts the types state: the analog-I2C host words written
-    // from zero.
     for item in [
-        "pub fn write_i2c0_ctrl(",
         "pub mod analog_i2c {",
         "pub const BBPLL: Block = Block::new(0x66);",
     ] {
@@ -732,6 +720,26 @@ fn storage_the_dma_reaches_begins_past_an_origin_that_would_read_as_none() {
         .off_origin;
     assert!(asked);
     assert_eq!(required, asked);
+}
+
+/// The analog master's facts render its hosts' words written from zero, and the read mask as the ROM stores it: the
+/// whole word, whose read-only high byte takes the fixed ones of that store.
+#[test]
+fn the_analog_master_s_facts_render_its_hosts_words_and_the_read_mask() {
+    let unit = oer_build_registers_shape::unit::Unit::load(
+        &Host,
+        &root().join("ip/espressif/i2c-ana-mst"),
+    )
+    .expect("the unit loads");
+    let rust = unit.render().expect("the unit renders");
+    for item in [
+        "pub fn write_i2c0_ctrl(",
+        "pub fn write_i2c1_ctrl(",
+        "pub fn publish_phy_i2c_read_mask(",
+        "(0xff000000 | ana_conf1",
+    ] {
+        assert!(rust.contains(item), "{item}");
+    }
 }
 
 /// The modem's power block divides its interrupt bank from the rest: its status and its raw word are

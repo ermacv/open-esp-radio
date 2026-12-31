@@ -1378,7 +1378,7 @@ no access: `blocks` (each code), `Profile`, `route(profile, code)`,
 a module per instance with the shape's modules, `READ_SAFE` (the bytes a
 finite reviewed epoch admits to a read) and `CAPTURE` (those with an
 explicit comparison mask). Its transport's types are
-`soc/espressif/family/registers/analog-i2c`. `AnalogAddress { block, index }` is a
+`ip/espressif/i2c-ana-mst/block`'s (`space`), the unit of the master that serves them. `AnalogAddress { block, index }` is a
 transport identity, never a CPU address.
 
 ### Command ports

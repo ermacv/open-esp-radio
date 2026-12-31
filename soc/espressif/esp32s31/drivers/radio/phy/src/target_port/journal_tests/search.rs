@@ -10,8 +10,8 @@ use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_fe_model::power_detector::{Sar, SarScript};
 use oer_ip_espressif_fe_model::transmit_dc_offset::{TxDcMeasurement, TxDcScript};
+use oer_ip_espressif_i2c_ana_mst_model::HostScript;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 
 use super::Devices;
 use super::registration::{ESTIMATOR, SAR, TX_DC, models, models_of, registered_accesses};

@@ -8,14 +8,14 @@ use crate::registers::SensedHardware;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_fe_model::readiness::Readiness;
+use oer_ip_espressif_i2c_ana_mst_block::BbpllCalMode;
+use oer_ip_espressif_i2c_ana_mst_model::AnalogAsWritten;
+use oer_ip_espressif_i2c_ana_mst_model::HostScript;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, JournalLog};
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::BbpllCalMode;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 
@@ -55,7 +55,10 @@ fn models(hosts: HostScript, ready: Readiness) -> PhyDevices<FromFacts> {
     let mut devices = PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
-        AnalogMaster::new(hosts, AnalogAsWritten::behind_the_sensor_s_power_on()),
+        AnalogMaster::new(
+            hosts,
+            oer_soc_espressif_esp32s31_testing_models::analog::behind_the_sensor_s_power_on(),
+        ),
         FromFacts,
     );
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, ready);
@@ -626,7 +629,7 @@ struct TxCapReadsBack {
     answer: u8,
 }
 
-impl oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogSpace for TxCapReadsBack {
+impl oer_ip_espressif_i2c_ana_mst_model::AnalogSpace for TxCapReadsBack {
     fn written(
         &self,
         address: crate::analog::i2c::Address,
@@ -661,7 +664,7 @@ fn the_command_memory_takes_the_byte_read_back() {
             AnalogMaster::new(
                 HostScript::Idle(HostIdle::AtFirstRead),
                 TxCapReadsBack {
-                    written: AnalogAsWritten::behind_the_sensor_s_power_on(),
+                    written: oer_soc_espressif_esp32s31_testing_models::analog::behind_the_sensor_s_power_on(),
                     answer,
                 },
             ),

@@ -52,7 +52,7 @@ fn a_close_and_a_wake_leave_every_word_as_the_tuning_did() {
                     "WifiBb+0x104 0x06acc7c0 -> 0x06acc7c8",
                     // The TX capacitance: a tuning leaves its first image, under 0xc0, and the wake the
                     // two nibbles of the channel's group (`phy_set_txcap_reset`).
-                    "ByteAddress { block: 107, index: 2 } Some(199) -> 0xd7",
+                    "Address { block: 107, index: 2 } Some(199) -> 0xd7",
                 ]
             );
         });

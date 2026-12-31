@@ -19,6 +19,9 @@ use oer_ip_espressif_fe_model::{
     power_detector::{Samples, Sar, SarScript},
     transmit_dc_offset::{Comparator, TxDcMeasurement, TxDcScript},
 };
+use oer_ip_espressif_i2c_ana_mst_model::{
+    AnalogAsWritten, AnalogSpace, Command, HostScript, ReadWrite,
+};
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
 use oer_portable_machine_model::Place as WordPlace;
 use oer_portable_machine_model::{
@@ -28,12 +31,10 @@ use oer_portable_machine_model::{
 use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::{Address, bbtop, rfpll, sdm, txrf, ulp_bod};
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
-    AnalogAsWritten, AnalogMaster, AnalogSpace, Command, HostScript, ReadWrite, command_of,
-};
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::{
     is_a_reset_of_the_baseband, resets_the_baseband,
 };
+use oer_soc_espressif_esp32s31_testing_models::analog::{AnalogMaster, command_of};
 use oer_soc_espressif_esp32s31_testing_models::{
     facts, phy::devices::pbus_of, regions, words::POWER_DETECTOR_MODE,
 };

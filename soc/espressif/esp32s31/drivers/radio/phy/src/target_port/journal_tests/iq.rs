@@ -1068,8 +1068,8 @@ fn the_root_nests_its_levels_and_converts_its_coefficient() {
 /// analog bus, the DC offset's estimate for the estimator.
 #[test]
 fn every_fault_of_the_root_takes_its_levels_down() {
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
+    use oer_ip_espressif_i2c_ana_mst_model::HostScript;
+    use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
     let script = estimating(0x0080_0000, Signal::Constant(A));
     let clean = || models(script);
     // The clean run's commands; the frequency's analog commands alone.

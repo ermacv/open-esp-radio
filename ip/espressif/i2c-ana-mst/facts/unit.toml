@@ -1,0 +1,24 @@
+# How the analog I2C master divides among its owners, what it asks of the SoC around it, and
+# the one access of its words that no field's accessor expresses. A chip binds the roles for
+# its instance, and says which host serves each analog block.
+
+[inputs]
+clocks = ["master"]
+resets = ["master"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_I2C_ANA_MST_REG_H"]
+
+[[zero-based-field-writes]]
+name = "publish_phy_i2c_read_mask"
+fields = ["ANA_CONF1.ANA_CONF1"]
+whole-word-bits = { value = 0xff000000, sources = ["ROM_REV0_PHY_I2C"] }
+sources = ["ROM_REV0_PHY_I2C", "S31_ESP_PACS_SVD"]
+
+[[divisions]]
+name = "Transport"
+registers = ["I2C0_CTRL", "I2C1_CTRL", "I2C0_CONF", "I2C1_CONF", "I2C_BURST_CONF", "I2C_BURST_STATUS", "ANA_CONF0", "ANA_CONF1", "ANA_CONF2", "I2C0_CTRL1", "I2C1_CTRL1", "HW_I2C_CTRL"]
+description = "The two hosts' commands, configuration and status, the bursts' words, the host map and the read mask: one transport, its one owner's. A status observed establishes no binding of an interrupt source."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_I2C_ANA_MST_REG_H"]
+
+[undivided]
+registers = ["I2C_MST_NOUSE", "EXT_I2C_MASK", "I2C_MASK", "DATE"]
+reason = "No owner yet: no driver reaches these words."

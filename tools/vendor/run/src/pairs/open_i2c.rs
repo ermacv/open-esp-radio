@@ -5,6 +5,9 @@ use oer_analysis_journal_run::planes::{Mark, Time, Word};
 use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_fe_block::registers as fe;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_ip_espressif_i2c_ana_mst_model::AnalogAsWritten;
+use oer_ip_espressif_i2c_ana_mst_model::HostScript;
+use oer_ip_espressif_i2c_ana_mst_model::{Command, ReadWrite, control_word};
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Direction, JournalLog, RawAccess, RunDuration, Width};
 use oer_portable_values_address_space::Offset;
@@ -14,11 +17,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     record::{PhyRecord, WaitSite},
 };
 use oer_soc_espressif_esp32s31_hal::{analog_i2c, analog_i2c::Address, analog_i2c::Field};
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{Command, ReadWrite, control_word};
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_esp32s31_testing_models::words;
@@ -108,7 +108,7 @@ fn models(_case: OpenI2c) -> Devices {
         WifiBaseband::Enabled,
         AnalogMaster::new(
             HostScript::Idle(HostIdle::AtFirstRead),
-            AnalogAsWritten::new(oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::SDM_STABLE),
+            AnalogAsWritten::new(oer_soc_espressif_esp32s31_testing_models::analog::SDM_STABLE),
         ),
         super::written(),
     )
@@ -264,7 +264,7 @@ fn held_between_samples(steps: Vec<Step>) -> Vec<Step> {
             if command.direction == ReadWrite::Read
                 && command.address == SDM
                 && command.byte
-                    != oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::SDM_STABLE);
+                    != oer_soc_espressif_esp32s31_testing_models::analog::SDM_STABLE);
         held.push(step);
     }
     held
@@ -297,7 +297,7 @@ enum Known {
 const PAIR_FOUND: Found = Found {
     known: Known::AsBegun,
     force: None,
-    analog: oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::SDM_STABLE,
+    analog: oer_soc_espressif_esp32s31_testing_models::analog::SDM_STABLE,
 };
 
 /// A whole run's: the force that the registration holds since its first writes (`phy_force_txrx_off_new(1)`),

@@ -1,9 +1,8 @@
 //! The analog I2C master over a run of its own.
 
+use crate::analog::AnalogMaster;
+use oer_ip_espressif_i2c_ana_mst_model::{AnalogAsWritten, AnalogSpace, HostScript};
 use oer_portable_machine_model::{Answers, BlockFacts, BlockWords, Read, Region, Write};
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
-    AnalogAsWritten, AnalogMaster, AnalogSpace, HostScript,
-};
 
 /// The master alone: the words it does not own begin from the chip's facts and read as written.
 #[derive(Debug)]
@@ -12,7 +11,7 @@ pub struct BusAlone<S>(pub AnalogMaster<S>);
 impl BusAlone<AnalogAsWritten> {
     /// The master idle at once, over registers that read as written.
     pub const fn idle() -> Self {
-        Self(AnalogMaster::idle())
+        Self(crate::analog::idle_master())
     }
 }
 

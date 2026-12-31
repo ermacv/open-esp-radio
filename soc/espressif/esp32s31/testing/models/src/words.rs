@@ -29,12 +29,12 @@ pub const BB_I2C_TIED: u32 = pac::pmu::imm_hp_ck_power_0::TIE_HIGH_XPD_BB_I2C_MA
 /// `I2C_ANA_MST.ANA_CONF2`: which host serves a block of the analog bus.
 pub const ANALOG_SELECTION: Word = Word {
     region: regions::i2c_ana_mst::REGION,
-    offset: offset!(pac::i2c_ana_mst::ana_conf2::OFFSET),
+    offset: offset!(oer_ip_espressif_i2c_ana_mst_block::registers::ana_conf2::OFFSET),
 };
 /// `I2C_ANA_MST.ANA_CONF1`: a clear bit lets one slave of the analog bus answer.
 pub const ANALOG_SLAVES: Word = Word {
     region: regions::i2c_ana_mst::REGION,
-    offset: offset!(pac::i2c_ana_mst::ana_conf1::OFFSET),
+    offset: offset!(oer_ip_espressif_i2c_ana_mst_block::registers::ana_conf1::OFFSET),
 };
 
 /// `EFUSE.RD_MAC_SYS0` and `RD_MAC_SYS1`: the station's address, burnt.

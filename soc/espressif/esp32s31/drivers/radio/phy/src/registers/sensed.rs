@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 use crate::places::PhyPlaces;
+use oer_ip_espressif_i2c_ana_mst_block::{self as analog_bus, space::Request};
 use oer_portable_bus_byte_registers::{ByteField, FieldValue};
 use oer_portable_machine_mmio::ChipPlaces;
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::WithoutCalibration;
@@ -9,7 +10,6 @@ use oer_soc_espressif_esp32s31_hal::{
     analog_i2c, peripherals::temperature_sensor::Code, peripherals::temperature_sensor::Range,
     peripherals::temperature_sensor::Reader,
 };
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{self as analog_bus, Request};
 
 use super::{PhyHardware, access};
 
@@ -92,12 +92,13 @@ impl<P: PhyPlaces, C> SensorAccess for SensedHardware<'_, P, C> {
 }
 
 /// The sensor's DAC field on its routed byte.
-pub(crate) const DAC: ByteField<Request> = match analog_bus::routed_field(
-    analog_i2c::saradc::i2c_saradc_tsens_dac::I2C_SARADC_TSENS_DAC,
-) {
-    Some(field) => field,
-    None => panic!("a host serves the field's block"),
-};
+pub(crate) const DAC: ByteField<Request> =
+    match oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field(
+        analog_i2c::saradc::i2c_saradc_tsens_dac::I2C_SARADC_TSENS_DAC,
+    ) {
+        Some(field) => field,
+        None => panic!("a host serves the field's block"),
+    };
 
 /// `range`'s number in its field: the field alone is written, so that the two bits above it stay
 /// as the power-on left them (HW_S31_TSENS_BITS_ABOVE_THE_RANGE_20261225).

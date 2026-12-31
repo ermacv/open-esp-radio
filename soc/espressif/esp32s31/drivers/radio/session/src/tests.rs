@@ -21,6 +21,7 @@ use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_fe_model::power_detector::{Samples, Sar, SarScript};
 use oer_ip_espressif_fe_model::transmit_dc_offset::{Comparator, TxDcMeasurement, TxDcScript};
+use oer_ip_espressif_i2c_ana_mst_model::{AnalogAsWritten, HostScript};
 use oer_ip_espressif_tsens_driver::{Powered, Settled, TemperatureSensor};
 use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 use oer_ip_espressif_wifi_mac_block::receive::WalkerEdge;
@@ -52,10 +53,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{NoopPhyObserver, Phy, PhyPlac
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     SAR_I2C_RESET_SETTLE, SensorSupply,
 };
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
-    AnalogAsWritten, AnalogMaster, BehindTheSupply, HostScript,
-};
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::analog::{AnalogMaster, BehindTheSupply};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::regions;
@@ -87,7 +86,10 @@ impl Devices {
             WifiBaseband::Enabled,
             AnalogMaster::new(
                 HostScript::Idle(HostIdle::AtFirstRead),
-                BehindTheSupply::settled(AnalogAsWritten::behind_the_sensor_s_power_on()),
+                BehindTheSupply::settled(
+                    oer_soc_espressif_esp32s31_testing_models::analog::behind_the_sensor_s_power_on(
+                    ),
+                ),
             ),
             MacInterruptBank::at_reset(regions::wifi_mac::REGION, FromFacts),
         );
@@ -124,7 +126,7 @@ impl Devices {
             ready,
             busy: AnalogMaster::new(
                 HostScript::Idle(HostIdle::Never),
-                AnalogAsWritten::behind_the_sensor_s_power_on(),
+                oer_soc_espressif_esp32s31_testing_models::analog::behind_the_sensor_s_power_on(),
             ),
             bus: Cell::new(Bus::Well),
         }

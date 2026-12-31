@@ -13,15 +13,15 @@ use oer_portable_time_values::Duration;
 use crate::hooked::with_sensed_hardware;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_ip_espressif_i2c_ana_mst_model::AnalogAsWritten;
+use oer_ip_espressif_i2c_ana_mst_model::HostScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, JournalLog, compare_runs};
 use oer_soc_espressif_esp32s31_hal::analog_i2c;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::BehindTheSupply;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
+use oer_soc_espressif_esp32s31_testing_models::analog::BehindTheSupply;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 
@@ -93,7 +93,9 @@ fn wake<A: Answers>(log: &mut JournalLog<A>) {
 
 /// The analog registers as a registration finds them, the supply settled before.
 const fn settled() -> BehindTheSupply<AnalogAsWritten> {
-    BehindTheSupply::settled(AnalogAsWritten::behind_the_sensor_s_power_on())
+    BehindTheSupply::settled(
+        oer_soc_espressif_esp32s31_testing_models::analog::behind_the_sensor_s_power_on(),
+    )
 }
 
 /// The models of a run whose every wait is over at its first read.
@@ -231,7 +233,7 @@ fn the_close_observes_the_temperature_through_its_procedure() {
 fn vendor_close<A: Answers>(log: &mut JournalLog<A>) {
     use crate::registers::radio_supply;
     use oer_ip_espressif_fe_block::registers::frequency_control::HardwareFrequencyDisable as PhyFrequencyControl;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::BbpllCalMode;
+    use oer_ip_espressif_i2c_ana_mst_block::BbpllCalMode;
     let mut record = crate::record::PhyRecord::CLEAN;
     let written = on(log, |timer, hardware| {
         let mut bus = |hardware: &mut _, byte, value| {
@@ -299,7 +301,7 @@ fn master_reset(idle: HostIdle) -> (Result<(), super::PhyFault>, usize, crate::r
         WifiBaseband::Enabled,
         AnalogMaster::new(
             HostScript::Idle(idle),
-            AnalogAsWritten::behind_the_sensor_s_power_on(),
+            oer_soc_espressif_esp32s31_testing_models::analog::behind_the_sensor_s_power_on(),
         ),
         FromFacts,
     ));
@@ -379,7 +381,7 @@ fn the_wake_s_master_reset_takes_host_0_then_host_1() {
                 HostScript::Idle(HostIdle::After(
                     oer_portable_time_values::Duration::from_micros(3),
                 )),
-                AnalogAsWritten::behind_the_sensor_s_power_on(),
+                oer_soc_espressif_esp32s31_testing_models::analog::behind_the_sensor_s_power_on(),
             ),
             FromFacts,
         )
@@ -474,7 +476,8 @@ fn the_wake_waits_for_the_synthesizer_as_the_channel_does() {
 /// The pairs of the wake's second I2C stage all reach the bus, host zero's byte then host one's.
 #[test]
 fn the_wake_s_second_i2c_stage_puts_its_pairs_on_the_bus() {
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{OnTheBus, ReadWrite, bus_view};
+    use oer_ip_espressif_i2c_ana_mst_model::{OnTheBus, ReadWrite};
+    use oer_soc_espressif_esp32s31_testing_models::analog::bus_view;
     let log = JournalLog::new(with_frequency(
         PhyDevices::with_analog(
             PbusScript::Idle(HostIdle::AtFirstRead),
@@ -563,7 +566,7 @@ fn write_wake_take_downs<P: crate::places::PhyPlaces>(
         frequency_control::HardwareFrequencyDisable as PhyFrequencyControl,
         frequency_parameter_1_status::BasebandMode,
     };
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::BbpllCalMode;
+    use oer_ip_espressif_i2c_ana_mst_block::BbpllCalMode;
     crate::registers::front_end_frequency(hardware)
         .set_hardware_control(PhyFrequencyControl::Hardware);
     crate::registers::analog_bus(hardware).set_bbpll_calibration(BbpllCalMode::Disabled);
@@ -621,7 +624,8 @@ fn wake_set_ups() -> std::vec::Vec<Place> {
 /// it (both nibbles of the group).
 #[test]
 fn the_wake_writes_the_tx_capacitance_as_txcap_reg_then_as_txcap_reset() {
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{OnTheBus, ReadWrite, bus_view};
+    use oer_ip_espressif_i2c_ana_mst_model::{OnTheBus, ReadWrite};
+    use oer_soc_espressif_esp32s31_testing_models::analog::bus_view;
     let mut log = JournalLog::new(ready_at_once());
     let state = PhyState::new(PhyConfig::production());
     let tuned = crate::channel::REGISTRATION_CHANNEL.frequency;
@@ -823,20 +827,20 @@ mod analog_bus {
     use crate::hooked::with_sensed_hardware;
     use crate::registers::partition::analog_master;
     use oer_ip_espressif_fe_model::pbus::PbusScript;
+    use oer_ip_espressif_i2c_ana_mst_block::Fault;
+    use oer_ip_espressif_i2c_ana_mst_block::read_byte;
+    use oer_ip_espressif_i2c_ana_mst_block::space::Request;
+    use oer_ip_espressif_i2c_ana_mst_model::AnalogSpace;
+    use oer_ip_espressif_i2c_ana_mst_model::HostScript;
     use oer_portable_bus_byte_registers::{ByteField, FieldValue};
     use oer_portable_machine_model::host_idle::HostIdle;
     use oer_portable_machine_model::{Answers, JournalLog};
     use oer_portable_time_contracts_settle::Unsettled;
     use oer_soc_espressif_esp32s31_hal::analog_i2c::Field;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Fault;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Request;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::read_byte;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogSpace;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed;
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
     use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+    use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
     use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 
     use super::{Address, RunCounter, analog_i2c};

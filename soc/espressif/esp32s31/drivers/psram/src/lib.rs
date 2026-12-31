@@ -57,6 +57,7 @@
 #[cfg(test)]
 extern crate std;
 
+use oer_ip_espressif_i2c_ana_mst_block::{Fault, Master, space::Request};
 use oer_ip_espressif_spi_mem_s_block::{PsramController, PsramMmu};
 use oer_ip_espressif_spi1_mem_s_block::PsramCommandPort;
 use oer_portable_bus_byte_registers::FieldValue;
@@ -70,7 +71,6 @@ use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     BootClocks, PsramControllerClock, PsramControllerPlaced,
 };
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{Fault, Master, Request};
 use oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::MemoryPllDivider;
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls, PsramSupplyLevel};
@@ -293,7 +293,7 @@ pub struct PsramDevices<
     E = PsramControllerPlaced,
     F = oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::PsramPortPlaced,
     G = oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::Placed,
-    N = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Placed,
+    N = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::Placed,
     Q = oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::Placed,
 > where
     A: Placement,

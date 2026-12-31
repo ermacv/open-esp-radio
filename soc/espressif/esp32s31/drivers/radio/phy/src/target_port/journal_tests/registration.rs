@@ -19,16 +19,16 @@ use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_ip_espressif_fe_model::transmit_dc_offset::Comparator;
 use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcMeasurement;
 use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcScript;
+use oer_ip_espressif_i2c_ana_mst_block::BbpllCalMode;
+use oer_ip_espressif_i2c_ana_mst_model::HostScript;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Access, Direction, JournalLog, RunDuration};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::analog_i2c;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Host;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::BbpllCalMode;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use std::vec::Vec;
@@ -277,7 +277,7 @@ fn a_fault_of_the_rf_init_takes_down_the_three_levels_in_order() {
 #[test]
 fn the_registration_s_steps_are_the_vendor_s_in_its_order() {
     use crate::{registers::partition::analog_master, registers::prelude};
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as bus;
+    use oer_ip_espressif_i2c_ana_mst_block as bus;
     use oer_soc_espressif_esp32s31_ip_modem_syscon_block::WifiEnable;
     let vendor = |log: &JournalLog<Devices>, hardware: &mut Hardware<'_, '_, Devices>| {
         let mut state = PhyState::new(PhyConfig::production());
@@ -316,8 +316,10 @@ fn the_registration_s_steps_are_the_vendor_s_in_its_order() {
         crate::registers::analog_bus(hardware).set_bbpll_calibration(BbpllCalMode::Disabled);
         bus::read_byte(
             analog_master(hardware),
-            bus::routed(analog_i2c::sdm::update_enable::UPDATE_ENABLE.address())
-                .expect("a host serves the block"),
+            oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed(
+                analog_i2c::sdm::update_enable::UPDATE_ENABLE.address(),
+            )
+            .expect("a host serves the block"),
             crate::journal_runs::poll(log, Duration::from_micros(20)),
         )
         .expect("the host idles");

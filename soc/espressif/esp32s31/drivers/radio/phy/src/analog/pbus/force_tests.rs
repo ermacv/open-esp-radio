@@ -13,15 +13,14 @@ use oer_portable_machine_model::{
     JournalLog, Place, Unmarked, compare_runs, host_idle::HostIdle, offset,
 };
 use oer_portable_time_contracts_settle::{Ask, Settle, SettleCounter, SettleLimit, Unsettled};
+use oer_portable_time_model::counter::Jumping;
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::WithCalibration;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::WifiEnable;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
-use oer_soc_espressif_esp32s31_testing_models::{
-    counter::Jumping, phy::devices::PhyDevices, regions,
-};
+use oer_soc_espressif_esp32s31_testing_models::{phy::devices::PhyDevices, regions};
 
 use super::force_test;
 use oer_ip_espressif_fe_block::{

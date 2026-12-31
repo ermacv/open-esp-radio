@@ -28,6 +28,7 @@ oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../phy" }
 oer-ip-espressif-tsens-driver = { path = "../../../../../../ip/espressif/tsens/driver" }
 
 [dev-dependencies]
+oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../ieee80211", features = ["test-support"] }
 oer-soc-espressif-esp32s31-drivers-radio-clocks = { path = "../clocks", features = ["test-support"] }
 oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../phy", features = ["test-support"] }
 oer-portable-values-address-space = { path = "../../../../../../portable/values/address-space" }
@@ -36,7 +37,7 @@ oer-soc-espressif-esp32s31-hal = { path = "../../../hal", features = ["test-supp
 oer-ip-espressif-wifi-mac-model = { path = "../../../../../../ip/espressif/wifi-mac/model" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
 oer-soc-espressif-esp32s31-ip-modem-syscon-model = { path = "../../../ip/modem-syscon/model" }
-oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model = { path = "../../../ip/i2c-ana-mst/model" }
+oer-ip-espressif-i2c-ana-mst-model = { path = "../../../../../../ip/espressif/i2c-ana-mst/model" }
 oer-portable-machine-model = { path = "../../../../../../portable/machine/model" }
 
 [lints]

@@ -73,7 +73,7 @@ pub(crate) fn configure_i2c_initialization_stage_two<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<(), crate::fault::PhyFault> {
-    oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::write_parallel_pairs(
+    oer_ip_espressif_i2c_ana_mst_block::write_parallel_pairs(
         crate::registers::partition::analog_master(registers),
         StageTwoPair::every().map(|index| parameter.initialization_stage_two_pair(index)),
         crate::wait::poll::observed(counter, crate::wait::Polled::BusCommand),
@@ -117,9 +117,8 @@ pub fn configure_open_i2c_power(registers: &mut impl SharedPhyAccess) {
 }
 
 /// A field the PHY writes on its routed byte, and the value written.
-pub(crate) type FieldValue = oer_portable_bus_byte_registers::FieldValue<
-    oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Request,
->;
+pub(crate) type FieldValue =
+    oer_portable_bus_byte_registers::FieldValue<oer_ip_espressif_i2c_ana_mst_block::space::Request>;
 
 /// `phy_i2c_writeReg_Mask`: the bus's field write, one transaction of two
 /// commands, every other lane of the byte kept; its three polls (the read's
@@ -138,7 +137,7 @@ pub(crate) fn write_field<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<(), crate::fault::PhyFault> {
-    oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::write_field(
+    oer_ip_espressif_i2c_ana_mst_block::write_field(
         crate::registers::partition::analog_master(registers),
         value,
         crate::wait::poll::observed(counter, crate::wait::Polled::BusCommand),
@@ -147,7 +146,7 @@ pub(crate) fn write_field<
 }
 
 /// A byte the PHY reads or writes on the analog bus, routed (`routed_byte!`).
-pub(crate) type Byte = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Request;
+pub(crate) type Byte = oer_ip_espressif_i2c_ana_mst_block::space::Request;
 
 /// A field the PHY reads on its routed byte (`routed_field!`), whose values
 /// are `V`: a code, or its field's dictionary.
@@ -179,7 +178,7 @@ pub(crate) fn read_byte<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<u8, crate::fault::PhyFault> {
-    oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::read_byte(
+    oer_ip_espressif_i2c_ana_mst_block::read_byte(
         crate::registers::partition::analog_master(registers),
         byte,
         crate::wait::poll::observed(counter, crate::wait::Polled::BusCommand),
@@ -204,7 +203,7 @@ pub(crate) fn write_byte<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<(), crate::fault::PhyFault> {
-    oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::write_byte(
+    oer_ip_espressif_i2c_ana_mst_block::write_byte(
         crate::registers::partition::analog_master(registers),
         byte,
         value,
@@ -230,7 +229,7 @@ pub(crate) fn read_field<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<u8, crate::fault::PhyFault> {
-    oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::read_field(
+    oer_ip_espressif_i2c_ana_mst_block::read_field(
         crate::registers::partition::analog_master(registers),
         field,
         crate::wait::poll::observed(counter, crate::wait::Polled::BusCommand),

@@ -5,12 +5,20 @@
 //! holds the MMU's owner at each end.
 
 use core::cell::RefCell;
+use oer_ip_espressif_i2c_ana_mst_block::{
+    Master,
+    registers::{Transport, dictionaries::ReadWrite},
+};
 use oer_portable_values_address_space::{Address as At, Offset};
 use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_ip_ap_memory_octal_psram_block::{density_bytes, registers::mr2};
 use oer_ip_ap_memory_octal_psram_model::Command;
+use oer_ip_espressif_i2c_ana_mst_block::{Fault, FieldValue, space::Request};
+use oer_ip_espressif_i2c_ana_mst_model::{
+    AnalogAsWritten, Command as AnalogCommand, HostScript, OnTheBus,
+};
 use oer_ip_espressif_spi_mem_s_block::registers::{
     Controller, Mmu as Entries, dictionaries::MspiClockDivision,
 };
@@ -20,7 +28,7 @@ use oer_ip_espressif_spi_mem_s_block::{
 use oer_ip_espressif_spi1_mem_c_model::{Begins, Foreign};
 use oer_ip_espressif_spi1_mem_s_block::{PsramCommandPort, registers::CommandPort};
 use oer_portable_bus_contracts_command_port::Dummy;
-use oer_portable_machine_mmio::{Block, Shut, hook::Hooked};
+use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{
     Access, Answers, BlockWords, Direction, Entry, JournalLog, Place, Probe, Read, Region,
@@ -32,12 +40,7 @@ use oer_soc_espressif_esp32s31_ip_cache_block::{L1Cache, Line};
 use oer_soc_espressif_esp32s31_ip_cache_model::{self as cache, Caches};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, PsramControllerClock};
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{
-    AnalogBus, Fault, FieldValue, Request, routed_field,
-};
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
-    AnalogAsWritten, AnalogMaster, Command as AnalogCommand, HostScript, OnTheBus, bus_view,
-};
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
 use oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::MemoryPllDivider;
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, PsramSupplyLevel};
@@ -47,12 +50,11 @@ use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{ClockGate, L1CacheMap, Reset},
     hp_alive_sys::HpAliveSysPllClock,
     hp_sys_clkrst::{HpSysClkrstBootClock, HpSysClkrstPsramClock, ana_pll_ctrl0},
-    i2c_ana_mst::{I2cAnaMst, dictionaries::ReadWrite},
-    i2c_ana_mst_mem::PhyI2cCommandRam,
     iomux_mspi_pin::{IomuxMspiPsramPins, psram_dqs_0_pin0::RegPsramDqs0Phase},
     lp_aonclkrst::{LpAonClkrstMemoryPll, mspi_div},
     pmu::{PmuActiveCkPower, PmuBootClock},
 };
+use oer_soc_espressif_esp32s31_testing_models::analog::{AnalogMaster, bus_view};
 use oer_soc_espressif_esp32s31_testing_models::pll::{MEMORY_PLL_CALIBRATED, Pll, PllCalibration};
 use oer_soc_espressif_esp32s31_testing_models::{
     psram::Psram as Model, psram::Transaction, regions,
@@ -418,10 +420,7 @@ fn run(log: &Log, profile: PsramProfile) -> Run {
         log,
         instances::LpAonClkrst,
     )));
-    let mut bus = AnalogBus::new(
-        Shut::new(I2cAnaMst::new(Block::hooked_at(log, instances::I2cAnaMst))),
-        PhyI2cCommandRam::new(Block::hooked_at(log, instances::I2cAnaMstMem)),
-    );
+    let mut bus = Transport::new(Block::hooked_at(log, instances::I2cAnaMst));
     let mut power = BootPower::new(PmuBootClock::new(Block::hooked_at(log, instances::Pmu)));
     let mut active = ActivePower::new(PmuActiveCkPower::new(Block::hooked_at(log, instances::Pmu)));
     let mut gates = PllGates::new(HpAliveSysPllClock::new(Block::hooked_at(
@@ -444,7 +443,7 @@ fn run(log: &Log, profile: PsramProfile) -> Run {
             power: &mut power,
             gates: &mut gates,
             divider: &mut divider,
-            analog: bus.opened(&()).master(),
+            analog: Master::new(&mut bus),
             active: &mut active,
             controller: &mut controller,
             port: &mut port,

@@ -7,8 +7,8 @@
 
 use super::{Byte, FilterCodes, PhyRfInitParameterSnapshot, analog_i2c};
 use analog_i2c::{Address, bbpll, bbtop, bias, rfpll, sdm, txrf};
+use oer_ip_espressif_i2c_ana_mst_block::ParallelPair;
 use oer_portable_values_bounded::Index;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::ParallelPair;
 
 /// A byte and what it holds: a constant alone (`u8`), a value of the filters' codes alone
 /// ([`FilterValue`]), or any [`Value`].

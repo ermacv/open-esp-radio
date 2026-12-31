@@ -17,20 +17,20 @@ use oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyMemoryRecordSdmHi
 use oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyMemoryRecordXtalDuty;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_ip_espressif_i2c_ana_mst_block as analog_bus;
+use oer_ip_espressif_i2c_ana_mst_model::AnalogAsWritten;
+use oer_ip_espressif_i2c_ana_mst_model::AnalogSpace;
+use oer_ip_espressif_i2c_ana_mst_model::HostScript;
 use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{JournalLog, Unmarked, compare_runs, compare_runs_by};
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogSpace;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::bus_view;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
+use oer_soc_espressif_esp32s31_testing_models::analog::bus_view;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use std::{collections::BTreeMap, vec::Vec};
@@ -74,7 +74,7 @@ fn devices<S: AnalogSpace>(script: HostScript, space: S, unwritten: u32) -> Devi
 fn idle(unwritten: u32) -> Devices<AnalogAsWritten> {
     devices(
         HostScript::Idle(HostIdle::AtFirstRead),
-        AnalogAsWritten::behind_the_sensor_s_power_on(),
+        oer_soc_espressif_esp32s31_testing_models::analog::behind_the_sensor_s_power_on(),
         unwritten,
     )
 }

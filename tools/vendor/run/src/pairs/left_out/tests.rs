@@ -3,10 +3,10 @@
 
 use oer_analysis_journal_run::planes::Time;
 use oer_ip_espressif_fe_block::registers::{control, pbus_command};
+use oer_ip_espressif_i2c_ana_mst_model::Command;
 use oer_ip_espressif_wifi_mac_model::words;
 use oer_portable_machine_model::{RawAccess, RunDuration, Width, offset};
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Host;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::Command;
 use oer_soc_espressif_esp32s31_testing_models::regions::{self, fe};
 
 use super::*;
