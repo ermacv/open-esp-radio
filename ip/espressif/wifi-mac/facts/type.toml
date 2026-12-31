@@ -3908,7 +3908,7 @@ sources = ["BLOB_LIBPP_TEST_BF_SET_FEEDBACK", "ESP_IDF_4D80C1B2_HE_SOUNDING_TYPE
 provenance = "observed"
 
 [review.entity."CONFIGURATION.FEEDBACK_KIND"]
-sources = ["BLOB_LIBPP_TEST_BF_SET_FEEDBACK", "ESP_IDF_4D80C1B2_HE_SOUNDING_TYPES", "BLOB_S31_HE_ABILITIES_WITHOUT_A_SWITCH_20261231"]
+sources = ["BLOB_LIBPP_TEST_BF_SET_FEEDBACK", "ESP_IDF_4D80C1B2_HE_SOUNDING_TYPES", "BLOB_S31_HE_ABILITIES_WITHOUT_A_SWITCH_20261231", "IEEE_80211_2024_KINDS_OF_SOUNDING_REPORT", "BLOB_S31_CQI_BY_THE_VENDORS_CODE_20261231"]
 provenance = "observed"
 
 [review.entity."CONFIGURATION.COLUMNS_LESS_ONE"]
@@ -6886,7 +6886,7 @@ description = "An SU report without a Trigger is of Ng 16, not 4: of the vendor'
 name = "HIGH_SELECTOR_PARITY"
 bits = "3"
 class = "plain"
-description = "The codebook's size of an SU report without a Trigger: set by the vendor's kinds of codebook size 1, cleared by those of 0 and by the CQI (ESP_IDF_4D80C1B2_HE_SOUNDING_TYPES). Complete hal_init_bf sets it."
+description = "The codebook's size of an SU report without a Trigger, which the beamformee chooses by itself (IEEE Std 802.11-2024, 26.7.3): set by the vendor's kinds of codebook size 1, cleared by those of 0 and by the CQI (ESP_IDF_4D80C1B2_HE_SOUNDING_TYPES). Complete hal_init_bf sets it."
 
 [[registers]]
 name = "RX_POWER_SAVE_CONTROL"
@@ -12101,7 +12101,7 @@ name = "FEEDBACK_KIND"
 values = [{ name = "SU_NG4_CODEBOOK_0", value = 0 }, { name = "SU_NG4_CODEBOOK_1", value = 1 }, { name = "SU_NG16_CODEBOOK_0", value = 2 }, { name = "SU_NG16_CODEBOOK_1", value = 3 }, { name = "MU_NG4_CODEBOOK_0", value = 4 }, { name = "MU_NG4_CODEBOOK_1", value = 5 }, { name = "CQI", value = 6 }, { name = "MU_NG16_CODEBOOK_1", value = 7 }]
 bits = "19:17"
 class = "plain"
-description = "Project-assigned name. The kind of report, by the names of the vendor's kinds zero to seven, each written as its number. Of the kinds without a Trigger the CQI writes six and the SU ones clear bits 19:18 and leave bit 17. Without this word the kind is the announcement's, an assumption: the driver writes no kind anywhere and only counts and prints what an announcement asks for (BLOB_S31_HE_ABILITIES_WITHOUT_A_SWITCH_20261231)."
+description = "Project-assigned name. The kind of report, by the names of the vendor's kinds zero to seven, each written as its number: the rows of IEEE Std 802.11-2024, Table 9-45, in their order, so the three bits are B25, B26 and B28 of a STA Info field, the highest first (IEEE_80211_2024_KINDS_OF_SOUNDING_REPORT). Of the kinds without a Trigger the CQI writes six and the SU ones clear bits 19:18 and leave bit 17. Without this word the kind is the announcement's, an assumption: the driver writes no kind anywhere and only counts and prints what an announcement asks for (BLOB_S31_HE_ABILITIES_WITHOUT_A_SWITCH_20261231)."
 
 [[registers.fields]]
 name = "COLUMNS_LESS_ONE"
