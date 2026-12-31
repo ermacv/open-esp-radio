@@ -24,6 +24,11 @@ pub(crate) const CASES: Group = Group::built(
             run: two_navs,
         },
         Case {
+            name: "navs-held",
+            within: Duration::from_secs(150),
+            run: navs_held,
+        },
+        Case {
             name: "navs-ended",
             within: Duration::from_secs(90),
             run: navs_ended,
@@ -170,6 +175,118 @@ const WHOLE: [Whole; 17] = [
     ("again-none", [NOBODY; 2], None, true),
 ];
 
+/// The reservations by a frame's Duration, in microseconds; the CF-End behind them; whether the Trigger asks for carrier
+/// sense.
+type Held = (&'static str, [Option<(Who, u16)>; 2], Option<Who>, bool);
+const THEIR_6: Option<(Who, u16)> = Some((Stranger, 6_000));
+const THEIR_9: Option<(Who, u16)> = Some((Stranger, 9_000));
+const OWN_6: Option<(Who, u16)> = Some((Ap, 6_000));
+const OWN_9: Option<(Who, u16)> = Some((Ap, 9_000));
+const HELD: [Held; 18] = [
+    ("none", [None; 2], None, true),
+    ("their", [THEIR_9, None], None, true),
+    ("their-no-sense", [THEIR_9, None], None, false),
+    ("own", [OWN_9, None], None, true),
+    ("their-then-own-longer", [THEIR_6, OWN_9], None, true),
+    ("their-then-own-shorter", [THEIR_9, OWN_6], None, true),
+    ("own-then-their-longer", [OWN_6, THEIR_9], None, true),
+    ("own-then-their-shorter", [OWN_9, THEIR_6], None, true),
+    ("their-ended-by-it", [THEIR_9, None], Some(Stranger), true),
+    ("their-ended-by-ap", [THEIR_9, None], Some(Ap), true),
+    ("own-ended-by-it", [OWN_9, None], Some(Ap), true),
+    ("own-ended-by-stranger", [OWN_9, None], Some(Stranger), true),
+    (
+        "both-ended-by-stranger",
+        [THEIR_6, OWN_9],
+        Some(Stranger),
+        true,
+    ),
+    ("both-ended-by-ap", [THEIR_6, OWN_9], Some(Ap), true),
+    (
+        "both-back-ended-by-stranger",
+        [OWN_6, THEIR_9],
+        Some(Stranger),
+        true,
+    ),
+    ("both-back-ended-by-ap", [OWN_6, THEIR_9], Some(Ap), true),
+    ("again-their", [THEIR_9, None], None, true),
+    ("again-none", [None; 2], None, true),
+];
+
+/// MEASURE: both reservations at once, by one board, and a Trigger behind them; then the asked board's own frames, one
+/// always waiting, behind the same.
+fn navs_held(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [asks, speaks] = STATIONS;
+    meet(cx, Width::Mhz20)?;
+    let none = Cycle {
+        reserves: None,
+        ended_by: None,
+        end_after_millis: 0,
+        airs: [None; 2],
+        rest_millis: 11,
+        holds: [None; 2],
+        trigger: None,
+        after_millis: 0,
+        times: 50,
+    };
+    let listening = ear::the_laptop_listens(cx, "navs-held.pcap", CHANNEL)?;
+    for (name, holds, ended_by, sense) in HELD {
+        let before = count(cx, None)?;
+        let asked = Cycle {
+            holds,
+            ended_by,
+            trigger: Some(sense),
+            ..none
+        };
+        let went = cx.device(AP)?.call(cycles(asked), STEP)?;
+        let after = count(cx, None)?;
+        let [taken, answers, nulls, withheld] =
+            std::array::from_fn(|at| after[at].wrapping_sub(before[at]));
+        keep(
+            cx,
+            asks,
+            &format!("held/{name}"),
+            &serde_json::json!({
+                "taken": taken, "answers": answers, "nulls": nulls, "withheld": withheld,
+                "went": format!("{went:?}"),
+            }),
+        );
+    }
+    ear::heard(listening).map(|_| ())?;
+    for (name, holds, ended_by, _) in HELD {
+        if holds == [None; 2] {
+            continue;
+        }
+        let listening = ear::the_laptop_listens(cx, &format!("held-own-{name}.pcap"), CHANNEL)?;
+        let reserved = Cycle {
+            holds,
+            ended_by,
+            ..none
+        };
+        let own = Cycle {
+            rest_millis: 0,
+            trigger: Some(true),
+            times: 250,
+            ..none
+        };
+        let going = cx.device(AP)?.post(cycles(reserved))?;
+        let mut went = Vec::new();
+        for _ in 0..3 {
+            went.push(format!("{:?}", cx.device(asks)?.call(cycles(own), STEP)?));
+        }
+        let reserved = cx.device(AP)?.wait(going, STEP)?;
+        keep(
+            cx,
+            asks,
+            &format!("held-own/{name}"),
+            &serde_json::json!({ "went": went, "reserved": format!("{reserved:?}") }),
+        );
+        ear::heard(listening).map(|_| ())?;
+    }
+    let _idle = cx.device(speaks)?;
+    Ok(())
+}
+
 /// MEASURE: reservations of both kinds by RTS that are answered, and CF-Ends of both, by two boards at phases that drift; the
 /// asked board has a frame of its own waiting always. When it goes says which of its NAVs stands. The speaker reserves as a
 /// stranger, the third board as the access point: a CF-End of the access point first takes back the speaker's NAV, for it
@@ -183,6 +300,7 @@ fn navs_ended(cx: &mut Cx<'_>) -> Result<(), Failure> {
         end_after_millis: 0,
         airs: [None; 2],
         rest_millis: 0,
+        holds: [None; 2],
         trigger: None,
         after_millis: 0,
         times: 0,
@@ -281,6 +399,7 @@ fn navs_field(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 NOBODY,
             ],
             rest_millis: 2,
+            holds: [None; 2],
             trigger: None,
             after_millis: 0,
             times: 5,
@@ -329,6 +448,7 @@ fn navs_whole(cx: &mut Cx<'_>) -> Result<(), Failure> {
             end_after_millis: 0,
             airs: [None; 2],
             rest_millis: 0,
+            holds: [None; 2],
             trigger: Some(true),
             after_millis: 0,
             times: 250,
@@ -337,6 +457,7 @@ fn navs_whole(cx: &mut Cx<'_>) -> Result<(), Failure> {
             airs,
             ended_by,
             rest_millis: 8,
+            holds: [None; 2],
             trigger: None,
             times: 40,
             ..own
@@ -374,6 +495,7 @@ fn navs_second(cx: &mut Cx<'_>) -> Result<(), Failure> {
             end_after_millis: 0,
             airs: [None; 2],
             rest_millis: 0,
+            holds: [None; 2],
             trigger: None,
             after_millis: 0,
             times: 100,
@@ -444,6 +566,7 @@ fn answers(cx: &mut Cx<'_>, file: &str, rows: &[Whole], sends: &str) -> Result<(
             end_after_millis: 0,
             airs,
             rest_millis: 8,
+            holds: [None; 2],
             trigger: Some(sense),
             after_millis: 0,
             times: 50,
@@ -535,6 +658,7 @@ fn rows(cx: &mut Cx<'_>, file: &str, rows: &[Row], sends: &str) -> Result<(), Fa
                     end_after_millis: 0,
                     airs: [None; 2],
                     rest_millis: 0,
+                    holds: [None; 2],
                     trigger: None,
                     after_millis: 0,
                     times: TIMES,
@@ -551,6 +675,7 @@ fn rows(cx: &mut Cx<'_>, file: &str, rows: &[Row], sends: &str) -> Result<(), Fa
             end_after_millis: 0,
             airs: [None; 2],
             rest_millis: 0,
+            holds: [None; 2],
             trigger: Some(sense),
             after_millis: 2,
             times: TIMES,

@@ -304,6 +304,13 @@ pub enum Raw {
         of: [u8; 6],
         after_millis: u8,
     },
+    /// A BlockAckReq of `of` for nobody, whose Duration is the host's.
+    Holds {
+        of: [u8; 6],
+        to: [u8; 6],
+        micros: u16,
+        rest_millis: u8,
+    },
     /// A Null for nobody in an HE PPDU that reserves by its signal field.
     Air {
         air: Air,
@@ -340,6 +347,13 @@ impl Raw {
                 put(to);
                 put(to);
                 put(&[0, 0]);
+            }
+            Self::Holds { of, to, micros, .. } => {
+                let [low, high] = micros.to_le_bytes();
+                put(&[0x84, 0, low, high]);
+                put(to);
+                put(of);
+                put(&[4, 0, 0, 0]);
             }
             Self::CfEnd { of, .. } => {
                 put(&[0xe4, 0, 0, 0]);
@@ -380,6 +394,7 @@ impl Raw {
                 after_millis,
                 ..
             } => (976, Goes::ByRts, *after_millis as u32 * 1_000),
+            Self::Holds { rest_millis, .. } => (0, Goes::Alone, *rest_millis as u32 * 1_000),
             Self::CfEnd { after_millis, .. } => (0, Goes::Alone, *after_millis as u32 * 1_000),
             Self::Air {
                 air, rest_millis, ..
@@ -439,6 +454,8 @@ pub struct Cycle {
     /// The reservations by a signal field, ahead of the CF-End, the first of them so long behind the cycle before.
     pub airs: [Option<Air>; 2],
     pub rest_millis: u8,
+    /// The reservations by a frame's Duration, from whom and for how many microseconds, the first behind the rest.
+    pub holds: [Option<(Who, u16)>; 2],
     /// The Trigger, where there is one: whether it asks for carrier sense.
     pub trigger: Option<bool>,
     pub after_millis: u8,
@@ -497,7 +514,24 @@ impl Cycle {
                     None => None,
                 }
             }
-            3 => match self.ended_by {
+            3 | 4 => {
+                let [first, second] = self.holds;
+                let (hold, rest_millis) = if at == 3 {
+                    (first, self.rest_millis)
+                } else {
+                    (second, 0)
+                };
+                match hold {
+                    Some((of, micros)) => Some(Raw::Holds {
+                        of: Self::address(of, third),
+                        to: Self::address(Who::Nobody, third),
+                        micros,
+                        rest_millis,
+                    }),
+                    None => None,
+                }
+            }
+            5 => match self.ended_by {
                 Some(of) => Some(Raw::CfEnd {
                     of: Self::address(of, third),
                     after_millis: self.end_after_millis,

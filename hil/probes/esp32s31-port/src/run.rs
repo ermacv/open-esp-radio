@@ -828,7 +828,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         };
         let mut went = 0_u16;
         for _ in 0..asked.times {
-            for at in 0..5 {
+            for at in 0..7 {
                 let Some(after_micros) = asked.frame(at, third).map(|frame| frame.goes().2) else {
                     continue;
                 };
