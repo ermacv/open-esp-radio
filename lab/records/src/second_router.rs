@@ -43,6 +43,9 @@ pub struct SecondServed {
 #[serde(deny_unknown_fields)]
 pub struct SecondState {
     pub width: RouterChannelWidth,
+    /// Each line of `iw … survey dump` for the channel in use, by its name: how long the radio was there, and how long the
+    /// channel was busy meanwhile.
+    pub channel: std::collections::BTreeMap<String, String>,
     pub stations: Vec<SecondStation>,
 }
 

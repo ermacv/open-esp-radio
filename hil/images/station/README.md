@@ -21,6 +21,9 @@ With the feature `speed` the image counts the chains that the station sent, keep
 and serves the [sampler](../../services/profile/README.md): for the figures of speed. Without it nothing of that is in
 the image.
 
+With the feature `near` it sends nothing above 3 dBm: for the cases with the stand's second router, which lies so close that
+at 40 MHz it misses the acknowledgments of a louder station (`src/settings/start.rs` has the figures).
+
 **Its radio's memory is its manifest's choice**: a window and a chain of 32 frames and a ring of 32. The socket of UDP has
 two chains, sixteen datagrams at the least, and the pool a chain's blocks more for what comes while it sends. [`hil-station-small`](../station-small/README.md) is the same with four numbers more
 modest, and [`hil-station-two-harts`](../station-two-harts/README.md) has its network on hart 1: both stand on this
