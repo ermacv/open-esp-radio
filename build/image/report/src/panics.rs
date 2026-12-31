@@ -13,7 +13,7 @@ pub struct Panics {
     /// The distinct sites the hardware interrupt contexts reach together,
     /// and their budget.
     pub hardware: Budgeted,
-    /// Each difference from a budget.
+    /// Each budget above what the image has.
     pub warnings: Vec<String>,
     pub roots: Vec<PanicRoot>,
     /// Every distinct site, in address order of its caller and site.

@@ -11,6 +11,8 @@ description = "An application whose own task formats text on the chip and calls 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 oer-portable-memory-placement = { path = "../../portable/memory/placement" }
 oer = { path = "../../oer", features = ["console"] }
+
+[dependencies]
 embedded-io-async = "0.7.0"
 
 [lints]
@@ -22,9 +24,3 @@ workspace = true
 # every other task of the image keep their proven bounds, without which the
 # link stops.
 harts = { boot = { stack = { bytes = 16384 } } }
-
-[package.metadata.open-radio.panic-budget]
-# Reachable panic sites by layer (the image check's `*-panics.txt`): each a
-# report with a target of 0, never a build gate.
-runtime = {}
-bootstrap = {}

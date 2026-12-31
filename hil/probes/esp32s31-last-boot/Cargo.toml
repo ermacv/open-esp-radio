@@ -42,7 +42,5 @@ console = "hil"
 harts = { boot = { stack = { bytes = 8192 } } }
 
 [package.metadata.open-radio.panic-budget]
-# Reachable panic sites by layer (the image check's `*-panics.txt`): each a
-# report with a target of 0, never a build gate.
-runtime = {}
-bootstrap = {}
+# The panic that the probe is for: one more refuses its image.
+runtime = { firmware = 1 }

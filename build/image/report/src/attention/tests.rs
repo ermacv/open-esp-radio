@@ -92,43 +92,68 @@ fn what_is_refused_stands_first_and_a_passed_gate_nowhere() {
     assert_eq!(to_mend.rows[0].state, State::Bad);
 }
 
-/// A panic is told by its function, and its budget's warning not beside it.
+/// A panic above its budget is told by its function in the place of the check that refuses it; one
+/// that the image states is not to be mended.
 #[test]
-fn a_panic_is_told_by_its_function_once() {
-    use crate::panics::{Budgeted, PanicSite, Panics};
+fn a_panic_above_its_budget_is_told_by_its_function_once() {
+    use crate::panics::PanicRoot;
     let mut report = empty();
-    let budget = "runtime reaches 2 panic sites in the hal layer, over its budget of 0";
-    let site = |site| PanicSite {
-        class: "hal".into(),
-        caller: "a::pump".into(),
+    let budgeted = |name: &str, sites, budget| Budgeted {
+        name: name.into(),
+        sites,
+        budget,
+    };
+    let site = |site, class: &str, caller: &str, root: &str| PanicSite {
+        class: class.into(),
+        caller: caller.into(),
         site,
         entry: "core::panicking::panic_fmt".into(),
-        roots: Vec::new(),
+        roots: vec![root.into()],
     };
+    let root = |label: &str, hardware| PanicRoot {
+        label: label.into(),
+        hardware,
+        by_layer: Vec::new(),
+    };
+    report.analysis.gates = vec![gate(
+        "panics",
+        Verdict::Refused(Finding::Failed("over".into())),
+    )];
     report.analysis.parts = vec![Part::Panics {
         elf: CheckedElf::Runtime,
         panics: Panics {
-            layers: Vec::new(),
-            hardware: Budgeted {
-                name: "hardware".into(),
-                sites: 0,
-                budget: 0,
-            },
-            warnings: vec![budget.into()],
-            roots: Vec::new(),
-            sites: vec![site(1), site(2)],
+            layers: vec![
+                budgeted("hal", 2, 0),
+                budgeted("firmware", 1, 1),
+                budgeted("soc", 1, 1),
+            ],
+            hardware: budgeted("hardware", 1, 0),
+            warnings: Vec::new(),
+            roots: vec![root("T1", false), root("hart0-P2", true)],
+            sites: vec![
+                site(1, "hal", "a::pump", "T1"),
+                site(2, "hal", "a::pump", "T1"),
+                site(3, "firmware", "probe::fails", "T1"),
+                site(4, "soc", "b::handler", "hart0-P2"),
+            ],
         },
     }];
-    report.analysis.warnings = vec!["a hole".into(), budget.into()];
+    report.analysis.warnings = vec!["a hole".into()];
     let [to_mend, ..] = of(&report);
+    let functions: Vec<_> = to_mend
+        .rows
+        .iter()
+        .map(|row| row.function.as_deref())
+        .collect();
+    assert_eq!(functions, [Some("a::pump"), Some("b::handler"), None]);
     assert_eq!(
         says(&to_mend),
         [
             "2 calls that panic, of core::panicking::panic_fmt, in the runtime",
+            "1 call that panics, of core::panicking::panic_fmt, in the runtime",
             "a hole"
         ]
     );
-    assert_eq!(to_mend.rows[0].function.as_deref(), Some("a::pump"));
 }
 
 /// Nine tenths of a limit is near it, a hair less is not and is among the dearest; what is over it

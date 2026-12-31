@@ -171,9 +171,9 @@ builds it with `Reported`. `WhenBroken::hold` holds a built bundle's record to t
 [`cargo fw`](../../../tools/fw/README.md).
 
 App builds report frame sizes, panic inventories, stack bounds, the
-bootstrap-stack bound and placement. The panic thresholds produce
-warnings under every enforcement policy. Missing or
-malformed panic-budget metadata is a configuration error.
+bootstrap-stack bound and placement. A panic that a root reaches fails the
+build, but for the number that a probe of a panic states
+(`panic-budget`); a malformed declaration is a configuration error.
 Unused-hart containment applies even when optional checks
 are reported or absent. `[package.metadata.open-radio.harts]`
 ([below](#the-harts-and-their-stacks)) names the harts

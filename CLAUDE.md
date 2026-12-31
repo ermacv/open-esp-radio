@@ -279,8 +279,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   `wrapping_` or `saturating_` operations. A removed panic leaves its owners
   kept, the operation's outcome correct and progress assured; the panic count
   is a secondary measure. Remove existing runtime panics from image crates,
-  probes and HIL included; image panic budgets report counts against a
-  target of 0 and are not build gates.
+  probes and HIL included; a panic that an image's roots reach refuses the
+  image, at either level of the optimiser; only a probe whose subject is a
+  panic states how many it has.
 - **Sans-IO crates** (the layer in `docs/architecture.md`) start with
   `#![forbid(unsafe_code)]` and contain no runtime panic paths: `panic!`,
   `unreachable!`, `todo!`, `unimplemented!`, `assert*`, `debug_assert*`,

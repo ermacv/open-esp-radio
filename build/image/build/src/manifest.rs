@@ -96,7 +96,7 @@ pub(crate) struct Declared {
     pub(crate) reviews: Vec<CoverageReview>,
     pub(crate) radio: Option<oer_build_image_radio::Numbers>,
     /// None where the package declares none, which an image's build refuses.
-    pub(crate) budget: Option<Budget>,
+    pub(crate) budget: Budget,
 }
 
 impl Declared {
@@ -136,9 +136,7 @@ impl Declared {
             flash_window: flash_window::read(package, flash_window)?,
             reviews: stack_reviews::read(package, reviews)?,
             radio: radio::read(package, radio)?,
-            budget: budget
-                .map(|budget| panic_budget::read(package, budget))
-                .transpose()?,
+            budget: panic_budget::read(package, budget)?,
         })
     }
 }
@@ -230,13 +228,9 @@ impl Manifest {
     ///
     /// # Errors
     ///
-    /// The image declares no budget.
+    /// A package of the workspace has no place in it.
     pub(crate) fn panics(&self) -> Result<oer_build_image_checks::panics::Contract> {
-        panic_budget::contract(
-            &self.workspace,
-            &self.package,
-            self.declared.budget.as_ref(),
-        )
+        panic_budget::contract(&self.workspace, &self.declared.budget)
     }
 }
 

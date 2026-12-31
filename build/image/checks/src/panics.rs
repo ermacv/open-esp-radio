@@ -1,6 +1,5 @@
 //! The panic check: the panic sites each root of an ELF reaches, by the
-//! crate layer of the function that holds them, compared with the image's
-//! per-layer reporting budget.
+//! crate layer of the function that holds them, held to the image's budget.
 //!
 //! A panic site is a direct call or jump from a function a root reaches
 //! (over what is resolved) into a panic entry ([`panic_entry`]), from a
@@ -15,8 +14,9 @@
 //! Each layer takes its budget from the image's
 //! `[package.metadata.open-radio.panic-budget]`, and so do the sites the
 //! `Hardware` interrupt contexts reach together (`hardware`, any layer);
-//! what it does not name has 0, the target of every budget. Counts above or
-//! below the budget are warnings; no site count fails the build.
+//! what it does not name has 0. A count above its budget refuses the image, at
+//! either level of the optimiser ([`Report::refusal`]); one below it is a
+//! warning. Only a probe whose subject is a panic has a budget.
 
 use oer_portable_values_address_space::{Address, Image as Space};
 use std::collections::{BTreeMap, BTreeSet};
@@ -457,6 +457,23 @@ pub struct Report<'a> {
     pub names: &'a crate::stack::Names,
 }
 
+/// The sites that one budget holds.
+struct Held {
+    sites: Vec<Site>,
+    budget: usize,
+    /// Where they are, in words.
+    place: String,
+    /// The budget's key in the manifest.
+    key: &'static str,
+}
+
+fn counted(sites: usize) -> String {
+    match sites {
+        1 => "1 panic site".to_owned(),
+        sites => format!("{sites} panic sites"),
+    }
+}
+
 impl Report<'_> {
     fn name(&self, address: Address<Space>) -> String {
         self.names
@@ -495,38 +512,75 @@ impl Report<'_> {
         counts
     }
 
-    /// Report differences from the budget without rejecting any site count.
+    /// Each layer that has a site or a budget, and the hardware contexts together.
+    fn held(&self, contract: &Contract) -> Vec<Held> {
+        let mut by_layer: BTreeMap<Layer, Vec<Site>> = BTreeMap::new();
+        for site in self.all_sites() {
+            by_layer
+                .entry(self.layer(contract, &site))
+                .or_default()
+                .push(site);
+        }
+        let mut held: Vec<_> = Layer::ALL
+            .into_iter()
+            .map(|layer| Held {
+                sites: by_layer.remove(&layer).unwrap_or_default(),
+                budget: contract.budget.of(self.elf, layer),
+                place: format!("in the {layer} layer"),
+                key: layer.key(),
+            })
+            .collect();
+        held.push(Held {
+            sites: self.hardware_sites().into_iter().collect(),
+            budget: contract.budget.hardware(self.elf),
+            place: "from the hardware interrupt contexts".to_owned(),
+            key: HARDWARE,
+        });
+        held
+    }
+
+    /// What refuses the image: each place with more sites than its budget, with the functions
+    /// that hold them.
+    pub fn refusal(&self, contract: &Contract) -> Option<String> {
+        let over: Vec<_> = self
+            .held(contract)
+            .iter()
+            .filter(|held| held.sites.len() > held.budget)
+            .map(|held| {
+                let functions: BTreeSet<_> = held
+                    .sites
+                    .iter()
+                    .map(|site| self.name(site.caller))
+                    .collect();
+                format!(
+                    "{} {}, over the budget of {}: {}",
+                    counted(held.sites.len()),
+                    held.place,
+                    held.budget,
+                    functions.into_iter().collect::<Vec<_>>().join(", ")
+                )
+            })
+            .collect();
+        (!over.is_empty()).then(|| over.join("; "))
+    }
+
+    /// Each budget that is above what the image has: it is to be lowered.
     pub fn warnings(&self, contract: &Contract) -> Vec<String> {
         let elf = self.elf.name();
-        let counts = self.counts(contract);
-        let mut warnings = Vec::new();
-        let mut hold = |count: usize, budget: usize, what: String, key: &str| {
-            if count > budget {
-                warnings.push(format!(
-                    "{elf} reaches {count} panic sites {what}, over its budget of {budget}"
-                ));
-            } else if count < budget {
-                warnings.push(format!(
-                    "{elf} reaches {count} panic sites {what}, under its budget of {budget}: \
-                     lower `panic-budget.{elf}.{key}` to {count}"
-                ));
-            }
-        };
-        for layer in Layer::ALL {
-            hold(
-                counts.get(&layer).copied().unwrap_or(0),
-                contract.budget.of(self.elf, layer),
-                format!("in the {layer} layer"),
-                layer.key(),
-            );
-        }
-        hold(
-            self.hardware_sites().len(),
-            contract.budget.hardware(self.elf),
-            "from its hardware interrupt contexts".to_owned(),
-            HARDWARE,
-        );
-        warnings
+        self.held(contract)
+            .iter()
+            .filter(|held| held.sites.len() < held.budget)
+            .map(|held| {
+                format!(
+                    "{elf} reaches {} {}, under the budget of {}: lower `panic-budget.{elf}.{}` to {}",
+                    counted(held.sites.len()),
+                    held.place,
+                    held.budget,
+                    held.key,
+                    held.sites.len()
+                )
+            })
+            .collect()
     }
 
     /// The record's part: the counts and budget by layer, each root's sites
