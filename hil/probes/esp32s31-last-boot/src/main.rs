@@ -4,6 +4,9 @@
 //! (`hil/services/last-boot`). See the README.
 
 #[cfg(target_arch = "riscv32")]
+#[expect(unsafe_code, reason = "a measurement of words that nobody owns")]
+mod detector;
+#[cfg(target_arch = "riscv32")]
 mod ends;
 #[cfg(target_arch = "riscv32")]
 mod image;

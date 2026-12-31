@@ -372,6 +372,10 @@ impl service::Commander for Asking {
         self.brownout
     }
 
+    async fn ask_stands(&mut self, _: service::AskStands) -> service::Stands {
+        crate::detector::stands()
+    }
+
     async fn say_well(&mut self, _: SayWell) -> service::Well {
         self.well.said();
         service::Well
@@ -402,13 +406,20 @@ async fn end(
     cores: Cores,
     trap: FromCpu2,
 ) -> ! {
-    let way = received(&mut asked).await;
-    settled(&timer).await;
+    let way = loop {
+        let way = received(&mut asked).await;
+        settled(&timer).await;
+        match way {
+            Way::Detector(step) => crate::detector::make(step),
+            way => break way,
+        }
+    };
     if way == Way::RestartWithoutConsole {
         // The console's future waited as long as this one, and leaves now.
         settled(&timer).await;
     }
     match way {
+        Way::Detector(_) => restart_chip(cores),
         Way::RefusedStarts(starts) => {
             if let Some(mut asked) = ASKED.try_lock() {
                 *asked = checked(REFUSE.wrapping_add(starts.into()));

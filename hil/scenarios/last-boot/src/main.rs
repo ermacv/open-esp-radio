@@ -7,6 +7,7 @@
 //! and again: each start has to answer. See the README.
 
 mod console;
+mod detector;
 
 use std::time::{Duration, Instant};
 
@@ -50,6 +51,11 @@ const TOLD_WITHIN: u32 = 0x100;
 const GONE: Duration = Duration::from_secs(20);
 
 const CASES: &[Case] = &[
+    Case {
+        name: "the-glitch-s-detector-fires",
+        within: Duration::from_secs(420),
+        run: detector::fires,
+    },
     Case {
         name: "each-end-is-told",
         within: Duration::from_secs(180),
@@ -577,7 +583,8 @@ fn untimely(way: Way, after: Duration) -> Option<String> {
     let expected = match way {
         // Nothing but the watchdog ends these.
         Way::Starved | Way::TrappedTwice => STARVED,
-        Way::RefusedStarts(_)
+        Way::Detector(_)
+        | Way::RefusedStarts(_)
         | Way::Trapped
         | Way::OverStack
         | Way::TrappedInAnInterrupt

@@ -14,21 +14,46 @@ oer_protocols_host_link_wire::messages! {
     endpoint LeaveUsb = "last-boot/leave-usb" => Leaving;
     endpoint AskConsole = "last-boot/console" => Console;
     endpoint AskBrownout = "last-boot/brownout" => Brownout;
+    endpoint AskStands = "last-boot/stands" => Stands;
     topic Ending = "last-boot/ending";
     topic Well = "last-boot/said-well";
     topic Started = "last-boot/started";
     topic Leaving = "last-boot/leaving-usb";
     topic Console = "last-boot/console-is";
     topic Brownout = "last-boot/brownout-is";
+    topic Stands = "last-boot/stands-so";
 }
 
 /// End the program.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct End(pub Way);
 
+/// A step on the power glitch's detector.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Move {
+    AsTheLoader,
+    Resets(u8),
+    Byte(u8, u8),
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskStands;
+/// The words and bytes of the detector.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Stands {
+    pub side: u32,
+    pub resets: u32,
+    pub forced: u32,
+    pub range: u16,
+    pub control: u16,
+    pub low: u16,
+    pub high: u16,
+}
+
 /// How the program ends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Way {
+    /// It goes on, unless the detector ends it.
+    Detector(Move),
     /// It restarts, and so many starts after it refuse one after the other, by the name
     /// [`REFUSED`].
     RefusedStarts(u16),
@@ -186,5 +211,6 @@ oer_protocols_host_link_device::service! {
         LeaveUsb(LeaveUsb) => command leave_usb,
         AskConsole(AskConsole) => command ask_console,
         AskBrownout(AskBrownout) => command ask_brownout,
+        AskStands(AskStands) => command ask_stands,
     }
 }
