@@ -25,4 +25,5 @@ pub use oer_protocols_ieee80211_core_datapath::network::{BelowTheLevel, OnItsOwn
 pub use oer_protocols_ieee80211_runtime::secret::Asker;
 pub use oer_protocols_ieee80211_runtime::station_alone::chains::Chains;
 pub use parts::{Identity, Random, SessionParts, split};
+pub use port::{CountedAsks, checks_the_network_s_place};
 pub use session::*;

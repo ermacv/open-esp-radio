@@ -118,7 +118,7 @@ pub mod station {
     /// How its question tells the data's level.
     pub type TellsLevel = <Table as oer_soc_espressif_esp32s31_ieee80211::Table>::Notify;
     /// The end that asks what the data's level counted.
-    pub type CountedAsks = oer_soc_espressif_esp32s31_ieee80211::station::CountedAsks<Table>;
+    pub type CountedAsks = oer_soc_espressif_esp32s31_ieee80211::CountedAsks<Table>;
     /// The port that the network behind the station has.
     pub type NetPort = oer_soc_espressif_esp32s31_ieee80211::station::NetPort<Table>;
 }
@@ -148,7 +148,7 @@ pub mod access_point {
     /// How its question tells the data's level.
     pub type TellsLevel = <Table as oer_soc_espressif_esp32s31_ieee80211::Table>::Notify;
     /// The end that asks what the data's level counted.
-    pub type CountedAsks = oer_soc_espressif_esp32s31_ieee80211::access_point::CountedAsks<Table>;
+    pub type CountedAsks = oer_soc_espressif_esp32s31_ieee80211::CountedAsks<Table>;
     /// The port that the network behind the access point has.
     pub type NetPort = oer_soc_espressif_esp32s31_ieee80211::access_point::NetPort<Table>;
 }
