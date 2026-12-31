@@ -603,7 +603,7 @@ fn read(
     let octets = vouched.octets;
     let frame = bytes.get(..octets.get()).ok_or(Why::LENGTH)?;
     let Staged { head, meta } = unit;
-    *head = RxHead::of(frame).ok_or(Why::Unread)?;
+    head.read(frame).ok_or(Why::Unread)?;
     if reception.asks(head) == Asked::ByNone {
         return Err(Why::Unasked);
     }
@@ -619,9 +619,7 @@ fn read(
         }
         (_, Mic::AsSent) => RxEvidence::HardwareObserved(RxCryptoStatus::Unprotected),
     };
-    *meta = vouched
-        .meta(reception.channel(), reception.noise())
-        .with_crypto(crypto);
+    *meta = vouched.meta(reception.channel(), reception.noise(), crypto);
     Ok(octets)
 }
 

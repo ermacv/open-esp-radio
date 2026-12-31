@@ -23,6 +23,11 @@ use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::qos::Tid;
 
+std::thread_local! {
+    /// How often this test's engine looked up who sent a frame.
+    pub(in crate::engine) static LOOKED_UP: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
 /// A source behind the access point.
 const SOURCE: [u8; 6] = [2, 0, 0, 0, 0, 0x20];
 pub(super) const IPV4: u16 = 0x0800;
@@ -1081,6 +1086,28 @@ fn a_frame_held_for_reorder_is_delivered_once_the_link_carries_again() {
         assert_eq!(tags(&around), [0, 2]);
         let _ = engine.due(&mut around.turn());
         assert_eq!(tags(&around), [0, 2], "once");
+    });
+}
+
+/// Who sent a frame is looked up once where it goes straight up. What the reorder lets go is another
+/// frame than the one that came, and its own sender is looked up.
+#[test]
+fn a_frame_that_goes_straight_up_has_its_sender_looked_up_once() {
+    running::<StationModel, _>(|run| {
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        let mut lands = |frame: &[u8]| {
+            let before = LOOKED_UP.with(core::cell::Cell::get);
+            around.port.land(frame, meta());
+            let _ = engine.received(&mut around.turn());
+            LOOKED_UP.with(core::cell::Cell::get) - before
+        };
+        assert_eq!(lands(&data(7, IPV4, 7)), 1, "of no agreement");
+        lands(&addba(100));
+        assert_eq!(lands(&qos_data(100, 0)), 1, "in order");
+        assert_eq!(lands(&qos_data(102, 2)), 1, "kept");
+        assert_eq!(lands(&qos_data(101, 1)), 3, "as it came, and each let go");
+        assert_eq!(tags(&around)[1..], [0, 1, 2]);
     });
 }
 

@@ -53,6 +53,7 @@ pub struct RxHeader {
 
 impl RxHeader {
     /// The fields of `decoded`, a header of `frame`.
+    #[inline]
     pub fn of(decoded: &DecodedHeader<'_>, frame: &[u8]) -> Option<Self> {
         let body = frame.len().checked_sub(decoded.body().len())?;
         Some(Self {
@@ -78,19 +79,34 @@ pub enum RxHead {
 }
 
 impl RxHead {
-    /// The class of `frame`: `None` for a frame that is neither, which the
-    /// port counts and gives back to the ring at its staging, as a frame
-    /// the air damaged.
+    /// What stands where no unit was read yet.
+    const NOTHING: Self = Self::Control(FrameControlFields::from_bytes([0; 2]));
+
+    /// The class of `frame`, as [`Self::read`] has it.
     pub fn of(frame: &[u8]) -> Option<Self> {
-        if let Some(header) =
-            DecodedHeader::decode(frame).and_then(|decoded| RxHeader::of(&decoded, frame))
+        let mut head = Self::NOTHING;
+        head.read(frame)?;
+        Some(head)
+    }
+
+    /// Say here, where the unit's record lies, what `frame` is: `None` for a frame that is neither,
+    /// which the port counts and gives back to the ring at its staging, as a frame
+    /// the air damaged. Of one the record says nothing new.
+    #[inline]
+    pub fn read(&mut self, frame: &[u8]) -> Option<()> {
+        if let Some(decoded) = DecodedHeader::decode(frame)
+            && let Some(header) = RxHeader::of(&decoded, frame)
         {
-            return Some(Self::Frame(header));
+            *self = Self::Frame(header);
+            return Some(());
         }
         let (&control, _) = frame.split_first_chunk::<2>()?;
         let control = FrameControlFields::from_bytes(control);
-        (control.version() == 0 && control.kind() == FrameType::Control)
-            .then_some(Self::Control(control))
+        if control.version() != 0 || control.kind() != FrameType::Control {
+            return None;
+        }
+        *self = Self::Control(control);
+        Some(())
     }
 
     /// The decoded header of a data or a management frame.
@@ -117,7 +133,7 @@ impl<M> Staged<M> {
     /// place the port staged.
     pub const fn vacant(meta: M) -> Self {
         Self {
-            head: RxHead::Control(FrameControlFields::from_bytes([0; 2])),
+            head: RxHead::NOTHING,
             meta,
         }
     }
