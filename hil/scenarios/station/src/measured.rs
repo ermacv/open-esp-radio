@@ -525,6 +525,7 @@ pub struct Went {
 
 /// Datagrams to the device for ten seconds, more than any rate of 20 MHz and one stream carries, and all that the router
 /// tells of them. `row` names it among the case's others.
+#[expect(dead_code, reason = "MEASURE")]
 pub fn flooded(cx: &mut Cx<'_>, joined: &Joined, row: &str) -> Result<serde_json::Value, Failure> {
     let router = RouterBeside::begins(cx, joined.own, row)?;
     let taken = to_the_station(cx, &joined.socket, (FLOOD, OCTETS), &mut Beside::Nobody)?;

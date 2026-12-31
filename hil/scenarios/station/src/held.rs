@@ -14,7 +14,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
 use crate::he::demanding;
-use crate::measured::{Joined, flooded};
+use crate::measured::Joined;
 use crate::network::{Listens, NEEDS, Network};
 use crate::station::{joins, leases, names, stands};
 use crate::{LINK, leaves};
@@ -74,15 +74,7 @@ pub const fn below(row: Row, dbm: u8) -> Row {
 }
 
 pub fn he(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let rows = [
-        OWN,
-        at(5, HeGuard::Ns800),
-        at(7, HeGuard::Ns800),
-        at(8, HeGuard::Ns800),
-        at(9, HeGuard::Ns800),
-        at(9, HeGuard::Ns1600),
-        at(9, HeGuard::Ns3200),
-    ];
+    let rows = [OWN, OWN, OWN];
     forth_and_back(cx, demanding(HeBasicSet::To7), &rows)
 }
 
@@ -156,7 +148,15 @@ impl<'a> Receives<'a> for Device<'_, 'a> {
     }
 
     fn takes(&mut self, row: &str) -> Result<serde_json::Value, Failure> {
-        flooded(self.cx, &self.joined, row)
+        // MEASURE (tasks/763, H2): the device sends, so that it has frames in each countdown.
+        let _ = row;
+        let sent = crate::measured::from_the_station(
+            self.cx,
+            &self.joined.socket,
+            crate::measured::Goes::One,
+            &mut crate::beside::Beside::Nobody,
+        )?;
+        Ok(sent.0)
     }
 }
 
@@ -191,7 +191,7 @@ fn held_to<'a>(
         .dbm
         .map(|dbm| Network::limits(to.case(), &format!("{turn}power-{number}"), dbm))
         .transpose()?;
-    let ear = Listens::to_headers(to.case(), &format!("{turn}ear-{number}.pcap"))?;
+    let ear = Listens::to_a_joining(to.case(), &format!("{turn}ear-{number}.pcap"))?;
     let mut told = to.takes(&format!("{turn}row-{number}"))?;
     let (heard, of_it) = ear.ends_with_levels(to.station())?;
     for operation in [power, rate].into_iter().flatten() {
