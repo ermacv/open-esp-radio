@@ -24,8 +24,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, BlockAckReport, ChainKey, DataPlanePort, Delivery, FrameSet,
-    HardwareIs, Ieee80211Capabilities, PairwiseAt, PortBase, PortRates, Sent, SentOf, Settlement,
-    SingleEnd, SingleOutcome, SupportedEdca, TxContender, TxEstimate, TxOutcome, TxPort, VifRole,
+    HardwareIs, Ieee80211Capabilities, PairwiseAt, PhyRate, PortBase, PortRates, Sent, SentOf,
+    Settlement, SingleEnd, SingleOutcome, SupportedEdca, TxContender, TxEstimate, TxOutcome,
+    TxPort, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{self, Told};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{AloneLeft, BlockAckTally};
@@ -433,8 +434,19 @@ enum ChainLink {
     /// Every frame so far is of a link that holds.
     #[default]
     Current,
-    /// A frame of an ended link went in it.
-    Ended,
+    /// Frames of an ended link went in it, and what became of its MSDUs. They stand apart from the tally: they are
+    /// told of, and move and teach nothing.
+    Ended { acknowledged: u8, lost: u8 },
+}
+
+impl ChainLink {
+    /// How many of an ended link's MSDUs were acknowledged, and how many were lost.
+    const fn of_the_ended(self) -> (u8, u8) {
+        match self {
+            Self::Current => (0, 0),
+            Self::Ended { acknowledged, lost } => (acknowledged, lost),
+        }
+    }
 }
 
 /// Whether a chain's frames were all at their first transmission.
@@ -667,11 +679,22 @@ where
         };
         let Some(link) = (self.current)(self.queue, record) else {
             // An ended link's frame neither retries nor moves a window.
-            tally.chain_link = ChainLink::Ended;
-            // Its controller hears what came of its own all the same.
-            if let (What::Own(id, _), Sent::Single { outcome, .. }) = (record.what, &self.sent) {
-                tally.given = came(record, id, (outcome, single_tried(outcome)), None, now);
+            let (mut acknowledged, mut lost) = tally.chain_link.of_the_ended();
+            match (record.what, &self.sent) {
+                // Its controller hears what came of its own all the same.
+                (What::Own(id, _), Sent::Single { outcome, .. }) => {
+                    tally.given = came(record, id, (outcome, single_tried(outcome)), None, now);
+                }
+                (What::Msdu(_), sent) => match of_an_ended_link(sent, record.sequence) {
+                    Ok(()) => acknowledged = acknowledged.saturating_add(1),
+                    Err(loss) => {
+                        report(self.events, || DataEvent::DataLost(loss));
+                        lost = lost.saturating_add(1);
+                    }
+                },
+                (_, _) => {}
             }
+            tally.chain_link = ChainLink::Ended { acknowledged, lost };
             return Delivery::Leaves;
         };
         if record.reached_air() {
@@ -885,7 +908,30 @@ where
             } => Some(*report),
             Sent::Aggregate { .. } | Sent::Single { .. } => None,
         };
+        let (acknowledged, lost) = tally.chain_link.of_the_ended();
         let lesson = match sent {
+            // It is told as any other, and teaches nothing of a peer that is gone. A group's says nothing of one.
+            Sent::Single { went, outcome } if acknowledged != 0 || lost != 0 => {
+                if !matches!(went.single, Single::Unanswered(_)) {
+                    let (tid, end) = (queue.tid(), alone_end(&outcome));
+                    report(events, || DataEvent::AloneSettled { tid, end });
+                }
+                None
+            }
+            Sent::Aggregate { went, outcome } if acknowledged != 0 || lost != 0 => {
+                let settled = AggregateSettled {
+                    tid: queue.tid(),
+                    answered: matches!(outcome, TxOutcome::Ended(AggregateEnd::Delivered { .. })),
+                    members: tally.went,
+                    acknowledged: tally.delivered.saturating_add(acknowledged),
+                    retried: tally.kept,
+                    dropped: tally.dropped.saturating_add(lost),
+                    holes: None,
+                    rate: rate_on_air(went.rate, &outcome),
+                };
+                report(events, || DataEvent::AggregateSettled(settled));
+                None
+            }
             _ if !current => None,
             // A frame of the controller's goes at a rate that nothing teaches.
             Sent::Single { .. } if !matches!(tally.given, Came::Nothing) => None,
@@ -908,11 +954,7 @@ where
                     dropped: tally.dropped,
                     holes: (tally.transmission == Transmission::First && answered)
                         .then_some(tally.missed),
-                    rate: matches!(
-                        outcome,
-                        TxOutcome::Ended(AggregateEnd::Delivered { .. } | AggregateEnd::AckTimeout)
-                    )
-                    .then_some(went.rate),
+                    rate: rate_on_air(went.rate, &outcome),
                 };
                 report(events, || DataEvent::AggregateSettled(settled));
                 if tally.not_told != 0 {
@@ -941,6 +983,43 @@ where
             report: report_of,
             given: tally.given,
         }
+    }
+}
+
+/// What became of the MSDU `sequence` of a link that ended while its chain was on the air: acknowledged, or why it is
+/// lost, since nothing of an ended link goes again. Whether the answer may be believed was the link's to say, and it is
+/// gone: a false one is of a count alone here.
+fn of_an_ended_link<K, B, D>(
+    sent: &Sent<K, B, D>,
+    sequence: SequenceNumber,
+) -> Result<(), DataLoss> {
+    let acknowledged = match sent {
+        Sent::Single { outcome, .. } => outcome.is_delivered(),
+        Sent::Aggregate {
+            outcome: TxOutcome::Ended(AggregateEnd::Delivered { report, .. }),
+            ..
+        } => Told::OfThem(*report).of_frame(sequence) == block_ack::Fate::Delivered,
+        Sent::Aggregate { .. } => false,
+    };
+    match sent {
+        _ if acknowledged => Ok(()),
+        Sent::Single {
+            outcome: TxOutcome::Indeterminate(_),
+            ..
+        }
+        | Sent::Aggregate {
+            outcome: TxOutcome::Indeterminate(_),
+            ..
+        } => Err(DataLoss::Indeterminate),
+        Sent::Single { .. } | Sent::Aggregate { .. } => Err(DataLoss::LeftBehind),
+    }
+}
+
+/// `rate` where an aggregate of `outcome` reached the air.
+const fn rate_on_air<B, D>(rate: PhyRate, outcome: &AggregateOutcome<B, D>) -> Option<PhyRate> {
+    match outcome {
+        TxOutcome::Ended(AggregateEnd::Delivered { .. } | AggregateEnd::AckTimeout) => Some(rate),
+        _ => None,
     }
 }
 

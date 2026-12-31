@@ -692,10 +692,10 @@ fn ended_unlinked(model: Installed<'_>) {
     assert!(told.lost.is_empty());
     assert_eq!(world.listed(), [0]);
     // Its miss settles with no link: the frame leaves as an ended link's,
-    // neither kept nor lost, and teaches nothing.
+    // not kept, told as lost, and teaches nothing.
     world.answer(Air::NoAck);
     let settled = world.settle();
-    assert!(settled.lost.is_empty());
+    assert_eq!(settled.lost, [DataLoss::LeftBehind]);
     assert!(settled.lesson.is_none());
     assert!(world.listed().is_empty());
     assert_eq!(world.returned_sequences(), [0]);
