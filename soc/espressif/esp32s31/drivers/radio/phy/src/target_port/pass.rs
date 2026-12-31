@@ -68,6 +68,11 @@ where
 ///
 /// It holds off the tasks of its caller's level and of those below.
 ///
+/// **What it costs a station's stream**: the radio is deaf meanwhile, and nobody tells the access point. With a calibration each
+/// 97 ms none of 67 926 datagrams at 20 Mbit/s was lost and none waited longer than 33 ms; at all that the link carries a tenth
+/// less came. A calibration is due where the temperature is 30 degrees from the last one's, so it is not made an absence.
+/// SOURCE(esp32s31): `HW_S31_A_STREAM_BESIDE_CALIBRATIONS_20261231`.
+///
 /// # Errors
 ///
 /// The first child's failure, its site in the record; the children after
