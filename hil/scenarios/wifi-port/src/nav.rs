@@ -883,7 +883,11 @@ const fn empty(bits: u32) -> u32 {
     0xf640_0000 | bits
 }
 const fn update(enabled: u32) -> u32 {
-    0xf650_0000 | enabled
+    0xf650_0000 | 8 << 1 | enabled
+}
+/// NFRP_BUFFER_THRESHOLD, which the reset leaves at 8.
+const fn threshold(to: u32) -> u32 {
+    0xf650_0000 | to << 1 | 1
 }
 const READ: WatchChannel = WatchChannel {
     micros: 0xf6f0_0000,
@@ -1326,65 +1330,66 @@ fn feedback(cx: &mut Cx<'_>) -> Result<(), Failure> {
     for (name, aid, kind, words) in [
         ("basic", OWN, 0_u8, &[][..]),
         ("first", OWN, 7, &[]),
-        ("prepared-0", OWN, 7, &[control(2, 0), valid(4, 1)]),
         (
-            "prepared-128",
+            "million",
             OWN,
             7,
-            &[software(2, 128), control(2, 0), valid(4, 1)],
+            &[software(2, 1_040_000), control(2, 0), valid(4, 0xff)],
         ),
         (
-            "prepared-256",
+            "threshold-0-nothing",
             OWN,
             7,
-            &[software(2, 256), control(2, 0), valid(4, 1)],
+            &[threshold(0), control(2, 0), valid(4, 0xff)],
         ),
         (
-            "prepared-272",
-            OWN,
-            7,
-            &[software(2, 272), control(2, 0), valid(4, 1)],
-        ),
-        (
-            "prepared-512",
-            OWN,
-            7,
-            &[software(2, 512), control(2, 0), valid(4, 1)],
-        ),
-        (
-            "prepared-64k",
-            OWN,
-            7,
-            &[software(2, 65_600), control(2, 0), valid(4, 1)],
-        ),
-        (
-            "prepared-64k-no-tid",
-            OWN,
-            7,
-            &[software(2, 65_600), control(2, 0), valid(4, 0)],
-        ),
-        (
-            "prepared-64k-not-valid",
-            OWN,
-            7,
-            &[software(2, 65_600), control(2, 0), valid(0, 1)],
-        ),
-        (
-            "tid-alone-64k",
-            OWN,
-            7,
-            &[software(2, 65_600), valid(4, 0xff)],
-        ),
-        (
-            "two-of-200",
+            "threshold-0-64k",
             OWN,
             7,
             &[
-                software(2, 208),
-                software(1, 208),
+                threshold(0),
+                software(2, 65_600),
                 control(2, 0),
+                valid(4, 0xff),
+            ],
+        ),
+        (
+            "threshold-0-million",
+            OWN,
+            7,
+            &[
+                threshold(0),
+                software(2, 1_040_000),
+                control(2, 0),
+                valid(4, 0xff),
+            ],
+        ),
+        (
+            "threshold-0-four",
+            OWN,
+            7,
+            &[
+                threshold(0),
+                S0,
+                S1,
+                software(2, 65_600),
+                S3,
+                control(0, 7),
                 control(1, 5),
-                valid(6, 0x21),
+                control(2, 0),
+                control(3, 1),
+                valid(15, 0xff),
+            ],
+        ),
+        (
+            "threshold-255-64k",
+            OWN,
+            7,
+            &[
+                threshold(255),
+                software(2, 65_600),
+                control(2, 0),
+                valid(4, 0xff),
             ],
         ),
         ("first-again", OWN, 7, &[]),
