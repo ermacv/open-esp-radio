@@ -21,7 +21,9 @@ use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use std::collections::{BTreeMap, BTreeSet};
 
 use oer_build_chip_facts::StandardSection;
-use oer_build_image_report::hot::{ByImage, CachedData, Held, HotReach, Reached, Unreached};
+use oer_build_image_report::hot::{
+    ByImage, CachedData, Held, HotFunction, HotReach, Reached, Unreached,
+};
 
 use crate::Result;
 use crate::interrupts::code::Location;
@@ -78,6 +80,36 @@ pub(crate) fn unreached_sram(
         .filter(|&(function, location)| location == Location::Sram && !reached.contains(&function))
         .map(|(function, _)| function)
         .collect()
+}
+
+/// The functions of `image` marked hot, where `located` says that each lies: those in the hot
+/// sections first, then those of the levels that the image leaves with its ordinary code.
+fn marked_hot(
+    image: &Image,
+    elf: &oer_analysis_elf::Executable<'_>,
+    located: &impl Fn(Address<Space>) -> Location,
+) -> Result<Vec<HotFunction>> {
+    let left = [crate::sections::hot_left(elf)?];
+    let mut marked: Vec<HotFunction> = image
+        .functions
+        .iter()
+        .filter_map(|function| {
+            let section = crate::sections::hot_section_of(elf, function.address);
+            if section.is_none() && !within(&left, function.address) {
+                return None;
+            }
+            Some(HotFunction {
+                function: image.function_at(function.address),
+                size: function.size.get(),
+                place: located(function.address).place(),
+                section,
+            })
+        })
+        .collect();
+    marked.sort_by(|a, b| {
+        (a.section.is_none(), b.size, &a.function).cmp(&(b.section.is_none(), a.size, &b.function))
+    });
+    Ok(marked)
 }
 
 /// The record's part of `image`, its interrupt stacks and their placement.
@@ -289,7 +321,7 @@ pub(crate) fn part(
     Ok(HotReach {
         interrupt_code,
         interrupt_data,
-        hot_functions: hot_roots.len(),
+        hot_functions: marked_hot(image, &elf, &located)?,
         hot_code,
         hot_data,
         uncached: crate::uncached::part(image, linked)?,

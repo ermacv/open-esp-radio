@@ -956,6 +956,7 @@ impl Gates {
                             input.root,
                             reach.as_ref().ok().map(Vec::as_slice),
                             &context.entries(),
+                            context.policy.max_copy_bytes,
                         ) {
                             Ok(copies) => {
                                 // The futures and the large values their
@@ -988,9 +989,8 @@ impl Gates {
                                     }
                                 }
                                 if self.copies {
-                                    let limit = context.policy.max_copy_bytes;
                                     let result = match &reach {
-                                        Ok(_) => ran(copies::held(&copies, limit)),
+                                        Ok(_) => ran(copies::held(&copies)),
                                         Err(missing) => missing.clone(),
                                     };
                                     piece.results.push((COPIES.to_owned(), result));
@@ -1437,6 +1437,7 @@ mod outcome_tests {
             copies: oer_build_image_report::copies::Copies {
                 entries: Vec::new(),
                 roots: None,
+                limit: 512,
                 sites: Vec::new(),
                 paths: Vec::new(),
             },

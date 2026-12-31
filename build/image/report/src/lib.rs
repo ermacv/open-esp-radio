@@ -32,6 +32,7 @@ pub mod generics;
 pub mod growth;
 pub mod harts;
 pub mod hot;
+pub mod index;
 pub mod interrupts;
 pub mod masks;
 pub mod memory;

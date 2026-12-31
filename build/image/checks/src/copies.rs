@@ -43,7 +43,7 @@ use oer_build_image_stack::{Analysis, Reason, Resolutions, TransferKind};
 use crate::Result;
 use crate::panics::Root;
 
-/// The check of `copies`: no site copies a constant size above `limit`, the policy's
+/// The check of `copies`: no site copies a constant size above their limit, the policy's
 /// `max_copy_bytes`, in a function a root reaches. What is larger is a state moved,
 /// built in a frame and written to its place. A size the analysis does not know
 /// exactly, and a copy the source writes as a loop, are no such site.
@@ -52,7 +52,8 @@ use crate::panics::Root;
 ///
 /// Each such site, largest first, with its size, the limit, its
 /// function, its source innermost first and the roots that reach it.
-pub fn held(copies: &recorded::Copies, limit: u32) -> Result<()> {
+pub fn held(copies: &recorded::Copies) -> Result<()> {
+    let limit = copies.limit;
     let mut above: Vec<(u32, &recorded::CopySite)> = copies
         .sites
         .iter()
@@ -428,13 +429,14 @@ fn instruction_length(
     u32::try_from(length.bytes()).ok()
 }
 
-/// The record's part of the sites of `image`.
+/// The record's part of the sites of `image`, held to `limit` (`max_copy_bytes`).
 pub fn copies(
     image: &crate::stack::Image,
     sites: &[Site],
     locate: &impl Locate,
     root: &Path,
     roots: Option<&[Root]>,
+    limit: u32,
 ) -> Result<recorded::Copies> {
     let elf = oer_analysis_elf::Executable::read(&image.elf)?;
     let code = |address: Address<Space>| recorded::Code {
@@ -498,6 +500,7 @@ pub fn copies(
     Ok(recorded::Copies {
         entries,
         roots: roots.map(|roots| roots.iter().map(|root| root.label.clone()).collect()),
+        limit,
         sites,
         paths: Vec::new(),
     })
@@ -532,17 +535,19 @@ fn paths(
 
 /// The record's part of `image`'s copy sites, naming the roots of `roots`
 /// that reach each site; `None` when the roots were not analysed. `entries`
-/// are the roots whose longest path is read, each with its label.
+/// are the roots whose longest path is read, each with its label, and `limit` the largest copy a
+/// root's function may make (`max_copy_bytes`).
 pub(crate) fn part(
     image: &crate::stack::Image,
     root: &Path,
     roots: Option<&[Root]>,
     entries: &[(String, Address<Space>)],
+    limit: u32,
 ) -> Result<recorded::Copies> {
     let symbolizer = oer_analysis_elf::dwarf::Symbolizer::shared(image.elf.clone())?;
     let hot = crate::sections::hot_code(&oer_analysis_elf::Executable::read(&image.elf)?);
     let sites = sites(image, &hot, roots);
-    let mut found = copies(image, &sites, &symbolizer, root, roots)?;
+    let mut found = copies(image, &sites, &symbolizer, root, roots, limit)?;
     found.paths = paths(image, &sites, entries);
     Ok(found)
 }

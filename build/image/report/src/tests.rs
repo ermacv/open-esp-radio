@@ -210,6 +210,7 @@ fn copies() -> Part {
         copies: copies::Copies {
             entries: Vec::new(),
             roots: None,
+            limit: 512,
             sites: Vec::new(),
             paths: Vec::new(),
         },

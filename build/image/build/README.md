@@ -615,7 +615,12 @@ wrapper preserves Cargo artifact hashes and the image compiler flags.
 `rustc-dev` is a component of the pinned toolchain for both host and chip CI.
 
 CI uploads the `*.txt` and `*.json` reports of every image it builds as its
-run's `image-reports` artifact, also when a later build fails.
+run's `image-reports` artifact, also when a later build fails, with their pages.
+
+Each image has its record as a page too, `report.html`: no script, nothing loaded. It has every copy of
+128 octets and more with its line, and every function marked `#[hot]` with its place. `cargo fw` writes
+the page to begin with, `target/fw/index.html`, over the images that lie there at both levels, with
+the size, the memory, the gates and the commit of each, and the page of the passes.
 
 Compiler facts are an input of the link. The wrapper writes each crate's
 taken sidecar before code generation and, beside the output of a crate

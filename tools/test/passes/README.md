@@ -9,6 +9,10 @@ number fails, and nobody has to run it before a review. CI runs it on every
 pull request that changes what the program is made of, its base beside its
 result, and once a day on `main` beside the images' sizes.
 
+Beside what it prints it writes the same as a page, `target/fw/passes.html`, with a bar of each
+case's instructions by whose they are, and sixty functions of each list. The page of the images,
+`target/fw/index.html`, links it.
+
 | Package | |
 |---|---|
 | `program` | The cases: the engine of an access point of fifteen places over the [model of the port](../../../protocols/ieee80211/testing/model/src/lib.rs), and a network that reads, sends or relays |
