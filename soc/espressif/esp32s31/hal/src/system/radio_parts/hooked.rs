@@ -2,7 +2,7 @@
 //! makes an owner of its partitions.
 
 use oer_portable_machine_mmio::hook::{Hook, HookedPlaces};
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, Share, holder, node};
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Share, Trunk, holder, node};
 use oer_soc_espressif_esp32s31_pac::ownership::{
     AnalogBusPeripherals, BootPeripherals, CoexistencePeripherals, MacLocalTimePeripherals,
     RadioClockPeripherals, RadioPhyPeripherals, SharedRadioPeripherals,
@@ -33,6 +33,6 @@ pub fn parts<H: Hook>(log: &H) -> RadioParts<HookedPlaces<'_, H>> {
 /// The radio's share of a clock tree over the memories of `log`. No access.
 pub fn reference<H: Hook>(log: &H) -> Share<node::Reference160, holder::Radio> {
     let boot = BootPeripherals::hooked(log);
-    let (_trunk, shares) = BootClocks::new(boot.hp_sys_clkrst_boot_clock).share_out();
+    let (_trunk, shares) = Trunk::handed_over(boot.hp_sys_clkrst_boot_clock);
     shares.radio
 }

@@ -53,7 +53,7 @@ use oer_soc_espressif_esp32s31_hal::{
         cores::Cores,
         platform::{BOOT_HART, HARTS, Hart, InterruptController, LineEnable, Port},
         root::{
-            Cpu0Line, Gate, HandedOver, Hardware, Hart1Parts, PlatformParts, ProgramMemory,
+            Cpu0Line, Gate, HandedOver, Hardware, Hart1Parts, Kept, PlatformParts,
             Root as ChipRoot, SystemTimerParts,
         },
     },
@@ -296,7 +296,7 @@ impl Chip {
             interrupts,
             table: right,
             mut hart1,
-            psram: memory,
+            kept,
         } = self
             .root
             .into_runtime(
@@ -362,7 +362,7 @@ impl Chip {
             table.tokens(right),
             Hart0 {
                 adopted,
-                _memory: memory,
+                _kept: kept,
             },
             hart1,
         ))
@@ -392,8 +392,9 @@ type BringUpClock = BootClock<SystimerCounter>;
 /// Hart 0 before its interrupts are enabled: its entries are bound, nothing runs.
 pub struct Hart0<T: Table> {
     adopted: Adopted<InterruptController, T>,
-    /// The memory the program runs from: kept with the hart that runs, and lent to nobody.
-    _memory: ProgramMemory,
+    /// What the program has no hand in, the memory that it runs from among it: kept with the hart
+    /// that runs, and lent to nobody.
+    _kept: Kept,
 }
 
 impl<T: Table> Hart0<T> {

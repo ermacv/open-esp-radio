@@ -88,8 +88,10 @@ console, the radio, the voltage's loop and the crypto blocks. A share (`Share`, 
 the proof that nobody does. The tree has no operation: no code of a program reaches
 the words that move the harts' clock or a PLL. `Hardware::flash` holds the flash's two
 controllers' partitions (`SPI0`, `SPI1`) at rest, with the word of their clock and reset,
-which the runtime does not write. The PSRAM's devices (`ProgramMemory`) go to the platform, which keeps them and lends
-them to nobody; the caches' clocks end with the split.
+which the runtime does not write. What a program has no hand in, the PSRAM's devices
+and the caches' clocks among it, is one value without a size (`Kept`): the platform keeps it and lends
+it to nobody. So the split drops no part of the root. The bootstrap keeps what it does not use until its
+jump (`Bootstrap::rest`).
 A refused core-control installation keeps its reason name. The console has none to refuse: it is
 one value, the early writer (`EarlyConsole`) until its driver's device is made of it.
 

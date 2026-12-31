@@ -30,7 +30,7 @@ use oer_portable_memory_placement::{Place, Program, Right, Rights};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CachesPlaced;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
-    BootClocks, CacheClock, FlashControllerClock, PsramControllerClock, VoltageMonitorClock,
+    BootClocks, CacheClock, FlashControllerClock, PsramControllerClock, Trunk, VoltageMonitorClock,
 };
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{
     CpllDivider, LpFastClock, MemoryPllDivider,
@@ -38,10 +38,15 @@ use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, CoreSupply, LpCore};
 use oer_soc_espressif_esp32s31_ip_pvt_block::VoltageMonitor;
 use oer_soc_espressif_esp32s31_pac::{
-    hp_alive_sys, hp_sys_clkrst, instances, iomux_mspi_pin, lp_aonclkrst,
+    clic, hp_alive_sys, hp_apm, hp_mem_apm, hp_sys_clkrst, instances, iomux_mspi_pin, lp_aonclkrst,
+    lp_apm,
     ownership::{
-        BootPeripherals, CoreVoltagePeripherals, InterruptMatrixPeripherals, Partitions,
-        SocPeripherals, WatchdogPeripherals,
+        AxiDmaPeripherals, BluetoothControllerPeripherals, BluetoothInterruptPeripherals,
+        BootPeripherals, CoreVoltagePeripherals, Ieee802154Peripherals, InterruptMatrixPeripherals,
+        ModemEtmPeripherals, Partitions, PmuWakePeripherals, RadioClockPeripherals,
+        RadioPhyPeripherals, SharedBasebandPeripherals, SlowClockCalibrationPeripherals,
+        SocPeripherals, SupplyFusesPeripherals, UnreachedPhyPeripherals,
+        UnreadCoexistencePeripherals, WatchdogPeripherals,
     },
     pmu,
 };
@@ -59,7 +64,7 @@ use crate::{
     },
     system::boot::{
         AnalogBus, BootClockTree, Clocks, EarlyConsole, FlashParts as BootFlashParts, PsramParts,
-        Soc,
+        SharedClockTree, Soc,
     },
     system::platform::{
         InterruptBlocks,
@@ -202,8 +207,8 @@ impl Root {
 
     /// Split the reset claim into bootstrap owners without installing the
     /// console, opening clocks or checking the timer. Startup belongs to the
-    /// family platform-bootstrap runner. Unused partitions are dropped.
-    pub fn into_bootstrap(self) -> Bootstrap {
+    /// family platform-bootstrap runner. What it does not use is in [`Bootstrap::rest`].
+    pub fn into_bootstrap(self) -> Bootstrap<impl Sized> {
         let Partitions {
             usb_serial_jtag,
             core_control,
@@ -218,7 +223,42 @@ impl Root {
             supply_fuses,
             core_voltage,
             temperature_sensor,
-            ..
+            // What the bootstrap has no hand in: the program takes it anew, by its own root.
+            uart0_clock,
+            efuse,
+            entropy,
+            reset_cause,
+            timer_group0,
+            timer_group1,
+            software_interrupt_0,
+            software_interrupt_1,
+            software_interrupt_2,
+            software_interrupt_3,
+            interrupt_matrix,
+            wifi_mac,
+            wifi_rx_dma,
+            wifi_interrupts,
+            mac_local_time,
+            sleep,
+            pmu_wake,
+            secondary_launch,
+            cache_counters,
+            unread_coexistence,
+            coexistence,
+            bluetooth,
+            bluetooth_interrupts,
+            shared_radio,
+            shared_baseband,
+            unreached_phy,
+            modem_etm,
+            ieee802154,
+            debug,
+            bus_monitor,
+            crypto_clock,
+            ecc,
+            aes,
+            sha,
+            axi_dma,
         } = self.partitions;
         let console = usb::parts(usb_serial_jtag);
         let SocPeripherals {
@@ -249,18 +289,133 @@ impl Root {
             iomux_mspi_psram_pins,
             lp_ana_brownout,
         } = boot;
-        // The bootstrap leaves timer group one alone: its parts end here.
         let WatchdogPeripherals {
             timg0_wdt,
             lp_wdt,
             lp_wdt_swd,
-            timg1_wdt: _,
+            timg1_wdt,
             hp_sys_clkrst_timg0,
-            hp_sys_clkrst_timg1: _,
+            hp_sys_clkrst_timg1,
         } = watchdog;
+        let RadioClockPeripherals {
+            hp_sys_clkrst_radio,
+            pmu_modem_gating,
+            modem_syscon_clocks,
+            modem_syscon_resets,
+            modem_lpcon_chip_clocks,
+            modem_lpcon_power,
+            lp_aon_radio_clock,
+        } = radio_clocks;
+        let RadioPhyPeripherals {
+            pmu_radio,
+            pmu_active_ck_power,
+            modem_syscon_radio,
+            phy_agc_oracle_fe,
+            phy_agc_oracle_wifi_bb,
+            phy_agc_oracle_wifi_bb_brx,
+            phy_baseband_config_oracle_fe,
+            phy_baseband_config_oracle_wifi_mac,
+            phy_baseband_config_oracle_wifi_bb,
+            phy_clock_oracle_fe,
+            phy_clock_oracle_wifi_bb,
+            phy_fedata_recovered,
+            phy_frequency_channel_oracle_fe,
+            phy_frequency_channel_oracle_wifi_mac,
+            phy_frequency_channel_oracle_wifi_bb,
+            phy_iq_estimator_oracle,
+            modem_lpcon_phy_tick,
+            lp_aon_clkrst,
+            phy_memory,
+            phy_pbus,
+            phy_rx_dco_oracle,
+        } = radio_phy;
+        let rest = (
+            (
+                uart0_clock,
+                efuse,
+                entropy,
+                reset_cause,
+                timer_group0,
+                timer_group1,
+                software_interrupt_0,
+                software_interrupt_1,
+                software_interrupt_2,
+                software_interrupt_3,
+            ),
+            (
+                interrupt_matrix,
+                wifi_mac,
+                wifi_rx_dma,
+                wifi_interrupts,
+                mac_local_time,
+                sleep,
+                pmu_wake,
+                secondary_launch,
+                cache_counters,
+                unread_coexistence,
+            ),
+            (
+                coexistence,
+                bluetooth,
+                bluetooth_interrupts,
+                shared_radio,
+                shared_baseband,
+                unreached_phy,
+                modem_etm,
+                ieee802154,
+                debug,
+                bus_monitor,
+                crypto_clock,
+                ecc,
+                aes,
+                sha,
+                axi_dma,
+            ),
+            (timg1_wdt, hp_sys_clkrst_timg1),
+            (hp_sys_clkrst_radio, modem_syscon_resets, modem_lpcon_power),
+            (
+                modem_syscon_radio,
+                phy_agc_oracle_fe,
+                phy_agc_oracle_wifi_bb,
+                phy_agc_oracle_wifi_bb_brx,
+                phy_baseband_config_oracle_fe,
+                phy_baseband_config_oracle_wifi_mac,
+                phy_baseband_config_oracle_wifi_bb,
+                phy_clock_oracle_fe,
+                phy_clock_oracle_wifi_bb,
+                phy_fedata_recovered,
+            ),
+            (
+                phy_frequency_channel_oracle_fe,
+                phy_frequency_channel_oracle_wifi_mac,
+                phy_frequency_channel_oracle_wifi_bb,
+                phy_iq_estimator_oracle,
+                modem_lpcon_phy_tick,
+                lp_aon_clkrst,
+                phy_memory,
+                phy_pbus,
+                phy_rx_dco_oracle,
+            ),
+            (
+                self.pending,
+                self.table,
+                self.core_control,
+                self.uart0_clock,
+                self.debug_status,
+            ),
+            (
+                self.pending_sources,
+                self.unserved_lines,
+                self.cpu0_line,
+                self.cpu1_line,
+                self.clock_counter,
+            ),
+            (self.hart1_mail, self.hart1_work, self.console_events),
+        );
         let (sensor, sensor_supply) =
             crate::peripherals::temperature_sensor::parts(temperature_sensor);
         Bootstrap {
+            rest,
             rights: self.rights,
             sensor,
             sensor_supply,
@@ -275,12 +430,8 @@ impl Root {
                 CoreControlRegisters::new(core_control),
             ),
             radio_power: RadioPower {
-                supply: oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply::new(
-                    radio_phy.pmu_radio,
-                ),
-                gating: oer_soc_espressif_esp32s31_ip_pmu_block::ModemGating::new(
-                    radio_clocks.pmu_modem_gating,
-                ),
+                supply: oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply::new(pmu_radio),
+                gating: oer_soc_espressif_esp32s31_ip_pmu_block::ModemGating::new(pmu_modem_gating),
             },
             brownout: oer_ip_espressif_lp_ana_block::BrownoutDetector::new(lp_ana_brownout),
             analog: AnalogBus::new(
@@ -289,8 +440,8 @@ impl Root {
                     analog_bus.phy_i2c_command_ram,
                 ),
                 crate::system::boot::AnalogMasterClock::new(
-                    radio_clocks.modem_lpcon_chip_clocks,
-                    radio_clocks.modem_syscon_clocks,
+                    modem_lpcon_chip_clocks,
+                    modem_syscon_clocks,
                 ),
             ),
             timer_group0: TimerGroup0Clock::new(hp_sys_clkrst_timg0),
@@ -304,8 +455,8 @@ impl Root {
                 hp_alive_sys_pll_clock,
                 pmu_boot_clock,
             ),
-            active_power: ActivePower::new(radio_phy.pmu_active_ck_power),
-            lp_fast_clock: LpFastClock::new(radio_clocks.lp_aon_radio_clock),
+            active_power: ActivePower::new(pmu_active_ck_power),
+            lp_fast_clock: LpFastClock::new(lp_aon_radio_clock),
             psram: psram_parts(
                 hp_sys_clkrst_psram_clock,
                 memspi2_psram,
@@ -341,9 +492,8 @@ impl Root {
         speaks: oer_soc_espressif_family_drivers_usb_serial_jtag::early::Speaks,
         dma: core::ops::Range<usize>,
     ) -> Unadopted {
-        // Every part the runtime does not take is named here, with who left it as it
-        // is. To let one go writes nothing: what ran runs on, and no code reaches its
-        // words until a reset.
+        // Every part that the program has no hand in is named here and goes into `kept`, with who
+        // left it as it is. To keep one writes nothing: what ran runs on.
         let Partitions {
             usb_serial_jtag,
             core_control,
@@ -351,7 +501,7 @@ impl Root {
             efuse,
             // The measured supply: the bootstrap read it for the memory this program runs
             // from.
-            supply_fuses: _,
+            supply_fuses,
             core_voltage,
             entropy,
             reset_cause,
@@ -367,24 +517,24 @@ impl Root {
             wifi_interrupts,
             mac_local_time,
             // Read-only status words: nothing runs by them.
-            pmu_wake: _,
+            pmu_wake,
             radio_clocks,
             radio_phy,
             coexistence,
             // The arbiter's words of a second radio, which is not in the build.
-            unread_coexistence: _,
+            unread_coexistence,
             // Neither Bluetooth nor IEEE 802.15.4 has code here: neither the
             // bootstrap nor this stage writes the four partitions' words, nor the
             // event matrix's.
-            bluetooth: _,
-            bluetooth_interrupts: _,
+            bluetooth,
+            bluetooth_interrupts,
             shared_radio,
             // The baseband of the two radios that are not in the build, and what of the PHY no
             // operation reaches: whole, as they came.
-            shared_baseband: _,
-            unreached_phy: _,
-            modem_etm: _,
-            ieee802154: _,
+            shared_baseband,
+            unreached_phy,
+            modem_etm,
+            ieee802154,
             boot,
             soc,
             analog_bus,
@@ -402,9 +552,9 @@ impl Root {
             sleep,
             // The bootstrap measured RC_SLOW by timer group zero's frequency counter
             // (`drivers/lp-clocks`); the runtime measures nothing.
-            slow_clock_calibration: _,
+            slow_clock_calibration,
             // Nothing transfers by this controller.
-            axi_dma: _,
+            axi_dma,
         } = self.partitions;
         let BootPeripherals {
             hp_sys_clkrst_boot_clock,
@@ -412,12 +562,12 @@ impl Root {
             hp_sys_clkrst_psram_clock,
             // The clocks of the caches, which the bootstrap opened and this program runs
             // through.
-            hp_sys_clkrst_cache_clock: _,
+            hp_sys_clkrst_cache_clock,
             lp_aon_clkrst_cpll,
             lp_aon_clkrst_memory_pll,
             pmu_boot_clock,
             // The third core, which the bootstrap holds for the program's life.
-            pmu_lp_core: _,
+            pmu_lp_core,
             hp_alive_sys_pll_clock,
             cache_boot,
             spi0_flash,
@@ -430,9 +580,9 @@ impl Root {
         } = boot;
         let SocPeripherals {
             // The access paths' filters, which the bootstrap opened.
-            lp_apm_filter: _,
-            hp_apm_filter: _,
-            hp_mem_apm_filter: _,
+            lp_apm_filter,
+            hp_apm_filter,
+            hp_mem_apm_filter,
             trng_init,
             lp_periclkrst_rng_init,
             hp_sys_clkrst_systimer,
@@ -452,7 +602,7 @@ impl Root {
             clic_observer: [clic_observer0, clic_observer1],
             clic_pending: (pending0, pending1),
             // Hart 0's way to hart 1's bytes has no user.
-            clic_pending_other: (_, pending0_from_hart_1),
+            clic_pending_other: (pending1_from_hart_0, pending0_from_hart_1),
             clic_enables,
             interrupt_core0,
             interrupt_core0_status,
@@ -479,6 +629,34 @@ impl Root {
             unserved_right: self.unserved_lines,
             clic_enables1: enables1,
         };
+        // The program's own bootstrap switched the tree on.
+        let (trunk, shares) = Trunk::handed_over(hp_sys_clkrst_boot_clock);
+        let kept = Kept {
+            psram: psram_parts(
+                hp_sys_clkrst_psram_clock,
+                memspi2_psram,
+                memspi2_psram_mmu,
+                memspi3_psram,
+                iomux_mspi_psram_pins,
+            ),
+            cache_clock: hp_sys_clkrst_cache_clock,
+            lp_core: pmu_lp_core,
+            lp_apm_filter,
+            hp_apm_filter,
+            hp_mem_apm_filter,
+            supply_fuses,
+            slow_clock_calibration,
+            pmu_wake,
+            pending1_from_hart_0,
+            unread_coexistence,
+            bluetooth,
+            bluetooth_interrupts,
+            shared_baseband,
+            unreached_phy,
+            modem_etm,
+            ieee802154,
+            axi_dma,
+        };
         Unadopted {
             console: EarlyConsole::new(usb::parts(usb_serial_jtag), speaks),
             core_control: adoption::CoreParts {
@@ -501,20 +679,17 @@ impl Root {
                 super_watchdog: oer_ip_espressif_rtc_wdt_block::SuperWatchdog::new(lp_wdt_swd),
             },
             resources: adoption::RuntimeResources {
-                clocks: Clocks::received(clock_tree(
-                    hp_sys_clkrst_boot_clock,
-                    lp_aon_clkrst_cpll,
-                    lp_aon_clkrst_memory_pll,
-                    hp_alive_sys_pll_clock,
-                    pmu_boot_clock,
-                )),
-                psram: ProgramMemory::received(psram_parts(
-                    hp_sys_clkrst_psram_clock,
-                    memspi2_psram,
-                    memspi2_psram_mmu,
-                    memspi3_psram,
-                    iomux_mspi_psram_pins,
-                )),
+                clocks: Clocks::handed_over(
+                    SharedClockTree {
+                        trunk,
+                        divider: CpllDivider::new(lp_aon_clkrst_cpll),
+                        memory_divider: MemoryPllDivider::new(lp_aon_clkrst_memory_pll),
+                        gates: PllGates::new(hp_alive_sys_pll_clock),
+                        power: BootPower::new(pmu_boot_clock),
+                    },
+                    shares,
+                ),
+                kept,
                 rights: self.rights,
                 console_events: self.console_events,
                 table: self.table,
@@ -647,18 +822,40 @@ const fn psram_parts(
     }
 }
 
-/// The PSRAM that a program runs from, as its bootstrap brought it up. It has no operation:
-/// who has it keeps it.
-#[must_use = "the platform keeps the memory that the program runs from"]
-pub struct ProgramMemory {
-    _psram: PsramParts,
+/// The parts of the chip that the program has no hand in: the PSRAM that it runs from, as its
+/// bootstrap brought it up, what else that set and leaves, and the blocks that nothing uses. It has no operation:
+/// who has it keeps it, and with it every part of the root is somebody's. It has no size.
+#[must_use = "the platform keeps what the program has no hand in"]
+#[expect(
+    dead_code,
+    reason = "nobody has a use of a part for as long as the program runs: they are kept for its end, which makes the root of them again (tasks/761)"
+)]
+pub struct Kept {
+    psram: PsramParts,
+    cache_clock: hp_sys_clkrst::HpSysClkrstCacheClock,
+    lp_core: pmu::PmuLpCore,
+    lp_apm_filter: lp_apm::LpApmFilter,
+    hp_apm_filter: hp_apm::HpApmFilter,
+    hp_mem_apm_filter: hp_mem_apm::HpMemApmFilter,
+    supply_fuses: SupplyFusesPeripherals,
+    slow_clock_calibration: SlowClockCalibrationPeripherals,
+    pmu_wake: PmuWakePeripherals,
+    pending1_from_hart_0: clic::ClicPendingOther<0>,
+    unread_coexistence: UnreadCoexistencePeripherals,
+    bluetooth: BluetoothControllerPeripherals,
+    bluetooth_interrupts: BluetoothInterruptPeripherals,
+    shared_baseband: SharedBasebandPeripherals,
+    unreached_phy: UnreachedPhyPeripherals,
+    modem_etm: ModemEtmPeripherals,
+    ieee802154: Ieee802154Peripherals,
+    axi_dma: AxiDmaPeripherals,
 }
 
-impl ProgramMemory {
-    const fn received(psram: PsramParts) -> Self {
-        Self { _psram: psram }
+const _: () = {
+    if size_of::<Kept>() != 0 {
+        panic!("to keep a part costs a program nothing");
     }
-}
+};
 
 /// What supplies the harts' domain and the LP system.
 pub struct CoreVoltageParts {
@@ -703,7 +900,10 @@ impl RadioPower {
 /// the brownout detector, the analog bus, the three watchdogs the bootstrap takes over, the
 /// clock, PLL power, PSRAM, cache and flash owners, and the MMU windows.
 #[must_use = "the bootstrap's owners bring the chip up"]
-pub struct Bootstrap {
+pub struct Bootstrap<R> {
+    /// Every part of the root that the bootstrap has no hand in, kept until it jumps. The program
+    /// makes a root of its own, so these are joined with nobody and have no names.
+    pub rest: R,
     /// The bootstrap's rights to its own places.
     pub rights: ProgramRights,
     /// The early writer's parts, not yet installed.

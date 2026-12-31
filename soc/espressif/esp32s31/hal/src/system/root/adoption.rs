@@ -95,7 +95,7 @@ pub struct HandedOver {
 /// Remaining unstarted resources.
 pub(super) struct RuntimeResources {
     pub(super) clocks: Clocks,
-    pub(super) psram: super::ProgramMemory,
+    pub(super) kept: super::Kept,
     pub(super) rights: super::ProgramRights,
     pub(super) console_events: Right<ConsoleEvents>,
     pub(super) table: Right<TableRight>,
@@ -154,8 +154,8 @@ pub struct PlatformParts {
     pub table: Right<TableRight>,
     /// What hart 1 is brought up with, for an image that runs it.
     pub hart1: Hart1Parts,
-    /// The memory the program runs from, for the platform to keep.
-    pub psram: super::ProgramMemory,
+    /// What the program has no hand in, for the platform to keep.
+    pub kept: super::Kept,
 }
 
 /// The system timer, and the one right to the cell in which every clock finds its counter.
@@ -289,7 +289,7 @@ impl Unadopted {
         crate::system::platform::port::publish_debug_status(debug, debug_right);
         let RuntimeResources {
             clocks,
-            psram,
+            kept,
             rights,
             console_events,
             table,
@@ -327,7 +327,7 @@ impl Unadopted {
         let (entropy, random) = EntropyRegisters::taken(trng, generator);
         Ok(PlatformParts {
             table,
-            psram,
+            kept,
             hart1,
             interrupts: InterruptBlocks::new(interrupt_matrix),
             hardware: Hardware {

@@ -47,7 +47,8 @@ pub struct SharedClockTree {
 /// the words that move the harts' clock or a PLL.
 #[must_use = "without the tree's shares nothing says that it runs from the tree"]
 pub struct Clocks {
-    tree: BootClockTree,
+    tree: SharedClockTree,
+    shares: Shares,
 }
 
 impl Clocks {
@@ -55,33 +56,17 @@ impl Clocks {
     /// [`CpuProfile::DEFAULT`], or ends the start.
     pub const HARTS: Hertz = CpuProfile::DEFAULT.clock().rates.cpu;
 
-    pub(crate) const fn received(tree: BootClockTree) -> Self {
-        Self { tree }
+    /// The tree over the root's words, as the bootstrap of the same image left it: the 480 MHz PLL
+    /// on, and its shares not yet given.
+    pub(crate) const fn handed_over(tree: SharedClockTree, shares: Shares) -> Self {
+        Self { tree, shares }
     }
 
     /// The tree runs, and each of `Shares` is one holder's. Writes nothing and reads
-    /// nothing back: the bootstrap of the same image held the PLL on.
+    /// nothing back.
     pub fn running(self) -> (RunningClocks, Shares) {
-        let BootClockTree {
-            clocks,
-            divider,
-            memory_divider,
-            gates,
-            power,
-        } = self.tree;
-        let (trunk, shares) = clocks.share_out();
-        (
-            RunningClocks {
-                tree: SharedClockTree {
-                    trunk,
-                    divider,
-                    memory_divider,
-                    gates,
-                    power,
-                },
-            },
-            shares,
-        )
+        let Self { tree, shares } = self;
+        (RunningClocks { tree }, shares)
     }
 }
 

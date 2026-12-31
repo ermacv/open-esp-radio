@@ -9,7 +9,7 @@ use oer_portable_machine_model::{JournalLog, Probe};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 use super::*;
-use crate::{BootClocks, HpSysClkrstBootClock};
+use crate::{HpSysClkrstBootClock, Trunk};
 use crypto_ctrl0::RegCryptoClkSrcSel;
 
 type Log = JournalLog<FromFacts>;
@@ -48,11 +48,10 @@ fn steps(
             instances::HpSysClkrst,
         ))),
     );
-    let (_trunk, shares) = BootClocks::new(HpSysClkrstBootClock::new(Block::hooked_at(
+    let (_trunk, shares) = Trunk::handed_over(HpSysClkrstBootClock::new(Block::hooked_at(
         &log,
         instances::HpSysClkrst,
-    )))
-    .share_out();
+    )));
     body(words.sharing(shares.crypto));
     /// The two words that the operations store.
     enum Stored {
