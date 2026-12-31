@@ -765,23 +765,6 @@ impl HeOperation {
         let [_, _, _, _, first, second] = self.fields.to_bytes();
         HeMcsMap::from_bytes([first, second])
     }
-
-    /// Return the BSS color published in an HE-SIG-A1 transmit vector.
-    ///
-    /// SOURCE(esp32s31): complete `libnet80211[ieee80211_he.o]::ieee80211_parse_heopr` passes HE Operation byte-six bit seven inverted
-    /// as the enable argument, bit six as the partial-color argument and bits
-    /// 5:0 as the color to `hal_he_set_bss_color`. Complete
-    /// `libpp[hal_mac_ctl.o]::hal_he_get_bss_color` returns zero
-    /// whenever that enable bit is clear. Keeping the advertised numeric
-    /// color separate from this effective transmit value prevents a disabled
-    /// BSS color such as `0xae` from becoming active color 46.
-    pub const fn effective_bss_color(self) -> BssColor {
-        if self.bss_color_enabled() {
-            self.bss_color()
-        } else {
-            BssColor::ZERO
-        }
-    }
 }
 
 /// Bounded HE peer state consumed by a chip-specific register backend:
