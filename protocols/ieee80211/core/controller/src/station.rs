@@ -18,6 +18,7 @@ use oer_protocols_ieee80211_core_arbiter::{
 use oer_protocols_ieee80211_core_datapath::engine::{StationCommand, StationEnd};
 use oer_protocols_ieee80211_core_installation::Unreached;
 use oer_protocols_ieee80211_core_installation::mover::{Move, Window};
+use oer_protocols_ieee80211_core_roles_sta::association::HeDemand;
 use oer_protocols_ieee80211_core_roles_sta::events::StaEvent;
 use oer_protocols_ieee80211_core_roles_sta::machine::{
     BackgroundScanEnd, BeaconsStand, CommandRefusal, ConnectCommand, DisconnectCommand, PermitsAt,
@@ -104,6 +105,8 @@ pub struct Link {
     pub bssid: Bssid,
     pub channel: Channel,
     pub phy: PhyMode,
+    /// Whether the station meets what the network asks of its members with HE.
+    pub demand: HeDemand,
     /// How it is protected: by which of the two a network of WPA2 and WPA3 was joined.
     pub security: LinkSecurity,
 }
@@ -466,12 +469,14 @@ impl<'id, T: StaTypes, C: InstanceChannel> Side<'id, T, C> {
                         bssid,
                         channel,
                         phy,
+                        demand,
                         security,
                     } => {
                         let link = Link {
                             bssid,
                             channel,
                             phy,
+                            demand,
                             security,
                         };
                         self.wish.runs();

@@ -2,7 +2,7 @@
 //! without HE, and what it makes of the Association Response.
 
 use super::*;
-use crate::association::{NotNegotiated, StaHePower, StaPhyRequest};
+use crate::association::{HeDemand, NotNegotiated, StaHePower, StaPhyRequest};
 use oer_protocols_ieee80211_core_datapath::plane::BssData;
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode;
 use oer_protocols_ieee80211_core_upper_mac::protection::{TxopRtsThreshold, Widest};
@@ -450,6 +450,46 @@ fn a_response_that_no_longer_admits_he_is_refused() {
     let mut capability = HE_CAPABILITY;
     capability[20..24].copy_from_slice(&[0xff; 4]);
     refused_he(answered(&[&capability, &HE_OPERATION]));
+}
+
+/// A network of one stream whose basic set is all zeroes, eight streams of each member: under the policy that
+/// disregards it the request and the link are HE ones, and the end of the Connect says that a demand was
+/// disregarded; under the one that is bound the request has nothing of HE.
+#[test]
+fn a_basic_set_beyond_its_own_access_point_is_what_the_policy_says() {
+    let mut operation = HE_OPERATION;
+    operation[7..9].copy_from_slice(&[0; 2]);
+    for unmet in [UnmetHe::Disregarded, UnmetHe::Binding] {
+        installed(|mint| {
+            let mut world = World::new(mint, 3);
+            world.station.config.association = &ELEMENTS;
+            world.station.config.policy.unmet_he = unmet;
+            let profile = world.station.profile.as_mut();
+            profile.expect("the world's profile").phy = prefer();
+            let network =
+                access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::Ht);
+            let network = with_element(&with_element(&network, &HE_CAPABILITY), &operation);
+            let request = join(&mut world, 0, 1, &network);
+            let asks_he = request[28..]
+                .windows(HE_CAPABILITY.len())
+                .any(|window| window == HE_CAPABILITY);
+            world.receive(at(31), &response(&[&HE_CAPABILITY, &operation]));
+            assert!(world.station.is_connected());
+            let link = world
+                .completed
+                .iter()
+                .find_map(|terminal| match terminal.outcome {
+                    StaCommandOutcome::Connected { phy, demand, .. } => Some((phy, demand)),
+                    _ => None,
+                });
+            use oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode;
+            let (he, expected) = match unmet {
+                UnmetHe::Disregarded => (true, (PhyMode::HE, HeDemand::Disregarded)),
+                UnmetHe::Binding => (false, (PhyMode::ht(Width::Mhz20), HeDemand::Met)),
+            };
+            assert_eq!((asks_he, link), (he, Some(expected)));
+        });
+    }
 }
 
 /// An access point of HE-MCS 0 to 7 alone, which asks no more of its members, has an HE link.
@@ -977,7 +1017,13 @@ fn the_negotiation_takes_the_admitted_format_first_then_the_width() {
         for (column, (access_point, expected)) in
             [&n, &h, &w, &eh, &ew].into_iter().zip(expected).enumerate()
         {
-            let decided = negotiate(asked, Some(power()), access_point, &[below], scanned);
+            let decided = negotiate(
+                asked,
+                (Some(power()), UnmetHe::Binding),
+                access_point,
+                &[below],
+                scanned,
+            );
             assert_eq!(
                 decided.map(|(channel, phy)| (channel, phy.mode())),
                 expected.ok_or(NotNegotiated::NoAdmittedFormat),
@@ -1005,7 +1051,7 @@ fn the_negotiation_takes_the_admitted_format_first_then_the_width() {
     let decided = |formats| {
         negotiate(
             &request(formats, Width::Mhz20),
-            Some(power()),
+            (Some(power()), UnmetHe::Binding),
             &bare,
             &[below],
             scanned,

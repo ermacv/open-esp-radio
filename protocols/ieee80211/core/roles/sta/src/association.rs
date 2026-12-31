@@ -26,26 +26,54 @@ use oer_protocols_ieee80211_wire::station::{HeUlMuPowerCapability, StaPowerCapab
 use oer_protocols_ieee80211_wire::station_beacon::HtOperationSaid;
 use oer_protocols_ieee80211_wire::status::StatusCode;
 
-/// Whether a station over a port of `K` is an HE one in the BSS of these: the access point has one
+use crate::policy::UnmetHe;
+
+/// Whether the station meets what its network's basic HE set asks of its members.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HeDemand {
+    /// It does, or the link is one without HE, of which nothing of HE is asked.
+    Met,
+    /// It does not, and neither does the access point: it was disregarded ([`UnmetHe::Disregarded`]).
+    Disregarded,
+}
+
+/// How a station over a port of `K` is an HE one in the BSS of these: the access point has one
 /// stream of HE both ways, and the port has each HE-MCS and each stream that the BSS asks of its
 /// members, both ways. A station that lacks one does not join as an HE one
-/// (IEEE Std 802.11-2024, 26.17.1).
+/// (IEEE Std 802.11-2024, 26.17.1), unless the access point lacks one of them itself and `unmet` disregards
+/// that. `None`: it is none.
 fn he_serves<K: Ieee80211Capabilities>(
     capabilities: HeCapabilities,
     operation: HeOperation,
-) -> bool {
-    capabilities.has_one_stream() && operation.basic_mcs_nss().is_within(K::CAPS.he_one_stream())
+    unmet: UnmetHe,
+) -> Option<HeDemand> {
+    let asked = operation.basic_mcs_nss();
+    if !capabilities.has_one_stream() {
+        return None;
+    }
+    if asked.is_within(K::CAPS.he_one_stream()) {
+        return Some(HeDemand::Met);
+    }
+    let its_own = asked.is_met_by(capabilities.receive_mcs_map)
+        && asked.is_met_by(capabilities.transmit_mcs_map);
+    match unmet {
+        UnmetHe::Disregarded if !its_own => Some(HeDemand::Disregarded),
+        UnmetHe::Disregarded | UnmetHe::Binding => None,
+    }
 }
 
 /// Whether `access_point` offers HE as a station over a port of `K` needs it: both of its elements, which
 /// parse and say what [`he_serves`] asks.
 fn he_offered<K: Ieee80211Capabilities>(
     access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
+    unmet: UnmetHe,
 ) -> bool {
     let capabilities = parse_he_capabilities(access_point.he_capability_ie_bytes());
     let operation = parse_he_operation(access_point.he_operation_ie_bytes());
     match (capabilities, operation) {
-        (Ok(capabilities), Ok(operation)) => he_serves::<K>(capabilities, operation),
+        (Ok(capabilities), Ok(operation)) => {
+            he_serves::<K>(capabilities, operation, unmet).is_some()
+        }
         _ => false,
     }
 }
@@ -56,7 +84,7 @@ fn he_offered<K: Ieee80211Capabilities>(
 ///
 /// Hash to element is met whatever key the join takes: the station has it, and networks that take a
 /// pre-shared key beside SAE ask for it too.
-fn unmet(
+fn not_met(
     access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
     format: PhyFormat,
 ) -> Option<MembershipSelector> {
@@ -276,7 +304,8 @@ impl<K: Ieee80211Capabilities> StaPhyRequest<K> {
 /// one that the station's port does not send, the station is no HT station there, and no HE one
 /// (IEEE Std 802.11-2024, 6.5.4.2.4), and joins at 40 MHz only with each of them at that width
 /// (11.15.2). Where its Basic HE-MCS And NSS Set names what the port has not, the station is no HE
-/// station there and joins as an HT one, whose request says nothing of HE.
+/// station there and joins as an HT one, whose request says nothing of HE; where the access point itself has
+/// not all of that set, `unmet` says what the demand is.
 ///
 /// The network may ask of its members what the format that is chosen so does not meet
 /// ([`NotNegotiated::NotAMember`]).
@@ -290,13 +319,13 @@ impl<K: Ieee80211Capabilities> StaPhyRequest<K> {
 /// [`NotNegotiated`].
 pub fn negotiate<C: InstanceChannel>(
     request: &StaPhyRequest<C::Caps>,
-    he_power: Option<StaHePower>,
+    (he_power, unmet): (Option<StaHePower>, UnmetHe),
     access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
     wide: &[C],
     scanned: C,
 ) -> Result<(C, NegotiatedPhy), NotNegotiated> {
-    let (channel, phy) = chosen(*request, he_power, access_point, wide, scanned)?;
-    match unmet(access_point, phy.mode().format()) {
+    let (channel, phy) = chosen(*request, (he_power, unmet), access_point, wide, scanned)?;
+    match not_met(access_point, phy.mode().format()) {
         Some(asked) => Err(NotNegotiated::NotAMember(asked)),
         None => Ok((channel, phy)),
     }
@@ -305,7 +334,7 @@ pub fn negotiate<C: InstanceChannel>(
 /// The format and the width of [`negotiate`], whatever the network asks of its members.
 fn chosen<C: InstanceChannel>(
     request: StaPhyRequest<C::Caps>,
-    he_power: Option<StaHePower>,
+    (he_power, unmet): (Option<StaHePower>, UnmetHe),
     access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
     wide: &[C],
     scanned: C,
@@ -324,7 +353,7 @@ fn chosen<C: InstanceChannel>(
     let is_ht = has_basic(scanned.channel(), PpduBandwidth::Mhz20);
     if formats.contains(PhyFormat::He)
         && is_ht
-        && he_offered::<C::Caps>(access_point)
+        && he_offered::<C::Caps>(access_point, unmet)
         && let Some(he_power) = he_power
     {
         return Ok((
@@ -411,6 +440,8 @@ pub struct StaAssociatedPeer {
     pub beacons: oer_protocols_ieee80211_wire::tsf::BeaconInterval,
     /// What it said last of the network's width.
     pub width: NetworkWidth,
+    /// Whether the station meets what its basic HE set asks.
+    pub demand: HeDemand,
 }
 
 /// What an access point said last of how wide its network is, in two elements that come apart.
@@ -532,7 +563,7 @@ impl StaAssociatedPeer {
     /// elements of the response are the link's, and the scan's chose the request; where a response to
     /// an HT request has no HT Capabilities the link is a non-HT one, if the request admits that. An HE20 association takes
     /// its HE facts from the response's HE elements, which must admit HE20
-    /// as the scanned ones did; the scan's HE elements serve other modes. The
+    /// as the scanned ones did, by the same `unmet`; the scan's HE elements serve other modes. The
     /// packet padding is the HE association's, read with its peer state; an
     /// association without HE reads none.
     ///
@@ -546,7 +577,7 @@ impl StaAssociatedPeer {
         access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
         erp: oer_protocols_ieee80211_wire::protection::ErpProtection,
         response: &oer_protocols_ieee80211_wire::station::AssociationResponse,
-        (formats, phy): (Set<PhyFormat>, NegotiatedPhy),
+        (formats, phy, unmet): (Set<PhyFormat>, NegotiatedPhy, UnmetHe),
         channel: C,
     ) -> Result<Self, StaAssociatedPeerError> {
         use oer_protocols_ieee80211_wire::{
@@ -555,6 +586,7 @@ impl StaAssociatedPeer {
         if response.status_code != StatusCode::SUCCESS {
             return Err(StaAssociatedPeerError::Rejected(response.status_code));
         }
+        let mut demand = HeDemand::Met;
         let format = match phy {
             NegotiatedPhy::NonHt => PeerFormat::NonHt,
             NegotiatedPhy::Ht { width, .. } => match response.ht_peer {
@@ -574,9 +606,8 @@ impl StaAssociatedPeer {
                     .map_err(StaAssociatedPeerError::HeCapabilities)?;
                 let said =
                     parse_he_operation(operation).map_err(StaAssociatedPeerError::HeOperation)?;
-                if !he_serves::<C::Caps>(capabilities, said) {
-                    return Err(StaAssociatedPeerError::HeUnsupported);
-                }
+                demand = he_serves::<C::Caps>(capabilities, said, unmet)
+                    .ok_or(StaAssociatedPeerError::HeUnsupported)?;
                 let state = parse_he_peer_state(capability, operation)
                     .map_err(StaAssociatedPeerError::HePeer)?;
                 // SOURCE(esp32s31): complete pinned `libnet80211.a[wl_cnx.o]::ic_set_sta`
@@ -630,6 +661,7 @@ impl StaAssociatedPeer {
         Ok(Self {
             format,
             width,
+            demand,
             beacons: access_point.beacon_interval,
             legacy_rates:
                 oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates::from_rate_elements(

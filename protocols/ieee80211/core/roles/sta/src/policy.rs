@@ -33,6 +33,24 @@ pub struct StaPolicy {
     pub frame: NonZeroDuration,
     /// How long a silent access point is waited for.
     pub link: StaLinkPolicy,
+    /// What a network's demand of HE is that its own access point does not meet.
+    pub unmet_he: UnmetHe,
+}
+
+/// What it is to the station that a network's Basic HE-MCS And NSS Set asks for what its own access point
+/// does not have, by its HE Capabilities. A set that the access point has and the station's port has not is
+/// binding under either.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UnmetHe {
+    /// A fault of the network's, which asks for nothing: it is joined with HE.
+    //
+    // DEPARTURE: IEEE Std 802.11-2024, 26.17.1, asks that a STA that lacks what the set names does not join
+    // the BSS as an HE one. The station joins with HE. A telephone of 2021 is known to say all zeroes as an access
+    // point, eight streams of each member, and has not eight itself (Linux, `net/mac80211/mlme.c`,
+    // `ieee80211_verify_sta_he_mcs_support`). The owner's word, 2026-12-31.
+    Disregarded,
+    /// By the letter: it is joined without HE.
+    Binding,
 }
 
 #[cfg(test)]

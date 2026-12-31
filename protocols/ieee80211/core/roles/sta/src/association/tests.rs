@@ -11,7 +11,7 @@ mod associated_peer {
         station_beacon::HtOperationSaid,
     };
 
-    use super::super::{StaAssociatedPeer, StaAssociatedPeerError};
+    use super::super::{HeDemand, StaAssociatedPeer, StaAssociatedPeerError, UnmetHe};
     use oer_protocols_ieee80211_contracts_lower_mac::{
         Band, Ieee80211Capabilities, LowerMacCapabilities, PhyFormat,
     };
@@ -108,7 +108,7 @@ mod associated_peer {
             &he_access_point(),
             oer_protocols_ieee80211_wire::protection::ErpProtection::NONE,
             &response(0),
-            (ANY, he_mode()),
+            (ANY, he_mode(), UnmetHe::Binding),
             channel_6(),
         )
         .unwrap();
@@ -132,7 +132,7 @@ mod associated_peer {
             &he_access_point(),
             oer_protocols_ieee80211_wire::protection::ErpProtection::NONE,
             &response(0),
-            (ANY, ht_mode()),
+            (ANY, ht_mode(), UnmetHe::Binding),
             channel_6(),
         )
         .unwrap();
@@ -175,8 +175,14 @@ mod associated_peer {
         let formats = PhyFormat::He.set().union(PhyFormat::Ht.set());
         let request = StaPhyRequest::<TwoBands>::new(formats, Width::Mhz20).unwrap();
         let offers = |access_point: &ScanRecord| {
-            let (_, phy) =
-                negotiate(&request, Some(power), access_point, &[], channel_6()).unwrap();
+            let (_, phy) = negotiate(
+                &request,
+                (Some(power), UnmetHe::Binding),
+                access_point,
+                &[],
+                channel_6(),
+            )
+            .unwrap();
             matches!(phy, NegotiatedPhy::He { .. })
         };
         assert!(offers(&he_access_point()));
@@ -190,8 +196,9 @@ mod associated_peer {
 
     /// The set of a BSS decides whether the station is an HE one in it, and not how much its access point
     /// can: with 0 to 7 alone, both of it and asked, the station joins with HE; where the BSS asks for more
-    /// than the port has, HE-MCS 10 and 11 or a second stream, it joins as an HT one. The response is
-    /// asked the same.
+    /// than the port has, HE-MCS 10 and 11 or a second stream, it joins as an HT one. A set that the access point does
+    /// not have itself, as all zeroes of one with a stream, is what the policy says. The response is asked the
+    /// same, and says of the link whether a demand was disregarded.
     #[test]
     fn the_basic_he_set_decides_whether_a_network_is_joined_with_he() {
         use super::super::{StaPhyRequest, negotiate};
@@ -210,15 +217,38 @@ mod associated_peer {
             power_capability,
             ul_mu_power: he_ul_mu_power,
         };
-        for (maps, basic, he) in [
-            ([0xfd, 0xff, 0xfd, 0xff], [0xfc, 0xff], true),
-            ([0xfd, 0xff, 0xfd, 0xff], [0xfd, 0xff], true),
-            ([0xfc, 0xff, 0xfc, 0xff], [0xfc, 0xff], true),
-            ([0xfa, 0xff, 0xfa, 0xff], [0xfe, 0xff], false),
-            ([0xfa, 0xff, 0xfa, 0xff], [0xf0, 0xff], false),
-            ([0xff, 0xff, 0xfd, 0xff], [0xfc, 0xff], false),
-            ([0xfd, 0xff, 0xff, 0xff], [0xfc, 0xff], false),
-        ] {
+        let one = [0xfd, 0xff, 0xfd, 0xff];
+        let eleven = [0xfa, 0xff, 0xfa, 0xff];
+        let met = Some(HeDemand::Met);
+        let beyond = Some(HeDemand::Disregarded);
+        let table = [
+            (one, [0xfc, 0xff], met, met),
+            (one, [0xfd, 0xff], met, met),
+            ([0xfc, 0xff, 0xfc, 0xff], [0xfc, 0xff], met, met),
+            // The access point has it, and the station has not.
+            (eleven, [0xfe, 0xff], None, None),
+            (eleven, [0xf0, 0xff], None, None),
+            ([0x00; 4], [0x00; 2], None, None),
+            // Neither has.
+            (one, [0x00, 0x00], beyond, None),
+            (one, [0xfe, 0xff], beyond, None),
+            (one, [0xf0, 0xff], beyond, None),
+            // It has all of it one way alone.
+            ([0xfa, 0xff, 0xfd, 0xff], [0xf0, 0xff], beyond, None),
+            ([0xfd, 0xff, 0xfa, 0xff], [0xf0, 0xff], beyond, None),
+            // It has no stream of HE one way: it is no access point of HE, whatever it asks.
+            ([0xff, 0xff, 0xfd, 0xff], [0xfc, 0xff], None, None),
+            ([0xfd, 0xff, 0xff, 0xff], [0x00, 0x00], None, None),
+        ];
+        let rows = table
+            .into_iter()
+            .flat_map(|(maps, basic, disregards, binds)| {
+                [
+                    (maps, basic, UnmetHe::Disregarded, disregards),
+                    (maps, basic, UnmetHe::Binding, binds),
+                ]
+            });
+        for (maps, basic, unmet, demand) in rows {
             let mut capability = HE20_MCS9_CAPABILITY;
             capability[20..].copy_from_slice(&maps);
             let mut operation = HE20_OPERATION;
@@ -226,14 +256,20 @@ mod associated_peer {
             let mut access_point = he_access_point();
             access_point.set_he_capability_ie(&capability).unwrap();
             access_point.set_he_operation_ie(&operation).unwrap();
-            let (_, phy) =
-                negotiate(&request, Some(power), &access_point, &[], channel_6()).unwrap();
-            let expected = if he {
+            let (_, phy) = negotiate(
+                &request,
+                (Some(power), unmet),
+                &access_point,
+                &[],
+                channel_6(),
+            )
+            .unwrap();
+            let expected = if demand.is_some() {
                 PhyMode::HE
             } else {
                 PhyMode::ht(Width::Mhz20)
             };
-            assert_eq!(phy.mode(), expected, "{maps:x?} {basic:x?}");
+            assert_eq!(phy.mode(), expected, "{maps:x?} {basic:x?} {unmet:?}");
             let mut response = response(0);
             response.he = oer_protocols_ieee80211_wire::station::ResponseHeElements::new(
                 &capability,
@@ -244,12 +280,13 @@ mod associated_peer {
                 &he_access_point(),
                 ErpProtection::NONE,
                 &response,
-                (ANY, he_mode()),
+                (ANY, he_mode(), unmet),
                 channel_6(),
             );
-            let derived = derived.map(|peer| peer.format.mode());
-            let refused = Err(StaAssociatedPeerError::HeUnsupported);
-            assert_eq!(derived, if he { Ok(PhyMode::HE) } else { refused });
+            let derived = derived.map(|peer| (peer.format.mode(), peer.demand));
+            let refused = StaAssociatedPeerError::HeUnsupported;
+            let expected = demand.map(|demand| (PhyMode::HE, demand)).ok_or(refused);
+            assert_eq!(derived, expected, "{maps:x?} {basic:x?} {unmet:?}");
         }
     }
 
@@ -268,7 +305,13 @@ mod associated_peer {
                 .set_extended_supported_rates(&[0x80 | asked])
                 .unwrap();
             let request = StaPhyRequest::<TwoBands>::new(formats, Width::Mhz20).unwrap();
-            match negotiate(&request, None, &access_point, &[], channel_6()) {
+            match negotiate(
+                &request,
+                (None, UnmetHe::Binding),
+                &access_point,
+                &[],
+                channel_6(),
+            ) {
                 Ok((_, phy)) => Ok(phy.mode()),
                 Err(NotNegotiated::NotAMember(asked)) => Err(asked.number()),
                 Err(other) => panic!("{other:?}"),
@@ -301,7 +344,7 @@ mod associated_peer {
                 &he_access_point(),
                 ErpProtection::NONE,
                 &response,
-                (ANY, he_mode()),
+                (ANY, he_mode(), UnmetHe::Binding),
                 channel_6(),
             );
             assert!(derived.unwrap_err().he());
@@ -318,7 +361,7 @@ mod associated_peer {
                 access_point,
                 ErpProtection::NONE,
                 &response(0),
-                (ANY, ht_mode()),
+                (ANY, ht_mode(), UnmetHe::Binding),
                 channel_6(),
             )
             .unwrap()
@@ -354,7 +397,7 @@ mod associated_peer {
                 &access_point,
                 ErpProtection::NONE,
                 response,
-                (ANY, phy),
+                (ANY, phy, UnmetHe::Binding),
                 channel_6(),
             )
             .unwrap()
@@ -387,7 +430,7 @@ mod associated_peer {
                 &he_access_point(),
                 ErpProtection::NONE,
                 &response,
-                (formats, phy),
+                (formats, phy, UnmetHe::Binding),
                 channel_6(),
             )
             .map(|peer| peer.format.mode())
@@ -433,7 +476,7 @@ mod associated_peer {
                 &he_access_point(),
                 ErpProtection::NONE,
                 &response,
-                (ANY, NegotiatedPhy::Ht { width, peer }),
+                (ANY, NegotiatedPhy::Ht { width, peer }, UnmetHe::Binding),
                 on(channel),
             );
             link.unwrap().widest(channel)
@@ -484,7 +527,7 @@ mod associated_peer {
                 &access_point,
                 ErpProtection::NONE,
                 &response,
-                (ANY, NegotiatedPhy::Ht { width, peer }),
+                (ANY, NegotiatedPhy::Ht { width, peer }, UnmetHe::Binding),
                 on(Channel::ghz2_4(6, on_air).unwrap()),
             );
             link.unwrap().legacy_rates.slowest().data_rate().kbps()
@@ -503,7 +546,7 @@ mod associated_peer {
                 access_point,
                 ErpProtection::NONE,
                 &response(0),
-                (ANY, ht_mode()),
+                (ANY, ht_mode(), UnmetHe::Binding),
                 channel,
             )
         };
@@ -551,7 +594,7 @@ mod associated_peer {
             &access_point,
             ErpProtection::NONE,
             &response,
-            (ANY, phy),
+            (ANY, phy, UnmetHe::Binding),
             channel_6(),
         )
     }
@@ -600,7 +643,7 @@ mod associated_peer {
                 &he_access_point(),
                 oer_protocols_ieee80211_wire::protection::ErpProtection::NONE,
                 &response(17),
-                (ANY, he_mode()),
+                (ANY, he_mode(), UnmetHe::Binding),
                 channel_6(),
             ),
             Err(StaAssociatedPeerError::Rejected(
@@ -639,7 +682,7 @@ mod associated_peer {
                 oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0x07]),
             ),
             &response(0),
-            (ANY, ht_mode()),
+            (ANY, ht_mode(), UnmetHe::Binding),
             channel_6(),
         )
         .unwrap();

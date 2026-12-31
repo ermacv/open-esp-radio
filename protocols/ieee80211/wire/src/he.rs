@@ -528,7 +528,12 @@ pub enum HeMcsNssSupport {
 impl HeMcsNssSupport {
     /// The support the MCS/NSS `map` advertises for one spatial stream.
     const fn one_stream_from_map(map: HeMcsMap) -> Self {
-        match map.nss1().get() {
+        Self::of_code(map.nss1())
+    }
+
+    /// The support that a two-bit Max HE-MCS For n SS code says.
+    const fn of_code(code: oer_portable_values_bounded::bits::U8<2>) -> Self {
+        match code.get() {
             0 => Self::Mcs0To7,
             1 => Self::Mcs0To9,
             2 => Self::Mcs0To11,
@@ -1416,9 +1421,19 @@ oer_portable_values_wire::bitfield! {
 }
 
 impl HeMcsMap {
-    /// Whether a device of one spatial stream that has `one_stream` of it has everything of this set.
-    pub fn is_within(self, one_stream: HeMcsNssSupport) -> bool {
-        let further = [
+    /// Whether a device of `map` has everything of this set: each HE-MCS of each number of streams.
+    pub fn is_met_by(self, map: Self) -> bool {
+        let of = HeMcsNssSupport::of_code;
+        self.codes()
+            .into_iter()
+            .zip(map.codes())
+            .all(|(asked, has)| of(has).has(of(asked)))
+    }
+
+    /// Its codes, from one stream to eight.
+    const fn codes(self) -> [oer_portable_values_bounded::bits::U8<2>; 8] {
+        [
+            self.nss1(),
             self.nss2(),
             self.nss3(),
             self.nss4(),
@@ -1426,8 +1441,13 @@ impl HeMcsMap {
             self.nss6(),
             self.nss7(),
             self.nss8(),
-        ];
-        one_stream.has(HeMcsNssSupport::one_stream_from_map(self))
+        ]
+    }
+
+    /// Whether a device of one spatial stream that has `one_stream` of it has everything of this set.
+    pub fn is_within(self, one_stream: HeMcsNssSupport) -> bool {
+        let [one, further @ ..] = self.codes();
+        one_stream.has(HeMcsNssSupport::of_code(one))
             && further
                 .iter()
                 .all(|streams| *streams == Self::NOT_SUPPORTED)
