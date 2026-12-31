@@ -1866,13 +1866,22 @@ fn uplink(asked: u32) -> [service::Window; service::WINDOWS] {
         // MEASURE (tasks/763, H2): the color, its enable and its partial bit of 0x20104020, in 8:0 of what is asked, in the order
         // of the unit's three changes.
         7 => {
+            // And HE_BSSID_ENABLE in 7; interface one's word in place of zero's in 8.
             const WORD: usize = 0x2010_4020;
+            if value >> 8 & 1 == 1 {
+                measure_word(
+                    0x2010_402c,
+                    measured_word(0x2010_402c) & !(0x3f << 21) | (value & 0x3f) << 21 | 1 << 27,
+                );
+                return told;
+            }
             let change = |mask: u32, bits: u32| {
                 measure_word(WORD, measured_word(WORD) & !mask | bits & mask);
             };
             change(1 << 27, (value >> 6 & 1) << 27);
             change(0x3f << 21, (value & 0x3f) << 21);
             change(1 << 28, 0);
+            change(1 << 31, (value >> 7 & 1) << 31);
             let [first, ..] = &mut told;
             first.lasted = measured_word(WORD);
         }

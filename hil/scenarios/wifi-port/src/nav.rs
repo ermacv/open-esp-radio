@@ -2477,10 +2477,11 @@ fn colored_answers(cx: &mut Cx<'_>) -> Result<(), Failure> {
     count(cx, Some(Cycle::AID))?;
     for (name, word) in [
         ("as-installed", None),
-        ("another", Some(1 << 6 | 6)),
-        ("disabled-over-zero", Some(0)),
-        ("disabled-over-the-number", Some(6)),
-        ("enabled-again", Some(1 << 6 | 37)),
+        ("as-the-product", Some(1 << 7 | 1 << 6 | 37)),
+        ("another", Some(1 << 7 | 1 << 6 | 6)),
+        ("disabled-over-zero", Some(1 << 7)),
+        ("disabled-over-the-number", Some(1 << 7 | 6)),
+        ("interface-one", Some(1 << 8 | 9)),
     ] {
         let wrote = match word {
             Some(word) => reads(cx, asked(7, word))?,
