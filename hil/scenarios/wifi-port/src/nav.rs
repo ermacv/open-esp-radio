@@ -891,7 +891,7 @@ const READ: WatchChannel = WatchChannel {
 /// As `hal_he_bsr_init` leaves them: the comparison's method 1, QOS_DATA_UPDATE_BSR and both IGNORE_VALID.
 const AS_RUN: u32 = 0x1c1;
 /// Each row from the same state.
-const PLAIN: [u32; 24] = [
+const PLAIN: [u32; 25] = [
     software(0, 0),
     software(1, 0),
     software(2, 0),
@@ -914,6 +914,7 @@ const PLAIN: [u32; 24] = [
     update(1),
     idle(0),
     idle(1),
+    idle(2),
     idle(3),
     place(0, None),
 ];
@@ -1325,13 +1326,67 @@ fn feedback(cx: &mut Cx<'_>) -> Result<(), Failure> {
     for (name, aid, kind, words) in [
         ("basic", OWN, 0_u8, &[][..]),
         ("first", OWN, 7, &[]),
-        ("last-of-eighteen", OWN - 17, 7, &[]),
-        ("one-below", OWN - 18, 7, &[]),
-        ("one-above", OWN + 1, 7, &[]),
-        ("waits-128", OWN, 7, &[software(2, 128), valid(4, 1)]),
-        ("waits-512", OWN, 7, &[software(2, 512), valid(4, 1)]),
-        ("waits-64k", OWN, 7, &[software(2, 65_600), valid(4, 1)]),
-        ("waits-64k-not-valid", OWN, 7, &[software(2, 65_600)]),
+        ("prepared-0", OWN, 7, &[control(2, 0), valid(4, 1)]),
+        (
+            "prepared-128",
+            OWN,
+            7,
+            &[software(2, 128), control(2, 0), valid(4, 1)],
+        ),
+        (
+            "prepared-256",
+            OWN,
+            7,
+            &[software(2, 256), control(2, 0), valid(4, 1)],
+        ),
+        (
+            "prepared-272",
+            OWN,
+            7,
+            &[software(2, 272), control(2, 0), valid(4, 1)],
+        ),
+        (
+            "prepared-512",
+            OWN,
+            7,
+            &[software(2, 512), control(2, 0), valid(4, 1)],
+        ),
+        (
+            "prepared-64k",
+            OWN,
+            7,
+            &[software(2, 65_600), control(2, 0), valid(4, 1)],
+        ),
+        (
+            "prepared-64k-no-tid",
+            OWN,
+            7,
+            &[software(2, 65_600), control(2, 0), valid(4, 0)],
+        ),
+        (
+            "prepared-64k-not-valid",
+            OWN,
+            7,
+            &[software(2, 65_600), control(2, 0), valid(0, 1)],
+        ),
+        (
+            "tid-alone-64k",
+            OWN,
+            7,
+            &[software(2, 65_600), valid(4, 0xff)],
+        ),
+        (
+            "two-of-200",
+            OWN,
+            7,
+            &[
+                software(2, 208),
+                software(1, 208),
+                control(2, 0),
+                control(1, 5),
+                valid(6, 0x21),
+            ],
+        ),
         ("first-again", OWN, 7, &[]),
     ] {
         for micros in PLAIN.iter().chain(words) {
