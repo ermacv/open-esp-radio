@@ -208,16 +208,64 @@ pub struct RxArrival<const PEERS: usize> {
     pub stay: Stay,
 }
 
-/// How many agreements one peer may have at once: the composition's. The
+/// Which agreements one peer may have at once: the composition's. The
 /// banks are few, and one peer has sixteen TIDs to ask for them with.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct BankShare(u8);
+pub struct BankShare(Rule);
+
+/// The TID of data that nobody gave another priority (IEEE Std 802.11-2024, Table 10-1).
+const BEST_EFFORT: Tid = Tid::constant::<0>();
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Rule {
+    /// So many, whichever they are of.
+    Banks(u8),
+    /// One of TID 0, and one of another TID while more banks than these are free.
+    BestEffortFirst { kept: u8 },
+}
 
 impl BankShare {
     /// At most `banks`; none, and every request is declined.
     pub const fn new(banks: u8) -> Self {
-        Self(banks)
+        Self(Rule::Banks(banks))
     }
+
+    /// Two at most, one of them TID 0's alone: another TID has one, and only while more than `kept` banks are free.
+    ///
+    /// A peer asks for a TID as it has a frame of it and gives none back. So where any two may be had, two that carry a
+    /// lease and a call keep the data without one for as long as the link stands.
+    pub const fn best_effort_first(kept: u8) -> Self {
+        Self(Rule::BestEffortFirst { kept })
+    }
+
+    /// Whether a peer that has agreements of the TIDs `others` may have one of `tid`, where `free` banks are free. One that
+    /// it asks for anew has its bank: it is `Its::Runs`.
+    fn admits(
+        self,
+        tid: Tid,
+        mut others: impl Iterator<Item = Tid>,
+        free: usize,
+        its: Its,
+    ) -> bool {
+        let has_a_bank = |kept: u8| match its {
+            Its::Runs => true,
+            Its::New => free > usize::from(kept),
+        };
+        match self.0 {
+            Rule::Banks(banks) => others.count() < usize::from(banks) && has_a_bank(0),
+            Rule::BestEffortFirst { .. } if tid == BEST_EFFORT => has_a_bank(0),
+            Rule::BestEffortFirst { kept } => {
+                others.all(|other| other == BEST_EFFORT) && has_a_bank(kept)
+            }
+        }
+    }
+}
+
+/// Whether the lane of a request has an agreement already.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Its {
+    New,
+    Runs,
 }
 
 /// Who offers a Block Ack Action, as its link knows it.
@@ -735,16 +783,17 @@ impl<
         if from.agreements == RxAgreements::Declined {
             return Err(asked.declined());
         }
-        let others = |active: &Active<_, PEERS, FRAMES, WINDOW>| {
-            active.peer == lane.peer && active.lane() != lane
-        };
-        let its = self
+        let others = self
             .banks
             .iter()
-            .filter(|bank| active(bank).is_some_and(others))
-            .count();
-        let free = self.banks.iter().any(|bank| bank.is() == AgreementIs::Slot);
-        if its >= usize::from(self.share.0) || (runs.is_none() && !free) {
+            .filter_map(active)
+            .map(Active::lane)
+            .filter(|other| other.peer == lane.peer && *other != lane)
+            .map(|other| other.tid);
+        let slots = self.banks.iter();
+        let free = slots.filter(|bank| bank.is() == AgreementIs::Slot).count();
+        let its = if runs.is_some() { Its::Runs } else { Its::New };
+        if !self.share.admits(lane.tid, others, free, its) {
             return Err(asked.declined());
         }
         let Some(tid) = SupportedTid::<T::Caps>::new(lane.tid) else {

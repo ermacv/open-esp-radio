@@ -614,8 +614,9 @@ and agreements.
 `upper-mac`'s `RxBlockAckStorage`: a station's one peer is its access point,
 an access point's are its clients. An agreement names its peer and its TID
 (`RxLane`), and orders their frames alone. Its banks are the port's slots, a
-count of the composition's, and `InterfacePolicy::agreements` says how many of
-them one peer may have; a request past that, or with no bank free, is
+count of the composition's, and `InterfacePolicy::agreements` says which of
+them one peer may have: so many of any TID, or two of which one is TID 0's alone, the other had
+only while enough banks are free. A request past that, or with no bank free, is
 declined, and its peer sends without aggregation. Each agreement is granted
 the whole window: the units all of them retain, of both interfaces, are one pool, the
 port's staging places with what is lent and what waits.
