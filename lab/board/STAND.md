@@ -38,7 +38,7 @@ cargo test -p oer-lab-board
 
 ## Hub port power without sudo
 
-Facts of the stand's Linux hosts, from stand use 2026-09 to 2026-10 (records
+Facts of the stand's Linux hosts, from stand use 2026-09 to 2026-12 (records
 outside this repository).
 
 The stand's hubs are a cascade of Realtek RTS5423/RTS5411 hubs (USB 2 and
@@ -55,9 +55,10 @@ SUBSYSTEM=="usb", DRIVER=="hub", ATTRS{idVendor}=="0bda", ATTRS{idProduct}=="542
 
 - After a port returns, udev took up to 1 s to give it back to the group;
   a board took up to 15 s to re-enumerate after a reset.
-- **Port 2 of the top hub** (USB 2 location `3-8`) reports `off` but keeps
-  its power (checked 2026-10-02): mark it `keeps-power`. A power cycle there
-  fails with "did not cut power". Not rechecked with a board in it.
+- A port that reports `off` but keeps its power is marked `keeps-power`: a
+  power cycle there fails with "did not cut power". **Port 2 of the top hub**
+  (USB 2 location `3-8`) cuts it: a board on it read a power-on reset behind
+  an off-on cycle (2026-12-07).
 - A wedged ESP32-C5 USB console (EPIPE on writes and on RTS/DTR, the device
   enumerated as `303a:1001` without string descriptors) recovered only by
   cycling that board's port (2026-10-03).
