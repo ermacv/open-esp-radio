@@ -1380,14 +1380,15 @@ fn a_network_that_heeds_others_reads_reports_and_asks_for_scans() {
 /// one whose line is not there, are not the profile's.
 #[test]
 fn an_he_network_demands_the_set_of_its_profile() {
-    use HeBasicSet::{To7, To9, To11};
+    use HeBasicSet::{EightStreams, To7, To9, To11};
     let of = |basic| {
         let width = RouterChannelWidth::Mhz20;
         let format = RouterFormat::He { width, basic };
         station_wpa2_on(StationChannel::new(6, format).unwrap())
     };
     let he = running("ieee80211ax=1\n");
-    for (basic, number) in [(To7, 65532), (To9, 65533), (To11, 65534)] {
+    let sets = [(To7, 65532), (To9, 65533), (To11, 65534), (EightStreams, 0)];
+    for (basic, number) in sets {
         let line = format!("he_basic_mcs_nss_set={number}");
         let script = of(basic).apply_script().unwrap();
         assert!(
@@ -1395,7 +1396,7 @@ fn an_he_network_demands_the_set_of_its_profile() {
             "{line}"
         );
         let says = format!("{he}{line}\n");
-        for other in [To7, To9, To11] {
+        for (other, _) in sets {
             let held = runs(&mut answering(Ok(says.clone())), &of(other));
             assert_eq!(held.is_ok(), other == basic, "{basic:?} {other:?}");
         }

@@ -312,7 +312,8 @@ selected radio and BSS, by `RouterOperation::ApplyStationProfile`:
 - **Others on its channels** (`RouterCoexistence`): `Ignored` is `ht_coex=0` and `noscan=1`, for figures of throughput.
   `Heeded` is `ht_coex=1`, `noscan=0`, without which this `hostapd` reads no report, and the seconds between two
   scans, for which OpenWrt has no setting: they go into `hostapd_options` as `obss_interval=N`.
-- **What an HE network demands of each station** (`HeBasicSet`): HE-MCS 0 to 7, 0 to 9 or 0 to 11 of one stream. OpenWrt
+- **What an HE network demands of each station** (`HeBasicSet`): HE-MCS 0 to 7, 0 to 9 or 0 to 11 of one stream, or
+  0 to 7 of each of eight, a field of all zeroes that the router does not meet itself. OpenWrt
   has no setting for it: `he_basic_mcs_nss_set=N` goes into `hostapd_options` too.
 - `wpa_group_rekey=30` for the run's GTK-change gate.
 

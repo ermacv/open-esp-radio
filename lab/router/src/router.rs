@@ -783,7 +783,6 @@ pub fn runs(remote: &mut dyn Remote, profile: &Profile) -> Result<()> {
         ("ht_coex", heeds),
         ("noscan", forced),
         (SCAN_INTERVAL, interval.as_str()),
-        (HE_BASIC_SET, profile.channel.he_basic_set().unwrap_or("0")),
         ("wpa", "2"),
         ("wpa_pairwise", "CCMP"),
         ("ieee80211w", words.protection),
@@ -796,6 +795,14 @@ pub fn runs(remote: &mut dyn Remote, profile: &Profile) -> Result<()> {
                 "the router runs {name}={runs}, not the profile's {wanted}"
             ));
         }
+    }
+    // Of an HE network it is there, all zeroes too: without it the program demands a set of its own.
+    let demands = line(HE_BASIC_SET);
+    if demands != profile.channel.he_basic_set() {
+        return Err(format!(
+            "the router demands the HE set {demands:?}, not the profile's {:?}",
+            profile.channel.he_basic_set()
+        ));
     }
     let mut offered = line("wpa_key_mgmt")
         .unwrap_or("")
