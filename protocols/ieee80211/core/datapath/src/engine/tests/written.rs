@@ -470,7 +470,7 @@ fn a_client_is_answered_while_every_other_buffer_is_taken() {
     on_clients(|engine, mut around| {
         let queue = QueueId::new(Peer::new(1).unwrap(), UP0);
         let taken: Vec<_> = (0..DATA_BUFFERS)
-            .map(|_| around.port.lend(queue.list(), FrontLength::ZERO).unwrap())
+            .map(|_| around.port.lend(queue, FrontLength::ETHERNET).unwrap())
             .collect();
         around.net.offer(1, UP0, CLIENT_A);
         let _ = engine.offered(&mut around.turn());

@@ -46,7 +46,7 @@ impl Ieee80211Capabilities for Caps {
 struct Block([u8; 512]);
 
 impl oer_protocols_ieee80211_contracts_lower_mac::FrameRoom for Block {
-    fn front(&self) -> oer_protocols_ieee80211_contracts_lower_mac::FrontLength {
+    fn front(&self) -> oer_protocols_ieee80211_contracts_lower_mac::BeforePayload {
         oer_portable_values_bounded::Length::ZERO
     }
 

@@ -167,10 +167,10 @@ enum From<Q, const N: usize> {
 
 /// Where a buffer goes.
 #[derive(Clone, Copy)]
-enum To<Q> {
+enum To<Q, W> {
     /// It is the first free one.
     Free,
-    Out(Out<Q>),
+    Out(Out<W>),
     /// It is the last of this queue.
     Queue(Q),
 }
@@ -202,7 +202,7 @@ impl<const N: usize> Line<N> {
 /// `N` buffers and the lists that they are on: one for each of `QUEUES` queues `Q` of the engine, and the free one.
 pub(crate) struct Buffers<Q: TxQueue, R, M, L, const N: usize, const QUEUES: usize> {
     /// What each buffer is, with the frame that lies in it.
-    buffers: [Buffer<Q, R, M, L, N>; N],
+    buffers: [Buffer<Q::Lent, R, M, L, N>; N],
     /// Each queue's list and its buffers lent.
     queues: [Line<N>; QUEUES],
     /// The queues whose line is not empty: changed with the line, by [`Self::line`] alone.
@@ -307,7 +307,7 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const QUEUES: usize>
     }
 
     /// The first free buffer goes out, for `whom`: its memory and its place. `None`: none is free.
-    pub(crate) fn take(&mut self, whom: Out<Q>) -> Option<(M, IndexOctet<N>)> {
+    pub(crate) fn take(&mut self, whom: Out<Q::Lent>) -> Option<(M, IndexOctet<N>)> {
         let Next::Buffer(place) = self.free.first else {
             return None;
         };
@@ -378,17 +378,19 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const QUEUES: usize>
 
     /// The buffer at `at` came back: the queue it was lent for, which has one fewer
     /// out; `None` when nobody owned it.
-    pub(crate) fn came_back(&mut self, at: Index<N>) -> Option<Q> {
+    pub(crate) fn came_back(&mut self, at: Index<N>) -> Option<Q::Lent> {
         let Buffer::Lent(queue) = *at.entry(&self.buffers) else {
             return None;
         };
-        self.line(queue, |line| line.lent = line.lent().decrement().to_u8());
+        self.line(queue.into(), |line| {
+            line.lent = line.lent().decrement().to_u8()
+        });
         Some(queue)
     }
 
     /// The buffers that are out for `queue` are nobody's.
-    pub(crate) fn disown(&mut self, queue: Q) {
-        self.line(queue, |line| line.lent = 0);
+    pub(crate) fn disown(&mut self, queue: Q::Lent) {
+        self.line(queue.into(), |line| line.lent = 0);
         for buffer in &mut self.buffers {
             if matches!(buffer, Buffer::Lent(of) if *of == queue) {
                 *buffer = Buffer::Disowned;
@@ -406,8 +408,8 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const QUEUES: usize>
         &mut self,
         at: Index<N>,
         from: From<Q, N>,
-        to: To<Q>,
-        write: impl FnOnce(&mut Buffer<Q, R, M, L, N>, Next<N>, Option<M>) -> T,
+        to: To<Q, Q::Lent>,
+        write: impl FnOnce(&mut Buffer<Q::Lent, R, M, L, N>, Next<N>, Option<M>) -> T,
     ) -> T {
         let place = IndexOctet::of(at);
         // One that is out has no link and no memory. A frame's memory goes on, and no frame is moved.
@@ -445,7 +447,9 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const QUEUES: usize>
         let behind = match to {
             To::Out(Out::Encoded) => Next::Nothing,
             To::Out(Out::For(queue)) => {
-                self.line(queue, |line| line.lent = line.lent().increment().to_u8());
+                self.line(queue.into(), |line| {
+                    line.lent = line.lent().increment().to_u8()
+                });
                 self.home = self.home.decrement();
                 Next::Nothing
             }
@@ -548,7 +552,7 @@ where
             let on_one = matches!(buffer, Buffer::Free(..) | Buffer::Lies(..));
             assert_eq!(*seen == 1, on_one, "it is on the list of what it is");
             if let Buffer::Lent(queue) = buffer {
-                *queue.place().slot(&mut out) += 1;
+                *Into::<Q>::into(*queue).place().slot(&mut out) += 1;
             }
         }
         assert_eq!(self.queues.map(|line| line.lent), out, "each queue's lent");

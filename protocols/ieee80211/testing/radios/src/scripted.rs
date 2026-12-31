@@ -8,7 +8,7 @@ use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::Signal;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Channel, FrameRoom, FrontLength, RetuneCause, RxHead, RxMeta, StartFailure, VifRole,
+    BeforePayload, Channel, FrameRoom, RetuneCause, RxHead, RxMeta, StartFailure, VifRole,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     Done, EmptyRooms, EndWord, FrameEnd, FrameKeys, FrameOf, Readers, StationWord, Then, Unsent,
@@ -30,8 +30,8 @@ use crate::stand::{Act, Level, Pace, Radio, RadioSide, Stands, did};
 pub struct Block(Vec<u8>);
 
 impl FrameRoom for Block {
-    fn front(&self) -> FrontLength {
-        FrontLength::ZERO
+    fn front(&self) -> BeforePayload {
+        BeforePayload::ZERO
     }
     fn octets(&mut self) -> &mut [u8] {
         &mut self.0

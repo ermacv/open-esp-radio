@@ -256,6 +256,8 @@ enum Intake {
     NoBuffer,
     /// It was written and not laid.
     Refused(IntakeRefusal),
+    /// Its link has nothing to seal it with.
+    LeftBehind,
 }
 
 struct World<'id> {
@@ -394,7 +396,7 @@ impl<'id> World<'id> {
             Ok(front) => front,
             Err(waits) => return Intake::Wait(waits),
         };
-        let Ok(room) = self.port.lend(queue.id().list(), front) else {
+        let Ok(room) = self.port.lend(queue.id(), front) else {
             return Intake::NoBuffer;
         };
         let mut grant =
@@ -411,14 +413,13 @@ impl<'id> World<'id> {
             now,
             (
                 ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST)),
-                self.rule,
-                || key,
+                Seals::of(self.rule, || key),
             ),
         );
         match laid {
             Ok(()) => Intake::Taken(queue.tid()),
-            Err(NotLaid::Refused(reason)) => Intake::Refused(reason),
-            Err(NotLaid::Disowned) => panic!("the link holds"),
+            Err(NotTaken::Refused(reason)) => Intake::Refused(reason),
+            Err(NotTaken::LeftBehind) => Intake::LeftBehind,
         }
     }
 
@@ -1478,10 +1479,11 @@ fn other_tid(model: Installed<'_>) {
 fn key_and_link(model: Installed<'_>) {
     let mut world = World::new(model, link());
     world.rule = RuleIs::Set(InterfaceProtection::Ccmp128(Spp::NotNegotiated));
-    assert_eq!(world.take(0, BE), Intake::Refused(IntakeRefusal::NoKey));
+    assert_eq!(world.take(0, BE), Intake::LeftBehind);
+    assert_eq!(world.port.rooms_out().get(), 0, "its buffer is free");
     // An interface that has no rule has no word of its protection, and no data of it is written.
     let ccmp = core::mem::replace(&mut world.rule, RuleIs::Off);
-    assert_eq!(world.take(0, BE), Intake::Refused(IntakeRefusal::NoKey));
+    assert_eq!(world.take(0, BE), Intake::LeftBehind);
     world.rule = ccmp;
     world.key = Some(KeyNumbers::of_new_key(KeySerial::BEFORE_ANY));
     world.taken(1, BE);

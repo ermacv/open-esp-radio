@@ -478,13 +478,13 @@ impl<B, const PEERS: usize, const MSDU: usize> Answer<B, PEERS, MSDU> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_protocols_ieee80211_contracts_lower_mac::FrontLength;
+    use oer_protocols_ieee80211_contracts_lower_mac::BeforePayload;
 
     struct Buffer([u8; 80]);
 
     impl FrameRoom for Buffer {
-        fn front(&self) -> FrontLength {
-            FrontLength::constant::<34>()
+        fn front(&self) -> BeforePayload {
+            BeforePayload::constant::<34>()
         }
 
         fn octets(&mut self) -> &mut [u8] {

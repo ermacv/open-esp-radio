@@ -143,8 +143,8 @@ pub use receive::{
     RxHead, RxHeader, Staged, StagedPlaces, Taken, UnitHandle, UnitRef,
 };
 pub use transmit::{
-    Behind, ByContender, ChainKey, Delivery, Elsewhere, Exchange, FrameRoom, Frames, FrontLength,
-    HardwareIs, Joins, Laying, LayingBlock, NoBuffer, NotLaid, Ppdu, Prepared, Publish, Published,
-    QueueNow, Seal, Sent, SentOf, Settlement, Start, TxContender, TxPort, TxQueue, TxQueuePlace,
-    TxQueueSet, TxTypes, UnitOffset,
+    BeforePayload, Behind, ByContender, ChainKey, Delivery, Elsewhere, Exchange, FrameRoom, Frames,
+    Front, FrontLength, HardwareIs, Joins, Laying, LayingBlock, NoBuffer, NotLaid, Ppdu, Prepared,
+    Publish, Published, QueueNow, Seal, Sent, SentOf, Settlement, Start, TxContender, TxPort,
+    TxQueue, TxQueuePlace, TxQueueSet, TxTypes, UnitOffset,
 };

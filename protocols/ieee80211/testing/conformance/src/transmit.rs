@@ -159,11 +159,8 @@ pub fn block_ack(frames: &[Vec<u8>], acknowledged: FrameSet) -> BlockAckReport {
     BlockAckReport::new(start, bitmap)
 }
 
-/// The front of an MPDU of the suite of `length` octets: ten, or the whole of a
-/// shorter one. The payload holds its Sequence Control field.
-fn front(length: usize) -> FrontLength {
-    FrontLength::clamped(length.min(10))
-}
+/// The front of an MPDU of the suite, each of which is longer. The payload holds its Sequence Control field.
+const FRONT: FrontLength = FrontLength::ETHERNET;
 
 /// Lend a buffer for the frame of `tag` on `category`, its MPDU `length` octets, and
 /// write its payload; `None` when no buffer is free.
@@ -173,15 +170,14 @@ fn filled<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
     tag: u8,
     length: usize,
 ) -> Option<<H::Port as TxTypes>::Room> {
-    let front = front(length);
-    let mut room = match harness.port().lend(category, front) {
+    let mut room = match harness.port().lend(category, FRONT) {
         Ok(room) => room,
         Err(NoBuffer) => return None,
     };
-    assert_eq!(room.front(), front, "the front it was asked for");
+    assert_eq!(room.front(), FRONT.length(), "the front it was asked for");
     let octets = room.octets();
     assert_eq!(octets.len(), BYTES, "a whole buffer");
-    let payload = front.get()..length;
+    let payload = FRONT.get()..length;
     octets[payload.clone()].copy_from_slice(&mpdu(tag, length)[payload]);
     Some(room)
 }
@@ -216,17 +212,19 @@ fn lay_sealed_in<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FR
     seal: Seal,
 ) -> Option<WmmAccessCategory> {
     let mut lent_for = None;
-    let laid = harness.port().lay::<Station, ()>(room, |category, octets| {
-        lent_for = Some(category);
-        let front = front(length).get();
-        assert_eq!(octets.len(), front, "the front's octets and no more");
-        octets.copy_from_slice(&sealed_mpdu(tag, length, seal)[..front]);
-        Ok(Laying {
-            seal,
-            record: Record::laid(tag),
-            length: Length::new(length).expect("the frame fits the buffer"),
-        })
-    });
+    let laid = harness
+        .port()
+        .lay::<Station, ()>(room, |category, mut front| {
+            lent_for = Some(category);
+            let octets = front.octets();
+            assert_eq!(octets.len(), FRONT.get(), "the front's octets and no more");
+            octets.copy_from_slice(&sealed_mpdu(tag, length, seal)[..FRONT.get()]);
+            Ok(Laying {
+                seal,
+                record: Record::laid(tag),
+                length: Length::new(length).expect("the frame fits the buffer"),
+            })
+        });
     match laid {
         Ok(()) => assert!(lent_for.is_some(), "a frame is laid as it was written"),
         Err(refused) => {
@@ -1501,7 +1499,7 @@ pub fn a_stop_ends_the_air_and_drops_nothing<
         assert_eq!(now(harness, category), (0, 0, HardwareIs::Free));
     }
     for tag in (0_u8..).take(FRAMES) {
-        lay(harness, Ac::Background, tag, 8).expect("every buffer is free again");
+        lay(harness, Ac::Background, tag, 24).expect("every buffer is free again");
     }
     drain(harness, Ac::Background);
     harness.answer(Ac::Voice, Answer::Ack);
@@ -1640,7 +1638,7 @@ pub fn a_block_is_lent_for_no_queue_and_laid_in_one<
     // Every buffer may be a block, and then none is left for a queue.
     let blocks: Vec<_> = (0..FRAMES).map(|_| whole(harness, 4, 24)).collect();
     assert!(harness.port().lend_block().is_err());
-    assert!(harness.port().lend(Ac::Voice, front(24)).is_err());
+    assert!(harness.port().lend(Ac::Voice, FRONT).is_err());
     for block in blocks {
         harness.port().block_unused(block);
     }

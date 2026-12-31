@@ -127,7 +127,7 @@ struct Block(Vec<u8>);
 const BLOCK: usize = STA_FRAME_CAPACITY;
 
 impl FrameRoom for Block {
-    fn front(&self) -> oer_protocols_ieee80211_contracts_lower_mac::FrontLength {
+    fn front(&self) -> oer_protocols_ieee80211_contracts_lower_mac::BeforePayload {
         oer_portable_values_bounded::Length::ZERO
     }
 

@@ -13,6 +13,7 @@ use crate::qos::WmmUserPriority;
 use crate::security::LinkProtection;
 use crate::sequence::SequenceNumber;
 use oer_portable_values_bounded::Length;
+use oer_protocols_ieee802_wire::ethernet::HEADER_LEN as ETHERNET_HEADER_LEN;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 
 /// The prefix of every data MPDU of one link: the MAC header, the CCMP
@@ -203,6 +204,42 @@ impl DataLinkEnds {
     }
 }
 
+/// How long a prefix is that goes over the Ethernet header of what it is written before: as long as that header at the
+/// least, and as [`DataHeaderTemplate::MAX_PREFIX_LEN`] at the most.
+///
+/// ```compile_fail,E0080
+/// # use oer_protocols_ieee80211_wire::data::PrefixLength;
+/// const SHORT: PrefixLength = PrefixLength::constant::<13>();
+/// # let _ = SHORT;
+/// ```
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PrefixLength(u8);
+
+impl PrefixLength {
+    /// The Ethernet header's own.
+    pub const ETHERNET: Self = Self::constant::<ETHERNET_HEADER_LEN>();
+
+    /// A prefix of `LENGTH` octets.
+    pub const fn constant<const LENGTH: usize>() -> Self {
+        const {
+            if LENGTH < ETHERNET_HEADER_LEN {
+                panic!("a prefix goes over an Ethernet header");
+            }
+        }
+        Self(Length::<{ DataHeaderTemplate::MAX_PREFIX_LEN }>::constant::<LENGTH>().to_u8())
+    }
+
+    /// Its octets.
+    pub const fn get(self) -> usize {
+        self.0 as usize
+    }
+
+    /// It, as any length of what goes before a payload.
+    pub const fn length(self) -> Length<{ DataHeaderTemplate::MAX_PREFIX_LEN }> {
+        Length::clamped(self.get())
+    }
+}
+
 impl DataHeaderTemplate<'_> {
     /// Whether the peer negotiated QoS: QoS Data with a TID.
     pub const fn peer_qos(&self) -> PeerQos {
@@ -220,17 +257,17 @@ impl DataHeaderTemplate<'_> {
         IEEE80211_QOS_DATA_HEADER_LEN + CCMP_HEADER_LEN + LLC_SNAP_HEADER_LEN;
 
     /// The length of the prefix [`Self::write_before`] writes.
-    pub const fn prefix_len(&self) -> Length<{ DataHeaderTemplate::MAX_PREFIX_LEN }> {
+    pub const fn prefix_len(&self) -> PrefixLength {
         const LEGACY_OPEN: usize = IEEE80211_LEGACY_DATA_HEADER_LEN + LLC_SNAP_HEADER_LEN;
         const QOS_OPEN: usize = IEEE80211_QOS_DATA_HEADER_LEN + LLC_SNAP_HEADER_LEN;
         const LEGACY_CCMP: usize =
             IEEE80211_LEGACY_DATA_HEADER_LEN + CCMP_HEADER_LEN + LLC_SNAP_HEADER_LEN;
         match (self.peer_qos(), self.protection) {
-            (PeerQos::NonQos, LinkProtection::Open) => Length::constant::<LEGACY_OPEN>(),
-            (PeerQos::Qos, LinkProtection::Open) => Length::constant::<QOS_OPEN>(),
-            (PeerQos::NonQos, LinkProtection::Ccmp) => Length::constant::<LEGACY_CCMP>(),
+            (PeerQos::NonQos, LinkProtection::Open) => PrefixLength::constant::<LEGACY_OPEN>(),
+            (PeerQos::Qos, LinkProtection::Open) => PrefixLength::constant::<QOS_OPEN>(),
+            (PeerQos::NonQos, LinkProtection::Ccmp) => PrefixLength::constant::<LEGACY_CCMP>(),
             (PeerQos::Qos, LinkProtection::Ccmp) => {
-                Length::constant::<{ DataHeaderTemplate::MAX_PREFIX_LEN }>()
+                PrefixLength::constant::<{ DataHeaderTemplate::MAX_PREFIX_LEN }>()
             }
         }
     }
