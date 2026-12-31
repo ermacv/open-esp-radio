@@ -15,7 +15,7 @@ oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/c
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-hil-agent = { path = "../../agent" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
-oer-soc-espressif-esp32s31-ip-cache-block = { path = "../../../soc/espressif/esp32s31/ip/cache/block" }
+oer-ip-espressif-cache-block = { path = "../../../ip/espressif/cache/block" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-family-contracts-layout = { path = "../../../soc/espressif/family/contracts/layout" }
 oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/family/platform/runtime" }

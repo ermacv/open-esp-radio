@@ -4,8 +4,8 @@
 
 use std::{vec, vec::Vec};
 
+use crate::registers::SIZE;
 use oer_portable_machine_mmio::Host;
-use oer_soc_espressif_esp32s31_pac::instances::cache::SIZE;
 
 use super::*;
 
@@ -15,7 +15,7 @@ fn memory(fill: u32) -> Vec<u32> {
 
 /// The counters over `words` from the block's base.
 fn counting(words: &mut [u32]) -> CacheCounters<Host<'_>> {
-    CacheCounters::new(CacheAccessCounters::host(words).expect("host memory"))
+    CacheCounters::new(AccessCounters::host(words).expect("host memory"))
 }
 
 /// How many words differ between `before` and `after`.
@@ -68,7 +68,7 @@ fn a_start_turns_the_counters_trace_on() {
 /// read with every clear lane zero.
 fn expected_after_start(fill: u32, buses: Buses) -> Vec<u32> {
     let mut words = memory(fill);
-    let mut part = CacheAccessCounters::host(&mut words).expect("host memory");
+    let mut part = AccessCounters::host(&mut words).expect("host memory");
     part.modify_trace_ena(|w| {
         w.set_l1_cache_trace_ena();
     });
@@ -192,7 +192,7 @@ fn each_bus_s_overflow_is_its_own() {
             read.dbus1.overflowed,
         ]
     };
-    use oer_soc_espressif_esp32s31_pac::cache::l1_cache_acs_cnt_int_raw as raw;
+    use crate::registers::l1_cache_acs_cnt_int_raw as raw;
     for (bus, lane) in [
         raw::L1_IBUS0_OVF_INT_RAW_MASK,
         raw::L1_IBUS1_OVF_INT_RAW_MASK,

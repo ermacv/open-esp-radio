@@ -8,7 +8,7 @@ repository.workspace = true
 description = "ESP32-S31 L1 caches at boot: autoload off, a core's instruction fetch suspended, code published to instruction fetch and the second core's bus opened, over the caches' IP block"
 
 [dependencies]
-oer-soc-espressif-esp32s31-ip-cache-block = { path = "../../ip/cache/block" }
+oer-ip-espressif-cache-block = { path = "../../../../../ip/espressif/cache/block" }
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
 oer-soc-espressif-family-boot = { path = "../../../family/boot" }
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
@@ -16,7 +16,7 @@ oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
 
 [dev-dependencies]
-oer-soc-espressif-esp32s31-ip-cache-model = { path = "../../ip/cache/model" }
+oer-ip-espressif-cache-model = { path = "../../../../../ip/espressif/cache/model" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio", features = ["test-support"] }

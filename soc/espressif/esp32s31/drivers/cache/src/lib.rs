@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 //! The L1 caches' driver at boot, over the caches' block
-//! (`oer-soc-espressif-esp32s31-ip-cache-block`): the order of its operations and
+//! (`oer-ip-espressif-cache-block`): the order of its operations and
 //! their waits, each a named boot wait under the boot's deadline.
 //!
 //! - **The take** ([`take`]): the caches' clocks are held open, the vendor's
@@ -45,16 +45,14 @@
 #[cfg(test)]
 extern crate std;
 
+use oer_ip_espressif_cache_block::{Autoload, DropInstructions, SyncEngine, Work, WriteBack};
+pub use oer_ip_espressif_cache_block::{
+    CORE_0, CORE_1, CacheArbitration, InstructionCache, Lines, LinesRefused, Suspended,
+};
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::{Deadlines, Duration};
-use oer_soc_espressif_esp32s31_ip_cache_block::{
-    Autoload, DropInstructions, SyncEngine, Work, WriteBack,
-};
-pub use oer_soc_espressif_esp32s31_ip_cache_block::{
-    CORE_0, CORE_1, CacheArbitration, InstructionCache, L1Cache, Lines, LinesRefused, Suspended,
-};
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CacheClock;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{CacheClock, CachesPlaced};
 use oer_soc_espressif_family_boot::{
     WaitFailure,
     wait::{BootDeadline, BootWait},
@@ -62,6 +60,9 @@ use oer_soc_espressif_family_boot::{
 
 #[cfg(test)]
 mod tests;
+
+/// The L1 caches' device, at the chip's place of it unless a test gives another.
+pub type L1Cache<P = CachesPlaced> = oer_ip_espressif_cache_block::L1Cache<P>;
 
 /// The wait of a name and a bound, checked as the build runs.
 macro_rules! wait {

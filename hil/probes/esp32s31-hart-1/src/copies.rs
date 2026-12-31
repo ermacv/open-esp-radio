@@ -14,15 +14,14 @@ use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use oer_hil_services_hart_1::{
     COPIED, CopyEnd, HELD, Kept, MOST_KEPT, Other, UPKEEPS, WalkBy, Way, Work,
 };
+use oer_ip_espressif_cache_block::{Discarded, Line, Lines, Work as CacheWork, WriteBack};
 use oer_portable_machine_mmio::Fence;
 use oer_portable_machine_riscv::{HartCycles, cycle32, cycle64};
 use oer_portable_memory_placement::{Placed, Right, Sole};
 use oer_portable_values_bounded::{Index, bits::U32};
 use oer_portable_values_counter::Ticks;
+use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
 use oer_soc_espressif_esp32s31_hal::{dma_static, system::memory::map};
-use oer_soc_espressif_esp32s31_ip_cache_block::{
-    Discarded, L1Cache, Line, Lines, Work as CacheWork, WriteBack,
-};
 use oer_soc_espressif_esp32s31_pac::{
     axi_dma::{AxiDmaChannel0, AxiDmaChannel0Claim},
     dictionaries::{ClockGate, Reset},

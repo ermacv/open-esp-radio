@@ -1,8 +1,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! The L1 caches (`CACHE`): the device [`L1Cache`] over the PAC's
-//! `CacheBoot` part. Core 0's and core 1's instruction caches and the one
+//! The L1 caches (`CACHE`): the device [`L1Cache`] over the unit's division
+//! [`registers::Control`]. Core 0's and core 1's instruction caches and the one
 //! data cache share its words, so it is their one writer and lends what a
 //! caller needs of them:
 //!
@@ -29,7 +29,7 @@
 //!   may lose: a write-back ([`WriteBack`]) and a drop from the instruction
 //!   caches ([`DropInstructions`]) nothing; a drop from the data cache what
 //!   was written and not written back, so it takes the memory itself
-//!   ([`Discarded`]), or lines nothing can write ([`FlashLines`]).
+//!   ([`Discarded`]); a write-back with a drop behind it ([`WriteBackAndDrop`]) nothing.
 //!
 //! The L1 cache's access counters are a device of their own, [`CacheCounters`](counters::CacheCounters),
 //! over words that no other owner writes.
@@ -58,37 +58,39 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_machine_mmio::{At, Fence, Placement};
+use oer_portable_machine_mmio::{Fence, Placement};
 use oer_portable_values_bounded::bits::U32;
+
+/// The registers and the divisions, rendered from the unit's facts.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "generated, for good: the value form of a one-bit field (`assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument"
+)]
+pub mod registers {
+    include!(concat!(env!("OUT_DIR"), "/registers.rs"));
+}
+
 /// The octets of a line of each cache.
-pub use oer_soc_espressif_esp32s31_pac::cache::LINE_BYTES;
+pub use registers::LINE_BYTES;
 /// The model's names of the data cache's arbitration, and of an instruction bus's
 /// access to its cache.
-pub use oer_soc_espressif_esp32s31_pac::cache::dictionaries::{CacheArbitration, IbusAccess};
-use oer_soc_espressif_esp32s31_pac::{
-    cache::CacheBoot,
+pub use registers::dictionaries::{CacheArbitration, IbusAccess};
+use registers::{
+    Control,
     dictionaries::{L1Cache as Cache, L1CacheMap},
-    instances,
 };
 
-use oer_soc_espressif_esp32s31_knowledge::memory::FLASH_XIP;
-
 pub mod counters;
-#[cfg(test)]
-mod tests;
 
-/// The caches' place in the chip: their instance's base.
-pub type Placed = At<instances::Cache>;
-
-/// The boot hart's core, whose instruction bus is bus 0.
+/// The first core, whose instruction bus is bus 0.
 pub const CORE_0: usize = 0;
 /// The second core, whose instruction bus is bus 1.
 pub const CORE_1: usize = 1;
 
 /// The L1 caches' device.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct L1Cache<P: Placement = Placed> {
-    words: CacheBoot<P>,
+pub struct L1Cache<P: Placement> {
+    words: Control<P>,
 }
 
 /// Whether a cache loads lines ahead by itself.
@@ -102,7 +104,7 @@ pub enum Autoload {
 
 impl<P: Placement> L1Cache<P> {
     /// The device over its part, untouched.
-    pub const fn new(words: CacheBoot<P>) -> Self {
+    pub const fn new(words: Control<P>) -> Self {
         Self { words }
     }
 
@@ -161,7 +163,7 @@ impl<P: Placement> L1Cache<P> {
         });
     }
 
-    /// `CORE`'s instruction cache, lent. A core the chip does not have does
+    /// `CORE`'s instruction cache, lent. A core that the block does not serve does
     /// not build.
     pub const fn instruction_cache<const CORE: usize>(&mut self) -> InstructionCache<'_, CORE, P> {
         InstructionCache {
@@ -178,8 +180,8 @@ impl<P: Placement> L1Cache<P> {
 }
 
 /// `CORE`'s instruction cache and the core's bus to it, lent.
-pub struct InstructionCache<'a, const CORE: usize, P: Placement = Placed> {
-    words: &'a mut CacheBoot<P>,
+pub struct InstructionCache<'a, const CORE: usize, P: Placement> {
+    words: &'a mut Control<P>,
 }
 
 impl<'a, const CORE: usize, P: Placement> InstructionCache<'a, CORE, P> {
@@ -198,25 +200,25 @@ impl<'a, const CORE: usize, P: Placement> InstructionCache<'a, CORE, P> {
     }
 }
 
-/// The core a function is built for, one of the chip's.
+/// The core a function is built for, one of those that the block serves.
 const fn core<const CORE: usize>() -> Core {
     const {
         match CORE {
             CORE_0 => Core::Zero,
             CORE_1 => Core::One,
-            _ => panic!("the chip has cores 0 and 1"),
+            _ => panic!("the block serves cores 0 and 1"),
         }
     }
 }
 
-/// The chip's cores, by whose words a function of one core goes.
+/// The cores, by whose words a function of one core goes.
 #[derive(Clone, Copy)]
 enum Core {
     Zero,
     One,
 }
 
-fn bus<const CORE: usize, P: Placement>(words: &CacheBoot<P>) -> IbusAccess {
+fn bus<const CORE: usize, P: Placement>(words: &Control<P>) -> IbusAccess {
     let word = words.read_l1_icache_ctrl();
     match core::<CORE>() {
         Core::Zero => word.l1_icache_shut_ibus0(),
@@ -224,7 +226,7 @@ fn bus<const CORE: usize, P: Placement>(words: &CacheBoot<P>) -> IbusAccess {
     }
 }
 
-fn set_bus<const CORE: usize, P: Placement>(words: &mut CacheBoot<P>, access: IbusAccess) {
+fn set_bus<const CORE: usize, P: Placement>(words: &mut Control<P>, access: IbusAccess) {
     words.modify_l1_icache_ctrl(|w| {
         match core::<CORE>() {
             Core::Zero => w.set_l1_icache_shut_ibus0(access),
@@ -236,7 +238,7 @@ fn set_bus<const CORE: usize, P: Placement>(words: &mut CacheBoot<P>, access: Ib
 /// `CORE`'s instruction bus, shut. A guard: its end opens the bus.
 #[must_use = "the bus opens again as the guard ends"]
 pub struct Shut<'a, const CORE: usize, P: Placement> {
-    words: &'a mut CacheBoot<P>,
+    words: &'a mut Control<P>,
 }
 
 /// The bus opened, by whichever way its scope ends, and its word read back:
@@ -381,7 +383,7 @@ impl<'a, const CORE: usize, P: Placement> Quiet<'a, CORE, P> {
 
 /// The cache's freeze. A guard: its end thaws the cache.
 struct Freeze<'f, const CORE: usize, P: Placement> {
-    words: &'f mut CacheBoot<P>,
+    words: &'f mut Control<P>,
 }
 
 impl<const CORE: usize, P: Placement> Freeze<'_, CORE, P> {
@@ -403,7 +405,7 @@ impl<const CORE: usize, P: Placement> Drop for Freeze<'_, CORE, P> {
 
 /// Whether `CORE`'s freeze is in effect: its done flag follows the freeze
 /// and the thaw.
-fn frozen<const CORE: usize, P: Placement>(words: &CacheBoot<P>) -> bool {
+fn frozen<const CORE: usize, P: Placement>(words: &Control<P>) -> bool {
     let word = words.read_l1_cache_freeze_ctrl();
     match core::<CORE>() {
         Core::Zero => word.l1_icache0_freeze_done(),
@@ -465,15 +467,16 @@ impl<'a, const CORE: usize, P: Placement> Thawing<'a, CORE, P> {
 /// - The data cache runs on: a load or a store through the data bus, from
 ///   either core, still reaches the flash and the PSRAM.
 /// - It does not prove the flash controller free. The controller answers
-///   that itself (`ip/spi-mem-c`, `Closed::drained`).
+///   that itself (`ip/espressif/spi-mem-c`, `Closed::drained`).
 /// - What it gives: until this ends the core starts no new instruction fetch
 ///   through the cache. Its holder runs from SRAM.
 ///
 /// Only the whole sequence makes it:
 ///
 /// ```compile_fail,E0599
-/// # use oer_soc_espressif_esp32s31_ip_cache_block::{CORE_0, L1Cache, Suspended, Placed};
-/// fn hasty(cache: &mut L1Cache) -> Option<Suspended<'_, CORE_0, Placed>> {
+/// # use oer_ip_espressif_cache_block::{CORE_0, L1Cache, Suspended};
+/// # use oer_portable_machine_mmio::Placement;
+/// fn hasty<P: Placement>(cache: &mut L1Cache<P>) -> Option<Suspended<'_, CORE_0, P>> {
 ///     cache.instruction_cache::<CORE_0>().shut().thawed().ok() // nothing awaited, nothing frozen
 /// }
 /// ```
@@ -573,15 +576,16 @@ const _: () = {
     }
 };
 
-/// What the sync engine is asked to do: [`WriteBack`], [`DropInstructions`],
-/// [`Discarded`] or [`FlashLines`]. No other type is one.
+/// What the sync engine is asked to do: [`WriteBack`], [`WriteBackAndDrop`],
+/// [`DropInstructions`] or [`Discarded`]. No other type is one.
 ///
 /// Neither an address with a length nor lines alone drop anything from the
 /// data cache:
 ///
 /// ```compile_fail,E0277
-/// # use oer_soc_espressif_esp32s31_ip_cache_block::{Idle, Lines, Placed};
-/// fn forget(engine: Idle<'_, Placed>, lines: Lines) {
+/// # use oer_ip_espressif_cache_block::{Idle, Lines};
+/// # use oer_portable_machine_mmio::Placement;
+/// fn forget<P: Placement>(engine: Idle<'_, P>, lines: Lines) {
 ///     let _ = engine.over(lines);
 /// }
 /// ```
@@ -595,6 +599,7 @@ mod asked {
     pub enum Command {
         WriteBack,
         Invalidate,
+        WriteBackAndInvalidate,
     }
 
     /// The command a work asks for. Private: a type of another crate's could
@@ -617,6 +622,20 @@ pub struct WriteBack(pub Lines);
 impl Work for WriteBack {}
 impl Asked for WriteBack {
     const COMMAND: Command = Command::WriteBack;
+    const CACHES: L1CacheMap = DATA;
+    fn lines(&mut self) -> Lines {
+        self.0
+    }
+}
+
+/// The data cache's dirty lines of these written back to memory, and all of these dropped from the cache: nothing is
+/// lost, whatever the memory is. The next load of a line comes from the memory behind the cache.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WriteBackAndDrop(pub Lines);
+
+impl Work for WriteBackAndDrop {}
+impl Asked for WriteBackAndDrop {
+    const COMMAND: Command = Command::WriteBackAndInvalidate;
     const CACHES: L1CacheMap = DATA;
     fn lines(&mut self) -> Lines {
         self.0
@@ -648,8 +667,9 @@ impl Asked for DropInstructions {
 /// drops its lines:
 ///
 /// ```compile_fail,E0499
-/// # use oer_soc_espressif_esp32s31_ip_cache_block::{Discarded, Idle, Line, Placed};
-/// fn hasty(engine: Idle<'_, Placed>, memory: &'static mut [Line], zero: Line) {
+/// # use oer_ip_espressif_cache_block::{Discarded, Idle, Line};
+/// # use oer_portable_machine_mmio::Placement;
+/// fn hasty<P: Placement>(engine: Idle<'_, P>, memory: &'static mut [Line], zero: Line) {
 ///     let Ok(given) = Discarded::new(memory) else { return };
 ///     let _running = engine.over(given).start();
 ///     memory.fill(zero); // the engine has it
@@ -660,14 +680,14 @@ impl Asked for DropInstructions {
 /// begin or end inside another value's line:
 ///
 /// ```compile_fail
-/// # use oer_soc_espressif_esp32s31_ip_cache_block::{Discarded, Line};
+/// # use oer_ip_espressif_cache_block::{Discarded, Line};
 /// fn short(memory: &mut [Line]) {
 ///     let _ = Discarded::new(memory); // not for good
 /// }
 /// ```
 ///
 /// ```compile_fail,E0308
-/// # use oer_soc_espressif_esp32s31_ip_cache_block::Discarded;
+/// # use oer_ip_espressif_cache_block::Discarded;
 /// fn shared(memory: &'static mut [u8]) {
 ///     let _ = Discarded::new(memory);
 /// }
@@ -723,62 +743,9 @@ impl Asked for Discarded {
     }
 }
 
-/// Whole lines of the flash's window. No store reaches the window, so none of
-/// its lines is ever dirty and a drop loses nothing.
-///
-/// SOURCE: `soc/espressif/esp32s31/facts/chip.toml`, `[memory] flash-xip`,
-/// `rx`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FlashLines(Lines);
-
-/// Why a range of bytes names no lines of the flash's window.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FlashLinesRefused {
-    /// It names no lines a command takes.
-    Lines(LinesRefused),
-    /// A byte of it lies outside the window.
-    OutsideFlash,
-}
-
-impl FlashLines {
-    /// The lines that hold the `len` bytes from `start`.
-    ///
-    /// # Errors
-    ///
-    /// No lines a command takes, or a byte outside the flash's window.
-    pub const fn cover(start: u32, len: u32) -> Result<Self, FlashLinesRefused> {
-        const {
-            if !FLASH_XIP.start.is_multiple_of(LINE_BYTES)
-                || !FLASH_XIP.end.is_multiple_of(LINE_BYTES)
-            {
-                panic!("the flash's window is whole lines");
-            }
-        }
-        let lines = match Lines::cover(start, len) {
-            Ok(lines) => lines,
-            Err(refused) => return Err(FlashLinesRefused::Lines(refused)),
-        };
-        // `cover` held the lines' end below 2^32.
-        if lines.start < FLASH_XIP.start || lines.start.wrapping_add(lines.bytes()) > FLASH_XIP.end
-        {
-            return Err(FlashLinesRefused::OutsideFlash);
-        }
-        Ok(Self(lines))
-    }
-}
-
-impl Work for FlashLines {}
-impl Asked for FlashLines {
-    const COMMAND: Command = Command::Invalidate;
-    const CACHES: L1CacheMap = DATA;
-    fn lines(&mut self) -> Lines {
-        self.0
-    }
-}
-
 /// The sync engine every cache shares, lent.
-pub struct SyncEngine<'a, P: Placement = Placed> {
-    words: &'a mut CacheBoot<P>,
+pub struct SyncEngine<'a, P: Placement> {
+    words: &'a mut Control<P>,
 }
 
 impl<'a, P: Placement> SyncEngine<'a, P> {
@@ -846,6 +813,7 @@ impl<'a, W: Work, P: Placement> Ready<'a, W, P> {
         let started = match W::COMMAND {
             Command::WriteBack => words.start_sync_ctrl_writeback_ena(),
             Command::Invalidate => words.start_sync_ctrl_invalidate_ena(),
+            Command::WriteBackAndInvalidate => words.start_sync_ctrl_writeback_invalidate_ena(),
         };
         match started {
             Ok(()) => Ok(Running {

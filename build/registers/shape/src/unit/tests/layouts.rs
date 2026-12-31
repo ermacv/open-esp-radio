@@ -312,7 +312,10 @@ fn a_field_holds_a_flag_set_of_its_own_type() {
         .expect("the type's dictionaries");
     assert!(dictionaries.contains("pub struct Channels(u32);"));
     assert!(dictionaries.contains("Self::Fifth => 0x10,"));
-    assert!(rust.contains("value: super::dictionaries::Channels"), "{rust}");
+    assert!(
+        rust.contains("value: super::dictionaries::Channels"),
+        "{rust}"
+    );
     let error = with_flags("OTHERS").map(drop).expect_err("no such set");
     assert!(
         error.to_string().contains("no flag set of the type"),

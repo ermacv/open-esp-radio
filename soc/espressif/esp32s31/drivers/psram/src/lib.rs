@@ -57,6 +57,7 @@
 #[cfg(test)]
 extern crate std;
 
+use oer_ip_espressif_cache_block::{Lines, LinesRefused};
 use oer_ip_espressif_i2c_ana_mst_block::{Fault, Master, space::Request};
 use oer_ip_espressif_spi_mem_s_block::{PsramController, PsramMmu};
 use oer_ip_espressif_spi1_mem_s_block::PsramCommandPort;
@@ -66,7 +67,6 @@ use oer_portable_time_values::CounterRate;
 use oer_portable_values_address_space::{Address, Image};
 use oer_portable_values_bounded::{Index, Length, bits::U32};
 use oer_portable_values_counter::Hertz;
-use oer_soc_espressif_esp32s31_ip_cache_block::{Lines, LinesRefused};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     BootClocks, PsramControllerClock, PsramControllerPlaced,

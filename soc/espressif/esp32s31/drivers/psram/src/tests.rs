@@ -5,6 +5,11 @@
 //! holds the MMU's owner at each end.
 
 use core::cell::RefCell;
+use oer_ip_espressif_cache_block::registers::{
+    Control,
+    dictionaries::{L1Cache as Cache, L1CacheMap},
+    sync_ctrl,
+};
 use oer_ip_espressif_i2c_ana_mst_block::{
     Master,
     registers::{Transport, dictionaries::ReadWrite},
@@ -15,6 +20,8 @@ use std::vec::Vec;
 
 use oer_ip_ap_memory_octal_psram_block::{density_bytes, registers::mr2};
 use oer_ip_ap_memory_octal_psram_model::Command;
+use oer_ip_espressif_cache_block::{L1Cache, Line};
+use oer_ip_espressif_cache_model::{self as cache, Caches};
 use oer_ip_espressif_i2c_ana_mst_block::{Fault, FieldValue, space::Request};
 use oer_ip_espressif_i2c_ana_mst_model::{
     AnalogAsWritten, Command as AnalogCommand, HostScript, OnTheBus,
@@ -36,8 +43,6 @@ use oer_portable_machine_model::{
 };
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_ip_cache_block::{L1Cache, Line};
-use oer_soc_espressif_esp32s31_ip_cache_model::{self as cache, Caches};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, PsramControllerClock};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
@@ -46,8 +51,7 @@ use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::MemoryPllDivider;
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, PsramSupplyLevel};
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::Address,
-    cache::{CacheBoot, sync_ctrl},
-    dictionaries::{ClockGate, L1CacheMap, Reset},
+    dictionaries::{ClockGate, Reset},
     hp_alive_sys::HpAliveSysPllClock,
     hp_sys_clkrst::{HpSysClkrstBootClock, HpSysClkrstPsramClock, ana_pll_ctrl0},
     iomux_mspi_pin::{IomuxMspiPsramPins, psram_dqs_0_pin0::RegPsramDqs0Phase},
@@ -407,7 +411,7 @@ fn run(log: &Log, profile: PsramProfile) -> Run {
     let budget = BootBudget::below(Duration::from_millis(100), Duration::from_secs(9)).unwrap();
     let deadline =
         BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&ticking, budget);
-    let mut cache = L1Cache::new(CacheBoot::new(Block::hooked_at(log, instances::Cache)));
+    let mut cache = L1Cache::new(Control::new(Block::hooked_at(log, instances::Cache)));
     let mut clock = PsramControllerClock::new(HpSysClkrstPsramClock::new(Block::hooked_at(
         log,
         instances::HpSysClkrst,
@@ -644,7 +648,7 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
         dropped,
         [(
             cache::Command::Invalidate,
-            L1CacheMap::EMPTY.with(oer_soc_espressif_esp32s31_pac::dictionaries::L1Cache::Data),
+            L1CacheMap::EMPTY.with(Cache::Data),
             // The memory given out, by the host's address of it.
             u32::try_from(first & 0xffff_ffff).unwrap(),
             16 * MIB,

@@ -1,21 +1,21 @@
-use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
-use oer_portable_machine_mmio::Block;
+use oer_portable_machine_mmio::{Block, Instance};
 use oer_portable_machine_model::{
     Answers, BlockWords, JournalLog, Read, Region, RunDuration, Write, host_idle::HostIdle,
 };
 
+use oer_ip_espressif_cache_block::registers::SIZE;
+
 use super::*;
 
-const REGION: Region =
-    match oer_portable_values_address_space::Address::of_usize(instances::cache::BASE) {
-        Some(base) => match Region::new("cache", base, offset!(instances::cache::SIZE)) {
-            Some(region) => region,
-            None => panic!("the block ends inside the 32-bit space"),
-        },
-        None => panic!("the block's base fits 32 bits"),
-    };
+/// The tests' instance of the block.
+struct Unit;
+impl Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = SIZE;
+}
+const REGION: Region = Region::of::<Unit>();
 
 struct Alone {
     caches: Caches,
@@ -27,7 +27,7 @@ impl Answers for Alone {
         &self,
         region: oer_portable_machine_model::Region,
     ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
-        oer_soc_espressif_esp32s31_testing_models::facts::of(region)
+        (region == REGION).then_some(&oer_ip_espressif_testing_words::CACHE)
     }
 
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
@@ -51,7 +51,7 @@ fn journal(ends: HostIdle) -> JournalLog<Alone> {
 #[test]
 fn a_command_clears_itself_and_reports_its_end_after_its_time() {
     let log = journal(HostIdle::AfterEachCommand(ONE_LINE_WRITTEN_BACK));
-    let mut words = CacheBoot::new(Block::hooked_at(&log, instances::Cache));
+    let mut words = Control::new(Block::hooked_at(&log, Unit));
     words.modify_sync_addr(|w| {
         w.set_sync_addr(0x4000_0040);
     });
@@ -79,7 +79,7 @@ fn a_command_clears_itself_and_reports_its_end_after_its_time() {
 #[test]
 fn a_command_that_never_ends_refuses_the_next() {
     let log = journal(HostIdle::NeverAfterCommand);
-    let mut words = CacheBoot::new(Block::hooked_at(&log, instances::Cache));
+    let mut words = Control::new(Block::hooked_at(&log, Unit));
     words
         .start_sync_ctrl_invalidate_ena()
         .expect("no command runs");
@@ -90,7 +90,7 @@ fn a_command_that_never_ends_refuses_the_next() {
 #[test]
 fn fetch_is_suspended_once_a_freeze_came_and_went_with_the_bus_shut() {
     let log = journal(HostIdle::NeverAfterCommand);
-    let mut words = CacheBoot::new(Block::hooked_at(&log, instances::Cache));
+    let mut words = Control::new(Block::hooked_at(&log, Unit));
     let fetch = || log.answers().caches.fetch(Core::Zero);
     // A freeze with the bus open suspends nothing.
     words.modify_l1_cache_freeze_ctrl(|w| {
@@ -124,7 +124,7 @@ fn fetch_is_suspended_once_a_freeze_came_and_went_with_the_bus_shut() {
 #[test]
 fn a_silenced_flag_alone_does_not_come() {
     let log = journal(HostIdle::NeverAfterCommand);
-    let mut words = CacheBoot::new(Block::hooked_at(&log, instances::Cache));
+    let mut words = Control::new(Block::hooked_at(&log, Unit));
     let caches = &log.answers().caches;
     assert!(words.read_lock_ctrl().lock_done());
     caches.silence(Flag::LockIdle);
