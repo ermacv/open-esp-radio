@@ -268,8 +268,8 @@ impl MacHeApepLength {
             }
         };
         // At most seven octets more than the PSDU, which fits by the check.
-        let filled = psdu.octets().saturating_add(3) & !3;
-        let [low, high, ..] = filled.to_le_bytes();
+        // MEASURE (tasks/772, 25): the padding of the last subframe is the MAC's, as in an aggregate.
+        let [low, high, ..] = psdu.octets().to_le_bytes();
         // The delimiter's four octets are one and three more.
         Self(NonZeroU16::MIN.saturating_add(u16::from_le_bytes([low, high]).saturating_add(3)))
     }
