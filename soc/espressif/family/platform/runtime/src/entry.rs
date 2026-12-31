@@ -164,6 +164,45 @@ _runtime_secondary_report_h\hart:
     li a1, 3
     csrr t1, pmpcfg3
     bne t1, t0, _runtime_secondary_report_h\hart
+    // Measured: each entry that no ROM code writes, before this start writes any.
+    li a0, 3
+    li t0, 0x08000000
+    li a1, 0
+    csrr t1, 0xbc0
+    bne t1, t0, _runtime_secondary_report_h\hart
+    li a1, 1
+    csrr t1, 0xbc1
+    bne t1, t0, _runtime_secondary_report_h\hart
+    li a1, 2
+    csrr t1, 0xbc2
+    bne t1, t0, _runtime_secondary_report_h\hart
+    li a1, 3
+    csrr t1, 0xbc3
+    bne t1, t0, _runtime_secondary_report_h\hart
+    li a1, 4
+    csrr t1, 0xbc4
+    bne t1, t0, _runtime_secondary_report_h\hart
+    li a1, 5
+    csrr t1, 0xbc5
+    bne t1, t0, _runtime_secondary_report_h\hart
+    li a1, 6
+    csrr t1, 0xbc6
+    bne t1, t0, _runtime_secondary_report_h\hart
+    li a1, 7
+    csrr t1, 0xbc7
+    bne t1, t0, _runtime_secondary_report_h\hart
+    li a1, 8
+    csrr t1, 0xbc8
+    bne t1, t0, _runtime_secondary_report_h\hart
+    li a1, 9
+    csrr t1, 0xbc9
+    bne t1, t0, _runtime_secondary_report_h\hart
+    li a1, 10
+    csrr t1, 0xbca
+    bne t1, t0, _runtime_secondary_report_h\hart
+    li a1, 11
+    csrr t1, 0xbcb
+    bne t1, t0, _runtime_secondary_report_h\hart
     PMA_PROGRAM
     fence.i
     .option push
