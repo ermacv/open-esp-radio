@@ -2823,6 +2823,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-ip-espressif-lp-ana-block"
+version = "0.1.0"
+dependencies = [
+ "oer-build-registers-shape",
+ "oer-portable-machine-mmio",
+ "oer-portable-values-bounded",
+]
+
+[[package]]
 name = "oer-ip-espressif-modem-pwr-block"
 version = "0.1.0"
 dependencies = [
@@ -4268,7 +4277,6 @@ dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block",
- "oer-soc-espressif-esp32s31-ip-lp-ana-block",
  "oer-soc-espressif-esp32s31-knowledge",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
@@ -4281,13 +4289,13 @@ version = "0.1.0"
 dependencies = [
  "oer-ip-espressif-i2c-ana-mst-block",
  "oer-ip-espressif-i2c-ana-mst-model",
+ "oer-ip-espressif-lp-ana-block",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block",
- "oer-soc-espressif-esp32s31-ip-lp-ana-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-boot",
@@ -4574,6 +4582,7 @@ dependencies = [
  "oer-ip-espressif-aes-block",
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-i2c-ana-mst-block",
+ "oer-ip-espressif-lp-ana-block",
  "oer-ip-espressif-modem-pwr-block",
  "oer-ip-espressif-rtc-wdt-block",
  "oer-ip-espressif-sha-block",
@@ -4606,7 +4615,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block",
  "oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block",
- "oer-soc-espressif-esp32s31-ip-lp-ana-block",
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-lp-periclkrst-block",
  "oer-soc-espressif-esp32s31-ip-modem-lpcon-block",
@@ -4798,15 +4806,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-soc-espressif-esp32s31-ip-lp-ana-block"
-version = "0.1.0"
-dependencies = [
- "oer-portable-machine-mmio",
- "oer-portable-values-bounded",
- "oer-soc-espressif-esp32s31-pac",
-]
-
-[[package]]
 name = "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block"
 version = "0.1.0"
 dependencies = [
@@ -4901,6 +4900,7 @@ dependencies = [
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-fe-block",
  "oer-ip-espressif-i2c-ana-mst-block",
+ "oer-ip-espressif-lp-ana-block",
  "oer-ip-espressif-modem-pwr-block",
  "oer-ip-espressif-rtc-wdt-block",
  "oer-ip-espressif-sha-block",

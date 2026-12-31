@@ -160,7 +160,7 @@ reads that record. The root reads it at the start (`Root::lockup`) and gives the
 what hart 1 is brought up with, beside the block's gate. `Hardware::counters` reads where a
 hart that is recorded runs, from either hart.
 
-The brownout detector is the IP block `oer-soc-espressif-esp32s31-ip-lp-ana-block`: the
+The brownout detector is the unit `oer-ip-espressif-lp-ana-block`: the
 split makes its device (`BrownoutDetector`) for the bootstrap, whose binding
 lends it to the chip's brownout driver. The program gets it running (`Hardware::brownout`,
 `BrownoutOn`): its start compares the control words with the driver's and writes them anew only

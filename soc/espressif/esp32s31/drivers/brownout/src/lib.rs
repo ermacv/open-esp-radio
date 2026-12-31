@@ -35,14 +35,21 @@
 extern crate std;
 
 use oer_ip_espressif_i2c_ana_mst_block::{Fault, Master, write_field};
+/// What mode 0's brownout does to the flash.
+pub use oer_ip_espressif_lp_ana_block::registers::bod_mode0_cntl::BodMode0CloseFlashEna as FlashAction;
+/// What mode 0's brownout does to the RF circuits.
+pub use oer_ip_espressif_lp_ana_block::registers::bod_mode0_cntl::BodMode0PdRfEna as RfAction;
+/// Whether mode 0's brownout resets.
+pub use oer_ip_espressif_lp_ana_block::registers::bod_mode0_cntl::BodMode0ResetEna as ResetAction;
+/// The level mode 0's reset takes.
+pub use oer_ip_espressif_lp_ana_block::registers::bod_mode0_cntl::BodMode0ResetSel as ResetLevel;
+pub use oer_ip_espressif_lp_ana_block::{
+    BrownoutDetector, BrownoutOn, Cycles, Found, Mode0Settings,
+};
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
-use oer_portable_values_bounded::bits::U32;
+pub use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::brownout::{Level, THRESHOLD};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
-pub use oer_soc_espressif_esp32s31_ip_lp_ana_block::{
-    BrownoutDetector, BrownoutOn, FlashAction, Found, Level, Mode0Settings, ResetAction,
-    ResetLevel, RfAction, THRESHOLD,
-};
 use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline, BootWait, WaitFailure};
 
 #[cfg(test)]
@@ -55,8 +62,8 @@ mod tests;
 /// `CONFIG_ESP_BROWNOUT_USE_INTR`), `brownout_hal.c`, `esp32s31/brownout_ll.h`: waits 2 and
 /// 0x3ff.
 pub const SETTINGS: Mode0Settings = Mode0Settings {
-    interrupt_wait: U32::constant::<2>(),
-    reset_wait: U32::constant::<0x3ff>(),
+    interrupt_wait: Cycles::constant::<2>(),
+    reset_wait: Cycles::constant::<0x3ff>(),
     flash: FlashAction::FlashSuspended,
     rf: RfAction::RfPoweredDown,
     reset: ResetAction::Reset,

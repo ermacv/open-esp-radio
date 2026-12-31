@@ -1,81 +1,73 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! The brownout detector of `LP_ANA`: one device over the PAC's `LpAnaBrownout`
-//! partition, [`BrownoutDetector`] while it is off or being set up, and [`BrownoutOn`]
+//! The brownout detector of the LP analog peripheral: one device over the unit's division [`registers::Brownout`],
+//! [`BrownoutDetector`] while it is off or being set up, and [`BrownoutOn`]
 //! while it watches the supply. Its atoms write: mode 0's
 //! configuration, a fixed series in the vendor's order, and its event's
-//! enable. The detector's threshold lies in the analog register space:
-//! the block names its field, [`THRESHOLD`], as the PAC gives it,
-//! unrouted; the detector's driver routes it with the analog bus's
-//! `routed_field` and writes a level placed on it over the bus.
+//! enable. The detector's threshold lies in the analog register space, in
+//! a block that is the chip's.
 //!
 //! SOURCE: ESP-IDF 4d59230d `brownout_hal_config`
-//! (`components/esp_hal_pmu/brownout_hal.c`) and the S31's
+//! (`components/esp_hal_pmu/brownout_hal.c`) and the ESP32-S31's
 //! `components/esp_hal_pmu/esp32s31/include/hal/brownout_ll.h`.
 
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::bits::U32;
-/// The detector's threshold field (`I2C_BOD_THRESHOLD`, ULP_BOD's byte 5,
-/// bits 2..0), unrouted; its values are the [`Level`]s.
-pub use oer_soc_espressif_esp32s31_pac::analog_i2c::ulp_bod::i2c_bod_threshold::I2C_BOD_THRESHOLD as THRESHOLD;
-/// The supply voltage below which the detector trips: the threshold's
-/// named levels.
-pub use oer_soc_espressif_esp32s31_pac::analog_i2c::ulp_bod::i2c_bod_threshold::I2cBodThreshold as Level;
-/// What mode 0's brownout does to the flash.
-pub use oer_soc_espressif_esp32s31_pac::lp_ana::bod_mode0_cntl::BodMode0CloseFlashEna as FlashAction;
-/// What mode 0's brownout does to the RF circuits.
-pub use oer_soc_espressif_esp32s31_pac::lp_ana::bod_mode0_cntl::BodMode0PdRfEna as RfAction;
-/// Whether mode 0's brownout resets.
-pub use oer_soc_espressif_esp32s31_pac::lp_ana::bod_mode0_cntl::BodMode0ResetEna as ResetAction;
-/// The level mode 0's reset takes.
-pub use oer_soc_espressif_esp32s31_pac::lp_ana::bod_mode0_cntl::BodMode0ResetSel as ResetLevel;
-use oer_soc_espressif_esp32s31_pac::{instances, lp_ana::LpAnaBrownout};
 
-/// The fields of the LP system's bias reference (the ULP bandgap), which lie in the analog
-/// register space beside the detector's threshold, unrouted: the driver of the reference
-/// routes them as the detector's does.
-///
-/// SOURCE: ESP_IDF_B30AD8BA_S31_OCODE; HW_S31_BIAS_REFERENCE_20261225 ([`CODE`](bias::CODE)).
-pub mod bias {
-    use oer_soc_espressif_esp32s31_pac::analog_i2c::ulp_bod;
-
-    /// The code that the reference's own calibration came to.
-    pub use ulp_bod::bias_reference_code::CODE;
-    /// The external code.
-    pub use ulp_bod::bias_reference_external_code::EXT_CODE;
-    /// The bandgap's part of the calibration ended.
-    pub use ulp_bod::bias_reference_flags::BG_O_DONE_FLAG;
-    /// The calibration ended.
-    pub use ulp_bod::bias_reference_flags::O_DONE_FLAG;
-    /// The calibration's reset, active low.
-    pub use ulp_bod::bias_reference_reset::IR_RESETB;
-    /// The external code drives the reference.
-    pub use ulp_bod::i2c_bod_threshold::IR_FORCE_CODE;
+/// The registers and the divisions, rendered from the unit's facts.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "generated, for good: the value form of a one-bit field (`assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument"
+)]
+pub mod registers {
+    include!(concat!(env!("OUT_DIR"), "/registers.rs"));
 }
+
+use registers::{
+    Brownout,
+    bod_mode0_cntl::{BodMode0CloseFlashEna, BodMode0PdRfEna, BodMode0ResetEna, BodMode0ResetSel},
+};
 
 #[cfg(test)]
 mod tests;
 
-/// Mode 0's configuration: its two waits in detector cycles, what its
+/// A wait of the detector from the brownout signal on, in cycles of the clock that it counts: no time, for the vendor
+/// names that clock on the ESP32-C5 alone (LP_FAST_CLK, ESP_IDF_4D59230D_C5_LP_ANALOG_PERI).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Cycles(U32<10>);
+
+impl Cycles {
+    /// `COUNT` cycles; more than the detector counts does not compile.
+    ///
+    /// ```compile_fail,E0080
+    /// use oer_ip_espressif_lp_ana_block::Cycles;
+    /// const TOO_LONG: Cycles = Cycles::constant::<1024>();
+    /// ```
+    pub const fn constant<const COUNT: u32>() -> Self {
+        Self(U32::constant::<COUNT>())
+    }
+}
+
+/// Mode 0's configuration: its two waits, what its
 /// brownout does to the flash and the RF circuits, and its reset.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Mode0Settings {
-    /// The cycles from the detection to the event (`BOD_MODE0_INTR_WAIT`).
-    pub interrupt_wait: U32<10>,
-    /// The cycles from the detection to the reset (`BOD_MODE0_RESET_WAIT`).
-    pub reset_wait: U32<10>,
+    /// The wait from the detection to the event (`BOD_MODE0_INTR_WAIT`).
+    pub interrupt_wait: Cycles,
+    /// The wait from the detection to the reset (`BOD_MODE0_RESET_WAIT`).
+    pub reset_wait: Cycles,
     /// The flash (`BOD_MODE0_CLOSE_FLASH_ENA`).
-    pub flash: FlashAction,
+    pub flash: BodMode0CloseFlashEna,
     /// The RF circuits (`BOD_MODE0_PD_RF_ENA`).
-    pub rf: RfAction,
+    pub rf: BodMode0PdRfEna,
     /// The reset (`BOD_MODE0_RESET_ENA`).
-    pub reset: ResetAction,
+    pub reset: BodMode0ResetEna,
     /// The level of that reset (`BOD_MODE0_RESET_SEL`).
-    pub reset_level: ResetLevel,
+    pub reset_level: BodMode0ResetSel,
 }
 
 /// What an owner found in the detector's control words, against those that it wants.
@@ -87,13 +79,13 @@ pub enum Found {
 
 /// The brownout detector's control words, off or being set up.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct BrownoutDetector<P: Placement = At<instances::LpAnaPeri>> {
-    part: LpAnaBrownout<P>,
+pub struct BrownoutDetector<P: Placement> {
+    part: Brownout<P>,
 }
 
 impl<P: Placement> BrownoutDetector<P> {
     /// The device over its partition.
-    pub fn new(part: LpAnaBrownout<P>) -> Self {
+    pub fn new(part: Brownout<P>) -> Self {
         Self { part }
     }
 
@@ -117,7 +109,7 @@ impl<P: Placement> BrownoutDetector<P> {
             w.clear_bod_mode1_reset_ena();
         });
         self.part.modify_bod_mode0_cntl(|w| {
-            w.set_bod_mode0_intr_wait(settings.interrupt_wait);
+            w.set_bod_mode0_intr_wait(settings.interrupt_wait.0);
         });
         self.part.modify_bod_mode0_cntl(|w| {
             w.set_bod_mode0_close_flash_ena(settings.flash);
@@ -134,7 +126,7 @@ impl<P: Placement> BrownoutDetector<P> {
         });
         // brownout_ll_reset_config(reset, wait, level)
         self.part.modify_bod_mode0_cntl(|w| {
-            w.set_bod_mode0_reset_wait(settings.reset_wait);
+            w.set_bod_mode0_reset_wait(settings.reset_wait.0);
         });
         self.part.modify_bod_mode0_cntl(|w| {
             w.set_bod_mode0_reset_ena(settings.reset);
@@ -162,8 +154,8 @@ impl<P: Placement> BrownoutDetector<P> {
     pub fn mode0(&self) -> Mode0Settings {
         let mode0 = self.part.read_bod_mode0_cntl();
         Mode0Settings {
-            interrupt_wait: mode0.bod_mode0_intr_wait(),
-            reset_wait: mode0.bod_mode0_reset_wait(),
+            interrupt_wait: Cycles(mode0.bod_mode0_intr_wait()),
+            reset_wait: Cycles(mode0.bod_mode0_reset_wait()),
             flash: mode0.bod_mode0_close_flash_ena(),
             rf: mode0.bod_mode0_pd_rf_ena(),
             reset: mode0.bod_mode0_reset_ena(),
@@ -196,7 +188,7 @@ impl<P: Placement> BrownoutDetector<P> {
 /// The detector while it watches the supply. It is no guard: a program that lets it go leaves the
 /// supply watched.
 #[must_use = "dropping it leaves the detector on, and no owner to switch it off"]
-pub struct BrownoutOn<P: Placement = At<instances::LpAnaPeri>> {
+pub struct BrownoutOn<P: Placement> {
     detector: BrownoutDetector<P>,
 }
 
