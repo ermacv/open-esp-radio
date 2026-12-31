@@ -40,9 +40,6 @@
 //! its frames' entries and the queue's program carry the one number.
 
 use core::marker::PhantomData;
-
-/// MEASURE: how the next chain goes: 0 as published, 1 behind an RTS, 2 at 40 MHz behind one.
-pub static RESERVES: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::registers::dictionaries::{RtsErrorDetail, TxErrorDetail};
 use oer_ip_espressif_wifi_mac_block::{
@@ -1318,7 +1315,7 @@ where
         let rts = Protection::RtsCts {
             rate: LegacyRate::Ofdm6M,
         };
-        let (vector, protection) = match (ready.vector, RESERVES.load(core::sync::atomic::Ordering::SeqCst)) {
+        let (vector, protection) = match (ready.vector, 0_u8) {
             (vector, 0) => (vector, protection),
             (Vector::Legacy { length, .. }, 2) => (
                 Vector::Ht {

@@ -277,8 +277,7 @@ pub(crate) fn raw(
             return Err(Refusal::StepFailed);
         }
     };
-    oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::RESERVES
-        .store(reserves, core::sync::atomic::Ordering::SeqCst);
+    let _ = reserves;
     let ticket = StationTickets::of([(); STATION_COMMANDS]).frame;
     Ok(on.engine.command(
         StationCommand::Frame(ticket, frame),
