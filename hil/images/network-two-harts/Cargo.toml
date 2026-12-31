@@ -11,6 +11,7 @@ description = "The HIL image of a network on hart 1, whose Ethernet frames come 
 oer = { path = "../../../oer", features = ["console", "network", "second-hart"] }
 oer-hil-images-network = { path = "../network" }
 oer-hil-services-ethernet = { path = "../../services/ethernet" }
+oer-hil-echo = { path = "../../echo", default-features = false }
 oer-hil-agent = { path = "../../agent" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 

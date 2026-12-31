@@ -7,13 +7,13 @@ use oer::network::runtime::Observer;
 use oer::network::runtime::{Connection, Said};
 use oer::network::wire::address::Ipv4Address;
 use oer::time::{Duration, Instant, Timer};
-use oer_hil_services_station::{
+use oer_hil_services_link::{
     DatagramsMoved, MoveDatagrams, MoveStream, Moved, Spent, StreamMoved, StreamWay, Streamed, Way,
 };
 use oer_portable_memory_placement::pinned;
 
 use crate::echo::soon;
-use crate::place::{AHEAD, CREDITS, SIZE, Udp};
+use crate::radio::{AHEAD, CREDITS, SIZE, Udp};
 
 /// The headers of a datagram in a block: IPv4's without options and UDP's.
 const HEADERS: usize = 28;
@@ -95,7 +95,7 @@ pub async fn moves<B: Brand>(
 }
 
 /// The microseconds of `span`, as they go to the host.
-pub(crate) fn whole(span: Duration) -> u32 {
+pub fn whole(span: Duration) -> u32 {
     u32::try_from(span.as_micros()).unwrap_or(u32::MAX)
 }
 

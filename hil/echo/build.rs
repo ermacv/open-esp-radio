@@ -1,7 +1,15 @@
-//! Renders the longest chain that the image's radio sends, by which the socket of the library is as long as it is.
+//! Renders the longest chain that the image's radio sends, by which the socket behind it is as long as it is. An
+//! image without a radio takes the library without its feature `radio`, and nothing is rendered.
 
+#[cfg(feature = "radio")]
 use std::path::PathBuf;
 
+#[cfg(not(feature = "radio"))]
+fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+}
+
+#[cfg(feature = "radio")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=build.rs");
     println!(

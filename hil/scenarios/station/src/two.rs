@@ -8,15 +8,16 @@ use std::time::Duration;
 use oer_hil_host_harness::{
     Case, Cause, Cx, Failure, Group, Main, Need, Operating, Role, Scenario, check,
 };
-use oer_hil_services_station::{Request, Security, Way};
+use oer_hil_services_link::Way;
+use oer_hil_services_station::Security;
 use oer_lab_records::{
     readiness::PHONE,
     router::{HeBasicSet, RouterSecurity, SharedPpdus},
 };
-use oer_protocols_host_link_wire::Service as _;
 use oer_protocols_ieee802_wire::Eui48;
 use serde_json::{Value, json};
 
+use crate::KEYS;
 use crate::he::demanding;
 use crate::measured::{
     FLOOD, Goes, Joined, LASTS, NINE, OCTETS, channel, counted, mbit, moved, moves, opens, paced,
@@ -30,10 +31,7 @@ use crate::{LINK, leaves_at};
 /// The second station's board.
 const OTHER: &str = "other";
 const IMAGE: &str = "hil-station-he";
-const ROLES: &[Role] = &[
-    Role::new(DUT, IMAGE, &[Request::KEYS]),
-    Role::new(OTHER, IMAGE, &[Request::KEYS]),
-];
+const ROLES: &[Role] = &[Role::new(DUT, IMAGE, &KEYS), Role::new(OTHER, IMAGE, &KEYS)];
 
 const CASES: [Case; 2] = [
     Case {
@@ -69,7 +67,7 @@ const PHONE_NEEDS: [Need; 4] = {
 
 pub fn with_a_phone() -> Main {
     oer_hil_host_harness::main(
-        &Scenario::new("station-he-phone", IMAGE, &[Request::KEYS]).using_air_exclusively(),
+        &Scenario::new("station-he-phone", IMAGE, &KEYS).using_air_exclusively(),
         &[Group::built(&[(DUT, &["speed"])], &WITH_A_PHONE).leasing(&PHONE_NEEDS)],
     )
 }

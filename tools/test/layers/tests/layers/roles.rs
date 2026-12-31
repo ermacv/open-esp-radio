@@ -120,6 +120,8 @@ pub(crate) enum Role {
     /// The HIL agent over the chip's composition: the console, the boot evidence and
     /// the boot's identity of an image and of a probe.
     HilChipAgent,
+    /// `hil/echo`: what the HIL images with a network have in common, over `oer`. It names no chip.
+    HilLibrary,
     /// A HIL test image.
     HilImage,
     Protocol(ProtocolRole),
@@ -237,6 +239,7 @@ pub(crate) fn role(path: &str) -> Option<Role> {
         ["portable", group, ..] if PORTABLE_GROUPS.contains(group) => Role::Portable,
         ["hil", "agent"] => Role::HilChipAgent,
         ["hil", "services", _] => Role::HilBinding,
+        ["hil", "echo"] => Role::HilLibrary,
         ["hil", "images", _] => Role::HilImage,
         ["hil", "probes", _] | ["examples", ..] => Role::Image,
         ["hil", "scenarios" | "host", _]
@@ -514,8 +517,11 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 | Role::HilAgent
                 | Role::HilProtocol
                 | Role::HostLink
+                | Role::HilLibrary
                 | Role::Portable
         ),
+        // Of what they have in common the entry and what the host asks of it.
+        Role::HilLibrary => matches!(to, Role::Application | Role::HilBinding | Role::Portable),
         Role::Protocol(_)
         | Role::SharedVocabulary
         | Role::HostLink
@@ -689,6 +695,7 @@ fn a_role_follows_from_the_path_alone() {
         ("soc/espressif/esp32s31/new/driver", None),
         ("portable/new/wire", None),
         ("new/hal", None),
+        ("hil/echo", Some(Role::HilLibrary)),
         ("hil/images/aes", Some(Role::HilImage)),
         ("hil/new", None),
         ("hil/probes/esp32s31-hart-1", Some(Role::Image)),

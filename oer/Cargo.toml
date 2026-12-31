@@ -45,42 +45,44 @@ network = [
     "oer-soc-espressif-esp32s31-interrupt-table?/network",
 ]
 
+## What a radio of Wi-Fi counts, whatever its role is; a role brings it.
+radio = [
+    "dep:oer-protocols-ieee80211-contracts-lower-mac",
+    "dep:oer-protocols-ieee80211-runtime",
+    "dep:oer-protocols-ieee80211-core-datapath",
+]
 ## A Wi-Fi station: the radio, its driver and its controller, with a network behind it.
 station = [
     "network",
+    "radio",
     "dep:oer-soc-espressif-esp32s31-ieee80211",
-    "dep:oer-protocols-ieee80211-contracts-lower-mac",
     "dep:oer-protocols-ieee80211-core-arbiter",
     "dep:oer-protocols-ieee80211-core-controller",
     "dep:oer-protocols-ieee80211-core-roles-sta",
     "dep:oer-protocols-ieee80211-core-security-rsn",
     "dep:oer-protocols-ieee80211-core-upper-mac",
-    "dep:oer-protocols-ieee80211-runtime",
     "dep:oer-protocols-ieee80211-wire",
     "dep:oer-protocols-radio-regulatory",
     "dep:oer-portable-values-bounded",
     "dep:oer-portable-values-power",
     "dep:oer-portable-crypto-contracts-engine",
-    "dep:oer-protocols-ieee80211-core-datapath",
     "oer-soc-espressif-esp32s31-interrupt-table?/station",
 ]
 
 ## An access point of Wi-Fi, with a network behind it. An image has one of the two.
 access-point = [
     "network",
+    "radio",
     "dep:oer-soc-espressif-esp32s31-ieee80211",
-    "dep:oer-protocols-ieee80211-contracts-lower-mac",
     "dep:oer-protocols-ieee80211-core-arbiter",
     "dep:oer-protocols-ieee80211-core-controller",
     "dep:oer-protocols-ieee80211-core-roles-ap",
     "dep:oer-protocols-ieee80211-core-security-rsn",
     "dep:oer-protocols-ieee80211-core-upper-mac",
-    "dep:oer-protocols-ieee80211-runtime",
     "dep:oer-protocols-ieee80211-wire",
     "dep:oer-protocols-radio-regulatory",
     "dep:oer-portable-values-bounded",
     "dep:oer-portable-crypto-contracts-engine",
-    "dep:oer-protocols-ieee80211-core-datapath",
     "oer-soc-espressif-esp32s31-interrupt-table?/access-point",
 ]
 

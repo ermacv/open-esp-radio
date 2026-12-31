@@ -2,13 +2,17 @@
 
 #[cfg(not(oer_profile))]
 oer_protocols_hil_agent::image_keys! {
-    /// The station image: the base module and the station service.
-    pub KEYS = [oer_hil_services_station::Request]
+    /// The station image: the base module, and the link and the station services.
+    pub KEYS = [oer_hil_services_link::Request, oer_hil_services_station::Request]
 }
 #[cfg(oer_profile)]
 oer_protocols_hil_agent::image_keys! {
     /// The same, and the sampler beside it.
-    pub KEYS = [oer_hil_services_profile::sampler::Request, oer_hil_services_station::Request]
+    pub KEYS = [
+        oer_hil_services_profile::sampler::Request,
+        oer_hil_services_link::Request,
+        oer_hil_services_station::Request
+    ]
 }
 
 /// What the image announces in its Hello.
@@ -27,10 +31,11 @@ mod tests {
     use oer_protocols_host_link_wire::{Key, Service};
 
     #[test]
-    fn the_image_reports_the_base_module_and_the_station_service() {
+    fn the_image_reports_the_base_module_the_link_and_the_station() {
         let expected: BTreeSet<Key> = Base::KEYS
             .iter()
             .chain(oer_protocols_hil_agent::evidence::Evidence::KEYS)
+            .chain(<oer_hil_services_link::Request as Service>::KEYS)
             .chain(<oer_hil_services_station::Request as Service>::KEYS)
             .copied()
             .collect();

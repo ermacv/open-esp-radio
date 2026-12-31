@@ -18,10 +18,10 @@ mod two;
 use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Main, Scenario, check};
+use oer_hil_services_link::{Counts, ReadRefused, Refused};
 use oer_hil_services_station::{
-    Akm, Beacons, Connect, Connected, Counts, Disconnect, Disconnected, EndRadio, LinkStands,
-    Linked, Management, Protection, RadioEnded, ReadRefused, Refused, Request, Security,
-    Transition, Why,
+    Akm, Beacons, Connect, Connected, Disconnect, Disconnected, EndRadio, LinkStands, Linked,
+    Management, Protection, RadioEnded, Security, Transition, Why,
 };
 use oer_lab_records::laptop::SERVED_ADDRESS;
 use oer_lab_records::router::{
@@ -206,6 +206,12 @@ const SPEED: [Case; 9] = [
     },
 ];
 
+/// The services of an image of a station: the link's and its own.
+pub(crate) const KEYS: [&[oer_protocols_host_link_wire::Key]; 2] = [
+    oer_hil_services_link::Request::KEYS,
+    oer_hil_services_station::Request::KEYS,
+];
+
 /// How long a link, an address and a network that is not to be come take at the most.
 const LINK: Duration = Duration::from_secs(20);
 const GIVES_UP: Duration = Duration::from_secs(60);
@@ -233,7 +239,7 @@ pub fn main(name: &'static str, image: &'static str, judges: At40) -> Main {
         At40::Judged => &AT_40,
         At40::Told => &AT_40_TOLD,
     };
-    let scenario = Scenario::new(name, image, &[Request::KEYS]).using_air_exclusively();
+    let scenario = Scenario::new(name, image, &KEYS).using_air_exclusively();
     oer_hil_host_harness::main(
         &scenario,
         &[

@@ -7,8 +7,6 @@ pub use oer_portable_crypto_contracts_engine::engines::{Engines, Pair};
 pub use oer_protocols_ieee80211_contracts_lower_mac::{
     Channel, ChannelRefused, ChannelWidth, PhyFormat, SupportedEdca, Width,
 };
-/// What the engine refused of what it received, by its reasons.
-pub use oer_protocols_ieee80211_contracts_lower_mac::{JoinedUnits, MacCounts};
 /// The times of the radio's one arbiter, of which an access point alone has the beacon's.
 pub use oer_protocols_ieee80211_core_arbiter::ArbiterPolicy;
 /// What follows a failure of the radio, and one of the access point; and who is on it.
@@ -18,7 +16,7 @@ pub use oer_protocols_ieee80211_core_controller::{
     failing::{RadioPolicy, RadioPolicyValues},
     retry::{Attempts, RetryPolicy, RetryPolicyValues},
 };
-pub use oer_protocols_ieee80211_core_datapath::engine::{GroupWindow, RxRefusals, UnitsInParts};
+pub use oer_protocols_ieee80211_core_datapath::engine::GroupWindow;
 /// The network, and the numbers of its clients' joins and of their links.
 pub use oer_protocols_ieee80211_core_roles_ap::{
     policy::{ApPolicy, ApPolicyRefused, ApPolicyValues, ClientAgreements},
@@ -49,8 +47,6 @@ pub use oer_protocols_ieee80211_runtime::access_point_alone::{
 pub use oer_protocols_ieee80211_runtime::secret::{
     Asker, NamedPassword, Network, NoSecret, Password, Secret,
 };
-/// What the data's level counted.
-pub use oer_protocols_ieee80211_runtime::station_alone::chains::{Counted, Hears};
 pub use oer_protocols_ieee80211_wire::{
     beacon::DtimPeriod,
     security::transition::PersonalTransition,

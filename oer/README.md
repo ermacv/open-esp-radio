@@ -85,6 +85,7 @@ A buffer handed over lies where its owner chose.
 | `esp32s31::console` (`console`) | the USB Serial/JTAG as a device, and its byte stream while it is on | `start.rs` |
 | `esp32s31::aes` | the AES accelerator as one synchronous AES-128 engine | `start.rs` |
 | `esp32s31::brownout` | the brownout detector's switch off and on again; a program has it on from its start | whoever may sink the supply |
+| `radio` (`radio`, which either role brings) | what a radio of Wi-Fi counts, whatever its role is: what it refused of what it received, the MAC's counters, the chains that it sent | who asks an image's radio |
 | `station` (`station`) | a Wi-Fi station as an application names it: its network and secrets, the application's numbers, what is asked of it (`Asks`), the secret of a network made of its password (`Asker`) and where it stands (`Standing`) | an application with a station |
 | `esp32s31::station` (`station`) | the station's start and its parts, each for a root: the radio's session, the controller and the engines it is lent (`engines`), the curve's engine, the network's port ([what it is made of](../soc/espressif/esp32s31/ieee80211/README.md)) | `start.rs` |
 | `access_point` (`access-point`) | an access point as an application names it: its network and secrets, the application's numbers, what is asked of it (`Asks`), who is on it (`Clients`) and where it stands (`NetworkStands`) | an application with an access point |

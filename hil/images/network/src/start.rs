@@ -8,12 +8,13 @@ use oer::esp32s31::{
 };
 use oer::network::core::{ImageNetwork, NetworkClaim};
 use oer_hil_agent::{Mount, Writer};
+use oer_hil_echo::place::Ends;
 use oer_hil_services_ethernet::{Carrier, Request, Work, Worked};
 use oer_portable_memory_placement::{Next, Place, pinned, zeroed::zeroed};
 
 use oer_hil_images_network::cable::Cable;
 use oer_hil_images_network::channel::{Channel, Notify};
-use oer_hil_images_network::place::{self, Ends, Made, Places, SEED};
+use oer_hil_images_network::place::{self, Made, Places, SEED};
 use oer_hil_images_network::port::HostPort;
 use oer_hil_images_network::{echo, services};
 
@@ -59,7 +60,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (memory, _rights) = rights.next();
     let (host, port) = WIRE.take(wire).split();
     let (asks, asked) = COUNTED.take(counted).split();
-    let Made { mut service, ends } = place::network(
+    let (Made { mut service, ends }, counts) = place::network(
         NetworkClaim::of(network),
         NETWORK.take(memory),
         Cycles,
@@ -83,13 +84,9 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     );
     pinned!(
         users = async {
-            let Ends {
-                mut udp,
-                mut tcp,
-                counts,
-            } = ends;
-            pinned!(datagrams = echo::datagrams(&mut udp));
-            pinned!(streams = echo::streams(&mut tcp, &timer));
+            let Ends { mut udp, mut tcp } = ends;
+            pinned!(datagrams = oer_hil_echo::echo::datagrams(&mut udp));
+            pinned!(streams = oer_hil_echo::echo::streams(&mut tcp, &timer));
             pinned!(work = echo::work(asked.here(), counts));
             echo::until_the_network_ends(datagrams, streams, work).await;
         }

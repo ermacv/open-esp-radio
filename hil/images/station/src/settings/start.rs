@@ -6,7 +6,7 @@ use oer::station::{
 };
 use oer::time::Duration;
 
-use crate::place;
+use oer_hil_echo::radio::COPIES;
 
 /// The most that is sent: what the domain, the board and the PHY allow, and with the feature `near` 3 dBm.
 ///
@@ -63,7 +63,7 @@ pub const PHY: StaPhyRequest<Caps> = match StaPhyRequest::new(station::FORMATS, 
 };
 
 const _: () = {
-    if place::COPIES != station::COPIES {
+    if COPIES != station::COPIES {
         panic!("the pool has a block for each place that the data's level copies into");
     }
 };
