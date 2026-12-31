@@ -91,7 +91,11 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
     );
     let vectors = held("vectors.s", vectors.as_bytes());
     // The product's modules, compiled in and held: `oer-portable-machine-riscv`'s
-    // crate root names its three file modules by their memfds.
+    // crate root names its four file modules by their memfds.
+    let cause = held(
+        "cause.rs",
+        include_str!("../../../../portable/machine/riscv/src/cause.rs").as_bytes(),
+    );
     let clic = held(
         "clic.rs",
         include_str!("../../../../portable/machine/riscv/src/clic.rs").as_bytes(),
@@ -106,6 +110,7 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
     );
     let mut architecture = include_str!("../../../../portable/machine/riscv/src/lib.rs").to_owned();
     for (module, held) in [
+        ("mod cause;\n", &cause),
         ("pub mod clic;\n", &clic),
         ("mod hart;\n", &hart),
         ("mod instructions;\n", &instructions),
