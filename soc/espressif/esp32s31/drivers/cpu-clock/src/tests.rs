@@ -25,7 +25,7 @@ use oer_soc_espressif_esp32s31_pac::{
 use oer_soc_espressif_esp32s31_testing_models::pll::CPU_PLL_CALIBRATED;
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait, TICK, WaitFailure};
 
-use super::{ClockStart, ClockWaits, CpuClockDevices, CpuClockFailure, bring_up};
+use super::{ClockStart, ClockWaits, CpuClockDevices, CpuClockFailure, bring_up, take_down};
 use model::{ClockTree, PMU, Pair, Seen, Selector, Staged, Tie};
 
 const fn wait(name: &'static str, bound: Duration) -> BootWait {
@@ -107,6 +107,19 @@ enum Found {
 struct Run {
     log: JournalLog<ClockTree>,
     answered: Result<ClockStart, CpuClockFailure>,
+    /// What the take-down behind it answered, and the bring-up behind that, where asked.
+    again: Option<(
+        Result<(), CpuClockFailure>,
+        Result<ClockStart, CpuClockFailure>,
+    )>,
+}
+
+/// What is asked behind the bring-up.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Then {
+    Nothing,
+    /// The clock down, and brought up again.
+    DownAndUp,
 }
 
 impl Run {
@@ -234,9 +247,13 @@ fn leave(log: &JournalLog<ClockTree>, found: Found) {
 /// Leave the clock as `found`, then bring it up over
 /// the models.
 fn run(tree: ClockTree, found: Found) -> Run {
+    run_then(tree, found, Then::Nothing)
+}
+
+fn run_then(tree: ClockTree, found: Found, then: Then) -> Run {
     let log = JournalLog::new(tree);
     leave(&log, found);
-    let answered = {
+    let (answered, again) = {
         let log = &log;
         let mut clocks = BootClocks::new(HpSysClkrstBootClock::new(Block::hooked_at(
             log,
@@ -261,23 +278,35 @@ fn run(tree: ClockTree, found: Found) -> Run {
             .expect("below the watchdog");
         let deadline =
             BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&ticking, budget);
-        bring_up(
-            CpuClockDevices {
-                clocks: &mut clocks,
-                divider: &mut divider,
-                gates: &mut gates,
-                power: &mut power,
-                active: &mut active,
-                supply: &mut supply,
-            },
-            ROOT,
-            DIVIDERS,
-            Some(PAIR),
-            WAITS,
-            &deadline,
-        )
+        macro_rules! devices {
+            () => {
+                CpuClockDevices {
+                    clocks: &mut clocks,
+                    divider: &mut divider,
+                    gates: &mut gates,
+                    power: &mut power,
+                    active: &mut active,
+                    supply: &mut supply,
+                }
+            };
+        }
+        macro_rules! up {
+            () => {
+                bring_up(devices!(), ROOT, DIVIDERS, Some(PAIR), WAITS, &deadline)
+            };
+        }
+        let answered = up!();
+        let again = (then == Then::DownAndUp).then(|| {
+            let down = take_down(devices!(), WAITS, &deadline);
+            (down, up!())
+        });
+        (answered, again)
     };
-    Run { log, answered }
+    Run {
+        log,
+        answered,
+        again,
+    }
 }
 
 fn tree(update: HostIdle, calibration: HostIdle) -> ClockTree {
@@ -309,6 +338,49 @@ fn assert_set_up(seen: &[Seen]) {
     };
     assert!(*settled >= WAITS.calibration_settle.bound(), "{settled:?}");
     assert_eq!(*applied, WANTED);
+}
+
+/// The harts are on the crystal before the PLL loses anything, and what comes back is the first
+/// set-up's, step for step.
+#[test]
+fn a_clock_taken_down_comes_back_as_the_first_time() {
+    for found in [Found::Rom, Found::Loader] {
+        let run = run_then(tree(UPDATE, CALIBRATION), found, Then::DownAndUp);
+        assert_eq!(run.again, Some((Ok(()), Ok(ClockStart::SetUp))));
+        let seen = run.seen();
+        let (first, rest) = seen.split_at(10);
+        let (down, second) = rest.split_at(6);
+        let xtal = Some(RegSocClkSel::Xtal);
+        assert_set_up(first);
+        assert_eq!(
+            down,
+            [
+                Seen::Update(RESET),
+                Seen::CpuUntied(Tie::ClockGate, xtal),
+                Seen::CpuUntied(Tie::Power, xtal),
+                Seen::CpuUntied(Tie::AnalogI2c, xtal),
+                Seen::CpllGateShut,
+                Seen::CpllReleased,
+            ]
+        );
+        assert_set_up(second);
+    }
+}
+
+/// A root that stays away from the crystal keeps its PLL.
+#[test]
+fn a_pll_that_the_harts_may_run_from_is_not_switched_off() {
+    let tree = ClockTree::new(UPDATE, CALIBRATION, Selector::StuckAtPll);
+    let run = run_then(tree, Found::Loader, Then::DownAndUp);
+    assert_eq!(
+        run.again.map(|(down, _)| down),
+        Some(Err(CpuClockFailure::Readback))
+    );
+    assert!(
+        !run.seen()
+            .iter()
+            .any(|seen| matches!(seen, Seen::CpuUntied(..) | Seen::CpllGateShut))
+    );
 }
 
 #[test]

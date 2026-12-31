@@ -9,7 +9,8 @@
 //! the one place that names their accessors. Their owner has one of two stages,
 //! each giving its own fields and nothing else:
 //!
-//! - [`Plls`]: the bootstrap's (the HAL's `Root::into_bootstrap`), which
+//! - [`Plls`]: the bootstrap's (the HAL's `Root::into_bootstrap`), and a program's while its radio
+//!   is at rest (the HAL's `RadioParts::pll_power`), which
 //!   sets the state's three words, keeps the PLLs it runs on powered and puts the
 //!   radio's bit at rest;
 //! - [`Radio`]: the radio domain's (the HAL's `Root::into_runtime`), which
@@ -215,6 +216,25 @@ impl<P: Placement> ActivePower<Plls, P> {
             cpll_i2c: Power::On,
             ..self.pll_power()
         });
+    }
+
+    /// Leave the CPU PLL and its analog-I²C interface without power in the active state: a wake
+    /// does not bring them back.
+    ///
+    /// SOURCE: as [`BootPower::untie_cpu_pll`](crate::BootPower::untie_cpu_pll).
+    pub fn release_cpu_pll(&mut self) {
+        self.set_pll_power(PllPower {
+            cpll: Power::Off,
+            cpll_i2c: Power::Off,
+            ..self.pll_power()
+        });
+    }
+
+    /// Whether the active state gives the CPU PLL and its analog-I²C interface power, for a
+    /// diagnostic record.
+    pub fn keeps_cpu_pll(&self) -> [bool; 2] {
+        let power = self.pll_power();
+        [power.cpll.on(), power.cpll_i2c.on()]
     }
 
     /// Keep the BBPLL and its analog-I²C interface powered in the active state. The

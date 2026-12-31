@@ -184,7 +184,7 @@ pub(crate) fn cpu_clock(
         profile.root,
         profile.dividers,
         profile.pll,
-        super::CLOCK_WAITS,
+        cpu_clock::WAITS,
         deadline,
     )
     .map_err(super::cpu_clock_failure)?;
@@ -229,7 +229,7 @@ pub(crate) fn hold_shared_pll(
 /// code then.
 pub(crate) fn automatic_voltage<'a>(
     voltage: &'a mut CoreVoltageParts,
-    pll: VoltagesPll,
+    pll: &'a mut VoltagesPll,
     deadline: &Deadline<'_>,
 ) -> Result<
     (
@@ -257,7 +257,7 @@ pub(crate) fn automatic_voltage<'a>(
         },
         pll,
         automatic_voltage::LoopDistance::of(measured),
-        super::VOLTAGE_WAITS,
+        automatic_voltage::WAITS,
         deadline,
     )?;
     let reading = driven.read();

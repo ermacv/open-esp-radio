@@ -91,3 +91,9 @@ A case of its own, `the-gates-are-shut-alone`, shuts the bus monitor's clocks, t
 240 MHz one, each for twelve seconds and no other meanwhile. The console answers without a pause under each and behind it, on the
 same boot, and the program reads each gate as it was written. Before the 160 MHz gate shuts the program stops the
 voltage's loop, which runs from it on a board with a calibration.
+
+A case of its own, `the-harts-go-to-the-crystal-and-back`, has the harts leave their PLL for the crystal and the
+PLL switched off, for twelve seconds, and brings them back by the bootstrap's own set-up, twice. The console
+answers without a pause throughout. The hart counts its cycles against the system timer, so the rate
+is measured and not read, and behind each return the clock's words are those the bootstrap left. The voltage's loop is stopped before and
+started again behind, on a board with a calibration.

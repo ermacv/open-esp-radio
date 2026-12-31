@@ -7,9 +7,9 @@ use core::convert::Infallible;
 use embassy_futures::select::{Either, select};
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_last_boot::{
-    self as service, AskBrownout, AskConsole, AskGates, AskStart, CAUSES, End, Ending, FAULT,
-    Failure, Gate, Gates, LOAD_ANSWERED, LeaveUsb, Leaving, REFUSED, Request, SayWell, Shut,
-    Shutting, Started, Way,
+    self as service, AskBrownout, AskConsole, AskGates, AskHarts, AskStart, CAUSES, End, Ending,
+    FAULT, Failure, Gate, Gates, HartsClock, LOAD_ANSWERED, LeaveUsb, Leaving, REFUSED, Request,
+    SayWell, Shut, Shutting, Started, Way,
 };
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
@@ -170,11 +170,13 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         core_voltage: chip.core_voltage,
         crypto: chip.crypto_clocks.sharing(shares.crypto),
         monitor: chip.monitor_clock,
+        parts: chip.radio,
     };
     pinned!(
         gates = async {
             let mut owners = owners;
             owners.tell(told, None);
+            owners.tell_harts(told, None, &gates_timer);
             loop {
                 let gate = received(&mut to_shut).await;
                 settled(&gates_timer).await;
@@ -416,6 +418,10 @@ impl service::Commander for Asking {
 
     async fn ask_gates(&mut self, _: AskGates) -> Gates {
         self.told.heard()
+    }
+
+    async fn ask_harts(&mut self, _: AskHarts) -> HartsClock {
+        self.told.harts.read()
     }
 
     async fn say_well(&mut self, _: SayWell) -> service::Well {

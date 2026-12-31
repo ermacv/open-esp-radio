@@ -135,41 +135,11 @@ pub const TUNING_PAGES: usize = const {
     (bytes / page) as usize
 };
 
-/// The CPU clock's set-up's waits.
-pub const CLOCK_WAITS: oer_soc_espressif_esp32s31_drivers_cpu_clock::ClockWaits =
-    oer_soc_espressif_esp32s31_drivers_cpu_clock::ClockWaits {
-        // ESP-IDF 4d80c1b2 `components/esp_hw_support/port/esp32s31/rtc_clk.c:144`
-        // polls `clk_ll_cpll_calibration_is_done` without a limit.
-        calibration: const {
-            match BootWait::new("cpll-calibration", Duration::from_millis(1)) {
-                Ok(wait) => wait,
-                Err(_) => panic!("a boot wait has a nonzero bound"),
-            }
-        },
-        // SOURCE: ESP-IDF 4d80c1b2
-        // `components/esp_hw_support/port/esp32s31/rtc_clk.c:145`:
-        // 10 µs after calibration completes ("wait for true stop").
-        calibration_settle: const {
-            match BootWait::new("cpll-settle", Duration::from_micros(10)) {
-                Ok(wait) => wait,
-                Err(_) => panic!("a boot wait has a nonzero bound"),
-            }
-        },
-        // ESP-IDF 4d80c1b2 `clk_tree_ll.h:602-606` (`clk_ll_bus_update`) polls
-        // `SOC_CLK_UPDATE` without a limit.
-        update: const {
-            match BootWait::new("clock-update", Duration::from_micros(100)) {
-                Ok(wait) => wait,
-                Err(_) => panic!("a boot wait has a nonzero bound"),
-            }
-        },
-    };
-
 const _: () = {
     let budget = oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET;
-    if !budget.admits(CLOCK_WAITS.calibration)
-        || !budget.admits(CLOCK_WAITS.calibration_settle)
-        || !budget.admits(CLOCK_WAITS.update)
+    if !budget.admits(oer_soc_espressif_esp32s31_drivers_cpu_clock::WAITS.calibration)
+        || !budget.admits(oer_soc_espressif_esp32s31_drivers_cpu_clock::WAITS.calibration_settle)
+        || !budget.admits(oer_soc_espressif_esp32s31_drivers_cpu_clock::WAITS.update)
     {
         panic!("the boot budget admits the CPU clock's waits");
     }
@@ -241,37 +211,11 @@ pub const fn bias_failure(
     }
 }
 
-/// The settles of the loop's start.
-///
-/// SOURCE: ESP_IDF_B30AD8BA_S31_PVT_LOOP: 10 µs behind the clocks, the loop's set-up and the
-/// pump's, 30 µs behind the loop's timer, and 1 ms behind all of it.
-pub const VOLTAGE_WAITS: oer_soc_espressif_esp32s31_drivers_automatic_voltage::Waits =
-    oer_soc_espressif_esp32s31_drivers_automatic_voltage::Waits {
-        settle: const {
-            match BootWait::new("voltage-settle", Duration::from_micros(10)) {
-                Ok(wait) => wait,
-                Err(_) => panic!("a boot wait has a nonzero bound"),
-            }
-        },
-        loop_start: const {
-            match BootWait::new("voltage-loop", Duration::from_micros(30)) {
-                Ok(wait) => wait,
-                Err(_) => panic!("a boot wait has a nonzero bound"),
-            }
-        },
-        started: const {
-            match BootWait::new("voltage-started", Duration::from_millis(1)) {
-                Ok(wait) => wait,
-                Err(_) => panic!("a boot wait has a nonzero bound"),
-            }
-        },
-    };
-
 const _: () = {
     let budget = boot::BOOT_BUDGET;
-    if !budget.admits(VOLTAGE_WAITS.settle)
-        || !budget.admits(VOLTAGE_WAITS.loop_start)
-        || !budget.admits(VOLTAGE_WAITS.started)
+    if !budget.admits(oer_soc_espressif_esp32s31_drivers_automatic_voltage::WAITS.settle)
+        || !budget.admits(oer_soc_espressif_esp32s31_drivers_automatic_voltage::WAITS.loop_start)
+        || !budget.admits(oer_soc_espressif_esp32s31_drivers_automatic_voltage::WAITS.started)
     {
         panic!("the boot budget admits the automatic voltage's settles");
     }
