@@ -24,11 +24,6 @@ pub(crate) const CASES: Group = Group::built(
             run: two_navs,
         },
         Case {
-            name: "status-of-aggregates",
-            within: Duration::from_secs(150),
-            run: status_of_aggregates,
-        },
-        Case {
             name: "status",
             within: Duration::from_secs(120),
             run: status,
@@ -1264,7 +1259,7 @@ const AGGREGATES: [(&str, &[u32]); 16] = [
 
 /// MEASURE (tasks/772, 19): the same in the aggregates of the engine, each frame of which has the place, first without an HE
 /// association and then with one. What came whole is not asked: the board that receives knows no HE Control.
-fn status_of_aggregates(cx: &mut Cx<'_>) -> Result<(), Failure> {
+pub(crate) fn status_of_aggregates(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let [asks, _] = STATIONS;
     let _addresses = crate::he::joined(cx, Protection::Open, Reserves::Nothing)?;
     let agreed = cx.device(asks)?.call(

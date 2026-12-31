@@ -39,6 +39,11 @@ pub(crate) const CASES: Group = Group::built(
             run: every_he_rate,
         },
         Case {
+            name: "status-of-aggregates",
+            within: Duration::from_secs(150),
+            run: crate::nav::status_of_aggregates,
+        },
+        Case {
             name: "he-aggregates",
             within: Duration::from_secs(240),
             run: he_aggregates,
