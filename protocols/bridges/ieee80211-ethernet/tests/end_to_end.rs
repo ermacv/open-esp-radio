@@ -1132,6 +1132,27 @@ fn a_stopped_network_gets_its_places_back() {
     });
 }
 
+/// The network stops with a unit of several read in part, which lies in its cell yet: it goes home with its
+/// cell, and the unit behind it goes home too, not one twice and the other never.
+#[test]
+fn a_network_that_stops_within_a_unit_sends_it_home() {
+    on_radio!(|engine, radio, port, model| {
+        let mut cx = Context::from_waker(Waker::noop());
+        links!(engine, radio, model);
+        let unit = from_the_air(1, 0x0806, &[vec![1; 40], vec![2; 41]]);
+        model.land(&unit, RxMeta::unavailable(channel()));
+        pass!(engine, radio, model, &mut cx);
+        assert_eq!(take(port).map(|shown| shown.0), Some(1));
+        let behind = from_the_air(2, 0x0806, &[vec![3; 40], vec![4; 41]]);
+        model.land(&behind, RxMeta::unavailable(channel()));
+        pass!(engine, radio, model, &mut cx);
+        let ended = port.poll_home(&mut cx, |_| panic!("no place is out"));
+        assert!(ended.is_ready());
+        next_round!(engine, radio, model);
+        assert_eq!(model.places_held(), 0, "each went home once");
+    });
+}
+
 /// The radio is taken down first: the network's next turns bring every place home, so its own end
 /// waits for nothing.
 #[test]
