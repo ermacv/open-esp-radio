@@ -123,8 +123,10 @@ fn decodes_erp_ht_and_he_protection_fields() {
                 width: ChannelWidth::Mhz20,
                 protection: HtProtectionMode::Nonmember,
             },
-            he_txop_rts: TxopRtsSaid::At(crate::he::HeTxopDurationRtsThreshold::new(64).unwrap()),
-            he_color: names(5, false, false),
+            he: HeOperationSaid::Operates {
+                txop_rts: TxopRtsSaid::At(crate::he::HeTxopDurationRtsThreshold::new(64).unwrap(),),
+                color: names(5, false, false),
+            },
             class: OperatingClassSaid::Nothing,
         }
     );
@@ -157,25 +159,25 @@ fn decodes_erp_ht_and_he_protection_fields() {
         assert_eq!(
             observation.operation,
             StaBeaconOperation {
-                he_txop_rts: said,
-                he_color: names(5, false, false),
+                he: HeOperationSaid::Operates {
+                    txop_rts: said,
+                    color: names(5, false, false),
+                },
                 ..StaBeaconOperation::SILENT
             }
         );
     }
 }
 
-fn names(color: u8, partial: bool, disabled: bool) -> HeColorSaid {
+fn names(color: u8, partial: bool, disabled: bool) -> crate::he::BssColorInformation {
     let color = oer_portable_values_bounded::bits::U8::new(color).unwrap();
-    HeColorSaid::Names(
-        crate::he::BssColorInformation::from_bytes([0])
-            .with_color(color)
-            .with_partial(partial)
-            .with_disabled(disabled),
-    )
+    crate::he::BssColorInformation::from_bytes([0])
+        .with_color(color)
+        .with_partial(partial)
+        .with_disabled(disabled)
 }
 
-/// A beacon names its network's color with its two bits, and one whose HE Operation ends ahead of it, or that has
+/// A beacon names its network's color with its two bits, and one whose HE Operation is not whole, or that has
 /// none, says nothing of it.
 #[test]
 fn a_beacon_names_its_network_s_color() {
@@ -188,14 +190,17 @@ fn a_beacon_names_its_network_s_color() {
         element.extend_from_slice(octets);
         let frame = beacon(&element);
         let parsed = parse_sta_beacon(&frame, Eui48::new(BSSID), aid(1), Band::Ghz2_4);
-        parsed.unwrap().observation.operation.he_color
+        match parsed.unwrap().observation.operation.he {
+            HeOperationSaid::Operates { color, .. } => Some(color),
+            HeOperationSaid::Nothing => None,
+        }
     };
     let of = |color| said(&[0, 0, 0, color, 0xfd, 0xff]);
-    assert_eq!(of(0x05), names(5, false, false));
-    assert_eq!(of(0x40 | 0x3f), names(63, true, false));
-    assert_eq!(of(0x80 | 0x05), names(5, false, true));
-    assert_eq!(said(&[0, 0, 0]), HeColorSaid::Nothing);
-    assert_eq!(StaBeaconOperation::SILENT.he_color, HeColorSaid::Nothing);
+    assert_eq!(of(0x05), Some(names(5, false, false)));
+    assert_eq!(of(0x40 | 0x3f), Some(names(63, true, false)));
+    assert_eq!(of(0x80 | 0x05), Some(names(5, false, true)));
+    assert_eq!(said(&[0, 0, 0, 5, 0xfd]), None);
+    assert_eq!(StaBeaconOperation::SILENT.he, HeOperationSaid::Nothing);
 }
 
 /// A beacon names the operating class that its BSS is in, before those that it could be in.
