@@ -228,13 +228,18 @@ impl<P: Placement> Mac<P> {
     }
 
     /// Publish interface zero's BSS color: enabled with `color` and
-    /// `partial`, or disabled with a zero color.
+    /// `partial`, or disabled with a zero color. In a standing association it is all that
+    /// a change of the network's color writes, and the MAC's own answers to a Trigger carry it from
+    /// there on; a disabled one they carry as zero, whatever stands in the field
+    /// (`HW_WIFIMAC_COLOR_OF_AN_ANSWER_TO_A_TRIGGER_20261231`).
     ///
     /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac_ctl.o]::hal_he_set_bss_color`
     /// (size `0xc2`), interface zero: three fresh-read RMWs of `0x2010_4020`,
     /// the enable bit 27, then the color bits 26:21 (zero when disabled),
-    /// then the partial bit 28.
-    fn set_interface_zero_he_bss_color(
+    /// then the partial bit 28. Complete pinned
+    /// `libnet80211.a[ieee80211_he.o]::cnx_sta_color_change_fn_process`, by which the vendor's station takes an
+    /// announced color, calls it and nothing else.
+    pub fn set_he_bss_color(
         &mut self,
         enabled: BssColorEnable,
         color: MacHeBssColor,
@@ -376,7 +381,7 @@ impl<P: Placement> Mac<P> {
     ) {
         self.initialize_interface_zero_he_bssid();
         self.clear_he_color_bitmap();
-        self.set_interface_zero_he_bss_color(enabled, color, partial);
+        self.set_he_bss_color(enabled, color, partial);
     }
 
     /// Install the interface-zero HE20 association after its Association
@@ -418,7 +423,7 @@ impl<P: Placement> Mac<P> {
             minimum_mpdu_start_spacing,
         } = association;
         self.set_he_packet_padding(peer.packet_padding);
-        self.set_interface_zero_he_bss_color(
+        self.set_he_bss_color(
             peer.bss_color_enabled,
             peer.bss_color,
             peer.partial_bss_color,
@@ -507,7 +512,7 @@ impl<P: Placement> Mac<P> {
         });
         self.clear_he_color_bitmap();
         // The start's: both enabled over the color zero.
-        self.set_interface_zero_he_bss_color(
+        self.set_he_bss_color(
             BssColorEnable::Enabled,
             MacHeBssColor::from_bits(U32::ZERO),
             PartialBssColorEnable::Enabled,

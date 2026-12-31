@@ -183,6 +183,26 @@ fn a_connection_matches_the_bssid_and_takes_the_scan_s_color() {
     }
 }
 
+/// The color of a standing association, and nothing beside it.
+#[test]
+fn another_color_writes_the_color_s_three_fields_alone() {
+    for (enabled, color) in [
+        (BssColorEnable::Enabled, COLOR),
+        (BssColorEnable::Disabled, U32::ZERO),
+    ] {
+        same(
+            |mac| {
+                mac.set_he_bss_color(
+                    enabled,
+                    MacHeBssColor::from_bits(COLOR),
+                    PartialBssColorEnable::Enabled,
+                );
+            },
+            |mac| colored(mac, enabled, color, PartialBssColorEnable::Enabled),
+        );
+    }
+}
+
 /// A color that holds and is partial.
 const COLORED: (BssColorEnable, U32<6>, PartialBssColorEnable) = (
     BssColorEnable::Enabled,

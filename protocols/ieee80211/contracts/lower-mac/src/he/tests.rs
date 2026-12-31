@@ -102,3 +102,24 @@ fn values_outside_their_fields_make_no_association() {
         ))
     );
 }
+
+#[test]
+fn an_association_in_another_color_is_the_same_but_for_the_color() {
+    let association =
+        HeAssociation::new(&peer(), aid(1), MinimumMpduStartSpacing::Us16).expect("in range");
+    let named = operation_fields()
+        .with_bss_color(oer_portable_values_bounded::bits::U8::constant::<7>())
+        .with_bss_color_disabled(true)
+        .with_partial_bss_color(false)
+        .color_information();
+    let other = association.in_color(HeBssColor::named(named));
+    assert_eq!(
+        other.color().get(),
+        (
+            BssColor::new(7).unwrap(),
+            BssColorUse::Disabled,
+            BssColorScope::Full
+        )
+    );
+    assert_eq!(other.in_color(association.color()), association);
+}

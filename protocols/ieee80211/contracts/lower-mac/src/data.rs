@@ -423,7 +423,8 @@ pub enum ValueCommand {
     /// Set the station's HE state.
     SetHe(StationHe),
     /// Set how the station's reports of a sounding go. It follows [`StationHe::He`], which may write
-    /// some of the same anew, and stands until the next one or until [`StationHe::Off`].
+    /// some of the same anew, and stands until the next one or until [`StationHe::Off`], a
+    /// [`StationHe::Color`] between them among it.
     SetSoundingReport(SoundingReport),
 }
 
