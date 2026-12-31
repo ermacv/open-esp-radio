@@ -7,7 +7,7 @@
 //! the runtime's policy; the injected MPDU's geometry is checked by
 //! `oer_protocols_ieee80211_wire::monitor_injection`.
 
-use core::{fmt, num::NonZeroU32};
+use core::num::NonZeroU32;
 
 use oer_protocols_ieee80211_wire::{
     channel::Ghz2_4Channel, monitor_injection::MonitorInjectionMpdu, phy::LegacyRate,
@@ -66,18 +66,11 @@ impl MonitorInjectionChannelBinding {
     /// Constructing this copyable value grants no authority. Admission
     /// compares it with the independently published binding owned by the live
     /// monitor task/sink.
-    pub const fn new(
-        generation: u32,
-        channel_epoch: u32,
-        channel: Ghz2_4Channel,
-    ) -> Result<Self, MonitorInjectionBindingError> {
-        match NonZeroU32::new(channel_epoch) {
-            Some(channel_epoch) => Ok(Self {
-                generation,
-                channel_epoch,
-                channel,
-            }),
-            None => Err(MonitorInjectionBindingError::ZeroChannelEpoch),
+    pub const fn new(generation: u32, channel_epoch: NonZeroU32, channel: Ghz2_4Channel) -> Self {
+        Self {
+            generation,
+            channel_epoch,
+            channel,
         }
     }
 
@@ -85,27 +78,14 @@ impl MonitorInjectionChannelBinding {
         self.generation
     }
 
-    pub const fn channel_epoch(self) -> u32 {
-        self.channel_epoch.get()
+    pub const fn channel_epoch(self) -> NonZeroU32 {
+        self.channel_epoch
     }
 
     pub const fn channel(self) -> Ghz2_4Channel {
         self.channel
     }
 }
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MonitorInjectionBindingError {
-    ZeroChannelEpoch,
-}
-
-impl fmt::Display for MonitorInjectionBindingError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a monitor injection channel epoch must be nonzero")
-    }
-}
-
-impl core::error::Error for MonitorInjectionBindingError {}
 
 /// Complete borrowed request for one exact standalone-monitor dwell.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
