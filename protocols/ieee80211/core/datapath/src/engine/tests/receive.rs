@@ -4313,7 +4313,7 @@ fn a_frame_for_the_controller_goes_up_by_what_it_proves() {
     });
 }
 
-/// EAPOL in the open that comes before the link is the station's to judge, with a stranger's share, when it is
+/// EAPOL in the open that comes before the link is the station's to judge, with a handshake's place, when it is
 /// to the station itself and of the access point that its rule names. No other data is.
 #[test]
 fn eapol_of_the_network_that_is_joined_comes_before_its_link() {
@@ -4368,7 +4368,143 @@ fn eapol_of_the_network_that_is_joined_comes_before_its_link() {
         set.change(&rule, InterfaceProtection::Open, &mut around.port);
         hears!();
         assert_eq!(around.told.frames, [(None, eapol.clone())]);
-        assert_eq!(around.told.classes, [Class::Stranger]);
+        assert_eq!(around.told.classes, [Class::Handshake]);
+    });
+}
+
+/// A controller that has read nothing yet, with the four tickets of an installation.
+struct Sleeps<M> {
+    desk: UnitDesk<(), 4>,
+    unread: Vec<Heard<ModelLent, M, UnitTicket<(), 4>, 1>>,
+}
+
+impl<M> Sleeps<M> {
+    fn new() -> Self {
+        Self {
+            desk: UnitDesk::new::<0, 5>([(); 4], Shares::constant::<2, 3, 4>()),
+            unread: Vec::new(),
+        }
+    }
+
+    fn classes(&self) -> Vec<Class> {
+        self.unread.iter().map(Heard::class).collect()
+    }
+}
+
+impl<M> Told<'_, ModelLent, M, 1> for Sleeps<M> {
+    type Units = UnitDesk<(), 4>;
+
+    fn units(&self) -> &Self::Units {
+        &self.desk
+    }
+
+    fn units_mut(&mut self) -> &mut Self::Units {
+        &mut self.desk
+    }
+
+    fn stranger(&mut self, _: Stranger<UnitTicket<(), 4>>) {
+        panic!("a station's engine tells none");
+    }
+
+    fn heard(&mut self, unit: Heard<ModelLent, M, UnitTicket<(), 4>, 1>) {
+        self.unread.push(unit);
+    }
+}
+
+/// `engine` receives what landed, for a controller that `sleeps`.
+macro_rules! receives_for {
+    ($engine:expr, $around:expr, $sleeps:expr) => {{
+        $around.micros += 1;
+        let _ = $engine.received(&mut Turn::<_, (_, _, _, FixedDraws)> {
+            port: &mut $around.port,
+            network: &mut $around.net,
+            events: &mut $around.seen,
+            told: &mut $sleeps,
+            draws: &mut $around.draws,
+            now: Instant::from_micros($around.micros),
+        });
+    }};
+}
+
+/// A management frame of `kind` from the access point to the station.
+fn from_the_access_point(kind: u8) -> Vec<u8> {
+    let mut frame = beacon(2);
+    frame[0] = kind;
+    frame[4..10].copy_from_slice(&STATION);
+    frame
+}
+
+/// The first message of a handshake, in the open.
+fn first_message() -> Vec<u8> {
+    data(1, oer_protocols_ieee802_wire::EtherType::EAPOL.value(), 7)
+}
+
+/// A station that comes back is sent three frames one behind the other: the farewell of its old link,
+/// the Association Response and Message 1. Its controller has them all, also where
+/// it read none of them meanwhile: without the third it would wait for the access point to say it again.
+#[test]
+fn a_station_that_comes_back_has_all_three_frames_of_one_turn() {
+    on_open(|engine, mut around| {
+        let mut flowing = station_flowing(engine);
+        let PeerPlace::Linked(peer) = flowing.access_point() else {
+            panic!("it is linked");
+        };
+        let _ = peer.unlink(&mut around.turn());
+        rule_is!(flowing, joins, InterfaceProtection::Open, around);
+        let frames = [
+            from_the_access_point(0xa0),
+            from_the_access_point(0x10),
+            first_message(),
+        ];
+        for frame in &frames {
+            around.port.land(frame, meta());
+        }
+        let mut sleeps = Sleeps::new();
+        receives_for!(engine, around, sleeps);
+        assert_eq!(
+            sleeps.classes(),
+            [Class::Open, Class::Open, Class::Handshake]
+        );
+        let read: Vec<_> = sleeps
+            .unread
+            .iter()
+            .map(|unit| unit.frame().bytes.to_vec())
+            .collect();
+        assert_eq!(read, frames);
+    });
+}
+
+/// Anybody can forge Message 1 before the link. However many come, one is unread, and beside it and the two open
+/// frames of the access point that is verified has its place, once there is a key.
+#[test]
+fn a_forged_first_message_takes_no_place_of_what_is_verified() {
+    on_open(|engine, mut around| {
+        let mut flowing = station_flowing(engine);
+        let PeerPlace::Linked(peer) = flowing.access_point() else {
+            panic!("it is linked");
+        };
+        let _ = peer.unlink(&mut around.turn());
+        rule_is!(flowing, joins, InterfaceProtection::Open, around);
+        let mut sleeps = Sleeps::new();
+        for _ in 0..5 {
+            around.port.land(&first_message(), meta());
+        }
+        receives_for!(engine, around, sleeps);
+        assert_eq!(sleeps.classes(), [Class::Handshake]);
+        for kind in [0xa0, 0x10, 0xc0] {
+            around.port.land(&from_the_access_point(kind), meta());
+        }
+        receives_for!(engine, around, sleeps);
+        assert_eq!(
+            sleeps.classes(),
+            [Class::Handshake, Class::Open, Class::Open]
+        );
+        link_protected(engine, &mut around);
+        let _ = install_key(engine, &mut around, 1);
+        let message = as_eapol(qos_data(1, 7));
+        around.port.land(&ciphered(&message, 1), verified());
+        receives_for!(engine, around, sleeps);
+        assert_eq!(sleeps.classes()[3..], [Class::Proven]);
     });
 }
 
