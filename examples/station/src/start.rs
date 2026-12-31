@@ -15,13 +15,11 @@ use oer::esp32s31::{
     console, name,
 };
 use oer::host_link::{
-    Ipv4, Lane, LaneEnd, LanePlace, Lanes, Level, Logs, NoRequests, Text, Writer, image_keys, log,
-    text,
+    Ipv4, Lane, LaneEnd, LanePlace, Lanes, Level, Logs, NoRequests, Writer, image_keys, log, text,
 };
 use oer::network::runtime::ConfigurationWatch;
 use oer::station::{
-    Asker, Engines, LinkStands, Network, NetworkName, Pair, Passphrase, Password,
-    StaDisconnectReason, StaProfile, StationFailure,
+    Asker, Engines, LinkStands, Network, NetworkName, Pair, Passphrase, Password, StaProfile,
 };
 use oer::time::{Clock, Timer};
 use oer_portable_memory_placement::{Next, Occupied, Place, pinned, zeroed::zeroed};
@@ -301,12 +299,17 @@ fn users<C: Clock>(
                         link_lane,
                         Info,
                         "no link: {}, again in {} s",
-                        word(*why),
+                        link::word(*why),
                         pause.whole_secs()
                     );
                 }
                 LinkStands::GivenUp(why) => {
-                    log!(link_lane, Warn, "the station is given up: {}", word(*why));
+                    log!(
+                        link_lane,
+                        Warn,
+                        "the station is given up: {}",
+                        link::word(*why)
+                    );
                 }
             })
             .await;
@@ -355,21 +358,4 @@ fn network() -> Option<(Network, heapless::Vec<u8, 32>)> {
         password: Password::Wpa2AndWpa3(Passphrase::new(password.as_bytes())?, None),
     };
     Some((network, ssid))
-}
-
-/// The few reasons that somebody at the board can do something about.
-fn word(why: StationFailure) -> Text {
-    match why {
-        StationFailure::Radio(_) | StationFailure::RadioOff(_) => text!("the radio failed"),
-        StationFailure::NotTaken(_) => text!("the station was busy"),
-        StationFailure::Station(why) => match why {
-            StaDisconnectReason::NotFound { .. } => text!("the network is not there"),
-            StaDisconnectReason::Lost => text!("the network is gone"),
-            StaDisconnectReason::Peer { .. } => text!("the access point ended it"),
-            StaDisconnectReason::Sae(_) | StaDisconnectReason::HandshakeFailed => {
-                text!("the password was not taken")
-            }
-            _ => text!("the join came to nothing"),
-        },
-    }
 }
