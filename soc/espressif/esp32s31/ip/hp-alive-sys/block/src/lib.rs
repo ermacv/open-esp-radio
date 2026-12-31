@@ -37,6 +37,22 @@ impl<P: Placement> PllGates<P> {
         });
     }
 
+    /// Close it.
+    ///
+    /// SOURCE: ESP-IDF 4d59230d
+    /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:104-110`
+    /// (`clk_ll_cpll_disable`).
+    pub fn close_cpll_300m(&mut self) {
+        self.part.modify_hp_clk_ctrl(|w| {
+            w.clear_hp_cpll_300m_clk_en();
+        });
+    }
+
+    /// Whether it is open, for a diagnostic record.
+    pub fn cpll_300m_is_open(&self) -> bool {
+        self.part.read_hp_clk_ctrl().hp_cpll_300m_clk_en()
+    }
+
     /// Open the BBPLL's 480-MHz clock (`HP_SPLL_480M_CLK_EN`).
     ///
     /// SOURCE: ESP_IDF_B30AD8BA_S31_BBPLL_ENABLE.
@@ -69,6 +85,10 @@ mod tests {
         let mut words = vec![0; instances::hp_alive_sys::SIZE / 4];
         let mut gates =
             PllGates::new(HpAliveSysPllClock::host(&mut words).expect("host memory holds it"));
+        gates.open_cpll_300m();
+        assert!(gates.cpll_300m_is_open());
+        gates.close_cpll_300m();
+        assert!(!gates.cpll_300m_is_open());
         gates.open_cpll_300m();
         drop(gates);
         let view = HpAliveSysPllClock::host(&mut words).expect("host memory holds it");

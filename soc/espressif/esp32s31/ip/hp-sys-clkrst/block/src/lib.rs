@@ -183,8 +183,8 @@ impl Divider {
         Self(code)
     }
 
-    /// The code of its field.
-    const fn code(self) -> u8 {
+    /// The code of its field, for the block and for a diagnostic record.
+    pub const fn code(self) -> u8 {
         self.0
     }
 

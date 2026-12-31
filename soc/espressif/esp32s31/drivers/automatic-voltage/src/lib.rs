@@ -33,6 +33,7 @@ extern crate std;
 
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
+use oer_portable_time_values::{Deadlines, Duration};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block as clkrst;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
@@ -45,7 +46,7 @@ use oer_soc_espressif_esp32s31_ip_pmu_block::{
 use oer_soc_espressif_esp32s31_ip_pvt_block as pvt;
 use oer_soc_espressif_esp32s31_ip_pvt_block::VoltageMonitor;
 pub use oer_soc_espressif_esp32s31_ip_pvt_block::{DelayCells, LoopDistance};
-use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline, BootWait, WaitFailure};
+use oer_soc_espressif_family_boot::wait::{BootDeadline, BootWait, WaitFailure};
 
 #[cfg(test)]
 mod tests;
@@ -101,6 +102,31 @@ pub struct Waits {
     /// Behind the whole start. The loop still moves its codes then: it comes to rest later.
     pub started: BootWait,
 }
+
+/// The settles of the loop's start.
+///
+/// SOURCE: ESP_IDF_B30AD8BA_S31_PVT_LOOP: 10 µs behind the clocks, the loop's set-up and the
+/// pump's, 30 µs behind the loop's timer, and 1 ms behind all of it.
+pub const WAITS: Waits = Waits {
+    settle: const {
+        match BootWait::new("voltage-settle", Duration::from_micros(10)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("a boot wait has a nonzero bound"),
+        }
+    },
+    loop_start: const {
+        match BootWait::new("voltage-loop", Duration::from_micros(30)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("a boot wait has a nonzero bound"),
+        }
+    },
+    started: const {
+        match BootWait::new("voltage-started", Duration::from_millis(1)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("a boot wait has a nonzero bound"),
+        }
+    },
+};
 
 /// What the loop has now, for a diagnostic record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -201,18 +227,19 @@ impl<P: Placement, Q: Placement, R: Placement> Drop for AutomaticVoltage<'_, P, 
 ///
 /// [`WaitFailure`] where a settle would end past the boot's deadline: the loop is stopped
 /// and the register drives again.
-pub fn start<'a, P, Q, R, C>(
+pub fn start<'a, P, Q, R, C, D>(
     devices: Devices<'a, P, Q, R>,
-    _runs_from: Share<node::Reference160, holder::Voltage>,
+    _runs_from: &'a mut Share<node::Reference160, holder::Voltage>,
     distance: LoopDistance,
     waits: Waits,
-    deadline: &BootDeadline<'_, C>,
+    deadline: &BootDeadline<'_, C, D>,
 ) -> Result<AutomaticVoltage<'a, P, Q, R>, WaitFailure>
 where
     P: Placement,
     Q: Placement,
     R: Placement,
-    C: Clock<Boot> + ?Sized,
+    C: Clock<D> + ?Sized,
+    D: Deadlines,
 {
     // The guard first: every way out below is its stop.
     let mut running = AutomaticVoltage {

@@ -22,22 +22,20 @@ pub fn are_shut_alone(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut differ = Vec::new();
     let mut before = found;
     for gate in [Gate::BusMonitor, Gate::Reference160, Gate::Reference240] {
-        cx.call(Shut(gate), ANSWER)?;
-        let (_, reached) = asked_until(cx, |gates| gates.shut.is_some())?;
-        let (answers, opened) = asked_until(cx, |gates| gates.shut.is_none())?;
-        let behind = Instant::now();
-        let mut later = 0_u32;
-        while behind.elapsed() < BEHIND {
-            cx.call(AskGates, ANSWER)?;
-            later = later.saturating_add(1);
-        }
+        let Turn {
+            answers,
+            behind,
+            reached,
+            opened,
+            ..
+        } = turned(cx, gate, |_| Ok(()))?;
         cx.measure(
             format!("{gate:?}"),
             serde_json::json!({
                 "shut": reached,
                 "answers": answers,
                 "opened": opened,
-                "answers_behind": later,
+                "answers_behind": behind,
             }),
         );
         let (shut, open) = expected(gate, before);
@@ -58,8 +56,45 @@ pub fn are_shut_alone(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
 }
 
+/// One gate shut and opened again, the console asked all the while.
+pub struct Turn<T> {
+    /// How many answers came under the shut gate, and in [`BEHIND`].
+    pub answers: u32,
+    pub behind: u32,
+    /// How the gates stood under it, and as it was open again.
+    pub reached: Gates,
+    pub opened: Gates,
+    /// What was asked besides under the shut gate.
+    pub asked: T,
+}
+
+/// Have `gate` shut and opened again, and ask on without a pause.
+pub fn turned<T>(
+    cx: &mut Cx<'_>,
+    gate: Gate,
+    under: impl FnOnce(&mut Cx<'_>) -> Result<T, Failure>,
+) -> Result<Turn<T>, Failure> {
+    cx.call(Shut(gate), ANSWER)?;
+    let (_, reached) = asked_until(cx, |gates| gates.shut.is_some())?;
+    let asked = under(cx)?;
+    let (answers, opened) = asked_until(cx, |gates| gates.shut.is_none())?;
+    let began = Instant::now();
+    let mut behind = 0_u32;
+    while began.elapsed() < BEHIND {
+        cx.call(AskGates, ANSWER)?;
+        behind = behind.saturating_add(1);
+    }
+    Ok(Turn {
+        answers,
+        behind,
+        reached,
+        opened,
+        asked,
+    })
+}
+
 /// How the gates stand while `gate` is shut, and behind that, where they stood as `before`.
-fn expected(gate: Gate, before: Gates) -> (Gates, Gates) {
+pub fn expected(gate: Gate, before: Gates) -> (Gates, Gates) {
     let shut = Some(gate);
     match gate {
         Gate::BusMonitor => (
@@ -85,6 +120,15 @@ fn expected(gate: Gate, before: Gates) -> (Gates, Gates) {
                 open,
             )
         }
+        // The loop is stopped for as long, and runs again behind it where it ran.
+        Gate::CpuPll => (
+            Gates {
+                shut,
+                voltage: Drives::Register,
+                ..before
+            },
+            before,
+        ),
         // Who runs from it next opens it.
         Gate::Reference240 => {
             let closed = Gates {

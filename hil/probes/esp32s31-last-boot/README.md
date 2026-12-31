@@ -16,6 +16,9 @@ the bus monitor's, for twelve seconds, and says how they stand. With nothing hea
 long behind it, it keeps its hart until the watchdog resets the chip: a console that a gate killed comes
 back by itself.
 
+In the same way it takes the harts to the crystal, switches the CPU PLL off, and brings them back by the
+driver's set-up that the bootstrap runs, with the voltage's loop stopped before and started again behind.
+
 A second future has the owner of the cores: by it a program restarts the chip or ends by a
 fault, and nothing else in the image can.
 

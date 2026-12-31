@@ -20,7 +20,9 @@ use oer_soc_espressif_esp32s31_pac::{
     pvt::PvtLoop,
 };
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
-use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait, TICK, WaitFailure};
+use oer_soc_espressif_family_boot::wait::{
+    Boot, BootBudget, BootDeadline, BootWait, TICK, WaitFailure,
+};
 use std::vec::Vec;
 
 type Log = JournalLog<FromFacts, Unmarked>;
@@ -145,7 +147,7 @@ fn run_to(budget: u64, end: impl FnOnce(&Log, Running<'_, '_>)) -> (Log, Result<
             log,
             instances::HpSysClkrst,
         )));
-        let (_trunk, shares) = hold_baseband_pll(
+        let (_trunk, mut shares) = hold_baseband_pll(
             BootClocks::new(HpSysClkrstBootClock::new(Block::hooked_at(
                 log,
                 instances::HpSysClkrst,
@@ -165,14 +167,14 @@ fn run_to(budget: u64, end: impl FnOnce(&Log, Running<'_, '_>)) -> (Log, Result<
         let time = log.read_time();
         let budget = BootBudget::below(Duration::from_micros(budget), Duration::from_secs(9))
             .expect("below the watchdog");
-        let deadline = BootDeadline::start(&time, budget);
+        let deadline = BootDeadline::<_, Boot>::start(&time, budget);
         start(
             Devices {
                 supply: &mut supply,
                 monitor: &mut monitor,
                 clock: &mut clock,
             },
-            shares.voltage,
+            &mut shares.voltage,
             LoopDistance::of(CodeDistance::Minus(U32::constant::<6>())),
             WAITS,
             &deadline,
