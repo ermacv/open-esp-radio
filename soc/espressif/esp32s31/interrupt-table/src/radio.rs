@@ -1,5 +1,6 @@
-//! A Wi-Fi station on the table's rows: the data's level and its alarm, the MAC's handler, the curve's
-//! engine, and the statics of all of it.
+//! A radio on the table's rows: the data's level and its alarm, the MAC's handler, the curve's engine, and the statics of
+//! all of it. An image's radio has one role, a station or an access point, and what is the role's is its module's of
+//! [`shared`]: which one, the image's feature says.
 
 use core::convert::Infallible;
 
@@ -28,13 +29,20 @@ use oer_soc_espressif_esp32s31_hal::peripherals::timer_group::{
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, PendLines};
 use oer_soc_espressif_esp32s31_hal::system::radio_parts::RadioParts;
-use oer_soc_espressif_esp32s31_ieee80211::{self as shared, station as radio};
+use oer_soc_espressif_esp32s31_ieee80211 as shared;
+#[cfg(feature = "access-point")]
+use oer_soc_espressif_esp32s31_ieee80211::access_point as role;
+#[cfg(all(feature = "station", not(feature = "access-point")))]
+use oer_soc_espressif_esp32s31_ieee80211::station as role;
 use oer_soc_espressif_family_interrupt_table::{Closed, Here, Leaves, Line, Pend, WithPend};
 use oer_soc_espressif_family_platform_executor::account::in_handler;
 use oer_soc_espressif_family_platform_executor::level::{self, LevelTimer, OwnLevel};
 use oer_soc_espressif_family_platform_executor::{HandlerNotify, LevelNotify};
 
 use crate::{DataAlarmToken, DataTask, EccToken, InterruptTable, WakeToken, WifiToken};
+
+#[cfg(all(feature = "station", feature = "access-point"))]
+compile_error!("the radio of an image has one role: `station` or `access-point`");
 
 /// The data level's line.
 const DATA_LINE: u8 = 17;
@@ -86,12 +94,12 @@ impl shared::Table for Table {
     type Heard = Heard;
 }
 
-const _: () = radio::checks_the_network_s_place::<Table>();
-const ENGINE: usize = radio::engine_octets::<Table>();
-const PORT: usize = radio::parts_octets::<Table>();
-type Places = radio::Places<Table, ENGINE>;
+const _: () = role::checks_the_network_s_place::<Table>();
+const ENGINE: usize = role::engine_octets::<Table>();
+const PORT: usize = role::parts_octets::<Table>();
+type Places = role::Places<Table, ENGINE>;
 
-type OfPlaces = radio::OfPlaces;
+type OfPlaces = role::OfPlaces;
 type OfRing = Next<OfPlaces>;
 type OfStages = Next<OfRing>;
 type OfBetween = Next<OfStages>;
@@ -102,21 +110,21 @@ type OfFatal = Next<OfSeen>;
 type OfStart = Next<OfFatal>;
 type OfCurve = Next<OfStart>;
 type OfNetwork = Next<OfCurve>;
-/// The program's rights behind the station's.
+/// The program's rights behind the radio's.
 pub type OfProgram = Next<OfNetwork>;
 
-/// The network behind the station: the data's level has places of its blocks to copy into.
+/// The network behind the radio: the data's level has places of its blocks to copy into.
 pub type NetworkBrand = ImageNetwork<OfNetwork>;
 /// The octets of its blocks: a whole packet of an Ethernet's.
 pub const BLOCK: usize = LONGEST_PAYLOAD;
 
 static PLACES: Place<OfPlaces, Places> = Place::new(Places::new());
 oer_soc_espressif_family_contracts_layout::uncached_static! {
-    static RING: core::mem::MaybeUninit<radio::Ring> = core::mem::MaybeUninit::uninit(), for OfRing, in "wifi_ring";
-    static STAGES: radio::Stages = radio::Stages::new(), for OfStages, in "wifi_stages";
-    static BETWEEN: radio::Between = radio::Between::new(), for OfBetween, in "wifi_between";
+    static RING: core::mem::MaybeUninit<role::Ring> = core::mem::MaybeUninit::uninit(), for OfRing, in "wifi_ring";
+    static STAGES: role::Stages = role::Stages::new(), for OfStages, in "wifi_stages";
+    static BETWEEN: role::Between = role::Between::new(), for OfBetween, in "wifi_between";
     static PARTS: oer_portable_memory_placement::Ground<PORT> = zeroed, for OfPort, in "wifi_port";
-    static BRIDGE: radio::Bridge<Table> = radio::Bridge::new(), for OfBridge, in "wifi_bridge";
+    static BRIDGE: role::Bridge<Table> = role::Bridge::new(), for OfBridge, in "wifi_bridge";
     /// What the MAC's handler latches, and the word of a fatal cause.
     static SEEN: Latch<MacInterruptSeenSet> = Latch::new(), for OfSeen, in "wifi_seen";
     static FATAL: AffineSpscQueue<u32, 1> = AffineSpscQueue::new(), for OfFatal, in "wifi_fatal";
@@ -124,7 +132,7 @@ oer_soc_espressif_family_contracts_layout::uncached_static! {
 
 /// What the data's level is started with. It never ends.
 pub(crate) struct RadioStart {
-    start: radio::Start<Table, ENGINE, PORT>,
+    start: role::Start<Table, ENGINE, PORT>,
     line: Line<WifiToken>,
     alarm: Timg0LevelAlarm<DataAlarmToken>,
     clock: SystemClock,
@@ -159,7 +167,7 @@ fn radio_run(start: Occupied<'static, RadioStart>, own: OwnLevel) -> RadioRun {
         let timer = LevelTimer::new(clock);
         pinned!(
             body = async {
-                pinned!(served = radio::data_level(start, line.closed(own.hart()), &timer));
+                pinned!(served = role::data_level(start, line.closed(own.hart()), &timer));
                 served.await
             }
         );
@@ -189,22 +197,22 @@ pub struct Devices {
     pub cycles: CycleCounter,
 }
 
-/// The station, each part for its task. The data's level runs already, and has nothing to do until the
+/// The radio, each part for its task. The data's level runs already, and has nothing to do until the
 /// controller asks.
-pub struct Station {
+pub struct Parts {
     pub session: shared::Session<Table>,
-    pub controller: radio::Controller<Table>,
+    pub controller: role::Controller<Table>,
     pub curve: Curve,
     /// The application's ends.
-    pub asks: radio::Asks,
+    pub asks: role::Asks,
     /// The application's end for the secret of a network.
     pub secrets: shared::Asker<'static>,
     /// The application's end for what the data's level counted.
-    pub counted: radio::CountedAsks<Table>,
-    /// The right to make the network behind the station.
+    pub counted: role::CountedAsks<Table>,
+    /// The right to make the network behind the radio.
     pub network: NetworkClaim<NetworkBrand>,
     /// The port that it has.
-    pub net: &'static mut radio::NetPort<Table>,
+    pub net: &'static mut role::NetPort<Table>,
 }
 
 /// The curve's engine, off, with those that ask it.
@@ -212,7 +220,7 @@ pub struct Curve {
     ecc: Ecc<EccPlacement, EccRight<EccToken, 0>>,
     memories: EccMemories,
     hears: EccHears<HandlerNotify<Esp32s31>>,
-    answers: radio::CurveAnswers,
+    answers: role::CurveAnswers,
     cycles: CycleCounter,
 }
 
@@ -238,20 +246,20 @@ impl Curve {
     }
 }
 
-/// Bind the rows, put the station together in its places and start the data's level. No register of the
+/// Bind the rows, put the radio together in its places and start the data's level. No register of the
 /// radio is written.
 ///
 /// # Errors
 ///
-/// What the station is made over does not fit: by its name.
+/// What the radio is made over does not fit: by its name.
 pub fn start(
     hart: &Hart0<InterruptTable>,
     rights: Rights<First>,
     rows: Rows,
     devices: Devices,
     (identity, clock): (shared::Identity, SystemClock),
-    settings: &'static radio::Settings,
-) -> Result<(Station, Rights<OfProgram>), StartFault> {
+    settings: &'static role::Settings,
+) -> Result<(Parts, Rights<OfProgram>), StartFault> {
     let Devices {
         radio: hardware,
         reference,
@@ -266,8 +274,8 @@ pub fn start(
     let pend = || DataPend::of_task(&bound, pend_lines.line::<DATA_LINE>());
     let from_wifi = || DataFromWifi::of_task(&bound, pend_lines.line::<DATA_LINE>());
 
-    let (dma, rights) = radio::Dma::take(rights);
-    let (rights, places) = radio::lanes(rights);
+    let (dma, rights) = role::Dma::take(rights);
+    let (rights, places) = role::lanes(rights);
     let (at, rights) = rights.next();
     let (ring, rights) = rights.next();
     let (stages, rights) = rights.next();
@@ -300,10 +308,10 @@ pub fn start(
             pend: pend(),
         },
     );
-    let made = radio::place(
+    let made = role::place(
         places,
         PLACES.take(at),
-        radio::Uncached {
+        role::Uncached {
             ring: RING.take(ring),
             stages: STAGES.take(stages),
             between: BETWEEN.take(between),
@@ -322,7 +330,7 @@ pub fn start(
         settings,
         || LevelNotify::new(pend()),
     );
-    let radio::Made {
+    let role::Made {
         level,
         session,
         controller,
@@ -360,7 +368,7 @@ pub fn start(
         ),
         &hart.on_hart(),
     );
-    let station = Station {
+    let parts = Parts {
         session,
         controller,
         curve: Curve {
@@ -376,5 +384,5 @@ pub fn start(
         network: NetworkClaim::of(of_network),
         net,
     };
-    Ok((station, rights))
+    Ok((parts, rights))
 }

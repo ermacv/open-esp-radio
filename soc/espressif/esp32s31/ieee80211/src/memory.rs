@@ -93,10 +93,19 @@ pub(crate) const LENDING: Lending = Lending {
     left_free: 4,
 };
 
+/// The longest turn that the application's level was seen to take with a radio on it: a tracking pass of the PHY's that
+/// calibrates, 19.7 ms.
+///
+/// SOURCE: HW_S31_PHY_STRETCHES_20261222.
+const LONGEST_TURN: Duration = Duration::from_millis(20);
+/// The turns in which a client's Message 4 may stand before its link opens: the one that is under way as it comes, that of
+/// the application's network and radio between, and one more.
+const TURNS_TO_A_LINK: u64 = 3;
+
 /// What the receive half goes by.
 pub(crate) const RECEIVE: ReceivePolicy = ReceivePolicy {
     late: Duration::from_millis(20),
-    first: Duration::from_millis(60),
+    first: LONGEST_TURN.saturating_mul(TURNS_TO_A_LINK),
     gap: match NonZeroDuration::new(RX_REORDER_GAP_TIMEOUT) {
         Some(gap) => gap,
         None => panic!("a missing MPDU is waited for"),

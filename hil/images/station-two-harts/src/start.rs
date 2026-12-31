@@ -189,7 +189,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     };
     #[cfg(not(oer_profile))]
     drop(rights);
-    let station::Station {
+    let station::Parts {
         session,
         controller,
         curve,

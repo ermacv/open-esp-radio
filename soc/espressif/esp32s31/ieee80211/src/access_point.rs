@@ -1,0 +1,531 @@
+//! A radio with an access point alone: its memory, what is made of it as the program starts, and the task of the access
+//! point's controller.
+
+use oer_portable_crypto_contracts_engine::engines::Engines;
+use oer_portable_crypto_contracts_engine::random::RandomSource;
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    BssChannel, Channel, ChannelRefused, SupportedEdca,
+};
+use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
+use oer_protocols_ieee80211_core_arbiter::CheckedArbiterPolicy;
+use oer_protocols_ieee80211_core_controller::clients::Clients as TableOfClients;
+use oer_protocols_ieee80211_core_controller::failing::RadioPolicy;
+use oer_protocols_ieee80211_core_controller::retry::RetryPolicy;
+use oer_protocols_ieee80211_core_datapath::engine::{
+    AccessPointLayout, BSS_COMMANDS, BssEndWord, BssFacts, BssTickets, BssWord, ClientEndWord,
+    ClientWord, EngineOfAccessPoint, FrameEnd, NewKey, QueryWord, RoomOf, WatchWord, Watched,
+};
+use oer_protocols_ieee80211_core_datapath::plane::ClientLink;
+use oer_protocols_ieee80211_core_installation::keeper::RadioTickets;
+use oer_protocols_ieee80211_core_roles_ap::machine::{
+    AccessPointPermits, ApConfig, BssPermits, ClientRooms, ClientTickets,
+};
+use oer_protocols_ieee80211_core_roles_ap::policy::ApPolicy;
+use oer_protocols_ieee80211_core_roles_ap::profile::ApProfile;
+use oer_protocols_ieee80211_core_security_rsn::sae::responder::ResponderAsker;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
+use oer_protocols_ieee80211_runtime::access_point::{
+    self, ControllerEnd, LaneTickets, OfClient, RadioEnd, Receives as LaneReceives,
+    Sends as LaneSends,
+};
+use oer_protocols_ieee80211_runtime::access_point_alone::{
+    self as application, ArbiterOf, AtRest, Book as Told, Composed, ControllerOf, Desk, Ends,
+    ExchangesAtOnce, Grounds, Lent as ControllerLent, MachineOf, PermitsOf, Policies, Program,
+};
+use oer_protocols_ieee80211_wire::ap::profile::Advertisement;
+use oer_protocols_ieee80211_wire::country::BssCountry;
+use oer_protocols_radio_regulatory::RegulatoryDomain;
+use oer_soc_espressif_family_radio_ieee80211_policy::access_point::advertisement;
+
+use crate::memory::{LONGEST_RECEIVED, RECEIVE_BUFFERS};
+use crate::numbers;
+use crate::port::radio_of_a_role;
+use crate::session::{self as shared, ROUNDS_A_TURN};
+
+/// How many clients the image has places for: its own number.
+pub const CLIENTS: usize = match numbers::CLIENTS {
+    Some(clients) => clients,
+    None => panic!(
+        "the image has an access point and names no number of clients: `clients` of \
+         [package.metadata.open-radio.radio] of its manifest"
+    ),
+};
+/// The exchanges of SAE that are under way at once.
+const EXCHANGES: usize = 4;
+/// The key of its group: an access point receives nothing by one.
+const GROUPS: usize = 1;
+/// The receive agreements of all its clients.
+///
+/// SOURCE(esp32s31): `HW_WIFIMAC_RX_AGREEMENTS_IN_EIGHT_ENTRIES_20261225`: the MAC has eight in the bank of an access point.
+const AGREEMENTS: usize = 8;
+/// Of them those that go to a client's TID 0 alone.
+const FOR_BEST_EFFORT: u8 = 4;
+/// Which of them a client may have; none where each frame comes alone.
+const AGREED: BankShare = if WINDOW > 1 {
+    BankShare::best_effort_first(FOR_BEST_EFFORT)
+} else {
+    BankShare::new(0)
+};
+
+/// The channels of the access point.
+pub type On = BssChannel<Caps>;
+
+/// What it announces: made of what the port does, so of nothing that it does not, and the one constant that its channels and
+/// its frames are made with.
+pub const ADVERTISEMENT: Advertisement = advertisement::<Caps, RECEIVE_BUFFERS, LONGEST_RECEIVED>();
+
+/// The brands of the lanes.
+type OfRadio = oer_portable_memory_placement::Right<OfImage>;
+type OfUnits = oer_portable_memory_placement::Right<Next<OfImage>>;
+type OfBss = oer_portable_memory_placement::Right<Next<Next<OfImage>>>;
+type OfClients = oer_portable_memory_placement::Right<Next<Next<Next<OfImage>>>>;
+type OfQueries = oer_portable_memory_placement::Right<Next<Next<Next<Next<OfImage>>>>>;
+type OfWatches = oer_portable_memory_placement::Right<Next<Next<Next<Next<Next<OfImage>>>>>>;
+/// The program's rights behind the radio's lanes.
+pub type OfPlaces = Next<Next<Next<Next<Next<Next<OfImage>>>>>>;
+
+type LaneEnd = RadioEnd<'static, OfBss, OfClients, OfQueries, OfWatches, OwnFrame, Caps, CLIENTS>;
+
+radio_of_a_role! {
+    layout: AccessPointLayout<CLIENTS, GROUPS, AGREEMENTS>,
+    // The clients and the group.
+    peers: CLIENTS + 1,
+    // A beacon and a Probe Response have one each.
+    engine_s_own: 3,
+    blocks: [0 => first, 1 => second, 2 => third, 3 => fourth],
+    engine: Engine,
+    lanes: LaneEnd,
+    network: bridge::Interface::AccessPoint,
+    address: access_point,
+    agreements: AGREED,
+}
+
+/// The rates of the links, by the family's policy.
+type Rates = EspressifRateControl<Caps>;
+pub(crate) type Engine<'r, 'h, 'p, 'id, T> = EngineOfAccessPoint<
+    'r,
+    'id,
+    RolePort<'h, 'p, 'id, T>,
+    Rates,
+    PEERS,
+    CLIENTS,
+    LENT,
+    GROUPS,
+    AGREEMENTS,
+    MSDU,
+    MPDU,
+    BUFFERS,
+    STAGING,
+    WINDOW,
+    LaneTickets<OfBss, OfClients, OfQueries, OfWatches, CLIENTS>,
+>;
+
+/// The octets of an engine over the table `T`, with its tables: its type names an installation, so no
+/// static does.
+pub const fn engine_octets<T: Table>() -> usize {
+    size_of::<RoomOf<Engine<'static, 'static, 'static, 'static, T>>>()
+}
+
+/// What the controller's side is over.
+pub struct AccessPoint;
+impl Composed for AccessPoint {
+    type Caps = Caps;
+    type Block = OwnFrame;
+    type Unit = Unit;
+    type Meta = Meta;
+    type Down = Release;
+    type OfRadio = OfRadio;
+    type OfBss = OfBss;
+    type OfClients = OfClients;
+    type OfQueries = OfQueries;
+    type OfWatches = OfWatches;
+    type OfUnits = OfUnits;
+}
+
+type RadioLane = radio::RadioLane<OfRadio, PortOn>;
+type BssLane =
+    Circulation<BssWord<OwnFrame, Caps, CLIENTS>, BssEndWord<OwnFrame, Caps>, BSS_COMMANDS>;
+type ClientLane =
+    Circulation<OfClient<ClientWord, CLIENTS>, OfClient<ClientEndWord, CLIENTS>, CLIENTS>;
+type QueryLane = Circulation<OfClient<QueryWord, CLIENTS>, OfClient<FrameEnd, CLIENTS>, CLIENTS>;
+type WatchLane = Circulation<OfClient<WatchWord, CLIENTS>, OfClient<Watched, CLIENTS>, CLIENTS>;
+
+const ARBITER: usize = size_of::<ArbiterOf<'static, AccessPoint>>();
+const MACHINE: usize = size_of::<MachineOf<'static, 'static, AccessPoint, CLIENTS, EXCHANGES>>();
+const CONTROLLER: usize =
+    size_of::<ControllerOf<'static, 'static, 'static, 'static, AccessPoint, CLIENTS, EXCHANGES>>();
+
+/// The table of the clients, in the application's place.
+pub type Clients = TableOfClients<CLIENTS>;
+/// A network as the application names it.
+pub type Profile = ApProfile<CLIENTS>;
+
+/// All that the radio has in memory that a cache may stand before, in one static of the image's. `ENGINE` is
+/// [`engine_octets`].
+pub struct Places<T: Table, const ENGINE: usize> {
+    radio: RadioPlaces<T>,
+    engine: Ground<ENGINE>,
+    /// The facts of the BSS and the key of its group, as they cross.
+    facts: MaybeUninit<BssFacts<Caps>>,
+    group: MaybeUninit<Ccmp128Key>,
+    /// A client's link and its key.
+    links: [MaybeUninit<ClientLink>; CLIENTS],
+    keys: [MaybeUninit<NewKey>; CLIENTS],
+    permits: MaybeUninit<PermitsOf<'static, AccessPoint, CLIENTS>>,
+    radio_lane: RadioLane,
+    bss_lane: BssLane,
+    client_lane: ClientLane,
+    query_lane: QueryLane,
+    watch_lane: WatchLane,
+    desk: Desk<'static, CLIENTS>,
+    told: MaybeUninit<Told<CLIENTS>>,
+    curve: Exchange<Question<ResponderAsker>, Completion<ResponderAsker>>,
+    arbiter: Ground<ARBITER>,
+    machine: Ground<MACHINE>,
+    controller: Ground<CONTROLLER>,
+}
+
+impl<T: Table, const ENGINE: usize> Places<T, ENGINE> {
+    /// The places, empty.
+    pub const fn new() -> Self {
+        Self {
+            radio: RadioPlaces::new(),
+            engine: zeroed(),
+            facts: MaybeUninit::uninit(),
+            group: MaybeUninit::uninit(),
+            links: [const { MaybeUninit::uninit() }; CLIENTS],
+            keys: [const { MaybeUninit::uninit() }; CLIENTS],
+            permits: MaybeUninit::uninit(),
+            radio_lane: Circulation::new(),
+            bss_lane: Circulation::new(),
+            client_lane: Circulation::new(),
+            query_lane: Circulation::new(),
+            watch_lane: Circulation::new(),
+            desk: Desk::new(),
+            told: MaybeUninit::uninit(),
+            curve: Exchange::new(),
+            arbiter: zeroed(),
+            machine: zeroed(),
+            controller: zeroed(),
+        }
+    }
+}
+
+impl<T: Table, const ENGINE: usize> Default for Places<T, ENGINE> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Where the network is, of the channels that a domain and the chip have, and the most that is sent at.
+#[derive(Clone, Copy)]
+pub struct Serving {
+    on: On,
+    country: BssCountry,
+    cap: Option<Mbm>,
+}
+
+/// A network on `channel`, of those that `domain` and the chip have, with nothing sent above `cap`: made in a const item,
+/// one that they have not does not build.
+///
+/// # Errors
+///
+/// Why the channel is refused.
+pub const fn serving(
+    domain: &RegulatoryDomain,
+    channel: Channel,
+    cap: Option<Mbm>,
+) -> Result<Serving, ChannelRefused> {
+    match On::all(domain, &ADVERTISEMENT, [channel]) {
+        Ok(on) => {
+            let country = On::country(&on);
+            let [on] = on;
+            Ok(Serving { on, country, cap })
+        }
+        Err(refused) => Err(refused),
+    }
+}
+
+/// The application's numbers of the radio and of the access point.
+pub struct Settings {
+    pub serving: Serving,
+    /// When the PHY is tracked and what a pass does, and how long RF stays open for nobody.
+    pub rf: RfPolicy,
+    pub failing: &'static RadioPolicy,
+    /// How often a network that failed is started again.
+    pub retry: &'static RetryPolicy,
+    /// Checked for beacons of the network's interval.
+    pub arbiter: CheckedArbiterPolicy<On>,
+    /// What its own frames contend by, and how long an MSDU of each access category lives.
+    pub edca: SupportedEdca<Caps>,
+    pub policy: ApPolicy,
+}
+
+impl Settings {
+    /// What each access point is built of.
+    fn config(&'static self, identity: &Identity) -> ApConfig<Caps> {
+        ApConfig {
+            address: identity.addresses.access_point,
+            advertisement: ADVERTISEMENT,
+            country: &self.serving.country,
+            edca: self.edca,
+            policy: self.policy,
+        }
+    }
+}
+
+/// The rights of the controller's lanes.
+pub struct LaneRights {
+    radio: OfRadio,
+    units: OfUnits,
+    bss: OfBss,
+    clients: OfClients,
+    queries: OfQueries,
+    watches: OfWatches,
+}
+
+/// They, and the rights behind them.
+pub fn lanes(rights: ProgramRights<OfImage>) -> (ProgramRights<OfPlaces>, LaneRights) {
+    let (radio, rights) = rights.next();
+    let (units, rights) = rights.next();
+    let (bss, rights) = rights.next();
+    let (clients, rights) = rights.next();
+    let (queries, rights) = rights.next();
+    let (watches, rights) = rights.next();
+    let lanes = LaneRights {
+        radio,
+        units,
+        bss,
+        clients,
+        queries,
+        watches,
+    };
+    (rights, lanes)
+}
+
+/// The application's ends.
+pub type Asks = application::Asks<'static, 'static, CLIENTS>;
+/// The ends of the curve engine's owner.
+pub type CurveAnswers = shared::CurveAnswers<ResponderAsker>;
+
+/// The radio, put together: each part for its task.
+pub struct Made<T: Table, const ENGINE: usize, const PORT: usize> {
+    /// For [`data_level`].
+    pub level: Start<T, ENGINE, PORT>,
+    pub session: Session<T>,
+    pub controller: Controller<T>,
+    /// The questions for the curve's engine, for [`curve`](crate::curve).
+    pub curve: CurveAnswers,
+    /// The application's ends.
+    pub asks: Asks,
+    /// The application's end for the secret of a network.
+    pub secrets: Asker<'static>,
+    /// The application's end for what the data's level counted.
+    pub counted: CountedAsks<T>,
+    /// The port of the network behind the access point.
+    pub net: &'static mut NetPort<T>,
+}
+
+/// The controller's side.
+pub struct Controller<T: Table> {
+    program: Program<'static, 'static, AccessPoint, PEERS, CLIENTS, HEARD>,
+    grounds: Grounds<'static, ARBITER, MACHINE, CONTROLLER>,
+    told: &'static AtomicWaker,
+    level: T::Notify,
+    settings: &'static Settings,
+    identity: Identity,
+}
+
+/// The two ends of a lane of the access point's, and its tickets.
+macro_rules! ends {
+    ($lane:expr, $of:expr) => {{
+        let whole = $lane.split(Grant::of($of));
+        (
+            LaneReceives {
+                commands: whole.receive,
+                ends: whole.raise,
+            },
+            LaneSends {
+                commands: whole.send,
+                ends: whole.take,
+            },
+            whole.tickets,
+        )
+    }};
+}
+
+/// Put the radio together in `places` and `uncached`, over `dma`: nothing of it runs. `notify` pends the
+/// data's level.
+pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
+    LaneRights {
+        radio: of_radio,
+        units: of_units,
+        bss: of_bss,
+        clients: of_clients,
+        queries: of_queries,
+        watches: of_watches,
+    }: LaneRights,
+    places: &'static mut Places<T, ENGINE>,
+    uncached: Uncached<T, PORT>,
+    dma: Dma,
+    found: Found,
+    settings: &'static Settings,
+    notify: impl Fn() -> T::Notify,
+) -> Made<T, ENGINE, PORT> {
+    let identity = found.identity;
+    let lane = places.radio_lane.split(Grant::of(of_radio));
+    let (bss, bss_up, bss_tickets) = ends!(places.bss_lane, of_bss);
+    let (clients, clients_up, words) = ends!(places.client_lane, of_clients);
+    let (queries, queries_up, questions) = ends!(places.query_lane, of_queries);
+    let (watches, watches_up, sees) = ends!(places.watch_lane, of_watches);
+    let Laid {
+        level,
+        session,
+        units,
+        blocks,
+        told,
+        under_the_port,
+        secrets,
+        secret_answers,
+        ask_token,
+        token,
+        making,
+        counted,
+        net,
+    } = laid(
+        &mut places.radio,
+        Laying {
+            uncached,
+            engine: &mut places.engine,
+            dma,
+            found,
+            of_units,
+            radio: radio::RadioEnd {
+                commands: lane.receive,
+                ends: lane.raise,
+            },
+            role: access_point::RadioEnd {
+                bss,
+                clients,
+                queries,
+                watches,
+            },
+            rf: settings.rf,
+            cap: settings.serving.cap,
+            first: settings.serving.on.supported(),
+        },
+        &notify,
+    );
+    let (asks, answers) = places.desk.split();
+    let (ask_curve, curve) = places.curve.split();
+    let permits = AccessPointPermits::place(
+        &mut places.permits,
+        BssPermits {
+            tickets: BssTickets::of(bss_tickets),
+            blocks,
+            bss: &mut places.facts,
+            key: &mut places.group,
+            curve: ask_curve,
+        },
+        ClientTickets {
+            words,
+            queries: questions,
+            watches: sees,
+        },
+        ClientRooms {
+            links: places.links.each_mut(),
+            keys: places.keys.each_mut(),
+        },
+    );
+    Made {
+        level,
+        session,
+        controller: Controller {
+            program: Program {
+                ends: Ends {
+                    radio: radio::ControllerEnd {
+                        commands: lane.send,
+                        ends: lane.take,
+                    },
+                    access_point: ControllerEnd {
+                        bss: bss_up,
+                        clients: clients_up,
+                        queries: queries_up,
+                        watches: watches_up,
+                    },
+                    units,
+                },
+                rest: AtRest {
+                    radio: RadioTickets::of(lane.tickets),
+                    access_point: permits,
+                    under_the_port,
+                },
+                answers,
+                secrets: (secret_answers, ask_token),
+                making,
+                book: &mut places.told,
+                rounds: ROUNDS_A_TURN,
+                down: Release,
+            },
+            grounds: Grounds {
+                arbiter: &mut places.arbiter,
+                machine: &mut places.machine,
+                controller: &mut places.controller,
+            },
+            told,
+            level: notify(),
+            settings,
+            identity,
+        },
+        curve: (curve, (token, ())),
+        asks,
+        secrets,
+        counted,
+        net,
+    }
+}
+
+impl<T: Table> Controller<T> {
+    /// The radio's controller, which its task awaits for good, over the image's engines and its source of
+    /// random octets.
+    pub fn run(
+        self,
+        engines: &mut impl Engines,
+        random: &mut impl RandomSource,
+        timer: &impl Timer,
+    ) -> impl Future<Output = ()> {
+        let Self {
+            program,
+            grounds,
+            told,
+            level,
+            settings,
+            identity,
+        } = self;
+        async move {
+            let drops = &mut ();
+            let policies = Policies {
+                arbiter: settings.arbiter,
+                retry: settings.retry,
+                on: settings.serving.on,
+                radio: settings.failing,
+            };
+            pinned!(
+                served = application::serve(
+                    program,
+                    grounds,
+                    (|| settings.config(&identity), &policies),
+                    ControllerLent {
+                        engines,
+                        random,
+                        drops,
+                    },
+                    (told, &level),
+                    timer,
+                    ExchangesAtOnce::<EXCHANGES>,
+                )
+            );
+            match served.await {}
+        }
+    }
+}

@@ -47,6 +47,11 @@ pub enum Interface {
     /// A station: everything goes to its access point.
     Station,
     /// An access point: a frame goes to the client it is for, and one to a group to the group.
+    ///
+    /// DEPARTURE: IEEE Std 802.11-2024, 4.5.2.1, by which a frame of one station for another of the same BSS, or for a group,
+    /// goes out through the access point it came by. Every received frame goes to the network of this interface alone,
+    /// which answers for itself: two clients reach each other neither by a frame to one station nor by one to a group.
+    /// An access point here serves its own network; by the owner's word, 2026-11-13.
     AccessPoint,
 }
 

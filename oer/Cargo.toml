@@ -59,9 +59,29 @@ station = [
     "dep:oer-protocols-ieee80211-wire",
     "dep:oer-protocols-radio-regulatory",
     "dep:oer-portable-values-bounded",
+    "dep:oer-portable-values-power",
     "dep:oer-portable-crypto-contracts-engine",
     "dep:oer-protocols-ieee80211-core-datapath",
     "oer-soc-espressif-esp32s31-interrupt-table?/station",
+]
+
+## An access point of Wi-Fi, with a network behind it. An image has one of the two.
+access-point = [
+    "network",
+    "dep:oer-soc-espressif-esp32s31-ieee80211",
+    "dep:oer-protocols-ieee80211-contracts-lower-mac",
+    "dep:oer-protocols-ieee80211-core-arbiter",
+    "dep:oer-protocols-ieee80211-core-controller",
+    "dep:oer-protocols-ieee80211-core-roles-ap",
+    "dep:oer-protocols-ieee80211-core-security-rsn",
+    "dep:oer-protocols-ieee80211-core-upper-mac",
+    "dep:oer-protocols-ieee80211-runtime",
+    "dep:oer-protocols-ieee80211-wire",
+    "dep:oer-protocols-radio-regulatory",
+    "dep:oer-portable-values-bounded",
+    "dep:oer-portable-crypto-contracts-engine",
+    "dep:oer-protocols-ieee80211-core-datapath",
+    "oer-soc-espressif-esp32s31-interrupt-table?/access-point",
 ]
 
 [dependencies]
@@ -77,11 +97,12 @@ oer-protocols-ieee802-wire = { path = "../protocols/ieee802/wire", optional = tr
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../protocols/ieee80211/contracts/lower-mac", optional = true }
 oer-protocols-ieee80211-core-arbiter = { path = "../protocols/ieee80211/core/arbiter", optional = true }
 oer-protocols-ieee80211-core-controller = { path = "../protocols/ieee80211/core/controller", optional = true }
+oer-protocols-ieee80211-core-roles-ap = { path = "../protocols/ieee80211/core/roles/ap", optional = true }
 oer-protocols-ieee80211-core-roles-sta = { path = "../protocols/ieee80211/core/roles/sta", optional = true }
 oer-protocols-ieee80211-core-security-rsn = { path = "../protocols/ieee80211/core/security/rsn", optional = true }
 oer-protocols-ieee80211-core-upper-mac = { path = "../protocols/ieee80211/core/upper-mac", optional = true }
 oer-protocols-ieee80211-runtime = { path = "../protocols/ieee80211/runtime", optional = true }
-oer-portable-values-power = { path = "../portable/values/power" }
+oer-portable-values-power = { path = "../portable/values/power", optional = true }
 oer-protocols-ieee80211-wire = { path = "../protocols/ieee80211/wire", optional = true }
 oer-protocols-network-contracts-ethernet = { path = "../protocols/network/contracts/ethernet", optional = true }
 oer-protocols-network-core = { path = "../protocols/network/core", optional = true }

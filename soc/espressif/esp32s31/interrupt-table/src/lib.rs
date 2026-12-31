@@ -1,6 +1,6 @@
 #![cfg(target_arch = "riscv32")]
 #![no_std]
-#![cfg_attr(feature = "station", feature(type_alias_impl_trait))]
+#![cfg_attr(feature = "radio", feature(type_alias_impl_trait))]
 #![forbid(unsafe_code)]
 //! The ESP32-S31's one interrupt table for the images on `oer`, and what stands on
 //! its rows: the console's opening ([`console`]) and the clock of the hart's cycles
@@ -23,10 +23,10 @@ mod cycles;
 #[cfg(feature = "network")]
 pub use cycles::Cycles;
 
+#[cfg(feature = "radio")]
+pub mod radio;
 #[cfg(oer_profile)]
 pub mod sampler;
-#[cfg(feature = "station")]
-pub mod station;
 
 /// The alarm of hart 1's executor at rest: what crosses to that hart, whose tasks wait by it.
 #[cfg(feature = "second-hart")]
@@ -54,18 +54,18 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     console_usb: ConsoleToken = oer_soc_espressif_esp32s31_composition::console::Part => oer_soc_espressif_esp32s31_composition::console::interrupt, line 41, context app, hart 0, Hardware;
     /// Hart 0's executor's alarm (system timer comparator 1).
     alarm: AppAlarmToken = Alarm0<SystimerAlarm1> => Alarm0::enter, line 42, context app, hart 0, Hardware;
-    #[cfg(feature = "station")]
+    #[cfg(feature = "radio")]
     /// The curve's engine: it tells its owner of an end.
-    ecc: EccToken = station::EccPart => oer_soc_espressif_esp32s31_composition::crypto::ecc_interrupt, line 43, context app, hart 0, Hardware;
-    #[cfg(feature = "station")]
+    ecc: EccToken = radio::EccPart => oer_soc_espressif_esp32s31_composition::crypto::ecc_interrupt, line 43, context app, hart 0, Hardware;
+    #[cfg(feature = "radio")]
     /// The data's level: its one task.
-    data: DataTask = oer_soc_espressif_family_interrupt_table::TaskPart => station::DataLevel, line 17, context data_plane, hart 0, Task;
-    #[cfg(feature = "station")]
+    data: DataTask = oer_soc_espressif_family_interrupt_table::TaskPart => radio::DataLevel, line 17, context data_plane, hart 0, Task;
+    #[cfg(feature = "radio")]
     /// The timer of that task.
-    data_alarm: DataAlarmToken = station::DataAlarmPart => station::data_alarm, with here, line 18, context radio, hart 0, Hardware;
-    #[cfg(feature = "station")]
+    data_alarm: DataAlarmToken = radio::DataAlarmPart => radio::data_alarm, with here, line 18, context radio, hart 0, Hardware;
+    #[cfg(feature = "radio")]
     /// The MAC: its handler latches and pends the data's task.
-    wifi: WifiToken = station::WifiPart => station::wifi_interrupt, with here, line 19, context radio, hart 0, Hardware, words 4;
+    wifi: WifiToken = radio::WifiPart => radio::wifi_interrupt, with here, line 19, context radio, hart 0, Hardware, words 4;
     #[cfg(oer_profile)]
     /// The sampler of the program counter (TIMG1 T0).
     sample: SampleToken = sampler::SamplePart => sampler::SamplePart::enter, line 44, context profile, hart 0, Hardware;
