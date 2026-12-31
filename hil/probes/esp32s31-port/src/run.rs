@@ -331,6 +331,8 @@ async fn live<'id, 'w>(
 
         // It runs, until a stop is asked, by the host or by the port.
         let mut run = OnAir::Runs(running);
+        // MEASURE: the busy counter as the last watch left it, and when.
+        let mut left = None;
         let asks = loop {
             let passed = radio.pass(timer, commands.arrived()).await;
             if let Passed::NeedsStop = passed {
@@ -389,6 +391,14 @@ async fn live<'id, 'w>(
                         use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received::TOLD;
                         // MEASURE: the shape of the PPDUs in the highest octet; what came of each format.
                         SHAPE.store(asked >> 24, SeqCst);
+                        let since =
+                            left.zip(radio.port.channel_busy())
+                                .map(|((at, first), last)| {
+                                    let lasted = timer.now().saturating_duration_since(at);
+                                    let busy =
+                                        CHANNEL_BUSY_RATE.time_down(last.since(first).wide());
+                                    (lasted.record_micros(), busy.record_micros())
+                                });
                         let mut watched = radio.watches(asked & 0xff_ffff, timer).await;
                         if let ChannelWatched::Watched(windows) = &mut watched {
                             for (window, [count, first, last]) in windows.iter_mut().zip(&TOLD) {
@@ -396,7 +406,11 @@ async fn live<'id, 'w>(
                                 window.busy = first.swap(0, SeqCst);
                                 last.store(0, SeqCst);
                             }
+                            if let ([.., told], Some((lasted, busy))) = (windows, since) {
+                                (told.lasted, told.busy) = (lasted, busy);
+                            }
                         }
+                        left = radio.port.channel_busy().map(|busy| (timer.now(), busy));
                         Reply::Host(Answer::ChannelWatched(watched))
                     }
                     Ask::Lines => Reply::Host(Answer::Lines(LinesTaken::Taken(radio.lines.take()))),

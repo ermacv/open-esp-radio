@@ -54,6 +54,11 @@ pub(crate) const CASES: Group = Group::built(
             run: formats,
         },
         Case {
+            name: "formats-busy",
+            within: Duration::from_secs(120),
+            run: formats_busy,
+        },
+        Case {
             name: "he-dual-carriers",
             within: Duration::from_secs(300),
             run: he_dual_carriers,
@@ -327,6 +332,37 @@ fn formats(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
     }
     ear::heard(listening).map(|_| ())
+}
+
+/// MEASURE (tasks/772, 11): how long the channel is busy at the receiver while such PPDUs are sent.
+fn formats_busy(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const ROWS: [(&str, u32, u8); 10] = [
+        ("su", 0, 0),
+        ("ltf1x", 1, 0),
+        ("er106", 6, 0),
+        ("ldpc", 2, 0),
+        ("er", 4, 0),
+        ("su", 0, 9),
+        ("ltf1x", 1, 9),
+        ("ltf1x", 1, 0),
+        ("er106", 6, 0),
+        ("su", 0, 0),
+    ];
+    let [station, _] = STATIONS;
+    joined(cx, Protection::Open, Reserves::Nothing)?;
+    let shaped = |shape: u32| oer_hil_services_wifi_port::WatchChannel {
+        micros: shape << 24 | 1_000,
+    };
+    for (row, (shape, code, mcs)) in ROWS.into_iter().enumerate() {
+        goes_at(cx, station, mcs, HeGuard::Ltf2xNs800)?;
+        let name = format!("busy-{row:02}-{shape}-mcs{mcs}");
+        let _before = cx.device(station)?.call(shaped(code), STEP)?;
+        let _before = cx.device(AP)?.call(shaped(0), STEP)?;
+        let _wrong = alone(cx, (station, AP), Long::Full, &name)?;
+        let came = cx.device(AP)?.call(shaped(0), STEP)?;
+        keep(cx, AP, &format!("{name}/came"), &came);
+    }
+    Ok(())
 }
 
 /// The access point and the first station, from new boots, linked with QoS; their addresses.
