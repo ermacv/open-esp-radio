@@ -19,6 +19,7 @@ use crate::{Analyzed, CheckedElf, Finding, Part, Pass, Report, StackReport, Verd
 
 mod copies;
 mod hot;
+mod panics;
 
 /// The page's file name, beside the record.
 pub const FILE: &str = "report.html";
@@ -219,7 +220,7 @@ h3{font-size:13px;margin:18px 0 6px;color:var(--text2);font-weight:600;text-tran
 .tile{background:var(--panel);border-radius:8px;padding:12px 14px}.tile .v{font-size:22px;font-weight:650;font-variant-numeric:tabular-nums}.tile .l{color:var(--text2);font-size:12px;margin-top:2px}\
 .good{color:var(--good)}.warn{color:var(--warn)}.bad{color:var(--bad)}\
 table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:middle;font-weight:400}\
-thead th{color:var(--text2);font-size:12px;font-weight:600}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}\
+thead th{color:var(--text2);font-size:12px;font-weight:600}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}td.long{overflow-wrap:anywhere}td.whole{white-space:nowrap}\
 table.bars th{width:38%}svg.bar{display:block;width:100%;height:auto;min-width:120px}\
 .mark.s1{fill:var(--s1)}.mark.s2{fill:var(--s2)}.mark.s3{fill:var(--s3)}.mark.s4{fill:var(--s4)}.mark.s5{fill:var(--s5)}.mark.free{fill:var(--free)}.mark.track{fill:var(--track)}.mark:hover{opacity:.8}\
 .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--text2);margin:6px 0 10px}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}\
@@ -299,7 +300,7 @@ pub fn render(report: &Report) -> String {
     placement(&mut out, analyzed);
     copies_and_sites(&mut out, analyzed);
     futures(&mut out, analyzed);
-    panics(&mut out, analyzed);
+    panics::section(&mut out, analyzed);
     warnings(&mut out, analyzed);
     steps(&mut out, report);
     document(
@@ -1030,41 +1031,6 @@ fn futures(out: &mut String, analyzed: &Analyzed) {
             out.push_str("</tbody></table>");
         }
     }
-}
-
-fn panics(out: &mut String, analyzed: &Analyzed) {
-    let all = parts(analyzed, |part| match part {
-        Part::Panics { elf, panics } => Some((*elf, panics)),
-        _ => None,
-    });
-    if all.is_empty() {
-        return;
-    }
-    out.push_str("<h2>Panic sites</h2><div class=\"meta\">The layers with a site or a budget; a budget is a target, not a gate.</div><table><thead><tr><th>ELF</th><th>layer</th><th class=\"n\">sites</th><th class=\"n\">budget</th></tr></thead><tbody>");
-    for (elf, panics) in all {
-        let elf = match elf {
-            CheckedElf::Runtime => "runtime",
-            CheckedElf::Bootstrap => "bootstrap",
-        };
-        for layer in panics
-            .layers
-            .iter()
-            .chain(std::iter::once(&panics.hardware))
-            .filter(|layer| layer.sites > 0 || layer.budget > 0)
-        {
-            out.push_str(&format!("<tr><td>{elf}</td><td>{}</td><td class=\"n {}\">{}</td><td class=\"n\">{}</td></tr>",
-                escape(&layer.name),
-                if layer.sites > layer.budget {
-                    "warn"
-                } else {
-                    ""
-                },
-                layer.sites,
-                layer.budget,
-            ));
-        }
-    }
-    out.push_str("</tbody></table>");
 }
 
 fn warnings(out: &mut String, analyzed: &Analyzed) {
