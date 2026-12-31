@@ -112,8 +112,8 @@ pub enum DataLoss {
     Expired,
     /// Its aggregates on the air missed it as often as the policy allows.
     RetryLimit,
-    /// Its link ended, or its key was removed or replaced and it got no number of the next,
-    /// before it reached the air: it was laid, or being written.
+    /// Its link ended, or its key was removed or replaced and it got no number of the next, before
+    /// the peer had it: it was laid, being written, or in a chain on the air that did not deliver it.
     LeftBehind,
     /// Its link was held longest of those with a frame laid, and another's
     /// data needed its buffer.

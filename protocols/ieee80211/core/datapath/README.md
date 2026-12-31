@@ -102,7 +102,7 @@ its own: every instant and every arena is its caller's. It holds today:
   ticket and its rooms, and every other room, a written key's or a BSS's that no stop ended. It refuses
   nothing, and its gate makes the right that the release takes (`RoomsHome`);
 - `events`: what the plane reports (`DataEvent`: a lost MSDU or MPDU with
-  its reason, `DataLost`, how an aggregate settled, `AggregateSettled`, and a BlockAck that said
+  its reason, `DataLost`, how an aggregate settled, `AggregateSettled`, its link ended or not, and a BlockAck that said
   more than was sent, `BlockAckOverstated`, or nothing of some of it, `BlockAckStartsAhead`)
   to the `&mut impl EventSink<DataEvent>` its caller lends `completed`,
   `stop` and `withdraw_unpublished`;
