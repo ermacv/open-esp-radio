@@ -179,6 +179,7 @@ impl Frame<'_> {
     ) -> UnitMeta {
         let rssi = WifiRxControlPrefix::new(self.prefix).rssi().value();
         let rssi = Dbm::new(rssi.cast_signed());
+        told(self.prefix);
         UnitMeta {
             common: RxMeta {
                 rssi_dbm: RxEvidence::HardwareObserved(rssi),
@@ -190,6 +191,30 @@ impl Frame<'_> {
             },
             metric: LinkMetric::new(rssi, noise),
         }
+    }
+}
+
+/// MEASURE: of each format, the units, and HE-SIG-A1 and -A2 of the last.
+pub static TOLD: [[core::sync::atomic::AtomicU32; 3]; 8] =
+    [const { [const { core::sync::atomic::AtomicU32::new(0) }; 3] }; 8];
+
+fn told(header: &[u8; WifiRxControlPrefix::SIZE]) {
+    use core::sync::atomic::Ordering::SeqCst;
+    let prefix = WifiRxControlPrefix::new(header);
+    let at = match prefix.bb_format().bb_format_variant() {
+        Some(BbFormat::DsssCck) => 0,
+        Some(BbFormat::Ofdm) => 1,
+        Some(BbFormat::Ht) => 2,
+        Some(BbFormat::Vht | BbFormat::VhtMu) => 3,
+        Some(BbFormat::HeSu) => 4,
+        Some(BbFormat::HeMu) => 5,
+        Some(BbFormat::HeErSu) => 6,
+        Some(BbFormat::HeTb) | None => 7,
+    };
+    if let Some([count, first, second]) = TOLD.get(at) {
+        count.fetch_add(1, SeqCst);
+        first.store(prefix.he_siga1().value(), SeqCst);
+        second.store(prefix.he_siga2().value().into(), SeqCst);
     }
 }
 

@@ -383,8 +383,25 @@ async fn live<'id, 'w>(
                             Err(refusal) => RateSet::Refused(refusal),
                         }))
                     }
-                    Ask::WatchChannel(micros) => {
-                        Reply::Host(Answer::ChannelWatched(radio.watches(micros, timer).await))
+                    Ask::WatchChannel(asked) => {
+                        use core::sync::atomic::Ordering::SeqCst;
+                        use oer_ip_espressif_wifi_mac_block::mac::transmit::SHAPE;
+                        use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received::TOLD;
+                        // MEASURE: the shape of the PPDUs in the highest octet; what came of each format.
+                        SHAPE.store(asked >> 24, SeqCst);
+                        let mut watched = radio.watches(asked & 0xff_ffff, timer).await;
+                        if let ChannelWatched::Watched(windows) = &mut watched {
+                            let (counts, seconds) = windows.split_at_mut(8);
+                            for ((window, second), [count, first, last]) in
+                                counts.iter_mut().zip(seconds).zip(&TOLD)
+                            {
+                                window.lasted = count.swap(0, SeqCst);
+                                window.busy = first.swap(0, SeqCst);
+                                second.lasted = last.swap(0, SeqCst);
+                                second.busy = 0;
+                            }
+                        }
+                        Reply::Host(Answer::ChannelWatched(watched))
                     }
                     Ask::Lines => Reply::Host(Answer::Lines(LinesTaken::Taken(radio.lines.take()))),
                     Ask::Begins(to) => radio.begins(to),

@@ -591,6 +591,10 @@ impl MacHeRate {
     }
 }
 
+/// MEASURE (tasks/772, 11): 1, 1x HE-LTF; 2, LDPC; 3, LDPC with no extra symbol segment told; 4, HE ER SU; 6, HE ER SU of
+/// 106 tones.
+pub static SHAPE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
 /// The PPDU's MPDUs: one, or an aggregate of its count.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MacHeTxFormat {
@@ -1343,6 +1347,8 @@ impl<P: Placement> Mac<P> {
         // TXOP.
         self.set_txop(queue, Txop::None);
 
+        // MEASURE: what the PPDU is, in place of an HE SU one of the rate asked for.
+        let shape = SHAPE.load(core::sync::atomic::Ordering::SeqCst);
         // SOURCE(esp32s31): complete libpp[hal_mac_tx.o]::mac_tx_set_hesig stores A1
         // then A2/length, each whole, before publishing the descriptor counts.
         self.words.store_he_su_signal_a1(
@@ -1356,8 +1362,16 @@ impl<P: Placement> Mac<P> {
                 bss_color: parameters.bss_color.field(),
                 reserved_one: ONE,
                 spatial_reuse: parameters.spatial_reuse.field(),
-                bandwidth: he_su_signal_a1::Bandwidth::Mhz20.into(),
-                gi_ltf: parameters.rate.guard_interval_and_ltf,
+                bandwidth: if shape == 6 {
+                    U32::constant::<1>()
+                } else {
+                    he_su_signal_a1::Bandwidth::Mhz20.into()
+                },
+                gi_ltf: if shape == 1 {
+                    GiLtf::OneLtf800ns
+                } else {
+                    parameters.rate.guard_interval_and_ltf
+                },
                 nsts_and_midamble_periodicity:
                     he_su_signal_a1::NstsAndMidamblePeriodicity::OneStreamNoMidamble.into(),
                 txop_low: U32::constant::<0x3f>(),
@@ -1367,8 +1381,12 @@ impl<P: Placement> Mac<P> {
             bank,
             he_su_signal_a2_length::Whole {
                 txop_high: ONE,
-                fec_coding: parameters.rate.fec_coding,
-                ldpc_extra_symbol_segment: ONE,
+                fec_coding: if matches!(shape, 2 | 3) {
+                    FecCoding::Ldpc
+                } else {
+                    parameters.rate.fec_coding
+                },
+                ldpc_extra_symbol_segment: if shape == 3 { ZERO } else { ONE },
                 stbc: ZERO,
                 beamformed: ZERO,
                 // SOURCE(esp32s31): BLOB_LIBPP_HE_SU_A2_METADATA_COPY_20261108. The
@@ -1378,7 +1396,7 @@ impl<P: Placement> Mac<P> {
                 pe_disambiguity: ZERO,
                 reserved_one: ONE,
                 doppler: ZERO,
-                descriptor_class_match: ZERO,
+                descriptor_class_match: if matches!(shape, 4 | 6) { ONE } else { ZERO },
                 apep_length: parameters.apep_length.field(),
                 ampdu_length_valid: match parameters.format {
                     MacHeTxFormat::Smpdu => ZERO,

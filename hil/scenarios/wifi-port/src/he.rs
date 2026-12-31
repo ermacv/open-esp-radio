@@ -49,6 +49,11 @@ pub(crate) const CASES: Group = Group::built(
             run: lone_he_frames,
         },
         Case {
+            name: "formats",
+            within: Duration::from_secs(280),
+            run: formats,
+        },
+        Case {
             name: "he-dual-carriers",
             within: Duration::from_secs(300),
             run: he_dual_carriers,
@@ -275,6 +280,53 @@ fn lone_he_frames(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
     }
     check(wrong.is_empty(), wrong.join("; "))
+}
+
+/// MEASURE (tasks/772, 11): HE PPDUs of the shapes that the data sheet does not name, both ways, between HE SU ones.
+fn formats(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const PLAIN: HeGuard = HeGuard::Ltf2xNs800;
+    const ROWS: [(&str, u32, u8, HeGuard); 19] = [
+        ("su", 0, 0, PLAIN),
+        ("su", 0, 4, PLAIN),
+        ("su", 0, 9, PLAIN),
+        ("ltf1x", 1, 0, PLAIN),
+        ("ltf1x", 1, 4, PLAIN),
+        ("ltf1x", 1, 9, PLAIN),
+        ("ldpc", 2, 0, PLAIN),
+        ("ldpc", 2, 4, PLAIN),
+        ("ldpc", 2, 7, PLAIN),
+        ("ldpc", 2, 9, PLAIN),
+        ("ldpc-no-extra", 3, 0, PLAIN),
+        ("ldpc-no-extra", 3, 9, PLAIN),
+        ("er", 4, 0, PLAIN),
+        ("er", 4, 1, PLAIN),
+        ("er", 4, 2, PLAIN),
+        ("er", 4, 0, HeGuard::Ltf2xNs1600),
+        ("er", 4, 0, HeGuard::Ltf4xNs3200),
+        ("er106", 6, 0, PLAIN),
+        ("su-again", 0, 0, PLAIN),
+    ];
+    let [station, _] = STATIONS;
+    joined(cx, Protection::Open, Reserves::Nothing)?;
+    let listening = ear::the_laptop_listens(cx, "formats.pcap", CHANNEL)?;
+    let shaped = |shape: u32| oer_hil_services_wifi_port::WatchChannel {
+        micros: shape << 24 | 1_000,
+    };
+    for (row, (shape, code, mcs, guard)) in ROWS.into_iter().enumerate() {
+        for (from, to) in [(station, AP), (AP, station)] {
+            goes_at(cx, from, mcs, guard)?;
+            for long in [Long::Full, Long::Short] {
+                let name = format!("shape-{row:02}-{shape}-mcs{mcs}-{guard:?}-{long:?}-of-{from}");
+                let _before = cx.device(from)?.call(shaped(code), STEP)?;
+                let _before = cx.device(to)?.call(shaped(0), STEP)?;
+                let _wrong = alone(cx, (from, to), long, &name)?;
+                let came = cx.device(to)?.call(shaped(0), STEP)?;
+                keep(cx, to, &format!("{name}/came"), &came);
+                let _behind = cx.device(from)?.call(shaped(0), STEP)?;
+            }
+        }
+    }
+    ear::heard(listening).map(|_| ())
 }
 
 /// The access point and the first station, from new boots, linked with QoS; their addresses.
