@@ -9,8 +9,8 @@ publish = false
 description = "The HIL scenario of a Wi-Fi station: it joins the stand's router by WPA2 and by WPA3, leases an address, echoes, ends and starts again, and keeps its link while the group key is renewed"
 
 [dependencies]
-oer-build-repository-owners = { path = "../../../build/repository/owners" }
 oer-hil-host-air = { path = "../../host/air" }
+oer-hil-host-echo = { path = "../../host/echo" }
 oer-hil-host-harness = { path = "../../host/harness" }
 oer-hil-services-station = { path = "../../services/station" }
 oer-hil-services-link = { path = "../../services/link" }
@@ -20,7 +20,6 @@ oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
 oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }
 oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
 heapless = "0.9.3"
-rustix = { workspace = true, features = ["net"] }
 serde_json = "1"
 
 [lints]

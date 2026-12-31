@@ -198,21 +198,22 @@ fn up(cx: &mut Cx<'_>, role: &str) -> Result<BroughtUp, Failure> {
     cx.device(role)?.call(BringUp {}, BRING_UP)
 }
 
-/// Do `work` while whoever is `beside` goes on.
-pub fn while_it_goes<T: core::marker::Send>(
-    cx: &mut Cx<'_>,
-    beside: &mut Beside,
-    work: impl FnOnce() -> T + core::marker::Send,
-) -> Result<T, Failure> {
-    std::thread::scope(|scope| {
-        let works = scope.spawn(work);
-        while !works.is_finished() {
-            beside.goes(cx)?;
-        }
-        works
-            .join()
-            .map_err(|_| Failure::Defect("the case's own thread ended".to_owned()))
-    })
+impl oer_hil_host_echo::link::Beside for Beside {
+    fn while_it_goes<T: core::marker::Send>(
+        &mut self,
+        cx: &mut Cx<'_>,
+        work: impl FnOnce() -> T + core::marker::Send,
+    ) -> Result<T, Failure> {
+        std::thread::scope(|scope| {
+            let works = scope.spawn(work);
+            while !works.is_finished() {
+                self.goes(cx)?;
+            }
+            works
+                .join()
+                .map_err(|_| Failure::Defect("the case's own thread ended".to_owned()))
+        })
+    }
 }
 
 /// The laptop's ear, on the primary channel: the router's answers go there, 20 MHz wide.

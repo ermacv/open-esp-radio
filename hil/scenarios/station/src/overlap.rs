@@ -14,6 +14,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
 use crate::network::{Listens, Network, SECONDARY};
+use crate::pings;
 use crate::station::{joins, leases_in, names, stands};
 use crate::{LINK, leaves, refused, traffic};
 
@@ -170,7 +171,7 @@ fn watched(
     let linked = joins(cx, LINK)?;
     let address = leases_in(cx, LINK, SERVED_ADDRESS)?;
     let before = stands(cx)?;
-    let came = traffic::of_the_laptop(cx, "pings", address)?;
+    let came = pings::of_the_laptop(cx, "pings", address)?;
     let heard = ear.ends_with_overlap(Eui48::new(before.own))?;
     let now = stands(cx)?;
     leaves(cx)?;

@@ -23,6 +23,7 @@ layout, since the placement of the code alone moves it.
 | [`echo`](echo/README.md) | What the images with a network have in common: its making, the echoes, and behind a radio the measurements of the link. |
 | [`agent`](agent/README.md) | The HIL agent: what a probe or an image on `oer` serves besides its handlers. |
 | [`host/air`](host/air/README.md) | The judge of a monitor capture: what it heard of each transmitter, and what it did not hear. `host/air-count` is its program for a file by hand. |
+| `host/echo` | The host's end of `echo`: datagrams and streams there and back, the measurements of a radio's link, and what a hart did for a frame. |
 | `scenarios/<scenario>/` | One host program per scenario: its cases, its independent reference and its verdict, over `oer-hil-host-harness`. |
 
 | Image | Services |

@@ -5,6 +5,9 @@
 use std::net::{Ipv4Addr, UdpSocket};
 use std::time::Duration;
 
+use oer_hil_host_echo::link::{
+    Goes, LASTS, OCTETS, counted, mbit, moved, moves, opens, paced, told, way_to,
+};
 use oer_hil_host_harness::{
     Case, Cause, Cx, Failure, Group, Main, Need, Operating, Role, Scenario, check,
 };
@@ -19,10 +22,7 @@ use serde_json::{Value, json};
 
 use crate::KEYS;
 use crate::he::demanding;
-use crate::measured::{
-    FLOOD, Goes, Joined, LASTS, NINE, OCTETS, channel, counted, mbit, moved, moves, opens, paced,
-    told, way_to,
-};
+use crate::measured::{FLOOD, Joined, NINE, channel};
 use crate::network::{Listens, NEEDS, Network};
 use crate::station::{DUT, joins_at, leases_at, names_to, stands_at};
 use crate::turns::{PROTOCOL, VENDORS, comes};

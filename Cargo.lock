@@ -1940,6 +1940,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-host-echo"
+version = "0.1.0"
+dependencies = [
+ "oer-build-repository-owners",
+ "oer-hil-host-harness",
+ "oer-hil-services-link",
+ "rustix",
+ "serde_json",
+]
+
+[[package]]
 name = "oer-hil-host-harness"
 version = "0.1.0"
 dependencies = [
@@ -2447,8 +2458,8 @@ name = "oer-hil-scenarios-station"
 version = "0.1.0"
 dependencies = [
  "heapless",
- "oer-build-repository-owners",
  "oer-hil-host-air",
+ "oer-hil-host-echo",
  "oer-hil-host-harness",
  "oer-hil-services-link",
  "oer-hil-services-station",
@@ -2457,7 +2468,6 @@ dependencies = [
  "oer-protocols-host-link-wire",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-wire",
- "rustix",
  "serde_json",
 ]
 
