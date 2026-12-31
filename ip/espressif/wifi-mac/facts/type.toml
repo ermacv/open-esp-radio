@@ -2896,7 +2896,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."ERSU_AND_VHT_CONTROL.TB_CARE_CCA_AND_NAV"]
-sources = ["BLOB_LIBPP_HAL_HE_BSR_DEBUG", "HW_WIFIMAC_KEEPS_TWO_NAVS_20261231"]
+sources = ["BLOB_LIBPP_HAL_HE_BSR_DEBUG", "HW_WIFIMAC_NAV_BY_WHOSE_RESERVATION_20261231"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -2957,7 +2957,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."HE_DEFAULT_CONTROL.HE_USE_SOFTWARE_TXOP"]
-sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HAL_HE_SET_DEFAULT_PE", "BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_HAL_RX_MISC_DEBUG", "BLOB_LIBPP_HAL_HE_UL_MU_OMC", "BLOB_LIBNET80211_IEEE80211_PARSE_HEOPR"]
+sources = ["HW_WIFIMAC_TXOP_OF_HE_BY_SOFTWARE_20261231", "BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HAL_HE_SET_DEFAULT_PE", "BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_HAL_RX_MISC_DEBUG", "BLOB_LIBPP_HAL_HE_UL_MU_OMC", "BLOB_LIBNET80211_IEEE80211_PARSE_HEOPR"]
 provenance = "observed"
 
 [review.entity."HE_DEFAULT_CONTROL.NFRP_BUFFER_THRESHOLD"]
@@ -10804,6 +10804,7 @@ write-range = { min = 0x0, max = 0x1ff }
 name = "HE_USE_SOFTWARE_TXOP"
 bits = "12"
 class = "plain"
+description = "Set, the TXOP of the HE-SIG-A2 that the queue holds goes on the air; clear, the MAC puts its own there, 127 for a lone PPDU, which tells no duration."
 
 [[registers.fields]]
 name = "NFRP_BUFFER_THRESHOLD"
