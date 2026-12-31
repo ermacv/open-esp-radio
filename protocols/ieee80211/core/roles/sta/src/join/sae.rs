@@ -199,19 +199,31 @@ enum ConfirmFrame {
 }
 
 enum Phase {
-    /// Nothing is computed yet: the first step that is lent the engines begins with this credential
-    /// ([`StaSaeAuthentication::begin`]).
-    Begins(SaeCredential),
     /// Our Commit is computed, of the credential: a copy, for it is the exchange's as long as it needs
     /// one, whatever becomes of the profile, and is erased with this phase.
-    Committing(SaeCommitting, SaeCredential),
-    Committed(SaeCommitted, CommitFrame),
-    /// The access point's Commit came: the keys of both are computed.
-    Keying(SaeKeying, Early),
+    Committing(SaeCredential, CommitStep),
+    /// Our Commit is made. It lies here until the keys are there, whatever is done with it.
+    Committed(SaeCommitted, CommittedStep),
     Confirming(SaeKeys, ConfirmFrame),
     /// The exchange is over: it owes nothing, takes nothing and has no
     /// secret. The completion of an operation that was on its way says nothing.
     Over,
+}
+
+/// How far our Commit is.
+enum CommitStep {
+    /// Nothing is computed yet: the first step that is lent the engines begins
+    /// ([`StaSaeAuthentication::begin`]).
+    Begins,
+    Computes(SaeCommitting),
+}
+
+/// What is done with our Commit.
+enum CommittedStep {
+    /// Its frame goes, and the access point's Commit is awaited.
+    Frame(CommitFrame),
+    /// That came: the keys of both are computed.
+    Keying(SaeKeying, Early),
 }
 
 /// One SAE exchange of the station. It changes where it lies; neither failure
@@ -258,37 +270,38 @@ impl StaSaeAuthentication {
             local,
             bssid,
             method,
-            phase: Phase::Begins(credential.duplicate()),
+            phase: Phase::Committing(credential.duplicate(), CommitStep::Begins),
         }
     }
 
     /// Begin our Commit, whose first operation is owed then. One that began is as it was.
     pub fn begin<E: Engines>(&mut self, engines: &mut E) -> StaSaeEvent {
-        if !matches!(self.phase, Phase::Begins(_)) {
-            return StaSaeEvent::Going;
-        }
-        let Phase::Begins(credential) = core::mem::replace(&mut self.phase, Phase::Over) else {
+        let Phase::Committing(credential, step @ CommitStep::Begins) = &mut self.phase else {
             return StaSaeEvent::Going;
         };
         let between = (self.local.get(), self.bssid.get());
-        match SaeCommitting::new(&credential, self.method.pwe(), between, engines) {
+        match SaeCommitting::new(credential, self.method.pwe(), between, engines) {
             Ok(committing) => {
-                self.phase = Phase::Committing(committing, credential);
+                *step = CommitStep::Computes(committing);
                 StaSaeEvent::Going
             }
-            Err(failure) => StaSaeEvent::Failed(failure.into()),
+            Err(failure) => self.fail(failure.into()),
         }
     }
 
     /// Until when the access point's frame is awaited, if one is.
     pub const fn next_deadline(&self) -> Option<Instant> {
         match &self.phase {
-            Phase::Committed(_, CommitFrame::Awaited(until) | CommitFrame::Again(until, _))
+            Phase::Committed(
+                _,
+                CommittedStep::Frame(CommitFrame::Awaited(until) | CommitFrame::Again(until, _)),
+            )
             | Phase::Confirming(_, ConfirmFrame::Awaited(until)) => Some(*until),
-            Phase::Begins(_)
-            | Phase::Committing(..)
-            | Phase::Committed(_, CommitFrame::First)
-            | Phase::Keying(..)
+            Phase::Committing(..)
+            | Phase::Committed(
+                _,
+                CommittedStep::Frame(CommitFrame::First) | CommittedStep::Keying(..),
+            )
             | Phase::Confirming(_, ConfirmFrame::Owed(_) | ConfirmFrame::Answered(_))
             | Phase::Over => None,
         }
@@ -297,9 +310,12 @@ impl StaSaeAuthentication {
     /// Where the exchange's operation stands, while it computes.
     pub fn computing(&self) -> Option<SaeComputing> {
         match &self.phase {
-            Phase::Committing(committing, _) => Some(committing.computing()),
-            Phase::Keying(keying, _) => Some(keying.computing()),
-            Phase::Begins(_) | Phase::Committed(..) | Phase::Confirming(..) | Phase::Over => None,
+            Phase::Committing(_, CommitStep::Computes(committing)) => Some(committing.computing()),
+            Phase::Committed(_, CommittedStep::Keying(keying, _)) => Some(keying.computing()),
+            Phase::Committing(_, CommitStep::Begins)
+            | Phase::Committed(_, CommittedStep::Frame(_))
+            | Phase::Confirming(..)
+            | Phase::Over => None,
         }
     }
 
@@ -307,58 +323,81 @@ impl StaSaeAuthentication {
     /// nothing is computed.
     pub fn operation(&mut self) -> Option<Operation<'_, StationAsker>> {
         match &mut self.phase {
-            Phase::Committing(committing, credential) => committing.operation(credential),
-            Phase::Keying(keying, _) => keying.operation(),
-            Phase::Begins(_) | Phase::Committed(..) | Phase::Confirming(..) | Phase::Over => None,
+            Phase::Committing(credential, CommitStep::Computes(committing)) => {
+                committing.operation(credential)
+            }
+            Phase::Committed(committed, CommittedStep::Keying(keying, _)) => {
+                keying.operation(committed)
+            }
+            Phase::Committing(_, CommitStep::Begins)
+            | Phase::Committed(_, CommittedStep::Frame(_))
+            | Phase::Confirming(..)
+            | Phase::Over => None,
         }
     }
 
     /// The operation that was out ended. Our Commit draws its numbers from
     /// `random`.
+    ///
+    /// By itself: inlined into the controller's turn, its hashes' 3 800 octets lie under every other step of the station, and
+    /// the task's proven stack is 1 984 deeper (`hil-station`, 2026-12-31).
+    #[inline(never)]
     pub fn completed<E: Engines, R: RandomSource>(
         &mut self,
         completion: Completion<StationAsker>,
         (engines, random): (&mut E, &mut R),
     ) -> StaSaeEvent {
-        let next = match core::mem::replace(&mut self.phase, Phase::Over) {
-            Phase::Committing(committing, credential) => committing
-                .completed(completion, &credential, (engines, random))
-                .map(|progress| match progress {
-                    Progress::Next(committing) => Phase::Committing(committing, credential),
-                    Progress::Done(committed) => Phase::Committed(committed, CommitFrame::First),
-                }),
-            Phase::Keying(keying, early) => {
-                keying
-                    .completed(completion, engines)
-                    .map(|progress| match progress {
-                        Progress::Next(keying) => Phase::Keying(keying, early),
-                        Progress::Done(keys) => Phase::Confirming(keys, ConfirmFrame::Owed(early)),
-                    })
+        match &mut self.phase {
+            // A computation is spent by its step, and made anew behind it.
+            Phase::Committing(credential, step) => {
+                match core::mem::replace(step, CommitStep::Begins) {
+                    CommitStep::Begins => StaSaeEvent::Going,
+                    CommitStep::Computes(committing) => {
+                        match committing.completed(completion, credential, (engines, random)) {
+                            Ok(Progress::Next(committing)) => {
+                                *step = CommitStep::Computes(committing);
+                            }
+                            Ok(Progress::Done(committed)) => {
+                                let first = CommittedStep::Frame(CommitFrame::First);
+                                self.phase = Phase::Committed(committed, first);
+                            }
+                            Err(failure) => return self.fail(failure.into()),
+                        }
+                        StaSaeEvent::Going
+                    }
+                }
+            }
+            Phase::Committed(committed, CommittedStep::Keying(keying, early)) => {
+                match keying.completed(committed, completion, engines) {
+                    Ok(None) => StaSaeEvent::Going,
+                    Ok(Some(keys)) => {
+                        let owed = ConfirmFrame::Owed(*early);
+                        self.phase = Phase::Confirming(keys, owed);
+                        StaSaeEvent::Going
+                    }
+                    Err(failure) => self.fail(failure.into()),
+                }
             }
             // Nothing of this exchange was out.
-            other @ (Phase::Begins(_)
-            | Phase::Committed(..)
-            | Phase::Confirming(..)
-            | Phase::Over) => Ok(other),
-        };
-        match next {
-            Ok(phase) => {
-                self.phase = phase;
+            Phase::Committed(_, CommittedStep::Frame(_)) | Phase::Confirming(..) | Phase::Over => {
                 StaSaeEvent::Going
             }
-            Err(failure) => StaSaeEvent::Failed(failure.into()),
         }
     }
 
     /// Whether a frame of the exchange is to go.
     pub(crate) const fn owes_frame(&self) -> bool {
         match &self.phase {
-            Phase::Committed(_, CommitFrame::First | CommitFrame::Again(..))
+            Phase::Committed(
+                _,
+                CommittedStep::Frame(CommitFrame::First | CommitFrame::Again(..)),
+            )
             | Phase::Confirming(_, ConfirmFrame::Owed(_)) => true,
-            Phase::Begins(_)
-            | Phase::Committing(..)
-            | Phase::Committed(_, CommitFrame::Awaited(_))
-            | Phase::Keying(..)
+            Phase::Committing(..)
+            | Phase::Committed(
+                _,
+                CommittedStep::Frame(CommitFrame::Awaited(_)) | CommittedStep::Keying(..),
+            )
             | Phase::Confirming(_, ConfirmFrame::Awaited(_) | ConfirmFrame::Answered(_))
             | Phase::Over => false,
         }
@@ -378,7 +417,7 @@ impl StaSaeAuthentication {
     ) -> Option<Result<StaSaeTransmission, StaSaeFailure>> {
         let method = &self.method;
         let transmission = match &mut self.phase {
-            Phase::Committed(committed, frame) => {
+            Phase::Committed(committed, CommittedStep::Frame(frame)) => {
                 let (until, token) = match core::mem::replace(frame, CommitFrame::First) {
                     CommitFrame::First => (now.saturating_add(policy.commit.get()), None),
                     CommitFrame::Again(until, token) => (until, Some(token)),
@@ -401,9 +440,9 @@ impl StaSaeAuthentication {
                 *frame = ConfirmFrame::Answered(theirs);
                 encode_confirm(keys, engines)
             }
-            Phase::Begins(_) | Phase::Committing(..) | Phase::Keying(..) | Phase::Over => {
-                return None;
-            }
+            Phase::Committing(..)
+            | Phase::Committed(_, CommittedStep::Keying(..))
+            | Phase::Over => return None,
         };
         if transmission.is_err() {
             self.phase = Phase::Over;
@@ -424,9 +463,8 @@ impl StaSaeAuthentication {
         }
         if matches!(
             self.phase,
-            Phase::Begins(_)
-                | Phase::Committing(..)
-                | Phase::Committed(_, CommitFrame::First)
+            Phase::Committing(..)
+                | Phase::Committed(_, CommittedStep::Frame(CommitFrame::First))
                 | Phase::Over
         ) {
             return StaSaeEvent::Going;
@@ -442,9 +480,10 @@ impl StaSaeAuthentication {
             return StaSaeEvent::Going;
         };
         match (frame.transaction, &mut self.phase) {
-            (AuthenticationTransaction::SAE_COMMIT, Phase::Committed(..)) => {
-                self.receive_commit(frame.status_code, frame.body, engines)
-            }
+            (
+                AuthenticationTransaction::SAE_COMMIT,
+                Phase::Committed(_, CommittedStep::Frame(_)),
+            ) => self.receive_commit(frame.status_code, frame.body, engines),
             (
                 AuthenticationTransaction::SAE_CONFIRM,
                 Phase::Confirming(_, ConfirmFrame::Awaited(_)),
@@ -452,7 +491,8 @@ impl StaSaeAuthentication {
             // A refusal of what was not said yet is of another exchange.
             (
                 AuthenticationTransaction::SAE_CONFIRM,
-                Phase::Keying(_, early) | Phase::Confirming(_, ConfirmFrame::Owed(early)),
+                Phase::Committed(_, CommittedStep::Keying(_, early))
+                | Phase::Confirming(_, ConfirmFrame::Owed(early)),
             ) if frame.status_code == StatusCode::SUCCESS => {
                 match <&[u8; SAE_CONFIRM_LEN]>::try_from(frame.body) {
                     Ok(theirs) => {
@@ -474,12 +514,9 @@ impl StaSaeAuthentication {
             Phase::Confirming(_, ConfirmFrame::Answered(theirs)) => {
                 self.receive_confirm(StatusCode::SUCCESS, &theirs, engines)
             }
-            Phase::Begins(_)
-            | Phase::Committing(..)
-            | Phase::Committed(..)
-            | Phase::Keying(..)
-            | Phase::Confirming(..)
-            | Phase::Over => StaSaeEvent::Going,
+            Phase::Committing(..) | Phase::Committed(..) | Phase::Confirming(..) | Phase::Over => {
+                StaSaeEvent::Going
+            }
         }
     }
 
@@ -495,36 +532,31 @@ impl StaSaeAuthentication {
         body: &[u8],
         engines: &mut E,
     ) -> StaSaeEvent {
-        let (committed, frame) = match core::mem::replace(&mut self.phase, Phase::Over) {
-            Phase::Committed(committed, frame) => (committed, frame),
-            other @ (Phase::Begins(_)
-            | Phase::Committing(..)
-            | Phase::Keying(..)
-            | Phase::Confirming(..)
-            | Phase::Over) => {
-                self.phase = other;
-                return StaSaeEvent::Going;
-            }
+        let Phase::Committed(committed, step @ CommittedStep::Frame(_)) = &mut self.phase else {
+            return StaSaeEvent::Going;
         };
         if status == StatusCode::ANTI_CLOGGING_TOKEN_REQUIRED {
             let token = match anti_clogging_token(body, self.method.pwe()) {
                 Ok(token) => token,
-                Err(error) => return StaSaeEvent::Failed(StaSaeFailure::Protocol(error.into())),
+                Err(error) => return self.fail(StaSaeFailure::Protocol(error.into())),
             };
             let Ok(token) = Token::from_slice(token) else {
-                return StaSaeEvent::Failed(StaSaeFailure::TokenTooLong);
+                return self.fail(StaSaeFailure::TokenTooLong);
             };
-            let frame = match frame {
-                CommitFrame::First => CommitFrame::First,
-                CommitFrame::Awaited(until) | CommitFrame::Again(until, _) => {
-                    CommitFrame::Again(until, token)
+            // Ours is not heard before its frame went.
+            let until = match step {
+                CommittedStep::Frame(
+                    CommitFrame::Awaited(until) | CommitFrame::Again(until, _),
+                ) => *until,
+                CommittedStep::Frame(CommitFrame::First) | CommittedStep::Keying(..) => {
+                    return StaSaeEvent::Going;
                 }
             };
-            self.phase = Phase::Committed(committed, frame);
+            *step = CommittedStep::Frame(CommitFrame::Again(until, token));
             return StaSaeEvent::Going;
         }
         if status != commit_status(self.method.pwe()) {
-            return StaSaeEvent::Failed(
+            return self.fail(
                 if matches!(
                     status,
                     StatusCode::SUCCESS | StatusCode::SAE_HASH_TO_ELEMENT
@@ -539,23 +571,21 @@ impl StaSaeAuthentication {
         }
         let peer = match SaeOfferedCommit::parse(body, self.method.pwe()) {
             Ok(peer) => peer,
-            Err(error) => return StaSaeEvent::Failed(StaSaeFailure::Protocol(error.into())),
+            Err(error) => return self.fail(StaSaeFailure::Protocol(error.into())),
         };
         // IEEE Std 802.11-2024, 12.4.8.6.4.
         if peer.identifier != self.method.identifier() {
-            return StaSaeEvent::Failed(StaSaeFailure::AnotherPassword);
+            return self.fail(StaSaeFailure::AnotherPassword);
         }
         let claim = committed.offered(peer, engines);
         match claim {
             Ok(claim) => {
-                self.phase = Phase::Keying(committed.keying(claim), Early::None);
+                *step = CommittedStep::Keying(committed.keying(claim), Early::None);
                 StaSaeEvent::Going
             }
-            Err(SaeUnread::Refused(SaeError::Reflection)) => {
-                self.phase = Phase::Committed(committed, frame);
-                StaSaeEvent::Going
-            }
-            Err(unread) => StaSaeEvent::Failed(unread.into()),
+            // Our own, sent back: the access point's is awaited yet.
+            Err(SaeUnread::Refused(SaeError::Reflection)) => StaSaeEvent::Going,
+            Err(unread) => self.fail(unread.into()),
         }
     }
 

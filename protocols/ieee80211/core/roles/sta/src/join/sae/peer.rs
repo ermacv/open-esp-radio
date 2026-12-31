@@ -125,10 +125,11 @@ impl Eager {
             .unwrap();
         let mut keying = committed.keying(claim);
         let keys = loop {
-            let completion = oer_portable_crypto_software_curve::run(keying.operation().unwrap());
-            match keying.completed(completion, &mut software()).unwrap() {
-                Progress::Next(next) => keying = next,
-                Progress::Done(keys) => break keys,
+            let operation = keying.operation(&committed).unwrap();
+            let completion = oer_portable_crypto_software_curve::run(operation);
+            let keys = keying.completed(&committed, completion, &mut software());
+            if let Some(keys) = keys.unwrap() {
+                break keys;
             }
         };
         Self {

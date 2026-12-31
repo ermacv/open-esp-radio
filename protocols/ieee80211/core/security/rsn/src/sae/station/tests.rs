@@ -68,20 +68,24 @@ fn committed(method: SaePwe, curve: &mut Curve) -> Result<SaeCommitted, SaeFailu
 }
 
 /// The same of the keys.
-fn key_step(keying: &mut SaeKeying, curve: &mut Curve) -> Completion<StationAsker> {
+fn key_step(
+    keying: &mut SaeKeying,
+    own: &SaeCommitted,
+    curve: &mut Curve,
+) -> Completion<StationAsker> {
     assert_eq!(keying.computing(), SaeComputing::Owed);
-    let completion = curve.run(keying.operation().unwrap());
+    let completion = curve.run(keying.operation(own).unwrap());
     assert_eq!(keying.computing(), SaeComputing::Out);
-    assert!(keying.operation().is_none());
+    assert!(keying.operation(own).is_none());
     completion
 }
 
-fn keyed(mut keying: SaeKeying, curve: &mut Curve) -> Result<SaeKeys, SaeFailure> {
+fn keyed(own: &SaeCommitted, claim: SaeClaim, curve: &mut Curve) -> Result<SaeKeys, SaeFailure> {
+    let mut keying = own.keying(claim);
     loop {
-        let completion = key_step(&mut keying, curve);
-        match keying.completed(completion, &mut software())? {
-            Progress::Next(next) => keying = next,
-            Progress::Done(keys) => return Ok(keys),
+        let completion = key_step(&mut keying, own, curve);
+        if let Some(keys) = keying.completed(own, completion, &mut software())? {
+            return Ok(keys);
         }
     }
 }
@@ -124,7 +128,7 @@ fn the_groups_that_an_access_point_names_are_the_keyseeds_salt() {
             rejected_groups: groups,
         };
         let claim = committed.offered(named, &mut software()).unwrap();
-        let keys = keyed(committed.keying(claim), &mut Curve::new(None)).unwrap();
+        let keys = keyed(&committed, claim, &mut Curve::new(None)).unwrap();
         let theirs = peer.process_behind(ours, groups).unwrap();
         assert_eq!(keys.pmk().as_bytes(), theirs.pmk().as_bytes());
         assert_eq!(
@@ -165,7 +169,7 @@ fn a_station_shares_its_keys_with_an_access_point_of_whole_points() {
             .offered(answer(peer.values()), &mut software())
             .unwrap();
         let mut curve = Curve::new(None);
-        let ours = keyed(committed.keying(claim), &mut curve).unwrap();
+        let ours = keyed(&committed, claim, &mut curve).unwrap();
         assert_eq!(curve.asked, keys);
         assert_eq!(ours.pmk().as_bytes(), theirs.pmk().as_bytes());
         assert_eq!(ours.pmkid(), theirs.pmkid());
@@ -205,7 +209,7 @@ fn a_stop_at_each_operation_ends_the_exchange_and_nothing_is_asked_again() {
                 .unwrap();
             let mut curve = Curve::new(Some(stop));
             assert_eq!(
-                keyed(committed.keying(claim), &mut curve).err(),
+                keyed(&committed, claim, &mut curve).err(),
                 Some(SaeFailure::EngineStopped(StoppedEngine::Curve))
             );
             assert_eq!(curve.asked, keys[..=stop]);
@@ -278,7 +282,7 @@ fn a_commit_out_of_range_is_refused_and_ones_own_is_known() {
     let claim = committed.offered(answer(off), &mut software()).unwrap();
     let mut curve = Curve::new(None);
     assert_eq!(
-        keyed(committed.keying(claim), &mut curve).err(),
+        keyed(&committed, claim, &mut curve).err(),
         Some(SaeFailure::PointOffCurve)
     );
     assert_eq!(curve.asked, ["check"]);
