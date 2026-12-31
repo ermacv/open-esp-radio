@@ -13,6 +13,8 @@
 mod profile;
 
 #[cfg(target_arch = "riscv32")]
+mod start;
+#[cfg(target_arch = "riscv32")]
 include!("entry.rs");
 
 #[cfg(not(target_arch = "riscv32"))]

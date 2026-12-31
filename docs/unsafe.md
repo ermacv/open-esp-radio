@@ -375,7 +375,7 @@ The runtime owns the image's entry, its traps and its stacks.
 - The addresses the link gives are zero-sized statics of one extern block: to
   read one touches no memory.
 
-The first image's own code is two promises: `startup::run`, that the payload is
+The first image's own code is two promises: the chip's `start::run`, that the payload is
 this chip's runtime and its entry the payload's, made where the pipeline's bytes
 are included; and `hand_off`, that this image, published and checked, is what the
 jump enters. The PSRAM's driver makes the memory of the mapped window once, after

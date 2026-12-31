@@ -4221,6 +4221,7 @@ dependencies = [
  "oer-ip-espressif-systimer-access-order",
  "oer-ip-espressif-tsens-driver",
  "oer-portable-machine-mmio",
+ "oer-portable-machine-riscv",
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
@@ -4246,6 +4247,7 @@ dependencies = [
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
+ "oer-soc-espressif-family-memory-map",
  "oer-soc-espressif-family-platform-bootstrap",
  "oer-soc-espressif-family-starts",
 ]

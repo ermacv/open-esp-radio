@@ -65,7 +65,7 @@ const _: () = {
     )]
     #[unsafe(no_mangle)]
     extern "C" fn bootstrap_main(pma: u32, index: u32, written: u32, read: u32) -> ! {
-        let resources = startup::Resources {
+        let resources = start::Resources {
             layout: &LAYOUT,
             payload: &RUNTIME_PAYLOAD,
             tuning_reference: &FLASH_TUNING_REFERENCE,
@@ -75,8 +75,8 @@ const _: () = {
         };
         // SAFETY: the payload is the runtime image the pipeline linked for
         // this chip and layout and packed into this build; its entry and
-        // harts above are read from the same bytes. `S31` binds the chip's
-        // own devices, and the reset entry calls this once, on hart 0.
-        unsafe { startup::run::<profile::S31, RUNTIME_ENTRY, RUNTIME_HARTS>(resources) }
+        // harts above are read from the same bytes. The reset entry calls
+        // this once, on hart 0.
+        unsafe { start::run::<RUNTIME_ENTRY, RUNTIME_HARTS>(resources) }
     }
 };
