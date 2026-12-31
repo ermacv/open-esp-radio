@@ -6,6 +6,7 @@
 //! [`end_script`] is. The service says every [`BEAT`] that it is there; the box ends all of it by itself once that has not come for
 //! [`SILENCE`].
 
+use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
@@ -213,25 +214,28 @@ pub fn goes_on(second: &mut dyn Remote, country: &str) -> Result<RouterChannelWi
 /// It serves none, or what it says is not to be read.
 pub fn state(second: &mut dyn Remote) -> Result<SecondState> {
     let said = second.run(&format!(
-        "set -e\niw dev {INTERFACE} info | grep '^[[:space:]]*channel '\niw dev {INTERFACE} station dump\n"
+        "set -e\niw dev {INTERFACE} info | grep '^[[:space:]]*channel '\n\
+         iw dev {INTERFACE} survey dump | grep -A9 'in use' | sed '/^Survey/,$d'\niw dev {INTERFACE} station dump\n"
     ))?;
-    let (channel, stations) = said.split_once('\n').unwrap_or((&said, ""));
+    let (channel, rest) = said.split_once('\n').unwrap_or((&said, ""));
     let mut state = SecondState {
         width: width(channel)?,
+        channel: BTreeMap::new(),
         stations: Vec::new(),
     };
-    for line in stations.lines() {
+    for line in rest.lines() {
         if let Some(station) = line.strip_prefix("Station ") {
             let mac = station.split_whitespace().next().unwrap_or_default();
             state.stations.push(SecondStation {
                 mac: mac.to_owned(),
-                says: std::collections::BTreeMap::new(),
+                says: BTreeMap::new(),
             });
-        } else if let (Some(station), Some((name, value))) =
-            (state.stations.last_mut(), line.split_once(':'))
-        {
-            let value = value.trim().to_owned();
-            station.says.insert(name.trim().to_owned(), value);
+        } else if let Some((name, value)) = line.split_once(':') {
+            let of = match state.stations.last_mut() {
+                Some(station) => &mut station.says,
+                None => &mut state.channel,
+            };
+            of.insert(name.trim().to_owned(), value.trim().to_owned());
         }
     }
     Ok(state)
