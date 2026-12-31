@@ -13,9 +13,9 @@ use oer_ip_espressif_wifi_mac_block::transmit::TxInstallation;
 use oer_ip_espressif_wifi_mac_block::{Addresses, MacAddress};
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
 use oer_portable_memory_placement::{Next, Place};
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::Duration;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Channel, ChannelWidth, PortPools, RadioPort as _, RegulatedChannel, StartPoll, SupportedChannel,
+    Channel, ChannelWidth, PortPools, RegulatedChannel, SupportedChannel,
 };
 use oer_protocols_radio_contracts_installation::branded;
 use oer_protocols_radio_regulatory::{Mbm, MilliBel, PowerLimits, TEST_DOMAIN};
@@ -273,29 +273,15 @@ async fn runs<T>(
             air: Air::build(memory.air.lay()),
         };
         let mut port: ChipPort<'_, '_> = ChipPort::over(Rights::new(install.key), tx, &mut *parts);
-        let mut cx = Context::from_waker(Waker::noop());
-        // The port looks for the MAC's ready edge by this time, which a turn of the loop moves.
-        let mut now = Instant::from_micros(1);
-        let mut starting = port.start(install.stopped, channel, now);
-        // The session answers what is asked: its MAC once, and each channel as tuned.
-        let running = loop {
-            now = now.saturating_add(Duration::from_micros(10));
-            starting = match port.poll_start(starting, &mut cx, now) {
-                Ok(StartPoll::Running(running)) => break running,
-                Ok(StartPoll::Pending(starting)) => starting,
-                Err(_) => panic!("the port starts"),
-            };
-            if let Poll::Ready(reply) = pin!(asks.next()).poll(&mut cx) {
-                let Some(mac) = lent.take() else {
-                    panic!("one run asks for one MAC");
-                };
-                reply.give(Ok(mac));
-            }
-            if let Poll::Ready(reply) = pin!(run.channel.next()).poll(&mut cx) {
-                reply.give(Ok(None));
-            }
+        let Some(mac) = lent.take() else {
+            panic!("one run asks for one MAC");
         };
-        crate::network::run(&mut port, (install.data, install.gate), running)
+        crate::network::enters(
+            &mut port,
+            (install.stopped, install.right, install.data, install.gate),
+            (&mut asks, &mut run, mac),
+            channel,
+        )
     }));
     match at_once(case) {}
 }

@@ -50,21 +50,33 @@ use oer_ip_espressif_cache_block::LINE_BYTES as LINE;
 /// The engine's steps that the report tells, by the names of their functions: those that the
 /// counters of a stand run stood around ([the page](../README.md)). They lie in each other:
 /// `intake` holds those from `answers` to `publish`, `grants` asks too, `publish` has the attempts.
-pub(crate) const STEPS: [&str; 14] = [
-    "receive_round",
-    "settled",
-    "advance_places",
-    "intake",
-    "answers",
-    "raises",
-    "asking",
-    "level",
-    "grants",
-    "write_own",
-    "publish",
-    "publish_own",
-    "publish_chosen",
-    "attempt",
+pub(crate) const STEPS: [&str; 26] = [
+    "Came::poll",
+    "Engine::deadline",
+    "runtime::radio::serve",
+    "runtime::radio::pass",
+    "Engine::follows",
+    "give_ends",
+    "data::turn",
+    "data::wait",
+    "level::pass",
+    "Port::poll_facts",
+    "NetworkWake::poll_ready",
+    "Engine::intake",
+    "Engine::settled",
+    "Engine::publish",
+    "runtime::mover::walk",
+    "installation::drive",
+    "take_commands",
+    "Engine::grants",
+    "record::publish_chosen",
+    "least_air",
+    "TxQueues::level",
+    "QueueSet::by_category",
+    "Engine::asking",
+    "Engine::raises",
+    "Engine::answers",
+    "copy::memcpy",
 ];
 
 /// The steps an instruction lies in, a bit each by its place in [`STEPS`].
@@ -102,6 +114,8 @@ pub(crate) struct Case {
     pub(crate) accesses: [u64; 2],
     /// The rounds of the level.
     pub(crate) rounds: u64,
+    /// MEASURE: by the round of the go and what came for it, the instructions by whose and by function.
+    pub(crate) each: BTreeMap<(u32, u32), BTreeMap<(String, String), u64>>,
     pub(crate) steps: [u64; STEPS.len()],
     /// The engine's functions as the image has them, with what is inlined in each.
     pub(crate) placed: BTreeMap<String, Of>,
@@ -268,6 +282,7 @@ struct Counting<'a> {
     written: Lines,
     /// The copy whose instructions run.
     copying: Option<Copy>,
+    round: (u32, u32),
 }
 
 impl Counting<'_> {
@@ -376,11 +391,10 @@ impl Counting<'_> {
 
 /// The steps that the function `name` is.
 fn steps_named(name: &str) -> InSteps {
-    let last = name.rsplit("::").next().unwrap_or("");
     STEPS
         .iter()
         .zip(0_u32..)
-        .filter(|(step, _)| **step == last)
+        .filter(|(step, _)| name.ends_with(**step))
         .fold(0, |steps, (_, bit)| steps | 1 << bit)
 }
 
@@ -438,6 +452,25 @@ impl Watch for Counting<'_> {
         if let Some(of) = of {
             *of = of.saturating_add(1);
         }
+        let whose = match (self.turn, group) {
+            (_, Some(Group::Network)) => "network",
+            (Whose::Network, _) => "net-bridge",
+            (_, Some(Group::Driver | Group::Platform)) => "driver",
+            (_, Some(Group::Bridge)) => "bridge",
+            _ => "engine",
+        };
+        let round = if whose.starts_with("net") {
+            (0, 0)
+        } else {
+            self.round
+        };
+        *self
+            .case
+            .each
+            .entry(round)
+            .or_default()
+            .entry((whose.to_owned(), written.to_string()))
+            .or_default() += 1;
         let placed = self
             .case
             .placed
@@ -449,6 +482,15 @@ impl Watch for Counting<'_> {
         for (step, bit) in self.case.steps.iter_mut().zip(0_u32..) {
             if steps >> bit & 1 != 0 {
                 *step = step.saturating_add(1);
+                if !matches!(self.turn, Whose::Network) {
+                    *self
+                        .case
+                        .each
+                        .entry(self.round)
+                        .or_default()
+                        .entry(("STEP".to_owned(), STEPS[bit as usize].to_owned()))
+                        .or_default() += 1;
+                }
             }
         }
     }
@@ -513,13 +555,14 @@ pub(crate) fn count(
         placed: Lines::default(),
         written: Lines::default(),
         copying: None,
+        round: (0, 0),
     };
     for _ in 0..MOST {
         match machine.run_watched(&mut port, &mut counting, 1) {
             End::Stopped {
                 stop: Stop::Budget, ..
             } => {}
-            End::Returned { .. } => return Ok(counting.case),
+            End::Returned { .. } => return Ok(told(counting.case)),
             End::Stopped { pc, stop, .. } => {
                 return Err(format!("{}: {stop:?} at {pc:?}", case.name).into());
             }
@@ -528,7 +571,7 @@ pub(crate) fn count(
             .enters
             .is_some_and(|enters| enters.over == machine.pc().get())
         {
-            return Ok(counting.case);
+            return Ok(told(counting.case));
         }
         if let (Some(enters), Behind::Chip(chip)) = (image.enters, &port)
             && machine.pc().get() == enters.lands
@@ -556,7 +599,9 @@ pub(crate) fn count(
             return Err(format!("{} fails: {}", case.name, counting.stands(12)).into());
         }
         match seen.marked.take() {
+            Some(of) if of >= 16 => counting.round.1 = of - 16,
             Some(1) => {
+                counting.round = (0, 0);
                 counting.counts = true;
                 if let Behind::Chip(chip) = &port {
                     for count in &chip.accesses {
@@ -565,6 +610,7 @@ pub(crate) fn count(
                 }
             }
             Some(3) => {
+                counting.round.0 += 1;
                 if counting.counts {
                     counting.case.rounds = counting.case.rounds.saturating_add(1);
                 }
@@ -603,4 +649,37 @@ pub(crate) fn count(
         counting.stands(12)
     )
     .into())
+}
+
+/// MEASURE.
+fn told(case: Case) -> Case {
+    for round in case.each.keys() {
+        let of = |v: u64| v as f64 / case.goes.max(1) as f64;
+        let mut by = BTreeMap::<&str, u64>::new();
+        for ((whose, _), n) in &case.each[round] {
+            if whose == "STEP" {
+                continue;
+            }
+            *by.entry(whose).or_default() += n;
+        }
+        let all: u64 = by.values().sum();
+        eprintln!(
+            "EACH\t{}\t{round:?}\t{:.0}\t{:?}",
+            case.name,
+            of(all),
+            by.iter()
+                .map(|(k, v)| (k, of(*v) as u64))
+                .collect::<Vec<_>>()
+        );
+        let mut functions: Vec<_> = case.each[round].iter().collect();
+        functions.sort_by_key(|(_, n)| std::cmp::Reverse(**n));
+        for ((whose, name), n) in functions.into_iter().take(400) {
+            eprintln!(
+                "FN\t{}\t{round:?}\t{whose}\t{name}\t{:.0}",
+                case.name,
+                of(*n)
+            );
+        }
+    }
+    case
 }

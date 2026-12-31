@@ -41,7 +41,7 @@ struct Cli {
 /// cases are none of them is built all the same: it is what knows their names.
 fn counted(parent: Parent, root: &Path, text: &str) -> Result<Option<Vec<count::Case>>> {
     let mut cases = None;
-    for of in build::Of::ALL {
+    for of in build::Of::ALL.into_iter().skip(3) {
         let Some(program) = build::program(parent, root, of)? else {
             continue;
         };

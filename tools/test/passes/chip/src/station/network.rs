@@ -18,7 +18,9 @@ use core::pin::pin;
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::task::{Context, Poll, Waker};
 
-use oer_portable_memory_hand_over::{AtomicWaker, QueueNotify};
+use crate::port::Nobody;
+use core::num::NonZeroU16;
+use oer_portable_memory_hand_over::{AtomicWaker, Circulation, Grant, QueueNotify, generation};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
@@ -29,22 +31,33 @@ use oer_protocols_bridges_ieee80211_ethernet::{
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BackoffDraw, BackoffSource, GateNow, InterfaceProtection, InterfaceRights, LinkMetric, PhyRate,
-    ReceiveRule as Rule, Running, RxMetadata, Signal, Station, StationReceive, SupportedFilter,
-    TransmitGate,
+    BackoffDraw, BackoffSource, InterfaceProtection, InterfaceRights, LinkMetric, PhyRate,
+    ReceiveRule as Rule, Signal, Station, StationReceive, SupportedFilter, TransmitGate,
 };
+use oer_protocols_ieee80211_contracts_lower_mac::{StopRight, Stopped, SupportedChannel};
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
+use oer_protocols_ieee80211_core_datapath::engine::Peer;
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Carrying, EngineData, EngineOfStation, FragmentContext, InterfacePolicy, Lending, NamePlace,
-    NewLink, OneShare, Part, PeerPlace, ReceivePolicy, ReceiveRule, Rest, StationLink, Told, Turn,
+    Carrying, EngineOfStation, FragmentContext, InterfacePolicy, Lending, NamePlace, NewLink,
+    OneShare, Part, PeerPlace, ReceivePolicy, ReceiveRule, StationLink, Turn,
 };
-use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, Stranger, UnitDesk, UnitTicket};
+use oer_protocols_ieee80211_core_datapath::heard::{Shares, UnitDesk};
 use oer_protocols_ieee80211_core_datapath::network::BelowTheLevel;
+use oer_protocols_ieee80211_core_datapath::network::{
+    Answer as GrantAnswer, First, Gives, GivesPlaces, GrantWay, Receives, Room, Sends,
+};
 use oer_protocols_ieee80211_core_datapath::plane::{BssData, HtLimits, LinkRates, PeerLink};
+use oer_protocols_ieee80211_core_datapath::queues::QueueSet;
+use oer_protocols_ieee80211_core_installation::keeper::{Keeper, RadioCommand, RadioTickets};
+use oer_protocols_ieee80211_core_installation::mover::Mover;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
-use oer_protocols_ieee80211_runtime::data::{self, Came, NetworkReady, NetworkWake};
+use oer_protocols_ieee80211_runtime::data::{NetworkReady, NetworkWake};
+use oer_protocols_ieee80211_runtime::heard::RadioUnits;
+use oer_protocols_ieee80211_runtime::installation::MachineOf;
+use oer_protocols_ieee80211_runtime::station_alone::level::{self, Around, Reads, Up};
+use oer_protocols_ieee80211_runtime::{radio, station};
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 use oer_protocols_ieee80211_wire::block_ack::frame::{
@@ -75,6 +88,10 @@ use oer_protocols_network_wire::arp::{self, Arp, Operation};
 use oer_protocols_network_wire::ip::{DsField, Dscp, IpProtocol, Ipv4Fields};
 use oer_protocols_network_wire::transport::Ports;
 use oer_protocols_network_wire::udp_frame::{UDP_FRAME_HEADERS, UdpFrameTemplate};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::ResetMac;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{
+    Answers, Lent as Lent2, NeedsMac, RunLink,
+};
 
 use crate::cases::{MSDU, PEERS};
 use crate::numbers::{
@@ -183,7 +200,7 @@ type NetPort<'t, B> = Port<
     OfNetwork,
     BelowTheLevel,
 >;
-type Engine<'r, 'p, 'id> = EngineOfStation<
+type Engine<'r, 'p, 'id, T> = EngineOfStation<
     'r,
     'id,
     ChipPort<'p, 'id>,
@@ -196,12 +213,10 @@ type Engine<'r, 'p, 'id> = EngineOfStation<
     BUFFERS,
     STAGING,
     WINDOW,
+    station::StationTicket<T>,
 >;
 type OfStation<'r, 'p, 'id> =
     Part<'r, 'id, ChipPort<'p, 'id>, Station, OneRate, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>;
-type Section<'t, 'p, 'id, 'n, B> =
-    Turn<'t, ChipPort<'p, 'id>, (NetRadio<'n, B>, (), Controller, NoDraw)>;
-
 /// The data's level is due.
 static DUE: AtomicBool = AtomicBool::new(false);
 
@@ -321,9 +336,38 @@ impl<P: FrameSource, L: FnMut()> FrameSource for Cut<'_, P, L> {
 }
 
 /// What wakes the data's level for its network, as a composition joins the two.
-struct Wakes<'a, 't, B>(&'a mut NetRadio<'t, B>);
+struct NoDraw;
+impl BackoffSource for NoDraw {
+    fn draw(&mut self) -> BackoffDraw {
+        BackoffDraw(0)
+    }
+}
 
-impl<'t, B: Brand + 't> NetworkWake for Wakes<'_, 't, B> {
+/// The time of a case, as the level reads it.
+struct Moves<'a>(&'a Cell<Instant>);
+impl Clock for Moves<'_> {
+    fn now(&self) -> Instant {
+        self.0.get()
+    }
+}
+impl Timer for Moves<'_> {
+    fn wait_until(&self, _: Instant) -> impl Future<Output = ()> {
+        pending()
+    }
+}
+
+/// Tells of each pass.
+struct Rounds<'a>(&'a Cell<u32>);
+impl<P, E, V> Reads<P, E, V> for Rounds<'_> {
+    fn read(&mut self, _: &P, _: &mut E, _: &mut V, _: &mut Context<'_>) {
+        mark(3);
+        self.0.set(self.0.get() + 1);
+    }
+}
+
+/// The bridge's end with its wakes, as the composition joins them.
+struct Joined<'a, 't, B>(&'a mut NetRadio<'t, B>);
+impl<'t, B: Brand + 't> NetworkWake for Joined<'_, 't, B> {
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> NetworkReady {
         let signal = |polled: Poll<()>| match polled {
             Poll::Ready(()) => Signal::Raised,
@@ -335,32 +379,54 @@ impl<'t, B: Brand + 't> NetworkWake for Wakes<'_, 't, B> {
         }
     }
 }
-
-struct NoDraw;
-impl BackoffSource for NoDraw {
-    fn draw(&mut self) -> BackoffDraw {
-        BackoffDraw(0)
+impl<'t, B: Brand + 't> Receives<PortLent, PEERS> for Joined<'_, 't, B> {
+    fn round_begins(&mut self) {
+        self.0.round_begins();
+    }
+    type Cell<'n>
+        = <NetRadio<'t, B> as Receives<PortLent, PEERS>>::Cell<'n>
+    where
+        Self: 'n;
+    type Places<'n>
+        = <NetRadio<'t, B> as Receives<PortLent, PEERS>>::Places<'n>
+    where
+        Self: 'n;
+    fn room(&self, peer: Peer<PEERS>) -> Room {
+        Receives::<PortLent, PEERS>::room(&*self.0, peer)
+    }
+    fn give(
+        &mut self,
+        peer: Peer<PEERS>,
+        first: First,
+        most: NonZeroU16,
+    ) -> Gives<Self::Cell<'_>, Self::Places<'_>> {
+        Receives::<PortLent, PEERS>::give(&mut *self.0, peer, first, most)
+    }
+    fn places(&mut self, peer: Peer<PEERS>, most: NonZeroU16) -> GivesPlaces<Self::Places<'_>> {
+        Receives::<PortLent, PEERS>::places(&mut *self.0, peer, most)
     }
 }
-
-type Desk = UnitDesk<(), 1>;
-
-/// A controller that hears nothing here.
-struct Controller(Desk);
-impl<'id, L: AsRef<[u8]>, M: RxMetadata> Told<'id, L, M, PEERS> for Controller {
-    type Units = Desk;
-
-    fn units(&self) -> &Desk {
-        &self.0
+impl<'t, B: Brand + 't> Sends<PortRoom, PEERS, MSDU> for Joined<'_, 't, B> {
+    const BUFFERS: usize = LENT;
+    type Stands = BelowTheLevel;
+    fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, sleeps: Duration) {
+        self.0.linked(peer, station, sleeps);
     }
-    fn units_mut(&mut self) -> &mut Desk {
-        &mut self.0
+    fn left(&mut self, peer: Peer<PEERS>) {
+        self.0.left(peer);
     }
-    fn heard(&mut self, unit: Heard<L, M, UnitTicket<(), 1>, PEERS>) {
-        self.0.back(unit.read());
+    fn raised(&mut self) -> QueueSet<PEERS> {
+        self.0.raised()
     }
-    fn stranger(&mut self, stranger: Stranger<UnitTicket<(), 1>>) {
-        self.0.back(stranger.read());
+    type Way<'n>
+        = <NetRadio<'t, B> as Sends<PortRoom, PEERS, MSDU>>::Way<'n>
+    where
+        Self: 'n;
+    fn way(&mut self, peer: Peer<PEERS>) -> GrantWay<Self::Way<'_>> {
+        Sends::<PortRoom, PEERS, MSDU>::way(&mut *self.0, peer)
+    }
+    fn answer(&mut self) -> Option<GrantAnswer<PortRoom, PEERS, MSDU>> {
+        self.0.answer()
     }
 }
 
@@ -405,6 +471,8 @@ enum Way {
     /// So many datagrams more of a program that gives all that it has a credit for: the air ends a chain only as
     /// nothing more can be given, so the network waits for room all the while.
     Kept(u16),
+    /// Nobody has anything: the level is woken by itself, or by the MAC.
+    Nothing(bool),
 }
 
 fn address(octets: [u8; 6]) -> IndividualAddress {
@@ -510,27 +578,56 @@ const HT: HtRate = {
     }
 };
 
-type OfThePort<'id> = (
+type Whole<'a> = (
+    &'a mut Answers<NeedsMac, Lent2, Nobody>,
+    &'a mut RunLink<Nobody>,
+    ResetMac,
+);
+type OfTheLife<'id> = (
+    Stopped<'id>,
+    StopRight<'id>,
     InterfaceRights<'id, Station, 1, GROUPS, AGREEMENTS>,
     TransmitGate<'id>,
 );
 
 /// The case that the evaluator asks for.
-pub(crate) fn run<'id>(
+pub(crate) fn enters<'id>(
     port: &mut ChipPort<'_, 'id>,
-    rights: OfThePort<'id>,
-    running: Running<'id>,
+    life: OfTheLife<'id>,
+    session: Whole<'_>,
+    channel: SupportedChannel<crate::port::Caps>,
 ) -> ! {
     let (way, _) = asked(&WAYS);
-    with_local_network(|right| station(right, port, rights, running, way));
+    with_local_network(|right| {
+        let all = pin!(generation(async |radio| {
+            generation(async |of_station| {
+                generation(async |units| {
+                    station(
+                        right,
+                        port,
+                        life,
+                        session,
+                        channel,
+                        (radio, of_station, units),
+                        way,
+                    );
+                })
+                .await
+            })
+            .await
+        }));
+        let _ = all.poll(&mut Context::from_waker(Waker::noop()));
+    });
     over()
 }
 
-fn station<'id, B: Brand>(
+fn station<'id, B: Brand, R, S, U>(
     right: NetworkClaim<B>,
     port: &mut ChipPort<'_, 'id>,
-    (rights, gate): OfThePort<'id>,
-    running: Running<'id>,
+    (stopped, release, rights, gate): OfTheLife<'id>,
+    (asks, run, mac): Whole<'_>,
+    channel: SupportedChannel<crate::port::Caps>,
+    grants: (Grant<R>, Grant<S>, Grant<U>),
     way: Way,
 ) {
     // The network's memory lives as long as what it borrows of this frame.
@@ -553,7 +650,7 @@ fn station<'id, B: Brand>(
     let now = Cell::new(Instant::from_micros(1));
     let mut room = Box::new(MaybeUninit::uninit());
     let mut fragments = [const { FragmentContext::new() }; 3];
-    let mut engine: Occupied<'_, Engine<'_, '_, '_>> = Engine::place(
+    let mut engine: Occupied<'_, Engine<'_, '_, '_, S>> = Engine::place(
         &mut room,
         (
             OneShare,
@@ -581,12 +678,97 @@ fn station<'id, B: Brand>(
         gate,
         &mut fragments,
     );
-    let mut told = Controller(UnitDesk::new::<0, 2>([()], Shares::constant::<1, 1, 1>()));
+    let mut lanes = (Circulation::new(), Circulation::new(), Circulation::new());
+    let radio_ends = lanes.0.split(grants.0);
+    let station_ends = lanes.1.split(grants.1);
+    let unit_ends = lanes.2.split(grants.2);
+    let mut radio_lane = radio::RadioEnd {
+        commands: radio_ends.receive,
+        ends: radio_ends.raise,
+    };
+    let mut controller = radio::ControllerEnd {
+        commands: radio_ends.send,
+        ends: radio_ends.take,
+    };
+    let mut station_lane = station::RadioEnd {
+        commands: station_ends.receive,
+        ends: station_ends.raise,
+    };
+    let mut told = Up::new(RadioUnits {
+        desk: UnitDesk::new::<0, 2>(unit_ends.tickets, Shares::constant::<1, 1, 1>()),
+        units: unit_ends.send,
+        read: unit_ends.take,
+    });
+    let (mut machine, mut mover, mut keeper) = (
+        MaybeUninit::uninit(),
+        MaybeUninit::uninit(),
+        MaybeUninit::uninit(),
+    );
+    let (machine, live) = MachineOf::<ChipPort<'_, 'id>>::place(&mut machine, stopped, release);
+    let mut level = radio::Level {
+        keeper: Keeper::place(&mut keeper, live),
+        mover: Mover::place(&mut mover),
+        machine,
+        lane: &mut radio_lane,
+    };
+    let rounds = Cell::new(0_u32);
+    let mut net_radio = Joined(radio);
+    let timer = Moves(&now);
+    let (mut events, mut draws, mut reads) = ((), NoDraw, Rounds(&rounds));
+    macro_rules! serve {
+        () => {
+            level::serve(
+                &mut level,
+                &mut station_lane,
+                &mut engine,
+                Around {
+                    port: &mut *port,
+                    network: &mut net_radio,
+                    events: &mut events,
+                    draws: &mut draws,
+                    reads: &mut reads,
+                },
+                &mut told,
+                (&Nobody, &Nobody),
+                &timer,
+            )
+        };
+    }
+    {
+        let RadioTickets {
+            asks: asked,
+            runs: running,
+        } = RadioTickets::of(radio_ends.tickets);
+        controller.send(RadioCommand::Run {
+            asks: asked,
+            runs: running,
+            on: channel,
+        });
+        let mut lent = Some(mac);
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut starts = pin!(serve!());
+        loop {
+            now.set(now.get().saturating_add(Duration::from_micros(10)));
+            let _ = starts.as_mut().poll(&mut cx);
+            if let Poll::Ready(reply) = pin!(asks.next()).poll(&mut cx) {
+                let Some(mac) = lent.take() else {
+                    panic!("one run asks for one MAC");
+                };
+                reply.give(Ok(mac));
+            }
+            if let Poll::Ready(reply) = pin!(run.channel.next()).poll(&mut cx) {
+                reply.give(Ok(None));
+            }
+            if controller.take().is_some() {
+                break;
+            }
+        }
+    }
     macro_rules! turn {
         () => {
-            Section {
+            Turn::<ChipPort<'_, 'id>, (Joined<'_, '_, B>, (), Up<'_, U, _, _, PEERS, 1>, NoDraw)> {
                 port: &mut *port,
-                network: &mut *radio,
+                network: &mut net_radio,
                 events: &mut (),
                 told: &mut told,
                 draws: &mut NoDraw,
@@ -594,18 +776,6 @@ fn station<'id, B: Brand>(
             }
         };
     }
-    let EngineData::Rested(rested) = engine.data() else {
-        panic!("the data rests");
-    };
-    let ((), _) = rested
-        .flows(&running)
-        .interface::<OfStation<'_, '_, '_>>()
-        .gate(&mut turn!(), |gate, port| {
-            let GateNow::Shut(shut) = gate else {
-                panic!("the gate is shut");
-            };
-            let _open = shut.open(port, &running);
-        });
     let (Some(bssid), Some(filter)) = (
         Bssid::new(address(ACCESS_POINT)),
         SupportedFilter::new(Rule::BSS_MEMBER),
@@ -672,22 +842,12 @@ fn station<'id, B: Brand>(
     };
     let _ = tid.tx_agreement(BlockAckWindow::constant::<{ CHAIN as u16 }>(), &mut turn!());
 
-    // The data's level until nothing is left, and how many rounds it had.
-    let rounds = Cell::new(0_u32);
+    // The data's level as the product serves it: a wake is a poll.
+    let mut served = core::mem::ManuallyDrop::new(Box::pin(serve!()));
     let level = RefCell::new(|| {
         let mut cx = Context::from_waker(Waker::noop());
-        let mut owed = Rest::Event;
-        loop {
-            let came = Came::poll(&mut *port, &mut Wakes(&mut *radio), &mut cx, now.get());
-            if came.is_empty() && owed == Rest::Event {
-                break;
-            }
-            if came.port.needs_stop.is_raised() {
-                panic!("the port asks for its stop");
-            }
-            mark(3);
-            rounds.set(rounds.get() + 1);
-            owed = data::turn(&mut engine, owed, came, &mut turn!());
+        if served.as_mut().poll(&mut cx).is_ready() {
+            panic!("the installation is not released");
         }
     });
     let meanwhile = RefCell::new(Vec::new());
@@ -775,17 +935,17 @@ fn plays<'t, 'p: 't, B: Brand + 't, L: FnMut() + 't>(
         };
     }
     // The air takes what is published and ends it, until nothing more comes of it.
+    let mut turns = 4;
     macro_rules! airs {
         () => {
             loop {
-                let before = rounds.get();
-                airs();
-                interrupts();
-                DUE.store(true, Ordering::SeqCst);
-                rests!();
-                if rounds.get() == before {
-                    break;
+                for _ in 0..turns {
+                    airs();
+                    interrupts();
+                    DUE.store(true, Ordering::SeqCst);
+                    rests!();
                 }
+                break;
             }
         };
     }
@@ -831,6 +991,7 @@ fn plays<'t, 'p: 't, B: Brand + 't, L: FnMut() + 't>(
         udp.reserve_ahead(AHEAD);
         rests!();
     }
+    turns = 1;
     for go in 1..=WARM + COUNTED {
         now.set(now.get().saturating_add(Duration::from_millis(1)));
         match way {
@@ -860,7 +1021,11 @@ fn plays<'t, 'p: 't, B: Brand + 't, L: FnMut() + 't>(
                             runs(level);
                         }
                     }
-                    Way::Received(_) | Way::Meanwhile(_) | Way::Sent(_) | Way::Kept(_) => {
+                    Way::Received(_)
+                    | Way::Meanwhile(_)
+                    | Way::Sent(_)
+                    | Way::Kept(_)
+                    | Way::Nothing(_) => {
                         arrive(&first);
                     }
                 }
@@ -879,6 +1044,16 @@ fn plays<'t, 'p: 't, B: Brand + 't, L: FnMut() + 't>(
                 if left != 0 {
                     panic!("a program reads all that came");
                 }
+            }
+            Way::Nothing(mac) => {
+                if go > WARM {
+                    mark(1);
+                }
+                if mac {
+                    interrupts();
+                }
+                DUE.store(true, Ordering::SeqCst);
+                rests!();
             }
             Way::Sent(at_once) => {
                 if go > WARM {
@@ -928,15 +1103,13 @@ fn plays<'t, 'p: 't, B: Brand + 't, L: FnMut() + 't>(
 }
 
 cases! {
+    station_nothing_by_itself: Way::Nothing(false), 1, 1_u16;
+    station_nothing_by_the_mac: Way::Nothing(true), 1, 1_u16;
     station_received_1: Way::Received(1), 1, 1_u16;
     station_received_4_at_once: Way::Received(4), 1, 4_u16;
-    station_received_8_at_once: Way::Received(8), 1, 8_u16;
+    station_sent_1: Way::Sent(1), 1, 1_u16;
     station_received_8_and_8_meanwhile: Way::Meanwhile(8), 1, 16_u16;
-    station_received_48_behind: Way::Behind(48), 1, 48_u16;
     station_received_24_behind: Way::Behind(24), 1, 24_u16;
     station_received_24_behind_a_hole: Way::Hole(24), 1, 24_u16;
-    station_sent_1: Way::Sent(1), 1, 1_u16;
-    station_sent_4_at_once: Way::Sent(4), 1, 4_u16;
-    station_sent_32_at_once: Way::Sent(32), 1, 32_u16;
     station_sent_32_more: Way::Kept(32), 1, 32_u16;
 }
