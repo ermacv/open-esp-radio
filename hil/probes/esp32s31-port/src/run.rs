@@ -403,6 +403,10 @@ async fn live<'id, 'w>(
                                 window.busy = measured_word(bank.wrapping_add(4));
                             }
                             Reply::Host(Answer::ChannelWatched(ChannelWatched::Watched(windows)))
+                        } else if asked >> 24 == 0xf4 {
+                            Reply::Host(Answer::ChannelWatched(ChannelWatched::Watched(
+                                radio.dozes(asked, timer).await,
+                            )))
                         } else if asked >> 24 == 0xf0 {
                             let mut windows = [service::Window::default(); service::WINDOWS];
                             if asked >> 17 & 7 == 0 {
@@ -1099,6 +1103,69 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             Granted::None => Agreed::Declined,
             Granted::Waits => Agreed::Hung,
         })
+    }
+
+    /// MEASURE (tasks/772, 14): the power save of the receiver. With bit 23 the low three bits are written to
+    /// RX_PS_ENABLE, INTRA_PS_CHECK_BSS_COLOR_ENABLE and INTRA_PPDU_PS_ENABLE. Else the word and nine of the receiver's
+    /// are read for so many milliseconds, apart where the channel was busy between two readings and where it was not:
+    /// how many readings, those with STOP_RF, those with PS_READY, the bits that changed, how often each of the nine did.
+    async fn dozes(
+        &mut self,
+        asked: u32,
+        timer: &DataTimer<'_>,
+    ) -> [service::Window; service::WINDOWS] {
+        use oer_portable_machine_mmio::{measure_word, measured_word};
+        use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received::NINE;
+        const POWER_SAVE: usize = 0x2010_40a0;
+        const BUSY: usize = 0x2010_4e2c;
+        let mut told = [service::Window::default(); service::WINDOWS];
+        let base = measured_word(POWER_SAVE);
+        if asked >> 23 & 1 == 1 {
+            let word = base & !(1 << 10 | 3 << 28) | (asked & 1) << 10 | (asked >> 1 & 3) << 28;
+            measure_word(POWER_SAVE, word);
+            let [first, ..] = &mut told;
+            (first.lasted, first.busy) = (base, measured_word(POWER_SAVE));
+            return told;
+        }
+        let mut counts = [[0_u32; 2]; 13];
+        let first_busy = measured_word(BUSY);
+        for _ in 0..asked & 0xff {
+            let until = timer.now().saturating_add(Duration::from_micros(600));
+            let mut nine = NINE.map(measured_word);
+            let mut busy = measured_word(BUSY);
+            while timer.now() < until {
+                let word = measured_word(POWER_SAVE);
+                let now = NINE.map(measured_word);
+                let at = measured_word(BUSY);
+                let side = usize::from(at == busy);
+                busy = at;
+                let [samples, stop, ready, bits, changes @ ..] = &mut counts;
+                let add = |of: &mut [u32; 2], more: u32| {
+                    if let Some(count) = of.get_mut(side) {
+                        *count = count.wrapping_add(more);
+                    }
+                };
+                add(samples, 1);
+                add(stop, word >> 11 & 1);
+                add(ready, word >> 12 & 1);
+                if let Some(bits) = bits.get_mut(side) {
+                    *bits |= word ^ base;
+                }
+                for ((change, new), old) in changes.iter_mut().zip(now).zip(nine) {
+                    add(change, u32::from(new != old));
+                }
+                nine = now;
+            }
+            if !self.idles(Duration::from_micros(400), timer).await {
+                break;
+            }
+        }
+        for (window, [busy, idle]) in told.iter_mut().zip(counts) {
+            (window.lasted, window.busy) = (busy, idle);
+        }
+        let [.., last, _, _] = &mut told;
+        (last.lasted, last.busy) = (base, measured_word(BUSY).wrapping_sub(first_busy));
+        told
     }
 
     /// MEASURE (tasks/772, 26, 5): the receiver's block, 0x20107800 to 0x20107bff. What is asked lies in 19:17: 1, keep it,

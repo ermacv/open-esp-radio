@@ -400,7 +400,7 @@ impl Raw {
                 air, rest_millis, ..
             } => (
                 // Of 1 538 octets with the FCS where it is to break.
-                if air.unread { 1_510 } else { 40 },
+                1_510,
                 Goes::ByAir(air.word()),
                 *rest_millis as u32 * 1_000,
             ),

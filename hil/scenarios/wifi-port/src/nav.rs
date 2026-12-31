@@ -24,6 +24,11 @@ pub(crate) const CASES: Group = Group::built(
             run: two_navs,
         },
         Case {
+            name: "doze",
+            within: Duration::from_secs(120),
+            run: doze,
+        },
+        Case {
             name: "navs-held",
             within: Duration::from_secs(150),
             run: navs_held,
@@ -212,6 +217,86 @@ const HELD: [Held; 18] = [
     ("again-their", [THEIR_9, None], None, true),
     ("again-none", [None; 2], None, true),
 ];
+
+/// MEASURE (tasks/772, 14): whether the asked board's receiver rests within a long PPDU of its network's color to another
+/// station, by its own words; and whether the access point's Triggers, which go right behind those PPDUs, come to it.
+fn doze(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    use oer_hil_services_wifi_port::WatchChannel;
+    let [asks, speaks] = STATIONS;
+    meet(cx, Width::Mhz20)?;
+    let none = Cycle {
+        reserves: None,
+        ended_by: None,
+        end_after_millis: 0,
+        airs: [None; 2],
+        rest_millis: 0,
+        holds: [None; 2],
+        trigger: None,
+        after_millis: 0,
+        times: 250,
+    };
+    // RX_PS_ENABLE, INTRA_PS_CHECK_BSS_COLOR_ENABLE, INTRA_PPDU_PS_ENABLE from bit 0 on.
+    for (how, bits) in [
+        ("as-it-runs", 0b110_u32),
+        ("off", 0b000),
+        ("all", 0b111),
+        ("again", 0b110),
+    ] {
+        let set = WatchChannel {
+            micros: 0xf480_0000 | bits,
+        };
+        let set = cx.device(asks)?.call(set, STEP)?;
+        keep(cx, asks, &format!("doze/{how}/set"), &set);
+        for (whose, airs) in [
+            ("silence", [None; 2]),
+            ("own", [air(COLOR, 127, false), None]),
+            ("foreign", [air(FOREIGN, 127, false), None]),
+        ] {
+            let spoken = Cycle { airs, ..none };
+            let going = match airs {
+                [None, None] => None,
+                _ => Some(cx.device(speaks)?.post(cycles(spoken))?),
+            };
+            let seen = cx.device(asks)?.call(
+                WatchChannel {
+                    micros: 0xf400_0000 | 200,
+                },
+                STEP,
+            )?;
+            keep(cx, asks, &format!("doze/{how}/{whose}"), &seen);
+            if let Some(going) = going {
+                let _went = cx.device(speaks)?.wait(going, STEP)?;
+            }
+            let listening =
+                ear::the_laptop_listens(cx, &format!("doze-{how}-{whose}.pcap"), CHANNEL)?;
+            let before = count(cx, None)?;
+            let going = match airs {
+                [None, None] => None,
+                _ => Some(cx.device(speaks)?.post(cycles(spoken))?),
+            };
+            let asked = Cycle {
+                trigger: Some(false),
+                times: 200,
+                ..none
+            };
+            let went = cx.device(AP)?.call(cycles(asked), STEP)?;
+            if let Some(going) = going {
+                let _went = cx.device(speaks)?.wait(going, STEP)?;
+            }
+            let after = count(cx, None)?;
+            let [taken, answers, _, withheld] =
+                std::array::from_fn(|at| after[at].wrapping_sub(before[at]));
+            ear::heard(listening).map(|_| ())?;
+            keep(
+                cx,
+                asks,
+                &format!("behind/{how}/{whose}"),
+                &serde_json::json!({ "went": format!("{went:?}"), "taken": taken, "answers": answers, "withheld": withheld }),
+            );
+        }
+    }
+    Ok(())
+}
 
 /// MEASURE: both reservations at once, by one board, and a Trigger behind them; then the asked board's own frames, one
 /// always waiting, behind the same.
