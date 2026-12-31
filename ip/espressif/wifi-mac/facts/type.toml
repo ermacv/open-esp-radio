@@ -213,11 +213,11 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."RX_FIELD_CONTROL.COLOR_BITMAP_CLEAR"]
-sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_RX_DEBUG_COUNTERS", "BLOB_LIBNET80211_IEEE80211_PARSE_HEOPR", "PROMOTED_HE20_PEER"]
+sources = ["HW_WIFIMAC_COLOR_MAP_AND_COLLISION_20261231", "BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_RX_DEBUG_COUNTERS", "BLOB_LIBNET80211_IEEE80211_PARSE_HEOPR", "PROMOTED_HE20_PEER"]
 provenance = "observed"
 
 [review.entity."RX_FIELD_CONTROL.STATION_COLOR_COLLISION"]
-sources = ["BLOB_LIBNET80211_COLOR_COLLISION_20261230", "BLOB_LIBPP_HAL_RX_DEBUG_COUNTERS"]
+sources = ["HW_WIFIMAC_COLOR_MAP_AND_COLLISION_20261231", "BLOB_LIBNET80211_COLOR_COLLISION_20261230", "BLOB_LIBPP_HAL_RX_DEBUG_COUNTERS"]
 provenance = "observed"
 
 [review.entity."RX_FIELD_CONTROL.ACCESS_POINT_COLOR_COLLISION"]
@@ -225,11 +225,11 @@ sources = ["BLOB_LIBNET80211_COLOR_COLLISION_20261230", "BLOB_LIBPP_HAL_RX_DEBUG
 provenance = "observed"
 
 [review.entity."RX_FIELD_CONTROL.TIMEOUT_SECONDS"]
-sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_RX_DEBUG_COUNTERS", "BLOB_LIBNET80211_IEEE80211_PARSE_HEOPR", "PROMOTED_HE20_PEER"]
+sources = ["HW_WIFIMAC_COLOR_MAP_AND_COLLISION_20261231", "BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_RX_DEBUG_COUNTERS", "BLOB_LIBNET80211_IEEE80211_PARSE_HEOPR", "PROMOTED_HE20_PEER"]
 provenance = "observed"
 
 [review.entity."RX_FIELD_CONTROL.COLLISION_THRESHOLD"]
-sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_RX_DEBUG_COUNTERS", "BLOB_LIBNET80211_IEEE80211_PARSE_HEOPR", "PROMOTED_HE20_PEER"]
+sources = ["HW_WIFIMAC_COLOR_MAP_AND_COLLISION_20261231", "BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_RX_DEBUG_COUNTERS", "BLOB_LIBNET80211_IEEE80211_PARSE_HEOPR", "PROMOTED_HE20_PEER"]
 provenance = "observed"
 
 [review.entity."RX_FIELD_CONTROL.BITS_13_31_OPAQUE"]
@@ -2981,7 +2981,7 @@ sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BL
 provenance = "observed"
 
 [review.entity."HE_DEFAULT_CONTROL.HE_TRS_SUPPORT"]
-sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HAL_HE_SET_DEFAULT_PE", "BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_HAL_RX_MISC_DEBUG", "BLOB_LIBPP_HAL_HE_UL_MU_OMC", "BLOB_LIBNET80211_IEEE80211_PARSE_HEOPR"]
+sources = ["HW_WIFIMAC_TRS_IS_ANSWERED_20261231", "BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HAL_HE_SET_DEFAULT_PE", "BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_HAL_RX_MISC_DEBUG", "BLOB_LIBPP_HAL_HE_UL_MU_OMC", "BLOB_LIBNET80211_IEEE80211_PARSE_HEOPR"]
 provenance = "observed"
 
 [review.entity."HE_DEFAULT_CONTROL.UL_MU_DATA_DISABLE"]
@@ -3003,11 +3003,11 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."UORA_CONTROL.HIGH_WINDOW"]
-sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX"]
+sources = ["HW_WIFIMAC_NO_UNIT_FOR_ALL_IS_CONTENDED_FOR_20261231", "BLOB_LIBPP_HAL_HE_INIT_SUFFIX"]
 provenance = "observed"
 
 [review.entity."UORA_CONTROL.LOW_WINDOW"]
-sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX"]
+sources = ["HW_WIFIMAC_NO_UNIT_FOR_ALL_IS_CONTENDED_FOR_20261231", "BLOB_LIBPP_HAL_HE_INIT_SUFFIX"]
 provenance = "observed"
 
 [review.entity."HE_INIT_SUFFIX_FEATURE_EDGES"]
@@ -5277,7 +5277,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."HE_CONTROL_CONFIG%s.SOFTWARE_HE_CONTROL_ENABLE"]
-sources = ["HW_WIFIMAC_BSR_CONTROL_OF_A_PREPARED_QUEUE_20261231", "BLOB_LIBPP_HAL_HE_TX", "BLOB_LIBNET80211_HE_CONTROL_TX", "HIL_VENDOR_HE_CONTROL_INSERTION_2026_07_30", "HIL_OPEN_HE_CONTROL_METADATA_2026_07_30", "BLOB_LIBNET80211_HE_CONTROL_PLACE_20261231"]
+sources = ["HW_WIFIMAC_POWER_HEADROOM_IN_AN_ANSWER_20261231", "HW_WIFIMAC_BSR_CONTROL_OF_A_PREPARED_QUEUE_20261231", "BLOB_LIBPP_HAL_HE_TX", "BLOB_LIBNET80211_HE_CONTROL_TX", "HIL_VENDOR_HE_CONTROL_INSERTION_2026_07_30", "HIL_OPEN_HE_CONTROL_METADATA_2026_07_30", "BLOB_LIBNET80211_HE_CONTROL_PLACE_20261231"]
 
 [review.entity."TX_QUEUE_INFORMATION_Q3"]
 sources = ["BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
@@ -6631,12 +6631,14 @@ description = "The same of interface one, the access point's."
 name = "TIMEOUT_SECONDS"
 bits = "8:3"
 class = "plain"
+description = "The time over which frames of a colliding color are counted; a collision is told at its end."
 write-range = { min = 0x0, max = 0x3f }
 
 [[registers.fields]]
 name = "COLLISION_THRESHOLD"
 bits = "12:9"
 class = "plain"
+description = "So many frames of another network's with the own color, or more, are a collision."
 
 [[registers.fields]]
 name = "BITS_13_31_OPAQUE"
@@ -10837,6 +10839,7 @@ class = "plain"
 name = "HE_TRS_SUPPORT"
 bits = "29"
 class = "plain"
+description = "The MAC answers a TRS Control. Set after a reset; no code writes it."
 
 [[registers.fields]]
 name = "UL_MU_DATA_DISABLE"
@@ -13904,7 +13907,7 @@ description = "Per-queue control word at 0x20105518-logical_queue*0x7c. Complete
 name = "SOFTWARE_HE_CONTROL_ENABLE"
 bits = "28"
 class = "plain"
-description = "Use the software HE_CONTROL word instead of the hardware-generated HE-Control value. Clear, the MAC writes the buffer status there in an aggregate of a queue that is prepared for a Trigger, and else the HE_CONTROL word as it stands; the frame needs a place for it. The vendor's station gives the place to QoS Data of the TIDs let go for a Trigger and to a QoS Null, and a value of the software to a change of the operating mode alone; its flag for the power headroom gives the place and no value (BLOB_LIBNET80211_HE_CONTROL_PLACE_20261231). In HE SU the value was the buffer status (HIL_VENDOR_HE_CONTROL_INSERTION_2026_07_30). AN ASSUMPTION: that in an answer to a Trigger it is, or may be, the power headroom; no record of such an answer exists, and no word, counter or message says it."
+description = "Use the software HE_CONTROL word instead of the hardware-generated HE-Control value. Clear, the MAC writes the buffer status there in an aggregate of a queue that is prepared for a Trigger, and else the HE_CONTROL word as it stands; the frame needs a place for it. The vendor's station gives the place to QoS Data of the TIDs let go for a Trigger and to a QoS Null, and a value of the software to a change of the operating mode alone; its flag for the power headroom gives the place and no value (BLOB_LIBNET80211_HE_CONTROL_PLACE_20261231). In HE SU the value was the buffer status (HIL_VENDOR_HE_CONTROL_INSERTION_2026_07_30). In the MAC's own answer to a Trigger it is the power headroom (HW_WIFIMAC_POWER_HEADROOM_IN_AN_ANSWER_20261231)."
 
 [[registers]]
 name = "TX_QUEUE_INFORMATION_Q3"

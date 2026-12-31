@@ -568,14 +568,14 @@ impl Carriage {
         }
     }
 
-    /// Our message goes behind which the link's data does.
+    /// Our message goes behind which the link's data does. One that carried before the station left is let go by its
+    /// return alone.
     const fn message_goes(&mut self) {
         if let Self::Held { waits, .. } = self {
             match waits {
+                HeldFor::Leaves | HeldFor::Silence(_, Behind::Leaves) => {}
                 HeldFor::Silence(_, behind) => *behind = Behind::Went,
-                HeldFor::Word | HeldFor::Came(_) | HeldFor::Went | HeldFor::Leaves => {
-                    *waits = HeldFor::Went;
-                }
+                HeldFor::Word | HeldFor::Came(_) | HeldFor::Went => *waits = HeldFor::Went,
             }
         }
     }

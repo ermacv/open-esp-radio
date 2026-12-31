@@ -4,7 +4,7 @@
 //!
 //! - **The place** ([`LevelPlace`], `level/place.rs`) holds the task's
 //!   stage, its future's storage, the line's pend for the level waker and
-//!   the one-slot hand-over of the end, which carries the output. Its
+//!   the one-slot hand-over of the end, which carries the output, where the task ends ([`End`]). Its
 //!   operations, each with who may call it, are its home's; this module
 //!   makes one call of each.
 //! - **The bind** ([`bind`]) takes the entry's token: the router gives the closed
@@ -74,10 +74,10 @@ use place::LevelOwner;
 
 use crate::task::{PollBoundary, Wakes, WakingHart};
 
-pub use place::LevelPlace;
+pub use place::{End, LevelPlace, Never, Returns};
 
 /// A level task's host, declared by [`level_task!`](crate::level_task): its
-/// entry, its binding, its start, future and output, and its place.
+/// entry, its binding, its start, future and end, and its place.
 pub trait LevelHost: Sized + 'static {
     /// The task's entry.
     type Entry: TaskEntry;
@@ -88,9 +88,9 @@ pub trait LevelHost: Sized + 'static {
     /// [`Occupied`](oer_portable_memory_placement::Occupied).
     type Start: Send + 'static;
     /// The task's future.
-    type Future: Future<Output = Self::Output> + 'static;
-    /// What the task returns: it crosses from the entry to the owner, as a start does.
-    type Output: Send + 'static;
+    type Future: Future<Output = <Self::End as End>::Output> + 'static;
+    /// Whether the task ends, and with what.
+    type End: End;
     /// The task's place, of a type no other host has.
     fn place() -> &'static LevelPlace<Self>;
     /// The task's future from its start and from its own level, which the entry
@@ -207,13 +207,28 @@ impl<H: LevelHost, K: TaskLineControl<0>> LevelLine<H, K> {
     }
 }
 
-impl<H: LevelHost, K: TaskLineControl<0>> Running<'_, H, K> {
+impl<T, H, K> Running<'_, H, K>
+where
+    T: Send + 'static,
+    H: LevelHost<End = Returns<T>>,
+    K: TaskLineControl<0>,
+{
     /// Wait until the task's future returned, and take its output: it is there once a start. Let go before that, it has
-    /// taken nothing.
-    pub async fn ended(&mut self) -> H::Output {
+    /// taken nothing. One that never ends has no such wait:
+    ///
+    /// ```compile_fail,E0599
+    /// use oer_soc_espressif_family_interrupt_table::TaskLineControl;
+    /// use oer_soc_espressif_family_platform_executor::level::{LevelHost, Never, Running};
+    /// async fn waits<H: LevelHost<End = Never>, K: TaskLineControl<0>>(mut runs: Running<'_, H, K>) {
+    ///     runs.ended().await;
+    /// }
+    /// ```
+    pub async fn ended(&mut self) -> T {
         core::future::poll_fn(|cx| self.line.place.poll_ended(cx)).await
     }
+}
 
+impl<H: LevelHost, K: TaskLineControl<0>> Running<'_, H, K> {
     /// Pend the task's line from its owner.
     pub fn pend(&self) {
         self.line.pend(self.hart);
@@ -450,7 +465,8 @@ pub async fn drive<C: Clock, A: LevelAlarm, F: Future>(
 }
 
 /// Declare a level task's host: its type, its place and how its future is
-/// made from its start.
+/// made from its start. A task that never ends names no output, its future's is
+/// [`Infallible`](core::convert::Infallible), and nobody can ask for its end.
 ///
 /// ```ignore
 /// oer_soc_espressif_family_platform_executor::level_task! {
@@ -466,6 +482,23 @@ macro_rules! level_task {
             start: $start:ty, future: $future:ty, output: $output:ty $(,)?
         } = $make:path;
     ) => {
+        $crate::level_task! {
+            @host $vis $host: $entry, $binding, $start, $future,
+            $crate::level::Returns<$output>, $make
+        }
+    };
+    (
+        $vis:vis $host:ident: $entry:ty, $binding:ty {
+            start: $start:ty, future: $future:ty $(,)?
+        } = $make:path;
+    ) => {
+        $crate::level_task! {
+            @host $vis $host: $entry, $binding, $start, $future, $crate::level::Never, $make
+        }
+    };
+    (
+        @host $vis:vis $host:ident: $entry:ty, $binding:ty, $start:ty, $future:ty, $end:ty, $make:path
+    ) => {
         /// A level task's host.
         $vis struct $host;
 
@@ -474,7 +507,7 @@ macro_rules! level_task {
             type Binding = $binding;
             type Start = $start;
             type Future = $future;
-            type Output = $output;
+            type End = $end;
             fn place() -> &'static $crate::level::LevelPlace<Self> {
                 static PLACE: $crate::level::LevelPlace<$host> =
                     $crate::level::LevelPlace::new();

@@ -1707,6 +1707,31 @@ fn a_link_held_behind_the_leaving_refuses() {
     });
 }
 
+/// A message behind which a link's data goes opens none that carried before the station left: what comes under the key
+/// says that the access point has the message, and nothing of where the station is.
+#[test]
+fn a_message_of_a_station_that_is_away_lets_nothing_go() {
+    use super::receive::{ciphered, qos_data, verified};
+    running::<StationModel, _>(|run| {
+        let mut slot = Ground::<RoomOf<Station<'_, '_>>>::new();
+        let (engine, mut around) = protecting_over_qos(run, &mut slot);
+        let _ = engine.command(
+            StationCommand::Is(tickets().is, StationIs::Away, how(&around)),
+            &mut around.turn(),
+        );
+        given(engine, &mut around, order(EAPOL, OPEN), |frame| {
+            frame.then(Then::Release)
+        });
+        around.port.land(&ciphered(&qos_data(1, 1), 1), verified());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(receive::tags(&around), [1], "what comes is taken yet");
+        around.net.offer(1, UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        let _ = engine.intake(&mut around.turn());
+        assert!(!sent(&around).iter().any(|mpdu| named(mpdu).is_some()));
+    });
+}
+
 /// A silence around a move takes what comes, and does so of a station that leaves meanwhile. Its end lets nothing of ours go:
 /// that is the word's that the station is back.
 #[test]

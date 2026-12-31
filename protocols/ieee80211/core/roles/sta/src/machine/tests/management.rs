@@ -579,6 +579,58 @@ fn a_group_rekey_received_away_is_answered_once_home() {
     });
 }
 
+/// The station said that it sleeps, and a frame of its own to its access point says that it does not: the access point
+/// would send to a station that is not there (IEEE Std 802.11-2024, 9.2.4.1.7). So none goes to it between the two words,
+/// whatever asks for one and whenever: before the radio moves, on the other channel or back home.
+#[test]
+fn nothing_goes_to_the_access_point_between_the_words_that_it_sleeps_and_that_it_is_back() {
+    let word = |world: &World<'_>, subtype| {
+        world
+            .seen
+            .iter()
+            .position(|seen| *seen == Seen::Transmit { subtype, on: 6 })
+    };
+    let mut asked = [0; 3];
+    for (what, asked) in asked.iter_mut().enumerate() {
+        for turn in 0..12 {
+            installed(|mint| {
+                let (mut world, ptk, _) = connected(mint);
+                world.take();
+                let mut now = away(&mut world, at(40));
+                assert!(word(&world, NULL_POWER_SAVE).is_some());
+                for _ in 0..turn {
+                    now = world.advance();
+                    if word(&world, NULL_ACTIVE).is_some() {
+                        return;
+                    }
+                }
+                *asked += 1;
+                match what {
+                    0 => world.receive(now, &plain_disconnect(0xc0, 7)),
+                    1 => world.receive(now, &message3(&ptk, 3)),
+                    _ => world.receive_verified(now, &rekey(&ptk, 3, 0x55, 0x77)),
+                }
+                let mut turns = 0;
+                while word(&world, NULL_ACTIVE).is_none() {
+                    world.advance();
+                    turns += 1;
+                    assert!(turns < 100, "it is never back: {:?}", world.seen);
+                }
+                let (sleeps, back) = (word(&world, NULL_POWER_SAVE), word(&world, NULL_ACTIVE));
+                let between = &world.seen[sleeps.unwrap() + 1..back.unwrap()];
+                assert!(
+                    !between
+                        .iter()
+                        .any(|seen| matches!(seen, Seen::Transmit { on: 6, .. })),
+                    "message {what} at turn {turn}: {between:?}"
+                );
+            });
+        }
+    }
+    // Before the radio moves and on the other channel.
+    assert_eq!(asked, [2; 3]);
+}
+
 /// The end of an SA Query is told, whether its last Request went or waits: the association is over. An
 /// answer in time ends it alone.
 #[test]
