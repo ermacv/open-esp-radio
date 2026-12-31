@@ -49,6 +49,11 @@ pub(crate) const CASES: Group = Group::built(
             run: lone_frames,
         },
         Case {
+            name: "lone-lengths",
+            within: Duration::from_secs(400),
+            run: lone_lengths,
+        },
+        Case {
             name: "he-dual-carriers",
             within: Duration::from_secs(300),
             run: he_dual_carriers,
@@ -297,6 +302,59 @@ fn lone_frames(cx: &mut Cx<'_>) -> Result<(), Failure> {
         ear::heard(listening)?;
     }
     check(wrong.is_empty(), wrong.join("; "))
+}
+
+/// MEASURE (tasks/772, 25): lone frames of many lengths in an open BSS, by the octets left behind them in the PPDU.
+fn lone_lengths(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const ROWS: [(u8, u16); 38] = [
+        (0, 202),
+        (0, 206),
+        (0, 210),
+        (0, 214),
+        (0, 218),
+        (0, 222),
+        (0, 226),
+        (0, 230),
+        (0, 234),
+        (0, 238),
+        (0, 217),
+        (0, 216),
+        (0, 215),
+        (0, 214),
+        (2, 214),
+        (2, 218),
+        (2, 222),
+        (2, 1038),
+        (2, 1042),
+        (2, 1046),
+        (4, 194),
+        (4, 198),
+        (4, 202),
+        (4, 698),
+        (4, 702),
+        (4, 706),
+        (7, 210),
+        (7, 214),
+        (7, 218),
+        (7, 682),
+        (7, 686),
+        (7, 690),
+        (9, 246),
+        (9, 250),
+        (9, 254),
+        (9, 926),
+        (9, 930),
+        (9, 934),
+    ];
+    let [station, _] = STATIONS;
+    joined(cx, Protection::Open, Reserves::Nothing)?;
+    let listening = ear::the_laptop_listens(cx, "lone-lengths.pcap", CHANNEL)?;
+    for (mcs, octets) in ROWS {
+        goes_at(cx, station, mcs, HeGuard::Ltf2xNs800)?;
+        let name = format!("mcs{mcs}-{octets}");
+        let _told = alone(cx, (station, AP), Long::Of(octets), &name)?;
+    }
+    ear::heard(listening).map(|_| ())
 }
 
 /// The access point and the first station, from new boots, linked with QoS; their addresses.
