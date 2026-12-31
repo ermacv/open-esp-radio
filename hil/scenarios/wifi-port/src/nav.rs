@@ -24,6 +24,11 @@ pub(crate) const CASES: Group = Group::built(
             run: two_navs,
         },
         Case {
+            name: "uplink",
+            within: Duration::from_secs(200),
+            run: uplink,
+        },
+        Case {
             name: "answers-read",
             within: Duration::from_secs(150),
             run: answers_read,
@@ -1718,7 +1723,10 @@ fn colors(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// the driver's own (iwlmvm, `he_sniffer_params`), which the owner opened; the radio has to listen already. It is anew with
 /// the interface, and is opened to us a moment later.
 fn the_laptop_reads_the_answers() -> String {
-    let [a, b, c, d, e, f] = Cycle::AP;
+    the_laptop_reads_the_answers_to(Cycle::AP)
+}
+
+fn the_laptop_reads_the_answers_to([a, b, c, d, e, f]: [u8; 6]) -> String {
     let whose = format!(
         "0x{:x} {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}\n",
         Cycle::AID
@@ -1833,4 +1841,413 @@ fn answers_read(cx: &mut Cx<'_>) -> Result<(), Failure> {
         keep(cx, asks, &format!("answers/{name}"), &told);
     }
     Ok(())
+}
+
+/// MEASURE (tasks/772, 3): how the data waits.
+#[derive(Clone, Copy)]
+enum Waits {
+    /// Nothing.
+    Nothing,
+    /// Eight frames, each a chain of its own.
+    Alone,
+    /// One frame ahead and eight behind it in one aggregate, four times.
+    Together,
+}
+/// What answers the answer.
+#[derive(Clone, Copy, PartialEq)]
+enum Behind {
+    Nobody,
+    Ack,
+    BlockAck,
+}
+#[derive(Clone, Copy)]
+struct Uplink {
+    name: &'static str,
+    category: crate::Category,
+    waits: Waits,
+    long: crate::Long,
+    /// The TIDs let go for a Trigger.
+    tids: u32,
+    /// What the queue is said to hold, by sixteen octets.
+    held: u32,
+    /// The place for an HE Control in each frame.
+    place: bool,
+    /// Whether the queue is prepared.
+    prepared: bool,
+    /// The repeat of a chain that was not answered is prepared too.
+    again: bool,
+    /// The kind, the length, the MCS, the TID limit and the preferred category.
+    asks: (u8, u16, u8, u8, u8),
+    behind: Behind,
+    /// The queue's timer of MU EDCA, by eight time units.
+    timer: Option<u32>,
+}
+
+const ROOMY: u16 = 244;
+const UPLINK: Uplink = Uplink {
+    name: "one",
+    category: crate::Category::BestEffort,
+    waits: Waits::Alone,
+    long: crate::Long::Short,
+    tids: 0xff,
+    held: 15,
+    place: false,
+    prepared: true,
+    again: false,
+    asks: (0, ROOMY, 0, 1, 0),
+    behind: Behind::Nobody,
+    timer: None,
+};
+const UPLINKS: [Uplink; 23] = [
+    Uplink {
+        name: "nothing",
+        waits: Waits::Nothing,
+        ..UPLINK
+    },
+    UPLINK,
+    Uplink {
+        name: "one-not-prepared",
+        prepared: false,
+        ..UPLINK
+    },
+    Uplink {
+        name: "one-tid-not-let-go",
+        tids: 0,
+        ..UPLINK
+    },
+    Uplink {
+        name: "one-too-long",
+        long: crate::Long::Full,
+        ..UPLINK
+    },
+    Uplink {
+        name: "one-limit-0",
+        asks: (0, ROOMY, 0, 0, 0),
+        ..UPLINK
+    },
+    Uplink {
+        name: "one-prefers-voice",
+        asks: (0, ROOMY, 0, 1, 3),
+        ..UPLINK
+    },
+    Uplink {
+        name: "one-held-1600",
+        held: 100,
+        ..UPLINK
+    },
+    Uplink {
+        name: "one-place",
+        place: true,
+        held: 100,
+        ..UPLINK
+    },
+    Uplink {
+        name: "one-by-bsrp",
+        asks: (4, ROOMY, 0, 1, 0),
+        ..UPLINK
+    },
+    Uplink {
+        name: "background",
+        category: crate::Category::Background,
+        ..UPLINK
+    },
+    Uplink {
+        name: "video",
+        category: crate::Category::Video,
+        ..UPLINK
+    },
+    Uplink {
+        name: "voice",
+        category: crate::Category::Voice,
+        ..UPLINK
+    },
+    Uplink {
+        name: "eight",
+        waits: Waits::Together,
+        asks: (0, ROOMY, 7, 1, 0),
+        ..UPLINK
+    },
+    Uplink {
+        name: "eight-place",
+        waits: Waits::Together,
+        place: true,
+        held: 122,
+        asks: (0, ROOMY, 7, 1, 0),
+        ..UPLINK
+    },
+    Uplink {
+        name: "eight-in-little-room",
+        waits: Waits::Together,
+        asks: (0, ROOMY, 2, 1, 0),
+        ..UPLINK
+    },
+    Uplink {
+        name: "eight-again",
+        waits: Waits::Together,
+        again: true,
+        asks: (0, ROOMY, 2, 1, 0),
+        ..UPLINK
+    },
+    Uplink {
+        name: "eight-long",
+        waits: Waits::Together,
+        long: crate::Long::Full,
+        asks: (0, ROOMY, 7, 1, 0),
+        ..UPLINK
+    },
+    Uplink {
+        name: "one-timer",
+        timer: Some(30),
+        ..UPLINK
+    },
+    Uplink {
+        name: "one-acked",
+        behind: Behind::Ack,
+        ..UPLINK
+    },
+    Uplink {
+        name: "one-acked-timer",
+        behind: Behind::Ack,
+        timer: Some(30),
+        ..UPLINK
+    },
+    Uplink {
+        name: "eight-acked",
+        waits: Waits::Together,
+        behind: Behind::BlockAck,
+        asks: (0, ROOMY, 7, 1, 0),
+        timer: Some(30),
+        ..UPLINK
+    },
+    Uplink {
+        name: "eight-little-acked",
+        waits: Waits::Together,
+        behind: Behind::BlockAck,
+        asks: (0, ROOMY, 2, 1, 0),
+        timer: Some(30),
+        ..UPLINK
+    },
+];
+
+const fn asked(what: u32, value: u32) -> u32 {
+    0xf800_0000 | what << 20 | value
+}
+
+/// One reading of the asked board's words.
+fn reads(cx: &mut Cx<'_>, micros: u32) -> Result<serde_json::Value, Failure> {
+    let [asks, _] = STATIONS;
+    let told = cx.device(asks)?.call(WatchChannel { micros }, STEP)?;
+    Ok(serde_json::json!(told))
+}
+
+/// MEASURE (tasks/772, 3): the data of a queue that waits for a Trigger.
+fn uplink(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [asks, speaks] = STATIONS;
+    let (ap, own) = crate::he::joined(cx, Protection::Open, Reserves::Nothing)?;
+    let (ap, own) = (ap.octets(), own.octets());
+    start(cx, speaks)?;
+    let link = Join {
+        at: 0,
+        peer: Cycle::AP,
+        protection: Protection::Open,
+        traffic: Traffic::Qos,
+        reserves: Reserves::Nothing,
+    };
+    join(cx, speaks, link)?;
+    let agreed = cx.device(asks)?.call(
+        oer_hil_services_wifi_port::Agree {
+            at: 0,
+            category: crate::Category::BestEffort,
+        },
+        STEP,
+    )?;
+    keep(cx, asks, "uplink/agreed", &format!("{agreed:?}"));
+    crate::he::goes_at(cx, asks, 4, oer_hil_services_wifi_port::HeGuard::Ltf2xNs800)?;
+    count(cx, Some(Cycle::AID))?;
+    // The speaker goes one slot behind a SIFS, without a backoff.
+    let quick = WatchChannel {
+        micros: asked(1, 2 << 14 | 1 << 10),
+    };
+    let _set = cx.device(speaks)?.call(quick, STEP)?;
+    let mut first = 0_u16;
+    for row in UPLINKS {
+        let (tid, queue) = match row.category {
+            crate::Category::BestEffort => (0, 2),
+            crate::Category::Background => (1, 3),
+            crate::Category::Video => (5, 1),
+            crate::Category::Voice => (7, 0),
+        };
+        sets(cx, PLAIN)?;
+        let timer = asked(
+            5,
+            queue << 16
+                | row
+                    .timer
+                    .map_or(0, |long| long | 3 << 8 | 1 << 12 | 1 << 13),
+        );
+        let held = asked(
+            0,
+            u32::from(row.prepared) << 18
+                | u32::from(row.again) << 17
+                | u32::from(row.place) << 16
+                | tid << 13
+                | row.held,
+        );
+        let patience = asked(1, 3 << 14 | 15 << 10 | 1_023);
+        sets(
+            cx,
+            [
+                valid(0, row.tids),
+                timer,
+                held,
+                patience,
+                asked(2, 0),
+                asked(3, 0),
+            ],
+        )?;
+        let listening = ear::the_laptop_listens(cx, &format!("uplink-{}.pcap", row.name), CHANNEL)?;
+        let laptop = the_laptop_reads_the_answers_to(ap);
+        let ahead = reads(cx, asked(6, 0))?;
+        let (kind, length, mcs, limit, prefers) = row.asks;
+        let triggers = Raw::Asks {
+            ap,
+            kind,
+            length,
+            mcs,
+            limit,
+            prefers,
+            after_millis: 4,
+        };
+        let mut sent = Vec::new();
+        let mut went = Vec::new();
+        let mut timers = Vec::new();
+        let bursts = if matches!(row.waits, Waits::Together) {
+            4
+        } else {
+            1
+        };
+        for _ in 0..bursts {
+            // The frame ahead of the eight goes as it is; its number tells theirs.
+            let mut answer = match row.behind {
+                Behind::Nobody => None,
+                Behind::Ack => Some(Raw::Acks {
+                    to: own,
+                    ap,
+                    first: None,
+                    tid: 0,
+                }),
+                Behind::BlockAck => Some(Raw::Acks {
+                    to: own,
+                    ap,
+                    first: Some(0),
+                    tid: 0,
+                }),
+            };
+            if let (
+                Some(Raw::Acks {
+                    first: Some(from), ..
+                }),
+                Waits::Together,
+            ) = (&mut answer, row.waits)
+            {
+                // The number of the last chain's first frame, and what went with it since.
+                let one = sends(
+                    cx,
+                    first,
+                    1,
+                    crate::Pace::AtOnce,
+                    crate::Long::Short,
+                    row.category,
+                )?;
+                first = first.saturating_add(1);
+                sent.push(one);
+                *from = last_number(cx)?.wrapping_add(2) & 0xfff;
+            }
+            let times = if bursts == 1 { 50 } else { 8 };
+            let probe = Probe {
+                frames: 0,
+                measure: Some(Measure::Uplink(triggers, answer, times)),
+            };
+            let posted = cx.device(speaks)?.post(probe)?;
+            std::thread::sleep(Duration::from_millis(12));
+            match row.waits {
+                Waits::Nothing => {}
+                Waits::Alone => {
+                    let pace = crate::Pace::Every { micros: 20_000 };
+                    sent.push(sends(cx, first, 8, pace, row.long, row.category)?);
+                    first = first.saturating_add(8);
+                }
+                Waits::Together => {
+                    sets(cx, [asked(2, 1)])?;
+                    sent.push(sends(
+                        cx,
+                        first,
+                        9,
+                        crate::Pace::AtOnce,
+                        row.long,
+                        row.category,
+                    )?);
+                    first = first.saturating_add(9);
+                }
+            }
+            timers.push(reads(cx, asked(6, 0))?);
+            went.push(format!("{:?}", cx.device(speaks)?.wait(posted, STEP)?));
+        }
+        if row.timer.is_some() {
+            for _ in 0..6 {
+                std::thread::sleep(Duration::from_millis(50));
+                timers.push(reads(cx, asked(6, 0))?);
+            }
+        }
+        ear::heard(listening).map(|_| ())?;
+        let mut steps = Vec::new();
+        for page in 0..16 {
+            steps.push(reads(cx, asked(4, page))?);
+        }
+        let told = serde_json::json!({
+            "laptop": laptop, "ahead": ahead, "sent": sent, "went": went, "timers": timers, "steps": steps,
+        });
+        keep(cx, asks, &format!("uplink/{}", row.name), &told);
+    }
+    Ok(())
+}
+
+fn sends(
+    cx: &mut Cx<'_>,
+    first: u16,
+    frames: u16,
+    pace: crate::Pace,
+    long: crate::Long,
+    category: crate::Category,
+) -> Result<String, Failure> {
+    let [asks, _] = STATIONS;
+    let send = oer_hil_services_wifi_port::Send {
+        to: 0,
+        first,
+        frames,
+        long,
+        pace,
+        category,
+    };
+    Ok(format!("{:?}", cx.device(asks)?.call(send, STEP)?))
+}
+
+/// The number of the first frame of the chain that was started or ended last.
+fn last_number(cx: &mut Cx<'_>) -> Result<u16, Failure> {
+    let [asks, _] = STATIONS;
+    let watched = |told| match told {
+        oer_hil_services_wifi_port::ChannelWatched::Watched(windows) => Ok(windows),
+        other => Err(Failure::Fail(format!("{other:?}"))),
+    };
+    let now = watched(cx.device(asks)?.call(
+        WatchChannel {
+            micros: asked(6, 0),
+        },
+        STEP,
+    )?)?;
+    let steps = now[13].lasted.wrapping_sub(1) & 31;
+    let page = asked(4, steps / 2);
+    let told = watched(cx.device(asks)?.call(WatchChannel { micros: page }, STEP)?)?;
+    let at = if steps & 1 == 0 { 1 } else { 9 };
+    Ok((told[at].lasted >> 4) as u16)
 }

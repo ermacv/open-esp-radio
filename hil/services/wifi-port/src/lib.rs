@@ -348,6 +348,25 @@ pub enum Raw {
         target: u8,
         after_millis: u8,
     },
+    /// MEASURE (tasks/772, 3): a Trigger to everybody that says how long the answer is, how it goes and what may go in it.
+    Asks {
+        ap: [u8; 6],
+        kind: u8,
+        /// UL Length: a multiple of three and one.
+        length: u16,
+        mcs: u8,
+        /// The TID Aggregation Limit, and the preferred category by its ACI.
+        limit: u8,
+        prefers: u8,
+        after_millis: u8,
+    },
+    /// The answer to an HE TB PPDU, from its access point: an Ack, or a BlockAck of sixty-four frames from this one on.
+    Acks {
+        to: [u8; 6],
+        ap: [u8; 6],
+        first: Option<u16>,
+        tid: u8,
+    },
 }
 
 impl Raw {
@@ -405,6 +424,48 @@ impl Raw {
                 put(&[0x02, 0x6f, 0x65, 0x72, 0x01, *row]);
                 put(&[0, 0, *tid, *high]);
             }
+            Self::Asks {
+                ap,
+                kind,
+                length,
+                mcs,
+                limit,
+                prefers,
+                ..
+            } => {
+                let common = u64::from(*kind)
+                    | u64::from(*length) << 4
+                    | 1 << 20
+                    | 40 << 28
+                    | 1 << 36
+                    | 0x1ff << 54;
+                let user =
+                    u64::from(Cycle::AID) | 61 << 13 | u64::from(*mcs & 15) << 21 | 127 << 32;
+                let [a, b, c, d, e, ..] = user.to_le_bytes();
+                put(&[0x24, 0, 0, 0]);
+                put(&[0xff; 6]);
+                put(ap);
+                put(&common.to_le_bytes());
+                put(&[a, b, c, d, e]);
+                if *kind == 0 {
+                    put(&[(*limit & 7) << 2 | (*prefers & 3) << 6]);
+                }
+                put(&[0xff; 16]);
+            }
+            Self::Acks { to, ap, first, tid } => match first {
+                None => {
+                    put(&[0xd4, 0, 0, 0]);
+                    put(to);
+                }
+                Some(first) => {
+                    put(&[0x94, 0, 0, 0]);
+                    put(to);
+                    put(ap);
+                    put(&[4, *tid << 4]);
+                    put(&(first << 4).to_le_bytes());
+                    put(&[0xff; 8]);
+                }
+            },
             Self::Trigger {
                 ap,
                 to,
@@ -494,7 +555,10 @@ impl Raw {
                 ),
                 1_000,
             ),
-            Self::Trigger { after_millis, .. } => (0, Goes::Alone, *after_millis as u32 * 1_000),
+            Self::Trigger { after_millis, .. } | Self::Asks { after_millis, .. } => {
+                (0, Goes::Alone, *after_millis as u32 * 1_000)
+            }
+            Self::Acks { .. } => (0, Goes::Alone, 0),
         }
     }
 }
@@ -652,6 +716,8 @@ pub enum Measure {
     Cycle(Cycle),
     /// The frame, so many times: those that ended in 7:0, those of them that were acknowledged in 15:8.
     Frames(Raw, u8),
+    /// MEASURE (tasks/772, 3): the Trigger and what goes behind its answer, so many times.
+    Uplink(Raw, Option<Raw>, u8),
     /// The counts, behind an HE association of this identifier where one is named.
     Count(Option<u16>),
 }

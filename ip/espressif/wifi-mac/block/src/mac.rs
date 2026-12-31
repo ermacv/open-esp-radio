@@ -55,17 +55,18 @@ pub use receive_statistics::{
 pub use stop::{MAC_STOP_HOLD, MacActivity};
 pub use taken_back::{MacTakenBackBit, MacTakenBackWords};
 pub use transmit::{
-    AIR, ARMED, CCMP_MIC_BYTES, FCS_BYTES, MAC_TX_ABORT_SETTLE, MacAckLevel, MacAifsn, MacBackoff,
-    MacDsssPreamble, MacHeApepLength, MacHeControl, MacHeDcm, MacHeMcs, MacHeRate,
-    MacHeSpatialReuse, MacHeTxFormat, MacHeTxParameters, MacHeTxProgram, MacHtLength, MacHtMcs,
-    MacHtRate, MacHtTxFormat, MacHtTxParameters, MacHtTxProgram, MacLegacyLength, MacLegacyRate,
-    MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse, MacMinimumMpduLength,
-    MacOrdinaryTxQueueSnapshot, MacTriggerBasedPackets, MacTxAbortOutcome, MacTxBlockAck,
-    MacTxBlockAckCompletion, MacTxCollided, MacTxCompleted, MacTxCompletionObservation,
-    MacTxCompletionStatus, MacTxControlFrame, MacTxDescriptorCount, MacTxDetail, MacTxEnd,
-    MacTxEnds, MacTxFlow, MacTxKey, MacTxPowerCodes, MacTxProgram, MacTxProtection,
-    MacTxPtiProgram, MacTxQueueAborted, MacTxQueueOwnership, MacTxQueuePending, MacTxQueueSettings,
-    MacTxTimedOut, MacTxTimeout, PLACE, SHAPE, TX_TAIL_BYTES, TxMic, TxPsdu, WEAKER, WORD,
+    AIR, ARMED, CCMP_MIC_BYTES, CONTENDS, FCS_BYTES, FREE, LINKED, MAC_TX_ABORT_SETTLE,
+    MacAckLevel, MacAifsn, MacBackoff, MacDsssPreamble, MacHeApepLength, MacHeControl, MacHeDcm,
+    MacHeMcs, MacHeRate, MacHeSpatialReuse, MacHeTxFormat, MacHeTxParameters, MacHeTxProgram,
+    MacHtLength, MacHtMcs, MacHtRate, MacHtTxFormat, MacHtTxParameters, MacHtTxProgram,
+    MacLegacyLength, MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse,
+    MacMinimumMpduLength, MacOrdinaryTxQueueSnapshot, MacTriggerBasedPackets, MacTxAbortOutcome,
+    MacTxBlockAck, MacTxBlockAckCompletion, MacTxCollided, MacTxCompleted,
+    MacTxCompletionObservation, MacTxCompletionStatus, MacTxControlFrame, MacTxDescriptorCount,
+    MacTxDetail, MacTxEnd, MacTxEnds, MacTxFlow, MacTxKey, MacTxPowerCodes, MacTxProgram,
+    MacTxProtection, MacTxPtiProgram, MacTxQueueAborted, MacTxQueueOwnership, MacTxQueuePending,
+    MacTxQueueSettings, MacTxTimedOut, MacTxTimeout, PLACE, SHAPE, TX_TAIL_BYTES, TxMic, TxPsdu,
+    WEAKER, WORD,
 };
 pub use transmit_power::{
     LEAST, PartialRu, TX_POWER_ENTRY_COUNT, TxPowerEntry, TxPowerIndex, TxPowerPair, TxPowerTable,

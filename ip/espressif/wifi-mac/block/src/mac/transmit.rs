@@ -604,6 +604,22 @@ oer_soc_espressif_family_contracts_layout::zeroed_static! {
 }
 
 oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE (tasks/772, 3): the octets of each frame of the chain linked last, and at the end how many they are.
+    pub static LINKED: [core::sync::atomic::AtomicU32; 65] = zeroed in critical_bss "linked";
+}
+
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE (tasks/772, 3): so many of the next HE starts are not prepared, though ARMED says so; 31, the last one was.
+    pub static FREE: core::sync::atomic::AtomicU32 = zeroed in critical_bss "free";
+}
+
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE (tasks/772, 3): with 31 set a start contends by the slots in 9:0 and the AIFSN in 13:10; with 30 one that was
+    /// prepared alone.
+    pub static CONTENDS: core::sync::atomic::AtomicU32 = zeroed in critical_bss "contends";
+}
+
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
     /// MEASURE (tasks/772, 19): 1, every QoS Data frame has the place for an HE Control; 2, HE_CONTROL holds a value; 4, that
     /// value is the software's.
     pub static PLACE: core::sync::atomic::AtomicU32 = zeroed in critical_bss "place";
@@ -623,6 +639,12 @@ oer_soc_espressif_family_contracts_layout::zeroed_static! {
     /// MEASURE: by how many steps of the gain table a queue's data goes weaker.
     pub static WEAKER: core::sync::atomic::AtomicU32 = zeroed in critical_bss "weaker";
 }
+
+/// MEASURE: a length that stands for none.
+const ONE_OCTET: super::MacHeMpduLength = match super::MacHeMpduLength::new(U32::constant::<1>()) {
+    Some(length) => length,
+    None => panic!("one octet is a length"),
+};
 
 fn weaker(index: TxPowerIndex) -> u8 {
     let steps = WEAKER
@@ -1558,12 +1580,40 @@ impl<P: Placement> Mac<P> {
         });
         // MEASURE (tasks/772, 19): as `mac_tx_set_tb` does beside the queue's own turn.
         let armed = ARMED.load(core::sync::atomic::Ordering::SeqCst);
-        if armed >> 31 == 1 {
+        let free = FREE.load(core::sync::atomic::Ordering::SeqCst) & 0xffff;
+        FREE.store(free.saturating_sub(1), core::sync::atomic::Ordering::SeqCst);
+        if armed >> 31 == 1 && free == 0 {
             use super::trigger_queue::{
                 MacHeMpduLength, MacHeTbProgram, MacHeTbQueue, MacHeTbTidLimit,
             };
             let of = MacHeTbQueue::ALL.into_iter().find(|of| of.queue() == queue);
-            let length = MacHeMpduLength::new(U32::field::<13>(armed));
+            let [frames @ .., linked] = &LINKED;
+            let linked = linked.load(core::sync::atomic::Ordering::SeqCst) as usize;
+            let of_frame = |octets: u32| MacHeMpduLength::new(U32::field::<0>(octets));
+            let more = if PLACE.load(core::sync::atomic::Ordering::SeqCst) & 1 == 1 {
+                4
+            } else {
+                0
+            };
+            let mut further = [const { MacHeMpduLength::new(U32::constant::<1>()) }; 32];
+            for (place, octets) in further.iter_mut().zip(frames.iter().skip(1)) {
+                let octets = octets.load(core::sync::atomic::Ordering::SeqCst);
+                *place = of_frame(octets.saturating_add(more));
+            }
+            let further = further.map(|length| length.unwrap_or(ONE_OCTET));
+            let further = further
+                .get(..linked.saturating_sub(1).min(31))
+                .unwrap_or(&[]);
+            let length = if linked == 0 {
+                MacHeMpduLength::new(U32::field::<13>(armed))
+            } else {
+                let [first, ..] = frames;
+                of_frame(
+                    first
+                        .load(core::sync::atomic::Ordering::SeqCst)
+                        .saturating_add(more),
+                )
+            };
             if let Some((of, length)) = of.zip(length) {
                 let tid = super::MacHeTid::every().find(|tid| tid.get() as u32 == armed >> 26 & 7);
                 let program = tid.map(|tid| {
@@ -1571,11 +1621,12 @@ impl<P: Placement> Mac<P> {
                         MacHeTbTidLimit::Four,
                         of,
                         tid,
-                        (length, &[]),
+                        (length, further),
                         U32::field::<0>((armed & 0x1fff) << 4),
                     )
                 });
                 if let Some(Ok(program)) = program {
+                    FREE.store(1 << 31, core::sync::atomic::Ordering::SeqCst);
                     self.prepare_he_trigger_based_queue(program);
                 }
             }
@@ -1887,6 +1938,18 @@ impl<P: Placement> Mac<P> {
         self.write_mac_tx_timeout(queue, settings.timeout.field());
         self.program_ppdu(queue, head, program);
         self.configure_edca(queue, settings.aifsn, settings.backoff, settings.interface);
+        // MEASURE: a chain that waits for a Trigger, or a frame that goes right behind another station's.
+        let contends = CONTENDS.load(core::sync::atomic::Ordering::SeqCst);
+        let prepared = FREE.load(core::sync::atomic::Ordering::SeqCst) >> 31 == 1;
+        if contends >> 31 == 1 && (contends >> 30 & 1 == 0 || prepared) {
+            queue::configure_edca(
+                &mut self.words,
+                queue,
+                U32::field::<10>(contends),
+                U32::field::<0>(contends),
+                settings.interface,
+            );
+        }
         queue::configure_protection(&mut self.words, queue, program.control().protection);
         self.words.order(Fence::All);
         queue::publish_queue::<M, P>(&mut self.words, queue);

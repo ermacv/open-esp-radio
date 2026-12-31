@@ -407,6 +407,10 @@ async fn live<'id, 'w>(
                             Reply::Host(Answer::ChannelWatched(ChannelWatched::Watched(statuses(
                                 asked,
                             ))))
+                        } else if asked >> 24 == 0xf8 {
+                            Reply::Host(Answer::ChannelWatched(ChannelWatched::Watched(uplink(
+                                asked,
+                            ))))
                         } else if asked >> 24 == 0xf7 {
                             Reply::Host(Answer::ChannelWatched(ChannelWatched::Watched(colors())))
                         } else if asked >> 24 == 0xf4 {
@@ -960,6 +964,19 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                         Ok(Some(_)) => went = went.saturating_add(1),
                         Ok(None) => break,
                         Err(refusal) => return Probed::Refused(refusal),
+                    }
+                }
+                return Probed::Sent(went);
+            }
+            Some(service::Measure::Uplink(asks, answer, times)) => {
+                let mut went = 0_u16;
+                for _ in 0..times {
+                    for frame in [Some(&asks), answer.as_ref()].into_iter().flatten() {
+                        match self.sends_raw(frame, timer).await {
+                            Ok(Some(_)) => went = went.saturating_add(1),
+                            Ok(None) => return Probed::Sent(went),
+                            Err(refusal) => return Probed::Refused(refusal),
+                        }
                     }
                 }
                 return Probed::Sent(went);
@@ -1796,6 +1813,88 @@ fn colors() -> [service::Window; service::WINDOWS] {
     for window in told.iter_mut().take(8) {
         window.lasted = words.next().unwrap_or(0);
         window.busy = words.next().unwrap_or(0);
+    }
+    told
+}
+
+/// MEASURE (tasks/772, 3): the chain that waits for a Trigger. What is asked lies in 23:20: 0, the preparation, what waits in
+/// 12:0 by sixteen octets, the TID in 15:13, the place for an HE Control in 16, the repeat too in 17, on in 18; 1, the
+/// contention; 2, how many starts are free; 3, the steps begin anew; 4, two steps from the pair named on; 5, a timer of MU EDCA:
+/// its queue in 17:16, eight time units a step in 7:0, the AIFSN in 11:8, a reset in 12, its enable in 13; 6, the timers and
+/// the queues' words.
+fn uplink(asked: u32) -> [service::Window; service::WINDOWS] {
+    use core::sync::atomic::Ordering::SeqCst;
+    use oer_ip_espressif_wifi_mac_block::{ARMED, CONTENDS, FREE, PLACE};
+    use oer_portable_machine_mmio::{measure_word, measured_word};
+    use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{STEPPED, STEPS};
+    let mut told = [service::Window::default(); service::WINDOWS];
+    let value = asked & 0xf_ffff;
+    match asked >> 20 & 15 {
+        0 => {
+            PLACE.store(value >> 16 & 1, SeqCst);
+            ARMED.store(
+                (value >> 18 & 1) << 31
+                    | (value >> 17 & 1) << 30
+                    | (value >> 13 & 7) << 26
+                    | value & 0x1fff,
+                SeqCst,
+            );
+        }
+        1 => CONTENDS.store((value >> 14 & 3) << 30 | value & 0x3fff, SeqCst),
+        2 => FREE.store(value, SeqCst),
+        3 => STEPPED.store(0, SeqCst),
+        4 => {
+            let first = (value as usize & 15).wrapping_mul(32);
+            let mut words = STEPS.iter().skip(first).map(|word| word.load(SeqCst));
+            for window in &mut told {
+                window.lasted = words.next().unwrap_or(0);
+                window.busy = words.next().unwrap_or(0);
+            }
+        }
+        5 => {
+            let at = 0x2010_4dbc_usize.wrapping_add((value as usize >> 16 & 3).wrapping_mul(4));
+            let bits = value & 0xff | (value >> 13 & 1) << 8 | (value >> 8 & 15) << 19;
+            let kept = measured_word(at) & !(0x3ff | 15 << 19);
+            measure_word(at, kept | bits | (value >> 12 & 1) << 9);
+            measure_word(at, kept | bits);
+        }
+        _ => {
+            let mut words = [
+                0x2010_4dbc_usize,
+                0x2010_4dc0,
+                0x2010_4dc4,
+                0x2010_4dc8,
+                0x2010_4d68,
+                0x2010_4d58,
+                0x2010_4d48,
+                0x2010_4d38,
+                0x2010_4d70,
+                0x2010_4d60,
+                0x2010_4d50,
+                0x2010_4d40,
+                0x2010_4d74,
+                0x2010_4d7c,
+                0x2010_4d84,
+                0x2010_4d8c,
+                0x2010_4cb4,
+                0x2010_4db8,
+                0x2010_43a0,
+                0x2010_43a4,
+                0x2010_43a8,
+                0x2010_450c,
+                0x2010_4508,
+                0x2010_4514,
+                0x2010_4510,
+                0x2010_4500,
+            ]
+            .into_iter()
+            .map(measured_word)
+            .chain([STEPPED.load(SeqCst)]);
+            for window in &mut told {
+                window.lasted = words.next().unwrap_or(0);
+                window.busy = words.next().unwrap_or(0);
+            }
+        }
     }
     told
 }

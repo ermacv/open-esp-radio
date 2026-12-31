@@ -43,6 +43,68 @@ use core::marker::PhantomData;
 
 /// MEASURE: how the next chain goes: 0 as published, 1 behind an RTS, 2 at 40 MHz behind one.
 pub static RESERVES: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE (tasks/772, 3): the starts and the ends of the chains, sixteen words each, thirty-two of them.
+    pub static STEPS: [core::sync::atomic::AtomicU32; 512] = zeroed in critical_bss "steps";
+}
+
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE: how many there were.
+    pub static STEPPED: core::sync::atomic::AtomicU32 = zeroed in critical_bss "stepped";
+}
+
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE: the sequence number's field of the chain's first frame, linked last.
+    static HEAD: core::sync::atomic::AtomicU32 = zeroed in critical_bss "head";
+}
+
+/// MEASURE: a frame of the chain that is being linked, the first of it or a further one.
+fn frame_linked(first: bool, octets: PsduOctets, frame: &[u8]) {
+    use core::sync::atomic::Ordering::SeqCst;
+    let [frames @ .., linked] = &oer_ip_espressif_wifi_mac_block::LINKED;
+    let at = if first { 0 } else { linked.load(SeqCst) };
+    if let Some(place) = frames.get(at as usize) {
+        place.store(octets.get(), SeqCst);
+    }
+    linked.store(at.saturating_add(1), SeqCst);
+    if first && let Some(&[low, high]) = frame.get(22..24) {
+        HEAD.store(u16::from_le_bytes([low, high]).into(), SeqCst);
+    }
+}
+
+/// MEASURE: a step of `queue`: 1, a start, behind it; 2, a completion; 3, no slot; 4, another end, each before it is taken.
+fn stepped(kind: u32, queue: usize, micros: u64) {
+    use core::sync::atomic::Ordering::SeqCst;
+    use oer_ip_espressif_wifi_mac_block::{FREE, LINKED};
+    use oer_portable_machine_mmio::measured_word;
+    let step = STEPPED.fetch_add(1, SeqCst) as usize;
+    let vector = |word: usize| word.wrapping_sub(queue.wrapping_mul(0x7c));
+    let bank = |word: usize| word.wrapping_sub(queue.wrapping_mul(0x10));
+    let [.., linked] = &LINKED;
+    let told = [
+        kind | (queue as u32) << 8 | linked.load(SeqCst) << 16 | FREE.load(SeqCst) & 1 << 31,
+        micros as u32,
+        HEAD.load(SeqCst),
+        measured_word(vector(0x2010_4000 + 0x11d8 + 7 * 0x7c)),
+        measured_word(vector(0x2010_4000 + 0x11dc + 7 * 0x7c)),
+        measured_word(vector(0x2010_4000 + 0x1524)),
+        measured_word(vector(0x2010_4000 + 0x11e8 + 7 * 0x7c)),
+        measured_word(0x2010_4cb4),
+        measured_word(bank(0x2010_4000 + 0xd00 + 7 * 0x10)),
+        measured_word(bank(0x2010_4000 + 0xcf8 + 7 * 0x10)),
+        measured_word(bank(0x2010_4000 + 0xcfc + 7 * 0x10)),
+        measured_word(0x2010_4d74_usize.wrapping_add(queue.wrapping_mul(8))),
+        measured_word(0x2010_4dbc_usize.wrapping_add((queue & 3).wrapping_mul(4))),
+        measured_word(0x2010_43a4),
+        measured_word(vector(0x2010_4000 + 0x152c)),
+        measured_word(vector(0x2010_4000 + 0x1530)),
+    ];
+    let places = STEPS.iter().skip((step & 31).wrapping_mul(16));
+    for (place, word) in places.zip(told) {
+        place.store(word, SeqCst);
+    }
+}
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::registers::dictionaries::{RtsErrorDetail, TxErrorDetail};
 use oer_ip_espressif_wifi_mac_block::{
@@ -1016,6 +1078,7 @@ where
             container: program::container(*plan),
             delimiters: TxExtraDelimiters::NONE,
         });
+        frame_linked(true, octets(laid.psdu), memory.octets());
         view.parts.installation.link(at, None);
         TxLinked {
             goes,
@@ -1047,6 +1110,7 @@ where
             after_head: Length::ZERO,
             gap: EmptyDelimiters::NONE,
         };
+        frame_linked(true, octets(first.laid.psdu), first.memory.octets());
         linking.goes(first, next);
         linking
     }
@@ -1124,6 +1188,7 @@ where
     fn frame(&mut self, frame: Laid<'_, Self::Memory, Self::Laid, N>, next: Option<Index<N>>) {
         self.length = self.length.with(self.gap, placed(frame.laid.psdu));
         self.after_head = self.after_head.increment();
+        frame_linked(false, octets(frame.laid.psdu), &[]);
         self.goes(frame, next);
     }
 
@@ -1381,6 +1446,7 @@ where
         };
         let program = vector.program(protection, settings, powers);
         mac.start_chain_tx(queue, view.parts.installation, ready.head, program);
+        stepped(1, view.queue.get(), now.as_micros());
         const {
             let longest = TxPsdu::<BYTES>::of(Length::constant::<BYTES>(), TxMic::Ccmp128);
             if !bound::fits(octets(longest)) {
@@ -1536,6 +1602,31 @@ where
         };
         let Self { mut view, by } = self;
         let queue = view.mac_queue();
+        // MEASURE: before anything of it is taken.
+        let kind = match &by {
+            EndedBy::Mac(MacTxEnd::Completed(_), _) => 2,
+            EndedBy::Mac(MacTxEnd::Collided(_), _) => 3,
+            _ => 4,
+        };
+        let number = view.queue.get();
+        stepped(kind, number, view.parts.counter.now().as_micros());
+        // MEASURE: the chain behind one that was prepared and not answered goes by contention, unless ARMED says otherwise.
+        {
+            use core::sync::atomic::Ordering::SeqCst;
+            use oer_ip_espressif_wifi_mac_block::{ARMED, FREE};
+            let prepared = FREE.load(SeqCst) >> 31 == 1;
+            let steps = STEPPED.load(SeqCst).wrapping_sub(1) as usize & 31;
+            let word = |at: usize| {
+                let place = STEPS.get(steps.wrapping_mul(16).wrapping_add(at));
+                place.map_or(0, |word| word.load(SeqCst))
+            };
+            let by_trigger = word(5) >> 20 & 1 == 1;
+            let status = if by_trigger { word(4) } else { word(3) } >> 12 & 15;
+            if prepared {
+                let free = u32::from(status != 0 && ARMED.load(SeqCst) >> 30 & 1 == 0);
+                FREE.store(free, SeqCst);
+            }
+        }
         match (view.queue.entry(&view.parts.air.queues), by) {
             (
                 Air::Sending {
