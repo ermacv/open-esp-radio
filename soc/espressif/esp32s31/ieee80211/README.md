@@ -20,6 +20,18 @@ line of an interrupt.
 has its row in the [interrupt table](../interrupt-table/README.md), which this package knows as `Table`: how
 the data's level is told, and the closed line of the MAC's handler.
 
+## What the roles share
+
+| Module | Holds |
+| --- | --- |
+| `memory`, `numbers` | what follows from the image's choice of its radio's memory, whoever uses it, and `Table` |
+| `parts`, `session` | what the start has of the chip, the radio's session, and who asks the curve's engine |
+| `port` | **the radio of a role, written once** (`radio_of_a_role!`): the buffers and the types of the port over them, the way to the network, the data's level, and the laying of all of it |
+| `station` | what is a station's alone: its numbers in one call of that macro, its engine and its machine's places, the application's settings, the task of its controller |
+
+How many buffers there are, how many peers, and what the port keeps of them differ by the role, and an array's length is no
+constant of a type parameter's. So what hangs on them is a macro's: no operation of it stands twice.
+
 ## An installation
 
 The port, the engine of data and the machine of the radio live from one start of the station to its end. Making

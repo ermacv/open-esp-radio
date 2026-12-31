@@ -6,7 +6,7 @@ use oer_protocols_ieee80211_core_roles_sta::association::{HePowerError, StaHePow
 use oer_protocols_ieee80211_core_roles_sta::machine::{ScanChannel, ScanChannels};
 use oer_protocols_radio_regulatory::{Mbm, RegulatoryDomain};
 
-use crate::memory::On;
+use super::On;
 use crate::parts;
 
 /// The channels of a scan, and the most that the application lets the radio send at: a request on one of them
