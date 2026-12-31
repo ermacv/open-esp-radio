@@ -24,6 +24,11 @@ pub(crate) const CASES: Group = Group::built(
             run: two_navs,
         },
         Case {
+            name: "answers-read",
+            within: Duration::from_secs(150),
+            run: answers_read,
+        },
+        Case {
             name: "scheduled",
             within: Duration::from_secs(60),
             run: scheduled,
@@ -1010,6 +1015,7 @@ fn status(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 sense: false,
                 kind,
                 units: None,
+                target: 60,
                 after_millis: 2,
             };
             let went = cx.device(speaks)?.call(
@@ -1426,6 +1432,7 @@ fn feedback(cx: &mut Cx<'_>) -> Result<(), Failure> {
             sense: false,
             kind,
             units: None,
+            target: 60,
             after_millis: 2,
         };
         let went = cx.device(speaks)?.call(
@@ -1455,9 +1462,6 @@ const fn for_all(identifier: u32) -> u32 {
 /// COLOR_BITMAP_CLEAR, TIMEOUT_SECONDS and COLLISION_THRESHOLD.
 const fn collisions(clear: u32, seconds: u32, frames: u32) -> u32 {
     0xf6a0_0000 | clear | seconds << 3 | frames << 9
-}
-const fn scheduling(on: u32) -> u32 {
-    0xf6b0_0000 | on
 }
 const LOOK: WatchChannel = WatchChannel {
     micros: 0xf700_0000,
@@ -1495,69 +1499,67 @@ fn scheduled(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let [asks, _] = STATIONS;
     let own = met(cx, Width::Mhz20, CHANNEL.primary(), false)?;
     const TRS: u32 = 3 | (19 | 122 << 5 | 20 << 13 | 20 << 18) << 6;
+    const TEN_AT_3: u32 = 3 | (9 | 122 << 5 | 20 << 13 | 20 << 18 | 3 << 23) << 6;
+    const HALF: u32 = 3 | (19 | 106 << 5 | 20 << 13 | 20 << 18) << 6;
+    let ours = (Cycle::AP, own, COLOR);
     let listening = ear::the_laptop_listens(cx, "scheduled.pcap", CHANNEL)?;
-    for (row, (name, tid, data, control, word, downlink, words)) in (0_u8..).zip([
-        ("plain-data", 0_u8, true, false, 0, true, &[][..]),
-        ("zero-control", 0, true, true, 0, true, &[]),
-        ("data", 0, true, true, TRS, true, &[]),
-        ("data-hetp", 0x40, true, true, TRS, true, &[]),
-        ("data-no-ack", 0x20, true, true, TRS, true, &[]),
-        ("null", 0, false, true, TRS, true, &[]),
-        ("null-hetp", 0x40, false, true, TRS, true, &[]),
-        ("uplink-data", 0, true, true, TRS, false, &[]),
+    let set = the_laptop_reads_the_answers();
+    keep(cx, asks, "laptop", &set);
+    for (row, (name, tid, data, word, downlink, (from, to, color))) in (0_u8..).zip([
+        ("plain-data", 0_u8, true, None, true, ours),
+        ("plain-null", 0, false, None, true, ours),
+        ("plain-uplink", 0, true, None, false, ours),
+        ("data", 0, true, Some(TRS), true, ours),
+        ("data-no-ack", 0x20, true, Some(TRS), true, ours),
+        ("null-hetp", 0x40, false, Some(TRS), true, ours),
+        ("tid-5", 5, true, Some(TRS), true, ours),
         (
-            "switched-off-data",
+            "to-nobody",
             0,
             true,
+            Some(TRS),
             true,
-            TRS,
-            true,
-            &[scheduling(0)],
+            (Cycle::AP, NOBODYS, COLOR),
         ),
         (
-            "switched-off-hetp",
-            0x40,
-            true,
-            true,
-            TRS,
-            true,
-            &[scheduling(0)],
-        ),
-        (
-            "prepared-data",
+            "from-a-stranger",
             0,
             true,
+            Some(TRS),
             true,
-            TRS,
-            true,
-            &[software(2, 1_600), control(2, 0), valid(4, 1)],
+            (STRANGERS, own, COLOR),
         ),
-        ("again-data", 0, true, true, TRS, true, &[]),
+        (
+            "another-color",
+            0,
+            true,
+            Some(TRS),
+            true,
+            (Cycle::AP, own, 42),
+        ),
+        ("ten-symbols-at-3", 0, true, Some(TEN_AT_3), true, ours),
+        ("half-the-tones", 0, true, Some(HALF), true, ours),
     ]) {
-        sets(
-            cx,
-            PLAIN.iter().chain(&[scheduling(1)]).chain(words).copied(),
-        )?;
+        sets(cx, PLAIN)?;
         let ahead = looks(cx)?;
         let frame = Raw::Status {
-            from: Cycle::AP,
-            to: own,
+            from,
+            to,
             tid,
             high: 0,
-            control,
+            control: word.is_some(),
             data,
             row,
             armed: None,
             downlink,
-            color: COLOR,
-            word: Some(word),
+            color,
+            word: Some(word.unwrap_or(0)),
         };
         let went = speaks_so(cx, frame, 100)?;
         let behind = looks(cx)?;
         let told = serde_json::json!({ "went": went, "ahead": ahead, "behind": behind });
         keep(cx, asks, &format!("scheduled/{name}"), &told);
     }
-    sets(cx, [scheduling(1)])?;
     ear::heard(listening).map(|_| ())
 }
 
@@ -1629,6 +1631,7 @@ fn random_units(cx: &mut Cx<'_>) -> Result<(), Failure> {
             sense: false,
             kind,
             units,
+            target: 60,
             after_millis: 2,
         };
         let went = speaks_so(cx, frame, 200)?;
@@ -1647,50 +1650,18 @@ fn colors(cx: &mut Cx<'_>) -> Result<(), Failure> {
     keep(cx, asks, "colors/found", &found);
     let listening = ear::the_laptop_listens(cx, "colors.pcap", CHANNEL)?;
     for (name, set, times, color, downlink, network) in [
-        ("another-color", None, 50_u8, 42_u8, false, STRANGERS),
-        ("own-color-ours", None, 50, COLOR, false, Cycle::AP),
+        ("theirs-4-of-5", Some((2, 5)), 4_u8, COLOR, false, STRANGERS),
+        ("theirs-5-of-5", Some((2, 5)), 5, COLOR, false, STRANGERS),
+        ("theirs-6-of-5", Some((2, 5)), 6, COLOR, false, STRANGERS),
+        ("theirs-1-of-1", Some((2, 1)), 1, COLOR, false, STRANGERS),
+        ("theirs-2-of-1", Some((2, 1)), 2, COLOR, false, STRANGERS),
+        ("ours-40-of-1", Some((2, 1)), 40, COLOR, false, Cycle::AP),
+        ("another-40-of-1", Some((2, 1)), 40, 42_u8, false, STRANGERS),
+        ("theirs-downlink", Some((2, 1)), 40, COLOR, true, STRANGERS),
+        ("ours-downlink", Some((2, 1)), 40, COLOR, true, Cycle::AP),
         (
-            "own-color-theirs-as-found",
-            None,
-            100,
-            COLOR,
-            false,
-            STRANGERS,
-        ),
-        ("theirs-1-of-1", Some((60, 1)), 1, COLOR, false, STRANGERS),
-        ("theirs-2-of-1", Some((60, 1)), 2, COLOR, false, STRANGERS),
-        ("theirs-5-of-5", Some((60, 5)), 5, COLOR, false, STRANGERS),
-        ("theirs-6-of-5", Some((60, 5)), 6, COLOR, false, STRANGERS),
-        (
-            "theirs-14-of-15",
-            Some((60, 15)),
-            14,
-            COLOR,
-            false,
-            STRANGERS,
-        ),
-        (
-            "theirs-40-of-15",
-            Some((60, 15)),
-            40,
-            COLOR,
-            false,
-            STRANGERS,
-        ),
-        ("theirs-of-0", Some((60, 0)), 40, COLOR, false, STRANGERS),
-        (
-            "theirs-downlink-of-5",
-            Some((60, 5)),
-            40,
-            COLOR,
-            true,
-            STRANGERS,
-        ),
-        ("ours-of-1", Some((60, 1)), 40, COLOR, false, Cycle::AP),
-        ("another-of-1", Some((60, 1)), 40, 42, false, STRANGERS),
-        (
-            "theirs-for-2-seconds",
-            Some((2, 5)),
+            "theirs-in-one-second",
+            Some((1, 5)),
             40,
             COLOR,
             false,
@@ -1728,11 +1699,9 @@ fn colors(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let went = speaks_so(cx, frame, times)?;
         let behind = looks(cx)?;
         let mut later = Vec::new();
-        if name.ends_with("seconds") {
-            for _ in 0..4 {
-                std::thread::sleep(Duration::from_millis(1_500));
-                later.push(looks(cx)?);
-            }
+        for _ in 0..5 {
+            std::thread::sleep(Duration::from_millis(500));
+            later.push(looks(cx)?);
         }
         let told =
             serde_json::json!({ "went": went, "ahead": ahead, "behind": behind, "later": later });
@@ -1743,4 +1712,97 @@ fn colors(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let cleared = looks(cx)?;
     keep(cx, asks, "colors/cleared", &cleared);
     ear::heard(listening).map(|_| ())
+}
+
+/// The laptop's radio is told whose answers to a Trigger it is to read: the station's identifier and its network. The file is
+/// the driver's own (iwlmvm, `he_sniffer_params`), which the owner opened; the radio has to listen already. It is anew with
+/// the interface, and is opened to us a moment later.
+fn the_laptop_reads_the_answers() -> String {
+    let [a, b, c, d, e, f] = Cycle::AP;
+    let whose = format!(
+        "0x{:x} {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}\n",
+        Cycle::AID
+    );
+    let file = "/sys/kernel/debug/iwlwifi/0000:00:14.3/iwlmvm/he_sniffer_params";
+    let mut last = String::new();
+    for _ in 0..40 {
+        match std::fs::write(file, &whose) {
+            Ok(()) => return format!("{:?}", std::fs::read_to_string(file)),
+            Err(error) => last = error.to_string(),
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    last
+}
+
+/// MEASURE (tasks/772, 17, 19, 21): what the answers to Triggers hold, by the laptop.
+fn answers_read(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [asks, _] = STATIONS;
+    meet(cx, Width::Mhz20)?;
+    const S2: u32 = software(2, 6_400);
+    const NONE: &[u32] = &[];
+    for (name, kind, target, words) in [
+        ("bsrp-empty", 4_u8, 60_u8, NONE),
+        ("bsrp-counts", 4, 60, &[S0, S1, S2, S3, valid(15, 0)]),
+        (
+            "bsrp-counts-tids",
+            4,
+            60,
+            &[S0, S1, S2, S3, valid(15, 0xff)],
+        ),
+        (
+            "bsrp-prepared",
+            4,
+            60,
+            &[
+                S0,
+                S1,
+                S2,
+                S3,
+                control(0, 7),
+                control(1, 5),
+                control(2, 0),
+                control(3, 1),
+                valid(15, 0xff),
+            ],
+        ),
+        (
+            "bsrp-one-prepared",
+            4,
+            60,
+            &[S2, control(2, 0), valid(4, 1)],
+        ),
+        ("basic-empty", 0, 60, NONE),
+        (
+            "basic-counts-tids",
+            0,
+            60,
+            &[S0, S1, S2, S3, valid(15, 0xff)],
+        ),
+        ("basic-at-80-dbm", 0, 30, NONE),
+        ("basic-at-30-dbm", 0, 80, NONE),
+        ("basic-at-the-most", 0, 127, NONE),
+        ("bsrp-at-the-most", 4, 127, NONE),
+        ("feedback", 7, 60, NONE),
+    ] {
+        sets(cx, PLAIN.iter().chain(words).copied())?;
+        let listening = ear::the_laptop_listens(cx, &format!("answers-{name}.pcap"), CHANNEL)?;
+        let set = the_laptop_reads_the_answers();
+        let frame = Raw::Trigger {
+            ap: Cycle::AP,
+            to: [0xff; 6],
+            aid: Cycle::AID,
+            sense: false,
+            kind,
+            units: None,
+            target,
+            after_millis: 2,
+        };
+        let went = speaks_so(cx, frame, 100)?;
+        ear::heard(listening).map(|_| ())?;
+        let behind = looks(cx)?;
+        let told = serde_json::json!({ "laptop": set, "went": went, "behind": behind });
+        keep(cx, asks, &format!("answers/{name}"), &told);
+    }
+    Ok(())
 }

@@ -344,6 +344,8 @@ pub enum Raw {
         kind: u8,
         /// The unit of the user field and how many of its size from it on are for whoever comes.
         units: Option<(u8, u8)>,
+        /// How strong the answer is to come: less 110 in dBm, and 127 the most there is.
+        target: u8,
         after_millis: u8,
     },
 }
@@ -410,6 +412,7 @@ impl Raw {
                 sense,
                 kind,
                 units,
+                target,
                 ..
             } => {
                 // An NFRP, 7: 34 for an answer of 52 us behind L-SIG, two 4x HE-LTF at 3.2 us, and a user field that
@@ -435,7 +438,8 @@ impl Raw {
                         u64::from(*unit) << 13 | u64::from(many.saturating_sub(1)) << 26
                     }
                 };
-                let [a, b, c, d, e, ..] = (u64::from(*aid) | unit | 60 << 32).to_le_bytes();
+                let [a, b, c, d, e, ..] =
+                    (u64::from(*aid) | unit | u64::from(*target & 127) << 32).to_le_bytes();
                 put(&[0x24, 0, 0, 0]);
                 put(to);
                 put(ap);
@@ -631,6 +635,7 @@ impl Cycle {
                     sense,
                     kind: 0,
                     units: None,
+                    target: 60,
                     after_millis: self.after_millis,
                 }),
                 None => None,
