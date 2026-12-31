@@ -574,7 +574,7 @@ impl StaAssociatedPeer {
     ///
     /// What the association lacks: a rate both sides have among it.
     pub fn derive<C: InstanceChannel>(
-        access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
+        access_point: &oer_protocols_ieee80211_wire::scan::JoinRecord,
         erp: oer_protocols_ieee80211_wire::protection::ErpProtection,
         response: &oer_protocols_ieee80211_wire::station::AssociationResponse,
         (formats, phy, unmet): (Set<PhyFormat>, NegotiatedPhy, UnmetHe),
@@ -650,7 +650,7 @@ impl StaAssociatedPeer {
                 && C::Caps::CAPS.supports_rate(PhyRate::Legacy(rate), channel.channel())
         };
         let operation = match response.ht_operation {
-            HtOperationSaid::Nothing => access_point.ht_operation(),
+            HtOperationSaid::Nothing => access_point.ht_operation,
             said @ HtOperationSaid::Operates { .. } => said,
         };
         let mut width = NetworkWidth {

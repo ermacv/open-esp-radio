@@ -13,7 +13,7 @@ use crate::{
     extensions::wmm::{WmmParameterSet, parse_wmm_parameter_element},
     management::{MANAGEMENT_HEADER_LEN, MAX_SSID_LEN, MAX_SUPPORTED_RATES_LEN},
     qos::WmmUserPriority,
-    scan::ScanRecord,
+    scan::JoinRecord,
     security::LinkProtection,
     sequence::SequenceNumber,
 };

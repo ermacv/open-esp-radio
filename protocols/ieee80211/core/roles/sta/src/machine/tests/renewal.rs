@@ -466,3 +466,28 @@ fn a_message1_under_the_group_key_begins_no_renewal() {
         assert_eq!(response_counters(&world, before), [3]);
     });
 }
+
+/// A third handshake replaces the second one while the second's Message 4 is out. The end of that one says nothing of the
+/// new: its own Message 4 is owed still, and goes.
+#[test]
+fn the_end_of_a_replaced_renewals_message_4_leaves_the_newer_one_owed() {
+    for ended in [FrameEnd::Delivered, FrameEnd::NotAcknowledged] {
+        installed(|mint| {
+            let (mut world, before) = message4_out(mint);
+            let newer = Nonce::new([15; 32]);
+            let message1 = protected_received(open_message1(5, newer), 5);
+            world.receive_verified(at(52), &message1);
+            world.receive_verified(at(53), &message3_of_handshake(6, newer, &RSN, 2, 0x77));
+            assert_eq!(response_counters(&world, before), [4], "one at a time");
+            end_message4(&mut world, at(54), ended);
+            end_message4(&mut world, at(55), FrameEnd::Delivered);
+            world.switches.off(Switch::HoldTransmissions);
+            world.run(at(56));
+            let went = response_counters(&world, before);
+            assert_eq!(went.iter().filter(|counter| **counter == 6).count(), 1);
+            let installed = Seen::InstallPairwise(*keys_of(newer).temporal_key().as_bytes());
+            assert!(key_work(&mut world).contains(&installed));
+            assert!(world.station.is_connected());
+        });
+    }
+}

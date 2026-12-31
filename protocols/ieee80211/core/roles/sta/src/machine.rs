@@ -143,7 +143,7 @@ use {
         data::DataLinkEnds,
         management::{MANAGEMENT_HEADER_LEN, MAX_SSID_LEN, ProbeRequest},
         rates::MembershipSelector,
-        scan::ScanRecord,
+        scan::JoinRecord,
         security::{AssociationAkm, AssociationSecurity, LinkSecurity, RsnAssociation, SaePwe},
         sequence::SequenceNumber,
         station::{
@@ -1107,11 +1107,8 @@ impl<T: StaTypes, C: InstanceChannel> State<T, C> {
             Change::Leave { reason, step } => self.leave(reason, step),
         }
     }
-    /// The join of the access point that `observation` heard.
-    ///
-    /// An assignment drops the state before it by a call, behind which the compiler copies from the stack
-    /// what it made before. So the variant is written with nothing large in it, and what is large goes to its
-    /// field from where it lies.
+    /// The join of the access point that `observation` heard. It keeps of the scan's record what it reads
+    /// ([`JoinRecord`]).
     #[inline(never)]
     fn join(
         &mut self,
@@ -1120,21 +1117,15 @@ impl<T: StaTypes, C: InstanceChannel> State<T, C> {
         channel: C,
         phy: NegotiatedPhy,
     ) {
-        let heard = &observation.record;
         *self = Self::Join(Join {
-            access_point: ScanRecord::new(heard.bssid, heard.beacon_interval),
+            access_point: JoinRecord::of(&observation.record),
             erp: observation.erp,
-            overriding: Overriding::Nothing,
-            rsn: SelectedRsn::OPEN,
+            overriding: observation.overriding,
+            rsn,
             channel,
             phy,
             step: JoinStep::NeedLease,
         });
-        if let Self::Join(join) = self {
-            join.access_point = *heard;
-            join.overriding = observation.overriding;
-            join.rsn = rsn;
-        }
     }
 
     #[inline(never)]
@@ -1351,7 +1342,7 @@ struct Candidate<'s, C: InstanceChannel> {
 }
 
 struct Join<T: StaTypes, C: InstanceChannel> {
-    access_point: ScanRecord,
+    access_point: JoinRecord,
     /// The ERP protection the access point's ERP elements ask for.
     erp: oer_protocols_ieee80211_wire::protection::ErpProtection,
     overriding: Overriding,
@@ -1972,18 +1963,16 @@ struct ConnectedRsn {
 
 impl ConnectedRsn {
     #[inline(never)]
-    fn complete_install(
-        &mut self,
-        request: RsnGroupKeyInstallRequest,
-        protection: EapolProtection,
-        group: Option<GroupWord>,
-    ) {
+    fn complete_install(&mut self, group: Option<GroupWord>) {
+        let Rekey::Install(request, protection) = &self.rekey else {
+            return;
+        };
         if let ManagementFrames::Protected(management) = &mut self.management {
             management.install(request.igtk(), request.bigtk());
         }
         self.rekey = Rekey::Send(EapolResponse {
             answer: request.response(),
-            protection,
+            protection: *protection,
         });
         // One that is told already keeps what was to go before the last answer.
         if group.is_some() {
@@ -2085,40 +2074,35 @@ impl ConnectedRsn {
     /// The renewal's Message 4 ended as `outcome` says. One of a renewal that
     /// a newer one replaced changes nothing.
     ///
-    /// The group keys of a delivered one, which the engine installed: the access point has it and
-    /// changes its keys, and so did the station.
-    fn renewal_answered(&mut self, outcome: NullOutcome) -> Option<Renewed> {
-        if !matches!(self.rekey, Rekey::Renewal(_)) {
-            return None;
-        }
-        let Rekey::Renewal(mut renewal) = core::mem::replace(&mut self.rekey, Rekey::None) else {
+    /// A delivered one's keys are the engine's: the access point has it and changes its keys, and so
+    /// did the station. The renewal stays in its place until [`TransitionContext::renewed`] has read them.
+    fn renewal_answered(&mut self, outcome: NullOutcome) -> Option<Delivered> {
+        let Rekey::Renewal(renewal) = &mut self.rekey else {
             return None;
         };
-        let newer = match (outcome, renewal.answer) {
-            (_, RenewalAnswer::Owed) => {
+        let newer = match core::mem::replace(&mut renewal.answer, RenewalAnswer::Unheard) {
+            RenewalAnswer::Owed => {
                 renewal.answer = RenewalAnswer::Owed;
-                self.rekey = Rekey::Renewal(renewal);
                 return None;
             }
-            (NullOutcome::Unconfirmed, RenewalAnswer::OutAndOwed(newer)) => {
+            RenewalAnswer::OutAndOwed(newer) => Some(newer),
+            RenewalAnswer::Out | RenewalAnswer::Unheard => None,
+        };
+        match (outcome, newer) {
+            (NullOutcome::Delivered, newer) => {
+                let went = &renewal.keys.group;
+                if let ManagementFrames::Protected(management) = &mut self.management {
+                    management.install(went.igtk(), went.bigtk());
+                }
+                Some(Delivered { newer })
+            }
+            (NullOutcome::Unconfirmed, Some(newer)) => {
                 renewal.keys.group = newer;
                 renewal.answer = RenewalAnswer::Owed;
-                self.rekey = Rekey::Renewal(renewal);
-                return None;
+                None
             }
-            (NullOutcome::Unconfirmed, RenewalAnswer::Out | RenewalAnswer::Unheard) => {
-                renewal.answer = RenewalAnswer::Unheard;
-                self.rekey = Rekey::Renewal(renewal);
-                return None;
-            }
-            (NullOutcome::Delivered, RenewalAnswer::OutAndOwed(newer)) => Some(newer),
-            (NullOutcome::Delivered, RenewalAnswer::Out | RenewalAnswer::Unheard) => None,
-        };
-        let went = renewal.keys.group;
-        if let ManagementFrames::Protected(management) = &mut self.management {
-            management.install(went.igtk(), went.bigtk());
+            (NullOutcome::Unconfirmed, None) => None,
         }
-        Some(Renewed { went, newer })
     }
 
     /// Take the next waiting keys to install, once no answer of theirs is out.
@@ -2255,11 +2239,9 @@ enum RenewalAnswer {
     Unheard,
 }
 
-/// The group keys of a renewal whose Message 4 was delivered.
-struct Renewed {
-    /// They went with it: the engine has them.
-    went: RsnGroupKeyInstallRequest,
-    /// Those of a Message 3 that came again meanwhile.
+/// A renewal's Message 4 was delivered.
+struct Delivered {
+    /// The group keys of a Message 3 that came again meanwhile.
     newer: Option<RsnGroupKeyInstallRequest>,
 }
 
@@ -4078,9 +4060,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 }
                 Sending::RenewalMessage4 => {
                     if let Some(rsn) = connected.protected.rsn_mut()
-                        && let Some(renewed) = rsn.renewal_answered(outcome)
+                        && let Some(delivered) = rsn.renewal_answered(outcome)
                     {
-                        self.renewed(rsn, renewed)?;
+                        self.renewed(rsn, delivered)?;
                     }
                 }
                 Sending::Probe
@@ -5900,11 +5882,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     fn renewed(
         &mut self,
         rsn: &mut ConnectedRsn,
-        Renewed { went, newer }: Renewed,
+        Delivered { newer }: Delivered,
     ) -> Result<(), StaDisconnectReason> {
-        if let Some(word) = self.group_word(went.group())? {
+        if let Rekey::Renewal(renewal) = &rsn.rekey
+            && let Some(word) = self.group_word(renewal.keys.group.group())?
+        {
             self.keys.groups.told(&word);
         }
+        rsn.rekey = Rekey::None;
         if let Some(newer) = newer {
             if self.group_word(newer.group())?.is_some() {
                 rsn.rekey = Rekey::Install(newer, EapolProtection::Pairwise);
@@ -5938,12 +5923,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         engines: &mut E,
     ) -> Option<Result<Owed<T, C>, StaDisconnectReason>> {
         let rsn = connected.protected.rsn_mut()?;
-        if matches!(rsn.rekey, Rekey::Install(..))
-            && let Rekey::Install(request, protection) =
-                core::mem::replace(&mut rsn.rekey, Rekey::None)
-        {
+        if let Rekey::Install(request, _) = &rsn.rekey {
             match self.group_word(request.group()) {
-                Ok(group) => rsn.complete_install(request, protection, group),
+                Ok(group) => rsn.complete_install(group),
                 Err(NoGroupKey) => return Some(Err(StaDisconnectReason::HandshakeFailed)),
             }
         }
@@ -6527,6 +6509,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         let address = self.config.address;
                         let listen_interval = self.config.listen_interval.interval();
                         let access_point = &join.access_point;
+                        let name = self.profile.ssid.as_ref();
                         let rsn = &join.rsn;
                         let selection = match join.overriding {
                             Overriding::Nothing => None,
@@ -6543,6 +6526,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         let given = self.encode(TxPurpose::Association, order, |frame| {
                             AssociationRequest {
                                 source: address,
+                                ssid: name,
                                 access_point,
                                 sequence_number: UNNUMBERED,
                                 listen_interval,

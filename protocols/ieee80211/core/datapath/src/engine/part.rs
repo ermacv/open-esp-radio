@@ -3574,15 +3574,17 @@ impl<
         }
         let installed = |peer: PeerOf<I, COUNT>| peer.index().entry(&self.keys).installed();
         let came = port.on_channel(|port, on| {
-            let going: [_; 1 + LINES] = {
-                let mut lines = self.lines().map(Line::lies);
-                core::array::from_fn(|_| {
-                    let lying = lines.next().flatten()?;
-                    Some(Going::new(on, lying.id, lying.manner))
-                })
+            // Asked of the one frame that the port has at the head.
+            let going = |record: &Frame| {
+                let What::Own(id, _) = record.what else {
+                    return None;
+                };
+                let mut lies = self.lines().filter_map(Line::lies);
+                let lying = lies.find(|lying| lying.id == id)?;
+                Some(Going::new(on, lying.id, lying.manner))
             };
             self.plane
-                .attempt_own(port, gate, list, (&going, installed), starting)
+                .attempt_own(port, gate, list, (going, installed), starting)
         });
         self.own_came(came);
         match came {

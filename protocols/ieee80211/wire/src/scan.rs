@@ -105,6 +105,125 @@ pub enum ScanRecordError {
     TooLong { length: usize, capacity: usize },
 }
 
+/// What a record holds of one element or value: its octets and how many they are, nought for its absence.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Stored<const N: usize> {
+    octets: [u8; N],
+    length: oer_portable_values_bounded::Length<N>,
+}
+
+impl<const N: usize> Stored<N> {
+    /// Nothing. A function and no constant: a record is cleared where it is made, and not copied from one that lies in the
+    /// constant memory.
+    const fn nothing() -> Self {
+        Self {
+            octets: [0; N],
+            length: oer_portable_values_bounded::Length::ZERO,
+        }
+    }
+
+    fn bytes(&self) -> &[u8] {
+        self.length.prefix(&self.octets)
+    }
+
+    /// Replace what it holds by `value` and zero the rest, or refuse a value that is too long and change
+    /// nothing.
+    fn replace(&mut self, value: &[u8]) -> Result<(), ScanRecordError> {
+        let too_long = ScanRecordError::TooLong {
+            length: value.len(),
+            capacity: N,
+        };
+        let length = oer_portable_values_bounded::Length::new(value.len()).map_err(|_| too_long)?;
+        self.octets.fill(0);
+        oer_portable_values_wire::Writer::new(length.prefix_mut(&mut self.octets))
+            .write(value)
+            .map_err(|_| too_long)?;
+        self.length = length;
+        Ok(())
+    }
+
+    /// Replace the element that it holds by one of `id` that says `said`, or refuse one that is too long and
+    /// change nothing.
+    fn say(&mut self, id: ElementId, said: &[u8]) -> Result<(), ScanRecordError> {
+        let too_long = ScanRecordError::TooLong {
+            length: said.len().saturating_add(2),
+            capacity: N,
+        };
+        let octets = u8::try_from(said.len()).map_err(|_| too_long)?;
+        let mut element = [0; N];
+        let length = store_element(&mut element, [id.value(), octets], said).ok_or(too_long)?;
+        (self.octets, self.length) = (element, length);
+        Ok(())
+    }
+}
+
+/// The RSN element of a record, kept while another one is tried in its place.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct KeptRsn(Stored<RSN_IE_CAPACITY>);
+
+/// What a join reads of the record of its access point: the scan's table goes on without it. The network's
+/// name is the profile's, and the HT and HE Capabilities were read as the format was negotiated.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct JoinRecord {
+    pub bssid: Bssid,
+    pub capability_info: crate::management::CapabilityInformation,
+    pub beacon_interval: BeaconInterval,
+    supported_rates: Stored<8>,
+    extended_supported_rates: Stored<EXTENDED_RATES_CAPACITY>,
+    /// How the BSS operates by its HT Operation element.
+    pub ht_operation: crate::station_beacon::HtOperationSaid,
+    he_operation_ie: Stored<HE_OPERATION_IE_CAPACITY>,
+    wmm_ie: Stored<WMM_IE_CAPACITY>,
+    rsn_ie: Stored<RSN_IE_CAPACITY>,
+    rsnxe: Stored<RSNXE_CAPACITY>,
+}
+
+impl JoinRecord {
+    /// Of the access point that `record` is of.
+    pub fn of(record: &ScanRecord) -> Self {
+        Self {
+            bssid: record.bssid,
+            capability_info: record.capability_info,
+            beacon_interval: record.beacon_interval,
+            supported_rates: record.supported_rates,
+            extended_supported_rates: record.extended_supported_rates,
+            ht_operation: record.ht_operation(),
+            he_operation_ie: record.he_operation_ie,
+            wmm_ie: record.wmm_ie,
+            rsn_ie: record.rsn_ie,
+            rsnxe: record.rsnxe,
+        }
+    }
+
+    pub fn supported_rates_bytes(&self) -> &[u8] {
+        self.supported_rates.bytes()
+    }
+
+    pub fn extended_supported_rates_bytes(&self) -> &[u8] {
+        self.extended_supported_rates.bytes()
+    }
+
+    pub fn he_operation_ie_bytes(&self) -> &[u8] {
+        self.he_operation_ie.bytes()
+    }
+
+    pub fn wmm_ie_bytes(&self) -> &[u8] {
+        self.wmm_ie.bytes()
+    }
+
+    pub fn wmm_parameters(&self) -> Option<crate::extensions::wmm::WmmParameterSet> {
+        crate::extensions::wmm::parse_wmm_parameter_element(self.wmm_ie_bytes())
+    }
+
+    pub fn rsn_ie_bytes(&self) -> &[u8] {
+        self.rsn_ie.bytes()
+    }
+
+    pub fn rsnxe_bytes(&self) -> &[u8] {
+        self.rsnxe.bytes()
+    }
+}
+
 /// One bounded, owned observation from a beacon or probe response.
 ///
 /// Each element buffer and the length that names its bytes are private:
@@ -112,8 +231,7 @@ pub enum ScanRecordError {
 /// length never exceeds its buffer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ScanRecord {
-    ssid: [u8; 32],
-    ssid_len: oer_portable_values_bounded::Length<32>,
+    ssid: Stored<32>,
     /// Individual infrastructure BSS address, validated while parsing.
     pub bssid: Bssid,
     /// The channel that the DS Parameter Set names in the band in which the frame was heard; `None` when
@@ -128,22 +246,15 @@ pub struct ScanRecord {
     pub capability_info: crate::management::CapabilityInformation,
     /// The Beacon Interval field (IEEE Std 802.11-2024 9.4.1.3).
     pub beacon_interval: BeaconInterval,
-    supported_rates: [u8; 8],
-    supported_rates_len: oer_portable_values_bounded::Length<8>,
-    extended_supported_rates: [u8; EXTENDED_RATES_CAPACITY],
-    extended_supported_rates_len: oer_portable_values_bounded::Length<EXTENDED_RATES_CAPACITY>,
+    supported_rates: Stored<8>,
+    extended_supported_rates: Stored<EXTENDED_RATES_CAPACITY>,
     ht_capability_ie: Option<[u8; HT_CAPABILITY_IE_LEN]>,
     ht_operation_ie: Option<[u8; HT_OPERATION_IE_LEN]>,
-    he_capability_ie: [u8; HE_CAPABILITY_IE_CAPACITY],
-    he_capability_ie_len: oer_portable_values_bounded::Length<HE_CAPABILITY_IE_CAPACITY>,
-    he_operation_ie: [u8; HE_OPERATION_IE_CAPACITY],
-    he_operation_ie_len: oer_portable_values_bounded::Length<HE_OPERATION_IE_CAPACITY>,
-    wmm_ie: [u8; WMM_IE_CAPACITY],
-    wmm_ie_len: oer_portable_values_bounded::Length<WMM_IE_CAPACITY>,
-    rsn_ie: [u8; RSN_IE_CAPACITY],
-    rsn_ie_len: oer_portable_values_bounded::Length<RSN_IE_CAPACITY>,
-    rsnxe: [u8; RSNXE_CAPACITY],
-    rsnxe_len: oer_portable_values_bounded::Length<RSNXE_CAPACITY>,
+    he_capability_ie: Stored<HE_CAPABILITY_IE_CAPACITY>,
+    he_operation_ie: Stored<HE_OPERATION_IE_CAPACITY>,
+    wmm_ie: Stored<WMM_IE_CAPACITY>,
+    rsn_ie: Stored<RSN_IE_CAPACITY>,
+    rsnxe: Stored<RSNXE_CAPACITY>,
 }
 
 impl ScanRecord {
@@ -161,8 +272,7 @@ impl ScanRecord {
     /// Empty table slots use `None`, never this record.
     pub const fn new(bssid: Bssid, beacon_interval: BeaconInterval) -> Self {
         Self {
-            ssid: [0; 32],
-            ssid_len: oer_portable_values_bounded::Length::ZERO,
+            ssid: Stored::nothing(),
             bssid,
             ds_channel: None,
 
@@ -171,44 +281,33 @@ impl ScanRecord {
             information_elements: ElementList::Complete,
             capability_info: crate::management::CapabilityInformation::from_bytes([0; 2]),
             beacon_interval,
-            supported_rates: [0; 8],
-            supported_rates_len: oer_portable_values_bounded::Length::ZERO,
-            extended_supported_rates: [0; EXTENDED_RATES_CAPACITY],
-            extended_supported_rates_len: oer_portable_values_bounded::Length::ZERO,
+            supported_rates: Stored::nothing(),
+            extended_supported_rates: Stored::nothing(),
             ht_capability_ie: None,
             ht_operation_ie: None,
-            he_capability_ie: [0; HE_CAPABILITY_IE_CAPACITY],
-            he_capability_ie_len: oer_portable_values_bounded::Length::ZERO,
-            he_operation_ie: [0; HE_OPERATION_IE_CAPACITY],
-            he_operation_ie_len: oer_portable_values_bounded::Length::ZERO,
-            wmm_ie: [0; WMM_IE_CAPACITY],
-            wmm_ie_len: oer_portable_values_bounded::Length::ZERO,
-            rsn_ie: [0; RSN_IE_CAPACITY],
-            rsn_ie_len: oer_portable_values_bounded::Length::ZERO,
-            rsnxe: [0; RSNXE_CAPACITY],
-            rsnxe_len: oer_portable_values_bounded::Length::ZERO,
+            he_capability_ie: Stored::nothing(),
+            he_operation_ie: Stored::nothing(),
+            wmm_ie: Stored::nothing(),
+            rsn_ie: Stored::nothing(),
+            rsnxe: Stored::nothing(),
         }
     }
 
     /// Copy the bounded SSID value of another decoded observation.
     pub fn copy_ssid_from(&mut self, other: &Self) {
         self.ssid = other.ssid;
-        self.ssid_len = other.ssid_len;
     }
 
     pub fn ssid_bytes(&self) -> &[u8] {
-        front(&self.ssid, self.ssid_len)
+        self.ssid.bytes()
     }
 
     pub fn supported_rates_bytes(&self) -> &[u8] {
-        front(&self.supported_rates, self.supported_rates_len)
+        self.supported_rates.bytes()
     }
 
     pub fn extended_supported_rates_bytes(&self) -> &[u8] {
-        front(
-            &self.extended_supported_rates,
-            self.extended_supported_rates_len,
-        )
+        self.extended_supported_rates.bytes()
     }
 
     pub fn ht_capability_ie_bytes(&self) -> Option<&[u8; HT_CAPABILITY_IE_LEN]> {
@@ -289,15 +388,15 @@ impl ScanRecord {
     }
 
     pub fn he_capability_ie_bytes(&self) -> &[u8] {
-        front(&self.he_capability_ie, self.he_capability_ie_len)
+        self.he_capability_ie.bytes()
     }
 
     pub fn he_operation_ie_bytes(&self) -> &[u8] {
-        front(&self.he_operation_ie, self.he_operation_ie_len)
+        self.he_operation_ie.bytes()
     }
 
     pub fn wmm_ie_bytes(&self) -> &[u8] {
-        front(&self.wmm_ie, self.wmm_ie_len)
+        self.wmm_ie.bytes()
     }
 
     pub fn wmm_parameters(&self) -> Option<crate::extensions::wmm::WmmParameterSet> {
@@ -305,34 +404,26 @@ impl ScanRecord {
     }
 
     pub fn rsn_ie_bytes(&self) -> &[u8] {
-        front(&self.rsn_ie, self.rsn_ie_len)
+        self.rsn_ie.bytes()
     }
 
     pub fn rsnxe_bytes(&self) -> &[u8] {
-        front(&self.rsnxe, self.rsnxe_len)
+        self.rsnxe.bytes()
     }
 
     /// Store the SSID `ssid`; an empty one is a hidden SSID.
     pub fn set_ssid(&mut self, ssid: &[u8]) -> Result<(), ScanRecordError> {
-        replace(&mut self.ssid, &mut self.ssid_len, ssid)
+        self.ssid.replace(ssid)
     }
 
     /// Store the Supported Rates element's value.
     pub fn set_supported_rates(&mut self, rates: &[u8]) -> Result<(), ScanRecordError> {
-        replace(
-            &mut self.supported_rates,
-            &mut self.supported_rates_len,
-            rates,
-        )
+        self.supported_rates.replace(rates)
     }
 
     /// Store the Extended Supported Rates element's value.
     pub fn set_extended_supported_rates(&mut self, rates: &[u8]) -> Result<(), ScanRecordError> {
-        replace(
-            &mut self.extended_supported_rates,
-            &mut self.extended_supported_rates_len,
-            rates,
-        )
+        self.extended_supported_rates.replace(rates)
     }
 
     /// Store the complete HT Capabilities element, or `None` for its absence.
@@ -347,46 +438,48 @@ impl ScanRecord {
 
     /// Store the complete HE Capabilities element; empty for its absence.
     pub fn set_he_capability_ie(&mut self, element: &[u8]) -> Result<(), ScanRecordError> {
-        replace(
-            &mut self.he_capability_ie,
-            &mut self.he_capability_ie_len,
-            element,
-        )
+        self.he_capability_ie.replace(element)
     }
 
     /// Store the complete HE Operation element; empty for its absence.
     pub fn set_he_operation_ie(&mut self, element: &[u8]) -> Result<(), ScanRecordError> {
-        replace(
-            &mut self.he_operation_ie,
-            &mut self.he_operation_ie_len,
-            element,
-        )
+        self.he_operation_ie.replace(element)
     }
 
     /// Store the complete WMM element; empty for its absence.
     pub fn set_wmm_ie(&mut self, element: &[u8]) -> Result<(), ScanRecordError> {
-        replace(&mut self.wmm_ie, &mut self.wmm_ie_len, element)
+        self.wmm_ie.replace(element)
     }
 
     /// Store the complete RSN element; empty for its absence.
     pub fn set_rsn_ie(&mut self, element: &[u8]) -> Result<(), ScanRecordError> {
-        replace(&mut self.rsn_ie, &mut self.rsn_ie_len, element)
+        self.rsn_ie.replace(element)
     }
 
     /// Store an RSN element with the Information field `said`, which an element that overrides the
     /// frame's own says.
     pub fn override_rsn_ie(&mut self, said: &[u8]) -> Result<(), ScanRecordError> {
-        override_element(&mut self.rsn_ie, &mut self.rsn_ie_len, ElementId::RSN, said)
+        self.rsn_ie.say(ElementId::RSN, said)
+    }
+
+    /// Its RSN element, to be put back by [`Self::keep_rsn`].
+    pub const fn kept_rsn(&self) -> KeptRsn {
+        KeptRsn(self.rsn_ie)
+    }
+
+    /// The RSN element is `kept` again.
+    pub const fn keep_rsn(&mut self, KeptRsn(kept): KeptRsn) {
+        self.rsn_ie = kept;
     }
 
     /// The same of the RSNXE.
     pub fn override_rsnxe(&mut self, said: &[u8]) -> Result<(), ScanRecordError> {
-        override_element(&mut self.rsnxe, &mut self.rsnxe_len, ElementId::RSNX, said)
+        self.rsnxe.say(ElementId::RSNX, said)
     }
 
     /// Store the complete RSN Extension element; empty for its absence.
     pub fn set_rsnxe(&mut self, element: &[u8]) -> Result<(), ScanRecordError> {
-        replace(&mut self.rsnxe, &mut self.rsnxe_len, element)
+        self.rsnxe.replace(element)
     }
 }
 
@@ -472,13 +565,15 @@ impl<'a> ScanFrame<'a> {
             };
             match (ElementId::new(id), value) {
                 (ElementId::SSID, _) => {
-                    if let Some(length) = store_value(&mut record.ssid, value) {
-                        record.ssid_len = length;
+                    // One that is too long is as none.
+                    if let Some(length) = store_value(&mut record.ssid.octets, value) {
+                        record.ssid.length = length;
                     }
                 }
                 (ElementId::SUPPORTED_RATES, _) => {
-                    if let Some(length) = store_value(&mut record.supported_rates, value) {
-                        record.supported_rates_len = length;
+                    // One that is too long is as none.
+                    if let Some(length) = store_value(&mut record.supported_rates.octets, value) {
+                        record.supported_rates.length = length;
                     }
                 }
                 (ElementId::DSSS_PARAMETER_SET, &[number]) => {
@@ -491,19 +586,20 @@ impl<'a> ScanFrame<'a> {
                 }
                 (ElementId::RSN, _) => {
                     record.rsn_ie_count = record.rsn_ie_count.saturating_add(1);
-                    match store_element(&mut record.rsn_ie, element_header, value) {
-                        Some(length) => record.rsn_ie_len = length,
+                    match store_element(&mut record.rsn_ie.octets, element_header, value) {
+                        Some(length) => record.rsn_ie.length = length,
                         None => record.information_elements = ElementList::Truncated,
                     }
                 }
                 (ElementId::EXTENDED_SUPPORTED_RATES, _) => {
                     let copied = record
                         .extended_supported_rates
+                        .octets
                         .iter_mut()
                         .zip(value)
                         .map(|(stored, rate)| *stored = *rate)
                         .count();
-                    record.extended_supported_rates_len =
+                    record.extended_supported_rates.length =
                         oer_portable_values_bounded::Length::clamped(copied);
                     if copied != value.len() {
                         record.information_elements = ElementList::Truncated;
@@ -515,8 +611,8 @@ impl<'a> ScanFrame<'a> {
                     }
                 }
                 (ElementId::RSNX, _) => {
-                    match store_element(&mut record.rsnxe, element_header, value) {
-                        Some(length) => record.rsnxe_len = length,
+                    match store_element(&mut record.rsnxe.octets, element_header, value) {
+                        Some(length) => record.rsnxe.length = length,
                         None => record.information_elements = ElementList::Truncated,
                     }
                 }
@@ -524,16 +620,17 @@ impl<'a> ScanFrame<'a> {
                     if ElementIdExtension::new(extension)
                         == ElementIdExtension::HE_CAPABILITIES =>
                 {
-                    match store_element(&mut record.he_capability_ie, element_header, value) {
-                        Some(length) => record.he_capability_ie_len = length,
+                    match store_element(&mut record.he_capability_ie.octets, element_header, value)
+                    {
+                        Some(length) => record.he_capability_ie.length = length,
                         None => record.information_elements = ElementList::Truncated,
                     }
                 }
                 (ElementId::EXTENSION, &[extension, ..])
                     if ElementIdExtension::new(extension) == ElementIdExtension::HE_OPERATION =>
                 {
-                    match store_element(&mut record.he_operation_ie, element_header, value) {
-                        Some(length) => record.he_operation_ie_len = length,
+                    match store_element(&mut record.he_operation_ie.octets, element_header, value) {
+                        Some(length) => record.he_operation_ie.length = length,
                         None => record.information_elements = ElementList::Truncated,
                     }
                 }
@@ -541,8 +638,8 @@ impl<'a> ScanFrame<'a> {
                     record.legacy_wpa = ElementPresence::Present
                 }
                 (ElementId::VENDOR_SPECIFIC, [0x00, 0x50, 0xf2, 0x02, _, _, ..]) => {
-                    match store_element(&mut record.wmm_ie, element_header, value) {
-                        Some(length) => record.wmm_ie_len = length,
+                    match store_element(&mut record.wmm_ie.octets, element_header, value) {
+                        Some(length) => record.wmm_ie.length = length,
                         None => record.information_elements = ElementList::Truncated,
                     }
                 }
@@ -555,54 +652,6 @@ impl<'a> ScanFrame<'a> {
             record.information_elements = ElementList::Truncated;
         }
     }
-}
-
-/// The first `length` bytes of a record buffer: the bytes it holds.
-fn front<const N: usize>(
-    buffer: &[u8; N],
-    length: oer_portable_values_bounded::Length<N>,
-) -> &[u8] {
-    length.prefix(buffer)
-}
-
-/// Replace the bytes a record buffer holds by `value` and zero the rest, or
-/// refuse a value longer than the buffer and change nothing.
-fn replace<const N: usize>(
-    buffer: &mut [u8; N],
-    length: &mut oer_portable_values_bounded::Length<N>,
-    value: &[u8],
-) -> Result<(), ScanRecordError> {
-    let too_long = ScanRecordError::TooLong {
-        length: value.len(),
-        capacity: N,
-    };
-    let value_length =
-        oer_portable_values_bounded::Length::new(value.len()).map_err(|_| too_long)?;
-    buffer.fill(0);
-    oer_portable_values_wire::Writer::new(value_length.prefix_mut(buffer))
-        .write(value)
-        .map_err(|_| too_long)?;
-    *length = value_length;
-    Ok(())
-}
-
-/// Replace the element that a record buffer holds by one of `id` that says `said`, or refuse one longer
-/// than the buffer and change nothing.
-fn override_element<const N: usize>(
-    buffer: &mut [u8; N],
-    length: &mut oer_portable_values_bounded::Length<N>,
-    id: ElementId,
-    said: &[u8],
-) -> Result<(), ScanRecordError> {
-    let too_long = ScanRecordError::TooLong {
-        length: said.len().saturating_add(2),
-        capacity: N,
-    };
-    let octets = u8::try_from(said.len()).map_err(|_| too_long)?;
-    let mut element = [0; N];
-    let stored = store_element(&mut element, [id.value(), octets], said).ok_or(too_long)?;
-    (*buffer, *length) = (element, stored);
-    Ok(())
 }
 
 /// Copy an element's value to the front of `buffer`: its length, or `None`

@@ -2,10 +2,11 @@
 
 use super::{
     ASSOCIATION_FIXED_BODY_LEN, ASSOCIATION_REQUEST_FRAME_CONTROL,
-    ASSOCIATION_RESPONSE_FRAME_CONTROL, HE_UL_MU_POWER_CAPABILITY_IE_LEN, LinkProtection,
-    MANAGEMENT_HEADER_LEN, MAX_SSID_LEN, MAX_SUPPORTED_RATES_LEN, POWER_CAPABILITY_IE_LEN,
-    SUPPORTED_RATES_ELEMENT_CAPACITY, ScanRecord, SelectedRsn, SequenceNumber, StationFrameError,
-    WmmParameterSet, management_header, parse_wmm_parameter_element, split_received_management,
+    ASSOCIATION_RESPONSE_FRAME_CONTROL, HE_UL_MU_POWER_CAPABILITY_IE_LEN, JoinRecord,
+    LinkProtection, MANAGEMENT_HEADER_LEN, MAX_SSID_LEN, MAX_SUPPORTED_RATES_LEN,
+    POWER_CAPABILITY_IE_LEN, SUPPORTED_RATES_ELEMENT_CAPACITY, SelectedRsn, SequenceNumber,
+    StationFrameError, WmmParameterSet, management_header, parse_wmm_parameter_element,
+    split_received_management,
 };
 use crate::address::OwnAddress;
 use crate::channel_switch::{
@@ -161,7 +162,9 @@ pub enum AssociationPhyElements<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AssociationRequest<'a> {
     pub source: OwnAddress,
-    pub access_point: &'a ScanRecord,
+    /// The network's name.
+    pub ssid: &'a [u8],
+    pub access_point: &'a JoinRecord,
     pub sequence_number: SequenceNumber,
     pub listen_interval: crate::management::ListenInterval,
     /// The PHY elements chosen with the access point.
@@ -211,7 +214,7 @@ impl AssociationRequest<'_> {
         output: &'o mut [u8],
         capabilities: &AssociationCapabilities,
     ) -> Result<&'o mut [u8], AssociationRequestError> {
-        let ssid = self.access_point.ssid_bytes();
+        let ssid = self.ssid;
         let ssid_len = Length::<MAX_SSID_LEN>::new(ssid.len())
             .map_err(|_| AssociationRequestError::Frame(StationFrameError::SsidTooLong))?;
 
@@ -540,7 +543,7 @@ pub fn parse_association_response(
     })
 }
 
-fn copy_rates(access_point: &ScanRecord, output: &mut [u8]) {
+fn copy_rates(access_point: &JoinRecord, output: &mut [u8]) {
     let rates = access_point
         .supported_rates_bytes()
         .iter()
