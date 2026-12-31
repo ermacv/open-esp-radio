@@ -134,7 +134,7 @@ enum Ends {
 /// association as it was and where it was: its link alone is another.
 #[test]
 fn a_handshake_ends_with_its_association_or_leaves_it_in_its_place() {
-    fn lies<'w, 'id>(world: &'w World<'id>) -> Option<&'w Membership<Types<'id>, Ours>> {
+    fn lies<'w, 'id>(world: &'w World<'id>) -> Option<&'w Membership<Ours>> {
         match &world.station.state {
             State::Associated(associated) => Some(&associated.member),
             _ => None,
@@ -175,7 +175,7 @@ fn a_handshake_ends_with_its_association_or_leaves_it_in_its_place() {
 }
 
 /// What tells one association from another.
-fn facts(member: &Membership<Types<'_>, Ours>) -> impl PartialEq + core::fmt::Debug + use<> {
+fn facts(member: &Membership<Ours>) -> impl PartialEq + core::fmt::Debug + use<> {
     (
         (member.bssid, member.channel, member.rate),
         (member.association_id, member.qos, member.bss),

@@ -561,7 +561,7 @@ struct World<'id, const G: usize = 2, C: InstanceChannel<Caps = Caps> = Ours> {
     /// Every frame the station sent, in its buffer.
     frames: Vec<Vec<u8>>,
     /// The frames sent before the station said it associated, and its peer.
-    associated: Option<(usize, Peer<Measured>)>,
+    associated: Option<(usize, Peer)>,
     /// The signal of the frames the world delivers.
     rssi: i8,
     /// The station's link while the world holds it.
@@ -1979,13 +1979,13 @@ fn a_station_alone_scans_joins_an_open_network_and_leaves_it() {
         );
         assert!(world.station.is_connected());
         // What a rate selection starts from: the PHY the association made and
-        // the metadata its response arrived with.
+        // the signal of its response.
         let peer = world.station.peer().unwrap();
         assert_eq!(
             peer.associated.format.mode(),
             oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode::NON_HT
         );
-        assert_eq!(peer.response, Measured(meta));
+        assert_eq!(peer.metric, METRIC);
 
         // The application leaves: Deauthentication, receive off, the lease
         // back, then the report.
@@ -3353,7 +3353,7 @@ fn the_station_says_it_associated_before_the_handshakes_first_message() {
         let subtype = |frame: &Vec<u8>| u16::from_le_bytes([frame[0], frame[1]]) & 0x00fc;
         assert_eq!(subtype(&world.frames[sent - 1]), 0x0000);
         assert_eq!(subtype(&world.frames[sent]), 0x0008);
-        assert_eq!(peer.response, Measured(meta()));
+        assert_eq!(peer.metric, METRIC);
     });
 }
 
