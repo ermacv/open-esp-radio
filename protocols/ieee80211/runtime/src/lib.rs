@@ -17,8 +17,11 @@
 //! is under way. [`controller::turn`] is the turn of the application's level: the one place that says in
 //! which order the lanes are read. [`heard`] is the lane by which received frames go up to either's controller. [`curve`] is the task that
 //! serves those that ask the curve's engine, and [`secret`] makes the secret of a network of its password.
+//! [`station_alone`] and [`access_point_alone`] have the task of the controller for a program with one role.
 
 pub mod access_point;
+pub mod access_point_alone;
+mod asks;
 pub mod controller;
 pub mod curve;
 pub mod data;
