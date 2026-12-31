@@ -1921,7 +1921,7 @@ sources = ["BLOB_LIBPP_HAL_HE_TRIGGER_RX_DIAGNOSTICS"]
 provenance = "observed"
 
 [review.entity."PADDING.FEEDBACK_STATUS"]
-sources = ["BLOB_LIBPP_HAL_HE_TRIGGER_RX_DIAGNOSTICS"]
+sources = ["HW_WIFIMAC_NDP_FEEDBACK_REPORT_20261231", "BLOB_LIBPP_HAL_HE_TRIGGER_RX_DIAGNOSTICS"]
 provenance = "observed"
 
 [review.entity."PADDING.SU_PRE_FEC_PADDING"]
@@ -2961,7 +2961,7 @@ sources = ["HW_WIFIMAC_TXOP_OF_HE_BY_SOFTWARE_20261231", "BLOB_LIBPP_HAL_HE_INIT
 provenance = "observed"
 
 [review.entity."HE_DEFAULT_CONTROL.NFRP_BUFFER_THRESHOLD"]
-sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HAL_HE_SET_DEFAULT_PE", "BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_HAL_RX_MISC_DEBUG", "BLOB_LIBPP_HAL_HE_UL_MU_OMC", "BLOB_LIBNET80211_IEEE80211_PARSE_HEOPR"]
+sources = ["HW_WIFIMAC_NDP_FEEDBACK_REPORT_20261231", "BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HAL_HE_SET_DEFAULT_PE", "BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_HAL_RX_MISC_DEBUG", "BLOB_LIBPP_HAL_HE_UL_MU_OMC", "BLOB_LIBNET80211_IEEE80211_PARSE_HEOPR"]
 provenance = "observed"
 
 [review.entity."HE_DEFAULT_CONTROL.TX_ACK_ENABLED_AMPDU_ENABLE"]
@@ -9330,6 +9330,7 @@ class = "read-only"
 name = "FEEDBACK_STATUS"
 bits = "11"
 class = "read-only"
+description = "Zero behind every NDP feedback report that was seen, however much waited."
 
 [[registers.fields]]
 name = "SU_PRE_FEC_PADDING"
@@ -10813,6 +10814,7 @@ description = "Set, the TXOP of the HE-SIG-A2 that the queue holds goes on the a
 name = "NFRP_BUFFER_THRESHOLD"
 bits = "20:13"
 class = "plain"
+description = "Stands at 8 after the MAC's start; no code writes it. No effect was seen of 0, 8 and 255."
 
 [[registers.fields]]
 name = "TX_ACK_ENABLED_AMPDU_ENABLE"
