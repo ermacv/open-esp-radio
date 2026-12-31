@@ -452,7 +452,7 @@ fn an_he_chain_starts_with_every_word_in_the_vendor_s_order() {
                     pre_fec_padding_factor: U32::ZERO,
                     pe_disambiguity: ZERO,
                     reserved_one: ONE,
-                    descriptor_class_match: ZERO,
+                    extended_range: ZERO,
                     apep_length: U32::constant::<0x1234>(),
                     ampdu_length_valid: ONE,
                     stbc: ZERO,
