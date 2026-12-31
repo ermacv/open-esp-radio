@@ -161,7 +161,7 @@ impl Owner<'_> {
 pub struct Division<'a> {
     /// Its type's name.
     pub name: String,
-    /// The stem of its functions: `<stem>_divide` and `<stem>_host`.
+    /// The stem of its functions: `<stem>_divide`, `<stem>_join` and `<stem>_host`.
     pub stem: String,
     /// Whose words: an instance or a type.
     pub of: &'a str,
@@ -239,8 +239,14 @@ pub fn render_owner(
     let registers = owner.division.as_ref().unwrap_or(&words);
     let copies = copy && owner.shared();
     let inner = match (&owner.division, copy) {
+        (Some(_), true) => {
+            return Err(Error::new(
+                entity,
+                "a copied part of a divided block is never given back, so the block is never joined again; a part that only observes is held as the others are",
+            ));
+        }
         _ if copies => format!("oer_portable_machine_mmio::Copies<P, {words}>"),
-        (_, true) => format!("oer_portable_machine_mmio::Reader<P, {registers}, {words}>"),
+        (None, true) => format!("oer_portable_machine_mmio::Reader<P, {registers}, {words}>"),
         (None, false) => format!("oer_portable_machine_mmio::Block<P, {words}>"),
         (Some(_), false) => format!("oer_portable_machine_mmio::Part<P, {registers}, {words}>"),
     };
@@ -599,15 +605,10 @@ pub fn render_division(output: &mut String, division: &Division<'_>) {
     let wrapped = members
         .iter()
         .zip(&bindings)
-        .map(|(owner, binding)| {
-            if owner.copy() {
-                format!("{}({binding}.into_reader())", owner.name)
-            } else {
-                format!("{}({binding})", owner.name)
-            }
-        })
+        .map(|(owner, binding)| format!("{}({binding})", owner.name))
         .collect::<Vec<_>>()
         .join(", ");
+    let bindings = bindings.join(", ");
     line(
         output,
         format_args!(
@@ -615,11 +616,15 @@ pub fn render_division(output: &mut String, division: &Division<'_>) {
          /// the parts observe or split each other's words.\n\
          pub struct {name};\n\n\
          impl oer_portable_machine_mmio::Registers for {name} {{\ntype Sharing = oer_portable_machine_mmio::sharing::Owned;\nconst WORDS: &'static [usize] = &[{}];\n{bytes}}}\n\n\
+         impl oer_portable_machine_mmio::Divided for {name} {{\ntype Division = ({words},);\n}}\n\n\
          {claim}\
          /// Divide the block into its parts.\n\
          #[inline]\npub fn {snake}_divide<P: oer_portable_machine_mmio::Placement>(block: oer_portable_machine_mmio::Block<P, {name}>) -> ({parts},) {{\n\
-         let ({},) = block.divide::<({words},)>();\n\
+         let ({bindings},) = block.divide();\n\
          ({wrapped},)\n}}\n\n\
+         /// Join the block again from every part of it: the reverse of [`{snake}_divide`].\n\
+         #[inline]\npub fn {snake}_join<P: oer_portable_machine_mmio::Placement>(({wrapped},): ({parts},)) -> oer_portable_machine_mmio::Block<P, {name}> {{\n\
+         oer_portable_machine_mmio::Block::join(({bindings},))\n}}\n\n\
          /// The parts over host memory: one owner per part.\n\
          pub type {name}HostParts<'w> = ({},);\n\n\
          /// The parts over host memory, for tests of their accessors.\n\
@@ -637,7 +642,6 @@ pub fn render_division(output: &mut String, division: &Division<'_>) {
                     .into_iter()
                     .filter(|offset| !division_bytes.contains(offset))
             ),
-            bindings.join(", "),
             members
                 .iter()
                 .map(|owner| format!("{}<oer_portable_machine_mmio::Host<'w>>", owner.name))
