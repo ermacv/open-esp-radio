@@ -1282,6 +1282,15 @@ pub(super) mod rules {
         StationReceive::OtherBssManagement
     }
 
+    /// Of a station that joins the tests' access point.
+    pub fn joins() -> StationReceive<ModelCaps> {
+        StationReceive::Bss {
+            bssid: super::access_point_address(),
+            filter: SupportedFilter::new(ReceiveRule::BSS_MEMBER)
+                .expect("the model receives its members"),
+        }
+    }
+
     pub fn access_point() -> AccessPointReceive<ModelCaps> {
         let filter = SupportedFilter::new(ReceiveRule::BSS_MEMBER);
         AccessPointReceive {
