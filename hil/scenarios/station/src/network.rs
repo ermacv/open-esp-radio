@@ -303,6 +303,29 @@ impl Network {
         Ok(())
     }
 
+    /// The router drops without a word what it would carry to the station at `address` and from it, and ends that by
+    /// itself once `lasts` is over.
+    pub fn unreaches(
+        &self,
+        cx: &mut Cx<'_>,
+        address: Ipv4Addr,
+        lasts: Duration,
+    ) -> Result<(), Failure> {
+        let seconds = u16::try_from(lasts.as_secs()).unwrap_or(u16::MAX);
+        let request = RouterOperation::StationUnreached { address, seconds };
+        cx.operate("station-unreached", Operation::Router { request })?
+            .finished(SERVED)?;
+        Ok(())
+    }
+
+    /// The router has nothing left of [`Self::unreaches`]: it says so behind a look.
+    pub fn reaches(&self, cx: &mut Cx<'_>) -> Result<(), Failure> {
+        let request = RouterOperation::StationReached;
+        cx.operate("station-reached", Operation::Router { request })?
+            .finished(SERVED)?;
+        Ok(())
+    }
+
     /// What the router says of the link of `station`.
     pub fn link(cx: &mut Cx<'_>, name: &str, station: Eui48) -> Result<StationLink, Failure> {
         let mac = text(station);

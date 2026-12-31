@@ -242,6 +242,15 @@ lease file stay. A later station profile renders the network again, serving.
 The network's verification (`VerifyNetwork`) checks the network as rendered,
 serving DHCP, so it fails while the server is stopped.
 
+`station::network::unreach` (the LAB operation `StationUnreached`) has the router
+drop, without a word, what it would carry to one address of the station network
+and from it: for the host that station has gone, and for the station the host. The
+rules are a table of their own, before `fw4`'s chain and none of the router's
+configuration. The address stands in a set with a time limit, two minutes at the
+most, so the kernel ends the drop by itself, also where the service that asked is
+gone. `reach` (`StationReached`) takes the table away and reads back that it is
+gone; the next profile takes away one that was left.
+
 The DHCP instance uses OpenWrt's [per-instance DHCP
 configuration](https://openwrt.org/docs/guide-user/base-system/dhcp_configuration#multiple_dhcpdns_serverforwarder_instances).
 
