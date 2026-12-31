@@ -64,5 +64,5 @@ pub use mac::{
     PartialRu, PrimaryStatistics, Priorities, Pti, ReceivePolicy, ReceiveStatistics, SHAPE,
     StationAccessPointPlan, StationPolicyMode, TX_POWER_ENTRY_COUNT, TX_TAIL_BYTES,
     TransmitStatistics, TxMic, TxPowerEntry, TxPowerIndex, TxPowerPair, TxPowerTable, TxPsdu,
-    interface_index,
+    WEAKER, interface_index,
 };

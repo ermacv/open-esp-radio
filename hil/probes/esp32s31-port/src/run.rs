@@ -1034,6 +1034,20 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             }
             return told;
         }
+        if kind == 6 {
+            use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received::{LAST, NINE};
+            let kept = LAST.iter().map(|word| word.load(SeqCst));
+            let mut words = kept.chain(NINE.iter().map(|at| measured_word(*at)));
+            for window in &mut told {
+                window.lasted = words.next().unwrap_or(0);
+                window.busy = words.next().unwrap_or(0);
+            }
+            return told;
+        }
+        if kind == 7 {
+            oer_ip_espressif_wifi_mac_block::WEAKER.store(asked & 0xff, SeqCst);
+            return told;
+        }
         if kind == 5 {
             let kept = KEPT.iter().zip(&RESTLESS).skip(word);
             for (window, (kept, restless)) in told.iter_mut().zip(kept) {

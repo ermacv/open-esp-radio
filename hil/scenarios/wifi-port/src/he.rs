@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use oer_hil_host_air::{Fcs, Records, Refusal, radiotap};
-use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Need};
+use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Need, Operation};
 use oer_hil_services_wifi_port::{
     Agree, Agreed, COLOR, Category, HeCarriers, HeGuard, Join, Key, Long, Pace, Protection, Rate,
     RateSet, Reserves, Send, SetRate, Traffic, Width,
@@ -52,6 +52,11 @@ pub(crate) const CASES: Group = Group::built(
             name: "formats",
             within: Duration::from_secs(280),
             run: formats,
+        },
+        Case {
+            name: "receiver-words",
+            within: Duration::from_secs(120),
+            run: receiver_words,
         },
         Case {
             name: "refused-anew",
@@ -494,6 +499,97 @@ fn refused_anew(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     Ok(())
 }
+
+/// MEASURE (tasks/772, 26): the words that change by themselves, in silence, behind single frames of two boards by four rates
+/// and three powers, and beside the beacons of the laptop.
+fn receiver_words(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    use oer_lab_records::laptop::{
+        LaptopBeacons, LaptopCoexistence, LaptopName, LaptopNetwork, LaptopOperation,
+    };
+    use oer_lab_records::router::{RouterChannelWidth, RouterSecurity};
+    crate::afresh(cx, Protection::Open)?;
+    let reads = |cx: &mut Cx<'_>, name: String| -> Result<(), Failure> {
+        let words = cx.device(AP)?.call(of_the_block(6, 0, 0), STEP)?;
+        keep(cx, AP, &name, &words);
+        Ok(())
+    };
+    for at in 0..12 {
+        std::thread::sleep(Duration::from_millis(100));
+        reads(cx, format!("words-silence/{at:02}"))?;
+    }
+    for round in 0..2 {
+        for from in STATIONS {
+            for weaker in [0_u32, 24, 48] {
+                let steps = asks(0xf080_0000 | 7 << 17 | weaker);
+                let _set = cx.device(from)?.call(steps, STEP)?;
+                for (what, rate) in [
+                    ("dsss", Rate::Dsss1M),
+                    ("ofdm24", Rate::Ofdm24M),
+                    ("ht0", HT0),
+                    ("ht7", HT7),
+                ] {
+                    let set = cx.device(from)?.call(SetRate { rate }, STEP)?;
+                    check(set == RateSet::Set, format!("{set:?}"))?;
+                    for at in 0..5 {
+                        let send = Send {
+                            to: 0,
+                            first: 0,
+                            frames: 1,
+                            long: Long::Full,
+                            pace: Pace::AtOnce,
+                            category: Category::BestEffort,
+                        };
+                        let sent = settled(from, cx.device(from)?.call(send, STEP)?)?;
+                        reads(
+                            cx,
+                            format!(
+                                "words-{from}/{what}-w{weaker:02}-{round}{at}-ack{}",
+                                sent.acknowledged
+                            ),
+                        )?;
+                    }
+                }
+            }
+        }
+    }
+    let serves = cx.operate(
+        "words-laptop",
+        Operation::Laptop {
+            request: LaptopOperation::Serve {
+                ssid: "oer-hil-words".to_owned(),
+                passphrase: "for-nobody-to-join".to_owned(),
+                channel: CHANNEL.primary(),
+                network: LaptopNetwork::Ht {
+                    width: RouterChannelWidth::Mhz20,
+                    security: RouterSecurity::Wpa2,
+                    coexistence: LaptopCoexistence::Ignored,
+                    beacons: LaptopBeacons::Open,
+                    name: LaptopName::Unsaid,
+                },
+            },
+        },
+    )?;
+    serves.ready(Duration::from_secs(30))?;
+    for at in 0..30 {
+        std::thread::sleep(Duration::from_millis(37));
+        reads(cx, format!("words-laptop/{at:02}"))?;
+    }
+    let _served = serves.end(Duration::from_secs(20))?;
+    for at in 0..12 {
+        std::thread::sleep(Duration::from_millis(100));
+        reads(cx, format!("words-silence/behind-{at:02}"))?;
+    }
+    Ok(())
+}
+
+const HT0: Rate = Rate::Ht {
+    mcs: 0,
+    width: Width::Mhz20,
+};
+const HT7: Rate = Rate::Ht {
+    mcs: 7,
+    width: Width::Mhz20,
+};
 
 const fn asks(micros: u32) -> oer_hil_services_wifi_port::WatchChannel {
     oer_hil_services_wifi_port::WatchChannel { micros }

@@ -209,8 +209,41 @@ oer_soc_espressif_family_contracts_layout::zeroed_static! {
     pub static RESTLESS: [core::sync::atomic::AtomicU32; 256] = zeroed in critical_bss "restless";
 }
 
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE: the header of the last unit, by words, and behind it the nine words of the baseband that change by
+    /// themselves, read as the unit was taken.
+    pub static LAST: [core::sync::atomic::AtomicU32; 23] = zeroed in critical_bss "last";
+}
+
+/// MEASURE: the nine.
+pub const NINE: [usize; 9] = [
+    0x2010_785c,
+    0x2010_7888,
+    0x2010_78a8,
+    0x2010_78ac,
+    0x2010_78b8,
+    0x2010_78bc,
+    0x2010_78c0,
+    0x2010_78c4,
+    0x2010_78d0,
+];
+
 fn told(header: &[u8; WifiRxControlPrefix::SIZE]) {
     use core::sync::atomic::Ordering::SeqCst;
+    #[cfg(target_arch = "riscv32")]
+    {
+        let words = header
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|word| u32::from_le_bytes(*word));
+        let nine = NINE
+            .iter()
+            .map(|at| oer_portable_machine_mmio::measured_word(*at));
+        for (place, word) in LAST.iter().zip(words.chain(nine)) {
+            place.store(word, SeqCst);
+        }
+    }
     let prefix = WifiRxControlPrefix::new(header);
     let at = match prefix.bb_format().bb_format_variant() {
         Some(BbFormat::DsssCck) => 0,

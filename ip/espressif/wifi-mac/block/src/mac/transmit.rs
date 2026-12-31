@@ -598,6 +598,18 @@ oer_soc_espressif_family_contracts_layout::zeroed_static! {
 }
 
 oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE: by how many steps of the gain table a queue's data goes weaker.
+    pub static WEAKER: core::sync::atomic::AtomicU32 = zeroed in critical_bss "weaker";
+}
+
+fn weaker(index: TxPowerIndex) -> u8 {
+    let steps = WEAKER
+        .load(core::sync::atomic::Ordering::SeqCst)
+        .to_le_bytes();
+    TxPowerIndex::new(index.get().saturating_sub_unsigned(steps[0])).code()
+}
+
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
     /// MEASURE: the six bits as they stood, with 0x100 where they were read.
     static VHT_BITS: core::sync::atomic::AtomicU32 = zeroed in critical_bss "vht-bits";
 }
@@ -1117,8 +1129,8 @@ impl<P: Placement> Mac<P> {
         self.words.store_power(
             queue.bank(),
             power::Whole {
-                data_primary: data_primary.code(),
-                data_alternate: data_alternate.code(),
+                data_primary: weaker(data_primary),
+                data_alternate: weaker(data_alternate),
                 rts_primary: control.power_primary.code(),
                 rts_alternate: control.power_alternate.code(),
             },
