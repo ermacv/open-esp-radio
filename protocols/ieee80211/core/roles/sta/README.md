@@ -317,7 +317,9 @@ Module map:
   operating class that it named last is 83 or 84, the global table's two of 40 MHz at 2.4 GHz. Until it
   names one, in its Association Response or in a beacon, nothing goes at 40 MHz. The threshold of time by which an RTS goes is
   the last HE Operation element's: 0 changes nothing and 1023 ends the rule (26.2.1); a station that
-  associated without HE has none. The color, the basic rates and the short preamble stay the association's.
+  associated without HE has none. The color is the last HE Operation element's too, and what is sent carries it also
+  where its use is disabled (26.11.4); the port is told of another one by itself (`StationHe::Color`), once a change.
+  The basic rates and the short preamble stay the association's.
   Every word of the link comes from `Station::poll_action`, before any other command;
 - the station's data transmission (the data plane over the port's two
   arenas), the numbers of every frame and the MAC's transmit queues
