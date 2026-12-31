@@ -85,6 +85,7 @@ fn an_indexed_access_touches_its_bounded_words_or_its_declared_array() {
     let declared = declared_words(&registers);
     let words = |observation: IndexedAddress| -> Vec<(u32, usize)> {
         addresses(observation, &arrays, &declared)
+            .proven
             .into_iter()
             .filter(|address| (0x1000..0x1100).contains(address))
             .map(|address| (address, 1))
@@ -101,9 +102,12 @@ fn an_indexed_access_touches_its_bounded_words_or_its_declared_array() {
         "a negative stride matches by its magnitude"
     );
     assert_eq!(
-        words(indexed(0x1000, 0x20, None)),
-        [(0x1000, 1), (0x1020, 1)],
-        "no array has that stride: the run of declared words from the base"
+        addresses(indexed(0x1000, 0x20, None), &arrays, &declared),
+        Reached {
+            proven: vec![],
+            beyond: vec![0x1000, 0x1020],
+        },
+        "no array has that stride: nothing shows which declared word it reaches"
     );
     assert!(
         words(indexed(0x1008, 0x10, None)).is_empty(),
@@ -126,8 +130,8 @@ fn an_indexed_access_touches_its_bounded_words_or_its_declared_array() {
         [(0x1010, 1), (0x1020, 1)],
         "an element below the base needs a negative index"
     );
-    // Registers declared one by one at a stride: the run from the base ends
-    // at the first undeclared word.
+    // Registers declared one by one at a stride are no array: the run from the base, which ends
+    // at the first undeclared word, is proven of none.
     let single = [
         register(0x1040, 32, "QUEUE_Q0", vec![field("F", 0, 8)]),
         register(0x1050, 32, "QUEUE_Q1_HIGH", vec![field("F", 0, 8)]),
@@ -139,7 +143,14 @@ fn an_indexed_access_touches_its_bounded_words_or_its_declared_array() {
         &super::arrays(&single),
         &declared,
     );
-    assert_eq!(reached, [0x1040, 0x1050], "0x1060 is undeclared");
+    assert_eq!(
+        reached,
+        Reached {
+            proven: vec![],
+            beyond: vec![0x1040, 0x1050],
+        },
+        "0x1060 is undeclared"
+    );
 }
 
 fn indexed(base: u32, stride: i32, count: Option<u32>) -> IndexedAddress {

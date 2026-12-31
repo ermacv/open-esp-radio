@@ -109,8 +109,10 @@ or establish absence. The reports retain input hashes, assumptions, ranges,
 partial/blocked/gap counts and causes, and unresolved/indexed address limits.
 Access counts and the provenance registry's cited-function priority are retained;
 a citation alone is not evidence that any particular bit is used.
-Small bounded indices compare every candidate; larger or unbounded progressions
-compare declared arrays and runs and retain a coverage limit. The report
+Small bounded indices compare every candidate. A larger or an unbounded progression is compared with the declared array
+of its stride that holds its base, and retains a coverage limit. It is shown to reach no other word: the declared words
+that it meets from its base on are no violation, and where the access would use a bit of them that has no field the report
+lists it under `UNBOUND INDEX` (`unbound_indices`), with its function, its site, its progression and those words and bits. The report
 retains the summary returned by the same analysis and a `cargo blobray`
 command that reproduces its corpus as JSON for manual inspection.
 The MMIO corpus does not cover RAM layouts. No model is edited by this check.

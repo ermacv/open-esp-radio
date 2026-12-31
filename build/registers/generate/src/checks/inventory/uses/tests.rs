@@ -723,8 +723,27 @@ fn unresolved_addresses_and_indexed_boundaries_are_visible() {
     let report = run(vec![unresolved, indexed], Some(0), 0);
     assert_eq!(report.address_limits.len(), 2);
     assert_eq!(report.address_limits[0].compared_addresses, 0);
-    assert_eq!(report.address_limits[1].compared_addresses, 1);
-    assert_eq!(report.words[0].violation_bits, 1);
+    assert_eq!(report.address_limits[1].compared_addresses, 0);
+    // Nothing shows that the index comes to the word: it is told, and is no violation.
+    assert!(report.words.is_empty());
+    assert_eq!(report.violations(), 0);
+    let told = &report.unbound_indices[0];
+    assert_eq!((told.site, told.run_words), (16, 1));
+    assert_eq!(told.without_field, BTreeMap::from([(0x1000, 1)]));
+    let text = report.render("fixture");
+    assert!(text.contains("UNBOUND INDEX"), "{text}");
+    assert!(text.contains("0x00001000 bits 0x00000001"), "{text}");
+    // A bit that has its field is nothing to tell.
+    let named = located(
+        constant(1),
+        None,
+        Some(IndexedAddress {
+            base: 0x1000,
+            stride: 4,
+            count: None,
+        }),
+    );
+    assert!(run(vec![named], Some(0), 1).unbound_indices.is_empty());
     let bounded = located(
         constant(1),
         None,
