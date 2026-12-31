@@ -48,7 +48,7 @@ fn a_finished_station_restarts_in_place_idle_and_connects_at_once() {
         assert_eq!(world.take(), []);
         assert!(world.link.is_none());
         assert!(world.no_keys());
-        assert!(!world.station.he);
+        assert_eq!(world.station.he, HeldHe::None);
         assert!(matches!(world.station.state, State::Idle));
         world.command(at(53), 1000, StaCommand::Connect).unwrap();
         world.run(at(53));
