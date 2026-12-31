@@ -100,6 +100,48 @@ fn a_ring_orders_its_cells_both_ways() {
     });
 }
 
+/// What is next is read where it lies, and its cell is not written before it is let go: a sender that finds the
+/// cell free finds it read to the end.
+#[test]
+fn a_cell_that_is_read_where_it_lies_is_written_only_behind_that() {
+    check(|| {
+        let queue = placed(WakingSpscQueue::<usize, 1>::new());
+        let (mut sender, mut receiver) = queue.split();
+        run(sender.ready()).send(0);
+        run(receiver.ready());
+        receiver.next_held().unwrap().let_go();
+        receiver.tell_room();
+        let (written, read) = beside();
+        let other = thread::spawn(move || {
+            for value in 1..=2 {
+                written.store(value, Relaxed);
+                run(sender.ready()).send(value);
+            }
+            sender
+        });
+        run(async {
+            for value in 1..=2 {
+                receiver.ready().await;
+                let next = receiver.next_held().unwrap();
+                assert!(read.load(Relaxed) >= value);
+                next.look(|lies| assert_eq!(*lies, value));
+                thread::yield_now();
+                next.look(|lies| assert_eq!(*lies, value));
+                if value == 1 {
+                    next.let_go();
+                } else {
+                    assert_eq!(next.take(), value);
+                }
+                receiver.tell_room();
+            }
+        });
+        let mut sender = other.join().unwrap();
+        leave_none(receiver.ready());
+        sender.try_send(3).unwrap();
+        leave_none(sender.ready());
+    });
+}
+
 /// Neither end sleeps on: the sender that found no cell and the receiver that found no value.
 #[test]
 fn no_wait_of_a_queue_is_forgotten() {
@@ -199,7 +241,7 @@ fn no_wait_for_a_burst_s_room_is_forgotten() {
         let (mut sender, mut receiver) = queue.split();
         run(sender.ready()).send(0);
         run(receiver.ready());
-        assert_eq!(receiver.try_receive_held(), Some(0));
+        assert_eq!(receiver.next_held().map(|next| next.take()), Some(0));
         receiver.tell_room();
         let other = thread::spawn(move || {
             sender.try_send(1).unwrap();
@@ -209,7 +251,7 @@ fn no_wait_for_a_burst_s_room_is_forgotten() {
         run(async {
             for value in 1..=2 {
                 receiver.ready().await;
-                assert_eq!(receiver.try_receive_held(), Some(value));
+                assert_eq!(receiver.next_held().map(|next| next.take()), Some(value));
                 receiver.tell_room();
             }
         });

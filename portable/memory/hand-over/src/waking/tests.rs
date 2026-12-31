@@ -422,7 +422,7 @@ fn room_freed_after_the_wait_is_armed_wakes_it_once() {
 #[test]
 fn a_burst_of_takes_tells_of_its_room_once() {
     let mut queue = WakingSpscQueue::<u8, 2>::new();
-    let (mut sender, receiver) = queue.split();
+    let (mut sender, mut receiver) = queue.split();
     let wakes = Arc::new(Wakes(AtomicUsize::new(0)));
     let waker = Waker::from(Arc::clone(&wakes));
     let mut cx = Context::from_waker(&waker);
@@ -433,8 +433,8 @@ fn a_burst_of_takes_tells_of_its_room_once() {
         sender.try_send(value).unwrap();
     }
     assert!(sender.poll_room(&mut cx).is_pending());
-    assert_eq!(receiver.try_receive_held(), Some(1));
-    assert_eq!(receiver.try_receive_held(), Some(2));
+    assert_eq!(receiver.next_held().map(|next| next.take()), Some(1));
+    assert_eq!(receiver.next_held().map(|next| next.take()), Some(2));
     assert_eq!(told(), 0, "the burst goes on");
     receiver.tell_room();
     receiver.tell_room();
