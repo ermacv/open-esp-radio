@@ -2017,6 +2017,7 @@ dependencies = [
  "oer-portable-time-values",
  "oer-protocols-hil-agent",
  "oer-protocols-host-link-wire",
+ "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
 ]
 
 [[package]]
@@ -4517,6 +4518,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-testing-models",
+ "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-radio-coex",
  "oer-soc-espressif-family-radio-ieee80211-policy",

@@ -17,7 +17,12 @@ use crate::network::{Listens, Network, SECONDARY};
 use crate::station::{joins, leases_in, names, stands};
 use crate::{LINK, leaves, traffic};
 
-pub const CASES: [Case; 5] = [
+pub const CASES: [Case; 6] = [
+    Case {
+        name: "stbc",
+        within: Duration::from_secs(240),
+        run: stbc,
+    },
     Case {
         name: "overlap-search",
         within: Duration::from_secs(480),
@@ -244,6 +249,25 @@ fn foreign_width_follows(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let watched = Watched::of(cx, ear, SECOND_ADDRESS)?;
     let served = serves.end(ENDS)?;
     watched.followed(cx, &served.result)
+}
+
+/// MEASURE (tasks/772, 10): the second router sends to a station that says it receives STBC: does it use it, and does what it
+/// sends so come. The laptop listens; the device's refusals are in the place of its counts of HT by MCS.
+fn stbc(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (network, serves) = Network::of_the_second_router(cx, "network")?;
+    names(cx, &network, Security::Wpa2, network.passphrase())?;
+    let ear = Listens::to_a_joining(cx, "stbc.pcap")?;
+    joins(cx, LINK)?;
+    let address = leases_in(cx, LINK, SECOND_ADDRESS)?;
+    for (row, mbit) in [2_u64, 20, 60].into_iter().enumerate() {
+        let told = crate::measured::told_of_the_second(cx, address, mbit * 1_000_000)?;
+        cx.measure(format!("row-{row}-{mbit}"), told);
+        let says = Network::second_state(cx, &format!("says-{row}"))?;
+        cx.measure(format!("says-{row}"), json!(says));
+    }
+    leaves(cx)?;
+    let _file = ear.octets()?;
+    serves.end(ENDS).map(|_| ())
 }
 
 /// How often the network's width is asked for while it is waited to widen, and the longest that this may take.

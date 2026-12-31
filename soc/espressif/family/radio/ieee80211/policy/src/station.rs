@@ -78,6 +78,12 @@ pub const fn ht_capabilities<
     HtLocalCapabilities::new(
         HtCapabilityInfo::from_bytes([0; 2])
             .with_sm_power_save(HtCapabilityInfo::SM_POWER_SAVE_DISABLED)
+            // MEASURE: one spatial stream by STBC, where the build says so.
+            .with_stbc_receive(if option_env!("OER_STBC").is_some() {
+                U8::constant::<1>()
+            } else {
+                U8::constant::<0>()
+            })
             .with_short_gi20(K::CAPS.rates.ht_short_guard.includes(Width::Mhz20.set()))
             .with_short_gi40(K::CAPS.rates.ht_short_guard.includes(Width::Mhz40.set()))
             .with_dsss_cck_40(K::CAPS.rates.dsss_cck.is_supported()),

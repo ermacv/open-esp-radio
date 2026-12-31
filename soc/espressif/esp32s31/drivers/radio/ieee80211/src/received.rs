@@ -179,6 +179,7 @@ impl Frame<'_> {
     ) -> UnitMeta {
         let rssi = WifiRxControlPrefix::new(self.prefix).rssi().value();
         let rssi = Dbm::new(rssi.cast_signed());
+        told(self.prefix);
         UnitMeta {
             common: RxMeta {
                 rssi_dbm: RxEvidence::HardwareObserved(rssi),
@@ -189,6 +190,22 @@ impl Frame<'_> {
                 ..RxMeta::unavailable(channel)
             },
             metric: LinkMetric::new(rssi, noise),
+        }
+    }
+}
+
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE: the units of HT without STBC and with it, by their MCS: eight and eight.
+    pub static TOLD: [core::sync::atomic::AtomicU32; 16] = zeroed in critical_bss "told";
+}
+
+fn told(header: &[u8; WifiRxControlPrefix::SIZE]) {
+    let prefix = WifiRxControlPrefix::new(header);
+    if let Some(BbFormat::Ht) = prefix.bb_format().bb_format_variant() {
+        let signal = prefix.he_siga1().value();
+        let stbc = if signal >> 28 & 3 == 0 { 0 } else { 8 };
+        if let Some(count) = TOLD.get((signal & 7 | stbc) as usize) {
+            count.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
         }
     }
 }

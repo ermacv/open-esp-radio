@@ -8,12 +8,15 @@ use oer::time::Duration;
 
 use crate::place;
 
-/// Nothing is sent less than the domain, the board and the PHY allow.
-static SCAN: Scan<{ super::CHANNELS.len() }> =
-    match station::scanned(&super::DOMAIN, super::CHANNELS, None) {
-        Ok(scan) => scan,
-        Err(_) => panic!("the domain or the chip refuses a channel, or the cap its powers"),
-    };
+/// MEASURE: nothing above 5 dBm, for the second router hears a stronger board badly.
+static SCAN: Scan<{ super::CHANNELS.len() }> = match station::scanned(
+    &super::DOMAIN,
+    super::CHANNELS,
+    Some(oer::station::Mbm::new(500)),
+) {
+    Ok(scan) => scan,
+    Err(_) => panic!("the domain or the chip refuses a channel, or the cap its powers"),
+};
 
 static WIDE: [On; super::WIDE.len()] = match station::wide(&super::DOMAIN, super::WIDE) {
     Ok(channels) => channels,

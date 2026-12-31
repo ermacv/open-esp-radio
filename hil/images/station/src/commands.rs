@@ -95,7 +95,36 @@ impl<K, H: Hears, N: QueueNotify, C, I> Commands<'_, K, H, N, C, I> {
     /// What the radio refused since its installation began; `None` where no data flows.
     async fn refused(&mut self) -> Option<Counts> {
         let counted = self.counted.ask(()).await?;
-        Some(counts(&counted.refused?, counted.in_parts?, counted.joined))
+        let mut told = counts(&counted.refused?, counted.in_parts?, counted.joined);
+        #[cfg(target_arch = "riscv32")]
+        {
+            // MEASURE: in the place of the refusals, the units of HT by MCS 0 to 7, without STBC and with it.
+            let of = |at: usize| {
+                use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received::TOLD;
+                let [low, high, ..] = TOLD
+                    .get(at)
+                    .map_or(0, |count| count.load(core::sync::atomic::Ordering::SeqCst))
+                    .to_le_bytes();
+                u16::from_le_bytes([low, high])
+            };
+            told.no_place_to_wait = of(0);
+            told.late = of(1);
+            told.fragment = of(2);
+            told.link_held = of(3);
+            told.no_link = of(4);
+            told.foreign = of(5);
+            told.unverified = of(6);
+            told.no_key = of(7);
+            told.earlier_key = of(8);
+            told.replayed = of(9);
+            told.duplicate = of(10);
+            told.own = of(11);
+            told.aggregated_eapol = of(12);
+            told.undecapsulable = of(13);
+            told.amsdu_addresses = of(14);
+            told.no_agreement = of(15);
+        }
+        Some(told)
     }
 }
 

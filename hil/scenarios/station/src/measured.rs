@@ -873,6 +873,19 @@ pub fn network_stands(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )
 }
 
+/// MEASURE: the same to a station of the second router's network, over a socket of its own.
+pub fn told_of_the_second(
+    cx: &mut Cx<'_>,
+    address: Ipv4Addr,
+    offered: u64,
+) -> Result<serde_json::Value, Failure> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(io("a socket"))?;
+    socket.connect((address, ECHO)).map_err(io("a socket"))?;
+    let _own = opens(&socket)?;
+    let taken = to_the_station(cx, &socket, (offered, OCTETS), &mut Beside::Nobody)?;
+    Ok(taken.told)
+}
+
 /// This host sends `offered` bits a second for a little longer than ten seconds, and the device counts.
 fn to_the_station(
     cx: &mut Cx<'_>,

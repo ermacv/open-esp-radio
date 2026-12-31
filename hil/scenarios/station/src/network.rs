@@ -276,6 +276,27 @@ impl Network {
         Ok((network, serves))
     }
 
+    /// MEASURE: one of the second router's by WPA2, 20 MHz wide whoever is there.
+    pub fn of_the_second_router(cx: &mut Cx<'_>, name: &str) -> Result<(Self, Operating), Failure> {
+        let network = Self::drawn()?;
+        let serves = cx.operate(
+            name,
+            Operation::SecondRouter {
+                request: SecondServe {
+                    ssid: network.name.clone(),
+                    passphrase: network.passphrase.clone(),
+                    channel: CHANNEL,
+                    width: RouterChannelWidth::Mhz20,
+                    security: RouterSecurity::Wpa2(ManagementProtection::Offered),
+                    coexistence: RouterCoexistence::Ignored,
+                    delay_ms: 0,
+                },
+            },
+        )?;
+        serves.ready(SERVED)?;
+        Ok((network, serves))
+    }
+
     /// It leaves the air, and nobody is told. `name` is the operation's, one a case.
     pub fn vanishes(&self, cx: &mut Cx<'_>, name: &str) -> Result<(), Failure> {
         let request = RouterOperation::VanishAccessPoint;
@@ -604,7 +625,7 @@ impl Listens {
             .collect()
     }
 
-    fn octets(self) -> Result<Vec<u8>, Failure> {
+    pub fn octets(self) -> Result<Vec<u8>, Failure> {
         let given = self.0.end(END)?;
         std::fs::read(&given.file).map_err(|error| {
             Failure::NotJudged(Cause::Stand, format!("{}: {error}", given.file.display()))

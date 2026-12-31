@@ -39,6 +39,7 @@ oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 oer = { path = "../../../oer", features = ["console", "station"] }
 oer-hil-agent = { path = "../../agent" }
+oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../../../soc/espressif/esp32s31/drivers/radio/ieee80211" }
 oer-hil-services-profile = { path = "../../services/profile" }
 
 [dev-dependencies]
