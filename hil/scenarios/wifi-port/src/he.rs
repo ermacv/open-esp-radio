@@ -406,8 +406,8 @@ fn refusals(cx: &mut Cx<'_>) -> Result<(), Failure> {
 fn receiver_bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let [station, _] = STATIONS;
     joined(cx, Protection::Open, Reserves::Nothing)?;
-    let rows = (0..=3_u32)
-        .chain(6..=10)
+    let rows = [6, 7, 0, 1, 2, 3, 8, 9, 10_u32]
+        .into_iter()
         .map(|bit| (0_u32, bit))
         .chain((6..=31).map(|bit| (1, bit)));
     beside(cx, "bits-none-before")?;
