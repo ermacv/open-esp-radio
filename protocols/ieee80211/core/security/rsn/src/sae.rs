@@ -247,6 +247,10 @@ impl KeyseedSalt {
     fn of_rejected<E: Engines>(groups: &[u8], engines: &mut E) -> Result<Self, E::Stop> {
         crate::mac::sha256_key(groups, engines.hash()).map(Self)
     }
+
+    const fn duplicate(&self) -> Self {
+        Self(self.0)
+    }
 }
 
 /// The keys an accepted commit exchange derives.

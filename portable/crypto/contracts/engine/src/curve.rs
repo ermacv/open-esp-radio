@@ -274,6 +274,12 @@ impl Scalar {
     pub const fn octets(&self) -> &[u8; LEN] {
         &self.0
     }
+
+    /// Another owner of the same scalar, which erases itself too.
+    #[must_use]
+    pub const fn duplicate(&self) -> Self {
+        Self(self.0)
+    }
 }
 
 /// An element of the field of the curve's prime: a number below p. Erased on
