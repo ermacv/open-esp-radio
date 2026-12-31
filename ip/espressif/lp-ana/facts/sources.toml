@@ -24,3 +24,12 @@ description = "Vendor SVD pinned in artifacts.toml: https://github.com/ermacv/es
 [[sources]]
 id = "ESP_IDF_4D59230D_C5_LP_ANALOG_PERI"
 description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d: components/soc/esp32c5/register/soc/lp_analog_peri_reg.h:35-97 sha256 1b2e21654b5549b5af35e5461675cd19eb37bcb57d37884c057008a9c48eb5dd. The one header of the family that says what the words of the detector mean (searched: those of the C5, C6, C61, H2, H21, H4, P4 and S31, the others say need_des). Its fields BOD_MODE0_INTR_WAIT, _RESET_WAIT, _CNT_CLR, _INTR_ENA, _RESET_SEL and BOD_MODE1_RESET_ENA lie where the ESP32-S31's do, with the same reset values. The two waits run from the brownout signal's becoming valid, in cycles of LP_FAST_CLK; CNT_CLR clears the detector's count; the raw interrupts are valid only while INTR_ENA is set. That it holds on the ESP32-S31 is an assumption: nothing of the S31 names the clock."
+
+[[sources]]
+id = "S31_TRM_VOLTAGE_GLITCH_DETECTORS"
+description = "SOURCE: ESP32-S31 TRM pre-release v0.2, https://documentation.espressif.com/esp32-s31_technical_reference_manual_en.pdf (sha256 87cc211d102691e054ceb091b06d437e4d09b913b83761402992deafcaf016a9), section 12.3.3, table 12.3-1 and registers 12.3 and 12.4: four voltage-glitch detectors, each of a pulse of 50 ns or longer on its supply, their resets joined into one. VDDPST2/3/4 has LP_ANA_POWER_GLITCH_RESET_ENA[0] and LP_ANA_ANA_FIB_ENA[2], VDDA1 [1] and [3], VDDA2 [2] and [4], VDDPST_1 [3] and [5]. An FIB bit at 1 forces the reset on, at 0 the software's enable has it. The enables are bits 29:26, and bits 31:30 are reserved there, which the register header counts into the field."
+
+[[sources]]
+id = "HW_S31_GLITCH_DETECTOR_NO_RESET_BY_THRESHOLD_20261231"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c rev0, 2026-12-31, a probe of a measuring branch (tasks/709), run last-boot-1798719196829201658. The detectors as the vendor's loader sets them, which leaves one part's power on, POWER_GLITCH_XPD_VDET_VDDPST, and all four resets enabled: LP_ANA_PG_GLITCH_CNTL 0x3c000000, LP_ANA_FIB_ENABLE 0xffffffc1. That part's threshold, POWER_GLITCH_DREF_VDET_VDDPST, at each of its eight values, in either state of its MODE bit, 0.7 s each: no reset. The analog bytes read back as written. A detector that sees a pulse alone is not fired by a threshold that stands, so whether it works is not shown."
