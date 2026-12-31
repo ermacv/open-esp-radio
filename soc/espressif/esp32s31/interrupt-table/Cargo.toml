@@ -18,9 +18,13 @@ second-hart = []
 network-on-hart-1 = ["second-hart"]
 ## The clock of what an image's networks count.
 network = ["dep:oer-protocols-network-runtime"]
-## A Wi-Fi station: the data's level, its alarm, the MAC's handler and the curve's engine, with the
-## station's places and its start.
-station = [
+## A Wi-Fi station: the radio in that role.
+station = ["radio"]
+## An access point: the radio in that one. An image has one of the two.
+access-point = ["radio", "oer-soc-espressif-esp32s31-ieee80211?/access-point"]
+## What the two are over: the data's level, its alarm, the MAC's handler and the curve's engine, with the radio's places
+## and its start. A role's feature asks for it, and nobody else.
+radio = [
     "dep:oer-soc-espressif-esp32s31-ieee80211",
     "dep:oer-soc-espressif-esp32s31-drivers-radio-clocks",
     "dep:oer-soc-espressif-esp32s31-drivers-radio-ieee80211",

@@ -1,7 +1,7 @@
 # oer
 
 What an application may name: the one package of this repository it depends on, with the
-capabilities it needs as features (`console`, `host-link`, `network`, `second-hart`, `station`). The crate is names, each
+capabilities it needs as features (`console`, `host-link`, `network`, `second-hart`, `station`, `access-point`). The crate is names, each
 listed, and holds no code of its own. The image pipeline selects the
 board's chip (`esp32s31`, exactly one) and links the image for it.
 
@@ -87,6 +87,8 @@ A buffer handed over lies where its owner chose.
 | `esp32s31::brownout` | the brownout detector's switch off and on again; a program has it on from its start | whoever may sink the supply |
 | `station` (`station`) | a Wi-Fi station as an application names it: its network and secrets, the application's numbers, what is asked of it (`Asks`), the secret of a network made of its password (`Asker`) and where it stands (`Standing`) | an application with a station |
 | `esp32s31::station` (`station`) | the station's start and its parts, each for a root: the radio's session, the controller and the engines it is lent (`engines`), the curve's engine, the network's port ([what it is made of](../soc/espressif/esp32s31/ieee80211/README.md)) | `start.rs` |
+| `access_point` (`access-point`) | an access point as an application names it: its network and secrets, the application's numbers, what is asked of it (`Asks`), who is on it (`Clients`) and where it stands (`NetworkStands`) | an application with an access point |
+| `esp32s31::access_point` (`access-point`) | its start and its parts, as the station's. An image has one of the two | `start.rs` |
 | `esp32s31::sampler` (the class `profile`) | the sampler of the program counter, at rest, and where its memory lies | `start.rs` of an image that a run profiles |
 | `esp32s31::Cycles` (`network`) | the hart's cycles, by which a network counts its work | `start.rs` |
 

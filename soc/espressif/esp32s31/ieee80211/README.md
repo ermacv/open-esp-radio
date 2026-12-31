@@ -1,19 +1,19 @@
 # Wi-Fi on the ESP32-S31, put together
 
-A radio with one station: the port of the chip's MAC under the protocol's
+A radio with one role, a station or an access point: the port of the chip's MAC under the protocol's
 [runtime](../../../../protocols/ieee80211/runtime/README.md), with the memory that both have, the way from
 one to the other and the network's port behind the
 [bridge](../../../../protocols/bridges/ieee80211-ethernet/README.md). An application takes it by the
-capability `station` of [`oer`](../../../../oer/README.md); this package names neither an application nor a
+capability `station` or `access-point` of [`oer`](../../../../oer/README.md); this package names neither an application nor a
 line of an interrupt.
 
 ## The tasks
 
 | Task | Level | What it does |
 | --- | --- | --- |
-| `data_level` | the data's own, below the handlers | one installation of the port behind the other: the MAC's end, the lanes to the network, the frames of the station |
+| `data_level` | the data's own, below the handlers | one installation of the port behind the other: the MAC's end, the lanes to the network, the frames of the role |
 | `Session::run` | the application's | the PHY, the temperature sensor's use, Wi-Fi's power and clocks: all of it off until the port asks for its MAC |
-| `Controller::run` | the application's | the station's machine, its joins and its policy, the answers to what the application asks (`Asks`), and the secret of a network made of its password (`Asker`), by 16 rounds of a pre-shared key a turn |
+| `Controller::run` | the application's | the role's machine: a station's joins, or an access point's clients; its policy, the answers to what the application asks (`Asks`), and the secret of a network made of its password (`Asker`), by 16 rounds of a pre-shared key a turn |
 | `curve` | the application's | the engine of P-256 that SAE asks, a handshake before a password's token |
 
 `place` makes all of them of the image's places, once, and touches no register. Each of the image's sources
@@ -28,13 +28,14 @@ the data's level is told, and the closed line of the MAC's handler.
 | `parts`, `session` | what the start has of the chip, the radio's session, and who asks the curve's engine |
 | `port` | **the radio of a role, written once** (`radio_of_a_role!`): the buffers and the types of the port over them, the way to the network, the data's level, and the laying of all of it |
 | `station` | what is a station's alone: its numbers in one call of that macro, its engine and its machine's places, the application's settings, the task of its controller |
+| `access_point` (`access-point`) | the same of an access point: its clients, and what it announces, one constant made of what the port does |
 
 How many buffers there are, how many peers, and what the port keeps of them differ by the role, and an array's length is no
 constant of a type parameter's. So what hangs on them is a macro's: no operation of it stands twice.
 
 ## An installation
 
-The port, the engine of data and the machine of the radio live from one start of the station to its end. Making
+The port, the engine of data and the machine of the radio live from one start of the role to its end. Making
 them reads and writes no register, so the next one is made while the PHY and the MAC's clocks of the last one
 are still taken down: a register is reached only behind the MAC, which the session lends once that is over.
 
@@ -44,7 +45,7 @@ are still taken down: a register is reached only behind the MAC, which the sessi
 | --- | --- |
 | the buffers of 1 664 octets and the two tables of descriptors | in the window of the DMA (`arena!`, `dma_static!`) |
 | the order of the ring, the staging places, what lies between the ring's server and the port, the port's parts, the lanes of the bridge to the network, the way home of a received unit | uncached (`uncached_static!`): `Uncached`, from the table, and `Lent` |
-| the engine, the frames on the air, the station's machine, the lanes of its controller | the image's one static of `Places` |
+| the engine, the frames on the air, the role's machine, the lanes of its controller | the image's one static of `Places` |
 
 **The image chooses how much of it there is**, and the highest format of the radio, in its manifest
 ([`build/image/radio`](../../../../build/image/radio/src/lib.rs)), which this package's recipe renders as
@@ -53,11 +54,12 @@ constants. There is no other value for an image that names none: it does not bui
 | Number | What follows |
 | --- | --- |
 | `receive-window` | a staging place for each frame of it, for each unit that the network and the controller hold, and one; at 1 the station has no receive agreement |
-| `longest-chain` | the transmit side's buffers: a chain on the air, and one frame each of the engine and of the station; what the network fills at once, a chain and four; at 1 it sends no aggregate |
+| `longest-chain` | the transmit side's buffers: a chain on the air, and one frame each of the engine and of the station, or three of an access point's engine and four of its controller; what the network fills at once, a chain and four; at 1 it sends no aggregate |
 | `gathers` | `beside-the-air`, the buffers of a second chain, gathered while the first is on the air; `behind-the-air`, none |
 | `ring` | the descriptors, each with its buffer, and with the window how many units come for one interrupt |
 | `highest-format` | `ht`, or `he`: with it the station is an HE one at 20 MHz, says so and asks for HE first. **No image but the stand's says `he`** until a run has shown what an HE station owes |
 | `units-over-buffers` | the places where a received A-MSDU over several buffers is joined, 4 992 octets each of the memory behind the cache: the network has all but one, so two at the least |
+| `clients` | an access point's places for its clients, fifteen at the most: a link, a pair of keys, a lane and a row of its table each. An image of a station names none |
 
 The network holds as many units as come for one interrupt, four at the least, and the controller four. The
 receive side has three spares beside the ring's buffers and the staging places. A set that cannot work does
@@ -112,6 +114,19 @@ none from the ring.
   bounds it is the hart.
 
 `HW_S31_DATA_LEVEL_PASS_20261231`. How long the set 4, 4, 8 is not looked after at full speed was not measured.
+
+## An access point
+
+| | |
+| --- | --- |
+| Exchanges of SAE at once | four |
+| Receive agreements | the eight of the MAC's bank for access points. A client has two at the most, one of them of TID 0 alone; one of another TID is given only while more than four are free |
+| A client's first data | waits 60 ms for its link at the most: three of the longest turns of the application's level, whose controller reads Message 4 |
+| Its address | the access point's of the chip's two, the factory's made local |
+| Its formats | the image's `highest-format`, as a station's; what it announces is of HT |
+
+What it announces and the channels that it may be on are made with one constant (`ADVERTISEMENT`), and a channel that the
+country or the chip has not does not build (`serving`).
 
 ## What it does not do
 

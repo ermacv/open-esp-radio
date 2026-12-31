@@ -218,7 +218,8 @@ there, and a load from the window is an access fault that the next start tells
 
 An application package with a radio names the numbers of the radio's memory,
 `[package.metadata.open-radio.radio]`, whose form is [`build/image/radio`](../radio/src/lib.rs)'s: the
-receive window, the longest chain, when the next one is gathered, the ring. The pipeline hands them
+receive window, the longest chain, when the next one is gathered, the ring, and of an access point the
+`clients` that it has places for. The pipeline hands them
 to the runtime's build in `OER_RADIO`, over whatever the environment has, and the recipe of the package that
 puts the radio together renders them as constants. An image that names none gets a word by which that recipe
 refuses. What does not go through the pipeline has its numbers in `.cargo/config.toml`.

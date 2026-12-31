@@ -12,6 +12,8 @@
 //! set up stays up, its clock and its power with it, until what is around it is taken down. Around a radio's session is
 //! nothing but the chip: it stays until the reset.
 
+#[cfg(feature = "access-point")]
+pub mod access_point;
 #[cfg(feature = "host-link")]
 pub mod host_link;
 #[cfg(feature = "network")]

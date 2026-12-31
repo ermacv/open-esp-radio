@@ -161,7 +161,7 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let sampler = rest.on(&mut ticks, &on_hart);
     #[cfg(not(oer_profile))]
     let sampler = core::marker::PhantomData::<&()>;
-    let station::Station {
+    let station::Parts {
         session,
         controller,
         curve,

@@ -118,7 +118,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (address, rights) = rights.next();
     let (of_link, rights) = rights.next();
     let (of_lease, _rights) = rights.next();
-    let station::Station {
+    let station::Parts {
         session,
         controller,
         curve,

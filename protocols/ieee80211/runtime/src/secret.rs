@@ -24,6 +24,7 @@ use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_memory_hand_over::exchange::{Answering, Asked, Asking, Exchange, LetGo};
 use oer_portable_memory_placement::pinned;
 use oer_protocols_ieee80211_contracts_lower_mac::Signal;
+use oer_protocols_ieee80211_core_roles_ap::profile::{ApSecurity, Shown};
 use oer_protocols_ieee80211_core_roles_sta::machine::StaSecurity;
 use oer_protocols_ieee80211_core_security_rsn::sae::computation::{
     SaeCredential, SaeFailure, SaeStationCredential, StoppedEngine,
@@ -109,6 +110,46 @@ impl From<Secret> for StaSecurity {
             Secret::Wpa3 { credential } => Self::Wpa3 { credential },
             Secret::Wpa2AndWpa3 { credential, pmk } => Self::Wpa2AndWpa3 { credential, pmk },
         }
+    }
+}
+
+/// The password of a secret has a name: an access point of ours has one password, and none for it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NamedPassword;
+
+impl Secret {
+    /// The security of an access point's network of this secret, with an owner of its own of what it takes.
+    ///
+    /// # Errors
+    ///
+    /// [`NamedPassword`].
+    pub fn serves(&self, shown: Shown) -> Result<ApSecurity, NamedPassword> {
+        let Shown {
+            transition,
+            overriding,
+        } = shown;
+        let credential = |of: &SaeStationCredential| match of.identifier {
+            None => Ok(of.credential.duplicate()),
+            Some(_) => Err(NamedPassword),
+        };
+        Ok(match self {
+            Self::Wpa2 { pmk } => ApSecurity::Wpa2 {
+                pmk: pmk.duplicate(),
+            },
+            Self::Wpa3 { credential: of } => ApSecurity::Wpa3 {
+                credential: credential(of)?,
+                transition,
+            },
+            Self::Wpa2AndWpa3 {
+                credential: of,
+                pmk,
+            } => ApSecurity::Wpa2AndWpa3 {
+                pmk: pmk.duplicate(),
+                credential: credential(of)?,
+                transition,
+                overriding,
+            },
+        })
     }
 }
 
