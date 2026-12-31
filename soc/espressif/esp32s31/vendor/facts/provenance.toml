@@ -4194,6 +4194,12 @@ code = "ee7580dc0ff562824b6271b8ea8de9fc562d4781ea1c72d491d402c884ecc8c1"
 [[function]]
 artifact = "libpp"
 member = "hal_debug.o"
+symbol = "dbg_read_nav_misc"
+code = "be7b9b2e5febaef3ef3f45b57489b02bd25fc0673a3c8be300be8a779b725bfc"
+
+[[function]]
+artifact = "libpp"
+member = "hal_debug.o"
 symbol = "dbg_read_rx_ba"
 code = "b6eb6d2defbb06d1b74607172f7e66eb87be7779f06b10a9405ccf0b55f609ae"
 
