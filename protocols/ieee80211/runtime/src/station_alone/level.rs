@@ -299,13 +299,17 @@ where
         reads,
     } = around;
     let mut between = Between::FIRST;
+    let mut seen = None;
     loop {
         let passed = poll_fn(|cx| {
             // Before the lanes are looked into: what is put there from here on wakes this task.
             told.register(cx);
             up.take_read();
             let now = timer.now();
-            let came = data::Came::poll(port, network, cx, now);
+            let came = match seen.take() {
+                Some(came) => came,
+                None => data::Came::poll(port, network, cx, now),
+            };
             let mut turn = Turn::<P, (N, V, Up<'_, OfUnits, P::Lent, P::Meta, PEERS, UNITS>, D)> {
                 port,
                 network,
@@ -338,12 +342,12 @@ where
                 }
             }
         );
-        // The first `Ready` ends the wait: neither is polled after its end. What came is asked anew.
-        poll_fn(|cx| {
-            if came.as_mut().poll(cx).is_ready() {
-                return Poll::Ready(());
+        // The first `Ready` ends the wait: neither is polled after its end.
+        seen = poll_fn(|cx| {
+            if let Poll::Ready(came) = came.as_mut().poll(cx) {
+                return Poll::Ready(Some(came));
             }
-            moves.as_mut().poll(cx)
+            moves.as_mut().poll(cx).map(|()| None)
         })
         .await;
     }

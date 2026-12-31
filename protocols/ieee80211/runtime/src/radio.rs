@@ -326,13 +326,18 @@ where
         controller: Signal::Quiet,
         released: None,
     };
-    for (signal, input) in [
-        (came.data.port.needs_stop, Input::NeedsStop),
-        (came.network_stopped, Input::NetworkStopped),
-    ] {
-        if signal.is_raised() {
-            first = first.then(serve(level, input, engine, turn, others, cx));
-        }
+    if came.data.port.needs_stop.is_raised() {
+        first = first.then(serve(level, Input::NeedsStop, engine, turn, others, cx));
+    }
+    if came.network_stopped.is_raised() {
+        first = first.then(serve(
+            level,
+            Input::NetworkStopped,
+            engine,
+            turn,
+            others,
+            cx,
+        ));
     }
     // From the indication on the port's facts are of a radio that stops.
     first.data = data::turn(engine, first.data, came.data, turn);
@@ -390,8 +395,9 @@ where
         ends.raise(ticket, word);
         controller = Signal::Raised;
     };
-    for first in [Next::Machine(input), Next::Mover(mover::Input::Turn)] {
-        let mut next = first;
+    let mut moves = Signal::Raised;
+    let mut next = Next::Machine(input);
+    {
         loop {
             let does = match next {
                 Next::Machine(input) => {
@@ -446,6 +452,11 @@ where
                 Next::Keeper(input) => keeper.step(input, &mut up),
                 Next::Lane => match keeper.take(|| commands.receive(), &mut up) {
                     Some(does) => does,
+                    None if moves.is_raised() => {
+                        moves = Signal::Quiet;
+                        next = Next::Mover(mover::Input::Turn);
+                        continue;
+                    }
                     None => break,
                 },
             };

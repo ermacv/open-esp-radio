@@ -1285,6 +1285,9 @@ where
     let mut rest = Rest::Event;
     // A frame has three steps at most: laid, ended, followed.
     loop {
+        if let FramePlace::Free = engine.parts.lane().frame {
+            return rest;
+        }
         let station = part(&mut engine.parts);
         let sent = station.given.at(LINE.widen()).ended();
         let sent = sent.map(|(_, _, fate)| fate);
@@ -1580,6 +1583,9 @@ where
     {
         part(&mut engine.parts).says = Says::Nothing;
         return Some(StationEnd::Is(ticket, fate.into()));
+    }
+    if let (FramePlace::Free, StopPlace::Free) = (&lane.frame, &lane.stop) {
+        return None;
     }
     match core::mem::replace(&mut lane.frame, FramePlace::Free) {
         FramePlace::Free => None,
