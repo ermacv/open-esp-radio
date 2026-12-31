@@ -1,72 +1,171 @@
-//! The application's level: what is made of the radio's places as the program starts, and the tasks of the
-//! session and of the controller.
+//! A radio with a station alone: its memory, what is made of it as the program starts, and the task of the station's
+//! controller.
 
-use core::mem::MaybeUninit;
-use core::num::NonZeroU16;
-
-use oer_ip_espressif_tsens_driver::TemperatureSensor;
-use oer_ip_espressif_wifi_mac_block::receive::RxRingParts;
-use oer_ip_espressif_wifi_mac_block::transmit::TxRoom;
-use oer_portable_crypto_contracts_engine::curve::{Completion, Engine as CurveEngine, Question};
 use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
-use oer_portable_memory_hand_over::exchange::{Answering, Exchange};
-use oer_portable_memory_hand_over::{AtomicWaker, Grant};
-use oer_portable_memory_placement::{Ground, Occupied, Rights, Uncached as Lies, pinned};
-use oer_portable_time_contracts_clock::Timer;
-use oer_portable_time_values::Duration;
-use oer_portable_values_bounded::{Index, Set};
+use oer_portable_values_bounded::Set;
 use oer_portable_values_power::Decibels;
-use oer_protocols_bridges_ieee80211_ethernet::{Interface, Lanes as BridgeLanes};
+use oer_protocols_ieee80211_contracts_lower_mac::StationChannel;
 use oer_protocols_ieee80211_core_arbiter::CheckedArbiterPolicy;
 use oer_protocols_ieee80211_core_controller::failing::RadioPolicy;
 use oer_protocols_ieee80211_core_controller::station::StationPolicy;
-use oer_protocols_ieee80211_core_datapath::engine::StationTickets;
-use oer_protocols_ieee80211_core_datapath::heard::{Shares, UnitDesk};
+use oer_protocols_ieee80211_core_datapath::engine::{
+    EndWord, EngineOfStation, GroupWord, LinkFacts, NewKey, RoomOf, STATION_COMMANDS,
+    StationLayout, StationTickets, StationWord,
+};
 use oer_protocols_ieee80211_core_installation::keeper::RadioTickets;
 use oer_protocols_ieee80211_core_roles_sta::machine::{GroupCapacity, ScanEnds, StaConfig};
 use oer_protocols_ieee80211_core_roles_sta::policy::StaPolicy;
 use oer_protocols_ieee80211_core_roles_sta::request::StationListenInterval;
-use oer_protocols_ieee80211_core_security_rsn::RoundsATurn;
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
-use oer_protocols_ieee80211_core_security_rsn::sae::token::TokenAsker;
-use oer_protocols_ieee80211_core_upper_mac::block_ack::TxBlockAckPolicy;
-use oer_protocols_ieee80211_runtime::heard::{ControllerUnits, RadioUnits};
-use oer_protocols_ieee80211_runtime::level::Up;
-use oer_protocols_ieee80211_runtime::secret::Asker;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{BankShare, TxBlockAckPolicy};
+use oer_protocols_ieee80211_runtime::station::{self, StationTicket};
 use oer_protocols_ieee80211_runtime::station_alone::application::{
-    self, AtRest, Ends, Grounds, Lent as Lending, Policies, Program,
+    self, ArbiterOf, AtRest, Composed, ControllerOf, Desk, Ends, Grounds, Lent as ControllerLent,
+    MachineOf, Policies, Program,
 };
-use oer_protocols_ieee80211_runtime::{curve, radio, station};
 use oer_protocols_ieee80211_wire::address::OwnAddress;
 use oer_protocols_ieee80211_wire::rates::SupportedRate;
 use oer_protocols_ieee80211_wire::station::AssociationCapabilities;
-use oer_soc_espressif_esp32s31_composition::start::SystemClock;
-use oer_soc_espressif_esp32s31_drivers_radio_clocks::Reference;
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{Link, SessionLink};
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::CONTENDER_QUEUES;
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::RxSide;
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{MacSeen, ReceiveQueues, RingRest};
-use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::PhyTimer;
-use oer_soc_espressif_esp32s31_drivers_radio_phy::{NoopPhyObserver, PhyPlace};
-use oer_soc_espressif_esp32s31_drivers_radio_session::{self as session, Release};
-pub use oer_soc_espressif_esp32s31_drivers_radio_session::{OnBusy, RfPolicy, Thresholds};
-pub use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift;
-use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
-use oer_soc_espressif_esp32s31_hal::system::radio_parts::RadioParts;
 use oer_soc_espressif_family_radio_ieee80211_policy::station::association;
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::Book;
 
-use crate::channels::Scanning;
-use crate::level::{Counts, Lanes, Start};
-use crate::memory::{
-    ARBITER, BUFFERS, Between, Bridge, CONTROLLER, Caps, CountedAsks, Dma, GROUPS, HEARD,
-    LONGEST_RECEIVED, MACHINE, NetPort, OfImage, OfPlaces, OfRadio, OfStation, OfUnits, On, Places,
-    RECEIVE_BUFFERS, Ring, STAGING, Stages, Station, Table,
+use crate::memory::{LONGEST_RECEIVED, RECEIVE_BUFFERS};
+use crate::port::radio_of_a_role;
+use crate::session::{self as shared, ROUNDS_A_TURN};
+
+mod channels;
+pub use channels::{Scan, ScanRefused, Scanning, scanned, wide};
+
+/// The channels of the station.
+pub type On = StationChannel<Caps>;
+
+/// The group keys and the receive agreements of its interface.
+pub(crate) const GROUPS: usize = 2;
+/// The receive agreements that the access point may have at once, each of a TID.
+///
+/// It asks for a TID as it has a frame of it, and no timeout ends what was granted. With one for all of them whoever asked
+/// first had it as long as the link stood: an access point whose address server sends by TID 7 had asked for that before
+/// TID 0, which was declined for good. Its data came frame by frame, 21.7 Mbit/s at 40 MHz, and 60 of 60 offered where
+/// TID 0 had asked first. It asked for TID 7 first in five of six associations behind a reset of the board. The vendor's
+/// driver gives a station four, of the hardware's eight (`ampdu_alloc_rx_ba_index`, entries 0 to 3).
+///
+/// Their windows together retain no more than one of them: past that the oldest hole gives way, so what the network and
+/// the controller are lent has its places ([`STAGING`]).
+/// Where each frame comes alone every request is declined.
+///
+/// SOURCE(esp32s31): `HW_S31_ONE_RECEIVE_AGREEMENT_FOR_ALL_TIDS_20261231`.
+pub(crate) const RECEIVE_AGREEMENTS: u8 = if WINDOW > 1 { 4 } else { 0 };
+/// The places for them: the engine has one where none is granted, too.
+const AGREEMENTS: usize = if WINDOW > 1 {
+    RECEIVE_AGREEMENTS as usize
+} else {
+    1
 };
-use crate::network::Net;
-use crate::numbers::{RING, WINDOW};
-use crate::parts::{self, Identity, SessionParts};
+/// The brand of the station's lane.
+pub(crate) type OfStation = oer_portable_memory_placement::Right<Next<OfImage>>;
+pub(crate) type OfRadio = oer_portable_memory_placement::Right<OfImage>;
+pub(crate) type OfUnits = oer_portable_memory_placement::Right<Next<Next<OfImage>>>;
+/// The program's rights behind the radio's lanes.
+pub type OfPlaces = Next<Next<Next<OfImage>>>;
+
+radio_of_a_role! {
+    layout: StationLayout<GROUPS, AGREEMENTS>,
+    peers: 1,
+    engine_s_own: 1,
+    blocks: [0 => block],
+    engine: Engine,
+    lanes: station::RadioEnd<'static, OfStation, OwnFrame, Caps>,
+    network: bridge::Interface::Station,
+    address: station,
+    agreements: BankShare::new(RECEIVE_AGREEMENTS),
+}
+
+/// The rates of the link, by the family's policy.
+type Rates = EspressifRateControl<Caps>;
+pub(crate) type Engine<'r, 'h, 'p, 'id, T> = EngineOfStation<
+    'r,
+    'id,
+    RolePort<'h, 'p, 'id, T>,
+    Rates,
+    LENT,
+    GROUPS,
+    AGREEMENTS,
+    MSDU,
+    MPDU,
+    BUFFERS,
+    STAGING,
+    WINDOW,
+    StationTicket<OfStation>,
+>;
+
+/// The octets of an engine over the table `T`, with its tables: its type names an installation, so no
+/// static does.
+pub const fn engine_octets<T: Table>() -> usize {
+    size_of::<RoomOf<Engine<'static, 'static, 'static, 'static, T>>>()
+}
+/// What the controller's side is over.
+pub struct Station;
+impl Composed for Station {
+    type Channel = On;
+    type Block = OwnFrame;
+    type Unit = Unit;
+    type Meta = Meta;
+    type Down = Release;
+    type OfRadio = OfRadio;
+    type OfStation = OfStation;
+    type OfUnits = OfUnits;
+}
+
+type RadioLane = radio::RadioLane<OfRadio, PortOn>;
+type StationLane =
+    Circulation<StationWord<OwnFrame, Caps>, EndWord<OwnFrame, Caps>, STATION_COMMANDS>;
+
+const ARBITER: usize = size_of::<ArbiterOf<'static, Station>>();
+const MACHINE: usize = size_of::<MachineOf<'static, 'static, 'static, Station>>();
+const CONTROLLER: usize = size_of::<ControllerOf<'static, 'static, 'static, 'static, Station>>();
+
+/// All that the radio has in memory that a cache may stand before, in one static of the image's. `ENGINE` is
+/// [`engine_octets`].
+pub struct Places<T: Table, const ENGINE: usize> {
+    radio: RadioPlaces<T>,
+    engine: Ground<ENGINE>,
+    key: MaybeUninit<NewKey>,
+    group: MaybeUninit<GroupWord>,
+    facts: MaybeUninit<LinkFacts<Caps>>,
+    radio_lane: RadioLane,
+    station_lane: StationLane,
+    desk: Desk<Caps>,
+    curve: Exchange<Question<StationAsker>, Completion<StationAsker>>,
+    arbiter: Ground<ARBITER>,
+    machine: Ground<MACHINE>,
+    controller: Ground<CONTROLLER>,
+}
+
+impl<T: Table, const ENGINE: usize> Places<T, ENGINE> {
+    /// The places, empty.
+    pub const fn new() -> Self {
+        Self {
+            radio: RadioPlaces::new(),
+            engine: zeroed(),
+            key: MaybeUninit::uninit(),
+            group: MaybeUninit::uninit(),
+            facts: MaybeUninit::uninit(),
+            radio_lane: Circulation::new(),
+            station_lane: Circulation::new(),
+            desk: Desk::new(),
+            curve: Exchange::new(),
+            arbiter: zeroed(),
+            machine: zeroed(),
+            controller: zeroed(),
+        }
+    }
+}
+
+impl<T: Table, const ENGINE: usize> Default for Places<T, ENGINE> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// What the station says of itself as it associates, of the image's set and of its receive side.
 pub const ASSOCIATION: AssociationCapabilities =
@@ -117,10 +216,6 @@ impl Settings {
     }
 }
 
-/// How much of a pre-shared key a turn of the controller's task takes: 82 us of the hash engine from its
-/// 240 MHz reference, and the whole key 45 ms of turns (`HW726_S31_PASSWORD_KEY_20261228`).
-const ROUNDS_A_TURN: RoundsATurn = RoundsATurn::new(const { NonZeroU16::new(16).unwrap() });
-
 /// The rates of 802.11b and 802.11g, which the port sends and receives.
 const RATES: Set<SupportedRate> = Set::all();
 /// Those that a station of 2.4 GHz marks as basic.
@@ -132,15 +227,6 @@ const BASIC: Set<SupportedRate> = SupportedRate::Dsss1M
     .union(SupportedRate::Cck5M5.set())
     .union(SupportedRate::Cck11M.set());
 
-/// The state that the receive path and the bridge to the network read and write without the cache, each in a static of the image's.
-pub struct Uncached<T: Table, const PORT: usize> {
-    pub ring: Lies<'static, MaybeUninit<Ring>>,
-    pub stages: Lies<'static, Stages>,
-    pub between: Lies<'static, Between>,
-    pub port: Lies<'static, Ground<PORT>>,
-    pub bridge: Lies<'static, Bridge<T>>,
-}
-
 /// The rights of the controller's lanes.
 pub struct LaneRights {
     radio: OfRadio,
@@ -149,7 +235,7 @@ pub struct LaneRights {
 }
 
 /// They, and the rights behind them.
-pub fn lanes(rights: Rights<OfImage>) -> (Rights<OfPlaces>, LaneRights) {
+pub fn lanes(rights: ProgramRights<OfImage>) -> (ProgramRights<OfPlaces>, LaneRights) {
     let (radio, rights) = rights.next();
     let (station, rights) = rights.next();
     let (units, rights) = rights.next();
@@ -161,31 +247,18 @@ pub fn lanes(rights: Rights<OfImage>) -> (Rights<OfPlaces>, LaneRights) {
     (rights, lanes)
 }
 
-/// What the start has of the chip for the radio.
-pub struct Found {
-    pub radio: RadioParts,
-    /// The radio's share of the clock tree.
-    pub reference: Reference,
-    /// What the MAC's handler latches.
-    pub seen: MacSeen,
-    pub identity: Identity,
-    pub cycles: CycleCounter,
-    pub clock: SystemClock,
-}
-
 /// The application's ends.
 pub type Asks = application::Asks<'static, Caps>;
-/// The ends of the curve engine's owner: a handshake, for which an access point waits, before a token.
-pub type CurveAnswers = (CurveAnswer<StationAsker>, (CurveAnswer<TokenAsker>, ()));
-type CurveAnswer<A> = Answering<'static, Question<A>, Completion<A>>;
+/// The ends of the curve engine's owner.
+pub type CurveAnswers = shared::CurveAnswers<StationAsker>;
 
 /// The radio, put together: each part for its task.
 pub struct Made<T: Table, const ENGINE: usize, const PORT: usize> {
-    /// For [`data_level`](crate::data_level).
+    /// For [`data_level`].
     pub level: Start<T, ENGINE, PORT>,
     pub session: Session<T>,
     pub controller: Controller<T>,
-    /// The questions for the curve's engine, for [`curve`](oer_protocols_ieee80211_runtime::curve::serve).
+    /// The questions for the curve's engine, for [`curve`](crate::curve).
     pub curve: CurveAnswers,
     /// The application's ends.
     pub asks: Asks,
@@ -195,15 +268,6 @@ pub struct Made<T: Table, const ENGINE: usize, const PORT: usize> {
     pub counted: CountedAsks<T>,
     /// The port of the network behind the station.
     pub net: &'static mut NetPort<T>,
-}
-
-/// The session's side, everything off.
-pub struct Session<T: Table> {
-    parts: SessionParts,
-    link: SessionLink<T::Notify>,
-    release: Answering<'static, Release, ()>,
-    policy: session::RfPolicy,
-    cycles: CycleCounter,
 }
 
 /// The controller's side.
@@ -231,162 +295,76 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
     settings: &'static Settings,
     notify: impl Fn() -> T::Notify,
 ) -> Made<T, ENGINE, PORT> {
-    let Found {
-        radio,
-        reference,
-        seen,
-        identity,
-        cycles,
-        clock,
-    } = found;
-    let (parts, walker) = parts::split(radio, reference);
-    let (link, session_link) = places.link.write(Link::new(&notify)).split();
-
-    // The receive side: the ring's buffers first, then the station's own block, then the transmit side's, and the
-    // rest are spares.
-    let Dma {
-        arena,
-        fresh,
-        rx,
-        tx,
-    } = dma;
-    let ([handles @ .., own], mut fresh) = fresh.first::<{ RING + 1 }>();
-    let book = Book::place(&mut places.book, CONTENDER_QUEUES);
-    // The first is the station's own for good, and the others are the port's to lend.
-    let block = book.block(Index::constant::<0>(), TxRoom::of(arena.whole(own)));
-    for (at, room) in Index::<BUFFERS>::every().skip(1).zip(fresh.by_ref()) {
-        book.give(at, TxRoom::of(arena.whole(room)));
-    }
-    let (at, down) = ReceiveQueues::open(uncached.between, places.long.each_mut(), fresh);
-    let ring = RingRest::new(
-        Occupied::fill(
-            &mut places.ring,
-            RxRingParts {
-                table: rx,
-                walker,
-                arena,
-                ring: handles,
-            },
-        ),
-        uncached.ring,
-        cycles,
-    );
-    let rx = RxSide::new::<BUFFERS>(arena, uncached.stages, down);
-
-    // The bridge to the network.
-    let bridge = uncached.bridge.into_mut();
-    let lanes = bridge.lanes.write(BridgeLanes::new(
-        AtomicWaker::new(),
-        AtomicWaker::new(),
-        notify(),
-        notify(),
-        notify(),
-        notify(),
-    ));
-    let (net_radio, net) = lanes.split(
-        &mut bridge.marks,
-        (&mut places.net_radio, &mut places.net_port),
-        Interface::Station,
-    );
-
-    // The lanes of the controller.
-    let whole = places.radio_lane.split(Grant::of(of_radio));
-    let radio_end = radio::RadioEnd {
-        commands: whole.receive,
-        ends: whole.raise,
-    };
-    let radio_up = radio::ControllerEnd {
-        commands: whole.send,
-        ends: whole.take,
-    };
-    let radio_tickets = RadioTickets::of(whole.tickets);
-    let whole = places.station_lane.split(Grant::of(of_station));
-    let station_end = station::RadioEnd {
-        commands: whole.receive,
-        ends: whole.raise,
-    };
-    let station_up = station::ControllerEnd {
-        commands: whole.send,
-        ends: whole.take,
-    };
-    let station_tickets = StationTickets::of(whole.tickets);
-    let whole = places.unit_lane.split(Grant::of(of_units));
-    let up = Up::new(RadioUnits {
-        desk: UnitDesk::new::<WINDOW, STAGING>(whole.tickets, Shares::constant::<2, 3, 4>()),
-        units: whole.send,
-        read: whole.take,
-    });
-    let units = ControllerUnits {
-        units: whole.receive,
-        read: whole.raise,
-    };
-    let (asks, answers) = places.desk.split();
-    let (ask_curve, curve) = places.curve.split();
-    let (secrets, secret_answers) = places.secret.split();
-    let (ask_token, token) = places.token.split();
-    let (ask_down, release) = places.down.split();
-    let told: &'static AtomicWaker = &places.told;
-    let desk = places
-        .counted
-        .write(Exchange::with_notifies(notify(), AtomicWaker::new()));
-    let (counted, counts) = desk.split();
-
-    Made {
-        level: Start {
-            seen,
-            link,
-            ring,
-            at,
-            rx,
-            book,
-            arena,
-            table: tx,
+    let identity = found.identity;
+    let lane = places.radio_lane.split(Grant::of(of_radio));
+    let of_the_station = places.station_lane.split(Grant::of(of_station));
+    let Laid {
+        level,
+        session,
+        units,
+        blocks: [block],
+        told,
+        under_the_port,
+        secrets,
+        secret_answers,
+        ask_token,
+        token,
+        making,
+        counted,
+        net,
+    } = laid(
+        &mut places.radio,
+        Laying {
+            uncached,
             engine: &mut places.engine,
-            port: uncached.port,
-            air: &mut places.air,
-            fragments: &mut places.fragments,
-            net: Net(net_radio),
-            lanes: Lanes {
-                radio: radio_end,
-                station: station_end,
-                up,
-                told,
+            dma,
+            found,
+            of_units,
+            radio: radio::RadioEnd {
+                commands: lane.receive,
+                ends: lane.raise,
             },
-            counts: Counts(counts),
-            notify: notify(),
-            identity,
+            role: station::RadioEnd {
+                commands: of_the_station.receive,
+                ends: of_the_station.raise,
+            },
+            rf: settings.rf,
             cap: settings.scan.cap,
             first: settings.first.supported(),
-            cycles,
-            clock,
         },
-        session: Session {
-            parts,
-            link: session_link,
-            release,
-            policy: settings.rf,
-            cycles,
-        },
+        &notify,
+    );
+    let (asks, answers) = places.desk.split();
+    let (ask_curve, curve) = places.curve.split();
+    Made {
+        level,
+        session,
         controller: Controller {
             program: Program {
                 ends: Ends {
-                    radio: radio_up,
-                    station: station_up,
+                    radio: radio::ControllerEnd {
+                        commands: lane.send,
+                        ends: lane.take,
+                    },
+                    station: station::ControllerEnd {
+                        commands: of_the_station.send,
+                        ends: of_the_station.take,
+                    },
                     units,
                 },
                 rest: AtRest {
-                    radio: radio_tickets,
-                    station: station_tickets,
+                    radio: RadioTickets::of(lane.tickets),
+                    station: StationTickets::of(of_the_station.tickets),
                     block,
                     link: &mut places.facts,
                     pairwise: &mut places.key,
                     group: &mut places.group,
                     curve: ask_curve,
-                    under_the_port: ask_down,
+                    under_the_port,
                 },
                 answers,
                 secrets: (secret_answers, ask_token),
-                making: &mut places.making,
+                making,
                 rounds: ROUNDS_A_TURN,
                 down: Release,
             },
@@ -405,47 +383,6 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
         secrets,
         counted,
         net,
-    }
-}
-
-impl<T: Table> Session<T> {
-    /// The radio's session, which its task awaits for good: the PHY, the sensor's use and Wi-Fi's power and
-    /// clocks, everything off until the port asks for its MAC.
-    ///
-    /// Its future is neither let go nor leaked. Dropped, it takes Wi-Fi's clocks and power from under a port that may
-    /// have its MAC yet. Leaked (`core::mem::forget`), it leaves the PHY and Wi-Fi as they stand until the
-    /// chip's reset, and nobody answers the port. The way down is the application's: it asks for the radio's stop.
-    pub fn run(self, timer: &impl Timer) -> impl Future<Output = ()> {
-        let Self {
-            mut parts,
-            mut link,
-            mut release,
-            policy,
-            cycles,
-        } = self;
-        async move {
-            let timer = PhyTimer::new(timer, cycles);
-            let mut phy = MaybeUninit::uninit();
-            let phy = PhyPlace::place(&mut phy, &mut parts.clocks, &mut parts.phy, &timer);
-            pinned!(
-                session = session::session(
-                    session::Radio {
-                        place: phy,
-                        sensor: TemperatureSensor::take(
-                            &mut parts.sensor,
-                            &mut parts.sensor_supply
-                        ),
-                        timer: &timer,
-                    },
-                    parts.wifi,
-                    &mut link,
-                    &mut release,
-                    &policy,
-                    NoopPhyObserver,
-                )
-            );
-            session.await
-        }
     }
 }
 
@@ -478,7 +415,7 @@ impl<T: Table> Controller<T> {
                     program,
                     grounds,
                     (|| settings.config(&identity), &policies),
-                    Lending {
+                    ControllerLent {
                         engines,
                         random,
                         events,
@@ -492,9 +429,4 @@ impl<T: Table> Controller<T> {
             match served.await {}
         }
     }
-}
-
-/// Serve the questions for the curve's engine for good.
-pub async fn curve(engine: &mut impl CurveEngine, mut answers: CurveAnswers) {
-    curve::serve(engine, &mut answers).await
 }

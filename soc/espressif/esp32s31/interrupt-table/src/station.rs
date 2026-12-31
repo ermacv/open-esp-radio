@@ -28,7 +28,7 @@ use oer_soc_espressif_esp32s31_hal::peripherals::timer_group::{
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, PendLines};
 use oer_soc_espressif_esp32s31_hal::system::radio_parts::RadioParts;
-use oer_soc_espressif_esp32s31_ieee80211 as radio;
+use oer_soc_espressif_esp32s31_ieee80211::{self as shared, station as radio};
 use oer_soc_espressif_family_interrupt_table::{Closed, Here, Leaves, Line, Pend, WithPend};
 use oer_soc_espressif_family_platform_executor::account::in_handler;
 use oer_soc_espressif_family_platform_executor::level::{self, LevelTimer, OwnLevel};
@@ -68,20 +68,20 @@ pub(crate) fn wifi_interrupt(part: &mut WifiPart, here: Here<'_, WifiToken>) -> 
 
 /// What an image hears of the engine's decisions: one of the `trace` class its chains, and any other nothing.
 #[cfg(oer_trace)]
-pub type Heard = radio::Chains;
+pub type Heard = shared::Chains;
 #[cfg(not(oer_trace))]
 pub type Heard = ();
 
 /// The rows of this table that the radio is over.
 pub struct Table;
 
-impl radio::Table for Table {
+impl shared::Table for Table {
     type Notify = LevelNotify<Esp32s31, DataTask, DataAlarmToken, WakeToken, DataLinePend>;
     type Line<'h> = Closed<'h, WifiToken, 0>;
     #[cfg(not(feature = "network-on-hart-1"))]
-    type Network = radio::BelowTheLevel;
+    type Network = shared::BelowTheLevel;
     #[cfg(feature = "network-on-hart-1")]
-    type Network = radio::OnItsOwnHart;
+    type Network = shared::OnItsOwnHart;
     type Copied = Away<'static, NetworkBrand, BLOCK>;
     type Heard = Heard;
 }
@@ -192,13 +192,13 @@ pub struct Devices {
 /// The station, each part for its task. The data's level runs already, and has nothing to do until the
 /// controller asks.
 pub struct Station {
-    pub session: radio::Session<Table>,
+    pub session: shared::Session<Table>,
     pub controller: radio::Controller<Table>,
     pub curve: Curve,
     /// The application's ends.
     pub asks: radio::Asks,
     /// The application's end for the secret of a network.
-    pub secrets: radio::Asker<'static>,
+    pub secrets: shared::Asker<'static>,
     /// The application's end for what the data's level counted.
     pub counted: radio::CountedAsks<Table>,
     /// The right to make the network behind the station.
@@ -233,7 +233,7 @@ impl Curve {
                 EccWaits::new(&mut hears, timer),
                 cycles,
             );
-            radio::curve(&mut engine, answers).await;
+            shared::curve(&mut engine, answers).await;
         }
     }
 }
@@ -249,7 +249,7 @@ pub fn start(
     rights: Rights<First>,
     rows: Rows,
     devices: Devices,
-    (identity, clock): (radio::Identity, SystemClock),
+    (identity, clock): (shared::Identity, SystemClock),
     settings: &'static radio::Settings,
 ) -> Result<(Station, Rights<OfProgram>), StartFault> {
     let Devices {
@@ -311,7 +311,7 @@ pub fn start(
             bridge: BRIDGE.take(bridge),
         },
         dma,
-        radio::Found {
+        shared::Found {
             radio: hardware,
             reference,
             seen,
