@@ -403,6 +403,10 @@ async fn live<'id, 'w>(
                                 window.busy = measured_word(bank.wrapping_add(4));
                             }
                             Reply::Host(Answer::ChannelWatched(ChannelWatched::Watched(windows)))
+                        } else if asked >> 24 == 0xf6 {
+                            Reply::Host(Answer::ChannelWatched(ChannelWatched::Watched(statuses(
+                                asked,
+                            ))))
                         } else if asked >> 24 == 0xf4 {
                             Reply::Host(Answer::ChannelWatched(ChannelWatched::Watched(
                                 radio.dozes(asked, timer).await,
@@ -833,43 +837,51 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         let mut went = 0_u16;
         for _ in 0..asked.times {
             for at in 0..7 {
-                let Some(after_micros) = asked.frame(at, third).map(|frame| frame.goes().2) else {
-                    continue;
-                };
-                if after_micros > 0 {
-                    let until = timer
-                        .now()
-                        .saturating_add(Duration::from_micros(after_micros.into()));
-                    while timer.now() < until {
-                        if let Passed::NeedsStop = self.pass(timer, timer.wait_until(until)).await {
-                            return Probed::Sent(went);
-                        }
-                    }
-                }
-                let Some(bound) = timer.now().checked_add(BOUND) else {
-                    return Probed::Sent(went);
-                };
                 let Some(frame) = asked.frame(at, third) else {
                     continue;
                 };
-                match role::raw(self.on(timer.now()), &frame) {
-                    Ok(owed) => self.owed = self.owed.and(owed),
+                match self.sends_raw(&frame, timer).await {
+                    Ok(true) => went = went.saturating_add(1),
+                    Ok(false) => return Probed::Sent(went),
                     Err(refusal) => return Probed::Refused(refusal),
-                }
-                loop {
-                    let (owed, end) = role::probed(self.on(timer.now()));
-                    self.owed = self.owed.and(owed);
-                    if end.is_some() {
-                        went = went.saturating_add(1);
-                        break;
-                    }
-                    if self.pass(timer, timer.wait_until(bound)).await.ends() {
-                        return Probed::Sent(went);
-                    }
                 }
             }
         }
         Probed::Sent(went)
+    }
+
+    /// MEASURE: one frame of the host's, behind its rest: whether it ended.
+    async fn sends_raw(
+        &mut self,
+        frame: &service::Raw,
+        timer: &DataTimer<'_>,
+    ) -> Result<bool, Refusal> {
+        let after_micros = frame.goes().2;
+        if after_micros > 0 {
+            let until = timer
+                .now()
+                .saturating_add(Duration::from_micros(after_micros.into()));
+            while timer.now() < until {
+                if let Passed::NeedsStop = self.pass(timer, timer.wait_until(until)).await {
+                    return Ok(false);
+                }
+            }
+        }
+        let Some(bound) = timer.now().checked_add(BOUND) else {
+            return Ok(false);
+        };
+        let owed = role::raw(self.on(timer.now()), frame)?;
+        self.owed = self.owed.and(owed);
+        loop {
+            let (owed, end) = role::probed(self.on(timer.now()));
+            self.owed = self.owed.and(owed);
+            if end.is_some() {
+                return Ok(true);
+            }
+            if self.pass(timer, timer.wait_until(bound)).await.ends() {
+                return Ok(false);
+            }
+        }
     }
 
     /// MEASURE: an HE association of the identifier, and the counts.
@@ -938,6 +950,17 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     async fn probes(&mut self, asked: service::Probe, timer: &DataTimer<'_>) -> Probed {
         match asked.measure {
             Some(service::Measure::Cycle(cycle)) => return self.cycles(&cycle, timer).await,
+            Some(service::Measure::Frames(frame, times)) => {
+                let mut went = 0_u16;
+                for _ in 0..times {
+                    match self.sends_raw(&frame, timer).await {
+                        Ok(true) => went = went.saturating_add(1),
+                        Ok(false) => break,
+                        Err(refusal) => return Probed::Refused(refusal),
+                    }
+                }
+                return Probed::Sent(went);
+            }
             Some(service::Measure::Count(install)) => return self.triggers(install),
             None => {}
         }
@@ -1642,4 +1665,66 @@ fn turned(asked: u32) -> (u32, u32) {
         measure_word(address, before ^ bit);
     }
     (before, measured_word(address))
+}
+
+/// MEASURE (tasks/772, 19): the words of the buffer status. What is written lies in 23:20: 0 and 1, the software's and the
+/// hardware's value of the queue in 19:17, sixteen octets a step in 16:0; 2, the valid bits in 7:0 and the TIDs let go for a
+/// Trigger in 15:8; 3, bits 9:0 of 0x20104c7c and BSR_ENABLE in 10; 4, the TID of an empty queue in 3:0, its use in 4 and
+/// bits 22:21 in 6:5, of 0x20104db8; 5, BSR_UPDATE_ENABLE of 0x20104c80; 15, nothing. The words as they stand behind it:
+/// the eight queues' (hardware's, software's), then 0x20104c7c and 0x20104c80, 0x20104db8 and 0x20104e04, 0x201043a0 and a4,
+/// a8 and 0x20104394.
+fn statuses(asked: u32) -> [service::Window; service::WINDOWS] {
+    use oer_portable_machine_mmio::{measure_word, measured_word};
+    const OPTIONS: usize = 0x2010_4c7c;
+    const DEFAULTS: usize = 0x2010_4c80;
+    const CONTROL: usize = 0x2010_4db8;
+    let at = |queue: usize, side: usize| {
+        0x2010_4d74_usize
+            .wrapping_add(queue.wrapping_mul(8))
+            .wrapping_add(side.wrapping_mul(4))
+    };
+    let queue = (asked >> 17 & 7) as usize;
+    let change = |word: usize, mask: u32, bits: u32| {
+        measure_word(word, measured_word(word) & !mask | bits & mask);
+    };
+    match asked >> 20 & 15 {
+        0 => change(at(queue, 1), 0xf_ffff, (asked & 0x1_ffff) << 4),
+        1 => change(at(queue, 0), 0xf_ffff, (asked & 0x1_ffff) << 4),
+        2 => change(
+            CONTROL,
+            0xff | 0xff << 13,
+            asked & 0xff | (asked >> 8 & 0xff) << 13,
+        ),
+        3 => change(
+            OPTIONS,
+            0x3ff | 1 << 15,
+            asked & 0x3ff | (asked >> 10 & 1) << 15,
+        ),
+        4 => change(
+            CONTROL,
+            0x1f << 8 | 3 << 21,
+            (asked & 0x1f) << 8 | (asked >> 5 & 3) << 21,
+        ),
+        5 => change(DEFAULTS, 1 << 27, (asked & 1) << 27),
+        _ => {}
+    }
+    let mut told = [service::Window::default(); service::WINDOWS];
+    let mut words = (0..8_usize)
+        .flat_map(|queue| [at(queue, 0), at(queue, 1)])
+        .chain([
+            OPTIONS,
+            DEFAULTS,
+            CONTROL,
+            0x2010_4e04,
+            0x2010_43a0,
+            0x2010_43a4,
+            0x2010_43a8,
+            0x2010_4394,
+        ])
+        .map(measured_word);
+    for window in told.iter_mut().take(12) {
+        window.lasted = words.next().unwrap_or(0);
+        window.busy = words.next().unwrap_or(0);
+    }
+    told
 }

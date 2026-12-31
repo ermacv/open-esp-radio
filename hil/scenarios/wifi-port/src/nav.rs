@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Need};
 use oer_hil_services_wifi_port::{
-    Air, COLOR, Cycle, Join, Measure, Move, Moved, Probe, Probed, Protection, Reserves, Stay,
-    Traffic,
+    Air, COLOR, Cycle, Join, Measure, Move, Moved, Probe, Probed, Protection, Raw, Reserves, Stay,
+    Traffic, WatchChannel,
     Who::{self, Ap, Nobody, Stranger, Third},
     Width,
 };
@@ -22,6 +22,11 @@ pub(crate) const CASES: Group = Group::built(
             name: "two-navs",
             within: Duration::from_secs(420),
             run: two_navs,
+        },
+        Case {
+            name: "status",
+            within: Duration::from_secs(120),
+            run: status,
         },
         Case {
             name: "doze-behind",
@@ -226,7 +231,6 @@ const HELD: [Held; 18] = [
 /// MEASURE (tasks/772, 14): one board sends the long PPDU and the Trigger behind it, so that nothing collides: a thousand of
 /// each row, of which every one is to come.
 fn doze_behind(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    use oer_hil_services_wifi_port::WatchChannel;
     let [asks, speaks] = STATIONS;
     meet(cx, Width::Mhz20)?;
     let listening = ear::the_laptop_listens(cx, "doze-behind.pcap", CHANNEL)?;
@@ -279,7 +283,6 @@ fn doze_behind(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// MEASURE (tasks/772, 14): whether the asked board's receiver rests within a long PPDU of its network's color to another
 /// station, by its own words; and whether the access point's Triggers, which go right behind those PPDUs, come to it.
 fn doze(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    use oer_hil_services_wifi_port::WatchChannel;
     let [asks, speaks] = STATIONS;
     meet(cx, Width::Mhz20)?;
     let none = Cycle {
@@ -436,7 +439,7 @@ fn navs_held(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// has no HE association and drops it by any, so that it answers the third board's RTS.
 fn navs_ended(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let [asks, speaks] = STATIONS;
-    met(cx, Width::Mhz20, CHANNEL.primary(), true)?;
+    let _asked = met(cx, Width::Mhz20, CHANNEL.primary(), true)?;
     let none = Cycle {
         reserves: None,
         ended_by: None,
@@ -515,7 +518,6 @@ fn navs_ended(cx: &mut Cx<'_>) -> Result<(), Failure> {
 
 /// MEASURE: what became of the field: as it stands in the sender's word, and as it came to the other board.
 fn navs_field(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    use oer_hil_services_wifi_port::WatchChannel;
     let [_, speaks] = STATIONS;
     meet(cx, Width::Mhz20)?;
     let listening = ear::the_laptop_listens(cx, "navs-field.pcap", CHANNEL)?;
@@ -739,15 +741,15 @@ fn meet(cx: &mut Cx<'_>, width: Width) -> Result<(), Failure> {
 
 /// The same, the speaker on `spoken`, 20 MHz wide where that is not the boards' own.
 fn meet_with(cx: &mut Cx<'_>, width: Width, spoken: u8) -> Result<(), Failure> {
-    met(cx, width, spoken, false)
+    met(cx, width, spoken, false).map(|_| ())
 }
 
 /// The same; `each_other`, the third board is linked with the speaker, and not with the network's access point.
-fn met(cx: &mut Cx<'_>, width: Width, spoken: u8, each_other: bool) -> Result<(), Failure> {
+fn met(cx: &mut Cx<'_>, width: Width, spoken: u8, each_other: bool) -> Result<[u8; 6], Failure> {
     let [asks, speaks] = STATIONS;
     boot(cx)?;
     let third = start(cx, AP)?.station;
-    let _asked = start(cx, asks)?;
+    let asked = start(cx, asks)?.station;
     let speaker = start(cx, speaks)?.station;
     let of_the_third = if each_other { speaker } else { Cycle::AP };
     if width == Width::Mhz40 {
@@ -778,7 +780,7 @@ fn met(cx: &mut Cx<'_>, width: Width, spoken: u8, each_other: bool) -> Result<()
     }
     let first = count(cx, Some(Cycle::AID))?;
     keep(cx, asks, "installed", &first);
-    Ok(())
+    Ok(asked)
 }
 
 const fn cycles(cycle: Cycle) -> Probe {
@@ -855,4 +857,201 @@ fn count(cx: &mut Cx<'_>, install: Option<u16>) -> Result<[u16; 4], Failure> {
         Probed::Counts(counts) => Ok(counts),
         other => Err(Failure::Fail(format!("{other:?}"))),
     }
+}
+
+/// MEASURE (tasks/772, 19): the words of a row, and what they are for.
+type Words = (&'static str, &'static [u32]);
+/// Sixteen octets a step.
+const fn software(queue: u32, octets: u32) -> u32 {
+    0xf600_0000 | queue << 17 | octets >> 4
+}
+const fn hardware(queue: u32, octets: u32) -> u32 {
+    0xf610_0000 | queue << 17 | octets >> 4
+}
+const fn valid(queues: u32, tids: u32) -> u32 {
+    0xf620_0000 | tids << 8 | queues
+}
+const fn options(low: u32, enabled: u32) -> u32 {
+    0xf630_0000 | enabled << 10 | low
+}
+const fn empty(bits: u32) -> u32 {
+    0xf640_0000 | bits
+}
+const fn update(enabled: u32) -> u32 {
+    0xf650_0000 | enabled
+}
+const READ: WatchChannel = WatchChannel {
+    micros: 0xf6f0_0000,
+};
+/// As `hal_he_bsr_init` leaves them: the comparison's method 1, QOS_DATA_UPDATE_BSR and both IGNORE_VALID.
+const AS_RUN: u32 = 0x1c1;
+/// Each row from the same state.
+const PLAIN: [u32; 20] = [
+    software(0, 0),
+    software(1, 0),
+    software(2, 0),
+    software(3, 0),
+    software(4, 0),
+    software(5, 0),
+    software(6, 0),
+    software(7, 0),
+    hardware(0, 0),
+    hardware(1, 0),
+    hardware(2, 0),
+    hardware(3, 0),
+    hardware(4, 0),
+    hardware(5, 0),
+    hardware(6, 0),
+    hardware(7, 0),
+    valid(0, 0),
+    options(AS_RUN, 1),
+    empty(0),
+    update(1),
+];
+const S0: u32 = software(0, 1_600);
+const S1: u32 = software(1, 3_200);
+const S2: u32 = software(2, 6_400);
+const S3: u32 = software(3, 12_800);
+const E4: u32 = software(4, 25_600);
+const E5: u32 = software(5, 51_200);
+const E6: u32 = software(6, 102_400);
+const E7: u32 = software(7, 204_800);
+const STATUS: [Words; 24] = [
+    ("empty", &[]),
+    ("software-0", &[S0]),
+    ("software-0-valid", &[S0, valid(1, 0)]),
+    ("software-1-valid", &[S1, valid(2, 0)]),
+    ("software-2-valid", &[S2, valid(4, 0)]),
+    ("software-3-valid", &[S3, valid(8, 0)]),
+    ("software-four", &[S0, S1, S2, S3]),
+    ("software-four-valid", &[S0, S1, S2, S3, valid(15, 0)]),
+    (
+        "software-four-valid-tids",
+        &[S0, S1, S2, S3, valid(15, 0xff)],
+    ),
+    (
+        "software-eight-valid",
+        &[S0, S1, S2, S3, E4, E5, E6, E7, valid(255, 0)],
+    ),
+    ("hardware-0", &[hardware(0, 1_600)]),
+    ("hardware-0-valid", &[hardware(0, 1_600), valid(1, 0)]),
+    (
+        "hardware-four-valid",
+        &[
+            hardware(0, 1_600),
+            hardware(1, 3_200),
+            hardware(2, 6_400),
+            hardware(3, 12_800),
+            valid(15, 0),
+        ],
+    ),
+    ("both-0-valid", &[S0, hardware(0, 6_400), valid(1, 0)]),
+    (
+        "minds-valid",
+        &[S0, S1, S2, S3, valid(1, 0), options(0x041, 1)],
+    ),
+    (
+        "no-qos-update",
+        &[S0, S1, S2, S3, valid(15, 0), options(0x181, 1)],
+    ),
+    (
+        "no-method",
+        &[S0, S1, S2, S3, valid(15, 0), options(0x1c0, 1)],
+    ),
+    (
+        "method-2",
+        &[S0, S1, S2, S3, valid(15, 0), options(0x1c2, 1)],
+    ),
+    (
+        "method-3",
+        &[S0, S1, S2, S3, valid(15, 0), options(0x1c3, 1)],
+    ),
+    ("single", &[S0, S1, S2, S3, valid(15, 0), options(0x1d1, 1)]),
+    (
+        "disabled",
+        &[S0, S1, S2, S3, valid(15, 0), options(AS_RUN, 0)],
+    ),
+    ("no-update", &[S0, S1, S2, S3, valid(15, 0), update(0)]),
+    ("empty-tid-5", &[empty(0x15)]),
+    ("again-empty", &[]),
+];
+
+/// MEASURE (tasks/772, 19): what the asked board's MAC writes of its queues: into the QoS Control and the HE Control of its
+/// own frames, which the laptop reads; and what its words are behind Triggers that ask for it.
+fn status(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [asks, speaks] = STATIONS;
+    let own = met(cx, Width::Mhz20, CHANNEL.primary(), false)?;
+    let found = cx.device(asks)?.call(READ, STEP)?;
+    keep(cx, asks, "status/found", &found);
+    let listening = ear::the_laptop_listens(cx, "status.pcap", CHANNEL)?;
+    for (row, (name, words)) in (0_u8..).zip(STATUS) {
+        for (shape, tid, data, control) in [
+            ("null-with", 0_u8, false, true),
+            ("null-without", 0, false, false),
+            ("data-with", 0, true, true),
+            ("null-tid-5", 5, false, true),
+        ] {
+            for micros in PLAIN.iter().chain(words) {
+                let _set = cx
+                    .device(asks)?
+                    .call(WatchChannel { micros: *micros }, STEP)?;
+            }
+            let frame = Raw::Status {
+                from: own,
+                to: Cycle::AP,
+                tid,
+                high: 0xa5,
+                control,
+                data,
+                row,
+            };
+            let went = cx.device(asks)?.call(
+                Probe {
+                    frames: 0,
+                    measure: Some(Measure::Frames(frame, 3)),
+                },
+                STEP,
+            )?;
+            let behind = cx.device(asks)?.call(READ, STEP)?;
+            keep(
+                cx,
+                asks,
+                &format!("status/{name}/{shape}"),
+                &serde_json::json!({ "went": format!("{went:?}"), "behind": behind }),
+            );
+        }
+    }
+    for (name, words) in [STATUS[0], STATUS[7], STATUS[8], STATUS[12]] {
+        for (kind, of) in [(4_u8, "bsrp"), (0, "basic")] {
+            for micros in PLAIN.iter().chain(words) {
+                let _set = cx
+                    .device(asks)?
+                    .call(WatchChannel { micros: *micros }, STEP)?;
+            }
+            let ahead = cx.device(asks)?.call(READ, STEP)?;
+            let frame = Raw::Trigger {
+                ap: Cycle::AP,
+                to: [0xff; 6],
+                aid: Cycle::AID,
+                sense: false,
+                kind,
+                after_millis: 2,
+            };
+            let went = cx.device(speaks)?.call(
+                Probe {
+                    frames: 0,
+                    measure: Some(Measure::Frames(frame, 10)),
+                },
+                STEP,
+            )?;
+            let behind = cx.device(asks)?.call(READ, STEP)?;
+            keep(
+                cx,
+                asks,
+                &format!("status/{of}/{name}"),
+                &serde_json::json!({ "went": format!("{went:?}"), "ahead": ahead, "behind": behind }),
+            );
+        }
+    }
+    ear::heard(listening).map(|_| ())
 }

@@ -294,6 +294,10 @@ impl<B: Brand, const PLACE: usize, const N: usize, const BYTES: usize>
             // Every bit the entry does not name is zero, as the vendor's prepend
             // leaves it.
             entry.fill(0);
+            // MEASURE: the place for an HE Control.
+            if let Some(octet) = entry.get_mut(7) {
+                *octet = (crate::AIR.load(core::sync::atomic::Ordering::SeqCst) >> 18 & 1) as u8;
+            }
             let mut written = WifiTxMetadataEntryMut::new(entry);
             let control = written.control().with_mpdu_len(psdu.into());
             written.set_control(control);

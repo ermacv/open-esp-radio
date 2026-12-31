@@ -1355,7 +1355,14 @@ where
                             if broken {
                                 octets.next_multiple_of(4).saturating_add(3)
                             } else {
-                                octets.saturating_add(3)
+                                // MEASURE: with the HE Control that the MAC puts in.
+                                octets.saturating_add(3).saturating_add(
+                                    (oer_ip_espressif_wifi_mac_block::AIR
+                                        .load(core::sync::atomic::Ordering::SeqCst)
+                                        >> 18
+                                        & 1) as u16
+                                        * 4,
+                                )
                             }
                         }),
                     ),

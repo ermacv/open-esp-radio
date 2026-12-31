@@ -317,12 +317,24 @@ pub enum Raw {
         to: [u8; 6],
         rest_millis: u8,
     },
-    /// A Basic Trigger of `ap` for the identifier (IEEE Std 802.11ax-2021, 9.3.1.22), as tasks/750 had it.
+    /// MEASURE (tasks/772, 19): a QoS Null, or QoS Data of a hundred octets, in HE, whose second octet of the QoS Control is
+    /// the host's; `control`, with the place for an HE Control, which the MAC fills. The row is the third address' last octet.
+    Status {
+        from: [u8; 6],
+        to: [u8; 6],
+        tid: u8,
+        high: u8,
+        control: bool,
+        data: bool,
+        row: u8,
+    },
+    /// A Trigger of the kind (0, Basic; 4, BSRP) of `ap` for the identifier (IEEE Std 802.11ax-2021, 9.3.1.22), as tasks/750 had it.
     Trigger {
         ap: [u8; 6],
         to: [u8; 6],
         aid: u16,
         sense: bool,
+        kind: u8,
         after_millis: u8,
     },
 }
@@ -360,10 +372,36 @@ impl Raw {
                 put(&[0xff; 6]);
                 put(of);
             }
-            Self::Trigger {
-                ap, to, aid, sense, ..
+            Self::Status {
+                from,
+                to,
+                tid,
+                high,
+                control,
+                data,
+                row,
             } => {
-                let common = 244_u64 << 4
+                put(&[
+                    if *data { 0x88 } else { 0xc8 },
+                    1 | (*control as u8) << 7,
+                    0,
+                    0,
+                ]);
+                put(to);
+                put(from);
+                put(&[0x02, 0x6f, 0x65, 0x72, 0x01, *row]);
+                put(&[0, 0, *tid, *high]);
+            }
+            Self::Trigger {
+                ap,
+                to,
+                aid,
+                sense,
+                kind,
+                ..
+            } => {
+                let common = u64::from(*kind)
+                    | 244_u64 << 4
                     | u64::from(*sense) << 17
                     | 1 << 20
                     | 20 << 28
@@ -374,7 +412,10 @@ impl Raw {
                 put(to);
                 put(ap);
                 put(&common.to_le_bytes());
-                put(&[a, b, c, d, e, 1 << 2]);
+                put(&[a, b, c, d, e]);
+                if *kind == 0 {
+                    put(&[1 << 2]);
+                }
                 put(&[0xff; 16]);
             }
         }
@@ -403,6 +444,11 @@ impl Raw {
                 1_510,
                 Goes::ByAir(air.word()),
                 *rest_millis as u32 * 1_000,
+            ),
+            Self::Status { control, data, .. } => (
+                if *data { 100 } else { 0 },
+                Goes::ByAir(127 | (COLOR as u32) << 8 | 1 << 15 | (*control as u32) << 18),
+                1_000,
             ),
             Self::Trigger { after_millis, .. } => (0, Goes::Alone, *after_millis as u32 * 1_000),
         }
@@ -544,6 +590,7 @@ impl Cycle {
                     to: [0xff; 6],
                     aid: Self::AID,
                     sense,
+                    kind: 0,
                     after_millis: self.after_millis,
                 }),
                 None => None,
@@ -557,6 +604,8 @@ impl Cycle {
 pub enum Measure {
     /// How many of its frames ended is the answer.
     Cycle(Cycle),
+    /// The frame, so many times.
+    Frames(Raw, u8),
     /// The counts, behind an HE association of this identifier where one is named.
     Count(Option<u16>),
 }
