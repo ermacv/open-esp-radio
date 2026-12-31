@@ -94,11 +94,18 @@ pub(crate) const WITH_AN_ACCESS_POINT: Group = Group::built(
         ("b", &["he"]),
         ("c", &["he"]),
     ],
-    &[Case {
-        name: "uplink",
-        within: Duration::from_secs(200),
-        run: uplink,
-    }],
+    &[
+        Case {
+            name: "uplink",
+            within: Duration::from_secs(200),
+            run: |cx| uplink(cx, &UPLINKS),
+        },
+        Case {
+            name: "uplink-more",
+            within: Duration::from_secs(120),
+            run: |cx| uplink(cx, &MORE),
+        },
+    ],
 )
 .leasing(&NEEDS);
 
@@ -1862,6 +1869,8 @@ enum Waits {
     Alone,
     /// One frame ahead and eight behind it in one aggregate, four times.
     Together,
+    /// Seven in one aggregate, prepared at once, three times; one.
+    Seven,
 }
 /// What answers the answer.
 #[derive(Clone, Copy, PartialEq)]
@@ -1891,6 +1900,10 @@ struct Uplink {
     behind: Behind,
     /// The queue's timer of MU EDCA, by eight time units.
     timer: Option<u32>,
+    /// The AIFSN beside it.
+    waits_for: u32,
+    /// What goes by contention, unprepared, right behind the row and once the timer ended.
+    then: bool,
 }
 
 const ROOMY: u16 = 244;
@@ -1907,6 +1920,8 @@ const UPLINK: Uplink = Uplink {
     asks: (0, ROOMY, 0, 1, 0),
     behind: Behind::Nobody,
     timer: None,
+    waits_for: 3,
+    then: false,
 };
 const UPLINKS: [Uplink; 23] = [
     Uplink {
@@ -2039,6 +2054,92 @@ const UPLINKS: [Uplink; 23] = [
     },
 ];
 
+const SEVEN: Uplink = Uplink {
+    waits: Waits::Seven,
+    held: 91,
+    ..UPLINK
+};
+const LITTLE: (u8, u16, u8, u8, u8) = (0, ROOMY, 2, 1, 0);
+const MUCH: (u8, u16, u8, u8, u8) = (0, ROOMY, 7, 1, 0);
+const MORE: [Uplink; 11] = [
+    Uplink {
+        name: "seven",
+        asks: MUCH,
+        ..SEVEN
+    },
+    Uplink {
+        name: "seven-little",
+        asks: LITTLE,
+        ..SEVEN
+    },
+    Uplink {
+        name: "seven-little-again",
+        asks: LITTLE,
+        again: true,
+        ..SEVEN
+    },
+    Uplink {
+        name: "seven-little-place",
+        asks: LITTLE,
+        place: true,
+        ..SEVEN
+    },
+    Uplink {
+        name: "seven-little-acked",
+        asks: LITTLE,
+        behind: Behind::BlockAck,
+        ..SEVEN
+    },
+    Uplink {
+        name: "seven-acked",
+        asks: MUCH,
+        behind: Behind::BlockAck,
+        ..SEVEN
+    },
+    Uplink {
+        name: "seven-long",
+        asks: MUCH,
+        long: crate::Long::Full,
+        held: 660,
+        ..SEVEN
+    },
+    Uplink {
+        name: "seven-long-acked",
+        asks: MUCH,
+        long: crate::Long::Full,
+        held: 660,
+        behind: Behind::BlockAck,
+        ..SEVEN
+    },
+    Uplink {
+        name: "then-by-2",
+        asks: MUCH,
+        behind: Behind::BlockAck,
+        timer: Some(30),
+        waits_for: 2,
+        then: true,
+        ..SEVEN
+    },
+    Uplink {
+        name: "then-by-15",
+        asks: MUCH,
+        behind: Behind::BlockAck,
+        timer: Some(30),
+        waits_for: 15,
+        then: true,
+        ..SEVEN
+    },
+    Uplink {
+        name: "then-by-0",
+        asks: MUCH,
+        behind: Behind::BlockAck,
+        timer: Some(30),
+        waits_for: 0,
+        then: true,
+        ..SEVEN
+    },
+];
+
 const fn asked(what: u32, value: u32) -> u32 {
     0xf800_0000 | what << 20 | value
 }
@@ -2051,7 +2152,7 @@ fn reads(cx: &mut Cx<'_>, micros: u32) -> Result<serde_json::Value, Failure> {
 }
 
 /// MEASURE (tasks/772, 3): the data of a queue that waits for a Trigger.
-fn uplink(cx: &mut Cx<'_>) -> Result<(), Failure> {
+fn uplink(cx: &mut Cx<'_>, rows: &[Uplink]) -> Result<(), Failure> {
     let [asks, speaks] = STATIONS;
     let (ap, own) = crate::he::joined(cx, Protection::Open, Reserves::Nothing)?;
     let (ap, own) = (ap.octets(), own.octets());
@@ -2080,7 +2181,7 @@ fn uplink(cx: &mut Cx<'_>) -> Result<(), Failure> {
     };
     let _set = cx.device(speaks)?.call(quick, STEP)?;
     let mut first = 0_u16;
-    for row in UPLINKS {
+    for &row in rows {
         let (tid, queue) = match row.category {
             crate::Category::BestEffort => (0, 2),
             crate::Category::Background => (1, 3),
@@ -2093,7 +2194,7 @@ fn uplink(cx: &mut Cx<'_>) -> Result<(), Failure> {
             queue << 16
                 | row
                     .timer
-                    .map_or(0, |long| long | 3 << 8 | 1 << 12 | 1 << 13),
+                    .map_or(0, |long| long | row.waits_for << 8 | 1 << 12 | 1 << 13),
         );
         let held = asked(
             0,
@@ -2131,10 +2232,11 @@ fn uplink(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let mut sent = Vec::new();
         let mut went = Vec::new();
         let mut timers = Vec::new();
-        let bursts = if matches!(row.waits, Waits::Together) {
-            4
-        } else {
-            1
+        let bursts = match row.waits {
+            Waits::Nothing | Waits::Alone => 1,
+            Waits::Together => 4,
+            Waits::Seven if row.then => 1,
+            Waits::Seven => 3,
         };
         for _ in 0..bursts {
             // The frame ahead of the eight goes as it is; its number tells theirs.
@@ -2157,9 +2259,10 @@ fn uplink(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 Some(Raw::Acks {
                     first: Some(from), ..
                 }),
-                Waits::Together,
+                Waits::Together | Waits::Seven,
             ) = (&mut answer, row.waits)
             {
+                sets(cx, [asked(2, 1)])?;
                 // The number of the last chain's first frame, and what went with it since.
                 let one = sends(
                     cx,
@@ -2171,9 +2274,14 @@ fn uplink(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 )?;
                 first = first.saturating_add(1);
                 sent.push(one);
-                *from = last_number(cx)?.wrapping_add(2) & 0xfff;
+                *from = last_number(cx)?.wrapping_add(1) & 0xfff;
             }
-            let times = if bursts == 1 { 50 } else { 8 };
+            let times = if matches!(row.waits, Waits::Nothing | Waits::Alone) {
+                50
+            } else {
+                8
+            };
+            std::thread::sleep(Duration::from_millis(20));
             let probe = Probe {
                 frames: 0,
                 measure: Some(Measure::Uplink(triggers, answer, times)),
@@ -2186,6 +2294,18 @@ fn uplink(cx: &mut Cx<'_>) -> Result<(), Failure> {
                     let pace = crate::Pace::Every { micros: 20_000 };
                     sent.push(sends(cx, first, 8, pace, row.long, row.category)?);
                     first = first.saturating_add(8);
+                }
+                Waits::Seven => {
+                    sets(cx, [asked(2, 0)])?;
+                    sent.push(sends(
+                        cx,
+                        first,
+                        7,
+                        crate::Pace::AtOnce,
+                        row.long,
+                        row.category,
+                    )?);
+                    first = first.saturating_add(7);
                 }
                 Waits::Together => {
                     sets(cx, [asked(2, 1)])?;
@@ -2203,7 +2323,18 @@ fn uplink(cx: &mut Cx<'_>) -> Result<(), Failure> {
             timers.push(reads(cx, asked(6, 0))?);
             went.push(format!("{:?}", cx.device(speaks)?.wait(posted, STEP)?));
         }
-        if row.timer.is_some() {
+        if row.then {
+            // By an AIFSN of two and no backoff, nothing prepared: while the timer runs, and behind its end.
+            sets(cx, [held & !(1 << 18), asked(1, 2 << 14 | 2 << 10)])?;
+            for rest in [0, 320] {
+                std::thread::sleep(Duration::from_millis(rest));
+                timers.push(reads(cx, asked(6, 0))?);
+                let pace = crate::Pace::Every { micros: 5_000 };
+                sent.push(sends(cx, first, 6, pace, row.long, row.category)?);
+                first = first.saturating_add(6);
+                timers.push(reads(cx, asked(6, 0))?);
+            }
+        } else if row.timer.is_some() {
             for _ in 0..6 {
                 std::thread::sleep(Duration::from_millis(50));
                 timers.push(reads(cx, asked(6, 0))?);
