@@ -3,6 +3,7 @@ members = [
     "oer",
     "examples/formatted-text",
     "examples/log",
+    "examples/station",
     "soc/espressif/esp32s31/interrupt-table",
     "soc/espressif/esp32s31/ip/hp-sys-clkrst/block",
     "soc/espressif/esp32s31/ip/lp-aon-clkrst/block",

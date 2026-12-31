@@ -1,0 +1,40 @@
+[package]
+name = "oer-examples-station"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "An application that is a Wi-Fi station: it joins its network, leases an address, answers a ping, and waits for its router for as long as that takes"
+
+[dependencies]
+oer = { path = "../../oer", features = ["host-link", "station"] }
+oer-portable-memory-hand-over = { path = "../../portable/memory/hand-over" }
+bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics", "zeroable_maybe_uninit"] }
+embassy-futures = "0.1.2"
+heapless = "0.9.3"
+
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-portable-memory-placement = { path = "../../portable/memory/placement" }
+
+[dev-dependencies]
+oer-portable-time-model = { path = "../../portable/time/model" }
+
+[lints]
+workspace = true
+
+# What it chooses of its radio's memory; the rest follows from it. The least that has run.
+[package.metadata.open-radio.radio]
+receive-window = 4
+longest-chain = 4
+gathers = "beside-the-air"
+ring = 8
+units-over-buffers = 2
+highest-format = "ht"
+
+[package.metadata.open-radio.panic-budget]
+# Reachable panic sites by layer (the image check's `*-panics.txt`): each a
+# report with a target of 0, never a build gate.
+runtime = {}
+bootstrap = {}
