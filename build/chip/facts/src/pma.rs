@@ -3,7 +3,11 @@
 //! writes a hart's entry makes (its assembly is
 //! `oer-build-chip-render`'s).
 
-use alloc::{format, string::String, vec::Vec};
+use alloc::{
+    format,
+    string::{String, ToString as _},
+    vec::Vec,
+};
 
 use crate::{Facts, Result};
 use crate::{MemoryPlace, PmaAccess, PmaCsrs, PmaRange, PmaRegion, RegionAccess, RegionName};
@@ -186,7 +190,7 @@ impl Pma {
             if matches!(range, PmaRange::Region(PmaRegion { region, .. }) if *region == MemoryPlace::Mapped(RegionName::FlashXip))
             {
                 flash = Some(Window {
-                    number: u16::try_from(entries.len())?,
+                    number: u16::try_from(entries.len()).map_err(|error| error.to_string())?,
                     end,
                 });
             }
