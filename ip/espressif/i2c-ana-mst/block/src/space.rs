@@ -1,14 +1,8 @@
-//! The transport of the Espressif analog register space: the block codes,
-//! the byte addresses, the two hosts of the analog I2C master and the routes
-//! a chip's model gives each block. The fields of its byte registers are
-//! the shape's vocabulary, `oer-portable-bus-byte-registers`.
+//! The addresses of the analog register space, the master's two hosts and the way to each block.
 //!
-//! These are values about the hardware; they perform no access. A chip's
-//! PAC writes its generated `analog_i2c` dictionary in them, and the chip's
-//! analog bus IP block (`ip/i2c-ana-mst`) takes their hosts.
-
-#![no_std]
-#![forbid(unsafe_code)]
+//! These are values and perform no access. The fields of the space's byte registers are
+//! `oer-portable-bus-byte-registers`'s. A chip's register access crate writes its dictionary of the analog blocks in
+//! them, and its table of the routes: no code of this unit knows a block.
 
 /// One analog block's code.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -21,18 +15,19 @@ impl BlockCode {
     pub const fn code(self) -> u8 {
         self.0
     }
-    pub const fn register(self, index: u8) -> ByteAddress {
-        ByteAddress::new(self.0, index)
+    pub const fn register(self, index: u8) -> Address {
+        Address::new(self.0, index)
     }
 }
 
+/// One byte of the analog register space: its block's code and its index there.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct ByteAddress {
+pub struct Address {
     block: u8,
     index: u8,
 }
 
-impl ByteAddress {
+impl Address {
     pub const fn new(block: u8, index: u8) -> Self {
         Self { block, index }
     }
@@ -44,12 +39,14 @@ impl ByteAddress {
     }
 }
 
+/// A host of the master.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Host {
     Host0,
     Host1,
 }
 
+/// The way to an analog block: the host that serves it and how a command names it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Route {
     pub request_code: u8,
@@ -61,8 +58,8 @@ pub struct Route {
 }
 
 impl Route {
-    pub const fn address(self, index: u8) -> ByteAddress {
-        ByteAddress::new(self.command_code, index)
+    pub const fn address(self, index: u8) -> Address {
+        Address::new(self.command_code, index)
     }
     /// The read mask field's three octets, least significant first: the
     /// complement of the sixteen-bit selection with `0xff` above it. The
@@ -78,9 +75,36 @@ impl Route {
 /// reviewed comparison lanes. The mask supplies no reset or bit semantics.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CaptureRegister {
-    pub address: ByteAddress,
+    pub address: Address,
     pub mask: u8,
     pub epoch: &'static str,
+}
+
+/// One byte that a route reaches: its original request code is kept apart from the byte, for an alias may lie on another
+/// host.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Request {
+    route: Route,
+    index: u8,
+}
+
+impl Request {
+    /// The byte `index` of the block that `route` reaches.
+    pub const fn new(route: Route, index: u8) -> Self {
+        Self { route, index }
+    }
+    /// The request's route, with its original request code.
+    pub const fn route(self) -> Route {
+        self.route
+    }
+    /// The byte the request reaches.
+    pub const fn address(self) -> Address {
+        self.route.address(self.index)
+    }
+    /// The byte's index in its block.
+    pub const fn index(self) -> u8 {
+        self.index
+    }
 }
 
 #[cfg(test)]

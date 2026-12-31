@@ -886,8 +886,8 @@ mod crystal_duty {
     };
     use PbusPath::{First, Second};
     use Selector::{Bb, Rfrx, RftxA, RftxB};
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogSpace;
+    use oer_ip_espressif_i2c_ana_mst_model::AnalogAsWritten;
+    use oer_ip_espressif_i2c_ana_mst_model::AnalogSpace;
 
     /// The analog bytes of a run: the initial duty's field reads `initial`,
     /// the RFPLL's bytes read as [`Synthesizer::SHORT`] gives them, every
@@ -980,7 +980,9 @@ mod crystal_duty {
             Bytes {
                 initial,
                 reads: core::cell::Cell::new(std::collections::BTreeMap::new()),
-                rest: AnalogAsWritten::behind_the_sensor_s_power_on(),
+                rest:
+                    oer_soc_espressif_esp32s31_testing_models::analog::behind_the_sensor_s_power_on(
+                    ),
             },
         );
         devices.fe.pbus = pbus_of(pbus);
@@ -1011,8 +1013,8 @@ mod crystal_duty {
         duty: u8,
     ) {
         use crate::registers::partition::analog_master;
-        use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
-        use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed;
+        use oer_ip_espressif_i2c_ana_mst_block as analog_bus;
+        use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed;
         analog_bus::write_byte(
             analog_master(hardware),
             routed(analog_i2c::ulp_bod::xtal_duty_candidate::ADDRESS).expect("a host serves it"),
@@ -1027,8 +1029,8 @@ mod crystal_duty {
         hardware: &mut Journalled<'_, '_, A>,
     ) {
         use crate::registers::partition::analog_master;
-        use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
-        use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
+        use oer_ip_espressif_i2c_ana_mst_block as analog_bus;
+        use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
         analog_bus::write_field(
             analog_master(hardware),
             routed_field(

@@ -22,13 +22,12 @@ use oer_ip_espressif_fe_model::power_detector::Samples;
 use oer_ip_espressif_fe_model::power_detector::Sar;
 use oer_ip_espressif_fe_model::power_detector::SarScript;
 use oer_ip_espressif_fe_model::readiness::Readiness;
+use oer_ip_espressif_i2c_ana_mst_model::HostScript;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, JournalLog};
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 
@@ -130,7 +129,7 @@ fn models(change: impl FnOnce(&mut PhyDevices<FromFacts>)) -> PhyDevices<FromFac
         WifiBaseband::Enabled,
         AnalogMaster::new(
             HostScript::Idle(HostIdle::AtFirstRead),
-            AnalogAsWritten::with_the_sensor_at(WARM_RANGE),
+            oer_soc_espressif_esp32s31_testing_models::analog::with_the_sensor_at(WARM_RANGE),
         ),
         FromFacts,
     );
@@ -773,7 +772,7 @@ fn stuck_from(commands: usize) -> PhyDevices<FromFacts> {
     models(|devices| {
         devices.analog = AnalogMaster::new(
             HostScript::StuckFrom(commands),
-            AnalogAsWritten::behind_the_sensor_s_power_on(),
+            oer_soc_espressif_esp32s31_testing_models::analog::behind_the_sensor_s_power_on(),
         );
     })
 }
@@ -1380,7 +1379,7 @@ fn vendor_tx_power<A: Answers>(
     gain_base: crate::tx::gain::GainBase,
 ) {
     use oer_ip_espressif_fe_block::pbus_memory::PhyGainMemoryEntry;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::BbpllCalMode;
+    use oer_ip_espressif_i2c_ana_mst_block::BbpllCalMode;
     crate::registers::analog_bus(hardware).set_bbpll_calibration(BbpllCalMode::Enabled);
     grant.request();
     crate::analog::pbus::force_txrx::<_>(timer, hardware, ForceTxRx::Hold);

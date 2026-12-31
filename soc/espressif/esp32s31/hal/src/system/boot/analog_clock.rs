@@ -35,13 +35,13 @@
 //! (`_regi2c_ctrl_ll_master_enable_clock`,
 //! `regi2c_ctrl_ll_master_configure_clock`).
 
+use oer_ip_espressif_i2c_ana_mst_block::Master;
+use oer_ip_espressif_i2c_ana_mst_block::registers::clocks as master;
 use oer_portable_machine_mmio::{At, Placement, Shut, StandsOn};
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{self as analog_bus, Master};
 use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerGates;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemGates;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::ClockGate,
-    i2c_ana_mst::clocks as master,
     instances,
     modem_lpcon::{ModemLpconChipClocks, clocks as low_power},
     modem_syscon::{ModemSysconClocks, clk_conf::ClkI2cMstSel160m, clocks as modem_system},
@@ -162,7 +162,7 @@ pub struct AnalogBus<
     L: StandsOn<low_power::Bus, LoadersBus> = At<instances::ModemLpcon>,
     S: StandsOn<modem_system::Bus, LoadersBus> = At<instances::ModemSyscon>,
 > {
-    bus: analog_bus::AnalogBus<P, R>,
+    bus: crate::peripherals::analog_bus::AnalogBus<P, R>,
     clock: AnalogMasterClock<L, S>,
 }
 
@@ -175,7 +175,7 @@ impl<
 {
     /// Own the bus's device and the master's clock for the bootstrap.
     pub(crate) const fn new(
-        bus: analog_bus::AnalogBus<P, R>,
+        bus: crate::peripherals::analog_bus::AnalogBus<P, R>,
         clock: AnalogMasterClock<L, S>,
     ) -> Self {
         Self { bus, clock }
@@ -191,7 +191,7 @@ pub struct AnalogBusOn<
     L: StandsOn<low_power::Bus, LoadersBus> = At<instances::ModemLpcon>,
     S: StandsOn<modem_system::Bus, LoadersBus> = At<instances::ModemSyscon>,
 > {
-    bus: &'a mut analog_bus::AnalogBus<P, R>,
+    bus: &'a mut crate::peripherals::analog_bus::AnalogBus<P, R>,
     clock: AnalogMasterClockOn<'a, L, S>,
 }
 

@@ -111,9 +111,8 @@ pub fn execute_rf_close_with_hal<
             crate::record::WaitSite::CloseI2c,
         )
     };
-    crate::registers::analog_bus(registers).set_bbpll_calibration(
-        oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::BbpllCalMode::Enabled,
-    );
+    crate::registers::analog_bus(registers)
+        .set_bbpll_calibration(oer_ip_espressif_i2c_ana_mst_block::BbpllCalMode::Enabled);
     let first_bias = bus(
         registers,
         routed_byte!(analog_i2c::bias::i2c_bias_dreg_1p6::ADDRESS),

@@ -3,7 +3,7 @@
 use core::convert::Infallible;
 
 use crate::registers::access::SharedPhyAccess;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::BbpllCalMode;
+use oer_ip_espressif_i2c_ana_mst_block::BbpllCalMode;
 
 use crate::scope::Level;
 

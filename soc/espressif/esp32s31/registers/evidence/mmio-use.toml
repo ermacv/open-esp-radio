@@ -53,20 +53,12 @@ id = "S31_MMIO_USE_201020B0"
 description = "esp32s31 pinned vendor word0x201020b0. Reviewed source-use facts: libbtbb sha256 9bd762f68df0c894d27c542f01591aad21ee800b69fd6403c8ec6226ceaa8895::bt_bb_get_cur_rx_info+0x4, mask0xffffff00, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
 
 [[sources]]
-id = "S31_MMIO_USE_2010F804"
-description = "esp32s31 pinned vendor word0x2010f804. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_i2c_paral_read+0x2f82a12c, mask0xf8000000, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
-
-[[sources]]
 id = "S31_MMIO_USE_201013D8"
 description = "esp32s31 pinned vendor word0x201013d8. Reviewed source-use facts: libbredr_app sha256 08301519c231a02a797c47a69b3eacec2be2f31080581d688a2f749da4f42c80::r_obh_link_global_rxlink_curr_ptr_get+0x4c, mask0x000fffff, read Exact Branch; libbredr_app sha256 08301519c231a02a797c47a69b3eacec2be2f31080581d688a2f749da4f42c80::r_obh_link_global_rxvalid_set+0xe, mask0xffe00000, read Exact Return; libbredr_app sha256 08301519c231a02a797c47a69b3eacec2be2f31080581d688a2f749da4f42c80::r_obh_link_global_rxlink_curr_ptr_set+0xe, mask0x00100000, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
 
 [[sources]]
 id = "S31_MMIO_USE_201013E0"
 description = "esp32s31 pinned vendor word0x201013e0. Reviewed source-use facts: libbredr_app sha256 08301519c231a02a797c47a69b3eacec2be2f31080581d688a2f749da4f42c80::r_obh_link_global_rxlink_curr_ptr_get+0x5e, mask0x000fffff, read Exact Branch; libbredr_app sha256 08301519c231a02a797c47a69b3eacec2be2f31080581d688a2f749da4f42c80::r_obh_link_global_rxvalid_set+0xe, mask0xffe00000, read Exact Return; libbredr_app sha256 08301519c231a02a797c47a69b3eacec2be2f31080581d688a2f749da4f42c80::r_obh_link_global_rxlink_curr_ptr_set+0xe, mask0x00100000, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
-
-[[sources]]
-id = "S31_MMIO_USE_2010F820"
-description = "esp32s31 pinned vendor word0x2010f820. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_i2c_paral_set_mst0+0x2f82a08c, mask0xfffc000f, read May Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
 
 [[sources]]
 id = "S31_MMIO_USE_201010DC"
@@ -231,10 +223,6 @@ description = "esp32s31 pinned vendor word0x201028f8. Reviewed source-use facts:
 [[sources]]
 id = "S31_MMIO_USE_2010F028"
 description = "esp32s31 pinned vendor word0x2010f028. Reviewed source-use facts: libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_get_xtal_freq+0x2a, mask0xffffffc0, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
-
-[[sources]]
-id = "S31_MMIO_USE_2010F82C"
-description = "esp32s31 pinned vendor word0x2010f82c. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_i2c_clk_sel+0x2f829f74, mask0xfffff000, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
 
 [[sources]]
 id = "S31_MMIO_USE_2010A804"
@@ -1519,18 +1507,6 @@ description = "esp32s31 existing-field use evidence from current pinned corpus: 
 [[sources]]
 id = "S31_MMIO_DECLARED_2010AFFC"
 description = "esp32s31 existing-field use evidence from current pinned corpus: libbredr_app sha256 08301519c231a02a797c47a69b3eacec2be2f31080581d688a2f749da4f42c80::set_bredr_audio_reg_dft_value+0xf20, word0x2010affc mask0x0fffffff, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
-
-[[sources]]
-id = "S31_MMIO_DECLARED_2010F804"
-description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_i2c_paral_read+0x2f82a12c, word0x2010f804 mask0xf8000000, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
-
-[[sources]]
-id = "S31_MMIO_DECLARED_2010F820"
-description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_i2c_paral_set_mst0+0x2f82a08c, word0x2010f820 mask0xfffc000f, read May Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
-
-[[sources]]
-id = "S31_MMIO_DECLARED_2010F82C"
-description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_i2c_clk_sel+0x2f829f74, word0x2010f82c mask0xfffff000, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
 
 [[sources]]
 id = "S31_MMIO_DECLARED_2070401C"

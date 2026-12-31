@@ -189,7 +189,7 @@ fn with_dcodes() -> PhyDevices<FromFacts, DcodeBytes> {
     let mut models = PhyDevices::with_analog(
         IDLE,
         WifiBaseband::Enabled,
-        oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster::new(
+        oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster::new(
             crate::analog::rfpll::journal_tests::AT_ONCE,
             crate::analog::rfpll::journal_tests::CountedSpace::new(
                 dcode_byte as fn(crate::analog::i2c::Address, u32) -> Option<u8>,

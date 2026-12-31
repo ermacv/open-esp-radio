@@ -962,7 +962,6 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         ("protocols/ieee80211/core/security/cipher", false),
         ("protocols/ieee80211/core/upper-mac", false),
         ("soc/espressif/family/radio/ieee80211/policy", false),
-        ("soc/espressif/family/registers/analog-i2c", false),
         ("soc/espressif/esp32s31/pac", false),
         ("soc/espressif/esp32s31/hal", false),
         ("protocols/ieee80211/runtime", true),

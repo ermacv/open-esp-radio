@@ -20,6 +20,10 @@
 //! for its own deadlines: a wait's first poll moves time to its deadline
 //! and completes it, so a blocking test runs a timed sequence without an
 //! executor. Creating or dropping an unpolled wait leaves time unchanged.
+//!
+//! [`counter::Jumping`] is a settle's counter that jumps once, as a preemption makes it.
+
+pub mod counter;
 
 use core::{
     cell::Cell,

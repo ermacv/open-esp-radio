@@ -16,9 +16,10 @@ use oer_portable_machine_model::{Answers, BlockFacts, BlockWords, Read, Region, 
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_pac::analog_i2c;
 
+use crate::analog::AnalogMaster;
 use crate::regions;
 use crate::words::{BB_I2C_TIE, BB_I2C_TIED};
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{AnalogAsWritten, AnalogMaster, AnalogSpace};
+use oer_ip_espressif_i2c_ana_mst_model::{AnalogAsWritten, AnalogSpace};
 
 use oer_ip_espressif_fe_model::{
     estimator::{Estimator, EstimatorScript},
@@ -182,7 +183,7 @@ impl<A> PhyDevices<A> {
     /// The models scripted by `pbus` and `wifi_baseband`, the analog master
     /// idle at once over registers that read as written, over `rest`.
     pub const fn new(pbus: PbusScript, wifi_baseband: WifiBaseband, rest: A) -> Self {
-        Self::with_analog(pbus, wifi_baseband, AnalogMaster::idle(), rest)
+        Self::with_analog(pbus, wifi_baseband, crate::analog::idle_master(), rest)
     }
 }
 
@@ -264,14 +265,12 @@ mod tests {
     use oer_ip_espressif_fe_block::registers::{
         estimator_control, frequency_control, frequency_memory_data,
     };
+    use oer_ip_espressif_i2c_ana_mst_block::registers::{ana_conf1, i2c_mask};
     use oer_portable_machine_mmio::{Instance, hook::Hook};
     use oer_portable_machine_model::{Answers, BlockWords, JournalLog, Read, Region, Width, Write};
     use oer_portable_values_address_space::Offset;
     use oer_soc_espressif_esp32s31_pac::{
-        analog_i2c,
-        i2c_ana_mst::{ana_conf1, i2c_mask},
-        modem_syscon::wifi_bb_cfg,
-        pmu::imm_hp_ck_power_0,
+        analog_i2c, modem_syscon::wifi_bb_cfg, pmu::imm_hp_ck_power_0,
     };
 
     use super::{PbusScript, PhyDevices, WifiBaseband};

@@ -14,8 +14,6 @@
 //! forms of a unit at each instance the chip has of it. The render here refuses
 //! only what it cannot give.
 
-use std::fmt::Write as _;
-
 use oer_portable_values_address_space::Offset;
 use serde::Deserialize;
 
@@ -439,12 +437,12 @@ pub fn render_zero_based_write(
             .filter(|field| field.setter())
             .ok_or_else(|| Error::new(entity, format!("{reference} is no field a write sets")))?;
         let parameter = field.method();
-        let _ = write!(
-            parameters,
+        parameters.push_str(&format!(
             ", {parameter}: {}",
             field.write_type(Some(&target.template.module()))
-        );
-        let _ = write!(image, " | {}", field.positioned_of(&parameter));
+        ));
+        image.push_str(" | ");
+        image.push_str(&field.positioned_of(&parameter));
         mask |= field.mask();
     }
     let call = target.write(entity, site.owner, &image, mask)?;
@@ -458,11 +456,10 @@ pub fn render_zero_based_write(
         register,
         &write.sources,
     );
-    let _ = writeln!(
-        body,
-        "#[inline]\npub fn {}(&mut self{parameters}) {{\n{call};\n}}\n",
+    body.push_str(&format!(
+        "#[inline]\npub fn {}(&mut self{parameters}) {{\n{call};\n}}\n\n",
         names::ident(&write.name)
-    );
+    ));
     Ok(())
 }
 

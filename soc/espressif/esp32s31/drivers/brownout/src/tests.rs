@@ -3,23 +3,20 @@
 //! the threshold's byte, each wait's own bound, a threshold that does not
 //! end before the event is armed, and the boot's deadline.
 
-use oer_portable_machine_mmio::{Block, Shut};
+use oer_ip_espressif_i2c_ana_mst_block::registers::{Transport, dictionaries::ReadWrite};
+use oer_ip_espressif_i2c_ana_mst_model::{AnalogAsWritten, Command, HostScript, OnTheBus};
+use oer_portable_machine_mmio::Block;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{
     Access, Direction, Entry, JournalLog, RunDuration, RunInstant, Unmarked,
 };
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
-    AnalogAsWritten, Command, HostScript, OnTheBus, bus_view,
-};
 use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::{Address, Host},
-    i2c_ana_mst::{I2cAnaMst, dictionaries::ReadWrite},
-    i2c_ana_mst_mem::PhyI2cCommandRam,
     lp_ana::LpAnaBrownout,
 };
+use oer_soc_espressif_esp32s31_testing_models::analog::bus_view;
 use oer_soc_espressif_esp32s31_testing_models::bus_alone::BusAlone;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline};
@@ -74,16 +71,13 @@ fn run_profile(
             log,
             instances::LpAnaPeri,
         )));
-        let mut bus = AnalogBus::new(
-            Shut::new(I2cAnaMst::new(Block::hooked_at(log, instances::I2cAnaMst))),
-            PhyI2cCommandRam::new(Block::hooked_at(log, instances::I2cAnaMstMem)),
-        );
+        let mut bus = Transport::new(Block::hooked_at(log, instances::I2cAnaMst));
         let clock = log.read_time();
         let deadline =
             BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, budget());
         log.time()
             .advance(RunDuration::from_micros(spent.as_micros()));
-        apply(&mut detector, bus.opened(&()).master(), profile, &deadline)
+        apply(&mut detector, Master::new(&mut bus), profile, &deadline)
     };
     (log, outcome)
 }

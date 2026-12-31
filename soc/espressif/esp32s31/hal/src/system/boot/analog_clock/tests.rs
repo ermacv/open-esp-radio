@@ -71,9 +71,9 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
     use super::AnalogBus;
     /// Some byte of host 0's, with a value of a field in it.
     const FIELD: oer_portable_bus_byte_registers::FieldValue<
-        oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Request,
+        oer_ip_espressif_i2c_ana_mst_block::space::Request,
     > = const {
-        match oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field(
+        match oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field(
             oer_soc_espressif_esp32s31_pac::analog_i2c::mpll::ir_cal_ext_cap::IR_CAL_EXT_CAP,
         ) {
             Some(field) => match field.place(3) {
@@ -83,11 +83,9 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
             None => panic!("a host serves the block"),
         }
     };
+    use oer_ip_espressif_i2c_ana_mst_block::registers::{Transport, dictionaries::ReadWrite};
     use oer_portable_time_values::Duration;
-    use oer_soc_espressif_esp32s31_pac::{
-        i2c_ana_mst::I2cAnaMst, i2c_ana_mst::dictionaries::ReadWrite,
-        i2c_ana_mst_mem::PhyI2cCommandRam,
-    };
+    use oer_soc_espressif_esp32s31_pac::i2c_ana_mst_mem::PhyI2cCommandRam;
     use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait};
 
     /// The boot's clock over the test's virtual time: each reading one
@@ -116,8 +114,8 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
         BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, budget);
     {
         let mut bus = AnalogBus::new(
-            oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(
-                Shut::new(I2cAnaMst::host(&mut master).expect("memory holds the block")),
+            crate::peripherals::analog_bus::AnalogBus::new(
+                Shut::new(Transport::host(&mut master).expect("memory holds the block")),
                 PhyI2cCommandRam::host(&mut command_memory).expect("memory holds the block"),
             ),
             AnalogMasterClock::new(
@@ -131,7 +129,7 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
             (ClockGate::Enabled, ClkI2cMstSel160m::I2cMst160m)
         );
         assert_eq!(
-            oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::write_field(
+            oer_ip_espressif_i2c_ana_mst_block::write_field(
                 on.master(),
                 FIELD,
                 deadline.bounded(wait)
@@ -139,7 +137,7 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
             Ok(())
         );
     }
-    let command = I2cAnaMst::host(&mut master)
+    let command = Transport::host(&mut master)
         .expect("memory holds the block")
         .read_i2c0_ctrl();
     assert_eq!(

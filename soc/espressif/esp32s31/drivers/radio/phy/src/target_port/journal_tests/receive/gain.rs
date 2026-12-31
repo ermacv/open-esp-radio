@@ -122,9 +122,8 @@ enum Fault {
 /// The models of [`models`] but for `fault`.
 fn faulty(receiver: Receiver, fault: Fault) -> Devices {
     use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
+    use oer_ip_espressif_i2c_ana_mst_model::HostScript;
+    use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
     let mut devices = devices(EstimatorScript {
         ready: match fault {
             Fault::Estimator(ready) => Readiness::StuckFrom(ready),
@@ -147,7 +146,7 @@ fn faulty(receiver: Receiver, fault: Fault) -> Devices {
         Fault::Analog(stuck) => {
             devices.analog = AnalogMaster::new(
                 HostScript::StuckFrom(stuck),
-                AnalogAsWritten::behind_the_sensor_s_power_on(),
+                oer_soc_espressif_esp32s31_testing_models::analog::behind_the_sensor_s_power_on(),
             );
         }
         Fault::AnalogBusy(commands) => {
@@ -156,7 +155,7 @@ fn faulty(receiver: Receiver, fault: Fault) -> Devices {
                     commands,
                     busy: oer_portable_time_values::Duration::from_micros(30),
                 },
-                AnalogAsWritten::behind_the_sensor_s_power_on(),
+                oer_soc_espressif_esp32s31_testing_models::analog::behind_the_sensor_s_power_on(),
             );
         }
         Fault::Results(results) => {
@@ -254,8 +253,8 @@ fn shared_field<A: Answers>(
 ) -> Run {
     use crate::analog::i2c::analog_i2c::bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE as FIELD;
     use crate::registers::partition::analog_master;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
+    use oer_ip_espressif_i2c_ana_mst_block as analog_bus;
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
     analog_bus::write_field(
         analog_master(hardware),
         routed_field(FIELD)

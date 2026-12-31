@@ -4,7 +4,8 @@
 
 use super::*;
 use crate::record::ExhaustedWait;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{AnalogAsWritten, AnalogMaster, HostScript};
+use oer_ip_espressif_i2c_ana_mst_model::HostScript;
+use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
 
 /// A SAR sample two of whose measurements a point averages to `level` with
 /// `codes` and the offset 360: `phy_rfcal_pwrctrl`'s average of two
@@ -489,7 +490,7 @@ mod tx_power {
                     let mut devices = models(mode, Readiness::AtFirstRead, IDLE);
                     devices.analog = AnalogMaster::new(
                         HostScript::StuckFrom(0),
-                        AnalogAsWritten::behind_the_sensor_s_power_on(),
+                        oer_soc_espressif_esp32s31_testing_models::analog::behind_the_sensor_s_power_on(),
                     );
                     devices
                 },
@@ -528,7 +529,7 @@ mod tx_power {
             let mut models = devices(Readiness::AtFirstRead, IDLE);
             models.analog = AnalogMaster::new(
                 HostScript::StuckFrom(0),
-                AnalogAsWritten::behind_the_sensor_s_power_on(),
+                oer_soc_espressif_esp32s31_testing_models::analog::behind_the_sensor_s_power_on(),
             );
             models
         });

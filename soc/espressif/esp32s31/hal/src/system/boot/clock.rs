@@ -1,8 +1,9 @@
 //! The chip's clock tree as the HAL composes it: the CPU's rates. The clock words
 //! themselves are the ip crates' devices.
 
+use oer_ip_espressif_i2c_ana_mst_block::space::Request;
 use oer_portable_bus_byte_registers::FieldValue;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{Request, routed_field};
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
 
 use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_pac::clock_sources::XTAL;

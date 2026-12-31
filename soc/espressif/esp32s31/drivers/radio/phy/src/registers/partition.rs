@@ -81,12 +81,9 @@ impl<P: PhyPlaces> PhyRegisters<P> {
 }
 
 /// Lend the analog bus's master the PHY is lent to one whole transaction
-/// of [`oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block`].
+/// of [`oer_ip_espressif_i2c_ana_mst_block`].
 pub fn analog_master<A: crate::registers::access::SharedPhyAccess + ?Sized>(
     registers: &mut A,
-) -> oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Master<
-    '_,
-    <A::Placement as PhyPlaces>::AnalogMaster,
-> {
+) -> oer_ip_espressif_i2c_ana_mst_block::Master<'_, <A::Placement as PhyPlaces>::AnalogMaster> {
     crate::registers::access::analog_bus_mut(registers).into_master()
 }

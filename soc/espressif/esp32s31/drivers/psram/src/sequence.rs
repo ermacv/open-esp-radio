@@ -10,6 +10,7 @@ use oer_ip_ap_memory_octal_psram_block::{
     speeds::{self, Speed},
     write_pair,
 };
+use oer_ip_espressif_i2c_ana_mst_block::write_field;
 use oer_ip_espressif_spi_mem_s_block::{self as controller, EntryIndex, PsramMmu};
 use oer_ip_espressif_spi1_mem_s_block::{self as memspi3, Ended, PsramCommandPort};
 use oer_portable_bus_contracts_command_port::{
@@ -24,7 +25,6 @@ use oer_soc_espressif_esp32s31_ip_cache_block::{Discarded, Line, SyncEngine};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     ReferenceDivider, ReferenceDividers, Reset,
 };
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::write_field;
 use oer_soc_espressif_esp32s31_ip_pmu_block::CurrentLimit;
 use oer_soc_espressif_esp32s31_knowledge::{devices::PSRAM_CHIP_SELECT, memory};
 use oer_soc_espressif_family_boot::{

@@ -4,12 +4,13 @@
 //!
 //! - [`air`]: what the radio writes by itself, the MAC's local time and the noise floor, read by the
 //!   MAC's driver.
+//! - [`analog`]: the analog I2C master at its place, the analog blocks that answer otherwise than as written, and the
+//!   bus's view of a record.
 //! - [`facts`]: where each block's memory begins, by the chip's facts.
 //! - [`bus_alone`]: the analog I2C master over a run of its own, read by the bus's block and the drivers of what
 //!   lies behind it.
-//! - [`counter`]: a settle counter that jumps, as a preemption makes it.
 //! - [`phy`]: the router of a run's accesses to the models of the blocks that the PHY reaches, each beside its
-//!   block (`ip/espressif/{fe,wifi-bb,tsens}/model`, `ip/{modem-syscon,i2c-ana-mst}/model` of the chip), read by the
+//!   block (`ip/espressif/{fe,wifi-bb,tsens}/model`, `ip/espressif/i2c-ana-mst/model`, `ip/modem-syscon/model` of the chip), read by the
 //!   HAL, the PHY and the vendor's runs.
 //! - [`pll`]: the calibrations of the CPU's and of the memory's PLL, which share a word, read by the drivers of the
 //!   CPU's clock and of the PSRAM.
@@ -26,8 +27,8 @@
 extern crate alloc;
 
 pub mod air;
+pub mod analog;
 pub mod bus_alone;
-pub mod counter;
 pub mod facts;
 pub mod phy;
 pub mod pll;

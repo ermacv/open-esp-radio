@@ -11,6 +11,8 @@
 use oer_analysis_journal_run::planes::{Mark, Time};
 use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_ip_espressif_i2c_ana_mst_model::AnalogAsWritten;
+use oer_ip_espressif_i2c_ana_mst_model::HostScript;
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
 use oer_ip_espressif_tsens_model::words as tsens;
 use oer_portable_machine_model::host_idle::HostIdle;
@@ -18,10 +20,8 @@ use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Region, RunDu
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::hooked::with_hardware_and_sensor;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::regions::lp_tsens;
 use oer_soc_espressif_esp32s31_testing_models::words;

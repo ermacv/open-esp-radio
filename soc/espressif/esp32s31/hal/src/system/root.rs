@@ -278,7 +278,7 @@ impl Root {
                 lp_ana_brownout,
             ),
             analog: AnalogBus::new(
-                oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(
+                crate::peripherals::analog_bus::AnalogBus::new(
                     analog_bus.i2c_ana_mst,
                     analog_bus.phy_i2c_command_ram,
                 ),

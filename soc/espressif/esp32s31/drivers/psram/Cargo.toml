@@ -15,7 +15,8 @@ oer-soc-espressif-esp32s31-knowledge = { path = "../../knowledge" }
 oer-soc-espressif-esp32s31-ip-cache-block = { path = "../../ip/cache/block" }
 oer-soc-espressif-esp32s31-ip-hp-alive-sys-block = { path = "../../ip/hp-alive-sys/block" }
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
-oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block = { path = "../../ip/i2c-ana-mst/block" }
+oer-ip-espressif-i2c-ana-mst-block = { path = "../../../../../ip/espressif/i2c-ana-mst/block" }
+oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block = { path = "../../../../../soc/espressif/esp32s31/ip/i2c-ana-mst-mem/block" }
 oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block = { path = "../../ip/lp-aon-clkrst/block" }
 oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block = { path = "../../ip/iomux-mspi-pin/block" }
 oer-ip-espressif-spi-mem-s-block = { path = "../../../../../ip/espressif/spi-mem-s/block" }
@@ -36,7 +37,7 @@ oer-soc-espressif-esp32s31-ip-cache-model = { path = "../../ip/cache/model" }
 oer-ip-ap-memory-octal-psram-model = { path = "../../../../../ip/ap-memory/octal-psram/model" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
-oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model = { path = "../../ip/i2c-ana-mst/model" }
+oer-ip-espressif-i2c-ana-mst-model = { path = "../../../../../ip/espressif/i2c-ana-mst/model" }
 oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
 oer-tools-test-ui-cases = { path = "../../../../../tools/test/ui-cases" }
 

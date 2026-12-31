@@ -17,8 +17,8 @@
 
 use crate::{registers::access::CalibrationAccess, registers::prelude};
 use oer_ip_espressif_fe_block::registers::frequency_control::HardwareFrequencyDisable as PhyFrequencyControl;
+use oer_ip_espressif_i2c_ana_mst_block::BbpllCalMode;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Host;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::BbpllCalMode;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::WifiEnable;
 
 use super::{PhyObserver, Timer};
@@ -244,7 +244,7 @@ where
         .await?;
         // The final read's value: nothing reads it, as nothing reads the
         // vendor's. One poll, an observation settle (20 µs at most).
-        oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::read_byte(
+        oer_ip_espressif_i2c_ana_mst_block::read_byte(
             crate::registers::partition::analog_master(held.registers),
             FINAL_BYTE,
             crate::wait::poll::observed(timer, crate::wait::Polled::BusCommand),

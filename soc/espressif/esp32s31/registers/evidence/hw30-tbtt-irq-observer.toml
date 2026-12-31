@@ -3,13 +3,5 @@
 # are member names within that archive.
 
 [[sources]]
-id = "HW30_S31_I2C_READ_OBSERVER_20261027"
-description = "SOURCE: hw30-20261027-tbtt-observer-01, s31-b; oer-notes/research/hw30-tbtt-irq-observer.md. hw-hw30/hw30-20261027-tbtt-observer-01/reads.json: seeded BBTOP04/TXRF08 serial, parallel and serial commands show BUSY then idle with BBTOP DATA0x1c/TXRF DATA0; host status bytes7 ->0x4a ->7 and burst DONE remains1. Matrix123/131 and validated edge IP stay0. These short command observations do not identify a completion interrupt, IRQ gate or acknowledgement, and do not close P4."
-
-[[sources]]
-id = "HW30_S31_I2C_BUSY26_20261027"
-description = "SOURCE: hw30-20261027-tbtt-observer-03, s31-b; oer-notes/research/hw30-tbtt-irq-observer.md. hw-hw30/hw30-20261027-tbtt-observer-03/reset-fast.json: normal BBTOP read, fresh positive host1 BUSY read followed immediately by a bit26-only publication, then normal recovery read. Publication mask2 at tag35cc and34f0; BUSY eventually falls, DATA1 remains0x1c, matrix131 before/after and edge IP0. No positively pending IRQ exists, so no IRQ-clear/reset-extent physics is established. hw-hw30/hw30-20261027-tbtt-observer-01/reset.json skipped the conditional publication after its broad snapshot outlived BUSY."
-
-[[sources]]
 id = "HW30_S31_IEEE132_ROUTE_20261027"
 description = "SOURCE: hw30-20261027-tbtt-observer-01, s31-b; oer-notes/research/hw30-tbtt-irq-observer.md. hw-hw30/hw30-20261027-tbtt-observer-01/route132.json: parked route132=0; timer0 threshold32 stops at value32. Masked EVENT_STATUS0 becomes timer0 flag1/output bank4 bit4 after unmask; saved positive acknowledgement under mask yields quiet unmask. FROM_CPU2 independently validates the observer. ED6 is not attempted and receives no qualification."

@@ -7,6 +7,7 @@ const UNITS: &[&str] = &[
     "coex",
     "ecc",
     "fe",
+    "i2c-ana-mst",
     "modem-pwr",
     "rtc-wdt",
     "sha",

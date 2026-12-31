@@ -10,15 +10,16 @@ use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::frequency::READY_BEHIND_A_SWITCH;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_fe_model::readiness::Readiness;
+use oer_ip_espressif_i2c_ana_mst_model::AnalogAsWritten;
+use oer_ip_espressif_i2c_ana_mst_model::AnalogSpace;
+use oer_ip_espressif_i2c_ana_mst_model::HostScript;
+use oer_ip_espressif_i2c_ana_mst_model::{Command, OnTheBus, ReadWrite};
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Access, Entry, JournalLog, RunInstant};
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogSpace;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{Command, OnTheBus, ReadWrite, bus_view};
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
+use oer_soc_espressif_esp32s31_testing_models::analog::bus_view;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use std::{collections::BTreeMap, vec::Vec};
@@ -159,7 +160,7 @@ impl<F: Fn(Address, u32) -> Option<u8>> CountedSpace<F> {
         Self {
             bytes,
             reads: Cell::new(BTreeMap::new()),
-            rest: AnalogAsWritten::behind_the_sensor_s_power_on(),
+            rest: oer_soc_espressif_esp32s31_testing_models::analog::behind_the_sensor_s_power_on(),
         }
     }
 }
@@ -201,7 +202,10 @@ fn ready_as<S: AnalogSpace>(mut devices: Devices<S>, readiness: Readiness) -> De
 /// The models with the hosts idle at once over registers that read as
 /// written.
 fn idle() -> Devices<AnalogAsWritten> {
-    models(AT_ONCE, AnalogAsWritten::behind_the_sensor_s_power_on())
+    models(
+        AT_ONCE,
+        oer_soc_espressif_esp32s31_testing_models::analog::behind_the_sensor_s_power_on(),
+    )
 }
 
 const REQUEST: RfpllFrequencyRequest = RfpllFrequencyRequest {
@@ -811,9 +815,9 @@ pub(crate) fn vendor_direct_frequency<A: oer_portable_machine_model::Answers>(
             upper_middle_byte,
         },
     };
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
+    use oer_ip_espressif_i2c_ana_mst_block as analog_bus;
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed;
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
     let field = |hardware: &mut JournalOver<'_, '_, A>, written: analog_i2c::Field, value| {
         analog_bus::write_field(
             analog_master(hardware),
@@ -889,7 +893,7 @@ pub(crate) fn vendor_direct_frequency<A: oer_portable_machine_model::Answers>(
 fn the_direct_frequency_s_order_is_the_vendor_s() {
     use crate::journal_runs::RunCounter;
     use oer_portable_machine_model::compare_runs_by;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::bus_view;
+    use oer_soc_espressif_esp32s31_testing_models::analog::bus_view;
     fn journalled<S: AnalogSpace>(
         log: &mut JournalLog<Devices<S>>,
         body: impl FnOnce(&RunCounter<'_, Devices<S>>, &mut JournalHardware<'_, '_, S>),
@@ -929,9 +933,9 @@ fn vendor_track<A: oer_portable_machine_model::Answers>(
         calibrated_capacitor_low, capacitor_high::CAPACITOR_HIGH, capacitor_low,
         capacitor_search_enable::CAPACITOR_SEARCH_ENABLE, lock_status::CALIBRATED_CAPACITOR_HIGH,
     };
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
+    use oer_ip_espressif_i2c_ana_mst_block as analog_bus;
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed;
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
     let field = |hardware: &mut JournalOver<'_, '_, A>, written: analog_i2c::Field, value| {
         analog_bus::write_field(
             analog_master(hardware),
@@ -989,7 +993,7 @@ fn vendor_track<A: oer_portable_machine_model::Answers>(
 fn the_tracking_search_s_order_is_the_vendor_s() {
     use crate::journal_runs::RunCounter;
     use oer_portable_machine_model::compare_runs_by;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::bus_view;
+    use oer_soc_espressif_esp32s31_testing_models::analog::bus_view;
     type Short = Devices<CountedSpace<fn(Address, u32) -> Option<u8>>>;
     type Log = JournalLog<Short>;
     fn short(address: Address, earlier: u32) -> Option<u8> {

@@ -4,7 +4,7 @@
 
 use crate::{registers::access::SharedPhyContext, registers::active_power};
 use oer_ip_espressif_fe_block::front_end::AdcRate as PhyAdcRate;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::BbpllCalMode;
+use oer_ip_espressif_i2c_ana_mst_block::BbpllCalMode;
 
 use super::Timer;
 use crate::{

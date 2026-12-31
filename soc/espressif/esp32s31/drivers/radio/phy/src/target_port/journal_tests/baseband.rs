@@ -859,9 +859,8 @@ fn bluetooth_gain_last(
 #[test]
 fn bluetooth_s_gain_faults_are_recorded_at_bluetooth_s_sites() {
     use crate::record::WaitSite as S;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
-        AnalogAsWritten, AnalogMaster, HostScript,
-    };
+    use oer_ip_espressif_i2c_ana_mst_model::HostScript;
+    use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
     let mut sites = std::collections::BTreeSet::new();
     for from in 0..400 {
         let mut devices = models();
@@ -880,7 +879,7 @@ fn bluetooth_s_gain_faults_are_recorded_at_bluetooth_s_sites() {
                 commands,
                 busy: oer_portable_time_values::Duration::from_micros(1_000),
             },
-            AnalogAsWritten::behind_the_sensor_s_power_on(),
+            oer_soc_espressif_esp32s31_testing_models::analog::behind_the_sensor_s_power_on(),
         );
         if let Some((site, _)) = bluetooth_gain_last(devices) {
             sites.insert(std::format!("{site:?}"));

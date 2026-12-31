@@ -1,0 +1,30 @@
+[package]
+name = "oer-ip-espressif-i2c-ana-mst-block"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Espressif's analog I2C master: its two hosts, the transactions of a byte and of a field over them, and the addresses of the analog register space, over the registers its facts give, bound to no chip"
+readme = "README.md"
+
+[dependencies]
+oer-portable-bus-byte-registers = { path = "../../../../portable/bus/byte-registers" }
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
+oer-portable-time-contracts-settle = { path = "../../../../portable/time/contracts/settle" }
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+
+[build-dependencies]
+oer-build-registers-shape = { path = "../../../../build/registers/shape" }
+
+[dev-dependencies]
+oer-ip-espressif-i2c-ana-mst-model = { path = "../model" }
+oer-ip-espressif-testing-words = { path = "../../testing/words" }
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
+oer-portable-machine-model = { path = "../../../../portable/machine/model" }
+oer-portable-time-model = { path = "../../../../portable/time/model" }
+oer-portable-time-values = { path = "../../../../portable/time/values" }
+
+[lints]
+workspace = true
