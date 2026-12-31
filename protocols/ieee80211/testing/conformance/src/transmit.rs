@@ -1308,6 +1308,14 @@ pub fn a_rewrite_lends_each_frame_that_waits_whatever_is_on_the_air<
         });
         lent
     };
+    // The head's rewrite of `category`: the frames lent.
+    let head = |harness: &mut H, category| {
+        let mut lent = Vec::new();
+        harness
+            .port()
+            .rewrite_head(category, |record, mpdu| lent.push((record.tag, mpdu.len())));
+        lent
+    };
     for tag in 1..=4 {
         lay(harness, Ac::BestEffort, tag, 40 + usize::from(tag)).expect("a buffer is free");
     }
@@ -1326,11 +1334,17 @@ pub fn a_rewrite_lends_each_frame_that_waits_whatever_is_on_the_air<
         "those behind the chain"
     );
     assert_eq!(
+        head(harness, Ac::BestEffort),
+        [(3, 43)],
+        "the first behind the chain, alone"
+    );
+    assert_eq!(
         rewrite(harness, Ac::Voice),
         [(5, 45)],
         "another queue's chain is nothing to it"
     );
     assert_eq!(rewrite(harness, Ac::Video), [], "none waits");
+    assert_eq!(head(harness, Ac::Video), [], "none waits");
     assert_eq!(
         harness.went(),
         [[mpdu(1, 41), mpdu(2, 42)]],
@@ -1910,12 +1924,17 @@ pub fn a_ready_chain_is_taken_back<
         Prepared::Free,
         "there is no chain to be ready behind"
     );
-    let takes: [fn(&mut H); 5] = [
+    let takes: [fn(&mut H); 6] = [
         |harness| assert!(harness.port().withdraw(Ac::BestEffort).is_some()),
         |harness| {
             harness
                 .port()
                 .rewrite(Ac::BestEffort, |_, mpdu| mpdu[1] = 0)
+        },
+        |harness| {
+            harness
+                .port()
+                .rewrite_head(Ac::BestEffort, |_, mpdu| mpdu[1] = 0)
         },
         |harness| {
             harness

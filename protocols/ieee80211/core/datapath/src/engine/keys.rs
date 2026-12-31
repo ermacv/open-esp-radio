@@ -71,12 +71,32 @@ enum Home {
     Lies(EmptyKeyRoom),
 }
 
+/// What is to be written in an empty place.
+enum Next {
+    Nothing,
+    Key(KeyRoom),
+}
+
+impl Next {
+    /// `next`, as its controller asks for it.
+    fn of(next: Option<KeyRoom>) -> Self {
+        next.map_or(Self::Nothing, Self::Key)
+    }
+
+    /// The place of the key that does not come, empty: its key was erased there.
+    fn forgotten(self) -> Option<EmptyKeyRoom> {
+        match self {
+            Self::Nothing => None,
+            Self::Key(room) => Some(erased(room)),
+        }
+    }
+}
+
 /// Whether an installed key leaves its place.
 enum Stay {
     Stays,
-    /// It is removed once the peer's air is quiet, and this key, if any,
-    /// installed after it.
-    Leaves(Option<KeyRoom>),
+    /// It is removed once the peer's air is quiet, and this installed after it.
+    Leaves(Next),
 }
 
 /// What a peer's key place is, for its controller.
@@ -101,7 +121,7 @@ pub(super) enum KeyAir<'a> {
 
 /// A peer's pairwise key.
 pub(super) struct PeerKey<'id, I> {
-    place: KeyPlace<'id, I, Live, Option<KeyRoom>>,
+    place: KeyPlace<'id, I, Live, Next>,
     /// The last installation of the place.
     last: KeySerial,
     idle: Home,
@@ -111,7 +131,7 @@ impl<'id, I: InterfaceRole> PeerKey<'id, I> {
     /// The empty key of `slot`.
     pub(super) const fn new(slot: PairwiseSlot<'id, I>) -> Self {
         Self {
-            place: KeyPlace::new(slot, None),
+            place: KeyPlace::new(slot, Next::Nothing),
             last: KeySerial::BEFORE_ANY,
             idle: Home::Nothing,
         }
@@ -132,11 +152,11 @@ impl<'id, I: InterfaceRole> PeerKey<'id, I> {
 
     pub(super) const fn is(&self) -> KeyIs {
         match self.place.seen() {
-            KeyNow::Empty(None) => KeyIs::Empty,
+            KeyNow::Empty(Next::Nothing) => KeyIs::Empty,
             KeyNow::Installed(Live {
                 stay: Stay::Stays, ..
             }) => KeyIs::Installed,
-            KeyNow::Empty(Some(_))
+            KeyNow::Empty(Next::Key(_))
             | KeyNow::Installed(Live {
                 stay: Stay::Leaves(_),
                 ..
@@ -146,13 +166,13 @@ impl<'id, I: InterfaceRole> PeerKey<'id, I> {
 
     pub(super) const fn air(&mut self) -> KeyAir<'_> {
         match self.place.now() {
-            KeyNow::Empty(None) => KeyAir::Quiet(None),
+            KeyNow::Empty(Next::Nothing) => KeyAir::Quiet(None),
             KeyNow::Installed(Live {
                 transmit,
                 stay: Stay::Stays,
                 ..
             }) => KeyAir::Quiet(Some(transmit)),
-            KeyNow::Empty(Some(_))
+            KeyNow::Empty(Next::Key(_))
             | KeyNow::Installed(Live {
                 stay: Stay::Leaves(_),
                 ..
@@ -222,16 +242,17 @@ impl<'id, I: InterfaceRole> PeerKey<'id, I> {
     /// installed leaves first, one that waited does not come, and its place is empty again. It
     /// replaces what was asked before.
     pub(super) fn next(&mut self, next: Option<KeyRoom>) -> Option<EmptyKeyRoom> {
+        let next = Next::of(next);
         let waited = match self.place.now() {
             KeyNow::Empty(waits) => core::mem::replace(waits, next),
             KeyNow::Installed(live) => {
                 match core::mem::replace(&mut live.stay, Stay::Leaves(next)) {
                     Stay::Leaves(waited) => waited,
-                    Stay::Stays => None,
+                    Stay::Stays => Next::Nothing,
                 }
             }
         };
-        waited.map(erased)
+        waited.forgotten()
     }
 
     /// The key that waits does not come: its place, empty. One that leaves for it leaves still.
@@ -246,7 +267,7 @@ impl<'id, I: InterfaceRole> PeerKey<'id, I> {
                 stay: Stay::Stays, ..
             }) => return None,
         };
-        waits.take().map(erased)
+        core::mem::replace(waits, Next::Nothing).forgotten()
     }
 
     /// Write what waits through `port`, the peer's air being quiet: what was
@@ -258,7 +279,10 @@ impl<'id, I: InterfaceRole> PeerKey<'id, I> {
         let written = place.write(
             port,
             |waits| {
-                let NewKey { peer, key } = waits.as_deref()?;
+                let NewKey { peer, key } = match waits {
+                    Next::Nothing => return None,
+                    Next::Key(room) => &**room,
+                };
                 *last = last.next();
                 let serial = *last;
                 Some(NewPairwise {
@@ -274,10 +298,10 @@ impl<'id, I: InterfaceRole> PeerKey<'id, I> {
                     },
                 })
             },
-            |waits| home = waits.take().map(erased),
+            |waits| home = core::mem::replace(waits, Next::Nothing).forgotten(),
             |live| match &mut live.stay {
                 Stay::Stays => None,
-                Stay::Leaves(next) => Some(next.take()),
+                Stay::Leaves(next) => Some(core::mem::replace(next, Next::Nothing)),
             },
         )?;
         Some(Keyed { written, home })
@@ -290,20 +314,20 @@ impl<'id, I: InterfaceRole> PeerKey<'id, I> {
     /// stays installed until the radio's stop. None waits: the data's stop gave the place of the
     /// key that did back ([`Self::forget`]).
     pub(super) fn rest(&mut self, stopped: &Stopped<'id>) {
-        self.place.rest(stopped, None);
+        self.place.rest(stopped, Next::Nothing);
     }
 
     /// The place, as the search that merges equal states names it.
     #[cfg(test)]
     pub(super) fn describe(&self) -> std::string::String {
         match self.place.seen() {
-            KeyNow::Empty(waits) => std::format!("empty {}", waits.is_some()),
+            KeyNow::Empty(waits) => std::format!("empty {}", matches!(waits, Next::Key(_))),
             KeyNow::Installed(live) => std::format!(
                 "installed {}{} {:?}",
                 match &live.stay {
                     Stay::Stays => "stays",
-                    Stay::Leaves(None) => "leaves",
-                    Stay::Leaves(Some(_)) => "renewed",
+                    Stay::Leaves(Next::Nothing) => "leaves",
+                    Stay::Leaves(Next::Key(_)) => "renewed",
                 },
                 super::taken_lanes(&live.receive),
                 live.management.highest()

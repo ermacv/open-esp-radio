@@ -302,9 +302,9 @@ pub struct SocketLanes<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, cons
     /// Where a dropped socket's side comes back.
     last: LastOf<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
     // Made when the lanes are split.
-    ears: Option<Ears<'a, 'm, B, SIZE, RECEIVED, CREDITS>>,
-    application: Option<Side<'a, 'm, B, SIZE, RECEIVED, CREDITS>>,
-    service: Option<ServiceSide<'a, 'm, B, SIZE, RECEIVED, CREDITS>>,
+    ears: MaybeUninit<Ears<'a, 'm, B, SIZE, RECEIVED, CREDITS>>,
+    application: MaybeUninit<Side<'a, 'm, B, SIZE, RECEIVED, CREDITS>>,
+    service: MaybeUninit<ServiceSide<'a, 'm, B, SIZE, RECEIVED, CREDITS>>,
 }
 
 impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
@@ -325,9 +325,9 @@ impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
             credits: Credits::new(),
             told: Told::new(),
             last: Back::new(),
-            ears: None,
-            application: None,
-            service: None,
+            ears: MaybeUninit::uninit(),
+            application: MaybeUninit::uninit(),
+            service: MaybeUninit::uninit(),
         }
     }
 
@@ -353,7 +353,7 @@ impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
         let (gives, sends) = sends.split();
         let (arrival_sender, arrivals) = arrivals.split();
         RestingLanes {
-            side: application.insert(Side {
+            side: application.write(Side {
                 sends: gives,
                 asks,
                 arrivals,
@@ -364,8 +364,8 @@ impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
                 ahead: Length::clamped(1),
                 life: Life::Open,
             }),
-            service: service.insert(ServiceSide {
-                ears: ears.insert(Ears {
+            service: service.write(ServiceSide {
+                ears: ears.write(Ears {
                     sends,
                     asks,
                     last,
@@ -725,6 +725,10 @@ impl<B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize> Drop
     for Socket<'_, '_, B, SIZE, RECEIVED, CREDITS>
 {
     fn drop(&mut self) {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "its destructor gives the side away"
+        )]
         if let Some(side) = self.side.take() {
             // Nobody reads these lanes any more: an open socket's service puts nothing in them once
             // it heard this, and it hears this before it would.

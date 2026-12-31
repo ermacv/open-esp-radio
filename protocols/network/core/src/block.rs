@@ -366,6 +366,10 @@ pub struct Block<'m, B, const SIZE: usize> {
 
 impl<B, const SIZE: usize> Drop for Block<'_, B, SIZE> {
     fn drop(&mut self) {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "its destructor gives the place away"
+        )]
         if let Some(place) = self.place.take() {
             let mut came = self.home.came.replace(Chain::End);
             came.push(place);
@@ -529,6 +533,10 @@ impl<'m, B, const SIZE: usize> BlockLane<'m, B, SIZE> {
     /// `block` goes behind all that are in it.
     pub fn put(&self, mut block: Block<'m, B, SIZE>) {
         let home = block.home;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the place goes on in the lane, ahead of the destructor that would give it to the pool"
+        )]
         let Some(place) = block.place.take() else {
             return;
         };

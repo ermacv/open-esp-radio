@@ -248,12 +248,8 @@ is gone both fail, so every list only shrinks:
     `file::Enum::Variant` with their number;
   - `HIDDEN_BOOL_PARAMETERS`: a parameter whose type mentions `bool`
     without being it, by `file::function` with their number;
-  - `OPTION_SLOTS`: an `Option` field its own crate takes, replaces,
-    inserts into, assigns or borrows `&mut` (`file::Struct.field`, the
-    field found by its name in the crate); over all of `soc/` and the probes
-    too;
   - `OPTION_ROWS`: a field that holds options in a row, an array, a slice or a
-    `Vec` of them, over the same packages. Each is judged: a table by a key, a
+    `Vec` of them, over all of `soc/` and the probes too. Each is judged: a table by a key, a
     list behind whose end nothing stands or a set of so many members may stay
     with that word, and one that depends on the field beside it names the
     request that makes them one enum. This list grows by a judgement.

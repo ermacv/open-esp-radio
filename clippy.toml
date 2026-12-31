@@ -25,6 +25,13 @@ disallowed-methods = [
     { path = "embassy_futures::join::join4", reason = "its `take_output` panics in the image; `embassy_futures::select` where the end of one ends all, or one future that polls both" },
     { path = "embassy_futures::join::join5", reason = "its `take_output` panics in the image; `embassy_futures::select` where the end of one ends all, or one future that polls both" },
     { path = "embassy_futures::join::join_array", reason = "its `take_output` panics in the image; `embassy_futures::select` where the end of one ends all, or one future that polls both" },
+    # An `Option` that is filled and emptied is a state (CLAUDE.md, A state is a sum).
+    { path = "core::option::Option::take", reason = "a state is an enum, and an `Option` is a datum that may be absent; a site where an owner is given away by a destructor or a poll, or that is a place of a store of fixed size, expects this with its reason" },
+    { path = "core::option::Option::take_if", reason = "a state is an enum, and an `Option` is a datum that may be absent; a site where an owner is given away by a destructor or a poll, or that is a place of a store of fixed size, expects this with its reason" },
+    { path = "core::option::Option::replace", reason = "a state is an enum, and an `Option` is a datum that may be absent; a site where an owner is given away by a destructor or a poll, or that is a place of a store of fixed size, expects this with its reason" },
+    { path = "core::option::Option::insert", reason = "a state is an enum, and an `Option` is a datum that may be absent; a site where an owner is given away by a destructor or a poll, or that is a place of a store of fixed size, expects this with its reason" },
+    { path = "core::option::Option::get_or_insert", reason = "a state is an enum, and an `Option` is a datum that may be absent; a site where an owner is given away by a destructor or a poll, or that is a place of a store of fixed size, expects this with its reason" },
+    { path = "core::option::Option::get_or_insert_with", reason = "a state is an enum, and an `Option` is a datum that may be absent; a site where an owner is given away by a destructor or a poll, or that is a place of a store of fixed size, expects this with its reason" },
     # The catalogue of methods that panic or read past a bound: what a
     # sans-IO crate never calls, and every product crate with it. The
     "slice::split_at",

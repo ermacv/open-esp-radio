@@ -127,6 +127,15 @@ fn is_for<P: FramePort>(asked: Asked, (destination, dscp): (Eui48, Dscp)) -> boo
     asked.has(destination, P::priority(dscp))
 }
 
+/// Where a walk over the works that may go goes on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Onward {
+    /// Behind the last one.
+    Here,
+    /// At the next source's first.
+    NextSource,
+}
+
 /// The sole owner of a core and its pool: the core takes and gives
 /// values, and one method joins a frame, the port's buffer and the
 /// core's commitment, so no frame leaves unknown to the core.
@@ -258,34 +267,44 @@ impl<
             return None;
         }
         loop {
-            let mut first = None;
-            let mut nowhere = None;
             let mut demands = core.demands(now, count);
+            // Leave the next that may go in `into`, and tell the port of it: its way, and none
+            // behind the last.
+            let mut follows = |into: &mut Option<Grant<B>>, onward: Onward| {
+                match onward {
+                    Onward::Here => {}
+                    Onward::NextSource => demands.next_source(),
+                }
+                loop {
+                    *into = None;
+                    demands.step(into);
+                    let grant = into.as_ref()?;
+                    if goes(grant.demand()) {
+                        return Some(raised(port, grant));
+                    }
+                }
+            };
+            let mut first = None;
+            let mut other = None;
+            let mut way = follows(&mut first, Onward::Here)?;
             loop {
-                let mut next = None;
-                demands.step(&mut next);
-                let Some(grant) = next else { break };
-                if !goes(grant.demand()) {
-                    continue;
-                }
-                let way = raised(port, &grant);
-                if way == Way::Nowhere {
-                    nowhere = Some(grant);
-                    break;
-                }
-                first.get_or_insert(grant);
-                match way {
+                let onward = match way {
                     // All that waits belongs there, or waits for the one link.
-                    Way::Raised(asked) if asked.is_any() => break,
-                    Way::Later => break,
-                    Way::Raised(_) if tells == Tells::Firsts => demands.next_source(),
-                    Way::Raised(_) | Way::Nowhere => {}
-                }
+                    Way::Raised(asked) if asked.is_any() => return first,
+                    Way::Later => return first,
+                    Way::Raised(_) if tells == Tells::Firsts => Onward::NextSource,
+                    Way::Raised(_) => Onward::Here,
+                    Way::Nowhere => break,
+                };
+                let Some(next) = follows(&mut other, onward) else {
+                    return first;
+                };
+                way = next;
             }
-            match nowhere {
-                // Each pass ends one work, so the walk behind it is shorter.
-                Some(grant) => core.reject(now, &grant, Outcome::Unreachable, pool),
-                None => return first,
+            // The one that no link reaches is the last that was left. Each pass ends one work, so
+            // the walk behind it is shorter.
+            if let Some(grant) = other.or(first) {
+                core.reject(now, &grant, Outcome::Unreachable, pool);
             }
         }
     }

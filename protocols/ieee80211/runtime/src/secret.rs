@@ -293,7 +293,8 @@ enum Step {
 /// What there is at the end of the work, or behind the key.
 enum Made {
     Key(Pmk),
-    Token(SaeNetworkToken, Option<Pmk>),
+    /// Of [`Work::Token`], whose key lies there still.
+    Token(SaeNetworkToken),
     Nothing(SaeFailure),
 }
 
@@ -351,10 +352,8 @@ impl<'d> Making<'d> {
                 Ok(PmkProgress::Derived(pmk)) => Step::Made(Made::Key(pmk)),
                 Ok(PmkProgress::Over) | Err(_) => Step::Made(Made::Nothing(HASHES_STOPPED)),
             },
-            Work::Token(derivation, pmk) => match came.map(|came| derivation.completed(came)) {
-                Some(Ok(SaeTokenProgress::Derived(token))) => {
-                    Step::Made(Made::Token(token, pmk.take()))
-                }
+            Work::Token(derivation, _) => match came.map(|came| derivation.completed(came)) {
+                Some(Ok(SaeTokenProgress::Derived(token))) => Step::Made(Made::Token(token)),
                 Some(Err(why)) => Step::Made(Made::Nothing(why)),
                 Some(Ok(SaeTokenProgress::Going)) | None => {
                     // The right first: an operation that is taken goes out.
@@ -382,7 +381,12 @@ impl<'d> Making<'d> {
 
     /// Answer with `made`, or go on to the token behind it.
     fn made<E: Engines>(&mut self, made: Made, engines: &mut E) {
-        // What it was made of is erased before anything else.
+        // The key that the token was made behind goes out with it.
+        let behind = match &self.work {
+            Work::Token(_, Some(pmk)) => Some(pmk.duplicate()),
+            Work::Token(_, None) | Work::Key(_) | Work::Nothing => None,
+        };
+        // What it was made of is erased before anything else, where it lies.
         self.work = Work::Nothing;
         let made = match made {
             Made::Key(pmk) => {
@@ -399,7 +403,7 @@ impl<'d> Making<'d> {
                     Some(Err(why)) => Err(why),
                 }
             }
-            Made::Token(token, pmk) => {
+            Made::Token(token) => {
                 answer(&mut self.answers.network, |network| {
                     let (password, identifier) = network.password.of_sae();
                     let credential = SaeStationCredential {
@@ -409,7 +413,7 @@ impl<'d> Making<'d> {
                         },
                         identifier: identifier.map(SaePasswordIdentifier::duplicate),
                     };
-                    Ok(match pmk {
+                    Ok(match behind {
                         Some(pmk) => Secret::Wpa2AndWpa3 { credential, pmk },
                         None => Secret::Wpa3 { credential },
                     })

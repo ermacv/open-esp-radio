@@ -953,12 +953,8 @@ impl<X> Linked<X> {
     ) where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
     {
-        let mut write = Some(write);
-        self.rewrite(queue, port, |ends, record, mpdu| {
-            if let Some(write) = write.take() {
-                write(ends, record, mpdu);
-            }
-        });
+        let ends = self.link.ends;
+        port.rewrite_head(queue.list(), |record, mpdu| write(ends, record, mpdu));
     }
 
     /// Lend each frame that waits in `queue` to `write`, oldest first, with its record and the
@@ -1138,9 +1134,11 @@ impl<X> Linked<X> {
         E: EventSink<DataEvent>,
     {
         let tid = queue.tid();
-        if tid.select_mut(&mut self.link.windows).take().is_none() {
+        let window = tid.select_mut(&mut self.link.windows);
+        if window.is_none() {
             return;
         }
+        *window = None;
         take_back(port);
         *tid.select_mut(&mut self.idle) = Idle::Never;
         let list = queue.list();

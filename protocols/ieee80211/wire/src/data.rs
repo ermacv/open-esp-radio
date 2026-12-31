@@ -245,6 +245,10 @@ impl<'a> Iterator for DataDecapsulation<'a> {
     #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
         match &mut self.frames {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the one frame lies in a store of one place, which the iterator empties"
+            )]
             DataDecapsulationFrames::Single(frame) => frame.take().map(Ok),
             DataDecapsulationFrames::Aggregate(frames) => frames.next(),
         }

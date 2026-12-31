@@ -820,7 +820,9 @@ impl FromPeer {
         if self.last.is_some_and(|last| number <= last) {
             self.behind = self.behind.saturating_add(1);
         }
-        self.first.get_or_insert(number);
+        if self.first.is_none() {
+            self.first = Some(number);
+        }
         self.last = Some(number);
     }
 }

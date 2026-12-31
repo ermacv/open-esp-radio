@@ -3196,6 +3196,15 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
             write(record, &mut frame.mpdu);
         }
     }
+
+    fn rewrite_head(&mut self, queue: Q, write: impl FnOnce(&mut R, &mut [u8])) {
+        let mut write = Some(write);
+        self.rewrite(queue, |record, mpdu| {
+            if let Some(write) = write.take() {
+                write(record, mpdu);
+            }
+        });
+    }
 }
 
 impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> LinkCommands<'id>

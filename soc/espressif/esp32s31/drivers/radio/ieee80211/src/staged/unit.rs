@@ -45,6 +45,10 @@ impl<const L: usize> LongHeld<L> {
 
 impl<const L: usize> Drop for LongHeld<L> {
     fn drop(&mut self) {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "its destructor gives the place away"
+        )]
         if let Some(place) = self.place.take() {
             place.hand_in();
         }

@@ -357,7 +357,7 @@ impl Owner<'_> {
         loop {
             let before = POLLS.load(Relaxed);
             let mut runs = line.start(start, &hart);
-            if let Some(late_polls) = restarts.take() {
+            if let Some(late_polls) = restarts {
                 settle().await;
                 let restarted = LevelRestarted::Restarted {
                     late_polls,

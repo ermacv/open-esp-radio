@@ -540,6 +540,10 @@ impl<'id> TxPort<TxList<1>, Frame, ModelCaps, BYTES, BUFFERS> for Transmit<'_, '
     fn rewrite(&mut self, queue: TxList<1>, write: impl FnMut(&mut Frame, &mut [u8])) {
         TxPort::<_, _, ModelCaps, BYTES, BUFFERS>::rewrite(&mut self.book, queue, write)
     }
+
+    fn rewrite_head(&mut self, queue: TxList<1>, write: impl FnOnce(&mut Frame, &mut [u8])) {
+        TxPort::<_, _, ModelCaps, BYTES, BUFFERS>::rewrite_head(&mut self.book, queue, write)
+    }
 }
 
 /// One rate a kind: the single's at 24 Mb/s, the aggregate's at HT MCS 7.

@@ -5,7 +5,7 @@ use crate::source::{
     AttributeFinder, Finder, Seen, by_file, count_differences, group_at, ident_at, path_owner,
     punct_at, scan_hits, walk_file,
 };
-use crate::state::{HIDDEN_BOOL_PARAMETERS, HIDDEN_FLAGS, OPTION_ROWS, OPTION_SLOTS};
+use crate::state::{HIDDEN_BOOL_PARAMETERS, HIDDEN_FLAGS, OPTION_ROWS};
 use crate::tree::{TREE, tree};
 use oer_os_files::Memory;
 use oer_tools_test_layers::is_a_request;
@@ -419,14 +419,6 @@ fn raw_bytes_at(tokens: &[TokenTree], at: usize) -> Option<String> {
     (bytes && group_at(tokens, at + 1, Delimiter::Bracket).is_some()).then(|| "index".to_owned())
 }
 
-/// An owner its destructor gives away through `&mut self`, the one use of an
-/// `Option` as a slot that the rule leaves.
-pub(crate) const BY_DROP: &str =
-    "correct: the owner its destructor gives away through `&mut self`, as its site says";
-
-/// An `Option` that is a datum: a diagnostic, or what a run tells the host.
-pub(crate) const RECORD: &str = "correct: a record of what was seen, absent until it is; assigned, never taken, and no transition reads it";
-
 /// S1: what is handed out once and asked for at run time, in the chip's code and
 /// the probes' (`try_take`, `try_init`, `try_uninit`, a `take()` answered by a
 /// refusal, a cell filled once), by file with their count. The list only
@@ -703,7 +695,7 @@ fn the_rule_lists_name_their_removers() {
             assert!(names_its_request_or_why_it_stays(why), "{entry}: {why}");
         }
     }
-    for (entry, why) in OPTION_SLOTS.iter().chain(OPTION_ROWS) {
+    for (entry, why) in OPTION_ROWS {
         assert!(names_its_request_or_why_it_stays(why), "{entry}: {why}");
     }
     let hits = [

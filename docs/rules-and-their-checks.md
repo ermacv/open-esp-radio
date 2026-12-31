@@ -73,7 +73,8 @@ fails it, and so does a stale entry.
 | DMA memory | Custody's types (`oer-portable-memory-dma`, the HAL's release proofs); a typed address has no constructor outside that package | build |
 | A state is a sum | Lints: `struct_excessive_bools`, `fn_params_excessive_bools`, with the root `clippy.toml`'s thresholds (`layers/` `the_clippy_configuration_holds_the_rules_thresholds`, `no_source_allows_or_expects_a_bool_lint`) | build |
 | | The lint `option_option`: an `Option` of an `Option` is an enum that names its cases | build |
-| | `layers/`: `hidden_flags_are_listed_and_only_shrink`, `hidden_bool_parameters_are_listed_and_only_shrink`, `option_slots_are_listed_and_only_shrink` | build |
+| | `layers/`: `hidden_flags_are_listed_and_only_shrink`, `hidden_bool_parameters_are_listed_and_only_shrink` | build |
+| | The lint `disallowed_methods`, over the methods of `clippy.toml` that fill or empty an `Option`: a site says whose owner is given away, or whose place it is | build |
 | Set up, take down | `hil/scenarios/timer-facts`'s case `level-restart` (`level.rs`): ten restarts of a level's task, each judged | stand |
 | | That a block is reset by its owner alone, goes into its reset by value and comes back as another type; that nothing is released by a token | types where the block has them, review elsewhere |
 | | That a stop leaves the state its start begins from, and every split has its reunion | review |

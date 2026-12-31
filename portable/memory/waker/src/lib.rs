@@ -165,6 +165,10 @@ impl AtomicWaker {
     /// # Safety
     /// The caller holds the cell.
     #[expect(unsafe_code, reason = "the caller holds the cell")]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the cell is a store of one waker, and this empties it"
+    )]
     unsafe fn take_stored(&self) -> Option<Waker> {
         self.waker.with_mut(|stored| {
             // SAFETY: the caller holds the cell, by this function's contract.

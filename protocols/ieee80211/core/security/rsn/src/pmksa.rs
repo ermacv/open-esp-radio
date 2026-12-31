@@ -163,6 +163,10 @@ impl<P: Copy + Eq, C> PmksaCache<P, C> {
     }
 
     /// Empty `hole` and move every later entry one place towards it.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the associations lie in a store of fixed size, and one moves to the place before its own"
+    )]
     fn forget<'a>(
         mut hole: &'a mut Option<Pmksa<P, C>>,
         remaining: impl Iterator<Item = &'a mut Option<Pmksa<P, C>>>,
