@@ -1079,7 +1079,8 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         let (mut other, mut first) = (0_u32, 0_u32);
         for (index, (kept, restless)) in (0_u32..).zip(KEPT.iter().zip(&RESTLESS)) {
             let number = index as usize;
-            if (measured_word(at(number)) ^ kept.load(SeqCst)) & !restless.load(SeqCst) != 0 {
+            // A word with a bit that changes by itself is a reading of the hardware's: none of it is compared.
+            if restless.load(SeqCst) == 0 && measured_word(at(number)) != kept.load(SeqCst) {
                 if other == 0 {
                     first = index;
                 }

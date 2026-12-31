@@ -55,12 +55,12 @@ pub(crate) const CASES: Group = Group::built(
         },
         Case {
             name: "refused-anew",
-            within: Duration::from_secs(120),
+            within: Duration::from_secs(60),
             run: refused_anew,
         },
         Case {
             name: "receiver-block",
-            within: Duration::from_secs(1_500),
+            within: Duration::from_secs(480),
             run: receiver_block,
         },
         Case {
@@ -460,6 +460,7 @@ fn refused_anew(cx: &mut Cx<'_>) -> Result<(), Failure> {
     for (number, code) in [6, 0, 6, 3, 7].into_iter().enumerate() {
         few(cx, code, &format!("bits-anew-{number}/shape{code}"))?;
     }
+    let _plain = cx.device(station)?.call(asks(10), STEP)?;
     for bit in [3_u32, 8, 4] {
         let turn = asks(0xf000_0000 | bit);
         if bit != 4 {
