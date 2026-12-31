@@ -317,7 +317,7 @@ fn back(mut frame: Vec<u8>) -> Vec<u8> {
 }
 
 fn network<'t, B: Brand + 't>(right: NetworkClaim<B>, at_once: usize, a_turn: usize, goes: Goes) {
-    let table = ConnectionStorage::place(Box::leak(Box::<Storage<'t, B>>::new_uninit()));
+    let table = Box::leak(Box::new(Storage::<'t, B>::uninit()));
     let terms = TcpTerms::new(Duration::from_millis(40), Duration::from_secs(60))
         .ok()
         .unwrap();

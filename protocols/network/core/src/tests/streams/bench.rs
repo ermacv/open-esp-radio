@@ -84,7 +84,7 @@ fn claims_of<'t, B: Brand + 't, const SEGMENTS: usize>(
 ) -> ((crate::Pool<'t, B, SIZE>, CoreBrand<B>), Table<'t, B>) {
     let blocks = std::boxed::Box::leak(std::boxed::Box::new(BlockStorage::<SIZE, POOL>::uninit()));
     let storage: &'t mut Storage<'t, B, SEGMENTS> =
-        ConnectionStorage::place(std::boxed::Box::leak(std::boxed::Box::new_uninit()));
+        std::boxed::Box::leak(std::boxed::Box::new(ConnectionStorage::uninit()));
     let ((pool, brand), (table, _)) =
         claim_with_tcp(right, blocks, storage, terms(), Secret::new([3, 5]));
     ((pool.plain(), brand), table)

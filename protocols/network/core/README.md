@@ -300,7 +300,9 @@ table, `Connections`. They are a parameter of the core, `X`: `NoTcp`, the defaul
 empty, so a core without them holds nothing of TCP.
 
 The composition owns the memory, a `ConnectionStorage`, whose type has every number:
-places, blocks, cells and the rest, checked when it is built. `claim_with_tcp` gives it
+places, blocks, cells and the rest, checked when it is built. It holds nothing (`ConnectionStorage::uninit`, or the boot's
+zeroes) until the claim makes each of its parts where it lies, as a pool does with its `BlockStorage`: none is made on a stack
+and moved. `claim_with_tcp` gives it
 to a brand together with the pool's blocks, by the brand's one right: so a brand has one
 table, as it has one pool, through every core that takes them. As `claim`, it gives the pool as
 new (`NewPool`): every block is home, so it keeps what the streams need without a

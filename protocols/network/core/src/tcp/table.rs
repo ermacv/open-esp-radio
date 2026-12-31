@@ -61,20 +61,22 @@ pub(crate) const ANSWERS: usize = 2;
 ///
 /// ```
 /// # use oer_protocols_network_core::ConnectionStorage;
-/// let mut place = core::mem::MaybeUninit::uninit();
-/// ConnectionStorage::<'_, '_, (), 64, 2, 2, 2, 2, 1, 1>::place(&mut place);
+/// let _ = ConnectionStorage::<'_, '_, (), 64, 2, 2, 2, 2, 1, 1>::uninit();
 /// ```
 ///
 /// ```compile_fail,E0080
 /// # use oer_protocols_network_core::ConnectionStorage;
-/// let mut place = core::mem::MaybeUninit::uninit();
-/// ConnectionStorage::<'_, '_, (), 64, 2, 2, 2, 1, 1, 1>::place(&mut place);
+/// let _ = ConnectionStorage::<'_, '_, (), 64, 2, 2, 2, 1, 1, 1>::uninit();
 /// ```
+///
+/// It holds nothing until a table is made over it ([`claim_with_tcp`]), which makes each of its parts where it lies: no
+/// table is ever built elsewhere and moved in, and it may lie in memory the boot zeroes.
 ///
 /// The numbers end here: a table is of one type whatever they are, so its code
 /// is in an image once. One of none ([`NoConnections`]) is a network without
 /// connections, of the same type as its neighbors'.
-#[derive(Debug)]
+#[derive(Debug, bytemuck::Zeroable)]
+#[zeroable(bound = "'m: 't, B: 't")]
 pub struct ConnectionStorage<
     't,
     'm,
@@ -87,20 +89,20 @@ pub struct ConnectionStorage<
     const WAITS: usize,
     const LISTENERS: usize,
 > {
-    /// Each made where it lies, by [`Self::open`]: an array of them would be made
-    /// on the stack and moved here.
+    /// An array of the places themselves would be made on the stack and moved here.
     lying: [Lying<'t, 'm, B, SIZE, BLOCKS, CELLS, SEGMENTS>; PLACES],
-    /// Where each lies, for the table; made by [`Self::open`], as `table` is.
-    row: Option<[&'t mut Noted<Place<'t, 'm, B, SIZE>>; PLACES]>,
-    waits: Vec<Wait, WAITS>,
-    answers: Vec<Answer, ANSWERS>,
-    listeners: Vec<Listening, LISTENERS>,
-    halves: Vec<Half, PLACES>,
-    table: Option<Connections<'t, 'm, B, SIZE>>,
+    /// Where each lies, for the table.
+    row: MaybeUninit<[&'t mut Noted<Place<'t, 'm, B, SIZE>>; PLACES]>,
+    waits: MaybeUninit<Vec<Wait, WAITS>>,
+    answers: MaybeUninit<Vec<Answer, ANSWERS>>,
+    listeners: MaybeUninit<Vec<Listening, LISTENERS>>,
+    halves: MaybeUninit<Vec<Half, PLACES>>,
+    table: MaybeUninit<Connections<'t, 'm, B, SIZE>>,
 }
 
-/// One place, and what its stores lie in.
-#[derive(Debug)]
+/// One place, and what its stores lie in, each by itself: put together they would be made on the stack.
+#[derive(Debug, bytemuck::Zeroable)]
+#[zeroable(bound = "'m: 't, B: 't")]
 struct Lying<
     't,
     'm,
@@ -110,23 +112,10 @@ struct Lying<
     const CELLS: usize,
     const SEGMENTS: usize,
 > {
-    rings: MaybeUninit<Rings<'m, B, SIZE, BLOCKS, CELLS, SEGMENTS>>,
+    given: MaybeUninit<Deque<Given<'m, B, SIZE>, BLOCKS>>,
+    flight: MaybeUninit<Flight<SEGMENTS>>,
+    cells: MaybeUninit<Deque<Block<'m, B, SIZE>, CELLS>>,
     place: MaybeUninit<Noted<Place<'t, 'm, B, SIZE>>>,
-}
-
-/// What one place's stores lie in.
-#[derive(Debug)]
-struct Rings<
-    'm,
-    B,
-    const SIZE: usize,
-    const BLOCKS: usize,
-    const CELLS: usize,
-    const SEGMENTS: usize,
-> {
-    given: Deque<Given<'m, B, SIZE>, BLOCKS>,
-    flight: Flight<SEGMENTS>,
-    cells: Deque<Block<'m, B, SIZE>, CELLS>,
 }
 
 /// The storage of a network without connections, the least there is: nobody
@@ -148,49 +137,56 @@ impl<
     const LISTENERS: usize,
 > ConnectionStorage<'t, 'm, B, SIZE, PLACES, BLOCKS, CELLS, SEGMENTS, WAITS, LISTENERS>
 {
-    /// Made in `place`, where it stays: no table is over it yet. Its numbers are
-    /// checked when this compiles.
-    pub fn place(place: &mut MaybeUninit<Self>) -> &mut Self {
-        const {
-            if WAITS == 0 {
-                panic!("a table has a wait");
-            }
-            if SEGMENTS < BLOCKS {
-                panic!("a block given is a segment at least");
-            }
-            if store_span(SIZE, BLOCKS).is_none() || store_span(SIZE, CELLS).is_none() {
-                panic!("a store holds some octets, and less than 2^30");
-            }
-            if 2 * PLACES + WAITS + LISTENERS >= PORTS {
-                panic!("there are more ports than pairs");
-            }
+    /// Its numbers, checked when this compiles.
+    const CHECKED: () = {
+        if WAITS == 0 {
+            panic!("a table has a wait");
         }
-        place.write(Self {
+        if SEGMENTS < BLOCKS {
+            panic!("a block given is a segment at least");
+        }
+        if store_span(SIZE, BLOCKS).is_none() || store_span(SIZE, CELLS).is_none() {
+            panic!("a store holds some octets, and less than 2^30");
+        }
+        if 2 * PLACES + WAITS + LISTENERS >= PORTS {
+            panic!("there are more ports than pairs");
+        }
+    };
+
+    /// Nothing yet.
+    #[must_use]
+    pub const fn uninit() -> Self {
+        const { Self::CHECKED };
+        Self {
             lying: [const {
                 Lying {
-                    rings: MaybeUninit::uninit(),
+                    given: MaybeUninit::uninit(),
+                    flight: MaybeUninit::uninit(),
+                    cells: MaybeUninit::uninit(),
                     place: MaybeUninit::uninit(),
                 }
             }; PLACES],
-            row: None,
-            waits: Vec::new(),
-            answers: Vec::new(),
-            listeners: Vec::new(),
-            halves: Vec::new(),
-            table: None,
-        })
+            row: MaybeUninit::uninit(),
+            waits: MaybeUninit::uninit(),
+            answers: MaybeUninit::uninit(),
+            listeners: MaybeUninit::uninit(),
+            halves: MaybeUninit::uninit(),
+            table: MaybeUninit::uninit(),
+        }
     }
 
-    /// The table, with nobody in it, and the proof of what it holds: a step of
+    /// The table, with nobody in it, which `listens` on these ports, and the proof of what it holds: a step of
     /// [`claim_with_tcp`], which makes it the brand's only one.
-    pub(crate) fn open(
+    fn open(
         &'t mut self,
         terms: TcpTerms,
         secret: Secret,
+        listens: Vec<Listening, LISTENERS>,
     ) -> Opened<'t, 'm, B, SIZE, PLACES, BLOCKS, CELLS>
     where
         Entries<PLACES>: Filled<PLACES>,
     {
+        const { Self::CHECKED };
         let Self {
             lying,
             row,
@@ -200,25 +196,23 @@ impl<
             halves,
             table,
         } = self;
-        let row = row.insert(lying.each_mut().map(|Lying { rings, place }| {
-            let rings = rings.write(Rings {
-                given: Deque::new(),
-                flight: Flight::new(),
-                cells: Deque::new(),
-            });
-            place.write(Noted::empty(Place {
+        let row = row.write(lying.each_mut().map(|lying| {
+            let given = lying.given.write(Deque::new());
+            let flight = lying.flight.write(Flight::new());
+            let cells = lying.cells.write(Deque::new());
+            lying.place.write(Noted::empty(Place {
                 standing: Standing::vacant(),
-                stores: Stores::new(&mut rings.given, rings.flight.view_mut(), &mut rings.cells),
+                stores: Stores::new(given, flight.view_mut(), cells),
             }))
         }));
-        let table = table.insert(Connections {
+        let table = table.write(Connections {
             terms,
             secret,
             places: Places::new(row),
-            waits,
-            answers,
-            listeners,
-            halves,
+            waits: waits.write(Vec::new()),
+            answers: answers.write(Vec::new()),
+            listeners: listeners.write(listens),
+            halves: halves.write(Vec::new()),
             largest: store_span(SIZE, CELLS).unwrap_or(Span::ZERO),
             ports: 0,
             ends: 0,
@@ -253,11 +247,11 @@ pub type Opened<
 /// fn twice<B: Brand>(right: NetworkClaim<B>, terms: TcpTerms, secret: Secret) {
 ///     let blocks = Box::leak(Box::new(BlockStorage::<64, 1>::uninit()));
 ///     let table: &mut ConnectionStorage<'_, '_, B, 64, 1, 1, 1, 1, 1, 1> =
-///         ConnectionStorage::place(Box::leak(Box::new_uninit()));
+///         Box::leak(Box::new(ConnectionStorage::uninit()));
 ///     let first = claim_with_tcp(right, blocks, table, terms, secret);
 ///     let blocks = Box::leak(Box::new(BlockStorage::<64, 1>::uninit()));
 ///     let table: &mut ConnectionStorage<'_, '_, B, 64, 2, 1, 1, 1, 1, 1> =
-///         ConnectionStorage::place(Box::leak(Box::new_uninit()));
+///         Box::leak(Box::new(ConnectionStorage::uninit()));
 ///     let second = claim_with_tcp(right, blocks, table, terms, secret);
 /// }
 /// ```
@@ -269,7 +263,7 @@ pub type Opened<
 /// fn once<B: Brand>(right: NetworkClaim<B>, terms: TcpTerms, secret: Secret) {
 ///     let blocks = Box::leak(Box::new(BlockStorage::<64, 1>::uninit()));
 ///     let table: &mut ConnectionStorage<'_, '_, B, 64, 1, 1, 1, 1, 1, 1> =
-///         ConnectionStorage::place(Box::leak(Box::new_uninit()));
+///         Box::leak(Box::new(ConnectionStorage::uninit()));
 ///     let first = claim_with_tcp(right, blocks, table, terms, secret);
 /// }
 /// ```
@@ -309,7 +303,10 @@ pub fn claim_with_tcp<
 where
     Entries<PLACES>: Filled<PLACES>,
 {
-    (claim(right, blocks), storage.open(terms, secret))
+    (
+        claim(right, blocks),
+        storage.open(terms, secret, Vec::new()),
+    )
 }
 
 /// What a table listens on from its birth. It has a port, so nothing of it is refused.
@@ -391,7 +388,7 @@ where
 {
     let (pool, mut brand) = claim(right, blocks);
     let serial = brand.serial.next();
-    storage.listeners = Vec::from_array([Listening {
+    let listens = Vec::from_array([Listening {
         serial,
         port: first.port.get(),
         options: first.options,
@@ -400,7 +397,11 @@ where
         serial,
         brand: PhantomData,
     };
-    ((pool, brand), storage.open(terms, secret), listener)
+    (
+        (pool, brand),
+        storage.open(terms, secret, listens),
+        listener,
+    )
 }
 
 /// The proof that the table of brand `B` has `PLACES` places, each with
