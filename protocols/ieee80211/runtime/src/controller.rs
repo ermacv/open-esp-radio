@@ -382,6 +382,7 @@ fn give_access_point<OfBss, OfClients, OfQueries, OfWatches, T, K, const CLIENTS
 
 impl<
     'r,
+    'p,
     'id,
     OfRadio,
     OfBss,
@@ -398,7 +399,7 @@ impl<
     const CLIENTS: usize,
     const EXCHANGES: usize,
     const UNITS: usize,
-> Lanes<'id, AccessPointAlone<'r, 'id, T, K, M, Path, CLIENTS, EXCHANGES>, RadioTicket<OfRadio>>
+> Lanes<'id, AccessPointAlone<'r, 'p, 'id, T, K, M, Path, CLIENTS, EXCHANGES>, RadioTicket<OfRadio>>
     for AccessPointLanes<
         '_,
         '_,
@@ -497,6 +498,7 @@ pub struct BothLanes<
 
 impl<
     'r,
+    'p,
     'id,
     OfRadio,
     OfStation,
@@ -513,7 +515,7 @@ impl<
     const CLIENTS: usize,
     const EXCHANGES: usize,
     const UNITS: usize,
-> Lanes<'id, Both<'r, 'id, S, T, K, CLIENTS, EXCHANGES>, RadioTicket<OfRadio>>
+> Lanes<'id, Both<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES>, RadioTicket<OfRadio>>
     for BothLanes<
         '_,
         '_,
@@ -549,7 +551,7 @@ where
 
     fn role_ended(
         &mut self,
-    ) -> Option<<Both<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Ended> {
+    ) -> Option<<Both<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Ended> {
         if let Some(end) = self.station.take() {
             return Some(Of::Station(end));
         }
@@ -585,7 +587,10 @@ where
         self.radio.send(command);
     }
 
-    fn order(&mut self, order: <Both<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Order) {
+    fn order(
+        &mut self,
+        order: <Both<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Order,
+    ) {
         match order {
             Of::Station(order) => self.station.send(order),
             Of::AccessPoint(order) => give_access_point(self.access_point, order),

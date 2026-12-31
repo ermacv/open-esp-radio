@@ -22,7 +22,7 @@ use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange, LetGo};
-use oer_portable_memory_placement::{Ground, pinned};
+use oer_portable_memory_placement::{Ground, Occupied, pinned};
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::Instant;
@@ -208,6 +208,7 @@ impl<'p, X: Composed, const CLIENTS: usize> AccessPointTypes for Types<'p, X, CL
 
 type Alone<'r, 'id, 'p, X, const CLIENTS: usize, const EXCHANGES: usize> = AccessPointAlone<
     'r,
+    'p,
     'id,
     Types<'p, X, CLIENTS>,
     <X as Composed>::Caps,
@@ -217,14 +218,17 @@ type Alone<'r, 'id, 'p, X, const CLIENTS: usize, const EXCHANGES: usize> = Acces
     EXCHANGES,
 >;
 type RadiosTicket<X> = RadioTicket<<X as Composed>::OfRadio>;
-/// What an access point is lent for good: its tickets, the blocks of its frames, and the rooms in which its words cross.
-pub type Permits<'p, X, const CLIENTS: usize> =
+/// What lies in the place of an access point's permits, for the program's life: its tickets, the blocks of its frames, and
+/// the rooms in which its words cross.
+pub type PermitsOf<'p, X, const CLIENTS: usize> =
     AccessPointPermits<Types<'p, X, CLIENTS>, <X as Composed>::Caps, CLIENTS>;
+/// The handle of that place, which says that all of them are home.
+type Permits<'p, X, const CLIENTS: usize> = Occupied<'p, PermitsOf<'p, X, CLIENTS>>;
 /// What lies in the place of the arbiter.
 pub type ArbiterOf<'id, X> = Arbiter<'id, BssChannel<<X as Composed>::Caps>, Path<'id>>;
 /// What lies in the place of the access point's machine.
 pub type MachineOf<'r, 'p, X, const CLIENTS: usize, const EXCHANGES: usize> =
-    AccessPointRoom<'r, Types<'p, X, CLIENTS>, <X as Composed>::Caps, CLIENTS, EXCHANGES>;
+    AccessPointRoom<'r, 'p, Types<'p, X, CLIENTS>, <X as Composed>::Caps, CLIENTS, EXCHANGES>;
 /// What lies in the place of the controller.
 pub type ControllerOf<'a, 'r, 'id, 'p, X, const CLIENTS: usize, const EXCHANGES: usize> =
     Controller<'a, 'id, Alone<'r, 'id, 'p, X, CLIENTS, EXCHANGES>, RadiosTicket<X>, Down<'p, X>>;
@@ -240,7 +244,7 @@ pub struct Grounds<'g, const ARBITER: usize, const MACHINE: usize, const CONTROL
 /// What a controller is made with and leaves whole.
 pub struct AtRest<'p, X: Composed, const CLIENTS: usize> {
     pub radio: RadioTickets<RadiosTicket<X>>,
-    pub access_point: Permits<'p, X, CLIENTS>,
+    pub access_point: Occupied<'p, PermitsOf<'p, X, CLIENTS>>,
     /// The right to ask the owner of what is under the port.
     pub under_the_port: Down<'p, X>,
 }

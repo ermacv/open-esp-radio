@@ -35,7 +35,9 @@ use oer_protocols_ieee80211_core_datapath::queues::TxList;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_installation::keeper::{Keeper, RadioTickets};
 use oer_protocols_ieee80211_core_installation::mover::Mover;
-use oer_protocols_ieee80211_core_roles_ap::machine::{AccessPointPermits, ClientPermits};
+use oer_protocols_ieee80211_core_roles_ap::machine::{
+    AccessPointPermits, BssPermits, ClientRooms, ClientTickets,
+};
 use oer_protocols_ieee80211_core_roles_ap::profile::{ApClientLimit, ApProfile, ApSecurity};
 use oer_protocols_ieee80211_core_security_rsn::RoundsATurn;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
@@ -431,6 +433,7 @@ fn access_point_of<T: Once>(
     let unit_lane = &mut UnitLane::<ModelLent, ModelMeta, PEERS, UNITS>::new();
     let mut place = Clients::EMPTY;
     let table = &mut Desk::new();
+    let permits = &mut MaybeUninit::uninit();
     let (curve, down) = (&mut Exchange::new(), &mut Exchange::new());
     let (of_radio, rights) = Rights::<Own<T>>::of_one_test().next();
     let (of_bss, rights) = rights.next();
@@ -462,22 +465,15 @@ fn access_point_of<T: Once>(
         }};
     }
     let (bss, bss_up, bss_tickets) = ends!(bss_lane, of_bss);
-    let (clients, clients_up, [first, second]) = ends!(client_lane, of_clients);
-    let (queries, queries_up, [asks_first, asks_second]) = ends!(query_lane, of_queries);
-    let (watches, watches_up, [sees_first, sees_second]) = ends!(watch_lane, of_watches);
+    let (clients, clients_up, words) = ends!(client_lane, of_clients);
+    let (queries, queries_up, asks_of) = ends!(query_lane, of_queries);
+    let (watches, watches_up, sees) = ends!(watch_lane, of_watches);
     let units = unit_lane.split(Grant::of(of_units));
     let up = Up::new(RadioUnits {
         desk: UnitDesk::new::<WINDOW, MODEL_PLACES>(units.tickets, Shares::constant::<2, 3, 4>()),
         units: units.send,
         read: units.take,
     });
-    let of_client = |word, query, watch| ClientPermits {
-        word,
-        query,
-        watch,
-        link: leaked(),
-        key: leaked(),
-    };
     let (asks, answers) = table.split();
     let (ask_curve, _nobody_asks) = curve.split();
     let (ask_down, asked_down) = down.split();
@@ -554,17 +550,25 @@ fn access_point_of<T: Once>(
                     },
                     rest: AtRest {
                         radio: RadioTickets::of(radio.tickets),
-                        access_point: AccessPointPermits {
-                            tickets: BssTickets::of(bss_tickets),
-                            blocks: core::array::from_fn(|_| ModelBlock::of_nobody()),
-                            bss: leaked(),
-                            key: leaked(),
-                            clients: [
-                                of_client(first, asks_first, sees_first),
-                                of_client(second, asks_second, sees_second),
-                            ],
-                            curve: ask_curve,
-                        },
+                        access_point: AccessPointPermits::place(
+                            permits,
+                            BssPermits {
+                                tickets: BssTickets::of(bss_tickets),
+                                blocks: core::array::from_fn(|_| ModelBlock::of_nobody()),
+                                bss: leaked(),
+                                key: leaked(),
+                                curve: ask_curve,
+                            },
+                            ClientTickets {
+                                words,
+                                queries: asks_of,
+                                watches: sees,
+                            },
+                            ClientRooms {
+                                links: core::array::from_fn(|_| leaked()),
+                                keys: core::array::from_fn(|_| leaked()),
+                            },
+                        ),
                         under_the_port: ask_down,
                     },
                     answers,

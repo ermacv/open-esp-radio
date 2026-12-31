@@ -53,7 +53,7 @@ use oer_protocols_ieee80211_core_installation::keeper::{
 use oer_protocols_ieee80211_core_installation::mover::{BssMove, Move, Mover};
 use oer_protocols_ieee80211_core_roles_ap::machine::{
     AccessPoint as ApMachine, AccessPointPermits, AccessPointTypes, ApAction, ApConfig,
-    ApLeaveCause, ApLent, ApNotice, ClientPermits,
+    ApLeaveCause, ApLent, ApNotice, Apart, BssPermits, ClientRooms, ClientTickets,
 };
 use oer_protocols_ieee80211_core_roles_ap::policy::{ApPolicy, ApPolicyValues, ClientAgreements};
 use oer_protocols_ieee80211_core_roles_ap::profile::{ApClientLimit, ApProfile, ApSecurity};
@@ -795,28 +795,34 @@ fn eapol(sequence: u16, message: RsnTxFrame<512>, ptk: &Ptk) -> Vec<u8> {
     uplink([0x08, 0x01], sequence, &body)
 }
 
-/// The permits of the machine of the lanes' `tickets`, its blocks lent by `$port`.
+/// A place that outlives the test.
+fn leaked<V>() -> &'static mut MaybeUninit<V> {
+    Box::leak(Box::new(MaybeUninit::uninit()))
+}
+
+/// The permits of the machine of the lanes' `tickets`, its blocks lent by `$port`, in `$place`.
 macro_rules! permits {
-    ($tickets:expr, $port:expr) => {{
-        let (tickets, [of_first, of_second], [asks_first, asks_second], [first, second]) = $tickets;
-        let of_client = |word, query, watch| ClientPermits {
-            word,
-            query,
-            watch,
-            link: Box::leak(Box::new(MaybeUninit::uninit())),
-            key: Box::leak(Box::new(MaybeUninit::uninit())),
-        };
-        AccessPointPermits {
-            tickets,
-            blocks: core::array::from_fn(|_| $port.lend_block().unwrap()),
-            bss: Box::leak(Box::new(MaybeUninit::uninit())),
-            key: Box::leak(Box::new(MaybeUninit::uninit())),
-            clients: [
-                of_client(of_first, asks_first, first),
-                of_client(of_second, asks_second, second),
-            ],
-            curve: (),
-        }
+    ($place:expr, $tickets:expr, $port:expr) => {{
+        let (tickets, words, queries, watches) = $tickets;
+        AccessPointPermits::place(
+            $place,
+            BssPermits {
+                tickets,
+                blocks: core::array::from_fn(|_| $port.lend_block().unwrap()),
+                bss: leaked(),
+                key: leaked(),
+                curve: (),
+            },
+            ClientTickets {
+                words,
+                queries,
+                watches,
+            },
+            ClientRooms {
+                links: core::array::from_fn(|_| leaked()),
+                keys: core::array::from_fn(|_| leaked()),
+            },
+        )
     }};
 }
 
@@ -848,11 +854,11 @@ fn profile() -> ApProfile<CLIENTS> {
 #[test]
 fn a_response_behind_a_switch_names_the_new_channel() {
     on_lanes!(|engine, radio, access_point, port, _life, tickets| {
-        let mut slot = MaybeUninit::uninit();
+        let (mut slot, mut place) = (MaybeUninit::uninit(), MaybeUninit::uninit());
         let mut ap = ApMachine::<Shares<'_, '_, '_, '_>, ModelCaps, CLIENTS, 1>::build(
             &mut slot,
             config(),
-            permits!(tickets, port),
+            permits!(&mut place, tickets, port),
         );
         let mut random = Counts(0);
         ap.set_profile(&profile()).unwrap();
@@ -895,21 +901,15 @@ fn a_response_behind_a_switch_names_the_new_channel() {
         }
         ap.stop().unwrap();
         let _told = run!();
-        let AccessPointPermits {
+        let Apart {
             tickets,
             blocks,
-            clients: [first, second],
-            ..
-        } = ap.give().expect("every command ended");
+            clients,
+        } = ap.give().expect("every command ended").apart().unwrap();
         for block in blocks {
             port.block_unused(block);
         }
-        (
-            tickets,
-            [first.word, second.word],
-            [first.query, second.query],
-            [first.watch, second.watch],
-        )
+        (tickets, clients.words, clients.queries, clients.watches)
     });
 }
 
@@ -919,11 +919,11 @@ fn a_response_behind_a_switch_names_the_new_channel() {
 fn a_machine_serves_a_client_over_its_lanes() {
     on_lanes!(|engine, radio, access_point, port, _life, tickets| {
         let free = port.buffers_free().get();
-        let mut slot = MaybeUninit::uninit();
+        let (mut slot, mut place) = (MaybeUninit::uninit(), MaybeUninit::uninit());
         let mut ap = ApMachine::<Shares<'_, '_, '_, '_>, ModelCaps, CLIENTS, 1>::build(
             &mut slot,
             config(),
-            permits!(tickets, port),
+            permits!(&mut place, tickets, port),
         );
         let mut random = Counts(0);
         ap.set_profile(&profile()).unwrap();
@@ -1009,22 +1009,16 @@ fn a_machine_serves_a_client_over_its_lanes() {
         assert_eq!(went!(2), [0xa0, 0xc0], "the client was told");
         assert_eq!(port.state().access_point.receive, None);
 
-        let AccessPointPermits {
+        let Apart {
             tickets,
             blocks,
-            clients: [first, second],
-            ..
-        } = ap.give().expect("every command ended");
+            clients,
+        } = ap.give().expect("every command ended").apart().unwrap();
         for block in blocks {
             port.block_unused(block);
         }
         assert_eq!(port.buffers_free().get(), free);
-        (
-            tickets,
-            [first.word, second.word],
-            [first.query, second.query],
-            [first.watch, second.watch],
-        )
+        (tickets, clients.words, clients.queries, clients.watches)
     });
 }
 
@@ -1036,11 +1030,11 @@ fn the_next_run_starts_behind_a_port_that_stopped_under_a_network() {
     on_lanes!(|engine, radio, access_point, port, life, tickets| {
         let free = port.buffers_free().get();
         let (mut right, mut running) = life;
-        let mut slot = MaybeUninit::uninit();
+        let (mut slot, mut place) = (MaybeUninit::uninit(), MaybeUninit::uninit());
         let mut ap = ApMachine::<Shares<'_, '_, '_, '_>, ModelCaps, CLIENTS, 1>::build(
             &mut slot,
             config(),
-            permits!(tickets, port),
+            permits!(&mut place, tickets, port),
         );
         let mut random = Counts(0);
         ap.set_profile(&profile()).unwrap();
@@ -1084,22 +1078,16 @@ fn the_next_run_starts_behind_a_port_that_stopped_under_a_network() {
             assert_eq!(port.counts().tsf_stopped_twice, 0);
             flows!(engine, port, &running);
         }
-        let AccessPointPermits {
+        let Apart {
             tickets,
             blocks,
-            clients: [first, second],
-            ..
-        } = ap.give().expect("every command ended");
+            clients,
+        } = ap.give().expect("every command ended").apart().unwrap();
         for block in blocks {
             port.block_unused(block);
         }
         assert_eq!(port.buffers_free().get(), free);
-        (
-            tickets,
-            [first.word, second.word],
-            [first.query, second.query],
-            [first.watch, second.watch],
-        )
+        (tickets, clients.words, clients.queries, clients.watches)
     });
 }
 

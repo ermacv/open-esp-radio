@@ -229,13 +229,13 @@ enum Switch<C> {
 }
 
 /// The machine from one run of the radio to the next.
-enum Life<T: AccessPointTypes, K: 'static, const CLIENTS: usize> {
+enum Life<'p, T: AccessPointTypes, K: 'static, const CLIENTS: usize> {
     /// It serves the present run, or is ready for the next one.
     Lives,
     /// The last run is over.
     Ends,
     /// It begins no more.
-    Gone(AccessPointPermits<T, K, CLIENTS>),
+    Gone(Occupied<'p, AccessPointPermits<T, K, CLIENTS>>),
 }
 
 /// What failed.
@@ -267,12 +267,13 @@ enum News {
 /// What an access point's side is made of.
 pub struct AccessPointParts<
     'r,
+    'p,
     T: AccessPointTypes,
     K: 'static,
     const CLIENTS: usize,
     const EXCHANGES: usize,
 > {
-    pub machine: Occupied<'r, AccessPoint<'r, T, K, CLIENTS, EXCHANGES>>,
+    pub machine: Occupied<'r, AccessPoint<'r, 'p, T, K, CLIENTS, EXCHANGES>>,
     pub policy: AccessPointPolicy<K>,
 }
 
@@ -280,6 +281,7 @@ pub struct AccessPointParts<
 /// `Path`.
 pub struct AccessPointAlone<
     'r,
+    'p,
     'id,
     T: AccessPointTypes,
     K: 'static,
@@ -288,9 +290,9 @@ pub struct AccessPointAlone<
     const CLIENTS: usize,
     const EXCHANGES: usize,
 > {
-    machine: Occupied<'r, AccessPoint<'r, T, K, CLIENTS, EXCHANGES>>,
+    machine: Occupied<'r, AccessPoint<'r, 'p, T, K, CLIENTS, EXCHANGES>>,
     side: Side<'id, K>,
-    life: Life<T, K, CLIENTS>,
+    life: Life<'p, T, K, CLIENTS>,
     of: PhantomData<fn() -> (M, Path)>,
 }
 
@@ -461,6 +463,7 @@ impl<'id, K: Ieee80211Capabilities> Side<'id, K> {
 
 impl<
     'r,
+    'p,
     'id,
     T: AccessPointTypes,
     K: Ieee80211Capabilities,
@@ -468,7 +471,7 @@ impl<
     Path: PoolPath,
     const CLIENTS: usize,
     const EXCHANGES: usize,
-> AccessPointAlone<'r, 'id, T, K, M, Path, CLIENTS, EXCHANGES>
+> AccessPointAlone<'r, 'p, 'id, T, K, M, Path, CLIENTS, EXCHANGES>
 {
     /// Name the network of the next start, in place of the last one.
     pub(crate) fn names(&mut self, profile: &ApProfile<CLIENTS>) -> Result<(), ApServes> {
@@ -599,6 +602,7 @@ impl<
 
 impl<
     'r,
+    'p,
     'id,
     T: AccessPointTypes,
     K: Ieee80211Capabilities,
@@ -606,7 +610,7 @@ impl<
     Path: PoolPath,
     const CLIENTS: usize,
     const EXCHANGES: usize,
-> AccessPointAlone<'r, 'id, T, K, M, Path, CLIENTS, EXCHANGES>
+> AccessPointAlone<'r, 'p, 'id, T, K, M, Path, CLIENTS, EXCHANGES>
 {
     /// The radio did not start for the roles.
     pub(crate) fn radio_failed(
@@ -702,12 +706,13 @@ type StepOf<'a, 'id, T, K, const CLIENTS: usize> =
     Step<AccessPointOrder<T, K, CLIENTS>, AccessPointTold<'id, CLIENTS>, Asks<'a, T>>;
 
 impl<T: AccessPointTypes, K, M, Path, const CLIENTS: usize, const EXCHANGES: usize> Sealed
-    for AccessPointAlone<'_, '_, T, K, M, Path, CLIENTS, EXCHANGES>
+    for AccessPointAlone<'_, '_, '_, T, K, M, Path, CLIENTS, EXCHANGES>
 {
 }
 
 impl<
     'r,
+    'p,
     'id,
     T: AccessPointTypes,
     K: Ieee80211Capabilities,
@@ -715,9 +720,9 @@ impl<
     Path: PoolPath,
     const CLIENTS: usize,
     const EXCHANGES: usize,
-> Roles<'id> for AccessPointAlone<'r, 'id, T, K, M, Path, CLIENTS, EXCHANGES>
+> Roles<'id> for AccessPointAlone<'r, 'p, 'id, T, K, M, Path, CLIENTS, EXCHANGES>
 {
-    type Parts = AccessPointParts<'r, T, K, CLIENTS, EXCHANGES>;
+    type Parts = AccessPointParts<'r, 'p, T, K, CLIENTS, EXCHANGES>;
     type Channel = BssChannel<K>;
     type ArbiterPath = Path;
     type Ask = AccessPointAsk<'id>;
@@ -735,7 +740,7 @@ impl<
     type Completion = (Completion<ResponderAsker>, T::Curve);
     /// What its machine drops it answers to who gave it, and it has nothing else to say.
     type Event = Infallible;
-    type Permits = AccessPointPermits<T, K, CLIENTS>;
+    type Permits = Occupied<'p, AccessPointPermits<T, K, CLIENTS>>;
 
     fn of(parts: Self::Parts) -> Self {
         let AccessPointParts { machine, policy } = parts;
@@ -976,7 +981,7 @@ impl<
     D,
     const CLIENTS: usize,
     const EXCHANGES: usize,
-> Controller<'_, 'id, AccessPointAlone<'_, 'id, T, K, M, Path, CLIENTS, EXCHANGES>, L, D>
+> Controller<'_, 'id, AccessPointAlone<'_, '_, 'id, T, K, M, Path, CLIENTS, EXCHANGES>, L, D>
 {
     /// Name the network of the next start; its machine keeps a copy of `profile`.
     ///
