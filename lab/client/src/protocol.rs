@@ -40,7 +40,7 @@ use serde::{Deserialize, Serialize};
 /// operation. A change of the service's state schema changes it too, and one of what an
 /// operation's request means or its result holds, the manifest of a flashed bundle among it: a service of another tree that is busy goes on
 /// serving every client of its protocol.
-pub const PROTOCOL: u32 = 28;
+pub const PROTOCOL: u32 = 29;
 /// The token a command runs under: its client joins the lease the token
 /// belongs to, for no more than the token allows, instead of queueing.
 pub const LEASE_ENV: &str = "OER_LAB_LEASE";
@@ -326,6 +326,9 @@ pub enum Operation {
     /// The second router, which observes the air else, is an access point until the client stops it; the lease must hold the
     /// observer, the router and the air. `Reply::Ready` once it serves. Result: `SecondServed`.
     SecondRouter { request: SecondServe },
+    /// What it says of that network and of each of its stations, beside the operation that serves it; the lease must hold
+    /// the observer. Result: `SecondState`.
+    SecondState,
     /// An operation on the lab's phone; the lease must hold the phone.
     Phone { request: PhoneOperation },
     /// Probe the equipment the stand reaches over SSH (the lab router, the

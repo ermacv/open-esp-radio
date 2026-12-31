@@ -670,6 +670,15 @@ impl Drivers for StandDrivers {
                 }
                 crate::second::run(self.parent, request, &self.stand()?, &io)
             }
+            Operation::SecondState => {
+                if !covers(claims, &[Claim::exclusive(OBSERVER)]) {
+                    return Err(
+                        "to ask the second router needs a lease that holds it, the observer, exclusively"
+                            .to_owned(),
+                    );
+                }
+                crate::second::state(self.parent, &self.stand()?)
+            }
             Operation::Phone { request } => {
                 if !covers(claims, &[Claim::exclusive(PHONE)]) {
                     return Err(
