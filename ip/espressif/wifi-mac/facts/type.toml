@@ -110,13 +110,13 @@ sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HAL_RX_MISC_DEBUG", "BLO
 sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HAL_RX_MISC_DEBUG", "BLOB_LIBPP_HAL_HE_BSSID_LIFECYCLE", "HIL_OPEN_HE_BSSID_LIFECYCLE_2026_07_30"]
 
 [review.entity."MULTI_BSSID_CONTROL.BSSID_SELECT"]
-sources = ["BLOB_LIBPP_HAL_HE_BSSID_LIFECYCLE", "BLOB_LIBPP_HAL_RX_MISC_DEBUG"]
+sources = ["BLOB_LIBPP_HAL_HE_BSSID_LIFECYCLE", "BLOB_LIBPP_HAL_RX_MISC_DEBUG", "BLOB_C5_MAC_OF_A_VHT_STATION_20261231"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
 
 [review.entity."MULTI_BSSID_CONTROL.HE_BSSID_ENABLE"]
-sources = ["BLOB_LIBPP_HAL_HE_BSSID_LIFECYCLE", "BLOB_LIBPP_HAL_RX_MISC_DEBUG"]
+sources = ["BLOB_LIBPP_HAL_HE_BSSID_LIFECYCLE", "BLOB_LIBPP_HAL_RX_MISC_DEBUG", "BLOB_C5_MAC_OF_A_VHT_STATION_20261231"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -6374,7 +6374,7 @@ write-range = { min = 0x0, max = 0xffff }
 name = "ASSOCIATION_ID"
 bits = "26:16"
 class = "plain"
-description = "Eleven-bit AID printed by dbg_read_rx_misc."
+description = "Eleven-bit AID printed by dbg_read_rx_misc. The ESP32-C5 keeps the AID of a VHT station in the same place (BLOB_C5_MAC_OF_A_VHT_STATION_20261231)."
 write-range = { min = 0x0, max = 0x7ff }
 
 [[registers.fields]]
@@ -6459,7 +6459,7 @@ write-range = { min = 0x0, max = 0x3 }
 name = "HE_BSSID_ENABLE"
 bits = "31"
 class = "plain"
-description = "Complete hal_he_bssid_init sets bit 31 for interface zero before clearing BSSID_SELECT; hal_he_bssid_deinit clears it, and dbg_read_rx_misc names it HE_BSSID_EN."
+description = "Complete hal_he_bssid_init sets bit 31 for interface zero before clearing BSSID_SELECT; hal_he_bssid_deinit clears it, and dbg_read_rx_misc names it HE_BSSID_EN. It is not HE's alone: the ESP32-C5 sets it for a VHT station too, by a function named a workaround for a VHT reception without an Ack (BLOB_C5_MAC_OF_A_VHT_STATION_20261231)."
 
 [[registers.fields]]
 name = "BIT_17_OPAQUE"
