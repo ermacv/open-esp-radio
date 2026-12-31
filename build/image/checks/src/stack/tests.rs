@@ -1816,21 +1816,3 @@ fn the_stack_report_lists_the_declared_roots_and_bounds_the_image_holds() {
     assert!(report.contains("layout bounds: 1"));
     assert!(report.contains("  0x2f000000 __runtime_isr_text_start"));
 }
-
-#[test]
-fn an_image_warns_of_each_declared_name_the_decoder_does_not_decode_and_no_other() {
-    let declaring = |isa| from_bytes(executable_declaring(TEXT, &program(false), &[], &[], isa));
-    // Our images' string: Zcmt's table jumps are named and refused, and
-    // `zce` holds Zcmt.
-    let ours = declaring(
-        "rv32i2p1_m2p0_a2p1_f2p2_c2p0_b1p0_zicsr2p0_zifencei2p0_zmmul1p0_zaamo1p0_zalrsc1p0_\
-         zca1p0_zcb1p0_zce1p0_zcf1p0_zcmp1p0_zcmt1p0_zba1p0_zbb1p0_zbs1p0",
-    );
-    assert_eq!(
-        ours.not_decoded_warning("runtime").as_deref(),
-        Some("the runtime image declares names the decoder does not decode: zcmt, zce")
-    );
-    // A string the decoder decodes whole warns of nothing.
-    let decoded = declaring("rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp");
-    assert_eq!(decoded.not_decoded_warning("runtime"), None);
-}

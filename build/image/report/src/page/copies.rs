@@ -1,6 +1,6 @@
 //! The copies of the image, whole: each site of [`REPORT_BYTES`] octets and more.
 
-use super::{escape, grouped, named};
+use super::{Cell, Column, Table, escape, grouped, hint, named};
 use crate::copies::{Copies, CopySite, REPORT_BYTES, Repeated};
 
 /// A copy above this many octets is marked though the limit admits it.
@@ -28,7 +28,7 @@ fn above(calls: u32) -> String {
 }
 
 /// A line's place from the folder of its package: what the page has room for.
-fn from_package(line: &str) -> &str {
+pub(crate) fn from_package(line: &str) -> &str {
     let Some((package, _)) = line.rsplit_once("/src/") else {
         return line;
     };
@@ -42,45 +42,57 @@ fn repeats(repeated: &Repeated) -> String {
         Repeated::No => String::new(),
         Repeated::Yes {
             function, calls, ..
-        } => format!(
-            "<span title=\"{}\">{}</span>",
-            escape(&function.name),
-            above(*calls)
-        ),
-        Repeated::Unknown { function, .. } => format!(
-            "<span title=\"a jump of {} is not followed\">not known</span>",
-            escape(&function.name)
+        } => hint(&above(*calls), &function.name),
+        Repeated::Unknown { function, .. } => hint(
+            "not known",
+            &format!("a jump of {} is not followed", function.name),
         ),
     }
 }
 
 fn rows(out: &mut String, sites: &[(u32, &CopySite)], limit: u32) {
-    out.push_str("<table><thead><tr><th class=\"n\">octets</th><th>in</th><th>from the roots</th><th>line</th><th>loop</th><th>hot</th></tr></thead><tbody>");
+    let mut table = Table::new([
+        ("octets", Column::Number),
+        ("in", Column::Name),
+        ("from the roots", Column::Text),
+        ("line", Column::Name),
+        ("loop", Column::Short),
+        ("hot", Column::Short),
+    ]);
     for (bytes, site) in sites {
         let state = match *bytes {
             bytes if bytes > limit => "bad",
             bytes if bytes > LARGE_BYTES => "warn",
             _ => "",
         };
-        out.push_str(&format!(
-            "<tr><td class=\"n {state}\">{}</td><td class=\"long\">{}</td><td>{}</td><td class=\"long\" title=\"{}\"><code>{}</code></td><td class=\"whole\">{}</td><td class=\"whole\">{}</td></tr>",
-            grouped(u64::from(*bytes)),
-            named(&site.caller.name, 64),
+        table.row([
+            Cell::of(grouped(u64::from(*bytes))).state(state),
+            named(&site.caller.name, 64).into(),
             if site.roots.is_empty() {
                 "none that was analysed".to_owned()
             } else {
                 escape(&site.roots.join(", "))
-            },
-            escape(&site.source.join(" <- ")),
-            escape(site.source.first().map_or("not known", |line| from_package(line))),
-            repeats(&site.repeated),
-            match &site.hot {
-                None => String::new(),
-                Some(hot) => above(hot.calls),
-            },
-        ));
+            }
+            .into(),
+            format!("<code>{}</code>", line(site)).into(),
+            repeats(&site.repeated).into(),
+            site.hot
+                .as_ref()
+                .map_or_else(String::new, |hot| {
+                    hint(&above(hot.calls), &hot.function.name)
+                })
+                .into(),
+        ]);
     }
-    out.push_str("</tbody></table>");
+    out.push_str(&table.html());
+}
+
+/// The line of `site` from its package, and in its hint the whole of it with those it was inlined in.
+fn line(site: &CopySite) -> String {
+    match site.source.first() {
+        None => "not known".to_owned(),
+        Some(first) => hint(from_package(first), &site.source.join(" <- ")),
+    }
 }
 
 /// Every site of a size to be told: those above [`LARGE_BYTES`] in sight, the others folded.
@@ -89,7 +101,7 @@ pub(super) fn table(out: &mut String, copies: &Copies) {
     let unknown = copies.sites.iter().filter(|site| site.bytes.is_none());
     let (large, small) = told.split_at(told.partition_point(|(bytes, _)| *bytes > LARGE_BYTES));
     out.push_str(&format!(
-        "<h3>Copies of {REPORT_BYTES} octets and more</h3><div class=\"meta\">{} of {} calls of a copy. {} are above {LARGE_BYTES} octets, {} of these above the {} that a function a root reaches may copy (<code>max_copy_bytes</code>). The analysis does not know the size of {}. A value that the compiler moves in place, by loads and stores, is no call and not here. The line is where it was written, from the folder of its package, its whole path and the lines that were inlined round it in its hover. Loop and hot say how far up the nearest loop and the nearest hot function are.</div>",
+        "<h3>Copies of {REPORT_BYTES} octets and more</h3><div class=\"meta\">{} of {} calls of a copy. {} are above {LARGE_BYTES} octets, {} of these above the {} that a function a root reaches may copy (<code>max_copy_bytes</code>). The analysis does not know the size of {}. A value that the compiler moves in place, by loads and stores, is no call and not here. The line is where it was written, from the folder of its package, its whole path and the lines that were inlined round it under a hover or a touch. Loop and hot say how far up the nearest loop and the nearest hot function are.</div>",
         told.len(),
         copies.sites.len(),
         large.len(),
@@ -161,11 +173,11 @@ mod tests {
             site(None, "unknown"),
         ]);
         let places: Vec<_> = [
-            "<td class=\"n bad\">513</td>",
-            "<td class=\"n warn\">512</td>",
+            "<td class=\"n bad\" data-head=\"octets\">513</td>",
+            "<td class=\"n warn\" data-head=\"octets\">512</td>",
             "<details><summary>2 of 128 to 256 octets</summary>",
-            "<td class=\"n \">256</td>",
-            "<td class=\"n \">128</td>",
+            "<td class=\"n\" data-head=\"octets\">256</td>",
+            "<td class=\"n\" data-head=\"octets\">128</td>",
         ]
         .iter()
         .map(|row| page.find(row).unwrap_or_else(|| panic!("{row}\n{page}")))
@@ -178,7 +190,7 @@ mod tests {
         assert!(page.contains("does not know the size of 1."));
         assert!(
             page.contains(
-                "<td class=\"long\" title=\"a.rs:7 &lt;- b.rs:9\"><code>a.rs:7</code></td>"
+                "tabindex=\"0\">a.rs:7<span>a.rs:7 &lt;- b.rs:9</span></span></code></td>"
             )
         );
     }
@@ -212,11 +224,13 @@ mod tests {
         let mut own = site(Some(299), "b");
         own.repeated = Repeated::Unknown { function, calls: 0 };
         let page = page(vec![above, own]);
-        assert!(page.contains(
-            "<td class=\"whole\"><span title=\"a::pump\">2 calls up</span></td><td class=\"whole\">1 call up</td>"
-        ), "{page}");
-        assert!(page.contains(
-            "a jump of a::pump is not followed\">not known</span></td><td class=\"whole\"></td>"
-        ));
+        for part in [
+            "data-head=\"loop\"><span class=\"hint\" tabindex=\"0\">2 calls up<span>a::pump</span></span></td>",
+            "data-head=\"hot\"><span class=\"hint\" tabindex=\"0\">1 call up<span>a::pump</span></span></td>",
+            "not known<span>a jump of a::pump is not followed</span></span></td>",
+            "data-head=\"hot\"></td>",
+        ] {
+            assert!(page.contains(part), "{part}\n{page}");
+        }
     }
 }

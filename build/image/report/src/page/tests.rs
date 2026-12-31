@@ -14,15 +14,16 @@ fn analyzed(report: &mut Report) -> &mut Analyzed {
 fn the_page_holds_its_sections_in_their_order() {
     let page = render(&record());
     let headings = [
-        "<h2>Gates</h2>",
-        "<h2>Memory</h2>",
-        "<h2>Stacks</h2>",
-        "<h2>Harts, levels, interrupts</h2>",
-        "<h2>Longest stretch from entry to return</h2>",
-        "<h2>Placement</h2>",
-        "<h2>Copies and indirect calls</h2>",
-        "<h2>Panic sites</h2>",
-        "<h2>The build's steps</h2>",
+        "<h2>What calls for attention</h2>",
+        "<h2 id=\"gates\">",
+        "<h2 id=\"memory\">",
+        "<h2 id=\"stacks\">",
+        "<h2 id=\"interrupts\">",
+        "<h2 id=\"stretches\">",
+        "<h2 id=\"placement\">",
+        "<h2 id=\"copies\">",
+        "<h2 id=\"panics\">",
+        "<h2 id=\"steps\">",
     ];
     let places: Vec<usize> = headings
         .iter()
@@ -31,6 +32,38 @@ fn the_page_holds_its_sections_in_their_order() {
     assert!(places.is_sorted(), "{places:?}");
     assert!(page.starts_with("<!DOCTYPE html>"));
     assert!(page.ends_with("</html>\n"));
+}
+
+/// Each row of what calls for attention leads to a place that the page has.
+#[test]
+fn every_link_within_the_page_has_its_place() {
+    let page = render(&with_futures(record()));
+    let links: Vec<_> = page
+        .split("href=\"#")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect();
+    assert!(links.len() > 3, "{links:?}");
+    for link in links {
+        assert!(page.contains(&format!("id=\"{link}\"")), "{link}");
+    }
+}
+
+/// A narrow screen has no head over a cell: every cell of a table with heads says its column's.
+#[test]
+fn every_cell_says_its_column_s_name() {
+    let page = render(&with_futures(record()));
+    assert_eq!(page.matches("<table>").count(), 0);
+    for table in page.split("<table class=\"rows\">").skip(1) {
+        let table = table.split("</table>").next().unwrap_or_default();
+        for cell in table.split("<td").skip(1) {
+            let tag = cell.split('>').next().unwrap_or_default();
+            assert!(
+                tag.contains("data-head") || tag.contains("colspan"),
+                "{tag}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -102,10 +135,10 @@ fn each_gate_shows_its_verdict() {
     }
     let page = render(&report);
     for row in [
-        "<td>held</td><td class=\"good\"><b>passed</b>",
-        "<td>absent</td><td class=\"\"><b>not applicable</b></td><td><small>no table</small>",
-        "<td>stopped</td><td class=\"bad\"><b>refused</b></td><td><small>too deep</small>",
-        "<td>told</td><td class=\"warn\"><b>report only</b></td><td><small>missing contract: no facts</small>",
+        "data-head=\"check\">held</td><td class=\"good\" data-head=\"verdict\"><b>passed</b>",
+        "data-head=\"check\">absent</td><td data-head=\"verdict\"><b>not applicable</b></td><td data-head=\"why\"><small>no table</small>",
+        "data-head=\"check\">stopped</td><td class=\"bad\" data-head=\"verdict\"><b>refused</b></td><td data-head=\"why\"><small>too deep</small>",
+        "data-head=\"check\">told</td><td class=\"warn\" data-head=\"verdict\"><b>report only</b></td><td data-head=\"why\"><small>missing contract: no facts</small>",
     ] {
         assert!(page.contains(row), "{row}");
     }
@@ -142,11 +175,11 @@ fn a_guard_smaller_than_its_entry_and_frame_is_noted() {
     let page = render(&report);
     assert!(page.contains("Hart 0's guard is 4\u{202f}096 bytes; the exception entry and the largest frame are 8\u{202f}608 bytes (4\u{202f}512 more)"));
     assert!(!page.contains("Hart 1's guard"));
-    assert!(page.contains("<td class=\"n \">5\u{202f}984</td>"));
+    assert!(page.contains("<td class=\"n\" data-head=\"spare\">5\u{202f}984</td>"));
 }
 
 #[test]
-fn a_name_is_short_for_the_eye_and_whole_in_its_hover() {
+fn a_name_is_short_for_the_eye_and_whole_in_its_hint() {
     let name =
         "oer_soc_espressif_family_platform_executor::task::poll_task::<oer_hil_probes_x::A<u8>, B>";
     assert_eq!(
@@ -160,7 +193,10 @@ fn a_name_is_short_for_the_eye_and_whole_in_its_hover() {
         "…Link<…>::begins"
     );
     let html = named(name, 80);
-    assert!(html.contains(&format!("title=\"{}\"", escape(name))));
+    assert!(html.ends_with(&format!("<span>{}</span></span>", escape(name))));
+    // A touch focuses it as the keyboard does; a name that is whole already has none.
+    assert!(html.starts_with("<span class=\"hint\" tabindex=\"0\">"));
+    assert_eq!(named("a::b", 80), "a::b");
 }
 
 #[test]
@@ -242,25 +278,22 @@ fn with_futures(mut report: Report) -> Report {
 fn the_large_futures_and_the_values_copied_in_a_poll_have_their_section() {
     let page = render(&with_futures(record()));
     let section = page
-        .split("<h2>Futures and values by value</h2>")
+        .split("<h2 id=\"futures\">Futures and values by value</h2>")
         .nth(1)
-        .and_then(|rest| rest.split("<h2>").next())
+        .and_then(|rest| rest.split("<h2").next())
         .expect("the section");
     assert!(section.contains("3 futures in the image"), "{section}");
     // The two above the own limit are rows, the window is not, however large as a whole;
     // the two values are rows of their own table.
-    let futures_rows =
-        section.matches("<tr><td>").count() + section.matches("<tr class=\"warn\"><td>").count();
-    assert_eq!(futures_rows, 2, "{section}");
-    assert_eq!(
-        section.matches("<tr><td class=\"n\">").count(),
-        2,
-        "{section}"
-    );
+    let rows = |head: &str| section.matches(&format!("data-head=\"{head}\">")).count();
+    assert_eq!(rows("of its own"), 2, "{section}");
+    assert_eq!(rows("read as"), 2, "{section}");
     assert!(!section.contains("image::window"), "{section}");
     // The one a copy reads as carried is marked; the other is not.
     assert!(
-        section.contains("<tr class=\"warn\"><td><span title=\"image::carried\""),
+        section.contains(
+            "<tr class=\"warn\"><td class=\"long\" data-head=\"future\">image::carried</td>"
+        ),
         "{section}"
     );
     assert!(

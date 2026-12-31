@@ -2,11 +2,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use oer_build_image_report::attention::{Kind, Row, State};
 use oer_build_image_report::page;
 
 use crate::copies::{Copies, Moved, largest, total};
 use crate::count::{Case, Of, STEPS};
-use crate::document::{Block, Column, Table, html, markdown};
+use crate::document::{Block, Column, Table, anchor, html, markdown};
 
 /// What a packet of an aggregate may cost in cycles, both harts together and everything on them
 /// counted: the condition of the throughput that is asked for, 112 Mb/s received.
@@ -393,6 +394,71 @@ pub(crate) fn text(now: &[Case], before: Option<&[Case]>, most: usize) -> String
     markdown(&blocks(now, before, most))
 }
 
+/// So many cases stand among what calls for attention, of each kind.
+const CALLS: usize = 3;
+
+/// The engine's instructions a frame of `case`.
+fn engine(case: &Case) -> u64 {
+    each(case.engine.instructions, case.frames)
+}
+
+/// What calls for attention: beside another revision what grew most, and the dearest frames.
+fn calls(now: &[Case], before: Option<&[Case]>) -> Vec<Kind> {
+    let mut kinds = Vec::new();
+    if before.is_some() {
+        let mut grew: Vec<_> = now
+            .iter()
+            .filter_map(|case| {
+                let was = engine(named(before, &case.name)?);
+                let more = engine(case).checked_sub(was).filter(|more| *more > 0)?;
+                let thousandths = more.saturating_mul(1_000).checked_div(was)?;
+                Some((thousandths, more, case))
+            })
+            .collect();
+        grew.sort_by_key(|(thousandths, more, _)| core::cmp::Reverse((*thousandths, *more)));
+        let rows = grew
+            .into_iter()
+            .take(CALLS)
+            .map(|(thousandths, more, case)| {
+                let says = format!(
+                    "{}: {} instructions a frame more, {}.{} % of what it cost",
+                    case.name,
+                    page::grouped(more),
+                    thousandths / 10,
+                    thousandths % 10
+                );
+                // Less than a hundredth is no reason to look.
+                let state = if thousandths < 10 {
+                    State::Told
+                } else {
+                    State::Warn
+                };
+                Row::new(state, says, anchor(&case.name))
+            });
+        kinds.push(Kind {
+            title: "What grew most",
+            none: "No case costs more than before.",
+            rows: rows.collect(),
+        });
+    }
+    let mut dearest: Vec<_> = now.iter().collect();
+    dearest.sort_by_key(|case| core::cmp::Reverse(engine(case)));
+    let rows = dearest.into_iter().take(CALLS).map(|case| {
+        let says = format!(
+            "{}: {} instructions a frame",
+            case.name,
+            page::grouped(engine(case))
+        );
+        Row::new(State::Told, says, anchor(&case.name))
+    });
+    kinds.push(Kind {
+        title: "The dearest frames",
+        none: "No case was counted.",
+        rows: rows.collect(),
+    });
+    kinds
+}
+
 /// The report as a page, whose heading says of which revisions it is.
 pub(crate) fn page(now: &[Case], before: Option<&[Case]>, of: &str) -> String {
     const PARTS: [(&str, &str); 5] = [
@@ -407,7 +473,9 @@ pub(crate) fn page(now: &[Case], before: Option<&[Case]>, of: &str) -> String {
         .map(|case| each(case.engine.instructions, case.frames))
         .max()
         .unwrap_or(0);
-    let mut body = page::legend(&PARTS);
+    let mut body = page::calls(&calls(now, before));
+    body.push_str("<h2>The cases</h2>");
+    body.push_str(&page::legend(&PARTS));
     body.push_str("<table class=\"bars\"><tbody>");
     for case in now {
         let parts: Vec<_> = PARTS
@@ -551,6 +619,59 @@ mod tests {
         }
     }
 
+    /// The page begins with the cases that grew, the most of its own cost first, and the dearest.
+    #[test]
+    fn what_grew_and_what_is_dearest_call_for_attention() {
+        let of = |name: &str, instructions| Case {
+            name: name.to_owned(),
+            ..case(&[("a", instructions)])
+        };
+        let now = [
+            of("small", 440),
+            of("large", 40_400),
+            of("cheaper", 400),
+            of("as it was", 800),
+        ];
+        let before = [
+            of("small", 400),
+            of("large", 40_000),
+            of("cheaper", 800),
+            of("as it was", 800),
+        ];
+        let says = |kinds: &[Kind]| -> Vec<Vec<String>> {
+            let of_kind = |kind: &Kind| kind.rows.iter().map(|row| row.says.clone()).collect();
+            kinds.iter().map(of_kind).collect()
+        };
+        let dearest = vec![
+            "large: 10\u{202f}100 instructions a frame".to_owned(),
+            "as it was: 200 instructions a frame".to_owned(),
+            "small: 110 instructions a frame".to_owned(),
+        ];
+        assert_eq!(
+            says(&calls(&now, Some(&before))),
+            [
+                vec![
+                    "small: 10 instructions a frame more, 10.0 % of what it cost".to_owned(),
+                    "large: 100 instructions a frame more, 1.0 % of what it cost".to_owned(),
+                ],
+                dearest.clone(),
+            ]
+        );
+        assert_eq!(says(&calls(&now, None)), [dearest]);
+        let states = |before: &[Case]| -> Vec<State> {
+            let kinds = calls(&now, Some(before));
+            kinds
+                .iter()
+                .take(1)
+                .flat_map(|kind| &kind.rows)
+                .map(|row| row.state)
+                .collect()
+        };
+        assert_eq!(states(&[of("large", 40_000)]), [State::Warn]);
+        assert_eq!(states(&[of("large", 40_004)]), [State::Told]);
+        assert!(page(&now, None, "a").contains("<a href=\"#as-it-was\">as it was: 200"));
+    }
+
     /// The page has each case's parts as a bar whose hovers name them, and what the text has.
     #[test]
     fn the_page_has_a_bar_of_each_case_s_parts_and_the_text_s_tables() {
@@ -566,8 +687,8 @@ mod tests {
             "<title>the engine: 75 instructions a frame</title>",
             "<title>the driver: 25 instructions a frame</title>",
             "<div class=\"meta\">a beside b</div>",
-            "<td class=\"n good\">-100 (-50 %)</td>",
-            "<details><summary>sent</summary>",
+            "<td class=\"n good\" data-head=\"change\">-100 (-50 %)</td>",
+            "<details id=\"sent\"><summary>sent</summary>",
         ] {
             assert!(page.contains(part), "{part}\n{page}");
         }

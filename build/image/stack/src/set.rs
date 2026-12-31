@@ -5,7 +5,7 @@
 
 use std::fmt;
 
-use oer_analysis_riscv_decode::{Extensions, FileSet, NotDecoded};
+use oer_analysis_riscv_decode::{Extensions, FileSet};
 use oer_analysis_riscv_lift::RiscvDecoder;
 use oer_analysis_riscv_model::{Error, ErrorCode};
 use oer_analysis_riscv_program::facts::ImageFacts;
@@ -79,21 +79,6 @@ pub fn of_file(file: &oer_analysis_elf::Contents<'_>) -> Result<Extensions, Erro
     Ok(of(declared_set(file)?)?)
 }
 
-/// The names `declared` holds that the decoder does not decode, each as
-/// the file writes it: none for a file that declares nothing.
-pub fn not_decoded(declared: FileSet<'_>) -> Vec<String> {
-    match declared {
-        FileSet::Declared(declared) => declared
-            .not_decoded()
-            .map(|name| match name {
-                NotDecoded::Name(name) => name.text().to_owned(),
-                NotDecoded::Written(written) => written.to_owned(),
-            })
-            .collect(),
-        FileSet::Undeclared => Vec::new(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,17 +91,5 @@ mod tests {
         assert!(set.contains(Extension::M) && set.contains(Extension::C));
         assert!(!set.contains(Extension::F));
         assert_eq!(of(FileSet::Undeclared), Err(SetRefusal::Undeclared));
-    }
-
-    #[test]
-    fn the_names_the_decoder_does_not_decode_are_named_as_written() {
-        assert_eq!(
-            not_decoded(FileSet::read(Some("rv32imac_zicsr")).unwrap()),
-            Vec::<String>::new()
-        );
-        let names = not_decoded(FileSet::read(Some("rv32imac_zfh_xespv")).unwrap());
-        assert!(names.contains(&"zfh".to_owned()), "{names:?}");
-        assert!(names.contains(&"xespv".to_owned()), "{names:?}");
-        assert!(not_decoded(FileSet::Undeclared).is_empty());
     }
 }

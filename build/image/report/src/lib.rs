@@ -25,6 +25,7 @@ macro_rules! push_line {
     }};
 }
 
+pub mod attention;
 pub mod compare;
 pub mod copies;
 pub mod futures;

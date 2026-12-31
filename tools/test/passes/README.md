@@ -9,7 +9,8 @@ number fails, and nobody has to run it before a review. CI runs it on every
 pull request that changes what the program is made of, its base beside its
 result, and once a day on `main` beside the images' sizes.
 
-Beside what it prints it writes the same as a page, `target/fw/passes.html`, with a bar of each
+Beside what it prints it writes the same as a page, `target/fw/passes.html`. It begins with
+the dearest frames, and under `--against` with the cases that grew most; it has a bar of each
 case's instructions by whose they are, and sixty functions of each list. The page of the images,
 `target/fw/index.html`, links it.
 

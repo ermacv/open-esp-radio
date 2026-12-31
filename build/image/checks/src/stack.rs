@@ -257,10 +257,6 @@ pub struct Image {
     /// The family's selectors, which apply even when an image supplies its
     /// own stack layout.
     pub observed_functions: Vec<String>,
-    /// The names the image declares that the decoder does not decode, as
-    /// the image writes them: what of the image's set the analysis reads
-    /// nothing of.
-    pub not_decoded: Vec<String>,
 }
 
 // The image and the interrupt stacks are read from several threads at
@@ -272,17 +268,6 @@ const _: fn() = || {
 };
 
 impl Image {
-    /// The warning that names what of its declared set the image's analysis
-    /// reads nothing of; none where the decoder decodes all of it.
-    pub fn not_decoded_warning(&self, name: &str) -> Option<String> {
-        (!self.not_decoded.is_empty()).then(|| {
-            format!(
-                "the {name} image declares names the decoder does not decode: {}",
-                self.not_decoded.join(", ")
-            )
-        })
-    }
-
     /// The analysis of `elf` with the chip's pinned ROM ELF (`[rom]` of the
     /// chip profile).
     /// A missing ROM ELF is fetched by programs started under `parent`.
@@ -414,7 +399,6 @@ impl Image {
         // The image's own set, read where it was opened: an image that
         // declares none is refused before anything is decoded.
         oer_build_image_stack::set::of_image(&facts)?;
-        let not_decoded = oer_build_image_stack::set::not_decoded(facts.declared());
         let companions = companions
             .iter()
             .map(|companion| ImageFacts::new(companion, &[], &mut control))
@@ -559,7 +543,6 @@ impl Image {
         drop(companions);
         drop(facts);
         let mut image = Self {
-            not_decoded,
             traps,
             elf,
             analysis,

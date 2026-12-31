@@ -15,9 +15,11 @@ use std::collections::BTreeMap;
 
 use crate::copies::Repeated;
 use crate::futures::VALUE_BYTES;
-use crate::page::{STYLE, bars, escape, finding_text, grouped, named, short, task_profiles};
+use crate::page::{
+    Cell, Column, STYLE, Table, bars, escape, finding_text, grouped, named, short, task_profiles,
+};
 use crate::stack::RootProfile;
-use crate::{CheckedElf, Part, Pass, Report, Verdict};
+use crate::{Part, Pass, Report, Verdict};
 
 /// A gate's verdict, read for the comparison.
 fn verdict(verdict: &Verdict) -> String {
@@ -26,13 +28,6 @@ fn verdict(verdict: &Verdict) -> String {
         Verdict::Passed(Pass::NotApplicable(why)) => format!("not applicable: {why}"),
         Verdict::Refused(finding) => format!("refused: {}", finding_text(finding)),
         Verdict::ReportOnly(finding) => format!("report only: {}", finding_text(finding)),
-    }
-}
-
-fn elf_name(elf: CheckedElf) -> &'static str {
-    match elf {
-        CheckedElf::Runtime => "runtime",
-        CheckedElf::Bootstrap => "bootstrap",
     }
 }
 
@@ -161,7 +156,7 @@ fn gates(report: &Report) -> Vec<(String, String)> {
         .iter()
         .map(|gate| {
             (
-                format!("{} {}", elf_name(gate.elf), gate.check),
+                format!("{} {}", gate.elf.name(), gate.check),
                 verdict(&gate.verdict),
             )
         })
@@ -228,7 +223,7 @@ fn panic_keys(part: &Part) -> Vec<String> {
             .map(|site| {
                 format!(
                     "{} {}: {} in {}",
-                    elf_name(*elf),
+                    elf.name(),
                     site.class,
                     site.entry,
                     site.caller
@@ -245,9 +240,9 @@ fn indirect_keys(part: &Part) -> Vec<String> {
             .roots
             .iter()
             .flat_map(|root| {
-                root.sites.iter().map(move |site| {
-                    format!("{} {}: {}", elf_name(*elf), root.label, site.function)
-                })
+                root.sites
+                    .iter()
+                    .map(move |site| format!("{} {}: {}", elf.name(), root.label, site.function))
             })
             .collect(),
         _ => Vec::new(),
@@ -594,39 +589,29 @@ impl Comparison {
                 out.push_str("<div class=\"meta\">no change</div>");
                 continue;
             }
-            out.push_str("<div class=\"two\"><div><h3>gone (in the base only)</h3><table><tbody>");
-            for (key, count) in &came.gone {
-                out.push_str(&format!(
-                    "<tr><td>{}</td><td class=\"n\">{count}</td></tr>",
-                    named(key, 400)
-                ));
-            }
-            out.push_str(
-                "</tbody></table></div><div><h3>new (in the head only)</h3><table><tbody>",
-            );
-            for (key, count) in &came.new {
-                out.push_str(&format!(
-                    "<tr><td>{}</td><td class=\"n\">{count}</td></tr>",
-                    named(key, 400)
-                ));
-            }
-            out.push_str("</tbody></table></div></div>");
+            out.push_str("<div class=\"two\"><div><h3>gone (in the base only)</h3>");
+            out.push_str(&counted(&came.gone));
+            out.push_str("</div><div><h3>new (in the head only)</h3>");
+            out.push_str(&counted(&came.new));
+            out.push_str("</div></div>");
         }
-        out.push_str("<h2>The build's steps</h2><div class=\"meta\">Milliseconds; figures, not compared.</div><table><thead><tr><th>step</th><th class=\"n\">base</th><th class=\"n\">head</th><th class=\"n\">change</th></tr></thead><tbody>");
+        out.push_str("<h2>The build's steps</h2><div class=\"meta\">Milliseconds; figures, not compared.</div>");
+        let mut steps = sides("step", Column::Text);
         for step in &self.steps {
             let ms = |ms: Option<&u64>| ms.map_or_else(|| "—".to_owned(), |ms| grouped(*ms));
             let change = match (step.base, step.head) {
                 (Some(base), Some(head)) => signed(base, head),
                 _ => "—".to_owned(),
             };
-            out.push_str(&format!(
-                "<tr><td>{}</td><td class=\"n\">{}</td><td class=\"n\">{}</td><td class=\"n\">{change}</td></tr>",
-                escape(&step.name),
-                ms(step.base.as_ref()),
-                ms(step.head.as_ref())
-            ));
+            steps.row([
+                escape(&step.name).into(),
+                ms(step.base.as_ref()).into(),
+                ms(step.head.as_ref()).into(),
+                change.into(),
+            ]);
         }
-        out.push_str("</tbody></table></main></body></html>\n");
+        out.push_str(&steps.html());
+        out.push_str("</main></body></html>\n");
         out
     }
 
@@ -656,7 +641,7 @@ impl Comparison {
         let mut names: Vec<&String> = before.keys().chain(after.keys()).collect();
         names.sort();
         names.dedup();
-        out.push_str("<table><thead><tr><th>section</th><th class=\"n\">base</th><th class=\"n\">head</th><th class=\"n\">change</th></tr></thead><tbody>");
+        let mut table = sides("section", Column::Name);
         let mut unchanged: usize = 0;
         for name in names {
             let (b, h) = (
@@ -667,17 +652,16 @@ impl Comparison {
                 unchanged = unchanged.saturating_add(1);
                 continue;
             }
-            out.push_str(&format!(
-                "<tr><td><code>{}</code></td><td class=\"n\">{}</td><td class=\"n\">{}</td><td class=\"n {}\">{}</td></tr>",
-                escape(name),
-                grouped(b),
-                grouped(h),
-                if h > b { "warn" } else { "good" },
-                signed(b, h)
-            ));
+            table.row([
+                format!("<code>{}</code>", escape(name)).into(),
+                grouped(b).into(),
+                grouped(h).into(),
+                Cell::of(signed(b, h)).state(if h > b { "warn" } else { "good" }),
+            ]);
         }
         out.push_str(&format!(
-            "</tbody></table><div class=\"meta\">{unchanged} sections the same. The whole growth report, types, frames and bounds included, is the text's.</div>"
+            "{}<div class=\"meta\">{unchanged} sections the same. The whole growth report, types, frames and bounds included, is the text's.</div>",
+            table.html()
         ));
     }
 }
@@ -694,29 +678,48 @@ fn side_table<T>(
         out.push_str("<div class=\"meta\">no change</div>");
         return;
     }
-    out.push_str("<table><thead><tr><th></th><th>base</th><th>head</th>");
+    let mut heads = vec![
+        ("", Column::Name),
+        ("base", Column::Text),
+        ("head", Column::Text),
+    ];
     if delta.is_some() {
-        out.push_str("<th class=\"n\">change</th>");
+        heads.push(("change", Column::Number));
     }
-    out.push_str("</tr></thead><tbody>");
+    let mut table = Table::new(heads);
     for row in rows {
         let side = |value: Option<&T>| value.map_or_else(|| "—".to_owned(), &show);
-        out.push_str(&format!(
-            "<tr><th>{}</th><td>{}</td><td>{}</td>",
+        let change = delta.as_ref().map(|delta| match (&row.base, &row.head) {
+            (Some(base), Some(head)) => delta(base, head),
+            _ => "—".to_owned(),
+        });
+        let cells = [
             escape(&row.name),
             side(row.base.as_ref()),
-            side(row.head.as_ref())
-        ));
-        if let Some(delta) = &delta {
-            let change = match (&row.base, &row.head) {
-                (Some(base), Some(head)) => delta(base, head),
-                _ => "—".to_owned(),
-            };
-            out.push_str(&format!("<td class=\"n\">{change}</td>"));
-        }
-        out.push_str("</tr>");
+            side(row.head.as_ref()),
+        ];
+        table.row_in("", cells.into_iter().chain(change).map(Cell::of));
     }
-    out.push_str("</tbody></table>");
+    out.push_str(&table.html());
+}
+
+/// The table whose first column is `what`, before the two builds and their difference.
+fn sides(what: &'static str, column: Column) -> Table {
+    Table::new([
+        (what, column),
+        ("base", Column::Number),
+        ("head", Column::Number),
+        ("change", Column::Number),
+    ])
+}
+
+/// Each key and how many of it.
+fn counted(keys: &[(String, usize)]) -> String {
+    let mut table = Table::new([("", Column::Name), ("", Column::Number)]);
+    for (key, count) in keys {
+        table.row([named(key, 400).into(), count.to_string().into()]);
+    }
+    table.html()
 }
 
 #[cfg(test)]

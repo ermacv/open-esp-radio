@@ -1,7 +1,7 @@
 //! What the report says, apart from its dress: paragraphs, tables and parts that fold. It is written
 //! as Markdown, which a run of CI shows, and as a page beside those of the images.
 
-use oer_build_image_report::page::escape;
+use oer_build_image_report::page::{self, Cell, escape};
 
 /// What a column holds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -82,6 +82,14 @@ fn inline(text: &str) -> String {
     out
 }
 
+/// The place of the page that a part of `title` folds at.
+pub(crate) fn anchor(title: &str) -> String {
+    title
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
 /// `blocks` as HTML, for the body of a page.
 pub(crate) fn html(blocks: &[Block]) -> String {
     let mut out = String::new();
@@ -89,34 +97,33 @@ pub(crate) fn html(blocks: &[Block]) -> String {
         match block {
             Block::Says(text) => out.push_str(&format!("<p>{}</p>", inline(text))),
             Block::Folds(title, blocks) => out.push_str(&format!(
-                "<details><summary>{}</summary>{}</details>",
+                "<details id=\"{}\"><summary>{}</summary>{}</details>",
+                anchor(title),
                 inline(title),
                 html(blocks)
             )),
             Block::Table(table) => {
-                out.push_str("<table><thead><tr>");
-                for (head, column) in &table.heads {
-                    let class = match column {
-                        Column::Text => "",
-                        Column::Number | Column::Difference => " class=\"n\"",
+                let mut dressed = page::Table::new(table.heads.iter().map(|(head, column)| {
+                    let column = match column {
+                        Column::Text => page::Column::Name,
+                        Column::Number | Column::Difference => page::Column::Number,
                     };
-                    out.push_str(&format!("<th{class}>{}</th>", inline(head)));
-                }
-                out.push_str("</tr></thead><tbody>");
+                    // A narrow screen has no head above the cell to tell it by.
+                    let head = if head.is_empty() { "change" } else { head };
+                    (head, column)
+                }));
                 for cells in &table.rows {
-                    out.push_str("<tr>");
-                    for (cell, (_, column)) in cells.iter().zip(&table.heads) {
-                        let class = match (column, cell.chars().next()) {
-                            (Column::Text, _) => "",
-                            (Column::Difference, Some('+')) => " class=\"n warn\"",
-                            (Column::Difference, Some('-')) => " class=\"n good\"",
-                            (Column::Number | Column::Difference, _) => " class=\"n\"",
+                    let cells = cells.iter().zip(&table.heads).map(|(cell, (_, column))| {
+                        let state = match (column, cell.chars().next()) {
+                            (Column::Difference, Some('+')) => "warn",
+                            (Column::Difference, Some('-')) => "good",
+                            _ => "",
                         };
-                        out.push_str(&format!("<td{class}>{}</td>", inline(cell)));
-                    }
-                    out.push_str("</tr>");
+                        Cell::of(inline(cell)).state(state)
+                    });
+                    dressed.row_in("", cells);
                 }
-                out.push_str("</tbody></table>");
+                out.push_str(&dressed.html());
             }
         }
     }
@@ -156,9 +163,9 @@ mod tests {
         let page = html(&blocks());
         for part in [
             "<p>What <code>a&lt;b&gt;</code> costs.</p>",
-            "<tr><td><code>x</code></td><td class=\"n\">4</td><td class=\"n warn\">+1 (+33 %)</td></tr>",
-            "<td class=\"n good\">-1 (-20 %)</td>",
-            "<details><summary>more</summary><p>b</p></details>",
+            "<tr><td class=\"long\" data-head=\"case\"><code>x</code></td><td class=\"n\" data-head=\"now\">4</td><td class=\"n warn\" data-head=\"change\">+1 (+33 %)</td></tr>",
+            "<td class=\"n good\" data-head=\"change\">-1 (-20 %)</td>",
+            "<details id=\"more\"><summary>more</summary><p>b</p></details>",
         ] {
             assert!(page.contains(part), "{part}\n{page}");
         }
