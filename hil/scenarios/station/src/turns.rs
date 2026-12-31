@@ -5,12 +5,12 @@ use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Guest, Main, Report, Scenario, check};
-use oer_hil_services_station::{Request, Security};
+use oer_hil_services_station::Security;
 use oer_lab_records::router::{HeBasicSet, HeGuard, RouterSecurity};
-use oer_protocols_host_link_wire::Service as _;
 use oer_protocols_ieee802_wire::Eui48;
 use serde_json::{Value, json};
 
+use crate::KEYS;
 use crate::he::demanding;
 use crate::held::{self, OWN, Receives, Row, at, below};
 use crate::measured::{FLOOD, Joined, LASTS, OCTETS, RouterBeside, io, mbit, paced_with};
@@ -50,7 +50,7 @@ const CASES: [Case; 4] = [
 ];
 
 pub fn main() -> Main {
-    let scenario = Scenario::new("station-he-by-turns", "hil-station-he", &[Request::KEYS])
+    let scenario = Scenario::new("station-he-by-turns", "hil-station-he", &KEYS)
         .using_air_exclusively()
         .visited_by(VENDORS);
     oer_hil_host_harness::main(

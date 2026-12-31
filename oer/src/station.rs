@@ -11,8 +11,6 @@ pub use oer_portable_values_power::Decibels;
 pub use oer_protocols_ieee80211_contracts_lower_mac::{
     Channel, ChannelRefused, ChannelWidth, PhyFormat, Width,
 };
-/// What the engine refused of what it received, by its reasons.
-pub use oer_protocols_ieee80211_contracts_lower_mac::{JoinedUnits, MacCounts};
 /// How visits of other channels lie beside the link.
 pub use oer_protocols_ieee80211_core_arbiter::ArbiterPolicy;
 /// What follows a failure of the radio, and one of the station.
@@ -21,7 +19,6 @@ pub use oer_protocols_ieee80211_core_controller::{
     retry::{Attempts, RetryPolicy, RetryPolicyValues},
     station::{Connected, Link, StationFailure, StationPolicy, StationRefusal},
 };
-pub use oer_protocols_ieee80211_core_datapath::engine::{RxRefusals, UnitsInParts};
 /// The network of the station, and the numbers of its joins and of its link.
 pub use oer_protocols_ieee80211_core_roles_sta::{
     association::{HeDemand, StaPhyRequest, StaPhyRequestError},
@@ -57,10 +54,6 @@ pub use oer_protocols_ieee80211_runtime::secret::{Asker, Network, NoSecret, Pass
 /// Where the station stands, and its answers.
 pub use oer_protocols_ieee80211_runtime::station_alone::application::{
     Asks, ConnectEnd, LinkStands, Named, Standing, Transition,
-};
-/// What the data's level counted, and in an image of the `trace` class the chains that the station sent.
-pub use oer_protocols_ieee80211_runtime::station_alone::chains::{
-    Chains, Counted, FRAMES_A_BIN, Hears, Lost,
 };
 pub use oer_protocols_ieee80211_wire::{
     block_ack::frame::BlockAckWindow,

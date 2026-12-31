@@ -20,6 +20,7 @@ layout, since the placement of the code alone moves it.
 | `images/` | Images on `oer`: the HIL agent and the handlers of the services the image mounts. Several scenarios share one image. |
 | `probes/` | Images on the composition itself. A probe whose manifest declares `console = "hil"` serves its services through the same agent; the others still print console lines ending in `OER-RESULT:`. |
 | `services/` | Test-only service vocabularies: requests, responses and, where it is generic, the handler over a product contract. A product contract's vocabulary lives beside the contract. |
+| [`echo`](echo/README.md) | What the images with a network have in common: its making, the echoes, and behind a radio the measurements of the link. |
 | [`agent`](agent/README.md) | The HIL agent: what a probe or an image on `oer` serves besides its handlers. |
 | [`host/air`](host/air/README.md) | The judge of a monitor capture: what it heard of each transmitter, and what it did not hear. `host/air-count` is its program for a file by hand. |
 | `scenarios/<scenario>/` | One host program per scenario: its cases, its independent reference and its verdict, over `oer-hil-host-harness`. |
@@ -29,10 +30,10 @@ layout, since the placement of the code alone moves it.
 | [`hil-aes`](images/aes/README.md) | AES |
 | [`hil-network`](images/network/README.md) | Ethernet |
 | [`hil-network-two-harts`](images/network-two-harts/README.md) | Ethernet |
-| [`hil-station`](images/station/README.md) | station |
-| [`hil-station-he`](images/station-he/README.md) | station |
-| [`hil-station-small`](images/station-small/README.md) | station |
-| [`hil-station-two-harts`](images/station-two-harts/README.md) | station |
+| [`hil-station`](images/station/README.md) | station, link |
+| [`hil-station-he`](images/station-he/README.md) | station, link |
+| [`hil-station-small`](images/station-small/README.md) | station, link |
+| [`hil-station-two-harts`](images/station-two-harts/README.md) | station, link |
 
 The images, scenarios and services of the old Wi-Fi path are at the tag
 `legacy-unbuilt-2026-12-08` ([repository layout](../docs/repository-layout.md)).

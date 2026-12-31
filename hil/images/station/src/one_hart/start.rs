@@ -18,21 +18,26 @@ use oer::esp32s31::{
     console, idle_of, name,
 };
 use oer::network::Eui48;
+use oer::network::core::{Interface, Mtu};
 use oer::network::runtime::ConfigurationWatch;
 use oer::station::{Engines, Pair};
 use oer::time::{Clock, Timer};
 use oer_hil_agent::{Mount, Writer};
-use oer_hil_services_station::{DatagramsMoved, MoveDatagrams, MoveStream, Request, StreamMoved};
+use oer_hil_echo::link::{Moves, NothingRead};
+use oer_hil_echo::place::{AGE, Ends};
+use oer_hil_echo::radio::{self, Made, Places};
+use oer_hil_echo::speed::Idles;
+use oer_hil_echo::users::{self as echo, Address};
+use oer_hil_services_link::{DatagramsMoved, MoveDatagrams, MoveStream, StreamMoved};
+use oer_hil_services_station::Request;
 use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
 use oer_portable_memory_hand_over::one_context::Latest;
 use oer_portable_memory_placement::{Next, Place, pinned, zeroed::zeroed};
 
 use crate::commands::{AsksStanding, Commands};
-use crate::place::{self, Ends, Made, Places};
+use crate::services;
 use crate::settings::start::{PHY, SETTINGS};
-use crate::speed::Idles;
-use crate::stands::{Address, NOTHING, Reads, follow};
-use crate::{echo, services};
+use crate::stands::{NOTHING, Reads, follow};
 
 /// The console's state: only the console's future touches it.
 static WRITER: Place<OfWriter, Writer> = Place::new(Writer::new());
@@ -71,10 +76,12 @@ sampler::placed_static! {
 type Sampler<'a> = Opened<'a, SampleToken, SAMPLES>;
 #[cfg(not(oer_profile))]
 type Sampler<'a> = core::marker::PhantomData<&'a ()>;
+/// The link's service and the station's.
+type Own = oer_hil_agent::Either<oer_hil_services_link::Request, Request>;
 #[cfg(oer_profile)]
-type Requests = oer_hil_agent::Either<profile::Request, Request>;
+type Requests = oer_hil_agent::Either<profile::Request, Own>;
 #[cfg(not(oer_profile))]
-type Requests = Request;
+type Requests = Own;
 
 /// Nothing of the profile is a command.
 #[cfg(oer_profile)]
@@ -168,10 +175,12 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
         network,
         net,
     } = station;
-    let made = place::network(
+    let seed = u64::from(seed);
+    let made = radio::network(
         network,
         NETWORK.take(memory),
-        (addresses.station.get(), u64::from(seed)),
+        Interface::dhcp(addresses.station.get(), Mtu::ETHERNET, AGE, seed),
+        seed,
     );
 
     let mut clocks = chip.crypto_clocks.sharing(shares.crypto);
@@ -188,7 +197,7 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
         time.clock,
     );
     #[cfg(not(oer_cpu_load))]
-    let whole = crate::speed::NothingBeside;
+    let whole = oer_hil_echo::speed::NothingBeside;
     let console = console::device(&hart, chip.console, console_usb, shares.console);
     let (timer, curve_timer) = (own.timer(), own.timer());
     let lines = chip.software_interrupts;
@@ -221,13 +230,8 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
             streams,
             lease: LEASE.take(lease).split(),
             sampler,
-            station: Commands::over(
-                asks,
-                secrets,
-                (counted, ask_speed, ask_streams),
-                PHY,
-                (time.clock, whole),
-            ),
+            station: Commands::over(asks, secrets, PHY, time.clock),
+            moves: Moves::over(counted, (ask_speed, ask_streams), (time.clock, whole)),
         },
     ) {}
 }
@@ -256,10 +260,9 @@ struct Beside<'a, C, I> {
     ),
     sampler: Sampler<'a>,
     /// The host's commands, and where the station stands.
-    station: (
-        Commands<'static, Caps, Heard, Level, C, I>,
-        AsksStanding<'static>,
-    ),
+    station: (Commands<'static, Caps, C>, AsksStanding<'static>),
+    /// Their questions of the link.
+    moves: Moves<'static, Heard, Level, C, I>,
 }
 
 /// The radio's futures lie here, and none of them ends.
@@ -304,6 +307,7 @@ fn users<C: Clock, I: Idles>(
         lease: (ask_lease, mut leased),
         sampler,
         station: (commands, standing),
+        moves,
     } = beside;
     let Ends { mut udp, mut tcp } = ends;
     let on_hart = runner.hart.on_hart();
@@ -317,11 +321,15 @@ fn users<C: Clock, I: Idles>(
     };
     #[cfg(oer_profile)]
     let (mut reads, mut commands) = (
-        (oer_hil_agent::profile::served(sampler), reads),
-        (NoCommand, commands),
+        (
+            oer_hil_agent::profile::served(sampler),
+            (NothingRead, reads),
+        ),
+        (NoCommand, (moves, commands)),
     );
     #[cfg(not(oer_profile))]
-    let (core::marker::PhantomData, mut reads, mut commands) = (sampler, reads, commands);
+    let (core::marker::PhantomData, mut reads, mut commands) =
+        (sampler, (NothingRead, reads), (moves, commands));
     pinned!(
         net = async {
             // Nobody stops it: whatever ends a run, the next goes on.
@@ -371,9 +379,9 @@ fn users<C: Clock, I: Idles>(
 mod account {
     use oer::esp32s31::account::{HartWindow, Spent, Work};
     use oer::time::{Clock, Duration, Instant};
-    use oer_hil_services_station as told;
+    use oer_hil_services_link as told;
 
-    use crate::speed::{Idles, whole};
+    use oer_hil_echo::speed::{Idles, whole};
 
     /// The one hart, which is the console's and the network's.
     pub struct WholeHart<C> {

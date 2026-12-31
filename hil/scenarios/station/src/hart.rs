@@ -6,7 +6,7 @@ use std::fmt;
 use oer_build_repository_owners::Owner;
 use oer_hil_host_harness::Owned;
 use oer_hil_host_harness::names::short;
-use oer_hil_services_station::{Bus, Spent, Work};
+use oer_hil_services_link::{Bus, Spent, Work};
 use serde_json::{Value, json};
 
 /// The account of a window in which `frames` came to the program or went from it; nothing of a device that keeps none.

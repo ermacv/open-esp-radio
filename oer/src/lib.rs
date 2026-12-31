@@ -18,6 +18,8 @@ pub mod access_point;
 pub mod host_link;
 #[cfg(feature = "network")]
 pub mod network;
+#[cfg(feature = "radio")]
+pub mod radio;
 #[cfg(feature = "station")]
 pub mod station;
 pub mod time;

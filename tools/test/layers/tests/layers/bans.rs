@@ -219,7 +219,7 @@ fn a_hashed_container_is_found_by_its_name_alone() {
 
 /// Whether a package's production sources are library code an image may
 /// reach, for the `dyn` scan: every package under `portable/`, `ip/`,
-/// `protocols/`, `soc/`, `hil/images`, `hil/services` and `hil/agent`, and
+/// `protocols/`, `soc/`, `hil/images`, `hil/services`, `hil/agent` and `hil/echo`, and
 /// the entry `oer`, but for the radios of a test, on which no product package
 /// depends (`no_product_package_depends_on_a_conformance_suite_or_a_model`).
 fn reaches_images(path: &str) -> bool {
@@ -236,7 +236,7 @@ fn reaches_images(path: &str) -> bool {
     ]
     .iter()
     .any(|prefix| path.starts_with(prefix))
-        || ["oer", "hil/agent"].contains(&path)
+        || ["oer", "hil/agent", "hil/echo"].contains(&path)
 }
 
 fn trait_object(word: &str) -> bool {
@@ -257,6 +257,7 @@ fn the_trait_object_scan_takes_library_packages_and_skips_tests_and_tools() {
         "soc/espressif/esp32s31/hal",
         "oer",
         "hil/agent",
+        "hil/echo",
         "hil/images/example",
         "hil/services/example",
     ] {

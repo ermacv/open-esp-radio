@@ -5,14 +5,14 @@
 use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Main, Scenario, check};
-use oer_hil_services_station::{Request, Security};
+use oer_hil_services_station::Security;
 use oer_lab_records::router::{
     HeBasicSet, HeGuard, HeldRate, RouterChannelWidth, RouterFormat, RouterSecurity,
 };
-use oer_protocols_host_link_wire::Service as _;
 use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
+use crate::KEYS;
 use crate::he::demanding;
 use crate::measured::{Joined, flooded};
 use crate::network::{Listens, NEEDS, Network};
@@ -39,8 +39,8 @@ const CASES: [Case; 3] = [
 ];
 
 pub fn main() -> Main {
-    let scenario = Scenario::new("station-he-held", "hil-station-he", &[Request::KEYS])
-        .using_air_exclusively();
+    let scenario =
+        Scenario::new("station-he-held", "hil-station-he", &KEYS).using_air_exclusively();
     oer_hil_host_harness::main(
         &scenario,
         &[Group::built(&[("dut", &["speed"])], &CASES).leasing(&NEEDS)],

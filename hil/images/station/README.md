@@ -8,7 +8,9 @@ depends on [`oer`](../../../oer/README.md) with the features `console` and `stat
 | the radio's session, its controller, the curve's engine | the station's, as [`oer`](../../../oer/README.md) gives them |
 | the network | its service over the station's port: a lease by DHCP, an echo over UDP and one over TCP, both on port 7. The socket of UDP has 64 datagrams, two chains |
 | the standing | what the station and the network say of themselves, kept for the console |
-| the console | the [station service](../../services/station/README.md): the host names the network, connects, disconnects, ends the radio and reads |
+| the console | the [station service](../../services/station/README.md): the host names the network, connects, disconnects, ends the radio and reads; and the [link service](../../services/link/README.md), its measurements |
+
+The network, its echoes and the measurements are the [library's](../../echo/README.md).
 
 The data's level runs beside them, below the interrupt handlers.
 

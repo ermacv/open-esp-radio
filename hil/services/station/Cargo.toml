@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "The HIL station service: the network a Wi-Fi station joins, its connects and ends, where it stands, and what its radio refused of what it received"
+description = "The HIL station service: the network a Wi-Fi station joins, its connects and ends, and where it stands"
 
 [dependencies]
 oer-protocols-host-link-device = { path = "../../../protocols/host-link/device" }

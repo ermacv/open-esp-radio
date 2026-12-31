@@ -7,6 +7,7 @@ use oer::station::{
     StationFailure,
 };
 use oer::time::{Clock, Instant};
+use oer_hil_echo::users::Address;
 use oer_hil_services_station::{
     Akm, Beacons, HeDemand, LinkStands, Linked, Management, Observer, Protection, Read, Refusals,
     Stands, Transition, Why,
@@ -27,9 +28,6 @@ pub const NOTHING: Stands = Stands {
     leased_us: 0,
     now_us: 0,
 };
-
-/// The octets of the network's address, or none.
-pub type Address = Option<[u8; 4]>;
 
 /// Say in `stands` what the station and the network say, for good, or until the controller is gone.
 pub async fn follow(

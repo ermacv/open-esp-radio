@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use oer_hil_host_air::Rates;
 use oer_hil_host_harness::{Case, Cx, Failure, check};
-use oer_hil_services_station::{LinkStands, Security, StreamWay};
+use oer_hil_services_link::StreamWay;
+use oer_hil_services_station::{LinkStands, Security};
 use oer_lab_records::router::RouterCoexistence;
 use oer_lab_records::second_router::{SECOND_ADDRESS, SecondState};
 use oer_protocols_ieee802_wire::Eui48;

@@ -1892,6 +1892,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-echo"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "embassy-futures",
+ "heapless",
+ "oer",
+ "oer-build-image-radio",
+ "oer-hil-services-link",
+ "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-values",
+]
+
+[[package]]
 name = "oer-hil-host-air"
 version = "0.1.0"
 dependencies = [
@@ -1977,6 +1993,7 @@ dependencies = [
  "heapless",
  "oer",
  "oer-hil-agent",
+ "oer-hil-echo",
  "oer-hil-scenarios-network",
  "oer-hil-services-ethernet",
  "oer-portable-memory-hand-over",
@@ -1995,6 +2012,7 @@ version = "0.1.0"
 dependencies = [
  "oer",
  "oer-hil-agent",
+ "oer-hil-echo",
  "oer-hil-images-network",
  "oer-hil-services-ethernet",
  "oer-portable-memory-placement",
@@ -2008,8 +2026,9 @@ dependencies = [
  "embassy-futures",
  "heapless",
  "oer",
- "oer-build-image-radio",
  "oer-hil-agent",
+ "oer-hil-echo",
+ "oer-hil-services-link",
  "oer-hil-services-profile",
  "oer-hil-services-station",
  "oer-portable-memory-hand-over",
@@ -2043,7 +2062,9 @@ dependencies = [
  "embassy-futures",
  "oer",
  "oer-hil-agent",
+ "oer-hil-echo",
  "oer-hil-images-station",
+ "oer-hil-services-link",
  "oer-hil-services-profile",
  "oer-hil-services-station",
  "oer-portable-memory-hand-over",
@@ -2427,6 +2448,7 @@ dependencies = [
  "oer-build-repository-owners",
  "oer-hil-host-air",
  "oer-hil-host-harness",
+ "oer-hil-services-link",
  "oer-hil-services-station",
  "oer-hil-services-wifi-port",
  "oer-lab-records",
@@ -2611,6 +2633,16 @@ dependencies = [
 
 [[package]]
 name = "oer-hil-services-last-boot"
+version = "0.1.0"
+dependencies = [
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
+ "postcard-schema",
+ "serde",
+]
+
+[[package]]
+name = "oer-hil-services-link"
 version = "0.1.0"
 dependencies = [
  "oer-protocols-host-link-device",

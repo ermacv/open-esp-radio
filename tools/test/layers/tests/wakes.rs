@@ -74,6 +74,7 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
     // channel say who tells whom; the other files name the type alone. Counting uses
     // also catches another raw field added to a previously reviewed file.
     let expected = [
+        ("hil/echo/src/link.rs", 1),
         ("hil/images/network/src/channel.rs", 2),
         // The console and the controller ask each other, both on the application's level.
         ("hil/images/station/src/commands.rs", 1),

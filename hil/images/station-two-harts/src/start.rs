@@ -21,21 +21,26 @@ use oer::esp32s31::{
 };
 use oer::network::Eui48;
 use oer::network::core::NetworkClaim;
+use oer::network::core::{Interface, Mtu};
 use oer::network::runtime::ConfigurationWatch;
 use oer::station::{Engines, Pair};
 use oer::time::{Clock, Timer};
 use oer_hil_agent::{Mount, Writer};
-use oer_hil_services_station::{DatagramsMoved, MoveDatagrams, MoveStream, Request, StreamMoved};
+use oer_hil_echo::link::{Moves, NothingRead};
+use oer_hil_echo::place::{AGE, Ends};
+use oer_hil_echo::radio::{self, Made, Places};
+use oer_hil_echo::speed::Idles;
+use oer_hil_echo::users::{self as echo, Address};
+use oer_hil_services_link::{DatagramsMoved, MoveDatagrams, MoveStream, StreamMoved};
+use oer_hil_services_station::Request;
 use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
 use oer_portable_memory_hand_over::one_context::Latest;
 use oer_portable_memory_placement::{Next, Place, Right, pinned, zeroed::zeroed};
 
 use oer_hil_images_station::commands::{AsksStanding, Commands};
-use oer_hil_images_station::place::{self, Ends, Made, Places};
+use oer_hil_images_station::services;
 use oer_hil_images_station::settings::start::{PHY, SETTINGS};
-use oer_hil_images_station::speed::Idles;
-use oer_hil_images_station::stands::{Address, NOTHING, Reads, follow};
-use oer_hil_images_station::{echo, services};
+use oer_hil_images_station::stands::{NOTHING, Reads, follow};
 
 /// The console's state: only the console's future touches it.
 static WRITER: Place<OfWriter, Writer> = Place::new(Writer::new());
@@ -99,10 +104,12 @@ sampler::placed_static! {
 type Sampler<'a> = Opened<'a, SampleToken, SAMPLES>;
 #[cfg(not(oer_profile))]
 type Sampler<'a> = core::marker::PhantomData<&'a ()>;
+/// The link's service and the station's.
+type Own = oer_hil_agent::Either<oer_hil_services_link::Request, Request>;
 #[cfg(oer_profile)]
-type Requests = oer_hil_agent::Either<profile::Request, Request>;
+type Requests = oer_hil_agent::Either<profile::Request, Own>;
 #[cfg(not(oer_profile))]
-type Requests = Request;
+type Requests = Own;
 
 /// Nothing of the profile is a command.
 #[cfg(oer_profile)]
@@ -251,11 +258,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             writer: WRITER.take(writer),
             lease: ask_lease,
             sampler,
-            station: Commands::over(
-                asks,
-                secrets,
-                (counted, ask_speed, ask_streams),
-                PHY,
+            station: Commands::over(asks, secrets, PHY, time.clock),
+            moves: Moves::over(
+                counted,
+                (ask_speed, ask_streams),
                 (time.clock, || idle_of(&on_hart).map(|account| account.idle)),
             ),
         },
@@ -276,10 +282,9 @@ struct Beside<'a, C, I> {
     lease: Asking<'static, (), Address>,
     sampler: Sampler<'a>,
     /// The host's commands, and where the station stands.
-    station: (
-        Commands<'static, Caps, Heard, Level, C, I>,
-        AsksStanding<'static>,
-    ),
+    station: (Commands<'static, Caps, C>, AsksStanding<'static>),
+    /// Their questions of the link.
+    moves: Moves<'static, Heard, Level, C, I>,
 }
 
 /// The radio's futures lie here, and none of them ends.
@@ -319,6 +324,7 @@ fn users<C: Clock, I: Idles>(
         lease,
         sampler,
         station: (commands, standing),
+        moves,
     } = beside;
     let on_hart = runner.hart.on_hart();
     let stands = Latest::new(NOTHING);
@@ -329,11 +335,15 @@ fn users<C: Clock, I: Idles>(
     };
     #[cfg(oer_profile)]
     let (mut reads, mut commands) = (
-        (oer_hil_agent::profile::served(sampler), reads),
-        (NoCommand, commands),
+        (
+            oer_hil_agent::profile::served(sampler),
+            (NothingRead, reads),
+        ),
+        (NoCommand, (moves, commands)),
     );
     #[cfg(not(oer_profile))]
-    let (core::marker::PhantomData, mut reads, mut commands) = (sampler, reads, commands);
+    let (core::marker::PhantomData, mut reads, mut commands) =
+        (sampler, (NothingRead, reads), (moves, commands));
     pinned!(follows = follow(standing, lease, &clock, &stands));
     pinned!(
         host = async {
@@ -380,7 +390,9 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) {
         mut lease,
         alarm,
     } = parts;
-    let Made { mut service, ends } = place::network(network, NETWORK.take(memory), own);
+    let (own, seed) = own;
+    let interface = Interface::dhcp(own, Mtu::ETHERNET, AGE, seed);
+    let Made { mut service, ends } = radio::network(network, NETWORK.take(memory), interface, seed);
     let Ends { mut udp, mut tcp } = ends;
     let address = service.watch(ADDRESS.take(address));
     let waits = Waits::new();
