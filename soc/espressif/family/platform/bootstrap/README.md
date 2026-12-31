@@ -92,7 +92,7 @@ owner before it lends the slice. Copyable range observations grant no loan.
 Staging retains the payload loan through publication and handoff.
 
 The L1 caches are the chip's driver (on the S31, `drivers/cache` on
-`esp32s31/ip/cache`). The binding suspends the fetch of core 0 through it around the
+`ip/espressif/cache`). The binding suspends the fetch of core 0 through it around the
 flash's set-up, where the take found a difference, and once around the whole
 sweep, and lends the suspension to the flash's driver; it publishes the
 staged code (`BootProfile::publish`) and opens a secondary hart's bus

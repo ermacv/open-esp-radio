@@ -48,7 +48,7 @@ oer-portable-time-contracts-settle = { path = "../../../../portable/time/contrac
 oer-soc-espressif-esp32s31-pac = { path = "../pac" }
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../ip/hp-sys-clkrst/block" }
 oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block = { path = "../ip/lp-aon-clkrst/block" }
-oer-soc-espressif-esp32s31-ip-cache-block = { path = "../ip/cache/block" }
+oer-ip-espressif-cache-block = { path = "../../../../ip/espressif/cache/block" }
 oer-soc-espressif-esp32s31-ip-hp-alive-sys-block = { path = "../ip/hp-alive-sys/block" }
 oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../ip/pmu/block" }
 oer-ip-espressif-i2c-ana-mst-block = { path = "../../../../ip/espressif/i2c-ana-mst/block" }

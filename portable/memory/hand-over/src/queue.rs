@@ -302,6 +302,8 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
             // proof of a reply in `take`, so the producer initialized it and
             // writes it no more. Its value is moved out only by the consumer,
             // which is here: the reply is borrowed as long as this reference is.
+            // What is next (`AffineSpscNext`) saw the slot published as it was made, and has the
+            // consumer's end alone since.
             let value = unsafe { &*slot.cast::<T>() };
             look(value)
         })
@@ -314,27 +316,43 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
         let mut consumer = Cursor(self.consumer.own());
         let producer = Cursor(self.producer.own());
         while consumer != producer {
-            self.slot(consumer).with_mut(|slot| {
-                #[expect(
-                    unsafe_code,
-                    reason = "the drain releases every still-published affine value"
-                )]
-                // SAFETY: exclusive queue ownership proves no endpoint exists, so
-                // this reference to the slot is the only one.
-                let slot = unsafe { &mut *slot };
-                #[expect(
-                    unsafe_code,
-                    reason = "a cursor-visible slot holds one published affine value"
-                )]
-                // SAFETY: every cursor-visible slot still contains one initialized
-                // value, dropped once here.
-                unsafe {
-                    slot.assume_init_drop();
-                }
-            });
+            self.let_go(consumer);
             consumer = consumer.next();
         }
-        self.consumer.publish(producer.0);
+    }
+
+    /// Drop the value at the consumer's cursor `consumer`, whose slot is published, where it lies. The cell
+    /// is the producer's behind it, also where the value's own destructor unwinds.
+    fn let_go(&self, consumer: Cursor<DEPTH>) {
+        /// Moves the consumer's cursor on as it ends.
+        struct Behind<'a, W: Word, const DEPTH: usize>(&'a W, Cursor<DEPTH>);
+        impl<W: Word, const DEPTH: usize> Drop for Behind<'_, W, DEPTH> {
+            fn drop(&mut self) {
+                self.0.publish(self.1.next().0);
+            }
+        }
+        let behind = Behind(&self.consumer, consumer);
+        self.slot(consumer).with_mut(|slot| {
+            #[expect(
+                unsafe_code,
+                reason = "the single consumer owns this published SPSC slot"
+            )]
+            // SAFETY: the consumer alone reaches a published slot, by the argument of `take`, and
+            // has no other reference to it: a drain has the queue alone, and what is next
+            // (`AffineSpscNext`) has the consumer's end alone and is used up. The producer writes the
+            // slot again only after the cursor moved on, behind this.
+            let slot = unsafe { &mut *slot };
+            #[expect(
+                unsafe_code,
+                reason = "a cursor-visible slot holds one published affine value"
+            )]
+            // SAFETY: a cursor-visible slot contains one initialized value, and the cursor moves on
+            // behind this whatever its destructor does, so it is dropped once.
+            unsafe {
+                slot.assume_init_drop();
+            }
+        });
+        drop(behind);
     }
 
     /// Write `value` in the cell the producer's cursor `producer` names and
@@ -514,6 +532,25 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscReceiver<'_, T, DEPTH, W> {
         self.queue.try_receive(Leaves::Octets)
     }
 
+    /// The next value where it lies, if one is there. Its cell stays the consumer's until it is
+    /// taken or let go.
+    ///
+    /// ```compile_fail,E0502
+    /// use oer_portable_memory_hand_over::AffineSpscQueue;
+    /// let mut queue = AffineSpscQueue::<u8, 2>::new();
+    /// let (sender, mut receiver) = queue.split();
+    /// sender.try_send(1).unwrap();
+    /// let next = receiver.try_next().unwrap();
+    /// receiver.try_receive().unwrap();
+    /// next.let_go();
+    /// ```
+    pub fn try_next(&mut self) -> Option<AffineSpscNext<'_, T, DEPTH, W>> {
+        (!self.queue.is_empty()).then_some(AffineSpscNext {
+            queue: self.queue,
+            _alone: PhantomData,
+        })
+    }
+
     /// Take the next value, if one is there, and erase its cell: the exchange's.
     pub(crate) fn try_receive_and_erase(&self) -> Option<T> {
         self.queue.try_receive(Leaves::Zeroes).ok()
@@ -536,6 +573,33 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscReceiver<'_, T, DEPTH, W> {
 
     pub fn is_empty(&self) -> bool {
         self.queue.is_empty()
+    }
+}
+
+/// The next value of a queue, where it lies ([`AffineSpscReceiver::try_next`]): it has the consumer's end alone.
+///
+/// Let be, it leaves the value there, the next one still.
+#[must_use = "the value stays in its cell until it is taken or let go"]
+pub struct AffineSpscNext<'receiver, T, const DEPTH: usize, W: Word = AtomicUsize> {
+    queue: &'receiver AffineSpscQueue<T, DEPTH, W>,
+    _alone: PhantomData<&'receiver mut Cell<()>>,
+}
+
+impl<T, const DEPTH: usize, W: Word> AffineSpscNext<'_, T, DEPTH, W> {
+    /// Lend it to `look`. It stays.
+    pub fn look<V>(&self, look: impl FnOnce(&T) -> V) -> V {
+        self.queue.look_at_next(look)
+    }
+
+    /// Move it out: its cell is the producer's.
+    pub fn take(self) -> T {
+        self.queue
+            .take(Cursor(self.queue.consumer.own()), Leaves::Octets)
+    }
+
+    /// Drop it where it lies: its cell is the producer's.
+    pub fn let_go(self) {
+        self.queue.let_go(Cursor(self.queue.consumer.own()));
     }
 }
 

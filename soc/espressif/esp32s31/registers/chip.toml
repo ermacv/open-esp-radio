@@ -23,7 +23,6 @@ types = [
     "types/bus-monitor.toml",
     "types/bt-mac.toml",
     "types/btdm.toml",
-    "types/cache.toml",
     "types/clic.toml",
     "types/clint.toml",
     "types/cnnt-sys.toml",
@@ -62,6 +61,7 @@ types = [
 ]
 units = [
     "ip/espressif/aes",
+    "ip/espressif/cache",
     "ip/espressif/coex",
     "ip/espressif/ecc",
     "ip/espressif/fe",
@@ -772,19 +772,19 @@ base = 0x2c000000
 extent = { size = 0x400 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L114", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
 clocks = [
-  { role = "cpu-acache", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_CPU_ACACHE_CPU_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L361"] },
-  { role = "rom-acache", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_ROM_ACACHE_MEM_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L373"] },
-  { role = "cpu-cache", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_CPU_CACHE_CPU_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L385"] },
-  { role = "mspi-cache", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_MSPI_CACHE_SYS_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L397"] },
+  { role = "acache", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_CPU_ACACHE_CPU_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L361"] },
+  { role = "rom", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_ROM_ACACHE_MEM_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L373"] },
+  { role = "cpu", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_CPU_CACHE_CPU_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L385"] },
+  { role = "mspi", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_MSPI_CACHE_SYS_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L397"] },
   { role = "dcache", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_DCACHE_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L409"] },
   { role = "icache0", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_ICACHE0_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L417"] },
   { role = "icache1", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_ICACHE1_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L425"] },
 ]
 resets = [
-  { role = "cpu-acache", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_CPU_ACACHE_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L369"] },
-  { role = "rom-acache", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_ROM_ACACHE_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L381"] },
-  { role = "cpu-cache", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_CPU_CACHE_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L393"] },
-  { role = "mspi-cache", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_MSPI_CACHE_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L405"] },
+  { role = "acache", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_CPU_ACACHE_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L369"] },
+  { role = "rom", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_ROM_ACACHE_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L381"] },
+  { role = "cpu", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_CPU_CACHE_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L393"] },
+  { role = "mspi", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_MSPI_CACHE_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L405"] },
   { role = "dcache", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_DCACHE_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L413"] },
   { role = "icache0", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_ICACHE0_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L421"] },
   { role = "icache1", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_ICACHE1_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L429"] },

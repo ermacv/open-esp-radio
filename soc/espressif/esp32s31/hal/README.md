@@ -122,7 +122,7 @@ starts. `Hardware::found` says which, and the program's start tells a gate that 
 timer stands open for the image's life, for every context reads its counter.
 
 `Hardware::cache_counters` is the L1 cache's access counters, a device of the chip's cache block
-(`esp32s31/ip/cache`, `counters`), each field named by what the stand saw it count. No product owner
+(`ip/espressif/cache`, `counters`), each field named by what the stand saw it count. No product owner
 uses them, and adoption writes nothing. The L2 counters' enables are debug-only in the vendor header
 and stay unclaimed.
 

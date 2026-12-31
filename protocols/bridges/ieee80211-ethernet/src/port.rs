@@ -86,16 +86,24 @@ struct Came<B, const PEERS: usize, const MSDU: usize> {
 }
 
 /// What is read next.
-enum Front<L, C, const PEERS: usize> {
+enum Front<C> {
     /// What the lane has.
     Lane,
-    /// The MSDU of this unit at `next`. What came behind the unit is in the lane still.
-    Unit {
-        data: LentData<L, PEERS>,
-        next: NextMsdu,
-    },
+    /// The MSDU at this place of the unit that is next of [`Port::units`], where it stays until the last of it
+    /// was read. What came behind the unit is in the lane still.
+    Unit(NextMsdu),
     /// This frame, which was copied.
     Copied(CopiedFrame<C>),
+}
+
+/// What was read of the unit that is next.
+enum Went<F> {
+    /// Nothing: it has no such MSDU, and here is who would have read it.
+    Nothing(F),
+    /// An MSDU, and this one lies behind it.
+    Before(NextMsdu),
+    /// Its last one, and what becomes of the unit.
+    Last(Keep),
 }
 
 /// Whether the radio gets places to copy into.
@@ -106,7 +114,7 @@ enum Giving {
     Closed,
 }
 
-impl<L, C, const PEERS: usize> Front<L, C, PEERS> {
+impl<C> Front<C> {
     const fn is_lane(&self) -> bool {
         matches!(self, Self::Lane)
     }
@@ -159,7 +167,7 @@ pub struct Port<
     raised: [Peers; PRIORITIES],
     /// The buffers that lay in the lane before [`Self::front`], and are not lent on yet.
     came: heapless::Deque<Came<B, PEERS, MSDU>, BUFFERS>,
-    front: Front<L, C, PEERS>,
+    front: Front<C>,
     /// One that stands below the radio's level crosses to no other hart.
     stands: PhantomData<H>,
 }
@@ -255,16 +263,8 @@ impl<
                         .map(|link| link.number);
                     self.keep(Came { grant, link });
                 }
-                Some(Down::Unit) => {
-                    // It lay there before its word did: `UnitCell` alone writes the two.
-                    let Some(data) = self.units.try_receive_held() else {
-                        continue;
-                    };
-                    self.front = Front::Unit {
-                        data,
-                        next: NextMsdu::FIRST,
-                    };
-                }
+                // It lay there before its word did: `UnitCell` alone writes the two.
+                Some(Down::Unit) => self.front = Front::Unit(NextMsdu::FIRST),
                 Some(Down::Copy(frame)) => self.front = Front::Copied(frame),
                 Some(Down::Gone) => self.close(),
             }
@@ -510,9 +510,18 @@ impl<
             {
                 cell.send(came.grant.unused());
             }
-            if let Front::Copied(frame) = core::mem::replace(&mut self.front, Front::Lane) {
-                self.out = self.out.saturating_sub(1);
-                home(frame.place);
+            match core::mem::replace(&mut self.front, Front::Lane) {
+                Front::Lane => {}
+                // Its cell too: the next word of a unit is of the next one there.
+                Front::Unit(_) => {
+                    if let Some(unit) = self.units.next_held() {
+                        unit.let_go();
+                    }
+                }
+                Front::Copied(frame) => {
+                    self.out = self.out.saturating_sub(1);
+                    home(frame.place);
+                }
             }
             while let Some(place) = self.returned() {
                 home(place);
@@ -535,39 +544,55 @@ impl<
 
     fn take_frame(
         &mut self,
-        read: impl FnOnce(EthernetFrameView<'_>, Holding) -> Keep,
+        mut read: impl FnOnce(EthernetFrameView<'_>, Holding) -> Keep,
     ) -> Taken<Self::Held, C> {
         if let Some(place) = self.returned() {
             return Taken::Returned(place);
         }
         loop {
             self.pull();
-            let (data, next) = match core::mem::replace(&mut self.front, Front::Lane) {
+            let next = match core::mem::replace(&mut self.front, Front::Lane) {
                 Front::Lane => return Taken::Empty,
                 Front::Copied(frame) => {
                     self.out = self.out.saturating_sub(1);
                     return Taken::Copied(frame);
                 }
-                Front::Unit { data, next } => (data, next),
+                Front::Unit(next) => next,
             };
-            let Some((msdu, behind)) = data.msdu(next) else {
+            let Some(unit) = self.units.next_held() else {
                 continue;
             };
-            if data.msdu(behind).is_some() {
-                read(view(msdu), Holding::Copied(CopyReason::Format));
-                self.front = Front::Unit { data, next: behind };
-                return Taken::Read;
+            let went = unit.look(|data| {
+                let Some((msdu, behind)) = data.msdu(next) else {
+                    return Went::Nothing(read);
+                };
+                if data.msdu(behind).is_some() {
+                    read(view(msdu), Holding::Copied(CopyReason::Format));
+                    return Went::Before(behind);
+                }
+                // The last of several has the unit to itself, and is not the first, which
+                // whoever keeps the unit reads.
+                if next != NextMsdu::FIRST {
+                    read(view(msdu), Holding::Copied(CopyReason::Format));
+                    return Went::Last(Keep::Drop);
+                }
+                Went::Last(read(view(msdu), Holding::Lendable))
+            });
+            match went {
+                Went::Nothing(back) => {
+                    unit.let_go();
+                    read = back;
+                }
+                Went::Before(behind) => {
+                    self.front = Front::Unit(behind);
+                    return Taken::Read;
+                }
+                Went::Last(Keep::Drop) => {
+                    unit.let_go();
+                    return Taken::Read;
+                }
+                Went::Last(Keep::Keep) => return Taken::Kept(Kept(unit.take())),
             }
-            // The last of several has the unit to itself, and is not the first, which
-            // whoever keeps the unit reads.
-            if next != NextMsdu::FIRST {
-                read(view(msdu), Holding::Copied(CopyReason::Format));
-                return Taken::Read;
-            }
-            return match read(view(msdu), Holding::Lendable) {
-                Keep::Drop => Taken::Read,
-                Keep::Keep => Taken::Kept(Kept(data)),
-            };
         }
     }
 

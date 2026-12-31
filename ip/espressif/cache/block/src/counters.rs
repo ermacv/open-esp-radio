@@ -47,9 +47,8 @@
 use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::Set;
 use oer_portable_values_counter::Ticks;
-use oer_soc_espressif_esp32s31_pac::cache::CacheAccessCounters;
 
-use crate::Placed;
+use crate::registers::AccessCounters;
 
 #[cfg(test)]
 mod tests;
@@ -123,13 +122,13 @@ pub struct Snapshot {
 /// The access counters of instruction buses 0 and 1 and data buses 0 and
 /// 1 with their enable, clear and overflow words and the trace enable.
 #[must_use = "dropping the counters permanently loses their register authority"]
-pub struct CacheCounters<P: Placement = Placed> {
-    words: CacheAccessCounters<P>,
+pub struct CacheCounters<P: Placement> {
+    words: AccessCounters<P>,
 }
 
 impl<P: Placement> CacheCounters<P> {
     /// The device over its part, untouched.
-    pub const fn new(words: CacheAccessCounters<P>) -> Self {
+    pub const fn new(words: AccessCounters<P>) -> Self {
         Self { words }
     }
 
@@ -148,7 +147,7 @@ impl<P: Placement> CacheCounters<P> {
     ///
     /// Every selected bus thus starts counting at the same write, and no
     /// clear lane is set in the word the counters then run under: `CNT_CLR`
-    /// is `WT`, and the PAC writes a trigger lane only in its own strobe.
+    /// is `WT`, and the registers' accessors write a trigger lane only in its own strobe.
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H
     /// (`TRACE_ENA`, `L1_CACHE_ACS_CNT_CTRL`, `L1_CACHE_ACS_CNT_INT_CLR`).

@@ -21,7 +21,7 @@ pages and the sweep of the timing.
   start's (the crystal, undivided). All equal, the driver writes nothing
   (`Flash::compare` answers `Found::AsWanted`). Otherwise it answers the
   difference, whose set-up (`Difference::set_up`) takes the proof that core
-  0's fetch is suspended (`Suspended` of `esp32s31/ip/cache`), which its caller made:
+  0's fetch is suspended (`Suspended` of `ip/espressif/cache`), which its caller made:
   1. it closes the cache's interface, so that no transfer enters;
   2. it waits, by a named wait with its own bound, for the cache-side
      controller at rest (every queue empty, its state machine idle). A
@@ -76,7 +76,7 @@ pages and the sweep of the timing.
 
 Its tests run the take, the reads, the map and the sweep over the journal
 of register accesses, with the command port's model (`command_port` of `esp32s31/testing/models`), the caches'
-(`esp32s31/ip/cache/model`), the controllers' reset as the stand showed it, and a cache-side controller
+(`ip/espressif/cache/model`), the controllers' reset as the stand showed it, and a cache-side controller
 whose transfers end some reads after its interface is closed, or never. The
 stand fails a write that needs the controllers at rest and does not find
 them so.

@@ -17,6 +17,7 @@ use oer_hil_services_flash_reset::{
     Bus, Differs, FlashPage, HALF_WORDS, LoadCycles, Opening, Read, ReadShut, ShutFailure,
     ShutRead, ShutRecord, ShutRecordRead, ShutStep,
 };
+use oer_ip_espressif_cache_block::{IbusAccess, Lines, WriteBackAndDrop};
 use oer_ip_espressif_spi_mem_c_block::{EntryIndex, FlashController, Page};
 use oer_ip_espressif_spi1_mem_c_block::FlashCommandPort;
 use oer_portable_machine_mmio::{read_volatile, write_volatile};
@@ -27,7 +28,6 @@ use oer_soc_espressif_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache};
 use oer_soc_espressif_esp32s31_drivers_flash::{self as flash, FlashGeometry, WINDOW};
 use oer_soc_espressif_esp32s31_hal::system::boot::COMMAND_WAIT;
 use oer_soc_espressif_esp32s31_hal::system::root::FlashParts;
-use oer_soc_espressif_esp32s31_ip_cache_block::{FlashLines, IbusAccess};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{FlashControllerPlaced, FlashPortPlaced};
 use oer_soc_espressif_family_boot::mmu::Flash as FlashMemory;
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline};
@@ -384,13 +384,14 @@ fn compare(record: &mut Record) {
     }
 }
 
-/// The data cache's lines of the flash page at `address` dropped.
+/// The data cache's lines of the flash page at `address` dropped, by the command that first writes back what is dirty:
+/// no store reaches the flash's window, so nothing of them is.
 fn drop_lines(
     caches: &mut L1Cache,
     address: Address<Image>,
     deadline: &BootDeadline<'_, Cycles, SinceBegun>,
 ) -> Option<()> {
-    let lines = FlashLines::cover(address.get(), PAGE_BYTES.get()).ok()?;
+    let lines = WriteBackAndDrop(Lines::cover(address.get(), PAGE_BYTES.get()).ok()?);
     cache::sync(caches.sync_engine(), lines, cache::SYNC, deadline)
         .map(drop)
         .ok()

@@ -707,14 +707,6 @@ id = "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L99"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/include/soc/interrupts.h:99 (file sha256 1a4f155b87090376b1a40ac62e19de344c7f10dc53d9b4451b66d545e9e4717d): the line an imported fact cites."
 
 [[sources]]
-id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/cache_reg.h, sha256 d358ef9ee267b27d9c8e266ebb6e6bd4e1e0d809bd657d5c029bee754db80e9e: the register header whose definitions, field bit positions, access classes, defaults and descriptions the imported registers and fields take."
-
-[[sources]]
-id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H_L1574"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/cache_reg.h:1574 (file sha256 d358ef9ee267b27d9c8e266ebb6e6bd4e1e0d809bd657d5c029bee754db80e9e): the line an imported fact cites."
-
-[[sources]]
 id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_EFUSE_REG_H"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/efuse_reg.h, sha256 100aa2095d039e790a342b1ca1f23d6d562cd8657088a03c7e3518967e78d6de: the register header whose definitions, field bit positions, access classes, defaults and descriptions the imported registers and fields take."
 

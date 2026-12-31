@@ -8,7 +8,7 @@
 //! once, as the burst is let go.
 
 use crate::queue::{
-    AffineSpscQueue, AffineSpscReceiver, AffineSpscSendPermit, AffineSpscSender,
+    AffineSpscNext, AffineSpscQueue, AffineSpscReceiver, AffineSpscSendPermit, AffineSpscSender,
     AffineSpscTrySendError,
 };
 use crate::word::Word;
@@ -447,11 +447,11 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
         Some(value)
     }
 
-    /// [`Self::try_receive`] within a burst: a producer that waits for a cell is
+    /// The next value where it lies, of a burst: a producer that waits for a cell is
     /// notified once, by the burst's [`Self::tell_room`], and finds as many as the
     /// burst freed. One that waits stays unheard until then.
-    pub fn try_receive_held(&self) -> Option<T> {
-        self.receiver.try_receive().ok()
+    pub fn next_held(&mut self) -> Option<AffineSpscNext<'_, T, DEPTH, W>> {
+        self.receiver.try_next()
     }
 
     /// End a burst of takes: notify a producer that waits for a cell.

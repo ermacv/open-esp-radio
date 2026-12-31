@@ -1,19 +1,30 @@
-use oer_soc_espressif_esp32s31_pac::instances;
+//! The device over the journal of register accesses with the caches' model behind it.
+
 use std::{cell::RefCell, vec::Vec};
 
-use oer_portable_machine_mmio::Block;
+use oer_ip_espressif_cache_model::{self as model, Caches as Model, Core, Fetch, Flag};
 use oer_portable_machine_mmio::hook::Hooked;
+use oer_portable_machine_mmio::{Block, Instance};
 use oer_portable_machine_model::{
-    Answers, BlockWords, Direction, JournalLog, Read, Write, host_idle::HostIdle,
+    Answers, BlockWords, Direction, JournalLog, Read, Region, Write, host_idle::HostIdle,
 };
-use oer_soc_espressif_esp32s31_ip_cache_model::{
-    self as model, Caches as Model, Core, Fetch, Flag,
+
+use oer_ip_espressif_cache_block::{
+    registers::{
+        Control, SIZE,
+        dictionaries::{L1Cache as Cache, L1CacheMap},
+    },
+    *,
 };
-use oer_soc_espressif_esp32s31_testing_models::regions;
+use oer_portable_machine_mmio::{Fence, Placement};
 
-use oer_soc_espressif_esp32s31_knowledge::memory::PSRAM_WINDOW;
-
-use super::*;
+/// The tests' instance of the block.
+struct Unit;
+impl Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = SIZE;
+}
+const REGION: Region = Region::of::<Unit>();
 
 struct Stand {
     caches: Model,
@@ -25,7 +36,7 @@ impl Answers for Stand {
         &self,
         region: oer_portable_machine_model::Region,
     ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
-        oer_soc_espressif_esp32s31_testing_models::facts::of(region)
+        (region == REGION).then_some(&oer_ip_espressif_testing_words::CACHE)
     }
 
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
@@ -43,19 +54,19 @@ impl Answers for Stand {
 /// give what the stand saw.
 fn on_caches<T>(ends: HostIdle, body: impl FnOnce(&JournalLog<Stand>) -> T) -> T {
     let log = JournalLog::new(Stand {
-        caches: Model::new(regions::cache::REGION, ends),
+        caches: Model::new(REGION, ends),
         started: RefCell::new(Vec::new()),
     });
     body(&log)
 }
 
 /// The caches' part over the journal.
-fn part(log: &JournalLog<Stand>) -> CacheBoot<Hooked<'_, JournalLog<Stand>, instances::Cache>> {
-    CacheBoot::new(Block::hooked_at(log, instances::Cache))
+fn part(log: &JournalLog<Stand>) -> Control<Hooked<'_, JournalLog<Stand>, Unit>> {
+    Control::new(Block::hooked_at(log, Unit))
 }
 
 /// The device over it.
-fn device(log: &JournalLog<Stand>) -> L1Cache<Hooked<'_, JournalLog<Stand>, instances::Cache>> {
+fn device(log: &JournalLog<Stand>) -> L1Cache<Hooked<'_, JournalLog<Stand>, Unit>> {
     L1Cache::new(part(log))
 }
 
@@ -253,18 +264,16 @@ fn each_work_runs_its_command_alone_over_its_caches_and_its_lines() {
             DropInstructions(lines)
         )
     );
-    let page = FLASH_XIP.start + 0x100;
-    let flash = FlashLines::cover(page, 0x100).expect("a page of the flash");
     assert_eq!(
-        done(flash),
+        done(WriteBackAndDrop(lines)),
         (
             model::Started {
-                command: model::Command::Invalidate,
+                command: model::Command::WritebackInvalidate,
                 map: data,
-                start: page,
-                bytes: 0x100,
+                start: 0x4000_0000,
+                bytes: 0x140,
             },
-            flash
+            WriteBackAndDrop(lines)
         )
     );
 }
@@ -305,32 +314,6 @@ fn memory_no_command_takes_is_given_back() {
         assert_eq!(back.refused, refused);
         assert_eq!((back.memory.as_ptr(), back.memory.len()), (place, lines));
     }
-}
-
-#[test]
-fn lines_of_the_flash_lie_inside_its_window() {
-    let (start, end) = (FLASH_XIP.start, FLASH_XIP.end);
-    for (from, len, taken) in [
-        (start, 1, true),
-        (end - 1, 1, true),
-        (start, end - start, true),
-        (start - 1, 1, false),
-        (start - 1, 2, false),
-        (end - 1, 2, false),
-        (end, 1, false),
-        (PSRAM_WINDOW.start, 64, false),
-    ] {
-        let lines = FlashLines::cover(from, len);
-        assert_eq!(
-            lines.err(),
-            (!taken).then_some(FlashLinesRefused::OutsideFlash),
-            "{from:#x} + {len:#x}"
-        );
-    }
-    assert_eq!(
-        FlashLines::cover(start, 0),
-        Err(FlashLinesRefused::Lines(LinesRefused::Empty))
-    );
 }
 
 #[test]
