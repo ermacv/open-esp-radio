@@ -150,6 +150,10 @@ pub struct ProtectionPolicy {
 impl ProtectionPolicy {
     /// A transmitter of `bss`, with its local length threshold.
     pub const fn new(bss: BssProtection, rts_threshold: RtsThreshold) -> Self {
+        // MEASURE: an RTS before every PPDU to one receiver.
+        let rts_threshold = match rts_threshold {
+            RtsThreshold::Off | RtsThreshold::At(_) => RtsThreshold::At(PsduOctets::new(1)),
+        };
         Self { bss, rts_threshold }
     }
 
