@@ -60,7 +60,7 @@ pub use mac::{
     MacTxCompletionObservation, MacTxCompletionStatus, MacTxControlFrame, MacTxDescriptorCount,
     MacTxDetail, MacTxEnd, MacTxEnds, MacTxFlow, MacTxKey, MacTxPowerCodes, MacTxProgram,
     MacTxProtection, MacTxPtiCount, MacTxPtiProgram, MacTxQueueAborted, MacTxQueueIndex,
-    MacTxQueueOwnership, MacTxQueuePending, MacTxQueueSettings, MacTxTimedOut, MacTxTimeout,
+    MacTxQueueOwnership, MacTxQueuePending, MacTxQueueSettings, MacTxTimedOut, MacTxTimeout, PLACE,
     PartialRu, PrimaryStatistics, Priorities, Pti, ReceivePolicy, ReceiveStatistics, SHAPE,
     StationAccessPointPlan, StationPolicyMode, TX_POWER_ENTRY_COUNT, TX_TAIL_BYTES,
     TransmitStatistics, TxMic, TxPowerEntry, TxPowerIndex, TxPowerPair, TxPowerTable, TxPsdu,

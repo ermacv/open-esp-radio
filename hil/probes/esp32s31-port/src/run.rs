@@ -1706,6 +1706,17 @@ fn statuses(asked: u32) -> [service::Window; service::WINDOWS] {
             (asked & 0x1f) << 8 | (asked >> 5 & 3) << 21,
         ),
         5 => change(DEFAULTS, 1 << 27, (asked & 1) << 27),
+        6 => {
+            use core::sync::atomic::Ordering::SeqCst;
+            use oer_ip_espressif_wifi_mac_block::{ARMED, PLACE};
+            let armed = if asked >> 13 & 1 == 1 {
+                1 << 31 | 1_534 << 13 | asked & 0x1fff
+            } else {
+                0
+            };
+            ARMED.store(armed, SeqCst);
+            PLACE.store(asked >> 14 & 7, SeqCst);
+        }
         _ => {}
     }
     let mut told = [service::Window::default(); service::WINDOWS];

@@ -24,6 +24,11 @@ pub(crate) const CASES: Group = Group::built(
             run: two_navs,
         },
         Case {
+            name: "status-of-aggregates",
+            within: Duration::from_secs(150),
+            run: status_of_aggregates,
+        },
+        Case {
             name: "status",
             within: Duration::from_secs(120),
             run: status,
@@ -1194,4 +1199,122 @@ fn the_vendors_nav(cx: &mut Cx<'_>) -> Result<(), Failure> {
         .case()
         .measure("vendors/level", serde_json::json!(format!("{level:?}")));
     guest.ends()
+}
+
+/// Each frame with the place for an HE Control, 1; a value in HE_CONTROL, 2; that value the software's, 4; and the queue
+/// prepared for a Trigger with so many octets waiting.
+const fn place(bits: u32, armed: Option<u32>) -> u32 {
+    let armed = match armed {
+        Some(octets) => 1 << 13 | octets >> 4,
+        None => 0,
+    };
+    0xf660_0000 | bits << 14 | armed
+}
+const AGGREGATES: [(&str, &[u32]); 16] = [
+    ("place", &[place(1, None)]),
+    ("word", &[place(3, None)]),
+    ("word-of-software", &[place(7, None)]),
+    ("armed-48", &[place(1, Some(48))]),
+    ("armed-1600", &[place(1, Some(1_600))]),
+    ("armed-5000", &[place(1, Some(5_000))]),
+    ("armed-64k", &[place(1, Some(65_000))]),
+    ("armed-128k", &[place(1, Some(128_000))]),
+    ("others", &[S1, S3, valid(10, 0), place(1, None)]),
+    (
+        "armed-others",
+        &[S1, S3, valid(10, 0), place(1, Some(1_600))],
+    ),
+    ("armed-others-not-valid", &[S1, S3, place(1, Some(1_600))]),
+    (
+        "armed-others-method-0",
+        &[
+            S1,
+            S3,
+            valid(10, 0),
+            options(0x1c0, 1),
+            place(1, Some(1_600)),
+        ],
+    ),
+    (
+        "armed-others-method-2",
+        &[
+            S1,
+            S3,
+            valid(10, 0),
+            options(0x1c2, 1),
+            place(1, Some(1_600)),
+        ],
+    ),
+    (
+        "armed-others-disabled",
+        &[
+            S1,
+            S3,
+            valid(10, 0),
+            options(AS_RUN, 0),
+            place(1, Some(1_600)),
+        ],
+    ),
+    (
+        "armed-others-no-update",
+        &[S1, S3, valid(10, 0), update(0), place(1, Some(1_600))],
+    ),
+    ("again-place", &[place(1, None)]),
+];
+
+/// MEASURE (tasks/772, 19): the same in the aggregates of the engine, each frame of which has the place, first without an HE
+/// association and then with one. What came whole is not asked: the board that receives knows no HE Control.
+fn status_of_aggregates(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [asks, _] = STATIONS;
+    let _addresses = crate::he::joined(cx, Protection::Open, Reserves::Nothing)?;
+    let agreed = cx.device(asks)?.call(
+        oer_hil_services_wifi_port::Agree {
+            at: 0,
+            category: crate::Category::BestEffort,
+        },
+        STEP,
+    )?;
+    keep(cx, asks, "status-of/agreed", &format!("{agreed:?}"));
+    crate::he::goes_at(cx, asks, 4, oer_hil_services_wifi_port::HeGuard::Ltf2xNs800)?;
+    let mut first = 0_u16;
+    for associated in [false, true] {
+        if associated {
+            let counts = count(cx, Some(Cycle::AID))?;
+            keep(cx, asks, "status-of/installed", &counts);
+        }
+        for (name, words) in AGGREGATES {
+            for micros in PLAIN.iter().chain(words) {
+                let _set = cx
+                    .device(asks)?
+                    .call(WatchChannel { micros: *micros }, STEP)?;
+            }
+            let file = format!("status-of-{}-{name}.pcap", u8::from(associated));
+            let listening = ear::the_laptop_listens(cx, &file, CHANNEL)?;
+            let send = oer_hil_services_wifi_port::Send {
+                to: 0,
+                first,
+                frames: 40,
+                long: crate::Long::Short,
+                pace: crate::Pace::AtOnce,
+                category: crate::Category::BestEffort,
+            };
+            first = first.saturating_add(40);
+            let sent = cx.device(asks)?.call(send, STEP)?;
+            let behind = cx.device(asks)?.call(READ, STEP)?;
+            ear::heard(listening).map(|_| ())?;
+            keep(
+                cx,
+                asks,
+                &format!("status-of/{}/{name}", u8::from(associated)),
+                &serde_json::json!({ "went": format!("{sent:?}"), "behind": behind }),
+            );
+        }
+    }
+    let _set = cx.device(asks)?.call(
+        WatchChannel {
+            micros: place(0, None),
+        },
+        STEP,
+    )?;
+    Ok(())
 }

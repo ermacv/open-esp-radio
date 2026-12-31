@@ -604,6 +604,12 @@ oer_soc_espressif_family_contracts_layout::zeroed_static! {
 }
 
 oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE (tasks/772, 19): 1, every QoS Data frame has the place for an HE Control; 2, HE_CONTROL holds a value; 4, that
+    /// value is the software's.
+    pub static PLACE: core::sync::atomic::AtomicU32 = zeroed in critical_bss "place";
+}
+
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
     /// MEASURE (tasks/772, 23): the reservation that an HE PPDU makes by its signal field.
     pub static AIR: core::sync::atomic::AtomicU32 = zeroed in critical_bss "air";
 }
@@ -1526,6 +1532,13 @@ impl<P: Placement> Mac<P> {
         let (he_control, software_he_control_enabled) = parameters
             .software_he_control
             .map_or((0, false), |MacHeControl(image)| (image, true));
+        // MEASURE: a value that nothing else writes.
+        let place = PLACE.load(core::sync::atomic::Ordering::SeqCst);
+        let (he_control, software_he_control_enabled) = if place & 2 == 2 {
+            (0x0555_aa4f, place & 4 == 4)
+        } else {
+            (he_control, software_he_control_enabled)
+        };
         self.words
             .store_he_control(bank, he_control::Whole { value: he_control });
         self.words.modify_he_control_config(bank, |w| {

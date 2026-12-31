@@ -298,6 +298,16 @@ impl<B: Brand, const PLACE: usize, const N: usize, const BYTES: usize>
             if let Some(octet) = entry.get_mut(7) {
                 *octet = (crate::AIR.load(core::sync::atomic::Ordering::SeqCst) >> 18 & 1) as u8;
             }
+            // MEASURE: in every QoS Data frame, whose Order says so.
+            let every = crate::PLACE.load(core::sync::atomic::Ordering::SeqCst) & 1 == 1;
+            if every && octets.first() == Some(&0x88) {
+                if let Some(octet) = octets.get_mut(1) {
+                    *octet |= 0x80;
+                }
+                if let Some(octet) = entry.get_mut(7) {
+                    *octet = 1;
+                }
+            }
             let mut written = WifiTxMetadataEntryMut::new(entry);
             let control = written.control().with_mpdu_len(psdu.into());
             written.set_control(control);

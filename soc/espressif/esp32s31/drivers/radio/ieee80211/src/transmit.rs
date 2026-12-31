@@ -1043,7 +1043,7 @@ where
             went: (plan.rate.get(), plan.minimum.distance()),
             burst: program::burst(plan),
             minimum: SubframeDistance::new(program::minimum(plan).get()),
-            length: AmpduLength::of_head(octets(first.laid.psdu)),
+            length: AmpduLength::of_head(placed(first.laid.psdu)),
             after_head: Length::ZERO,
             gap: EmptyDelimiters::NONE,
         };
@@ -1122,7 +1122,7 @@ where
     type Memory = TxRoom<B, PLACE, BYTES>;
 
     fn frame(&mut self, frame: Laid<'_, Self::Memory, Self::Laid, N>, next: Option<Index<N>>) {
-        self.length = self.length.with(self.gap, octets(frame.laid.psdu));
+        self.length = self.length.with(self.gap, placed(frame.laid.psdu));
         self.after_head = self.after_head.increment();
         self.goes(frame, next);
     }
@@ -1148,6 +1148,13 @@ const REST: usize = CHAIN_FRAMES.saturating_sub(1);
 /// The octets of a PSDU, which HT-SIG's LENGTH holds for every buffer.
 const fn octets<const BYTES: usize>(psdu: TxPsdu<BYTES>) -> PsduOctets {
     PsduOctets::new(MacHtLength::of_psdu(psdu).get() as u32)
+}
+
+/// MEASURE: with the HE Control that the MAC puts in.
+fn placed<const BYTES: usize>(psdu: TxPsdu<BYTES>) -> PsduOctets {
+    let place = oer_ip_espressif_wifi_mac_block::PLACE.load(core::sync::atomic::Ordering::SeqCst);
+    let more = if place & 1 == 1 { 4 } else { 0 };
+    PsduOctets::new((MacHtLength::of_psdu(psdu).get() as u32).saturating_add(more))
 }
 
 /// The `empty` delimiters, counted of a [`MacMinimumMpduLength`], as an

@@ -65,7 +65,7 @@ pub use transmit::{
     MacTxCompletionStatus, MacTxControlFrame, MacTxDescriptorCount, MacTxDetail, MacTxEnd,
     MacTxEnds, MacTxFlow, MacTxKey, MacTxPowerCodes, MacTxProgram, MacTxProtection,
     MacTxPtiProgram, MacTxQueueAborted, MacTxQueueOwnership, MacTxQueuePending, MacTxQueueSettings,
-    MacTxTimedOut, MacTxTimeout, SHAPE, TX_TAIL_BYTES, TxMic, TxPsdu, WEAKER,
+    MacTxTimedOut, MacTxTimeout, PLACE, SHAPE, TX_TAIL_BYTES, TxMic, TxPsdu, WEAKER,
 };
 pub use transmit_power::{
     LEAST, PartialRu, TX_POWER_ENTRY_COUNT, TxPowerEntry, TxPowerIndex, TxPowerPair, TxPowerTable,
