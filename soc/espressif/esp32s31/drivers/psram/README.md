@@ -13,7 +13,7 @@ one unsafe site ([docs/unsafe.md](../../../../../docs/unsafe.md)), gives it to
 the data cache's engine, which drops its lines and gives it back, and retires
 the MMU's owner. Every failure before
 the loan gives the owner back (`NotMapped`); one while the lines are dropped
-ends the start, and the engine that still has the memory with it. No public function makes a
+keeps the memory, since the engine may still drop them. No public function makes a
 slice from a range; the chip UI twins in `tests/chip-ui` hold it.
 
 The memory PLL is powered with its calibration let run, and the end of the one that it makes
