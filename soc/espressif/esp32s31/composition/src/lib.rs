@@ -42,9 +42,8 @@ pub mod account;
 pub mod addresses;
 /// The brownout detector, which a program has on from its start: its switch off and on again.
 pub mod brownout {
-    pub use oer_soc_espressif_esp32s31_drivers_brownout::{
-        BrownoutDetector, BrownoutOn, Found, OFF, SETTINGS, off, on,
-    };
+    pub use oer_soc_espressif_esp32s31_drivers_brownout::{Found, OFF, SETTINGS, off, on};
+    pub use oer_soc_espressif_esp32s31_hal::system::root::{BrownoutDetector, BrownoutOn};
 }
 pub mod crypto;
 pub mod exception;

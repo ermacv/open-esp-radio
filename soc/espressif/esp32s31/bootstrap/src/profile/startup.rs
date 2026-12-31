@@ -60,7 +60,7 @@ impl BootProfile for S31 {
     type Monotonic = BootClock<system_timer::SystimerCounter>;
     type Soc = boot::Soc;
     type RadioPower = oer_soc_espressif_esp32s31_hal::system::root::RadioPower;
-    type Brownout = oer_soc_espressif_esp32s31_drivers_brownout::BrownoutDetector;
+    type Brownout = oer_soc_espressif_esp32s31_hal::system::root::BrownoutDetector;
     type AnalogBus = boot::AnalogBus;
     type AnalogBusOn<'a> = boot::AnalogBusOn<'a>;
     type LpFast = fast::LpFastClock;

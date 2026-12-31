@@ -633,7 +633,7 @@ pub const fn uses_second_core(harts: u32) -> bool {
 pub fn apply_brownout<
     C: oer_portable_time_contracts_clock::Clock<oer_soc_espressif_family_boot::wait::Boot> + ?Sized,
 >(
-    detector: &mut brownout::BrownoutDetector,
+    detector: &mut oer_soc_espressif_esp32s31_hal::system::root::BrownoutDetector,
     bus: &mut oer_soc_espressif_esp32s31_hal::system::boot::AnalogBusOn<'_>,
     deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, C>,
 ) -> Result<(), oer_soc_espressif_family_boot::BootFailure> {

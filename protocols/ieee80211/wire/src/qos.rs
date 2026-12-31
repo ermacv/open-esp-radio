@@ -303,6 +303,40 @@ impl Priorities {
     /// None.
     pub const EMPTY: Self = Self(0);
 
+    /// Every one.
+    pub const ALL: Self = Self(u8::MAX);
+
+    /// Those of `category`.
+    #[must_use]
+    pub const fn of(category: WmmAccessCategory) -> Self {
+        use WmmUserPriority as Up;
+        let [one, other] = match category {
+            WmmAccessCategory::BestEffort => [Up::UP0, Up::UP3],
+            WmmAccessCategory::Background => [Up::UP1, Up::UP2],
+            WmmAccessCategory::Video => [Up::UP4, Up::UP5],
+            WmmAccessCategory::Voice => [Up::UP6, Up::UP7],
+        };
+        Self::EMPTY.with(one).with(other)
+    }
+
+    /// Whether it has none.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// The members of either set.
+    #[must_use]
+    pub const fn either(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// Those that `other` has not.
+    #[must_use]
+    pub const fn less(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
     /// This set with `priority`.
     #[must_use]
     pub const fn with(self, priority: WmmUserPriority) -> Self {
@@ -327,11 +361,16 @@ impl Priorities {
         self.0 & Self::bit(priority) != 0
     }
 
-    /// Its members.
+    /// Its members, in TID order. A walk costs what it has: each step takes out the lowest.
     pub fn each(self) -> impl Iterator<Item = WmmUserPriority> {
-        WmmUserPriority::ALL
-            .into_iter()
-            .filter(move |priority| self.has(*priority))
+        let mut left = self.0;
+        core::iter::from_fn(move || {
+            let lowest = u8::try_from(left.trailing_zeros()).ok()?;
+            // None of an empty set, whose lowest is eight.
+            let priority = WmmUserPriority::new(lowest)?;
+            left &= left.wrapping_sub(1);
+            Some(priority)
+        })
     }
 
     /// Below eight by the priority's making.

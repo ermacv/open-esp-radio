@@ -56,7 +56,7 @@ oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block = { path = "../../../../soc/
 oer-soc-espressif-esp32s31-ip-modem-syscon-block = { path = "../ip/modem-syscon/block" }
 oer-soc-espressif-esp32s31-ip-modem-lpcon-block = { path = "../ip/modem-lpcon/block" }
 oer-soc-espressif-esp32s31-ip-hp-sys-block = { path = "../ip/hp-sys/block" }
-oer-soc-espressif-esp32s31-ip-lp-ana-block = { path = "../ip/lp-ana/block" }
+oer-ip-espressif-lp-ana-block = { path = "../../../../ip/espressif/lp-ana/block" }
 oer-soc-espressif-esp32s31-ip-efuse-block = { path = "../ip/efuse/block" }
 oer-soc-espressif-esp32s31-ip-lp-periclkrst-block = { path = "../ip/lp-periclkrst/block" }
 oer-soc-espressif-esp32s31-ip-bus-monitor-block = { path = "../ip/bus-monitor/block" }
