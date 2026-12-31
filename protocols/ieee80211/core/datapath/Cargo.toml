@@ -19,6 +19,9 @@ oer-portable-values-power = { path = "../../../../portable/values/power" }
 oer-protocols-ieee80211-wire = { path = "../../wire" }
 oer-protocols-ieee802-wire = { path = "../../../ieee802/wire" }
 
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
+
 [dev-dependencies]
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../contracts/lower-mac", features = ["test-support"] }
 oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }

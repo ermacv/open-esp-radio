@@ -499,6 +499,8 @@ impl<
             return;
         };
         end.counted.copied = end.counted.copied.saturating_add(1);
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::one(2);
         cell.send(Down::Copy(CopiedFrame {
             destination: msdu.destination,
             source: msdu.source,

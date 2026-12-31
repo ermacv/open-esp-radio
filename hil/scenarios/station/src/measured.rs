@@ -1079,9 +1079,9 @@ pub fn own_chains(cx: &mut Cx<'_>) -> Result<Vec<(&'static str, u32)>, Failure> 
 }
 
 /// MEASURE.
-fn own_passes(cx: &mut Cx<'_>) -> Result<[[u32; 32]; 2], Failure> {
-    let mut rows = [[0; 32]; 2];
-    for _ in 0..2 {
+fn own_passes(cx: &mut Cx<'_>) -> Result<[[u32; 32]; 5], Failure> {
+    let mut rows = [[0; 32]; 5];
+    for _ in 0..5 {
         let Chains::Counted(counts) = cx.device(DUT)?.call(ReadChains, ANSWER)? else {
             return Err(Failure::Fail("the image counts no chains".to_owned()));
         };

@@ -364,7 +364,7 @@ impl<T, const DEPTH: usize, C: QueueNotify, W: Word> Drop for BurstToAsker<'_, '
         // An ask that no value answers stands for the next burst.
         if self.sent && self.consumer_waits.was_raised() {
             #[cfg(target_arch = "riscv32")]
-            oer_portable_machine_riscv::passes::mark(8);
+            oer_portable_machine_riscv::passes::mark(4);
             self.consumer.notify();
         }
     }

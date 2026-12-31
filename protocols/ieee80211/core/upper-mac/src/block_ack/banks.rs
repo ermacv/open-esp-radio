@@ -1029,6 +1029,8 @@ impl<
         // Its cell first: the taking may release it.
         let Tables { frames, .. } = &mut *self.tables;
         frames.retain(cell, frame);
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::one(1);
         let moved = admitted.take(stay, deliver(frames));
         report(events, || reordered(lane, ReorderCause::Receive, &moved));
         match (stay, moved.missing) {

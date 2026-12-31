@@ -692,6 +692,8 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             && let Some(unit) = section.round.staged()
         {
             staged = staged.saturating_add(1);
+            #[cfg(target_arch = "riscv32")]
+            oer_portable_machine_riscv::passes::one(0);
             // It comes taken, and is released unless it is kept.
             match data {
                 Data::Flowing => parts.staged(self, &mut section, unit),

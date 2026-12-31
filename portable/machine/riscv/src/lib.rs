@@ -327,7 +327,17 @@ pub mod passes {
 
     #[expect(unsafe_code, reason = "a measure")]
     #[unsafe(link_section = ".critical.data.passes")]
-    static ROWS: [[AtomicU32; 32]; 2] = [const { [const { AtomicU32::new(0) }; 32] }; 2];
+    static ROWS: [[AtomicU32; 32]; 5] = [const { [const { AtomicU32::new(0) }; 32] }; 5];
+    /// Of the pass that runs: the units read, the frames that the reorder kept, the frames copied.
+    #[expect(unsafe_code, reason = "a measure")]
+    #[unsafe(link_section = ".critical.data.passes")]
+    static TALLY: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+    /// One more: 0 a unit, 1 a frame kept, 2 a frame copied.
+    pub fn one(of: usize) {
+        if let Some(count) = TALLY.get(of) {
+            count.store(count.load(Relaxed).wrapping_add(1), Relaxed);
+        }
+    }
     #[expect(unsafe_code, reason = "a measure")]
     #[unsafe(link_section = ".critical.data.passes")]
     static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -335,7 +345,8 @@ pub mod passes {
     #[expect(unsafe_code, reason = "a measure")]
     #[unsafe(link_section = ".critical.data.passes")]
     static MARKS: AtomicU32 = AtomicU32::new(0);
-    /// Who wakes the level: 1 the MAC's handler, 2 a unit that came home, 4 the word of room, 8 a queue's value.
+    /// Who wakes the level: 1 the MAC's handler, 2 a unit that came home, 4 the word of room or a queue's value.
+    /// A pass has 8 where the reorder kept a frame in it, and 16 where it found something.
     pub fn mark(of: u32) {
         MARKS.fetch_or(of, Relaxed);
     }
@@ -344,7 +355,12 @@ pub mod passes {
     }
     /// A pass with the marks `what`, 16 more where it found something.
     pub fn passed(what: usize, instructions: u64) {
-        for (row, more) in ROWS.iter().zip([1, instructions as u32]) {
+        let [units, kept, copied] = TALLY.each_ref().map(|count| count.swap(0, Relaxed));
+        let what = what | if kept == 0 { 0 } else { 8 };
+        for (row, more) in ROWS
+            .iter()
+            .zip([1, instructions as u32, units, kept, copied])
+        {
             if let Some(count) = row.get(what) {
                 count.store(count.load(Relaxed).wrapping_add(more), Relaxed);
             }
@@ -353,7 +369,7 @@ pub mod passes {
 
     /// The next row, and which it is.
     pub fn next() -> (u8, [u32; 32]) {
-        let at = NEXT.load(Relaxed) & 1;
+        let at = NEXT.load(Relaxed) % 5;
         NEXT.store(at + 1, Relaxed);
         let row = &ROWS[at as usize];
         (at as u8, row.each_ref().map(|count| count.load(Relaxed)))
