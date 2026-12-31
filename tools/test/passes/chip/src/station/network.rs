@@ -402,6 +402,9 @@ enum Way {
     Hole(u16),
     /// So many datagrams that a program gives at once, until the air has ended each of them.
     Sent(u16),
+    /// So many datagrams more of a program that gives all that it has a credit for: the air ends a chain only as
+    /// nothing more can be given, so the network waits for room all the while.
+    Kept(u16),
 }
 
 fn address(octets: [u8; 6]) -> IndividualAddress {
@@ -802,6 +805,10 @@ fn plays<'t, 'p: 't, B: Brand + 't, L: FnMut() + 't>(
         port: 9,
     };
     let sends = |udp: &mut Udp<'t, B>| {
+        let credit = pin!(udp.credit()).poll(&mut Context::from_waker(Waker::noop()));
+        if credit.is_pending() {
+            return false;
+        }
         let Ok(Some(mut block)) = udp.try_reserve() else {
             return false;
         };
@@ -820,7 +827,7 @@ fn plays<'t, 'p: 't, B: Brand + 't, L: FnMut() + 't>(
     rests!();
     airs!();
     let text = datagram();
-    if let Way::Sent(_) = way {
+    if let Way::Sent(_) | Way::Kept(_) = way {
         udp.reserve_ahead(AHEAD);
         rests!();
     }
@@ -853,7 +860,9 @@ fn plays<'t, 'p: 't, B: Brand + 't, L: FnMut() + 't>(
                             runs(level);
                         }
                     }
-                    Way::Received(_) | Way::Meanwhile(_) | Way::Sent(_) => arrive(&first),
+                    Way::Received(_) | Way::Meanwhile(_) | Way::Sent(_) | Way::Kept(_) => {
+                        arrive(&first);
+                    }
                 }
                 rests!();
                 while let Some(arrival) = udp.try_receive() {
@@ -886,6 +895,31 @@ fn plays<'t, 'p: 't, B: Brand + 't, L: FnMut() + 't>(
                 rests!();
                 airs!();
             }
+            Way::Kept(more) => {
+                if go > WARM {
+                    mark(1);
+                }
+                let mut left = more;
+                while left != 0 {
+                    if sends(&mut udp) {
+                        left -= 1;
+                        continue;
+                    }
+                    rests!();
+                    if sends(&mut udp) {
+                        left -= 1;
+                        continue;
+                    }
+                    let before = rounds.get();
+                    airs();
+                    interrupts();
+                    DUE.store(true, Ordering::SeqCst);
+                    rests!();
+                    if rounds.get() == before {
+                        panic!("the air ends what is published");
+                    }
+                }
+            }
         }
         if go > WARM {
             mark(2);
@@ -904,4 +938,5 @@ cases! {
     station_sent_1: Way::Sent(1), 1, 1_u16;
     station_sent_4_at_once: Way::Sent(4), 1, 4_u16;
     station_sent_32_at_once: Way::Sent(32), 1, 32_u16;
+    station_sent_32_more: Way::Kept(32), 1, 32_u16;
 }
