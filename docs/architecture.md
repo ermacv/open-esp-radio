@@ -180,7 +180,9 @@ An image's interrupt table gives each entry its line, a level of this grid, its 
 and its class, and the build refuses what the chip's facts do not allow
 ([interrupt table](../soc/espressif/family/interrupt-table/README.md)). The
 images on `oer` have entries at P1, those with a station at P2 and P4 too, and one of the class
-`profile` its sampler at P5; the other levels are probes'. Lines,
+`profile` its sampler at P5; the other levels are probes'. How long the queues that
+the air feeds last, and what holds each level of a station off, has
+[its composition](../soc/espressif/esp32s31/ieee80211/README.md#how-long-each-queue-lasts). Lines,
 levels and timers are counted against every radio and both harts.
 
 - **A level's task alone holds its machine**, by `&mut`. What commands it is one object

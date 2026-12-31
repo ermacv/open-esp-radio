@@ -70,6 +70,37 @@ whatever the set.
 The two sizes that hang on the image's table, the engine's and the port's, are constants of its own
 (`engine_octets`, `parts_octets`).
 
+## How long each queue lasts
+
+What the air feeds is bounded by time: a queue lasts as long as its places take to fill at the full rate, and that is
+held against the longest time in which nobody takes from it. A full frame of 1 500 octets at HT40, 150 Mbit/s, is
+82 us on the air, one with a datagram of 64 octets some 8 us. Of the set 32, 32, 32, worked out:
+
+| Queue | Places | Full frames | Short ones | What its full place answers |
+| --- | ---: | ---: | ---: | --- |
+| the ring | 32 | 2.6 ms | 0.26 ms | the MAC acknowledges nothing and the sender repeats; the last buffer it keeps for a management frame (`HW_WIFIMAC_LAST_RX_BUFFER_KEEPS_FOR_20261230`) |
+| the staging places | 45 | 3.7 ms | 0.36 ms | the ring is not read until nobody waits for the network; what waited for 20 ms is refused as late, and counted |
+| the units that the network holds | 8 | 0.7 ms | 0.06 ms | the frame is copied into one of the network's four places, or waits where it is staged |
+| the units that the controller holds | 4 | | | the frame is dropped and counted; the MAC has acknowledged it |
+
+A ring of 8 lasts 0.66 and 0.06 ms. Each staging place has a buffer beside the ring's, so what the network holds takes
+none from the ring.
+
+**What holds a level off**, and for how long:
+
+| Level | Held off by | How long |
+| --- | --- | --- |
+| the MAC's handler | nothing but the sampler of an image of the class `profile` | |
+| the data's | the handlers above it, some 200 instructions; nothing raises its threshold. A frame that comes as a pass begins waits for its end | a pass of the heaviest kind is 1.2 to 1.5 ms on one hart in the mean, 35 units and the holes among them; 0.9 ms was the longest on two harts |
+| the application's | the data's level and the handlers | as long as they run: under more than one hart can take, most of the time |
+
+- **With full frames the ring bears it**, by some two times: the MAC lacked no buffer.
+- **With short ones it does not.** One pass took up to 3.0 ms, and the MAC lacked a buffer 2 to 30 times in ten
+  seconds. No frame is lost by it, for none of them was acknowledged. No ring that fits would bear it: what
+  bounds it is the hart.
+
+`HW_S31_DATA_LEVEL_PASS_20261231`. How long the set 4, 4, 8 is not looked after at full speed was not measured.
+
 ## What it does not do
 
 - HE: the port's set is HT at 20 and 40 MHz (`Caps`).
