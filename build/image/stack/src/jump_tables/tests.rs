@@ -104,6 +104,30 @@ fn a_table_of_one_function_is_accepted_whatever_reads_it() {
     assert_eq!(refused(&view, &analysis(Dispatcher::default())), None);
 }
 
+/// A region that begins with a table has its address: the region's bound is no address of the table.
+/// The same address by the table's own label, or by no name, is.
+#[test]
+fn a_layouts_bound_makes_no_address_of_the_table_that_lies_there() {
+    use oer_analysis_elf::{SectionIndex, SymbolIndex, SymbolKind};
+    let symbol = |name, section: Option<SectionIndex>| LinkedSymbol {
+        index: SymbolIndex::new(1),
+        name,
+        address: TABLE.into(),
+        size: 0,
+        kind: SymbolKind::Unknown,
+        defined: true,
+        global: section.is_none(),
+        weak: false,
+        section,
+    };
+    let bound = symbol("__runtime_critical_data_start", None);
+    let label = symbol(".LJTI0_0", Some(SectionIndex::new(2)));
+    assert!(!makes_an_address(Role::AbsoluteHigh, Some(&bound)));
+    assert!(makes_an_address(Role::AbsoluteHigh, Some(&label)));
+    assert!(makes_an_address(Role::AbsoluteHigh, None));
+    assert!(!makes_an_address(Role::AbsoluteLow, Some(&label)));
+}
+
 #[test]
 fn a_table_whose_words_are_not_read_only_is_refused() {
     let view = view(None, vec![(MADE, TABLE)]);

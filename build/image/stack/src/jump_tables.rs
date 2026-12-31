@@ -12,7 +12,7 @@
 //! - Its words are the image's read-only words, each an address inside one
 //!   function, the same for every word.
 //! - Every relocation that makes an address inside the table lies in that
-//!   function.
+//!   function, but for one that names a bound of the image's layout.
 //! - The sweep read every instruction of that function: no encoding it
 //!   could not decode or that is outside the image's set.
 //!
@@ -23,6 +23,7 @@
 
 use std::collections::BTreeSet;
 
+use oer_analysis_elf::LinkedSymbol;
 use oer_analysis_riscv_model::Work;
 use oer_analysis_riscv_program::facts::ImageFacts;
 use oer_analysis_riscv_program::rv32::Role;
@@ -53,7 +54,7 @@ impl Table {
 pub struct View {
     pub tables: Vec<Table>,
     /// Every use that makes an address (not a hint, nor the low part
-    /// completing a high part), as the relocation's address and the
+    /// completing a high part, nor the name of a layout's bound), as the relocation's address and the
     /// address made.
     pub made: Vec<(Address<Image>, Address<Image>)>,
 }
@@ -70,10 +71,7 @@ pub fn view(image: &ImageFacts<'_>, control: &mut Work) -> oer_analysis_riscv_mo
     let mut made = Vec::new();
     for address_use in image.address_uses() {
         control.checkpoint(1)?;
-        if matches!(
-            address_use.role,
-            Role::Hint | Role::PcRelativeLow | Role::AbsoluteLow
-        ) {
+        if !makes_an_address(address_use.role, address_use.symbol.as_ref()) {
             continue;
         }
         if let (Ok(at), Some(value)) = (
@@ -84,6 +82,15 @@ pub fn view(image: &ImageFacts<'_>, control: &mut Work) -> oer_analysis_riscv_mo
         }
     }
     Ok(View { tables, made })
+}
+
+/// Whether a use of `role` that names `symbol` makes the address of what lies there. The low part
+/// that completes a high one does not, nor does the name of a bound of the image's layout: a table
+/// that lies first in its region has the address of the region's start, which the copy and the
+/// check of the region make and by which nobody dispatches.
+fn makes_an_address(role: Role, symbol: Option<&LinkedSymbol<'_>>) -> bool {
+    !matches!(role, Role::Hint | Role::PcRelativeLow | Role::AbsoluteLow)
+        && !symbol.is_some_and(crate::classes::names_a_bound)
 }
 
 /// The refusals of the tables of `view` over `analysis`.
