@@ -91,6 +91,14 @@ pub const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         // HW_WIFIMAC_ANSWER_WIDTH_HAS_NO_BIT_20261230,
         // HW_WIFIMAC_THE_VENDORS_ANSWERS_40_MHZ_IN_THE_PRIMARY_CHANNEL_20261231.
         ht: Width::Mhz20.set().union(Width::Mhz40.set()),
+        // DEPARTURE: IEEE Std 802.11-2024, 26.2.4: an HE station shall update its NAV by the TXOP field of
+        // HE-SIG-A where the PPDU gave it no frame with a Duration. The MAC sets none, whatever the PPDU's
+        // color. Under the vendor's firmware it sets none either, and no switch for it was found by the names
+        // and texts of the vendor's `libpp`. By the owner's word (2026-12-31) HE stays. A PPDU whose frame
+        // is read reserves by that frame's Duration as ever; the price is a chain of ours into an exchange of
+        // which only a broken PPDU was heard, and it is not measured.
+        // SOURCE(esp32s31): HW_WIFIMAC_NO_NAV_BY_THE_TXOP_OF_HE_20261231,
+        // HW_WIFIMAC_THE_VENDORS_HAS_NO_NAV_BY_THE_TXOP_OF_HE_20261231.
         he: Width::Mhz20.set(),
     },
     rates: RateSupport {
