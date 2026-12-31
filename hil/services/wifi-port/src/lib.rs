@@ -302,6 +302,7 @@ pub enum Raw {
     },
     CfEnd {
         of: [u8; 6],
+        after_millis: u8,
     },
     /// A Null for nobody in an HE PPDU that reserves by its signal field.
     Air {
@@ -340,7 +341,7 @@ impl Raw {
                 put(to);
                 put(&[0, 0]);
             }
-            Self::CfEnd { of } => {
+            Self::CfEnd { of, .. } => {
                 put(&[0xe4, 0, 0, 0]);
                 put(&[0xff; 6]);
                 put(of);
@@ -379,7 +380,7 @@ impl Raw {
                 after_millis,
                 ..
             } => (976, Goes::ByRts, *after_millis as u32 * 1_000),
-            Self::CfEnd { .. } => (0, Goes::Alone, 0),
+            Self::CfEnd { after_millis, .. } => (0, Goes::Alone, *after_millis as u32 * 1_000),
             Self::Air {
                 air, rest_millis, ..
             } => (
@@ -434,6 +435,7 @@ pub struct Cycle {
     /// From whom to whom, and whether as a duplicate of 40 MHz.
     pub reserves: Option<(Who, Who, bool)>,
     pub ended_by: Option<Who>,
+    pub end_after_millis: u8,
     /// The reservations by a signal field, ahead of the CF-End, the first of them so long behind the cycle before.
     pub airs: [Option<Air>; 2],
     pub rest_millis: u8,
@@ -498,6 +500,7 @@ impl Cycle {
             3 => match self.ended_by {
                 Some(of) => Some(Raw::CfEnd {
                     of: Self::address(of, third),
+                    after_millis: self.end_after_millis,
                 }),
                 None => None,
             },

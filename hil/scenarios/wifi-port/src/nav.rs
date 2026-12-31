@@ -24,6 +24,11 @@ pub(crate) const CASES: Group = Group::built(
             run: two_navs,
         },
         Case {
+            name: "navs-ended",
+            within: Duration::from_secs(90),
+            run: navs_ended,
+        },
+        Case {
             name: "navs-field",
             within: Duration::from_secs(60),
             run: navs_field,
@@ -165,6 +170,88 @@ const WHOLE: [Whole; 17] = [
     ("again-none", [NOBODY; 2], None, true),
 ];
 
+/// MEASURE: reservations of both kinds by RTS that are answered, and CF-Ends of both, by two boards at phases that drift; the
+/// asked board has a frame of its own waiting always. When it goes says which of its NAVs stands. The speaker reserves as a
+/// stranger, the third board as the access point: a CF-End of the access point first takes back the speaker's NAV, for it
+/// has no HE association and drops it by any, so that it answers the third board's RTS.
+fn navs_ended(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [asks, speaks] = STATIONS;
+    met(cx, Width::Mhz20, CHANNEL.primary(), true)?;
+    let none = Cycle {
+        reserves: None,
+        ended_by: None,
+        end_after_millis: 0,
+        airs: [None; 2],
+        rest_millis: 0,
+        trigger: None,
+        after_millis: 0,
+        times: 0,
+    };
+    let own = Cycle {
+        trigger: Some(true),
+        times: 250,
+        ..none
+    };
+    for (name, stranger, network) in [
+        ("stranger", Some(None), None),
+        ("stranger-ended-by-it", Some(Some(Stranger)), None),
+        ("stranger-ended-by-ap", Some(Some(Ap)), None),
+        ("ap", None, Some(None)),
+        ("ap-ended-by-it", None, Some(Some(Ap))),
+        ("ap-ended-by-stranger", None, Some(Some(Stranger))),
+        ("both", Some(None), Some(Some(Ap))),
+        (
+            "both-ended-by-stranger",
+            Some(Some(Stranger)),
+            Some(Some(Ap)),
+        ),
+        ("both-ended-by-ap", Some(Some(Ap)), Some(Some(Ap))),
+    ] {
+        let listening = ear::the_laptop_listens(cx, &format!("ended-{name}.pcap"), CHANNEL)?;
+        let of_the_speaker = Cycle {
+            reserves: stranger.map(|_| (Stranger, Third, false)),
+            ended_by: stranger.flatten(),
+            end_after_millis: 4,
+            after_millis: 11,
+            times: 100,
+            ..none
+        };
+        // Behind its CF-End it reserves at once; where it has none, it rests.
+        let alone = stranger.is_none();
+        let of_the_third = Cycle {
+            reserves: network.map(|_| (Ap, Third, false)),
+            ended_by: network.flatten(),
+            end_after_millis: if alone { 4 } else { 13 },
+            after_millis: if alone { 11 } else { 0 },
+            times: 100,
+            ..none
+        };
+        let speaking = match stranger {
+            Some(_) => Some(cx.device(speaks)?.post(cycles(of_the_speaker))?),
+            None => None,
+        };
+        let answering = match network {
+            Some(_) => Some(cx.device(AP)?.post(cycles(of_the_third))?),
+            None => None,
+        };
+        let mut went = Vec::new();
+        for _ in 0..6 {
+            went.push(format!("{:?}", cx.device(asks)?.call(cycles(own), STEP)?));
+        }
+        for (role, posted) in [(speaks, speaking), (AP, answering)] {
+            if let Some(posted) = posted {
+                went.push(format!(
+                    "{role}: {:?}",
+                    cx.device(role)?.wait(posted, STEP)?
+                ));
+            }
+        }
+        keep(cx, asks, &format!("ended/{name}"), &serde_json::json!(went));
+        ear::heard(listening).map(|_| ())?;
+    }
+    Ok(())
+}
+
 /// MEASURE: what became of the field: as it stands in the sender's word, and as it came to the other board.
 fn navs_field(cx: &mut Cx<'_>) -> Result<(), Failure> {
     use oer_hil_services_wifi_port::WatchChannel;
@@ -183,6 +270,7 @@ fn navs_field(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let cycle = Cycle {
             reserves: None,
             ended_by: None,
+            end_after_millis: 0,
             airs: [
                 Some(Air {
                     color: 63,
@@ -238,6 +326,7 @@ fn navs_whole(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let own = Cycle {
             reserves: None,
             ended_by: None,
+            end_after_millis: 0,
             airs: [None; 2],
             rest_millis: 0,
             trigger: Some(true),
@@ -282,6 +371,7 @@ fn navs_second(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let idle = Cycle {
             reserves: None,
             ended_by: None,
+            end_after_millis: 0,
             airs: [None; 2],
             rest_millis: 0,
             trigger: None,
@@ -351,6 +441,7 @@ fn answers(cx: &mut Cx<'_>, file: &str, rows: &[Whole], sends: &str) -> Result<(
         let cycle = Cycle {
             reserves: None,
             ended_by,
+            end_after_millis: 0,
             airs,
             rest_millis: 8,
             trigger: Some(sense),
@@ -382,11 +473,17 @@ fn meet(cx: &mut Cx<'_>, width: Width) -> Result<(), Failure> {
 
 /// The same, the speaker on `spoken`, 20 MHz wide where that is not the boards' own.
 fn meet_with(cx: &mut Cx<'_>, width: Width, spoken: u8) -> Result<(), Failure> {
+    met(cx, width, spoken, false)
+}
+
+/// The same; `each_other`, the third board is linked with the speaker, and not with the network's access point.
+fn met(cx: &mut Cx<'_>, width: Width, spoken: u8, each_other: bool) -> Result<(), Failure> {
     let [asks, speaks] = STATIONS;
     boot(cx)?;
     let third = start(cx, AP)?.station;
     let _asked = start(cx, asks)?;
-    let _speaker = start(cx, speaks)?;
+    let speaker = start(cx, speaks)?.station;
+    let of_the_third = if each_other { speaker } else { Cycle::AP };
     if width == Width::Mhz40 {
         for role in [AP, asks, speaks] {
             let elsewhere = role == speaks && spoken != CHANNEL.primary();
@@ -403,7 +500,7 @@ fn meet_with(cx: &mut Cx<'_>, width: Width, spoken: u8) -> Result<(), Failure> {
         }
     }
     // Nobody is the network's access point; the third board is a station of it, and the speaker knows its address.
-    for (role, peer) in [(AP, Cycle::AP), (asks, Cycle::AP), (speaks, third)] {
+    for (role, peer) in [(AP, of_the_third), (asks, Cycle::AP), (speaks, third)] {
         let link = Join {
             at: 0,
             peer,
@@ -435,6 +532,7 @@ fn rows(cx: &mut Cx<'_>, file: &str, rows: &[Row], sends: &str) -> Result<(), Fa
                 let cycle = Cycle {
                     reserves,
                     ended_by: None,
+                    end_after_millis: 0,
                     airs: [None; 2],
                     rest_millis: 0,
                     trigger: None,
@@ -450,6 +548,7 @@ fn rows(cx: &mut Cx<'_>, file: &str, rows: &[Row], sends: &str) -> Result<(), Fa
         let cycle = Cycle {
             reserves: None,
             ended_by,
+            end_after_millis: 0,
             airs: [None; 2],
             rest_millis: 0,
             trigger: Some(sense),
