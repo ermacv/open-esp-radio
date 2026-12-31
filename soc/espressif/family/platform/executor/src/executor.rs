@@ -74,35 +74,29 @@ pub(crate) fn ready(executor: SoftwareInterrupt) -> &'static Ready {
 /// a round. The runtime's entry (`_runtime_start`) stops every hart but the boot hart before it touches data or a stack, a
 /// secondary's root compares `mhartid` with its own number and records another's, and an executor runs with
 /// the runtime's `Hart<SWI>`, which is made behind those two alone and never leaves its hart.
-fn as_running<B: Binding, R, const SWI: u8>(poll: impl FnOnce() -> R) -> R {
-    let swi = const { SoftwareInterrupt::constant::<SWI>() };
-    let hart = crate::chip::hart_of::<SWI>();
-    #[cfg(oer_trace)]
+fn as_running<R, const SWI: u8>(poll: impl FnOnce() -> R) -> R {
+    crate::chip::hart_of::<SWI>().at(&RUNNING).enter(
+        const { SoftwareInterrupt::constant::<SWI>() },
+        interrupt_level(),
+        poll,
+    )
+}
+
+/// Tell the binding's observer that executor `SWI`'s work is at `phase`, at the caller's interrupt
+/// level.
+#[cfg(oer_trace)]
+fn observed<B: Binding, const SWI: u8>(phase: crate::observation::Phase) {
     let observer = B::observer();
-    #[cfg(oer_trace)]
     oer_portable_records_contracts_observer::observe!(
         observer,
         crate::observation::Activity::new(
             crate::chip::counted::<B>(),
-            swi,
-            hart.index(),
+            const { SoftwareInterrupt::constant::<SWI>() },
+            crate::chip::hart_of::<SWI>().index(),
             interrupt_level(),
-            crate::observation::Phase::WorkStart
+            phase
         )
     );
-    let ran = hart.at(&RUNNING).enter(swi, interrupt_level(), poll);
-    #[cfg(oer_trace)]
-    oer_portable_records_contracts_observer::observe!(
-        observer,
-        crate::observation::Activity::new(
-            crate::chip::counted::<B>(),
-            swi,
-            hart.index(),
-            interrupt_level(),
-            crate::observation::Phase::WorkEnd
-        )
-    );
-    ran
 }
 
 /// Executor `swi`'s own words as before its first run: no work, no ready task.
@@ -321,13 +315,18 @@ where
     // hardware preconditions (`software_line.rs`), as every raise does.
     let swi = const { SoftwareInterrupt::constant::<SWI>() };
     swi.at(&WORK_PENDING.0).store(0, Ordering::Release);
-    as_running::<B, _, SWI>(|| {
+    #[cfg(oer_trace)]
+    observed::<B, SWI>(crate::observation::Phase::WorkStart);
+    let next = as_running::<_, SWI>(|| {
         served.dispatch();
         let _ = crate::task::poll_round::<B, R>(swi, swi.at(&READY), roots);
         // The tasks wrote their deadlines while they were polled, and nobody sleeps before
         // this: one load serves them all.
         served.settle()
-    })
+    });
+    #[cfg(oer_trace)]
+    observed::<B, SWI>(crate::observation::Phase::WorkEnd);
+    next
 }
 
 macro_rules! impl_executor_constructors {
