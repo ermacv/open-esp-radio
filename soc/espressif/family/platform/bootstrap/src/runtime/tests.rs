@@ -428,7 +428,7 @@ fn a_refused_start_is_told_by_the_next_one() {
 #[test]
 fn a_failure_is_told_by_its_reason_and_what_it_observed() {
     use oer_soc_espressif_family_boot::{
-        BootFailure, FlashFailure, PmaReadback, WaitFailure, psram::PsramFailure,
+        BootFailure, FlashFailure, WaitFailure, psram::PsramFailure,
     };
     let of = |failure: BootFailure| values(&refused(failure));
     let density = PsramFailure::DensityMismatch { found: 8_388_608 };
@@ -448,15 +448,6 @@ fn a_failure_is_told_by_its_reason_and_what_it_observed() {
     assert_eq!(
         of(FlashFailure::NoStableWindow.into()),
         told(text!("flash-no-stable-window"), "")
-    );
-    let pma = PmaReadback {
-        index: 0x103,
-        written: 0x0b80_0000,
-        read: 0,
-    };
-    assert_eq!(
-        of(pma.into()),
-        told(text!("pma-readback"), " 0x103 0xb800000 0x0")
     );
 }
 

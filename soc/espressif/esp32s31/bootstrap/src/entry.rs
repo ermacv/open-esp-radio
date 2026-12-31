@@ -1,7 +1,7 @@
 use oer_portable_values_address_space::{Address, Offset};
 use oer_soc_espressif_esp32s31_platform_layout::LAYOUT;
 use oer_soc_espressif_family_boot::mmu::Flash;
-use oer_soc_espressif_family_platform_bootstrap::{self as staged, startup};
+use oer_soc_espressif_family_platform_bootstrap as staged;
 
 staged::panic_handler!();
 
@@ -59,8 +59,7 @@ static FLASH_TUNING_REFERENCE: profile::TuningPages = const {
 };
 
 // The export is sound: the reset entry calls this symbol after stack/BSS
-// initialization and its PMA program, with that program's outcome in its
-// four argument registers, and no other definition has its name.
+// initialization and its PMA program, and no other definition has its name.
 // Inside a constant's block it has no name here: only the entry reaches it.
 const _: () = {
     #[expect(
@@ -68,7 +67,7 @@ const _: () = {
         reason = "the reset entry calls it by its name, and it starts the cold boot"
     )]
     #[unsafe(no_mangle)]
-    extern "C" fn bootstrap_main(pma: u32, index: u32, written: u32, read: u32) -> ! {
+    extern "C" fn bootstrap_main() -> ! {
         let resources = start::Resources {
             layout: &LAYOUT,
             payload: &RUNTIME_PAYLOAD,
@@ -76,7 +75,6 @@ const _: () = {
             tuning_reference: &FLASH_TUNING_REFERENCE,
             flash_capacity: FLASH_CAPACITY,
             flash_image: FLASH_IMAGE,
-            pma: startup::pma_outcome(pma, index, written, read),
         };
         // SAFETY: the payload is the runtime image the pipeline linked for
         // this chip and layout and packed into this build; its entry and

@@ -816,14 +816,6 @@ fn refused(error: oer_soc_espressif_family_boot::BootFailure) -> EarlyLine {
             reason,
             sensor.0
         ),
-        BootFailure::Pma(failure) => early_line!(
-            Error,
-            "the bootstrap failed, {}: index {} written {} read {}",
-            reason,
-            Hex(failure.index),
-            Hex(failure.written),
-            Hex(failure.read)
-        ),
         _ => failed(reason),
     }
 }

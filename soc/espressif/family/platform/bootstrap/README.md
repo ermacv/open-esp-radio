@@ -15,10 +15,9 @@ its caches before jumping. Peripheral owners do not cross that image boundary.
 The entry (`entry.rs`) sets the stack, clears BSS and enables the FPU, then
 programs the chip's PMA chain (`[pma-chain] ranges` of the chip facts, the
 chain every hart's entry programs, rendered by this package's recipe from
-the chip the port names), each write read back, without a lock: the ROM's
-entries leave PSRAM unwritable. Its outcome reaches `bootstrap_main` in the
-argument registers, and the chip's start reports a write that did not read
-back as `pma-readback` once the console is up. The PMA is configuration the
+the chip the port names), without a lock: the ROM's
+entries leave PSRAM unwritable. Each word is written and not read back: what a CSR does not keep of a
+bound, the build refuses. The PMA is configuration the
 runtime inherits; nothing takes it down.
 
 The order of a cold start is the chip's bootstrap's, written in one place (the S31's

@@ -117,8 +117,8 @@ The model answers what the sources are generated from: `Vectors` (a chip's
 CPU lines, vector tables and harts, narrowed by `Vectors::used_by` to the
 harts an image runs), the roots and bounds an image declares (`roots`,
 `layout_bounds`, `entry_symbols`), the secondary harts' PMA chain (`Pma`:
-every entry disabled, then the ascending top-of-range chain, each write
-read back), the stack policy's analysis placeholders
+every entry disabled, then the ascending top-of-range chain),
+the stack policy's analysis placeholders
 (`stacks::analysis_stack_bytes`, `stacks::analysis_isr_stack_bytes`), the
 hart's widths (`Widths`: the ISA's word, which the entries' loops step by
 and the stage-two header's words are, and the pointer, from `isa`), the
