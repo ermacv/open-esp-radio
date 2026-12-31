@@ -20,3 +20,7 @@ description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_
 [[sources]]
 id = "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"
 description = "Vendor SVD pinned in artifacts.toml: https://github.com/ermacv/esp-pacs at a1f6cf68e199f4ee469dbc7cff9de5539e81d7da, esp32s31/svd/esp32s31.base.svd, sha256 aab379aadb23b2c1f40e3692291347f6be426d711b2fd4d974259e039d13748c (its licenseText). The import takes register and field names, offsets, address-block sizes, interrupt bindings and the reset of bits no header field states from it; every header disagreement is decided by the header."
+
+[[sources]]
+id = "ROM_REV0_RTC_WDT_CHIP_RESET_20261231"
+description = "Pinned ROM, sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, read with Blobray: rom[]::wdt_hal_init writes zero to bits 7:0 of the RTC watchdog's CONFIG0 (0x20801000) at 0x2f8090e0 and clears bit 8 at 0x2f8090e8; rom[]::ets_wdt_reset_cpu at 0x2f83ea8a sets bit 8 at 0x2f83eac0 before it lets the watchdog run. The header of the ESP32-S31 (rtc_wdt_reg.h) reserves bits 8:0 and has no word for them. ESP-IDF 4d80c1b2 components/soc/esp32c6/register/soc/lp_wdt_reg.h sha256 33cf5bbe7b839338fb9aa0f6b0731622b03606332f7523f98351007826f54da2:17-24, and the ESP32-C5's, name the same places of the same block WDT_CHIP_RESET_WIDTH (default 20) and WDT_CHIP_RESET_EN; the ESP32-S31's reset value of the word, 0x13214, has 20 there. That the hardware of the ESP32-S31 acts by them was not run."

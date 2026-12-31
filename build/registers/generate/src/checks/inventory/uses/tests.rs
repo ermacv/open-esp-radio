@@ -550,7 +550,7 @@ fn call_accounting_unions_sites_and_arguments_before_address_expansion() {
         }),
     );
     let report = run(vec![record.clone()], None, 0);
-    assert_eq!(report.words.len(), 2);
+    assert!(report.words.is_empty(), "the index is not known");
     assert_eq!(report.resolved_indexed_reads.call_bits, 2);
     assert_eq!(report.resolved_indexed_reads.load_bits, 32);
     let report = run(vec![located(record, None, None)], None, 0);
@@ -841,18 +841,13 @@ fn unresolved_addresses_and_indexed_boundaries_are_visible() {
             parameter: None,
         }),
     );
+    // A bound proves no word of those inside it, the undeclared one told with the declared.
     let report = run(vec![bounded], Some(0), 0);
-    assert!(report.address_limits.is_empty());
-    assert_eq!(
-        report.words.len(),
-        2,
-        "small bounded arrays include undeclared words"
-    );
-    assert_eq!(
-        report.words[1].unknown_bits,
-        u32::MAX,
-        "unmodeled word has no known reset"
-    );
+    assert!(report.words.is_empty());
+    assert_eq!(report.address_limits.len(), 1);
+    let told = &report.unbound_indices[0];
+    assert_eq!(told.run_words, 2);
+    assert_eq!(told.without_field[&0x1000], 1);
 }
 
 #[test]

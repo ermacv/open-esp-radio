@@ -322,3 +322,19 @@ description = "SOURCE: s31-c, s31-a and s31-b rev0, 2026-12-25, no radio, the pr
 [[sources]]
 id = "ROM_REV0_UART_NUMBER_20261231"
 description = "Pinned ROM, sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, read with Blobray: rom[]::uart_hal_clk_source_sel at 0x2f83f0c2 changes bits 6:5 of the word at 0x20587088 + 4 * number, the control words of UART0 to UART3. Its one caller in the ROM is uart_serial_init, whose one caller Uart_Init at 0x2f8122d4 returns at once for a number above 3; main gives it 0."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_CNNT_SYS_CONNECTIVITY"
+description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d: components/soc/esp32s31/register/soc/cnnt_sys_reg.h sha256 03716f5d9dc2ad761813c3a85a91164e5bbc70a8f9a18b950613fb219bda853b: USB_OTG20_CTRL at 0x30 and the seven words of the Ethernet MAC's clocks from HP_EMAC_CTRL at 0x3c to HP_EMAC_PTP_CTRL at 0x54, every field's place, access and default. The vendor's code reaches them: librftest[phy_test.o]::phy_peri_clk_enable_modem_on and, the first, rom[]::chip_usb_dw_init."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_BUS_MONITOR_GATE"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/register/soc/bus_monitor_reg.h:1364-1373 sha256 7129bbf40d204e19a8bf605b1e7ac67f48d5b3e03c4c171acd3be05d9dd0cc2f: CLOCK_GATE at 0x114, CLK_EN at bit 0, R/W, default 1. rom[]::ets_clk_assist_debug_clock_enable at 0x2f806c32 sets it."
+
+[[sources]]
+id = "S31_EFUSE_RESERVED_BITS_THAT_CODE_READS_20261231"
+description = "Bits of the eFuse's read words that the header of the ESP32-S31 (efuse_reg.h) calls reserved and the vendor's code reads, by Blobray. Pinned ROM, sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87: rom[]::ets_efuse_key_block_unused at 0x2f807d18 takes RD_REPEAT_DATA0 under the mask 0x7f, seven read disables of which the header names six (RD_DIS_6 is its name for the last), and RD_WR_DIS from bit 23 on, one bit a key block; it goes on only for the blocks 4 to 8, so it decides by bits 4:0 and 27:23. libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2, libphy[phy_init.o]::phy_get_chip_version: of RD_MAC_SYS2 100 times (bits 6 and 4, the word shifted by 4 under the mask 5) and bits 1:0; 100 gives its chip version 3 and 101 gives 4, any other leaves it. ESP-IDF reads the chip's revision elsewhere (WAFER_VERSION_MINOR and _MAJOR, bits 114 to 119 of block 1). What the bits hold on a chip was not read."
+
+[[sources]]
+id = "BLOB_LIBBLE_MAC_WORD_0908_20261231"
+description = "Pinned libble_app.a, read with Blobray: libble_app[ble_27.o]::r_sym_ble_LzeNwDhhRrjYsgnETUHv asks for 12 octets of memory, starts an object there, and once that is done clears bit 19 of 0x20101908; where the start fails it frees the memory and sets the bit. The vendor's names of these functions are scrambled. What the bit does is not known, and no other bit of the word is touched there."

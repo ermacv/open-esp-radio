@@ -113,11 +113,21 @@ fn an_indexed_access_touches_its_bounded_words_or_its_declared_array() {
         words(indexed(0x1008, 0x10, None)).is_empty(),
         "the base is no element"
     );
-    // A small bound: exactly the reached words inside the regions.
+    // A small bound says where the index does not come: the words inside it are told, the undeclared too, and proven of
+    // the array alone.
     assert_eq!(
-        words(indexed(0x10f8, 4, Some(4))),
-        [(0x10f8, 1), (0x10fc, 1)],
-        "indices two and three leave the region"
+        addresses(indexed(0x1000, 0x10, Some(4)), &arrays, &declared),
+        Reached {
+            proven: vec![0x1000, 0x1010, 0x1020],
+            beyond: vec![0x1030],
+        }
+    );
+    assert_eq!(
+        addresses(indexed(0x10f8, 4, Some(2)), &arrays, &declared),
+        Reached {
+            proven: vec![],
+            beyond: vec![0x10f8, 0x10fc],
+        }
     );
     // A type-wide bound reaches only the array's elements inside it.
     assert_eq!(

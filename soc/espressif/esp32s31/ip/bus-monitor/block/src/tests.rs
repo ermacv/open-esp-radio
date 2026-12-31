@@ -8,8 +8,9 @@ use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 use super::*;
 use oer_soc_espressif_esp32s31_pac::bus_monitor::{
-    rcd_pdebugpc, trace_lockup_cause_0, trace_lockup_cause_1, trace_lockup_iaddr_0,
-    trace_lockup_iaddr_1, trace_lockup_tval_0, trace_lockup_tval_1,
+    core_rcd_pdebugpc, core_trace_lockup_cause_0, core_trace_lockup_cause_1,
+    core_trace_lockup_iaddr_0, core_trace_lockup_iaddr_1, core_trace_lockup_tval_0,
+    core_trace_lockup_tval_1,
 };
 
 /// The hardware keeps the later exception in the words `_0`, and each hart's in its own
@@ -28,14 +29,14 @@ fn a_lock_up_s_two_exceptions_are_read_apart_and_each_hart_s_from_its_own() {
     };
     let mut memory = std::vec![0; instances::bus_monitor::SIZE / 4];
     for (register, kept) in [
-        (trace_lockup_cause_0::OFFSET, LATER.cause),
-        (trace_lockup_tval_0::OFFSET, LATER.value),
-        (trace_lockup_iaddr_0::OFFSET, LATER.address),
-        (trace_lockup_cause_1::OFFSET, FIRST.cause),
-        (trace_lockup_tval_1::OFFSET, FIRST.value),
-        (trace_lockup_iaddr_1::OFFSET, FIRST.address),
+        (core_trace_lockup_cause_0::OFFSET, LATER.cause),
+        (core_trace_lockup_tval_0::OFFSET, LATER.value),
+        (core_trace_lockup_iaddr_0::OFFSET, LATER.address),
+        (core_trace_lockup_cause_1::OFFSET, FIRST.cause),
+        (core_trace_lockup_tval_1::OFFSET, FIRST.value),
+        (core_trace_lockup_iaddr_1::OFFSET, FIRST.address),
     ] {
-        memory[(register + trace_lockup_cause_0::STRIDE) / 4] = kept;
+        memory[(register + core_trace_lockup_cause_0::STRIDE) / 4] = kept;
     }
     let words = BusMonitorHarts::host(&mut memory).expect("the words");
     let told = Lockup::held(&words, Hart::H1);
@@ -61,11 +62,11 @@ fn a_hart_is_recorded_beside_what_else_its_words_hold() {
             |log| {
                 log.fill(fill);
                 let mut part = BusMonitorHarts::new(Block::hooked_at(&*log, instances::BusMonitor));
-                part.modify_montr_ena(hart.index(), |word| {
-                    word.set_trace_lockup_ena();
+                part.modify_core_montr_ena(hart.index(), |word| {
+                    word.set_core_trace_lockup_ena();
                 });
-                part.modify_rcd_en(hart.index(), |word| {
-                    word.set_rcd_pdebugen().set_rcd_recorden();
+                part.modify_core_rcd_en(hart.index(), |word| {
+                    word.set_core_rcd_pdebugen().set_core_rcd_recorden();
                 });
             },
         );
@@ -78,7 +79,7 @@ fn a_hart_is_recorded_beside_what_else_its_words_hold() {
 fn a_hart_s_counter_is_read_from_its_own_word() {
     let mut memory = std::vec![0; instances::bus_monitor::SIZE / 4];
     for (hart, counter) in [(0, 0x4000_1000), (1, 0x4000_2000)] {
-        memory[(rcd_pdebugpc::OFFSET + hart * rcd_pdebugpc::STRIDE) / 4] = counter;
+        memory[(core_rcd_pdebugpc::OFFSET + hart * core_rcd_pdebugpc::STRIDE) / 4] = counter;
     }
     let counters = Counters::new(BusMonitorCounters::host(&mut memory).expect("the words"));
     assert_eq!(
@@ -89,12 +90,12 @@ fn a_hart_s_counter_is_read_from_its_own_word() {
 
 #[test]
 fn a_debugger_is_seen_at_its_own_hart_alone_and_by_its_module() {
-    use oer_soc_espressif_esp32s31_pac::bus_monitor::debug_mode;
+    use oer_soc_espressif_esp32s31_pac::bus_monitor::core_debug_mode;
     for active in Hart::ALL {
-        let index = (debug_mode::OFFSET + active.get() * debug_mode::STRIDE) / 4;
+        let index = (core_debug_mode::OFFSET + active.get() * core_debug_mode::STRIDE) / 4;
         for (mask, seen) in [
-            (debug_mode::DEBUG_MODE_MASK, false),
-            (debug_mode::DEBUG_MODULE_ACTIVE_MASK, true),
+            (core_debug_mode::CORE_DEBUG_MODE_MASK, false),
+            (core_debug_mode::CORE_DEBUG_MODULE_ACTIVE_MASK, true),
         ] {
             let mut words = std::vec![0_u32; instances::bus_monitor::SIZE / 4];
             words[index] = mask;

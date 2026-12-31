@@ -80,7 +80,7 @@ pub struct AddressLimit {
     pub compared_addresses: usize,
 }
 
-/// An access whose index nothing bounds, and the bits without a field that it would use in the declared words on the
+/// An access whose index is not known, bounded or not, and the bits without a field that it would use in the declared words on the
 /// way of its progression. It is shown to reach none of those words, so they are no violation. A word that the vendor
 /// does reach by such an index is told by its row alone.
 #[derive(Debug, Serialize)]
@@ -96,7 +96,8 @@ pub struct UnboundIndex {
     pub known: BTreeSet<u32>,
     /// Why there may be others.
     pub stops: BTreeSet<String>,
-    /// The declared words of the run that no array of the model gives to the progression.
+    /// The words on its way that no array of the model gives to the progression: each of a small bound, else the
+    /// declared ones.
     pub run_words: usize,
     /// Of them those with a used bit that has no field, and the bits.
     pub without_field: BTreeMap<u32, u32>,
@@ -296,7 +297,7 @@ impl Report {
                 .count(),
         ));
         text.push_str(&format!(
-            "  an index that nothing bounds, which reaches no word for certain and is no violation: {} accesses\n",
+            "  an index that is not known, which reaches no word for certain and is no violation: {} accesses\n",
             self.unbound_indices.len(),
         ));
         // The name, the limit and the chip's IDF contracts are what the
@@ -415,7 +416,7 @@ impl Report {
                 text.push_str(&format!("  not known: {stop}\n"));
             }
             text.push_str(&format!(
-                "  {} of the {} declared words on its way have a used bit without a field:",
+                "  {} of the {} words on its way have a used bit without a field:",
                 index.without_field.len(),
                 index.run_words,
             ));
@@ -688,7 +689,7 @@ impl<'a> Accumulator<'a> {
         };
         if first
             && (target.is_none()
-                || matches!(target, Some(Target::Indexed(i)) if i.count.is_none_or(|n| n > super::MAX_ENUMERATED_INDICES)))
+                || matches!(target, Some(Target::Indexed(i)) if !beyond.is_empty() || i.count.is_none_or(|n| n > super::MAX_ENUMERATED_INDICES)))
         {
             address_limits.push(AddressLimit {
                 function: function.clone(),
