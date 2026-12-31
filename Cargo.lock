@@ -1982,6 +1982,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-images-access-point"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures",
+ "oer",
+ "oer-hil-agent",
+ "oer-hil-echo",
+ "oer-hil-services-access-point",
+ "oer-hil-services-link",
+ "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
+ "oer-portable-values-bounded",
+ "oer-protocols-hil-agent",
+ "oer-protocols-host-link-wire",
+ "oer-protocols-ieee802-wire",
+]
+
+[[package]]
 name = "oer-hil-images-aes"
 version = "0.1.0"
 dependencies = [
@@ -2337,6 +2355,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-scenarios-access-point"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "oer-hil-host-echo",
+ "oer-hil-host-harness",
+ "oer-hil-services-access-point",
+ "oer-hil-services-link",
+ "oer-lab-records",
+ "oer-protocols-host-link-wire",
+ "oer-protocols-ieee80211-wire",
+ "serde_json",
+]
+
+[[package]]
 name = "oer-hil-scenarios-aes"
 version = "0.1.0"
 dependencies = [
@@ -2569,6 +2602,17 @@ dependencies = [
  "oer-protocols-ieee80211-wire",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "oer-hil-services-access-point"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
+ "postcard-schema",
+ "serde",
 ]
 
 [[package]]

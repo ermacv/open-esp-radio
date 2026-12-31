@@ -4,7 +4,7 @@ use core::mem::MaybeUninit;
 
 use bytemuck::Zeroable;
 use oer::network::Eui48;
-use oer::network::core::{Brand, Interface, KeepAlive, Mtu, NetworkClaim, PlaceOfBlocks};
+use oer::network::core::{Brand, Interface, KeepAlive, Mtu, NetworkClaim, NoServer, PlaceOfBlocks};
 use oer::network::ethernet::{FramePort, FrameSource};
 use oer::network::runtime::{
     Birth, Counters, Counting, Counts, CountsReader, Datagrams, Listen, Plan, ReadingClock, Share,
@@ -46,6 +46,7 @@ type Network<B, P, C> = place::Places<
     B,
     P,
     Counts<'static, C>,
+    NoServer,
     SIZE,
     CREDITS,
     RECEIVED,
@@ -67,7 +68,7 @@ pub struct Places<B: Brand + 'static, P: FramePort + FrameSource + 'static, C: '
 }
 
 /// The network, made, which counts by clock `C`.
-pub type Made<B, P, C> = place::Made<B, P, Counts<'static, C>, SIZE, CREDITS, RECEIVED>;
+pub type Made<B, P, C> = place::Made<B, P, Counts<'static, C>, NoServer, SIZE, CREDITS, RECEIVED>;
 
 /// What the DHCP client's transaction numbers and the first sequence numbers
 /// begin from. A constant: this wire has one host, which is no stranger.
@@ -87,7 +88,7 @@ pub fn network<
 ) -> (Made<B, P, C>, CountsReader<'static>) {
     let (counts, reader) = places.counters.write(Counters::new()).split(clock);
     reader.switch(Counting::On);
-    let made = place::network::<Shares, B, P, _, SIZE, CREDITS, RECEIVED, _, _, _, _>(
+    let made = place::network::<Shares, B, P, _, _, SIZE, CREDITS, RECEIVED, _, _, _, _>(
         right,
         &mut places.network,
         Interface::dhcp(STATION, Mtu::ETHERNET, AGE, seed),

@@ -119,6 +119,28 @@ pub fn from_the_device(
     beside: &mut impl Beside,
 ) -> Result<(serde_json::Value, Moved), Failure> {
     let own = opens(socket)?;
+    from_the_device_to(cx, socket, own, goes, beside)
+}
+
+/// The same of a device that has this host behind another machine: at `address`, by the port that this host sends from.
+pub fn from_the_device_at(
+    cx: &mut Cx<'_>,
+    socket: &UdpSocket,
+    address: Ipv4Addr,
+    goes: Goes,
+    beside: &mut impl Beside,
+) -> Result<(serde_json::Value, Moved), Failure> {
+    let own = SocketAddrV4::new(address, opens(socket)?.port());
+    from_the_device_to(cx, socket, own, goes, beside)
+}
+
+fn from_the_device_to(
+    cx: &mut Cx<'_>,
+    socket: &UdpSocket,
+    own: SocketAddrV4,
+    goes: Goes,
+    beside: &mut impl Beside,
+) -> Result<(serde_json::Value, Moved), Failure> {
     cx.device(DUT)?.profile_from_here();
     let posted = cx.device(DUT)?.post(way_to(own, goes))?;
     let (came, octets, us) = beside.while_it_goes(cx, || counted(socket))?;
