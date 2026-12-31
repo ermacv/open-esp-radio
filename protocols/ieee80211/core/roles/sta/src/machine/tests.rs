@@ -5154,18 +5154,21 @@ fn a_40_mhz_join_tunes_the_secondary_the_access_point_names() {
         decided(&ht40, &offered, &[below]),
         Ok((below, PhyMode::ht(Width::Mhz40)))
     );
-    // Without the permitted 40 MHz channel of that secondary, or with an
-    // access point at 20 MHz, the join stays on the scanned channel at HT20.
+    // Without the permitted 40 MHz channel of that secondary the join stays on the scanned channel at HT20.
     let above = wide(9, ChannelWidth::Mhz40Above);
     assert_eq!(
         decided(&ht40, &offered, &[above]),
         Ok((scanned, PhyMode::ht(Width::Mhz20)))
     );
+    // One that is able of 40 MHz and runs at 20 is joined on the scanned channel by a station that says
+    // that it is able of 40 too, where it has a channel of that width with this primary.
     let narrow = ht_access_point(Some(ChannelWidth::Mhz20));
-    assert_eq!(
-        decided(&ht40, &narrow, &[below]),
-        Ok((scanned, PhyMode::ht(Width::Mhz20)))
-    );
+    for (wide, width) in [(below, Width::Mhz40), (above, Width::Mhz20)] {
+        assert_eq!(
+            decided(&ht40, &narrow, &[wide]),
+            Ok((scanned, PhyMode::ht(width)))
+        );
+    }
     // An access point without HT is non-HT.
     assert_eq!(
         decided(&ht40, &ht_access_point(None), &[below]),

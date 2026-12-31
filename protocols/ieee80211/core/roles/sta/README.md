@@ -174,7 +174,9 @@ access point offers, HE first (one stream of HE both ways, and an HE Operation t
 parses and whose Basic HE-MCS And NSS Set has nothing that the port has not: IEEE Std
 802.11-2024, 26.17.1), then HT (HT Capabilities that parse, with a
 one-stream MCS), then non-HT; and only then the width, 40 MHz where the request's
-ceiling, HT's widths and the access point's secondary channel allow it. A network whose Basic
+ceiling, HT's widths, the access point's HT Capabilities and a channel of ours with that primary allow it. **What the
+station can is not what the network runs at**: a network that is able of 40 MHz and runs at 20, for a neighbour's sake, is
+joined on its 20 MHz channel by a station that says 40 MHz of itself (11.15.2), and has the duties of one. A network whose Basic
 HT-MCS Set names an MCS that the port does not send has no HT or HE station in this one, which joins it
 as a non-HT one or not at all (IEEE Std 802.11-2024, 6.5.4.2.4). In a 40 MHz network whose access point
 does not allow DSSS and CCK there, the link's rates are OFDM's alone (11.15.8). An
