@@ -1293,7 +1293,7 @@ fn the_rest_frees_every_bank_in_place_without_a_write() {
 fn a_window_is_refused_exactly_at_its_bounds() {
     let capability = "the receive window is 1 to the capabilities' rx_block_ack_max_window";
     let frames = "the retained frames hold a whole window: WINDOW <= FRAMES";
-    let cells = "a byte numbers the released frames: FRAMES <= 256";
+    let cells = "a byte numbers the cells of the frames: FRAMES <= 256";
     let window_refusal =
         |window, frames, most| window_refusal(window, frames, BlockAckWindow::new(most));
     assert_eq!(window_refusal(16, 16, 64), None);

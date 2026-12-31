@@ -42,6 +42,10 @@ use super::{
     AddbaResponse, AddbaStatus, AmsduInAmpdu, Arrival, Passage, Received, RxAddbaRequest,
     RxBlockAckNegotiation, RxBlockAckSession, RxReorderError, RxReorderMoved, RxReorderMpdu, Stay,
 };
+mod cells;
+
+use cells::Cells;
+
 use oer_portable_time_values::{Instant, NonZeroDuration};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AgreementData, AgreementDataMut, AgreementIs, AgreementNext, AgreementPlace, AgreementSlot,
@@ -162,7 +166,7 @@ const fn most_of(max_window: Option<BlockAckWindow>) -> usize {
 /// What is wrong with a receive window of `window` over `frames` retained
 /// frames under a capability of `max_window`, if anything: the window is 1
 /// to the capability, the retained frames hold a whole window, and a byte
-/// numbers them ([`Cell::Released`]).
+/// numbers their cells ([`Cells`]).
 pub(crate) const fn window_refusal(
     window: usize,
     frames: usize,
@@ -173,7 +177,7 @@ pub(crate) const fn window_refusal(
     } else if frames < window {
         Some("the retained frames hold a whole window: WINDOW <= FRAMES")
     } else if frames > 1 << u8::BITS {
-        Some("a byte numbers the released frames: FRAMES <= 256")
+        Some("a byte numbers the cells of the frames: FRAMES <= 256")
     } else {
         None
     }
@@ -287,68 +291,12 @@ enum Reply {
     Delba(Tears),
 }
 
-/// A place of a retained frame.
-///
-/// Its tag is its own and nought for a free one, so that a table of them is a clear and no copy of
-/// constant memory.
-#[repr(u8)]
-enum Cell<F> {
-    Free,
-    /// In its agreement's window.
-    Retained(F),
-    /// Released, the one of this turn: they leave in that order ([`Ready`]).
-    Released(F, u8),
-}
-
-/// The released frames as a queue: whose turn is next, and how many there are. A turn is a byte that
-/// wraps, of which more are there than frames.
-#[derive(Clone, Copy)]
-struct Ready {
-    next: u8,
-    count: u8,
-}
-
-impl Ready {
-    const NONE: Self = Self { next: 0, count: 0 };
-
-    /// The turn of one that is released now.
-    const fn joins(&mut self) -> u8 {
-        let turn = self.next.wrapping_add(self.count);
-        self.count = self.count.saturating_add(1);
-        turn
-    }
-
-    /// The turn that leaves now; `None` where none waits.
-    const fn leaves(&mut self) -> Option<u8> {
-        let Some(count) = self.count.checked_sub(1) else {
-            return None;
-        };
-        let turn = self.next;
-        *self = Self {
-            next: turn.wrapping_add(1),
-            count,
-        };
-        Some(turn)
-    }
-}
-
 /// What takes the frames that the window releases: each goes behind what was released before it, in
 /// the delivery order.
 fn deliver<F, const FRAMES: usize>(
-    cells: &mut [Cell<F>; FRAMES],
-    ready: &mut Ready,
+    cells: &mut Cells<F, FRAMES>,
 ) -> impl FnMut(RxReorderMpdu<FRAMES>) {
-    move |mpdu| {
-        let cell = mpdu.slot.slot(cells);
-        if let Some(frame) = cell.take() {
-            *cell = Cell::Released(frame, ready.joins());
-        }
-    }
-}
-
-/// `kept` without the one that was taken out.
-const fn one_less<const FRAMES: usize>(kept: Length<FRAMES>) -> Length<FRAMES> {
-    Length::clamped(kept.get().saturating_sub(1))
+    move |mpdu| cells.release(mpdu.slot)
 }
 
 /// What an operation did to the window of `lane`.
@@ -363,16 +311,6 @@ fn reordered<const PEERS: usize>(
         held: u8::from(moved.received == Received::Buffered),
         released: moved.released.to_u8(),
         missing: moved.missing,
-    }
-}
-
-impl<F> Cell<F> {
-    /// The frame, taken out.
-    fn take(&mut self) -> Option<F> {
-        match core::mem::replace(self, Self::Free) {
-            Self::Free => None,
-            Self::Retained(frame) | Self::Released(frame, _) => Some(frame),
-        }
     }
 }
 
@@ -428,19 +366,14 @@ pub struct RxBlockAckStorage<
 
 /// The tables that are alike for every storage at its beginning.
 struct Tables<F, const PEERS: usize, const FRAMES: usize> {
-    frames: [Cell<F>; FRAMES],
-    /// How many of them hold one: it is asked for each unit that comes and for each that leaves.
-    kept: Length<FRAMES>,
-    ready: Ready,
+    frames: Cells<F, FRAMES>,
     /// A reply's place for each peer and TID.
     replies: [[Owed; TIDS]; PEERS],
 }
 
 impl<F, const PEERS: usize, const FRAMES: usize> Tables<F, PEERS, FRAMES> {
     const EMPTY: Self = Self {
-        frames: [const { Cell::Free }; FRAMES],
-        kept: Length::ZERO,
-        ready: Ready::NONE,
+        frames: Cells::EMPTY,
         replies: [[Owed::Nothing; TIDS]; PEERS],
     };
 }
@@ -591,10 +524,7 @@ impl<
             });
             slot
         });
-        (
-            slots,
-            self.tables.vacate().0.frames.map(|mut cell| cell.take()),
-        )
+        (slots, self.tables.vacate().0.frames.into_frames())
     }
 
     /// The radio stopped: every bank rests free, its running agreement
@@ -623,49 +553,20 @@ impl<
 
     /// The next frame released in sequence order.
     pub fn pop_ready(&mut self) -> Option<T::Frame> {
-        let Tables {
-            frames,
-            ready,
-            kept,
-            ..
-        } = &mut *self.tables;
-        let turn = ready.leaves()?;
-        let mut cells = frames.iter_mut();
-        let frame = cells
-            .find(|cell| matches!(cell, Cell::Released(_, of) if *of == turn))?
-            .take()?;
-        *kept = one_less(*kept);
-        Some(frame)
+        self.tables.frames.pop_released()
     }
 
     /// The frames the agreements retain: in a reorder window or in delivery
     /// order.
     pub fn retained(&self) -> Length<FRAMES> {
-        #[cfg(test)]
-        {
-            let cells = self.tables.frames.iter();
-            let kept = cells.filter(|cell| !matches!(cell, Cell::Free)).count();
-            assert_eq!(self.tables.kept.get(), kept);
-        }
-        self.tables.kept
+        self.tables.frames.kept()
     }
 
     /// The frames the agreements retain, taken out undelivered, in a reorder
     /// window or in delivery order: for the data's stop, whose agreements
     /// end with the radio's ([`Self::rest`]).
     pub fn held(&mut self) -> impl Iterator<Item = T::Frame> + '_ {
-        let Tables {
-            frames,
-            ready,
-            kept,
-            ..
-        } = &mut *self.tables;
-        *ready = Ready::NONE;
-        frames.iter_mut().filter_map(|cell| {
-            let frame = cell.take()?;
-            *kept = one_less(*kept);
-            Some(frame)
-        })
+        self.tables.frames.drain()
     }
 
     /// The bank of `lane`'s running agreement.
@@ -739,10 +640,10 @@ impl<
         events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,
     ) {
         for index in Index::<BANKS>::every() {
-            let Tables { frames, ready, .. } = &mut *self.tables;
+            let Tables { frames, .. } = &mut *self.tables;
             if let Some(active) = active_mut(index.slot(&mut self.banks))
                 && active.peer == peer
-                && let Some(moved) = active.session.give_up_holes(deliver(frames, ready))
+                && let Some(moved) = active.session.give_up_holes(deliver(frames))
             {
                 let lane = active.lane();
                 report(events, || {
@@ -901,12 +802,12 @@ impl<
     ) {
         let bank = index.slot(&mut self.banks);
         let mut begun = None;
-        let Tables { frames, ready, .. } = &mut *self.tables;
+        let Tables { frames, .. } = &mut *self.tables;
         bank.write(
             port,
             |()| None,
             |active| {
-                let moved = active.session.restart(start, deliver(frames, ready));
+                let moved = active.session.restart(start, deliver(frames));
                 begun = Some((active.lane(), moved));
                 AgreementNext::BeginsAnew(active.agreement.starting_at(start))
             },
@@ -930,12 +831,12 @@ impl<
     ) {
         let bank = index.slot(&mut self.banks);
         let mut stopped = None;
-        let Tables { frames, ready, .. } = &mut *self.tables;
+        let Tables { frames, .. } = &mut *self.tables;
         bank.write(
             port,
             |()| None,
             |active| {
-                let moved = active.session.stop(deliver(frames, ready));
+                let moved = active.session.stop(deliver(frames));
                 stopped = Some((active.lane(), moved));
                 AgreementNext::Ends(())
             },
@@ -1041,11 +942,9 @@ impl<
             };
             let lane = active.lane();
             if !active.session.expired(now) {
-                let Tables { frames, ready, .. } = &mut *self.tables;
+                let Tables { frames, .. } = &mut *self.tables;
                 let session = &mut active.session;
-                if let Some(moved) =
-                    session.expire_gap(now, self.gap_timeout, deliver(frames, ready))
-                {
+                if let Some(moved) = session.expire_gap(now, self.gap_timeout, deliver(frames)) {
                     report(events, || reordered(lane, ReorderCause::Timeout, &moved));
                 }
                 continue;
@@ -1089,7 +988,7 @@ impl<
         // goes out at once: it takes no cell and no place in delivery
         // order, so none is looked for. Any other MPDU, or a refusal, is
         // judged for admission.
-        if self.tables.ready.count == 0
+        if !self.tables.frames.releases()
             && session.pass(now, arrival.sequence, self.gap_timeout) == Passage::AtOnce
         {
             report(events, || RxBlockAckEvent::Reordered {
@@ -1108,15 +1007,13 @@ impl<
             released: 0,
             missing: 0,
         };
-        let Some(cell) = Index::<FRAMES>::every()
-            .find(|cell| matches!(cell.entry(&self.tables.frames), Cell::Free))
-        else {
+        let Some(cell) = self.tables.frames.vacant() else {
             report(events, || refused(ReorderCause::Full));
             return RxDisposition::Recycle(frame);
         };
         let mpdu = RxReorderMpdu {
             sequence: arrival.sequence,
-            slot: cell,
+            slot: cell.number(),
         };
         let admitted = match session.admit(now, mpdu, self.gap_timeout) {
             Ok(admitted) => admitted,
@@ -1130,11 +1027,9 @@ impl<
             }
         };
         // Its cell first: the taking may release it.
-        *cell.slot(&mut self.tables.frames) = Cell::Retained(frame);
-        let kept = self.tables.kept.get();
-        self.tables.kept = Length::clamped(kept.saturating_add(1));
-        let Tables { frames, ready, .. } = &mut *self.tables;
-        let moved = admitted.take(stay, deliver(frames, ready));
+        let Tables { frames, .. } = &mut *self.tables;
+        frames.retain(cell, frame);
+        let moved = admitted.take(stay, deliver(frames));
         report(events, || reordered(lane, ReorderCause::Receive, &moved));
         match (stay, moved.missing) {
             _ if moved.released == Length::ZERO => RxDisposition::Retained,
@@ -1168,9 +1063,9 @@ impl<
             .min_by_key(|(until, _)| *until);
         if let Some((_, active)) = oldest {
             let lane = active.lane();
-            let Tables { frames, ready, .. } = &mut *self.tables;
+            let Tables { frames, .. } = &mut *self.tables;
             let session = &mut active.session;
-            let moved = session.give_up_hole(now, self.gap_timeout, deliver(frames, ready));
+            let moved = session.give_up_hole(now, self.gap_timeout, deliver(frames));
             report(events, || reordered(lane, ReorderCause::LastPlace, &moved));
         }
     }
@@ -1184,18 +1079,16 @@ impl<
         sequence: SequenceNumber,
         events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,
     ) {
-        let Tables { frames, ready, .. } = &mut *self.tables;
+        let Tables { frames, .. } = &mut *self.tables;
         if let Some(active) = self
             .banks
             .iter_mut()
             .filter_map(|bank| active_mut(bank))
             .find(|active| active.lane() == lane)
-            && let Some(moved) = active.session.block_ack_request(
-                now,
-                sequence,
-                self.gap_timeout,
-                deliver(frames, ready),
-            )
+            && let Some(moved) =
+                active
+                    .session
+                    .block_ack_request(now, sequence, self.gap_timeout, deliver(frames))
         {
             report(events, || reordered(lane, ReorderCause::Bar, &moved));
         }
