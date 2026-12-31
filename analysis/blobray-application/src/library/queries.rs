@@ -3,6 +3,7 @@ use super::*;
 use crate::{call_arguments, field, parameter_origins, references};
 use oer_analysis_riscv_decode::Width;
 use oer_portable_values_address_space::{Address, Offset};
+use std::collections::BTreeMap;
 
 type Emit<'e, T> = dyn FnMut(&T, &mut Work) -> Result<()> + 'e;
 
@@ -289,31 +290,87 @@ pub fn parameter_origins(
     )?;
     // A declaration the image's stores contradict refuses the answer.
     let declarations = checks.finish()?;
+    index.indexed(core::mem::take(&mut names));
+    let root = (symbol.as_bytes().to_vec(), parameter);
+    let mut walked = walk(
+        inputs,
+        assumptions,
+        decoders,
+        &mut index,
+        core::slice::from_ref(&root),
+        control,
+    )?;
+    // The walk answers each root it is given.
+    let parameter_origins::Walked { origins, shared } = walked.remove(&root).ok_or_else(|| {
+        Error::new(
+            ErrorCode::Invariant,
+            "the walk of one parameter has no answer",
+        )
+    })?;
+    Ok(ParameterOrigins {
+        analysis,
+        origins,
+        shared,
+        stores: stored_parameter,
+        blocked,
+        scan,
+        declarations,
+    })
+}
+
+/// A parameter to follow: a function's name and its `a<n>`.
+pub type ParameterRoot = (Vec<u8>, u8);
+
+/// The origins of each of `roots`, over one index of the calls that they share: what [`parameter_origins`] answers of
+/// one parameter, without the coverage of its analysis.
+pub fn origins_of_parameters(
+    inputs: &[Executable],
+    assumptions: Assumptions<'_>,
+    roots: &[ParameterRoot],
+    decoders: &dyn crate::sets::Decoders,
+    control: &mut Work,
+) -> Result<BTreeMap<ParameterRoot, parameter_origins::Walked>> {
+    if roots.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let mut index = parameter_origins::CallIndex::default();
+    walk(inputs, assumptions, decoders, &mut index, roots, control)
+}
+
+/// Walk each root over `index`, which takes in the names that the walks need, one library analysis for all of them at a
+/// time, until they need none.
+fn walk(
+    inputs: &[Executable],
+    assumptions: Assumptions<'_>,
+    decoders: &dyn crate::sets::Decoders,
+    index: &mut parameter_origins::CallIndex,
+    roots: &[ParameterRoot],
+    control: &mut Work,
+) -> Result<BTreeMap<ParameterRoot, parameter_origins::Walked>> {
     loop {
-        index.indexed(core::mem::take(&mut names));
-        match parameter_origins::origins(&index, symbol.as_bytes(), parameter, control)? {
-            parameter_origins::Reach::Walked(walked) => {
-                return Ok(ParameterOrigins {
-                    analysis,
-                    origins: walked.origins,
-                    shared: walked.shared,
-                    stores: stored_parameter,
-                    blocked,
-                    scan,
-                    declarations,
-                });
+        let mut names = BTreeSet::new();
+        let mut walked = BTreeMap::new();
+        for root in roots {
+            match parameter_origins::origins(index, &root.0, root.1, control)? {
+                parameter_origins::Reach::Walked(found) => {
+                    walked.insert(root.clone(), found);
+                }
+                parameter_origins::Reach::Needs(needed) => names.extend(needed),
             }
-            parameter_origins::Reach::Needs(needed) => names = needed,
+        }
+        if names.is_empty() {
+            return Ok(walked);
         }
         index_pass(
             inputs,
             assumptions,
             decoders,
             &names,
-            &mut index,
+            index,
             Pass::Later,
             control,
         )?;
+        index.indexed(names);
     }
 }
 

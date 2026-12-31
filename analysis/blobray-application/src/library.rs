@@ -17,7 +17,8 @@ mod summaries;
 mod wait_tests;
 pub use queries::{
     CallerResult, CallersSummary, FieldSummary, FunctionResult, ParameterOrigins,
-    ParameterQuestion, QuerySummary, call_arguments, callers, field_accesses, parameter_origins,
+    ParameterQuestion, ParameterRoot, QuerySummary, call_arguments, callers, field_accesses,
+    origins_of_parameters, parameter_origins,
 };
 
 /// One analyzed function with its records, borrowed for a visit.

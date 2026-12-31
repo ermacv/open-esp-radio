@@ -338,6 +338,8 @@ impl StoredScan {
                     if !elf::SectionFlags(section.flags).allocated()
                         || elf::SectionFlags(section.flags).executable()
                         || section.size == 0
+                        // The unwinder's records name every function by its address, and nobody calls through them.
+                        || section.name.as_deref() == Some(b".eh_frame")
                     {
                         continue;
                     }

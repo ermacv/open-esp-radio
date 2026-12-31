@@ -272,6 +272,7 @@ fn an_indexed_observation_is_selected_by_the_words_its_progression_reaches() {
             base: 0x2010_f400,
             stride: 0x10,
             count: Some(6),
+            parameter: None,
         });
     }
     let filter = |word| AccessFilter {
@@ -294,7 +295,8 @@ fn an_indexed_observation_is_selected_by_the_words_its_progression_reaches() {
         Some(IndexedAddress {
             base: 0x2010_f400,
             stride: 0x10,
-            count: Some(6)
+            count: Some(6),
+            parameter: None,
         })
     );
 }

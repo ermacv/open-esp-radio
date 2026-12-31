@@ -2009,6 +2009,12 @@ impl<'f, 'a> IndexedAddresses<'f, 'a> {
             base: constant,
             stride: coefficient as i32,
             count,
+            parameter: match facts.value_expression(index) {
+                Some(Expression::EntryRegister { register }) => {
+                    register.checked_sub(10).filter(|parameter| *parameter < 8)
+                }
+                _ => None,
+            },
         }))
     }
 }
@@ -2248,6 +2254,7 @@ mod tests {
                 base: 0x2010_f404,
                 stride: 0x10,
                 count: None,
+                parameter: None,
             })
         );
         // A descending vector: `index * -0x7c + base`.
@@ -2261,6 +2268,7 @@ mod tests {
                 base: 0x2010_54fc,
                 stride: -0x7c,
                 count: None,
+                parameter: None,
             })
         );
         // A masked index bounds the progression; `sh2add` scales it.
@@ -2279,6 +2287,7 @@ mod tests {
                 base: 0x2010_3ff8,
                 stride: 4,
                 count: Some(8),
+                parameter: None,
             })
         );
         // The same index twice is still one index.
@@ -2342,6 +2351,7 @@ mod tests {
                 base: 0x2010_0000,
                 stride: 1,
                 count: Some(256),
+                parameter: None,
             })
         );
     }
@@ -2397,6 +2407,7 @@ mod tests {
                 base: 0x2010_0000,
                 stride: 1 << 14,
                 count: Some(8),
+                parameter: None,
             })
         );
         let units = count.spent();

@@ -204,6 +204,11 @@ pub struct IndexedAddress {
     /// (a mask, a zero-extending load, an unsigned remainder or right
     /// shift); `None` when any 32-bit index is possible.
     pub count: Option<u32>,
+    /// The function's parameter `a<parameter>` that the index is, unchanged
+    /// since the function's entry: its callers give it its values. `None`
+    /// where the index is anything else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameter: Option<u8>,
 }
 
 impl IndexedAddress {
@@ -632,6 +637,7 @@ mod tests {
             base: 0x2010_54fc,
             stride: -0x7c,
             count: None,
+            parameter: None,
         };
         assert_eq!(descending.at(3), Address::new(0x2010_5388));
         assert_eq!(descending.index_of(Address::new(0x2010_5388)), Some(3));
@@ -641,6 +647,7 @@ mod tests {
         assert_eq!(descending.at(wrapped), Address::new(0x2010_538c));
         let queues = IndexedAddress {
             count: Some(8),
+            parameter: None,
             ..descending
         };
         assert_eq!(
@@ -655,6 +662,7 @@ mod tests {
             base: 0x100,
             stride: 12,
             count: Some(4),
+            parameter: None,
         };
         assert_eq!(even.index_of(Address::new(0x124)), Some(3));
         assert_eq!(
@@ -668,6 +676,7 @@ mod tests {
             base: 0,
             stride: 3,
             count: None,
+            parameter: None,
         };
         assert_eq!(
             odd.at(odd.index_of(Address::new(0x2010_0001)).unwrap()),

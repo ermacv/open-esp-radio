@@ -546,6 +546,7 @@ fn call_accounting_unions_sites_and_arguments_before_address_expansion() {
             base: 0x1000,
             stride: 4,
             count: Some(2),
+            parameter: None,
         }),
     );
     let report = run(vec![record.clone()], None, 0);
@@ -718,6 +719,7 @@ fn unresolved_addresses_and_indexed_boundaries_are_visible() {
             base: 0x1000,
             stride: 4,
             count: None,
+            parameter: None,
         }),
     );
     let report = run(vec![unresolved, indexed], Some(0), 0);
@@ -741,6 +743,7 @@ fn unresolved_addresses_and_indexed_boundaries_are_visible() {
             base: 0x1000,
             stride: 4,
             count: None,
+            parameter: None,
         }),
     );
     assert!(run(vec![named], Some(0), 1).unbound_indices.is_empty());
@@ -751,6 +754,7 @@ fn unresolved_addresses_and_indexed_boundaries_are_visible() {
             base: 0x1000,
             stride: 4,
             count: Some(2),
+            parameter: None,
         }),
     );
     let report = run(vec![bounded], Some(0), 0);

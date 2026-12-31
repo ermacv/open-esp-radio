@@ -158,6 +158,7 @@ fn indexed(base: u32, stride: i32, count: Option<u32>) -> IndexedAddress {
         base,
         stride,
         count,
+        parameter: None,
     }
 }
 
