@@ -1090,7 +1090,7 @@ fn a_frame_held_for_reorder_is_delivered_once_the_link_carries_again() {
 }
 
 /// Who sent a frame is looked up once where it goes straight up. What the reorder lets go is another
-/// frame than the one that came, and its own sender is looked up.
+/// frame than the one that came: its sender is looked up once more, for all that go with it.
 #[test]
 fn a_frame_that_goes_straight_up_has_its_sender_looked_up_once() {
     running::<StationModel, _>(|run| {
@@ -1106,7 +1106,11 @@ fn a_frame_that_goes_straight_up_has_its_sender_looked_up_once() {
         lands(&addba(100));
         assert_eq!(lands(&qos_data(100, 0)), 1, "in order");
         assert_eq!(lands(&qos_data(102, 2)), 1, "kept");
-        assert_eq!(lands(&qos_data(101, 1)), 3, "as it came, and each let go");
+        assert_eq!(
+            lands(&qos_data(101, 1)),
+            2,
+            "as it came, and once for all let go"
+        );
         assert_eq!(tags(&around)[1..], [0, 1, 2]);
     });
 }

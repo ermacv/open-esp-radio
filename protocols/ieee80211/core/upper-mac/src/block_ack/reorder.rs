@@ -61,8 +61,15 @@ pub struct RxReorderMoved {
     pub missing: u16,
     /// What became of the MPDU this operation received.
     pub received: Received,
-    /// How many the window holds after it.
-    pub held: Length<MAX_RX_REORDER_WINDOW>,
+    /// Whether the window holds any after it.
+    pub holds: Holds,
+}
+
+/// Whether a window holds an MPDU, which waits then for one that is missing before it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Holds {
+    Nothing,
+    Mpdus,
 }
 
 /// What became of the MPDU an operation received.
@@ -129,20 +136,24 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
         let start = reorder.next_sequence.wrapping_add(advance);
         let span = advance.wrapping_add(reorder.contiguous_from(start, Some(frame.sequence)));
         let arrives = (distance < span).then_some((distance, frame));
-        let moved = reorder.advance_by(advance, span, arrives, out);
+        let (released, missing) = reorder.advance_by(advance, span, arrives, out);
         if arrives.is_some() {
             return RxReorderMoved {
+                released,
+                missing,
                 received: Received::Released,
-                ..moved
+                holds: reorder.holds(),
             };
         }
         // Past the run, so within the window that begins behind it.
         let position = reorder.position(distance.wrapping_sub(span));
         *position.slot(&mut reorder.slots) = Some(frame.slot);
         RxReorderMoved {
+            released,
+            missing,
             received: Received::Buffered,
-            held: reorder.occupied(),
-            ..moved
+            // This one, at least.
+            holds: Holds::Mpdus,
         }
     }
 }
@@ -202,7 +213,17 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
         self.window.window()
     }
 
+    /// Whether an MPDU is buffered.
+    pub(super) fn holds(&self) -> Holds {
+        if self.slots.iter().any(Option::is_some) {
+            Holds::Mpdus
+        } else {
+            Holds::Nothing
+        }
+    }
+
     /// Buffered MPDUs.
+    #[cfg(test)]
     pub fn occupied(&self) -> Length<MAX_RX_REORDER_WINDOW> {
         let mut held = Length::ZERO;
         for _ in self.slots.iter().flatten() {
@@ -267,7 +288,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
                 advance.wrapping_add(self.contiguous_from(start, None)),
             )
         });
-        self.advance_by(advance, span, None, out)
+        self.went_on(advance, span, out)
     }
 
     /// Move the window start to a received BlockAckReq's starting sequence.
@@ -293,7 +314,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
         // distance < 2048 and the run is at most 64: the span fits u16 and
         // never wraps the 4096-value sequence space.
         let span = distance.wrapping_add(self.contiguous_from(starting_sequence, None));
-        Some(self.advance_by(distance, span, None, out))
+        Some(self.went_on(distance, span, out))
     }
 
     /// Wait for nothing any more: release every buffered MPDU in sequence
@@ -324,7 +345,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
             released,
             missing: 0,
             received: Received::Nothing,
-            held: Length::ZERO,
+            holds: Holds::Nothing,
         }
     }
 
@@ -339,16 +360,33 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
             .unwrap_or(self.window().get())
     }
 
+    /// [`Self::advance_by`] of an operation that received none.
+    fn went_on(
+        &mut self,
+        advance: u16,
+        span: u16,
+        out: impl FnMut(RxReorderMpdu<SLOT_CAPACITY>),
+    ) -> RxReorderMoved {
+        let (released, missing) = self.advance_by(advance, span, None, out);
+        RxReorderMoved {
+            released,
+            missing,
+            received: Received::Nothing,
+            holds: self.holds(),
+        }
+    }
+
     /// The window begins `span` further on. What it holds before that goes to
     /// `out` in sequence order, `arrives` among it at its own distance; of the
-    /// first `advance` numbers those without an MPDU are missing.
+    /// first `advance` numbers those without an MPDU are missing. How many it released, and how many are
+    /// missing.
     fn advance_by(
         &mut self,
         advance: u16,
         span: u16,
         mut arrives: Option<(u16, RxReorderMpdu<SLOT_CAPACITY>)>,
         mut out: impl FnMut(RxReorderMpdu<SLOT_CAPACITY>),
-    ) -> RxReorderMoved {
+    ) -> (Length<MAX_RX_REORDER_WINDOW>, u16) {
         let mut released = Length::ZERO;
         let mut missing = advance;
         // What is buffered lies within the window, however far it moves.
@@ -377,12 +415,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
         }
         self.head = self.position(span);
         self.next_sequence = self.next_sequence.wrapping_add(span);
-        RxReorderMoved {
-            released,
-            missing,
-            received: Received::Nothing,
-            held: self.occupied(),
-        }
+        (released, missing)
     }
 
     /// The MPDU at `distance` from the window's start, taken out.

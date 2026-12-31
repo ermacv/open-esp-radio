@@ -2,7 +2,7 @@
 //! lets it go, which its controller reads on another level.
 
 use super::clients_commanded::{A, a_handshake, on_clients, tell};
-use super::receive::{as_eapol, ciphered, from_client, meta, qos_data, tags, verified};
+use super::receive::{addba, as_eapol, ciphered, from_client, meta, qos_data, tags, verified};
 use super::sleep::{Beside, Two};
 use super::*;
 
@@ -135,5 +135,29 @@ fn first_data_does_not_hold_a_ring_that_drains() {
         let _ = engine.returned(&mut around.turn());
         assert_eq!(engine.reading(), Reading::Reads);
         assert_eq!(around.port.places_held(), 1, "the first data waits yet");
+    });
+}
+
+/// The reorder lets a client's EAPOL go and its data behind it, both at once: the data waits from that EAPOL on,
+/// and not from the one that came before.
+#[test]
+fn data_let_go_behind_eapol_waits_from_that_eapol_on() {
+    on_clients(|engine, mut around| {
+        a_handshake(engine, &mut around);
+        message4(engine, &mut around);
+        // Its management frames go under its key too.
+        let request = ciphered(&from_client(CLIENT_A, addba(100)), 1);
+        around.port.land(&request, verified());
+        let _ = engine.received(&mut around.turn());
+        sends(engine, &mut around, 101);
+        assert_eq!(around.port.places_held(), 1, "101 waits for 100");
+        assert_eq!(held(engine), 0);
+        around.pass(10_000);
+        let eapol = ciphered(&as_eapol(from_client(CLIENT_A, qos_data(100, 0))), 100);
+        around.port.land(&eapol, verified());
+        let _ = engine.received(&mut around.turn());
+        let came = Instant::from_micros(around.micros);
+        assert_eq!(held(engine), 0);
+        assert_eq!(engine.deadline(), came.checked_add(POLICY.first));
     });
 }
