@@ -472,7 +472,15 @@ impl Cycle {
                 match air {
                     Some(air) => Some(Raw::Air {
                         air,
-                        to: Self::address(Who::Nobody, third),
+                        // MEASURE: the color 63 goes to the board that answers, which tells what came.
+                        to: Self::address(
+                            if air.color == 63 {
+                                Who::Third
+                            } else {
+                                Who::Nobody
+                            },
+                            third,
+                        ),
                         rest_millis,
                     }),
                     None => None,

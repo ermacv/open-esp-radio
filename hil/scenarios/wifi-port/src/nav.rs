@@ -24,6 +24,11 @@ pub(crate) const CASES: Group = Group::built(
             run: two_navs,
         },
         Case {
+            name: "navs-field",
+            within: Duration::from_secs(60),
+            run: navs_field,
+        },
+        Case {
             name: "navs-whole",
             within: Duration::from_secs(180),
             run: navs_whole,
@@ -158,6 +163,41 @@ const WHOLE: [Whole; 17] = [
     ),
     ("again-none", [NOBODY; 2], None, true),
 ];
+
+/// MEASURE: what became of the field: as it stands in the sender's word, and as it came to the other board.
+fn navs_field(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    use oer_hil_services_wifi_port::WatchChannel;
+    let [_, speaks] = STATIONS;
+    meet(cx, Width::Mhz20)?;
+    let listening = ear::the_laptop_listens(cx, "navs-field.pcap", CHANNEL)?;
+    for txop in [57_u8, 0, 1, 2, 125, 127] {
+        let cycle = Cycle {
+            reserves: None,
+            ended_by: None,
+            airs: [air(63, txop, false), NOBODY],
+            rest_millis: 2,
+            trigger: None,
+            after_millis: 0,
+            times: 5,
+        };
+        let went = cx.device(speaks)?.call(cycles(cycle), STEP)?;
+        let words = WatchChannel {
+            micros: 0xf200_0000,
+        };
+        let stands = cx.device(speaks)?.call(words, STEP)?;
+        let came = WatchChannel {
+            micros: 0xf080_0000 | 6 << 17,
+        };
+        let came = cx.device(AP)?.call(came, STEP)?;
+        keep(cx, speaks, &format!("field/{txop}-stands"), &stands);
+        keep(cx, AP, &format!("field/{txop}-came"), &came);
+        cx.measure(
+            format!("field/{txop}-went"),
+            serde_json::json!(format!("{went:?}")),
+        );
+    }
+    ear::heard(listening).map(|_| ())
+}
 
 fn navs_whole(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let [asks, speaks] = STATIONS;

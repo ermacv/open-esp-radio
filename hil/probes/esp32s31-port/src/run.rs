@@ -393,7 +393,17 @@ async fn live<'id, 'w>(
                         // MEASURE: 0xf0 in the highest octet turns one bit of the receiver's over: its place in 23:22, the word
                         // of the place in 13:5, its number in 4:0. Read and written with nothing between, in the task that
                         // makes the PHY's procedures too.
-                        if asked >> 24 == 0xf0 {
+                        if asked >> 24 == 0xf2 {
+                            // HE-SIG-A1 and -A2 of each queue, as they stand.
+                            let mut windows = [service::Window::default(); service::WINDOWS];
+                            for (at, window) in windows.iter_mut().take(8).enumerate() {
+                                use oer_portable_machine_mmio::measured_word;
+                                let bank = 0x2010_5190_usize.wrapping_add(at.wrapping_mul(0x7c));
+                                window.lasted = measured_word(bank);
+                                window.busy = measured_word(bank.wrapping_add(4));
+                            }
+                            Reply::Host(Answer::ChannelWatched(ChannelWatched::Watched(windows)))
+                        } else if asked >> 24 == 0xf0 {
                             let mut windows = [service::Window::default(); service::WINDOWS];
                             if asked >> 17 & 7 == 0 {
                                 let [told, ..] = &mut windows;
