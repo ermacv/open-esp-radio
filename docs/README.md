@@ -34,6 +34,8 @@ one home; a page that needs it links there and does not repeat it.
   [CLAUDE.md](../CLAUDE.md) and what holds it: the build, a stand run, a
   report, review or nothing.
 - [Hardware memory](hardware-memory.md): memory the hardware shares.
+- [What the Wi-Fi MAC can do](wifi-mac-abilities.md): each ability, HE's above all: what a
+  board has shown, what is not known and what did not come.
 
 A recovered fact lies beside what it tells of: in a chip's `registers/evidence/`
 and `vendor/` below [soc](../soc/), in a unit's `facts/` below [ip](../ip/).

@@ -299,13 +299,13 @@ where
         reads,
     } = around;
     let mut between = Between::FIRST;
+    let mut came = data::look(port, network, timer).await;
     loop {
         let passed = poll_fn(|cx| {
             // Before the lanes are looked into: what is put there from here on wakes this task.
             told.register(cx);
             up.take_read();
             let now = timer.now();
-            let came = data::Came::poll(port, network, cx, now);
             let mut turn = Turn::<P, (N, V, Up<'_, OfUnits, P::Lent, P::Meta, PEERS, UNITS>, D)> {
                 port,
                 network,
@@ -326,10 +326,42 @@ where
             return released;
         }
         between = passed.between;
-        if between.goes_on() {
-            continue;
-        }
-        pinned!(mut came = data::wait(engine, port, network, between.data, timer));
+        came = next(engine, port, network, between, timer).await;
+    }
+}
+
+/// What the pass behind the one that left `between` is over: what came by now, where that has work already, and else
+/// what ends the wait for it.
+async fn next<
+    'r,
+    'id: 'r,
+    P,
+    S,
+    const PEERS: usize,
+    const LENT: usize,
+    const MSDU: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+    const STAGING: usize,
+>(
+    engine: &Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
+    port: &mut P,
+    network: &mut impl NetworkWake,
+    between: Between,
+    timer: &impl Timer,
+) -> data::Came
+where
+    P: EnginePort<'id, PEERS, BYTES, FRAMES> + PortWake<'id>,
+    P::Ack: Copy,
+    P::BlockAck: Copy,
+    P::Denial: Copy,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
+{
+    if between.goes_on() {
+        return data::look(port, network, timer).await;
+    }
+    {
+        pinned!(mut waited = data::wait(engine, port, network, between.data, timer));
         pinned!(
             mut moves = async {
                 match between.until {
@@ -338,13 +370,23 @@ where
                 }
             }
         );
-        // The first `Ready` ends the wait: neither is polled after its end. What came is asked anew.
-        poll_fn(|cx| {
-            if came.as_mut().poll(cx).is_ready() {
-                return Poll::Ready(());
-            }
-            moves.as_mut().poll(cx)
+        // The first `Ready` ends the wait: neither is polled after its end.
+        let ended = poll_fn(|cx| match waited.as_mut().poll(cx) {
+            Poll::Ready(came) => Poll::Ready(Ended::Came(came)),
+            Poll::Pending => moves.as_mut().poll(cx).map(|()| Ended::Moves),
         })
         .await;
+        if let Ended::Came(came) = ended {
+            return came;
+        }
     }
+    data::look(port, network, timer).await
+}
+
+/// What ended the wait for a pass.
+enum Ended {
+    /// A source, a deadline or a wake, and what the sources said then.
+    Came(data::Came),
+    /// The instant of a move that is under way.
+    Moves,
 }

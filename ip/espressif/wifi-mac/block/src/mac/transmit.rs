@@ -1423,7 +1423,8 @@ impl<P: Placement> Mac<P> {
         // `libpp[hal_mac_tx.o]::mac_tx_set_hesig`. That leaf always publishes the complete word,
         // then sets or clears bit 28 through a fresh-read RMW. A missing
         // software image is not "no HE-Control": it deliberately leaves the
-        // hardware-generated BSR path selected.
+        // hardware-generated BSR path selected, which writes for a queue prepared for a Trigger and else sends this word
+        // (`HW_WIFIMAC_BSR_CONTROL_OF_A_PREPARED_QUEUE_20261231`).
         let (he_control, software_he_control_enabled) = parameters
             .software_he_control
             .map_or((0, false), |MacHeControl(image)| (image, true));

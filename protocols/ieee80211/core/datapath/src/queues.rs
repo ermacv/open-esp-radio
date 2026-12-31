@@ -569,6 +569,11 @@ impl<const PEERS: usize> TxQueues<PEERS> {
     ///
     /// Longest run: the peers that owe and those that ask, whatever places there are.
     pub fn level(&mut self, asking: &QueueSet<PEERS>) {
+        // Nobody's account is above nought: only who asked is remembered, for the next time.
+        if self.peers_owing.iter().all(|owing| owing.is_empty()) && self.owing.is_empty() {
+            self.asked.clone_from(asking);
+            return;
+        }
         let (asked, asks) = (self.asked.by_category(), asking.by_category());
         let owing_now = self.owing.by_category();
         for category in WmmAccessCategory::ALL {
@@ -619,6 +624,9 @@ impl<const PEERS: usize> TxQueues<PEERS> {
     pub fn least_air(&self, among: &QueueSet<PEERS>) -> Option<QueueId<PEERS>> {
         // The highest category any ready queue holds.
         let any = among.of_any();
+        if any.is_empty() {
+            return None;
+        }
         let highest = CATEGORIES
             .into_iter()
             .find(|category| !any.both(Priorities::of(*category)).is_empty())?;
