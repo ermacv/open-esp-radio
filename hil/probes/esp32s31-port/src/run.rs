@@ -788,12 +788,30 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 let Some(frame) = asked.frame(at, third) else {
                     continue;
                 };
+                let frame = match frame {
+                    service::Raw::Trigger {
+                        to,
+                        aid,
+                        sense,
+                        target,
+                        after_millis,
+                        ..
+                    } if cfg!(feature = "access-point") => service::Raw::Trigger {
+                        ap: self.identity.ap.get().octets(),
+                        to,
+                        aid,
+                        sense,
+                        target,
+                        after_millis,
+                    },
+                    frame => frame,
+                };
                 match role::raw(self.on(timer.now()), &frame) {
                     Ok(owed) => self.owed = self.owed.and(owed),
                     Err(refusal) => return Probed::Refused(refusal),
                 }
                 loop {
-                    let (owed, end) = role::probed(self.on(timer.now()));
+                    let (owed, end) = role::asked(self.on(timer.now()));
                     self.owed = self.owed.and(owed);
                     if end.is_some() {
                         went = went.saturating_add(1);
@@ -875,6 +893,22 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         match asked.measure {
             Some(service::Measure::Cycle(cycle)) => return self.cycles(&cycle, timer).await,
             Some(service::Measure::Count(install)) => return self.triggers(install),
+            Some(service::Measure::Heard(at)) => {
+                use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::staged::{
+                    FORMATS, LAST_TB,
+                };
+                let from = usize::from(at) * 2;
+                let word = |at: usize| {
+                    let place = match at.checked_sub(64) {
+                        Some(format) => FORMATS.get(format),
+                        None => LAST_TB.get(at),
+                    };
+                    place.map_or(0, |word| word.load(core::sync::atomic::Ordering::SeqCst))
+                };
+                let [a, b, c, d] = word(from).to_le_bytes();
+                let [e, f, g, h] = word(from + 1).to_le_bytes();
+                return Probed::Counts([[a, b], [c, d], [e, f], [g, h]].map(u16::from_le_bytes));
+            }
             None => {}
         }
         if !(1..=service::MOST_FRAMES).contains(&asked.frames) {

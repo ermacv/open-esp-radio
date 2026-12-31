@@ -14,8 +14,8 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 
 use super::as_access_point::{AGREEMENTS, leaves};
 pub(crate) use super::as_access_point::{
-    asked, asks, end_bss, join, names, next, numbered, opens, refusals, renew, start_bss, unlink,
-    unnames,
+    asked, asks, end_bss, join, names, next, numbered, opens, raw, refusals, renew, start_bss,
+    unlink, unnames,
 };
 use super::{BUDGET, CLIENTS, InterfaceNow, LENT, MSDU, On, RECEIVE, WINDOW, policy};
 use crate::ends::{Crossing, Ends, Steadily, Steady};
@@ -82,14 +82,6 @@ pub(crate) const fn probe(
     _on: On<'_, '_, '_, '_, '_>,
     _own: [u8; 6],
     _key: Option<Key>,
-) -> Result<Rest, Refusal> {
-    Err(Refusal::Role)
-}
-
-/// MEASURE.
-pub(crate) const fn raw(
-    _on: On<'_, '_, '_, '_, '_>,
-    _frame: &oer_hil_services_wifi_port::Raw,
 ) -> Result<Rest, Refusal> {
     Err(Refusal::Role)
 }

@@ -223,6 +223,60 @@ pub(crate) fn asks(
     ))
 }
 
+/// MEASURE: give the engine a frame of the host's.
+pub(crate) fn raw(
+    on: On<'_, '_, '_, '_, '_>,
+    asked: &oer_hil_services_wifi_port::Raw,
+) -> Result<Rest, Refusal> {
+    use oer_hil_services_wifi_port::Goes;
+    let until = on
+        .now
+        .checked_add(Duration::from_millis(100))
+        .ok_or(Refusal::StepFailed)?;
+    let (zeroes, goes, _) = asked.goes();
+    let written = asked.octets();
+    let (rate, reserves) = match goes {
+        Goes::Alone => (oer_protocols_ieee80211_wire::phy::LegacyRate::Ofdm6M, 0),
+        Goes::ByRts => (oer_protocols_ieee80211_wire::phy::LegacyRate::Dsss1M, 1),
+        Goes::ByWideRts => (oer_protocols_ieee80211_wire::phy::LegacyRate::Ofdm6M, 2),
+    };
+    let order = oer_protocols_ieee80211_core_datapath::engine::FrameOrder {
+        class: oer_protocols_ieee80211_core_datapath::engine::FrameClass::Probe,
+        sealed: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
+        plan: oer_protocols_ieee80211_contracts_lower_mac::ManagementTxPlan::new(
+            rate,
+            core::num::NonZeroU8::MIN,
+        ),
+        until,
+        goes: oer_protocols_ieee80211_core_datapath::engine::FrameGoes::Home,
+    };
+    let block = on.port.lend_block().map_err(|_| Refusal::StepFailed)?;
+    let encoded =
+        oer_protocols_ieee80211_core_datapath::engine::GivenFrame::encode(block, order, |octets| {
+            let length = written.len().checked_add(zeroes.into())?;
+            let frame = octets.get_mut(..length)?;
+            let every = written.iter().copied().chain(core::iter::repeat(0));
+            for (place, octet) in frame.iter_mut().zip(every) {
+                *place = octet;
+            }
+            Some(frame)
+        });
+    let frame = match encoded {
+        Ok(frame) => frame,
+        Err(block) => {
+            on.port.block_unused(block);
+            return Err(Refusal::StepFailed);
+        }
+    };
+    oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::RESERVES
+        .store(reserves, core::sync::atomic::Ordering::SeqCst);
+    let [ticket, ..] = BssTickets::of([(); BSS_COMMANDS]).frames;
+    Ok(on.engine.bss(
+        BssCommand::Frame(ticket, FrameTo::Nobodys, frame),
+        &mut on.ends.turn(on.port, on.now),
+    ))
+}
+
 /// What the ADDBA Request came to, once it ended, and what is left to do.
 pub(crate) fn asked(on: On<'_, '_, '_, '_, '_>) -> (Rest, Option<FrameEnd>) {
     let owed = on.engine.clients_follow(&mut on.ends.turn(on.port, on.now));

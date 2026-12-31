@@ -307,6 +307,7 @@ pub enum Raw {
         to: [u8; 6],
         aid: u16,
         sense: bool,
+        target: u8,
         after_millis: u8,
     },
 }
@@ -331,7 +332,12 @@ impl Raw {
                 put(of);
             }
             Self::Trigger {
-                ap, to, aid, sense, ..
+                ap,
+                to,
+                aid,
+                sense,
+                target,
+                ..
             } => {
                 let common = 244_u64 << 4
                     | u64::from(*sense) << 17
@@ -339,7 +345,8 @@ impl Raw {
                     | 20 << 28
                     | 1 << 36
                     | 0x1ff << 54;
-                let [a, b, c, d, e, ..] = (u64::from(*aid) | 61 << 13 | 60 << 32).to_le_bytes();
+                let [a, b, c, d, e, ..] =
+                    (u64::from(*aid) | 61 << 13 | u64::from(*target) << 32).to_le_bytes();
                 put(&[0x24, 0, 0, 0]);
                 put(to);
                 put(ap);
@@ -389,6 +396,8 @@ pub struct Cycle {
     pub ended_by: Option<Who>,
     /// The Trigger, where there is one: whether it asks for carrier sense.
     pub trigger: Option<bool>,
+    /// The level at which the access point asks to hear the answer, as the field has it: 110 above the dBm.
+    pub target: u8,
     pub after_millis: u8,
     pub times: u8,
 }
@@ -433,6 +442,7 @@ impl Cycle {
                     to: [0xff; 6],
                     aid: Self::AID,
                     sense,
+                    target: self.target,
                     after_millis: self.after_millis,
                 }),
                 None => None,
@@ -446,6 +456,8 @@ impl Cycle {
 pub enum Measure {
     /// How many of its frames ended is the answer.
     Cycle(Cycle),
+    /// Eight octets of what was heard: of the last HE TB from this eighth on; from 32 on, the units of two formats.
+    Heard(u8),
     /// The counts, behind an HE association of this identifier where one is named.
     Count(Option<u16>),
 }

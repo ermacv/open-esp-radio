@@ -588,6 +588,29 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
     }
 }
 
+/// MEASURE: how many units came in each format, and the last of HE TB: its receive header and the head of its frame.
+pub static FORMATS: [core::sync::atomic::AtomicU32; 16] =
+    [const { core::sync::atomic::AtomicU32::new(0) }; 16];
+/// MEASURE.
+pub static LAST_TB: [core::sync::atomic::AtomicU32; 28] =
+    [const { core::sync::atomic::AtomicU32::new(0) }; 28];
+
+fn heard(header: &[u8; HEADER], bytes: &[u8]) {
+    use core::sync::atomic::Ordering::SeqCst;
+    let format = usize::from(header.get(0x25).copied().unwrap_or(0) >> 4);
+    if let Some(count) = FORMATS.get(format) {
+        count.fetch_add(1, SeqCst);
+    }
+    if format == 7 {
+        let octets = header.iter().chain(bytes).copied();
+        let mut octets = octets.chain(core::iter::repeat(0));
+        for place in &LAST_TB {
+            let word: [u8; 4] = core::array::from_fn(|_| octets.next().unwrap_or(0));
+            place.store(u32::from_le_bytes(word), SeqCst);
+        }
+    }
+}
+
 /// Say in `unit` what the unit behind `header` is, of which the ring wrote `written` octets at the
 /// head of `bytes`, and the evidence of it: its frame's octets, or why it goes back, with which
 /// `unit` says nothing.
@@ -599,6 +622,8 @@ fn read(
     reception: &impl Reception,
     unit: &mut Staged<UnitMeta>,
 ) -> Result<Length<{ u16::MAX as usize }>, Why> {
+    // MEASURE
+    heard(header, bytes);
     let vouched = received::frame(header, written).map_err(Why::Unvouched)?;
     let octets = vouched.octets;
     let frame = bytes.get(..octets.get()).ok_or(Why::LENGTH)?;
