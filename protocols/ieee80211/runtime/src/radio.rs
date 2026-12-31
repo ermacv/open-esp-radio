@@ -135,22 +135,6 @@ pub struct Served<'id> {
     pub released: Option<Released<'id>>,
 }
 
-impl Served<'_> {
-    /// What both leave, `next` behind this.
-    fn then(self, next: Self) -> Self {
-        Self {
-            // Each looks at the move anew.
-            until: next.until,
-            data: self.data.and(next.data),
-            controller: match self.controller {
-                Signal::Raised => Signal::Raised,
-                Signal::Quiet => next.controller,
-            },
-            released: self.released.or(next.released),
-        }
-    }
-}
-
 /// The engine as a party of the installation's machine, and what the machine told in one step: it
 /// says one thing at the most to the controller.
 struct Inside<'s, 'id, E, X: Surrounding, O> {
@@ -320,27 +304,43 @@ where
     F: FnMut(S::End),
     G: FnMut(S::Room),
 {
-    let mut first = Served {
+    let mut served = Served {
         until: None,
         data: owed,
         controller: Signal::Quiet,
         released: None,
     };
-    for (signal, input) in [
-        (came.data.port.needs_stop, Input::NeedsStop),
-        (came.network_stopped, Input::NetworkStopped),
-    ] {
-        if signal.is_raised() {
-            first = first.then(serve(level, input, engine, turn, others, cx));
-        }
+    if came.data.port.needs_stop.is_raised() {
+        serve(
+            level,
+            Input::NeedsStop,
+            engine,
+            turn,
+            others,
+            cx,
+            &mut served,
+        );
+    }
+    if came.network_stopped.is_raised() {
+        serve(
+            level,
+            Input::NetworkStopped,
+            engine,
+            turn,
+            others,
+            cx,
+            &mut served,
+        );
     }
     // From the indication on the port's facts are of a radio that stops.
-    first.data = data::turn(engine, first.data, came.data, turn);
-    first.then(serve(level, Input::Turn, engine, turn, others, cx))
+    served.data = data::turn(engine, served.data, came.data, turn);
+    serve(level, Input::Turn, engine, turn, others, cx, &mut served);
+    served
 }
 
 /// What came goes to the installation's machine as `input`, a move under way has its turn, and then every
-/// command that lies in the lane is taken, as long as the radio is at rest between them.
+/// command that lies in the lane is taken, as long as the radio is at rest between them. What it leaves goes to `served`,
+/// behind what the last one left there; the instant of the move is told anew.
 fn serve<
     'r,
     'id: 'r,
@@ -364,8 +364,58 @@ fn serve<
     turn: &mut Turn<'_, P, X>,
     others: &mut Others<B, F, G>,
     cx: &mut Context<'_>,
-) -> Served<'id>
-where
+    served: &mut Served<'id>,
+) where
+    P: EnginePort<'id, PEERS, BYTES, FRAMES> + RadioPort<'id>,
+    P::Channel: Copy,
+    P::Ack: Copy,
+    P::BlockAck: Copy,
+    P::Denial: Copy,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + GivesBack,
+    X: Surrounds<'id, P, PEERS, MSDU>,
+    B: Beside,
+    F: FnMut(S::End),
+    G: FnMut(S::Room),
+{
+    follow(
+        level,
+        Next::Machine(input),
+        engine,
+        turn,
+        others,
+        cx,
+        served,
+    );
+    let moves = Next::Mover(mover::Input::Turn);
+    follow(level, moves, engine, turn, others, cx, served);
+}
+
+/// Carry `first` and all that comes of it, and then the lane's commands, until none is left.
+fn follow<
+    'r,
+    'id: 'r,
+    Lane,
+    P,
+    S,
+    X,
+    B,
+    F,
+    G,
+    const PEERS: usize,
+    const LENT: usize,
+    const MSDU: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+    const STAGING: usize,
+>(
+    level: &mut Level<'_, '_, 'id, Lane, P>,
+    first: Next<'id, P::Channel>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
+    turn: &mut Turn<'_, P, X>,
+    others: &mut Others<B, F, G>,
+    cx: &mut Context<'_>,
+    served: &mut Served<'id>,
+) where
     P: EnginePort<'id, PEERS, BYTES, FRAMES> + RadioPort<'id>,
     P::Channel: Copy,
     P::Ack: Copy,
@@ -384,87 +434,83 @@ where
         lane: RadioEnd { commands, ends },
     } = level;
     let now = turn.now;
-    let (mut until, mut released, mut data) = (None, None, Rest::Event);
-    let mut controller = Signal::Quiet;
-    let mut up = |ticket, word| {
-        ends.raise(ticket, word);
-        controller = Signal::Raised;
-    };
-    for first in [Next::Machine(input), Next::Mover(mover::Input::Turn)] {
-        let mut next = first;
-        loop {
-            let does = match next {
-                Next::Machine(input) => {
-                    let mut inside = Inside::<_, X, _> {
-                        engine: &mut *engine,
-                        network: turn.network,
-                        events: turn.events,
-                        told: turn.told,
-                        draws: turn.draws,
-                        now,
-                        others: &mut *others,
-                        data: Rest::Event,
-                        says: Says::Nothing,
-                    };
-                    let carried = drive(machine, input, turn.port, &mut inside, cx, now);
-                    data = data.and(carried.data).and(inside.data);
-                    next = match inside.says {
-                        // A request may be the move's.
-                        Says::Ended(Ended::Request(end, permit)) => {
-                            Next::Mover(mover::Input::Ended(end, permit))
-                        }
-                        Says::Ended(ended @ Ended::Released(_)) => {
-                            Next::Keeper(keeper::Input::Ended(ended))
-                        }
-                        Says::Interrupted => Next::Keeper(keeper::Input::Interrupted),
-                        Says::EndTokens(order) => Next::Keeper(keeper::Input::EndTokens(order)),
-                        Says::Nothing => Next::Lane,
-                    };
-                    continue;
-                }
-                Next::Mover(input) => {
-                    let (rests, owed) = walk(mover, input, machine, engine, turn.port, now);
-                    data = data.and(owed);
-                    until = None;
-                    next = match rests {
-                        Rests::Retune(request) => Next::Machine(Input::Request(request)),
-                        Rests::Ended(end) => Next::Keeper(keeper::Input::Moved(end)),
-                        Rests::Others(end, permit) => {
-                            Next::Keeper(keeper::Input::Ended(Ended::Request(end, permit)))
-                        }
-                        Rests::Away { back } => {
-                            until = Some(back);
-                            Next::Lane
-                        }
-                        Rests::Until(at) => {
-                            until = at;
-                            Next::Lane
-                        }
-                    };
-                    continue;
-                }
-                Next::Keeper(input) => keeper.step(input, &mut up),
-                Next::Lane => match keeper.take(|| commands.receive(), &mut up) {
-                    Some(does) => does,
-                    None => break,
-                },
-            };
-            next = match does {
-                Does::Nothing => Next::Lane,
-                Does::Ask(request) => Next::Machine(Input::Request(request)),
-                Does::Walk(input) => Next::Mover(input),
-                Does::TokensEnded(ended) => Next::Machine(Input::TokensEnded(ended)),
-                Does::Released(right) => {
-                    released = Some(right);
-                    Next::Lane
-                }
-            };
-        }
-    }
-    Served {
+    let Served {
         until,
         data,
         controller,
         released,
+    } = served;
+    let mut up = |ticket, word| {
+        ends.raise(ticket, word);
+        *controller = Signal::Raised;
+    };
+    let mut next = first;
+    loop {
+        let does = match next {
+            Next::Machine(input) => {
+                let mut inside = Inside::<_, X, _> {
+                    engine: &mut *engine,
+                    network: turn.network,
+                    events: turn.events,
+                    told: turn.told,
+                    draws: turn.draws,
+                    now,
+                    others: &mut *others,
+                    data: Rest::Event,
+                    says: Says::Nothing,
+                };
+                let carried = drive(machine, input, turn.port, &mut inside, cx, now);
+                *data = data.and(carried.data).and(inside.data);
+                next = match inside.says {
+                    // A request may be the move's.
+                    Says::Ended(Ended::Request(end, permit)) => {
+                        Next::Mover(mover::Input::Ended(end, permit))
+                    }
+                    Says::Ended(ended @ Ended::Released(_)) => {
+                        Next::Keeper(keeper::Input::Ended(ended))
+                    }
+                    Says::Interrupted => Next::Keeper(keeper::Input::Interrupted),
+                    Says::EndTokens(order) => Next::Keeper(keeper::Input::EndTokens(order)),
+                    Says::Nothing => Next::Lane,
+                };
+                continue;
+            }
+            Next::Mover(input) => {
+                let (rests, owed) = walk(mover, input, machine, engine, turn.port, now);
+                *data = data.and(owed);
+                *until = None;
+                next = match rests {
+                    Rests::Retune(request) => Next::Machine(Input::Request(request)),
+                    Rests::Ended(end) => Next::Keeper(keeper::Input::Moved(end)),
+                    Rests::Others(end, permit) => {
+                        Next::Keeper(keeper::Input::Ended(Ended::Request(end, permit)))
+                    }
+                    Rests::Away { back } => {
+                        *until = Some(back);
+                        Next::Lane
+                    }
+                    Rests::Until(at) => {
+                        *until = at;
+                        Next::Lane
+                    }
+                };
+                continue;
+            }
+            Next::Keeper(input) => keeper.step(input, &mut up),
+            Next::Lane => match keeper.take(|| commands.receive(), &mut up) {
+                Some(does) => does,
+                None => break,
+            },
+        };
+        next = match does {
+            Does::Nothing => Next::Lane,
+            Does::Ask(request) => Next::Machine(Input::Request(request)),
+            Does::Walk(input) => Next::Mover(input),
+            Does::TokensEnded(ended) => Next::Machine(Input::TokensEnded(ended)),
+            Does::Released(right) => {
+                *released = Some(right);
+                Next::Lane
+            }
+        };
     }
 }

@@ -495,7 +495,12 @@ pub(crate) fn count(
             mark: image.mark,
             seen: &seen,
         }),
-        Some(enters) => Behind::Chip(Box::new(Chip::new(image, (enters.chosen, at), &seen))),
+        Some(enters) => Behind::Chip(Box::new(Chip::new(
+            image,
+            (enters.chosen, at),
+            enters.aired,
+            &seen,
+        ))),
     };
     let mut counting = Counting {
         image,
@@ -544,9 +549,6 @@ pub(crate) fn count(
         }
         if let (Some(enters), Behind::Chip(chip)) = (image.enters, &port) {
             let at = machine.pc().get();
-            if at == enters.airs {
-                chip.airs()?;
-            }
             // The handler returns to who said that the MAC interrupts.
             if at == enters.interrupts && chip.interrupts() {
                 machine.go_on_at(enters.interrupt);

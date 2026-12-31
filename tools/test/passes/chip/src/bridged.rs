@@ -11,9 +11,7 @@ use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_time_values::Duration;
 use oer_protocols_bridges_ieee80211_ethernet::{Ends, Interface, Lanes, Marks, RadioEnd as _};
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, InterfaceRights, Running, Signal, TransmitGate,
-};
+use oer_protocols_ieee80211_contracts_lower_mac::{Signal, SupportedChannel};
 use oer_protocols_ieee80211_core_datapath::engine::Peer;
 use oer_protocols_ieee80211_core_datapath::network::{
     Answer, First, Gives, GivesPlaces, GrantWay, OnItsOwnHart, Receives, Room, Sends,
@@ -25,10 +23,10 @@ use oer_protocols_network_contracts_ethernet::{
     PortWakes as _, Priority, Taken, Way as Raises,
 };
 
-use crate::cases::around::{BEHIND, CLIENTS, PEERS, TYPE, client_address};
-use crate::cases::{LENT, MSDU, Played, Way, play};
-use crate::numbers::{AGREEMENTS, GROUPS};
-use crate::port::{ChipPort, PortLent, PortRoom};
+use crate::cases::around::{BEHIND, PEERS, TYPE, client_address};
+use crate::cases::{LENT, MSDU, OfTheLife, Played, Way, play};
+use crate::port::{Caps, ChipPort, PortLent, PortRoom};
+use crate::radio::Session;
 use crate::says::{asked, cases, mark};
 
 /// The units that the network has at once, and its places to copy into: the station image's.
@@ -286,15 +284,13 @@ impl NetworkWake for Bridged {
 /// The case that the evaluator asks for.
 pub(crate) fn run<'id>(
     port: &mut ChipPort<'_, 'id>,
-    rights: (
-        InterfaceRights<'id, AccessPoint, CLIENTS, GROUPS, AGREEMENTS>,
-        TransmitGate<'id>,
-    ),
-    running: Running<'id>,
+    life: OfTheLife<'id>,
+    session: Session<'_>,
+    channel: SupportedChannel<Caps>,
 ) -> ! {
     let (way, linked) = asked(&WAYS);
     let network = &mut Bridged::new(way.octets());
-    play(port, rights, running, network, (way, linked))
+    play(port, life, (session, channel), network, (way, linked))
 }
 
 cases! {
