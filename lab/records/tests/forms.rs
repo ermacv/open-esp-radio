@@ -519,6 +519,13 @@ fn a_router_operation_is_tagged_by_its_name() {
             },
             r#"{"he":{"width":"mhz40-above","basic":"to9"}}"#,
         ),
+        (
+            RouterFormat::He {
+                width: RouterChannelWidth::Mhz20,
+                basic: HeBasicSet::EightStreams,
+            },
+            r#"{"he":{"width":"mhz20","basic":"eight-streams"}}"#,
+        ),
     ] {
         form(&format, json);
     }

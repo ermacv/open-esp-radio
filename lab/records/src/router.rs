@@ -33,7 +33,7 @@ pub enum RouterFormat {
     },
 }
 
-/// The HE-MCSs that an HE network demands of each station, of one spatial stream.
+/// The HE-MCSs that an HE network demands of each station, of one spatial stream where no more is said.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HeBasicSet {
@@ -41,6 +41,8 @@ pub enum HeBasicSet {
     To7,
     To9,
     To11,
+    /// 0 to 7 of each of eight streams: the field of all zeroes, which the router has not itself.
+    EightStreams,
 }
 
 /// The guard interval of an HE PPDU.
