@@ -10,6 +10,7 @@ use oer_ip_ap_memory_octal_psram_block::{
     speeds::{self, Speed},
     write_pair,
 };
+use oer_ip_espressif_cache_block::{Discarded, Line, SyncEngine};
 use oer_ip_espressif_i2c_ana_mst_block::write_field;
 use oer_ip_espressif_spi_mem_s_block::{self as controller, EntryIndex, PsramMmu};
 use oer_ip_espressif_spi1_mem_s_block::{self as memspi3, Ended, PsramCommandPort};
@@ -21,7 +22,6 @@ use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_values_address_space::{Address, Offset};
 use oer_portable_values_bounded::{Index, bits::U32};
-use oer_soc_espressif_esp32s31_ip_cache_block::{Discarded, Line, SyncEngine};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     ReferenceDivider, ReferenceDividers, Reset,
 };
@@ -219,7 +219,7 @@ impl<P: Placement> MmuRegisters<{ controller::ENTRIES }, { controller::PAGE_BITS
 pub fn bring_up<K: Clock<Boot> + ?Sized>(
     devices: PsramDevices<'_>,
     mmu: PsramMmu<oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::PsramControllerPlaced>,
-    cache: SyncEngine<'_>,
+    cache: SyncEngine<'_, oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CachesPlaced>,
     profile: PsramProfile,
     waits: PsramWaits,
     deadline: &BootDeadline<'_, K>,

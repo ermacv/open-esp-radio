@@ -13,6 +13,9 @@
 use core::cell::Cell;
 use std::{boxed::Box, vec, vec::Vec};
 
+use oer_ip_espressif_cache_block::registers::{Control, dictionaries::IbusAccess};
+use oer_ip_espressif_cache_block::{CORE_0, L1Cache, Suspended};
+use oer_ip_espressif_cache_model::{Caches, Core, Fetch};
 use oer_ip_espressif_spi_mem_c_block::registers::{
     Controller as Spi0Words, mmu_item_content, spi_mem_cache_fctrl, spi_mem_clock, spi_mem_ctrl,
     spi_mem_ctrl2, spi_mem_din_mode, spi_mem_din_num, spi_mem_mmu_item_index,
@@ -36,13 +39,10 @@ use oer_portable_machine_model::{
 use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_portable_values_bounded::{Index, bits::U32};
-use oer_soc_espressif_esp32s31_ip_cache_block::{CORE_0, L1Cache, Suspended};
-use oer_soc_espressif_esp32s31_ip_cache_model::{Caches, Core, Fetch};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     ClockGate, FlashClock, FlashControllerClock, Reset,
 };
 use oer_soc_espressif_esp32s31_pac::{
-    cache::{CacheBoot, dictionaries::IbusAccess},
     hp_sys_clkrst::{HpSysClkrstFlashClock, flash_ctrl0},
     instances,
 };
@@ -472,7 +472,7 @@ impl Board {
             .filter(|access| access.direction == Direction::Write)
             .filter_map(|access| {
                 access.by(|at| {
-                    CacheBoot::<Hooked<'_, Probe, instances::Cache>>::new(Block::hooked(at))
+                    Control::<Hooked<'_, Probe, instances::Cache>>::new(Block::hooked(at))
                         .read_l1_icache_ctrl()
                         .l1_icache_shut_ibus0()
                 })
@@ -538,10 +538,7 @@ const CLOSED: Entry = INTERFACE.stores(0xc000_0005);
 
 impl Board {
     fn cache(&self) -> L1Cache<Placed<'_, instances::Cache>> {
-        L1Cache::new(CacheBoot::new(Block::hooked_at(
-            &self.log,
-            instances::Cache,
-        )))
+        L1Cache::new(Control::new(Block::hooked_at(&self.log, instances::Cache)))
     }
 
     /// Core 0's instruction fetch now.

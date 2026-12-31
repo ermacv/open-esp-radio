@@ -2088,6 +2088,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-hil-agent",
  "oer-hil-services-flash-reset",
+ "oer-ip-espressif-cache-block",
  "oer-ip-espressif-spi-mem-c-block",
  "oer-ip-espressif-spi1-mem-c-block",
  "oer-portable-machine-mmio",
@@ -2104,7 +2105,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-cache",
  "oer-soc-espressif-esp32s31-drivers-flash",
  "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-esp32s31-ip-cache-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-family-boot",
@@ -2122,6 +2122,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-hil-agent",
  "oer-hil-services-hart-1",
+ "oer-ip-espressif-cache-block",
  "oer-ip-espressif-systimer-access-order",
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
@@ -2138,7 +2139,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-drivers-cache",
  "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-esp32s31-ip-cache-block",
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-platform-layout",
@@ -2155,6 +2155,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-hil-agent",
  "oer-hil-services-hart-extensions",
+ "oer-ip-espressif-cache-block",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
@@ -2164,7 +2165,6 @@ dependencies = [
  "oer-protocols-hil-agent",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-esp32s31-ip-cache-block",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
@@ -2721,6 +2721,32 @@ dependencies = [
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "zeroize",
+]
+
+[[package]]
+name = "oer-ip-espressif-cache-block"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "oer-build-registers-shape",
+ "oer-ip-espressif-cache-model",
+ "oer-ip-espressif-testing-words",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-values-bounded",
+ "oer-portable-values-counter",
+]
+
+[[package]]
+name = "oer-ip-espressif-cache-model"
+version = "0.1.0"
+dependencies = [
+ "oer-ip-espressif-cache-block",
+ "oer-ip-espressif-testing-words",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-time-values",
+ "oer-portable-values-address-space",
 ]
 
 [[package]]
@@ -4318,12 +4344,12 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-drivers-cache"
 version = "0.1.0"
 dependencies = [
+ "oer-ip-espressif-cache-block",
+ "oer-ip-espressif-cache-model",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
- "oer-soc-espressif-esp32s31-ip-cache-block",
- "oer-soc-espressif-esp32s31-ip-cache-model",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
@@ -4353,6 +4379,8 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-drivers-flash"
 version = "0.1.0"
 dependencies = [
+ "oer-ip-espressif-cache-block",
+ "oer-ip-espressif-cache-model",
  "oer-ip-espressif-spi-mem-c-block",
  "oer-ip-espressif-spi1-mem-c-block",
  "oer-ip-espressif-spi1-mem-c-model",
@@ -4364,8 +4392,6 @@ dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
- "oer-soc-espressif-esp32s31-ip-cache-block",
- "oer-soc-espressif-esp32s31-ip-cache-model",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-knowledge",
  "oer-soc-espressif-esp32s31-pac",
@@ -4399,6 +4425,8 @@ dependencies = [
  "bytemuck",
  "oer-ip-ap-memory-octal-psram-block",
  "oer-ip-ap-memory-octal-psram-model",
+ "oer-ip-espressif-cache-block",
+ "oer-ip-espressif-cache-model",
  "oer-ip-espressif-i2c-ana-mst-block",
  "oer-ip-espressif-i2c-ana-mst-model",
  "oer-ip-espressif-spi-mem-s-block",
@@ -4413,8 +4441,6 @@ dependencies = [
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
- "oer-soc-espressif-esp32s31-ip-cache-block",
- "oer-soc-espressif-esp32s31-ip-cache-model",
  "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block",
@@ -4593,6 +4619,7 @@ dependencies = [
  "oer-build-chip-facts",
  "oer-build-chip-render",
  "oer-ip-espressif-aes-block",
+ "oer-ip-espressif-cache-block",
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-i2c-ana-mst-block",
  "oer-ip-espressif-lp-ana-block",
@@ -4621,7 +4648,6 @@ dependencies = [
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-soc-espressif-esp32s31-ip-bus-monitor-block",
- "oer-soc-espressif-esp32s31-ip-cache-block",
  "oer-soc-espressif-esp32s31-ip-efuse-block",
  "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-block",
@@ -4722,33 +4748,6 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
- "oer-soc-espressif-esp32s31-pac",
- "oer-soc-espressif-esp32s31-testing-models",
-]
-
-[[package]]
-name = "oer-soc-espressif-esp32s31-ip-cache-block"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "oer-portable-machine-mmio",
- "oer-portable-machine-model",
- "oer-portable-values-bounded",
- "oer-portable-values-counter",
- "oer-soc-espressif-esp32s31-ip-cache-model",
- "oer-soc-espressif-esp32s31-knowledge",
- "oer-soc-espressif-esp32s31-pac",
- "oer-soc-espressif-esp32s31-testing-models",
-]
-
-[[package]]
-name = "oer-soc-espressif-esp32s31-ip-cache-model"
-version = "0.1.0"
-dependencies = [
- "oer-portable-machine-mmio",
- "oer-portable-machine-model",
- "oer-portable-time-values",
- "oer-portable-values-address-space",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
 ]
@@ -4909,6 +4908,7 @@ dependencies = [
  "bytemuck",
  "oer-build-registers-model",
  "oer-ip-espressif-aes-block",
+ "oer-ip-espressif-cache-block",
  "oer-ip-espressif-coex-block",
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-fe-block",
@@ -5332,6 +5332,7 @@ dependencies = [
  "oer-build-repository-checkout",
  "oer-build-repository-owners",
  "oer-build-repository-toolchain",
+ "oer-ip-espressif-cache-block",
  "oer-ip-espressif-wifi-mac-block",
  "oer-ip-espressif-wifi-mac-model",
  "oer-os-command-line",
@@ -5342,7 +5343,6 @@ dependencies = [
  "oer-portable-memory-dma",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
- "oer-soc-espressif-esp32s31-ip-cache-block",
  "oer-soc-espressif-esp32s31-testing-models",
 ]
 

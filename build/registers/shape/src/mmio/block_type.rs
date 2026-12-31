@@ -370,8 +370,8 @@ fn fields(file: &mut TypeFile, path: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-/// Check the type's dictionaries and give every field its values: its own
-/// list, or the dictionary it names. A field never names a dictionary and
+/// Check the type's dictionaries and flag sets and give every field its values: its own
+/// list, or the dictionary or the set it names. A field never names a dictionary and
 /// lists values, names no dictionary the type lacks, and has the
 /// dictionary's width.
 fn resolve_dictionaries(
@@ -405,6 +405,32 @@ fn resolve_dictionaries(
             ))));
         }
     }
+    let mut sets = BTreeMap::new();
+    for flags in &file.flags {
+        let entity = format!("{name}.{}", flags.name);
+        check_flags(context, &entity, flags)?;
+        for taken in [&flags.name, &flags.flag] {
+            let twice = sets.contains_key(taken)
+                || dictionaries.contains_key(taken)
+                || definitions
+                    .dictionaries
+                    .iter()
+                    .any(|chip| chip.name == *taken)
+                || definitions
+                    .flags
+                    .iter()
+                    .any(|chip| chip.name == *taken || chip.flag == *taken);
+            if twice {
+                return Err(context.error(
+                    &entity,
+                    ErrorKind::Duplicate(format!(
+                        "{taken}, a dictionary's or a flag set's: one definition"
+                    )),
+                ));
+            }
+            sets.insert(taken.clone(), flags);
+        }
+    }
     let registers = file
         .registers
         .iter_mut()
@@ -420,10 +446,14 @@ fn resolve_dictionaries(
         for field in &mut register.fields {
             let entity = format!("{name}.{prefix}{}.{}", register.name, field.name);
             if let Some(set) = &field.declared_flags {
-                let Some(flags) = definitions.flags.iter().find(|flags| flags.name == *set) else {
+                let chip = definitions.flags.iter().find(|flags| flags.name == *set);
+                let own = sets.get(set).copied().filter(|flags| flags.name == *set);
+                let Some(flags) = own.or(chip) else {
                     return Err(context.error(
                         &entity,
-                        ErrorKind::Values(format!("names no flag set of the chip: {set}")),
+                        ErrorKind::Values(format!(
+                            "names no flag set of the type or the chip: {set}"
+                        )),
                     ));
                 };
                 let (_, field_width) =
@@ -441,6 +471,7 @@ fn resolve_dictionaries(
                         )),
                     ));
                 }
+                field.chip_flags = chip.is_some();
                 field.flags = Some(flags.clone());
                 continue;
             }
