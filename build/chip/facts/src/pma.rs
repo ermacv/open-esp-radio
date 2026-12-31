@@ -50,7 +50,8 @@ pub struct PmaWrite {
 /// nothing in the window, so it is closed to it unless the image says otherwise.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum FlashWindow {
-    /// No access: a load there is a fault, as above the PSRAM.
+    /// No access: a load there is a fault, as above the PSRAM. A reset clears the entries, so the
+    /// next start reads the flash all the same (HW_S31_PMA_ENTRIES_AFTER_A_RESET_20261231).
     #[default]
     Closed,
     /// All of it, the unmapped pages too, whose loads give a word that nobody wrote
