@@ -17,7 +17,12 @@ use crate::network::{Listens, Network, SECONDARY};
 use crate::station::{joins, leases_in, names, stands};
 use crate::{LINK, leaves, traffic};
 
-pub const CASES: [Case; 6] = [
+pub const CASES: [Case; 7] = [
+    Case {
+        name: "stbc-of-the-laptop",
+        within: Duration::from_secs(150),
+        run: stbc_of_the_laptop,
+    },
     Case {
         name: "stbc",
         within: Duration::from_secs(240),
@@ -264,6 +269,22 @@ fn stbc(cx: &mut Cx<'_>) -> Result<(), Failure> {
         cx.measure(format!("row-{row}-{mbit}"), told);
         let says = Network::second_state(cx, &format!("says-{row}"))?;
         cx.measure(format!("says-{row}"), json!(says));
+    }
+    leaves(cx)?;
+    let _file = ear.octets()?;
+    serves.end(ENDS).map(|_| ())
+}
+
+/// MEASURE (tasks/772, 10): the same in a network of the laptop's, whose radio has two antennas; the router listens.
+fn stbc_of_the_laptop(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (network, serves) = Network::plain_of_the_laptop(cx, "network")?;
+    names(cx, &network, Security::Wpa2, network.passphrase())?;
+    let ear = Listens::whole_by_the_router(cx, "stbc.pcap")?;
+    joins(cx, LINK)?;
+    let address = leases_in(cx, LINK, SERVED_ADDRESS)?;
+    for (row, mbit) in [2_u64, 20, 60].into_iter().enumerate() {
+        let told = crate::measured::told_of_the_second(cx, address, mbit * 1_000_000)?;
+        cx.measure(format!("row-{row}-{mbit}"), told);
     }
     leaves(cx)?;
     let _file = ear.octets()?;

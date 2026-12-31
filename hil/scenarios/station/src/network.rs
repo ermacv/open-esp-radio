@@ -276,6 +276,30 @@ impl Network {
         Ok((network, serves))
     }
 
+    /// MEASURE: one of the laptop's by WPA2, HT, 20 MHz wide.
+    pub fn plain_of_the_laptop(cx: &mut Cx<'_>, name: &str) -> Result<(Self, Operating), Failure> {
+        let network = Self::drawn()?;
+        let serves = cx.operate(
+            name,
+            Operation::Laptop {
+                request: LaptopOperation::Serve {
+                    ssid: network.name.clone(),
+                    passphrase: network.passphrase.clone(),
+                    channel: CHANNEL,
+                    network: LaptopNetwork::Ht {
+                        width: RouterChannelWidth::Mhz20,
+                        security: RouterSecurity::Wpa2(ManagementProtection::Offered),
+                        coexistence: LaptopCoexistence::Ignored,
+                        beacons: LaptopBeacons::Open,
+                        name: LaptopName::Unsaid,
+                    },
+                },
+            },
+        )?;
+        serves.ready(SERVED)?;
+        Ok((network, serves))
+    }
+
     /// MEASURE: one of the second router's by WPA2, 20 MHz wide whoever is there.
     pub fn of_the_second_router(cx: &mut Cx<'_>, name: &str) -> Result<(Self, Operating), Failure> {
         let network = Self::drawn()?;
