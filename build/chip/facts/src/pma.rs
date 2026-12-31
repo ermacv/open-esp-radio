@@ -6,7 +6,7 @@
 use alloc::{format, string::String, vec::Vec};
 
 use crate::{Facts, Result};
-use crate::{PmaAccess, PmaCsrs, PmaRange, PmaRegion, RegionAccess};
+use crate::{MemoryPlace, PmaAccess, PmaCsrs, PmaRange, PmaRegion, RegionAccess, RegionName};
 
 /// One programmed entry: its byte end (the address CSR holds it shifted) and
 /// configuration. The entry covers the previous entry's end, or zero, up to
@@ -25,13 +25,56 @@ pub struct PmaEntry {
 pub struct Pma {
     pub csrs: PmaCsrs,
     pub entries: Vec<PmaEntry>,
+    /// The number of the entry of the flash's window (`flash-xip`), whose end or access is
+    /// another in each of the image's two programs.
+    flash: u16,
+}
+
+/// What a write of the chain puts into its CSR.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PmaValue {
+    Word(u32),
+    /// The end of what the bootstrap's image has in the flash's window, as an address CSR holds
+    /// it: the bootstrap's link alone knows it (`[link.symbols] flash-end`).
+    FlashEnd,
 }
 
 /// A write the entry makes: a CSR and its value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PmaWrite {
     pub csr: u16,
-    pub value: u32,
+    pub value: PmaValue,
+}
+
+/// What an image's program has of the flash's window. The program lies in the PSRAM and has
+/// nothing in the window, so it is closed to it unless the image says otherwise.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FlashWindow {
+    /// No access: a load there is a fault, as above the PSRAM.
+    #[default]
+    Closed,
+    /// All of it, the unmapped pages too, whose loads give a word that nobody wrote
+    /// (HW_S31_UNMAPPED_LOAD_20261224).
+    Open,
+}
+
+impl FlashWindow {
+    /// The variable that carries it to the runtime's build script.
+    pub const ENVIRONMENT: &'static str = "OPEN_RADIO_FLASH_WINDOW";
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Closed => "closed",
+            Self::Open => "open",
+        }
+    }
+
+    /// The one of `name`.
+    pub fn named(name: &str) -> Option<Self> {
+        [Self::Closed, Self::Open]
+            .into_iter()
+            .find(|window| window.name() == name)
+    }
 }
 
 /// A named range of the chain with its bounds and access: what a hart
@@ -105,27 +148,13 @@ impl Pma {
             )
             .into());
         }
-        let configuration = |access: PmaAccess, cached: bool| {
-            let (read, write, execute) = access.bits();
-            let mut config = csrs.top_of_range | csrs.enable;
-            for (set, bit) in [
-                (read, csrs.read),
-                (write, csrs.write),
-                (execute, csrs.execute),
-                (!cached, csrs.noncacheable),
-            ] {
-                if set {
-                    config |= bit;
-                }
-            }
-            config
-        };
         let gap = |end: u32| PmaEntry {
             name: "gap".into(),
             end,
-            config: configuration(PmaAccess::None, false),
+            config: configuration(csrs, PmaAccess::None, false),
         };
         let mut entries = Vec::new();
+        let mut flash = None;
         let mut previous = 0_u32;
         for range in ranges {
             let (start, end, access, cached) = resolve(range, memory)?;
@@ -146,10 +175,14 @@ impl Pma {
             if start > previous {
                 entries.push(gap(start));
             }
+            if matches!(range, PmaRange::Region(PmaRegion { region, .. }) if *region == MemoryPlace::Mapped(RegionName::FlashXip))
+            {
+                flash = u16::try_from(entries.len()).ok();
+            }
             entries.push(PmaEntry {
                 name: range.name().into(),
                 end,
-                config: configuration(access, cached),
+                config: configuration(csrs, access, cached),
             });
             previous = end;
         }
@@ -166,34 +199,109 @@ impl Pma {
             )
             .into());
         }
-        Ok(Self { csrs, entries })
+        let flash = flash.ok_or_else(|| missing("a range of the region `flash-xip`"))?;
+        Ok(Self {
+            csrs,
+            entries,
+            flash,
+        })
+    }
+
+    /// The bootstrap's writes, in order: of the flash's window it has what lies below its
+    /// image's end.
+    pub fn bootstrap(&self) -> Vec<PmaWrite> {
+        self.chain(|number, entry| {
+            let end = if number == self.flash {
+                PmaValue::FlashEnd
+            } else {
+                self.address(entry.end)
+            };
+            (end, entry.config)
+        })
+    }
+
+    /// The writes of a secondary hart's entry, in order: that hart runs the program alone.
+    pub fn secondary(&self, window: FlashWindow) -> Vec<PmaWrite> {
+        self.chain(|number, entry| {
+            let config = match window {
+                FlashWindow::Closed if number == self.flash => self.without_access(),
+                FlashWindow::Closed | FlashWindow::Open => entry.config,
+            };
+            (self.address(entry.end), config)
+        })
+    }
+
+    /// The one write by which the boot hart goes from the bootstrap's chain to the program's.
+    /// The entry of the window stays where it is in the chain, so no other one is written.
+    pub fn handed_over(&self, window: FlashWindow) -> PmaWrite {
+        match window {
+            FlashWindow::Closed => PmaWrite {
+                csr: self.csrs.cfg_csr.saturating_add(self.flash),
+                value: PmaValue::Word(self.without_access()),
+            },
+            FlashWindow::Open => PmaWrite {
+                csr: self.csrs.addr_csr.saturating_add(self.flash),
+                value: self
+                    .entries
+                    .get(usize::from(self.flash))
+                    .map_or(PmaValue::FlashEnd, |entry| self.address(entry.end)),
+            },
+        }
+    }
+
+    /// The configuration of an entry that gives nothing.
+    fn without_access(&self) -> u32 {
+        configuration(self.csrs, PmaAccess::None, false)
+    }
+
+    /// `end` as an address CSR holds it.
+    fn address(&self, end: u32) -> PmaValue {
+        PmaValue::Word(
+            end.checked_shr(u32::from(self.csrs.address_shift))
+                .unwrap_or(0),
+        )
     }
 
     /// Every write in order: each entry disabled, then the chain ascending,
-    /// an entry's address before its configuration.
-    pub fn writes(&self) -> Vec<PmaWrite> {
+    /// an entry's address before its configuration, both as `of` gives them for its number.
+    fn chain(&self, of: impl Fn(u16, &PmaEntry) -> (PmaValue, u32)) -> Vec<PmaWrite> {
         let mut writes = Vec::new();
         for entry in 0..self.csrs.entries {
             writes.push(PmaWrite {
                 csr: self.csrs.cfg_csr.saturating_add(entry),
-                value: self.csrs.disabled,
+                value: PmaValue::Word(self.csrs.disabled),
             });
         }
-        for (entry, programmed) in (0_u16..).zip(&self.entries) {
+        for (number, entry) in (0_u16..).zip(&self.entries) {
+            let (end, config) = of(number, entry);
             writes.push(PmaWrite {
-                csr: self.csrs.addr_csr.saturating_add(entry),
-                value: programmed
-                    .end
-                    .checked_shr(u32::from(self.csrs.address_shift))
-                    .unwrap_or(0),
+                csr: self.csrs.addr_csr.saturating_add(number),
+                value: end,
             });
             writes.push(PmaWrite {
-                csr: self.csrs.cfg_csr.saturating_add(entry),
-                value: programmed.config,
+                csr: self.csrs.cfg_csr.saturating_add(number),
+                value: PmaValue::Word(config),
             });
         }
         writes
     }
+}
+
+/// The configuration of a top-of-range entry that gives `access`.
+fn configuration(csrs: PmaCsrs, access: PmaAccess, cached: bool) -> u32 {
+    let (read, write, execute) = access.bits();
+    let mut config = csrs.top_of_range | csrs.enable;
+    for (set, bit) in [
+        (read, csrs.read),
+        (write, csrs.write),
+        (execute, csrs.execute),
+        (!cached, csrs.noncacheable),
+    ] {
+        if set {
+            config |= bit;
+        }
+    }
+    config
 }
 
 /// A range's bounds, access and cacheability.
@@ -218,8 +326,8 @@ fn resolve(range: &PmaRange, memory: &crate::Memory) -> Result<(u32, u32, PmaAcc
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PmaBounds;
     use crate::tests::tracked;
-    use crate::{MemoryPlace, PmaBounds, RegionName};
     use alloc::string::ToString;
 
     #[test]
@@ -255,15 +363,23 @@ mod tests {
         );
     }
 
+    /// The word a write puts into its CSR.
+    fn word(write: &PmaWrite) -> u32 {
+        match write.value {
+            PmaValue::Word(word) => word,
+            PmaValue::FlashEnd => panic!("the link gives it"),
+        }
+    }
+
     #[test]
     fn the_chain_disables_every_entry_first_then_ascends() {
         let pma = Pma::of(&tracked("esp32s31")).expect("S31 PMA chain");
-        let writes = pma.writes();
+        let writes = pma.secondary(FlashWindow::Open);
         let entries = usize::from(pma.csrs.entries);
         // Every entry disabled before any is programmed.
         for (entry, write) in writes.iter().take(entries).enumerate() {
             assert_eq!(write.csr, pma.csrs.cfg_csr + u16::try_from(entry).unwrap());
-            assert_eq!(write.value, pma.csrs.disabled);
+            assert_eq!(word(write), pma.csrs.disabled);
         }
         // Then each entry's address before its configuration, ascending.
         let programmed = &writes[entries..];
@@ -278,12 +394,93 @@ mod tests {
                 pair[1].csr,
                 pma.csrs.cfg_csr + u16::try_from(entry).unwrap()
             );
-            let address = pair[0].value << pma.csrs.address_shift;
+            let address = word(&pair[0]) << pma.csrs.address_shift;
             assert!(address > end, "ascending top-of-range chain");
             end = address;
-            assert_ne!(pair[1].value & pma.csrs.enable, 0);
-            assert_ne!(pair[1].value & pma.csrs.top_of_range, 0);
+            assert_ne!(word(&pair[1]) & pma.csrs.enable, 0);
+            assert_ne!(word(&pair[1]) & pma.csrs.top_of_range, 0);
         }
+    }
+
+    /// The writes whose value differs between two chains of one length.
+    fn differing(first: &[PmaWrite], second: &[PmaWrite]) -> Vec<(PmaWrite, PmaWrite)> {
+        assert_eq!(first.len(), second.len());
+        first
+            .iter()
+            .zip(second)
+            .filter(|(first, second)| first != second)
+            .map(|(first, second)| (*first, *second))
+            .collect()
+    }
+
+    /// The three forms of the chain are apart in the window's entry alone: its end in the bootstrap,
+    /// its access in a program.
+    #[test]
+    fn the_flash_s_window_ends_with_the_bootstrap_s_image_and_is_closed_to_the_program() {
+        let pma = Pma::of(&tracked("esp32s31")).expect("S31 PMA chain");
+        let whole = pma.secondary(FlashWindow::Open);
+        let [(open, bootstrap)] = differing(&whole, &pma.bootstrap())[..] else {
+            panic!("one write of the bootstrap's is another");
+        };
+        assert_eq!(bootstrap.value, PmaValue::FlashEnd);
+        assert_eq!(bootstrap.csr, open.csr);
+        assert_eq!(word(&open) << pma.csrs.address_shift, 0x4400_0000);
+
+        let closed = pma.secondary(FlashWindow::Closed);
+        let [(_, closed_entry)] = differing(&whole, &closed)[..] else {
+            panic!("one write of a closed program's is another");
+        };
+        assert_eq!(
+            closed_entry.csr - pma.csrs.cfg_csr,
+            bootstrap.csr - pma.csrs.addr_csr,
+            "the same entry"
+        );
+        let access = pma.csrs.read | pma.csrs.write | pma.csrs.execute;
+        assert_eq!(word(&closed_entry) & access, 0);
+        assert_ne!(word(&closed_entry) & pma.csrs.enable, 0);
+    }
+
+    /// The boot hart's one write makes of the bootstrap's chain the one that a secondary hart programs.
+    /// The bootstrap's end is left where the window is closed: it lies inside the entry then.
+    #[test]
+    fn one_write_hands_the_boot_hart_over_to_the_program_s_chain() {
+        let pma = Pma::of(&tracked("esp32s31")).expect("S31 PMA chain");
+        for window in [FlashWindow::Closed, FlashWindow::Open] {
+            let write = pma.handed_over(window);
+            let mut chain = pma.bootstrap();
+            let last = chain
+                .iter_mut()
+                .rfind(|earlier| earlier.csr == write.csr)
+                .expect("a CSR of the chain");
+            *last = write;
+            let left = differing(&chain, &pma.secondary(window));
+            match window {
+                FlashWindow::Open => assert_eq!(left, []),
+                FlashWindow::Closed => {
+                    let [(end, _)] = left[..] else {
+                        panic!("the end alone: {left:?}");
+                    };
+                    assert_eq!(end.value, PmaValue::FlashEnd);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_s_choice_has_a_name_and_a_chain_without_the_window_is_refused() {
+        for window in [FlashWindow::Closed, FlashWindow::Open] {
+            assert_eq!(FlashWindow::named(window.name()), Some(window));
+        }
+        assert_eq!(FlashWindow::named("shut"), None);
+        let mut facts = tracked("esp32s31");
+        facts
+            .pma_chain
+            .as_mut()
+            .unwrap()
+            .ranges
+            .retain(|range| range.name() != "flash");
+        let error = Pma::of(&facts).expect_err("no window");
+        assert!(error.to_string().contains("`flash-xip`"), "{error}");
     }
 
     #[test]

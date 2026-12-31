@@ -107,6 +107,8 @@ pub(crate) struct Declared<'a> {
     pub(crate) harts: &'a [ImageHart],
     /// Whether its start paints them.
     pub(crate) paint: StackPaint,
+    /// What its program has of the flash's window.
+    pub(crate) flash_window: oer_build_chip_facts::FlashWindow,
     /// Where it says that its sections lie.
     pub(crate) sections: ImageSections,
     /// The trap entries the image installs in place of the chip's.
@@ -146,6 +148,7 @@ pub(crate) fn build<H: Hold>(
         instrumentation,
         harts,
         paint,
+        flash_window,
         sections,
         installed,
         cached_polls,
@@ -192,6 +195,7 @@ pub(crate) fn build<H: Hold>(
     let policy = StackPolicy::load(fs, &root.join(&spec.stack_policy))?
         .for_image(harts)?
         .with_image_paint(paint)
+        .with_image_flash_window(flash_window)
         .with_image_sections(sections);
     let reviews =
         oer_build_image_checks::stack::CoveragePolicy::of_image(&profile.facts.id, own_reviews)?;

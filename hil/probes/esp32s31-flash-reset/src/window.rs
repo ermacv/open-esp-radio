@@ -28,7 +28,8 @@ pub fn read(address: Address<Image>) -> u32 {
     let pointer = address.get() as usize as *const u32;
     // SAFETY: the address lies inside the flash's mapped window, which
     // nothing writes, and is aligned to four bytes; a read through the
-    // cache has no other effect on memory. A page the MMU does not map
-    // raises the hart's access fault, which the exception path records.
+    // cache has no other effect on memory. This probe's program has the
+    // whole window (`flash-window`): a page the MMU does not map gives a
+    // word that nobody wrote (HW_S31_UNMAPPED_LOAD_20261224).
     unsafe { core::ptr::read_volatile(pointer) }
 }

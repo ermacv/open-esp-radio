@@ -19,7 +19,7 @@
 
 use std::path::{Path, PathBuf};
 
-use oer_build_chip_facts::stacks::Stack;
+use oer_build_chip_facts::{FlashWindow, stacks::Stack};
 
 /// The variable that carries the image's used harts, one bit a hart.
 const USED_HARTS: &str = "OPEN_RADIO_USED_HARTS";
@@ -67,12 +67,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("cargo:rerun-if-changed={}", root.join(file).display());
     }
     let out = PathBuf::from(std::env::var_os("OUT_DIR").ok_or("cargo sets OUT_DIR")?);
+    // What the image's program has of the flash's window; closed, as in a build outside the
+    // pipeline, unless the image asks for it.
+    println!("cargo:rerun-if-env-changed={}", FlashWindow::ENVIRONMENT);
+    let window = match std::env::var(FlashWindow::ENVIRONMENT) {
+        Err(std::env::VarError::NotPresent) => FlashWindow::Closed,
+        Ok(name) => FlashWindow::named(&name)
+            .ok_or_else(|| format!("{} is no choice: {name:?}", FlashWindow::ENVIRONMENT))?,
+        Err(std::env::VarError::NotUnicode(value)) => {
+            return Err(format!("{} {value:?} is not UTF-8", FlashWindow::ENVIRONMENT).into());
+        }
+    };
+    let pma = oer_build_chip_facts::Pma::of(&facts)?;
     // An image that runs secondary harts has their generated entries: the
     // PMA program and one `SECONDARY_ENTRY` per hart. The Rust of the
     // entries is generated always: without a secondary it names none.
     let secondary_assembly = if vectors.secondaries().next().is_some() {
-        let pma = oer_build_chip_facts::Pma::of(&facts)?;
-        oer_build_chip_render::vectors::secondary_assembly(&vectors, &pma)
+        oer_build_chip_render::vectors::secondary_assembly(&vectors, &pma, window)?
     } else {
         String::new()
     };
@@ -90,6 +101,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             oer_build_chip_render::sections::runtime_entry(&layout),
         ),
         ("secondary.s", secondary_assembly),
+        (
+            "flash-window.s",
+            oer_build_chip_render::pma::handed_over(&pma, window)?,
+        ),
         (
             "guards.rs",
             format!(

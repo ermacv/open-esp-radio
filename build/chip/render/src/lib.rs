@@ -630,7 +630,7 @@ pub fn tracked_layout(id: &str) -> Result<(String, Vec<String>)> {
 mod tests {
     use super::*;
     use oer_build_chip_facts::roots::entry_symbols;
-    use oer_build_chip_facts::{Facts, Pma, Vectors};
+    use oer_build_chip_facts::{Facts, FlashWindow, Pma, Vectors};
 
     /// The tracked facts of `id`.
     fn tracked(id: &str) -> Facts {
@@ -996,7 +996,11 @@ mod tests {
             1
         );
         let pma = Pma::of(&tracked("esp32s31")).unwrap();
-        assert!(!vectors::secondary_assembly(&one, &pma).contains("SECONDARY_ENTRY"));
+        assert!(
+            !vectors::secondary_assembly(&one, &pma, FlashWindow::Closed)
+                .unwrap()
+                .contains("SECONDARY_ENTRY")
+        );
         // An image of one hart has no hart to launch: the bound of the launch fails.
         assert!(!vectors::secondary_rust(&one).contains("secondary::Entry for"));
         assert!(
@@ -1071,7 +1075,8 @@ mod tests {
             // after the PMA program, and no longer park in the vector assembly.
             assert!(!assembly.contains("_runtime_start_h"));
             let pma = Pma::of(&tracked("esp32s31")).expect("PMA chain");
-            let secondary = vectors::secondary_assembly(&vectors, &pma);
+            let secondary =
+                vectors::secondary_assembly(&vectors, &pma, FlashWindow::Closed).unwrap();
             assert_eq!(
                 secondary.matches("SECONDARY_ENTRY ").count(),
                 (harts - 1) as usize
