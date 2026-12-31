@@ -278,3 +278,44 @@ fn a_pointer_names_the_instance_s_memory_and_a_layout_placed_in_it() {
             .addresses_memory()
     );
 }
+
+/// The type `TYPE` whose record's low byte holds the flag set `named`, with the set `CHANNELS` of its own.
+fn with_flags(named: &str) -> Result<Unit, Error> {
+    let block = TYPE.replace(
+        "bits = \"31:0\"\nclass = \"plain\"\ncarries = [\"PULSE_RECORD.CONTROL\"]\n",
+        &format!(
+            "bits = \"7:0\"\nclass = \"plain\"\nflags = \"{named}\"\n\n[[flags]]\nname = \"CHANNELS\"\n\
+             flag = \"CHANNEL\"\ndescription = \"The channels that count.\"\nwidth = 8\n\
+             bits = [{{ name = \"FIRST\", bit = 0, sources = [\"SRC\"] }}, {{ name = \"FIFTH\", bit = 4, sources = [\"SRC\"] }}]\n\
+             sources = [\"SRC\"]\n"
+        ),
+    );
+    let files = files(None);
+    files
+        .put(
+            &Path::new(DIRECTORY).join("facts/type.toml"),
+            block.as_bytes(),
+        )
+        .expect("the file system in memory takes it");
+    Unit::load(&files, Path::new(DIRECTORY))
+}
+
+/// A set of named bits that one type's field holds is the type's, in its module's `dictionaries`.
+#[test]
+fn a_field_holds_a_flag_set_of_its_own_type() {
+    let rust = with_flags("CHANNELS")
+        .and_then(|unit| unit.render())
+        .expect("the set is the type's");
+    let dictionaries = rust
+        .split("pub mod dictionaries {")
+        .nth(1)
+        .expect("the type's dictionaries");
+    assert!(dictionaries.contains("pub struct Channels(u32);"));
+    assert!(dictionaries.contains("Self::Fifth => 0x10,"));
+    assert!(rust.contains("value: super::dictionaries::Channels"), "{rust}");
+    let error = with_flags("OTHERS").map(drop).expect_err("no such set");
+    assert!(
+        error.to_string().contains("no flag set of the type"),
+        "{error}"
+    );
+}
