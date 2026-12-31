@@ -21,6 +21,7 @@ mod sequence;
 mod tally;
 mod widening;
 
+pub use block_ack::block_acks;
 pub use joining::{Joining, Request, Response, Ways, joining};
 pub use levels::{AtARate, Kind, Levels, Rates, Sent, Way, levels, sent_by};
 pub use overlap::{Overlap, Report};

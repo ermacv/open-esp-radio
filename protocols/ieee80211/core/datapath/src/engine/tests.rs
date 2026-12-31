@@ -94,6 +94,7 @@ mod search_rx;
 mod search_seals;
 mod search_sleep;
 mod search_window;
+mod search_windows;
 mod silence;
 mod sleep;
 mod sleeper;

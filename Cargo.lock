@@ -2429,6 +2429,7 @@ dependencies = [
  "oer-protocols-host-link-wire",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-wire",
+ "rustix",
  "serde_json",
 ]
 

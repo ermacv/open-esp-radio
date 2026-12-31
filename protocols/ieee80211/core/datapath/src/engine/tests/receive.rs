@@ -943,6 +943,11 @@ pub(super) fn addba(starting: u16) -> Vec<u8> {
 
 /// The same under the dialog `dialog`.
 fn addba_under(dialog: u8, starting: u16) -> Vec<u8> {
+    addba_of(0, dialog, starting)
+}
+
+/// The same for TID `tid`.
+pub(super) fn addba_of(tid: u8, dialog: u8, starting: u16) -> Vec<u8> {
     use oer_protocols_ieee80211_wire::block_ack::frame::encode_addba_request;
     let mut frame = std::vec![0xd0, 0x00, 0, 0];
     frame.extend_from_slice(&STATION);
@@ -951,7 +956,7 @@ fn addba_under(dialog: u8, starting: u16) -> Vec<u8> {
     frame.extend_from_slice(&[0, 0]);
     frame.extend_from_slice(&encode_addba_request(
         DialogToken::new(dialog),
-        Tid::constant::<0>(),
+        Tid::new(tid).unwrap(),
         oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
         oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
         AmsduSupport::NotSupported,
@@ -4038,16 +4043,18 @@ fn an_idle_clients_agreement_ends_and_its_client_is_told() {
         let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         around.port.land(&asks(CLIENT_B, 1), meta());
-        // TID 1 beside it, then the banks are taken.
+        // Three TIDs beside it, then the banks are taken.
         let of_tid = |tid: u8, dialog: u8| {
             let mut frame = asks(CLIENT_A, 0);
             frame[26] = dialog;
             frame[27] = frame[27] & !0x3c | tid << 2;
             frame
         };
-        around.port.land(&of_tid(1, 5), meta());
+        for tid in 1..4 {
+            around.port.land(&of_tid(tid, 5), meta());
+        }
         for dialog in [6, 7] {
-            around.port.land(&of_tid(2, dialog), meta());
+            around.port.land(&of_tid(4, dialog), meta());
         }
         let _ = engine.received(&mut around.turn());
         // The clients take turns.
@@ -4057,14 +4064,52 @@ fn an_idle_clients_agreement_ends_and_its_client_is_told() {
             [
                 (CLIENT_B, Own::Response(0)),
                 (CLIENT_A, Own::Response(1)),
-                (CLIENT_A, Own::Response(2))
+                (CLIENT_A, Own::Response(2)),
+                (CLIENT_A, Own::Response(3)),
+                (CLIENT_A, Own::Response(4))
             ]
         );
-        assert_eq!(went[2][27..29], DECLINED.to_le_bytes());
+        assert_eq!(went[4][27..29], DECLINED.to_le_bytes());
         around.pass(1024);
         assert_eq!(engine.due(&mut around.turn()), Rest::Round);
         assert_eq!(owed(engine, &mut around, CLIENT_B), [(DELBA, TIMED_OUT)]);
-        assert_eq!(ap_writes(&around), [(0, true), (1, true), (0, false)]);
+        assert_eq!(
+            ap_writes(&around),
+            [(0, true), (1, true), (2, true), (3, true), (0, false)]
+        );
+    });
+}
+
+/// An access point asks for the TID of its own few frames first and for that of all the others behind it: each has its
+/// agreement. The TID past the last bank is declined, and neither the agreements nor the link hear of it.
+#[test]
+fn the_tid_that_asks_first_takes_no_agreement_from_the_next() {
+    running::<StationModel, _>(|run| {
+        let mut slot = Ground::<RoomOf<StationEngine<'_, '_, 8>>>::new();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        let asked = [7, 0, 5, 6, 4];
+        for tid in asked {
+            around.port.land(&addba_of(tid, 1, 0), meta());
+            let _ = engine.received(&mut around.turn());
+        }
+        let mut answers: Vec<(u8, u16)> = own_frames!(engine, around)
+            .iter()
+            .map(|answer| {
+                let status = u16::from_le_bytes([answer[27], answer[28]]);
+                (answer[29] >> 2 & 0xf, status)
+            })
+            .collect();
+        answers.sort_unstable();
+        assert_eq!(answers, [(0, 0), (4, DECLINED), (5, 0), (6, 0), (7, 0)]);
+        // TID 0 is ordered, whoever came first, and TID 4 goes as it comes.
+        for (tid, number, tag) in [(0, 1, 11), (4, 1, 41), (0, 0, 10), (4, 2, 42)] {
+            around
+                .port
+                .land(&of_tid(qos_data(number, tag), tid), meta());
+            let _ = engine.received(&mut around.turn());
+        }
+        assert_eq!(tags(&around), [41, 10, 11, 42]);
+        assert_eq!(refusals(engine), RxRefusals::default());
     });
 }
 
