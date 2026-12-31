@@ -23,10 +23,12 @@ layout, since the placement of the code alone moves it.
 | [`echo`](echo/README.md) | What the images with a network have in common: its making, the echoes, and behind a radio the measurements of the link. |
 | [`agent`](agent/README.md) | The HIL agent: what a probe or an image on `oer` serves besides its handlers. |
 | [`host/air`](host/air/README.md) | The judge of a monitor capture: what it heard of each transmitter, and what it did not hear. `host/air-count` is its program for a file by hand. |
+| `host/echo` | The host's end of `echo`: datagrams and streams there and back, the measurements of a radio's link, and what a hart did for a frame. |
 | `scenarios/<scenario>/` | One host program per scenario: its cases, its independent reference and its verdict, over `oer-hil-host-harness`. |
 
 | Image | Services |
 | --- | --- |
+| [`hil-access-point`](images/access-point/README.md) | access point, link |
 | [`hil-aes`](images/aes/README.md) | AES |
 | [`hil-network`](images/network/README.md) | Ethernet |
 | [`hil-network-two-harts`](images/network-two-harts/README.md) | Ethernet |
@@ -40,6 +42,7 @@ The images, scenarios and services of the old Wi-Fi path are at the tag
 
 | Scenario | Image | Checks |
 | --- | --- | --- |
+| [`access-point`](scenarios/access-point/README.md) | [`hil-access-point`](images/access-point/README.md) | An access point of ours serves the stand's router, by WPA2 and by WPA3: a lease, echoes and datagrams over the air, a network that ends with its client on it and comes again |
 | [`aes`](scenarios/aes/README.md) | [`hil-aes`](images/aes/README.md) | The product hardware RFC 3394 key unwrap against the RFC's known answer and an independent host wrap |
 | [`network`](scenarios/network/README.md) | [`hil-network`](images/network/README.md) | A network without a radio: a lease from the host, datagrams, pings and a stream there and back over Ethernet frames carried by the console, and what the network counted |
 | [`network-two-harts`](scenarios/network-two-harts/README.md) | [`hil-network-two-harts`](images/network-two-harts/README.md) | The same cases with the network on hart 1 and the console on hart 0 |

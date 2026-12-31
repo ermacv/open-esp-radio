@@ -1,0 +1,19 @@
+[package]
+name = "oer-hil-host-echo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The host's end of the HIL images' echoes: datagrams and streams there and back, the measurements of a radio's link, and what a hart did for a frame"
+
+[dependencies]
+oer-build-repository-owners = { path = "../../../build/repository/owners" }
+oer-hil-host-harness = { path = "../harness" }
+oer-hil-services-link = { path = "../../services/link" }
+rustix = { workspace = true, features = ["net"] }
+serde_json = "1"
+
+[lints]
+workspace = true

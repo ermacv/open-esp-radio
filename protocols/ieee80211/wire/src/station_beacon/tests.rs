@@ -484,3 +484,98 @@ fn a_beacon_announces_another_color() {
         HeOperationSaid::Operates { color, .. } if color == names(5, false, true)
     ));
 }
+
+/// The map of a TIM element: its Bitmap Control and what stands behind it.
+fn map<'a>(body: &'a [u8]) -> Tim<'a> {
+    Tim::read(body).expect("a map")
+}
+
+/// The bits of `all` that a map says.
+fn said(tim: Tim<'_>, among: Among, all: u16) -> std::vec::Vec<u16> {
+    let buffered = |bit: &u16| tim.says(*bit, among) == BufferedTraffic::Buffered;
+    (0..all).filter(buffered).collect()
+}
+
+/// IEEE Std 802.11-2024, Annex L, examples 5 to 7.
+#[test]
+fn the_map_of_a_set_is_read_whichever_octets_it_leaves_out() {
+    let of = |n| Among::Set(BssidSetSize::of_indicator(n).unwrap());
+    let eight = map(&[0, 1, 0x01, 0x08, 0x10, 0x42, 0x01]);
+    assert_eq!(said(eight, of(3), 64), [3, 12, 17, 22, 24]);
+    assert_eq!(eight.group(), BufferedTraffic::Buffered);
+    let sixteen = [3, 39];
+    assert_eq!(
+        said(map(&[0, 1, 0, 0x08, 0, 0, 0, 0x80]), of(4), 2008),
+        sixteen
+    );
+    let short = map(&[0, 1, 0x02, 0x08, 0, 0x80]);
+    assert_eq!(said(short, of(4), 2008), sixteen);
+    // The same octets of a network alone: the first of them is the third of its map.
+    assert_eq!(said(short, Among::Nobody, 2008), [19, 39]);
+    // Nothing for anybody is one octet.
+    assert_eq!(said(map(&[0, 1, 0, 0]), of(8), 2008), []);
+}
+
+/// Each map that an access point may make of some traffic, by both of its ways, says that traffic.
+#[test]
+fn a_map_of_a_set_says_what_was_put_into_it() {
+    let mut rng = crate::fuzz::XorShift::new(763);
+    for _ in 0..2_000 {
+        let n = 1 + rng.below(8) as u8;
+        let members = 1_usize << n;
+        let mut whole = [0_u8; 251];
+        let mut bits = std::vec::Vec::new();
+        for _ in 0..rng.below(4) {
+            bits.push(rng.below(members) as u16);
+        }
+        for _ in 0..=rng.below(4) {
+            bits.push((members + rng.below(2008 - members)) as u16);
+        }
+        bits.sort_unstable();
+        bits.dedup();
+        for bit in &bits {
+            whole[usize::from(bit / 8)] |= 1 << (bit % 8);
+        }
+        let among = Among::Set(BssidSetSize::of_indicator(n).unwrap());
+        // N0, N1 and N2 of the clause (9.4.2.5.1).
+        let first = members.div_ceil(8);
+        let last = whole.iter().rposition(|octet| *octet != 0).unwrap();
+        let zeros = whole[first..]
+            .iter()
+            .take_while(|octet| **octet == 0)
+            .count();
+        let left_out = zeros / 2 * 2;
+        let all = [&[0, 1, 0][..], &whole[..=last]].concat();
+        let short = [
+            &[0, 1, (left_out as u8 / 2) << 1][..],
+            &whole[..first],
+            &whole[first + left_out..=last],
+        ]
+        .concat();
+        for body in [all, short] {
+            assert_eq!(said(map(&body), among, 2008), bits, "a set of 2^{n}");
+        }
+    }
+}
+
+/// Of two octets left out behind the first one: association identifier 5 is in the first, and 21 in one that is not there.
+#[test]
+fn a_beacon_with_a_set_has_the_map_of_one() {
+    let short = [ElementId::TIM.value(), 5, 1, 3, 0x02, 0x20, 0x80];
+    let unicast = |elements: &[u8], own| {
+        let frame = beacon(elements);
+        let beacon = parse_sta_beacon(&frame, Eui48::new(BSSID), aid(own), Band::Ghz2_4);
+        beacon.unwrap().observation.tim.unwrap().unicast
+    };
+    let set = [ElementId::MULTIPLE_BSSID.value(), 1, 1];
+    let among = [&short[..], &set].concat();
+    use BufferedTraffic::{Buffered, Clear};
+    assert_eq!(
+        [5, 21, 31].map(|own| unicast(&among, own)),
+        [Buffered, Clear, Buffered]
+    );
+    assert_eq!(
+        [5, 21, 31].map(|own| unicast(&short, own)),
+        [Clear, Buffered, Buffered]
+    );
+}

@@ -378,8 +378,8 @@ fn the_annex_s_exchange_gives_its_commit_and_its_keys() {
             )
             .unwrap()
         {
-            Progress::Next(next) => part = next,
-            Progress::Done(own) => break own,
+            None => {}
+            Some(own) => break own,
         }
     };
     assert_eq!(
@@ -406,8 +406,8 @@ fn the_annex_s_exchange_gives_its_commit_and_its_keys() {
             .completed(completion, commits, &mut software())
             .unwrap()
         {
-            Progress::Next(next) => part = next,
-            Progress::Done(keys) => break keys,
+            None => {}
+            Some(keys) => break keys,
         }
     };
     assert_eq!(keys.kck(), &hex(KCK));

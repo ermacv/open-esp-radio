@@ -5,7 +5,7 @@
 pub use oer_portable_crypto_contracts_engine::engines::{Engines, Pair};
 /// Channels of an application, of a country's domain.
 pub use oer_protocols_ieee80211_contracts_lower_mac::{
-    Channel, ChannelRefused, ChannelWidth, PhyFormat, SupportedEdca, Width,
+    Channel, ChannelRefused, ChannelWidth, EdcaParameterSet, PhyFormat, SupportedEdca, Width,
 };
 /// The times of the radio's one arbiter, of which an access point alone has the beacon's.
 pub use oer_protocols_ieee80211_core_arbiter::ArbiterPolicy;
@@ -49,9 +49,13 @@ pub use oer_protocols_ieee80211_runtime::secret::{
 };
 pub use oer_protocols_ieee80211_wire::{
     beacon::DtimPeriod,
+    block_ack::frame::BlockAckWindow,
+    frame::FrameProtection,
     security::transition::PersonalTransition,
+    security::{LinkSecurity, rsn::Akm},
+    ssid::Ssid,
     status::{ReasonCode, StatusCode},
-    tsf::NonZeroTimeUnits,
+    tsf::{BeaconInterval, TimeUnits},
 };
 /// The rules of a country.
 pub use oer_protocols_radio_regulatory::{Country, Mbm, RegulatoryDomain};

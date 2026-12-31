@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use oer_hil_host_air::{Request as Asked, Response};
+use oer_hil_host_echo::link::own_chains;
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Main, Scenario, check};
 use oer_hil_services_station::{HeDemand, Security};
 use oer_lab_records::router::{
@@ -13,8 +14,9 @@ use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
 use crate::KEYS;
-use crate::measured::{Joined, Went, one_after_the_other, own_chains};
+use crate::measured::{Joined, Went, one_after_the_other};
 use crate::network::{Listens, NEEDS, Network};
+use crate::pings;
 use crate::station::{joins, leases, names, stands};
 use crate::{LINK, leaves, traffic};
 
@@ -185,7 +187,7 @@ fn joined_by(
     let address = leased?;
 
     let joined = Joined::at(cx, "", address, 20)?;
-    traffic::answers(cx, "pings", joined.address)?;
+    pings::answers(cx, "pings", joined.address)?;
     let echoed = traffic::datagrams(joined.address)?;
     cx.measure("datagrams", json!(echoed));
     check(echoed >= 9, format!("{echoed} of 10 datagrams came back"))?;

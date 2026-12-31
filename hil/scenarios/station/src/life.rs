@@ -3,6 +3,7 @@
 
 use std::time::{Duration, Instant};
 
+use oer_hil_host_echo::link::spread;
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, check};
 use oer_hil_services_station::{Akm, Connect, Connected, LinkStands, Protection, Security, Why};
 use oer_lab_records::router::{
@@ -12,7 +13,7 @@ use oer_lab_records::station_link::RateFormat;
 use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
-use crate::measured::{channel, spread};
+use crate::measured::channel;
 use crate::network::{Listens, Network};
 use crate::station::{ANSWER, DUT, joins, leases, names, stands};
 use crate::{GIVES_UP, LINK, ends, leaves, traffic};

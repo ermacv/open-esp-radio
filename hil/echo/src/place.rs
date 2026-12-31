@@ -8,7 +8,7 @@ use core::mem::MaybeUninit;
 use bytemuck::Zeroable;
 use oer::network::core::{
     Age, BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, Group,
-    Interface, KeepAlive, NetworkClaim, PlaceOfBlocks, Secret, TcpTerms,
+    Interface, KeepAlive, NetworkClaim, PlaceOfBlocks, Secret, Serves, TcpTerms,
 };
 use oer::network::ethernet::{FramePort, FrameSource};
 use oer::network::runtime::{
@@ -67,9 +67,9 @@ const TERMS: TcpTerms = match TcpTerms::new(Duration::from_millis(40), Duration:
     Err(_) => panic!("an acknowledgement waits for less than half a second"),
 };
 
-/// The network's service, over port `P`, whose diagnostics are `D`.
-pub type Net<B, P, D, const SIZE: usize, const CREDITS: usize, const DATAGRAMS: usize> =
-    Service<'static, B, SIZE, 1, CREDITS, DATAGRAMS, NEIGHBORS, P, WithTcp, D>;
+/// The network's service, over port `P`, whose diagnostics are `D` and whose DHCP server is `S`.
+pub type Net<B, P, D, S, const SIZE: usize, const CREDITS: usize, const DATAGRAMS: usize> =
+    Service<'static, B, SIZE, 1, CREDITS, DATAGRAMS, NEIGHBORS, P, WithTcp, D, (), S>;
 /// The server of the echo over TCP.
 pub type Tcp<B, const SIZE: usize> = Server<'static, 'static, B, SIZE>;
 
@@ -81,6 +81,7 @@ pub struct Places<
     B: Brand + 'static,
     P: FramePort + FrameSource + 'static,
     D: 'static,
+    S: 'static,
     const SIZE: usize,
     const CREDITS: usize,
     const DATAGRAMS: usize,
@@ -94,7 +95,7 @@ pub struct Places<
     seats: MaybeUninit<SeatStorage<'static, 'static, B, SIZE, 1>>,
     lanes: MaybeUninit<SocketLanes<'static, 'static, B, SIZE, DATAGRAMS, CREDITS>>,
     stop: MaybeUninit<StopLane>,
-    service: RoomOf<Net<B, P, D, SIZE, CREDITS, DATAGRAMS>>,
+    service: RoomOf<Net<B, P, D, S, SIZE, CREDITS, DATAGRAMS>>,
 }
 
 /// What the network's users have of it.
@@ -108,12 +109,13 @@ pub struct Made<
     B: 'static,
     P: FramePort + FrameSource + 'static,
     D: 'static,
+    S: 'static,
     const SIZE: usize,
     const CREDITS: usize,
     const DATAGRAMS: usize,
 > {
     /// For its task, once.
-    pub service: Occupied<'static, Net<B, P, D, SIZE, CREDITS, DATAGRAMS>>,
+    pub service: Occupied<'static, Net<B, P, D, S, SIZE, CREDITS, DATAGRAMS>>,
     pub ends: Ends<B, SIZE, CREDITS, DATAGRAMS>,
 }
 
@@ -126,6 +128,7 @@ pub fn network<
     B: Brand,
     P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'static, B, SIZE>>,
     D: Diagnostics,
+    S: Serves,
     const SIZE: usize,
     const CREDITS: usize,
     const DATAGRAMS: usize,
@@ -135,11 +138,23 @@ pub fn network<
     const SEGMENTS: usize,
 >(
     right: NetworkClaim<B>,
-    places: &'static mut Places<B, P, D, SIZE, CREDITS, DATAGRAMS, POOL, GIVEN, WINDOW, SEGMENTS>,
-    interface: Interface,
+    places: &'static mut Places<
+        B,
+        P,
+        D,
+        S,
+        SIZE,
+        CREDITS,
+        DATAGRAMS,
+        POOL,
+        GIVEN,
+        WINDOW,
+        SEGMENTS,
+    >,
+    interface: Interface<S>,
     seed: u64,
     diagnostics: D,
-) -> Made<B, P, D, SIZE, CREDITS, DATAGRAMS> {
+) -> Made<B, P, D, S, SIZE, CREDITS, DATAGRAMS> {
     let table = &mut places.table;
     let secret = Secret::new([seed, !seed]);
     let Born {

@@ -1,0 +1,27 @@
+[package]
+name = "oer-hil-scenarios-access-point"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The HIL scenario of a Wi-Fi access point of ours: the stand's router joins it by WPA2 and by WPA3, leases an address and carries this host's echoes and datagrams over its radio, and the network ends and comes again"
+
+[dependencies]
+oer-hil-host-echo = { path = "../../host/echo" }
+oer-hil-host-harness = { path = "../../host/harness" }
+oer-hil-services-access-point = { path = "../../services/access-point" }
+oer-hil-services-link = { path = "../../services/link" }
+oer-lab-records = { path = "../../../lab/records" }
+oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
+oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
+heapless = "0.9.3"
+serde_json = "1"
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+# `cargo hil` lists and runs it.
+hil-scenario = true

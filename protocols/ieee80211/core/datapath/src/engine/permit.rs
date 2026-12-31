@@ -3,10 +3,10 @@
 /// Something of a controller's that goes with a command, and what the command that has it is for,
 /// `W`.
 pub enum Permit<T, W> {
+    /// The engine has it with the command. The first, so that a table of which nothing was given yet is zeroes.
+    Out(W),
     /// It is with the controller.
     Home(T),
-    /// The engine has it with the command.
-    Out(W),
 }
 
 impl<T, W> Permit<T, W> {
