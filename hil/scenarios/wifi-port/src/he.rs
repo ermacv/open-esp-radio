@@ -8,7 +8,7 @@ use oer_hil_host_air::{Fcs, Records, Refusal, radiotap};
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Need};
 use oer_hil_services_wifi_port::{
     Agree, Agreed, COLOR, Category, HeCarriers, HeGuard, Join, Key, Long, Pace, Protection, Rate,
-    RateSet, Reserves, Send, SetRate, Traffic,
+    RateSet, Reserves, Send, SetRate, Traffic, Width,
 };
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::{
@@ -42,6 +42,11 @@ pub(crate) const CASES: Group = Group::built(
             name: "he-aggregates",
             within: Duration::from_secs(240),
             run: he_aggregates,
+        },
+        Case {
+            name: "lone-frames",
+            within: Duration::from_secs(300),
+            run: lone_frames,
         },
         Case {
             name: "he-dual-carriers",
@@ -250,6 +255,50 @@ fn both_aggregate(
     Ok(())
 }
 
+/// Frames alone, short and full, both ways, at a rate of each kind, in an open BSS, a sealed one and an open one again:
+/// each is acknowledged.
+fn lone_frames(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    let mut wrong = Vec::new();
+    for (bss, protection) in [
+        ("open", Protection::Open),
+        ("sealed", Protection::Sealed(Key::First)),
+        ("open-again", Protection::Open),
+    ] {
+        joined(cx, protection, Reserves::Nothing)?;
+        let listening = ear::the_laptop_listens(cx, &format!("lone-{bss}.pcap"), CHANNEL)?;
+        for rate in [
+            Rate::Ofdm24M,
+            Rate::Ht {
+                mcs: 0,
+                width: Width::Mhz20,
+            },
+            Rate::He {
+                mcs: 0,
+                guard: HeGuard::Ltf2xNs800,
+                carriers: HeCarriers::Single,
+            },
+            Rate::He {
+                mcs: 7,
+                guard: HeGuard::Ltf2xNs800,
+                carriers: HeCarriers::Single,
+            },
+            Rate::Ofdm24M,
+        ] {
+            for (from, to) in [(AP, station), (station, AP)] {
+                let set = cx.device(from)?.call(SetRate { rate }, STEP)?;
+                check(set == RateSet::Set, format!("{from}: {rate:?}: {set:?}"))?;
+                for long in [Long::Short, Long::Full] {
+                    let name = format!("{bss}/{rate:?}-{long:?}");
+                    wrong.extend(alone(cx, (from, to), long, &name)?);
+                }
+            }
+        }
+        ear::heard(listening)?;
+    }
+    check(wrong.is_empty(), wrong.join("; "))
+}
+
 /// The access point and the first station, from new boots, linked with QoS; their addresses.
 pub(crate) fn joined(
     cx: &mut Cx<'_>,
@@ -295,7 +344,17 @@ fn goes_on(cx: &mut Cx<'_>, role: &str, (mcs, guard, carriers): At) -> Result<()
 /// [`FRAMES`] full frames of one board to the other. How many are acknowledged is a measure; each that is came whole.
 pub(crate) fn at_a_rate(
     cx: &mut Cx<'_>,
+    ways: (&str, &str),
+    name: &str,
+) -> Result<Option<String>, Failure> {
+    alone(cx, ways, Long::Full, name)
+}
+
+/// The same with the frames so long.
+fn alone(
+    cx: &mut Cx<'_>,
     (from, to): (&str, &str),
+    long: Long,
     name: &str,
 ) -> Result<Option<String>, Failure> {
     take(cx, to)?;
@@ -303,7 +362,7 @@ pub(crate) fn at_a_rate(
         to: 0,
         first: 0,
         frames: FRAMES,
-        long: Long::Full,
+        long,
         pace: Pace::AtOnce,
         category: Category::BestEffort,
     };
