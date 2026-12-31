@@ -2,15 +2,16 @@
 //! beside each figure how busy the channel was.
 
 use std::collections::BTreeMap;
-use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
-use std::time::{Duration, Instant};
+use std::net::{Ipv4Addr, UdpSocket};
+use std::time::Duration;
 
 use oer_hil_host_air::{self as air, Rates};
-use oer_hil_host_harness::{Cause, Cx, Failure, check};
-use oer_hil_services_link::{
-    Chains, Counts, DatagramsMoved, Mac, MacLosses, MoveDatagrams, MoveStream, Moved, ReadChains,
-    ReadMac, Spent, StreamMoved, StreamWay, Way,
+use oer_hil_host_echo::link::{
+    BEHIND, Beside as _, Goes, LASTS, OCTETS, difference, from_the_device, io, mbit, moved, moves,
+    own_chains, paced, socket_to, speed, spread, streams, to_the_device, told,
 };
+use oer_hil_host_harness::{Cause, Cx, Failure, check};
+use oer_hil_services_link::{Counts, MoveDatagrams, StreamWay, Way};
 use oer_hil_services_station::{LinkStands, Security};
 use oer_lab_records::router::{CaptureWidth, RouterChannelWidth, RouterSecurity};
 use oer_lab_records::station_link::{Bitrate, StationLink};
@@ -18,18 +19,12 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::phy::{HtRate, PhyRate, PpduBandwidth};
 use serde_json::json;
 
-use crate::beside::{Beside, Ear, while_it_goes};
-use crate::hart;
+use crate::beside::{Beside, Ear};
 use crate::network::{Listens, Network};
-use crate::station::{ANSWER, DUT, joins, leases, names, stands};
-use crate::traffic::{self, ECHO, ECHOES};
+use crate::station::{DUT, joins, leases, names, stands};
 use crate::{LINK, leaves, none_lost};
+use oer_hil_host_echo::traffic::{self, ECHOES};
 
-/// The text of a datagram that fills an Ethernet's packet.
-pub const OCTETS: u16 = 1_472;
-pub const LASTS: Duration = Duration::from_secs(10);
-/// How long the device's answer may take behind its ten seconds.
-const BEHIND: Duration = Duration::from_secs(10);
 /// How long the channel is looked at before anything goes.
 const QUIET: Duration = Duration::from_secs(3);
 
@@ -106,7 +101,7 @@ const LIGHT: u64 = 10_000_000;
 /// Below what the image carries no frame that the MAC acknowledged is lost, whatever its memory is.
 pub fn ht20_light(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let joined = Joined::to(cx, Wide::Mhz20)?;
-    let taken = to_the_station(cx, &joined.socket, (LIGHT, OCTETS), &mut Beside::Nobody)?;
+    let taken = to_the_device(cx, &joined.socket, (LIGHT, OCTETS), &mut ())?;
     let behind = Network::link(cx, "received-ends", joined.own)?;
     cx.measure("received", taken.told);
     cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
@@ -207,7 +202,7 @@ fn both_ways_in(
     let joined = Joined::to(cx, wide)?;
     let echoes = traffic::Echoes::begin(joined.address)?;
     let chains = own_chains(cx)?;
-    let both = both_ways(cx, &joined.socket, (offered, device), &mut Beside::Nobody)?;
+    let both = both_ways(cx, &joined.socket, (offered, device), &mut ())?;
     let now = own_chains(cx)?;
     let echoes = echoes.ended()?;
     let behind = Network::link(cx, "both-end", joined.own)?;
@@ -231,14 +226,6 @@ fn both_ways_in(
     Ok((both, echoes))
 }
 
-/// The round trips of `echoes`, in microseconds, by their places in their order.
-pub fn spread(echoes: &[u64]) -> serde_json::Value {
-    let mut sorted = echoes.to_vec();
-    sorted.sort_unstable();
-    let at = |percent: usize| sorted.get(sorted.len().saturating_mul(percent) / 100);
-    json!({ "came": sorted.len(), "median_us": at(50), "p95_us": at(95), "most_us": sorted.last() })
-}
-
 /// A stream of 30 Mbit/s that the device sends back as it comes: 25 at the least, each way.
 pub fn ht40_stream_both_ways(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let back = ht40_stream_told_of(cx)?;
@@ -259,7 +246,7 @@ fn ht40_stream_told_of(cx: &mut Cx<'_>) -> Result<f64, Failure> {
     let stream = std::thread::spawn(move || traffic::paced_stream(address, 30_000_000, NINE));
     let chains = own_chains(cx)?;
     // Beside a few datagrams, whose count has the harts' time and what the radio refused.
-    let beside = to_the_station(cx, &joined.socket, (1_000_000, OCTETS), &mut Beside::Nobody)?;
+    let beside = to_the_device(cx, &joined.socket, (1_000_000, OCTETS), &mut ())?;
     let (there, back) = stream
         .join()
         .map_err(|_| Failure::Defect("the stream of this host ended".to_owned()))??;
@@ -294,9 +281,6 @@ pub fn ht40_stream_receives(cx: &mut Cx<'_>) -> Result<(), Failure> {
     })
 }
 
-/// The text of a segment that fills an Ethernet's packet.
-const SEGMENT: u64 = 1_460;
-
 fn one_way(
     cx: &mut Cx<'_>,
     way: StreamWay,
@@ -315,54 +299,11 @@ fn one_way(
     streamed.whole
 }
 
-/// A stream, and whether both ends had all of it.
-pub struct Streamed {
-    pub told: serde_json::Value,
-    pub whole: Result<(), Failure>,
-}
-
-/// The device at `address` moves a stream `way`, and `host` does its part of it.
-pub fn streams(
-    cx: &mut Cx<'_>,
-    address: Ipv4Addr,
-    way: StreamWay,
-    host: impl FnOnce(Ipv4Addr) -> Result<(u64, Duration), Failure>,
-) -> Result<Streamed, Failure> {
-    cx.device(DUT)?.profile_from_here();
-    let posted = cx.device(DUT)?.post(MoveStream { way })?;
-    // The question is there before who connects for it.
-    std::thread::sleep(Duration::from_millis(500));
-    let (octets, whole) = host(address)?;
-    let answer = cx.device(DUT)?.wait(posted, BEHIND)?;
-    let StreamMoved::Moved(moved) = answer else {
-        return Err(Failure::Fail(format!("the stream did not go: {answer:?}")));
-    };
-    let segments = octets.div_ceil(SEGMENT);
-    owners(cx, moved.spent, segments)?;
-    Ok(Streamed {
-        told: json!({
-            "octets_of_the_host": octets,
-            "octets_of_the_device": moved.octets,
-            "us": moved.us,
-            "mbit_per_s": mbit(moved.octets.into(), moved.us.into()),
-            "mbit_per_s_by_the_host": mbit(octets, whole.as_micros()),
-            "network_hart_busy_permille": moved.idle_us.map(|idle| busy(moved.us, idle)),
-            "console_hart_busy_permille": moved.beside.map(|beside| busy(beside.us, beside.idle_us)),
-            "refused": format!("{:?}", moved.refused),
-            "hart_by_the_segment": hart::by_the_frame(moved.spent, segments),
-        }),
-        whole: check(
-            octets == u64::from(moved.octets),
-            format!("{octets} octets here and {} there", moved.octets),
-        ),
-    })
-}
-
 /// Datagrams of 64 octets, as fast as this host and the router send them.
 pub fn ht40_short(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let joined = Joined::to(cx, Wide::Mhz40)?;
     // 98 000 a second.
-    let taken = to_the_station(cx, &joined.socket, (50_000_000, 64), &mut Beside::Nobody)?;
+    let taken = to_the_device(cx, &joined.socket, (50_000_000, 64), &mut ())?;
     let behind = Network::link(cx, "received-ends", joined.own)?;
     cx.measure("received", taken.told);
     cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
@@ -389,7 +330,7 @@ pub fn beside_a_pair(
     let mut beside = begins(cx)?;
     // What the pair takes of the channel by itself.
     let alone = Network::link(cx, "pair-begins", joined.own)?;
-    while_it_goes(cx, &mut beside, || std::thread::sleep(QUIET))?;
+    beside.while_it_goes(cx, || std::thread::sleep(QUIET))?;
     let quiet = Network::link(cx, "pair-alone", joined.own)?;
     cx.measure("channel-of-the-pair", channel(&alone, &quiet));
     cx.measure("the-pair-alone", beside.told());
@@ -399,13 +340,13 @@ pub fn beside_a_pair(
     let mut missing = 0;
     match ways {
         Ways::Sends => {
-            let (sent, moved) = from_the_station(cx, &joined.socket, Goes::One, &mut beside)?;
+            let (sent, moved) = from_the_device(cx, &joined.socket, Goes::One, &mut beside)?;
             cx.measure("sent", sent);
             cx.measure("refused", json!(format!("{:?}", moved.refused)));
         }
         Ways::Receives => {
             let offered = (Wide::Mhz40.offered(), OCTETS);
-            let taken = to_the_station(cx, &joined.socket, offered, &mut beside)?;
+            let taken = to_the_device(cx, &joined.socket, offered, &mut beside)?;
             cx.measure("received", taken.told);
         }
         Ways::Both => {
@@ -488,18 +429,11 @@ impl Joined {
     }
 }
 
-/// A socket of this host's for datagrams of the device at `address`.
-pub fn socket_to(address: Ipv4Addr) -> Result<UdpSocket, Failure> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(io("a socket"))?;
-    socket.connect((address, ECHO)).map_err(io("a socket"))?;
-    Ok(socket)
-}
-
 fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     let joined = Joined::to(cx, wide)?;
     let chains = own_chains(cx)?;
     let ear = Listens::by_the_observer(cx, "sent.pcap", wide.capture())?;
-    let (sent, _) = from_the_station(cx, &joined.socket, Goes::One, &mut Beside::Nobody)?;
+    let (sent, _) = from_the_device(cx, &joined.socket, Goes::One, &mut ())?;
     // The ear ends behind the router's word, so that it has the frame that is the last to that.
     let behind = Network::link(cx, "sent-ends", joined.own)?;
     let heard = ear.ends_with_rates(air::Way::From(joined.own))?;
@@ -528,7 +462,7 @@ pub struct Went {
 /// tells of them. `row` names it among the case's others.
 pub fn flooded(cx: &mut Cx<'_>, joined: &Joined, row: &str) -> Result<serde_json::Value, Failure> {
     let router = RouterBeside::begins(cx, joined.own, row)?;
-    let taken = to_the_station(cx, &joined.socket, (FLOOD, OCTETS), &mut Beside::Nobody)?;
+    let taken = to_the_device(cx, &joined.socket, (FLOOD, OCTETS), &mut ())?;
     let told = json!({
         "mbit_per_s": speed(&taken.told),
         "hart_busy_permille": taken.told.pointer("/device/network_hart_busy_permille"),
@@ -586,18 +520,11 @@ impl RouterBeside {
 /// In bits a second. HE-MCS 9 is 114.7 million of frames.
 pub const FLOOD: u64 = 120_000_000;
 
-/// The megabits a second of what was `told` of a way, none where nothing came.
-fn speed(told: &serde_json::Value) -> f64 {
-    told.get("mbit_per_s")
-        .and_then(serde_json::Value::as_f64)
-        .unwrap_or(0.0)
-}
-
 /// Datagrams each way for ten seconds, one way after the other: the device's, and then this host's, both as fast as
 /// 20 MHz carry them.
 pub fn one_after_the_other(cx: &mut Cx<'_>, joined: &Joined) -> Result<[Went; 2], Failure> {
     let chains = own_chains(cx)?;
-    let (told, moved) = from_the_station(cx, &joined.socket, Goes::One, &mut Beside::Nobody)?;
+    let (told, moved) = from_the_device(cx, &joined.socket, Goes::One, &mut ())?;
     let between = Network::link(cx, "sent-ends", joined.own)?;
     let now = own_chains(cx)?;
     let missing = told.get("missing").and_then(serde_json::Value::as_u64);
@@ -614,7 +541,7 @@ pub fn one_after_the_other(cx: &mut Cx<'_>, joined: &Joined) -> Result<[Went; 2]
     cx.measure("channel-as-it-sent", channel(&joined.quiet, &between));
     cx.measure("the-router-as-it-sent", radio(&joined.quiet, &between));
     let offered = (Wide::Mhz20.offered(), OCTETS);
-    let taken = to_the_station(cx, &joined.socket, offered, &mut Beside::Nobody)?;
+    let taken = to_the_device(cx, &joined.socket, offered, &mut ())?;
     let behind = Network::link(cx, "received-ends", joined.own)?;
     let mbit_per_s = speed(&taken.told);
     cx.measure("received", taken.told);
@@ -640,12 +567,7 @@ fn receives(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
 fn received(cx: &mut Cx<'_>, wide: Wide) -> Result<Rates, Failure> {
     let joined = Joined::to(cx, wide)?;
     let ear = Listens::by_the_observer(cx, "received.pcap", wide.capture())?;
-    let taken = to_the_station(
-        cx,
-        &joined.socket,
-        (wide.offered(), OCTETS),
-        &mut Beside::Nobody,
-    )?;
+    let taken = to_the_device(cx, &joined.socket, (wide.offered(), OCTETS), &mut ())?;
     let behind = Network::link(cx, "received-ends", joined.own)?;
     let heard = ear.ends_with_rates(air::Way::To(joined.own))?;
     cx.measure("received", taken.told);
@@ -703,7 +625,7 @@ fn both_ways(
     cx: &mut Cx<'_>,
     socket: &UdpSocket,
     (offered, device): (u64, Option<u32>),
-    beside: &mut Beside,
+    beside: &mut impl oer_hil_host_echo::link::Beside,
 ) -> Result<Both, Failure> {
     let back = socket.try_clone().map_err(io("a socket"))?;
     let sender = std::thread::spawn(move || {
@@ -711,7 +633,7 @@ fn both_ways(
         std::thread::sleep(Duration::from_millis(500));
         paced(&back, (offered, OCTETS), NINE)
     });
-    let (told, moved) = from_the_station(cx, socket, Goes::Both(device), beside)?;
+    let (told, moved) = from_the_device(cx, socket, Goes::Both(device), beside)?;
     let (sent, unsent) = sender
         .join()
         .map_err(|_| Failure::Defect("the sender of this host ended".to_owned()))?;
@@ -740,118 +662,6 @@ fn both_ways(
         to_it,
         from_it,
     })
-}
-
-/// Which way the datagrams go as the device sends.
-#[derive(Clone, Copy)]
-pub enum Goes {
-    /// From it alone, as fast as it can.
-    One,
-    /// Both ways, the device's at so many thousands of bits a second.
-    Both(Option<u32>),
-}
-
-/// The device sends for ten seconds, and this host counts; both ways, the device counts what comes meanwhile.
-pub fn from_the_station(
-    cx: &mut Cx<'_>,
-    socket: &UdpSocket,
-    goes: Goes,
-    beside: &mut Beside,
-) -> Result<(serde_json::Value, Moved), Failure> {
-    let own = opens(socket)?;
-    cx.device(DUT)?.profile_from_here();
-    let posted = cx.device(DUT)?.post(way_to(own, goes))?;
-    let (came, octets, us) = while_it_goes(cx, beside, || counted(socket))?;
-    let moved = moved(cx.device(DUT)?.wait(posted, LASTS.saturating_add(BEHIND))?)?;
-    owners(cx, moved.spent, frames(&moved))?;
-    let told = json!({
-        "device": told(&moved),
-        "came": came,
-        "missing": u64::from(moved.datagrams).saturating_sub(came),
-        "us": us,
-        "mbit_per_s": mbit(octets, us),
-    });
-    Ok((told, moved))
-}
-
-/// Open the way back of `socket` to who was asked first, by an echo: this host's end of it.
-pub fn opens(socket: &UdpSocket) -> Result<SocketAddrV4, Failure> {
-    let own = match socket.local_addr().map_err(io("a socket"))? {
-        std::net::SocketAddr::V4(own) => own,
-        std::net::SocketAddr::V6(own) => {
-            return Err(Failure::NotJudged(
-                Cause::Stand,
-                format!("this host is at {own}"),
-            ));
-        }
-    };
-    // Its echo is the first that comes.
-    socket.send(&[0; 1]).map_err(io("a datagram"))?;
-    let mut text = [0; 2_048];
-    socket
-        .set_read_timeout(Some(Duration::from_secs(2)))
-        .map_err(io("a socket"))?;
-    socket.recv(&mut text).map_err(io("an echo"))?;
-    Ok(own)
-}
-
-/// The datagrams that come to `socket` until nothing comes for the time of the socket: how many, their octets, and the
-/// microseconds from the first to the last.
-pub fn counted(socket: &UdpSocket) -> (u64, u64, u128) {
-    let mut text = [0; 2_048];
-    let (mut came, mut octets) = (0_u64, 0_u64);
-    let mut span: Option<(Instant, Instant)> = None;
-    while let Ok(length) = socket.recv(&mut text) {
-        let now = Instant::now();
-        came = came.saturating_add(1);
-        octets = octets.saturating_add(u64::try_from(length).unwrap_or(0));
-        span = Some((span.map_or(now, |(first, _)| first), now));
-    }
-    let us = span.map_or(0, |(first, last)| last.duration_since(first).as_micros());
-    (came, octets, us)
-}
-
-/// Send `offered` bits a second in texts of `octets` for `whole`, numbered: how many went, and how many of them this host refused.
-pub fn paced(socket: &UdpSocket, offered: (u64, u16), whole: Duration) -> (u32, u32) {
-    paced_with(socket, offered, whole, |number, text| {
-        if let Some(front) = text.first_chunk_mut::<4>() {
-            *front = number.to_be_bytes();
-        }
-    })
-}
-
-/// The same, whose texts begin as `begins` writes them by their numbers.
-pub fn paced_with(
-    socket: &UdpSocket,
-    (offered, octets): (u64, u16),
-    whole: Duration,
-    begins: impl Fn(u32, &mut [u8]),
-) -> (u32, u32) {
-    let begun = Instant::now();
-    let bits = u64::from(octets).saturating_mul(8);
-    let mut text = vec![0; octets.into()];
-    let (mut number, mut unsent) = (0_u32, 0_u32);
-    loop {
-        let run = begun.elapsed();
-        if run >= whole {
-            break;
-        }
-        let due = u64::try_from(run.as_micros())
-            .unwrap_or(u64::MAX)
-            .saturating_mul(offered / 1_000_000)
-            .checked_div(bits)
-            .unwrap_or(0);
-        while u64::from(number) < due {
-            begins(number, &mut text);
-            // One that this host refuses is missing at the device, and no fault of the case.
-            if socket.send(&text).is_err() {
-                unsent = unsent.saturating_add(1);
-            }
-            number = number.saturating_add(1);
-        }
-        std::thread::sleep(Duration::from_micros(500));
-    }
-    (number, unsent)
 }
 
 /// How often the device's program computes, and how long each time and between two.
@@ -894,129 +704,6 @@ pub fn network_stands(cx: &mut Cx<'_>) -> Result<(), Failure> {
             now.link, now.interrupted
         ),
     )
-}
-
-/// This host sends `offered` bits a second for a little longer than ten seconds, and the device counts.
-pub fn to_the_station(
-    cx: &mut Cx<'_>,
-    socket: &UdpSocket,
-    offered: (u64, u16),
-    beside: &mut Beside,
-) -> Result<Taken, Failure> {
-    let before = mac_counts(cx)?;
-    cx.device(DUT)?.profile_from_here();
-    let posted = cx.device(DUT)?.post(moves(Way::FromTheHost))?;
-    let whole = LASTS.saturating_add(Duration::from_millis(500));
-    let (_, unsent) = while_it_goes(cx, beside, || paced(socket, offered, whole))?;
-    let moved = moved(cx.device(DUT)?.wait(posted, BEHIND)?)?;
-    let mac = mac_counts(cx)?.since(&before);
-    owners(cx, moved.spent, frames(&moved))?;
-    Ok(Taken {
-        of: moved.next.into(),
-        missing: moved.next.saturating_sub(moved.datagrams).into(),
-        told: json!({
-            "device": told(&moved),
-            "offered_mbit_per_s": offered.0 / 1_000_000,
-            "unsent": unsent,
-            "missing": moved.next.saturating_sub(moved.datagrams),
-            "mbit_per_s": mbit(moved.octets.into(), moved.us.into()),
-            "refused": format!("{:?}", moved.refused),
-            "mac_meanwhile": {
-                "spoiled": mac.spoiled,
-                "without_a_buffer": mac.without_a_buffer,
-                "overflows": mac.overflows,
-            },
-        }),
-        refused: moved.refused,
-    })
-}
-
-/// What the device took of the host's datagrams.
-pub struct Taken {
-    pub told: serde_json::Value,
-    /// The number behind the last that came, and of those before it the ones that did not.
-    of: u64,
-    missing: u64,
-    /// What its radio refused meanwhile.
-    refused: Option<Counts>,
-}
-
-pub fn way_to(own: SocketAddrV4, goes: Goes) -> MoveDatagrams {
-    let (address, port) = (own.ip().octets(), own.port());
-    match goes {
-        Goes::One => moves(Way::ToTheHost { address, port }),
-        Goes::Both(kbit_per_s) => MoveDatagrams {
-            kbit_per_s,
-            ..moves(Way::Both { address, port })
-        },
-    }
-}
-
-pub fn moves(way: Way) -> MoveDatagrams {
-    MoveDatagrams {
-        way,
-        octets: OCTETS,
-        ms: u32::try_from(LASTS.as_millis()).unwrap_or(u32::MAX),
-        kbit_per_s: None,
-    }
-}
-
-pub fn moved(answer: DatagramsMoved) -> Result<Moved, Failure> {
-    match answer {
-        DatagramsMoved::Moved(moved) => Ok(moved),
-        other => Err(Failure::Fail(format!(
-            "the device moved nothing: {other:?}"
-        ))),
-    }
-}
-
-/// Those that went and those that came.
-fn frames(moved: &Moved) -> u64 {
-    u64::from(moved.datagrams).saturating_add(moved.meanwhile.unwrap_or(0).into())
-}
-
-/// Tell whose the hart's work of `spent` was, in a run that asks for a profile.
-fn owners(cx: &mut Cx<'_>, spent: Option<Spent>, frames: u64) -> Result<(), Failure> {
-    let profiled = cx.device(DUT)?.profile_if_asked()?;
-    if let Some((profiled, spent)) = profiled.zip(spent) {
-        let owned = profiled.hart0.owned(oer_build_repository_owners::owner);
-        cx.measure(
-            "hart-by-the-owner",
-            hart::by_the_owner(&owned, &spent, frames),
-        );
-        if let Some(table) = hart::Table::of(&owned, &spent, frames) {
-            println!("{table}");
-        }
-    }
-    Ok(())
-}
-
-pub fn told(moved: &Moved) -> serde_json::Value {
-    json!({
-        "datagrams": moved.datagrams,
-        "octets": moved.octets,
-        "us": moved.us,
-        "network_hart_busy_permille": moved.idle_us.map(|idle| busy(moved.us, idle)),
-        "console_hart_busy_permille": moved.beside.map(|beside| busy(beside.us, beside.idle_us)),
-        "hart_by_the_datagram": hart::by_the_frame(
-            moved.spent,
-            frames(moved),
-        ),
-    })
-}
-
-/// Of a thousand parts of `us`, those in which a hart did not wait.
-fn busy(us: u32, idle_us: u32) -> Option<u64> {
-    let busy = u64::from(us.saturating_sub(idle_us)).saturating_mul(1_000);
-    busy.checked_div(us.into())
-}
-
-/// Megabits of a payload a second, to a tenth.
-pub fn mbit(octets: u64, us: u128) -> Option<f64> {
-    let tenths = u128::from(octets).saturating_mul(80).checked_div(us)?;
-    u32::try_from(tenths)
-        .ok()
-        .map(|tenths| f64::from(tenths) / 10.0)
 }
 
 /// How busy the router's channel was between two of its answers: in milliseconds, and of a thousand of them.
@@ -1069,60 +756,6 @@ fn in_no_count(missing: u64, chains: &BTreeMap<&str, u32>) -> u64 {
         .map(|(_, count)| u64::from(*count))
         .sum();
     missing.saturating_sub(told)
-}
-
-/// Where the counters of the device's MAC stand.
-fn mac_counts(cx: &mut Cx<'_>) -> Result<MacLosses, Failure> {
-    match cx.device(DUT)?.call(ReadMac, ANSWER)? {
-        Mac::Counted(counts) => Ok(counts),
-        other => Err(Failure::Fail(format!(
-            "the device's MAC counts nothing: {other:?}"
-        ))),
-    }
-}
-
-/// The chains that the device sent since its radio began.
-pub fn own_chains(cx: &mut Cx<'_>) -> Result<Vec<(&'static str, u32)>, Failure> {
-    let Chains::Counted(counts) = cx.device(DUT)?.call(ReadChains, ANSWER)? else {
-        return Err(Failure::Fail("the image counts no chains".to_owned()));
-    };
-    let [a, b, c, d, e, f, g, h] = counts.lengths;
-    Ok(vec![
-        ("answered", counts.answered),
-        ("unanswered", counts.unanswered),
-        ("acknowledged", counts.acknowledged),
-        ("retried", counts.retried),
-        ("dropped", counts.dropped),
-        ("alone", counts.alone),
-        ("lost_indeterminate", counts.lost.indeterminate),
-        ("lost_expired", counts.lost.expired),
-        ("lost_retry_limit", counts.lost.retry_limit),
-        ("lost_left_behind", counts.lost.left_behind),
-        ("lost_held_too_long", counts.lost.held_too_long),
-        (NOT_TAKEN, counts.not_taken),
-        ("of_1_to_4", a),
-        ("of_5_to_8", b),
-        ("of_9_to_12", c),
-        ("of_13_to_16", d),
-        ("of_17_to_20", e),
-        ("of_21_to_24", f),
-        ("of_25_to_28", g),
-        ("of_29_to_32", h),
-    ])
-}
-
-pub fn difference(
-    from: &[(&'static str, u32)],
-    to: &[(&'static str, u32)],
-) -> BTreeMap<&'static str, u32> {
-    from.iter()
-        .zip(to)
-        .map(|((name, from), (_, to))| (*name, to.saturating_sub(*from)))
-        .collect()
-}
-
-pub fn io(what: &str) -> impl Fn(std::io::Error) -> Failure {
-    move |error| Failure::NotJudged(Cause::Stand, format!("{what}: {error}"))
 }
 
 #[cfg(test)]

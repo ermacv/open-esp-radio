@@ -3,20 +3,20 @@
 
 mod beside;
 mod foreign;
-mod hart;
 mod he;
 mod held;
 mod life;
 mod measured;
 mod network;
 mod overlap;
+mod pings;
 mod station;
-mod traffic;
 mod turns;
 mod two;
 
 use std::time::{Duration, Instant};
 
+use oer_hil_host_echo::traffic;
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Main, Scenario, check};
 use oer_hil_services_link::{Counts, ReadRefused, Refused};
 use oer_hil_services_station::{
@@ -307,7 +307,7 @@ fn identified(cx: &mut Cx<'_>) -> Result<(), Failure> {
         format!("it is protected so: {:?}", linked.protection),
     )?;
     let address = leases(cx, LINK)?;
-    traffic::answers(cx, "by-its-identifier", address)?;
+    pings::answers(cx, "by-its-identifier", address)?;
     leaves(cx)
 }
 
@@ -529,7 +529,7 @@ fn joined_by(
 fn traffic(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let (_network, _) = in_a_network(cx)?;
     let address = leases(cx, LINK)?;
-    let answered = traffic::pings(cx, "pings", address)?;
+    let answered = pings::pings(cx, "pings", address)?;
     let datagrams = traffic::datagrams(address)?;
     let took = traffic::stream(address, STREAM)?;
     let lost = refused(cx)?;
@@ -612,7 +612,7 @@ fn again(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let second = joins(cx, LINK)?;
     check(second == first, format!("{second:?} behind {first:?}"))?;
     let behind = leases(cx, LINK)?;
-    traffic::answers(cx, "behind-a-disconnect", behind)?;
+    pings::answers(cx, "behind-a-disconnect", behind)?;
     ends(cx)?;
     // The radio's end forgot the network too.
     names(cx, &network, Security::Wpa3, network.passphrase())?;
@@ -623,7 +623,7 @@ fn again(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )?;
     let last = leases(cx, LINK)?;
     check(last == address, "the router leased another address")?;
-    traffic::answers(cx, "behind-the-radios-end", last)?;
+    pings::answers(cx, "behind-the-radios-end", last)?;
     leaves(cx)
 }
 
@@ -677,7 +677,7 @@ fn protected_beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let address = leases_in(cx, LINK, SERVED_ADDRESS)?;
     let before = stands(cx)?;
     let heard = listens.ends(Eui48::new(before.own))?;
-    let answered = traffic::of_the_laptop(cx, "laptop-pings", address)?;
+    let answered = pings::of_the_laptop(cx, "laptop-pings", address)?;
     let now = stands(cx)?;
     cx.measure(
         "protected-beacons",
