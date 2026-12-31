@@ -85,6 +85,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let seed = entropy.random().map_err(|_| name!("entropy"; 32))?;
     let addresses = Addresses::read(chip.efuse).map_err(|_| name!("address"; 32))?;
     let (_clocks, shares) = chip.clocks.running();
+    let (level_alarm, _group) = chip.timg0_alarm.take();
     let (made, rights) = station::start(
         &hart,
         chip.rights,
@@ -98,7 +99,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             radio: chip.radio,
             reference: shares.radio,
             mac_events: chip.mac_events,
-            alarm: chip.timg0_alarm.take(),
+            alarm: level_alarm,
             ecc: chip.ecc,
             pend_lines: chip.pend_lines,
             cycles: chip.cycles,

@@ -6,6 +6,8 @@
 #[cfg(target_arch = "riscv32")]
 mod ends;
 #[cfg(target_arch = "riscv32")]
+mod gates;
+#[cfg(target_arch = "riscv32")]
 mod image;
 #[cfg(target_arch = "riscv32")]
 #[expect(

@@ -711,6 +711,9 @@ impl Root {
                 },
                 timg0_alarm: timer_group::alarm0(timer_group0),
                 timg1_alarm: timer_group::alarm1(timer_group1),
+                monitor_clock: crate::peripherals::bus_monitor::BusMonitorClock::new(
+                    bus_monitor.hp_sys_clkrst_bus_monitor,
+                ),
                 counters: crate::peripherals::bus_monitor::Counters::new(
                     bus_monitor.bus_monitor_counters,
                 ),
@@ -750,9 +753,6 @@ impl Root {
                         ),
                         line,
                         irq,
-                        monitor_clock: crate::peripherals::bus_monitor::BusMonitorClock::new(
-                            bus_monitor.hp_sys_clkrst_bus_monitor,
-                        ),
                         mail: self.hart1_mail,
                         work: self.hart1_work,
                     }

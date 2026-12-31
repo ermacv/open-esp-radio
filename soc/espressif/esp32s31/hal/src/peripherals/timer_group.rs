@@ -3,15 +3,17 @@
 //! (`oer_ip_espressif_timg_block::Alarm`).
 //!
 //! A group is shut behind the runtime's start, which stops its watchdog
-//! (`oer-soc-espressif-esp32s31-drivers-watchdog`). Who takes its alarm opens it for the image's life
-//! ([`ShutAlarm::take`]), and an image that takes none leaves it shut. T0 of
+//! (`oer-soc-espressif-esp32s31-drivers-watchdog`). Who takes its alarm opens it ([`ShutAlarm0::take`]) and
+//! shuts it with the alarm's two parts ([`Alarm0On::shut`]); an image that takes none leaves it shut. T0 of
 //! group zero is a level task's timer, that of group one the profiler's. Nobody has a T1.
 
 use oer_ip_espressif_timg_block::Microseconds;
 use oer_ip_espressif_timg_block::registers::{InterruptEnable, InterruptEvents, Timer0, clocks};
 pub use oer_ip_espressif_timg_block::{Alarm, AlarmInterrupt, AlarmOn, AlarmParts, Target};
 use oer_portable_machine_mmio::{At, Placement, Shut};
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{TimerGroup0Clock, TimerGroup1Clock};
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
+    TimerGroup0Clock, TimerGroup0Running, TimerGroup1Clock, TimerGroup1Running,
+};
 use oer_soc_espressif_esp32s31_pac::{
     instances,
     ownership::{TimerGroup0Peripherals, TimerGroup1Peripherals},
@@ -61,32 +63,44 @@ impl<P: Placement> ShutAlarm<P, ()> {
     }
 }
 
-impl ShutAlarm0 {
-    /// Open the group for the image's life, its timer from the crystal: the alarm lies in the interrupt table and with a
-    /// level's task from here on.
-    pub fn take(self) -> AlarmParts<Group0> {
-        let running = self.clock.run_timer();
-        AlarmParts::new(
-            self.timer.for_good(&running),
-            self.enable.for_good(&running),
-            self.events,
-            MICROSECONDS,
-        )
-    }
+macro_rules! taken {
+    ($shut:ident, $on:ident, $running:ident, $group:ident, $which:literal) => {
+        #[doc = concat!("Timer group ", $which, ", open for its alarm.")]
+        #[must_use = "it shuts the group again"]
+        pub struct $on($running);
+
+        impl $shut {
+            /// Open the group, its timer from the crystal, and have the alarm: its parts lie in the
+            /// interrupt table and with a level's task from here on.
+            pub fn take(self) -> (AlarmParts<$group>, $on) {
+                let running = self.clock.run_timer();
+                let parts = AlarmParts::new(
+                    self.timer.by_states(&running),
+                    self.enable.by_states(&running),
+                    self.events,
+                    MICROSECONDS,
+                );
+                (parts, $on(running))
+            }
+        }
+
+        impl $on {
+            /// Shut the group. Its alarm is off by then, since both parts of it are here.
+            pub fn shut(self, parts: AlarmParts<$group>) -> $shut {
+                let (timer, enable, events) = parts.into_words();
+                ShutAlarm {
+                    timer: Shut::new(timer),
+                    enable: Shut::new(enable),
+                    events,
+                    clock: self.0.shut(),
+                }
+            }
+        }
+    };
 }
 
-impl ShutAlarm1 {
-    /// [`ShutAlarm0::take`], of the profiler's.
-    pub fn take(self) -> AlarmParts<Group1> {
-        let running = self.clock.run_timer();
-        AlarmParts::new(
-            self.timer.for_good(&running),
-            self.enable.for_good(&running),
-            self.events,
-            MICROSECONDS,
-        )
-    }
-}
+taken!(ShutAlarm0, Alarm0On, TimerGroup0Running, Group0, "zero");
+taken!(ShutAlarm1, Alarm1On, TimerGroup1Running, Group1, "one");
 
 /// Group zero's alarm. This performs no MMIO.
 pub(crate) const fn alarm0(parts: TimerGroup0Peripherals) -> ShutAlarm<Group0, ()> {

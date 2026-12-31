@@ -7,8 +7,9 @@ use core::convert::Infallible;
 use embassy_futures::select::{Either, select};
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_last_boot::{
-    self as service, AskBrownout, AskConsole, AskStart, CAUSES, End, Ending, FAULT, Failure,
-    LOAD_ANSWERED, LeaveUsb, Leaving, REFUSED, Request, SayWell, Started, Way,
+    self as service, AskBrownout, AskConsole, AskGates, AskStart, CAUSES, End, Ending, FAULT,
+    Failure, Gate, Gates, LOAD_ANSWERED, LeaveUsb, Leaving, REFUSED, Request, SayWell, Shut,
+    Shutting, Started, Way,
 };
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
@@ -38,6 +39,8 @@ use oer_soc_espressif_family_interrupt_table::Leaves;
 use oer_soc_espressif_family_platform_executor::{Root, Waits};
 use oer_soc_espressif_family_platform_runtime::{Handoff, name};
 use oer_soc_espressif_family_starts::words::{checked, read};
+
+use crate::gates::{Owners, TOLD, Told};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
@@ -79,6 +82,12 @@ static ASKS: Place<Next<First>, Asks> = Place::new(WakingSpscQueue::new());
 /// What the host asked of the console, on its way to the future that has its device.
 type LeaveAsks = WakingSpscQueue<Leave, 1, Notify, Notify>;
 static LEAVES_USB: Place<Next<Next<First>>, LeaveAsks> = Place::new(WakingSpscQueue::new());
+
+/// The gate that the host asked to be shut, on its way to the future that owns the gates.
+type GateAsks = WakingSpscQueue<Gate, 1, Notify, Notify>;
+static GATES: Place<Next<Next<Next<First>>>, GateAsks> = Place::new(WakingSpscQueue::new());
+/// The right to the place of what that future and the console's tell each other.
+pub type OfTold = Next<Next<Next<Next<First>>>>;
 
 /// How long the console is off USB.
 #[derive(Clone, Copy)]
@@ -128,16 +137,22 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         causes,
     };
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
-    let (_clocks, shares) = chip.clocks.running();
+    let (clocks, shares) = chip.clocks.running();
     let mut device = console::device(hart.router(), chip.console, console_usb, shares.console);
     let (writer, rights) = chip.rights.next();
     let (asks, rights) = rights.next();
-    let (leaves, _rights) = rights.next();
+    let (leaves, rights) = rights.next();
+    let (gates, rights) = rights.next();
+    let (told, _rights) = rights.next();
+    let told: &Told = TOLD.take(told);
+    let (shut, mut to_shut) = GATES.take(gates).split();
     let (ask, asked) = ASKS.take(asks).split();
     let (leave, mut left) = LEAVES_USB.take(leaves).split();
     let asking = Asking {
         ask,
         leave,
+        shut,
+        told,
         well: hart.well(),
         started,
         brownout,
@@ -147,6 +162,26 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         },
     };
     let timer = own.timer();
+    let gates_timer = own.timer();
+    let owners = Owners {
+        clocks,
+        radio: shares.radio,
+        voltage: shares.voltage,
+        core_voltage: chip.core_voltage,
+        crypto: chip.crypto_clocks.sharing(shares.crypto),
+        monitor: chip.monitor_clock,
+    };
+    pinned!(
+        gates = async {
+            let mut owners = owners;
+            owners.tell(told, None);
+            loop {
+                let gate = received(&mut to_shut).await;
+                settled(&gates_timer).await;
+                owners = owners.shut(gate, told, &gates_timer).await;
+            }
+        }
+    );
     let on_hart = hart.on_hart();
     let mut host = Host {
         boot,
@@ -171,7 +206,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         lines.line0,
         wake,
         lines.irq0,
-        (Root::new(host), Root::new(end)),
+        ((Root::new(host), Root::new(end)), Root::new(gates)),
     )
 }
 
@@ -340,6 +375,8 @@ impl service::Observer for Observing {}
 struct Asking {
     ask: WakingSpscSender<'static, Way, 1, Notify, Notify>,
     leave: WakingSpscSender<'static, Leave, 1, Notify, Notify>,
+    shut: WakingSpscSender<'static, Gate, 1, Notify, Notify>,
+    told: &'static Told,
     well: Well,
     started: Started,
     brownout: service::Brownout,
@@ -370,6 +407,15 @@ impl service::Commander for Asking {
 
     async fn ask_brownout(&mut self, _: AskBrownout) -> service::Brownout {
         self.brownout
+    }
+
+    async fn shut(&mut self, Shut(gate): Shut) -> Shutting {
+        self.shut.ready().await.send(gate);
+        Shutting
+    }
+
+    async fn ask_gates(&mut self, _: AskGates) -> Gates {
+        self.told.heard()
     }
 
     async fn say_well(&mut self, _: SayWell) -> service::Well {

@@ -340,7 +340,6 @@ pub(crate) fn bring_up<S: Second>(
         permit,
         line,
         irq,
-        monitor_clock: _,
         mail,
         work,
     } = parts;

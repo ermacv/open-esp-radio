@@ -86,3 +86,8 @@ here: the host's tests of the retained words hold it.
 A sixth, `the-supply-is-watched`, reads the brownout detector's control words behind a restart: the
 program finds them as the bootstrap writes them, so its start says nothing of them. It switched the
 detector off and on again, and the words were each time what was written. No supply is made to sink.
+
+A case of its own, `the-gates-are-shut-alone`, shuts the bus monitor's clocks, the 160 MHz reference and the
+240 MHz one, each for twelve seconds and no other meanwhile. The console answers without a pause under each and behind it, on the
+same boot, and the program reads each gate as it was written. Before the 160 MHz gate shuts the program stops the
+voltage's loop, which runs from it on a board with a calibration.

@@ -111,9 +111,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         own.timer(),
     );
     let on_hart = hart.on_hart();
-    let (sampler, ticks) = SAMPLER
-        .take(right)
-        .split(chip.timg1_alarm.take(), Harts::Own);
+    let (ticking, _group) = chip.timg1_alarm.take();
+    let (sampler, ticks) = SAMPLER.take(right).split(ticking, Harts::Own);
     let mut ticks = hart.router().bind(sample, ticks);
     let sampler = sampler.on(&mut ticks, &on_hart);
     let console = console::device(hart.router(), chip.console, console_usb, shares.console);

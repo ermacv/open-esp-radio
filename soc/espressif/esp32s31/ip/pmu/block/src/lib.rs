@@ -36,7 +36,7 @@ pub use gating::ModemGating;
 pub use lp_core::LpCore;
 pub use radio::RadioSupply;
 pub use sar::{SAR_I2C_RESET_SETTLE, SarSide};
-pub use supply::{ACTIVE_OUTPUT, CoreSupply, LoopCodes};
+pub use supply::{ACTIVE_OUTPUT, CoreSupply, Drive, LoopCodes};
 
 use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_values_bounded::bits::U32;

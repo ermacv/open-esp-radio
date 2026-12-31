@@ -105,7 +105,7 @@ pub use oer_soc_espressif_esp32s31_pac::dictionaries::Reset;
 /// The states of the modem's register bus, as the word that [`ModemClocks`] writes reads them.
 pub use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
 pub use psram::PsramControllerClock;
-pub use shares::{Reference160Open, Share, Shares, Trunk, holder, node};
+pub use shares::{Reference160Open, Reference160Shut, Share, Shares, Trunk, holder, node};
 pub use timer_group::{
     TimerGroup0Clock, TimerGroup0Kept, TimerGroup0Lent, TimerGroup0Open, TimerGroup0Running,
     TimerGroup1Clock, TimerGroup1Found, TimerGroup1Open, TimerGroup1Running,
@@ -362,18 +362,23 @@ impl<P: Placement> BootClocks<P> {
     }
 
     /// Open the gate of the 160 MHz reference, a third of the 480 MHz PLL; its divider stays at its
-    /// reset's. Three run from it: the console's chain, the loop of the automatic voltage and the
-    /// radio. The chip's reset leaves it open (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`), and
-    /// that says nothing of who answers for it, so the owner of the PLL's chain writes it once,
-    /// before any share is out, and nobody closes it (`HW_S31_REF160M_GATE_HOLDS_CONSOLE_20261128`).
+    /// reset's. Two run from it: the loop of the automatic voltage and the radio. The chip's reset
+    /// leaves it open (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`), and that says nothing of who
+    /// answers for it, so the owner of the PLL's chain writes it once,
+    /// before any share is out. It is shut for those two shares alone ([`Trunk::shut_reference_160m`]).
     ///
     /// SOURCE: ESP-IDF 4d80c1b2
     /// `components/esp_hal_clock/esp32s31/include/hal/clk_gate_ll.h:321-327`.
     pub fn open_reference_160m(&mut self) -> Reference160Open {
-        self.part.modify_ref_160m_ctrl0(|w| {
-            w.set_reg_ref_160m_clk_en(ClockGate::Enabled);
-        });
+        self.gate_reference_160m(ClockGate::Enabled);
         Reference160Open(())
+    }
+
+    /// Its gate, as [`Trunk::shut_reference_160m`] shuts it and opens it again.
+    fn gate_reference_160m(&mut self, gate: ClockGate) {
+        self.part.modify_ref_160m_ctrl0(|w| {
+            w.set_reg_ref_160m_clk_en(gate);
+        });
     }
 
     /// Let the CPU PLL's calibration run: `CPU_PLL_CAL_STOP` cleared.

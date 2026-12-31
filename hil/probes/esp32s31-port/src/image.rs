@@ -403,7 +403,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             pend: raise,
         },
     );
-    let timer = chip.timg0_alarm.take();
+    let (timer, _group) = chip.timg0_alarm.take();
     let alarm_line = hart.router().bind(
         data_alarm_token,
         DataAlarmPart {
