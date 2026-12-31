@@ -156,40 +156,48 @@ fn the_compilers_panic_of_a_finished_async_function_counts_as_any_other() {
         report.counts(&contract),
         BTreeMap::from([(Layer::Hal, 1), (Layer::Protocols, 1)])
     );
+    let refusal = report.refusal(&contract).unwrap();
     assert_eq!(
-        report.warnings(&contract).len(),
+        refusal.split("; ").count(),
         3,
-        "both layers and the hardware's contexts are over a budget of zero"
+        "both layers and the hardware's contexts are over a budget of zero: {refusal}"
     );
 }
 
 #[test]
-fn a_layer_over_its_budget_warns_and_one_under_it_asks_to_lower_it() {
+fn a_layer_over_its_budget_refuses_and_one_under_it_asks_to_lower_it() {
     let image = program();
     let report = Report {
         elf: CheckedElf::Runtime,
         roots: vec![root(&image, "CPU0", false)],
         names: &image.names,
     };
-    let warnings = report.warnings(&contract(&[(Layer::Hal, 1)]));
-    let error = &warnings[0];
-    assert!(
-        error
-            .contains("runtime reaches 1 panic sites in the protocols layer, over its budget of 0"),
-        "{error}"
+    let over = contract(&[(Layer::Hal, 1)]);
+    let refusal = report.refusal(&over).unwrap();
+    let caller = report
+        .all_sites()
+        .iter()
+        .find(|site| report.layer(&over, site) == Layer::Protocols)
+        .map(|site| report.name(site.caller))
+        .unwrap();
+    assert_eq!(
+        refusal,
+        format!("1 panic site in the protocols layer, over the budget of 0: {caller}")
+    );
+    assert_eq!(report.warnings(&over), Vec::<String>::new());
+    let under = contract(&[(Layer::Hal, 3), (Layer::Protocols, 1)]);
+    assert_eq!(report.refusal(&under), None);
+    assert_eq!(
+        report.warnings(&under),
+        [
+            "runtime reaches 1 panic site in the hal layer, under the budget of 3: lower \
+          `panic-budget.runtime.hal` to 1"
+        ]
     );
     assert!(
         report
-            .render(&contract(&[(Layer::Hal, 1)]))
-            .contains("warning: runtime reaches 1 panic sites in the protocols layer")
-    );
-    let warnings = report.warnings(&contract(&[(Layer::Hal, 3), (Layer::Protocols, 1)]));
-    assert_eq!(
-        warnings,
-        [
-            "runtime reaches 1 panic sites in the hal layer, under its budget of 3: lower \
-          `panic-budget.runtime.hal` to 1"
-        ]
+            .render(&under)
+            .contains("warning: runtime reaches 1 panic site in the hal layer")
     );
 }
 
@@ -205,16 +213,14 @@ fn the_hardware_contexts_have_their_own_budget_over_all_layers() {
         names: &image.names,
     };
     let layers = [(Layer::Hal, 1), (Layer::Protocols, 1)];
-    let warnings = report.warnings(&contract_with(&layers, 1));
-    let error = warnings[0].as_str();
-    assert_eq!(
-        error,
-        "runtime reaches 2 panic sites from its hardware interrupt contexts, over its budget of 1"
+    let refusal = report.refusal(&contract_with(&layers, 1)).unwrap();
+    assert!(
+        refusal.starts_with(
+            "2 panic sites from the hardware interrupt contexts, over the budget of 1: "
+        ),
+        "{refusal}"
     );
-    assert_eq!(
-        report.warnings(&contract_with(&layers, 2)),
-        Vec::<String>::new()
-    );
+    assert_eq!(report.refusal(&contract_with(&layers, 2)), None);
     assert!(
         report
             .render(&contract_with(&layers, 2))
@@ -226,10 +232,7 @@ fn the_hardware_contexts_have_their_own_budget_over_all_layers() {
         roots: vec![root(&image, "T0", false)],
         names: &image.names,
     };
-    assert_eq!(
-        task.warnings(&contract_with(&layers, 0)),
-        Vec::<String>::new()
-    );
+    assert_eq!(task.refusal(&contract_with(&layers, 0)), None);
 }
 
 #[test]
@@ -250,19 +253,15 @@ fn the_pac_layer_is_budgeted_like_the_others() {
         ]),
         budget: Budget::parse(Some(&declared)).unwrap(),
     };
-    let warnings = report.warnings(&pac(serde_json::json!({ "bootstrap": { "protocols": 1 } })));
-    let error = &warnings[0];
+    let refusal = report
+        .refusal(&pac(serde_json::json!({ "bootstrap": { "protocols": 1 } })))
+        .unwrap();
     assert!(
-        error.contains("bootstrap reaches 1 panic sites in the pac layer, over its budget of 0"),
-        "{error}"
+        refusal.starts_with("1 panic site in the pac layer, over the budget of 0: "),
+        "{refusal}"
     );
-    assert!(
-        report
-            .warnings(&pac(
-                serde_json::json!({ "bootstrap": { "protocols": 1, "pac": 1 } })
-            ))
-            .is_empty()
-    );
+    let both = pac(serde_json::json!({ "bootstrap": { "protocols": 1, "pac": 1 } }));
+    assert_eq!(report.refusal(&both), None);
     let unknown = Budget::parse(Some(&serde_json::json!({ "runtime": { "drivers": 1 } })))
         .unwrap_err()
         .to_string();
@@ -270,7 +269,7 @@ fn the_pac_layer_is_budgeted_like_the_others() {
 }
 
 #[test]
-fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
+fn every_layer_and_the_hardware_contexts_refuse_an_image_over_their_budget() {
     let (reviews, policy) = crate::stack::tests::policy_with(
         "max_move_bytes = 4096\nmax_copy_bytes=512\nmax_future_own_bytes=512\nanalysis_stack_bytes = 1024\n",
         "",
@@ -338,9 +337,16 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
         outcome.write(input.fs, input.output).unwrap();
         // The frame of the fixture is above the limit, and refuses beside it.
         for (check, result) in &outcome.results {
-            assert_eq!(result.passes(), check == "panics", "{check}");
+            assert!(!result.passes(), "{check}");
         }
-        assert_eq!(outcome.warnings.len(), Layer::ALL.len() + 1);
+        let refusal = outcome.results.iter().find_map(|(check, result)| {
+            let crate::CheckResult::Failed(why) = result else {
+                return None;
+            };
+            (check == "panics").then_some(why)
+        });
+        assert_eq!(refusal.unwrap().split("; ").count(), Layer::ALL.len() + 1);
+        assert_eq!(outcome.warnings, Vec::<String>::new());
         let name = if elf == CheckedElf::Runtime {
             "runtime-panics.txt"
         } else {

@@ -47,7 +47,7 @@ pub(super) fn section(out: &mut String, analyzed: &Analyzed) {
     if all.is_empty() {
         return;
     }
-    out.push_str("<h2 id=\"panics\">Panic sites</h2><div class=\"meta\">The layers with a site or a budget; a budget is a target, not a gate.</div>");
+    out.push_str("<h2 id=\"panics\">Panic sites</h2><div class=\"meta\">The layers with a site or a budget. A panic above its budget refuses the image; only a probe whose subject is a panic has a budget.</div>");
     let mut layers = Table::new([
         ("ELF", Column::Text),
         ("layer", Column::Text),

@@ -7,6 +7,7 @@ use embedded_io_async::Write;
 use oer::time::{Duration, Instant, Timer};
 
 use crate::line::Line;
+use crate::whole::write_whole;
 
 /// One source of a line, read through a trait object.
 trait Source<C> {
@@ -77,7 +78,7 @@ pub(crate) async fn run<C: Copy + Debug + PartialEq>(
                 Ok(()) => line.bytes(),
                 Err(fmt::Error) => TOO_LONG,
             };
-            if console.write_all(bytes).await.is_ok() {
+            if write_whole(console, bytes).await.is_ok() {
                 *written = reading;
                 well();
             }

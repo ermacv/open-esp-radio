@@ -186,7 +186,7 @@ pub enum Check {
     Placement,
     /// Each hart's interrupt stack, proven.
     Interrupts,
-    /// The panic sites each root reaches, by layer, against the image's reporting budget.
+    /// The panic sites each root reaches, by layer, against the image's budget.
     Panics,
     /// The runtime's copies of a constant size, against the policy's limits.
     Copies,
@@ -208,21 +208,6 @@ impl Check {
         Self::Futures,
         Self::Polls,
     ];
-
-    /// Whether an image that breaks it goes on no board. One is a report: the panic budgets,
-    /// which `CLAUDE.md` counts against a target and holds no build by.
-    const fn refuses(self) -> bool {
-        match self {
-            Self::Frames
-            | Self::Stack
-            | Self::Placement
-            | Self::Interrupts
-            | Self::Copies
-            | Self::Futures
-            | Self::Polls => true,
-            Self::Panics => false,
-        }
-    }
 }
 
 /// Which requested checks must pass for the build to succeed.
@@ -238,14 +223,9 @@ pub enum Enforced {
 }
 
 impl Enforced {
-    /// What every image passes before it goes on a board: each check but those that only report.
+    /// What every image passes before it goes on a board: each check that the pipeline has.
     pub fn for_a_board() -> Self {
-        Self::Only(
-            Check::ALL
-                .into_iter()
-                .filter(|check| check.refuses())
-                .collect(),
-        )
+        Self::Only(Check::ALL.into())
     }
 
     /// Whether the requested check `name` must pass. An audit is enforced
@@ -286,8 +266,8 @@ pub struct Gates {
     pub placement: bool,
     /// The interrupt code placement and stack policy, when checked.
     pub interrupts: Option<Required>,
-    /// The panic sites of the stack and interrupt roots, by layer, compared
-    /// with the image's reporting budget ([`panics`]).
+    /// The panic sites of the stack and interrupt roots, by layer, held
+    /// to the image's budget ([`panics`]).
     pub panics: bool,
     /// The runtime's copies of a constant size, held to the policy's limits
     /// ([`copies::held`]).
@@ -681,7 +661,9 @@ fn panics_of(
                 panics: report.part(contract),
             });
             outcome.warnings.extend(report.warnings(contract));
-            CheckResult::Passed
+            report
+                .refusal(contract)
+                .map_or(CheckResult::Passed, CheckResult::Failed)
         }
     };
     outcome.results.push((PANICS.to_owned(), result));
@@ -1396,12 +1378,14 @@ mod enforcement_tests {
     }
 
     #[test]
-    fn a_board_is_refused_an_image_by_each_check_but_the_panic_budgets() {
+    fn a_board_is_refused_an_image_by_each_check() {
         let board = Enforced::for_a_board();
-        for name in [FRAMES, STACK, INTERRUPTS, PLACEMENT, COPIES, FUTURES, POLLS] {
+        for name in [
+            FRAMES, STACK, INTERRUPTS, PLACEMENT, PANICS, COPIES, FUTURES, POLLS,
+        ] {
             assert!(board.requires(name), "{name}");
         }
-        assert!(!board.requires(PANICS));
+        assert!(!board.requires(AUDIT));
     }
 }
 

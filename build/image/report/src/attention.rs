@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 
 use crate::copies::{CopySite, Repeated};
 use crate::page::{grouped, kib};
-use crate::{Analyzed, Part, Report, Verdict};
+use crate::panics::{Budgeted, PanicSite, Panics};
+use crate::{Analyzed, CheckedElf, Part, Report, Verdict};
 
 /// How pressing a row is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -60,6 +61,9 @@ pub struct Kind {
     pub rows: Vec<Row>,
 }
 
+/// The name of the panics' check among the gates.
+const PANICS: &str = "panics";
+
 /// So many of each sort stand among what costs most.
 const DEAREST: usize = 3;
 
@@ -96,7 +100,7 @@ pub fn of(report: &Report) -> [Kind; 3] {
     [
         Kind {
             title: "To mend",
-            none: "Nothing to mend: every gate passed, no root reaches a panic, and no check warns.",
+            none: "Nothing to mend: every check passed, and none warns.",
             rows: to_mend(analyzed),
         },
         Kind {
@@ -112,65 +116,78 @@ pub fn of(report: &Report) -> [Kind; 3] {
     ]
 }
 
-fn to_mend(analyzed: &Analyzed) -> Vec<Row> {
-    let gate = |state, elf: &str, check: &str, did: &str, why: &str| {
-        Row::new(
-            state,
-            format!("The {check} check of the {elf} {did}: {why}"),
-            "gates",
-        )
+/// The calls that panic above the budget of their layer, or of the hardware contexts, by the
+/// function that holds them.
+fn panics(elf: CheckedElf, panics: &Panics) -> Vec<Row> {
+    let is_over = |budgeted: &Budgeted| budgeted.sites > budgeted.budget;
+    let from_hardware = |site: &PanicSite| {
+        let hardware = panics.roots.iter().filter(|root| root.hardware);
+        hardware
+            .into_iter()
+            .any(|root| site.roots.contains(&root.label))
     };
-    let mut refused = Vec::new();
-    let mut rows = Vec::new();
-    for tried in &analyzed.gates {
-        let elf = tried.elf.name();
-        match &tried.verdict {
-            Verdict::Passed(_) => {}
-            Verdict::Refused(why) => refused.push(gate(
-                State::Bad,
-                elf,
-                &tried.check,
-                "refuses the image",
-                &crate::page::finding_text(why),
-            )),
-            Verdict::ReportOnly(why) => rows.push(gate(
-                State::Warn,
-                elf,
-                &tried.check,
-                "is not held, and is reported only",
-                &crate::page::finding_text(why),
-            )),
-        }
-    }
-    // A budget's warnings are of the sites that stand here by their functions.
-    let mut budgets = Vec::new();
-    for part in &analyzed.parts {
-        let Part::Panics { elf, panics } = part else {
-            continue;
-        };
-        budgets.extend(&panics.warnings);
-        let mut sites = BTreeMap::<_, usize>::new();
-        for site in &panics.sites {
+    let mut sites = BTreeMap::<_, usize>::new();
+    for site in &panics.sites {
+        let mut layers = panics
+            .layers
+            .iter()
+            .filter(|layer| layer.name == site.class);
+        if layers.any(is_over) || (is_over(&panics.hardware) && from_hardware(site)) {
             let count = sites.entry((&site.caller, &site.entry)).or_default();
             *count = count.saturating_add(1);
         }
-        for ((caller, entry), count) in sites {
-            let calls = counted(count, "call that panics", "calls that panic");
-            let says = format!(
-                "{calls}, of {}, in the {}",
-                crate::page::short(entry, 64),
-                elf.name()
-            );
-            rows.push(Row::new(State::Warn, says, "panics").of(caller));
-        }
     }
-    let warnings = analyzed
-        .warnings
-        .iter()
-        .filter(|warning| !budgets.contains(warning))
-        .map(|warning| Row::new(State::Warn, warning.as_str(), "warnings"));
-    rows.extend(warnings);
-    refused.extend(rows);
+    let rows = sites.into_iter().map(|((caller, entry), count)| {
+        let calls = counted(count, "call that panics", "calls that panic");
+        let entry = crate::page::short(entry, 64);
+        let says = format!("{calls}, of {entry}, in the {}", elf.name());
+        Row::new(State::Bad, says, "panics").of(caller)
+    });
+    rows.collect()
+}
+
+fn to_mend(analyzed: &Analyzed) -> Vec<Row> {
+    let of_panics = |elf| {
+        analyzed.parts.iter().find_map(|part| match part {
+            Part::Panics {
+                elf: of,
+                panics: found,
+            } if *of == elf => Some(panics(elf, found)),
+            _ => None,
+        })
+    };
+    let (mut refused, mut reported) = (Vec::new(), Vec::new());
+    for elf in [CheckedElf::Runtime, CheckedElf::Bootstrap] {
+        let mut by_function = of_panics(elf).unwrap_or_default();
+        for gate in analyzed.gates.iter().filter(|gate| gate.elf == elf) {
+            // Its sites stand by their functions, which say more.
+            if gate.check == PANICS && !by_function.is_empty() {
+                continue;
+            }
+            let row = |state, did: &str, why| {
+                let why = crate::page::finding_text(why);
+                let says = format!(
+                    "The {} check of the {} {did}: {why}",
+                    gate.check,
+                    elf.name()
+                );
+                Row::new(state, says, "gates")
+            };
+            match &gate.verdict {
+                Verdict::Passed(_) => {}
+                Verdict::Refused(why) => {
+                    refused.push(row(State::Bad, "refuses the image", why));
+                }
+                Verdict::ReportOnly(why) => {
+                    reported.push(row(State::Warn, "is not held, and is reported only", why));
+                }
+            }
+        }
+        refused.append(&mut by_function);
+    }
+    refused.append(&mut reported);
+    let warnings = analyzed.warnings.iter();
+    refused.extend(warnings.map(|warning| Row::new(State::Warn, warning.as_str(), "warnings")));
     refused
 }
 

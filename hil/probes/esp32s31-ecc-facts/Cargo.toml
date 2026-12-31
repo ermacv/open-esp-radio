@@ -45,9 +45,3 @@ workspace = true
 # The console speaks the HIL protocol: the verdict is `cargo hil run ecc-facts`'s.
 console = "hil"
 instrumentation = ["profile"]
-
-[package.metadata.open-radio.panic-budget]
-# Reachable panic sites by layer (the image check's `*-panics.txt`): each a
-# report with a target of 0, never a build gate.
-runtime = {}
-bootstrap = {}

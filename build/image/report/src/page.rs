@@ -243,9 +243,9 @@ table.bars th{width:38%;overflow-wrap:anywhere}svg.bar{display:block;width:100%;
 summary{cursor:pointer;margin:10px 0;color:var(--text2)}a{color:var(--s1)}\
 .hint{border-bottom:1px dotted var(--text2);cursor:help}.hint>span{display:none}.hint:hover>span,.hint:focus>span{display:block;position:absolute;z-index:1;left:16px;right:16px;margin-top:2px;padding:8px 10px;background:var(--panel);color:var(--text);border:1px solid var(--text2);border-radius:6px;font:12px/1.5 ui-monospace,monospace;text-align:left;text-transform:none;letter-spacing:0;white-space:normal;overflow-wrap:anywhere}\
 ul.calls{list-style:none;margin:0;padding:0}ul.calls li{border-left:3px solid var(--line);margin:8px 0;padding:1px 0 1px 10px}ul.calls li.bad{border-color:var(--bad)}ul.calls li.warn{border-color:var(--warn)}ul.calls small{display:block;overflow-wrap:anywhere}\
-@media (max-width:640px){main{padding:18px 16px 48px}table.rows,table.rows tbody,table.rows tr,table.rows td{display:block}table.rows thead{display:none}\
+.narrow{display:none}@media (max-width:640px){.narrow{display:block}main{padding:18px 16px 48px}table.rows,table.rows tbody,table.rows tr,table.rows td{display:block}table.rows thead{display:none}\
 table.rows tr{border:1px solid var(--line);border-radius:8px;margin:0 0 10px;padding:6px 10px}table.rows td{border:0;padding:3px 0;min-height:1.45em;text-align:left;white-space:normal;overflow-wrap:anywhere}\
-table.rows td[data-head]{padding-left:42%}table.rows td:empty{display:none}table.rows td[data-head]::before{content:attr(data-head);float:left;width:68%;margin-left:-72.4%;color:var(--text2);font-size:12px;overflow-wrap:break-word}\
+table.rows td[data-head]{padding-left:42%}table.rows td:empty,table.rows tr.held{display:none}table.rows td[data-head]::before{content:attr(data-head);float:left;width:68%;margin-left:-72.4%;color:var(--text2);font-size:12px;overflow-wrap:break-word}\
 table.bars,table.bars tbody{display:block}table.bars tr{display:grid;grid-template-columns:minmax(0,1fr) auto;border-bottom:1px solid var(--line);padding:5px 0}table.bars th{grid-column:1/-1;width:auto;border:0;padding:0 0 2px}table.bars td{border:0;padding:0 0 0 8px}table.bars td:first-of-type{padding:0}}\
 ";
 
@@ -341,21 +341,45 @@ fn gates(out: &mut String, analyzed: &Analyzed) {
         ("verdict", Column::Text),
         ("why", Column::Text),
     ]);
+    let mut held = Vec::new();
     for gate in &analyzed.gates {
+        let row = match &gate.verdict {
+            Verdict::Passed(Pass::Holds) => {
+                held.push(format!("{} {}", gate.elf.name(), gate.check));
+                "held"
+            }
+            _ => "",
+        };
         let (state, verdict, why) = match &gate.verdict {
             Verdict::Passed(Pass::Holds) => ("good", "passed", String::new()),
             Verdict::Passed(Pass::NotApplicable(reason)) => ("", "not applicable", reason.clone()),
             Verdict::Refused(finding) => ("bad", "refused", finding_text(finding)),
             Verdict::ReportOnly(finding) => ("warn", "report only", finding_text(finding)),
         };
-        table.row([
-            gate.elf.name().into(),
-            escape(&gate.check).into(),
-            Cell::of(format!("<b>{verdict}</b>")).state(state),
-            format!("<small>{}</small>", escape(&why)).into(),
-        ]);
+        let why = match why.as_str() {
+            "" => String::new(),
+            why => format!("<small>{}</small>", escape(why)),
+        };
+        table.row_in(
+            row,
+            [
+                gate.elf.name().into(),
+                escape(&gate.check).into(),
+                Cell::of(format!("<b>{verdict}</b>")).state(state),
+                why.into(),
+            ],
+        );
     }
     out.push_str(&table.html());
+    // A narrow screen has these in the place of their rows.
+    if !held.is_empty() {
+        out.push_str(&format!(
+            "<details class=\"narrow\"><summary class=\"good\">{} of {} checks passed</summary>{}</details>",
+            held.len(),
+            analyzed.gates.len(),
+            escape(&held.join(", "))
+        ));
+    }
 }
 
 pub(crate) fn finding_text(finding: &Finding) -> String {
@@ -1190,7 +1214,11 @@ fn futures(out: &mut String, analyzed: &Analyzed) {
                     grouped(value.bytes).into(),
                     named(&value.poll, 48).into(),
                     escape(&value.reading.text()).into(),
-                    format!("<code>{}</code>", escape(&value.source.join(" <- "))).into(),
+                    match value.source.as_slice() {
+                        [] => String::new(),
+                        source => format!("<code>{}</code>", escape(&source.join(" <- "))),
+                    }
+                    .into(),
                 ]);
             }
             out.push_str(&table.html());

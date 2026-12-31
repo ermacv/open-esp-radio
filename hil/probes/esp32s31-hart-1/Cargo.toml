@@ -53,7 +53,5 @@ harts = { boot = {}, 1 = {} }
 cached-polls = ["oer_hil_probes_esp32s31_hart_1::misses::poll"]
 
 [package.metadata.open-radio.panic-budget]
-# Reachable panic sites by layer (the image check's `*-panics.txt`): each a
-# report with a target of 0, never a build gate.
-runtime = {}
-bootstrap = {}
+# The panic that the probe is for: one more refuses its image.
+runtime = { firmware = 1 }

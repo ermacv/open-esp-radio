@@ -567,7 +567,7 @@ fn warnings_pass_and_stack_failures_follow_the_gates() {
             ];
             let warnings = [
                 "hart 0's guard is smaller than its largest frame",
-                "runtime reaches 1 panic sites in the hal layer, over its budget of 0",
+                "runtime reaches 1 panic site in the hal layer, under the budget of 2: lower `panic-budget.runtime.hal` to 1",
             ];
             let mut reported = outcome(&results);
             reported.warnings = warnings.map(str::to_owned).into();

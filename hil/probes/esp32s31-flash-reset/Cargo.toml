@@ -52,9 +52,3 @@ flash-window = "open"
 harts = { boot = {} }
 # The reset's pulse and the reads after it (`#[hot(1)]`) run from SRAM.
 hot = 1
-
-[package.metadata.open-radio.panic-budget]
-# Reachable panic sites by layer (the image check's `*-panics.txt`): each a
-# report with a target of 0, never a build gate.
-runtime = {}
-bootstrap = {}

@@ -3,8 +3,8 @@
 `oer-build-image-checks` owns the image pipeline's frame, interrupt, stack, placement and
 post-link input checks. The chip profile and stack policy supply their
 contracts. An image that breaks one of `frames`, `interrupts`, `stack`, `placement`,
-`copies`, `futures` and `polls` goes on no board (`Enforced::for_a_board`), whichever command
-builds it; the panic inventories report ([`cargo fw`](../../../tools/fw/README.md)).
+`panics`, `copies`, `futures` and `polls` goes on no board (`Enforced::for_a_board`), whichever command
+builds it ([`cargo fw`](../../../tools/fw/README.md)).
 What a link refuses
 is a gate for every build: a runtime stack that it can size from nothing, and
 strict code left in cached memory ([linker](../linker/README.md)).
@@ -206,23 +206,21 @@ The compiler's own panic for an async function that is polled after its end is i
 image: the pipeline compiles without it (`-Zasync-panic=no`,
 [the build](../build/README.md#a-finished-future)). A call of it would count as any other.
 
-The image's `[package.metadata.open-radio.panic-budget]` gives each ELF's
-budget by layer, sites counted once over all its roots:
+A site that a root reaches refuses the image, at either level of the optimiser.
+Only a probe whose subject is a panic states how many it has, each ELF's by
+layer, sites counted once over all its roots:
 
 ```toml
 [package.metadata.open-radio.panic-budget]
-runtime = { soc = 40, core = 12, hardware = 6 }
-bootstrap = { core = 3 }
+runtime = { firmware = 1 }
 ```
 
 `hardware` budgets the distinct sites all `Hardware` interrupt contexts
-reach together, whatever their layer. A key it does not name has 0, the
-target of every budget. Counts above or below the budget produce warnings;
-no panic count fails a build, including with `Enforced::All`. Missing or
-malformed budget declarations are configuration errors. New runtime panics
-remain forbidden by the code rules. Variants of
-one package (its levels of optimization) share its budget, the maximum of
-their counts. `runtime-panics.txt` and `bootstrap-panics.txt` give the
+reach together, whatever their layer. A key it does not name has 0, and so has
+all of an image without the table. A count above its budget is a refusal, which
+names the functions; one below it is a warning to lower it. A malformed
+declaration is a configuration error. The levels of the optimiser share the
+budget. `runtime-panics.txt` and `bootstrap-panics.txt` give the
 counts and budgets by layer and for `hardware`, each root's sites by layer, and every site with
 its caller, entry and the roots that reach it. `cargo fw build` prints both
 ELFs' frame and panic reports.

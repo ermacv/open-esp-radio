@@ -58,9 +58,8 @@ the runtime to the chip's `[placement]` contract (`placement.txt`).
 `cargo hil run` refuse the image that breaks one of them, `flash` the bundle whose record says that
 it did, each before the board is held, and name the check, what broke it and by how much. They
 are the frames of functions, the interrupt stacks, the task stacks and the bootstrap's, the
-placement, the runtime's large copies, what its futures hold of their own and its loops that wait on cached memory
-(`Enforced::for_a_board` of [the image checks](../../build/image/checks/README.md)). The panic budgets
-only report. No image chooses its checks.
+placement, the panics that a root reaches, the runtime's large copies, what its futures hold of their own and its
+loops that wait on cached memory (`Enforced::for_a_board` of [the image checks](../../build/image/checks/README.md)). No image chooses its checks.
 
 **The one exception is `--diagnostic` in the command**, for an image of `hil/probes` alone. It holds
 for that command: nothing is refused, and the last line names the flag and the checks that the image
@@ -69,12 +68,10 @@ broke. A bundle built with it is written by `flash` with the flag again.
 An interrupt stack without a proven bound (`partial + ?`) or above its budget
 fails `build`, and so CI. A task stack without a proven bound and without the image's
 declared size (`bytes`) fails the link; a declared size smaller than the known
-part of the stack's need fails `build`, and what is not known is reported. The panic limits are
-reports under every policy: `build` prints the panic counts by layer and hardware context, with their sites. `run` and
+part of the stack's need fails `build`, and what is not known is reported. A panic that a root reaches fails
+`build`, but for the number that a probe of a panic states; `build` prints the counts by layer and hardware context, with their sites. `run` and
 `flash` print one line where every check passed, the image, its size, its panic sites and its report, and the tables of
-`build` where one did not. Missing or
-malformed panic-budget declarations remain configuration errors. The goal
-of zero runtime panics and the ban on new panic sites remain code rules.
+`build` where one did not. A malformed panic-budget declaration is a configuration error.
 A reported check that does not pass prints as a warning containing
 `reported only`.
 

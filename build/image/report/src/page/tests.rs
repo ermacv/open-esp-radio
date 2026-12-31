@@ -142,6 +142,17 @@ fn each_gate_shows_its_verdict() {
     ] {
         assert!(page.contains(row), "{row}");
     }
+    // A narrow screen folds those that hold into one line, and has no cell without a word.
+    assert!(page.contains(
+        "<tr class=\"held\"><td data-head=\"ELF\">runtime</td><td data-head=\"check\">held</td>"
+    ));
+    assert_eq!(page.matches("<tr class=\"held\">").count(), 1);
+    assert!(
+        page.contains(
+            "<summary class=\"good\">1 of 4 checks passed</summary>runtime held</details>"
+        )
+    );
+    assert!(page.contains("<b>passed</b></td><td data-head=\"why\"></td>"));
     assert!(page.contains("2 of 4</div><div class=\"l\">gates passed (1 refused, 1 report only)"));
 }
 

@@ -38,9 +38,3 @@ workspace = true
 console = "hil"
 instrumentation = ["profile"]
 harts = { boot = {}, 1 = {} }
-
-[package.metadata.open-radio.panic-budget]
-# Reachable panic sites by layer (the image check's `*-panics.txt`): each a
-# report with a target of 0, never a build gate.
-runtime = {}
-bootstrap = {}

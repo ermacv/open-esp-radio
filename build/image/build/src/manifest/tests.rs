@@ -102,7 +102,7 @@ fn a_package_declares_a_table_or_nothing() {
     assert!(refused(&json!(["hot"])).contains("is a table"));
     let nothing = Declared::of("image", None).expect("nothing is declared");
     assert_eq!(nothing.console, console::Console::Text);
-    assert!(nothing.harts.is_none() && nothing.budget.is_none() && nothing.radio.is_none());
+    assert!(nothing.harts.is_none() && nothing.radio.is_none());
 }
 
 /// What a package that no pipeline builds says of itself is known by name.
