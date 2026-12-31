@@ -8,7 +8,7 @@ use oer_protocols_ieee80211_core_arbiter::ArbiterEnd;
 fn connected_of<'w, 'id>(world: &'w mut World<'id>) -> &'w mut Connected<Ours> {
     match &mut world.station.state {
         State::Associated(Associated {
-            link: Link::Connected(connected),
+            link: Link::Open(connected) | Link::Rsn(_, RsnStep::Connected(connected, _)),
             ..
         }) => connected,
         _ => panic!("it is connected"),
@@ -200,13 +200,13 @@ fn a_handshake_has_all_of_its_time() {
                 (&world.station.state, confirms),
                 (
                     State::Associated(Associated {
-                        link: Link::Handshake(_),
+                        link: Link::Rsn(_, RsnStep::Handshake(_)),
                         ..
                     }),
                     false
                 ) | (
                     State::Associated(Associated {
-                        link: Link::Connected(_),
+                        link: Link::Open(_) | Link::Rsn(_, RsnStep::Connected(..)),
                         ..
                     }),
                     true
@@ -482,7 +482,7 @@ fn a_frame_has_room_where_nothing_stands_in_its_way() {
         let rooms = |world: &World<'_>| {
             let station = &*world.station;
             let State::Associated(Associated {
-                link: Link::Connected(connected),
+                link: Link::Open(connected) | Link::Rsn(_, RsnStep::Connected(connected, _)),
                 ..
             }) = &station.state
             else {
@@ -534,7 +534,7 @@ fn a_frame_has_room_where_nothing_stands_in_its_way() {
         world.out(TxPurpose::Connected(Sending::SaQuery));
         let station = &*world.station;
         let State::Associated(Associated {
-            link: Link::Connected(connected),
+            link: Link::Open(connected) | Link::Rsn(_, RsnStep::Connected(connected, _)),
             ..
         }) = &station.state
         else {

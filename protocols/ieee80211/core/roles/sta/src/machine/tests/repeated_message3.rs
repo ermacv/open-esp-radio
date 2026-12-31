@@ -441,13 +441,12 @@ fn authenticated_higher_m3_keeps_ptk_and_answers_with_matching_mac_protection() 
                 );
                 assert_eq!(world.groups(), [(1, material)]);
                 let State::Associated(Associated {
-                    link: Link::Connected(connected),
+                    link: Link::Rsn(_, RsnStep::Connected(_, rsn)),
                     ..
                 }) = &mut world.station.state
                 else {
                     panic!()
                 };
-                let rsn = connected.protected.rsn_mut().unwrap();
                 assert_eq!(rsn.supplicant.replay_counter().get(), 3);
             });
         }
@@ -525,4 +524,49 @@ fn a_key_of_another_id_stays_until_its_place_is_needed() {
     exercise::<2>();
     exercise::<3>();
     exercise::<4>();
+}
+
+/// A Message 3 with new group keys comes while those of the one before it are being installed, before the step that installs
+/// them or behind it. Before it they wait yet: the newer keys take their place, and the older are neither installed nor
+/// answered. Behind it their answer is out: the newer wait for its end, and both are installed and answered in turn.
+#[test]
+fn keys_that_come_as_others_are_installed_replace_them_or_wait_behind_their_answer() {
+    let installs = |world: &mut World<'_>| -> Vec<u8> {
+        let took = world.take().into_iter();
+        took.filter_map(|event| match event {
+            Seen::InstallGroup(key_id) => Some(key_id),
+            _ => None,
+        })
+        .collect()
+    };
+    installed(|mint| {
+        let (mut world, ptk) = wpa2_connected::<2>(mint);
+        let before = world.frames.len();
+        world.take();
+        for (counter, key_id) in [(3, 2), (4, 3)] {
+            let frame = message3_of(&ptk, counter, key_id, 0x70 + key_id);
+            world.deliver(at(50), &frame, meta()).unwrap();
+        }
+        world.run(at(50));
+        assert_eq!(installs(&mut world), [3], "the older was never installed");
+        assert_eq!(response_counters(&world, before), [4]);
+        assert!(world.groups().contains(&(3, 0x73)));
+    });
+    installed(|mint| {
+        let (mut world, ptk) = wpa2_connected::<2>(mint);
+        let before = world.frames.len();
+        world.take();
+        world.switches.on(Switch::HoldTransmissions);
+        world.receive(at(50), &message3_of(&ptk, 3, 2, 0x72));
+        assert_eq!(installs(&mut world), [2]);
+        world.receive(at(51), &message3_of(&ptk, 4, 3, 0x73));
+        assert_eq!(installs(&mut world), [], "an answer is out");
+        assert_eq!(response_counters(&world, before), [3]);
+        world.outcomes.push_back(FrameEnd::Delivered);
+        world.end_transmissions(at(52));
+        world.run(at(52));
+        assert_eq!(installs(&mut world), [3]);
+        assert_eq!(response_counters(&world, before), [3, 4]);
+        assert!(world.station.is_connected());
+    });
 }

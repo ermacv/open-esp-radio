@@ -29,10 +29,12 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData;
 use oer_protocols_ieee80211_wire::eapol::{KeyInformation, Nonce, ReplayCounter};
+use oer_protocols_ieee80211_wire::scan::{RSN_IE_CAPACITY, RSNXE_CAPACITY};
 use oer_protocols_ieee80211_wire::security::GroupManagementCipher;
-use oer_protocols_ieee80211_wire::security::overriding::RsnVariant;
+use oer_protocols_ieee80211_wire::security::overriding::{RSN_SELECTION_LEN, RsnVariant};
 use oer_protocols_ieee80211_wire::security::rsn::rsnx_capabilities;
 use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
+use oer_protocols_ieee80211_wire::station::SELECTED_SECURITY_IES_CAPACITY;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RsnStaResponseWait {
@@ -121,7 +123,7 @@ pub enum RsnStaEnd<S> {
     Engine(S),
 }
 
-/// What a verified Message 3 makes of a handshake, which keeps nothing of it.
+/// What a verified Message 3 makes of a handshake, which keeps nothing of it. The association stays where it lies.
 pub struct RsnStaConnected {
     pub supplicant: RsnConnectedSupplicant,
     /// The keys to install, and the Message 4 that is owed.
@@ -335,7 +337,6 @@ impl RsnCompletedMessage3 {
 /// derived ([`Self::on_message1`]), and the association's retry policy remain
 /// owned by the outer station lifecycle.
 pub struct RsnConnectedSupplicant {
-    association: Association,
     key_confirmation: RsnKeyConfirmationKey,
     key_encryption: Kek,
     /// The Message 3 whose keys are taken, which one that comes again must match.
@@ -407,12 +408,12 @@ impl RsnConnectedSupplicant {
     pub fn on_message1<E: Engines>(
         &mut self,
         key: EapolKeyFrame<'_>,
-        pmk: &Pmk,
+        (association, pmk): (&RsnSupplicantAssociation, &Pmk),
         supplicant_nonce: SupplicantNonce,
         engines: &mut E,
     ) -> Result<(), RsnConnectedSupplicantError<E::Stop>> {
         let refused = |error| Err(RsnConnectedSupplicantError::Renewal(error));
-        if key.key_info().descriptor_version() != self.association.akm.key_descriptor_version() {
+        if key.key_info().descriptor_version() != association.akm.key_descriptor_version() {
             return refused(RsnStateError::UnsupportedDescriptorVersion);
         }
         if key.message() != crate::EapolKeyMessage::PairwiseMessage1 {
@@ -438,8 +439,7 @@ impl RsnConnectedSupplicant {
             supplicant_nonce = *begun;
         }
         self.renewal = Renewal::Keyed {
-            keyed: self
-                .association
+            keyed: association
                 .keyed(key, supplicant_nonce, pmk, engines)
                 .map_err(RsnConnectedSupplicantError::Engine)?,
             supplicant_nonce,
@@ -447,14 +447,17 @@ impl RsnConnectedSupplicant {
         Ok(())
     }
 
-    /// The Message 2 that is owed, to be written where it goes from: the answer to the last
+    /// The Message 2 that is owed in `association`, to be written where it goes from: the answer to the last
     /// Message 1 of the renewal under way. `None` when none is.
-    pub fn message2(&self) -> Option<RsnSigned<'_>> {
+    pub fn message2<'k>(
+        &'k self,
+        association: &'k RsnSupplicantAssociation,
+    ) -> Option<RsnSigned<'k>> {
         match &self.renewal {
             Renewal::Keyed {
                 keyed,
                 supplicant_nonce,
-            } => Some(self.association.message2(keyed, *supplicant_nonce)),
+            } => Some(association.message2(keyed, *supplicant_nonce)),
             Renewal::None => None,
         }
     }
@@ -487,7 +490,7 @@ impl RsnConnectedSupplicant {
     pub fn on_message3<E: Engines>(
         &mut self,
         key: EapolKeyFrame<'_>,
-        name: &[u8],
+        (association, name): (&RsnSupplicantAssociation, &[u8]),
         engines: &mut E,
     ) -> Result<RsnConnectedMessage3, RsnConnectedSupplicantError<E::Stop>> {
         if let Renewal::Keyed { keyed, .. } = &self.renewal
@@ -496,7 +499,7 @@ impl RsnConnectedSupplicant {
             if key.replay_counter() <= self.frontier {
                 return Err(RsnConnectedSupplicantError::StaleReplayCounter);
             }
-            let renewal = renewed(&self.association, (key, name), keyed, engines)?;
+            let renewal = renewed(association, (key, name), keyed, engines)?;
             // From here on the supplicant authenticates and unwraps under the
             // new PTK, whose temporal key is yet to be installed.
             (self.key_confirmation, self.key_encryption) = keyed.ptk.connected_keys();
@@ -507,7 +510,7 @@ impl RsnConnectedSupplicant {
         }
         self.completed_message3
             .validate_fields(self.key_confirmation.akm(), key)?;
-        self.group_keys(KeysOf::Message3(name), key, engines)
+        self.group_keys(KeysOf::Message3(name), key, association, engines)
             .map(RsnConnectedMessage3::Again)
     }
 
@@ -520,6 +523,7 @@ impl RsnConnectedSupplicant {
     pub fn on_group_message1<E: Engines>(
         &mut self,
         key: EapolKeyFrame<'_>,
+        association: &RsnSupplicantAssociation,
         engines: &mut E,
     ) -> Result<RsnGroupKeyInstallRequest, RsnConnectedSupplicantError<E::Stop>> {
         if key.key_info().descriptor_version()
@@ -530,7 +534,7 @@ impl RsnConnectedSupplicant {
         if key.message() != crate::EapolKeyMessage::GroupMessage1 {
             return Err(RsnConnectedSupplicantError::UnsupportedMessage);
         }
-        self.group_keys(KeysOf::GroupMessage1, key, engines)
+        self.group_keys(KeysOf::GroupMessage1, key, association, engines)
     }
 
     /// Verify the message `key` and take its group keys, all in one step over `engines`.
@@ -545,6 +549,7 @@ impl RsnConnectedSupplicant {
         &mut self,
         of: KeysOf<'_>,
         key: EapolKeyFrame<'_>,
+        association: &RsnSupplicantAssociation,
         engines: &mut E,
     ) -> Result<RsnGroupKeyInstallRequest, RsnConnectedSupplicantError<E::Stop>> {
         let replay_counter = key.replay_counter();
@@ -566,11 +571,11 @@ impl RsnConnectedSupplicant {
             .map_err(KeyDataError::into_connected)?;
         let (keys, response) = match of {
             KeysOf::Message3(name) => (
-                self.association.message3_keys(plain, name, engines)?,
+                association.message3_keys(plain, name, engines)?,
                 RsnStaAnswer::Message4(replay_counter),
             ),
             KeysOf::GroupMessage1 => (
-                parse_group_gtk_key_data(plain, self.association.group_management)?,
+                parse_group_gtk_key_data(plain, association.group_management)?,
                 RsnStaAnswer::GroupMessage2(replay_counter),
             ),
         };
@@ -603,16 +608,24 @@ fn group_install(
     }
 }
 
+/// The longest elements of a station's Association Request that Message 2 echoes, its RSN Selection behind them.
+const OWN_CAPACITY: usize = SELECTED_SECURITY_IES_CAPACITY + RSN_SELECTION_LEN;
+/// The longest that a scan's record holds of an access point's.
+const ANNOUNCED_CAPACITY: usize = RSN_IE_CAPACITY + RSNXE_CAPACITY;
+
 /// What an association fixes for each of its four-way handshakes: the first,
 /// and those that renew its pairwise key.
-#[derive(Clone)]
-struct Association {
+///
+/// It lies in one place from the association to its end, and each step of a handshake ([`RsnStaHandshake`]) or of the
+/// connected station ([`RsnConnectedSupplicant`]) is lent it, as it is lent the PMK. One that is lent another finds
+/// no MIC right.
+pub struct RsnSupplicantAssociation {
     akm: Akm,
     local: Eui48,
     authenticator: Eui48,
     /// The station's Association RSN element and RSNXE, which Message 2
     /// echoes.
-    association_security_ies: OwnedAssociationSecurityIes,
+    association_security_ies: OwnedAssociationSecurityIes<OWN_CAPACITY>,
     /// The access point's, which Message 3's key data must repeat.
     announced: OwnedParameters,
     /// The group management cipher, when both RSN elements advertise MFPC:
@@ -645,9 +658,8 @@ impl<S> From<RsnStateError> for Message3Refused<S> {
 }
 
 /// [`AnnouncedParameters`], kept.
-#[derive(Clone)]
 enum OwnedParameters {
-    Plain(OwnedAssociationSecurityIes),
+    Plain(OwnedAssociationSecurityIes<ANNOUNCED_CAPACITY>),
     Overridden {
         digest: RsnParametersDigest,
         taken: RsnVariant,
@@ -678,7 +690,41 @@ impl OwnedParameters {
     }
 }
 
-impl Association {
+impl RsnSupplicantAssociation {
+    /// What `association` fixes, copied.
+    ///
+    /// # Errors
+    ///
+    /// An element of either side is none, or the two do not fit.
+    pub fn of(association: RsnStaAssociation<'_>) -> Result<Self, RsnFrameError> {
+        let RsnStaAssociation {
+            local,
+            authenticator,
+            akm,
+            group_management,
+            own_elements,
+            announced,
+        } = association;
+        let own = OwnedAssociationSecurityIes::try_copy_bytes(own_elements)?;
+        Ok(Self {
+            akm,
+            local,
+            authenticator,
+            association_security_ies: match announced {
+                AnnouncedParameters::Plain { .. } => own,
+                AnnouncedParameters::Overridden { taken, .. } => own.selecting(taken)?,
+            },
+            announced: OwnedParameters::of(announced)?,
+            group_management,
+        })
+    }
+
+    /// The group management cipher, when the association protects its
+    /// management frames.
+    pub const fn group_management(&self) -> Option<GroupManagementCipher> {
+        self.group_management
+    }
+
     /// What the Message 1 `key` begins.
     fn keyed<E: Engines>(
         &self,
@@ -787,7 +833,6 @@ pub struct RsnStaAssociation<'a> {
 /// with: a sum by phase whose steps run the handshake's cryptography in
 /// place, over the engines each step is lent.
 pub struct RsnStaHandshake {
-    association: Association,
     supplicant_nonce: Nonce,
     phase: Phase,
 }
@@ -817,7 +862,7 @@ enum Say {
 /// The Message 2 that a handshake owes.
 #[must_use = "send it, or it stays owed"]
 pub struct RsnOwedMessage2<'h> {
-    association: &'h Association,
+    association: &'h RsnSupplicantAssociation,
     supplicant_nonce: Nonce,
     keyed: &'h Keyed,
     say: &'h mut Say,
@@ -836,48 +881,15 @@ impl RsnOwedMessage2<'_> {
 }
 
 impl RsnStaHandshake {
-    /// The handshake of `association`, by a nonce of its own.
-    ///
-    /// # Errors
-    ///
-    /// An element of either side is none, or the two do not fit.
-    pub fn new(
-        association: RsnStaAssociation<'_>,
-        supplicant_nonce: SupplicantNonce,
-    ) -> Result<Self, RsnFrameError> {
-        let RsnStaAssociation {
-            local,
-            authenticator,
-            akm,
-            group_management,
-            own_elements,
-            announced,
-        } = association;
-        let own = OwnedAssociationSecurityIes::try_copy_bytes(own_elements)?;
-        Ok(Self {
-            association: Association {
-                akm,
-                local,
-                authenticator,
-                association_security_ies: match announced {
-                    AnnouncedParameters::Plain { .. } => own,
-                    AnnouncedParameters::Overridden { taken, .. } => own.selecting(taken)?,
-                },
-                announced: OwnedParameters::of(announced)?,
-                group_management,
-            },
+    /// A handshake of an association, by a nonce of its own.
+    pub fn new(supplicant_nonce: SupplicantNonce) -> Self {
+        Self {
             supplicant_nonce: supplicant_nonce.get(),
             phase: Phase::AwaitingMessage1,
-        })
+        }
     }
 
-    /// The group management cipher, when the association protects its
-    /// management frames.
-    pub const fn group_management(&self) -> Option<GroupManagementCipher> {
-        self.association.group_management
-    }
-
-    /// Take one EAPOL-Key frame of the access point with the association's
+    /// Take one EAPOL-Key frame of the access point of `association` with its
     /// `pmk` in the network `name`, the SSID of its Association Request.
     ///
     /// A Message 1 derives the PTK in the same step, and Message 2 is owed. A
@@ -901,29 +913,36 @@ impl RsnStaHandshake {
     pub fn on_eapol<E: Engines>(
         &mut self,
         key: EapolKeyFrame<'_>,
-        (pmk, name): (&Pmk, &[u8]),
+        (association, pmk, name): (&RsnSupplicantAssociation, &Pmk, &[u8]),
         engines: &mut E,
     ) -> Result<RsnStaEapol<E::Stop>, RsnStaError<E::Stop>> {
-        if key.key_info().descriptor_version() != self.association.akm.key_descriptor_version() {
+        if key.key_info().descriptor_version() != association.akm.key_descriptor_version() {
             return Err(RsnStaError::Rejected(
                 RsnStateError::UnsupportedDescriptorVersion,
             ));
         }
         match key.message() {
-            crate::EapolKeyMessage::PairwiseMessage1 => self.on_message1(key, pmk, engines),
-            crate::EapolKeyMessage::PairwiseMessage3 => self.on_message3((key, name), pmk, engines),
+            crate::EapolKeyMessage::PairwiseMessage1 => {
+                self.on_message1(key, (association, pmk), engines)
+            }
+            crate::EapolKeyMessage::PairwiseMessage3 => {
+                self.on_message3((key, name), (association, pmk), engines)
+            }
             _ => Err(RsnStaError::Rejected(RsnStateError::UnsupportedMessage)),
         }
     }
 
-    /// The Message 2 that is owed: the answer to the Message 1 that was taken last. `None` when none is.
-    pub fn owed(&mut self) -> Option<RsnOwedMessage2<'_>> {
+    /// The Message 2 that is owed in `association`: the answer to the Message 1 that was taken last. `None` when none is.
+    pub fn owed<'h>(
+        &'h mut self,
+        association: &'h RsnSupplicantAssociation,
+    ) -> Option<RsnOwedMessage2<'h>> {
         match &mut self.phase {
             Phase::AwaitingMessage3 {
                 keyed,
                 message2: say @ Say::Owed,
             } => Some(RsnOwedMessage2 {
-                association: &self.association,
+                association,
                 supplicant_nonce: self.supplicant_nonce,
                 keyed,
                 say,
@@ -940,7 +959,7 @@ impl RsnStaHandshake {
     fn on_message1<E: Engines>(
         &mut self,
         key: EapolKeyFrame<'_>,
-        pmk: &Pmk,
+        (association, pmk): (&RsnSupplicantAssociation, &Pmk),
         engines: &mut E,
     ) -> Result<RsnStaEapol<E::Stop>, RsnStaError<E::Stop>> {
         if key.nonce().is_zero() {
@@ -956,8 +975,7 @@ impl RsnStaHandshake {
             }
             phase @ (Phase::AwaitingMessage1 | Phase::AwaitingMessage3 { .. }) => {
                 *phase = Phase::AwaitingMessage3 {
-                    keyed: self
-                        .association
+                    keyed: association
                         .keyed(key, self.supplicant_nonce, pmk, engines)
                         .map_err(RsnStaError::Engine)?,
                     message2: Say::Owed,
@@ -971,7 +989,7 @@ impl RsnStaHandshake {
     fn on_message3<E: Engines>(
         &mut self,
         (key, name): (EapolKeyFrame<'_>, &[u8]),
-        pmk: &Pmk,
+        (association, pmk): (&RsnSupplicantAssociation, &Pmk),
         engines: &mut E,
     ) -> Result<RsnStaEapol<E::Stop>, RsnStaError<E::Stop>> {
         let Phase::AwaitingMessage3 { keyed, .. } = &self.phase else {
@@ -982,26 +1000,22 @@ impl RsnStaHandshake {
         }
         // Of another Message 1 than the last that was answered: its own ANonce gives its key.
         let of_another = (key.nonce() != keyed.authenticator_nonce)
-            .then(|| {
-                self.association
-                    .keyed(key, self.supplicant_nonce, pmk, engines)
-            })
+            .then(|| association.keyed(key, self.supplicant_nonce, pmk, engines))
             .transpose()
             .map_err(RsnStaError::Engine)?;
         let keyed = of_another.as_ref().unwrap_or(keyed);
-        let answered = match self.association.message3((key, name), keyed, engines) {
+        let answered = match association.message3((key, name), keyed, engines) {
             Ok(group) => {
                 let (key_confirmation, key_encryption) = keyed.ptk.connected_keys();
                 RsnStaEapol::Connected(RsnStaConnected {
                     supplicant: RsnConnectedSupplicant {
-                        association: self.association.clone(),
                         key_confirmation,
                         key_encryption,
                         completed_message3: RsnCompletedMessage3::capture(key),
                         frontier: key.replay_counter(),
                         renewal: Renewal::None,
                     },
-                    keys: pairwise_keys(&self.association, &keyed.ptk, key, group),
+                    keys: pairwise_keys(association, &keyed.ptk, key, group),
                 })
             }
             Err(Message3Refused::Refused(error)) => return Err(error),
@@ -1015,7 +1029,7 @@ impl RsnStaHandshake {
 /// The keys and Message 4 of the Message 3 `key`, which ends the renewal
 /// `keyed` began.
 fn renewed<E: Engines>(
-    association: &Association,
+    association: &RsnSupplicantAssociation,
     (key, name): (EapolKeyFrame<'_>, &[u8]),
     keyed: &Keyed,
     engines: &mut E,
@@ -1030,7 +1044,7 @@ fn renewed<E: Engines>(
 /// The pairwise key of `ptk` and the group keys of the verified Message 3 `key`, to install, with the
 /// Message 4 that is owed.
 fn pairwise_keys(
-    association: &Association,
+    association: &RsnSupplicantAssociation,
     ptk: &Ptk,
     key: EapolKeyFrame<'_>,
     group: RsnGroupKeys,

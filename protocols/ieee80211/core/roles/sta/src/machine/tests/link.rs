@@ -231,7 +231,7 @@ fn a_repeated_message_3_is_answered_beside_the_wait() {
             assert!(world.station.is_connected());
             assert!(world.awaits_opening.is_none());
             let State::Associated(Associated {
-                link: Link::Connected(connected),
+                link: Link::Open(connected) | Link::Rsn(_, RsnStep::Connected(connected, _)),
                 ..
             }) = &world.station.state
             else {
