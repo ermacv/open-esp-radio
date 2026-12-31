@@ -1036,7 +1036,27 @@ impl Ran {
             Outcome::Parts
         }
     }
+
+    /// Whether the vendor's steps are other than what the pair expects of ours: a stated
+    /// difference is seen in this case.
+    pub fn departs(&self) -> bool {
+        self.vendor != self.expected
+    }
 }
+
+/// Whether a pair with the `stated` differences has none of them left: each of its `cases` holds,
+/// and the vendor departs from the expectation in none. A case is what it came to and whether the
+/// vendor departs in it.
+fn none_is_left(stated: &[&str], cases: &[(Outcome, bool)]) -> bool {
+    !stated.is_empty()
+        && !cases.is_empty()
+        && cases
+            .iter()
+            .all(|(outcome, departs)| *outcome == Outcome::Holds && !departs)
+}
+
+/// What the report of such a pair says.
+const NONE_IS_LEFT: &str = "  PARTS: no stated difference is left: in every case the vendor's own steps are what the pair expects of ours\n";
 
 /// The calls a pair answers, `names` with their values, each at its address
 /// by `function`.
@@ -2214,6 +2234,7 @@ fn report<C: Copy>(
     );
     let runs = pair.cases.len().saturating_mul(pair.starts.fills().len());
     let mut parted = 0_usize;
+    let mut cases = Vec::with_capacity(runs);
     let mut weak = std::collections::BTreeSet::new();
     let starts = pair
         .cases
@@ -2223,6 +2244,7 @@ fn report<C: Copy>(
         let mut ran = pair.run(image, functions, hold, (*case, fill))?;
         weak.append(&mut ran.weak);
         let outcome = ran.outcome();
+        cases.push((outcome, ran.departs()));
         if outcome != Outcome::Holds {
             parted = parted.saturating_add(1);
         }
@@ -2250,6 +2272,10 @@ fn report<C: Copy>(
                 }
             }
         }
+    }
+    if none_is_left(pair.differences, &cases) {
+        out.push_str(NONE_IS_LEFT);
+        parted = runs;
     }
     out.push_str(&format!(
         "  {} of {} cases hold\n",

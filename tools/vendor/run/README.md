@@ -202,6 +202,11 @@ names of its stated differences, and its expectation.
   pair's module, every other step the vendor's exactly. It is never a list
   written out by hand, and nothing of a pair lies in the product: the
   procedure carries no mark.
+- **A stated difference is seen.** A pair that states differences and whose vendor's steps are the expectation in
+  every case has none left: the vendor does by himself what ours was to do in his place, as behind a new library. The
+  pair parts, with all its cases, and says so. No pair is excepted. A difference that no case shows gets its case or
+  loses its statement. Where the expectation says steps of ours's own (`Step::Own`), the vendor's are never it: such a
+  pair is not told so.
 - **A step of the vendor's that ours leaves out is named whole** (`pairs::left_out`): its place, whether it is read or
   written, which bits a write clears and which it sets, in the vendor's order, each as often as it comes. A read's value
   is the hardware's and is no part of the name. A named step that the vendor makes no more stands in the expectation
