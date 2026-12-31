@@ -1537,9 +1537,7 @@ impl<P: Placement> Mac<P> {
             use super::trigger_queue::{
                 MacHeMpduLength, MacHeTbProgram, MacHeTbQueue, MacHeTbTidLimit,
             };
-            let of = MacHeTbQueue::ALL
-                .into_iter()
-                .find(|of| of.queue().number() == queue.number());
+            let of = MacHeTbQueue::ALL.into_iter().find(|of| of.queue() == queue);
             let length = MacHeMpduLength::new(U32::field::<13>(armed));
             if let Some((of, length)) = of.zip(length) {
                 let tid = super::MacHeTid::every().find(|tid| tid.get() as u32 == armed >> 26 & 7);

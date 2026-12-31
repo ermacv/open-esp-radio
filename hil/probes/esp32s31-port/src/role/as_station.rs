@@ -270,7 +270,12 @@ pub(crate) fn raw(
                 ..
             } => {
                 // The header, the FCS, the HE Control and the body.
-                let length = 30 + u32::from(control) * 4 + u32::from(data) * 100;
+                let length = match (control, data) {
+                    (false, false) => 30,
+                    (true, false) => 34,
+                    (false, true) => 130,
+                    (true, true) => 134,
+                };
                 1 << 31 | u32::from(tid & 7) << 26 | length << 13 | u32::from(waits & 0x1fff)
             }
             _ => 0,
