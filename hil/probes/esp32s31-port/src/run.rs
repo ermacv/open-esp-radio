@@ -1021,7 +1021,8 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         if kind == 1 {
             for (number, (kept, restless)) in KEPT.iter().zip(&RESTLESS).enumerate() {
                 kept.store(measured_word(at(number)), SeqCst);
-                restless.store(0, SeqCst);
+                // 0x201078d0 and 0x20107978 change too seldom for the readings here.
+                restless.store(u32::from(matches!(number, 52 | 94)), SeqCst);
             }
             for _ in 0..100 {
                 if !self.idles(Duration::from_millis(1), timer).await {
