@@ -48,7 +48,7 @@ macro_rules! panic_handler {
 /// boot hart reads the stage the previous boot left in the boot's stage
 /// word, then records [`BootStage::Start`] over it. Call it before anything else
 /// reads or writes the retained memory, and once the core beside the harts, which
-/// may write there, is held (`startup::run`). The console
+/// may write there, is held by the chip's start. The console
 /// is not installed yet, so the previous stage is returned for
 /// [`started`] to print once it is.
 #[cfg(target_arch = "riscv32")]
@@ -84,7 +84,7 @@ pub struct Found {
 #[cfg(target_arch = "riscv32")]
 impl Found {
     /// The low octet of this start's number, which each of its frames carries.
-    pub(crate) const fn octet(&self) -> u8 {
+    pub const fn octet(&self) -> u8 {
         match self.start {
             Some(start) => start.get().to_le_bytes()[0],
             None => 0,
@@ -247,7 +247,7 @@ pub fn psram_read_at(
 
 /// What a start tells its record of the PSRAM's read point: as it goes on, and as it ends.
 #[cfg(any(test, target_arch = "riscv32"))]
-pub(crate) fn psram_told(
+pub fn psram_told(
     found: Result<
         oer_soc_espressif_family_boot::psram::ReadPointTaken,
         oer_soc_espressif_family_boot::BootFailure,
@@ -631,7 +631,7 @@ fn stage_in_blocks<'a, const BLOCK: usize>(
 /// contract gives the image.
 #[cfg(target_arch = "riscv32")]
 #[expect(unsafe_code, reason = "enters the stage-two image")]
-pub(crate) unsafe fn hand_off<C: BootLog, const ENTRY: usize>(
+pub unsafe fn hand_off<C: BootLog, const ENTRY: usize>(
     console: &mut C,
     published: Published<'_>,
     finish_boot: impl FnOnce(),

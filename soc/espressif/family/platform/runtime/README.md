@@ -248,7 +248,7 @@ binding reads. Each word is checked by itself and has one writer:
   well begin it anew. The path writes its record,
   sets the boot's stage word to `WIDE_RESET_ASKED` and requests the software's reset; the
   bootstrap puts the word back, does not count itself, and resets the chip by its watchdog
-  (`BootProfile::reset_all`) before it does anything else. So the fatal path takes no block of
+  (`watchdog::reset_all`) before it does anything else. So the fatal path takes no block of
   another owner, and the start after it reads this program's end as the last.
 
 Every record printed is followed by the number of its start (`fatal start`).
