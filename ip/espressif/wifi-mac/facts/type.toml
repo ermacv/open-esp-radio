@@ -13572,7 +13572,7 @@ values = [{ name = "MHZ20", value = 0 }]
 bits = "20:19"
 class = "plain"
 write-range = { min = 0x0, max = 0x3 }
-description = "In an HE ER SU PPDU zero is the RU of 242 tones. One, which in the signal field is the upper RU of 106 tones, goes on air as long as a PPDU of 242 tones and nobody receives it (HW_WIFIMAC_HE_ER_SU_LDPC_AND_1X_LTF_20261231)."
+description = "In an HE ER SU PPDU zero is the RU of 242 tones. One, which in the signal field is the upper RU of 106 tones, goes on air as long as a PPDU of 242 tones and nobody receives it, a radio that announces its reception among them (HW_WIFIMAC_HE_ER_SU_LDPC_AND_1X_LTF_20261231, HW_WIFIMAC_1X_LTF_AND_106_TONES_ARE_TAKEN_BY_NOBODY_20261231)."
 
 [[registers.fields]]
 name = "GI_LTF"
@@ -13580,7 +13580,7 @@ values = [{ name = "ONE_LTF_800NS", value = 0 }, { name = "TWO_LTF_800NS", value
 bits = "22:21"
 class = "plain"
 write-range = { min = 0x0, max = 0x3 }
-description = "The code zero, 1x HE-LTF with 0.8 us, goes on air and nobody was seen to receive it; the vendor's switch for certification refuses 1x HE-LTF (HW_WIFIMAC_HE_ER_SU_LDPC_AND_1X_LTF_20261231, BLOB_LIBPP_EXTENDED_RANGE_IS_ONE_BIT_20261231)."
+description = "The code zero, 1x HE-LTF with 0.8 us, goes on air and nobody receives it, a radio that announces its reception among them, so what the MAC sends so is likely not such a PPDU; the vendor's switch for certification refuses 1x HE-LTF (HW_WIFIMAC_HE_ER_SU_LDPC_AND_1X_LTF_20261231, HW_WIFIMAC_1X_LTF_AND_106_TONES_ARE_TAKEN_BY_NOBODY_20261231, BLOB_LIBPP_EXTENDED_RANGE_IS_ONE_BIT_20261231)."
 
 [[registers.fields]]
 name = "NSTS_AND_MIDAMBLE_PERIODICITY"
