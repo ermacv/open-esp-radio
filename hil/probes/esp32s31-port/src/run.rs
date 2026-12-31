@@ -766,7 +766,8 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         let Some(third) = third else {
             return Probed::Refused(Refusal::NotLinked);
         };
-        let mut went = 0_u16;
+        // MEASURE: of the last frame of a cycle: delivered, not acknowledged, not sent; and all that ended.
+        let mut ends = [0_u16; 4];
         for _ in 0..asked.times {
             for at in 0..3 {
                 let Some(after_micros) = asked.frame(at, third).map(|frame| frame.goes().2) else {
@@ -778,12 +779,12 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                         .saturating_add(Duration::from_micros(after_micros.into()));
                     while timer.now() < until {
                         if let Passed::NeedsStop = self.pass(timer, timer.wait_until(until)).await {
-                            return Probed::Sent(went);
+                            return Probed::Counts(ends);
                         }
                     }
                 }
                 let Some(bound) = timer.now().checked_add(BOUND) else {
-                    return Probed::Sent(went);
+                    return Probed::Counts(ends);
                 };
                 let Some(frame) = asked.frame(at, third) else {
                     continue;
@@ -795,17 +796,27 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 loop {
                     let (owed, end) = role::probed(self.on(timer.now()));
                     self.owed = self.owed.and(owed);
-                    if end.is_some() {
-                        went = went.saturating_add(1);
+                    if let Some(end) = end {
+                        use oer_protocols_ieee80211_core_datapath::engine::FrameEnd;
+                        let [delivered, unanswered, unsent, all] = &mut ends;
+                        *all = all.saturating_add(1);
+                        let of = match end {
+                            FrameEnd::Delivered => delivered,
+                            FrameEnd::NotAcknowledged => unanswered,
+                            FrameEnd::NotSent(_) => unsent,
+                        };
+                        if at == 2 {
+                            *of = of.saturating_add(1);
+                        }
                         break;
                     }
                     if self.pass(timer, timer.wait_until(bound)).await.ends() {
-                        return Probed::Sent(went);
+                        return Probed::Counts(ends);
                     }
                 }
             }
         }
-        Probed::Sent(went)
+        Probed::Counts(ends)
     }
 
     /// MEASURE: an HE association of the identifier, and the counts.

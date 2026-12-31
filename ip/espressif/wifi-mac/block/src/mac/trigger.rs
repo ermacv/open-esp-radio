@@ -169,7 +169,11 @@ impl<P: Placement> Mac<P> {
     pub fn he_trigger_based_statistics(&self) -> MacHeTbStatistics {
         let words = &self.words;
         MacHeTbStatistics {
-            rx_trigger_count: words.read_rx_trigger().count(),
+            rx_trigger_count: u16::from(
+                words
+                    .read_he_trigger_rx_diagnostics_state()
+                    .ndp_detect_success(),
+            ),
             transmission_count: words.read_rx_trigger().tx_bf_report_count(),
             qos_null_count: u16::from(words.read_frequency_hop_error().bf_ndp_timeout_count()),
             withheld: u16::from(words.read_frequency_hop_error().bf_report_error_count()),

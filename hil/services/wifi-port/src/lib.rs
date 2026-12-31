@@ -286,6 +286,8 @@ pub enum Goes {
     ByRts,
     /// At HT MCS 0 of 40 MHz behind a duplicate RTS.
     ByWideRts,
+    /// In HE at MCS 0: a frame, one of no octets, that one as an aggregate.
+    InHe(u8),
 }
 
 /// MEASURE: a frame of a [`Cycle`], which the board builds.
@@ -303,6 +305,12 @@ pub enum Raw {
         ap: [u8; 6],
         to: [u8; 6],
         aid: u16,
+    },
+    /// A Null in HE behind the announcement: 3 whole, 4 and 5 of no octets.
+    Sounds {
+        ap: [u8; 6],
+        to: [u8; 6],
+        how: u8,
     },
     CfEnd {
         of: [u8; 6],
@@ -337,6 +345,13 @@ impl Raw {
                 put(ap);
                 put(&[0x02]);
                 put(&(u32::from(*aid) | 0x0820_0000).to_le_bytes());
+            }
+            Self::Sounds { ap, to, .. } => {
+                put(&[0x48, 0, 0, 0]);
+                put(to);
+                put(ap);
+                put(ap);
+                put(&[0, 0]);
             }
             Self::CfEnd { of } => {
                 put(&[0xe4, 0, 0, 0]);
@@ -378,6 +393,7 @@ impl Raw {
                 ..
             } => (976, Goes::ByRts, *after_millis as u32 * 1_000),
             Self::Announcement { .. } => (0, Goes::Alone, 4_000),
+            Self::Sounds { how, .. } => (0, Goes::InHe(*how), 0),
             Self::CfEnd { .. } => (0, Goes::Alone, 0),
             Self::Trigger { after_millis, .. } => (0, Goes::Alone, *after_millis as u32 * 1_000),
         }
@@ -405,6 +421,7 @@ pub struct Cycle {
     pub announces: Option<u16>,
     /// The Trigger, where there is one: whether it asks for carrier sense.
     pub trigger: Option<bool>,
+    /// Behind an announcement, how the frame in HE goes; none at 0.
     pub after_millis: u8,
     pub times: u8,
 }
@@ -450,6 +467,14 @@ impl Cycle {
                     of: Self::address(of, third),
                 }),
                 None => None,
+            },
+            _ if self.announces.is_some() => match self.after_millis {
+                0 => None,
+                how => Some(Raw::Sounds {
+                    ap: Self::AP,
+                    to: third,
+                    how,
+                }),
             },
             _ => match self.trigger {
                 Some(sense) => Some(Raw::Trigger {

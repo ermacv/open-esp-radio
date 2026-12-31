@@ -41,7 +41,8 @@
 
 use core::marker::PhantomData;
 
-/// MEASURE: how the next chain goes: 0 as published, 1 behind an RTS, 2 at 40 MHz behind one.
+/// MEASURE: how the next chain goes: 0 as published, 1 behind an RTS, 2 at 40 MHz behind one,
+/// 3 in HE at MCS 0 as an S-MPDU, 4 the same with a length of zero, 5 with that as an aggregate of one.
 pub static RESERVES: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::registers::dictionaries::{RtsErrorDetail, TxErrorDetail};
@@ -1013,7 +1014,11 @@ where
         let Laid { at, laid, memory } = frame;
         // The format's container, and no delimiters.
         memory.publish(TxPublication {
-            container: program::container(*plan),
+            container: if RESERVES.load(core::sync::atomic::Ordering::SeqCst) >= 3 {
+                oer_ip_espressif_wifi_mac_block::transmit::TxContainer::HeSingleMpdu
+            } else {
+                program::container(*plan)
+            },
             delimiters: TxExtraDelimiters::NONE,
         });
         view.parts.installation.link(at, None);
@@ -1332,6 +1337,29 @@ where
                     minimum: oer_ip_espressif_wifi_mac_block::MacMinimumMpduLength::octets(U32::ZERO),
                 },
                 rts,
+            ),
+            (Vector::Legacy { length, .. }, how @ 3..=5) => (
+                Vector::He {
+                    rate: oer_ip_espressif_wifi_mac_block::MacHeRate {
+                        mcs: oer_ip_espressif_wifi_mac_block::MacHeMcs::Mcs0,
+                        guard_interval_and_ltf: oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::GiLtf::TwoLtf800ns,
+                        fec_coding: oer_ip_espressif_wifi_mac_block::registers::dictionaries::FecCoding::Bcc,
+                        dcm: oer_ip_espressif_wifi_mac_block::MacHeDcm::Off,
+                    },
+                    color: oer_protocols_ieee80211_wire::he::BssColor::ZERO,
+                    format: if how == 5 {
+                        oer_ip_espressif_wifi_mac_block::MacHeTxFormat::Ampdu(oer_ip_espressif_wifi_mac_block::MacTxDescriptorCount::ONE)
+                    } else {
+                        oer_ip_espressif_wifi_mac_block::MacHeTxFormat::Smpdu
+                    },
+                    length: if how == 3 {
+                        oer_ip_espressif_wifi_mac_block::MacHeApepLength::of_ampdu((u32::from(length.get()).wrapping_add(3) & !3).wrapping_add(4))
+                    } else {
+                        oer_ip_espressif_wifi_mac_block::MacHeApepLength::NOTHING
+                    },
+                    minimum: oer_ip_espressif_wifi_mac_block::MacMinimumMpduLength::octets(U32::ZERO),
+                },
+                protection,
             ),
             (vector, _) => (vector, rts),
         };

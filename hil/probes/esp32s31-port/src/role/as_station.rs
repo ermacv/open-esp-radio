@@ -252,6 +252,7 @@ pub(crate) fn raw(
         Goes::Alone => (LegacyRate::Ofdm6M, 0),
         Goes::ByRts => (LegacyRate::Dsss1M, 1),
         Goes::ByWideRts => (LegacyRate::Ofdm6M, 2),
+        Goes::InHe(how) => (LegacyRate::Ofdm6M, how),
     };
     let order = FrameOrder {
         class: FrameClass::Probe,

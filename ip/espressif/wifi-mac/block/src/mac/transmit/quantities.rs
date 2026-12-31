@@ -241,6 +241,11 @@ impl MacHtLength {
 pub struct MacHeApepLength(NonZeroU16);
 
 impl MacHeApepLength {
+    /// MEASURE: no octet at all. The longest stands for it, which no frame has.
+    pub const NOTHING: Self = Self(NonZeroU16::MAX);
+}
+
+impl MacHeApepLength {
     /// `octets` octets.
     pub const fn octets(octets: NonZeroU16) -> Self {
         Self(octets)
@@ -291,7 +296,12 @@ impl MacHeApepLength {
     /// sends more than a halfword tells was not seen.
     pub(super) const fn field(self) -> U32<{ he_su_signal_a2_length::APEP_LENGTH_WIDTH }> {
         // The widening builds only while the field holds every halfword.
-        U32::<{ u16::BITS }>::field::<0>(word_of_u16(self.0.get())).widen()
+        let octets = if self.0.get() == u16::MAX {
+            0
+        } else {
+            self.0.get()
+        };
+        U32::<{ u16::BITS }>::field::<0>(word_of_u16(octets)).widen()
     }
 }
 

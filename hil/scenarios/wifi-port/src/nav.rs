@@ -21,7 +21,7 @@ pub(crate) const CASES: Group = Group::built(
 )
 .leasing(&NEEDS);
 
-const TIMES: u8 = 100;
+const TIMES: u8 = 50;
 
 fn two_navs(cx: &mut Cx<'_>) -> Result<(), Failure> {
     // MEASURE (tasks/772, 7): NDP Announcements with no NDP behind them, from `c` to `b`.
@@ -40,19 +40,21 @@ fn two_navs(cx: &mut Cx<'_>) -> Result<(), Failure> {
         join(cx, role, link)?;
     }
     let listening = ear::the_laptop_listens(cx, "announcements.pcap", CHANNEL)?;
-    for (name, install, aid) in [
-        ("no-association", None, Cycle::AID),
-        ("ours", Some(Cycle::AID), Cycle::AID),
-        ("another-s", None, Cycle::AID + 1),
-        ("ours-again", None, Cycle::AID),
+    for (name, install, how) in [
+        ("announced-alone", Some(Cycle::AID), 0),
+        ("whole", None, 3),
+        ("nothing", None, 4),
+        ("nothing-as-an-aggregate", None, 5),
+        ("whole-again", None, 3),
+        ("nothing-again", None, 4),
     ] {
         let before = count(cx, install)?;
         let cycle = Cycle {
             reserves: None,
             ended_by: None,
-            announces: Some(aid),
+            announces: Some(Cycle::AID),
             trigger: None,
-            after_millis: 0,
+            after_millis: how,
             times: TIMES,
         };
         let went = cx.device(speaks)?.call(cycles(cycle), STEP)?;
@@ -62,7 +64,7 @@ fn two_navs(cx: &mut Cx<'_>) -> Result<(), Failure> {
             cx,
             asks,
             name,
-            &serde_json::json!({ "went": format!("{went:?}"), "triggers_reports_timeouts_errors": [before, after] }),
+            &serde_json::json!({ "delivered_unanswered_unsent_all": format!("{went:?}"), "detected_reports_timeouts_errors": [before, after] }),
         );
     }
     ear::heard(listening).map(|_| ())
