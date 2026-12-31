@@ -23,7 +23,8 @@
 //!   and what it does not, is [`Suspended`]'s. A wait that ran out leaves
 //!   the cache thawed and the bus open.
 //! - **A work of the sync engine** ([`sync`]): what the engine is asked to do
-//!   ([`Work`]), awaited to its end and given back.
+//!   ([`Work`]), awaited to its end and given back. A wait that ran out gives it back too, or the
+//!   engine that still has it ([`NotDone`]), which [`finish`] awaits further.
 //! - **The publication** ([`publish`]): code the boot copied through the
 //!   data cache reaches instruction fetch once its lines are written back,
 //!   twice, and the instruction caches' copies dropped. The caller executes
@@ -45,7 +46,9 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_ip_espressif_cache_block::{Autoload, DropInstructions, SyncEngine, Work, WriteBack};
+use oer_ip_espressif_cache_block::{
+    Autoload, DropInstructions, Ready, Running, SyncEngine, Work, WriteBack,
+};
 pub use oer_ip_espressif_cache_block::{
     CORE_0, CORE_1, CacheArbitration, InstructionCache, Lines, LinesRefused, Suspended,
 };
@@ -201,22 +204,85 @@ pub fn suspend<'a, const CORE: usize, P: Placement, C: Clock<D> + ?Sized, D: Dea
     deadline.carry(waits.thaw, thawing, |thawing| thawing.thawed())
 }
 
+/// A work that was not done within its wait. Nothing of it is lost: who drops this value drops
+/// what it holds.
+#[must_use = "it holds the work, and with it the memory that was given up"]
+pub struct NotDone<'a, W: Work, P: Placement> {
+    /// The wait that ran out.
+    pub failure: WaitFailure,
+    /// Where the work is.
+    pub work: Left<'a, W, P>,
+}
+
+/// Where a work is whose wait ran out.
+pub enum Left<'a, W: Work, P: Placement> {
+    /// The engine never took it, for it was busy or refused the start: it is its asker's again,
+    /// and nothing of it is done.
+    NotStarted(W),
+    /// The engine has it and may be at it still. [`finish`] waits on; no other work starts
+    /// while this value lives.
+    ///
+    /// No write is known that stops the engine. One that never ends is a peripheral that no stop
+    /// takes down.
+    Running(Running<'a, W, P>),
+}
+
+impl<W: Work, P: Placement> core::fmt::Debug for NotDone<'_, W, P> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let left = match &self.work {
+            Left::NotStarted(_) => "not started",
+            Left::Running(_) => "running",
+        };
+        formatter
+            .debug_struct("NotDone")
+            .field("failure", &self.failure)
+            .field("work", &left)
+            .finish()
+    }
+}
+
 /// Do `work` with the caches' sync engine and give it back: each of its
 /// three polls (the engine idle, its start taken, its end) by `wait`.
 ///
 /// # Errors
 ///
-/// The wait that ran out. The work ends with it: the engine may still hold
-/// it, so a memory given to be dropped does not come back.
-pub fn sync<W: Work, P: Placement, C: Clock<D> + ?Sized, D: Deadlines>(
-    engine: SyncEngine<'_, P>,
+/// The wait that ran out, with the work or with the engine that has it ([`NotDone`]).
+pub fn sync<'a, W: Work, P: Placement, C: Clock<D> + ?Sized, D: Deadlines>(
+    engine: SyncEngine<'a, P>,
     work: W,
     wait: BootWait,
     deadline: &BootDeadline<'_, C, D>,
-) -> Result<W, WaitFailure> {
-    let idle = deadline.carry(wait, engine, |engine| engine.idle())?;
-    let running = deadline.carry(wait, idle.over(work), |ready| ready.start())?;
-    deadline.carry(wait, running, |running| running.ended())
+) -> Result<W, NotDone<'a, W, P>> {
+    let not_started = |failure, work| NotDone {
+        failure,
+        work: Left::NotStarted(work),
+    };
+    let idle = match deadline.carry(wait, engine, SyncEngine::idle) {
+        Ok(idle) => idle,
+        Err(failure) => return Err(not_started(failure, work)),
+    };
+    match deadline.carry_or_return(wait, idle.over(work), Ready::start) {
+        Ok(running) => finish(running, wait, deadline),
+        Err((failure, ready)) => Err(not_started(failure, ready.into_work())),
+    }
+}
+
+/// Await the end of a work that the engine has, by `wait`, and give it back.
+///
+/// # Errors
+///
+/// The wait that ran out, with the engine as it is: it can be awaited again.
+pub fn finish<'a, W: Work, P: Placement, C: Clock<D> + ?Sized, D: Deadlines>(
+    running: Running<'a, W, P>,
+    wait: BootWait,
+    deadline: &BootDeadline<'_, C, D>,
+) -> Result<W, NotDone<'a, W, P>> {
+    deadline
+        .carry_or_return(wait, running, Running::ended)
+        .map_err(|(failure, running)| NotDone {
+            failure,
+            work: Left::Running(running),
+        })
 }
 
 /// Publish `lines` to instruction fetch, each command's start and end
@@ -231,9 +297,14 @@ pub fn publish<P: Placement, C: Clock<D> + ?Sized, D: Deadlines>(
     wait: BootWait,
     deadline: &BootDeadline<'_, C, D>,
 ) -> Result<(), WaitFailure> {
-    let written = sync(cache.sync_engine(), WriteBack(lines), wait, deadline)?;
-    let WriteBack(lines) = sync(cache.sync_engine(), written, wait, deadline)?;
-    sync(cache.sync_engine(), DropInstructions(lines), wait, deadline).map(drop)
+    // The three works are of lines alone and hold no memory: what is left of one that was not done
+    // is let go.
+    let mut each =
+        |work| sync(cache.sync_engine(), work, wait, deadline).map_err(|not_done| not_done.failure);
+    let WriteBack(lines) = each(WriteBack(lines)).and_then(each)?;
+    sync(cache.sync_engine(), DropInstructions(lines), wait, deadline)
+        .map(drop)
+        .map_err(|not_done| not_done.failure)
 }
 
 /// Open the second core's instruction bus to its cache, by that cache's

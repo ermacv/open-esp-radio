@@ -4349,6 +4349,7 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-drivers-cache"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "oer-ip-espressif-cache-block",
  "oer-ip-espressif-cache-model",
  "oer-portable-machine-mmio",

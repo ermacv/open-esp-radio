@@ -188,8 +188,24 @@ impl<'clock, C: Clock<D> + ?Sized, D: Deadlines> BootDeadline<'clock, C, D> {
         &self,
         wait: BootWait,
         state: T,
-        mut attempt: impl FnMut(T) -> Result<U, T>,
+        attempt: impl FnMut(T) -> Result<U, T>,
     ) -> Result<U, WaitFailure> {
+        self.carry_or_return(wait, state, attempt)
+            .map_err(|(failure, _refused)| failure)
+    }
+
+    /// [`carry`](Self::carry) of a state that somebody has to have again: a failure gives the one
+    /// last refused back with its reason.
+    ///
+    /// # Errors
+    ///
+    /// As [`poll`](Self::poll), with the state.
+    pub fn carry_or_return<T, U>(
+        &self,
+        wait: BootWait,
+        state: T,
+        mut attempt: impl FnMut(T) -> Result<U, T>,
+    ) -> Result<U, (WaitFailure, T)> {
         // What is ready at once is given without a look at the clock: it would be given
         // whatever the clock said. A start that runs thousands of short transactions
         // reads the clock for those alone that it waits for.
@@ -208,10 +224,10 @@ impl<'clock, C: Clock<D> + ?Sized, D: Deadlines> BootDeadline<'clock, C, D> {
                 Err(refused) => refused,
             };
             if now >= self.end {
-                return Err(WaitFailure::DeadlineExceeded(wait.name));
+                return Err((WaitFailure::DeadlineExceeded(wait.name), state));
             }
             if now >= limit {
-                return Err(WaitFailure::TimedOut(wait.name));
+                return Err((WaitFailure::TimedOut(wait.name), state));
             }
             now = self.clock.now();
         }

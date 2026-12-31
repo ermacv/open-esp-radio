@@ -318,8 +318,8 @@ where
 /// The end of step 7: the lines of `memory` dropped from the data cache, which
 /// served the window before the mapping.
 ///
-/// A wait that runs out keeps the memory: it ends with the engine's state,
-/// since the engine may still drop its lines, and the boot fails.
+/// A wait that runs out ends the start, and the memory with the engine's state: the engine may
+/// still drop its lines. The reset gives it to the next start.
 ///
 /// SOURCE: esp-hal 1f646c5 `esp-hal/src/psram/esp32s31.rs:136-187` (the
 /// mapping after the density, then the cache's invalidation).
