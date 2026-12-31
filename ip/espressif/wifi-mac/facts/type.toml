@@ -5147,7 +5147,7 @@ provenance = "observed"
 accuracy = "exact"
 
 [review.entity."HE_SU_SIGNAL_A2_LENGTH%s.APEP_LENGTH"]
-sources = ["BLOB_LIBPP_PP_HE_AMPDU_LENGTH", "BLOB_LIBPP_PP_HE_SMPDU_LENGTH", "BLOB_LIBPP_HAL_HE_TX", "HIL_VENDOR_HE20_MCS9_SU_2026_07_29", "HIL_VENDOR_HE20_MCS0_DCM_RAW_2026_07_29", "HIL_VENDOR_HE_CONTROL_INSERTION_2026_07_30", "HIL_OPEN_HE_CONTROL_METADATA_2026_07_30", "HIL_OPEN_HE20_MCS0_DCM_SMPDU_2026_07_29", "HW_WIFIMAC_NO_PPDU_OF_NO_OCTETS_20261231"]
+sources = ["BLOB_LIBPP_PP_HE_AMPDU_LENGTH", "BLOB_LIBPP_PP_HE_SMPDU_LENGTH", "BLOB_LIBPP_HAL_HE_TX", "HIL_VENDOR_HE20_MCS9_SU_2026_07_29", "HIL_VENDOR_HE20_MCS0_DCM_RAW_2026_07_29", "HIL_VENDOR_HE_CONTROL_INSERTION_2026_07_30", "HIL_OPEN_HE_CONTROL_METADATA_2026_07_30", "HIL_OPEN_HE20_MCS0_DCM_SMPDU_2026_07_29", "HW_WIFIMAC_NO_PPDU_OF_NO_OCTETS_20261231", "HW_WIFIMAC_S_MPDU_BY_ITS_PADDED_LENGTH_BREAKS_20261231"]
 accuracy = "exact"
 completeness = "complete"
 
@@ -13647,7 +13647,7 @@ description = "Set exactly when descriptor byte 0x2f bits 6:3 equal seven."
 name = "APEP_LENGTH"
 bits = "27:11"
 class = "plain"
-description = "The HE APEP byte count, of seventeen bits: the vendor stores it whole and its dump reads 27:11 as one value (BLOB_LIBPP_HE_SIG_A2_BY_THE_STANDARD_20261227); a length above 65535 has not been seen on air. With a length of zero nothing was heard to go (HW_WIFIMAC_NO_PPDU_OF_NO_OCTETS_20261231). It is produced by libpp[pp_he.o]::ppCalTxHEAMPDULength or libpp[pp_he.o]::ppCalTxHESMPDULength and copied by libpp[hal_mac_tx.o]::mac_tx_set_hesig. For A-MPDU, DMA metadata byte seven bit zero contributes the four-byte hardware HE-Control insertion without changing the low fourteen-bit MPDU length. The qualified S-MPDU value is 32 bytes: four-byte delimiter plus 24-byte MPDU, four-byte hardware FCS slot and alignment."
+description = "The HE APEP byte count, of seventeen bits: the vendor stores it whole and its dump reads 27:11 as one value (BLOB_LIBPP_HE_SIG_A2_BY_THE_STANDARD_20261227); a length above 65535 has not been seen on air. With a length of zero nothing was heard to go (HW_WIFIMAC_NO_PPDU_OF_NO_OCTETS_20261231). It is produced by libpp[pp_he.o]::ppCalTxHEAMPDULength or libpp[pp_he.o]::ppCalTxHESMPDULength and copied by libpp[hal_mac_tx.o]::mac_tx_set_hesig. For A-MPDU, DMA metadata byte seven bit zero contributes the four-byte hardware HE-Control insertion without changing the low fourteen-bit MPDU length. The qualified S-MPDU value is 32 bytes: four-byte delimiter plus 24-byte MPDU, four-byte hardware FCS slot and alignment. The padding of the last subframe is not to be counted, of an S-MPDU neither: the MAC puts it in, and a length that counts it breaks some PPDUs (HW_WIFIMAC_S_MPDU_BY_ITS_PADDED_LENGTH_BREAKS_20261231)."
 write-range = { min = 0x0, max = 0x1ffff }
 
 [[registers.fields]]

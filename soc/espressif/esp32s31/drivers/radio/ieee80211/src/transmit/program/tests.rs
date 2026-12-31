@@ -12,6 +12,7 @@ use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::{U8, U16};
 use oer_protocols_ieee80211_contracts_lower_mac::SingleAt;
 use oer_protocols_ieee80211_testing_model::ModelCaps;
+use oer_protocols_ieee80211_wire::ampdu::AmpduLength;
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::phy::{
     Dcm, HeMcs, HtGuardInterval, HtMcs, PhyRate, SpatialStreams,
@@ -345,5 +346,20 @@ fn every_rate_has_a_program_of_its_own() {
         .collect();
     for (at, program) in programs.iter().enumerate() {
         assert_eq!(programs.iter().position(|other| other == program), Some(at));
+    }
+}
+
+/// One frame has one length, whether it goes as an S-MPDU or as an aggregate of one.
+#[test]
+fn a_frame_alone_is_as_long_as_an_aggregate_of_it() {
+    for mpdu in 0..=2_304_u16 {
+        let mpdu = Length::<2304>::new(usize::from(mpdu)).expect("the buffer holds it");
+        let psdu = TxPsdu::of(mpdu, TxMic::Ccmp128);
+        let octets = PsduOctets::new(MacHtLength::of_psdu(psdu).get().into());
+        assert_eq!(
+            MacHeApepLength::of_smpdu(psdu),
+            MacHeApepLength::of_ampdu(AmpduLength::of_head(octets).octets().get()),
+            "{mpdu:?}"
+        );
     }
 }
