@@ -59,6 +59,7 @@
 extern crate std;
 
 use oer_portable_machine_mmio::{Fence, Placement};
+use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_portable_values_bounded::bits::U32;
 
 /// The registers and the divisions, rendered from the unit's facts.
@@ -493,7 +494,7 @@ impl<const CORE: usize, P: Placement> Suspended<'_, CORE, P> {
 /// Whole cache lines, at least one and no more than a command takes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Lines {
-    start: u32,
+    start: Address<Image>,
     size: U32<28>,
 }
 
@@ -509,7 +510,13 @@ pub enum LinesRefused {
 }
 
 impl Lines {
-    /// The lines that hold the `len` bytes from `start`.
+    /// The lines that hold the `bytes` from `start`. The two are of two types, so neither is given for the other:
+    ///
+    /// ```compile_fail,E0308
+    /// use oer_ip_espressif_cache_block::Lines;
+    /// use oer_portable_values_address_space::{Address, Offset};
+    /// let _ = Lines::cover(Offset::new(64), Address::new(0x4000_0000));
+    /// ```
     ///
     /// SOURCE: ESP-IDF 4d80c1b2
     /// `components/soc/esp32s31/register/soc/cache_reg.h:1643-1660`
@@ -518,38 +525,41 @@ impl Lines {
     /// # Errors
     ///
     /// No byte, or more than a command takes.
-    pub const fn cover(start: u32, len: u32) -> Result<Self, LinesRefused> {
+    pub const fn cover(start: Address<Image>, bytes: Offset) -> Result<Self, LinesRefused> {
         const LAST_BYTE: u32 = const {
             if !LINE_BYTES.is_power_of_two() {
                 panic!("a cache line is a power of two");
             }
             LINE_BYTES - 1
         };
-        if len == 0 {
+        if bytes.get() == 0 {
             return Err(LinesRefused::Empty);
         }
-        let Some(end) = start.checked_add(len) else {
+        let Some(end) = start.get().checked_add(bytes.get()) else {
             return Err(LinesRefused::Overflow);
         };
         let Some(end) = end.checked_add(LAST_BYTE) else {
             return Err(LinesRefused::Overflow);
         };
-        let start = start & !LAST_BYTE;
+        let start = start.get() & !LAST_BYTE;
         // The end lies past the start: it held at least one byte more.
         match U32::new((end & !LAST_BYTE).wrapping_sub(start)) {
-            Ok(size) => Ok(Self { start, size }),
+            Ok(size) => Ok(Self {
+                start: Address::new(start),
+                size,
+            }),
             Err(_) => Err(LinesRefused::TooLarge),
         }
     }
 
     /// The first line's first byte.
-    pub const fn start(self) -> u32 {
+    pub const fn start(self) -> Address<Image> {
         self.start
     }
 
     /// The lines' bytes.
-    pub const fn bytes(self) -> u32 {
-        self.size.get()
+    pub const fn bytes(self) -> Offset {
+        Offset::new(self.size.get())
     }
 }
 
@@ -740,7 +750,7 @@ impl Asked for Discarded {
         // changes the memory behind this pointer, so its provenance is
         // exposed to the fences' machine code.
         Lines {
-            start: self.0.as_mut_ptr().expose_provenance() as u32,
+            start: Address::new(self.0.as_mut_ptr().expose_provenance() as u32),
             size: U32::field::<0>(size_of_val(self.0) as u32),
         }
     }
@@ -807,7 +817,7 @@ impl<'a, W: Work, P: Placement> Ready<'a, W, P> {
             w.set_sync_map(W::CACHES);
         });
         words.modify_sync_addr(|w| {
-            w.set_sync_addr(lines.start);
+            w.set_sync_addr(lines.start.get());
         });
         words.modify_sync_size(|w| {
             w.set_sync_size(lines.size);

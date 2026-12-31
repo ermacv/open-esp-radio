@@ -12,6 +12,7 @@ build = "build.rs"
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 oer-hil-services-hart-1 = { path = "../../services/hart-1" }
 oer-portable-machine-mmio = { path = "../../../portable/machine/mmio" }
+oer-portable-values-address-space = { path = "../../../portable/values/address-space" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-soc-espressif-esp32s31-pac = { path = "../../../soc/espressif/esp32s31/pac" }
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }

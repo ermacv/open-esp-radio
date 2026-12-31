@@ -64,7 +64,7 @@ use oer_ip_espressif_spi1_mem_s_block::PsramCommandPort;
 use oer_portable_bus_byte_registers::FieldValue;
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_values::CounterRate;
-use oer_portable_values_address_space::{Address, Image};
+use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_portable_values_bounded::{Index, Length, bits::U32};
 use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
@@ -212,7 +212,7 @@ impl PsramProfile {
         memory_pll_analog: MemoryPllAnalog,
         search: read_point::ReadSearch,
     ) -> Result<Self, LinesRefused> {
-        match Lines::cover(WINDOW_BASE.get(), size.to_u32()) {
+        match Lines::cover(WINDOW_BASE, Offset::new(size.to_u32())) {
             Ok(_) => Ok(Self {
                 size,
                 memory_pll_analog,
