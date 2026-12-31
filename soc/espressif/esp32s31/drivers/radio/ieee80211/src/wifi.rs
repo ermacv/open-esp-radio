@@ -646,6 +646,35 @@ impl<'r, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'id, C, T, W> {
         Some(self.parts.radio.runs()?.mac.open().mac().channel_busy())
     }
 
+    /// MEASURE: what the receiver counted.
+    pub fn receive_counts(&mut self) -> Option<[u32; 14]> {
+        let counts = self
+            .parts
+            .radio
+            .runs()?
+            .mac
+            .open()
+            .mac()
+            .receive_statistics();
+        let (first, errors) = (counts.primary, counts.decode_errors);
+        Some([
+            first.fcs_error.into(),
+            first.abort.into(),
+            first.signal_field.into(),
+            first.end.into(),
+            errors.brx.get(),
+            errors.nrx.get(),
+            errors.nrx_abort.get(),
+            errors.nrx_restart.get(),
+            errors.nrx_service.get(),
+            errors.nrx_unsupported.get(),
+            errors.nrx_he_format.get(),
+            errors.nrx_ht_sig.get(),
+            errors.nrx_he_unsupported.get(),
+            errors.nrx_he_sig_a_crc.get(),
+        ])
+    }
+
     /// The running MAC, for a write of a link or an interface, with what the port keeps of them.
     /// `None` has one meaning: the stop came first, and the reset it ends in takes every key,
     /// agreement, rule and TSF with it, so there is nothing left to write. None comes before a

@@ -190,15 +190,16 @@ switches the other two on. The step follows the bootstrap's last use of the anal
 bus, whose clock's map is empty under that code.
 
 `boot::Soc` owns the core-control and access-filter parts and the generator of random
-numbers and implements `drivers::{cores,access_control,soc}` ports. The family SoC-init driver
-keeps containment → APM filters → TRNG and its single initial deadline check.
+numbers. `Soc::initialize` holds the secondary harts, opens the filters and starts the
+generator, in that order; the bootstrap's own order around it is the family's runner's.
 `peripherals::entropy` has the generator, its one set-up (`PROFILE`) and the program's owner,
 which stops it at a failed health test and starts it again at the next draw.
-`drivers::cores` also owns runtime status, park/run/stall confirmation and
-fatal peer-stop/reset preparation. HAL `cores` retains the affine owner,
-CAS election, the seal of a `ClaimCell`, masked fatal proof and final system-reset
-trigger. Its containment port only clears ROM entries; the launch port
-(`drivers::cores::release`, boot word last, and `retire_boot_address`) is
+`cores::steps` has what the core-control words do in an order or behind a wait: status,
+park, run and stall with their confirmation, the stop of the other hart and the
+preparation of a reset. `cores` has the affine owner, the
+CAS election, the seal of a `ClaimCell`, the masked fatal proof and the final system-reset
+trigger. The containment only clears ROM entries; the launch
+(`release_into`, boot word last, and `retire_boot_address`) is
 reached only through `Cores::start_secondary`, which consumes the runtime
 root's one-shot `LaunchPermit` and gives the hart's grant. Confirmation counts at most 10,000 completed status reads, with a fence
 before sampling and after success, and no peripheral takeover authority.

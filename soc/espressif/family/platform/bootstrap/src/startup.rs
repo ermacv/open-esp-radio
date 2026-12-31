@@ -9,7 +9,6 @@ use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_protocols_host_link_wire::Text;
 use oer_soc_espressif_family_boot::{
     BootFailure,
-    drivers::{entropy, soc},
     flash::{FlashStart, FlashTiming},
     mmu,
     wait::{Boot, BootBudget, BootDeadline, BootWait},
@@ -26,7 +25,8 @@ pub trait BootProfile: Sized {
     type Early: EarlyFrames;
     type Timer;
     type Monotonic: Clock<Boot>;
-    type Soc: soc::Registers;
+    /// The harts' control, the access filters and the generator of random numbers.
+    type Soc;
     /// The words of the radio's power, which a reset may keep.
     type RadioPower;
     type Brownout;
@@ -90,7 +90,6 @@ pub trait BootProfile: Sized {
     /// How long that core may still write once [`hold_lp_core`](Self::hold_lp_core)
     /// asked for its sleep.
     const LP_CORE_SLEEP: BootWait;
-    const ENTROPY: entropy::ProfileOf<<Self::Soc as soc::Registers>::Generator>;
     /// The chip's root, for the image's rights from their beginning.
     fn claim(rights: Rights<Program>) -> Self::Root;
     fn split(root: Self::Root) -> Owners<Self>;
@@ -113,6 +112,9 @@ pub trait BootProfile: Sized {
     /// to sleep and nothing wakes it. A few writes, with no wait and no failure; it
     /// still writes for up to [`LP_CORE_SLEEP`](Self::LP_CORE_SLEEP).
     fn hold_lp_core(core: &mut Self::LpCore);
+    /// Contain the secondary harts, open the access filters and start the generator. Writes
+    /// alone, with no wait and no failure.
+    fn initialize_soc(soc: &mut Self::Soc);
     /// Select LP-fast's source with the chip's driver and hold the switch's
     /// settle.
     ///
@@ -409,6 +411,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         fail,
         line::{Console, Line},
     };
+    use oer_portable_time_values::Duration;
     use oer_protocols_host_link_line::text;
     use oer_protocols_host_link_wire::Table;
     use oer_soc_espressif_family_starts::stage::BootStage;
@@ -476,8 +479,10 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         text!("lp-fast"),
         B::select_lp_fast(&mut lp_fast, deadline),
     );
-    oer_soc_espressif_family_boot::drivers::soc::initialize(&mut soc, &B::ENTROPY, deadline)
-        .unwrap_or_else(|_| fail(console, text!("soc"), text!("soc-init")));
+    if deadline.remaining() == Duration::ZERO {
+        fail(console, text!("soc"), text!("soc-init"));
+    }
+    B::initialize_soc(&mut soc);
     let watchdogs = B::take_watchdogs(watchdogs);
     let slow_clock_rate = checked(
         console,

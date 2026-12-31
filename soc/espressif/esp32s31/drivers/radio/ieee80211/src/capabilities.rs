@@ -104,8 +104,8 @@ pub const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         he_max_mcs: HeMcs::new(9),
         // Received and sent. SOURCE(esp32s31): HW_WIFIMAC_HE_SU_BY_DUAL_CARRIERS_20261231.
         he_dcm: Support::Supported,
-        // An older sender of ours went by it to an access point that takes it; this one was not tried so.
-        // SOURCE(esp32s31): HIL_OPEN_HE20_LDPC_MATRIX_2026_07_30.
+        // Sent whole, and not received: a board of ours took none of another's.
+        // SOURCE(esp32s31): HIL_OPEN_HE20_LDPC_MATRIX_2026_07_30, HW_WIFIMAC_HE_ER_SU_LDPC_AND_1X_LTF_20261231.
         he_ldpc: Support::Unsupported,
         spatial_streams: SpatialStreams::ONE,
     },

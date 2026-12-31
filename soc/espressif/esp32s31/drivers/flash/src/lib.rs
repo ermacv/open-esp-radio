@@ -74,7 +74,9 @@ mod tuning;
 pub use mmu::WINDOW;
 pub use read::{FlashGeometry, read};
 pub use spi0::InputTiming;
-pub use tuning::{TUNING_PAGE_BYTES, TuningPage, TuningProfile, TuningRegion, TuningWaits};
+pub use tuning::{
+    TIMING_CANDIDATES, TUNING_PAGE_BYTES, TuningPage, TuningProfile, TuningRegion, TuningWaits,
+};
 
 /// The flash's reads the ROM reads a first image by: one for each mode
 /// an image header names.
@@ -203,6 +205,17 @@ impl<P: Placement, Q: Placement, K: Placement> Flash<P, Q, K> {
 /// without a limit (`ip/spi-mem-c/block`); this bound is this driver's.
 pub const IDLE_WAIT: BootWait = const {
     match BootWait::new("flash-idle", Duration::from_millis(1)) {
+        Ok(wait) => wait,
+        Err(_) => panic!("a boot wait has a nonzero bound"),
+    }
+};
+
+/// One user command of the flash's command port: 64 bytes at the
+/// bootloader's 80 MHz take microseconds. The
+/// ROM's `Wait_SPI_Idle` and `SPI_read_data` poll `CMD.USR` without a
+/// time limit; this bound is this driver's.
+pub const COMMAND_WAIT: BootWait = const {
+    match BootWait::new("spi-command", Duration::from_millis(1)) {
         Ok(wait) => wait,
         Err(_) => panic!("a boot wait has a nonzero bound"),
     }

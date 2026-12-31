@@ -38,7 +38,7 @@ use oer_portable_machine_mmio::{Placement, read_volatile};
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::Deadlines;
 use oer_portable_values_address_space::{Address, Offset};
-use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::{Index, bits::U32};
 use oer_soc_espressif_family_boot::{
     BootFailure, FlashFailure,
     flash::{Candidate, Candidates, FlashTiming, MOST_CANDIDATES},
@@ -94,6 +94,38 @@ pub struct TuningProfile<'a, const CANDIDATES: usize> {
     /// The sweep's waits.
     pub waits: TuningWaits,
 }
+
+/// The candidate of the constants, each checked at build to fit its field.
+const fn candidate<const DIN_MODE: u32, const DIN_NUM: u32, const EXTRA_DUMMY: u32>() -> InputTiming
+{
+    InputTiming {
+        din_mode: U32::constant::<DIN_MODE>(),
+        din_num: U32::constant::<DIN_NUM>(),
+        extra_dummy: U32::constant::<EXTRA_DUMMY>(),
+    }
+}
+
+/// The 120-MHz STR timing candidates, in the sweep's order: input delay
+/// mode, delay number and extra dummy cycles.
+///
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/esp_mspi/mspi_timing_tuning/port/esp32p4/mspi_timing_tuning_configs.h:79`
+/// (`MSPI_TIMING_FLASH_CONFIG_TABLE_CORE_CLK_120M_MODULE_CLK_120M_STR_MODE`).
+/// This is the related P4 block's table selected for this sweep.
+pub const TIMING_CANDIDATES: [InputTiming; 12] = [
+    candidate::<2, 0, 1>(),
+    candidate::<0, 0, 0>(),
+    candidate::<2, 2, 2>(),
+    candidate::<2, 1, 2>(),
+    candidate::<2, 0, 2>(),
+    candidate::<0, 0, 1>(),
+    candidate::<2, 2, 3>(),
+    candidate::<2, 1, 3>(),
+    candidate::<2, 0, 3>(),
+    candidate::<0, 0, 2>(),
+    candidate::<2, 2, 4>(),
+    candidate::<2, 1, 4>(),
+];
 
 /// The pages of `pages` no candidate reads, the first ones: at least three
 /// beside one for each candidate; or `None` when there are fewer, or when

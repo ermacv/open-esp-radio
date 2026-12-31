@@ -26,15 +26,6 @@ fn hal_sequence_marker(word: &str) -> bool {
         || word.to_ascii_lowercase().contains("deadline")
 }
 
-/// The HAL production files that still hold driver code, with their exact
-/// marker counts. The list only shrinks: a lower count lowers its entry, and
-/// a file without markers leaves it. No new file belongs here.
-const HAL_SEQUENCES: &[(&str, usize)] = &[("soc/espressif/esp32s31/hal/src/system/boot.rs", 4)];
-
-/// The change that moves the driver code out of each HAL module, by path
-/// prefix below `soc/espressif/esp32s31/hal/src/`.
-pub(crate) const HAL_SEQUENCE_REMOVAL: &[(&str, &str)] = &[("system/boot", "715/9")];
-
 /// HAL files whose markers a review found to be atoms, not waits or
 /// sequences, with the exact count and what each marker is. A changed count
 /// fails like a sequence; a new file never joins without that review.
@@ -60,30 +51,14 @@ fn hal_production_code_gains_no_waits_or_sequences() {
             &hal_sequence_marker,
         ));
     }
-    let known = HAL_SEQUENCES
+    let known = HAL_MARKERS_IN_ATOMS
         .iter()
-        .copied()
-        .chain(
-            HAL_MARKERS_IN_ATOMS
-                .iter()
-                .map(|(file, count, _)| (*file, *count)),
-        )
+        .map(|(file, count, _)| (*file, *count))
         .collect::<Vec<_>>();
     let files = known.iter().map(|(file, _)| *file).collect::<BTreeSet<_>>();
     assert_eq!(files.len(), known.len(), "a HAL file is listed twice");
     let differences = count_differences(&found, &known);
     assert!(differences.is_empty(), "{}", differences.join("\n"));
-    let unassigned = HAL_SEQUENCES
-        .iter()
-        .map(|(file, _)| *file)
-        .filter(|file| {
-            !HAL_SEQUENCE_REMOVAL.iter().any(|(prefix, _)| {
-                file.strip_prefix("soc/espressif/esp32s31/hal/src/")
-                    .is_some_and(|below| below.starts_with(prefix))
-            })
-        })
-        .collect::<Vec<_>>();
-    assert!(unassigned.is_empty(), "no removing series: {unassigned:?}");
 }
 
 /// HAL production code that decides (state machines, error policy,

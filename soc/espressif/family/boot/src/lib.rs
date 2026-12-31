@@ -1,6 +1,4 @@
-#![expect(clippy::fn_params_excessive_bools, reason = "each block as a unit")]
-#![expect(clippy::cast_possible_truncation, reason = "each block as a unit")]
-//! Espressif bootstrap sequences over a chip's typed register traits.
+//! What an Espressif bootstrap waits by and what it reports.
 //!
 //! Before an executor exists there is nothing to yield to: hardware
 //! bring-up polls. Every poll here is a named boot wait ([`wait::BootWait`])
@@ -12,10 +10,8 @@
 //!
 //! The CPU clock, the caches, the flash, the PSRAM and the low-power clocks
 //! are brought up by drivers of the chip's own, over its IP blocks; this
-//! crate holds what they report to the boot, the waits they poll under and
-//! the sequences whose registers a chip HAL still implements as traits.
+//! crate holds what they report to the boot and the waits they poll under.
 //!
-//! - [`drivers`]: core control, APM and TRNG;
 //! - [`clock`]: the CPU clock's failure, a chip driver's to report;
 //! - [`cache`]: why a cache operation's range was refused, a chip driver's to
 //!   report;
@@ -40,7 +36,6 @@ pub mod bias;
 pub mod boot_clock;
 pub mod cache;
 pub mod clock;
-pub mod drivers;
 pub mod flash;
 pub mod mmu;
 pub mod psram;

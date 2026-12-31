@@ -597,6 +597,11 @@ oer_soc_espressif_family_contracts_layout::zeroed_static! {
     pub static SHAPE: core::sync::atomic::AtomicU32 = zeroed in critical_bss "shape";
 }
 
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE: the six bits as they stood, with 0x100 where they were read.
+    static VHT_BITS: core::sync::atomic::AtomicU32 = zeroed in critical_bss "vht-bits";
+}
+
 /// The PPDU's MPDUs: one, or an aggregate of its count.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MacHeTxFormat {
@@ -1260,7 +1265,11 @@ impl<P: Placement> Mac<P> {
                     MacHtTxFormat::Ampdu(_) => ONE,
                 },
                 stbc: ht_signal::Stbc::None.into(),
-                fec_coding: FecCoding::Bcc,
+                fec_coding: if SHAPE.load(core::sync::atomic::Ordering::SeqCst) == 7 {
+                    FecCoding::Ldpc
+                } else {
+                    FecCoding::Bcc
+                },
                 short_gi: parameters.rate.guard_interval,
             },
         );
@@ -1351,6 +1360,29 @@ impl<P: Placement> Mac<P> {
 
         // MEASURE: what the PPDU is, in place of an HE SU one of the rate asked for.
         let shape = SHAPE.load(core::sync::atomic::Ordering::SeqCst);
+        // MEASURE: one of the six unnamed bits of the word before HE-SIG-A1, and as it was behind it.
+        let held = VHT_BITS.load(core::sync::atomic::Ordering::SeqCst);
+        if matches!(shape, 11..=16) || held != 0 {
+            let was = if held == 0 {
+                self.words.read_vht_mode(bank).bits_19_24_opaque()
+            } else {
+                U32::field::<0>(held)
+            };
+            VHT_BITS.store(was.get() | 0x100, core::sync::atomic::Ordering::SeqCst);
+            let turned = match shape {
+                11 => 1,
+                12 => 2,
+                13 => 4,
+                14 => 8,
+                15 => 16,
+                16 => 32,
+                _ => 0_u32,
+            };
+            let bits = U32::field::<0>(was.get() ^ turned);
+            self.words.modify_vht_mode(bank, |w| {
+                w.set_bits_19_24_opaque(bits);
+            });
+        }
         // SOURCE(esp32s31): complete libpp[hal_mac_tx.o]::mac_tx_set_hesig stores A1
         // then A2/length, each whole, before publishing the descriptor counts.
         self.words.store_he_su_signal_a1(
@@ -1364,7 +1396,7 @@ impl<P: Placement> Mac<P> {
                 bss_color: parameters.bss_color.field(),
                 reserved_one: ONE,
                 spatial_reuse: parameters.spatial_reuse.field(),
-                bandwidth: if shape == 6 {
+                bandwidth: if matches!(shape, 6 | 8..=16) {
                     U32::constant::<1>()
                 } else {
                     he_su_signal_a1::Bandwidth::Mhz20.into()
@@ -1398,13 +1430,22 @@ impl<P: Placement> Mac<P> {
                 pe_disambiguity: ZERO,
                 reserved_one: ONE,
                 doppler: ZERO,
-                descriptor_class_match: if matches!(shape, 4 | 6) { ONE } else { ZERO },
+                extended_range: if matches!(shape, 4 | 6 | 8..=16) {
+                    ONE
+                } else {
+                    ZERO
+                },
                 apep_length: parameters.apep_length.field(),
                 ampdu_length_valid: match parameters.format {
                     MacHeTxFormat::Smpdu => ZERO,
                     MacHeTxFormat::Ampdu(_) => ONE,
                 },
-                bits_29_31_opaque: U32::ZERO,
+                bits_29_31_opaque: match shape {
+                    8 => U32::constant::<1>(),
+                    9 => U32::constant::<2>(),
+                    10 => U32::constant::<4>(),
+                    _ => U32::ZERO,
+                },
             },
         );
         // Unlike HT's three fresh-read edges, the HE leaf writes all three

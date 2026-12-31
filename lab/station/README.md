@@ -11,6 +11,7 @@ shell of this host.
 | `client::Place` | where it is on its machine: the radio, the interface, the directory of its files, the DHCP client, the routes |
 | `client::join` | one membership, from its joining until its `Member` is cancelled |
 | `ping` | a series of echoes, and its report |
+| `serve::Served` | the other side: a network of ours, checked, and the file of `hostapd` that serves it, for the laptop's radio and for the second router's |
 
 - **It joins one way.** On a network of WPA2 and WPA3 it does what it was asked for, and nothing else.
 - **It has joined** when its keys are in, it has its address, and a packet from that address to the access point takes the

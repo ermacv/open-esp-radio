@@ -333,6 +333,7 @@ async fn live<'id, 'w>(
         let mut run = OnAir::Runs(running);
         // MEASURE: the busy counter as the last watch left it, and when.
         let mut left = None;
+        let mut counted: Option<[u32; 14]> = None;
         let asks = loop {
             let passed = radio.pass(timer, commands.arrived()).await;
             if let Passed::NeedsStop = passed {
@@ -406,10 +407,21 @@ async fn live<'id, 'w>(
                                 window.busy = first.swap(0, SeqCst);
                                 last.store(0, SeqCst);
                             }
+                            // Behind the eight formats, the receiver's fourteen counts by twos, as they rose.
+                            let counts = radio.port.receive_counts();
+                            if let Some((was, now)) = counted.zip(counts) {
+                                let rose = |(was, now): (&u32, &u32)| now.wrapping_sub(*was);
+                                let mut rises = was.iter().zip(&now).map(rose);
+                                for window in windows.iter_mut().skip(8).take(7) {
+                                    window.lasted = rises.next().unwrap_or(0);
+                                    window.busy = rises.next().unwrap_or(0);
+                                }
+                            }
                             if let ([.., told], Some((lasted, busy))) = (windows, since) {
                                 (told.lasted, told.busy) = (lasted, busy);
                             }
                         }
+                        counted = radio.port.receive_counts();
                         left = radio.port.channel_busy().map(|busy| (timer.now(), busy));
                         Reply::Host(Answer::ChannelWatched(watched))
                     }

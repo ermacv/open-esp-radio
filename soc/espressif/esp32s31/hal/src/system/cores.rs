@@ -60,20 +60,20 @@ use oer_portable_machine_mmio::Placement;
 use oer_portable_memory_placement::{Claim, ClaimCell, Held, HoldKey, Right};
 
 use crate::system::root::rights::{CoreControl, Uart0Clock};
-use oer_soc_espressif_family_boot::drivers::cores::{
-    self as driver, CoreState, STALL_POLLS, Stopped, Unconfirmed,
-};
 
 use crate::system::platform::Hart1Grant;
 use crate::system::platform::core_control::{CoreControlRegisters, Uart0ClockRegisters};
 pub use crate::system::platform::{BOOT_HART, HARTS, Hart, SecondaryHart};
 
 mod launch;
+mod steps;
 #[cfg(test)]
 mod tests;
 
 pub use launch::LaunchPermit;
 pub use oer_soc_espressif_family_contracts_platform::{RomClock, SecondaryEntry};
+use steps::Unconfirmed;
+pub use steps::{CoreState, STALL_POLLS, Stopped};
 
 /// Keeps a value on the hart that made it: not `Send`.
 type ThisHart = PhantomData<*const ()>;
@@ -165,7 +165,7 @@ impl Cores {
     /// # Errors
     /// A fatal path holds the words.
     pub fn status(&mut self, hart: SecondaryHart) -> Result<CoreState, CoresError> {
-        self.operate(|words| driver::state(words, hart))
+        self.operate(|words| words.state(hart))
     }
 
     /// Park a secondary hart as ESP-IDF's single-core start does: request its stall,
@@ -174,7 +174,7 @@ impl Cores {
     /// # Errors
     /// A fatal path holds the words.
     pub fn park(&mut self, hart: SecondaryHart) -> Result<(), CoresError> {
-        self.operate(|words| driver::park(words, hart))
+        self.operate(|words| words.park(hart))
     }
 
     /// Stall a secondary hart and wait for the hardware to confirm it.
@@ -182,7 +182,7 @@ impl Cores {
     /// # Errors
     /// A fatal path holds the words, or the hardware did not confirm the stall within [`STALL_POLLS`].
     pub fn stall(&mut self, hart: SecondaryHart) -> Result<(), CoresError> {
-        self.operate(|words| driver::stall(words, hart.hart(), STALL_POLLS))?
+        self.operate(|words| words.stall(hart.hart(), STALL_POLLS))?
             .map_err(|Unconfirmed| CoresError::Unconfirmed)
     }
 
@@ -227,7 +227,7 @@ impl Cores {
     /// # Errors
     /// A fatal path holds the words, or the hardware did not confirm the run within [`STALL_POLLS`].
     pub fn run(&mut self, hart: SecondaryHart) -> Result<(), CoresError> {
-        self.operate(|words| driver::run(words, hart.hart(), STALL_POLLS))?
+        self.operate(|words| words.run(hart.hart(), STALL_POLLS))?
             .map_err(|Unconfirmed| CoresError::Unconfirmed)
     }
 }
@@ -413,7 +413,7 @@ fn stop_with<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placemen
     hart: Hart,
     polls: u32,
 ) -> Result<[Option<Stopped>; HARTS], StopError> {
-    match cell.hold(key(hart), |words| driver::stop_other(words, hart, polls)) {
+    match cell.hold(key(hart), |words| words.stop_others(hart, polls)) {
         Ok(Held { value, first: true }) => value.map_err(|Unconfirmed| StopError::Unconfirmed),
         Ok(Held { first: false, .. }) => Err(StopError::Reentered),
         Err(Claim::Empty) => Err(StopError::NotInstalled),
@@ -511,7 +511,7 @@ fn reset_with<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placeme
         // middle of a write-back may leave their sync engine busy, and an access of it then
         // faults. SOURCE: ESP-IDF e221483ac59f, the S31's `system_internal.c`, which waits
         // for the engine before the pulse.
-        driver::prepare_reset(words, hart);
+        words.prepare_reset(hart);
         words.order_accesses();
         words.request_system_reset();
     }) {
@@ -528,7 +528,7 @@ fn reset_sealed_with<P: Placement, Q: Placement, R: Placement, S: Placement, T: 
     raw: u32,
 ) -> Result<(), StopError> {
     cell.seal(|words| {
-        driver::clear_boot_addresses(words);
+        words.clear_boot_addresses();
         words.order_accesses();
         words.request_system_reset();
     })

@@ -22,10 +22,9 @@ use oer_soc_espressif_esp32s31_pac::{
     lp_system_reg::LpWakeStub,
     ownership::SecondaryLaunchPeripherals,
 };
-use oer_soc_espressif_family_boot::drivers::cores::{self as driver, STALL_POLLS, Unconfirmed};
 use oer_soc_espressif_family_contracts_platform::SecondaryEntry;
 
-use super::{CoresError, Hart, SecondaryHart, operate};
+use super::{CoresError, Hart, STALL_POLLS, SecondaryHart, Unconfirmed, operate};
 use crate::peripherals::bus_monitor::BusMonitor;
 use crate::system::platform::{
     Hart1Controller, Hart1Grant, Hart1Routes, HartLines, InterruptGrant, LineStores, RouteBank,
@@ -140,7 +139,7 @@ pub(super) fn start_with<
     // (3) Release, the boot word last. Between the hart's reset and its first instruction of
     // ours its recorder goes on, which that reset took down and nothing takes down again.
     operate(cell, |words| {
-        driver::release(words, HART, entry.address(), STALL_POLLS, |_| {
+        words.release_into(HART, entry.address(), STALL_POLLS, || {
             monitor.record(HART.hart());
         })
     })?
@@ -159,7 +158,7 @@ pub(super) fn retire_with<
 >(
     cell: &ClaimCell<CoreControlRegisters<P, Q, R, S, T>, W>,
 ) -> Result<(), CoresError> {
-    operate(cell, |words| driver::retire_boot_address(words, HART))
+    operate(cell, |words| words.retire_boot_address(HART))
 }
 
 #[cfg(test)]

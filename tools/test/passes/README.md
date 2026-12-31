@@ -96,6 +96,7 @@ does not.
 | received 48 behind | So many, eight an interrupt, that land before the network has its turn: they take every place of the staging, the ring is left with the last of them, and most wait for the network until it reads. So does a hart that is short of time find them |
 | received 24 behind, 24 behind a hole | A chain as an access point makes them, eight an interrupt, before the network has its turn: in its order, and with its first frame lost, which comes as the last. The reorder keeps all the others until then |
 | sent 1, 4, 32 at once | So many datagrams that a program gives at once, until the air has ended each |
+| sent 32 more | So many of a program that gives all that it can: the air ends a chain only as no more can be given, so the network waits for room all the while, as beside a stream |
 
 **The order is one hart's.** The radio's level lies above the network. Whatever makes it due, the MAC's interrupt or the
 network's end of the bridge, has it run behind that very call of the network's port, in the middle of the network's turn.

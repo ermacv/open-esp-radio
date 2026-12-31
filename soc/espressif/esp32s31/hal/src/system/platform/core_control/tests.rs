@@ -183,22 +183,11 @@ fn a_release_writes_the_boot_word_between_two_fences() {
     use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
     let log = JournalLog::new(FromFacts);
-    let mut words = CoreControlRegisters {
-        stall: super::PmuCpuStall::new(Block::hooked_at(&log, instances::Pmu)),
-        status: super::HpSysCoreStallStatus::new(Block::hooked_at(&log, instances::HpSys)),
-        clocks: super::HpSysClkrstCore::new(Block::hooked_at(&log, instances::HpSysClkrst)),
-        reset: super::LpAonClkrstCoreReset::new(Block::hooked_at(&log, instances::LpAonClkrst)),
-        system: super::LpSysCoreControl::new(Block::hooked_at(&log, instances::LpSys)),
-    };
+    let mut words = CoreControlRegisters::hooked(&log);
     let entry = 0x2f00_1000;
-    oer_soc_espressif_family_boot::drivers::cores::release(
-        &mut words,
-        Hart::SECONDARIES[0],
-        entry,
-        1,
-        |_| (),
-    )
-    .expect("nothing says it is stalled");
+    words
+        .release_into(Hart::SECONDARIES[0], entry, 1, || ())
+        .expect("nothing says it is stalled");
     let entries = log.entries();
     let boots = log.writes_of(|at| {
         super::LpSysCoreControl::<Hooked<'_, Probe, instances::LpSys>>::new(Block::hooked(at))

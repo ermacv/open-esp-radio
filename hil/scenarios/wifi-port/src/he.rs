@@ -54,9 +54,9 @@ pub(crate) const CASES: Group = Group::built(
             run: formats,
         },
         Case {
-            name: "formats-busy",
+            name: "refusals",
             within: Duration::from_secs(120),
-            run: formats_busy,
+            run: refusals,
         },
         Case {
             name: "he-dual-carriers",
@@ -334,35 +334,66 @@ fn formats(cx: &mut Cx<'_>) -> Result<(), Failure> {
     ear::heard(listening).map(|_| ())
 }
 
-/// MEASURE (tasks/772, 11): how long the channel is busy at the receiver while such PPDUs are sent.
-fn formats_busy(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    const ROWS: [(&str, u32, u8); 10] = [
+/// MEASURE (tasks/772, 26): what the receiver counts and how long the channel is busy beside such PPDUs.
+fn refusals(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const ROWS: [(&str, u32, u8); 26] = [
+        ("nobody", 0, 0xff),
         ("su", 0, 0),
-        ("ltf1x", 1, 0),
-        ("er106", 6, 0),
         ("ldpc", 2, 0),
-        ("er", 4, 0),
-        ("su", 0, 9),
-        ("ltf1x", 1, 9),
+        ("ldpc", 2, 4),
+        ("ldpc", 2, 9),
         ("ltf1x", 1, 0),
+        ("ltf1x", 1, 4),
+        ("er", 4, 0),
         ("er106", 6, 0),
+        ("er106-a2-29", 8, 0),
+        ("er106-a2-30", 9, 0),
+        ("er106-a2-31", 10, 0),
+        ("er106-19", 11, 0),
+        ("er106-20", 12, 0),
+        ("er106-21", 13, 0),
+        ("er106-22", 14, 0),
+        ("er106-23", 15, 0),
+        ("er106-24", 16, 0),
+        ("er106", 6, 0),
+        ("ht", 0, 0x80),
+        ("ht-ldpc", 7, 0x80),
+        ("ht", 0, 0x87),
+        ("ht-ldpc", 7, 0x87),
+        ("ht-ldpc", 7, 0x84),
         ("su", 0, 0),
+        ("nobody", 0, 0xff),
     ];
     let [station, _] = STATIONS;
     joined(cx, Protection::Open, Reserves::Nothing)?;
+    let listening = ear::the_laptop_listens(cx, "refusals.pcap", CHANNEL)?;
     let shaped = |shape: u32| oer_hil_services_wifi_port::WatchChannel {
-        micros: shape << 24 | 1_000,
+        micros: shape << 24 | 200,
     };
     for (row, (shape, code, mcs)) in ROWS.into_iter().enumerate() {
-        goes_at(cx, station, mcs, HeGuard::Ltf2xNs800)?;
-        let name = format!("busy-{row:02}-{shape}-mcs{mcs}");
-        let _before = cx.device(station)?.call(shaped(code), STEP)?;
-        let _before = cx.device(AP)?.call(shaped(0), STEP)?;
-        let _wrong = alone(cx, (station, AP), Long::Full, &name)?;
+        let name = format!("refused-{row:02}-{shape}-mcs{}", mcs & 0x7f);
+        if mcs == 0xff {
+            let _before = cx.device(AP)?.call(shaped(0), STEP)?;
+            std::thread::sleep(Duration::from_millis(400));
+        } else {
+            if mcs & 0x80 == 0 {
+                goes_at(cx, station, mcs, HeGuard::Ltf2xNs800)?;
+            } else {
+                let rate = Rate::Ht {
+                    mcs: mcs & 0x7f,
+                    width: Width::Mhz20,
+                };
+                let set = cx.device(station)?.call(SetRate { rate }, STEP)?;
+                check(set == RateSet::Set, format!("{set:?}"))?;
+            }
+            let _before = cx.device(station)?.call(shaped(code), STEP)?;
+            let _before = cx.device(AP)?.call(shaped(0), STEP)?;
+            let _wrong = alone(cx, (station, AP), Long::Full, &name)?;
+        }
         let came = cx.device(AP)?.call(shaped(0), STEP)?;
         keep(cx, AP, &format!("{name}/came"), &came);
     }
-    Ok(())
+    ear::heard(listening).map(|_| ())
 }
 
 /// The access point and the first station, from new boots, linked with QoS; their addresses.

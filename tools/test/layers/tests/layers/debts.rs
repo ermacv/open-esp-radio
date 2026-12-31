@@ -1,7 +1,5 @@
 //! The lists of the rules' debts, each row with the request that ends it or why it stays.
 
-use crate::hal::HAL_SEQUENCE_REMOVAL;
-use crate::lints::DEFERRED_BOOL_LINTS;
 use crate::roles::unit_code;
 use crate::source::{
     AttributeFinder, Finder, Seen, by_file, count_differences, group_at, ident_at, path_owner,
@@ -475,7 +473,7 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[(
 /// arm or a pattern of nothing), by file with their count. The list only shrinks; each site is read by the inventory.
 const DROPPED_RESULTS: &[(&str, usize, &str)] = &[(
     "soc/espressif/family/platform/bootstrap/src/startup.rs",
-    2,
+    1,
     "761/4",
 )];
 /// S5: values bound to a name that says they are unused (`let _name = …;`),
@@ -714,12 +712,6 @@ fn the_rule_lists_name_their_removers() {
     }
     for (entry, why) in OPTION_SLOTS.iter().chain(OPTION_ROWS) {
         assert!(names_its_request_or_why_it_stays(why), "{entry}: {why}");
-    }
-    for (entry, .., why) in DEFERRED_BOOL_LINTS {
-        assert!(is_a_request(why), "{entry}: {why}");
-    }
-    for (prefix, why) in HAL_SEQUENCE_REMOVAL {
-        assert!(is_a_request(why), "{prefix}: {why}");
     }
     let hits = [
         ("a.rs".to_owned(), "x".to_owned()),

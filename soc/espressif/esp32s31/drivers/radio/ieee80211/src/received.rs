@@ -262,8 +262,9 @@ const fn rate(header: &[u8; WifiRxControlPrefix::SIZE]) -> RxEvidence<PhyRate> {
 /// How the frame behind `header` was carried in its PPDU.
 ///
 /// SOURCE: `WIFI_RX_CONTROL_PREFIX`; seen on the board for OFDM, HT and HE SU
-/// (`radio-pair`'s `stream-carried`). VHT, HE MU, HE ER SU and HE TB were not
-/// seen, and give no evidence.
+/// (`radio-pair`'s `stream-carried`). VHT, HE MU and HE TB were not
+/// seen. HE ER SU was, alone in its PPDU, and its members were not looked at
+/// (`HW_WIFIMAC_HE_ER_SU_LDPC_AND_1X_LTF_20261231`). None of them gives evidence.
 #[must_use]
 pub const fn aggregation(header: &[u8; WifiRxControlPrefix::SIZE]) -> RxEvidence<Aggregation> {
     let prefix = WifiRxControlPrefix::new(header);

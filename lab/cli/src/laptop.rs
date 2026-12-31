@@ -126,6 +126,17 @@ pub(crate) enum WidthArg {
 }
 
 impl WidthArg {
+    /// A network of this width on `channel`, by its channel and by its record.
+    pub(crate) fn serves(self, channel: u8) -> Result<(Ghz2_4Channel, RouterChannelWidth)> {
+        let (width, record) = match self {
+            Self::Ht20 => (ChannelWidth::Mhz20, RouterChannelWidth::Mhz20),
+            Self::Ht40Above => (ChannelWidth::Mhz40Above, RouterChannelWidth::Mhz40Above),
+            Self::Ht40Below => (ChannelWidth::Mhz40Below, RouterChannelWidth::Mhz40Below),
+        };
+        let on = Ghz2_4Channel::new(channel, width).map_err(|error| error.to_string())?;
+        Ok((on, record))
+    }
+
     const fn of(self) -> (CaptureWidth, ChannelWidth) {
         match self {
             Self::Ht20 => (CaptureWidth::Ht20, ChannelWidth::Mhz20),
@@ -247,7 +258,7 @@ impl Ear {
 }
 
 /// Run `request` for `seconds` from the moment that it is done, as `does` says it, its octets to `takes`: its result.
-fn during(
+pub(crate) fn during(
     client: &mut Client,
     request: Operation,
     seconds: u16,

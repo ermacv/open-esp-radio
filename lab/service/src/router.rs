@@ -50,18 +50,18 @@ pub(crate) const TIME: &str =
     "ucode -e 'let now = clock(); print(now[0], \" \", now[1], \"\\n\")'\n";
 
 /// The router the stand file names, and its AP.
-struct Fixture {
-    ssh: Ssh,
-    radio: String,
+pub(crate) struct Fixture {
+    pub(crate) ssh: Ssh,
+    pub(crate) radio: String,
     ap_section: String,
-    interface: String,
+    pub(crate) interface: String,
     /// The channels the stand may use on it.
-    channels: Vec<u8>,
+    pub(crate) channels: Vec<u8>,
     /// The modes the stand names for its radio.
     phys: Vec<String>,
 }
 
-fn fixture(parent: oer_os_process::Parent, stand: &Stand) -> Result<Fixture> {
+pub(crate) fn fixture(parent: oer_os_process::Parent, stand: &Stand) -> Result<Fixture> {
     let router = stand
         .router
         .as_ref()

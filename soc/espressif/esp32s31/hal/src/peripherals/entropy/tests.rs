@@ -211,7 +211,6 @@ mod restart;
 #[test]
 fn the_status_is_the_first_condition_that_does_not_hold() {
     use oer_soc_espressif_esp32s31_pac::trng::int_raw;
-    use oer_soc_espressif_family_boot::drivers::entropy::Registers as _;
     for (raised, last) in [
         (0, EntropyStatus::Healthy),
         (u32::MAX, EntropyStatus::Failed),

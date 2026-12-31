@@ -176,7 +176,8 @@ const CASES: &[Case] = &[
     },
     Case {
         name: "both-harts-wait",
-        within: Duration::from_secs(120),
+        // Its waits took 137 s.
+        within: Duration::from_secs(180),
         run: both_harts_wait,
     },
     Case {

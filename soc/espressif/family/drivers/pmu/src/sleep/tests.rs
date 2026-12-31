@@ -112,15 +112,9 @@ impl Registers for Model {
         assert!(self.requested, "the outcome is read only after the request");
         self.polls += 1;
         match self.answer {
-            Answer::WakeAfter { polls } if self.polls >= polls => RawOutcome {
-                woke: true,
-                rejected: false,
-            },
-            Answer::Reject => RawOutcome {
-                woke: true,
-                rejected: true,
-            },
-            _ => RawOutcome::default(),
+            Answer::WakeAfter { polls } if self.polls >= polls => RawOutcome::Woke,
+            Answer::Reject => RawOutcome::WokeAndRejected,
+            _ => RawOutcome::Pending,
         }
     }
     fn wake_causes(&self, _: Access<'_>) -> WakeCauses {
