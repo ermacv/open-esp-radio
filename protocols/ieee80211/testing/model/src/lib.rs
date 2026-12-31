@@ -203,7 +203,7 @@ const RING_UNITS: u8 = 32;
 /// The station's group key slots.
 pub const MODEL_GROUPS: usize = 2;
 /// The receive agreements' slots.
-pub const MODEL_AGREEMENTS: usize = 2;
+pub const MODEL_AGREEMENTS: usize = 4;
 
 /// The layout of a station alone.
 pub type StationModel = RadioLayout<(InterfaceLayout<Station, 1, MODEL_GROUPS, MODEL_AGREEMENTS>,)>;

@@ -31,7 +31,8 @@ router.
 | `foreign-width-follows` | The same with the stand's second router as the access point, and the laptop the neighbour and then the listener. What the access point sends at is told and not judged |
 | `foreign-width-two` | That network widens under two stations, the device and the laptop, and both join it again once it is wide; the router listens. The device's link stands. What the access point sent each of them at, narrow, widened and joined wide, is told beside what it says of them itself: a fault of one station is told from one of the access point's |
 | `foreign-chains` | Datagrams and a stream each way for ten seconds with the second router as the access point, at 20 and at 40 MHz. The streams are whole and the link stands. Told beside each figure: how loud the access point hears the device, how busy it finds the channel, the rates and the repeats that the router hears each way, and the lengths of the device's chains |
-| `a-long-way` | A stream each way at 40 MHz, over a way to the second router's stations that is 20 and 60 ms longer. The same is told |
+| `an-agreement-a-tid` | The second router has datagrams of the highest class for the device, and then 60 Mbit/s of others. The device answers by BlockAcks of both TIDs, 7 and 0, whichever the access point asked for first, and 50 Mbit/s come at the least. With one agreement for all TIDs one of the two came by single frames, and the many at 21.7 |
+| `a-long-way` | A stream each way at 40 MHz, over a way to the second router's stations that is 20 and 60 ms longer. The same is told, and how long echoes take while the stream goes, there as in `foreign-chains` |
 | `network-stands` | This host sends more than the link carries, and the device's program computes for a second at a stretch, ten times, so its network takes nothing meanwhile: the link never falls. Between two it takes what comes for a second. Read out: what came, and what the radio refused |
 | `ht20-light` | This host sends 10 Mbit/s for as long, which every image carries, the one with the least memory too. No frame that the MAC acknowledged is lost for want of room |
 | `ht20-both-ways` | The device sends as fast as it can for ten seconds, and this host sends it 10 Mbit/s for nine of them. No more than one of a hundred of these is missing at the device, and none that the MAC acknowledged is lost for want of room: what a socket holds ready to send leaves blocks for what comes |
@@ -47,7 +48,7 @@ router.
 Behind every run of datagrams both ways each of the device's that did not come is in a count of its radio's: given up,
 by its reason, or not taken. One in none fails the case, whatever the speed.
 
-The four with the second router run in a build of the image that is [`near`](../../images/station/README.md) it.
+The five with the second router run in a build of the image that is [`near`](../../images/station/README.md) it.
 
 `ht40-receives` and the four of both ways at 40 MHz are judged where the network has a hart of its own
 (`station-two-harts`), and told elsewhere: one hart is slower than the air, and what it does not take it does not acknowledge,
