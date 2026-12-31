@@ -51,10 +51,10 @@ mod tests;
 
 use core::ops::Deref;
 
-use buffers::{Buffers, Lies, Lying, Out, Place};
+use buffers::{Buffers, Lies, Lying, Out};
 pub use chain::Chain;
 use oer_portable_memory_dma::arena::{Home, Keeps, Loan};
-use oer_portable_values_bounded::{Index, Length};
+use oer_portable_values_bounded::{Index, IndexOctet, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregatePpdu, Behind, ByCategory, ByContender, CHAIN_FRAMES, ChainKey, ChainLength,
     Contention, Delivery, Elsewhere, Exchange, FrameRoom, Frames, FrontLength, HardwareIs,
@@ -280,7 +280,7 @@ pub trait Ended<C>: Sized {
               retirement, which waits for it and never ends"]
 pub struct Room<M, const N: usize> {
     memory: M,
-    at: Place<N>,
+    at: IndexOctet<N>,
     front: u8,
 }
 
@@ -299,7 +299,7 @@ impl<M: AsMut<[u8]>, const N: usize> FrameRoom for Room<M, N> {
 #[must_use = "a buffer that is let go is lost to its port"]
 pub struct Block<M, const N: usize> {
     memory: M,
-    at: Place<N>,
+    at: IndexOctet<N>,
 }
 
 /// Of one arena with the received units: a unit's buffer is any of them.
@@ -436,7 +436,7 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const H: usize, const QUE
         self.buffers.block(at);
         Block {
             memory,
-            at: Place::of(at),
+            at: IndexOctet::of(at),
         }
     }
 }

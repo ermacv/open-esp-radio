@@ -16,11 +16,13 @@ use core::num::NonZeroUsize;
 pub mod bits;
 mod copy;
 mod length;
+mod octet;
 mod row;
 pub mod set;
 
 pub use copy::copy;
 pub use length::{Length, LengthError};
+pub use octet::IndexOctet;
 pub use row::{Entries, Filled, Row, RowIndex};
 pub use set::{Member, Set};
 
