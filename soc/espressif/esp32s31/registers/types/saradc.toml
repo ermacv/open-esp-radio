@@ -22,6 +22,18 @@ provenance = "observed"
 accuracy = "positional"
 completeness = "partial"
 
+[review.entity."POWER_GLITCH_XPD_VDET_PERIF.POWER_GLITCH_XPD_VDET_PERIF"]
+sources = ["ESP_IDF_4D59230D_S31_REGI2C_SARADC", "ESP_IDF_4D59230D_S31_POWER_GLITCH_LOADER"]
+
+[review.entity."POWER_GLITCH_XPD_VDET_PERIF.POWER_GLITCH_XPD_VDET_VDDPST"]
+sources = ["ESP_IDF_4D59230D_S31_REGI2C_SARADC", "ESP_IDF_4D59230D_S31_POWER_GLITCH_LOADER"]
+
+[review.entity."POWER_GLITCH_XPD_VDET_PERIF.POWER_GLITCH_XPD_VDET_PLLBB"]
+sources = ["ESP_IDF_4D59230D_S31_REGI2C_SARADC", "ESP_IDF_4D59230D_S31_POWER_GLITCH_LOADER"]
+
+[review.entity."POWER_GLITCH_XPD_VDET_PERIF.POWER_GLITCH_XPD_VDET_PLL"]
+sources = ["ESP_IDF_4D59230D_S31_REGI2C_SARADC", "ESP_IDF_4D59230D_S31_POWER_GLITCH_LOADER"]
+
 [[registers]]
 name = "I2C_SARADC_SAR1_INIT_CODE_LSB"
 offset = 0x0
@@ -135,21 +147,25 @@ width = 8
 name = "POWER_GLITCH_XPD_VDET_PERIF"
 bits = "0"
 class = "unknown"
+description = "The power of one part of the voltage-glitch detectors, by the header's name. The vendor's loader leaves it off. Which of the pins of the manual the part watches no source says."
 
 [[registers.fields]]
 name = "POWER_GLITCH_XPD_VDET_VDDPST"
 bits = "1"
 class = "unknown"
+description = "The power of one part of the voltage-glitch detectors, by the header's name. The vendor's loader leaves it on, the one that it leaves so. Which of the pins of the manual the part watches no source says."
 
 [[registers.fields]]
 name = "POWER_GLITCH_XPD_VDET_PLLBB"
 bits = "2"
 class = "unknown"
+description = "The power of one part of the voltage-glitch detectors, by the header's name. The vendor's loader leaves it off. Which of the pins of the manual the part watches no source says."
 
 [[registers.fields]]
 name = "POWER_GLITCH_XPD_VDET_PLL"
 bits = "3"
 class = "unknown"
+description = "The power of one part of the voltage-glitch detectors, by the header's name. The vendor's loader leaves it off. Which of the pins of the manual the part watches no source says."
 
 [[registers.fields]]
 name = "POWER_GLITCH_MODE_VDET_PERIF"
